@@ -98,8 +98,10 @@ pub fn dataEvent(_: *wl.DataDevice, event: wl.DataDevice.Event, self: *Client) v
 
 pub fn dragOver(self: *Client, x: f64, y: f64, entered: bool) void {
     const offer = self.drag_offer orelse return;
+    const content_y = y - @as(f64, @floatFromInt(self.titlebarHeight()));
+    if (entered or x != self.drag_x or content_y != self.drag_y) self.search_drop_target = null;
     self.drag_x = x;
-    self.drag_y = y - @as(f64, @floatFromInt(self.titlebarHeight()));
+    self.drag_y = content_y;
     const available = offer.uri and self.drop_receiving == null;
     // The Trash row takes moves only, like the dock's Trash: a source that
     // can only copy (Files' own Trash view among them) is refused.
@@ -109,7 +111,15 @@ pub fn dragOver(self: *Client, x: f64, y: f64, entered: bool) void {
     const pin = available and !trash and self.app.dropMotion(x, self.drag_y);
     if (!pin) self.app.setPinDrop(null);
     const terminal = available and !pin and !trash and self.app.terminalDropAt(x, self.drag_y);
-    const folder = available and !pin and !terminal and !trash and self.app.dropDirectoryAt(x, self.drag_y) != null;
+    const folder = available and !pin and !terminal and !trash and
+        searchDropProjectionCurrent(self) and self.app.dropDirectoryAt(x, self.drag_y) != null;
+    if (folder and self.app.recursive_search_active) {
+        self.search_drop_target = .{
+            .view_revision = self.app.view_revision,
+            .generation = self.app.recursive_generation,
+            .row = self.app.itemAt(x, content_y),
+        };
+    }
     self.app.highlightDrop(x, self.drag_y, folder);
     const wanted = pin or folder or terminal or trash;
     const moving = trash or (folder and offer.files and !self.app.ctrl);
@@ -125,16 +135,30 @@ pub fn dragOver(self: *Client, x: f64, y: f64, entered: bool) void {
     }
 }
 
+fn searchDropProjectionCurrent(self: *Client) bool {
+    const target = self.search_drop_target orelse return true;
+    return self.app.recursive_search_active and self.app.view_revision == target.view_revision and
+        self.app.recursive_generation == target.generation and
+        self.app.itemAt(self.drag_x, self.drag_y) == target.row;
+}
+
 pub fn dragDropped(self: *Client) void {
     const offer = self.drag_offer orelse return;
     self.drag_offer = null;
     defer self.app.dropLeave();
+    defer self.search_drop_target = null;
     const accepted = self.drag_accepting;
     self.drag_accepting = false;
+    if (!searchDropProjectionCurrent(self)) {
+        @import("app_search.zig").interactionChanged(&self.app);
+        self.discardOffer(offer);
+        return;
+    }
     const trash = self.app.takeTrashDrop();
     const slot = self.app.takePinDrop();
     const terminal = !trash and slot == null and self.app.terminalDropAt(self.drag_x, self.drag_y);
     const directory = if (slot) |gap| self.app.pinBefore(gap) orelse "" else if (trash or terminal) "" else self.app.dropDirectoryAt(self.drag_x, self.drag_y) orelse {
+        if (self.search_drop_target != null) @import("app_search.zig").interactionChanged(&self.app);
         self.discardOffer(offer);
         return;
     };
@@ -280,6 +304,8 @@ fn startFileDragPaths(
 pub fn startFileDrag(self: *Client) !void {
     if (self.drag_source != null) return;
     if (self.data_manager == null or self.data_device == null) return;
+
+    if (!@import("app_pointer.zig").pendingFilePressCurrent(&self.app, true)) return;
 
     if (self.app.history.archive_len > 0) {
         if (self.pending_archive_drag != null) return;

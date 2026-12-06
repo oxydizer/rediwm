@@ -576,6 +576,11 @@ pub fn menuLabels(self: *App) []const []const u8 {
 }
 
 pub fn openMenu(self: *App, kind: MenuKind, x: f64, y: f64) void {
+    if (kind == .file and !@import("app_search.zig").selectedRowsCurrent(self)) {
+        self.dismissMenu();
+        @import("app_search.zig").interactionChanged(self);
+        return;
+    }
     self.menu = kind;
     self.menu_run_first = kind == .file and self.selectedExecutable() != null;
     self.opened_file_action_count = null;
@@ -660,6 +665,7 @@ pub fn menuHit(self: *App, x: f64, y: f64) ?usize {
 pub fn runMenu(self: *App, row: usize) void {
     if (self.menu == .file and !@import("app_search.zig").selectedRowsCurrent(self)) {
         self.dismissMenu();
+        @import("app_search.zig").interactionChanged(self);
         return;
     }
     if (row >= self.validatedMenuCount()) return;

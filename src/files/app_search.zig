@@ -37,6 +37,19 @@ pub fn selectedRowsCurrent(self: *const App) bool {
     return true;
 }
 
+pub fn interactionChanged(self: *App) void {
+    self.setStatusNotice(tr("Search results changed. Select the items again and retry."), true);
+}
+
+pub fn rangeCurrent(self: *const App, first: usize, last: usize) bool {
+    if (!self.recursive_search_active) return true;
+    if (@max(first, last) >= self.items.items.len) return false;
+    for (self.items.items[@min(first, last)..@max(first, last) + 1]) |*row| {
+        if (!projectedRowCurrent(self, row)) return false;
+    }
+    return true;
+}
+
 pub fn sync(self: *App) void {
     const recursive_scope = if (self.search_scope) |store|
         store.get() == .recursive
@@ -69,6 +82,11 @@ pub fn sync(self: *App) void {
             if (self.snapshot != null or @import("app_torrent_browse.zig").active(self)) {
                 self.rebuildView();
             } else {
+                self.cancelDrag();
+                self.dismissMenu();
+                self.view_revision +%= 1;
+                self.last_click_index = null;
+                self.last_open_index = null;
                 self.items.clearRetainingCapacity();
                 self.invalidate();
             }
@@ -1030,6 +1048,11 @@ fn rebuildCurrentListing(self: *App) void {
     if (self.snapshot != null) {
         self.rebuildView();
     } else {
+        self.cancelDrag();
+        self.dismissMenu();
+        self.view_revision +%= 1;
+        self.last_click_index = null;
+        self.last_open_index = null;
         self.items.clearRetainingCapacity();
         self.invalidate();
     }
@@ -1394,7 +1417,24 @@ fn clearProjectedIdentity(self: *App, path: []const u8) void {
     var invalidated_index: ?usize = null;
     for (self.items.items, 0..) |*item, index| {
         if (!std.mem.eql(u8, item.path, path)) continue;
+        const was_selected = item.selected;
+        if (self.menu == .file and was_selected) {
+            self.dismissMenu();
+            interactionChanged(self);
+        }
+        if (self.search_pressed_index == index or (was_selected and self.search_pressed_index != null)) {
+            self.cancelDrag();
+            self.last_click_index = null;
+            interactionChanged(self);
+        }
+        // Keep the band's original selection from restoring a retired row.
+        if (self.selection_band != null and was_selected) {
+            @import("app_pointer.zig").restoreSelectionBand(self);
+            self.cancelDrag();
+            interactionChanged(self);
+        }
         item.selected = false;
+        item.selected_before_band = false;
         item.selection_fill = .{};
         item.selection_border = .{};
         invalidated_index = index;
@@ -1404,6 +1444,7 @@ fn clearProjectedIdentity(self: *App, path: []const u8) void {
         if (self.focused_index == index) self.focused_index = null;
         if (self.selection_anchor == index) self.selection_anchor = null;
         if (self.last_click_index == index) self.last_click_index = null;
+        if (self.last_open_index == index) self.last_open_index = null;
     }
 }
 
@@ -2017,6 +2058,12 @@ test "directory-to-file identity replacement prunes descendants and repairs the 
     app.focused_index = 0;
     app.selection_anchor = 0;
     app.last_click_index = 0;
+    app.last_open_index = 0;
+    app.search_pressed_index = 0;
+    app.drag_origin = .{ .x = 10, .y = 10 };
+    app.collapse_on_release = 0;
+    app.menu = .file;
+    defer if (app.status_notice) |notice| allocator.free(notice);
 
     const directory_name = try allocator.dupe(u8, "needle");
     const directory_label = try allocator.dupe(u8, "needle");
@@ -2119,6 +2166,11 @@ test "directory-to-file identity replacement prunes descendants and repairs the 
     try std.testing.expect(app.focused_index == null);
     try std.testing.expect(app.selection_anchor == null);
     try std.testing.expect(app.last_click_index == null);
+    try std.testing.expect(app.last_open_index == null);
+    try std.testing.expect(app.search_pressed_index == null);
+    try std.testing.expect(app.drag_origin == null and app.collapse_on_release == null);
+    try std.testing.expect(app.menu == null);
+    try std.testing.expect(app.status_notice != null);
     try std.testing.expectEqual(@as(usize, 1), app.recursive_results.items.len);
     const replacement = app.recursive_results.items[0];
     try std.testing.expectEqualStrings("/root/needle", replacement.path);

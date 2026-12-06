@@ -341,6 +341,7 @@ pub const App = struct {
     sort_feedback: SelectionFade = .{},
     drag_origin: ?struct { x: f64, y: f64 } = null,
     drag_ready: bool = false,
+    search_pressed_index: ?usize = null,
     collapse_on_release: ?usize = null,
     deselect_on_release: ?usize = null,
     open_on_release: ?usize = null,

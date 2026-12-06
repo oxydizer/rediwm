@@ -47,6 +47,7 @@ foreign_offer: ?*Offer = null,
 drag_enter_serial: u32 = 0,
 /// Whether the drag over the window was last told a drop here would work.
 drag_accepting: bool = false,
+search_drop_target: ?struct { view_revision: u64, generation: u64, row: ?usize } = null,
 drag_moving: bool = false,
 drag_x: f64 = 0,
 drag_y: f64 = 0,

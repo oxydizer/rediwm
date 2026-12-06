@@ -102,7 +102,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     if (@import("app_audio_playlist.zig").key(self, sym)) return;
     self.cancelWheel();
     if (sym == c.XKB_KEY_Escape and self.selection_band != null) {
-        for (self.items.items) |*item| item.selected = item.selected_before_band;
+        @import("app_pointer.zig").restoreSelectionBand(self);
         self.cancelDrag();
         return;
     }
@@ -323,6 +323,12 @@ pub fn canBulkSelect(self: *App) bool {
 
 pub fn applyBulkSelection(self: *App, operation: enum { all, invert }) void {
     if (!self.canBulkSelect()) return;
+    if (self.recursive_search_active and self.items.items.len != 0 and
+        !@import("app_search.zig").rangeCurrent(self, 0, self.items.items.len - 1))
+    {
+        @import("app_search.zig").interactionChanged(self);
+        return;
+    }
     const torrent = @import("app_torrent_browse.zig").active(self);
     const git = self.repository() != null and self.git_result.?.request_id >= self.active_request_id;
     var changed = false;
@@ -338,8 +344,14 @@ pub fn applyBulkSelection(self: *App, operation: enum { all, invert }) void {
 }
 
 pub fn selectIndex(self: *App, index: usize) void {
-    if (self.shift and (self.chooser == null or self.chooser.?.multiple)) {
-        const anchor = self.selection_anchor orelse self.focused_index orelse index;
+    const search = @import("app_search.zig");
+    const anchor = self.selection_anchor orelse self.focused_index orelse index;
+    const extend = self.shift and (self.chooser == null or self.chooser.?.multiple);
+    if (!search.rangeCurrent(self, if (extend) anchor else index, index)) {
+        search.interactionChanged(self);
+        return;
+    }
+    if (extend) {
         self.selection_anchor = anchor;
         for (self.items.items, 0..) |*item, i| {
             const in_range = i >= @min(anchor, index) and i <= @max(anchor, index);

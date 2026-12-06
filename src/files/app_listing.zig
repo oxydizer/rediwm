@@ -181,6 +181,9 @@ pub fn applyHistoryNav(self: *App, path: []const u8) void {
     self.search.cursor = 0;
     self.search_visible = false;
     // Drop the previous rows before starting a scan that may take a while.
+    self.view_revision +%= 1;
+    self.last_click_index = null;
+    self.last_open_index = null;
     self.items.deinit(self.listingAllocator());
     self.items = .empty;
     _ = self.items_arena.reset(.free_all);
@@ -551,6 +554,10 @@ pub fn rebuildView(self: *App) void {
     const old_focus = oldItem(old_items.items, self.focused_index);
     const old_anchor = oldItem(old_items.items, self.selection_anchor);
     const old_click = oldItem(old_items.items, self.last_click_index);
+    const old_open = oldItem(old_items.items, self.last_open_index);
+    const restore_search_open = self.recursive_search_active or
+        (old_open != null and old_open.?.search_incarnation != null);
+    if (restore_search_open) self.last_open_index = null;
     const file_menu_open = self.menu == .file;
     var old_selection_count: usize = 0;
     var selected_paths = std.StringHashMap(ViewItem).init(allocator);
@@ -688,6 +695,11 @@ pub fn rebuildView(self: *App) void {
             }
             if (old_click) |previous| {
                 if (sameEntry(previous.*, item)) self.last_click_index = i;
+            }
+            if (restore_search_open) {
+                if (old_open) |previous| {
+                    if (sameEntry(previous.*, item)) self.last_open_index = i;
+                }
             }
             if (file_menu_open and item.selected) {
                 new_selection_count += 1;
