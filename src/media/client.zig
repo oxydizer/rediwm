@@ -1062,15 +1062,24 @@ test "owner discovery requests complete through event loop transport" {
     try std.testing.expectEqual(@as(isize, @intCast(bytes.len)), c.write(fds[1], bytes.ptr, bytes.len));
     try loop.dispatch(100);
     try std.testing.expectEqual(@as(usize, 1), client.registry.count);
-    try std.testing.expectEqual(@as(usize, 1), connection.pending.items.len);
-    connection.pending.items[0].deadline = 0;
-    try connection.armTimer();
+    // Discovery schedules both root identity and player GetAll requests.
+    try std.testing.expectEqual(@as(usize, 2), connection.pending.items.len);
+    var identity_requests: usize = 0;
+    var player_requests: usize = 0;
+    for (&client.pending_snapshots) |*slot| {
+        if (slot.client == null) continue;
+        if (slot.identity) identity_requests += 1 else player_requests += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 1), identity_requests);
+    try std.testing.expectEqual(@as(usize, 1), player_requests);
     for (0..10) |_| {
         if (connection.pending.items.len == 0) break;
+        for (connection.pending.items) |*pending| pending.deadline = 0;
+        try connection.armTimer();
         try loop.dispatch(100);
     }
     try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
-    try std.testing.expect(client.pending_snapshots[0].client == null);
+    for (&client.pending_snapshots) |*slot| try std.testing.expect(slot.client == null);
     try std.testing.expect(client.pending_owners[0].client == null);
 
     try client.queueOwner(player_prefix ++ "timeout");
