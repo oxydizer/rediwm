@@ -445,6 +445,41 @@ pub fn main(init: std.process.Init) !void {
         if (client.playerRegistry().selected != null) return error.StaleSelectionAfterDisconnect;
     }
 
+    // Exercise a replacement transport, not just a replacement player.
+    const Lifecycle = @import("media/lifecycle.zig").Lifecycle;
+    const addresses = environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return error.NoSessionBus;
+    const lifecycle = try Lifecycle.create(allocator, loop, addresses, null, null);
+    defer lifecycle.destroy();
+    lifecycle.delay_ms = 8000;
+    for (0..100) |_| {
+        if (lifecycle.active() != null) break;
+        try loop.dispatch(50);
+    }
+    const empty = lifecycle.active() orelse return error.LifecycleStartupTimeout;
+    if (empty.registry.count != 0 or lifecycle.delay_ms != 250) return error.EmptyRegistryBackoff;
+    const service = try C.openSession(allocator, loop, environ);
+    defer service.destroy();
+    var live_fixture: Fixture = .{};
+    try live_fixture.install(service);
+    _ = try service.hello(&live_fixture, Fixture.hello);
+    try waitFixture(loop, &live_fixture);
+    try waitCount(loop, empty, 1);
+    const previous = empty.registry.entries[0].state.token;
+    empty.connection.close();
+    if (lifecycle.active() != null) return error.DisconnectedClientActive;
+    for (0..100) |_| {
+        if (lifecycle.active() != null) break;
+        try loop.dispatch(50);
+    }
+    const recovered = lifecycle.active() orelse return error.ReconnectTimeout;
+    try waitCount(loop, recovered, 1);
+    if (recovered.registry.entries[0].state.token <= previous or recovered.registry.find(previous) != null)
+        return error.ReusedLifecycleToken;
+    recovered.connection.close();
+    if (lifecycle.active() != null) return error.DisconnectedClientActive;
+    // Deferred destroy cancels the scheduled retry before the loop runs again.
+    std.debug.print("PASS: lifecycle reconnect, empty readiness and token continuity\n", .{});
+
     std.debug.print("PASS: private bus registry capacity and excluded player recovery\n", .{});
     std.debug.print("PASS: private bus discovery, owner epochs, snapshots, signals, invalidation and coalesced refresh\n", .{});
 }
