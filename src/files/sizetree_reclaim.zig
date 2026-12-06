@@ -50,7 +50,7 @@ pub fn shrinkMap(a: Allocator, map: anytype, floor: usize) !void {
 pub fn sharedOversized(svc: *const Service) bool {
     const live = svc.liveNodeCount();
     const paths = svc.paths.count();
-    return (svc.reclaim_cursors == 0 and oversized(svc.nodes.capacity, live, shared_floor)) or
+    return (svc.reclaim_cursors == 0 and svc.retired_roots == 0 and oversized(svc.nodes.capacity, live, shared_floor)) or
         oversized(svc.by_key.capacity(), live, shared_floor) or
         oversized(svc.inactive_roots.capacity, svc.nodes.items.len, shared_floor) or
         oversized(svc.paths.capacity(), paths, shared_floor) or
@@ -130,7 +130,7 @@ pub fn pass(svc: *Service) !void {
     // Limit each turn to one shared replacement. These operations can hold
     // the mutex longer than the normal scan and request bookkeeping.
     // Cursor slot IDs must stay stable across reclamation steps.
-    if (svc.reclaim_cursors == 0 and oversized(svc.nodes.capacity, live, shared_floor))
+    if (svc.reclaim_cursors == 0 and svc.retired_roots == 0 and oversized(svc.nodes.capacity, live, shared_floor))
         return compactNodes(svc);
     if (oversized(svc.by_key.capacity(), live, shared_floor)) return shrinkMap(a, &svc.by_key, shared_floor);
     if (oversized(svc.inactive_roots.capacity, svc.nodes.items.len, shared_floor))
@@ -160,7 +160,7 @@ fn remap(ids: []const Id, id: Id) Id {
 }
 
 fn compactNodes(svc: *Service) !void {
-    std.debug.assert(svc.reclaim_cursors == 0);
+    std.debug.assert(svc.reclaim_cursors == 0 and svc.retired_roots == 0);
     const a = svc.allocator;
     const capacity = target(svc.liveNodeCount(), shared_floor);
     const ids = try a.alloc(Id, if (capacity == 0) 0 else svc.nodes.items.len);

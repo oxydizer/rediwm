@@ -222,6 +222,8 @@ pub const Service = struct {
     /// Active reclaim cursors retain physical slot IDs. Compaction must
     /// wait until the final cursor completes.
     reclaim_cursors: usize = 0,
+    pending_removed: Id = no_id,
+    pending_cursor: ?ReclaimCursor = null,
     retired_roots: usize = 0,
     /// Changes whenever a total or status may have changed.
     generation: std.atomic.Value(u64) = .init(0),
@@ -290,6 +292,8 @@ pub const Service = struct {
     pub fn destroy(self: *Service) void {
         self.requestStop();
         for (self.threads) |thread| thread.join();
+        // Workers have joined. Drain service-owned retirement before freeing storage.
+        while (!self.advanceRemoved(std.math.maxInt(usize))) {}
         const a = self.allocator;
         a.free(self.threads);
         for (self.nodes.items) |*node| if (node.live) {
@@ -503,7 +507,7 @@ pub const Service = struct {
     pub fn busy(self: *Service) bool {
         self.lockAt(@src());
         defer self.unlock();
-        if (self.working > 0) return true;
+        if (self.working > 0 or self.hasPendingRemoval()) return true;
         return resolution.hasReady(self) or self.queued_count > 0;
     }
 
@@ -697,6 +701,32 @@ pub const Service = struct {
             return false;
         }
     };
+
+    /// Transfer a detached root to service ownership without allocation.
+    pub fn queueRemoved(self: *Service, root: Id) void {
+        self.retireRoot(root);
+        self.nodes.items[root].child_index = @intCast(self.pending_removed);
+        self.pending_removed = root;
+    }
+
+    pub fn hasPendingRemoval(self: *const Service) bool {
+        return self.pending_removed != no_id or self.pending_cursor != null;
+    }
+
+    /// Process at most one cursor slice. Physical slots remain charged to
+    /// live_nodes until they are actually freed.
+    pub fn advanceRemoved(self: *Service, budget: usize) bool {
+        if (self.pending_cursor == null) {
+            if (self.pending_removed == no_id) return true;
+            const root = self.pending_removed;
+            self.pending_removed = @intCast(self.nodes.items[root].child_index);
+            self.pending_cursor = ReclaimCursor.init(self, root, .removed);
+        }
+        if (self.pending_cursor) |*cursor| {
+            if (cursor.advance(self, budget)) self.pending_cursor = null;
+        }
+        return !self.hasPendingRemoval();
+    }
 
     pub fn freeSubtree(self: *Service, root: Id, reason: Removal) void {
         var cursor = ReclaimCursor.init(self, root, reason);

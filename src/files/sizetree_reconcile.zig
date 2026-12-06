@@ -156,8 +156,9 @@ pub const Plan = struct {
         while (self.removed != no_id) {
             const root = self.removed;
             self.removed = @intCast(svc.nodes.items[root].child_index);
-            svc.freeSubtree(root, .removed);
+            svc.queueRemoved(root);
         }
+        while (!svc.advanceRemoved(std.math.maxInt(usize))) {}
     }
 
     pub fn commit(self: *Plan, svc: *Service, id: Id, own: i64, unreadable: bool) void {

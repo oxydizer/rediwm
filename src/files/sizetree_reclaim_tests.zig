@@ -464,3 +464,37 @@ test "sizetree scheduler budget distinguishes stale queue from idle" {
     try equal(survivor, selected.?.work.scan.ref.id);
     while (!cursor.advance(svc, 2)) {}
 }
+
+test "sizetree service owns pending removal and charges physical slots until freed" {
+    const svc = try Service.create(std.testing.allocator, 0, auto);
+    defer svc.destroy();
+    const first = try svc.newNode(key(1), "/first", .background);
+    const member = try svc.newNode(key(2), "member", .background);
+    try svc.attach(first, member);
+    const second = try svc.newNode(key(3), "/second", .background);
+    svc.queueRemoved(first);
+    svc.queueRemoved(second);
+    try expect(svc.hasPendingRemoval());
+    try equal(@as(usize, 3), svc.liveNodeCount());
+    try equal(@as(?Id, null), svc.findNode(key(2)));
+    try expect(!svc.advanceRemoved(1));
+    try equal(@as(usize, 2), svc.liveNodeCount());
+    try expect(!svc.advanceRemoved(1));
+    try equal(@as(usize, 2), svc.liveNodeCount());
+    // Leave an active cursor for destroy; the testing allocator checks leaks.
+    try expect(svc.pending_cursor != null);
+}
+
+test "sizetree service shutdown drains queued and active retirement" {
+    const svc = try Service.create(std.testing.allocator, 0, auto);
+    defer svc.destroy();
+    const first = try svc.newNode(key(1), "/first", .background);
+    const second = try svc.newNode(key(2), "/second", .background);
+    const member = try svc.newNode(key(3), "member", .background);
+    try svc.attach(second, member);
+    svc.queueRemoved(first);
+    svc.queueRemoved(second);
+    try expect(!svc.advanceRemoved(1));
+    try expect(svc.pending_cursor != null);
+    try equal(first, svc.pending_removed);
+}
