@@ -129,6 +129,18 @@ pub fn prepare(
             null;
         defer if (resolved_source) |path| allocator.free(path);
         const source_path = resolved_source orelse source.path;
+        if (source.expected_incarnation) |expected| {
+            const planned_z = try allocator.dupeSentinel(u8, source_path, 0);
+            defer allocator.free(planned_z);
+            const observed = @import("io_discovery.zig").inspectStatAt(c.AT_FDCWD, planned_z) orelse
+                return error.StaleTransferSource;
+            if (!matchesIncarnation(expected, observed) or
+                observed.device_id != @as(u64, @intCast(source_stat.st_dev)) or
+                observed.inode_id != @as(u64, @intCast(source_stat.st_ino)) or
+                observed.ctime_sec != source_stat.st_ctim.tv_sec or
+                observed.ctime_nsec != source_stat.st_ctim.tv_nsec)
+                return error.StaleTransferSource;
+        }
         if (kind == .directory and ops_mod.isDescendantOrSame(source_path, resolved_destination))
             return error.TransferDestinationInsideSource;
 
@@ -265,4 +277,56 @@ fn landsOnSource(allocator: std.mem.Allocator, destination: []const u8, name: []
 fn validAbsolutePath(path: []const u8) bool {
     return path.len != 0 and std.fs.path.isAbsolute(path) and
         std.mem.indexOfScalar(u8, path, 0) == null;
+}
+
+fn matchesIncarnation(expected: @import("app_model.zig").SearchIncarnation, observed: @import("io_discovery.zig").EntryStat) bool {
+    return expected.device == observed.device_id and
+        expected.inode == observed.inode_id and
+        expected.birthtime_valid == observed.birthtime_valid and
+        expected.seconds == (if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec) and
+        expected.nanoseconds == (if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec);
+}
+
+test "retained clipboard identity rejects entire transfer after source replacement" {
+    const allocator = std.testing.allocator;
+    const buffer = "/tmp/rediwm_clipboard_fence_XXXXXX".*;
+    var terminated: [buffer.len:0]u8 = undefined;
+    @memcpy(terminated[0..buffer.len], &buffer);
+    terminated[buffer.len] = 0;
+    const root = std.mem.span(c.mkdtemp(&terminated) orelse return error.MkdtempFailed);
+    defer _ = c.rmdir(root);
+    const first = try std.fmt.allocPrintSentinel(allocator, "{s}/first", .{root}, 0);
+    defer allocator.free(first);
+    defer _ = c.unlink(first);
+    const second = try std.fmt.allocPrintSentinel(allocator, "{s}/second", .{root}, 0);
+    defer allocator.free(second);
+    defer _ = c.unlink(second);
+    const old = try std.fmt.allocPrintSentinel(allocator, "{s}/old", .{root}, 0);
+    defer allocator.free(old);
+    defer _ = c.unlink(old);
+    for ([_][:0]const u8{ first, second }) |path| {
+        const fd = c.open(path, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+        if (fd < 0) return error.FileCreateFailed;
+        _ = c.close(fd);
+    }
+    const payload = try io_service.OwnedPayload.createTransfer(allocator, .copy, root, &.{ first, second });
+    defer payload.deinit();
+    for (payload.data.transfer.sources, [_][:0]const u8{ first, second }) |*source, path| {
+        const observed = @import("io_discovery.zig").inspectStatAt(c.AT_FDCWD, path) orelse return error.StatFailed;
+        source.expected_incarnation = .{
+            .device = observed.device_id,
+            .inode = observed.inode_id,
+            .birthtime_valid = observed.birthtime_valid,
+            .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+            .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+        };
+    }
+    var plan = try prepare(allocator, &payload.data.transfer);
+    defer plan.deinit();
+    try std.testing.expectEqual(@as(usize, 2), plan.sources.items.len);
+    if (c.rename(second, old) != 0) return error.RenameFailed;
+    const fd = c.open(second, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+    if (fd < 0) return error.FileCreateFailed;
+    _ = c.close(fd);
+    try std.testing.expectError(error.StaleTransferSource, prepare(allocator, &payload.data.transfer));
 }
