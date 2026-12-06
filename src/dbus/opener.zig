@@ -88,3 +88,68 @@ test "failed submission and cancellation release owned address storage" {
 test {
     _ = @import("auth_driver.zig");
 }
+
+test "ordered fallback adopts authenticated socket and cancellation is silent" {
+    const c = std.posix.system;
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const listener = c.socket(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0);
+    if (listener < 0) return error.SocketFailed;
+    defer _ = c.close(listener);
+    // Linux autobind assigns a unique abstract address.
+    var socket: std.posix.sockaddr.un = .{ .family = std.posix.AF.UNIX, .path = @splat(0) };
+    if (c.bind(listener, @ptrCast(&socket), @offsetOf(std.posix.sockaddr.un, "path")) != 0) return error.BindFailed;
+    var len: std.posix.socklen_t = @sizeOf(@TypeOf(socket));
+    if (c.getsockname(listener, @ptrCast(&socket), &len) != 0) return error.AddressFailed;
+    if (c.listen(listener, 4) != 0) return error.ListenFailed;
+    const name = socket.path[1..len - @offsetOf(std.posix.sockaddr.un, "path")];
+    const addresses = try std.fmt.allocPrint(std.testing.allocator, "unix:path=/dev/null/not-a-socket;unix:abstract={s}", .{name});
+    defer std.testing.allocator.free(addresses);
+    const Fixture = struct {
+        count: usize = 0,
+        connection: ?*Connection = null,
+        failure: ?anyerror = null,
+        fn complete(context: ?*anyopaque, result: anyerror!*Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.count += 1;
+            if (result) |conn| self.connection = conn else |err| self.failure = err;
+        }
+    };
+    var fixture: Fixture = .{};
+    defer if (fixture.connection) |conn| conn.destroy();
+    var opener: Opener = .{};
+    defer opener.cancel();
+    try opener.start(std.testing.allocator, loop, addresses, false, &fixture, Fixture.complete);
+    const peer = c.accept(listener, null, null);
+    if (peer < 0) return error.AcceptFailed;
+    defer _ = c.close(peer);
+    try loop.dispatch(0);
+    var buf: [128]u8 = undefined;
+    const n = c.recv(peer, &buf, buf.len, std.posix.MSG.DONTWAIT);
+    try std.testing.expect(n > 0);
+    try std.testing.expect(std.mem.startsWith(u8, buf[0..@intCast(n)], "\x00AUTH EXTERNAL "));
+    const reply = "OK 0123456789abcdef0123456789abcdef\r\n";
+    try std.testing.expectEqual(@as(isize, reply.len), c.write(peer, reply.ptr, reply.len));
+    for (0..4) |_| {
+        if (fixture.count != 0) break;
+        try loop.dispatch(0);
+    }
+    try std.testing.expectEqual(@as(usize, 1), fixture.count);
+    try std.testing.expect(fixture.failure == null);
+    const conn = fixture.connection orelse return error.NoConnection;
+    try std.testing.expect(!conn.closed and !conn.hello_sent);
+    try std.testing.expect(opener.addresses == null and opener.driver.fd == -1);
+    const begin_len = c.recv(peer, &buf, buf.len, std.posix.MSG.DONTWAIT);
+    try std.testing.expect(begin_len > 0);
+    try std.testing.expectEqualStrings("BEGIN\r\n", buf[0..@intCast(begin_len)]);
+    try opener.start(std.testing.allocator, loop, addresses, false, &fixture, Fixture.complete);
+    const cancelled_peer = c.accept(listener, null, null);
+    if (cancelled_peer < 0) return error.AcceptFailed;
+    defer _ = c.close(cancelled_peer);
+    opener.cancel();
+    try loop.dispatch(0);
+    try std.testing.expectEqual(@as(usize, 1), fixture.count);
+    try std.testing.expectEqual(@as(isize, 0), c.recv(cancelled_peer, &buf, buf.len, std.posix.MSG.DONTWAIT));
+    try std.testing.expect(!conn.closed);
+}
