@@ -45,12 +45,15 @@ pub const Landed = struct { path: []u8, place: grid.Cell };
 const start_timeout_ms = 5000;
 /// Not started twice in this window: a Files that failed once fails again.
 const restart_after_ms = 15000;
+const write_timeout_ms = 2000;
+const max_reply_bytes = 4 * 1024 * 1024;
 
 /// A submitted request, until its job ends.
 const Job = struct {
     request_id: u64,
     /// 0 until the answer to `SubmitJob` arrives.
     job_id: u64 = 0,
+    submit_sent: bool = false,
     tracked_drop: bool = false,
     source_count: usize = 0,
     /// Owned; empty when the request had no `places`.
@@ -236,7 +239,7 @@ pub const Transfers = struct {
         if (connectSocket(path)) |fd| {
             self.fd = fd;
             self.starting_until = 0;
-            self.write("{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\",\"params\":{\"scope\":\"own\"}}\n");
+            if (!self.write("{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\",\"params\":{\"scope\":\"own\"}}\n")) self.lost();
             return;
         }
         const now = nowMs();
@@ -292,49 +295,74 @@ pub const Transfers = struct {
                 job.deinit();
                 continue;
             };
-            self.write(line);
-            if (self.fd < 0) return;
+            if (!self.write(line)) return self.lost();
+            self.jobs.items[self.jobs.items.len - 1].submit_sent = true;
         }
     }
 
-    fn write(self: *Transfers, bytes: []const u8) void {
+    /// A submit can be admitted only after its final newline is sent.
+    fn write(self: *Transfers, bytes: []const u8) bool {
+        const deadline = nowMs() + write_timeout_ms;
         var sent: usize = 0;
-        while (sent < bytes.len) {
+        while (sent < bytes.len and !self.stop.load(.acquire)) {
+            if (nowMs() >= deadline) return false;
             const wrote = c.send(self.fd, bytes[sent..].ptr, bytes.len - sent, c.MSG_NOSIGNAL);
-            if (wrote <= 0) {
-                if (wrote < 0 and std.c._errno().* == c.EAGAIN) {
+            if (wrote < 0) {
+                const err = std.c._errno().*;
+                if (err == c.EINTR) continue;
+                if (err == c.EAGAIN) {
+                    const remaining = deadline - nowMs();
+                    if (remaining <= 0) return false;
                     var poll_fd = c.struct_pollfd{ .fd = self.fd, .events = c.POLLOUT, .revents = 0 };
-                    if (c.poll(&poll_fd, 1, 2000) > 0) continue;
+                    const ready = c.poll(&poll_fd, 1, @intCast(remaining));
+                    if (ready > 0 or (ready < 0 and std.c._errno().* == c.EINTR)) continue;
                 }
-                return self.lost();
+                return false;
             }
+            if (wrote == 0) return false;
             sent += @intCast(wrote);
         }
+        return sent == bytes.len;
     }
 
     fn receive(self: *Transfers) void {
         var buf: [16384]u8 = undefined;
-        var disconnected = false;
-        while (true) {
-            const got = c.recv(self.fd, &buf, buf.len, c.MSG_DONTWAIT);
-            if (got == 0) {
-                disconnected = true;
-                break;
-            }
+        // Yield to the worker loop between batches of ready socket data.
+        var remaining: usize = max_reply_bytes;
+        while (remaining > 0 and !self.stop.load(.acquire)) {
+            const got = c.recv(self.fd, &buf, @min(buf.len, remaining), c.MSG_DONTWAIT);
+            if (got == 0) return self.lost();
             if (got < 0) {
-                if (std.c._errno().* == c.EAGAIN) break;
+                const err = std.c._errno().*;
+                if (err == c.EAGAIN) return;
+                if (err == c.EINTR) continue;
                 return self.lost();
             }
-            self.input.appendSlice(a, buf[0..@intCast(got)]) catch return self.lost();
-            // A Files answer is never this long: it is not one.
-            if (self.input.items.len > 4 * 1024 * 1024) return self.lost();
+            const count: usize = @intCast(got);
+            remaining -= count;
+            if (!self.receiveBytes(buf[0..count])) return self.lost();
         }
-        while (std.mem.indexOfScalar(u8, self.input.items, '\n')) |end| {
-            self.handleLine(self.input.items[0..end]);
-            self.input.replaceRangeAssumeCapacity(0, end + 1, &.{});
-            if (self.fd < 0) return;
+    }
+
+    fn receiveBytes(self: *Transfers, bytes: []const u8) bool {
+        var offset: usize = 0;
+        while (offset < bytes.len) {
+            const newline = std.mem.indexOfScalarPos(u8, bytes, offset, '\n');
+            const end = newline orelse bytes.len;
+            const part = bytes[offset..end];
+            if (part.len > max_reply_bytes - self.input.items.len) return false;
+            if (newline != null and self.input.items.len == 0) {
+                self.handleLine(part);
+            } else {
+                self.input.appendSlice(a, part) catch return false;
+                if (newline != null) {
+                    self.handleLine(self.input.items);
+                    self.input.clearRetainingCapacity();
+                }
+            }
+            offset = end + 1;
         }
-        if (disconnected) self.lost();
+        return true;
     }
 
     fn handleLine(self: *Transfers, line: []const u8) void {
@@ -348,16 +376,31 @@ pub const Transfers = struct {
         if (object.get("id")) |id_value| if (id_value == .string and id_value.string.len > 1 and id_value.string[0] == 'r') {
             const request_id = std.fmt.parseInt(u64, id_value.string[1..], 10) catch return;
             const index = self.jobIndex(.request, request_id) orelse return;
-            if (object.get("result")) |result| if (result == .object) if (result.object.get("job_id")) |job_id| if (job_id == .integer and job_id.integer > 0) {
-                self.jobs.items[index].job_id = @intCast(job_id.integer);
-                return;
-            };
-            self.notice("Could not change {s}: {s}", .{ self.jobs.items[index].label(), errorMessage(object) });
-            const rejected = self.jobs.orderedRemove(index);
-            self.completeDrop(rejected.tracked_drop, false);
-            rejected.deinit();
+            const job = &self.jobs.items[index];
+            switch (submitReply(object, job.job_id)) {
+                .accepted => |job_id| {
+                    if (self.jobIndex(.job, job_id)) |other| {
+                        if (other != index) {
+                            self.finishUnobserved(self.jobs.orderedRemove(index));
+                            return;
+                        }
+                    }
+                    job.job_id = job_id;
+                },
+                .rejected => |message| {
+                    const rejected = self.jobs.orderedRemove(index);
+                    defer rejected.deinit();
+                    self.notice("Could not change {s}: {s}", .{ rejected.label(), message });
+                    self.completeDrop(rejected.tracked_drop, false);
+                },
+                .unknown => self.finishUnobserved(self.jobs.orderedRemove(index)),
+            }
             return;
         };
+        if (!versionOne(object)) return;
+        const event = object.get("event") orelse return;
+        if (event != .string or
+            (!std.mem.eql(u8, event.string, "snapshot") and !std.mem.eql(u8, event.string, "jobs"))) return;
         const jobs = object.get("jobs") orelse return;
         if (jobs != .array) return;
         for (jobs.array.items) |job| if (job == .object) self.jobChanged(job.object);
@@ -373,13 +416,14 @@ pub const Transfers = struct {
         if (!ended) return;
         const entry = self.jobs.orderedRemove(index);
         defer entry.deinit();
-        const success = std.mem.eql(u8, state, "completed") and
-            allResultsDone(job.get("results"), entry.source_count);
+        const completed = std.mem.eql(u8, state, "completed");
+        const success = completed and allResultsDone(job.get("results"), entry.source_count);
+        if (entry.tracked_drop and completed and !success) {
+            self.notice("{s}", .{unknown_outcome_notice});
+        } else if (!completed and (entry.tracked_drop or !std.mem.eql(u8, state, "cancelled"))) {
+            self.notice("Files did not complete the operation on {s}. Some items may have changed.", .{entry.label()});
+        }
         self.completeDrop(entry.tracked_drop, success);
-        if ((entry.tracked_drop and !success) or
-            std.mem.eql(u8, state, "failed") or
-            std.mem.eql(u8, state, "completed_with_errors"))
-            self.notice("Some items of {s} could not be changed", .{entry.label()});
         if (entry.targets.len == 0) return;
         const results = job.get("results") orelse return;
         if (results != .array) return;
@@ -410,12 +454,24 @@ pub const Transfers = struct {
         return null;
     }
 
-    /// The connection dropped: jobs already accepted carry on in Files.
+    fn finishUnobserved(self: *Transfers, job: Job) void {
+        defer job.deinit();
+        self.notice("{s}", .{if (job.submit_sent)
+            unknown_outcome_notice
+        else
+            "The file operation was not submitted to Files."});
+        self.completeDrop(job.tracked_drop, false);
+    }
+
+    /// Files can continue jobs it accepted before the connection closed.
     fn lost(self: *Transfers) void {
         self.closeConnection();
+        // Report an unknown outcome last so an incomplete write cannot hide it.
         for (self.jobs.items) |job| {
-            self.completeDrop(job.tracked_drop, false);
-            job.deinit();
+            if (!job.submit_sent) self.finishUnobserved(job);
+        }
+        for (self.jobs.items) |job| {
+            if (job.submit_sent) self.finishUnobserved(job);
         }
         self.jobs.clearRetainingCapacity();
     }
@@ -453,12 +509,36 @@ fn allResultsDone(value: ?std.json.Value, count: usize) bool {
     return true;
 }
 
-/// The `message` of an answer's `error`, or "".
-fn errorMessage(object: std.json.ObjectMap) []const u8 {
-    const err = object.get("error") orelse return "";
-    if (err != .object) return "";
-    const message = err.object.get("message") orelse return "";
-    return if (message == .string) message.string else "";
+const unknown_outcome_notice = "Files could not confirm the transfer result. Some items may have changed.";
+
+fn versionOne(object: std.json.ObjectMap) bool {
+    const version = object.get("version") orelse return false;
+    return version == .integer and version.integer == 1;
+}
+
+const SubmitReply = union(enum) {
+    accepted: u64,
+    rejected: []const u8,
+    unknown,
+};
+
+fn submitReply(object: std.json.ObjectMap, bound_job: u64) SubmitReply {
+    if (!versionOne(object)) return .unknown;
+    const refusal = object.get("error");
+    if (object.get("result")) |result| {
+        if (refusal != null or result != .object) return .unknown;
+        const job_id = result.object.get("job_id") orelse return .unknown;
+        if (job_id != .integer or job_id.integer <= 0) return .unknown;
+        const id: u64 = @intCast(job_id.integer);
+        if (bound_job != 0 and bound_job != id) return .unknown;
+        return .{ .accepted = id };
+    }
+    const err = refusal orelse return .unknown;
+    if (bound_job != 0 or err != .object) return .unknown;
+    const code = err.object.get("code") orelse return .unknown;
+    const message = err.object.get("message") orelse return .unknown;
+    if (code != .string or code.string.len == 0 or message != .string) return .unknown;
+    return .{ .rejected = message.string };
 }
 
 /// `$XDG_RUNTIME_DIR/files-io-<hash of WAYLAND_DISPLAY>.sock`, as Files
@@ -564,4 +644,78 @@ test "desktop transfers: each result lands at its own source's cell" {
     try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 1 }, job.placeFor(null, 0).?);
     try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 2 }, job.placeFor("/elsewhere/B", 1).?);
     try std.testing.expect(job.placeFor(null, 2) == null);
+}
+
+test "desktop transfers: fragmented completion survives connection loss" {
+    var worker: Worker = undefined;
+    worker.wake_main = -1;
+    worker.drop_done = .init(false);
+    worker.drop_success = .init(false);
+    var transfers: Transfers = undefined;
+    try transfers.init(&worker);
+    defer transfers.deinit();
+
+    try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = true, .tracked_drop = true, .source_count = 1 });
+    try std.testing.expect(transfers.receiveBytes("{\"version\":1,\"id\":\"r7\",\"result\":"));
+    try std.testing.expect(!worker.drop_done.load(.acquire));
+    try std.testing.expect(transfers.receiveBytes(
+        "{\"job_id\":18}}\n" ++
+            "{\"version\":1,\"event\":\"jobs\",\"jobs\":[{\"id\":18,\"state\":\"completed\",\"results\":[{\"status\":\"done\"}]}]}\n",
+    ));
+    transfers.lost();
+    try std.testing.expect(worker.drop_done.load(.acquire));
+    try std.testing.expect(worker.drop_success.load(.acquire));
+    var notice_buffer: [256]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), transfers.takeNotice(&notice_buffer));
+}
+
+test "desktop transfers: disconnect distinguishes incomplete submit from unknown outcome" {
+    var worker: Worker = undefined;
+    worker.wake_main = -1;
+    worker.drop_done = .init(false);
+    worker.drop_success = .init(false);
+    var transfers: Transfers = undefined;
+    try transfers.init(&worker);
+    defer transfers.deinit();
+
+    for ([_]bool{ false, true }) |sent| {
+        worker.drop_done.store(false, .release);
+        try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = sent, .tracked_drop = true });
+        transfers.lost();
+        try std.testing.expect(worker.drop_done.load(.acquire));
+        try std.testing.expect(!worker.drop_success.load(.acquire));
+        try std.testing.expectEqual(@as(usize, 0), transfers.jobs.items.len);
+        var notice_buffer: [256]u8 = undefined;
+        const len = transfers.takeNotice(&notice_buffer);
+        try std.testing.expectEqualStrings(
+            if (sent) unknown_outcome_notice else "The file operation was not submitted to Files.",
+            notice_buffer[0..len],
+        );
+    }
+}
+
+test "desktop transfers: conflicting acknowledgment cannot rebind a job" {
+    var worker: Worker = undefined;
+    worker.wake_main = -1;
+    worker.drop_done = .init(false);
+    worker.drop_success = .init(false);
+    var transfers: Transfers = undefined;
+    try transfers.init(&worker);
+    defer transfers.deinit();
+
+    try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = true, .tracked_drop = true });
+    const ack = "{\"version\":1,\"id\":\"r7\",\"result\":{\"job_id\":18}}";
+    transfers.handleLine(ack);
+    transfers.handleLine(ack);
+    try std.testing.expectEqual(@as(u64, 18), transfers.jobs.items[0].job_id);
+    try std.testing.expect(!worker.drop_done.load(.acquire));
+
+    transfers.handleLine("{\"version\":1,\"id\":\"r7\",\"result\":{\"job_id\":19}}");
+    try std.testing.expect(worker.drop_done.load(.acquire));
+    try std.testing.expect(!worker.drop_success.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), transfers.jobs.items.len);
+
+    var notice_buffer: [256]u8 = undefined;
+    const len = transfers.takeNotice(&notice_buffer);
+    try std.testing.expectEqualStrings(unknown_outcome_notice, notice_buffer[0..len]);
 }
