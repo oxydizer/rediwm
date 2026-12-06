@@ -217,7 +217,7 @@ test "live socket fragmented auth, readiness and exactly-once ownership" {
     try std.testing.expect(std.mem.startsWith(u8, auth_buf[0..@intCast(auth_len)], "\x00AUTH EXTERNAL "));
     try std.testing.expectEqual(@as(usize, 0), fixture.completed);
     for (ok_reply) |byte| {
-        const written = c.write(pair[1], &byte, 1);
+        const written = c.write(pair[1], (&[_]u8{byte})[0..].ptr, 1);
         try std.testing.expectEqual(@as(isize, 1), written);
         try loop.dispatch(0);
     }
