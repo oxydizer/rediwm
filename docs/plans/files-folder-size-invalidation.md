@@ -169,3 +169,7 @@ The identity check alone is insufficient. The following accesses bypass the inod
 | Reuse and shutdown | Count pending reclamation against retained storage. Reuse a slot only after all links and owned storage are cleared. Drain remaining ownership when workers stop. |
 
 Keep move-before-remove ordering so a listed node moved out of the omitted tree stays visible. A root-based retirement check needs a measured depth bound or an index with bounded updates. A raw ancestor walk on every identity lookup could trade a periodic reclaim stall for repeated work on deep trees. The current walk still drains under the service mutex. An isolated trial that skipped resetting freed slot fields gave mixed timing results, so the full slot reset remains in place.
+
+The subtree walk now has a resumable cursor. Each descent or node retirement consumes one step, so reaching a leaf in a deep tree cannot exhaust a turn without charging work. Individual node cleanup can still touch multiple path bindings. Current callers drain the cursor before releasing the service mutex.
+
+The live-node budget now counts owned slots independently of the inode map. Cleanup removes an inode mapping only if it still points to the slot being freed. A deterministic test replaces that mapping between cursor steps under the service mutex and verifies that removal preserves the replacement and counts both slots until the old one is reclaimed. Compaction and consumer visibility between unlocked steps still need explicit handling.

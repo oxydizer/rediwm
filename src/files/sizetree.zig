@@ -202,6 +202,7 @@ pub const Service = struct {
     access_clock: u64 = 0,
 
     nodes: std.ArrayList(Node) = .empty,
+    live_nodes: usize = 0,
     free_head: Id = no_id,
     next_node_generation: u64 = 0,
     by_key: std.AutoHashMapUnmanaged(Key, Id) = .empty,
@@ -482,9 +483,9 @@ pub const Service = struct {
         return node.subtree_demand != 0;
     }
 
-    /// The inode index has exactly one entry per live node, including reused slots.
+    /// Count owned slots even if a newer node has superseded their index entry.
     pub fn liveNodeCount(self: *const Service) usize {
-        return self.by_key.count();
+        return self.live_nodes;
     }
 
     pub fn maintainBudget(self: *Service) void {
@@ -559,6 +560,7 @@ pub const Service = struct {
         self.next_node_generation += 1;
         node.* = .{ .gen = self.next_node_generation, .live = true, .key = key, .name = owned, .level = level, .self_pending = true, .pending = 1 };
         self.by_key.putAssumeCapacity(key, id);
+        self.live_nodes += 1;
         return id;
     }
 
@@ -630,24 +632,39 @@ pub const Service = struct {
 
     pub const Removal = enum { removed, evicted };
 
-    /// Frees a detached subtree. A worker reading one of its directories
-    /// finds the node gone (its generation changed) and drops the result.
-    pub fn freeSubtree(self: *Service, root: Id, reason: Removal) void {
-        std.debug.assert(self.nodes.items[root].parent == no_id);
-        eviction.remove(self, root);
-        var id = root;
-        while (id != no_id) {
-            const node = &self.nodes.items[id];
-            // Consume each child link on the way down, then free the node
-            // and follow its parent link once all its children are gone.
-            if (node.children.pop()) |child| {
-                id = child;
-                continue;
-            }
-            const parent = node.parent;
-            self.freeOne(id, reason);
-            id = parent;
+    /// The service mutex must stay held from initialization through the last
+    /// step. Unvisited nodes still have reachable identities and bindings.
+    pub const ReclaimCursor = struct {
+        node: Id,
+        reason: Removal,
+
+        pub fn init(svc: *Service, root: Id, reason: Removal) ReclaimCursor {
+            std.debug.assert(svc.nodes.items[root].parent == no_id);
+            eviction.remove(svc, root);
+            return .{ .node = root, .reason = reason };
         }
+
+        /// Charge both descents and retirements, so a deep chain cannot use
+        /// the whole turn reaching its first leaf.
+        pub fn advance(self: *ReclaimCursor, svc: *Service, budget: usize) bool {
+            var remaining = budget;
+            while (remaining != 0 and self.node != no_id) : (remaining -= 1) {
+                const id = self.node;
+                const node = &svc.nodes.items[id];
+                if (node.children.pop()) |child| {
+                    self.node = child;
+                } else {
+                    self.node = node.parent;
+                    svc.freeOne(id, self.reason);
+                }
+            }
+            return self.node == no_id;
+        }
+    };
+
+    pub fn freeSubtree(self: *Service, root: Id, reason: Removal) void {
+        var cursor = ReclaimCursor.init(self, root, reason);
+        while (!cursor.advance(self, std.math.maxInt(usize))) {}
     }
 
     fn freeOne(self: *Service, id: Id, reason: Removal) void {
@@ -656,11 +673,14 @@ pub const Service = struct {
         self.unqueue(id);
         reclaim.unlinkChildren(self, id);
         demand.invalidate(self, id, reason);
-        _ = self.by_key.remove(node.key);
+        if (self.by_key.getEntry(node.key)) |entry| {
+            if (entry.value_ptr.* == id) self.by_key.removeByPtr(entry.key_ptr);
+        }
         self.allocator.free(node.name);
         node.children.deinit(self.allocator);
         node.* = .{ .parent = self.free_head };
         self.free_head = id;
+        self.live_nodes -= 1;
     }
 
     pub const unqueue = schedule.unqueue;

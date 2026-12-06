@@ -182,6 +182,34 @@ test "sizetree deletes every detached descendant without allocating" {
     try std.testing.expectEqual(@as(usize, 0), surviving.children.items.len);
 }
 
+test "sizetree bounded reclaim preserves a replacement inode mapping" {
+    const svc = try Service.create(std.testing.allocator, 0, testAutoPolicy);
+    defer svc.destroy();
+    svc.lock();
+    defer svc.unlock();
+
+    const inode: tree.Key = .{ .dev = 1, .ino = 1 };
+    const old = try svc.newNode(inode, "/old", .visible);
+    const leaf = try svc.newNode(.{ .dev = 1, .ino = 2 }, "leaf", .visible);
+    try svc.attach(old, leaf);
+    const old_ref = svc.refOf(old);
+    const leaf_ref = svc.refOf(leaf);
+    var cursor = Service.ReclaimCursor.init(svc, old, .removed);
+    try std.testing.expect(!cursor.advance(svc, 0));
+    try std.testing.expect(!cursor.advance(svc, 1));
+    try std.testing.expect(svc.nodes.items[leaf].live);
+    try std.testing.expect(!cursor.advance(svc, 1));
+    try std.testing.expect(svc.liveId(leaf_ref) == null);
+
+    // Simulate a replacement index entry while the old slot is still owned.
+    const replacement = try svc.newNode(inode, "/replacement", .visible);
+    try std.testing.expectEqual(@as(usize, 2), svc.liveNodeCount());
+    try std.testing.expect(cursor.advance(svc, 1));
+    try std.testing.expect(svc.liveId(old_ref) == null);
+    try std.testing.expectEqual(@as(?tree.Id, replacement), svc.findNode(inode));
+    try std.testing.expectEqual(@as(usize, 1), svc.liveNodeCount());
+}
+
 test "sizetree deletes a deep chain without allocating" {
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
     const svc = try Service.create(failing.allocator(), 0, testAutoPolicy);
