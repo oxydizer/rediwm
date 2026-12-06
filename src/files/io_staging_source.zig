@@ -77,7 +77,9 @@ pub fn inspect(
 
     while (remaining.next()) |component| {
         const end = remaining.index;
-        const candidate_root = if (candidate) |managed| end == managed.root.len else false;
+        // A signed candidate is identified by the original lexical path,
+        // not by indices into the buffer rewritten during symlink expansion.
+        const candidate_root = if (candidate) |managed| end == managed.root.len and symlinks == 0 else false;
         const leaf = end == remaining.buffer.len;
         var name_buffer: [std.fs.max_path_bytes]u8 = undefined;
         const name = try std.fmt.bufPrintSentinel(&name_buffer, "{s}", .{component}, 0);
@@ -113,7 +115,10 @@ pub fn inspect(
 
             var expanded: [std.fs.max_path_bytes]u8 = undefined;
             const suffix = remaining.buffer[end..];
-            const work = try std.fmt.bufPrint(&expanded, "{s}{s}", .{ link, suffix });
+            const work = if (suffix.len == 0 or suffix[0] == '/')
+                try std.fmt.bufPrint(&expanded, "{s}{s}", .{ link, suffix })
+            else
+                try std.fmt.bufPrint(&expanded, "{s}/{s}", .{ link, suffix });
             @memcpy(pending[0..work.len], work);
             remaining = std.mem.tokenizeScalar(u8, pending[0..work.len], '/');
             if (link[0] == '/') {
@@ -184,6 +189,17 @@ test "source inspection recognizes directory aliases and preserves a selected sy
     var invalid_buf: [512]u8 = undefined;
     const invalid = try std.fmt.bufPrint(&invalid_buf, "{s}/child", .{file});
     try std.testing.expectError(error.SourceInspectionFailed, inspect(invalid, &key, epoch, null, null, false));
+
+    // A regular symlink whose target is a directory must not hide a
+    // signed staging ancestor when the request continues beneath it.
+    var alias_child_buffer: [512]u8 = undefined;
+    const alias_child = try std.fmt.bufPrint(
+        &alias_child_buffer, "{s}/member.txt", .{alias},
+    );
+    try std.testing.expectError(
+        error.StagingAlias,
+        inspect(alias_child, &key, epoch, null, null, false),
+    );
 
     try std.testing.expectEqual(@as(c_int, 0), c.rmdir(stage));
     try std.testing.expectError(error.StagingAlias, inspect(indirect, &key, epoch, null, null, false));
