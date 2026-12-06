@@ -490,7 +490,7 @@ fn prepare(
     const tree = context.manager.treeIndex(token.job_id) orelse
         return error.UnknownJob;
     const entry = tree.getConst(details.entry_id) orelse return error.UnknownEntry;
-    const input = switch (details.kind) {
+    var input = switch (details.kind) {
         .detach_source => blk: {
             const source = try context.manager.sourcePath(
                 context.allocator,
@@ -596,6 +596,7 @@ fn prepare(
         else => return error.UnsupportedOperation,
     };
 
+    input.expected_incarnation = entry.expected_incarnation;
     return .{
         .operation_kind = details.kind,
         .input = input,
