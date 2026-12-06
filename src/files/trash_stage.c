@@ -47,6 +47,11 @@ int rediwm_trash_stage_remove(int files, int staging, const char *name,
     err = rediwm_fs_identity_at(staging, name, &actual);
     if (err) return err;
     if (!same(&actual, expected)) return ESTALE;
+    /* Commit the move into private staging before destructive traversal.
+     * A crash must not make an already-unlinked source reappear under an
+     * old, uncommitted directory entry. */
+    if (fsync(files) < 0) return errno;
+    if (fsync(staging) < 0) return errno;
     return rediwm_fs_remove_tree_at(staging, name, expected, 64,
                                    cancel, context, removed);
 }
