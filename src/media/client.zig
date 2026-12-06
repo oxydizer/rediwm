@@ -4,6 +4,8 @@ const std = @import("std");
 const wl = @import("wayland").server.wl;
 const dbus = @import("dbus");
 const wire = dbus.wire;
+const snapshots = @import("snapshot.zig");
+const root_iface = "org.mpris.MediaPlayer2";
 const protocol = @import("protocol.zig");
 const registry_mod = @import("registry.zig");
 
@@ -40,12 +42,14 @@ pub const Client = struct {
         enumeration,
         owner,
         snapshot,
+        identity,
 
         fn next(self: WorkClass) WorkClass {
             return switch (self) {
                 .enumeration => .owner,
                 .owner => .snapshot,
-                .snapshot => .enumeration,
+                .snapshot => .identity,
+                .identity => .enumeration,
             };
         }
     };
@@ -53,6 +57,7 @@ pub const Client = struct {
         enumeration,
         owner: u64,
         snapshot: u64,
+        identity: u64,
     };
     const Blocked = struct {
         work: Work,
@@ -64,6 +69,7 @@ pub const Client = struct {
         token: u64 = 0,
         revision: u64 = 0,
         refresh: bool = false,
+        identity: bool = false,
     };
 
     const OwnerRequest = struct {
@@ -385,12 +391,14 @@ pub const Client = struct {
                 self.deferred_snapshots[snapshot_head]
             else
                 0;
+            const identity_token = if (next_snapshot_slot < self.pending_snapshots.len) self.nextIdentity() else 0;
             var class = self.next_class;
-            const work = for (0..3) |_| {
+            const work = for (0..4) |_| {
                 switch (class) {
                     .enumeration => if (can_list) break Work{ .enumeration = {} },
                     .owner => if (owner) |slot| break Work{ .owner = slot.ticket },
                     .snapshot => if (token != 0) break Work{ .snapshot = token },
+                    .identity => if (identity_token != 0) break Work{ .identity = identity_token },
                 }
                 class = class.next();
             } else {
@@ -448,6 +456,14 @@ pub const Client = struct {
                         log.warn("MPRIS snapshot submission failed: {}", .{err});
                     };
                     snapshot_head += 1;
+                },
+                .identity => {
+                    const entry = self.registry.find(identity_token).?;
+                    self.submitIdentity(&self.pending_snapshots[next_snapshot_slot], entry, &required_bytes) catch |err| {
+                        if (self.waitForCapacity(work, err, required_bytes)) return;
+                        log.warn("MPRIS identity submission failed: {}", .{err});
+                    };
+                    entry.identity_needed = false;
                 },
             }
             self.blocked = null;
@@ -538,7 +554,10 @@ pub const Client = struct {
             } else log.warn("invalid MPRIS owner for {s}: {}", .{ request.name[0..request.len], err });
             return;
         };
-        if (token) |t| self.requestSnapshot(t) catch |err| log.warn("MPRIS snapshot request failed: {}", .{err});
+        if (token) |t| {
+            self.registry.find(t).?.identity_needed = true;
+            self.requestSnapshot(t) catch |err| log.warn("MPRIS snapshot request failed: {}", .{err});
+        }
         self.changed();
     }
 
@@ -583,7 +602,10 @@ pub const Client = struct {
             return;
         };
         if (change.new_owner.len == 0 and self.reconcile_needed) self.scan_after_len = 0;
-        if (observed) |token| self.requestSnapshot(token) catch |err| log.warn("MPRIS snapshot request failed: {}", .{err});
+        if (observed) |token| {
+            self.registry.find(token).?.identity_needed = true;
+            self.requestSnapshot(token) catch |err| log.warn("MPRIS snapshot request failed: {}", .{err});
+        }
         self.pump();
         self.changed();
     }
@@ -591,7 +613,7 @@ pub const Client = struct {
     fn requestSnapshot(self: *Client, token: u64) !void {
         if (self.registry.find(token) == null) return;
         for (&self.pending_snapshots) |*slot| {
-            if (slot.client != null and slot.token == token) {
+            if (slot.client != null and !slot.identity and slot.token == token) {
                 slot.refresh = true;
                 return;
             }
@@ -615,6 +637,98 @@ pub const Client = struct {
             kept += 1;
         }
         @memset(self.deferred_snapshots[kept..], 0);
+    }
+
+    fn nextIdentity(self: *Client) u64 {
+        for (self.registry.entries[0..self.registry.count]) |*entry| {
+            if (!entry.identity_needed) continue;
+            var busy = false;
+            for (&self.pending_snapshots) |*slot| {
+                if (slot.client != null and slot.identity and slot.token == entry.state.token) {
+                    busy = true;
+                    break;
+                }
+            }
+            if (!busy) return entry.state.token;
+        }
+        return 0;
+    }
+
+    fn submitIdentity(self: *Client, slot: *SnapshotRequest, entry: *const registry_mod.Entry, required_bytes: *usize) !void {
+        slot.* = .{ .client = self, .token = entry.state.token, .revision = entry.identity_revision, .identity = true };
+        errdefer slot.* = .{};
+        var body: wire.Writer = .{ .allocator = self.allocator };
+        defer body.deinit();
+        try body.string(root_iface);
+        _ = try self.connection.callWithCapacity(entry.destination(), "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "GetAll", "s", &body, slot, identityReply, 5000, 0, required_bytes);
+    }
+
+    fn identityReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+        const slot: *SnapshotRequest = @ptrCast(@alignCast(context.?));
+        const request = slot.*;
+        slot.* = .{};
+        const self = request.client orelse return;
+        if (self.stopped or self.failed or self.connection != connection or connection.closed) return;
+        defer self.pump();
+        const entry = self.registry.find(request.token) orelse return;
+        if (entry.identity_revision != request.revision) return;
+        const message = result catch return;
+        if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "a{sv}") or
+            !std.mem.eql(u8, message.headers.sender orelse "", entry.destination())) return;
+        var body = message.body;
+        const update = decodeIdentity(&body) catch return;
+        body.done() catch return;
+        const changed_identity = !std.meta.eql(entry.identity, update.value);
+        entry.identity = update.value;
+        entry.identity_revision += 1;
+        if (changed_identity) self.changed();
+    }
+
+    const IdentityUpdate = struct {
+        value: snapshots.Text(512) = .{},
+        observed: bool = false,
+    };
+
+    fn decodeIdentity(body: *wire.Reader) !IdentityUpdate {
+        var update: IdentityUpdate = .{};
+        var values = try body.array(8);
+        while (values.offset < values.bytes.len) {
+            try values.alignTo(8);
+            const key = try values.string();
+            const sig = try values.variant();
+            if (std.mem.eql(u8, key, "Identity")) {
+                if (!std.mem.eql(u8, sig, "s")) return error.InvalidProperty;
+                _ = update.value.set(try values.string());
+                update.observed = true;
+            } else try values.skip(sig);
+        }
+        try values.done();
+        return update;
+    }
+
+    fn rootChanged(self: *Client, sender: []const u8, body: *wire.Reader) !void {
+        var update = try decodeIdentity(body);
+        var invalidated = try body.array(4);
+        var refresh = false;
+        while (invalidated.offset < invalidated.bytes.len) {
+            if (std.mem.eql(u8, try invalidated.string(), "Identity")) {
+                update = .{ .observed = true };
+                refresh = true;
+            }
+        }
+        try invalidated.done();
+        try body.done();
+        if (!update.observed) return;
+        var changed_any = false;
+        for (self.registry.entries[0..self.registry.count]) |*entry| {
+            if (!std.mem.eql(u8, sender, entry.destination())) continue;
+            changed_any = changed_any or !std.meta.eql(entry.identity, update.value);
+            entry.identity = update.value;
+            entry.identity_revision += 1;
+            entry.identity_needed = refresh;
+        }
+        if (changed_any) self.changed();
+        self.pump();
     }
 
     fn submitSnapshot(self: *Client, slot: *SnapshotRequest, entry: *const registry_mod.Entry, required_bytes: *usize) !void {
@@ -646,7 +760,7 @@ pub const Client = struct {
 
     fn snapshotInFlight(self: *const Client, token: u64) bool {
         for (&self.pending_snapshots) |*slot| {
-            if (slot.client != null and slot.token == token) return true;
+            if (slot.client != null and !slot.identity and slot.token == token) return true;
         }
         return false;
     }
@@ -684,7 +798,9 @@ pub const Client = struct {
         const sender = message.headers.sender orelse return;
         if (!std.mem.eql(u8, message.headers.signature, "sa{sv}as")) return error.InvalidSignal;
         var body = message.body;
-        if (!std.mem.eql(u8, try body.string(), "org.mpris.MediaPlayer2.Player")) return;
+        const iface = try body.string();
+        if (std.mem.eql(u8, iface, root_iface)) return self.rootChanged(sender, &body);
+        if (!std.mem.eql(u8, iface, "org.mpris.MediaPlayer2.Player")) return;
         var changed_any = false;
         for (self.registry.entries[0..self.registry.count]) |*entry| {
             if (!std.mem.eql(u8, sender, entry.destination())) continue;
