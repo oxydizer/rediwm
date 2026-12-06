@@ -25,9 +25,37 @@ pub const Client = struct {
     initial_list_needed: bool = false,
     listing: bool = false,
     pumping: bool = false,
+    next_class: WorkClass = .enumeration,
+    blocked: ?Blocked = null,
+    owner_ticket: u64 = 0,
+    scan_after: [255]u8 = undefined,
+    scan_after_len: usize = 0,
     failed: bool = false,
     on_change: ?*const fn (?*anyopaque, *const registry_mod.Registry) void = null,
     on_change_context: ?*anyopaque = null,
+
+    const WorkClass = enum {
+        enumeration,
+        owner,
+        snapshot,
+
+        fn next(self: WorkClass) WorkClass {
+            return switch (self) {
+                .enumeration => .owner,
+                .owner => .snapshot,
+                .snapshot => .enumeration,
+            };
+        }
+    };
+    const Work = union(WorkClass) {
+        enumeration,
+        owner: u64,
+        snapshot: u64,
+    };
+    const Blocked = struct {
+        work: Work,
+        demand: dbus.Connection.CapacityInterest,
+    };
 
     const SnapshotRequest = struct {
         client: ?*Client = null,
@@ -40,6 +68,7 @@ pub const Client = struct {
         client: ?*Client = null,
         valid: bool = false,
         queued: bool = false,
+        ticket: u64 = 0,
         name: [255]u8 = undefined,
         len: usize = 0,
     };
@@ -94,6 +123,7 @@ pub const Client = struct {
         self.deferred_snapshots = @splat(0);
         self.reconcile_needed = false;
         self.initial_list_needed = false;
+        self.blocked = null;
         for (&self.pending_owners) |*slot| {
             if (slot.queued) slot.* = .{};
         }
@@ -206,23 +236,66 @@ pub const Client = struct {
             self.failDiscovery();
             return;
         };
+        // Keep only the smallest names above the cursor. ListNames order
+        // can change between replies and its slices expire on return.
+        var batch: [registry_mod.max_players][]const u8 = undefined;
+        var count: usize = 0;
+        var more = false;
+        const after = self.scan_after[0..self.scan_after_len];
         while (names.offset < names.bytes.len) {
-            const name = names.string() catch break;
+            const name = names.string() catch unreachable;
             if (!std.mem.startsWith(u8, name, player_prefix) or std.mem.eql(u8, name, player_prefix ++ "playerctld")) continue;
-            if (self.registry.index(name) != null) continue;
-            if (self.registry.count == registry_mod.max_players) {
-                self.reconcile_needed = true;
-                break;
+            if (name.len <= player_prefix.len or name.len > self.scan_after.len) continue;
+            if (std.mem.order(u8, name, after) != .gt or self.registry.index(name) != null) continue;
+            if (count == batch.len) {
+                more = true;
+                if (!nameLess({}, name, batch[0])) continue;
+                batch[0] = name;
+                siftNamesDown(batch[0..count]);
+            } else {
+                var child = count;
+                count += 1;
+                while (child != 0) {
+                    const parent = (child - 1) / 2;
+                    if (!nameLess({}, batch[parent], name)) break;
+                    batch[child] = batch[parent];
+                    child = parent;
+                }
+                batch[child] = name;
             }
-            self.queueOwner(name) catch |err| switch (err) {
-                error.TooManyPlayers => {
-                    self.reconcile_needed = true;
-                    break;
-                },
-                else => log.warn("MPRIS owner lookup failed for {s}: {}", .{ name, err }),
+        }
+        std.sort.heap([]const u8, batch[0..count], {}, nameLess);
+        for (batch[0..count], 0..) |name, i| {
+            if (i != 0 and std.mem.eql(u8, batch[i - 1], name)) continue;
+            self.queueOwner(name) catch {
+                self.scan_after_len = 0;
+                self.reconcile_needed = true;
+                return;
             };
         }
-        body.done() catch return;
+        if (more) {
+            self.reconcile_needed = true;
+            const last = batch[count - 1];
+            @memcpy(self.scan_after[0..last.len], last);
+            self.scan_after_len = last.len;
+        } else {
+            self.scan_after_len = 0;
+        }
+    }
+
+    fn nameLess(_: void, a: []const u8, b: []const u8) bool {
+        return std.mem.order(u8, a, b) == .lt;
+    }
+
+    fn siftNamesDown(batch: [][]const u8) void {
+        var parent: usize = 0;
+        while (parent * 2 + 1 < batch.len) {
+            var child = parent * 2 + 1;
+            if (child + 1 < batch.len and nameLess({}, batch[child], batch[child + 1])) child += 1;
+            if (!nameLess({}, batch[parent], batch[child])) break;
+            std.mem.swap([]const u8, &batch[parent], &batch[child]);
+            parent = child;
+        }
     }
 
     fn observeCapacity(self: *Client) !void {
@@ -234,12 +307,16 @@ pub const Client = struct {
         if (self.connection == connection) self.pump();
     }
 
-    fn waitForCapacity(self: *Client, err: anyerror, required_bytes: usize) bool {
+    fn waitForCapacity(self: *Client, work: Work, err: anyerror, required_bytes: usize) bool {
         const demand: dbus.Connection.CapacityInterest = switch (err) {
-            error.TooManyPendingCalls => .{ .pending_slot = true },
+            error.TooManyPendingCalls => .{
+                .pending_slot = true,
+                .outbound_bytes = if (self.blocked) |blocked| blocked.demand.outbound_bytes else 0,
+            },
             error.QueueFull => .{ .pending_slot = true, .outbound_bytes = required_bytes },
             else => return false,
         };
+        self.blocked = .{ .work = work, .demand = demand };
         self.connection.armCapacityInterest(demand) catch |wake_err| {
             log.warn("MPRIS could not arm capacity notification: {}", .{wake_err});
             self.failDiscovery();
@@ -251,62 +328,106 @@ pub const Client = struct {
         if (self.pumping or self.stopped or self.failed or self.connection.closed or self.matches_ready != 2) return;
         self.pumping = true;
         defer self.pumping = false;
-        self.connection.cancelCapacityInterest();
 
-        var owners_busy = false;
+        var owners_busy: usize = 0;
         for (&self.pending_owners) |*slot| {
             if (slot.client == null) continue;
-            if (slot.queued) {
-                if (self.registry.count == registry_mod.max_players) {
-                    slot.* = .{};
-                    self.reconcile_needed = true;
-                    continue;
-                }
-                var required_bytes: usize = 0;
-                self.submitOwner(slot, &required_bytes) catch |err| {
-                    if (self.waitForCapacity(err, required_bytes)) return;
-                    log.warn("MPRIS owner lookup submission failed for {s}: {}", .{ slot.name[0..slot.len], err });
-                    slot.* = .{};
-                    continue;
-                };
-            }
-            owners_busy = true;
-        }
-        if (!self.listing and (self.initial_list_needed or
-            (self.reconcile_needed and !owners_busy and self.registry.count < registry_mod.max_players)))
-        {
-            var required_bytes: usize = 0;
-            if (self.listNames(&required_bytes)) |_| {
-                self.initial_list_needed = false;
-                self.reconcile_needed = false;
-            } else |err| {
-                if (self.waitForCapacity(err, required_bytes)) return;
-                log.warn("MPRIS name enumeration submission failed: {}", .{err});
-                if (self.initial_list_needed) {
-                    self.failDiscovery();
-                    return;
-                }
-                self.reconcile_needed = false;
+            if (slot.queued and self.registry.count == registry_mod.max_players) {
+                slot.* = .{};
+                self.scan_after_len = 0;
+                self.reconcile_needed = true;
+            } else {
+                owners_busy += 1;
             }
         }
+        self.pruneSnapshots();
 
-        // Walk the request pool forward as slots are filled. Stale tokens
-        // and failed submissions do not consume request storage.
-        var next_slot: usize = 0;
-        for (&self.deferred_snapshots) |*queued| {
-            if (queued.* == 0) continue;
-            const entry = self.registry.find(queued.*) orelse {
-                queued.* = 0;
-                continue;
+        var next_owner: usize = 0;
+        var next_snapshot_slot: usize = 0;
+        var snapshot_head: usize = 0;
+        var attempts: usize = 0;
+        defer if (snapshot_head != 0) {
+            const remaining = self.deferred_snapshots.len - snapshot_head;
+            std.mem.copyForwards(u64, self.deferred_snapshots[0..remaining], self.deferred_snapshots[snapshot_head..]);
+            @memset(self.deferred_snapshots[remaining..], 0);
+        };
+        while (!self.failed) {
+            while (next_owner < self.pending_owners.len and !self.pending_owners[next_owner].queued) : (next_owner += 1) {}
+            while (next_snapshot_slot < self.pending_snapshots.len and self.pending_snapshots[next_snapshot_slot].client != null) : (next_snapshot_slot += 1) {}
+            const can_list = !self.listing and (self.initial_list_needed or
+                (self.reconcile_needed and owners_busy == 0 and self.registry.count < registry_mod.max_players));
+            const owner = if (next_owner < self.pending_owners.len) &self.pending_owners[next_owner] else null;
+            const token = if (next_snapshot_slot < self.pending_snapshots.len and snapshot_head < self.deferred_snapshots.len)
+                self.deferred_snapshots[snapshot_head]
+            else
+                0;
+            var class = self.next_class;
+            const work = for (0..3) |_| {
+                switch (class) {
+                    .enumeration => if (can_list) break Work{ .enumeration = {} },
+                    .owner => if (owner) |slot| break Work{ .owner = slot.ticket },
+                    .snapshot => if (token != 0) break Work{ .snapshot = token },
+                }
+                class = class.next();
+            } else {
+                self.blocked = null;
+                self.connection.cancelCapacityInterest();
+                return;
             };
-            while (next_slot < self.pending_snapshots.len and self.pending_snapshots[next_slot].client != null) : (next_slot += 1) {}
-            if (next_slot == self.pending_snapshots.len) break;
+
+            self.next_class = class;
+            if (self.blocked) |blocked| {
+                if (std.meta.eql(blocked.work, work)) {
+                    if (!self.connection.capacityReady(blocked.demand)) return;
+                } else {
+                    self.blocked = null;
+                }
+            }
+            if (attempts == 32) {
+                self.connection.requestCapacityTurn() catch |err| {
+                    log.warn("MPRIS could not schedule dispatcher continuation: {}", .{err});
+                    self.failDiscovery();
+                };
+                return;
+            }
+            attempts += 1;
+            self.connection.cancelCapacityInterest();
+
             var required_bytes: usize = 0;
-            self.submitSnapshot(&self.pending_snapshots[next_slot], entry, &required_bytes) catch |err| {
-                if (self.waitForCapacity(err, required_bytes)) return;
-                log.warn("MPRIS snapshot submission failed: {}", .{err});
-            };
-            queued.* = 0;
+            switch (work) {
+                .enumeration => {
+                    self.listNames(&required_bytes) catch |err| {
+                        if (self.waitForCapacity(work, err, required_bytes)) return;
+                        log.warn("MPRIS name enumeration submission failed: {}", .{err});
+                        if (self.initial_list_needed) {
+                            self.failDiscovery();
+                            return;
+                        }
+                    };
+                    self.initial_list_needed = false;
+                    self.reconcile_needed = false;
+                },
+                .owner => {
+                    const slot = owner.?;
+                    self.submitOwner(slot, &required_bytes) catch |err| {
+                        if (self.waitForCapacity(work, err, required_bytes)) return;
+                        log.warn("MPRIS owner lookup submission failed for {s}: {}", .{ slot.name[0..slot.len], err });
+                        slot.* = .{};
+                        owners_busy -= 1;
+                    };
+                    next_owner += 1;
+                },
+                .snapshot => {
+                    const entry = self.registry.find(token).?;
+                    self.submitSnapshot(&self.pending_snapshots[next_snapshot_slot], entry, &required_bytes) catch |err| {
+                        if (self.waitForCapacity(work, err, required_bytes)) return;
+                        log.warn("MPRIS snapshot submission failed: {}", .{err});
+                    };
+                    snapshot_head += 1;
+                },
+            }
+            self.blocked = null;
+            self.next_class = class.next();
         }
     }
 
@@ -314,7 +435,8 @@ pub const Client = struct {
         if (name.len > 255 or name.len <= player_prefix.len) return error.InvalidName;
         for (&self.pending_owners) |*slot| {
             if (slot.client != null) continue;
-            slot.* = .{ .client = self, .valid = true, .queued = true, .len = name.len };
+            self.owner_ticket +%= 1;
+            slot.* = .{ .client = self, .valid = true, .queued = true, .ticket = self.owner_ticket, .len = name.len };
             @memcpy(slot.name[0..name.len], name);
             return;
         }
@@ -354,7 +476,10 @@ pub const Client = struct {
         const owner = body.string() catch return;
         body.done() catch return;
         const token = self.registry.observe(request.name[0..request.len], owner) catch |err| {
-            if (err == error.RegistryFull) self.reconcile_needed = true else log.warn("invalid MPRIS owner for {s}: {}", .{ request.name[0..request.len], err });
+            if (err == error.RegistryFull) {
+                self.scan_after_len = 0;
+                self.reconcile_needed = true;
+            } else log.warn("invalid MPRIS owner for {s}: {}", .{ request.name[0..request.len], err });
             return;
         };
         if (token) |t| self.requestSnapshot(t) catch |err| log.warn("MPRIS snapshot request failed: {}", .{err});
@@ -384,6 +509,7 @@ pub const Client = struct {
             const removed = self.registry.forgetOwner(change.name);
             if (removed != 0 or invalidated_pending) {
                 if (invalidated_pending) self.reconcile_needed = true;
+                if (self.reconcile_needed) self.scan_after_len = 0;
                 self.pump();
                 self.changed();
             }
@@ -393,9 +519,11 @@ pub const Client = struct {
         self.invalidateOwner(change.name);
         const observed = self.registry.observe(change.name, change.new_owner) catch |err| {
             if (err != error.RegistryFull) return err;
+            self.scan_after_len = 0;
             self.reconcile_needed = true;
             return;
         };
+        if (change.new_owner.len == 0 and self.reconcile_needed) self.scan_after_len = 0;
         if (observed) |token| self.requestSnapshot(token) catch |err| log.warn("MPRIS snapshot request failed: {}", .{err});
         self.pump();
         self.changed();
@@ -409,18 +537,25 @@ pub const Client = struct {
                 return;
             }
         }
-        // Keep demand only for current ownership epochs. Dead owners cannot
-        // consume deferred capacity, even while their calls are outstanding.
+        self.pruneSnapshots();
         for (&self.deferred_snapshots) |*queued| {
             if (queued.* == token) return;
-            if (queued.* != 0 and self.registry.find(queued.*) == null) queued.* = 0;
-        }
-        for (&self.deferred_snapshots) |*queued| {
             if (queued.* != 0) continue;
             queued.* = token;
             return;
         }
         return error.TooManyPendingSnapshots;
+    }
+
+    fn pruneSnapshots(self: *Client) void {
+        var kept: usize = 0;
+        for (self.deferred_snapshots) |token| {
+            if (token == 0) break;
+            if (self.registry.find(token) == null) continue;
+            self.deferred_snapshots[kept] = token;
+            kept += 1;
+        }
+        @memset(self.deferred_snapshots[kept..], 0);
     }
 
     fn submitSnapshot(self: *Client, slot: *SnapshotRequest, entry: *const registry_mod.Entry, required_bytes: *usize) !void {
@@ -796,6 +931,9 @@ test "owner discovery requests complete through event loop transport" {
     client.pump();
     try std.testing.expect(client.pending_owners[0].queued);
     try std.testing.expectEqualStrings(player_prefix ++ "queued_transport", client.pending_owners[0].name[0..client.pending_owners[0].len]);
+    // The older owner lookup keeps its turn even when this completion
+    // generates a new snapshot refresh.
+    try client.requestSnapshot(token);
     for (connection.pending.items) |*pending| {
         if (pending.owner == @as(?*anyopaque, @ptrCast(&client.pending_snapshots[0]))) {
             pending.deadline = 0;
@@ -805,6 +943,12 @@ test "owner discovery requests complete through event loop transport" {
     _ = dbus.Connection.onTimer(&connection);
     try std.testing.expect(client.pending_owners[0].client == &client);
     try std.testing.expect(!client.pending_owners[0].queued);
+    try std.testing.expectEqual(token, client.deferred_snapshots[0]);
+    connection.pending.items[2].deadline = 0; // Release one unrelated filler.
+    _ = dbus.Connection.onTimer(&connection);
+    try loop.dispatch(0);
+    try std.testing.expectEqual(@as(u64, 0), client.deferred_snapshots[0]);
+    try std.testing.expectEqual(token, client.pending_snapshots[0].token);
     connection.close();
     try std.testing.expect(client.failed);
     try std.testing.expectEqual(@as(usize, 0), client.registry.count);
@@ -840,4 +984,40 @@ test "registry and owner pool capacity preserve reconciliation demand" {
     try std.testing.expect(!client.listing);
     _ = try client.registry.observe(player_prefix ++ "overflow", ":1.8");
     try std.testing.expectEqual(@as(usize, registry_mod.max_players), client.registry.count);
+}
+
+test "enumeration cursor advances past a full batch in reverse bus order" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    const names = try body.beginArray(4);
+    try body.string(player_prefix ++ "z_last");
+    var name_buf: [255]u8 = undefined;
+    for (0..registry_mod.max_players) |i| {
+        const name = try std.fmt.bufPrint(&name_buf, player_prefix ++ "batch_{d}", .{registry_mod.max_players - i});
+        try body.string(name);
+    }
+    try body.endArray(names);
+    var reply = try wire.encode(allocator, .method_return, 0, 1, .{
+        .reply_serial = 1,
+        .signature = "as",
+    }, &body);
+    defer reply.deinit();
+
+    Client.namesReply(&client, &connection, try wire.decode(reply.bytes.items));
+    try std.testing.expect(client.reconcile_needed);
+    for (&client.pending_owners) |*slot| {
+        try std.testing.expect(slot.queued);
+        try std.testing.expect(!std.mem.eql(u8, slot.name[0..slot.len], player_prefix ++ "z_last"));
+        slot.* = .{};
+    }
+    client.reconcile_needed = false;
+    Client.namesReply(&client, &connection, try wire.decode(reply.bytes.items));
+    const remaining = &client.pending_owners[0];
+    try std.testing.expect(remaining.queued);
+    try std.testing.expectEqualStrings(player_prefix ++ "z_last", remaining.name[0..remaining.len]);
+    try std.testing.expect(client.pending_owners[1].client == null);
+    try std.testing.expect(!client.reconcile_needed);
 }
