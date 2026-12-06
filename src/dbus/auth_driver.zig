@@ -76,7 +76,6 @@ pub const Driver = struct {
 
     fn advance(self: *Driver, mask: wl.EventMask) !bool {
         if (nowMs() >= self.deadline) return error.AuthTimeout;
-        if (mask.hangup or mask.@"error") return error.Disconnected;
         if (self.connecting) {
             if (!mask.writable) return false;
             var socket_error: c_int = 0;
@@ -84,6 +83,8 @@ pub const Driver = struct {
             if (c.getsockopt(self.fd, std.posix.SOL.SOCKET, std.posix.SO.ERROR, @ptrCast(&socket_error), &len) != 0 or socket_error != 0) return error.ConnectFailed;
             self.connecting = false;
         }
+        // Drain any final readable data before handling a peer hangup.
+        if ((mask.hangup or mask.@"error") and !mask.readable and !mask.writable) return error.Disconnected;
         // Bound syscalls per dispatch, including interrupted calls.
         for (0..64) |_| {
             if (self.auth.state == .done) return true;
@@ -117,6 +118,7 @@ pub const Driver = struct {
             }
         }
         if (self.auth.state == .done) return true;
+        if (mask.hangup or mask.@"error") return error.Disconnected;
         try self.source.?.fdUpdate(.{ .readable = self.auth.wantsRead(), .writable = !self.auth.wantsRead() });
         return false;
     }
@@ -159,4 +161,141 @@ test "failed submission leaves no sources or callback" {
     try std.testing.expectError(error.ConnectFailed, driver.start(display.getEventLoop(), addr, false, null, Fixture.completed));
     try std.testing.expectEqual(@as(c_int, -1), driver.fd);
     try std.testing.expect(driver.source == null and driver.timer == null and driver.callback == null);
+}
+
+const ok_reply = "OK 0123456789abcdef0123456789abcdef\r\n";
+
+const SocketFixture = struct {
+    const Self = @This();
+    driver: Driver = .{},
+    fd: c_int = -1,
+    completed: usize = 0,
+    failure: ?anyerror = null,
+
+    fn callback(owner: ?*anyopaque, result: anyerror!c_int) void {
+        const self: *Self = @ptrCast(@alignCast(owner.?));
+        self.completed += 1;
+        if (result) |fd| self.fd = fd else |err| self.failure = err;
+    }
+
+    fn cleanup(self: *Self) void {
+        self.driver.cancel();
+        if (self.fd >= 0) _ = c.close(self.fd);
+        self.fd = -1;
+    }
+};
+
+fn socketPairFixture() ![2]c_int {
+    var fds: [2]c_int = undefined;
+    if (c.socketpair(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &fds) != 0) return error.SocketFailed;
+    return fds;
+}
+
+fn attachConnectedForTest(self: *Driver, loop: *wl.EventLoop, fd: c_int, fds: bool) !void {
+    self.* = .{ .fd = fd, .auth = Auth.init(c.getuid(), null, fds), .deadline = nowMs() + 2000 };
+    errdefer self.cancel();
+    self.source = try loop.addFd(*Driver, fd, .{ .writable = true }, Driver.onFd, self);
+    self.timer = try loop.addTimer(*Driver, Driver.onTimer, self);
+    try self.timer.?.timerUpdate(2000);
+}
+
+test "live socket fragmented auth, readiness and exactly-once ownership" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const pair = try socketPairFixture();
+    defer _ = c.close(pair[1]);
+    var fixture: SocketFixture = .{};
+    defer fixture.cleanup();
+    try attachConnectedForTest(&fixture.driver, loop, pair[0], false);
+    fixture.driver.context = &fixture;
+    fixture.driver.callback = SocketFixture.callback;
+    try loop.dispatch(0);
+    var auth_buf: [80]u8 = undefined;
+    const auth_len = c.read(pair[1], &auth_buf, auth_buf.len);
+    try std.testing.expect(auth_len > 0);
+    try std.testing.expect(std.mem.startsWith(u8, auth_buf[0..@intCast(auth_len)], "\x00AUTH EXTERNAL "));
+    try std.testing.expectEqual(@as(usize, 0), fixture.completed);
+    for (ok_reply) |byte| {
+        const written = c.write(pair[1], &byte, 1);
+        try std.testing.expectEqual(@as(isize, 1), written);
+        try loop.dispatch(0);
+    }
+    try std.testing.expectEqual(@as(usize, 1), fixture.completed);
+    try std.testing.expect(fixture.failure == null);
+    try std.testing.expect(fixture.fd >= 0);
+    try std.testing.expectEqual(@as(c_int, -1), fixture.driver.fd);
+    try std.testing.expect(fixture.driver.source == null and fixture.driver.timer == null);
+    var begin_buf: [16]u8 = undefined;
+    const n = c.read(pair[1], &begin_buf, begin_buf.len);
+    try std.testing.expectEqualStrings("BEGIN\r\n", begin_buf[0..@intCast(n)]);
+    try loop.dispatch(0);
+    try std.testing.expectEqual(@as(usize, 1), fixture.completed);
+}
+
+test "live socket fd negotiation and final descriptor ownership" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const pair = try socketPairFixture();
+    defer _ = c.close(pair[1]);
+    var fixture: SocketFixture = .{};
+    defer fixture.cleanup();
+    try attachConnectedForTest(&fixture.driver, loop, pair[0], true);
+    fixture.driver.context = &fixture;
+    fixture.driver.callback = SocketFixture.callback;
+    try loop.dispatch(0);
+    var buf: [80]u8 = undefined;
+    _ = c.read(pair[1], &buf, buf.len);
+    try std.testing.expectEqual(@as(isize, ok_reply.len), c.write(pair[1], ok_reply.ptr, ok_reply.len));
+    try loop.dispatch(0);
+    const n = c.read(pair[1], &buf, buf.len);
+    try std.testing.expectEqualStrings("NEGOTIATE_UNIX_FD\r\n", buf[0..@intCast(n)]);
+    try std.testing.expectEqual(@as(usize, 0), fixture.completed);
+    const agreement = "AGREE_UNIX_FD\r\n";
+    try std.testing.expectEqual(@as(isize, agreement.len), c.write(pair[1], agreement.ptr, agreement.len));
+    try loop.dispatch(0);
+    const begin_len = c.read(pair[1], &buf, buf.len);
+    try std.testing.expectEqualStrings("BEGIN\r\n", buf[0..@intCast(begin_len)]);
+    try std.testing.expectEqual(@as(usize, 1), fixture.completed);
+    try std.testing.expect(fixture.fd >= 0);
+}
+
+test "deadline timer completes exactly once and closes the socket" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const pair = try socketPairFixture();
+    defer _ = c.close(pair[1]);
+    var fixture: SocketFixture = .{};
+    defer fixture.cleanup();
+    try attachConnectedForTest(&fixture.driver, loop, pair[0], false);
+    fixture.driver.context = &fixture;
+    fixture.driver.callback = SocketFixture.callback;
+    fixture.driver.deadline = nowMs() - 1;
+    try fixture.driver.timer.?.timerUpdate(1);
+    try loop.dispatch(20);
+    try std.testing.expectEqual(@as(usize, 1), fixture.completed);
+    try std.testing.expectEqual(error.AuthTimeout, fixture.failure.?);
+    try std.testing.expect(fixture.driver.source == null and fixture.driver.timer == null);
+    try loop.dispatch(0);
+    try std.testing.expectEqual(@as(usize, 1), fixture.completed);
+}
+
+test "cancellation removes sources without completion" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const pair = try socketPairFixture();
+    defer _ = c.close(pair[1]);
+    var fixture: SocketFixture = .{};
+    defer fixture.cleanup();
+    try attachConnectedForTest(&fixture.driver, loop, pair[0], false);
+    fixture.driver.context = &fixture;
+    fixture.driver.callback = SocketFixture.callback;
+    fixture.driver.cancel();
+    fixture.driver.cancel();
+    try loop.dispatch(0);
+    try std.testing.expectEqual(@as(usize, 0), fixture.completed);
+    try std.testing.expect(fixture.driver.source == null and fixture.driver.timer == null);
 }
