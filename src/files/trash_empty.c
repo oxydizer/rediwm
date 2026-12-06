@@ -24,6 +24,17 @@ static int same(const struct stat *a, const struct stat *b) {
            a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
 }
 
+typedef void (*rediwm_trash_empty_before_metadata)(void *);
+static rediwm_trash_empty_before_metadata metadata_test_hook;
+static void *metadata_test_context;
+
+/* Test-only injection. The callback is never registered in production. */
+void rediwm_trash_empty_test_hook(rediwm_trash_empty_before_metadata hook,
+                                  void *context) {
+    metadata_test_hook = hook;
+    metadata_test_context = context;
+}
+
 static int remove_entry(int *fd, const char *name, rediwm_fs_cancel cancel,
                         void *context) {
     int err = rediwm_trash_root_validate(fd[0], fd[1], fd[2]);
@@ -53,6 +64,7 @@ static int remove_entry(int *fd, const char *name, rediwm_fs_cancel cancel,
                                    cancel, context, &removed);
     if (err) goto done;
     if (pin >= 0) {
+        if (metadata_test_hook) metadata_test_hook(metadata_test_context);
         err = rediwm_trash_root_validate(fd[0], fd[1], fd[2]);
         if (err) goto done;
         if (fstatat(fd[1], name, &after, AT_SYMLINK_NOFOLLOW) == 0) {
