@@ -1020,6 +1020,38 @@ test "command completion validates owner and reply without changing playback sta
     try std.testing.expect(slot.client == null);
 }
 
+test "closing a command connection reports once and releases command slots" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1, .unique_name = ":1.42" };
+    defer {
+        connection.pending.deinit(allocator);
+        connection.write_buf.deinit(allocator);
+    }
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const Probe = struct {
+        result: ?Client.CommandResult = null,
+        count: usize = 0,
+        fn done(context: ?*anyopaque, outcome: Client.CommandResult) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.result = outcome;
+            self.count += 1;
+        }
+    };
+    const token = (try client.registry.observe(player_prefix ++ "closing", ":1.7")).?;
+    var probe: Probe = .{};
+    client.commands[0] = .{ .client = &client, .token = token, .context = &probe, .callback = Probe.done };
+    try connection.pending.append(allocator, .{
+        .serial = 1, .deadline = 0, .owner = &client.commands[0], .callback = Client.commandReply,
+    });
+    client.stopped = true;
+    connection.close();
+    try std.testing.expectEqual(@as(?Client.CommandResult, .transport_failure), probe.result);
+    try std.testing.expectEqual(@as(usize, 1), probe.count);
+    try std.testing.expect(client.commands[0].client == null);
+    connection.close();
+    try std.testing.expectEqual(@as(usize, 1), probe.count);
+}
+
 test "unique owner disappearance clears all aliases without per-name loss signals" {
     const allocator = std.testing.allocator;
     var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
