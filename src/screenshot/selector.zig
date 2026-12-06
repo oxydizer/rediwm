@@ -10,9 +10,48 @@ const PanelBuffer = @import("../panel_buffer.zig").PanelBuffer;
 const ui = @import("ui");
 const Self = @This();
 const stats = @import("../ipc/stats.zig");
+const Mode = enum { screenshot, recording };
+
+const Toolbar = struct {
+    const max_width = 400;
+    const button_height = 42;
+    const bar_height = 58;
+    const height = 88;
+
+    box: wlr.Box,
+    modes: [2]wlr.Box,
+    monitor: wlr.Box,
+    cancel: wlr.Box,
+
+    fn layout(output_width: i32) Toolbar {
+        const width = @min(max_width, output_width);
+        const gap: i32 = @min(8, @divTrunc(width, 12));
+        const usable = width - 5 * gap;
+        const close_width = @min(36, @divTrunc(usable, 5));
+        const mode_width = @divTrunc((usable - close_width) * 3, 10);
+        const monitor_width = usable - close_width - 2 * mode_width;
+        return .{
+            .box = .{ .x = @divTrunc(output_width - width, 2), .y = 20, .width = width, .height = bar_height },
+            .modes = .{ buttonBox(gap, mode_width), buttonBox(2 * gap + mode_width, mode_width) },
+            .monitor = buttonBox(3 * gap + 2 * mode_width, monitor_width),
+            .cancel = buttonBox(width - gap - close_width, close_width),
+        };
+    }
+
+    fn buttonBox(x: i32, width: i32) wlr.Box {
+        return .{ .x = x, .y = @divTrunc(bar_height - button_height, 2), .width = width, .height = button_height };
+    }
+
+    fn rect(box: wlr.Box) ui.widgets.button.Rect {
+        return .{ .x = @floatFromInt(box.x), .y = @floatFromInt(box.y), .w = @floatFromInt(box.width), .h = @floatFromInt(box.height) };
+    }
+};
 
 output: ?*Output = null,
+mode: Mode = .screenshot,
 tree: ?*sn.Tree = null,
+toolbar: *sn.Buffer = undefined,
+toolbar_layout: Toolbar = undefined,
 shades: [4]?*sn.Rect = @splat(null),
 borders: [4]?*sn.Buffer = @splat(null),
 // GLES can release SceneBuffer.buffer after uploading its pixels. Keep the
@@ -43,7 +82,11 @@ pub fn cancel(self: *Self) void {
 }
 
 pub fn open(self: *Self, server: *Server) !void {
-    if (server.locker != null or server.input.active_buttons != 0 or server.input.cursor_mode != .passthrough) return;
+    return self.openMode(server, .screenshot);
+}
+
+pub fn openMode(self: *Self, server: *Server, mode: Mode) !void {
+    if (server.locker != null or server.polkit_dialog != null or server.input.active_buttons != 0 or server.input.cursor_mode != .passthrough) return;
     self.cancel();
     server.switcher.cancel();
     // Keep open panels in the scene being captured. Modal input routing keeps
@@ -51,6 +94,7 @@ pub fn open(self: *Self, server: *Server) !void {
     const output = server.getDefaultOutput() orelse return;
     server.world.mini_map.hide();
     self.output = output;
+    self.mode = mode;
     errdefer self.cancel();
     server.output_layout.getBox(output.wlr_output, &self.box);
     self.tree = try server.overlay_tree.createSceneTree();
@@ -60,7 +104,13 @@ pub fn open(self: *Self, server: *Server) !void {
     server.input.seat.pointerNotifyClearFocus();
     server.input.setNamedCursor("crosshair");
     try self.createSelection();
-    try self.paintToolbar();
+    self.toolbar_layout = Toolbar.layout(self.box.width);
+    const toolbar_box = self.toolbar_layout.box;
+    self.toolbar = try self.tree.?.createSceneBuffer(null);
+    stats.global_stats.screenshot_selection.scene_nodes_created += 1;
+    self.toolbar.setDestSize(toolbar_box.width, Toolbar.height);
+    self.toolbar.node.setPosition(toolbar_box.x, toolbar_box.y);
+    try self.paintToolbar(mode);
     self.dirty = true;
     self.flush(output);
 }
@@ -131,13 +181,10 @@ pub fn flush(self: *Self, output: *Output) void {
         stats.global_stats.screenshot_selection.update_ns += stats.nowNs() -% started;
     }
     self.updateSelection() catch |err| {
+        const title = if (self.mode == .recording) i18n.tr("Recording failed") else i18n.tr("Screenshot failed");
         self.cancel();
-        report(output.server, i18n.tr("Screenshot failed"), @errorName(err));
+        report(output.server, title, @errorName(err));
     };
-}
-
-fn toolbarX(self: *Self) i32 {
-    return @max(0, @divTrunc(self.box.width - 360, 2));
 }
 
 fn updateSelection(self: *Self) !void {
@@ -187,26 +234,45 @@ fn updateSelection(self: *Self) !void {
     label_node.node.setPosition(std.math.clamp(right - 116, 0, @max(0, self.box.width - 116)), @min(bottom + 10, self.box.height - 30));
 }
 
-fn paintToolbar(self: *Self) !void {
-    const tree = self.tree.?;
-    stats.global_stats.screenshot_selection.toolbar_paints += 1;
-    stats.global_stats.screenshot_selection.scene_nodes_created += 1;
-    const image = try PanelBuffer.create(360, 88, self.output.?.wlr_output.scale);
+fn paintToolbar(self: *Self, mode: Mode) !void {
+    const layout = self.toolbar_layout;
+    const width: f32 = @floatFromInt(layout.box.width);
+    const scale = self.output.?.wlr_output.scale;
+    const image = try PanelBuffer.create(layout.box.width, Toolbar.height, scale);
     defer image.base.drop();
-    var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.output.?.wlr_output.scale);
+    var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, scale);
     const palette = ui.theme.shellPalette();
     renderer.palette = palette;
-    renderer.fillRect(0, 0, 360, 58, .{ .color = palette.window_bg, .radius = 9, .border_width = 1, .border_color = palette.border_hover });
+    renderer.fillRect(0, 0, width, Toolbar.bar_height, .{ .color = palette.window_bg, .radius = 9, .border_width = 1, .border_color = palette.border_hover });
     const buttons = ui.widgets.button;
-    // Region is the mode in effect; Full Screen captures at once. `button()`
-    // hit tests the same boxes.
-    buttons.paint(&renderer, .{ .x = 9, .y = 8, .w = 132, .h = 42 }, .{ .variant = .primary, .leading_icon = .region, .label = i18n.tr("Region") }, .{});
-    buttons.paint(&renderer, .{ .x = 146, .y = 8, .w = 164, .h = 42 }, .{ .variant = .ghost, .leading_icon = .display, .label = i18n.tr("Full Screen") }, .{});
-    buttons.paint(&renderer, .{ .x = 316, .y = 8, .w = 36, .h = 42 }, .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, .{});
-    renderer.drawText(12, 64, 340, 22, .{ .content = i18n.tr("Drag to save and copy · Esc to cancel"), .font_size = 13, .color = selectionWhite().toRgba() });
-    const node = try tree.createSceneBuffer(&image.base);
-    node.setDestSize(360, 88);
-    node.node.setPosition(self.toolbarX(), 20);
+    for (layout.modes, std.enums.values(Mode)) |box, choice| {
+        buttons.paint(&renderer, Toolbar.rect(box), .{
+            .variant = if (mode == choice) .primary else .ghost,
+            .label = switch (choice) {
+                .screenshot => i18n.tr("Screenshot"),
+                .recording => i18n.tr("Video"),
+            },
+            .horizontal_padding = 8,
+        }, .{});
+    }
+    buttons.paint(&renderer, Toolbar.rect(layout.monitor), .{
+        .variant = .secondary,
+        .label = if (mode == .recording) i18n.tr("Record Screen") else i18n.tr("Full Screen"),
+        .horizontal_padding = 8,
+    }, .{});
+    buttons.paint(&renderer, Toolbar.rect(layout.cancel), .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, .{});
+    renderer.drawText(12, 64, @max(0, width - 24), 22, .{ .content = if (mode == .recording) i18n.tr("Drag to record a region · Esc to cancel") else i18n.tr("Drag to save and copy · Esc to cancel"), .font_size = 13, .color = selectionWhite().toRgba() });
+    self.toolbar.setBuffer(&image.base);
+    stats.global_stats.screenshot_selection.toolbar_paints += 1;
+}
+
+fn selectMode(self: *Self, mode: Mode) void {
+    if (self.mode == mode) return;
+    self.paintToolbar(mode) catch |err| {
+        std.log.warn("could not repaint screen capture controls: {}", .{err});
+        return;
+    };
+    self.mode = mode;
 }
 
 pub fn motion(self: *Self, x: f64, y: f64) void {
@@ -234,9 +300,19 @@ pub fn button(self: *Self, button_code: u32, pressed: bool, x: f64, y: f64) void
     const lx = @as(i32, @intFromFloat(x)) - self.box.x;
     const ly = @as(i32, @intFromFloat(y)) - self.box.y;
     if (pressed) {
-        const toolbar_x = lx - self.toolbarX();
-        if (ly >= 20 and ly < 78 and toolbar_x >= 0 and toolbar_x < 360) {
-            if (toolbar_x >= 316) self.cancel() else if (toolbar_x >= 146) self.capture(null);
+        const layout = self.toolbar_layout;
+        const local_x = x - @as(f64, @floatFromInt(self.box.x));
+        const local_y = y - @as(f64, @floatFromInt(self.box.y));
+        if (layout.box.containsPoint(local_x, local_y)) {
+            const toolbar_x = local_x - @as(f64, @floatFromInt(layout.box.x));
+            const toolbar_y = local_y - @as(f64, @floatFromInt(layout.box.y));
+            for (layout.modes, std.enums.values(Mode)) |box, mode| {
+                if (box.containsPoint(toolbar_x, toolbar_y)) {
+                    self.selectMode(mode);
+                    return;
+                }
+            }
+            if (layout.monitor.containsPoint(toolbar_x, toolbar_y)) self.capture(null) else if (layout.cancel.containsPoint(toolbar_x, toolbar_y)) self.cancel();
             return;
         }
         if (lx < 0 or ly < 0 or lx >= self.box.width or ly >= self.box.height) return;
@@ -258,8 +334,12 @@ pub fn button(self: *Self, button_code: u32, pressed: bool, x: f64, y: f64) void
 
 fn capture(self: *Self, crop: ?wlr.Box) void {
     const output = self.output orelse return;
+    const mode = self.mode;
     self.cancel(); // Remove all picker pixels before the capture frame.
-    save(output.server, output, crop);
+    switch (mode) {
+        .screenshot => save(output.server, output, crop),
+        .recording => output.server.recording.start(output.server, output, crop),
+    }
 }
 
 pub fn save(server: *Server, output: *Output, crop: ?wlr.Box) void {

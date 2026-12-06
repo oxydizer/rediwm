@@ -227,7 +227,9 @@ For custom prefixes and distro packages, see [Installation layouts and packaging
 | <kbd>Super</kbd> + <kbd>1…5</kbd> or <kbd>=</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom a window |
 | <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>=</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom the desktop |
 | <kbd>Super</kbd> + <kbd>L</kbd> | Lock the screen |
-| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> / <kbd>Print</kbd> | Region / full-screen screenshot |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> | Open the screenshot and video capture picker |
+| <kbd>Print</kbd> | Take a full-screen screenshot |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd> | Choose a region or monitor to record, or stop recording |
 | <kbd>Super</kbd> + <kbd>Z</kbd> | Undo the last window move or resize |
 | <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>E</kbd> | Quit RediWM |
 

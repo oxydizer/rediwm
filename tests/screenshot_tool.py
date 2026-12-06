@@ -11,6 +11,22 @@ from PIL import Image, ImageChops
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
 
+PICKER_WIDTH = 400
+PICKER_BUTTON_X = {"screenshot": 56, "video": 161, "monitor": 281, "cancel": 374}
+
+
+def picker_button_x(logical_width, button):
+    return max(0, (logical_width - PICKER_WIDTH) // 2) + PICKER_BUTTON_X[button]
+
+
+def screenshot_shortcut(ipc):
+    ipc.key(29, True)
+    ipc.key(42, True)
+    ipc.key_down_up(31)
+    ipc.key(42, False)
+    ipc.key(29, False)
+
+
 def wait_for(check, message):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
@@ -53,11 +69,7 @@ def run(scale, displays="1"):
                     return Image.open(path).convert("RGB")
 
                 def open_picker():
-                    ipc.key(29, True)
-                    ipc.key(42, True)
-                    ipc.key_down_up(31)
-                    ipc.key(42, False)
-                    ipc.key(29, False)
+                    screenshot_shortcut(ipc)
                     ipc.wait_for_frame()
 
                 def click(x, y):
@@ -110,7 +122,7 @@ def run(scale, displays="1"):
                 ipc.pointer_button(273, False)
                 assert len(files()) == 1
                 open_picker()
-                click((round(clean.width / scale) - 360) // 2 + 335, 45)
+                click(picker_button_x(round(clean.width / scale), "cancel"), 45)
                 assert len(files()) == 1
 
                 # Wait for the success toast to leave before comparing full output.
@@ -118,7 +130,10 @@ def run(scale, displays="1"):
                 before_full = image("before-full")
                 open_picker()
                 width = round(clean.width / scale)
-                click((width - 360) // 2 + 220, 45)
+                click(picker_button_x(width, "video"), 45)
+                click(picker_button_x(width, "screenshot"), 45)
+                assert len(files()) == 1 and not (tmp / "Videos").exists(), "mode buttons started a capture"
+                click(picker_button_x(width, "monitor"), 45)
                 wait_for(lambda: len(files()) == 2, "Full Screen was not saved")
                 full = next(p for p in files() if p != region)
                 wait_for(lambda: clipboard_matches(full), "full-screen clipboard differs from PNG")

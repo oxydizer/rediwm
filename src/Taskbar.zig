@@ -160,6 +160,8 @@ clock_dirty: bool = true,
 tray_dirty: [tray_count]bool = @splat(true),
 capture_dirty: bool = true,
 capture_sessions: usize = 0,
+recording_seconds: ?u64 = null,
+recording_saving: bool = false,
 
 start: start_button.State = .{},
 start_logo: ?icon_service.Entry = null,
@@ -227,6 +229,7 @@ clock_width: MeasuredWidth = .{},
 clock_digit: MeasuredWidth = .{},
 clock_style: u8 = 0,
 capture_width: MeasuredWidth = .{},
+recording_width: MeasuredWidth = .{},
 
 const taskbar_types = @import("taskbar/types.zig");
 pub const MeasuredWidth = taskbar_types.MeasuredWidth;

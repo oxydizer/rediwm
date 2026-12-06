@@ -354,7 +354,9 @@ pub fn pointerPress(bar: *Taskbar, sx: f64, sy: f64) void {
             bar.capture_dirty = true;
             did_mutate = true;
             bar.capture_press.pulseTo(now_ms, press_scale, 1, anim.curveFor(.taskbar_press));
-            if (bar.server.capture_mgr) |capture_mgr| capture_mgr.stopAll();
+            if (bar.server.recording.child != null) {
+                bar.server.recording.stop();
+            } else if (bar.server.capture_mgr) |capture_mgr| capture_mgr.stopAll();
         },
     }
     if (did_mutate) bar.wlr_output.scheduleFrame();

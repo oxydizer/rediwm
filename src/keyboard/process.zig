@@ -279,12 +279,15 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         }
     }
 
-    // Screenshot shortcuts work over shell panels without dismissing them or
+    // Capture shortcuts work over shell panels without dismissing them or
     // feeding the shortcut into a search field. Consume the matching release.
     if (state == .pressed and !inhibited) {
         for (keyboard.bindingSyms(keycode)) |sym| {
             const action = keyboard.server.config.lookupKeybind(wlr_keyboard.getModifiers(), sym) orelse continue;
-            if (action != .screenshot_region and action != .screenshot_output) continue;
+            switch (action) {
+                .screenshot_region, .screenshot_output, .record_screen => {},
+                else => continue,
+            }
             if (event_keycode < keyboard.screenshot_consumed.len) keyboard.screenshot_consumed[event_keycode] = true;
             keyboard.server.executeAction(action);
             return;
