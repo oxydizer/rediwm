@@ -671,7 +671,13 @@ pub const Client = struct {
         if (self.stopped or self.failed or self.connection != connection or connection.closed) return;
         defer self.pump();
         const entry = self.registry.find(request.token) orelse return;
-        if (entry.identity_revision != request.revision) return;
+        // A signal received while GetAll was in flight is authoritative.
+        // Keep the refresh demand and issue a new request after releasing
+        // this slot; never replace the newer observation with a stale reply.
+        if (entry.identity_revision != request.revision) {
+            entry.identity_needed = true;
+            return;
+        }
         const message = result catch return;
         if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "a{sv}") or
             !std.mem.eql(u8, message.headers.sender orelse "", entry.destination())) return;
@@ -725,7 +731,7 @@ pub const Client = struct {
             changed_any = changed_any or !std.meta.eql(entry.identity, update.value);
             entry.identity = update.value;
             entry.identity_revision += 1;
-            entry.identity_needed = refresh;
+            entry.identity_needed = refresh or entry.identity_needed;
         }
         if (changed_any) self.changed();
         self.pump();
