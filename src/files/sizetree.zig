@@ -445,18 +445,17 @@ pub const Service = struct {
 
     // Worker-only registration before reading the directory. The service
     // lock serializes watch ownership, event delivery and node retirement.
-    pub fn watchDirectory(self: *Service, ref: Ref, path: []const u8) void {
-        const watcher = self.watcher orelse return;
-        const id = self.liveId(ref) orelse return;
-        if (self.nodes.items[id].watch != platform.watch.none) return;
-        self.watched.ensureUnusedCapacity(self.allocator, 1) catch {
-            self.degradeNotifications();
-            return;
-        };
-        const wd = watcher.add(path, platform.watch.Flags.listing) orelse {
-            self.degradeNotifications();
-            return;
-        };
+    /// Return whether the scan has a watch. A pathname may disappear before
+    /// readDirectory checks its identity (notably during a rename). Do not
+    /// treat that normal race as a service-wide notification failure: the
+    /// worker reports an actual coverage failure only if the read succeeds.
+    pub fn watchDirectory(self: *Service, ref: Ref, path: []const u8) bool {
+        if (!self.notifications_enabled) return true;
+        const watcher = self.watcher orelse return false;
+        const id = self.liveId(ref) orelse return false;
+        if (self.nodes.items[id].watch != platform.watch.none) return true;
+        self.watched.ensureUnusedCapacity(self.allocator, 1) catch return false;
+        const wd = watcher.add(path, platform.watch.Flags.listing) orelse return false;
         if (self.watched.get(wd)) |old| {
             if (self.liveId(old)) |previous| {
                 self.nodes.items[previous].watch = platform.watch.none;
@@ -465,6 +464,7 @@ pub const Service = struct {
         }
         self.watched.putAssumeCapacity(wd, ref);
         self.nodes.items[id].watch = wd;
+        return true;
     }
 
     fn forgetWatch(self: *Service, id: Id) void {
