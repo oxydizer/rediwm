@@ -103,11 +103,27 @@ int rediwm_trash_remove_admitted(int root, int files, const char *name,
     err = rediwm_trash_staging_require_empty(staging);
     if (!err) err = rediwm_trash_intent_write(staging, name);
     if (!err) {
-        /* The intent is durable before payload staging. On failure,
-         * retain the record for inspection even when rollback succeeds.
-         * Never infer from a leftover record that deletion is safe. */
-        err = rediwm_trash_remove_recover(files, staging, name, expected,
-                                          cancel, context, recovery_error, removed);
+        /* Separate transaction controls from user-controlled filenames.
+         * Retain the directory and intent on any ambiguous outcome. */
+        if (mkdirat(staging, "payload", 0700) < 0) err = errno;
+        int payload = -1;
+        if (!err) err = rediwm_fs_open_child(staging, "payload", &payload);
+        if (!err) {
+            struct rediwm_fs_identity id;
+            err = rediwm_fs_identity_fd(payload, &id);
+            if (!err && (id.uid != geteuid() || (id.mode & 07777) != 0700))
+                err = EACCES;
+        }
+        if (!err && fsync(staging) < 0) err = errno;
+        if (!err) {
+            err = rediwm_trash_remove_recover(files, payload, name, expected,
+                                              cancel, context, recovery_error, removed);
+            if (!err && fsync(payload) < 0) err = errno;
+            if (!err && fsync(files) < 0) err = errno;
+        }
+        if (payload >= 0 && close(payload) < 0 && !err) err = errno;
+        if (!err && unlinkat(staging, "payload", AT_REMOVEDIR) < 0) err = errno;
+        if (!err && fsync(staging) < 0) err = errno;
         if (!err) err = rediwm_trash_intent_clear(staging, name);
     }
     if (close(staging) < 0 && !err) err = errno;
