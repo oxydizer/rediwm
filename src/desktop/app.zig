@@ -61,6 +61,8 @@ pub const App = struct {
     /// `bottom_exclusion` from the desktop config, which beats the host's.
     bottom_config: ?i32 = null,
     icons: std.ArrayList(Icon) = .empty,
+    /// Borrowed from the icon cache and refreshed with the worker snapshot.
+    new_file_icon: ?@import("../icon_cache.zig").Entry = null,
     geometry: grid.Grid = .{ .w = 1280, .h = 720 },
     x: f64 = 0,
     y: f64 = 0,
@@ -82,6 +84,7 @@ pub const App = struct {
     menu_selected: usize = 0,
     menu_layout: Menu = .{},
     menu_icon: ?usize = null,
+    menu_cell: grid.Cell = .{},
     menu_x: i32 = 0,
     menu_y: i32 = 0,
     edit: enum { none, rename, folder, file, trash, trash_properties, properties, add_app, open_with } = .none,
@@ -269,6 +272,7 @@ pub const App = struct {
         self.bottom_config = snap.bottom;
         self.refreshBottom();
         self.icon_only = snap.icon_only;
+        self.new_file_icon = snap.new_file_icon;
         self.catalog = snap.catalog;
         if (self.edit == .add_app) {
             if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
@@ -330,6 +334,11 @@ pub const App = struct {
     pub const resize = app_layout.resize;
     pub const hit = app_layout.hit;
     pub const renameGeometry = app_layout.renameGeometry;
+    pub const newFileCell = app_layout.newFileCell;
+
+    pub fn editingName(self: *const App) bool {
+        return self.edit == .rename or self.edit == .file;
+    }
 
     // app_pointer.zig
     pub const motion = app_pointer.motion;

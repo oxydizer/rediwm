@@ -26,6 +26,8 @@ pub const Snapshot = struct {
     bottom: ?i32 = null,
     icon_only: bool = false,
     created_folder: ?CreatedFolder = null,
+    /// Worker-resolved preview; the icon cache owns the pixels.
+    new_file_icon: ?icons.Entry = null,
     pub fn destroy(self: *Snapshot) void {
         if (self.created_folder) |created| a.free(created.path);
         self.arena.deinit();
@@ -87,6 +89,7 @@ pub const Command = struct {
     fd: i32 = -1,
     launch_file: bool = false,
     token: u64 = 0,
+    file_cell: ?grid.Cell = null,
     /// Explicit operation negotiated by an inbound desktop drop.
     drop_operation: ?@import("transfers.zig").Operation = null,
     /// Ownership transfers to the worker when this command is enqueued.
@@ -375,6 +378,10 @@ pub const Worker = struct {
         _ = self.enqueueOwned(cmd);
     }
 
+    pub fn enqueueFile(self: *Worker, path: []const u8, cell: grid.Cell) bool {
+        return self.enqueueOwned(.{ .kind = .file, .path = path, .file_cell = cell });
+    }
+
     fn enqueueOwned(self: *Worker, cmd: Command) bool {
         var owned = cmd;
         owned.path = a.dupe(u8, cmd.path) catch {
@@ -458,6 +465,8 @@ pub const Worker = struct {
         snap.* = .{ .arena = std.heap.ArenaAllocator.init(a), .items = &.{} };
         errdefer snap.destroy();
         snap.catalog = self.catalog;
+        // Icon lookup and decoding belong to the worker, never the paint path.
+        snap.new_file_icon = icons.get(self.theme_cfg, self.io, "text-x-generic", self.icon_size.load(.acquire));
         const mem = snap.arena.allocator();
         var list: std.ArrayList(Item) = .empty;
         const settings_path = try std.fmt.allocPrint(mem, "{s}/config.toml", .{std.fs.path.dirname(self.layout).?});
@@ -954,6 +963,7 @@ pub const Worker = struct {
                 const fd = c.open(path_z, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o644));
                 if (fd < 0) return error.CreateFailed;
                 _ = c.close(fd);
+                if (cmd.file_cell) |cell| self.transfers.recordLanded(cmd.path, cell);
             },
             .rename, .move => { // No overwriting another desktop item.
                 const from = try a.dupeSentinel(u8, cmd.path, 0);

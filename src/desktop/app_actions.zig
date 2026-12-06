@@ -234,7 +234,15 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
         };
         self.edit = .none;
     }
-    if (kind == .file) self.edit_text.appendSlice(a, i18n.tr("New File")) catch {};
+    if (kind == .file) {
+        self.rename_editor.begin(i18n.tr("New file"), true) catch {
+            self.edit = .none;
+            return;
+        };
+        const preferred = self.newFileCell();
+        self.menu_cell = @import("app_transfer.zig").nearestFree(self, preferred, null) orelse preferred;
+        self.invalidate();
+    }
 }
 
 /// Opens the Trash's Properties window for the Trash icon the menu belongs to.
@@ -326,13 +334,9 @@ pub fn deleteAction(self: *App, action: deletion.Action) void {
 
 pub fn finishEdit(self: *App) void {
     if (self.edit == .folder) return;
-    if (self.edit == .rename) {
-        if (self.renameGeometry() == null) {
-            self.edit = .none;
-            return;
-        }
-        self.edit_text.clearRetainingCapacity();
-        self.edit_text.appendSlice(a, self.rename_editor.value()) catch return;
+    if (self.editingName() and self.renameGeometry() == null) {
+        self.edit = .none;
+        return;
     }
     if (self.edit == .add_app) {
         const entry = if (self.applications) |*picker| picker.shortcut() orelse return else return;
@@ -363,12 +367,8 @@ pub fn finishEdit(self: *App) void {
         }
         return;
     }
-    if (self.edit == .file or self.edit == .rename) {
-        const name = self.edit_text.items;
-        if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return;
-    }
-    defer self.edit = .none;
     if (self.edit == .trash) {
+        defer self.edit = .none;
         if (self.deletion.empty_trash) {
             self.worker.enqueue(.{ .kind = .empty_trash, .path = "" });
         } else {
@@ -381,19 +381,26 @@ pub fn finishEdit(self: *App) void {
     }
     if (self.edit == .properties) {
         self.properties_dialog.close();
+        self.edit = .none;
         return;
     }
-    const name = self.edit_text.items;
-    if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return;
+    if (!self.editingName()) return;
+    const name = self.rename_editor.value();
+    if (name.len == 0 or std.mem.indexOfAny(u8, name, "/\x00") != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return;
     const dest = std.fmt.allocPrint(a, "{s}/{s}", .{ self.worker.dir, name }) catch return;
     defer a.free(dest);
     if (self.edit == .rename) {
-        for (self.icons.items) |icon| if (icon.selected) {
+        defer self.edit = .none;
+        for (self.icons.items) |icon| if (icon.selected and icon.removed == null) {
             if (std.mem.eql(u8, icon.item.path, dest)) return;
             self.worker.enqueue(.{ .kind = .rename, .path = icon.item.path, .value = dest });
             break;
         };
     } else {
-        self.worker.enqueue(.{ .kind = .file, .path = dest });
+        if (self.worker.enqueueFile(dest, self.newFileCell())) {
+            self.edit = .none;
+        } else {
+            self.notify("{s}", .{i18n.tr("File operation failed")});
+        }
     }
 }

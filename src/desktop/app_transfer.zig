@@ -238,7 +238,7 @@ fn placeNow(self: *App, path: []const u8, place: grid.Cell) bool {
 }
 
 /// The free cell nearest `place` (rings outward), ignoring icon `skip`.
-fn nearestFree(self: *App, place: grid.Cell, skip: usize) ?grid.Cell {
+pub fn nearestFree(self: *App, place: grid.Cell, skip: ?usize) ?grid.Cell {
     const cols = self.geometry.cols();
     const rows = self.geometry.rows();
     var radius: i32 = 0;

@@ -573,3 +573,33 @@ test "desktop group preview and Trash membership exclude built-ins and removed e
     try std.testing.expect(app.dragMember(0));
     try std.testing.expect(!app.dragMember(1));
 }
+
+
+test "new file preview uses the snapshot raster and disappears on cancel" {
+    const size = 56;
+    const pixels: [size * size]u32 = @splat(0xff2779c0);
+    var app = App{
+        .worker = undefined,
+        .geometry = .{ .w = 320, .h = 240 },
+        .edit = .file,
+        .new_file_icon = .{ .pixels = &pixels, .size = size },
+    };
+    defer app.rename_editor.deinit();
+    try app.rename_editor.begin("New file", true);
+    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 320, 240).?;
+    defer c.cairo_surface_destroy(surface);
+    const cr = c.cairo_create(surface).?;
+    defer c.cairo_destroy(cr);
+    app.paintAt(cr, &Damage{}, 1000, false);
+    c.cairo_surface_flush(surface);
+    const cell = app.geometry.rect(app.newFileCell());
+    const x: usize = @intCast(cell.x + @divTrunc(cell.w - size, 2) + 28);
+    const y: usize = @intCast(cell.y + 8 + 28);
+    const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
+    const data = c.cairo_image_surface_get_data(surface);
+    try std.testing.expectEqual(@as(u32, 0xff2779c0), std.mem.readInt(u32, data[y * stride + x * 4 ..][0..4], .little));
+    app.edit = .none;
+    app.paintAt(cr, &Damage{}, 1000, false);
+    c.cairo_surface_flush(surface);
+    try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, data[y * stride + x * 4 ..][0..4], .little));
+}
