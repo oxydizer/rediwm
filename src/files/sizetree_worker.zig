@@ -88,7 +88,7 @@ pub fn workerLoop(self: *Service) void {
             },
             .scan => |scan| {
                 // Install notification coverage before observing contents.
-                self.watchDirectory(scan.ref, job.path.?);
+                const watch_installed = self.watchDirectory(scan.ref, job.path.?);
                 // The path is in this worker's `path_buf`: read it unlocked.
                 self.unlock();
                 scratch.found.clearRetainingCapacity();
@@ -98,6 +98,10 @@ pub fn workerLoop(self: *Service) void {
                 self.drainNotifications();
                 if (self.acceptScan(scan.ref, scan.revision)) |id| {
                     if (result) |read| {
+                        // An absent or replaced path is expected during rename
+                        // and removal. Only a successfully opened directory
+                        // without a watch means notification coverage failed.
+                        if (read.opened and !watch_installed) self.degradeNotifications();
                         if (!read.opened) {
                             if (self.mutation_hub) |hub| {
                                 if (hub.beginPublication(scan.hub_epoch, job.path.?)) {
