@@ -15,10 +15,15 @@ static void make(int fd, const char *name) {
     assert(f >= 0);
     assert(close(f) == 0);
 }
-struct race { int info; int fired; };
+struct race { int info; int files; int fired; };
 static int replace_metadata(void *context) {
     struct race *race = context;
-    if (race->fired++) return 0;
+    if (race->fired) return 0;
+    struct stat st;
+    if (fstatat(race->files, "victim", &st, AT_SYMLINK_NOFOLLOW) == 0)
+        return 0;
+    assert(errno == ENOENT);
+    race->fired = 1;
     assert(renameat(race->info, "victim.trashinfo",
                     race->info, "retained.trashinfo") == 0);
     make(race->info, "victim.trashinfo");
@@ -59,7 +64,7 @@ int main(void) {
     /* A new same-name metadata publication must survive payload deletion. */
     make(files, "victim");
     make(info, "victim.trashinfo");
-    struct race race = { .info = info };
+    struct race race = { .info = info, .files = files };
     assert(rediwm_trash_empty(path, replace_metadata, &race) == ESTALE);
     assert(race.fired >= 1);
     assert(faccessat(info, "victim.trashinfo", F_OK, 0) == 0);
