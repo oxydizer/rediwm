@@ -217,6 +217,7 @@ const Connection = struct {
     /// It has submitted a job: counted in `Endpoint.submitters` until it
     /// closes.
     submitted: bool = false,
+    pending_submit: ?PendingSubmit = null,
 
     fn active(self: *const Connection) bool {
         return self.fd >= 0;
@@ -224,6 +225,16 @@ const Connection = struct {
 
     fn outputLimit(self: *const Connection) usize {
         return if (self.subscriber != null) subscribers.max_output else max_output;
+    }
+};
+
+const PendingSubmit = struct {
+    id: []u8,
+    activation: ?[]u8,
+
+    fn deinit(self: PendingSubmit, allocator: Allocator) void {
+        allocator.free(self.id);
+        if (self.activation) |token| allocator.free(token);
     }
 };
 
@@ -345,7 +356,7 @@ pub const Endpoint = struct {
             fds[1] = .{ .fd = self.listen_fd, .events = c.POLLIN, .revents = 0 };
             // Table changes matter only while someone subscribes.
             const subscribed = for (&self.connections) |*conn| {
-                if (conn.active() and conn.subscriber != null) break true;
+                if (conn.active() and (conn.subscriber != null or conn.pending_submit != null)) break true;
             } else false;
             const table_fd = if (self.service) |service| (if (subscribed) service.externalWakeFd() else -1) else -1;
             fds[2] = .{ .fd = table_fd, .events = c.POLLIN, .revents = 0 };
@@ -372,6 +383,7 @@ pub const Endpoint = struct {
                 const revents = fds[3 + i].revents;
                 if (revents & c.POLLOUT != 0) self.flush(conn, after);
                 if (conn.active() and revents & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0) self.serve(conn, after);
+                if (conn.active() and table_changed and conn.pending_submit != null) self.pumpPreflight(conn);
                 // After a change, or once output drained below the low water.
                 if (conn.active() and conn.subscriber != null and (table_changed or revents & c.POLLOUT != 0)) self.pumpSubscriber(conn, after);
                 if (conn.active()) if (self.deadline(conn)) |at| if (after >= at) self.closeConnection(conn);
@@ -522,12 +534,51 @@ pub const Endpoint = struct {
             return self.reply(conn, id, .INTERNAL_ERROR, "Out of memory");
         var command: io_service.Command = .{ .kind = .submit_job, .payload = payload };
         defer command.deinitPayload();
+        if (consumer.service.preflight_enabled) {
+            self.beginPreflight(conn, consumer, id, submit.activation_token, &command) catch |err| self.replyPreflightError(conn, id, err);
+            return;
+        }
         const job_id = consumer.submit(&command) catch |err| return switch (err) {
             error.TooManyJobs => self.reply(conn, id, .RESOURCE_LIMIT, "Too many jobs at once"),
             error.QueueFull, error.ServiceStopping, error.ConsumerClosed => self.reply(conn, id, .SERVICE_BUSY, "Try again"),
             error.NotASubmit => self.reply(conn, id, .INTERNAL_ERROR, "Not a submit"),
         };
-        if (submit.activation_token) |token| if (self.service) |service| service.setHostActivation(token);
+        self.sendSubmitted(conn, id, submit.activation_token, job_id);
+    }
+
+    fn beginPreflight(self: *Endpoint, conn: *Connection, consumer: io_service.ExternalHandle, id: []const u8, activation: ?[]const u8, command: *io_service.Command) !void {
+        if (conn.pending_submit != null) return error.QueueFull;
+        const request_id = try self.allocator.dupe(u8, id);
+        errdefer self.allocator.free(request_id);
+        const token = if (activation) |value| try self.allocator.dupe(u8, value) else null;
+        errdefer if (token) |value| self.allocator.free(value);
+        try consumer.beginPreflight(command);
+        conn.pending_submit = .{ .id = request_id, .activation = token };
+        _ = self.submitters.fetchAdd(1, .acq_rel);
+    }
+
+    fn pumpPreflight(self: *Endpoint, conn: *Connection) void {
+        const result = conn.consumer.?.takePreflight() orelse return;
+        const pending = conn.pending_submit.?;
+        conn.pending_submit = null;
+        defer pending.deinit(self.allocator);
+        defer {
+            _ = self.submitters.fetchSub(1, .acq_rel);
+            signal(self.open_wake_fd);
+        }
+        if (result) |id| self.sendSubmitted(conn, pending.id, pending.activation, id) else |err| self.replyPreflightError(conn, pending.id, err);
+    }
+
+    fn replyPreflightError(self: *Endpoint, conn: *Connection, id: []const u8, err: anyerror) void {
+        switch (err) {
+            error.QueueFull, error.ServiceBusy, error.ServiceStopping, error.ConsumerClosed => self.reply(conn, id, .SERVICE_BUSY, "Try again"),
+            error.TooManyJobs, error.ReservationCapacity, error.OutOfMemory => self.reply(conn, id, .RESOURCE_LIMIT, "Too many jobs at once"),
+            else => self.reply(conn, id, .NOT_ALLOWED, @errorName(err)),
+        }
+    }
+
+    fn sendSubmitted(self: *Endpoint, conn: *Connection, id: []const u8, activation: ?[]const u8, job_id: io_service.JobId) void {
+        if (activation) |token| if (self.service) |service| service.setHostActivation(token);
         if (!conn.submitted) {
             conn.submitted = true;
             _ = self.submitters.fetchAdd(1, .acq_rel);
@@ -582,6 +633,11 @@ pub const Endpoint = struct {
     fn closeConnection(self: *Endpoint, conn: *Connection) void {
         if (conn.subscriber) |*subscriber| subscriber.deinit(self.allocator);
         if (conn.consumer) |*consumer| consumer.close();
+        if (conn.pending_submit) |pending| {
+            pending.deinit(self.allocator);
+            _ = self.submitters.fetchSub(1, .acq_rel);
+            signal(self.open_wake_fd);
+        }
         if (conn.submitted) {
             _ = self.submitters.fetchSub(1, .acq_rel);
             // A windowless process may be waiting on its last submitter.

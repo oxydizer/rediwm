@@ -5,6 +5,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const io_manager = @import("io_manager.zig");
+const StagingRoot = @import("io_staging_fs.zig").Root;
 
 pub const ResourceKind = enum {
     operation_payload,
@@ -67,6 +68,7 @@ const Record = struct {
     /// window stops counting: it must not block, and may outlive, the job.
     counted: bool = true,
     disposal_pending: bool = false,
+    staging_root: ?StagingRoot = null,
 };
 
 pub const Ledger = struct {
@@ -83,6 +85,7 @@ pub const Ledger = struct {
     }
 
     pub fn deinit(self: *Ledger) void {
+        for (self.records.items) |record| if (record.staging_root) |root| root.deinit();
         self.records.deinit(self.allocator);
         self.index_by_id.deinit(self.allocator);
         self.resource_count_by_job.deinit(self.allocator);
@@ -392,6 +395,21 @@ pub const Ledger = struct {
         std.debug.assert(self.index_by_id.remove(handle.id));
 
         if (record.counted) self.decrementJob(record.job_id);
+        if (record.staging_root) |root| root.deinit();
+    }
+
+    /// Takes ownership of the descriptors returned by the archive worker.
+    pub fn setStagingRoot(self: *Ledger, handle: Handle, root: StagingRoot) void {
+        const record = self.recordPtr(handle) catch unreachable;
+        std.debug.assert(record.owner == .operation_executor and record.kind == .archive_staging);
+        std.debug.assert(record.staging_root == null);
+        record.staging_root = root;
+    }
+
+    /// Borrows the descriptors while the resource remains in the ledger.
+    pub fn stagingRoot(self: *const Ledger, handle: Handle) ?StagingRoot {
+        const index = self.index_by_id.get(handle.id) orelse return null;
+        return self.records.items[index].staging_root;
     }
 
     pub fn ownerOf(self: *const Ledger, handle: Handle) ?Owner {

@@ -15,7 +15,7 @@ pub fn handleRequest(self: *Coordinator, routed: *io_service.RoutedCommand) void
     if (io_requests.answeredByCoordinator(&payload.data.request.request))
         return answerRequest(self, routed.window_id, routed.command.submit_tag, &payload.data.request.request);
     routed.command.payload = null;
-    self.submitTask(.{ .request = .{ .window_id = routed.window_id, .tag = routed.command.submit_tag, .payload = payload } });
+    self.submitTask(.{ .request = .{ .window_id = routed.window_id, .tag = routed.command.submit_tag, .payload = payload, .service = self.service } });
 }
 
 /// Answers a request about Manager state from memory, on this thread.
@@ -39,4 +39,3 @@ fn conflictDetails(self: *Coordinator, conflict_id: u64) ?io_requests.ConflictDe
         .can_merge = conflict.source_kind == .directory and conflict.destination_kind == .directory,
     };
 }
-

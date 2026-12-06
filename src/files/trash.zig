@@ -244,6 +244,15 @@ fn canEnterAndWrite(dir: []const u8) bool {
 /// existing item: a taken name gets the first free "name (N).ext". Missing
 /// parent folders are recreated and removed again if the move fails.
 pub fn restoreEntry(a: Allocator, files_dir: []const u8, name: []const u8) !Restored {
+    return restoreEntryGuarded(a, files_dir, name, null);
+}
+
+pub const RestoreGuard = struct {
+    context: *anyopaque,
+    check: *const fn (*anyopaque, []const u8) anyerror!void,
+};
+
+fn restoreEntryGuarded(a: Allocator, files_dir: []const u8, name: []const u8, guard: ?RestoreGuard) !Restored {
     io_thread_guard.blocking("trash.restoreEntry");
     if (!validName(name)) return error.InvalidName;
     var src_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -258,6 +267,7 @@ pub fn restoreEntry(a: Allocator, files_dir: []const u8, name: []const u8) !Rest
     const parent = std.fs.path.dirname(info.path) orelse return error.InvalidMetadata;
     const base = std.fs.path.basename(info.path);
     if (!validName(base)) return error.InvalidMetadata;
+    if (guard) |protection| try protection.check(protection.context, info.path);
 
     var created: std.ArrayList([]u8) = .empty;
     defer {
@@ -281,6 +291,10 @@ pub fn restoreEntry(a: Allocator, files_dir: []const u8, name: []const u8) !Rest
         const unique = try ops.generateUniqueName(a, parent, base);
         defer a.free(unique);
         const dest = try std.fs.path.join(a, &.{ parent, unique });
+        if (guard) |protection| protection.check(protection.context, dest) catch |err| {
+            a.free(dest);
+            return err;
+        };
         if (ops.moveItem(a, src, dest, null)) |_| {
             moved = true;
             removeMetadata(a, files_dir, name);
@@ -367,9 +381,13 @@ pub fn deleteEntry(a: Allocator, files_dir: []const u8, name: []const u8) !void 
 }
 
 pub fn restoreMany(a: Allocator, files_dir: []const u8, names: []const []const u8) Summary {
+    return restoreManyGuarded(a, files_dir, names, null);
+}
+
+pub fn restoreManyGuarded(a: Allocator, files_dir: []const u8, names: []const []const u8, guard: ?RestoreGuard) Summary {
     var summary: Summary = .{};
     for (names) |name| {
-        const restored = restoreEntry(a, files_dir, name) catch |err| {
+        const restored = restoreEntryGuarded(a, files_dir, name, guard) catch |err| {
             switch (err) {
                 error.NoMetadata, error.InvalidMetadata => summary.no_metadata += 1,
                 else => summary.failed += 1,

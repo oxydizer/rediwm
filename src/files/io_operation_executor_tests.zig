@@ -786,7 +786,7 @@ test "Manager Runtime transfers archive staging ownership after publication barr
     try std.testing.expectEqualStrings("payload", contents);
 
     // Whoever takes it out deletes it and releases its entry.
-    try ops.deleteRecursive(allocator, staging_path);
+    try runtime.context.ledger.stagingRoot(lease.handle).?.removePath(staging_path);
     try runtime.context.ledger.release(lease.handle, .operation_executor);
     const staging_z = try allocZ(allocator, staging_path);
     defer allocator.free(staging_z);
@@ -3049,7 +3049,7 @@ test "Manager Runtime removes partial staging after encrypted extraction rejects
 
     // Delete the entire staging tree, including any partial plaintext
     // libarchive produced before it rejected the passphrase.
-    try ops.deleteRecursive(allocator, staging_path);
+    try runtime.context.ledger.stagingRoot(staging_handle).?.removePath(staging_path);
     runtime.finishStagingCleanup(staging_handle);
     try std.testing.expect(runtime.archiveStagingToken(job, operation) == null);
     try expectDirectoryEmpty(destination);

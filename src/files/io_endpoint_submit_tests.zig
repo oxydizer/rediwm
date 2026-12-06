@@ -176,6 +176,15 @@ const Instance = struct {
         self.scratch = try support.makeTempDir(&self.scratch_buf);
         self.paths = try io_endpoint.Paths.init(allocator, self.runtime, "wayland-test");
         try self.service.init();
+        self.service.preflight_enabled = true;
+        self.service.staging_key = @splat(0x32);
+        self.service.staging_epoch = @splat(0x61);
+        self.service.staging_parent = try std.fs.path.join(std.heap.c_allocator, &.{ self.runtime, "staging" });
+        try support.makeDirectory(self.service.staging_parent.?);
+        const staging_z = try support.allocZ(allocator, self.service.staging_parent.?);
+        defer allocator.free(staging_z);
+        const identity = @import("platform").dirwalk.statAt(c.AT_FDCWD, staging_z) orelse return error.StagingStatFailed;
+        self.service.staging_parent_identity = .{ .device = identity.dev, .inode = identity.ino };
         try self.coordinator.init(allocator, std.testing.io, &self.service);
         switch (io_endpoint.claim(allocator, &self.paths, .{ .path = "/" })) {
             .instance => |fd| try self.endpoint.start(allocator, fd, self.paths.socket, &self.service),
@@ -187,6 +196,10 @@ const Instance = struct {
     fn stop(self: *Instance) void {
         self.endpoint.deinit();
         self.coordinator.deinit();
+        var staging: [std.fs.max_path_bytes]u8 = undefined;
+        if (std.fmt.bufPrintSentinel(&staging, "{s}/staging", .{self.runtime})) |path| {
+            _ = c.rmdir(path);
+        } else |_| {}
         self.service.deinit();
         _ = c.unlink(self.paths.lock);
         self.paths.deinit(allocator);
@@ -374,6 +387,78 @@ fn submitCopy(client: *Client, id: []const u8, source: []const u8, destination: 
     , .{ id, source, destination });
     defer allocator.free(line);
     client.send(line);
+}
+
+test "production archive export survives endpoint and window disconnection after acknowledged admission" {
+    if (!@import("platform").fs.hasAtomicRenameNoReplace()) return error.SkipZigTest;
+    var instance: Instance = .{};
+    try instance.start();
+    defer {
+        instance.stop();
+        support.cleanup(instance.scratch, true);
+    }
+    var producer = try instance.service.registerWindow();
+    var producer_open = true;
+    defer if (producer_open) producer.close();
+    const archive = try instance.path("source.zip");
+    defer allocator.free(archive);
+    try @import("archive_tests.zig").writeArchiveFixture(archive, &.{"member.txt"});
+    const destination = try instance.path("dest");
+    defer allocator.free(destination);
+    try support.makeDirectory(destination);
+
+    var export_command: io_service.Command = .{
+        .kind = .submit_job,
+        .payload = try io_service.OwnedPayload.createArchive(allocator, .@"export", archive, "/tmp", &.{"member.txt"}),
+    };
+    defer export_command.deinitPayload();
+    try support.sendOwned(producer, &export_command);
+    var view = support.View.init(producer, &instance.service);
+    try view.waitState(export_command.job_id, .completed);
+
+    var request: io_service.Command = .{
+        .kind = .request,
+        .payload = try io_service.OwnedPayload.createRequest(allocator, .{ .archive_handoff = .{ .job_id = export_command.job_id } }),
+    };
+    defer request.deinitPayload();
+    try support.sendOwned(producer, &request);
+    const reply = for (0..100) |_| {
+        if (producer.takeReply() catch null) |response| break response;
+        if (support.waitReadable(instance.service.updateWakeFd(), 50)) _ = instance.service.drainUpdateWake();
+    } else return error.HandoffTimeout;
+    defer reply.destroy();
+    const handoff = reply.data.handoff orelse return error.MissingArchiveHandoff;
+    const namespace = @import("io_staging_namespace.zig");
+    const staged = namespace.classifyPath(handoff.staging, &instance.service.staging_key.?, instance.service.staging_epoch).current;
+    try std.testing.expectEqual(handoff.resource_id, staged.identity.id);
+    const source = try support.join(allocator, handoff.staging, "member.txt");
+    defer allocator.free(source);
+
+    var client = try instance.connect();
+    var client_open = true;
+    defer if (client_open) client.close();
+    const tasks = @import("io_service_tasks.zig");
+    tasks.preflight_test_gate.arm();
+    defer tasks.preflight_test_gate.release();
+    try submitCopy(&client, "copy", source, destination);
+    client.send("{\"version\":1,\"id\":\"barrier\",\"command\":\"Hello\"}");
+    try client.waitFor("\"id\":\"barrier\",\"result\"");
+    try std.testing.expect(std.mem.indexOf(u8, client.received.items, "\"id\":\"copy\"") == null);
+    tasks.test_gate.arm();
+    defer tasks.test_gate.release();
+    tasks.preflight_test_gate.release();
+    try client.waitFor("\"id\":\"copy\",\"result\":{\"job_id\":");
+    client.close();
+    client_open = false;
+    producer.close();
+    producer_open = false;
+    try std.testing.expect(support.pathExists(source));
+    tasks.test_gate.release();
+
+    const output = try support.join(allocator, destination, "member.txt");
+    defer allocator.free(output);
+    try support.waitForContents(output, "payload");
+    try support.waitForRemoval(handoff.staging);
 }
 
 test "endpoint: two clients submitting at once each get only their own results" {

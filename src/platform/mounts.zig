@@ -53,7 +53,36 @@ pub const Table = struct {
         const found = containingMount(self.bytes, path) orelse return null;
         return .{ .point = unescapeInto(scratch, found.point) orelse return null, .anonymous = found.anonymous, .remote = found.remote };
     }
+
+    /// The opened mount's root within its backing filesystem. For a bind
+    /// mount of a subdirectory this can retain names hidden at the mount point.
+    pub fn rootForId(self: *const Table, mount_id: u64, scratch: []u8) ?[]const u8 {
+        var id_buffer: [20]u8 = undefined;
+        const wanted = std.fmt.bufPrint(&id_buffer, "{d}", .{mount_id}) catch unreachable;
+        var lines = std.mem.splitScalar(u8, self.bytes, '\n');
+        while (lines.next()) |line| {
+            var fields = std.mem.splitScalar(u8, line, ' ');
+            const id = fields.next() orelse continue;
+            if (!std.mem.eql(u8, id, wanted)) continue;
+            _ = fields.next() orelse return null;
+            _ = fields.next() orelse return null;
+            const root = fields.next() orelse return null;
+            if (root.len == 0 or root[0] != '/') return null;
+            return unescapeInto(scratch, root);
+        }
+        return null;
+    }
 };
+
+test "mount root for an opened mount includes the unescaped backing path" {
+    const fixture = "2 1 8:1 / / rw - ext4 /dev/sda1 rw\n" ++
+        "21 2 8:1 /staging/nested\\040folder /alias rw - ext4 /dev/sda1 rw\n";
+    const table: Table = .{ .allocator = std.testing.allocator, .bytes = @constCast(fixture[0..fixture.len]) };
+    var scratch: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("/", table.rootForId(2, &scratch).?);
+    try std.testing.expectEqualStrings("/staging/nested folder", table.rootForId(21, &scratch).?);
+    try std.testing.expect(table.rootForId(1, &scratch) == null);
+}
 
 pub const Borrowed = struct { point: []const u8, anonymous: bool, remote: bool = false };
 

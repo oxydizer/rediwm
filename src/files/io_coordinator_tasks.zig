@@ -81,6 +81,7 @@ pub fn scheduleStagingCleanup(
         .delete_tree = .{
             .handle = handle,
             .path = task_path,
+            .root = self.runtime.resource_ledger.stagingRoot(handle),
         },
     });
     errdefer {
@@ -207,6 +208,7 @@ fn submitBacklog(self: *Coordinator, into: Lane) void {
 fn dropTask(self: *Coordinator, task: io_service_tasks.Task) void {
     std.log.err("Files service task dropped: out of memory", .{});
     switch (task) {
+        .preflight, .conflict_rename => unreachable, // submitted directly to the bounded pool
         .prepare_transfer => |prepare| {
             prepare.payload.deinit();
             _ = self.preparing.remove(prepare.job_id);
@@ -247,13 +249,15 @@ fn collect(self: *Coordinator, from: Lane) void {
         var result = result_value;
         defer result.deinit(self.allocator);
         switch (result) {
+            .inspected => |*inspected| self.finishPreflight(&inspected.routed, if (inspected.plan) |*plan| plan else |err| err),
+            .checked_rename => |checked| self.finishConflictRename(checked.routed, checked.checked),
             .prepared => |*prepared| {
                 self.prepares_in_pool -= 1;
                 applyPrepared(self, prepared.job_id, &prepared.plan);
             },
             .deleted => |deleted| {
-                if (deleted.failed) |err| std.log.err(
-                    "Files could not delete {s}: {s}",
+                if (deleted.failed) |err| std.log.warn(
+                    "Files staging cleanup for {s} failed: {s}",
                     .{ deleted.path, @errorName(err) },
                 );
                 self.finishCleanupResult(
@@ -485,6 +489,7 @@ pub fn finishCleanupResult(
             stagingCleanupRetryDelayMs(record.attempts);
         return;
     };
+    self.service.retireStaging(handle.id);
     _ = self.forgetStagingCleanup(handle);
 }
 
@@ -645,12 +650,15 @@ test "failed staging cleanup returns ownership and schedules retry" {
 
 test "successful staging cleanup releases ownership and forgets obligation" {
     const allocator = std.testing.allocator;
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
     var runtime = io_runtime.Runtime.init(allocator);
     defer runtime.deinit();
 
     var coordinator: Coordinator = .{
         .allocator = allocator,
-        .service = undefined,
+        .service = &service,
         .runtime = &runtime,
     };
     defer {
@@ -678,18 +686,28 @@ test "successful staging cleanup releases ownership and forgets obligation" {
     try std.testing.expectEqual(@as(usize, 0), runtime.resource_ledger.jobResourceCount(43));
 }
 
-test "staging cleanup retry is dispatched and releases its obligation" {
+test "staging cleanup preserves a replacement and retries the recorded directory" {
     const allocator = std.testing.allocator;
+    const c = @import("c.zig").api;
     var temp_buffer: [256]u8 = undefined;
     const temp = try support.makeTempDir(&temp_buffer);
     defer ops.deleteRecursive(allocator, temp) catch {};
 
-    const path = try support.join(allocator, temp, "staging");
+    const stage = try @import("io_staging_fs.zig").createTemporary(allocator, temp);
+    const path = stage.path;
     defer allocator.free(path);
+    var root_transferred = false;
+    defer if (!root_transferred) stage.root.deinit();
     const child = try support.join(allocator, path, "payload");
     defer allocator.free(child);
-    try support.makeDirectory(path);
     try support.writeFile(child, "retry payload");
+    const basename = try support.allocZ(allocator, std.fs.path.basename(path));
+    defer allocator.free(basename);
+    try std.testing.expectEqual(@as(c_int, 0), c.renameat(stage.root.parent_fd, basename, stage.root.parent_fd, "saved"));
+    try support.makeDirectory(path);
+    try support.writeFile(child, "replacement payload");
+    const saved = try support.join(allocator, temp, "saved/payload");
+    defer allocator.free(saved);
 
     var service: io_service.Service = .{};
     try service.init();
@@ -726,13 +744,25 @@ test "staging cleanup retry is dispatched and releases its obligation" {
     const handle = try runtime.resource_ledger.register(
         42,
         .archive_staging,
-        .operation_worker,
+        .operation_executor,
     );
+    runtime.resource_ledger.setStagingRoot(handle, stage.root);
+    root_transferred = true;
+    try runtime.resource_ledger.transfer(handle, .operation_executor, .coordinator);
     try retainStagingCleanup(&coordinator, handle, path);
-    coordinator.staging_cleanups.getPtr(handle.id).?.in_flight = true;
 
-    // Model a completed worker failure, leaving the directory for the retry.
-    finishCleanupResult(&coordinator, handle, path, error.AccessDenied);
+    try std.testing.expect(pumpStagingCleanups(&coordinator, 0) == null);
+    try std.testing.expect(support.waitReadable(coordinator.staging_tasks.wakeFd(), 2000));
+    pumpTasks(&coordinator);
+    try std.testing.expect(coordinator.staging_cleanups.get(handle.id).?.last_error.? == error.StagingIdentityChanged);
+    const replacement_bytes = try support.readFile(allocator, child);
+    defer allocator.free(replacement_bytes);
+    try std.testing.expectEqualStrings("replacement payload", replacement_bytes);
+    const original_bytes = try support.readFile(allocator, saved);
+    defer allocator.free(original_bytes);
+    try std.testing.expectEqualStrings("retry payload", original_bytes);
+    try ops.deleteRecursive(allocator, path);
+    try std.testing.expectEqual(@as(c_int, 0), c.renameat(stage.root.parent_fd, "saved", stage.root.parent_fd, basename));
     const retry_at = coordinator.staging_cleanups.get(handle.id).?.retry_at_ms;
     try std.testing.expectEqual(
         io_resource_ledger.Owner.coordinator,
@@ -756,11 +786,9 @@ test "staging cleanup retry is dispatched and releases its obligation" {
     );
     try std.testing.expect(coordinator.staging_cleanups.get(handle.id).?.in_flight);
 
-    for (0..2000) |_| {
-        pumpTasks(&coordinator);
-        if (!coordinator.staging_cleanups.contains(handle.id)) break;
-        _ = std.posix.system.poll(&.{}, 0, 1);
-    } else return error.StagingCleanupRetryTimedOut;
+    try std.testing.expect(support.waitReadable(coordinator.staging_tasks.wakeFd(), 2000));
+    pumpTasks(&coordinator);
+    try std.testing.expect(!coordinator.staging_cleanups.contains(handle.id));
 
     try std.testing.expect(!support.pathExists(path));
     try std.testing.expectEqual(@as(?io_resource_ledger.Owner, null), runtime.resource_ledger.ownerOf(handle));
@@ -901,6 +929,7 @@ test "staging cleanup backlog preserves ownership while the worker pool is full"
 
 fn discardBacklog(self: *Coordinator, backlog: *std.ArrayList(io_service_tasks.Task)) void {
     for (backlog.items) |task| switch (task) {
+        .preflight, .conflict_rename => unreachable,
         .prepare_transfer => |prepare| prepare.payload.deinit(),
         .delete_tree => |delete| {
             self.finishCleanupResult(

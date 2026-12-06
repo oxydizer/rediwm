@@ -307,6 +307,8 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     // Clients receive only their own non-owning Service handle.
     var service: io_service_mod.Service = .{};
     try service.init();
+    service.initializeStaging(a, init.minimal.environ) catch |err|
+        std.log.warn("Files staging publication unavailable: {s}", .{@errorName(err)});
     var coordinator_ready = false;
     errdefer if (!coordinator_ready) service.deinit();
 

@@ -217,6 +217,20 @@ Extend existing transfer source representations with optional staging identity. 
 
 Reclaim retired entries only after cleanup completes and reservations and holds are gone. Reuse ledger ownership transitions. Registry memory must depend on active resources and outstanding reservations, not historical creation. Unknown or stale capabilities fail closed; demonstrate equivalent safety for path-only submissions before removing retired entries.
 
+### Production integration gate — aliases and recovery
+
+The window's `trySendOwned` and the endpoint's `SubmitJob` currently report acceptance from synchronous queue admission. The endpoint also sends the job ID from that call. With path-only submitters, filesystem identity checks need a separate, bounded pending-submission phase. A window outbox entry or an endpoint request in that phase has no job ID or staging reservation. Final admission must revalidate the worker's evidence against the registry, reserve the job and commit the queue entry under the Service mutex. Endpoint disconnect after that transaction affects observation only.
+
+Keep the path-only `SubmitJob` protocol. Enforce staging ownership wherever authoritative namespace or filesystem evidence survives, and reject recognized staging when identity or ownership cannot be established. A signed basename can identify an absent canonical path across restarts without a tombstone. A symlink pointing to an absent signed target also retains evidence. A bind mount of a staging subdirectory can lack both a signed component and the staging root's inode among its visible ancestors, so the lookup must account for surviving mount evidence. Once such a mount is removed and all evidence is gone, the submission is indistinguishable from an ordinary path. Historical alias identity and generation capabilities are separate protocol work.
+
+Previously, the archive worker returned an absolute path to the cleanup scheduler and `ops.deleteRecursive` traversed the path. Archive workers now create and pin each staging directory. The resource ledger retains the parent and root descriptors through cleanup retries, and workers delete relative to those descriptors after verifying the directory identity. The descriptor pin is process-local. A crash can leave staging on disk and loses the live job state. Recovery must preserve leftover directories unless it has independent ownership evidence. A valid tag or a matching absolute path alone cannot authorize removal.
+
+Ledger IDs are allocated before worker execution. Archive workers can finish in a different order, so any monotonic reuse guard belongs at identity allocation, before dispatch. It cannot be applied to the order in which successful handoffs become visible.
+
+The coordinator handles control commands before normal submits. For a prepared staging submit, cancellation before dispatch marks the reservation and the coordinator retires the command without starting a consumer. Manager retirement checks executor quiescence and ledger resources. Source protection must also cover planning failures that discard the job before Manager retirement.
+
+The prepared-submit queue paths reserve every validated source under the Service mutex. The coordinator adopts the reservation in place, so its protection count stays constant from queue admission through record retirement. The same mutex gates disposal sealing. Prepared queue tests exercise this boundary separately from the production SubmitJob socket and window submission paths. Wiring signed publication and bounded worker preflight to those callers remains required.
+
 ### 2.3.6 — Adversarial qualification
 
 | Scenario | Required result |

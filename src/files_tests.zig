@@ -60,6 +60,9 @@ test {
     _ = io_staging_cleanup_tests;
     _ = io_staging_namespace_tests;
     _ = io_staging_key_tests;
+    _ = @import("files/io_staging_admission.zig");
+    _ = @import("files/io_staging_fs.zig");
+    _ = @import("files/io_staging_submit.zig");
     _ = io_coordinator_tests;
     _ = io_coordinator_policy_tests;
     _ = io_job_results;

@@ -205,7 +205,7 @@ pub const Coordinator = struct {
         // Keep the existing bounded worker-pool sizes. Creating both pools
         // before the thread starts gives its poll set stable wake descriptors.
         _ = try runtime.ensureDiscoveryExecutor();
-        _ = try runtime.ensureOperationExecutor();
+        (try runtime.ensureOperationExecutor()).context.staging_service = service;
 
         self.task_context = .{
             .allocator = allocator,
@@ -442,8 +442,26 @@ pub const Coordinator = struct {
     ) void {
         var routed = routed_value;
         defer routed.command.deinitPayload();
+        if (routed.command.needs_preflight) {
+            if (self.tasks.trySubmit(.{ .preflight = .{ .routed = routed, .service = self.service } })) {
+                routed.command.payload = null;
+            } else self.finishPreflight(&routed, error.ServiceBusy);
+            return;
+        }
         if (routed.command.kind == .submit_job) return self.handleSubmit(&routed);
         if (routed.command.kind == .request) return self.handleRequest(&routed);
+        if (self.service.preflight_enabled and routed.command.kind == .resolve_conflict) {
+            if (routed.command.payload) |payload| {
+                if (payload.data == .conflict_resolution and payload.data.conflict_resolution.action == .rename and
+                    payload.data.conflict_resolution.destination_path != null)
+                {
+                    if (self.tasks.trySubmit(.{ .conflict_rename = .{ .routed = routed, .service = self.service } })) {
+                        routed.command.payload = null;
+                    } else self.finishConflictRename(routed, error.ServiceBusy);
+                    return;
+                }
+            }
+        }
         // There is no reply channel: a command that cannot apply changes
         // nothing; the job table shows what did happen (threading §5).
         self.applyCommand(routed) catch |err| {
@@ -451,6 +469,40 @@ pub const Coordinator = struct {
                 @tagName(routed.command.kind), routed.command.job_id, @errorName(err),
             });
         };
+    }
+
+    pub fn finishConflictRename(self: *Coordinator, routed: io_service.RoutedCommand, checked: anyerror!void) void {
+        checked catch |err| {
+            std.log.warn("Files conflict destination refused: {s}", .{@errorName(err)});
+            return;
+        };
+        self.applyCommand(routed) catch |err| std.log.info("Files conflict rename not applied: {s}", .{@errorName(err)});
+    }
+
+    pub fn finishPreflight(self: *Coordinator, routed: *io_service.RoutedCommand, inspected: anyerror!*const @import("io_staging_submit.zig").Plan) void {
+        if (routed.command.external_preflight_index != null) {
+            if (@import("io_service_external.zig").finishExternalPreflight(self.service, routed, inspected))
+                self.handleSubmit(routed);
+            return;
+        }
+
+        const authorized = if (inspected) |plan|
+            self.service.authorizeWindowPreflight(routed.command.job_id, plan)
+        else |err|
+            err;
+        authorized catch |err| {
+            var record: io_service.JobRecord = .{
+                .id = routed.command.job_id,
+                .origin_window_id = routed.window_id,
+                .submit_tag = routed.command.submit_tag,
+                .started_at_ms = wallClockMs(),
+            };
+            if (routed.command.payload) |payload| record.setClientTag(payload.clientTag());
+            self.failSubmit(&record, err);
+            return;
+        };
+        routed.command.staging_prepared = true;
+        self.handleSubmit(routed);
     }
 
     /// Every admitted submit ends up as a record: the job's, or a `failed`
@@ -484,13 +536,15 @@ pub const Coordinator = struct {
         record.source_count = @intCast(@min(request.sources.len, std.math.maxInt(u32)));
         if (request.sources.len > 0) record.setLabel(std.fs.path.basename(request.sources[0].path));
         record.setDestination(request.destination_path);
+        if (routed.command.staging_prepared and self.service.adoptStagingJob(record.id))
+            return self.failSubmit(&record, error.Cancelled);
 
         const manager = &self.runtime.manager;
         const job_id = self.createManagerJob(routed) catch |err|
             return self.failSubmit(&record, err);
         record.id = job_id;
         record.state = .planning;
-        self.acquireStagingHolds(job_id, request.sources) catch |err| {
+        if (!routed.command.staging_prepared) self.acquireStagingHolds(job_id, request.sources) catch |err| {
             tryReleaseLedgerJob(&self.runtime.resource_ledger, job_id);
             std.debug.assert(manager.discardPlanningJob(job_id));
             return self.failSubmit(&record, err);
@@ -508,6 +562,7 @@ pub const Coordinator = struct {
             return self.failSubmit(&record, err);
         };
         self.service.createJobRecord(record, true) catch |err| {
+            self.service.releaseStagingJob(job_id);
             self.releaseJobStagingHolds(job_id);
             tryReleaseLedgerJob(&self.runtime.resource_ledger, job_id);
             std.log.err("Files job record for job {d} failed: {s}", .{ job_id, @errorName(err) });
@@ -542,10 +597,11 @@ pub const Coordinator = struct {
             record.id = self.next_failed_submit_id;
             self.next_failed_submit_id += 1;
         }
-        record.state = .failed;
-        record.error_code = @backingInt(rejectionCode(err));
+        record.state = if (err == error.Cancelled) .cancelled else .failed;
+        record.error_code = if (err == error.Cancelled) 0 else @backingInt(rejectionCode(err));
         record.finished_at_ms = record.started_at_ms;
         self.service.createJobRecord(record.*, true) catch |create_err| {
+            self.service.releaseStagingJob(record.id);
             std.log.err("Files failed-submit record failed: {s}", .{@errorName(create_err)});
             return;
         };
@@ -603,7 +659,7 @@ pub const Coordinator = struct {
                     entry.record.cancel_requested = true;
                     self.service.updateJobRecord(entry.record) catch {};
                 }
-            } else try self.runtime.cancelJob(command.job_id),
+            } else if (!self.service.cancelQueuedStagingJob(command.job_id)) try self.runtime.cancelJob(command.job_id),
             .submit_job => unreachable, // handleSubmit
             .request => unreachable, // handleRequest
             .watch_view => try self.watchView(routed.window_id, command.payload),
@@ -641,6 +697,7 @@ pub const Coordinator = struct {
         job_id: JobId,
         payload: ?*io_service.OwnedPayload,
     ) !void {
+        if (self.service.preflight_enabled) return error.DiscoveryRequiresAdmittedSource;
         const owned = payload orelse return error.MissingDiscoveryPayload;
         const request = switch (owned.data) {
             .discovery => |*discovery| discovery,

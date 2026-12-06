@@ -38,6 +38,8 @@ pub const OwnedPayload = struct {
     sensitive: bool = false,
     /// Operation-specific result discriminator; ordinary payloads use zero.
     tag: u8 = 0,
+    staging_root: ?@import("io_staging_fs.zig").Root = null,
+    staging_name: ?@import("io_staging_namespace.zig").Name = null,
 
     pub fn copy(allocator: Allocator, bytes: []const u8) !OwnedPayload {
         return .{
@@ -57,10 +59,13 @@ pub const OwnedPayload = struct {
         self.bytes = null;
         self.sensitive = false;
         self.tag = 0;
+        self.staging_root = null;
         return owned;
     }
 
     pub fn deinit(self: *OwnedPayload) void {
+        if (self.staging_root) |root| root.deinit();
+        self.staging_root = null;
         if (self.bytes) |bytes| {
             if (self.sensitive) std.crypto.secureZero(u8, bytes);
             self.allocator.free(bytes);

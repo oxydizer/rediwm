@@ -250,6 +250,7 @@ fn touchesSuspect(self: *const Coordinator, path: ?[]const u8) bool {
 pub fn taskHeld(self: *const Coordinator, task: io_service_tasks.Task) bool {
     if (self.stalls.suspects.items.len == 0) return false;
     return switch (task) {
+        .preflight, .conflict_rename => false,
         .prepare_transfer => |prepare| switch (prepare.payload.data) {
             .transfer => |*request| blk: {
                 if (isSuspect(self, request.destination_path)) break :blk true;

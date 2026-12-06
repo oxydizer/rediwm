@@ -164,12 +164,27 @@ pub fn hasAtomicRenameNoReplace() bool {
 
 /// A no-replace rename with no check-then-rename or link/unlink fallback.
 pub fn renameNoReplaceAtomic(from: [*:0]const u8, to: [*:0]const u8) RenameError!void {
+    return renameNoReplaceAt(std.c.AT.FDCWD, from, std.c.AT.FDCWD, to);
+}
+
+pub fn renameNoReplaceAt(from_fd: c_int, from: [*:0]const u8, to_fd: c_int, to: [*:0]const u8) RenameError!void {
     switch (builtin.os.tag) {
-        .linux => return renameNoReplace(from, to),
+        .linux => {
+            if (builtin.link_libc) {
+                const libc = struct {
+                    extern "c" fn renameat2(c_int, [*:0]const u8, c_int, [*:0]const u8, c_uint) c_int;
+                };
+                if (libc.renameat2(from_fd, from, to_fd, to, 1) != 0)
+                    return classify(std.posix.errno(@as(c_int, -1)));
+                return;
+            }
+            const rc = linux.renameat2(from_fd, from, to_fd, to, .{ .NOREPLACE = true });
+            if (linux.errno(rc) != .SUCCESS) return classify(linux.errno(rc));
+        },
         .freebsd => {
             const rename_at = freeBsdRenameAt() orelse return error.Failed;
             const rename_noreplace = 0x0001;
-            if (rename_at(std.c.AT.FDCWD, from, std.c.AT.FDCWD, to, rename_noreplace) != 0)
+            if (rename_at(from_fd, from, to_fd, to, rename_noreplace) != 0)
                 return classify(std.posix.errno(@as(c_int, -1)));
         },
         else => unreachable,
@@ -183,21 +198,7 @@ pub fn renameNoReplaceAtomic(from: [*:0]const u8, to: [*:0]const u8) RenameError
 /// `rename`, which a racing creator of `to` can beat.
 pub fn renameNoReplace(from: [*:0]const u8, to: [*:0]const u8) RenameError!void {
     switch (builtin.os.tag) {
-        .linux => {
-            // Through libc when it is linked, so a test's LD_PRELOAD fault hook sees the call
-            // (tests/screenshot_save_hook.c); raw in this module's own libc-free tests.
-            if (builtin.link_libc) {
-                const libc = struct {
-                    extern "c" fn renameat2(c_int, [*:0]const u8, c_int, [*:0]const u8, c_uint) c_int;
-                };
-                const rename_noreplace = 1;
-                if (libc.renameat2(linux.AT.FDCWD, from, linux.AT.FDCWD, to, rename_noreplace) != 0)
-                    return classify(std.posix.errno(@as(c_int, -1)));
-                return;
-            }
-            const rc = linux.renameat2(linux.AT.FDCWD, from, linux.AT.FDCWD, to, .{ .NOREPLACE = true });
-            if (linux.errno(rc) != .SUCCESS) return classify(linux.errno(rc));
-        },
+        .linux => return renameNoReplaceAt(linux.AT.FDCWD, from, linux.AT.FDCWD, to),
         .freebsd => {
             const c = std.c;
             if (c.linkat(c.AT.FDCWD, from, c.AT.FDCWD, to, 0) == 0) {

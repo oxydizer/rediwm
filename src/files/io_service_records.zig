@@ -37,6 +37,7 @@ pub fn retireJobRecord(self: *Service, job_id: JobId) !void {
     self.lock();
     defer self.unlock();
     try self.table.retire(job_id);
+    self.staging.releaseJob(job_id);
     Service.signalWake(self.update_wake_fd);
     Service.signalWake(self.external_wake_fd);
 }

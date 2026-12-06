@@ -29,6 +29,13 @@ pub const Classification = union(enum) {
     current: Identity,
 };
 
+pub const PathClassification = union(enum) {
+    ordinary,
+    ambiguous,
+    stale,
+    current: struct { identity: Identity, root: []const u8 },
+};
+
 /// Injectable entropy boundary; never return a partially initialized epoch.
 pub fn generateEpoch(fill: *const fn ([]u8) anyerror!void) !Epoch {
     var epoch: Epoch = undefined;
@@ -101,6 +108,51 @@ pub fn classify(name: []const u8, key: ?*const Key, epoch: Epoch) Classification
     if (!std.crypto.timing_safe.eql(Tag, parsed.tag, tagFor(actual_key, parsed.identity))) return .ambiguous;
     if (!std.mem.eql(u8, &epoch, &parsed.identity.epoch)) return .stale;
     return .{ .current = parsed.identity };
+}
+
+/// Lexical namespace evidence. Current paths still require filesystem and
+/// registry validation, and ordinary paths may resolve through an alias.
+pub fn classifyPath(path: []const u8, key: ?*const Key, epoch: Epoch) PathClassification {
+    const absolute = path.len > 0 and path[0] == '/';
+    var canonical = absolute and std.mem.indexOfScalar(u8, path, 0) == null;
+    var components = std.mem.splitScalar(u8, path[@intFromBool(absolute)..], '/');
+    var candidate: ?[]const u8 = null;
+    while (components.next()) |component| {
+        if (component.len == 0 or std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, ".."))
+            canonical = false;
+        if (!reserved(component)) continue;
+        if (candidate != null) return .ambiguous;
+        candidate = component;
+    }
+    const component = candidate orelse return .ordinary;
+    if (!canonical) return .ambiguous;
+    const root_end = @intFromPtr(component.ptr) - @intFromPtr(path.ptr) + component.len;
+    return switch (classify(component, key, epoch)) {
+        .ordinary => unreachable,
+        .ambiguous => .ambiguous,
+        .stale => .stale,
+        .current => |id| .{ .current = .{ .identity = id, .root = path[0..root_end] } },
+    };
+}
+
+test "path classification preserves exact root and fails closed on ambiguous components" {
+    const key: Key = @splat(0xa1);
+    const epoch: Epoch = @splat(0xa2);
+    const older: Epoch = @splat(0xa3);
+    const name = try encode(&key, .{ .epoch = epoch, .id = 7 });
+    var buffer: [512]u8 = undefined;
+    const path = try std.fmt.bufPrint(&buffer, "/tmp/{s}/folder/file", .{&name});
+    const candidate = classifyPath(path, &key, epoch).current;
+    try std.testing.expectEqual(@as(u64, 7), candidate.identity.id);
+    try std.testing.expectEqualStrings(path[0 .. "/tmp/".len + name_len], candidate.root);
+    try std.testing.expect(classifyPath(path, &key, older) == .stale);
+    try std.testing.expect(classifyPath(path, null, epoch) == .ambiguous);
+    try std.testing.expect(classifyPath("/tmp/.rediwm-staging-v1-family-photos/file", &key, epoch) == .ordinary);
+
+    const traversing = try std.fmt.bufPrint(&buffer, "/tmp/{s}/../file", .{&name});
+    try std.testing.expect(classifyPath(traversing, &key, epoch) == .ambiguous);
+    const nested = try std.fmt.bufPrint(&buffer, "/tmp/{s}/{s}/file", .{ &name, &name });
+    try std.testing.expect(classifyPath(nested, &key, epoch) == .ambiguous);
 }
 
 test "canonical name round trip and generation classification" {

@@ -26,6 +26,8 @@ const ops = @import("ops.zig");
 const io_requests = @import("io_requests.zig");
 const io_discovery = @import("io_discovery.zig");
 const io_manager = @import("io_manager.zig");
+const staging_submit = @import("io_staging_submit.zig");
+const MountTable = @import("platform").mounts.Table;
 
 pub const JobId = io_service.JobId;
 
@@ -38,6 +40,8 @@ pub const staging_worker_count = 2;
 pub const capacity = io_service.max_live_jobs * 2;
 
 pub const Task = union(enum) {
+    preflight: struct { routed: io_service.RoutedCommand, service: *io_service.Service },
+    conflict_rename: struct { routed: io_service.RoutedCommand, service: *io_service.Service },
     prepare_transfer: struct {
         job_id: JobId,
         /// The submit's payload, moved out of the command.
@@ -46,12 +50,15 @@ pub const Task = union(enum) {
     delete_tree: struct {
         handle: io_resource_ledger.Handle,
         path: []u8,
+        /// Borrowed until the cleanup result returns to the coordinator.
+        root: ?@import("io_staging_fs.zig").Root = null,
     },
     request: struct {
         window_id: io_service.WindowId,
         tag: u64,
         /// The command's payload, moved out of it. Always `.request`.
         payload: *io_service.OwnedPayload,
+        service: ?*io_service.Service = null,
     },
     scan_staging: struct {
         token: io_manager.WorkToken,
@@ -63,6 +70,8 @@ pub const Task = union(enum) {
     /// job waits on (requests, cleanup).
     pub fn stallKey(self: Task) u64 {
         return switch (self) {
+            .preflight => |pending| pending.routed.command.job_id,
+            .conflict_rename => |pending| pending.routed.command.job_id,
             .prepare_transfer => |prepare| prepare.job_id,
             .scan_staging => |scan| scan.token.job_id,
             .delete_tree, .request => 0,
@@ -82,6 +91,8 @@ pub const Scan = struct {
 };
 
 pub const Result = union(enum) {
+    inspected: struct { routed: io_service.RoutedCommand, plan: anyerror!staging_submit.Plan },
+    checked_rename: struct { routed: io_service.RoutedCommand, checked: anyerror!void },
     prepared: struct {
         job_id: JobId,
         payload: *io_service.OwnedPayload,
@@ -108,6 +119,11 @@ pub const Result = union(enum) {
     /// discarding it at shutdown.
     pub fn deinit(self: *Result, allocator: Allocator) void {
         switch (self.*) {
+            .inspected => |*inspected| {
+                if (inspected.plan) |*plan| plan.deinit(allocator) else |_| {}
+                inspected.routed.command.deinitPayload();
+            },
+            .checked_rename => |*checked| checked.routed.command.deinitPayload(),
             .prepared => |*prepared| {
                 if (prepared.plan) |*plan| plan.deinit() else |_| {}
                 prepared.payload.deinit();
@@ -127,7 +143,7 @@ pub const Lane = enum { tasks, staging };
 
 pub fn laneOf(task: Task) Lane {
     return switch (task) {
-        .prepare_transfer, .request => .tasks,
+        .prepare_transfer, .request, .preflight, .conflict_rename => .tasks,
         .delete_tree, .scan_staging => .staging,
     };
 }
@@ -161,7 +177,22 @@ pub fn create(context: *Context, lane: Lane) !*Pool {
 fn execute(raw_context: ?*anyopaque, task: Task) Result {
     const context: *Context = @ptrCast(@alignCast(raw_context.?));
     if (builtin.is_test and task == .prepare_transfer) test_gate.maybePark();
+    if (builtin.is_test and task == .preflight) preflight_test_gate.maybePark();
     return switch (task) {
+        .preflight => |pending| .{ .inspected = .{
+            .routed = pending.routed,
+            .plan = inspectSubmit(context.allocator, pending.service, pending.routed.command.payload),
+        } },
+        .conflict_rename => |pending| blk: {
+            var mounts = MountTable.load(context.allocator);
+            defer if (mounts) |*table| table.deinit();
+            const inspector = stagingInspector(pending.service, if (mounts) |*table| table else null);
+            const destination = pending.routed.command.payload.?.data.conflict_resolution.destination_path.?;
+            break :blk .{ .checked_rename = .{
+                .routed = pending.routed,
+                .checked = inspector.forbidMutation(destination, false, true),
+            } };
+        },
         .prepare_transfer => |prepare| .{ .prepared = .{
             .job_id = prepare.job_id,
             .payload = prepare.payload,
@@ -172,21 +203,54 @@ fn execute(raw_context: ?*anyopaque, task: Task) Result {
         } },
         .request => |request| blk: {
             defer request.payload.deinit();
+            const input = &request.payload.data.request.request;
+            var mounts: ?MountTable = null;
+            defer if (mounts) |*table| table.deinit();
+            const guard = if (request.service) |service| (if (service.preflight_enabled and io_requests.mutatesFilesystem(input)) guard: {
+                mounts = MountTable.load(context.allocator);
+                break :guard stagingInspector(service, if (mounts) |*table| table else null);
+            } else null) else null;
             break :blk .{ .replied = .{
                 .window_id = request.window_id,
                 .tag = request.tag,
-                .reply = io_requests.execute(context.allocator, context.io, request.tag, &request.payload.data.request.request),
+                .reply = io_requests.executeGuarded(context.allocator, context.io, request.tag, input, guard),
             } };
         },
         .delete_tree => |delete| .{ .deleted = .{
             .handle = delete.handle,
             .path = delete.path,
-            .failed = if (ops.deleteRecursive(context.allocator, delete.path)) |_| null else |err| err,
+            .failed = blk: {
+                const outcome = if (delete.root) |root|
+                    root.removePath(delete.path)
+                else if (builtin.is_test)
+                    ops.deleteRecursive(context.allocator, delete.path)
+                else
+                    error.MissingStagingIdentity;
+                break :blk if (outcome) |_| null else |err| err;
+            },
         } },
         .scan_staging => |scan| blk: {
             defer context.allocator.free(scan.path);
             break :blk .{ .scanned = .{ .token = scan.token, .scan = scanStaging(context.allocator, scan.path) } };
         },
+    };
+}
+
+fn inspectSubmit(allocator: Allocator, service: *io_service.Service, payload: ?*io_service.OwnedPayload) !staging_submit.Plan {
+    if (service.isStopping()) return error.ServiceStopping;
+    var mounts = MountTable.load(allocator);
+    defer if (mounts) |*table| table.deinit();
+    return staging_submit.inspect(allocator, payload orelse return error.MissingTransferPayload, stagingInspector(service, if (mounts) |*table| table else null));
+}
+
+fn stagingInspector(service: *io_service.Service, mounts: ?*const MountTable) staging_submit.Inspector {
+    return .{
+        .key = if (service.staging_key) |*key| key else null,
+        .epoch = service.staging_epoch,
+        .mounts = mounts,
+        .objects = .{ .context = service, .contains = io_service.Service.isStagingObject },
+        .protected_path = service.staging_parent,
+        .protected_object = service.staging_parent_identity,
     };
 }
 
@@ -208,28 +272,34 @@ fn scanStaging(allocator: Allocator, path: [:0]const u8) !Scan {
 
 /// Test-only stand-in for a hung mount: when armed, the next prepare parks
 /// on its worker until the test releases it. Compiled out of non-test builds.
-pub const test_gate = if (builtin.is_test) struct {
-    pub var armed: std.atomic.Value(bool) = .init(false);
-    pub var parked: std.atomic.Value(bool) = .init(false);
-    pub var released: std.atomic.Value(bool) = .init(false);
+pub const test_gate = if (builtin.is_test) TestGate(.prepare_transfer) else struct {};
+pub const preflight_test_gate = if (builtin.is_test) TestGate(.preflight) else struct {};
 
-    pub fn arm() void {
-        parked.store(false, .release);
-        released.store(false, .release);
-        armed.store(true, .release);
-    }
+fn TestGate(comptime kind: std.meta.Tag(Task)) type {
+    _ = kind;
+    return struct {
+        pub var armed: std.atomic.Value(bool) = .init(false);
+        pub var parked: std.atomic.Value(bool) = .init(false);
+        pub var released: std.atomic.Value(bool) = .init(false);
 
-    pub fn release() void {
-        armed.store(false, .release);
-        released.store(true, .release);
-    }
+        pub fn arm() void {
+            parked.store(false, .release);
+            released.store(false, .release);
+            armed.store(true, .release);
+        }
 
-    fn maybePark() void {
-        if (armed.cmpxchgStrong(true, false, .acq_rel, .monotonic) != null) return;
-        parked.store(true, .release);
-        while (!released.load(.acquire)) _ = std.posix.system.poll(&.{}, 0, 1);
-    }
-} else struct {};
+        pub fn release() void {
+            armed.store(false, .release);
+            released.store(true, .release);
+        }
+
+        fn maybePark() void {
+            if (armed.cmpxchgStrong(true, false, .acq_rel, .monotonic) != null) return;
+            parked.store(true, .release);
+            while (!released.load(.acquire)) _ = std.posix.system.poll(&.{}, 0, 1);
+        }
+    };
+}
 
 fn discard(raw_context: ?*anyopaque, result_value: Result) void {
     const context: *Context = @ptrCast(@alignCast(raw_context.?));

@@ -7,6 +7,9 @@ const c = @import("c.zig").api;
 const wake = @import("platform").wake;
 const io_job_table = @import("io_job_table.zig");
 const commands = @import("io_service_commands.zig");
+const staging_admission = @import("io_staging_admission.zig");
+const StagingPlan = @import("io_staging_submit.zig").Plan;
+const staging_namespace = @import("io_staging_namespace.zig");
 
 pub const JobRecord = io_job_table.Record;
 pub const JobState = io_job_table.State;
@@ -234,6 +237,18 @@ pub const Service = struct {
     /// once. Guarded by the mutex. Downloads have their own range
     /// (`torrent_job_base`), far above.
     next_job_id: JobId = 1,
+    /// Managed roots and reservations are guarded by the same mutex as the queues.
+    staging: staging_admission.Registry = staging_admission.Registry.init(std.heap.c_allocator),
+    /// Set before starting the coordinator and endpoint.
+    preflight_enabled: bool = false,
+    staging_key: ?staging_namespace.Key = null,
+    staging_epoch: staging_namespace.Epoch = @splat(0),
+    staging_parent: ?[]u8 = null,
+    staging_parent_identity: ?staging_admission.ObjectIdentity = null,
+    external_preflight: [max_external_consumers]struct {
+        waiting: bool = false,
+        result: ?anyerror!JobId = null,
+    } = @splat(.{}),
     /// Results of endpoint clients' transfers, until their connection takes
     /// them (`io_job_results.zig`). Guarded by the mutex.
     results: io_job_results.Store = .{},
@@ -272,6 +287,30 @@ pub const Service = struct {
         self.external_wake_fd = wake.create() orelse return error.WakeDescriptorCreateFailed;
     }
 
+    pub fn initializeStaging(self: *Service, allocator: std.mem.Allocator, env: std.process.Environ) !void {
+        self.preflight_enabled = true;
+        const key_store = @import("io_staging_key.zig");
+        self.staging_parent = try key_store.directoryPath(std.heap.c_allocator, env);
+        const directory = try key_store.openStateDirectory(allocator, env);
+        defer _ = c.close(directory);
+        const info = @import("platform").dirwalk.statFd(directory) orelse return error.StagingStatFailed;
+        self.staging_parent_identity = .{ .device = info.dev, .inode = info.ino };
+        self.staging_epoch = try staging_namespace.generateEpoch(key_store.entropy);
+        self.staging_key = try key_store.loadOrCreate(directory, true);
+    }
+
+    pub fn registerStaging(self: *Service, id: ResourceId, root: []const u8) !void {
+        self.lock();
+        defer self.unlock();
+        try self.staging.register(id, root);
+    }
+
+    pub fn publishStaging(self: *Service, id: ResourceId, identity: staging_admission.ObjectIdentity) !void {
+        self.lock();
+        defer self.unlock();
+        try self.staging.publish(id, identity);
+    }
+
     pub fn deinit(self: *Service) void {
         self.lock();
         self.reapClosedSlots();
@@ -279,6 +318,8 @@ pub const Service = struct {
         for (self.external_ids) |id| std.debug.assert(id == 0);
         std.debug.assert(self.pending_normal_commands == 0);
         self.results.deinit();
+        self.staging.deinit();
+        if (self.staging_parent) |path| std.heap.c_allocator.free(path);
         // Submits the coordinator never took (it did not run): their
         // payloads are still owned here.
         while (self.external_submits.pop()) |routed| {
@@ -444,6 +485,7 @@ pub const Service = struct {
         window_id: WindowId,
         command: *Command,
         allow_payload: bool,
+        plan: ?*const StagingPlan,
     ) !void {
         if (!self.tryLock()) return error.ServiceBusy;
         defer self.unlock();
@@ -477,8 +519,9 @@ pub const Service = struct {
                 // its window an outcome slot (threading §5).
                 if (command.kind == .submit_job) {
                     const index = self.ensureConsumer(slot, window_id);
-                    try self.table.reserveSubmit(index);
-                    command.job_id = self.takeJobId();
+                    command.job_id = try self.reserveSubmission(index, plan);
+                    command.staging_prepared = plan != null;
+                    command.needs_preflight = self.preflight_enabled and plan == null;
                 }
                 // An accepted request always has a slot for its reply.
                 if (command.kind == .request) {
@@ -497,6 +540,69 @@ pub const Service = struct {
         // copy and closes at once must not leave a process that looks idle.
         self.work_idle.store(false, .release);
         signalWake(self.command_wake_fd);
+    }
+
+    /// Caller holds the mutex and has already checked queue capacity. On
+    /// success the remaining enqueue steps must be infallible.
+    pub fn reserveSubmission(self: *Service, index: usize, plan: ?*const StagingPlan) !JobId {
+        try self.table.reserveSubmit(index);
+        errdefer self.table.cancelReservation(index);
+        const id = self.takeJobId();
+        if (plan) |staging_plan| try staging_plan.reserve(&self.staging, id);
+        return id;
+    }
+
+    pub fn authorizeWindowPreflight(self: *Service, id: JobId, plan: *const StagingPlan) !void {
+        self.lock();
+        defer self.unlock();
+        if (self.stopping.load(.acquire)) return error.ServiceStopping;
+        try plan.reserve(&self.staging, id);
+    }
+
+    pub fn isStagingObject(raw: *anyopaque, identity: staging_admission.ObjectIdentity) bool {
+        const self: *Service = @ptrCast(@alignCast(raw));
+        self.lock();
+        defer self.unlock();
+        return self.staging.idForObject(identity) != null;
+    }
+
+    pub fn releaseStagingJob(self: *Service, id: JobId) void {
+        self.lock();
+        defer self.unlock();
+        self.staging.releaseJob(id);
+    }
+
+    pub fn adoptStagingJob(self: *Service, id: JobId) bool {
+        self.lock();
+        defer self.unlock();
+        return self.staging.adoptJob(id);
+    }
+
+    pub fn cancelQueuedStagingJob(self: *Service, id: JobId) bool {
+        self.lock();
+        defer self.unlock();
+        return self.staging.cancelQueuedJob(id);
+    }
+
+    pub fn requestStagingDisposal(self: *Service, id: ResourceId) void {
+        self.lock();
+        defer self.unlock();
+        if (self.staging.state(id) == null) return;
+        self.staging.requestDisposal(id) catch unreachable;
+    }
+
+    pub fn trySealStaging(self: *Service, id: ResourceId) bool {
+        self.lock();
+        defer self.unlock();
+        if (self.staging.state(id) == null) return true;
+        return self.staging.trySeal(id) catch unreachable;
+    }
+
+    pub fn retireStaging(self: *Service, id: ResourceId) void {
+        self.lock();
+        defer self.unlock();
+        if (self.staging.state(id) == null) return;
+        self.staging.retire(id) catch unreachable;
     }
 
     /// Coordinator thread. Wakes the UI thread when it becomes true.
@@ -772,13 +878,18 @@ pub const Handle = struct {
 
     pub fn trySend(self: Handle, command: Command) !void {
         var copy = command;
-        try self.service.enqueue(self.window_id, &copy, false);
+        try self.service.enqueue(self.window_id, &copy, false, null);
     }
 
     /// On success, ownership of command.payload moves into the service queue
     /// and command.payload is cleared. On failure, the caller retains it.
     pub fn trySendOwned(self: Handle, command: *Command) !void {
-        try self.service.enqueue(self.window_id, command, true);
+        try self.service.enqueue(self.window_id, command, true, null);
+    }
+
+    pub fn trySendPrepared(self: Handle, command: *Command, plan: *const StagingPlan) !void {
+        if (command.kind != .submit_job or command.payload == null) return error.NotASubmit;
+        try self.service.enqueue(self.window_id, command, true, plan);
     }
 
     /// Reads job records changed since this window's last read, its own

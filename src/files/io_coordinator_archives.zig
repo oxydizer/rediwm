@@ -153,6 +153,10 @@ pub fn submitArchive(self: *Coordinator, routed: *io_service.RoutedCommand, reco
     record.setLabel(std.fs.path.basename(request.source));
     // Member and export staging is private; only an extraction has a place.
     if (request.purpose == .extract) record.setDestination(request.destination);
+    const stage_parent = if (request.purpose != .extract and self.service.preflight_enabled) blk: {
+        if (self.service.staging_key == null) return self.failSubmit(&record, error.StagingUnavailable);
+        break :blk self.service.staging_parent orelse return self.failSubmit(&record, error.StagingUnavailable);
+    } else request.destination;
 
     const manager = &self.runtime.manager;
     const job_id = self.createManagerJob(routed) catch |err| return self.failSubmit(&record, err);
@@ -165,7 +169,7 @@ pub fn submitArchive(self: *Coordinator, routed: *io_service.RoutedCommand, reco
             if (request.purpose == .member) .archive_member_extract else .archive_extract,
             .{
                 .source_path = request.source,
-                .staging_parent = request.destination,
+                .staging_parent = stage_parent,
                 .member_path = member_path,
                 .member_paths = members,
                 .passphrase = request.passphrase,
@@ -351,6 +355,11 @@ fn failPublication(self: *Coordinator, archive: *Archive) void {
 /// Returns false if ownership could not be transferred. In that case the
 /// executor reclaims the original lease and the archive remains retryable.
 fn deleteStaging(self: *Coordinator, executor: anytype, staging: anytype) bool {
+    self.service.requestStagingDisposal(staging.handle.id);
+    if (!self.service.trySealStaging(staging.handle.id)) {
+        executor.restoreArchiveStaging(staging);
+        return false;
+    }
     // Record the cleanup obligation before transferring ownership.
     self.retainStagingCleanup(staging.handle, staging.path) catch |err| {
         std.log.err(
@@ -384,6 +393,17 @@ fn handToWindow(self: *Coordinator, executor: anytype, job_id: JobId, window_id:
         self.allocator.free(kept);
         return deleteStaging(self, executor, staging);
     };
+    if (self.service.preflight_enabled) {
+        const root = self.runtime.resource_ledger.stagingRoot(staging.handle);
+        const identity = if (root) |pinned| pinned.identity else null;
+        self.service.publishStaging(staging.handle.id, identity orelse {
+            self.allocator.free(kept);
+            return deleteStaging(self, executor, staging);
+        }) catch {
+            self.allocator.free(kept);
+            return deleteStaging(self, executor, staging);
+        };
+    }
     self.handResourceToWindow(staging.handle, .operation_executor, window_id, staging.path) catch {
         self.allocator.free(kept);
         return deleteStaging(self, executor, staging);

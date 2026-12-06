@@ -16,9 +16,12 @@ const io_detach = @import("io_detach.zig");
 const io_finalize = @import("io_finalize.zig");
 const archive = @import("archive.zig");
 const archive_create = @import("archive_create.zig");
+const staging_fs = @import("io_staging_fs.zig");
+const staging_namespace = @import("io_staging_namespace.zig");
 const ops = @import("ops.zig");
 
 const Context = struct {
+    staging_service: ?*@import("io_service.zig").Service = null,
     allocator: Allocator,
     manager: *io_manager.Manager,
     archive_staging: std.AutoHashMapUnmanaged(
@@ -43,13 +46,19 @@ const ArchiveStagingLease = struct {
         self: *ArchiveStagingLease,
         ledger: *io_resource_ledger.Ledger,
     ) void {
-        ops.deleteRecursive(self.allocator, self.path) catch {};
+        self.remove(ledger) catch |err| std.log.warn("Files could not remove staging '{s}': {s}", .{ self.path, @errorName(err) });
         self.allocator.free(self.path);
         ledger.release(
             self.ledger_handle,
             .operation_executor,
         ) catch unreachable;
         self.* = undefined;
+    }
+
+    fn remove(self: ArchiveStagingLease, ledger: *const io_resource_ledger.Ledger) !void {
+        if (ledger.stagingRoot(self.ledger_handle)) |root| return root.removePath(self.path);
+        if (builtin.is_test) return ops.deleteRecursive(self.allocator, self.path);
+        return error.MissingStagingIdentity;
     }
 };
 
@@ -87,6 +96,11 @@ fn releaseArchiveStagingHandle(
     context: *Context,
     lease: ArchiveCancellationLease,
 ) void {
+    if (context.staging_service) |service| {
+        service.requestStagingDisposal(lease.staging_ledger_handle.id);
+        if (!service.trySealStaging(lease.staging_ledger_handle.id)) unreachable;
+        service.retireStaging(lease.staging_ledger_handle.id);
+    }
     context.ledger.release(
         lease.staging_ledger_handle,
         .operation_executor,
@@ -96,8 +110,14 @@ fn releaseArchiveStagingHandle(
 fn retainArchiveStaging(
     context: *Context,
     lease: ArchiveCancellationLease,
-    path: []u8,
-) void {
+    result: *io_executor.OwnedPayload,
+) bool {
+    const path = result.bytes orelse return false;
+    result.bytes = null;
+    if (result.staging_root) |root| {
+        context.ledger.setStagingRoot(lease.staging_ledger_handle, root);
+        result.staging_root = null;
+    }
     const key = io_executor.OperationKey.fromToken(lease.token);
     std.debug.assert(!context.archive_staging.contains(key));
     context.archive_staging.putAssumeCapacity(key, .{
@@ -106,6 +126,7 @@ fn retainArchiveStaging(
         .path = path,
         .ledger_handle = lease.staging_ledger_handle,
     });
+    return true;
 }
 
 pub const Runtime = struct {
@@ -399,7 +420,7 @@ pub const Runtime = struct {
             if (!state.isTerminal()) return error.ResourceBusy;
 
             const lease = entry.value_ptr.*;
-            try ops.deleteRecursive(self.allocator, lease.path);
+            try lease.remove(self.context.ledger);
             self.allocator.free(lease.path);
             _ = self.context.archive_staging.remove(key);
             self.context.ledger.release(
@@ -983,7 +1004,7 @@ fn prepareArchive(
     errdefer context.allocator.destroy(cancel);
     cancel.* = .init(false);
 
-    const input = try makeArchiveInput(
+    var input = try makeArchiveInput(
         context.allocator,
         token.job_id,
         cancel,
@@ -1018,6 +1039,18 @@ fn prepareArchive(
         staging_ledger_handle,
         .operation_executor,
     ) catch unreachable;
+    if (context.staging_service) |service| {
+        if (service.staging_key != null and service.staging_parent != null and
+            std.mem.eql(u8, service.staging_parent.?, details.staging_parent))
+        {
+            const key = &service.staging_key.?;
+            const name = try staging_namespace.encode(key, .{ .epoch = service.staging_epoch, .id = staging_ledger_handle.id });
+            const path = try std.fs.path.join(context.allocator, &.{ details.staging_parent, &name });
+            defer context.allocator.free(path);
+            try service.registerStaging(staging_ledger_handle.id, path);
+            input.staging_name = name;
+        }
+    }
     context.archive_cancellations.putAssumeCapacity(token.job_id, .{
         .cancel = cancel,
         .ledger_handle = ledger_handle,
@@ -1113,8 +1146,8 @@ fn executeArchive(
 ) io_executor.WorkCompletion {
     const item = item_arg;
     const input = parseArchiveInput(&item.input) catch return failWork(item);
-    const stage = archive.temporary(allocator, input.staging_parent) catch
-        return failWork(item);
+    const stage = if (item.input.staging_name) |name| createSignedStage(allocator, input.staging_parent, name) catch
+        return failWork(item) else staging_fs.createTemporary(allocator, input.staging_parent) catch return failWork(item);
 
     var selected_members: std.ArrayList([]const u8) = .empty;
     defer selected_members.deinit(allocator);
@@ -1132,7 +1165,7 @@ fn executeArchive(
             archive.extractMembersWithPassphrase(
                 allocator,
                 input.source_path,
-                stage,
+                stage.path,
                 selected_members.items,
                 passphrase,
                 input.cancel,
@@ -1141,7 +1174,7 @@ fn executeArchive(
             archive.extractMembers(
                 allocator,
                 input.source_path,
-                stage,
+                stage.path,
                 selected_members.items,
                 input.cancel,
             )
@@ -1149,7 +1182,7 @@ fn executeArchive(
         archive.extractWithPassphrase(
             allocator,
             input.source_path,
-            stage,
+            stage.path,
             input.member_path,
             passphrase,
             input.cancel,
@@ -1158,7 +1191,7 @@ fn executeArchive(
         archive.extract(
             allocator,
             input.source_path,
-            stage,
+            stage.path,
             input.member_path,
             input.cancel,
         );
@@ -1183,7 +1216,13 @@ fn executeArchive(
         );
     };
 
-    return item.completion(.waiting, .{ .allocator = allocator, .bytes = stage });
+    return archiveStageCompletion(allocator, item, .waiting, stage, false);
+}
+
+fn createSignedStage(allocator: Allocator, parent: []const u8, name: staging_namespace.Name) !staging_fs.Temporary {
+    var buf: [staging_namespace.name_len + 1]u8 = undefined;
+    const basename = try std.fmt.bufPrintSentinel(&buf, "{s}", .{&name}, 0);
+    return staging_fs.createNamed(allocator, parent, basename);
 }
 
 fn executeArchiveCreate(
@@ -1200,7 +1239,7 @@ fn executeArchiveCreate(
 
     // A private directory is the resource the executor retains. The archive
     // itself remains inside it until publication or retryable cleanup.
-    const stage = archive.temporary(allocator, input.destination) catch
+    const stage = staging_fs.createTemporary(allocator, input.destination) catch
         return failWork(item);
 
     var sources: std.ArrayList([]const u8) = .empty;
@@ -1216,7 +1255,7 @@ fn executeArchiveCreate(
 
     const archive_path = archive_create.createTemporaryFormatWithPassphrase(
         allocator,
-        stage,
+        stage.path,
         sources.items,
         input.format,
         input.compression,
@@ -1231,19 +1270,20 @@ fn executeArchiveCreate(
     allocator.free(archive_path);
 
     // The worker has finished writing, not publishing.
-    return item.completion(.waiting, .{ .allocator = allocator, .bytes = stage });
+    return archiveStageCompletion(allocator, item, .waiting, stage, false);
 }
 
 fn archiveStageCompletion(
     allocator: Allocator,
     item: io_executor.WorkItem,
     outcome: io_manager.WorkResult,
-    stage: []u8,
+    stage: staging_fs.Temporary,
     authentication_failed: bool,
 ) io_executor.WorkCompletion {
     return item.completion(outcome, .{
         .allocator = allocator,
-        .bytes = stage,
+        .bytes = stage.path,
+        .staging_root = stage.root,
         .tag = if (authentication_failed) archive_authentication_result_tag else 0,
     });
 }
@@ -1295,43 +1335,21 @@ fn complete(
                 context.manager.failWaiting(token.job_id, token.operation_id) catch {};
                 return;
             };
-            if (outcome == .waiting) {
-                const payload = result orelse {
-                    releaseArchiveStagingHandle(context, resources);
-                    context.manager.failWaiting(token.job_id, token.operation_id) catch {};
-                    return;
-                };
+            if (result) |payload| {
                 var owned = payload;
-                const path = owned.bytes orelse {
-                    owned.deinit();
-                    releaseArchiveStagingHandle(context, resources);
-                    context.manager.failWaiting(token.job_id, token.operation_id) catch {};
+                defer owned.deinit();
+                if (retainArchiveStaging(context, resources, &owned)) {
+                    if (owned.tag == archive_authentication_result_tag) {
+                        _ = context.manager.setJobErrorCode(
+                            token.job_id,
+                            @backingInt(@import("io_coordinator_codes.zig").RejectionCode.archive_authentication_required),
+                        );
+                    }
                     return;
-                };
-                owned.bytes = null;
-                owned.deinit();
-                retainArchiveStaging(context, resources, path);
-            } else if (result) |payload| {
-                var owned = payload;
-                const path = owned.bytes orelse {
-                    owned.deinit();
-                    releaseArchiveStagingHandle(context, resources);
-                    return;
-                };
-                const authentication_failed =
-                    owned.tag == archive_authentication_result_tag;
-                owned.bytes = null;
-                owned.deinit();
-                retainArchiveStaging(context, resources, path);
-                if (authentication_failed) {
-                    _ = context.manager.setJobErrorCode(
-                        token.job_id,
-                        @backingInt(@import("io_coordinator_codes.zig").RejectionCode.archive_authentication_required),
-                    );
                 }
-            } else {
-                releaseArchiveStagingHandle(context, resources);
             }
+            releaseArchiveStagingHandle(context, resources);
+            if (outcome == .waiting) context.manager.failWaiting(token.job_id, token.operation_id) catch {};
             return;
         }
     }
@@ -1476,14 +1494,9 @@ fn discard(
             if (resources) |lease| {
                 if (result) |payload| {
                     var owned = payload;
-                    if (owned.bytes) |path| {
-                        owned.bytes = null;
-                        owned.deinit();
-                        retainArchiveStaging(context, lease, path);
-                    } else {
-                        owned.deinit();
+                    defer owned.deinit();
+                    if (!retainArchiveStaging(context, lease, &owned))
                         releaseArchiveStagingHandle(context, lease);
-                    }
                 } else {
                     releaseArchiveStagingHandle(context, lease);
                 }

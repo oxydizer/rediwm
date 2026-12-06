@@ -15,6 +15,7 @@ const pins = @import("pins.zig");
 const pins_store = @import("pins_store.zig");
 const c = @import("c.zig").api;
 const git_ops = @import("git_ops.zig");
+const StagingInspector = @import("io_staging_submit.zig").Inspector;
 
 pub const Request = union(enum) {
     /// Puts Trash entries back (`trash.restoreMany`): `names`, or every
@@ -285,14 +286,79 @@ fn dupeAll(a: Allocator, items: []const []const u8) ![]const []const u8 {
 /// Runs a request on a service task worker. Null only when even the reply
 /// could not be allocated.
 pub fn execute(allocator: Allocator, io: std.Io, tag: u64, request: *const Request) ?*Reply {
+    return executeGuarded(allocator, io, tag, request, null);
+}
+
+pub fn mutatesFilesystem(request: *const Request) bool {
+    return switch (request.*) {
+        .restore, .create_folder, .create_file, .rename, .change_permissions, .toggle_permission, .make_directory => true,
+        .bookmarks => |params| params.change != .load,
+        .git => |git| git.op != .old_version,
+        else => false,
+    };
+}
+
+pub fn executeGuarded(allocator: Allocator, io: std.Io, tag: u64, request: *const Request, inspector: ?StagingInspector) ?*Reply {
     const reply = allocator.create(Reply) catch return null;
-    reply.* = .{ .allocator = allocator, .tag = tag, .data = run(allocator, io, request) };
+    reply.* = .{ .allocator = allocator, .tag = tag, .data = run(allocator, io, request, inspector) };
     return reply;
 }
 
-fn run(allocator: Allocator, io: std.Io, request: *const Request) ReplyData {
+fn checkChild(allocator: Allocator, inspector: StagingInspector, parent: []const u8, name: []const u8) !void {
+    const child = try std.fs.path.join(allocator, &.{ parent, name });
+    defer allocator.free(child);
+    try inspector.forbidMutation(child, false, true);
+}
+
+fn checkMutation(allocator: Allocator, inspector: StagingInspector, request: *const Request) !void {
+    switch (request.*) {
+        .restore => |r| try inspector.forbidMutation(r.trash_dir, true, true),
+        .create_folder => |r| try checkChild(allocator, inspector, r.dir, r.name),
+        .create_file => |r| try checkChild(allocator, inspector, r.dir, r.name),
+        .rename => |r| {
+            try inspector.forbidMutation(r.target, false, true);
+            try checkChild(allocator, inspector, std.fs.path.dirname(r.target) orelse return error.InvalidPath, r.name);
+        },
+        .change_permissions => |r| for (r.targets) |target| {
+            try inspector.forbidMutation(target.path, false, true);
+            if (r.fd) |fd| {
+                const walk = @import("platform").dirwalk;
+                const pinned = walk.statFd(fd) orelse return error.StatFailed;
+                const named = walk.statAt(c.AT_FDCWD, target.path) orelse return error.Replaced;
+                if (pinned.dev != named.dev or pinned.ino != named.ino) return error.Replaced;
+            }
+        },
+        .toggle_permission => |r| try inspector.forbidMutation(r.path, true, true),
+        .make_directory => |r| try inspector.forbidMutation(r.path, true, false),
+        .bookmarks => |r| try inspector.forbidMutation(r.file, true, false),
+        .git => |r| try inspector.forbidMutation(r.place(), true, true),
+        else => {},
+    }
+}
+
+fn checkRestore(raw: *anyopaque, path: []const u8) !void {
+    const inspector: *const StagingInspector = @ptrCast(@alignCast(raw));
+    try inspector.forbidMutation(path, false, true);
+}
+
+fn run(allocator: Allocator, io: std.Io, request: *const Request, protected: ?StagingInspector) ReplyData {
+    var inspector = protected;
+    if (inspector) |guard| checkMutation(allocator, guard, request) catch |err| return switch (request.*) {
+        .restore => .{ .restore = .{ .failed = 1 } },
+        .change_permissions => .{ .permissions = err },
+        .toggle_permission => .{ .mode = err },
+        .bookmarks => .{ .bookmarks = err },
+        .git => blk: {
+            var result: git_ops.Outcome = .{};
+            const message = @errorName(err);
+            @memcpy(result.message_buf[0..message.len], message);
+            result.message_len = message.len;
+            break :blk .{ .git = result };
+        },
+        else => .{ .done = err },
+    };
     return switch (request.*) {
-        .restore => |r| .{ .restore = restore(allocator, r.trash_dir, r.names, r.all) },
+        .restore => |r| .{ .restore = restore(allocator, r.trash_dir, r.names, r.all, if (inspector) |*guard| .{ .context = guard, .check = checkRestore } else null) },
         .create_folder => |r| .{ .done = if (ops.createFolder(allocator, r.dir, r.name)) |_| null else |err| err },
         .create_file => |r| .{ .done = if (ops.createFile(allocator, r.dir, r.name)) |_| null else |err| err },
         .rename => |r| .{ .done = if (ops.renameItem(allocator, r.target, r.name)) |_| null else |err| err },
@@ -326,13 +392,13 @@ fn run(allocator: Allocator, io: std.Io, request: *const Request) ReplyData {
     };
 }
 
-fn restore(allocator: Allocator, trash_dir: []const u8, names: []const []const u8, all: bool) trash.Summary {
-    if (!all) return trash.restoreMany(allocator, trash_dir, names);
+fn restore(allocator: Allocator, trash_dir: []const u8, names: []const []const u8, all: bool, guard: ?trash.RestoreGuard) trash.Summary {
+    if (!all) return trash.restoreManyGuarded(allocator, trash_dir, names, guard);
     const listed = trash.listEntries(allocator, trash_dir) catch return .{ .failed = 1 };
     defer allocator.free(listed);
     defer trash.freeNames(allocator, listed);
     const view: []const []const u8 = @ptrCast(listed);
-    return trash.restoreMany(allocator, trash_dir, view);
+    return trash.restoreManyGuarded(allocator, trash_dir, view, guard);
 }
 
 fn makeDirectory(io: std.Io, path: []const u8) ?anyerror {

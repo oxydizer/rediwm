@@ -519,6 +519,9 @@ pub const Command = struct {
     /// the window can recognise the job it submitted.
     submit_tag: u64 = 0,
     payload: ?*OwnedPayload = null,
+    staging_prepared: bool = false,
+    needs_preflight: bool = false,
+    external_preflight_index: ?usize = null,
 
     pub fn deinitPayload(self: *Command) void {
         if (self.payload) |payload| {

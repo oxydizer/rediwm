@@ -106,6 +106,7 @@ pub fn pumpPendingWindowDisposals(self: *Coordinator) void {
         if (record.owner != .window or !ledger.isDisposalPending(record.handle)) continue;
         if (ledger.hasJobHolds(record.handle)) continue;
         if (self.staging_cleanups.contains(record.handle.id)) continue;
+        if (!self.service.trySealStaging(record.handle.id)) continue;
 
         const held = self.window_held.get(record.handle.id) orelse {
             std.log.err("Files pending staging disposal {d} has no retained path", .{record.handle.id});
@@ -161,6 +162,7 @@ pub fn disposeWindowResource(
         .archive_staging => {
             if (!self.window_held.contains(handle.id)) return error.ResourceNotDisposable;
             _ = try ledger.requestDisposal(handle, window_id);
+            self.service.requestStagingDisposal(handle.id);
             self.pumpPendingWindowDisposals();
         },
         else => return error.ResourceNotDisposable,
@@ -276,7 +278,6 @@ test "only the holder disposes a window-owned resource, and closing a window dis
     try runtime.resource_ledger.release(worker_resource, .operation_worker);
 }
 
-
 test "transfer holds defer window staging disposal until the cleanup worker runs" {
     const allocator = std.testing.allocator;
     var service: io_service.Service = .{};
@@ -371,12 +372,9 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
     try std.testing.expect(c.lstat(raw, &stat) != 0);
 }
 
-
-// Characterization of the unfixed admission gap. The coordinator is driven
-// manually so the accepted command cannot be dispatched before cleanup.
-// Once admission reservations exist, replace the premature-deletion
-// expectation with the positive lifetime and transfer-outcome regression.
-fn characterizeQueuedStagingDisposal(external: bool) !void {
+// Drive disposal before dispatch to exercise both admission paths without
+// relying on command fairness or worker timing.
+fn exerciseQueuedStagingDisposal(external: bool, prepared: bool) !void {
     const allocator = std.testing.allocator;
     var service: io_service.Service = .{};
     try service.init();
@@ -393,7 +391,9 @@ fn characterizeQueuedStagingDisposal(external: bool) !void {
     var submitter = try service.registerWindow();
     defer submitter.close();
     var endpoint = try service.registerExternal();
-    defer endpoint.close();
+    var endpoint_open = true;
+    defer if (endpoint_open) endpoint.close();
+    const origin = if (external) endpoint.id else submitter.window_id;
 
     var context: io_service_tasks.Context = .{ .allocator = allocator, .io = std.testing.io };
     var coordinator: Coordinator = .{
@@ -426,11 +426,11 @@ fn characterizeQueuedStagingDisposal(external: bool) !void {
     const child = try std.fs.path.join(allocator, &.{ root, "member.txt" });
     defer allocator.free(child);
     defer allocator.free(root);
+    defer @import("ops.zig").deleteRecursive(allocator, root) catch {};
     const held_path = try allocator.dupe(u8, root);
 
     const handle = try runtime.resource_ledger.register(1, .archive_staging, .operation_executor);
     try coordinator.handResourceToWindow(handle, .operation_executor, window.window_id, held_path);
-
 
     const child_z = try allocator.dupeSentinel(u8, child, 0);
     defer allocator.free(child_z);
@@ -451,7 +451,20 @@ fn characterizeQueuedStagingDisposal(external: bool) !void {
         .payload = try io_service.OwnedPayload.createTransfer(allocator, .copy, destination, &sources),
     };
     defer command.deinitPayload();
-    if (external) {
+    if (prepared) {
+        const object = @import("platform").dirwalk.statAt(c.AT_FDCWD, @ptrCast(raw)) orelse return error.FixtureStatFailed;
+        const identity: @import("io_staging_admission.zig").ObjectIdentity = .{ .device = object.dev, .inode = object.ino };
+        try service.staging.register(handle.id, root);
+        try service.staging.publish(handle.id, identity);
+        var plan: @import("io_staging_submit.zig").Plan = .{};
+        defer plan.deinit(allocator);
+        try plan.claims.put(allocator, handle.id, .{ .root = root, .identity = identity });
+        if (external) {
+            _ = try endpoint.submitPrepared(&command, &plan);
+            endpoint.close();
+            endpoint_open = false;
+        } else try submitter.trySendPrepared(&command, &plan);
+    } else if (external) {
         _ = try endpoint.submit(&command);
     } else {
         try submitter.trySendOwned(&command);
@@ -459,38 +472,61 @@ fn characterizeQueuedStagingDisposal(external: bool) !void {
     try std.testing.expect(command.payload == null);
     try std.testing.expect(service.hasQueuedCommands());
 
-    // Closing an empty source slot records closure immediately. Do not
-    // dequeue any commands: the destination submit must remain accepted
-    // and queued throughout the cleanup.
+    // Closing an empty source slot records closure immediately.
     window.close();
     window_open = false;
     coordinator.sweepClosedWindows();
+    if (prepared) {
+        try std.testing.expectEqual(io_resource_ledger.Owner.window, runtime.resource_ledger.ownerOf(handle).?);
+        try std.testing.expect(@import("platform").dirwalk.statAt(c.AT_FDCWD, child_z.ptr) != null);
+        var routed = service.tryReceiveCommand().?;
+        defer routed.command.deinitPayload();
+        try std.testing.expectEqual(origin, routed.window_id);
+        try std.testing.expect(routed.command.staging_prepared);
+        try std.testing.expect(!service.adoptStagingJob(routed.command.job_id));
+        try service.createJobRecord(.{ .id = routed.command.job_id, .origin_window_id = origin, .state = .completed }, true);
+        coordinator.pumpPendingWindowDisposals();
+        try std.testing.expectEqual(io_resource_ledger.Owner.window, runtime.resource_ledger.ownerOf(handle).?);
+        try std.testing.expect(@import("platform").dirwalk.statAt(c.AT_FDCWD, child_z.ptr) != null);
+        try service.retireJobRecord(routed.command.job_id);
+        coordinator.pumpPendingWindowDisposals();
+    }
     try std.testing.expectEqual(io_resource_ledger.Owner.coordinator, runtime.resource_ledger.ownerOf(handle).?);
     _ = coordinator.pumpStagingCleanups(@import("io_workers.zig").monotonicMs());
-    for (0..1000) |_| {
-        coordinator.pumpTasks();
-        if (runtime.resource_ledger.ownerOf(handle) == null) break;
-        // Only wait for worker completion; ordering is controlled above.
-        _ = std.posix.system.poll(&.{}, 0, 1);
-    } else return error.Timeout;
+    try std.testing.expect(@import("io_coordinator_test_support.zig").waitReadable(coordinator.staging_tasks.wakeFd(), 2000));
+    coordinator.pumpTasks();
+    try std.testing.expect(runtime.resource_ledger.ownerOf(handle) == null);
 
     var stat: c.struct_stat = undefined;
     try std.testing.expect(c.lstat(child_z.ptr, &stat) != 0);
     try std.testing.expect(c.lstat(raw, &stat) != 0);
+    if (prepared) {
+        try std.testing.expect(service.staging.state(handle.id) == null);
+        try std.testing.expect(!service.hasQueuedCommands());
+        return;
+    }
     // Prove that the accepted transfer was still waiting when its source
     // disappeared. Consume its payload without dispatching a worker.
     var routed = service.tryReceiveCommand().?;
     defer routed.command.deinitPayload();
     try std.testing.expectEqual(io_service.CommandKind.submit_job, routed.command.kind);
     try std.testing.expect(routed.command.job_id != 0);
-    try std.testing.expectEqual(if (external) endpoint.id else submitter.window_id, routed.window_id);
+    try std.testing.expectEqual(origin, routed.window_id);
     try std.testing.expect(!service.hasQueuedCommands());
 }
 
 test "characterize queued window transfer losing staging on source closure" {
-    try characterizeQueuedStagingDisposal(false);
+    try exerciseQueuedStagingDisposal(false, false);
 }
 
 test "characterize queued endpoint transfer losing staging on source closure" {
-    try characterizeQueuedStagingDisposal(true);
+    try exerciseQueuedStagingDisposal(true, false);
+}
+
+test "prepared window submit keeps staging through disposal and terminal publication" {
+    try exerciseQueuedStagingDisposal(false, true);
+}
+
+test "prepared endpoint submit holds staging after the endpoint disconnects" {
+    try exerciseQueuedStagingDisposal(true, true);
 }
