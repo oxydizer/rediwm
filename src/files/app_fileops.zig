@@ -24,6 +24,31 @@ pub fn startArchiveOpenWith(self: *App) !void {
     try startArchiveExport(self, .open_with);
 }
 
+/// Allocate the complete selection before replacing the previous clipboard.
+fn captureClipboardPaths(self: *App) bool {
+    var paths: std.ArrayList([]const u8) = .empty;
+    var committed = false;
+    defer if (!committed) {
+        for (paths.items) |path| self.allocator.free(path);
+        paths.deinit(self.allocator);
+    };
+    for (self.items.items) |item| {
+        if (!item.selected or item.missing) continue;
+        const owned = self.allocator.dupe(u8, item.path) catch return false;
+        paths.append(self.allocator, owned) catch {
+            self.allocator.free(owned);
+            return false;
+        };
+    }
+    if (paths.items.len == 0) return false;
+    self.clearClipboard();
+    self.clipboard_paths.deinit(self.allocator);
+    self.clipboard_paths = paths;
+    self.clipboard_is_text = false;
+    committed = true;
+    return true;
+}
+
 pub fn copySelected(self: *App) void {
     if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     // A torrent's files are not here to copy (an arrived one opens).
@@ -38,13 +63,7 @@ pub fn copySelected(self: *App) void {
         return;
     }
     if (!self.hasSelection()) return;
-    self.clipboard_is_text = false;
-    self.clearClipboard();
-    for (self.items.items) |item| {
-        if (item.selected and !item.missing) {
-            self.clipboard_paths.append(self.allocator, self.allocator.dupe(u8, item.path) catch continue) catch continue;
-        }
-    }
+    if (!captureClipboardPaths(self)) return;
     if (self.clipboard_paths.items.len > 0) {
         self.clipboard_cut = false;
         self.clipboard_revision += 1;
@@ -60,13 +79,7 @@ pub fn cutSelected(self: *App) void {
     if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     if (self.history.archive_len > 0 or self.trashReadOnly()) return;
     if (!self.hasSelection()) return;
-    self.clipboard_is_text = false;
-    self.clearClipboard();
-    for (self.items.items) |item| {
-        if (item.selected and !item.missing) {
-            self.clipboard_paths.append(self.allocator, self.allocator.dupe(u8, item.path) catch continue) catch continue;
-        }
-    }
+    if (!captureClipboardPaths(self)) return;
     if (self.clipboard_paths.items.len > 0) {
         self.clipboard_cut = true;
         self.clipboard_revision += 1;
