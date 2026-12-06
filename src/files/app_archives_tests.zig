@@ -414,6 +414,35 @@ test "Create Archive rejects mismatched password confirmation before job submiss
     try std.testing.expectEqualStrings("different-secret", state.password_confirm.value());
 }
 
+test "Create Archive rejects a retired search source before submitting a job" {
+    var s: ServiceApp = .{};
+    try s.start();
+    defer s.stop();
+    const paths = try @import("app_requests.zig").dupeAll(allocator, &.{"/tmp/retired-search-source"});
+    const expected = try allocator.alloc(@import("app_model.zig").SearchIncarnation, 1);
+    expected[0] = .{ .device = 1, .inode = 2, .birthtime_valid = false, .seconds = 3, .nanoseconds = 4 };
+    s.app.recursive_search_active = true;
+    s.app.search_session_id = 1;
+    s.app.recursive_generation = 1;
+    s.app.dialog = .{
+        .kind = .create_archive,
+        .title = "Create Archive",
+        .search_targets = .{ .session = 1, .generation = 1, .incarnations = expected },
+        .archive_create = .{
+            .allocator = allocator,
+            .paths = paths,
+            .navigation = s.app.navigation_count,
+            .password = .{ .storage = &.{} },
+            .password_confirm = .{ .storage = &.{} },
+        },
+    };
+    try s.app.dialog.?.edit.text.appendSlice(allocator, "bundle.zip");
+    @import("app_archive_create.zig").confirm(&s.app);
+    try std.testing.expect(s.app.dialog == null);
+    try std.testing.expectEqual(@as(usize, 0), s.app.service.archives.len);
+    try std.testing.expectEqualStrings(@import("i18n").tr("Search results changed. Select the items again and retry."), s.app.status_notice.?);
+}
+
 test "password-protected ZIP creation keeps the passphrase out of user-facing status" {
     var temp_buffer: [256]u8 = undefined;
     const temp = try support.makeTempDir(&temp_buffer);

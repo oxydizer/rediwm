@@ -89,7 +89,7 @@ pub fn closeDialog(self: *App) void {
     }
 }
 
-fn allocSearchTargets(self: *App, count: usize) !?SearchDialogTargets {
+pub fn allocSearchTargets(self: *App, count: usize) !?SearchDialogTargets {
     if (!self.recursive_search_active) return null;
     // Each captured row was charged at least one index slot at admission.
     if (count > search.max_result_memory_bytes / search.result_index_charge) return error.OutOfMemory;
@@ -100,7 +100,7 @@ fn allocSearchTargets(self: *App, count: usize) !?SearchDialogTargets {
     };
 }
 
-fn dialogTargetsCurrent(self: *App, targets: ?SearchDialogTargets, paths: anytype) bool {
+pub fn dialogTargetsCurrent(self: *App, targets: ?SearchDialogTargets, paths: anytype) bool {
     const captured = targets orelse return true;
     if (captured.incarnations.len == paths.len) {
         for (paths, captured.incarnations) |path, incarnation| {
