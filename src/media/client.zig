@@ -21,6 +21,7 @@ pub const Client = struct {
     registry: registry_mod.Registry = .{},
     matches_ready: u8 = 0,
     stopped: bool = false,
+    commands: [32]CommandSlot = @splat(.{}),
     pending_owners: [registry_mod.max_players]OwnerRequest = @splat(.{}),
     pending_snapshots: [registry_mod.max_players]SnapshotRequest = @splat(.{}),
     deferred_snapshots: [registry_mod.max_players]u64 = @splat(0),
@@ -119,6 +120,93 @@ pub const Client = struct {
 
     pub fn playerRegistry(self: *const Client) *const registry_mod.Registry {
         return &self.registry;
+    }
+
+    pub const Command = union(enum) {
+        playback: @import("selection.zig").Action,
+        seek: i64,
+        set_position: struct { track: []const u8, position: i64 },
+    };
+
+    pub const CommandResult = enum { accepted, rejected, transport_failure, stale_owner };
+    pub const Completion = *const fn (?*anyopaque, CommandResult) void;
+    const CommandSlot = struct {
+        client: ?*Client = null,
+        token: u64 = 0,
+        context: ?*anyopaque = null,
+        callback: ?Completion = null,
+    };
+
+    /// Null token selects an eligible player for hardware playback keys only.
+    /// Completion context must remain valid until callback, including teardown.
+    pub fn command(self: *Client, token: ?u64, action: Command, context: ?*anyopaque, callback: Completion) !void {
+        if (self.stopped or self.failed or self.connection.closed or self.matches_ready != required_matches) return error.NotReady;
+        const entry = if (token) |t| self.registry.find(t) orelse return error.StaleOwner else switch (action) {
+            .playback => |a| self.registry.target(a) orelse return error.NoEligiblePlayer,
+            else => return error.NoEligiblePlayer,
+        };
+        var body: wire.Writer = .{ .allocator = self.allocator };
+        defer body.deinit();
+        var signature: []const u8 = "";
+        const method: []const u8 = switch (action) {
+            .playback => |a| blk: {
+                if (!entry.state.eligible(a)) return error.NotSupported;
+                break :blk a.method();
+            },
+            .seek => |offset| blk: {
+                if (!entry.state.eligible(.stop) or !entry.snapshot.can_seek) return error.NotSupported;
+                try body.int(i64, offset);
+                signature = "x";
+                break :blk "Seek";
+            },
+            .set_position => |position| blk: {
+                if (!entry.state.eligible(.stop) or !entry.snapshot.can_seek) return error.NotSupported;
+                if (position.track.len == 0 or std.mem.eql(u8, position.track, "/org/mpris/MediaPlayer2/TrackList/NoTrack") or
+                    !std.mem.eql(u8, position.track, entry.snapshot.metadata.track_id.slice())) return error.StaleTrack;
+                if (position.position < 0) return error.InvalidPosition;
+                if (entry.snapshot.metadata.duration_us) |duration| {
+                    if (position.position > duration) return error.InvalidPosition;
+                }
+                try body.objectPath(position.track);
+                try body.int(i64, position.position);
+                signature = "ox";
+                break :blk "SetPosition";
+            },
+        };
+        for (&self.commands) |*slot| {
+            if (slot.client != null) continue;
+            slot.* = .{ .client = self, .token = entry.state.token, .context = context, .callback = callback };
+            errdefer slot.* = .{};
+            _ = try self.connection.call(entry.destination(), "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", method, signature, &body, slot, commandReply, 5000);
+            return;
+        }
+        return error.TooManyCommands;
+    }
+
+    fn commandReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+        const slot: *CommandSlot = @ptrCast(@alignCast(context.?));
+        const request = slot.*;
+        slot.* = .{};
+        const self = request.client orelse return;
+        const callback = request.callback.?;
+        const message = result catch {
+            callback(request.context, .transport_failure);
+            return;
+        };
+        if (self.stopped or self.failed or self.connection != connection) {
+            callback(request.context, .transport_failure);
+            return;
+        }
+        const entry = self.registry.find(request.token) orelse {
+            callback(request.context, .stale_owner);
+            return;
+        };
+        if (message.kind != .method_return or message.headers.signature.len != 0 or
+            !std.mem.eql(u8, message.headers.sender orelse "", entry.destination())) {
+            callback(request.context, .rejected);
+            return;
+        }
+        callback(request.context, .accepted);
     }
 
     fn changed(self: *Client) void {
