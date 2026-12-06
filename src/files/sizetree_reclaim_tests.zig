@@ -58,7 +58,8 @@ test "sizetree reclaim cursor prevents node compaction between slices" {
 
     for (0..3) |_| try reclaim.pass(svc);
     try equal(length_before, svc.nodes.items.len);
-    try equal(root, cursor.node);
+    // One descent already moved the cursor to the first child.
+    try equal(svc.nodes.items[root].children.items[0], cursor.node);
     try equal(survivor, svc.findNode(key(peak + 1)).?);
 
     while (!cursor.advance(svc, 17)) {}
