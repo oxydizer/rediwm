@@ -153,3 +153,79 @@ test "ordered fallback adopts authenticated socket and cancellation is silent" {
     try std.testing.expectEqual(@as(isize, 0), c.recv(cancelled_peer, &buf, buf.len, std.posix.MSG.DONTWAIT));
     try std.testing.expect(!conn.closed);
 }
+
+// Regression: a connected first address that rejects authentication must
+// release its descriptor and advance to the next address asynchronously.
+test "asynchronous authentication rejection falls back and completes once" {
+    const c = std.posix.system;
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const Fixture = struct {
+        count: usize = 0,
+        connection: ?*Connection = null,
+        failure: ?anyerror = null,
+        fn complete(context: ?*anyopaque, result: anyerror!*Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.count += 1;
+            if (result) |conn| self.connection = conn else |err| self.failure = err;
+        }
+    };
+    const Listener = struct {
+        fd: c_int,
+        name: []const u8,
+        socket: std.posix.sockaddr.un,
+        fn init() !@This() {
+            const fd = c.socket(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0);
+            if (fd < 0) return error.SocketFailed;
+            errdefer _ = c.close(fd);
+            var socket: std.posix.sockaddr.un = .{ .family = std.posix.AF.UNIX, .path = @splat(0) };
+            if (c.bind(fd, @ptrCast(&socket), @offsetOf(std.posix.sockaddr.un, "path")) != 0) return error.BindFailed;
+            var len: std.posix.socklen_t = @sizeOf(@TypeOf(socket));
+            if (c.getsockname(fd, @ptrCast(&socket), &len) != 0) return error.AddressFailed;
+            if (c.listen(fd, 4) != 0) return error.ListenFailed;
+            return .{ .fd = fd, .socket = socket, .name = "" };
+        }
+        fn address(self: *@This()) []const u8 {
+            // getsockname returns the autobind abstract name in path[1..6].
+            return self.socket.path[1..6];
+        }
+    };
+    var first = try Listener.init();
+    defer _ = c.close(first.fd);
+    var second = try Listener.init();
+    defer _ = c.close(second.fd);
+    const addresses = try std.fmt.allocPrint(std.testing.allocator, "unix:abstract={s};unix:abstract={s}", .{first.address(), second.address()});
+    defer std.testing.allocator.free(addresses);
+    var fixture: Fixture = .{};
+    defer if (fixture.connection) |conn| conn.destroy();
+    var opener: Opener = .{};
+    defer opener.cancel();
+    try opener.start(std.testing.allocator, loop, addresses, false, &fixture, Fixture.complete);
+    const rejected_peer = c.accept(first.fd, null, null);
+    if (rejected_peer < 0) return error.AcceptFailed;
+    defer _ = c.close(rejected_peer);
+    try loop.dispatch(0);
+    var buf: [128]u8 = undefined;
+    try std.testing.expect(c.recv(rejected_peer, &buf, buf.len, std.posix.MSG.DONTWAIT) > 0);
+    const rejection = "REJECTED EXTERNAL\r\n";
+    try std.testing.expectEqual(@as(isize, rejection.len), c.write(rejected_peer, rejection.ptr, rejection.len));
+    try loop.dispatch(0);
+    try std.testing.expectEqual(@as(usize, 0), fixture.count);
+    const accepted_peer = c.accept(second.fd, null, null);
+    if (accepted_peer < 0) return error.AcceptFailed;
+    defer _ = c.close(accepted_peer);
+    try loop.dispatch(0);
+    try std.testing.expect(c.recv(accepted_peer, &buf, buf.len, std.posix.MSG.DONTWAIT) > 0);
+    const ok = "OK 0123456789abcdef0123456789abcdef\r\n";
+    try std.testing.expectEqual(@as(isize, ok.len), c.write(accepted_peer, ok.ptr, ok.len));
+    for (0..4) |_| {
+        if (fixture.count > 0) break;
+        try loop.dispatch(0);
+    }
+    try std.testing.expectEqual(@as(usize, 1), fixture.count);
+    try std.testing.expect(fixture.failure == null and fixture.connection != null);
+    try std.testing.expectEqual(@as(isize, 0), c.recv(rejected_peer, &buf, buf.len, std.posix.MSG.DONTWAIT));
+    try loop.dispatch(0);
+    try std.testing.expectEqual(@as(usize, 1), fixture.count);
+}
