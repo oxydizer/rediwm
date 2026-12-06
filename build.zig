@@ -155,13 +155,13 @@ pub fn build(b: *std.Build) void {
     dbus_mod.linkSystemLibrary("wayland-server", .{});
     // Compile and run the nonblocking D-Bus authentication driver tests.
     // Separate from media tests: media itself still uses synchronous startup.
-    const dbus_auth_tests_module = b.createModule(.{ .root_source_file = b.path("src/dbus/auth_driver.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    const dbus_auth_tests_module = b.createModule(.{ .root_source_file = b.path("src/dbus/opener.zig"), .target = target, .optimize = optimize, .link_libc = true });
     dbus_auth_tests_module.addImport("wayland", wayland);
     dbus_auth_tests_module.addImport("platform", platform_mod);
     dbus_auth_tests_module.linkSystemLibrary("wayland-server", .{});
     const dbus_auth_tests = b.addTest(.{ .root_module = dbus_auth_tests_module });
     const run_dbus_auth_tests = b.addRunArtifact(dbus_auth_tests);
-    b.step("test-dbus-auth", "Run nonblocking D-Bus authentication state and driver tests").dependOn(&run_dbus_auth_tests.step);
+    b.step("test-dbus-auth", "Run nonblocking D-Bus authentication and connection opener tests").dependOn(&run_dbus_auth_tests.step);
     const media_tests_module = b.createModule(.{ .root_source_file = b.path("src/media_tests.zig"), .target = target, .optimize = optimize, .link_libc = true });
     media_tests_module.addImport("dbus", dbus_mod);
     media_tests_module.addImport("wayland", wayland);
