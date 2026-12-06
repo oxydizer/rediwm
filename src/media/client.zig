@@ -959,6 +959,67 @@ test "root identity reply rejects stale generation and preserves refresh demand"
     try std.testing.expectEqualStrings("", client.registry.find(replacement).?.identity.slice());
 }
 
+test "command completion validates owner and reply without changing playback state" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1, .unique_name = ":1.42" };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const Probe = struct {
+        result: ?Client.CommandResult = null,
+        count: usize = 0,
+        fn done(context: ?*anyopaque, outcome: Client.CommandResult) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.count += 1;
+            self.result = outcome;
+        }
+    };
+    const token = (try client.registry.observe(player_prefix ++ "command", ":1.7")).?;
+    const initial = client.registry.find(token).?.state;
+    var probe: Probe = .{};
+    const slot = &client.commands[0];
+
+    // A successful empty MPRIS reply is an acknowledgement, not a state update.
+    slot.* = .{ .client = &client, .token = token, .context = &probe, .callback = Probe.done };
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    var ok = try wire.encode(allocator, .method_return, 0, 1, .{
+        .sender = ":1.7", .reply_serial = 1,
+    }, &body);
+    defer ok.deinit();
+    Client.commandReply(slot, &connection, try wire.decode(ok.bytes.items));
+    try std.testing.expectEqual(@as(?Client.CommandResult, .accepted), probe.result);
+    try std.testing.expectEqual(@as(usize, 1), probe.count);
+    try std.testing.expect(std.meta.eql(initial, client.registry.find(token).?.state));
+    try std.testing.expect(slot.client == null);
+
+    // A remote method error is not a transport error.
+    probe = .{};
+    slot.* = .{ .client = &client, .token = token, .context = &probe, .callback = Probe.done };
+    var rejected = try wire.encode(allocator, .error_reply, 0, 2, .{
+        .sender = ":1.7", .reply_serial = 2, .error_name = "org.mpris.MediaPlayer2.Player.Error",
+    }, &body);
+    defer rejected.deinit();
+    Client.commandReply(slot, &connection, try wire.decode(rejected.bytes.items));
+    try std.testing.expectEqual(@as(?Client.CommandResult, .rejected), probe.result);
+    try std.testing.expectEqual(@as(usize, 1), probe.count);
+
+    // Owner replacement fences an old reply even when its sender is valid.
+    probe = .{};
+    slot.* = .{ .client = &client, .token = token, .context = &probe, .callback = Probe.done };
+    const next = (try client.registry.observe(player_prefix ++ "command", ":1.8")).?;
+    Client.commandReply(slot, &connection, try wire.decode(ok.bytes.items));
+    try std.testing.expectEqual(@as(?Client.CommandResult, .stale_owner), probe.result);
+    try std.testing.expectEqual(@as(usize, 1), probe.count);
+    try std.testing.expect(client.registry.find(next) != null);
+
+    // A transport failure reports exactly once and frees the bounded slot.
+    probe = .{};
+    slot.* = .{ .client = &client, .token = next, .context = &probe, .callback = Probe.done };
+    Client.commandReply(slot, &connection, error.Timeout);
+    try std.testing.expectEqual(@as(?Client.CommandResult, .transport_failure), probe.result);
+    try std.testing.expectEqual(@as(usize, 1), probe.count);
+    try std.testing.expect(slot.client == null);
+}
+
 test "unique owner disappearance clears all aliases without per-name loss signals" {
     const allocator = std.testing.allocator;
     var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
