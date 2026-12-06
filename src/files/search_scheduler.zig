@@ -222,6 +222,8 @@ pub const Scheduler = struct {
     next_session: [3]usize = .{ 0, 0, 0 },
     cycle_position: usize = 0,
     next_revision: u64 = 1,
+    /// Test-visible scan count for bounded subtree reconciliation.
+    reconciliation_scan_steps: usize = 0,
     queued: usize = 0,
     seen_directories: usize = 0,
     seen_path_bytes: usize = 0,
@@ -655,11 +657,11 @@ pub const Scheduler = struct {
         const owned_path = try self.allocator.dupeSentinel(u8, path, 0);
         errdefer self.allocator.free(owned_path);
         const queue = &session.queues[@intFromEnum(Priority.background_bfs)];
-        try queue.ensureUnusedCapacity(self.allocator, 1);
+        // Reserve before mutating the seen record; append may compact the FIFO.
         const revision = self.next_revision;
-        self.next_revision = std.math.add(u64, revision, 1) catch return error.SearchRevisionExhausted;
-
-        queue.appendAssumeCapacity(owned_path);
+        const next_revision = std.math.add(u64, revision, 1) catch return error.SearchRevisionExhausted;
+        try queue.append(self.allocator, owned_path);
+        self.next_revision = next_revision;
         const current = session.seen.getPtr(path) orelse unreachable;
         current.priority = .background_bfs;
         current.revision = revision;
