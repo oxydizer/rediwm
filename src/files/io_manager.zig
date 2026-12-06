@@ -878,9 +878,8 @@ pub const Manager = struct {
     pub fn setRootExpectedIncarnation(self: *Manager, job_id: JobId, root_id: io_tree.EntryId, expected: @import("app_model.zig").SearchIncarnation) !void {
         const job = self.findJob(job_id) orelse return error.UnknownJob;
         if (job.state != .planning) return error.InvalidJobState;
-        const root = job.tree.get(root_id) orelse return error.UnknownEntry;
-        if (root.parent_id != null or root.expected_incarnation != null) return error.InvalidRootAuthorization;
-        root.expected_incarnation = expected;
+        if (job.tree.getConst(root_id) == null) return error.UnknownEntry;
+        try job.tree.setRootExpectedIncarnation(root_id, expected);
     }
 
     /// Adds one discovered child to the Job's Manager-owned TreeIndex.

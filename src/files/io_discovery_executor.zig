@@ -348,10 +348,6 @@ pub const Executor = struct {
                 _ = manager.failDiscovery(token);
                 continue;
             };
-            const root = tree.getConst(root_id) orelse {
-                _ = manager.failDiscovery(token);
-                continue;
-            };
             var lease: CursorLease = undefined;
             var owns_cursor = false;
 
@@ -395,7 +391,7 @@ pub const Executor = struct {
             if (self.pool.trySubmit(.{
                 .token = token,
                 .cursor = lease.cursor,
-                .root_expected_incarnation = root.expected_incarnation,
+                .root_expected_incarnation = tree.rootExpectedIncarnation(root_id),
                 .ledger_handle = lease.ledger_handle,
             })) {
                 // Cursor ownership transferred to the worker pool.
@@ -562,10 +558,6 @@ pub const Executor = struct {
             _ = manager.failDiscovery(token);
             return .failed;
         };
-        const root = tree.getConst(root_id) orelse {
-            _ = manager.failDiscovery(token);
-            return .failed;
-        };
         var open: OpenRequest = .{
             .root_id = root_id,
             .components = io_discovery.relativeComponents(self.allocator, tree, token.entry_id) catch {
@@ -593,7 +585,7 @@ pub const Executor = struct {
         errdefer self.ledger.release(cursor_handle, .discovery_worker) catch unreachable;
 
         try self.in_flight_by_job.reserve(self.allocator, token.job_id);
-        if (self.pool.trySubmit(.{ .token = token, .ledger_handle = cursor_handle, .open = open, .root_expected_incarnation = root.expected_incarnation })) {
+        if (self.pool.trySubmit(.{ .token = token, .ledger_handle = cursor_handle, .open = open, .root_expected_incarnation = tree.rootExpectedIncarnation(root_id) })) {
             open_owned = false;
             self.in_flight_by_job.addAssumeCapacity(token.job_id);
             return .submitted;

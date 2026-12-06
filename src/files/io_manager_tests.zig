@@ -1327,7 +1327,7 @@ fn expectMoveFallback(
     );
 
     const detach_operation = try manager.fallbackMoveToCopy(move_token);
-    try std.testing.expectEqual(expected, manager.treeIndex(job).?.getConst(root).?.expected_incarnation.?);
+    try std.testing.expectEqual(expected, manager.treeIndex(job).?.rootExpectedIncarnation(root).?);
     const copy_token = manager.dispatchNext().?;
     try std.testing.expectEqual(move_operation, copy_token.operation_id);
     try std.testing.expectEqual(

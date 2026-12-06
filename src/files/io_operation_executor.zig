@@ -596,7 +596,7 @@ fn prepare(
         else => return error.UnsupportedOperation,
     };
 
-    input.expected_incarnation = entry.expected_incarnation;
+    input.expected_incarnation = tree.rootExpectedIncarnation(details.entry_id);
     return .{
         .operation_kind = details.kind,
         .input = input,

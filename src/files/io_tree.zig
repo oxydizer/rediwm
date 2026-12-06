@@ -45,7 +45,6 @@ pub const Entry = struct {
     kind: EntryKind,
     metadata: Metadata = .{},
     /// Original search authorization for an explicitly selected root.
-    expected_incarnation: ?@import("app_model.zig").SearchIncarnation = null,
     children: std.ArrayList(EntryId) = .empty,
     discovery: DiscoveryState = .not_applicable,
     /// Literal readlinkat() result. Never canonicalized or dereferenced.
@@ -69,6 +68,8 @@ pub const TreeIndex = struct {
     entries: std.ArrayList(Entry) = .empty,
     indices: std.AutoHashMapUnmanaged(EntryId, usize) = .empty,
     root_ids: std.ArrayList(EntryId) = .empty,
+    /// Sparse original authorizations: discovered children pay no entry cost.
+    root_authorizations: std.AutoHashMapUnmanaged(EntryId, @import("app_model.zig").SearchIncarnation) = .empty,
     next_id: EntryId = 1,
 
     pub fn init(allocator: Allocator) TreeIndex {
@@ -80,6 +81,7 @@ pub const TreeIndex = struct {
         self.entries.deinit(self.allocator);
         self.indices.deinit(self.allocator);
         self.root_ids.deinit(self.allocator);
+        self.root_authorizations.deinit(self.allocator);
     }
 
     /// Adds a source root. Its name is the root's display name; its parent
@@ -174,6 +176,20 @@ pub const TreeIndex = struct {
     /// Returns all selected source roots in insertion order.
     pub fn roots(self: *const TreeIndex) []const EntryId {
         return self.root_ids.items;
+    }
+
+    /// Stores the selected root's original authorization only once.
+    /// The map is TreeIndex-owned and survives discovery and operation retries.
+    pub fn setRootExpectedIncarnation(self: *TreeIndex, root_id: EntryId, expected: @import("app_model.zig").SearchIncarnation) !void {
+        if (!self.isRoot(root_id) or self.root_authorizations.contains(root_id))
+            return error.InvalidRootAuthorization;
+        try self.root_authorizations.put(self.allocator, root_id, expected);
+    }
+
+    /// Returns authorization only for an explicitly selected root.
+    /// A child has no independent authorization, even under a bound root.
+    pub fn rootExpectedIncarnation(self: *const TreeIndex, root_id: EntryId) ?@import("app_model.zig").SearchIncarnation {
+        return self.root_authorizations.get(root_id);
     }
 
     pub fn isRoot(self: *const TreeIndex, entry_id: EntryId) bool {
@@ -324,10 +340,39 @@ test "authorization tree entry memory overhead" {
     const before = @sizeOf(LegacyEntry);
     const after = @sizeOf(Entry);
     const delta = after - before;
+    try std.testing.expectEqual(before, after);
     std.debug.print("\nAUTH_LAYOUT entry_before={d} entry_after={d} delta={d} identity={d} optional_identity={d} extra_100k_slots={d} extra_1m_slots={d}\n", .{
         before, after, delta,
         @sizeOf(@import("app_model.zig").SearchIncarnation),
         @sizeOf(?@import("app_model.zig").SearchIncarnation),
         delta * 100_000, delta * 1_000_000,
     });
+}
+
+test "root-only authorization persists without charging discovered entries" {
+    var tree = TreeIndex.init(std.testing.allocator);
+    defer tree.deinit();
+
+    const first = try tree.addRoot("first", .directory, .{}, null);
+    const second = try tree.addRoot("second", .directory, .{}, null);
+    const child = try tree.addEntry(first, "child", .directory, .{}, null);
+    const leaf = try tree.addEntry(child, "leaf", .regular_file, .{}, null);
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = 10,
+        .inode = 20,
+        .birthtime_valid = true,
+        .seconds = 30,
+        .nanoseconds = 40,
+    };
+    try std.testing.expect(tree.rootExpectedIncarnation(first) == null);
+    try tree.setRootExpectedIncarnation(first, expected);
+    try std.testing.expectEqual(expected, tree.rootExpectedIncarnation(first).?);
+    try std.testing.expect(tree.rootExpectedIncarnation(second) == null);
+    try std.testing.expect(tree.rootExpectedIncarnation(child) == null);
+    try std.testing.expect(tree.rootExpectedIncarnation(leaf) == null);
+    try std.testing.expectEqual(first, tree.rootForEntry(leaf).?);
+    try std.testing.expectEqual(expected, tree.rootExpectedIncarnation(tree.rootForEntry(leaf).?).?);
+    try std.testing.expectError(error.InvalidRootAuthorization, tree.setRootExpectedIncarnation(first, expected));
+    try std.testing.expectError(error.InvalidRootAuthorization, tree.setRootExpectedIncarnation(child, expected));
+    try std.testing.expectError(error.InvalidRootAuthorization, tree.setRootExpectedIncarnation(999, expected));
 }
