@@ -11,6 +11,7 @@ const player_iface = "org.mpris.MediaPlayer2.Player";
 const name = "org.mpris.MediaPlayer2.rediwm_test";
 
 const Fixture = struct {
+    command_count: usize = 0,
     ready: bool = false,
     status: []const u8 = "Playing",
     hold: bool = false,
@@ -20,6 +21,26 @@ const Fixture = struct {
 
     fn install(self: *Fixture, conn: *C) !void {
         try conn.register(.{ .path = player_path, .interface = properties, .member = "GetAll", .owner = self, .callback = getAll });
+        inline for (.{ "Play", "Pause", "PlayPause", "Stop", "Next", "Previous", "Seek", "SetPosition" }) |method| {
+            try conn.register(.{ .path = player_path, .interface = player_iface, .member = method, .owner = self, .callback = command });
+        }
+    }
+
+    fn command(owner: ?*anyopaque, conn: *C, request: wire.Message) !void {
+        const self: *Fixture = @ptrCast(@alignCast(owner.?));
+        var reader = request.body;
+        const method = request.headers.member.?;
+        if (std.mem.eql(u8, method, "Seek")) {
+            if (try reader.int(i64) != -25) return error.WrongOffset;
+        } else if (std.mem.eql(u8, method, "SetPosition")) {
+            if (!std.mem.eql(u8, try reader.objectPath(), "/fixture/track")) return error.WrongTrack;
+            if (try reader.int(i64) != 250) return error.WrongPosition;
+        }
+        try reader.done();
+        self.command_count += 1;
+        var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
+        defer body.deinit();
+        try conn.reply(request, "", &body);
     }
 
     fn values(body: *wire.Writer, status: []const u8) !void {
@@ -28,7 +49,7 @@ const Fixture = struct {
         try body.string("PlaybackStatus");
         try body.variant("s");
         try body.string(status);
-        inline for (.{ "CanControl", "CanPlay", "CanPause" }) |key| {
+        inline for (.{ "CanControl", "CanPlay", "CanPause", "CanSeek", "CanGoNext", "CanGoPrevious" }) |key| {
             try body.alignTo(8);
             try body.string(key);
             try body.variant("b");
@@ -246,6 +267,38 @@ fn waitCapacityReply(loop: *wl.EventLoop, reply: *CapacityReply) !void {
     return error.CapacityRequestTimeout;
 }
 
+const CommandReply = struct {
+    result: ?Client.CommandResult = null,
+    fn complete(owner: ?*anyopaque, result: Client.CommandResult) void {
+        const self: *CommandReply = @ptrCast(@alignCast(owner.?));
+        self.result = result;
+    }
+};
+
+fn testCommands(loop: *wl.EventLoop, client: *Client, fixture: *Fixture, token: u64) !void {
+    const commands = [_]Client.Command{
+        .{ .playback = .play }, .{ .playback = .pause }, .{ .playback = .play_pause },
+        .{ .playback = .stop }, .{ .playback = .next }, .{ .playback = .previous },
+        .{ .seek = -25 }, .{ .set_position = .{ .track = "/fixture/track", .position = 250 } },
+    };
+    for (commands, 0..) |action, i| {
+        var reply: CommandReply = .{};
+        try client.command(if (i == 0) null else token, action, &reply, CommandReply.complete);
+        for (0..100) |_| {
+            if (reply.result != null) break;
+            try loop.dispatch(50);
+        }
+        if (reply.result != .accepted or fixture.command_count != i + 1) return error.CommandFailed;
+    }
+    var reply: CommandReply = .{};
+    if (client.command(token, .{ .set_position = .{ .track = "/wrong", .position = 250 } }, &reply, CommandReply.complete)) |_| {
+        return error.StaleTrackAccepted;
+    } else |err| {
+        if (err != error.StaleTrack) return err;
+    }
+    if (fixture.command_count != commands.len or reply.result != null) return error.UnexpectedCommand;
+}
+
 pub fn main(init: std.process.Init) !void {
     const allocator = std.heap.c_allocator;
     const display = try wl.Server.create();
@@ -276,6 +329,7 @@ pub fn main(init: std.process.Init) !void {
     if (client.playerRegistry().entries[0].snapshot.position_us != 500) return error.SeekSignalMissing;
     try waitSnapshots(loop, client, 1);
     if (!std.mem.eql(u8, client.playerRegistry().entries[0].identity.slice(), "Fixture player")) return error.MissingIdentity;
+    try testCommands(loop, client, &fixture, old_token);
     fixture.status = "Paused";
     try fixture.emit(first, false);
     try waitState(loop, client, .paused, true);
