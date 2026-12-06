@@ -43,6 +43,19 @@ static void make_info(int info, const char *name) {
     assert(close(fd) == 0);
 }
 
+/* Replace the .trashinfo during the descriptor-relative payload walk.
+ * The new publication has identical bytes but a different inode. */
+struct metadata_race { int info; unsigned polls; };
+static int replace_metadata_during_delete(void *opaque) {
+    struct metadata_race *ctx = opaque;
+    if (++ctx->polls == 2) {
+        assert(renameat(ctx->info, "racing.trashinfo",
+                        ctx->info, "racing-old.trashinfo") == 0);
+        make_info(ctx->info, "racing.trashinfo");
+    }
+    return 0;
+}
+
 struct partial_context { int directory; };
 static int cancel_after_unlink(void *opaque) {
     struct partial_context *ctx = opaque;
@@ -174,6 +187,28 @@ int main(void) {
         NULL, NULL, &recovery_error, &removed) == 0);
     assert(removed == 1 && recovery_error == 0);
     assert(rediwm_fs_identity_at(info, "second.trashinfo", &check) == ENOENT);
+    /* An independent GIO-like publisher can reuse the metadata name
+     * during deletion. The original pinned inode must not be confused
+     * with an identical-content replacement. */
+    make_file(files, "racing");
+    make_info(info, "racing.trashinfo");
+    assert(rediwm_fs_identity_at(files, "racing", &admitted_id) == 0);
+    struct metadata_race race = { .info = info };
+    assert(rediwm_trash_remove_admitted(root, files, info, "racing", &admitted_id,
+        replace_metadata_during_delete, &race, &recovery_error, &removed) == ESTALE);
+    assert(removed == 1 && recovery_error == 0 && race.polls >= 2);
+    assert(rediwm_fs_identity_at(files, "racing", &check) == ENOENT);
+    assert(rediwm_fs_identity_at(info, "racing.trashinfo", &check) == 0);
+    assert(rediwm_fs_identity_at(info, "racing-old.trashinfo", &check) == 0);
+    assert(rediwm_trash_staging_acquire(root, &admitted_stage) == 0);
+    assert(rediwm_trash_intent_read(admitted_stage, intent_name) == 0);
+    assert(!strcmp(intent_name, "racing"));
+    assert(faccessat(admitted_stage, "metadata", F_OK, 0) == 0);
+    assert(unlinkat(admitted_stage, "metadata", 0) == 0);
+    assert(unlinkat(admitted_stage, "intent", 0) == 0);
+    close(admitted_stage);
+    assert(unlinkat(info, "racing.trashinfo", 0) == 0);
+    assert(unlinkat(info, "racing-old.trashinfo", 0) == 0);
     /* Cancellation after durable intent keeps that record, even when
      * payload recovery returned the original object to files/. */
     make_file(files, "cancelled");
