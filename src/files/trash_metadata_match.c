@@ -21,6 +21,19 @@ static int same_stat(const struct stat *a, const struct stat *b) {
            a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
 }
 
+/* Read exactly the requested bytes, preserving the first read error. */
+static int read_exact(int fd, char *buf, size_t count, off_t pos) {
+    size_t done = 0;
+    while (done < count) {
+        ssize_t n = pread(fd, buf + done, count - done, pos + (off_t)done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) return errno;
+        if (!n) return ESTALE;
+        done += (size_t)n;
+    }
+    return 0;
+}
+
 /* Never deletes or mutates a live metadata file. */
 int rediwm_trash_metadata_matches(int info, int staging, const char *name) {
     if (!name || !*name || !strcmp(name, ".") || !strcmp(name, "..") ||
@@ -49,12 +62,9 @@ int rediwm_trash_metadata_matches(int info, int staging, const char *name) {
     while (!err && pos < before.st_size) {
         size_t count = (size_t)(before.st_size - pos);
         if (count > sizeof left) count = sizeof left;
-        ssize_t a = pread(live, left, count, pos);
-        ssize_t b = pread(snapshot, right, count, pos);
-        if (a < 0 && errno == EINTR) continue;
-        if (b < 0 && errno == EINTR) continue;
-        if (a != (ssize_t)count || b != (ssize_t)count ||
-            memcmp(left, right, count)) { err = ESTALE; break; }
+        err = read_exact(live, left, count, pos);
+        if (!err) err = read_exact(snapshot, right, count, pos);
+        if (!err && memcmp(left, right, count)) err = ESTALE;
         pos += (off_t)count;
     }
     if (!err && fstat(live, &after) < 0) err = errno;
@@ -62,6 +72,11 @@ int rediwm_trash_metadata_matches(int info, int staging, const char *name) {
     if (!err && fstatat(info, entry, &named, AT_SYMLINK_NOFOLLOW) < 0)
         err = errno;
     if (!err && !same_stat(&before, &named)) err = ESTALE;
+    if (!err && fstat(snapshot, &after) < 0) err = errno;
+    if (!err && !same_stat(&saved, &after)) err = ESTALE;
+    if (!err && fstatat(staging, "metadata", &named, AT_SYMLINK_NOFOLLOW) < 0)
+        err = errno;
+    if (!err && !same_stat(&saved, &named)) err = ESTALE;
     if (close(snapshot) < 0 && !err) err = errno;
     if (close(live) < 0 && !err) err = errno;
     return err;
