@@ -370,6 +370,11 @@ pub fn execute(
             return item.completion(.failed, null);
     }
 
+    if (item.input.expected_incarnation) |expected| {
+        if (!@import("io_discovery.zig").descriptorMatchesIncarnation(source_fd, expected))
+            return item.completion(.failed, null);
+    }
+
     const source_mode = operation_paths.source_mode orelse
         @as(u32, @intCast(source_stat.st_mode & 0o777));
 

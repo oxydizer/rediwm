@@ -563,6 +563,22 @@ fn prepare(
                 details.entry_id,
             );
             defer context.allocator.free(destination);
+            const expected = tree.rootExpectedIncarnation(details.entry_id);
+            if (expected) |_| {
+                const source = try context.manager.sourcePath(
+                    context.allocator,
+                    token.job_id,
+                    details.entry_id,
+                );
+                defer context.allocator.free(source);
+                break :blk try io_symlink.makeInputWithSourceAuthorization(
+                    context.allocator,
+                    entry.symlink_target orelse return error.MissingSymlinkTarget,
+                    destination,
+                    source,
+                    context.manager.jobDefersSync(token.job_id),
+                );
+            }
             const make = if (context.manager.jobDefersSync(token.job_id))
                 &io_symlink.makeDeferredInput
             else

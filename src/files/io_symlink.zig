@@ -10,11 +10,13 @@ const syncDescriptor = @import("io_common.zig").syncDescriptor;
 
 const collision_tag: u8 = 1;
 const created_tag: u8 = 2;
+const authorized_source_tag: u8 = 3;
 
 const Paths = struct {
     target: [*:0]const u8,
     destination: []const u8,
     deferred_sync: bool,
+    source: ?[*:0]const u8 = null,
 };
 
 /// Build immutable operation input. Targets remain literal byte strings.
@@ -46,6 +48,35 @@ pub fn makeInput(
     return .{ .allocator = allocator, .bytes = bytes };
 }
 
+/// Authorization-bound copies retain the source pathname for worker checking.
+/// Ordinary symlink copies keep the existing compact payload format.
+pub fn makeInputWithSourceAuthorization(
+    allocator: Allocator,
+    target: []const u8,
+    destination_path: []const u8,
+    source_path: []const u8,
+    deferred_sync: bool,
+) !executor.OwnedPayload {
+    if (source_path.len == 0 or source_path[0] != '/' or
+        std.mem.indexOfScalar(u8, source_path, 0) != null)
+        return error.InvalidPath;
+    var input = if (deferred_sync)
+        try makeDeferredInput(allocator, target, destination_path)
+    else
+        try makeInput(allocator, target, destination_path);
+    errdefer input.deinit();
+    const original = input.slice();
+    const prefix_len = original.len - 1;
+    const new_bytes = try allocator.alloc(u8, original.len + source_path.len + 2);
+    @memcpy(new_bytes[0..prefix_len], original[0..prefix_len]);
+    new_bytes[prefix_len] = authorized_source_tag;
+    @memcpy(new_bytes[prefix_len + 1 ..][0..source_path.len], source_path);
+    new_bytes[new_bytes.len - 2] = 0;
+    new_bytes[new_bytes.len - 1] = original[original.len - 1];
+    input.deinit();
+    return .{ .allocator = allocator, .bytes = new_bytes };
+}
+
 /// As `makeInput`, for a job that syncs its destination once at its end
 /// (`io_finalize`): the link's parent is not synced on its own.
 pub fn makeDeferredInput(
@@ -66,7 +97,21 @@ fn parsePaths(input: *const executor.OwnedPayload) !Paths {
     {
         return error.InvalidInput;
     }
-    const destination = bytes[separator + 1 .. bytes.len - 2];
+    const extra = std.mem.indexOfScalar(u8, bytes[separator + 1 .. bytes.len - 2], 0);
+    var destination_end = bytes.len - 2;
+    var source: ?[*:0]const u8 = null;
+    if (extra) |relative_end| {
+        destination_end = separator + 1 + relative_end;
+        const marker_index = destination_end + 1;
+        if (marker_index >= bytes.len - 2 or bytes[marker_index] != authorized_source_tag)
+            return error.InvalidInput;
+        const source_start = marker_index + 1;
+        if (source_start >= bytes.len - 3 or bytes[source_start] != '/' or
+            std.mem.indexOfScalar(u8, bytes[source_start .. bytes.len - 2], 0) != null)
+            return error.InvalidInput;
+        source = @ptrCast(bytes[source_start..].ptr);
+    }
+    const destination = bytes[separator + 1 .. destination_end];
     if (destination.len == 0 or destination[0] != '/' or
         std.mem.indexOfScalar(u8, destination, 0) != null)
     {
@@ -75,6 +120,7 @@ fn parsePaths(input: *const executor.OwnedPayload) !Paths {
     return .{
         .target = @ptrCast(bytes.ptr),
         .destination = destination,
+        .source = source,
         .deferred_sync = bytes[bytes.len - 1] == 1,
     };
 }
@@ -172,6 +218,16 @@ pub fn execute(
     const operation_paths = parsePaths(&item.input) catch {
         return item.completion(.failed, null);
     };
+    if (item.input.expected_incarnation) |expected| {
+        const source = operation_paths.source orelse return item.completion(.failed, null);
+        const observed = @import("io_discovery.zig").inspectStatAt(
+            c.AT_FDCWD,
+            source,
+        ) orelse return item.completion(.failed, null);
+        if ((observed.mode & c.S_IFMT) != c.S_IFLNK or
+            !@import("io_discovery.zig").matchesIncarnation(expected, observed))
+            return item.completion(.failed, null);
+    }
     const split = splitDestination(allocator, operation_paths.destination) catch {
         return item.completion(.failed, null);
     };
