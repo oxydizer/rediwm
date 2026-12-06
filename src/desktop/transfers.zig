@@ -762,7 +762,8 @@ test "desktop transfers: each result lands at its own source's cell" {
 test "desktop transfers: fragmented completion survives connection loss" {
     var worker: Worker = undefined;
     worker.wake_main = -1;
-    worker.drop_mutex = .{};
+    try std.testing.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.drop_mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.drop_mutex);
     worker.drop_active_token = 0;
     worker.drop_completed_token = 0;
     worker.drop_completed_success = false;
@@ -788,7 +789,8 @@ test "desktop transfers: fragmented completion survives connection loss" {
 test "desktop transfers: disconnect distinguishes incomplete submit from unknown outcome" {
     var worker: Worker = undefined;
     worker.wake_main = -1;
-    worker.drop_mutex = .{};
+    try std.testing.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.drop_mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.drop_mutex);
     worker.drop_active_token = 0;
     worker.drop_completed_token = 0;
     worker.drop_completed_success = false;
@@ -816,7 +818,8 @@ test "desktop transfers: disconnect distinguishes incomplete submit from unknown
 test "desktop transfers: conflicting acknowledgment cannot rebind a job" {
     var worker: Worker = undefined;
     worker.wake_main = -1;
-    worker.drop_mutex = .{};
+    try std.testing.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.drop_mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.drop_mutex);
     worker.drop_active_token = 0;
     worker.drop_completed_token = 0;
     worker.drop_completed_success = false;
@@ -845,7 +848,8 @@ test "desktop transfers: conflicting acknowledgment cannot rebind a job" {
 test "desktop transfers: acknowledgment timeout retires only the expired request" {
     var worker: Worker = undefined;
     worker.wake_main = -1;
-    worker.drop_mutex = .{};
+    try std.testing.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.drop_mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.drop_mutex);
     worker.drop_active_token = 0;
     worker.drop_completed_token = 0;
     worker.drop_completed_success = false;
