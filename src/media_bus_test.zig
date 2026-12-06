@@ -339,12 +339,62 @@ fn testLifecycleAuthCancellation(loop: *wl.EventLoop) !void {
     std.debug.print("PASS: lifecycle destruction during stalled authentication\n", .{});
 }
 
+fn testDaemonRestart(loop: *wl.EventLoop, environ: std.process.Environ) !void {
+    const allocator = std.heap.c_allocator;
+    const Lifecycle = @import("media/lifecycle.zig").Lifecycle;
+    const addresses = environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return error.NoSessionBus;
+    const lifecycle = try Lifecycle.create(allocator, loop, addresses, null, null);
+    defer lifecycle.destroy();
+    for (0..100) |_| {
+        if (lifecycle.active() != null) break;
+        try loop.dispatch(50);
+    }
+    const first = lifecycle.active() orelse return error.InitialBusTimeout;
+    const service = try C.openSession(allocator, loop, environ);
+    defer service.destroy();
+    var fixture: Fixture = .{};
+    try fixture.install(service);
+    _ = try service.hello(&fixture, Fixture.hello);
+    try waitFixture(loop, &fixture);
+    try waitCount(loop, first, 1);
+    const token = first.registry.entries[0].state.token;
+    std.debug.print("RESTART: ready\n", .{});
+    for (0..100) |_| {
+        if (lifecycle.active() == null) break;
+        try loop.dispatch(50);
+    }
+    if (lifecycle.active() != null) return error.BusLossNotDetected;
+    // Wait for at least one unsuccessful reconnect while the daemon is absent.
+    for (0..100) |_| {
+        if (lifecycle.delay_ms >= 1000) break;
+        try loop.dispatch(50);
+    }
+    if (lifecycle.delay_ms < 1000 or lifecycle.active() != null) return error.MissingRetry;
+    std.debug.print("RESTART: disconnected\n", .{});
+    for (0..200) |_| {
+        if (lifecycle.active() != null) break;
+        try loop.dispatch(50);
+    }
+    const recovered = lifecycle.active() orelse return error.RestartTimeout;
+    if (lifecycle.delay_ms != 250) return error.BackoffNotReset;
+    const replacement = try C.openSession(allocator, loop, environ);
+    defer replacement.destroy();
+    var fresh: Fixture = .{};
+    try fresh.install(replacement);
+    _ = try replacement.hello(&fresh, Fixture.hello);
+    try waitFixture(loop, &fresh);
+    try waitCount(loop, recovered, 1);
+    if (recovered.registry.entries[0].state.token <= token or recovered.registry.find(token) != null) return error.ReusedLifecycleToken;
+    std.debug.print("PASS: full daemon restart and token continuity\n", .{});
+}
+
 pub fn main(init: std.process.Init) !void {
     const allocator = std.heap.c_allocator;
     const display = try wl.Server.create();
     defer display.destroy();
     const loop = display.getEventLoop();
     const environ = init.minimal.environ;
+    if (environ.getPosix("REDIWM_TEST_BUS_RESTART") != null) return testDaemonRestart(loop, environ);
     try testLifecycleAuthCancellation(loop);
     const first = try C.openSession(allocator, loop, environ);
     defer first.destroy();
