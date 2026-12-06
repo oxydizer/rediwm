@@ -134,9 +134,9 @@ int rediwm_trash_remove_admitted(int root, int files, int info, const char *name
         if (payload >= 0 && close(payload) < 0 && !err) err = errno;
         if (!err && unlinkat(staging, "payload", AT_REMOVEDIR) < 0) err = errno;
         if (!err && fsync(staging) < 0) err = errno;
-        if (!err && unlinkat(staging, "metadata", 0) < 0) err = errno;
-        if (!err && fsync(staging) < 0) err = errno;
-        if (!err) err = rediwm_trash_intent_clear(staging, name);
+        /* The live metadata remains untouched until a separate ownership
+         * protocol can exclude concurrent publishers. Retain the snapshot
+         * too: a successful payload deletion cannot claim full cleanup. */
     }
     if (close(staging) < 0 && !err) err = errno;
     return err;
