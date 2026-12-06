@@ -5,6 +5,8 @@ const std = @import("std");
 const wire = @import("dbus").wire;
 const selection = @import("selection.zig");
 
+const snapshots = @import("snapshot.zig");
+
 pub const Player = selection.Player;
 pub const OwnerChange = struct {
     name: []const u8,
@@ -14,6 +16,7 @@ pub const OwnerChange = struct {
 
 pub const PropertyUpdate = struct {
     player: Player,
+    snapshot: snapshots.Snapshot = .{},
     needs_refresh: bool = false,
     observed: bool = false,
 };
@@ -38,6 +41,10 @@ pub fn nameOwnerChanged(message: wire.Message) !OwnerChange {
 /// Unknown properties are skipped according to their variant signature.
 /// Invalidated known properties are reported so the caller can issue GetAll.
 pub fn propertiesChanged(message: wire.Message, current: Player) !PropertyUpdate {
+    return propertiesChangedSnapshot(message, current, .{});
+}
+
+pub fn propertiesChangedSnapshot(message: wire.Message, current: Player, snapshot: snapshots.Snapshot) !PropertyUpdate {
     if (message.kind != .signal or
         !std.mem.eql(u8, message.headers.interface orelse "", "org.freedesktop.DBus.Properties") or
         !std.mem.eql(u8, message.headers.member orelse "", "PropertiesChanged") or
@@ -47,14 +54,17 @@ pub fn propertiesChanged(message: wire.Message, current: Player) !PropertyUpdate
     const iface = try body.string();
     if (!std.mem.eql(u8, iface, "org.mpris.MediaPlayer2.Player")) return error.UnexpectedInterface;
 
-    var decoded = try decodeProperties(&body, current);
+    var decoded = try decodeProperties(&body, current, snapshot);
     const next = &decoded.player;
 
     var invalidated = try body.array(4);
     var needs_refresh = false;
     while (invalidated.offset < invalidated.bytes.len) {
         const key = try invalidated.string();
-        if (std.mem.eql(u8, key, "PlaybackStatus")) next.playback = .unknown else if (std.mem.eql(u8, key, "CanControl")) next.can_control = false else if (std.mem.eql(u8, key, "CanPlay")) next.can_play = false else if (std.mem.eql(u8, key, "CanPause")) next.can_pause = false else if (std.mem.eql(u8, key, "CanGoNext")) next.can_next = false else if (std.mem.eql(u8, key, "CanGoPrevious")) next.can_previous = false else continue;
+        if (std.mem.eql(u8, key, "PlaybackStatus")) next.playback = .unknown else if (std.mem.eql(u8, key, "CanControl")) next.can_control = false else if (std.mem.eql(u8, key, "CanPlay")) next.can_play = false else if (std.mem.eql(u8, key, "CanPause")) next.can_pause = false else if (std.mem.eql(u8, key, "CanGoNext")) next.can_next = false else if (std.mem.eql(u8, key, "CanGoPrevious")) next.can_previous = false else if (std.mem.eql(u8, key, "Metadata")) {
+            decoded.snapshot.metadata = .{};
+            decoded.snapshot.position_us = null;
+        } else if (std.mem.eql(u8, key, "Position")) decoded.snapshot.position_us = null else if (std.mem.eql(u8, key, "CanSeek")) decoded.snapshot.can_seek = false else continue;
         needs_refresh = true;
     }
     try invalidated.done();
@@ -66,15 +76,21 @@ pub fn propertiesChanged(message: wire.Message, current: Player) !PropertyUpdate
 
 /// A complete snapshot starts from defaults: omitted capabilities are false.
 pub fn getAll(message: wire.Message, token: u64) !Player {
-    if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "a{sv}")) return error.UnexpectedMessage;
-    var body = message.body;
-    const next = try decodeProperties(&body, .{ .token = token });
-    try body.done();
-    return next.player;
+    return (try getAllSnapshot(message, token)).player;
 }
 
-fn decodeProperties(body: *wire.Reader, current: Player) !PropertyUpdate {
-    var decoded: PropertyUpdate = .{ .player = current };
+pub fn getAllSnapshot(message: wire.Message, token: u64) !PropertyUpdate {
+    if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "a{sv}")) return error.UnexpectedMessage;
+    var body = message.body;
+    const next = try decodeProperties(&body, .{ .token = token }, .{});
+    try body.done();
+    return next;
+}
+
+fn decodeProperties(body: *wire.Reader, current: Player, snapshot: snapshots.Snapshot) !PropertyUpdate {
+    var decoded: PropertyUpdate = .{ .player = current, .snapshot = snapshot };
+    var position_observed = false;
+    var metadata_observed = false;
     const next = &decoded.player;
     var values = try body.array(8);
     while (values.offset < values.bytes.len) {
@@ -95,13 +111,76 @@ fn decodeProperties(body: *wire.Reader, current: Player) !PropertyUpdate {
             if (!std.mem.eql(u8, sig, "b")) return error.InvalidProperty;
             const value = try values.boolean();
             if (std.mem.eql(u8, key, "CanControl")) next.can_control = value else if (std.mem.eql(u8, key, "CanPlay")) next.can_play = value else if (std.mem.eql(u8, key, "CanPause")) next.can_pause = value else if (std.mem.eql(u8, key, "CanGoNext")) next.can_next = value else next.can_previous = value;
+        } else if (std.mem.eql(u8, key, "Metadata")) {
+            decoded.observed = true;
+            metadata_observed = true;
+            if (!std.mem.eql(u8, sig, "a{sv}")) return error.InvalidProperty;
+            decoded.snapshot.metadata = try decodeMetadata(&values);
+        } else if (std.mem.eql(u8, key, "Position")) {
+            decoded.observed = true;
+            position_observed = true;
+            if (!std.mem.eql(u8, sig, "x")) return error.InvalidProperty;
+            const position = try values.int(i64);
+            decoded.snapshot.position_us = if (position >= 0) position else null;
+        } else if (std.mem.eql(u8, key, "CanSeek")) {
+            decoded.observed = true;
+            if (!std.mem.eql(u8, sig, "b")) return error.InvalidProperty;
+            decoded.snapshot.can_seek = try values.boolean();
         } else {
             try values.skip(sig);
         }
     }
     try values.done();
-
+    if (!position_observed and metadata_observed and
+        (decoded.snapshot.metadata.track_id.len == 0 or !std.meta.eql(snapshot.metadata.track_id, decoded.snapshot.metadata.track_id)))
+        decoded.snapshot.position_us = null;
     return decoded;
+}
+
+fn decodeMetadata(body: *wire.Reader) !snapshots.Metadata {
+    var metadata: snapshots.Metadata = .{};
+    var values = try body.array(8);
+    while (values.offset < values.bytes.len) {
+        try values.alignTo(8);
+        const key = try values.string();
+        const sig = try values.variant();
+        if (std.mem.eql(u8, key, "mpris:trackid") and std.mem.eql(u8, sig, "o")) {
+            _ = metadata.track_id.set(try values.objectPath());
+        } else if (std.mem.eql(u8, key, "mpris:length") and std.mem.eql(u8, sig, "x")) {
+            const duration = try values.int(i64);
+            metadata.duration_us = if (duration >= 0) duration else null;
+        } else if (std.mem.eql(u8, sig, "s") and std.mem.eql(u8, key, "xesam:title")) {
+            _ = metadata.title.set(try values.string());
+        } else if (std.mem.eql(u8, sig, "s") and std.mem.eql(u8, key, "xesam:album")) {
+            _ = metadata.album.set(try values.string());
+        } else if (std.mem.eql(u8, sig, "s") and std.mem.eql(u8, key, "mpris:artUrl")) {
+            _ = metadata.artwork_uri.set(try values.string());
+        } else if (std.mem.eql(u8, key, "xesam:artist") and std.mem.eql(u8, sig, "as")) {
+            var artists = try values.array(4);
+            var display: [512]u8 = undefined;
+            var len: usize = 0;
+            var overflow = false;
+            while (artists.offset < artists.bytes.len) {
+                const artist = try artists.string();
+                if (artist.len == 0 or overflow) continue;
+                const separator: []const u8 = if (len == 0) "" else ", ";
+                if (separator.len + artist.len > display.len - len) {
+                    overflow = true;
+                    continue;
+                }
+                @memcpy(display[len..][0..separator.len], separator);
+                len += separator.len;
+                @memcpy(display[len..][0..artist.len], artist);
+                len += artist.len;
+            }
+            try artists.done();
+            _ = metadata.artist.set(if (overflow) "" else display[0..len]);
+        } else {
+            try values.skip(sig);
+        }
+    }
+    try values.done();
+    return metadata;
 }
 
 test "NameOwnerChanged validates envelope and decodes all three names" {
