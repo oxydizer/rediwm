@@ -161,11 +161,12 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     // Native media keys are a fallback, not a replacement for configured
     // shortcuts. Lock/authentication and shortcut capture retain ownership.
     if (state == .pressed and event_keycode < keyboard.hardware_consumed.len and
-        server.locker == null and !server.input.shortcuts_inhibit.inhibiting() and
-        !@import("../input/text_input.zig").isVirtual(keyboard.device))
+        mediaAllowed(server.locker != null, server.input.shortcuts_inhibit.inhibiting(),
+            @import("../input/text_input.zig").isVirtual(keyboard.device), wlr_keyboard.getModifiers()) and
+        !keyboard.client_pressed[event_keycode] and keyboard.grab_pressed[event_keycode] == 0)
     {
         const mods = wlr_keyboard.getModifiers();
-        if (!mods.shift and !mods.ctrl and !mods.alt and !mods.logo) {
+        {
             const syms = keyboard.bindingSyms(keycode);
             var configured = false;
             for (syms) |sym| {
@@ -752,4 +753,35 @@ fn mediaAction(sym: xkb.Keysym) ?@import("media").Action {
 
 fn mediaComplete(_: ?*anyopaque, _: @import("media").Client.CommandResult) void {
     // No keyboard or server pointer survives asynchronous submission.
+}
+
+fn mediaAllowed(locked: bool, inhibited: bool, virtual: bool, mods: wlr.Keyboard.ModifierMask) bool {
+    return !locked and !inhibited and !virtual and !mods.shift and !mods.ctrl and !mods.alt and !mods.logo;
+}
+
+test "native media key mapping excludes unrelated hardware keys" {
+    const cases = .{
+        .{ 0x1008ff14, @import("media").Action.play_pause },
+        .{ 0x1008ff31, @import("media").Action.pause },
+        .{ 0x1008ff15, @import("media").Action.stop },
+        .{ 0x1008ff17, @import("media").Action.next },
+        .{ 0x1008ff16, @import("media").Action.previous },
+    };
+    inline for (cases) |entry| {
+        try std.testing.expectEqual(@as(?@import("media").Action, entry[1]), mediaAction(@enumFromInt(entry[0])));
+    }
+    for ([_]u32{ 0x1008ff11, 0x1008ff12, 0x1008ff13, 0xff1b, 0x61 }) |sym| {
+        try std.testing.expect(mediaAction(@enumFromInt(sym)) == null);
+    }
+}
+
+test "native media routing respects lock inhibitor virtual input and modifiers" {
+    try std.testing.expect(mediaAllowed(false, false, false, .{}));
+    try std.testing.expect(!mediaAllowed(true, false, false, .{}));
+    try std.testing.expect(!mediaAllowed(false, true, false, .{}));
+    try std.testing.expect(!mediaAllowed(false, false, true, .{}));
+    try std.testing.expect(!mediaAllowed(false, false, false, .{ .shift = true }));
+    try std.testing.expect(!mediaAllowed(false, false, false, .{ .ctrl = true }));
+    try std.testing.expect(!mediaAllowed(false, false, false, .{ .alt = true }));
+    try std.testing.expect(!mediaAllowed(false, false, false, .{ .logo = true }));
 }
