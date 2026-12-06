@@ -61,6 +61,7 @@ pub const Client = struct {
             .on_change = on_change,
             .on_change_context = context,
         };
+        try self.observeCapacity();
         connection.on_disconnect = .{ .owner = self, .callback = disconnected };
         _ = try connection.hello(self, helloReply);
         return self;
@@ -71,6 +72,7 @@ pub const Client = struct {
     pub fn destroy(self: *Client) void {
         if (self.stopped) return;
         self.stopped = true;
+        self.connection.unregisterCapacityObserver();
         self.connection.on_disconnect = null;
         self.connection.unregisterSignalsByOwner(self);
         self.connection.destroy();
@@ -165,13 +167,13 @@ pub const Client = struct {
         }
     }
 
-    fn listNames(self: *Client) !void {
+    fn listNames(self: *Client, required_bytes: *usize) !void {
         if (self.listing) return;
         self.listing = true;
         errdefer self.listing = false;
         var body: wire.Writer = .{ .allocator = self.allocator };
         defer body.deinit();
-        _ = try self.connection.call(bus_name, bus_path, bus_name, "ListNames", "", &body, self, namesReply, 5000);
+        _ = try self.connection.callWithCapacity(bus_name, bus_path, bus_name, "ListNames", "", &body, self, namesReply, 5000, 0, required_bytes);
     }
 
     fn namesReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
@@ -223,14 +225,33 @@ pub const Client = struct {
         body.done() catch return;
     }
 
-    fn transportBlocked(err: anyerror) bool {
-        return err == error.TooManyPendingCalls or err == error.QueueFull;
+    fn observeCapacity(self: *Client) !void {
+        try self.connection.registerCapacityObserverWithWake(.{ .owner = self, .callback = capacityAvailable });
+    }
+
+    fn capacityAvailable(context: ?*anyopaque, connection: *dbus.Connection) void {
+        const self: *Client = @ptrCast(@alignCast(context.?));
+        if (self.connection == connection) self.pump();
+    }
+
+    fn waitForCapacity(self: *Client, err: anyerror, required_bytes: usize) bool {
+        const demand: dbus.Connection.CapacityInterest = switch (err) {
+            error.TooManyPendingCalls => .{ .pending_slot = true },
+            error.QueueFull => .{ .pending_slot = true, .outbound_bytes = required_bytes },
+            else => return false,
+        };
+        self.connection.armCapacityInterest(demand) catch |wake_err| {
+            log.warn("MPRIS could not arm capacity notification: {}", .{wake_err});
+            self.failDiscovery();
+        };
+        return true;
     }
 
     fn pump(self: *Client) void {
         if (self.pumping or self.stopped or self.failed or self.connection.closed or self.matches_ready != 2) return;
         self.pumping = true;
         defer self.pumping = false;
+        self.connection.cancelCapacityInterest();
 
         var owners_busy = false;
         for (&self.pending_owners) |*slot| {
@@ -241,8 +262,9 @@ pub const Client = struct {
                     self.reconcile_needed = true;
                     continue;
                 }
-                self.submitOwner(slot) catch |err| {
-                    if (transportBlocked(err)) return;
+                var required_bytes: usize = 0;
+                self.submitOwner(slot, &required_bytes) catch |err| {
+                    if (self.waitForCapacity(err, required_bytes)) return;
                     log.warn("MPRIS owner lookup submission failed for {s}: {}", .{ slot.name[0..slot.len], err });
                     slot.* = .{};
                     continue;
@@ -253,11 +275,12 @@ pub const Client = struct {
         if (!self.listing and (self.initial_list_needed or
             (self.reconcile_needed and !owners_busy and self.registry.count < registry_mod.max_players)))
         {
-            if (self.listNames()) |_| {
+            var required_bytes: usize = 0;
+            if (self.listNames(&required_bytes)) |_| {
                 self.initial_list_needed = false;
                 self.reconcile_needed = false;
             } else |err| {
-                if (transportBlocked(err)) return;
+                if (self.waitForCapacity(err, required_bytes)) return;
                 log.warn("MPRIS name enumeration submission failed: {}", .{err});
                 if (self.initial_list_needed) {
                     self.failDiscovery();
@@ -278,8 +301,9 @@ pub const Client = struct {
             };
             while (next_slot < self.pending_snapshots.len and self.pending_snapshots[next_slot].client != null) : (next_slot += 1) {}
             if (next_slot == self.pending_snapshots.len) break;
-            self.submitSnapshot(&self.pending_snapshots[next_slot], entry) catch |err| {
-                if (transportBlocked(err)) return;
+            var required_bytes: usize = 0;
+            self.submitSnapshot(&self.pending_snapshots[next_slot], entry, &required_bytes) catch |err| {
+                if (self.waitForCapacity(err, required_bytes)) return;
                 log.warn("MPRIS snapshot submission failed: {}", .{err});
             };
             queued.* = 0;
@@ -297,11 +321,11 @@ pub const Client = struct {
         return error.TooManyPlayers;
     }
 
-    fn submitOwner(self: *Client, slot: *OwnerRequest) !void {
+    fn submitOwner(self: *Client, slot: *OwnerRequest, required_bytes: *usize) !void {
         var body: wire.Writer = .{ .allocator = self.allocator };
         defer body.deinit();
         try body.string(slot.name[0..slot.len]);
-        _ = try self.connection.call(bus_name, bus_path, bus_name, "GetNameOwner", "s", &body, slot, ownerReply, 5000);
+        _ = try self.connection.callWithCapacity(bus_name, bus_path, bus_name, "GetNameOwner", "s", &body, slot, ownerReply, 5000, 0, required_bytes);
         slot.queued = false;
     }
 
@@ -399,13 +423,13 @@ pub const Client = struct {
         return error.TooManyPendingSnapshots;
     }
 
-    fn submitSnapshot(self: *Client, slot: *SnapshotRequest, entry: *const registry_mod.Entry) !void {
+    fn submitSnapshot(self: *Client, slot: *SnapshotRequest, entry: *const registry_mod.Entry, required_bytes: *usize) !void {
         slot.* = .{ .client = self, .token = entry.state.token, .revision = entry.revision };
         errdefer slot.* = .{};
         var body: wire.Writer = .{ .allocator = self.allocator };
         defer body.deinit();
         try body.string("org.mpris.MediaPlayer2.Player");
-        _ = try self.connection.call(entry.destination(), "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "GetAll", "s", &body, slot, snapshotReply, 5000);
+        _ = try self.connection.callWithCapacity(entry.destination(), "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "GetAll", "s", &body, slot, snapshotReply, 5000, 0, required_bytes);
     }
 
     fn snapshotReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
@@ -657,6 +681,8 @@ test "owner discovery requests complete through event loop transport" {
         connection.handlers.deinit(allocator);
         connection.signals.deinit(allocator);
     }
+    connection.event_loop = loop;
+    try client.observeCapacity();
     connection.unique_name = ":1.42";
     connection.on_disconnect = .{ .owner = &client, .callback = Client.disconnected };
     connection.source = try loop.addFd(*dbus.Connection, connection.fd, .{ .readable = true }, dbus.Connection.onFd, &connection);
@@ -756,12 +782,14 @@ test "owner discovery requests complete through event loop transport" {
     try std.testing.expectEqual(overflow_token, client.deferred_snapshots[0]);
     client.pump();
     try std.testing.expectEqual(overflow_token, client.deferred_snapshots[0]);
-    // Expire the real media snapshot. Its callback must use the released
-    // transport capacity to submit the deferred request.
-    connection.pending.items[0].deadline = 0;
+    // Only the unrelated filler expires. No media completion can drive
+    // this retry, and the timer handler must not deliver it synchronously.
+    connection.pending.items[connection.pending.items.len - 1].deadline = 0;
     _ = dbus.Connection.onTimer(&connection);
+    try std.testing.expectEqual(overflow_token, client.deferred_snapshots[0]);
+    try loop.dispatch(0);
     try std.testing.expectEqual(@as(u64, 0), client.deferred_snapshots[0]);
-    try std.testing.expectEqual(overflow_token, client.pending_snapshots[0].token);
+    try std.testing.expectEqual(overflow_token, client.pending_snapshots[1].token);
     // An owner lookup rejected by the full transport keeps its copied name
     // until the next pump can admit it.
     try client.queueOwner(player_prefix ++ "queued_transport");
