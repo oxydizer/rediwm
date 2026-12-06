@@ -95,6 +95,7 @@ int rediwm_trash_staging_require_empty(int staging);
 int rediwm_trash_intent_write(int staging, const char *name);
 int rediwm_trash_intent_clear(int staging, const char *name);
 int rediwm_trash_metadata_snapshot(int info, int staging, const char *name);
+int rediwm_trash_root_validate(int root, int files, int info);
 
 int rediwm_trash_remove_admitted(int root, int files, int info, const char *name,
     const struct rediwm_fs_identity *expected, rediwm_fs_cancel cancel,
@@ -103,8 +104,10 @@ int rediwm_trash_remove_admitted(int root, int files, int info, const char *name
     *recovery_error = 0;
     *removed = 0;
     if (!expected) return EINVAL;
+    int err = rediwm_trash_root_validate(root, files, info);
+    if (err) return err;
     int staging;
-    int err = rediwm_trash_staging_acquire(root, &staging);
+    err = rediwm_trash_staging_acquire(root, &staging);
     if (err) return err;
     err = rediwm_trash_staging_require_empty(staging);
     if (!err) err = rediwm_trash_intent_write(staging, name);
