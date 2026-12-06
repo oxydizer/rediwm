@@ -3107,7 +3107,7 @@ test "authorized moves reject replaced file directory and symlink roots" {
             try metadataForPath(source),
             if (kind == .symlink) "original-target" else null,
         );
-        try manager.setRootSourcePath(job, source);
+        try manager.setRootSourcePath(job, root, source);
         try manager.setRootExpectedIncarnation(job, root, expected);
         try manager.setDestinationDirectory(job, destination_dir);
         const operation = try manager.addEntryOperation(job, root, .move_entry);
