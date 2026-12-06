@@ -1,7 +1,7 @@
 /* Conservative live metadata ownership check.
  * A snapshot match is evidence, not permission to unlink: another
- * process may replace the pathname after this check. A caller must
- * separately establish exclusive namespace ownership before removal.
+ * process may replace the pathname after this check. No cooperating
+ * RediWM lock can exclude independent GIO Trash publishers.
  */
 #define _GNU_SOURCE
 #include <errno.h>
