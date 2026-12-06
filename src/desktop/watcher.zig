@@ -398,6 +398,12 @@ pub const Worker = struct {
         };
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
+        if (self.stop.load(.acquire)) {
+            a.free(owned.path);
+            a.free(owned.value);
+            self.failedEnqueue(cmd);
+            return false;
+        }
         self.commands.append(a, owned) catch {
             a.free(owned.path);
             a.free(owned.value);
@@ -623,6 +629,12 @@ pub const Worker = struct {
             _ = c.pthread_mutex_unlock(&self.mutex);
             var cmds = commands;
             for (cmds.items) |cmd| {
+                if (self.stop.load(.acquire)) {
+                    self.failedEnqueue(cmd);
+                    a.free(cmd.path);
+                    a.free(cmd.value);
+                    continue;
+                }
                 self.execute(cmd) catch |err| {
                     std.log.err("desktop {s}: {}", .{ @tagName(cmd.kind), err });
                     self.reportError(@tagName(cmd.kind), err);
@@ -633,6 +645,7 @@ pub const Worker = struct {
                 self.refresh.store(true, .release);
             }
             cmds.deinit(a);
+            if (self.stop.load(.acquire)) break;
             if (self.refresh.swap(false, .acq_rel)) {
                 if (self.scan()) |snap| {
                     _ = c.pthread_mutex_lock(&self.mutex);
@@ -837,6 +850,7 @@ pub const Worker = struct {
                 }
                 {
                     if (sources.items.len == 0) return error.EmptyTransfer;
+                    if (self.stop.load(.acquire)) return error.TransferCancelled;
                     const list = try sources.toOwnedSlice(a);
                     const destination: ?[]const u8 = if (operation == .trash) null else a.dupe(u8, cmd.path) catch |err| {
                         for (list) |source| a.free(source);
