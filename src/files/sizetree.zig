@@ -499,7 +499,9 @@ pub const Service = struct {
     }
 
     pub fn maintainBudget(self: *Service) void {
-        eviction.maintain(self);
+        // Pending slots remain charged, but do not evict unrelated trees
+        // to compensate for storage already scheduled for removal.
+        if (!self.hasPendingRemoval()) eviction.maintain(self);
         path_cache.maintain(self);
     }
 
@@ -715,6 +717,8 @@ pub const Service = struct {
 
     /// Process at most one cursor slice. Physical slots remain charged to
     /// live_nodes until they are actually freed.
+    pub const removal_slice_budget: usize = 256;
+
     pub fn advanceRemoved(self: *Service, budget: usize) bool {
         if (self.pending_cursor == null) {
             if (self.pending_removed == no_id) return true;

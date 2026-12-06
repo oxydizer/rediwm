@@ -398,9 +398,18 @@ test "sizetree publication latency benchmark" {
                 const commit_ns = now() - commit_start;
                 hub.endPublication();
                 const reclaim_start = now();
-                plan.reclaimRemoved(svc);
+                plan.transferRemoved(svc);
+                var lock_ns = now() - lock_start;
+                svc.unlock();
+                svc.lockAt(@src());
+                while (svc.hasPendingRemoval()) {
+                    const slice_start = now();
+                    _ = svc.advanceRemoved(Service.removal_slice_budget);
+                    lock_ns = @max(lock_ns, now() - slice_start);
+                    svc.unlock();
+                    svc.lockAt(@src());
+                }
                 const reclaim_ns = now() - reclaim_start;
-                const lock_ns = now() - lock_start;
                 thread.join();
                 try std.testing.expectEqual(@as(usize, 1), svc.liveNodeCount());
                 try checkTree(svc);

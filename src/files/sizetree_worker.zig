@@ -57,10 +57,17 @@ pub fn workerLoop(self: *Service) void {
 
     self.lockAt(@src());
     while (!self.stop) {
+        if (self.hasPendingRemoval()) {
+            const done = self.advanceRemoved(Service.removal_slice_budget);
+            if (done) self.maintainBudget();
+            self.unlock();
+            self.lockAt(@src());
+            if (self.stop) break;
+        }
         reclaim.run(self);
         var exhausted = false;
         const job = self.takeBudgeted(&path_buf, 64, &exhausted) orelse {
-            if (exhausted) {
+            if (exhausted or self.hasPendingRemoval()) {
                 self.unlock();
                 self.lockAt(@src());
                 continue;
@@ -116,9 +123,7 @@ pub fn workerLoop(self: *Service) void {
                                         plan.publish(self, id, read.own, read.unreadable);
                                         self.mutation_applied_epoch = scan.hub_epoch;
                                         hub.endPublication();
-                                        // Keep detached identities private until
-                                        // cleanup completes under the same lock.
-                                        plan.reclaimRemoved(self);
+                                        plan.transferRemoved(self);
                                     } else {
                                         park_for_mutation = true;
                                     }
@@ -127,10 +132,16 @@ pub fn workerLoop(self: *Service) void {
                             if (park_for_mutation)
                                 waitAndRequeueScan(self, hub, scan.ref, job.path.?);
                         } else {
-                            self.finishScan(id, read.own, scratch.found.items, read.unreadable) catch {
+                            var plan: reconcile.Plan = .{};
+                            defer plan.deinit(self.allocator);
+                            plan.prepare(self, id, scratch.found.items) catch {
                                 self.retryScan(id);
                                 retry = true;
                             };
+                            if (!retry) {
+                                plan.publish(self, id, read.own, read.unreadable);
+                                plan.transferRemoved(self);
+                            }
                         }
                     } else |_| {
                         self.retryScan(id);

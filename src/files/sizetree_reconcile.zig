@@ -132,8 +132,8 @@ pub const Plan = struct {
         }
     }
 
-    /// Keep the service mutex held through reclaimRemoved. Detached nodes
-    /// still have indexed identities, path bindings and scheduler entries.
+    /// Keep the service mutex held through transferRemoved. Physical
+    /// reclamation may then proceed independently of this plan.
     pub fn publish(self: *Plan, svc: *Service, id: Id, own: i64, unreadable: bool) void {
         self.apply(svc, id);
         const node = &svc.nodes.items[id];
@@ -152,12 +152,16 @@ pub const Plan = struct {
         svc.bump();
     }
 
-    pub fn reclaimRemoved(self: *Plan, svc: *Service) void {
+    pub fn transferRemoved(self: *Plan, svc: *Service) void {
         while (self.removed != no_id) {
             const root = self.removed;
             self.removed = @intCast(svc.nodes.items[root].child_index);
             svc.queueRemoved(root);
         }
+    }
+
+    pub fn reclaimRemoved(self: *Plan, svc: *Service) void {
+        self.transferRemoved(svc);
         while (!svc.advanceRemoved(std.math.maxInt(usize))) {}
     }
 
