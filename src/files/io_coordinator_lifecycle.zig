@@ -177,6 +177,10 @@ pub fn retireReadyJobs(self: *Coordinator) void {
             self.service.retireJobRecord(job_id) catch |err| {
                 std.log.err("Files job record retirement for job {d} failed: {s}", .{ job_id, @errorName(err) });
             };
+            // Service retirement drops the final admission reservation.
+            // A window may already have requested disposal while that hold
+            // was live. Re-evaluate sealed cleanup after releasing it.
+            self.pumpPendingWindowDisposals();
         }
     }
 }
