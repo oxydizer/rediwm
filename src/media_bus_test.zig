@@ -13,6 +13,7 @@ const name = "org.mpris.MediaPlayer2.rediwm_test";
 
 const Fixture = struct {
     command_count: usize = 0,
+    expected_method: ?[]const u8 = null,
     ready: bool = false,
     status: []const u8 = "Playing",
     hold: bool = false,
@@ -31,6 +32,9 @@ const Fixture = struct {
         const self: *Fixture = @ptrCast(@alignCast(owner.?));
         var reader = request.body;
         const method = request.headers.member.?;
+        if (self.expected_method) |expected| {
+            if (!std.mem.eql(u8, method, expected)) return error.WrongPlaybackMethod;
+        }
         if (std.mem.eql(u8, method, "Seek")) {
             if (try reader.int(i64) != -25) return error.WrongOffset;
         } else if (std.mem.eql(u8, method, "SetPosition")) {
@@ -284,14 +288,17 @@ fn testCommands(loop: *wl.EventLoop, client: *Client, fixture: *Fixture, token: 
         .{ .playback = .stop }, .{ .playback = .next }, .{ .playback = .previous },
         .{ .seek = -25 }, .{ .set_position = .{ .track = "/fixture/track", .position = 250 } },
     };
+    const methods = [_][]const u8{ "Play", "Pause", "PlayPause", "Stop", "Next", "Previous", "Seek", "SetPosition" };
+    defer fixture.expected_method = null;
     for (commands, 0..) |action, i| {
+        fixture.expected_method = methods[i];
         var reply: CommandReply = .{};
-        try client.command(if (i == 0) null else token, action, &reply, CommandReply.complete);
+        try client.command(if (i < 6) null else token, action, &reply, CommandReply.complete);
         for (0..100) |_| {
             if (reply.result != null) break;
             try loop.dispatch(50);
         }
-        if (reply.result != .accepted or fixture.command_count != i + 1) return error.CommandFailed;
+        if (reply.result != .accepted or reply.count != 1 or fixture.command_count != i + 1) return error.CommandFailed;
     }
     var reply: CommandReply = .{};
     if (client.command(token, .{ .set_position = .{ .track = "/wrong", .position = 250 } }, &reply, CommandReply.complete)) |_| {
