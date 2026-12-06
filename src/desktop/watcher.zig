@@ -808,76 +808,49 @@ pub const Worker = struct {
                 var arena = std.heap.ArenaAllocator.init(a);
                 defer arena.deinit();
                 const mem = arena.allocator();
-                var data: std.ArrayList(u8) = .empty;
-                while (data.items.len < 1024 * 1024) {
-                    var waiting = c.struct_pollfd{ .fd = cmd.fd, .events = c.POLLIN, .revents = 0 };
-                    if (c.poll(&waiting, 1, 2000) <= 0) return error.TransferTimeout;
-                    var buf: [4096]u8 = undefined;
-                    const got = c.read(cmd.fd, &buf, buf.len);
-                    if (got == 0) break;
-                    if (got < 0) return error.TransferFailed;
-                    try data.appendSlice(mem, buf[0..@intCast(got)]);
-                }
-                if (data.items.len >= 1024 * 1024) return error.TransferTooLarge;
-                // Trash, copy and move are Files I/O jobs (`transfers.zig`);
-                // a link on empty desktop space is not a transfer and stays
-                // here.
-                const is_cut = std.mem.startsWith(u8, data.items, "cut\n") or
-                    std.mem.startsWith(u8, data.items, "cut\r\n");
-                const operation: ?@import("transfers.zig").Operation = if (cmd.drop_operation) |explicit|
-                    explicit
-                else if (std.mem.eql(u8, cmd.value, "trash"))
-                    .trash
-                else if (cmd.folder or is_cut)
-                    .move
-                else if (std.mem.eql(u8, cmd.value, "paste"))
-                    .copy
-                else
-                    null;
+                const data = try readDropPayload(mem, cmd.fd, &self.stop);
+                // Only explicit drag actions and clipboard paste are supported.
+                const is_cut = std.mem.startsWith(u8, data, "cut\n") or
+                    std.mem.startsWith(u8, data, "cut\r\n");
+                const operation: @import("transfers.zig").Operation = cmd.drop_operation orelse
+                    if (std.mem.eql(u8, cmd.value, "paste"))
+                        (if (is_cut) .move else .copy)
+                    else
+                        return error.UnsupportedDropOperation;
                 var sources: std.ArrayList([]const u8) = .empty;
                 defer {
                     for (sources.items) |source| a.free(source);
                     sources.deinit(a);
                 }
-                var linked = false;
-                var lines = std.mem.splitScalar(u8, data.items, '\n');
+                var lines = std.mem.splitScalar(u8, data, '\n');
                 while (lines.next()) |raw| {
                     const uri = std.mem.trim(u8, raw, " \t\r");
                     if (uri.len == 0 or uri[0] == '#') continue;
                     if (cmd.drop_operation == null and
                         (std.mem.eql(u8, uri, "copy") or std.mem.eql(u8, uri, "cut"))) continue;
                     const path = try @import("dnd.zig").localPath(mem, uri);
-                    if (operation == null) {
-                        const dest = try std.fmt.allocPrint(mem, "{s}/{s}", .{ cmd.path, std.fs.path.basename(path) });
-                        try self.execute(.{ .kind = .link, .path = path, .value = dest });
-                        linked = true;
-                        continue;
-                    }
                     const owned = try a.dupe(u8, path);
                     sources.append(a, owned) catch |err| {
                         a.free(owned);
                         return err;
                     };
                 }
-                if (operation) |current| {
+                {
                     if (sources.items.len == 0) return error.EmptyTransfer;
                     const list = try sources.toOwnedSlice(a);
-                    const destination: ?[]const u8 = if (current == .trash) null else a.dupe(u8, cmd.path) catch |err| {
+                    const destination: ?[]const u8 = if (operation == .trash) null else a.dupe(u8, cmd.path) catch |err| {
                         for (list) |source| a.free(source);
                         a.free(list);
                         return err;
                     };
                     // Submitted: the transfer thread owns them now.
                     self.transfers.submit(.{
-                        .operation = current,
+                        .operation = operation,
                         .sources = list,
                         .destination = destination,
                         .tracked_drop = true,
                         .drop_token = cmd.token,
                     });
-                } else {
-                    if (!linked) return error.EmptyTransfer;
-                    self.completeDrop(cmd.token, true);
                 }
             },
             .save => {
@@ -1081,4 +1054,55 @@ test "desktop worker: failed enqueue completes only its own transfer" {
     try std.testing.expect(worker.takeDropCompletion(current) == null);
     worker.failedEnqueue(.{ .kind = .drop, .path = "", .token = current });
     try std.testing.expectEqual(false, worker.takeDropCompletion(current).?);
+}
+
+const drop_payload_limit = 1024 * 1024;
+const drop_deadline_ms = 5000;
+const drop_poll_ms = 100;
+
+fn dropNowMs() !i64 {
+    var ts: c.struct_timespec = undefined;
+    if (c.clock_gettime(c.CLOCK_MONOTONIC, &ts) != 0) return error.TransferClockFailed;
+    return @as(i64, ts.tv_sec) * 1000 + @divTrunc(@as(i64, ts.tv_nsec), 1_000_000);
+}
+
+fn readDropPayload(mem: std.mem.Allocator, fd: c_int, stop: *const std.atomic.Value(bool)) ![]const u8 {
+    if (stop.load(.acquire)) return error.TransferCancelled;
+    const deadline = try dropNowMs() + drop_deadline_ms;
+    const flags = c.fcntl(fd, c.F_GETFL);
+    if (flags < 0 or c.fcntl(fd, c.F_SETFL, flags | @as(c_int, c.O_NONBLOCK)) < 0)
+        return error.TransferFailed;
+    var data: std.ArrayList(u8) = .empty;
+    errdefer data.deinit(mem);
+    while (true) {
+        if (stop.load(.acquire)) return error.TransferCancelled;
+        const remaining = deadline - try dropNowMs();
+        if (remaining <= 0) return error.TransferTimeout;
+        var waiting = c.struct_pollfd{ .fd = fd, .events = c.POLLIN, .revents = 0 };
+        const ready = c.poll(&waiting, 1, @intCast(@min(remaining, drop_poll_ms)));
+        if (ready < 0) {
+            if (std.posix.errno(ready) == .INTR) continue;
+            return error.TransferFailed;
+        }
+        if (ready == 0) continue;
+        if (stop.load(.acquire)) return error.TransferCancelled;
+        if (try dropNowMs() >= deadline) return error.TransferTimeout;
+        var buf: [4096]u8 = undefined;
+        const got = c.read(fd, &buf, buf.len);
+        if (got == 0) return try data.toOwnedSlice(mem);
+        if (got < 0) {
+            const err = std.posix.errno(got);
+            if (err == .INTR or err == .AGAIN) continue;
+            return error.TransferFailed;
+        }
+        const count: usize = @intCast(got);
+        if (count >= drop_payload_limit - data.items.len) return error.TransferTooLarge;
+        try data.appendSlice(mem, buf[0..count]);
+    }
+}
+
+test "desktop worker: cancelled URI observation does not read" {
+    var stop = std.atomic.Value(bool).init(true);
+    // Cancellation must win even if the descriptor is invalid.
+    try std.testing.expectError(error.TransferCancelled, readDropPayload(std.testing.allocator, -1, &stop));
 }
