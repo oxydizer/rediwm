@@ -116,17 +116,22 @@ pub const Connection = struct {
                 last_error = err;
                 continue;
             };
-            errdefer _ = c.close(fd);
-            const self = try allocator.create(Connection);
-            errdefer allocator.destroy(self);
-            self.* = .{ .allocator = allocator, .fd = fd, .receive_fds = receive_fds, .event_loop = loop };
-            self.source = try loop.addFd(*Connection, fd, .{ .readable = true }, onFd, self);
-            errdefer self.source.?.remove();
-            // Armed only while a call awaits its reply; see armTimer.
-            self.timer = try loop.addTimer(*Connection, onTimer, self);
-            return self;
+            return adoptAuthenticated(allocator, loop, fd, receive_fds);
         }
         return last_error;
+    }
+
+    /// Takes ownership of fd on both success and failure. Hello remains
+    /// explicit, as with the synchronous opening API.
+    pub fn adoptAuthenticated(allocator: std.mem.Allocator, loop: *wl.EventLoop, fd: c_int, receive_fds: bool) !*Connection {
+        errdefer _ = c.close(fd);
+        const self = try allocator.create(Connection);
+        errdefer allocator.destroy(self);
+        self.* = .{ .allocator = allocator, .fd = fd, .receive_fds = receive_fds, .event_loop = loop };
+        self.source = try loop.addFd(*Connection, fd, .{ .readable = true }, onFd, self);
+        errdefer self.source.?.remove();
+        self.timer = try loop.addTimer(*Connection, onTimer, self);
+        return self;
     }
     pub fn destroy(self: *Connection) void {
         std.debug.assert(self.callback_depth == 0);
