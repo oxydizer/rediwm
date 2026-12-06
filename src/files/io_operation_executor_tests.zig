@@ -532,7 +532,7 @@ test "Manager Runtime extracts archives into owned staging leases" {
     try std.testing.expectEqual(@as(?bool, true), manager.archivePublicationReady(staging_token));
     const detached = runtime.detachArchiveStaging(job, operation) orelse return error.MissingArchiveStaging;
     // The caller destroys it (the coordinator hands it to a worker).
-    try ops.deleteRecursive(allocator, detached.path);
+    try runtime.context.ledger.stagingRoot(detached.handle).?.removePath(detached.path);
     allocator.free(detached.path);
     try runtime.context.ledger.release(detached.handle, .operation_executor);
 

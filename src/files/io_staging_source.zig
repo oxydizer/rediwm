@@ -92,6 +92,9 @@ pub fn inspect(
                     defer _ = c.close(fd);
                     try check.checkMount(fd);
                 }
+                // Only symlinks need further resolution at the leaf.
+                // Regular files are valid archive inputs and destinations.
+                if (entry.kind != .symlink) break;
             }
             if (!follow_leaf) break;
         }

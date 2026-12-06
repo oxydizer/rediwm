@@ -498,7 +498,18 @@ test "endpoint: two clients submitting at once each get only their own results" 
         try client.waitFor("\"event\":\"snapshot\"");
     }
     // Interleaved: a gets the even files, b the odd ones.
-    for (names, 0..) |name, i| try submitCopy(if (i % 2 == 0) &a else &b, "c", name, into);
+    // Each connection permits one outstanding preflight. Submit a pair
+    // concurrently, then wait for both admissions before the next pair.
+    for (0..3) |pair| {
+        var id_buffer: [32]u8 = undefined;
+        const id = try std.fmt.bufPrint(&id_buffer, "c{d}", .{pair});
+        try submitCopy(&a, id, names[pair * 2], into);
+        try submitCopy(&b, id, names[pair * 2 + 1], into);
+        var ack_buffer: [96]u8 = undefined;
+        const ack = try std.fmt.bufPrint(&ack_buffer, "\"id\":\"{s}\",\"result\":{{\"job_id\":", .{id});
+        try a.waitFor(ack);
+        try b.waitFor(ack);
+    }
     for (names, landed, 0..) |name, dest, i| {
         const mine = if (i % 2 == 0) &a else &b;
         const theirs = if (i % 2 == 0) &b else &a;
