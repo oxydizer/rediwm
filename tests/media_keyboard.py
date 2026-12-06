@@ -197,10 +197,11 @@ def main():
             compositor = None
 
             # Verify precedence using an observable action, not merely lack of
-            # MPRIS delivery. The configured shortcut must open Start.
+            # MPRIS delivery. Tiled mode uses [workspace_keybinds], whereas
+            # Canvas uses [keybinds]. Test the active binding table.
             compositor = Headless(
                 root / "shortcut", sys.argv[1], address,
-                '[keybinds]\n"XF86AudioPlay" = "toggle_start_menu"\n')
+                '[workspace_keybinds]\n"XF86AudioPlay" = "toggle_start_menu"\n')
             ipc = compositor.ipc
             assert ipc.get_shell_state()["start_menu"] is None
             previous = reader.commands.copy()
