@@ -1,0 +1,52 @@
+/* Experimental staging transaction. Not a production Empty Trash caller.
+ * Caller must provide an exclusive, private staging directory on the same
+ * mount, and serialize changes to the source and metadata directories.
+ * On failure the staged entry is retained; never discard its metadata.
+ */
+#define _GNU_SOURCE
+#include "../platform/safe_fs.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int same(const struct rediwm_fs_identity *a,
+                const struct rediwm_fs_identity *b) {
+    return a->mount_id == b->mount_id && a->inode == b->inode &&
+           a->dev_major == b->dev_major && a->dev_minor == b->dev_minor &&
+           a->uid == b->uid && (a->mode & S_IFMT) == (b->mode & S_IFMT);
+}
+
+/* staged is set once ownership transfers, even if later deletion fails.
+ * Metadata is deliberately outside this primitive's responsibility. */
+int rediwm_trash_stage_remove(int files, int staging, const char *name,
+    const struct rediwm_fs_identity *expected, rediwm_fs_cancel cancel,
+    void *context, int *staged, uint64_t *removed) {
+    if (!staged || !removed) return EINVAL;
+    *staged = 0;
+    *removed = 0;
+    if (!expected) return EINVAL;
+    struct rediwm_fs_identity source, dest, actual;
+    int err = rediwm_fs_identity_fd(files, &source);
+    if (err) return err;
+    err = rediwm_fs_identity_fd(staging, &dest);
+    if (err) return err;
+    if (!S_ISDIR(source.mode) || !S_ISDIR(dest.mode)) return ENOTDIR;
+    if (same(&source, &dest)) return EINVAL;
+    if (source.mount_id != dest.mount_id ||
+        source.mount_id != expected->mount_id) return EXDEV;
+    if (dest.uid != geteuid() || (dest.mode & 0777) != 0700) return EACCES;
+    if (cancel && cancel(context)) return ECANCELED;
+    err = rediwm_fs_identity_at(files, name, &actual);
+    if (err) return err;
+    if (!same(&actual, expected)) return ESTALE;
+    err = rediwm_fs_rename_noreplace(files, name, staging, name);
+    if (err) return err;
+    *staged = 1;
+    err = rediwm_fs_identity_at(staging, name, &actual);
+    if (err) return err;
+    if (!same(&actual, expected)) return ESTALE;
+    return rediwm_fs_remove_tree_at(staging, name, expected, 64,
+                                   cancel, context, removed);
+}
