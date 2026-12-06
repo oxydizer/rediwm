@@ -1,7 +1,7 @@
 # Native Trash implementation roadmap
 
 ## Objective
-Remove the gio executable and GVfs dependencies from Files and Desktop. Include Dock Trash drops. Alex owns the separate GIO library replacement. Retain sound native code; do not merge to master without approval.
+Remove the gio executable and GVfs dependencies from Files and Desktop. Alex owns Dock integration and the separate GIO library replacement. Retain sound native code; do not merge to master without approval.
 
 ## Stages
 1. Audit existing Trash code, consumers, executable dependencies, ownership, cancellation, errors, metadata, mutation notifications and tests. Record findings in native-trash-audit.md.
@@ -10,7 +10,7 @@ Remove the gio executable and GVfs dependencies from Files and Desktop. Include 
 4. Implement native Empty Trash using audited deletion primitives. Enumerate on workers, independent of UI selection. Preserve roots, report partial failures and cancellation, remove metadata only after successful item deletion.
 5. Implement native Move to Trash: collision-safe names, specification-compliant .trashinfo encoding and timestamps, atomic same-filesystem moves, concurrency and interruption recovery. Never silently permanently delete. Cross-filesystem fallback requires a separate safety design.
 6. Harden restore and permanent deletion across roots. Never silently overwrite on restore. Handle missing parents, unavailable volumes, malformed metadata and interrupted operations. Treat metadata as untrusted.
-7. Integrate Files, Desktop and Dock. Expose reusable interfaces for Images and Keys; coordinate their migration with Alex.
+7. Integrate Files and Desktop. Expose reusable interfaces for Dock, Images and Keys; coordinate their migration with Alex.
 8. Remove obsolete executable calls, dependency checks, errors, test substitutes and documentation. Retain GIO library replacement outside this branch.
 9. Qualify functional behavior, multiple volumes, read-only mounts, permissions, symlinks, traversal, path substitution, concurrent collisions, cancellation, process termination, disk full, large directories, bounded memory, interoperability and operation without gio/GVfs.
 
