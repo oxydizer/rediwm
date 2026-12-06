@@ -736,9 +736,9 @@ test "markDirty bubbles to root" {
 /// Select the speaker glyph from normalized volume; mute is independent of zero.
 pub fn volumeIcon(level: f32, muted: bool) IconId {
     if (muted) return .volume_muted;
-    if (level <= 0) return .volume_zero;
-    if (level < 1.0 / 3.0) return .volume_low;
-    if (level < 2.0 / 3.0) return .volume_medium;
+    if (level < 0.25) return .volume_zero;
+    if (level < 0.50) return .volume_low;
+    if (level < 0.75) return .volume_medium;
     return .volume;
 }
 
@@ -746,11 +746,15 @@ test "speaker volume glyph thresholds and mute precedence" {
     const expect = std.testing.expectEqual;
     try expect(IconId.volume_zero, volumeIcon(0, false));
     try expect(IconId.volume_zero, volumeIcon(-0.1, false));
-    try expect(IconId.volume_low, volumeIcon(0.01, false));
+    try expect(IconId.volume_zero, volumeIcon(0.01, false));
+    try expect(IconId.volume_zero, volumeIcon(0.249, false));
+    try expect(IconId.volume_low, volumeIcon(0.25, false));
     try expect(IconId.volume_low, volumeIcon(0.333, false));
-    try expect(IconId.volume_medium, volumeIcon(1.0 / 3.0, false));
+    try expect(IconId.volume_low, volumeIcon(0.499, false));
+    try expect(IconId.volume_medium, volumeIcon(0.50, false));
     try expect(IconId.volume_medium, volumeIcon(0.666, false));
-    try expect(IconId.volume, volumeIcon(2.0 / 3.0, false));
+    try expect(IconId.volume_medium, volumeIcon(0.749, false));
+    try expect(IconId.volume, volumeIcon(0.75, false));
     try expect(IconId.volume, volumeIcon(1.5, false));
     for ([_]f32{ 0, 0.1, 0.5, 1, 1.5 }) |level| {
         try expect(IconId.volume_muted, volumeIcon(level, true));
