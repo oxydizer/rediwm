@@ -739,12 +739,13 @@ pub fn bindingSyms(keyboard: *Keyboard, key: xkb.Keycode) []const xkb.Keysym {
 }
 
 fn mediaAction(sym: xkb.Keysym) ?@import("media").Action {
-    return switch (sym) {
-        .XF86AudioPlay => .play_pause,
-        .XF86AudioPause => .pause,
-        .XF86AudioStop => .stop,
-        .XF86AudioNext => .next,
-        .XF86AudioPrev => .previous,
+    // XF86 keysyms are not named enum members in the local XKB binding.
+    return switch (@intFromEnum(sym)) {
+        0x1008ff14 => .play_pause,
+        0x1008ff31 => .pause,
+        0x1008ff15 => .stop,
+        0x1008ff17 => .next,
+        0x1008ff16 => .previous,
         else => null,
     };
 }
