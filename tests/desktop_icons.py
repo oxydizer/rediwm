@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The compositor-drawn desktop: inotify, input, transfers and persistence on an isolated headless output."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ def difference(expected, actual):
     # after camera changes, including on an unmodified compositor.
     return diff.point(lambda value: 0 if value <= 1 else value) if os.getenv('REDIWM_TEST_RENDERER') == 'gles2' else diff
 
-def run():
+def run(new_file_only=False):
     with tempfile.TemporaryDirectory(prefix='rediwm-icons-') as directory:
         tmp = Path(directory)
         desktop = tmp / 'Desktop'
@@ -25,7 +26,7 @@ def run():
                    WLR_BACKENDS='headless', REDIWM_FILES_DEVICES='0', WLR_HEADLESS_OUTPUTS='1', WLR_RENDERER=os.getenv('REDIWM_TEST_RENDERER', 'gles2'),
                    REDIWM_SCALE='1', REDIWM_DESKTOP_BUILTINS="0", REDIWM_DESKTOP_DIR=str(desktop))
         config_path = tmp/'rediwm-config.toml'
-        config_path.write_text('[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\n')
+        config_path.write_text('[ipc]\nautomation = true\n\n[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\n')
         env['REDIWM_CONFIG'] = str(config_path)
         helpers=tmp/'bin';helpers.mkdir()
         files_marker=tmp/'opened-folder'
@@ -104,17 +105,53 @@ def run():
             background=capture('background')
             bottom_exclusion=action('outputs')['Outputs'][0]['bottom_exclusion']
             display=next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+            def check_new_file(baseline):
+                layout = tmp/'config/rediwm-desktop/layout.toml'
+                click(600,300,273)
+                key(108)  # New File, using keyboard navigation in the menu.
+                key(28)
+                before_create = set(desktop.iterdir())
+                ghost = capture('new-file-ghost')
+                assert difference(baseline, ghost).crop((611,244,667,300)).getbbox(), 'new-file ghost absent from the menu cell'
+                action('type_text', {'text':'Menu Keyboard.txt'})
+                assert set(desktop.iterdir()) == before_create, 'new file was created before confirmation'
+                key(28)
+                created = desktop/'Menu Keyboard.txt'
+                wait_for(created.is_file, 'typing did not replace the default name')
+                assert created.stat().st_size == 0
+                position = f'path = {json.dumps(str(created))}\ncell_col = 6\ncell_row = 2'
+                wait_for(lambda: layout.exists() and position in layout.read_text(), 'new file did not keep its preview cell')
+                created.unlink()
+
+                click(600,300,273);click(750,345)
+                action('type_text', {'text':'Escape Cancel.txt'})
+                key(1)
+                assert set(desktop.iterdir()) == before_create, 'Escape created a file'
+                click(600,300,273);click(750,345)
+                action('type_text', {'text':'Click Cancel.txt'})
+                click(737,327)
+                assert set(desktop.iterdir()) == before_create, 'X created a file'
+                click(600,300,273);click(750,345)
+                click(709,327)
+                default_file = desktop/'New file'
+                wait_for(default_file.is_file, 'checkmark did not create the default file')
+                default_file.unlink()
+
             # Pixel comparisons isolate icons from transient navigation overlays.
             # The desktop starts and stops with its config section, like any reload.
             fixed_icons = True
             def set_desktop(enabled):
-                config_path.write_text('[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ndesktop_icons_fixed = %s\n[desktop]\nenabled = %s\n' % (str(fixed_icons).lower(), str(enabled).lower()))
+                config_path.write_text('[ipc]\nautomation = true\n\n[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ndesktop_icons_fixed = %s\n[desktop]\nenabled = %s\n' % (str(fixed_icons).lower(), str(enabled).lower()))
                 action('reload_config')
             set_desktop(True)
             wait_for(desktop.exists,'desktop directory not created')
             time.sleep(.5)
             empty=capture('empty')
             assert difference(background,empty).getbbox() is None, 'empty desktop is not transparent'
+            if new_file_only:
+                check_new_file(empty)
+                print('Desktop New File integration passed')
+                return
             # Controlled launcher does not open or modify anything outside the temporary fixture.
             launcher=desktop/'Launch.desktop'
             marker=tmp/'launched'
@@ -199,35 +236,7 @@ def run():
             hovered=capture('menu-hover')
             assert difference(menu,hovered).crop((600,300,800,540)).getbbox(), 'menu hover did not highlight a row'
             key(1)
-            click(600,300,273)
-            key(108)  # New File, using keyboard navigation in the menu.
-            key(28)
-            before_create = set(desktop.iterdir())
-            ghost = capture('new-file-ghost')
-            assert difference(restored, ghost).crop((611,244,667,300)).getbbox(), 'new-file ghost absent from the menu cell'
-            action('type_text', {'text':'Menu Keyboard.txt'})
-            assert set(desktop.iterdir()) == before_create, 'new file was created before confirmation'
-            key(28)
-            created = desktop/'Menu Keyboard.txt'
-            wait_for(created.is_file, 'typing did not replace the default name')
-            assert created.stat().st_size == 0
-            position = f'path = {json.dumps(str(created))}\ncell_col = 6\ncell_row = 2'
-            wait_for(lambda: position in layout.read_text(), 'new file did not keep its preview cell')
-            created.unlink()
-
-            click(600,300,273);click(750,345)
-            action('type_text', {'text':'Escape Cancel.txt'})
-            key(1)
-            assert set(desktop.iterdir()) == before_create, 'Escape created a file'
-            click(600,300,273);click(750,345)
-            action('type_text', {'text':'Click Cancel.txt'})
-            click(737,327)
-            assert set(desktop.iterdir()) == before_create, 'X created a file'
-            click(600,300,273);click(750,345)
-            click(709,327)
-            default_file = desktop/'New file'
-            wait_for(default_file.is_file, 'checkmark did not create the default file')
-            default_file.unlink()
+            check_new_file(restored)
             time.sleep(.4)
             key(1)
             # Reacquiring focus after Escape must allow keyboard activation.
@@ -476,7 +485,7 @@ def run():
             home=tmp/'home';home.mkdir()
             env.update(HOME=str(home), REDIWM_DESKTOP_BUILTINS='1')
             fixed_icons=True
-            config_path.write_text('[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ndesktop_icons_fixed = true\n[desktop]\nenabled = true\n')
+            config_path.write_text('[ipc]\nautomation = true\n\n[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ndesktop_icons_fixed = true\n[desktop]\nenabled = true\n')
             start('rediwm')
             wait_for(lambda: list(tmp.glob('rediwm-*.sock')), 'built-in IPC unavailable')
             sock = socket.socket(socket.AF_UNIX)
@@ -549,4 +558,7 @@ def run():
                 try:p.wait(timeout=3)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
 
-if __name__=='__main__':run()
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--new-file-only', action='store_true')
+    run(new_file_only=parser.parse_args().new_file_only)
