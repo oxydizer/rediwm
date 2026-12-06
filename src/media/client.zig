@@ -24,6 +24,7 @@ pub const Client = struct {
     reconcile_needed: bool = false,
     initial_list_needed: bool = false,
     listing: bool = false,
+    listing_initial: bool = false,
     pumping: bool = false,
     next_class: WorkClass = .enumeration,
     blocked: ?Blocked = null,
@@ -69,6 +70,7 @@ pub const Client = struct {
         valid: bool = false,
         queued: bool = false,
         ticket: u64 = 0,
+        retried: bool = false,
         name: [255]u8 = undefined,
         len: usize = 0,
     };
@@ -200,6 +202,7 @@ pub const Client = struct {
     fn listNames(self: *Client, required_bytes: *usize) !void {
         if (self.listing) return;
         self.listing = true;
+        self.listing_initial = self.initial_list_needed;
         errdefer self.listing = false;
         var body: wire.Writer = .{ .allocator = self.allocator };
         defer body.deinit();
@@ -213,27 +216,27 @@ pub const Client = struct {
         defer self.pump();
         const message = result catch |err| {
             log.warn("MPRIS ListNames failed: {}", .{err});
-            self.failDiscovery();
+            self.listFailed();
             return;
         };
         if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "as")) {
-            self.failDiscovery();
+            self.listFailed();
             return;
         }
         var body = message.body;
         var names = body.array(4) catch {
-            self.failDiscovery();
+            self.listFailed();
             return;
         };
         var validation = names;
         while (validation.offset < validation.bytes.len) {
             _ = validation.string() catch {
-                self.failDiscovery();
+                self.listFailed();
                 return;
             };
         }
         body.done() catch {
-            self.failDiscovery();
+            self.listFailed();
             return;
         };
         // Keep only the smallest names above the cursor. ListNames order
@@ -280,6 +283,15 @@ pub const Client = struct {
             self.scan_after_len = last.len;
         } else {
             self.scan_after_len = 0;
+        }
+    }
+
+    fn listFailed(self: *Client) void {
+        if (self.listing_initial) {
+            self.failDiscovery();
+        } else {
+            self.scan_after_len = 0;
+            self.reconcile_needed = false;
         }
     }
 
@@ -352,11 +364,14 @@ pub const Client = struct {
             @memset(self.deferred_snapshots[remaining..], 0);
         };
         while (!self.failed) {
-            while (next_owner < self.pending_owners.len and !self.pending_owners[next_owner].queued) : (next_owner += 1) {}
+            while (next_owner < self.pending_owners.len) : (next_owner += 1) {
+                const slot = &self.pending_owners[next_owner];
+                if (slot.queued and !slot.retried) break;
+            }
             while (next_snapshot_slot < self.pending_snapshots.len and self.pending_snapshots[next_snapshot_slot].client != null) : (next_snapshot_slot += 1) {}
             const can_list = !self.listing and (self.initial_list_needed or
                 (self.reconcile_needed and owners_busy == 0 and self.registry.count < registry_mod.max_players));
-            const owner = if (next_owner < self.pending_owners.len) &self.pending_owners[next_owner] else null;
+            const owner = if (next_owner < self.pending_owners.len) &self.pending_owners[next_owner] else self.oldestOwnerRetry();
             const token = if (next_snapshot_slot < self.pending_snapshots.len and snapshot_head < self.deferred_snapshots.len)
                 self.deferred_snapshots[snapshot_head]
             else
@@ -415,7 +430,7 @@ pub const Client = struct {
                         slot.* = .{};
                         owners_busy -= 1;
                     };
-                    next_owner += 1;
+                    if (next_owner < self.pending_owners.len) next_owner += 1;
                 },
                 .snapshot => {
                     const entry = self.registry.find(token).?;
@@ -441,6 +456,15 @@ pub const Client = struct {
             return;
         }
         return error.TooManyPlayers;
+    }
+
+    fn oldestOwnerRetry(self: *Client) ?*OwnerRequest {
+        var oldest: ?*OwnerRequest = null;
+        for (&self.pending_owners) |*slot| {
+            if (!slot.queued or !slot.retried) continue;
+            if (oldest == null or slot.ticket < oldest.?.ticket) oldest = slot;
+        }
+        return oldest;
     }
 
     fn submitOwner(self: *Client, slot: *OwnerRequest, required_bytes: *usize) !void {
@@ -470,12 +494,35 @@ pub const Client = struct {
         if (self.stopped or self.failed or self.connection != connection or connection.closed) return;
         defer self.pump();
         if (!request.valid) return;
-        const message = result catch return;
+        const name = request.name[0..request.len];
+        const message = result catch |err| {
+            if (err == error.Timeout and !request.retried and self.matches_ready == 2 and self.registry.index(name) == null) {
+                self.owner_ticket +%= 1;
+                slot.* = request;
+                slot.queued = true;
+                slot.retried = true;
+                slot.ticket = self.owner_ticket;
+            } else {
+                log.warn("MPRIS owner lookup failed for {s}: {}", .{ name, err });
+            }
+            return;
+        };
+        if (message.kind == .error_reply) {
+            const error_name = message.headers.error_name orelse "";
+            if (!std.mem.eql(u8, error_name, "org.freedesktop.DBus.Error.NameHasNoOwner")) {
+                log.warn("MPRIS owner lookup returned {s} for {s}", .{ error_name, name });
+            }
+            return;
+        }
         if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "s")) return;
         var body = message.body;
         const owner = body.string() catch return;
         body.done() catch return;
-        const token = self.registry.observe(request.name[0..request.len], owner) catch |err| {
+        if (!wire.validUniqueName(owner)) {
+            log.warn("MPRIS owner lookup returned an invalid unique name for {s}", .{name});
+            return;
+        }
+        const token = self.registry.observe(name, owner) catch |err| {
             if (err == error.RegistryFull) {
                 self.scan_after_len = 0;
                 self.reconcile_needed = true;
@@ -490,10 +537,13 @@ pub const Client = struct {
         const self: *Client = @ptrCast(@alignCast(context.?));
         if (self.stopped or self.failed) return;
         const change = try protocol.nameOwnerChanged(message);
+        if ((change.old_owner.len != 0 and !wire.validUniqueName(change.old_owner)) or
+            (change.new_owner.len != 0 and !wire.validUniqueName(change.new_owner))) return error.InvalidName;
         // An MPRIS service can own hundreds of aliases. The unique-name
         // disappearance is authoritative for all of them, even if the
         // daemon has not delivered each individual NameOwnerChanged yet.
         if (std.mem.startsWith(u8, change.name, ":")) {
+            if (!wire.validUniqueName(change.name)) return error.InvalidName;
             if (change.new_owner.len != 0) return;
             // Pending GetNameOwner calls do not yet know their unique owner.
             // Conservatively invalidate the whole in-flight batch: a reply
@@ -585,6 +635,13 @@ pub const Client = struct {
         if (self.registry.update(request.token, request.revision, state)) self.changed();
     }
 
+    fn snapshotInFlight(self: *const Client, token: u64) bool {
+        for (&self.pending_snapshots) |*slot| {
+            if (slot.client != null and slot.token == token) return true;
+        }
+        return false;
+    }
+
     fn propertiesChanged(context: ?*anyopaque, _: *dbus.Connection, message: wire.Message) !void {
         const self: *Client = @ptrCast(@alignCast(context.?));
         if (self.stopped or self.failed) return;
@@ -597,7 +654,11 @@ pub const Client = struct {
             if (!std.mem.eql(u8, sender, entry.destination())) continue;
             const token = entry.state.token;
             const update = try protocol.propertiesChanged(message, entry.state);
-            if (self.registry.update(token, entry.revision, update.player)) changed_any = true;
+            if (!update.observed) continue;
+            const state_changed = !std.meta.eql(entry.state, update.player);
+            if (state_changed or self.snapshotInFlight(token)) {
+                if (self.registry.update(token, entry.revision, update.player) and state_changed) changed_any = true;
+            }
             if (update.needs_refresh) self.requestSnapshot(token) catch |err| log.warn("MPRIS refresh failed: {}", .{err});
         }
         if (changed_any) self.changed();
@@ -862,11 +923,11 @@ test "owner discovery requests complete through event loop transport" {
 
     try client.queueOwner(player_prefix ++ "timeout");
     client.pump();
-    connection.pending.items[0].deadline = 0;
-    try connection.armTimer();
-    for (0..10) |_| {
-        if (connection.pending.items.len == 0) break;
-        try loop.dispatch(100);
+    for (0..2) |attempt| {
+        try std.testing.expectEqual(@as(usize, 1), connection.pending.items.len);
+        try std.testing.expectEqual(attempt != 0, client.pending_owners[0].retried);
+        connection.pending.items[0].deadline = 0;
+        _ = dbus.Connection.onTimer(&connection);
     }
     try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
     try std.testing.expect(client.pending_owners[0].client == null);
@@ -1020,4 +1081,53 @@ test "enumeration cursor advances past a full batch in reverse bus order" {
     try std.testing.expectEqualStrings(player_prefix ++ "z_last", remaining.name[0..remaining.len]);
     try std.testing.expect(client.pending_owners[1].client == null);
     try std.testing.expect(!client.reconcile_needed);
+}
+
+test "tracked equal observation invalidates an in-flight snapshot but untracked properties do not" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const token = (try client.registry.observe(player_prefix ++ "freshness", ":1.7")).?;
+    const slot = &client.pending_snapshots[0];
+    slot.* = .{ .client = &client, .token = token };
+
+    for ([_][]const u8{ "Untracked", "CanPause" }, 0..) |key, expected_revision| {
+        var body: wire.Writer = .{ .allocator = allocator };
+        defer body.deinit();
+        try body.string("org.mpris.MediaPlayer2.Player");
+        const props = try body.beginArray(8);
+        try body.alignTo(8);
+        try body.string(key);
+        try body.variant("b");
+        try body.boolean(false);
+        try body.endArray(props);
+        const invalidated = try body.beginArray(4);
+        try body.endArray(invalidated);
+        var signal = try wire.encode(allocator, .signal, 0, 1, .{
+            .sender = ":1.7",
+            .path = "/org/mpris/MediaPlayer2",
+            .interface = "org.freedesktop.DBus.Properties",
+            .member = "PropertiesChanged",
+            .signature = "sa{sv}as",
+        }, &body);
+        defer signal.deinit();
+        try Client.propertiesChanged(&client, &connection, try wire.decode(signal.bytes.items));
+        try std.testing.expectEqual(@as(u64, @intCast(expected_revision)), client.registry.find(token).?.revision);
+    }
+    Client.snapshotReply(slot, &connection, error.Timeout);
+    try std.testing.expectEqual(token, client.deferred_snapshots[0]);
+    try std.testing.expect(!client.registry.find(token).?.state.can_pause);
+}
+
+test "owner submission allocation failure retires the request without losing current players" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    var connection: dbus.Connection = .{ .allocator = failing.allocator(), .fd = -1, .unique_name = ":1.42" };
+    var client: Client = .{ .allocator = failing.allocator(), .connection = &connection, .matches_ready = 2 };
+    const token = (try client.registry.observe(player_prefix ++ "existing", ":1.7")).?;
+    try client.queueOwner(player_prefix ++ "unresolved");
+    client.pump();
+    try std.testing.expect(client.pending_owners[0].client == null);
+    try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
+    try std.testing.expect(client.registry.find(token) != null);
+    try std.testing.expect(!client.failed);
 }
