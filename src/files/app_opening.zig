@@ -97,7 +97,7 @@ pub fn previewSelected(self: *App) void {
     }
     if (item.is_dir) return;
     if (isPdf(item.path)) {
-        _ = self.openFile(item.path);
+        _ = openFileWithIncarnation(self, item.path, item.search_incarnation);
         return;
     }
     if (!formats.candidate(item.path)) {
@@ -217,6 +217,10 @@ pub fn isPdf(path: []const u8) bool {
 }
 
 pub fn openFile(self: *App, path: []const u8) bool {
+    return openFileWithIncarnation(self, path, null);
+}
+
+fn openFileWithIncarnation(self: *App, path: []const u8, incarnation: ?@import("app_model.zig").SearchIncarnation) bool {
     if (self.chooser != null) return false;
     if (@import("app_torrents.zig").enabled and std.ascii.endsWithIgnoreCase(path, ".torrent")) {
         self.torrentSource(path);
@@ -247,6 +251,7 @@ pub fn openFile(self: *App, path: []const u8) bool {
         var why: @import("associations.zig").Why = .{};
         @import("associations.zig").launchDefault(path, &why) catch |err| {
             if (err == error.NoDefaultApplication) {
+                if (incarnation) |expected| return @import("app_dialogs.zig").openWithSearchItem(self, path, expected);
                 _ = self.openWithPaths(&.{path}, false);
                 return true;
             }
@@ -484,7 +489,7 @@ pub fn activateItem(self: *App, idx: usize) void {
     } else if (archive.candidate(item.name)) {
         self.browseArchive(item.path);
     } else {
-        _ = self.openFile(item.path);
+        _ = openFileWithIncarnation(self, item.path, item.search_incarnation);
     }
 }
 

@@ -18,6 +18,7 @@ const trash_properties = @import("trash_properties.zig");
 const ViewItem = @import("app_model.zig").ViewItem;
 const Dialog = @import("app_model.zig").Dialog;
 const SearchDialogTargets = @import("app_model.zig").SearchDialogTargets;
+const SearchIncarnation = @import("app_model.zig").SearchIncarnation;
 const search = @import("app_search.zig");
 
 pub const ConflictAction = enum { skip, merge, rename, cancel };
@@ -95,11 +96,11 @@ fn allocSearchTargets(self: *App, count: usize) !?SearchDialogTargets {
     return .{
         .session = self.search_session_id,
         .generation = self.recursive_generation,
-        .incarnations = try self.allocator.alloc(@import("app_model.zig").SearchIncarnation, count),
+        .incarnations = try self.allocator.alloc(SearchIncarnation, count),
     };
 }
 
-fn dialogTargetsCurrent(self: *App, targets: ?SearchDialogTargets, paths: []const []const u8) bool {
+fn dialogTargetsCurrent(self: *App, targets: ?SearchDialogTargets, paths: anytype) bool {
     const captured = targets orelse return true;
     if (captured.incarnations.len == paths.len) {
         for (paths, captured.incarnations) |path, incarnation| {
@@ -240,7 +241,7 @@ pub fn canOpenWith(self: *const App) bool {
 }
 
 pub fn openWithDialog(self: *App) void {
-    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
+    if (!search.selectedRowsCurrent(self)) return search.interactionChanged(self);
     if (!self.canOpenWith()) return;
     if (self.history.archive_len > 0) {
         self.startArchiveOpenWith() catch |err| {
@@ -259,16 +260,39 @@ pub fn openWithDialog(self: *App) void {
     for (self.items.items) |item| {
         if (item.selected and !item.transfer_ghost) paths.append(self.allocator, item.path) catch return;
     }
-    _ = self.openWithPaths(paths.items, false);
+    const targets = allocSearchTargets(self, paths.items.len) catch return self.setStatusNotice(tr("Could not load applications"), true);
+    if (targets) |captured| {
+        var index: usize = 0;
+        for (self.items.items) |item| {
+            if (!item.selected or item.transfer_ghost) continue;
+            captured.incarnations[index] = item.search_incarnation.?;
+            index += 1;
+        }
+    }
+    _ = openWithCapturedPaths(self, paths.items, false, targets);
 }
 
 pub fn openWithPaths(self: *App, paths: []const []const u8, archive_paths: bool) bool {
+    return openWithCapturedPaths(self, paths, archive_paths, null);
+}
+
+pub fn openWithSearchItem(self: *App, path: []const u8, incarnation: SearchIncarnation) bool {
+    const targets = (allocSearchTargets(self, 1) catch {
+        self.setStatusNotice(tr("Could not load applications"), true);
+        return false;
+    }) orelse return false;
+    targets.incarnations[0] = incarnation;
+    return openWithCapturedPaths(self, &.{path}, false, targets);
+}
+
+fn openWithCapturedPaths(self: *App, paths: []const []const u8, archive_paths: bool, targets: ?SearchDialogTargets) bool {
     const state = open_with.State.init(self.allocator, paths) catch {
+        if (targets) |captured| self.allocator.free(captured.incarnations);
         self.setStatusNotice(tr("Could not load applications"), true);
         return false;
     };
     self.closeDialog();
-    self.dialog = .{ .kind = .open_with, .title = tr("Open With"), .applications = state };
+    self.dialog = .{ .kind = .open_with, .title = tr("Open With"), .applications = state, .search_targets = targets };
     self.open_with_archive_paths = archive_paths;
     self.invalidate();
     return true;
@@ -278,6 +302,8 @@ pub fn openWithAction(self: *App, action: open_with.Action) void {
     switch (action) {
         .cancel => self.closeDialog(),
         .open => {
+            const dlg = &self.dialog.?;
+            if (!dialogTargetsCurrent(self, dlg.search_targets, dlg.applications.?.apps.paths)) return;
             const archive_paths = self.open_with_archive_paths;
             if (self.dialog.?.applications.?.open()) {
                 const message = self.dialog.?.applications.?.message;
@@ -292,6 +318,28 @@ pub fn openWithAction(self: *App, action: open_with.Action) void {
         .none => {},
     }
     self.invalidate();
+}
+
+test "Open With rejects targets captured in an earlier search generation" {
+    var app = try @import("app_tests.zig").testApp();
+    defer app.deinit();
+    app.recursive_search_active = true;
+    app.search_session_id = 1;
+    app.recursive_generation = 2;
+    const targets = try app.allocator.alloc(SearchIncarnation, 1);
+    targets[0] = .{ .device = 1, .inode = 2, .birthtime_valid = false, .seconds = 0, .nanoseconds = 0 };
+    app.dialog = .{
+        .kind = .open_with,
+        .title = "Open With",
+        .applications = .{ .apps = .{
+            .arena = std.heap.ArenaAllocator.init(app.allocator),
+            .paths = &.{"/tmp/search-result"},
+        } },
+        .search_targets = .{ .session = 1, .generation = 1, .incarnations = targets },
+    };
+    openWithAction(&app, .open);
+    try std.testing.expect(app.dialog == null);
+    try std.testing.expect(app.status_is_error);
 }
 
 pub fn openNewFolderDialog(self: *App) void {
@@ -534,7 +582,7 @@ pub fn confirmDialog(self: *App) void {
         .rename => {
             const name = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
             const target = dlg.target_path orelse "";
-            if (!dialogTargetsCurrent(self, dlg.search_targets, &.{target})) return;
+            if (!dialogTargetsCurrent(self, dlg.search_targets, &[_][]const u8{target})) return;
             _ = app_requests.send(self, .{ .rename = .{ .target = target, .name = name } }, .rename);
             self.closeDialog();
         },

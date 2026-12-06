@@ -60,6 +60,8 @@ Trace rename, deletion confirmation, Open With, Properties, archive creation/exp
 
 The service still receives path-based requests. An unobserved mutation or a replacement after submission can race the service operation. Worker authorization remains a separate dependency. The replacement regression now exercises stale rename and deletion with one surviving target. Debug qualification is pending.
 
+**Open With checkpoint.** The picker keeps search identity alongside its owned launch paths. This covers both explicit Open With and the fallback picker when a search result has no default application. Opening checks the full set before launching an application or saving the default association. The regression covers a picker left open across a search generation change. Properties and other deferred actions still need their own guards.
+
 ### 4. Remove repeated projection scans
 
 Once all action paths are fenced, replace per-replacement clearProjectedIdentity scans with bounded invalidation bookkeeping and one projection reconciliation pass. Preserve selection fades, focus, anchor and last-click semantics. Ensure removal, replacement, root restart, parent replacement and allocation failure all invalidate correctly. Keep authoritative transitions short and defer projection sorting/reclamation outside future publication leases. Check memory ceiling behavior: locally detected replacement retirement currently follows admission, which may temporarily retain retired payload and cause conservative truncation; resolve or explicitly qualify this before release.
