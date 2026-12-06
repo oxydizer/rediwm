@@ -40,3 +40,27 @@ int rediwm_trash_root_open(const char *path, int out[3]) {
     out[2] = info;
     return 0;
 }
+
+/* Validate an existing descriptor triplet against names under its root.
+ * A caller cannot authorize deletion using unrelated or replaced child
+ * directories. Descriptors remain borrowed. */
+static int same(const struct rediwm_fs_identity *a,
+                const struct rediwm_fs_identity *b) {
+    return a->mount_id == b->mount_id && a->inode == b->inode &&
+           a->dev_major == b->dev_major && a->dev_minor == b->dev_minor &&
+           a->uid == b->uid && (a->mode & S_IFMT) == (b->mode & S_IFMT);
+}
+int rediwm_trash_root_validate(int root, int files, int info) {
+    struct rediwm_fs_identity a, b, c, named;
+    int err = owned(root, &a);
+    if (!err) err = owned(files, &b);
+    if (!err) err = owned(info, &c);
+    if (!err && (a.mount_id != b.mount_id || a.mount_id != c.mount_id ||
+                 same(&a, &b) || same(&a, &c) || same(&b, &c)))
+        err = EXDEV;
+    if (!err) err = rediwm_fs_identity_at(root, "files", &named);
+    if (!err && !same(&named, &b)) err = ESTALE;
+    if (!err) err = rediwm_fs_identity_at(root, "info", &named);
+    if (!err && !same(&named, &c)) err = ESTALE;
+    return err;
+}
