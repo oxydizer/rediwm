@@ -1047,8 +1047,10 @@ fn prepareArchive(
             const name = try staging_namespace.encode(key, .{ .epoch = service.staging_epoch, .id = staging_ledger_handle.id });
             const path = try std.fs.path.join(context.allocator, &.{ details.staging_parent, &name });
             defer context.allocator.free(path);
+            const expected_parent = service.staging_parent_identity orelse return error.StagingParentChanged;
             try service.registerStaging(staging_ledger_handle.id, path);
             input.staging_name = name;
+            input.staging_parent_identity = expected_parent;
         }
     }
     context.archive_cancellations.putAssumeCapacity(token.job_id, .{
@@ -1146,8 +1148,15 @@ fn executeArchive(
 ) io_executor.WorkCompletion {
     const item = item_arg;
     const input = parseArchiveInput(&item.input) catch return failWork(item);
-    const stage = if (item.input.staging_name) |name| createSignedStage(allocator, input.staging_parent, name) catch
-        return failWork(item) else staging_fs.createTemporary(allocator, input.staging_parent) catch return failWork(item);
+    const stage = if (item.input.staging_name) |name|
+        createSignedStage(
+            allocator,
+            input.staging_parent,
+            name,
+            item.input.staging_parent_identity orelse return failWork(item),
+        ) catch return failWork(item)
+    else
+        staging_fs.createTemporary(allocator, input.staging_parent) catch return failWork(item);
 
     var selected_members: std.ArrayList([]const u8) = .empty;
     defer selected_members.deinit(allocator);
@@ -1219,10 +1228,15 @@ fn executeArchive(
     return archiveStageCompletion(allocator, item, .waiting, stage, false);
 }
 
-fn createSignedStage(allocator: Allocator, parent: []const u8, name: staging_namespace.Name) !staging_fs.Temporary {
+fn createSignedStage(
+    allocator: Allocator,
+    parent: []const u8,
+    name: staging_namespace.Name,
+    expected_parent: @import("io_staging_admission.zig").ObjectIdentity,
+) !staging_fs.Temporary {
     var buf: [staging_namespace.name_len + 1]u8 = undefined;
     const basename = try std.fmt.bufPrintSentinel(&buf, "{s}", .{&name}, 0);
-    return staging_fs.createNamed(allocator, parent, basename);
+    return staging_fs.createNamedPinned(allocator, parent, basename, expected_parent);
 }
 
 fn executeArchiveCreate(

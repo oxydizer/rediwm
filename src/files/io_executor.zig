@@ -40,6 +40,8 @@ pub const OwnedPayload = struct {
     tag: u8 = 0,
     staging_root: ?@import("io_staging_fs.zig").Root = null,
     staging_name: ?@import("io_staging_namespace.zig").Name = null,
+    /// Expected parent identity for signed staging. Travels with archive work.
+    staging_parent_identity: ?@import("io_staging_admission.zig").ObjectIdentity = null,
 
     pub fn copy(allocator: Allocator, bytes: []const u8) !OwnedPayload {
         return .{
@@ -60,6 +62,8 @@ pub const OwnedPayload = struct {
         self.sensitive = false;
         self.tag = 0;
         self.staging_root = null;
+        self.staging_name = null;
+        self.staging_parent_identity = null;
         return owned;
     }
 
@@ -73,6 +77,8 @@ pub const OwnedPayload = struct {
         self.bytes = null;
         self.sensitive = false;
         self.tag = 0;
+        self.staging_name = null;
+        self.staging_parent_identity = null;
     }
 };
 

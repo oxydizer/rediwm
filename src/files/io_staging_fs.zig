@@ -31,15 +31,43 @@ pub fn createTemporary(allocator: std.mem.Allocator, parent: []const u8) !Tempor
 }
 
 pub fn createNamed(allocator: std.mem.Allocator, parent: []const u8, basename: [:0]const u8) !Temporary {
+    return createNamedForParent(allocator, parent, basename, null);
+}
+
+/// Signed staging must be created in the exact directory opened at service
+/// initialization. Check its identity before creating any entries.
+pub fn createNamedPinned(
+    allocator: std.mem.Allocator,
+    parent: []const u8,
+    basename: [:0]const u8,
+    expected_parent: @import("io_staging_admission.zig").ObjectIdentity,
+) !Temporary {
+    return createNamedForParent(allocator, parent, basename, expected_parent);
+}
+
+fn createNamedForParent(
+    allocator: std.mem.Allocator,
+    parent: []const u8,
+    basename: [:0]const u8,
+    expected_parent: ?@import("io_staging_admission.zig").ObjectIdentity,
+) !Temporary {
     if (basename.len == 0 or std.mem.indexOfAny(u8, basename, "/\x00") != null or
         std.mem.eql(u8, basename, ".") or std.mem.eql(u8, basename, "..")) return error.InvalidStagingName;
     const path = try std.fs.path.join(allocator, &.{ parent, basename });
     errdefer allocator.free(path);
     const parent_z = try allocator.dupeSentinel(u8, parent, 0);
     defer allocator.free(parent_z);
-    const parent_fd = c.open(parent_z, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
+    var parent_flags: c_int = c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC;
+    if (expected_parent != null) parent_flags |= c.O_NOFOLLOW;
+    const parent_fd = c.open(parent_z, parent_flags);
     if (parent_fd < 0) return error.StagingOpenFailed;
     errdefer _ = c.close(parent_fd);
+    if (expected_parent) |identity| {
+        const opened_parent = dirwalk.statFd(parent_fd) orelse return error.StagingStatFailed;
+        if (opened_parent.kind != .directory or
+            opened_parent.dev != identity.device or opened_parent.ino != identity.inode)
+            return error.StagingParentChanged;
+    }
 
     const quarantine = try createQuarantine(parent_fd);
     errdefer {
@@ -209,4 +237,32 @@ test "staging cleanup refuses a captured replacement and leaves a new public ent
     try root.remove("stage");
     try verifyEntry(parent, "stage", replacement);
     try std.testing.expect(dirwalk.statAt(dir, "original") == null);
+}
+
+test "signed staging rejects a replaced parent before creating any entries" {
+    var template = "/tmp/rediwm-staging-parent-XXXXXX".*;
+    const parent = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    defer _ = c.rmdir(parent);
+    const parent_fd = c.open(parent, directory_flags);
+    if (parent_fd < 0) return error.StagingOpenFailed;
+    defer _ = c.close(parent_fd);
+    const observed = dirwalk.statFd(parent_fd) orelse return error.StagingStatFailed;
+    const identity: @import("io_staging_admission.zig").ObjectIdentity = .{
+        .device = observed.dev,
+        .inode = observed.ino,
+    };
+    const incorrect = @import("io_staging_admission.zig").ObjectIdentity{
+        .device = identity.device,
+        .inode = identity.inode ^ 1,
+    };
+    try std.testing.expectError(
+        error.StagingParentChanged,
+        createNamedPinned(std.testing.allocator, std.mem.span(parent), "uncreated", incorrect),
+    );
+    try std.testing.expect(c.openat(parent_fd, "uncreated", directory_flags) < 0);
+
+    const stage = try createNamedPinned(std.testing.allocator, std.mem.span(parent), "created", identity);
+    defer std.testing.allocator.free(stage.path);
+    defer stage.root.deinit();
+    try stage.root.remove("created");
 }
