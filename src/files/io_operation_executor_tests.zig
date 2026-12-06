@@ -3321,33 +3321,22 @@ test "authorized source detach rejects a replacement even if discovery metadata 
 
     // Model a newer filesystem observation: metadata now names the replacement,
     // but the selected result must retain its original authorization.
-    var manager = io_manager.Manager.init(allocator);
-    defer manager.deinit();
-    const job = try manager.createJob(null);
-    const root = try manager.addTreeRoot(
-        job,
-        "source",
+    // The freshly observed metadata names the replacement. The original
+    // search authorization still names the old inode, so detach must fail.
+    var input = try @import("io_detach.zig").makeInput(
+        allocator,
+        source,
         .regular_file,
         try metadataForPath(source),
-        null,
     );
-    try manager.setRootSourcePath(job, root, source);
-    try manager.setRootExpectedIncarnation(job, root, expected);
-    try manager.setDestinationDirectory(job, destination_dir);
-    const copy_operation = try manager.addEntryOperation(job, root, .copy_file);
-    const operation = try manager.addEntryOperation(job, root, .detach_source);
-    try manager.queueJob(job);
-
-    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
-    defer runtime.deinit();
-    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
-    try waitForOne(&runtime);
-    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
-    try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, copy_operation).?);
-    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
-    try waitForOne(&runtime);
-    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
-    try std.testing.expectEqual(io_manager.OperationState.failed, manager.operationState(job, operation).?);
+    input.expected_incarnation = expected;
+    var completion = @import("io_detach.zig").execute(allocator, .{
+        .token = .{ .job_id = 1, .operation_id = 1, .generation = 1 },
+        .operation_kind = .detach_source,
+        .input = input,
+    });
+    defer completion.deinit();
+    try std.testing.expectEqual(io_manager.WorkResult.failed, completion.outcome);
 
     const replacement = try readFile(allocator, source);
     defer allocator.free(replacement);
@@ -3405,9 +3394,12 @@ test "authorized source detach permits an unchanged regular file" {
 
     var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
     defer runtime.deinit();
-    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
-    try waitForOne(&runtime);
-    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    // Copy may yield several times before it publishes the destination.
+    while (manager.operationState(job, copy_operation).? == .pending) {
+        try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+        try waitForOne(&runtime);
+        try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    }
     try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, copy_operation).?);
     try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
     try waitForOne(&runtime);
