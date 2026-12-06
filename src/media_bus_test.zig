@@ -57,8 +57,21 @@ const Fixture = struct {
     fn getAll(owner: ?*anyopaque, conn: *C, request: wire.Message) !void {
         const self: *Fixture = @ptrCast(@alignCast(owner.?));
         var reader = request.body;
-        if (!std.mem.eql(u8, try reader.string(), player_iface)) return error.WrongInterface;
+        const iface = try reader.string();
         try reader.done();
+        if (std.mem.eql(u8, iface, "org.mpris.MediaPlayer2")) {
+            var root: wire.Writer = .{ .allocator = std.heap.c_allocator };
+            defer root.deinit();
+            const props = try root.beginArray(8);
+            try root.alignTo(8);
+            try root.string("Identity");
+            try root.variant("s");
+            try root.string("Fixture player");
+            try root.endArray(props);
+            try conn.reply(request, "a{sv}", &root);
+            return;
+        }
+        if (!std.mem.eql(u8, iface, player_iface)) return error.WrongInterface;
         self.calls += 1;
         if (self.hold) {
             if (self.deferred != null) return error.DuplicateRequest;
@@ -178,7 +191,7 @@ fn waitSnapshots(loop: *wl.EventLoop, client: *Client, expected: usize) !void {
         if (client.failed) return error.DiscoveryFailed;
         var settled = client.playerRegistry().count == expected;
         for (client.playerRegistry().entries[0..client.playerRegistry().count]) |*entry| {
-            if (entry.revision == 0) settled = false;
+            if (entry.revision == 0 or entry.identity_revision == 0 or entry.identity_needed) settled = false;
         }
         for (&client.pending_owners) |*slot| {
             if (slot.client != null) settled = false;
@@ -261,6 +274,8 @@ pub fn main(init: std.process.Init) !void {
         try loop.dispatch(50);
     }
     if (client.playerRegistry().entries[0].snapshot.position_us != 500) return error.SeekSignalMissing;
+    try waitSnapshots(loop, client, 1);
+    if (!std.mem.eql(u8, client.playerRegistry().entries[0].identity.slice(), "Fixture player")) return error.MissingIdentity;
     fixture.status = "Paused";
     try fixture.emit(first, false);
     try waitState(loop, client, .paused, true);
