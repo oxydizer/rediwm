@@ -1082,7 +1082,10 @@ fn dropNowMs() !i64 {
 
 fn readDropPayload(mem: std.mem.Allocator, fd: c_int, stop: *const std.atomic.Value(bool)) ![]const u8 {
     if (stop.load(.acquire)) return error.TransferCancelled;
-    const deadline = try dropNowMs() + drop_deadline_ms;
+    return readDropPayloadUntil(mem, fd, stop, try dropNowMs() + drop_deadline_ms);
+}
+
+fn readDropPayloadUntil(mem: std.mem.Allocator, fd: c_int, stop: *const std.atomic.Value(bool), deadline: i64) ![]const u8 {
     const flags = c.fcntl(fd, c.F_GETFL);
     if (flags < 0 or c.fcntl(fd, c.F_SETFL, flags | @as(c_int, c.O_NONBLOCK)) < 0)
         return error.TransferFailed;
@@ -1119,4 +1122,44 @@ test "desktop worker: cancelled URI observation does not read" {
     var stop = std.atomic.Value(bool).init(true);
     // Cancellation must win even if the descriptor is invalid.
     try std.testing.expectError(error.TransferCancelled, readDropPayload(std.testing.allocator, -1, &stop));
+}
+
+test "desktop worker: stopped queue rejects drop and closes descriptor" {
+    var worker: Worker = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.mutex);
+    try std.testing.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.drop_mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.drop_mutex);
+    worker.drop_active_token = 0;
+    worker.drop_completed_token = 0;
+    worker.drop_completed_success = false;
+    worker.drop_next_token = 1;
+    worker.wake_main = -1;
+    worker.wake_worker = -1;
+    worker.stop = std.atomic.Value(bool).init(true);
+    worker.commands = .empty;
+    defer worker.commands.deinit(a);
+    var fds: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), std.c.pipe2(&fds, .{ .CLOEXEC = true }));
+    defer _ = c.close(fds[1]);
+    const token = worker.beginDrop();
+    try std.testing.expect(!worker.enqueueOwned(.{ .kind = .drop, .path = "", .fd = fds[0], .token = token }));
+    try std.testing.expectEqual(@as(c_int, -1), c.fcntl(fds[0], c.F_GETFL));
+    try std.testing.expectEqual(@as(usize, 0), worker.commands.items.len);
+    try std.testing.expectEqual(false, worker.takeDropCompletion(token).?);
+}
+
+test "desktop worker: URI reception accepts EOF and rejects expired deadline" {
+    var stop = std.atomic.Value(bool).init(false);
+    var fds: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), std.c.pipe2(&fds, .{ .CLOEXEC = true }));
+    defer _ = c.close(fds[0]);
+    const payload = "file:///tmp/example\n";
+    const written = c.write(fds[1], payload.ptr, payload.len);
+    _ = c.close(fds[1]);
+    try std.testing.expectEqual(@as(isize, payload.len), written);
+    try std.testing.expectError(error.TransferTimeout, readDropPayloadUntil(std.testing.allocator, fds[0], &stop, try dropNowMs()));
+    const data = try readDropPayload(std.testing.allocator, fds[0], &stop);
+    defer std.testing.allocator.free(data);
+    try std.testing.expectEqualStrings(payload, data);
 }
