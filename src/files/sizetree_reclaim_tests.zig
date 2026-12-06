@@ -717,11 +717,7 @@ test "sizetree missing path watch is not a notification outage" {
     const id = try svc.newNode(key(99111), missing, .background);
     try expect(!svc.watchDirectory(svc.refOf(id), missing));
     try expect(!svc.notification_degraded);
-    try expectEqualNone(svc.nodes.items[id].watch);
-}
-
-fn expectEqualNone(watch: i32) !void {
-    try equal(@as(i32, -1), watch);
+    try equal(@as(i32, -1), svc.nodes.items[id].watch);
 }
 
 test "sizetree recovers notification coverage after overflow reset and broken stream" {
