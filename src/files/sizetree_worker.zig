@@ -58,7 +58,13 @@ pub fn workerLoop(self: *Service) void {
     self.lockAt(@src());
     while (!self.stop) {
         reclaim.run(self);
-        const job = self.take(&path_buf) orelse {
+        var exhausted = false;
+        const job = self.takeBudgeted(&path_buf, 64, &exhausted) orelse {
+            if (exhausted) {
+                self.unlock();
+                self.lockAt(@src());
+                continue;
+            }
             scratch.releaseExcess(self.allocator, true);
             reclaim.wait(self);
             continue;

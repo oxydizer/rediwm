@@ -829,7 +829,17 @@ pub const Service = struct {
         scan: struct { ref: Ref, revision: u64, hub_epoch: u64 },
     };
 
-    pub fn take(self: *Service, path_buf: []u8) ?struct { work: Work, path: ?[:0]const u8 } {
+    pub const TakenWork = struct { work: Work, path: ?[:0]const u8 };
+
+    pub fn take(self: *Service, path_buf: []u8) ?TakenWork {
+        var exhausted = false;
+        return self.takeBudgeted(path_buf, std.math.maxInt(usize), &exhausted);
+    }
+
+    /// Null with exhausted set means retry after releasing the service mutex.
+    pub fn takeBudgeted(self: *Service, path_buf: []u8, budget: usize, exhausted: *bool) ?TakenWork {
+        exhausted.* = false;
+        var remaining = budget;
         while (!self.stop) {
             if (!self.prefer_scan) if (resolution.take(self)) |job| {
                 self.prefer_scan = true;
@@ -837,6 +847,11 @@ pub const Service = struct {
             };
             for (&self.queues) |*queue| {
                 while (queue.first != no_id) {
+                    if (remaining == 0) {
+                        exhausted.* = true;
+                        return null;
+                    }
+                    remaining -= 1;
                     const id = queue.first;
                     const node = &self.nodes.items[id];
                     const ref = self.refOf(id);

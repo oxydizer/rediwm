@@ -439,3 +439,28 @@ test "sizetree reclaim charges each path binding against slice budget" {
     try expect(cursor.advance(svc, 1));
     try equal(@as(usize, 0), svc.liveNodeCount());
 }
+
+test "sizetree scheduler budget distinguishes stale queue from idle" {
+    const svc = try Service.create(std.testing.allocator, 0, auto);
+    defer svc.destroy();
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    const root = try bind(svc, &owner, "/old", 1);
+    var children: [8]Service.Child = undefined;
+    for (&children, 2..) |*item, ino| item.* = child(ino);
+    try finish(svc, root, 0, &children);
+    const survivor = try bind(svc, &owner, "/survivor", 100);
+    var cursor = Service.ReclaimCursor.init(svc, root, .removed);
+    var path_buf: [4096]u8 = undefined;
+    var exhausted = false;
+    try expect(svc.takeBudgeted(&path_buf, 2, &exhausted) == null);
+    try expect(exhausted);
+    var selected: ?Service.TakenWork = null;
+    for (0..8) |_| {
+        selected = svc.takeBudgeted(&path_buf, 2, &exhausted);
+        if (selected != null) break;
+        try expect(exhausted);
+    }
+    try equal(survivor, selected.?.work.scan.ref.id);
+    while (!cursor.advance(svc, 2)) {}
+}
