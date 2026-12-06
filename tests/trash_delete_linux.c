@@ -6,9 +6,51 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <stdio.h>
+#include <sys/mount.h>
+#include <sched.h>
+#include <sys/wait.h>
 
 int rediwm_trash_remove_entry(int, const char *, bool (*)(void *), void *);
 static bool cancelled(void *ctx) { (void)ctx; return true; }
+
+struct replacement { int root; unsigned calls; };
+static bool replace_entry(void *opaque) {
+    struct replacement *r = opaque;
+    if (++r->calls == 2) {
+        assert(renameat(r->root, "victim", r->root, "original") == 0);
+        int fd = openat(r->root, "victim", O_CREAT | O_EXCL | O_WRONLY, 0600);
+        assert(fd >= 0);
+        close(fd);
+    }
+    return false;
+}
+
+static void mount_test(int root) {
+    /* Run in a private mount namespace; never modify host mounts. */
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) < 0)
+            _exit(77);
+        if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) < 0)
+            _exit(77);
+        if (fchdir(root) < 0) _exit(1);
+        if (mount("keep", "mountpoint", NULL, MS_BIND, NULL) < 0)
+            _exit(77);
+        assert(rediwm_trash_remove_entry(root, "mountpoint", NULL, NULL) == -1);
+        assert(errno == EXDEV);
+        assert(umount("mountpoint") == 0);
+        _exit(0);
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status));
+    if (WEXITSTATUS(status) == 77)
+        puts("SKIP: private mount namespace unavailable");
+    else
+        assert(WEXITSTATUS(status) == 0);
+}
 
 int main(void) {
     char path[] = "/tmp/rediwm-trash-delete-XXXXXX";
@@ -40,6 +82,21 @@ int main(void) {
     assert(faccessat(root, "keep", F_OK, 0) == 0);
     assert(rediwm_trash_remove_entry(root, "missing", NULL, NULL) == -1);
     assert(errno == ENOENT);
+    file = openat(root, "victim", O_CREAT | O_EXCL | O_WRONLY, 0600);
+    assert(file >= 0);
+    close(file);
+    struct replacement replacement = { .root = root };
+    assert(rediwm_trash_remove_entry(root, "victim", replace_entry, &replacement) == -1);
+    assert(errno == ESTALE);
+    assert(faccessat(root, "victim", F_OK, 0) == 0);
+    assert(faccessat(root, "original", F_OK, 0) == 0);
+    assert(unlinkat(root, "victim", 0) == 0);
+    assert(unlinkat(root, "original", 0) == 0);
+    file = openat(root, "mountpoint", O_CREAT | O_EXCL | O_WRONLY, 0600);
+    assert(file >= 0);
+    close(file);
+    mount_test(root);
+    assert(unlinkat(root, "mountpoint", 0) == 0);
     assert(unlinkat(root, "keep", 0) == 0);
     close(root);
     assert(rmdir(path) == 0);
