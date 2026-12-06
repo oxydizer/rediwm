@@ -80,3 +80,28 @@ int rediwm_trash_remove_recover(int files, int staging, const char *name,
         *recovery_error = rediwm_trash_stage_recover(files, staging, name, expected);
     return err;
 }
+
+/* Obtain staging under Trash root, reject unresolved entries, and perform
+ * one deletion while holding the exclusive lock. No other caller may bypass
+ * this admission path. The primitive deliberately leaves metadata alone.
+ * Closing the staging descriptor releases the process's lock. */
+int rediwm_trash_staging_acquire(int root, int *out);
+int rediwm_trash_staging_require_empty(int staging);
+
+int rediwm_trash_remove_admitted(int root, int files, const char *name,
+    const struct rediwm_fs_identity *expected, rediwm_fs_cancel cancel,
+    void *context, int *recovery_error, uint64_t *removed) {
+    if (!recovery_error || !removed) return EINVAL;
+    *recovery_error = 0;
+    *removed = 0;
+    if (!expected) return EINVAL;
+    int staging;
+    int err = rediwm_trash_staging_acquire(root, &staging);
+    if (err) return err;
+    err = rediwm_trash_staging_require_empty(staging);
+    if (!err)
+        err = rediwm_trash_remove_recover(files, staging, name, expected,
+                                          cancel, context, recovery_error, removed);
+    if (close(staging) < 0 && !err) err = errno;
+    return err;
+}
