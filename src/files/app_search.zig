@@ -1211,8 +1211,11 @@ pub fn pruneConfirmedRemoval(self: *App, scope: []const u8, recursive: bool) usi
     const items = self.recursive_results.items;
     for (items) |item| {
         if (removalMatches(scope, recursive, item.path)) {
-            self.recursive_result_bytes -= resultCharge(item.name.len, item.label.len, item.path.len);
-            if (self.recursive_result_index.fetchRemove(item.path) == null) {
+            const indexed = self.recursive_result_index.fetchRemove(item.path);
+            const charge = resultCharge(item.name.len, item.label.len, item.path.len) +
+                (if (indexed != null) result_index_charge else @as(usize, 0));
+            self.recursive_result_bytes -= charge;
+            if (indexed == null) {
                 self.recursive_search_failed = true;
             }
             freeResult(self.allocator, item);
@@ -1379,8 +1382,11 @@ fn compactReplacementChildren(self: *App, parent: []const u8, names: ?*const Rep
             if (names) |map| map.contains(name) else std.mem.eql(u8, name, single.?)
         else false;
         if (remove) {
-            self.recursive_result_bytes -= resultCharge(item.name.len, item.label.len, item.path.len);
-            if (self.recursive_result_index.fetchRemove(item.path) == null) self.recursive_search_failed = true;
+            const indexed = self.recursive_result_index.fetchRemove(item.path);
+            const charge = resultCharge(item.name.len, item.label.len, item.path.len) +
+                (if (indexed != null) result_index_charge else @as(usize, 0));
+            self.recursive_result_bytes -= charge;
+            if (indexed == null) self.recursive_search_failed = true;
             freeResult(self.allocator, item);
         } else {
             items[kept] = item;
@@ -1415,8 +1421,11 @@ fn pruneDescendants(self: *App, directory: []const u8) usize {
         const descendant = !std.mem.eql(u8, directory, item.path) and
             removalMatches(directory, true, item.path);
         if (descendant) {
-            self.recursive_result_bytes -= resultCharge(item.name.len, item.label.len, item.path.len);
-            if (self.recursive_result_index.fetchRemove(item.path) == null) {
+            const indexed = self.recursive_result_index.fetchRemove(item.path);
+            const charge = resultCharge(item.name.len, item.label.len, item.path.len) +
+                (if (indexed != null) result_index_charge else @as(usize, 0));
+            self.recursive_result_bytes -= charge;
+            if (indexed == null) {
                 self.recursive_search_failed = true;
             }
             freeResult(self.allocator, item);
@@ -2405,7 +2414,7 @@ test "nonmatching replaced directories still prune their matching descendants" {
 
     try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
     try std.testing.expectEqual(@as(usize, 0), app.recursive_result_index.count());
-    try std.testing.expectEqual(3 * @sizeOf(Item) + result_index_charge, app.recursive_result_bytes);
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_result_bytes);
     try std.testing.expect(app.recursive_search_dirty);
 }
 
