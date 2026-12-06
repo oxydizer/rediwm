@@ -46,6 +46,7 @@ const start_timeout_ms = 5000;
 /// Not started twice in this window: a Files that failed once fails again.
 const restart_after_ms = 15000;
 const write_timeout_ms = 2000;
+const submit_ack_timeout_ms = 5000;
 const max_reply_bytes = 4 * 1024 * 1024;
 
 /// A submitted request, until its job ends.
@@ -54,6 +55,7 @@ const Job = struct {
     /// 0 until the answer to `SubmitJob` arrives.
     job_id: u64 = 0,
     submit_sent: bool = false,
+    ack_deadline_ms: ?i64 = null,
     tracked_drop: bool = false,
     source_count: usize = 0,
     /// Owned; empty when the request had no `places`.
@@ -210,17 +212,45 @@ pub const Transfers = struct {
                 .{ .fd = self.wake, .events = c.POLLIN, .revents = 0 },
                 .{ .fd = self.fd, .events = c.POLLIN, .revents = 0 },
             };
-            // Waiting for a Files just started: look again shortly.
-            const timeout: c_int = if (self.starting_until != 0) 100 else -1;
+            const timeout = self.pollTimeout(nowMs());
             _ = c.poll(&fds, if (self.fd >= 0) 2 else 1, timeout);
             if (self.stop.load(.acquire)) return;
             drain(self.wake);
             if (self.fd >= 0 and fds[1].revents & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0) self.receive();
+            self.expireAcknowledgments(nowMs());
             if (self.fd < 0 and self.hasQueued()) self.connect();
-            if (self.fd >= 0) self.sendQueued();
+            if (self.fd >= 0) self.sendOne();
+            // Give replies and expired acknowledgments a turn between writes.
+            if (self.starting_until == 0 and self.hasQueued()) signal(self.wake);
             // Done: Files may exit once nothing of ours is left.
             if (self.fd >= 0 and self.jobs.items.len == 0 and !self.hasQueued()) self.closeConnection();
         }
+    }
+
+    fn pollTimeout(self: *const Transfers, now: i64) c_int {
+        // Poll briefly while waiting for a newly started Files service.
+        var timeout: c_int = if (self.starting_until != 0) 100 else -1;
+        for (self.jobs.items) |job| {
+            const deadline = job.ack_deadline_ms orelse continue;
+            const delay: c_int = @intCast(std.math.clamp(deadline - now, 0, submit_ack_timeout_ms));
+            timeout = if (timeout < 0) delay else @min(timeout, delay);
+        }
+        return timeout;
+    }
+
+    fn expireAcknowledgments(self: *Transfers, now: i64) void {
+        var kept: usize = 0;
+        for (self.jobs.items) |job| {
+            if (job.ack_deadline_ms) |deadline| {
+                if (now >= deadline) {
+                    self.finishUnobserved(job);
+                    continue;
+                }
+            }
+            self.jobs.items[kept] = job;
+            kept += 1;
+        }
+        self.jobs.items.len = kept;
     }
 
     fn hasQueued(self: *Transfers) bool {
@@ -266,38 +296,38 @@ pub const Transfers = struct {
         return self.worker.cloneChildEnv() catch null;
     }
 
-    fn sendQueued(self: *Transfers) void {
-        while (true) {
-            _ = c.pthread_mutex_lock(&self.mutex);
-            const request = if (self.queue.items.len > 0) self.queue.orderedRemove(0) else null;
-            _ = c.pthread_mutex_unlock(&self.mutex);
-            const owned = request orelse return;
-            defer owned.deinit();
-            const id = self.next_request_id;
-            self.next_request_id += 1;
-            const line = formatSubmit(a, id, owned) catch {
-                self.completeDrop(owned.tracked_drop, false);
-                self.notice("Could not start the file operation", .{});
-                continue;
-            };
-            defer a.free(line);
-            var job: Job = .{
-                .request_id = id,
-                .targets = makeTargets(owned),
-                .tracked_drop = owned.tracked_drop,
-                .source_count = owned.sources.len,
-            };
-            const name = std.fs.path.basename(owned.sources[0]);
-            job.label_len = @min(name.len, job.label_buf.len);
-            @memcpy(job.label_buf[0..job.label_len], name[0..job.label_len]);
-            self.jobs.append(a, job) catch {
-                self.completeDrop(job.tracked_drop, false);
-                job.deinit();
-                continue;
-            };
-            if (!self.write(line)) return self.lost();
-            self.jobs.items[self.jobs.items.len - 1].submit_sent = true;
-        }
+    fn sendOne(self: *Transfers) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        const request = if (self.queue.items.len > 0) self.queue.orderedRemove(0) else null;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        const owned = request orelse return;
+        defer owned.deinit();
+        const id = self.next_request_id;
+        self.next_request_id += 1;
+        const line = formatSubmit(a, id, owned) catch {
+            self.completeDrop(owned.tracked_drop, false);
+            self.notice("Could not start the file operation", .{});
+            return;
+        };
+        defer a.free(line);
+        var job: Job = .{
+            .request_id = id,
+            .targets = makeTargets(owned),
+            .tracked_drop = owned.tracked_drop,
+            .source_count = owned.sources.len,
+        };
+        const name = std.fs.path.basename(owned.sources[0]);
+        job.label_len = @min(name.len, job.label_buf.len);
+        @memcpy(job.label_buf[0..job.label_len], name[0..job.label_len]);
+        self.jobs.append(a, job) catch {
+            self.completeDrop(job.tracked_drop, false);
+            job.deinit();
+            return;
+        };
+        if (!self.write(line)) return self.lost();
+        const submitted = &self.jobs.items[self.jobs.items.len - 1];
+        submitted.submit_sent = true;
+        submitted.ack_deadline_ms = nowMs() + submit_ack_timeout_ms;
     }
 
     /// A submit can be admitted only after its final newline is sent.
@@ -386,6 +416,7 @@ pub const Transfers = struct {
                         }
                     }
                     job.job_id = job_id;
+                    job.ack_deadline_ms = null;
                 },
                 .rejected => |message| {
                     const rejected = self.jobs.orderedRemove(index);
@@ -714,6 +745,37 @@ test "desktop transfers: conflicting acknowledgment cannot rebind a job" {
     try std.testing.expect(worker.drop_done.load(.acquire));
     try std.testing.expect(!worker.drop_success.load(.acquire));
     try std.testing.expectEqual(@as(usize, 0), transfers.jobs.items.len);
+
+    var notice_buffer: [256]u8 = undefined;
+    const len = transfers.takeNotice(&notice_buffer);
+    try std.testing.expectEqualStrings(unknown_outcome_notice, notice_buffer[0..len]);
+}
+
+test "desktop transfers: acknowledgment timeout retires only the expired request" {
+    var worker: Worker = undefined;
+    worker.wake_main = -1;
+    worker.drop_done = .init(false);
+    worker.drop_success = .init(false);
+    var transfers: Transfers = undefined;
+    try transfers.init(&worker);
+    defer transfers.deinit();
+
+    try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = true, .tracked_drop = true, .ack_deadline_ms = 100 });
+    try transfers.jobs.append(a, .{ .request_id = 8, .submit_sent = true, .ack_deadline_ms = 110 });
+    transfers.handleLine("{\"version\":1,\"id\":\"r8\",\"result\":{\"job_id\":18}}");
+
+    try std.testing.expectEqual(@as(c_int, 1), transfers.pollTimeout(99));
+    transfers.expireAcknowledgments(99);
+    try std.testing.expect(!worker.drop_done.load(.acquire));
+    transfers.expireAcknowledgments(100);
+    try std.testing.expect(worker.drop_done.load(.acquire));
+    try std.testing.expect(!worker.drop_success.load(.acquire));
+
+    transfers.handleLine("{\"version\":1,\"id\":\"r7\",\"result\":{\"job_id\":19}}");
+    transfers.expireAcknowledgments(120);
+    try std.testing.expectEqual(@as(usize, 1), transfers.jobs.items.len);
+    try std.testing.expectEqual(@as(u64, 18), transfers.jobs.items[0].job_id);
+    try std.testing.expectEqual(@as(c_int, -1), transfers.pollTimeout(120));
 
     var notice_buffer: [256]u8 = undefined;
     const len = transfers.takeNotice(&notice_buffer);
