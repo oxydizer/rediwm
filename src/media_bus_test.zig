@@ -269,9 +269,11 @@ fn waitCapacityReply(loop: *wl.EventLoop, reply: *CapacityReply) !void {
 }
 
 const CommandReply = struct {
+    count: usize = 0,
     result: ?Client.CommandResult = null,
     fn complete(owner: ?*anyopaque, result: Client.CommandResult) void {
         const self: *CommandReply = @ptrCast(@alignCast(owner.?));
+        self.count += 1;
         self.result = result;
     }
 };
@@ -449,7 +451,8 @@ pub fn main(init: std.process.Init) !void {
     const Lifecycle = @import("media/lifecycle.zig").Lifecycle;
     const addresses = environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return error.NoSessionBus;
     const lifecycle = try Lifecycle.create(allocator, loop, addresses, null, null);
-    defer lifecycle.destroy();
+    var lifecycle_owned = true;
+    defer if (lifecycle_owned) lifecycle.destroy();
     lifecycle.delay_ms = 8000;
     for (0..100) |_| {
         if (lifecycle.active() != null) break;
@@ -488,13 +491,17 @@ pub fn main(init: std.process.Init) !void {
     try recovered.command(recovered.registry.entries[0].state.token, .{ .playback = .pause }, &pending, CommandReply.complete);
     recovered.connection.close();
     if (lifecycle.active() != null) return error.DisconnectedClientActive;
-    if (pending.result != .transport_failure) return error.PendingCommandNotCompleted;
+    if (pending.result != .transport_failure or pending.count != 1) return error.PendingCommandNotCompleted;
     // Destroy another lifecycle before its initial timer can run.
     const cancelled = try Lifecycle.create(allocator, loop, addresses, null, null);
     cancelled.destroy();
     try loop.dispatch(0);
     std.debug.print("PASS: stale lifecycle command rejection and pending command completion\n", .{});
-    // Deferred destroy cancels the scheduled retry before the loop runs again.
+    lifecycle.destroy();
+    lifecycle_owned = false;
+    try loop.dispatch(0);
+    if (pending.count != 1 or stale.count != 0) return error.DuplicateCommandCompletion;
+    std.debug.print("PASS: exactly-once completion through lifecycle destruction\n", .{});
     std.debug.print("PASS: lifecycle reconnect, empty readiness and token continuity\n", .{});
 
     std.debug.print("PASS: private bus registry capacity and excluded player recovery\n", .{});
