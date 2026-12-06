@@ -88,13 +88,23 @@ pub fn submitPasteIntoFolder(self: *App, kind: ops_mod.OpKind, paths: []const []
     return submit(self, kind, paths, directory, .{ .resolve_destination = true, .cut_revision = cut_revision });
 }
 
+pub fn submitLocalPaste(self: *App, kind: ops_mod.OpKind, directory: []const u8, resolve_destination: bool) bool {
+    return submit(self, kind, self.clipboard_paths.items, directory, .{
+        .resolve_destination = resolve_destination,
+        .cut_revision = if (self.clipboard_cut and kind == .move) self.clipboard_revision else null,
+        .incarnations = self.clipboard_incarnations.items,
+    });
+}
+
 const SubmitOptions = struct {
+    incarnations: []const @import("app_model.zig").SearchIncarnation = &.{},
     folder_navigation: ?u32 = null,
     cut_revision: ?usize = null,
     resolve_destination: bool = false,
 };
 
 fn submit(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory: []const u8, options: SubmitOptions) bool {
+    if (options.incarnations.len != 0 and options.incarnations.len != paths.len) return false;
     const link = &self.service;
     const list = &link.transfers;
     const handle = link.handle orelse return false;
@@ -119,6 +129,9 @@ fn submit(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory
         },
     };
     defer command.deinitPayload();
+    for (options.incarnations, command.payload.?.data.transfer.sources[0..options.incarnations.len]) |identity, *source| {
+        source.expected_incarnation = identity;
+    }
     command.payload.?.data.transfer.create_destination = options.folder_navigation != null;
     command.payload.?.data.transfer.resolve_destination = options.resolve_destination;
     link.outbox.send(handle, &command) catch |err| {

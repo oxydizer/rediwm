@@ -143,12 +143,13 @@ fn transferTo(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, direc
     // The service checks sources and destination off this thread and runs
     // the job; the window learns the end from the job's record.
     if (folder_paste) |paste| {
+        if (paste.local) return @import("app_transfers.zig").submitLocalPaste(self, kind, directory, paste.resolve_destination);
         return @import("app_transfers.zig").submitPasteIntoFolder(self, kind, paths, directory, paste.cut_revision);
     }
     return self.submitTransfer(kind, paths, directory, clipboard);
 }
 
-const FolderPaste = struct { cut_revision: ?usize };
+const FolderPaste = struct { cut_revision: ?usize, local: bool = false, resolve_destination: bool = true };
 
 fn pasteTo(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, folder: ?[]const u8, cut_revision: ?usize) bool {
     if (folder) |destination| return transferTo(self, kind, paths, destination, true, .{ .cut_revision = cut_revision });
@@ -158,7 +159,12 @@ fn pasteTo(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, folder: 
 pub fn executePasteLocal(self: *App, folder: ?[]const u8) void {
     if (self.clipboard_paths.items.len == 0) return;
     const kind: ops_mod.OpKind = if (self.clipboard_cut) .move else .copy;
-    _ = pasteTo(self, kind, self.clipboard_paths.items, folder, if (self.clipboard_cut) self.clipboard_revision else null);
+    if (folder == null and (self.isRecent() or self.history.archive_len > 0)) return;
+    _ = transferTo(self, kind, self.clipboard_paths.items, folder orelse self.history.current, true, .{
+        .cut_revision = if (self.clipboard_cut) self.clipboard_revision else null,
+        .local = true,
+        .resolve_destination = folder != null,
+    });
 }
 
 pub fn executePasteExternal(self: *App, mode: clipboard_mod.ClipboardMode, paths: []const []const u8, folder: ?[]const u8) void {

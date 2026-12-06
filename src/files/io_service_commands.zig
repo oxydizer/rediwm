@@ -48,6 +48,7 @@ pub const TransferMode = enum {
 
 pub const TransferSource = struct {
     path: []u8,
+    expected_incarnation: ?@import("app_model.zig").SearchIncarnation = null,
 };
 
 /// How a job's conflicts are answered. Windows always `ask`: the dialog
