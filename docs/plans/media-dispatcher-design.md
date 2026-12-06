@@ -1,7 +1,7 @@
 # Bounded MPRIS dispatcher design and implementation plan
 
 Date: 2026-12-06. Branch: `feat/media-controller`. Source baseline: `da25ea89`.
-Status: dispatcher and lifecycle hardening committed. Batched Debug qualification is pending.
+Status: dispatcher and lifecycle hardening passed batched Debug qualification at `25bd8a05`.
 
 Companions: [Discovery and lifecycle audit](media-discovery-lifecycle-audit.md), [Transport implementation and qualification](dbus-capacity-notification-implementation.md), [Transport contract](../../src/dbus/README.md).
 
@@ -44,13 +44,22 @@ During teardown, mark stopped, unregister capacity and remove its wake sources, 
 
 - [x] 3.1 Review current source and record the design.
 - [x] 3.2 Centralize admission and error handling. Enumeration, queued owner lookups and snapshots share one pump as of `92e61b65`. Existing owner epoch tests remain in place, and the transport saturation test also checks that a blocked owner lookup retains its copied name. Source reviewed, Debug qualification pending.
-- [x] 3.3 Integrate opt-in capacity delivery. Source commits \`48b760d5\`, \`9906734b\` and \`847e1265\` cover transport integration, an unrelated timeout, and write progress with readiness loss and cancellation. Media bypasses idle allocation entirely after setup. Runtime and setup fault injection remain pending.
+- [x] 3.3 Integrate opt-in capacity delivery. Source commits \`48b760d5\`, \`9906734b\` and \`847e1265\` cover transport integration, an unrelated timeout, and write progress with readiness loss and cancellation. Media bypasses idle allocation entirely after setup. Wake regressions passed in Debug. Deterministic wake-source setup failure injection remains pending.
 - [x] 3.4 Implement fair ordering, next-turn continuation, coalescing and bounded enumeration continuation. Source commits `f5c4a535` and `a9c68d23` add rotating admission, a stable blocked candidate, a FIFO for snapshots, and lexicographic batching. Test single-slot releases, continuous snapshot invalidation, differently sized messages and unavailable local pools. Verify discovery progress, no duplicate GetAll, and recovery past a truncated batch and after a registry vacancy.
-- [x] 3.5 Harden lifecycle, parsing and failure paths. Reuse wire name validation for Hello and registry admission. Bound owner timeouts to one retry, preserve snapshot freshness on tracked observations, and keep a later reconciliation failure from clearing a live registry. Regression source covers malformed Hello and owner names, Hello and owner submission allocation failure, the owner retry limit, equal tracked observations during GetAll, and close with pending work and a signaled wake. Runtime verification remains pending.
-- [ ] 3.6 Batch local Debug qualification with `test-dbus`, `test-media`, `test-media-bus` and `git diff --check`. Extend the existing private-bus fixture for real discovery and ownership tests. Keep transport resource tests deterministic. Record observed results separately from static review.
+- [x] 3.5 Harden lifecycle, parsing and failure paths. Reuse wire name validation for Hello and registry admission. Bound owner timeouts to one retry, preserve snapshot freshness on tracked observations, and keep a later reconciliation failure from clearing a live registry. Regression source covers malformed Hello and owner names, Hello and owner submission allocation failure, the owner retry limit, equal tracked observations during GetAll, and close with pending work and a signaled wake.
+- [x] 3.6 Batch local Debug qualification with `test-dbus`, `test-media`, `test-media-bus` and `git diff --check`. Results follow.
 
 Retain the 256 pending calls, 8 MiB outbound queue, 128 players, 128 owner requests and 128 snapshot requests. Preserve one observer per connection, one queued idle at most, and a single opt-in fd wake source. No periodic wakeups, additional threads or external dependencies. Defer ReleaseSafe to PR preparation. Asynchronous startup, reconnect, metadata expansion, artwork, commands and UI work remain later checkpoints.
 
 ### Checkpoint 3.2 scope
 
 The pump runs from bootstrap acknowledgement, media reply and relevant signal handlers. It retains demand on either transport capacity error. An owner slot holds a copied name before submission and stays allocated until the callback after submission. Locally exhausted snapshot storage leaves the token queued. Checkpoint 3.3 adds external capacity wakeups. Checkpoint 3.4 replaces fixed scan order with rotating admission and preserves the blocked candidate and its byte threshold. The saturation regression checks that a newly requested refresh does not overtake the blocked owner lookup. A reverse-order ListNames fixture checks that a second batch reaches names beyond the first 128.
+
+## Debug qualification at `25bd8a05`
+
+- `zig build test-dbus --summary all` passed 46/46 tests and the bus integration suite.
+- `zig build test-media --summary all` passed 24/24 tests. The stderr diagnostic included the timeout, disconnect, unregistered and allocation failure paths exercised by fixtures. The build and command both succeeded.
+- `zig build test-media-bus --summary all` passed both private-bus scenarios. They covered registry capacity, excluded-player recovery, discovery, owner replacement, snapshots, signals, invalidation and refresh coalescing.
+- `git diff --check` passed. Local status showed the pre-existing edit to `src/media/selection.zig`.
+
+The command block passed 7/7. ReleaseSafe and full production builds remain deferred to PR preparation. Deterministic wake-source registration and timer-rollback fault injection are still open.
