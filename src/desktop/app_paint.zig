@@ -187,22 +187,27 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
         if (damage.intersects(bounds)) {
             const x = bounds.x + @divTrunc(bounds.w - 56, 2);
             const y = bounds.y + 8;
+            var painted = false;
             if (self.new_file_icon) |icon| {
-                // Match the same pixels and output-scale handling as an icon on disk.
-                const surface = c.cairo_image_surface_create_for_data(@ptrCast(@constCast(icon.pixels.ptr)), c.CAIRO_FORMAT_ARGB32, icon.size, icon.size, icon.size * 4);
-                defer c.cairo_surface_destroy(surface);
-                const raster = @import("app_draw.zig").RasterScale.of(cr);
-                if (raster.aligned and raster.pixels(56) == icon.size) {
-                    @import("app_draw.zig").paintRaster(cr, surface, x, y, raster);
-                } else {
-                    c.cairo_save(cr);
-                    c.cairo_translate(cr, @floatFromInt(x), @floatFromInt(y));
-                    c.cairo_scale(cr, 56.0 / @as(f64, @floatFromInt(icon.size)), 56.0 / @as(f64, @floatFromInt(icon.size)));
-                    c.cairo_set_source_surface(cr, surface, 0, 0);
-                    c.cairo_paint(cr);
-                    c.cairo_restore(cr);
+                if (c.cairo_image_surface_create_for_data(@ptrCast(@constCast(icon.pixels.ptr)), c.CAIRO_FORMAT_ARGB32, icon.size, icon.size, icon.size * 4)) |surface| {
+                    defer c.cairo_surface_destroy(surface);
+                    if (c.cairo_surface_status(surface) == c.CAIRO_STATUS_SUCCESS) {
+                        const raster = @import("app_draw.zig").RasterScale.of(cr);
+                        if (raster.aligned and raster.pixels(56) == icon.size) {
+                            @import("app_draw.zig").paintRaster(cr, surface, x, y, raster);
+                        } else {
+                            c.cairo_save(cr);
+                            c.cairo_translate(cr, @floatFromInt(x), @floatFromInt(y));
+                            c.cairo_scale(cr, 56.0 / @as(f64, @floatFromInt(icon.size)), 56.0 / @as(f64, @floatFromInt(icon.size)));
+                            c.cairo_set_source_surface(cr, surface, 0, 0);
+                            c.cairo_paint(cr);
+                            c.cairo_restore(cr);
+                        }
+                        painted = true;
+                    }
                 }
-            } else {
+            }
+            if (!painted) {
                 // Some themes have no generic-file raster. Draw a document
                 // outline rather than the shell's missing-glyph circle.
                 const left: f64 = @floatFromInt(x + 12);
