@@ -32,7 +32,7 @@ static int replace_metadata(void *context) {
 struct stop_state { int files; int count; };
 static int stop_second(void *context) {
     struct stop_state *state = context;
-    if (state->count++ == 0) return 0;
+    ++state->count;
     struct stat first, second;
     int first_exists = fstatat(state->files, "first", &first, AT_SYMLINK_NOFOLLOW) == 0;
     int second_exists = fstatat(state->files, "second", &second, AT_SYMLINK_NOFOLLOW) == 0;
