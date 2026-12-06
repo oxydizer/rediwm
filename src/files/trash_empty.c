@@ -108,9 +108,10 @@ int rediwm_trash_empty(const char *root, rediwm_fs_cancel cancel, void *context)
         }
         closedir(dir);
     }
-    /* directorysizes is a disposable cache, not restore metadata. */
-    if (unlinkat(fd[0], "directorysizes", 0) < 0 && errno != ENOENT && !err)
-        err = errno;
+    /* Invalidate the disposable size cache only after the complete pass.
+     * On a partial result, leave it untouched for separate reconciliation. */
+    if (!err && unlinkat(fd[0], "directorysizes", 0) < 0 &&
+        errno != ENOENT) err = errno;
     for (int i = 0; i < 3; ++i) close(fd[i]);
     return err;
 }
