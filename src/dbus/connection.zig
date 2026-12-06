@@ -226,9 +226,24 @@ pub const Connection = struct {
         if (!self.capacity_callback_active) try self.checkCapacityInterest();
     }
 
+    /// Yield runnable consumer work to a later fd dispatch. Call only after
+    /// making progress, and never in place of arming a blocked resource.
+    pub fn requestCapacityTurn(self: *Connection) !void {
+        if (self.closed) return error.Disconnected;
+        if (self.capacity_wake == null) return error.NoCapacityWake;
+        self.cancelCapacityInterest();
+        self.capacity_interest = .{};
+        try self.scheduleCapacity();
+    }
+
     /// Transport-progress hook; never invokes the observer synchronously.
     pub fn checkCapacityInterest(self: *Connection) !void {
-        if (self.closed or self.capacity_idle != null or self.capacity_callback_active) return;
+        if (self.capacity_callback_active) return;
+        try self.scheduleCapacity();
+    }
+
+    fn scheduleCapacity(self: *Connection) !void {
+        if (self.closed or self.capacity_idle != null) return;
         const demand = self.capacity_interest orelse return;
         if (!self.capacityReady(demand)) return;
         if (self.capacity_wake) |*wake| {
