@@ -430,7 +430,7 @@ pub fn snapDrop(strip: *const scroll.Strip, tile: @import("snap.zig").Tile) stru
     const above = if (horizontal) top else left;
     const box = strip.viewport;
     const axes = scroll.Axes.of(strip.direction);
-    const along = @as(i64, axes.main(box)) * 4 + @as(i64, axes.mainLen(box)) * (if (before) @as(i64, 1) else 3);
+    const target_main = @as(i64, axes.main(box)) * 4 + @as(i64, axes.mainLen(box)) * (if (before) @as(i64, 1) else 3);
     const across = @as(i64, axes.cross(box)) * 4 + @as(i64, axes.crossLen(box)) *
         (if (!quarter) @as(i64, 2) else if (above) 1 else 3);
 
@@ -450,7 +450,7 @@ pub fn snapDrop(strip: *const scroll.Strip, tile: @import("snap.zig").Tile) stru
                 .column = .{ .column = .{ .anchor = cell.member.key, .side = if (left) .before else .after } },
                 .join = null,
             };
-            const main_distance = @abs(main * 4 + @max(0, axes.mainLen(rect)) * @as(i64, 2) - along);
+            const main_distance = @abs(main * 4 + @max(0, axes.mainLen(rect)) * @as(i64, 2) - target_main);
             const cross_distance = @abs(@as(i64, axes.cross(rect)) * 4 + @as(i64, axes.crossLen(rect)) * 2 - across);
             if (main_distance > best_main or (main_distance == best_main and cross_distance >= best_cross)) continue;
             best_main = main_distance;
