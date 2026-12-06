@@ -14,6 +14,7 @@ int rediwm_trash_metadata_snapshot(int, int, const char *);
 struct rediwm_trash_recovery_status {
     char name[256];
     int has_payload, has_source, has_snapshot, metadata_match;
+    int has_claimed_metadata;
 };
 int rediwm_trash_recovery_inspect(int, int, int,
     struct rediwm_trash_recovery_status *);
@@ -54,6 +55,10 @@ int main(void) {
     write_file(info, "item.trashinfo", "replacement");
     assert(rediwm_trash_recovery_inspect(staging, files, info, &status) == 0);
     assert(status.has_payload && !status.metadata_match);
+    write_file(staging, "metadata-owned", "publisher caught in race");
+    assert(rediwm_trash_recovery_inspect(staging, files, info, &status) == 0);
+    assert(status.has_claimed_metadata && status.has_payload);
+    assert(unlinkat(staging, "metadata-owned", 0) == 0);
     assert(unlinkat(payload, "item", 0) == 0);
     assert(unlinkat(info, "item.trashinfo", 0) == 0);
     assert(unlinkat(staging, "metadata", 0) == 0);
