@@ -168,6 +168,7 @@ pub fn invalidateScopeLocked(svc: *Service, root: []const u8) void {
     while (iterator.next()) |slot| {
         const entry = slot.*;
         if (!covers(root, entry.path)) continue;
+        _ = demand.detachRetired(svc, entry);
         cancel(svc, entry);
         if (entry.node != no_id) {
             demand.adjustDirect(svc, entry.node, demand.pathLevel(entry), null);
@@ -227,6 +228,7 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
     if (!current(svc, job)) return false;
     const entry = job.entry;
     defer svc.bump();
+    if (demand.detachRetired(svc, entry)) return true;
 
     const k = key;
     const level = demand.resolutionLevel(entry);

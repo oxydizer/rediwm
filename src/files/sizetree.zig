@@ -840,7 +840,7 @@ pub const Service = struct {
                     const node = &self.nodes.items[id];
                     const ref = self.refOf(id);
                     self.unqueue(id);
-                    if (node.scanning or !node.self_pending) continue;
+                    if (!self.isVisible(id) or node.scanning or !node.self_pending) continue;
                     const path = self.pathOf(id, path_buf) orelse {
                         self.failScan(id);
                         continue;
