@@ -65,6 +65,8 @@ const Job = struct {
     ack_deadline_ms: ?i64 = null,
     tracked_drop: bool = false,
     source_count: usize = 0,
+    /// Owned source identities in SubmitJob order, independent of grid placement.
+    sources: []const []const u8 = &.{},
     /// Owned; empty when the request had no `places`.
     targets: []Target = &.{},
     label_buf: [64]u8 = undefined,
@@ -75,19 +77,32 @@ const Job = struct {
     }
 
     fn deinit(self: Job) void {
+        for (self.sources) |source| a.free(source);
+        if (self.sources.len > 0) a.free(self.sources);
         for (self.targets) |target| a.free(target.source);
         if (self.targets.len > 0) a.free(self.targets);
     }
 
-    /// The cell for the result of `source`; results are in source order, so
-    /// `index` answers when the path was normalised.
-    fn placeFor(self: *const Job, source: ?[]const u8, index: usize) ?grid.Cell {
-        if (source) |path| for (self.targets) |target| {
-            if (std.mem.eql(u8, target.source, path)) return target.place;
-        };
-        return if (index < self.targets.len) self.targets[index].place else null;
+    /// A result must identify its submitted source before it can place an icon.
+    fn placeFor(self: *const Job, source: []const u8) ?grid.Cell {
+        for (self.targets) |target| {
+            if (std.mem.eql(u8, target.source, source)) return target.place;
+        }
+        return null;
     }
 };
+
+fn dupeSources(sources: []const []const u8) ![]const []const u8 {
+    const copy = try a.alloc([]const u8, sources.len);
+    errdefer a.free(copy);
+    var initialized: usize = 0;
+    errdefer for (copy[0..initialized]) |source| a.free(source);
+    for (sources) |source| {
+        copy[initialized] = try a.dupe(u8, source);
+        initialized += 1;
+    }
+    return copy;
+}
 
 fn makeTargets(request: Request) []Target {
     const places = request.places orelse return &.{};
@@ -344,8 +359,14 @@ pub const Transfers = struct {
             return;
         };
         defer a.free(line);
+        const sources = dupeSources(owned.sources) catch {
+            self.completeDrop(owned.tracked_drop, false);
+            self.notice("Could not track the file operation", .{});
+            return;
+        };
         var job: Job = .{
             .request_id = id,
+            .sources = sources,
             .targets = makeTargets(owned),
             .tracked_drop = owned.tracked_drop,
             .source_count = owned.sources.len,
@@ -482,7 +503,7 @@ pub const Transfers = struct {
         const entry = self.jobs.orderedRemove(index);
         defer entry.deinit();
         const completed = std.mem.eql(u8, state, "completed");
-        const success = completed and allResultsDone(job.get("results"), entry.source_count);
+        const success = completed and resultsMatchSources(job.get("results"), entry.sources);
         if (entry.tracked_drop and completed and !success) {
             self.notice("{s}", .{unknown_outcome_notice});
         } else if (!completed and (entry.tracked_drop or !std.mem.eql(u8, state, "cancelled"))) {
@@ -492,15 +513,15 @@ pub const Transfers = struct {
         if (entry.targets.len == 0) return;
         const results = job.get("results") orelse return;
         if (results != .array) return;
-        for (results.array.items, 0..) |result, i| {
-            if (result != .object) continue;
+        // Never place a result whose identity is missing, duplicated or
+        // inconsistent with the submitted selection.
+        if (!resultsHaveUniqueSources(job.get("results"), entry.sources)) return;
+        for (results.array.items) |result| {
             if (!resultDone(result)) continue;
             const path = result.object.get("path") orelse continue;
             if (path != .string) continue;
-            const source: ?[]const u8 = if (result.object.get("source")) |source_value| if (source_value == .string) source_value.string else null else null;
-            // Each copy at its own cell; the desktop moves it to the nearest
-            // free one if that is taken.
-            const place = entry.placeFor(source, i) orelse continue;
+            const source = resultSource(result) orelse continue;
+            const place = entry.placeFor(source) orelse continue;
             const owned = a.dupe(u8, path.string) catch continue;
             _ = c.pthread_mutex_lock(&self.mutex);
             defer _ = c.pthread_mutex_unlock(&self.mutex);
@@ -565,10 +586,38 @@ fn resultDone(result: std.json.Value) bool {
     return status == .string and std.mem.eql(u8, status.string, "done");
 }
 
-fn allResultsDone(value: ?std.json.Value, count: usize) bool {
+fn resultSource(result: std.json.Value) ?[]const u8 {
+    if (result != .object) return null;
+    const source = result.object.get("source") orelse return null;
+    if (source != .string) return null;
+    return source.string;
+}
+
+fn resultsHaveUniqueSources(value: ?std.json.Value, sources: []const []const u8) bool {
     const results = value orelse return false;
-    if (count == 0 or results != .array or results.array.items.len != count) return false;
-    for (results.array.items) |result| {
+    if (sources.len == 0 or results != .array or results.array.items.len != sources.len) return false;
+    // The same result must not stand in for two submitted roots. Fail closed
+    // rather than trusting array order or a destination path.
+    for (results.array.items, 0..) |result, index| {
+        const source = resultSource(result) orelse return false;
+        var found = false;
+        for (sources) |expected| {
+            if (std.mem.eql(u8, source, expected)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+        for (results.array.items[0..index]) |prior| {
+            if (std.mem.eql(u8, source, resultSource(prior) orelse return false)) return false;
+        }
+    }
+    return true;
+}
+
+fn resultsMatchSources(value: ?std.json.Value, sources: []const []const u8) bool {
+    if (!resultsHaveUniqueSources(value, sources)) return false;
+    for (value.?.array.items) |result| {
         if (!resultDone(result)) return false;
     }
     return true;
@@ -705,10 +754,9 @@ test "desktop transfers: each result lands at its own source's cell" {
     var sources = [_][]const u8{ "/d/A", "/d/B" };
     const job: Job = .{ .request_id = 1, .targets = makeTargets(.{ .operation = .duplicate, .sources = &sources, .places = &places }) };
     defer job.deinit();
-    try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 2 }, job.placeFor("/d/B", 0).?);
-    try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 1 }, job.placeFor(null, 0).?);
-    try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 2 }, job.placeFor("/elsewhere/B", 1).?);
-    try std.testing.expect(job.placeFor(null, 2) == null);
+    try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 2 }, job.placeFor("/d/B").?);
+    try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 1 }, job.placeFor("/d/A").?);
+    try std.testing.expect(job.placeFor("/elsewhere/B") == null);
 }
 
 test "desktop transfers: fragmented completion survives connection loss" {
@@ -720,12 +768,12 @@ test "desktop transfers: fragmented completion survives connection loss" {
     try transfers.init(&worker);
     defer transfers.deinit();
 
-    try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = true, .tracked_drop = true, .source_count = 1 });
+    try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = true, .tracked_drop = true, .sources = try dupeSources(&.{"/d/A"}), .source_count = 1 });
     try std.testing.expect(transfers.receiveBytes("{\"version\":1,\"id\":\"r7\",\"result\":"));
     try std.testing.expect(!worker.drop_done.load(.acquire));
     try std.testing.expect(transfers.receiveBytes(
         "{\"job_id\":18}}\n" ++
-            "{\"version\":1,\"event\":\"jobs\",\"jobs\":[{\"id\":18,\"state\":\"completed\",\"results\":[{\"status\":\"done\"}]}]}\n",
+            "{\"version\":1,\"event\":\"jobs\",\"jobs\":[{\"id\":18,\"state\":\"completed\",\"results\":[{\"source\":\"/d/A\",\"status\":\"done\"}]}]}\n",
     ));
     transfers.lost();
     try std.testing.expect(worker.drop_done.load(.acquire));
@@ -847,4 +895,39 @@ test "desktop transfers: full notice queue retains unknown outcome" {
     var out: [256]u8 = undefined;
     const len = transfers.takeNotice(&out);
     try std.testing.expectEqualStrings(unknown_outcome_notice, out[0..len]);
+}
+
+
+test "desktop transfers: results require unique submitted source identities" {
+    const sources = [_][]const u8{ "/d/A", "/d/B" };
+    const valid = try std.json.parseFromSlice(std.json.Value, std.testing.allocator,
+        \\{"results":[{"source":"/d/B","status":"done"},{"source":"/d/A","status":"done"}]}
+    , .{});
+    defer valid.deinit();
+    try std.testing.expect(resultsMatchSources(valid.value.object.get("results"), &sources));
+
+    const duplicated = try std.json.parseFromSlice(std.json.Value, std.testing.allocator,
+        \\{"results":[{"source":"/d/A","status":"done"},{"source":"/d/A","status":"done"}]}
+    , .{});
+    defer duplicated.deinit();
+    try std.testing.expect(!resultsMatchSources(duplicated.value.object.get("results"), &sources));
+
+    const foreign = try std.json.parseFromSlice(std.json.Value, std.testing.allocator,
+        \\{"results":[{"source":"/d/A","status":"done"},{"source":"/d/C","status":"done"}]}
+    , .{});
+    defer foreign.deinit();
+    try std.testing.expect(!resultsMatchSources(foreign.value.object.get("results"), &sources));
+
+    const missing = try std.json.parseFromSlice(std.json.Value, std.testing.allocator,
+        \\{"results":[{"status":"done"},{"source":"/d/B","status":"done"}]}
+    , .{});
+    defer missing.deinit();
+    try std.testing.expect(!resultsMatchSources(missing.value.object.get("results"), &sources));
+
+    const failed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator,
+        \\{"results":[{"source":"/d/A","status":"done"},{"source":"/d/B","status":"skipped"}]}
+    , .{});
+    defer failed.deinit();
+    try std.testing.expect(resultsHaveUniqueSources(failed.value.object.get("results"), &sources));
+    try std.testing.expect(!resultsMatchSources(failed.value.object.get("results"), &sources));
 }
