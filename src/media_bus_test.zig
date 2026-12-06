@@ -475,8 +475,25 @@ pub fn main(init: std.process.Init) !void {
     try waitCount(loop, recovered, 1);
     if (recovered.registry.entries[0].state.token <= previous or recovered.registry.find(previous) != null)
         return error.ReusedLifecycleToken;
+    try waitState(loop, recovered, .playing, true);
+    var stale: CommandReply = .{};
+    if (recovered.command(previous, .{ .playback = .pause }, &stale, CommandReply.complete)) |_| {
+        return error.StaleLifecycleCommandAccepted;
+    } else |err| {
+        if (err != error.StaleOwner) return err;
+    }
+    try loop.dispatch(0);
+    if (stale.result != null or live_fixture.command_count != 0) return error.StaleLifecycleCommandDelivered;
+    var pending: CommandReply = .{};
+    try recovered.command(recovered.registry.entries[0].state.token, .{ .playback = .pause }, &pending, CommandReply.complete);
     recovered.connection.close();
     if (lifecycle.active() != null) return error.DisconnectedClientActive;
+    if (pending.result != .transport_failure) return error.PendingCommandNotCompleted;
+    // Destroy another lifecycle before its initial timer can run.
+    const cancelled = try Lifecycle.create(allocator, loop, addresses, null, null);
+    cancelled.destroy();
+    try loop.dispatch(0);
+    std.debug.print("PASS: stale lifecycle command rejection and pending command completion\n", .{});
     // Deferred destroy cancels the scheduled retry before the loop runs again.
     std.debug.print("PASS: lifecycle reconnect, empty readiness and token continuity\n", .{});
 
