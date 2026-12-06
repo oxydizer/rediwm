@@ -41,6 +41,11 @@ def run(new_file_only=False):
         # Keep Trash deterministic on /tmp mounts where gio rejects trashing.
         trash_failure = tmp/'fail-trash'
         trash_dir = tmp/'data/Trash/files'
+        # Native Empty Trash requires both owned directories on the same mount.
+        trash_dir.parent.mkdir(mode=0o700, parents=True)
+        trash_dir.mkdir(mode=0o700)
+        trash_info = trash_dir.parent/'info'
+        trash_info.mkdir(mode=0o700)
         gio_helper = helpers/'gio'
         gio_helper.write_text('#!/usr/bin/python3\n'
             'import pathlib, shutil, sys\n'
@@ -632,6 +637,8 @@ def run(new_file_only=False):
             assert not difference(before_properties, capture('trash-properties-opened')).crop(card).getbbox(), 'Open left Trash Properties showing'
             (trash_dir/'report.txt').unlink()
             trashed_file=trash_dir/'empty-trash.txt';trashed_file.write_text('fixture')
+            metadata = trash_info/'empty-trash.txt.trashinfo'
+            metadata.write_text('[Trash Info]\nPath=/fixture/empty-trash.txt\nDeletionDate=2026-01-01T00:00:00\n')
             click(48,172,273);key(108);key(28)
             time.sleep(.2)
             assert trashed_file.exists(), 'Desktop emptied Trash before confirmation'
@@ -642,6 +649,7 @@ def run(new_file_only=False):
             assert trashed_file.exists(), 'Clicking Empty Trash bypassed confirmation'
             key(15);key(28)  # Tab reaches confirmation, without a deletion-mode checkbox.
             wait_for(lambda: not any(trash_dir.iterdir()), 'Empty Trash did not clear the scratch Trash')
+            assert not metadata.exists(), 'Empty Trash left matching metadata'
             assert home.is_dir() and trash_dir.is_dir(), 'built-in action removed its folder'
             reader.close();sock.close()
             print('Desktop icons, built-in menus, Empty Trash, deletion dialogs, Trash, permanent deletion, selection, launch, persistence, rename, folders, drag/drop, clipboard, JPEG wallpaper and IPC passed')
