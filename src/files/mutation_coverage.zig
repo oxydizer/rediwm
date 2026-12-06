@@ -17,7 +17,7 @@ pub const Mutation = struct {
 };
 pub const Conflict = enum { disjoint, conflict, unknown };
 
-fn canonical(path: []const u8) bool {
+pub fn canonical(path: []const u8) bool {
     if (path.len == 0 or path[0] != '/') return false;
     if (std.mem.indexOfScalar(u8, path, 0) != null) return false;
     if (path.len == 1) return true;
