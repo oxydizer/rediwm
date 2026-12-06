@@ -56,6 +56,14 @@ fn linuxDeviceId(major: u32, minor: u32) u64 {
 /// Prefer one statx call for both basic metadata and birth time. This avoids
 /// doubling per-entry metadata syscalls on large recursive searches.
 pub fn inspectStatAt(dir_fd: c_int, name: [*:0]const u8) ?EntryStat {
+    return inspectStatWithFlags(dir_fd, name, c.AT_SYMLINK_NOFOLLOW);
+}
+
+pub fn inspectDescriptor(fd: c_int) ?EntryStat {
+    return inspectStatWithFlags(fd, "", c.AT_EMPTY_PATH | c.AT_SYMLINK_NOFOLLOW);
+}
+
+fn inspectStatWithFlags(dir_fd: c_int, name: [*:0]const u8, flags: c_int) ?EntryStat {
     if (comptime @hasDecl(c, "struct_statx")) {
         var extended: c.struct_statx = undefined;
         const required = c.STATX_TYPE | c.STATX_MODE | c.STATX_INO |
@@ -63,7 +71,7 @@ pub fn inspectStatAt(dir_fd: c_int, name: [*:0]const u8) ?EntryStat {
         if (c.statx(
             dir_fd,
             name,
-            c.AT_SYMLINK_NOFOLLOW,
+            flags,
             required | c.STATX_BTIME,
             &extended,
         ) == 0) {
@@ -86,7 +94,7 @@ pub fn inspectStatAt(dir_fd: c_int, name: [*:0]const u8) ?EntryStat {
     }
 
     var stat: c.struct_stat = undefined;
-    if (c.fstatat(dir_fd, name, &stat, c.AT_SYMLINK_NOFOLLOW) != 0) return null;
+    if (c.fstatat(dir_fd, name, &stat, flags) != 0) return null;
     return .{
         .size = @intCast(@max(stat.st_size, 0)),
         .mode = @intCast(stat.st_mode),
@@ -619,4 +627,17 @@ test "search metadata preserves stat device identity while collecting birth time
             try std.testing.expect(entry.metadata.birthtime_sec != 0);
         }
     }
+}
+
+pub fn matchesIncarnation(expected: @import("app_model.zig").SearchIncarnation, observed: EntryStat) bool {
+    return expected.device == observed.device_id and
+        expected.inode == observed.inode_id and
+        expected.birthtime_valid == observed.birthtime_valid and
+        expected.seconds == (if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec) and
+        expected.nanoseconds == (if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec);
+}
+
+pub fn descriptorMatchesIncarnation(fd: c_int, expected: @import("app_model.zig").SearchIncarnation) bool {
+    const observed = inspectDescriptor(fd) orelse return false;
+    return matchesIncarnation(expected, observed);
 }
