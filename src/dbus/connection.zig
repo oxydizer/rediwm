@@ -9,6 +9,7 @@ const address = @import("address.zig");
 const connection_calls = @import("connection_calls.zig");
 const connection_io = @import("connection_io.zig");
 const log = std.log.scoped(.dbus);
+extern "c" fn eventfd(initval: c_uint, flags: c_int) c_int;
 pub const bus_name = "org.freedesktop.DBus";
 pub const bus_path = "/org/freedesktop/DBus";
 pub const queue_limit = 8 * 1024 * 1024;
@@ -26,6 +27,7 @@ pub const Connection = struct {
     capacity_observer: ?CapacityObserver = null,
     capacity_interest: ?CapacityInterest = null,
     capacity_idle: ?*wl.EventSource = null,
+    capacity_wake: ?CapacityWake = null,
     /// Rearming from an executing capacity callback must not add a new idle
     /// to the same dispatchIdle() drain, which otherwise can spin forever.
     capacity_callback_active: bool = false,
@@ -51,6 +53,12 @@ pub const Connection = struct {
         pending_slot: bool = false,
         outbound_bytes: usize = 0,
     };
+    const CapacityWake = struct {
+        fd: c_int,
+        source: *wl.EventSource,
+        signaled: bool = false,
+    };
+
     pub const CapacityObserver = struct {
         owner: ?*anyopaque,
         callback: *const fn (?*anyopaque, *Connection) void,
@@ -163,6 +171,20 @@ pub const Connection = struct {
         self.capacity_observer = observer;
     }
 
+    /// Opt in to a wake source allocated at registration. Capacity changes
+    /// can then schedule delivery without allocating a Wayland idle source.
+    pub fn registerCapacityObserverWithWake(self: *Connection, observer: CapacityObserver) !void {
+        try self.registerCapacityObserver(observer);
+        errdefer self.unregisterCapacityObserver();
+        // Linux EFD_NONBLOCK and EFD_CLOEXEC use the same values as SOCK_*.
+        const flags = std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC;
+        const fd = eventfd(0, @intCast(flags));
+        if (fd < 0) return error.CapacityWakeOpenFailed;
+        errdefer _ = c.close(fd);
+        const source = try self.event_loop.?.addFd(*Connection, fd, .{ .readable = true }, onCapacityWake, self);
+        self.capacity_wake = .{ .fd = fd, .source = source };
+    }
+
     /// Cancel outstanding demand without unregistering the observer.
     pub fn cancelCapacityInterest(self: *Connection) void {
         self.capacity_interest = null;
@@ -174,6 +196,11 @@ pub const Connection = struct {
     pub fn unregisterCapacityObserver(self: *Connection) void {
         self.cancelCapacityInterest();
         self.capacity_observer = null;
+        if (self.capacity_wake) |wake| {
+            self.capacity_wake = null;
+            wake.source.remove();
+            _ = c.close(wake.fd);
+        }
     }
 
     pub fn capacityReady(self: *const Connection, demand: CapacityInterest) bool {
@@ -185,9 +212,8 @@ pub const Connection = struct {
         return demand.outbound_bytes <= queue_limit - queued;
     }
 
-    /// Arm demand; if already satisfied, schedule one cancellable idle callback.
-    /// Failure to allocate the idle source is reported to the caller, and
-    /// demand stays armed for an explicit retry or future transport progress.
+    /// Arm demand and schedule asynchronous delivery if it is already ready.
+    /// If scheduling fails, demand stays armed for future transport progress.
     pub fn armCapacityInterest(self: *Connection, demand: CapacityInterest) !void {
         if (self.closed) return error.Disconnected;
         if (self.capacity_observer == null) return error.NoCapacityObserver;
@@ -205,6 +231,21 @@ pub const Connection = struct {
         if (self.closed or self.capacity_idle != null or self.capacity_callback_active) return;
         const demand = self.capacity_interest orelse return;
         if (!self.capacityReady(demand)) return;
+        if (self.capacity_wake) |*wake| {
+            if (wake.signaled) return;
+            const increment: u64 = 1;
+            while (true) {
+                const written = c.write(wake.fd, @ptrCast(&increment), @sizeOf(u64));
+                if (written == @sizeOf(u64)) break;
+                switch (std.posix.errno(written)) {
+                    .INTR => continue,
+                    .AGAIN => break, // The counter is already readable.
+                    else => return error.CapacityWakeWriteFailed,
+                }
+            }
+            wake.signaled = true;
+            return;
+        }
         const loop = self.event_loop orelse return error.NoEventLoop;
         self.capacity_idle = try loop.addIdle(*Connection, onCapacityIdle, self);
     }
@@ -213,6 +254,25 @@ pub const Connection = struct {
         // libwayland automatically destroys this source after the callback;
         // removing it from inside the callback is undefined behavior.
         self.capacity_idle = null;
+        self.deliverCapacity();
+    }
+
+    fn onCapacityWake(_: c_int, _: wl.EventMask, self: *Connection) c_int {
+        const wake = if (self.capacity_wake) |*source| source else return 0;
+        var counter: u64 = undefined;
+        while (true) {
+            const count = c.read(wake.fd, @ptrCast(&counter), @sizeOf(u64));
+            if (count == @sizeOf(u64)) break;
+            if (std.posix.errno(count) == .INTR) continue;
+            wake.signaled = false;
+            return 0;
+        }
+        wake.signaled = false;
+        self.deliverCapacity();
+        return 0;
+    }
+
+    fn deliverCapacity(self: *Connection) void {
         if (self.closed) return;
         const demand = self.capacity_interest orelse return;
         if (!self.capacityReady(demand)) return;
