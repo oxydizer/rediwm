@@ -40,21 +40,6 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
 }
 
 pub fn key(self: *App, sym: u32, utf8: []const u8) void {
-    const diagnostic = sym == c.XKB_KEY_Delete or sym == c.XKB_KEY_KP_Delete or sym == c.XKB_KEY_F2;
-    if (diagnostic) {
-        var selected: usize = 0;
-        var eligible: usize = 0;
-        for (self.icons.items) |item| {
-            if (item.selected) {
-                selected += 1;
-                if (item.removed == null and item.item.builtin == .none) eligible += 1;
-            }
-        }
-        std.log.warn("desktop-key-diag: sym=0x{x} ctrl={} shift={} menu={} edit={s} selected={d} eligible={d}", .{ sym, self.ctrl, self.shift, self.menu, @tagName(self.edit), selected, eligible });
-    }
-    defer if (diagnostic) {
-        std.log.warn("desktop-key-diag: after edit={s} paths={d} permanent={}", .{ @tagName(self.edit), self.deletion.paths.items.len, self.deletion.permanent });
-    };
     defer self.syncCursor();
     self.invalidate();
     if (self.edit == .properties) {
@@ -159,7 +144,10 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
     switch (sym) {
         c.XKB_KEY_Return => self.openSelected(),
         c.XKB_KEY_F2 => self.beginEdit(.rename),
-        c.XKB_KEY_Delete => self.beginEdit(.trash),
+        c.XKB_KEY_Delete, c.XKB_KEY_KP_Delete => {
+            self.beginEdit(.trash);
+            if (self.edit == .trash) self.deletion.permanent = self.shift;
+        },
         c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down => {
             var selected: ?usize = null;
             for (self.icons.items, 0..) |icon, i| if (icon.selected) {
