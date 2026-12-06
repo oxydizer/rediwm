@@ -302,12 +302,50 @@ fn testCommands(loop: *wl.EventLoop, client: *Client, fixture: *Fixture, token: 
     if (fixture.command_count != commands.len or reply.result != null) return error.UnexpectedCommand;
 }
 
+fn testLifecycleAuthCancellation(loop: *wl.EventLoop) !void {
+    const c = std.posix.system;
+    const allocator = std.heap.c_allocator;
+    const Lifecycle = @import("media/lifecycle.zig").Lifecycle;
+    const listener = c.socket(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0);
+    if (listener < 0) return error.SocketFailed;
+    defer _ = c.close(listener);
+    var socket: std.posix.sockaddr.un = .{ .family = std.posix.AF.UNIX, .path = @splat(0) };
+    if (c.bind(listener, @ptrCast(&socket), @offsetOf(std.posix.sockaddr.un, "path")) != 0) return error.BindFailed;
+    var len: std.posix.socklen_t = @sizeOf(@TypeOf(socket));
+    if (c.getsockname(listener, @ptrCast(&socket), &len) != 0) return error.AddressFailed;
+    if (c.listen(listener, 4) != 0) return error.ListenFailed;
+    const addresses = try std.fmt.allocPrint(allocator, "unix:abstract={s}", .{socket.path[1..len - @offsetOf(std.posix.sockaddr.un, "path")]});
+    defer allocator.free(addresses);
+    const lifecycle = try Lifecycle.create(allocator, loop, addresses, null, null);
+    var owned = true;
+    defer if (owned) lifecycle.destroy();
+    for (0..100) |_| {
+        if (lifecycle.startup.callback != null) break;
+        try loop.dispatch(10);
+    }
+    if (lifecycle.startup.callback == null) return error.AuthenticationNotStarted;
+    const peer = c.accept(listener, null, null);
+    if (peer < 0) return error.AcceptFailed;
+    defer _ = c.close(peer);
+    try loop.dispatch(0);
+    var buf: [128]u8 = undefined;
+    const n = c.recv(peer, &buf, buf.len, std.posix.MSG.DONTWAIT);
+    if (n <= 0 or !std.mem.startsWith(u8, buf[0..@intCast(n)], "\x00AUTH EXTERNAL ")) return error.AuthenticationNotSent;
+    if (lifecycle.active() != null) return error.PrematureReadiness;
+    lifecycle.destroy();
+    owned = false;
+    try loop.dispatch(0);
+    if (c.recv(peer, &buf, buf.len, std.posix.MSG.DONTWAIT) != 0) return error.AuthenticationSocketLeaked;
+    std.debug.print("PASS: lifecycle destruction during stalled authentication\n", .{});
+}
+
 pub fn main(init: std.process.Init) !void {
     const allocator = std.heap.c_allocator;
     const display = try wl.Server.create();
     defer display.destroy();
     const loop = display.getEventLoop();
     const environ = init.minimal.environ;
+    try testLifecycleAuthCancellation(loop);
     const first = try C.openSession(allocator, loop, environ);
     defer first.destroy();
     var fixture: Fixture = .{};
