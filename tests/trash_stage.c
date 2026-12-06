@@ -14,6 +14,9 @@ int rediwm_trash_stage_remove(int, int, const char *,
 int rediwm_trash_stage_recover(int, int, const char *,
     const struct rediwm_fs_identity *);
 
+int rediwm_trash_remove_recover(int, int, const char *,
+    const struct rediwm_fs_identity *, rediwm_fs_cancel, void *, int *, uint64_t *);
+
 static int cancel_after_stage(void *ctx) {
     unsigned *calls = ctx;
     return ++*calls >= 2;
@@ -67,6 +70,14 @@ int main(void) {
     assert(rediwm_trash_stage_recover(files, staging, "item", &id) == 0);
     assert(rediwm_fs_identity_at(files, "item", &check) == 0);
     assert(check.inode == id.inode);
+    int recovery_error;
+    calls = 0;
+    assert(rediwm_trash_remove_recover(files, staging, "item", &id,
+        cancel_after_stage, &calls, &recovery_error, &removed) == ECANCELED);
+    assert(!recovery_error && !removed);
+    assert(rediwm_fs_identity_at(files, "item", &check) == 0);
+    assert(check.inode == id.inode);
+    assert(rediwm_fs_identity_at(staging, "item", &check) == ENOENT);
     assert(rediwm_trash_stage_remove(files, staging, "item", &id,
         NULL, NULL, &staged, &removed) == 0);
     assert(staged && removed == 1);
