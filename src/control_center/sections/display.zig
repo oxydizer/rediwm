@@ -76,6 +76,7 @@ const nl_temp_min: f32 = 1700;
 const nl_temp_max: f32 = 10000;
 
 pub const Section = struct {
+    rendering: @import("display_rendering.zig").Section = .{},
     cc: *panel.ControlCenter = undefined,
     root: Widget = undefined,
     arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
@@ -253,6 +254,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter, wlr_output: *wlr.Output) v
     out.root = .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.top_children };
     buildNightLight(out);
     buildTearing(out);
+    out.rendering.build(out.cc);
     buildLid(out);
     buildArrangement(out, name);
 }

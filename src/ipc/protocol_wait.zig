@@ -5,6 +5,7 @@ const WidgetStateValue = @import("protocol_results.zig").WidgetStateValue;
 const freeWidgetStateValue = @import("protocol_results.zig").freeWidgetStateValue;
 const WaitCondition = @import("protocol_results.zig").WaitCondition;
 const ParseError = @import("protocol_parse.zig").ParseError;
+const parseOptionalOutputName = @import("protocol_parse.zig").parseOptionalOutputName;
 const parseU64 = @import("protocol_parse.zig").parseU64;
 const parseOptU64 = @import("protocol_parse.zig").parseOptU64;
 const parseU32 = @import("protocol_parse.zig").parseU32;
@@ -128,17 +129,8 @@ pub fn parseWaitCondition(allocator: std.mem.Allocator, val: std.json.Value) Par
             return .{ .window_geometry_settled = .{ .id = try parseU64(id_v) } };
         },
         .output_frame => {
-            const fields = value;
-            var out_name: ?[]const u8 = null;
-            if (fields == .object) {
-                if (fields.object.get("output")) |out_v| {
-                    if (out_v == .string) {
-                        if (out_v.string.len > 256) return error.InvalidRequest;
-                        out_name = allocator.dupe(u8, out_v.string) catch return error.OutOfMemory;
-                    } else if (out_v != .null) return error.InvalidRequest;
-                }
-            }
-            return .{ .output_frame = .{ .output = out_name } };
+            const params = if (value == .object) value.object else null;
+            return .{ .output_frame = .{ .output = try parseOptionalOutputName(allocator, params) } };
         },
         .notification_count => {
             const fields = value;

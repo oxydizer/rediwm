@@ -358,6 +358,7 @@ pub const SearchDialogTargets = struct {
 };
 
 pub const Dialog = struct {
+    buttons: @import("app_dialog_buttons.zig").Controls = .{},
     kind: DialogKind,
     edit: Editor = .{},
     title: []const u8,

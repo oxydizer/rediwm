@@ -11,7 +11,7 @@ const theme = @import("../theme.zig");
 const Renderer = @import("../paint.zig").Renderer;
 const secret_input = @import("secret_input.zig");
 
-pub const Rect = struct { x: f32, y: f32, w: f32, h: f32 };
+pub const Rect = @import("../paint.zig").ClipRect;
 
 pub const Size = enum { md, lg };
 

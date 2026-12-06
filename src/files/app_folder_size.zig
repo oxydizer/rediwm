@@ -24,14 +24,7 @@ pub fn startPropertiesSizes(self: *App) void {
     const props = if (dlg.properties) |*properties| properties else return;
     if (props.sizes != null or (props.selection.len == 0 and !props.isDirectory())) return;
     const pool = self.getOrInitDirsizePool() catch return;
-    if (props.selection.len != 0) {
-        const paths = self.allocator.alloc([]const u8, props.selection.len) catch return;
-        defer self.allocator.free(paths);
-        for (paths, props.selection) |*path, item| path.* = item.target.path;
-        props.sizes = pool.startSelection(paths) catch null;
-        return;
-    }
-    props.sizes = pool.startJobWith(props.path, .{ .allocated = true }) catch null;
+    props.startSizes(pool);
 }
 
 /// The process's folder-size service, shared by every window; a test may
@@ -56,6 +49,7 @@ fn sizeService(self: *App) ?*sizetree.Service {
     if (@import("builtin").is_test) return null;
     if (shared_service) |svc| return svc;
     shared_service = sizetree.Service.create(std.heap.c_allocator, sizetree.Service.defaultThreads(), sizetree.defaultAutoPolicy) catch return null;
+    shared_service.?.enableNotifications();
     return shared_service;
 }
 

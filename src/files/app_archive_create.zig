@@ -213,9 +213,8 @@ fn paintOption(
     cr: *c.cairo_t,
     rect: header.Rect,
     label: []const u8,
-    enabled: bool,
-    selected: bool,
-    hovered: bool,
+    variant: ui_button.Variant,
+    feedback: ui_button.State,
 ) void {
     var layer = shell_ui.Layer.begin(cr, .{
         .x = @floatCast(rect.x),
@@ -225,11 +224,9 @@ fn paintOption(
     }) orelse return;
     ui_button.paint(&layer.renderer, layer.local(), .{
         .label = label,
-        .variant = if (selected) .primary else .secondary,
+        .variant = variant,
         .trailing_icon = .chevron_down,
-    }, .{
-        .pointer = if (!enabled) .disabled else if (hovered) .hover else .idle,
-    });
+    }, feedback);
     layer.finish();
 }
 
@@ -314,8 +311,8 @@ fn paintDropdown(
 }
 
 pub fn render(self: *App, cr: *c.cairo_t) void {
-    const dlg = self.dialog orelse return;
-    const state = dlg.archive_create orelse return;
+    const dlg = if (self.dialog) |*active_dialog| active_dialog else return;
+    const state = if (dlg.archive_create) |*archive| archive else return;
     const geo = @import("archive_create_dialog.zig").geometry(self.w, self.h, state.placement);
     const tokens = ui_theme.shellPalette();
     const size = shell_ui.textSize();
@@ -342,9 +339,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
             .icon = .close,
             .variant = .chrome,
             .label = tr("Close"),
-        }, .{
-            .pointer = if (geo.close.contains(self.mouse_x, self.mouse_y)) .hover else .idle,
-        });
+        }, dlg.buttons.close.state);
         layer.finish();
     }
 
@@ -370,9 +365,8 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
         cr,
         geo.format,
         formatLabel(state.format),
-        true,
-        true,
-        geo.format.contains(self.mouse_x, self.mouse_y),
+        .primary,
+        dlg.buttons.format.state,
     );
 
     app_draw.setSource(cr, tokens.fg);
@@ -381,9 +375,8 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
         cr,
         geo.compression,
         compressionLabel(state.compression),
-        true,
-        false,
-        geo.compression.contains(self.mouse_x, self.mouse_y),
+        .secondary,
+        dlg.buttons.compression.state,
     );
 
     if (geo.password.h > 0) {
@@ -437,9 +430,13 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
         false,
     );
 
-    self.renderButton(cr, geo.cancel.x, geo.cancel.y, geo.cancel.w, geo.cancel.h, tr("Cancel"), true, 2);
-    self.renderButton(cr, geo.create.x, geo.create.y, geo.create.w, geo.create.h, tr("Create"), true, 1);
+    self.renderButton(cr, geo.cancel, tr("Cancel"), 2);
+    self.renderButton(cr, geo.create, tr("Create"), 1);
 
+    paintOpenDropdown(self, cr, state, geo);
+}
+
+fn paintOpenDropdown(self: *App, cr: *c.cairo_t, state: *const State, geo: @import("archive_create_dialog.zig").Geometry) void {
     // Popovers are painted last so they remain above the other form fields.
     if (state.open_dropdown) |dropdown| {
         switch (dropdown) {

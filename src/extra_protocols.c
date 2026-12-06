@@ -8,6 +8,7 @@
 #include <string.h>
 #include <wlr/backend/drm.h>
 #include <wlr/render/gles2.h>
+#include "scene_pass.h"
 #include <wlr/util/log.h>
 #include <wlr/types/wlr_alpha_modifier_v1.h>
 #include <wlr/types/wlr_color_management_v1.h>
@@ -342,18 +343,28 @@ struct rediwm_protocols *rediwm_protocols_create(struct wl_display *display,
   p->description.notify = on_description; wl_signal_add(&tags->events.set_description, &p->description);
   const enum wp_color_representation_surface_v1_alpha_mode alpha =
       WP_COLOR_REPRESENTATION_SURFACE_V1_ALPHA_MODE_PREMULTIPLIED_ELECTRICAL;
-  const struct wlr_color_representation_v1_coeffs_and_range pairs[] = {
-      { WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_IDENTITY, WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL },
-#define YUV_RANGES(c) { WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_##c, WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL }, \
-                      { WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_##c, WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_LIMITED }
-      YUV_RANGES(BT601), YUV_RANGES(BT709), YUV_RANGES(BT2020),
-#undef YUV_RANGES
+  const struct { uint32_t encoding, coefficient; } video[] = {
+      { WLR_COLOR_ENCODING_BT601, WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT601 },
+      { WLR_COLOR_ENCODING_BT709, WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT709 },
+      { WLR_COLOR_ENCODING_BT2020, WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT2020 },
   };
+  struct wlr_color_representation_v1_coeffs_and_range pairs[1 + 2 * sizeof(video) / sizeof(video[0])] = {
+      { WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_IDENTITY, WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL },
+  };
+  uint32_t encodings = rediwm_renderer_is_vulkan(renderer) ? renderer->color_encodings :
+      wlr_gles2_renderer_check_ext(renderer, "GL_OES_EGL_image_external") ? UINT32_MAX : 0;
+  size_t pair_count = 1;
+  for (size_t i = 0; i < sizeof(video) / sizeof(video[0]); i++) {
+      if (!(encodings & video[i].encoding)) continue;
+      pairs[pair_count++] = (struct wlr_color_representation_v1_coeffs_and_range){
+          video[i].coefficient, WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL };
+      pairs[pair_count++] = (struct wlr_color_representation_v1_coeffs_and_range){
+          video[i].coefficient, WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_LIMITED };
+  }
   const struct wlr_color_representation_v1_options representation = {
       .supported_alpha_modes = &alpha, .supported_alpha_modes_len = 1,
       .supported_coeffs_and_ranges = pairs,
-      .supported_coeffs_and_ranges_len = wlr_gles2_renderer_check_ext(renderer, "GL_OES_EGL_image_external")
-          ? sizeof(pairs) / sizeof(pairs[0]) : 1,
+      .supported_coeffs_and_ranges_len = pair_count,
   };
   if (!wlr_color_representation_manager_v1_create(display, 1, &representation)) goto fail;
   const enum wp_color_manager_v1_transfer_function functions[] = {

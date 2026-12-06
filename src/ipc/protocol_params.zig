@@ -9,6 +9,7 @@ const EventFilter = @import("protocol_results.zig").EventFilter;
 const LayoutTarget = @import("protocol_results.zig").LayoutTarget;
 const ServiceMode = @import("protocol_results.zig").ServiceMode;
 const ParseError = @import("protocol_parse.zig").ParseError;
+const parseOptionalOutputName = @import("protocol_parse.zig").parseOptionalOutputName;
 const parseU64 = @import("protocol_parse.zig").parseU64;
 const parseOptU64 = @import("protocol_parse.zig").parseOptU64;
 const parseU32 = @import("protocol_parse.zig").parseU32;
@@ -36,15 +37,9 @@ pub fn parseWaitForParams(allocator: std.mem.Allocator, obj: std.json.ObjectMap)
 }
 
 pub fn parseWaitForFrameParams(allocator: std.mem.Allocator, params: ?std.json.ObjectMap) ParseError!Action {
-    var output: ?[]const u8 = null;
+    const output = try parseOptionalOutputName(allocator, params);
     var timeout_ms: u64 = 5000;
     if (params) |fields| {
-        if (fields.get("output")) |out_v| {
-            if (out_v == .string) {
-                if (out_v.string.len > 256) return error.InvalidRequest;
-                output = allocator.dupe(u8, out_v.string) catch return error.OutOfMemory;
-            } else if (out_v != .null) return error.InvalidRequest;
-        }
         if (fields.get("timeout_ms")) |t_val| timeout_ms = try parseU64(t_val);
     }
     return .{ .wait_for_frame = .{ .output = output, .timeout_ms = timeout_ms } };
@@ -56,26 +51,14 @@ pub fn parseDumpBufferParams(allocator: std.mem.Allocator, obj: std.json.ObjectM
     const target = allocator.dupe(u8, tgt_val.string) catch return error.OutOfMemory;
     var win_id: ?u64 = null;
     if (obj.get("window_id")) |win_v| win_id = try parseOptU64(win_v);
-    var output: ?[]const u8 = null;
-    if (obj.get("output")) |out_v| {
-        if (out_v == .string) {
-            if (out_v.string.len > 256) return error.InvalidRequest;
-            output = allocator.dupe(u8, out_v.string) catch return error.OutOfMemory;
-        } else if (out_v != .null) return error.InvalidRequest;
-    }
+    const output = try parseOptionalOutputName(allocator, obj);
     return .{ .dump_buffer = .{ .target = target, .window_id = win_id, .output = output } };
 }
 
 pub fn parseSamplePixelsParams(allocator: std.mem.Allocator, obj: std.json.ObjectMap) ParseError!Action {
     const x_val = obj.get("x") orelse return error.InvalidRequest;
     const y_val = obj.get("y") orelse return error.InvalidRequest;
-    var output: ?[]const u8 = null;
-    if (obj.get("output")) |out_v| {
-        if (out_v == .string) {
-            if (out_v.string.len > 256) return error.InvalidRequest;
-            output = allocator.dupe(u8, out_v.string) catch return error.OutOfMemory;
-        } else if (out_v != .null) return error.InvalidRequest;
-    }
+    const output = try parseOptionalOutputName(allocator, obj);
     var width: u32 = 1;
     var height: u32 = 1;
     if (obj.get("width")) |w_val| width = try parseU32(w_val);
@@ -147,15 +130,7 @@ pub fn parseQueryParams(allocator: std.mem.Allocator, command_tag: commands.Rout
             return .{ .match_window_rules = .{} };
         },
         .get_shell_state => {
-            var output: ?[]const u8 = null;
-            if (params) |fields| {
-                if (fields.get("output")) |out_v| {
-                    if (out_v == .string) {
-                        if (out_v.string.len > 256) return error.InvalidRequest;
-                        output = allocator.dupe(u8, out_v.string) catch return error.OutOfMemory;
-                    } else if (out_v != .null) return error.InvalidRequest;
-                }
-            }
+            const output = try parseOptionalOutputName(allocator, params);
             return .{ .get_shell_state = .{ .output = output } };
         },
 
@@ -163,13 +138,7 @@ pub fn parseQueryParams(allocator: std.mem.Allocator, command_tag: commands.Rout
             const fields = params orelse return error.InvalidRequest;
             const x_v = fields.get("x") orelse return error.InvalidRequest;
             const y_v = fields.get("y") orelse return error.InvalidRequest;
-            var output: ?[]const u8 = null;
-            if (fields.get("output")) |out_v| {
-                if (out_v == .string) {
-                    if (out_v.string.len > 256) return error.InvalidRequest;
-                    output = allocator.dupe(u8, out_v.string) catch return error.OutOfMemory;
-                } else if (out_v != .null) return error.InvalidRequest;
-            }
+            const output = try parseOptionalOutputName(allocator, fields);
             return .{ .hit_test = .{
                 .x = try parseI32(x_v),
                 .y = try parseI32(y_v),
@@ -200,12 +169,7 @@ pub fn parseQueryParams(allocator: std.mem.Allocator, command_tag: commands.Rout
             if (params) |fields| {
                 var filter = EventFilter{};
                 if (fields.get("window_id")) |win_v| filter.window_id = try parseOptU64(win_v);
-                if (fields.get("output")) |out_v| {
-                    if (out_v == .string) {
-                        if (out_v.string.len > 256) return error.InvalidRequest;
-                        filter.output = allocator.dupe(u8, out_v.string) catch return error.OutOfMemory;
-                    } else if (out_v != .null) return error.InvalidRequest;
-                }
+                filter.output = try parseOptionalOutputName(allocator, fields);
                 const ev_list_v = fields.get("events") orelse fields.get("kinds");
                 if (ev_list_v) |k_v| {
                     if (k_v == .array) {
@@ -311,13 +275,7 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
             const fields = params orelse return error.InvalidRequest;
             const x_v = fields.get("x") orelse return error.InvalidRequest;
             const y_v = fields.get("y") orelse return error.InvalidRequest;
-            var output: ?[]const u8 = null;
-            if (fields.get("output")) |out_v| {
-                if (out_v == .string) {
-                    if (out_v.string.len > 256) return error.InvalidRequest;
-                    output = allocator.dupe(u8, out_v.string) catch return error.OutOfMemory;
-                } else if (out_v != .null) return error.InvalidRequest;
-            }
+            const output = try parseOptionalOutputName(allocator, fields);
             return .{ .move_cursor = .{
                 .x = try parseI32(x_v),
                 .y = try parseI32(y_v),
@@ -453,13 +411,7 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
             const ty_val = fields.get("to_y") orelse return error.InvalidRequest;
             var button: u32 = 0x110;
             if (fields.get("button")) |b_val| button = try parseU32(b_val);
-            var output: ?[]const u8 = null;
-            if (fields.get("output")) |out_v| {
-                if (out_v == .string) {
-                    if (out_v.string.len > 256) return error.InvalidRequest;
-                    output = allocator.dupe(u8, out_v.string) catch return error.OutOfMemory;
-                } else if (out_v != .null) return error.InvalidRequest;
-            }
+            const output = try parseOptionalOutputName(allocator, fields);
             return .{ .drag = .{
                 .from_x = try parseI32(fx_val),
                 .from_y = try parseI32(fy_val),
@@ -470,7 +422,7 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
             } };
         },
         .screenshot => {
-            var output: ?[]const u8 = null;
+            const output = try parseOptionalOutputName(allocator, params);
             var window_id: ?u64 = null;
             var mode: ?[]const u8 = null;
             var include_cursor: bool = false;
@@ -479,12 +431,6 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
             var crop_space: ?[]const u8 = null;
 
             if (params) |fields| {
-                if (fields.get("output")) |out_v| {
-                    if (out_v == .string) {
-                        if (out_v.string.len > 256) return error.InvalidRequest;
-                        output = allocator.dupe(u8, out_v.string) catch return error.OutOfMemory;
-                    } else if (out_v != .null) return error.InvalidRequest;
-                }
                 if (fields.get("window_id")) |win_v| window_id = try parseOptU64(win_v);
                 if (fields.get("mode")) |m_v| {
                     if (m_v == .string) {
@@ -731,13 +677,7 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
         .fullscreen_window => {
             const fields = params orelse return error.InvalidRequest;
             const id_v = fields.get("id") orelse fields.get("window_id") orelse return error.InvalidRequest;
-            var output: ?[]const u8 = null;
-            if (fields.get("output")) |out_v| {
-                if (out_v == .string) {
-                    if (out_v.string.len > 256) return error.InvalidRequest;
-                    output = allocator.dupe(u8, out_v.string) catch return error.OutOfMemory;
-                } else if (out_v != .null) return error.InvalidRequest;
-            }
+            const output = try parseOptionalOutputName(allocator, fields);
             return .{ .fullscreen_window = .{ .id = try parseU64(id_v), .output = output } };
         },
 

@@ -198,6 +198,8 @@ pub fn pollTimeout(self: *Client) c_int {
     if (self.app.wheel_glide.active() or self.app.selectionNeedsScroll() or self.app.hover_active or self.app.layout_active or self.app.scroll_appearance.active or self.app.sidebar_scroll_appearance.active or self.app.horizontal_appearance.active or self.app.terminal.active or self.app.terminal.bar.active) return 16;
     if (self.app.hasRunningFolderSize()) return 33;
     var deadline: ?i64 = self.app.torrents.retry_at;
+    // Folder-size notifications can arrive while all other UI work is idle.
+    if (self.app.size_owner != null) deadline = earlier(deadline, app_mod.nowMs() + 250);
     if (self.app.terminal.close_at) |at| deadline = earlier(deadline, at);
     if (self.app.terminal.selection_drag.deadline) |at| deadline = earlier(deadline, at);
     const now = app_mod.nowMs();

@@ -82,6 +82,12 @@ pub fn build(b: *std.Build) void {
     const memory_mod = b.createModule(.{ .root_source_file = b.path("src/memory/allocator.zig"), .target = target, .optimize = optimize });
     // The OS-specific parts (children, file watching, own path): std only.
     const platform_mod = b.createModule(.{ .root_source_file = b.path("src/platform/mod.zig"), .target = target, .optimize = optimize });
+    if (target.result.os.tag == .linux) {
+        platform_mod.link_libc = true;
+        inline for (.{ "src/platform/safe_fs.c", "src/files/trash_root.c", "src/files/trash_empty.c" }) |source| {
+            platform_mod.addCSourceFile(.{ .file = b.path(source), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+        }
+    }
     // Exact copies of Redinit's exported client/wire modules; no compositor protocol implementation.
     const redi_options = b.addOptions();
     redi_options.addOption([]const u8, "name", "redinit");
@@ -238,6 +244,24 @@ pub fn build(b: *std.Build) void {
     compositor.root_module.linkSystemLibrary("xcb", .{});
     compositor.root_module.addCSourceFile(.{ .file = b.path("src/session/auth.c"), .flags = &.{ "-std=c11", b.fmt("-DREDIWM_SYSCONFDIR=\"{s}\"", .{layout.sysconfdir}) } });
     compositor.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const vulkan = b.option(bool, "vulkan", "Build the Vulkan scene backend (default: follow wlroots and Vulkan development files)") orelse blk: {
+        const pkg = b.graph.environ_map.get("PKG_CONFIG") orelse "pkg-config";
+        var code: u8 = undefined;
+        const available = b.runAllowFail(&.{ pkg, "--variable=have_vulkan_renderer", "wlroots-0.20" }, &code, .ignore) catch break :blk false;
+        if (!std.mem.eql(u8, std.mem.trim(u8, available, " \r\n"), "true")) break :blk false;
+        _ = b.runAllowFail(&.{ pkg, "--exists", "vulkan" }, &code, .ignore) catch break :blk false;
+        break :blk true;
+    };
+    support.addVulkan(compositor.root_module, vulkan);
+    const shader_mode = b.option(enum { committed, regenerate }, "shaders", "Source of SPIR-V shader binaries") orelse .committed;
+    const shader_embed = b.addSystemCommand(&.{"python3"});
+    shader_embed.addFileArg(b.path("tools/scene_shaders.py"));
+    shader_embed.addArg("embed");
+    const shader_headers = shader_embed.addOutputDirectoryArg("scene-shaders");
+    if (shader_mode == .regenerate) shader_embed.addArg("--regenerate");
+    shader_embed.addArg("--depfile");
+    _ = shader_embed.addDepFileOutputArg("shaders.d");
+    compositor.root_module.addIncludePath(shader_headers);
     addGlass(b, compositor.root_module, damage_audit);
     if (frame_trace) compositor.root_module.addCMacro("REDIWM_FRAME_TRACE", "1");
     compositor.root_module.addCSourceFile(.{ .file = b.path("src/gpu_timing.c"), .flags = &.{"-std=c11"} });
@@ -261,6 +285,8 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(msg_cli);
 
     const ctx: Context = .{
+        .shader_headers = shader_headers,
+        .vulkan = vulkan,
         .b = b,
         .layout = layout,
         .target = target,

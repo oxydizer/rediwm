@@ -1,7 +1,7 @@
 # Desktop icons (`[desktop] enabled`)
 
-Desktop keyboard focus and compositor drop targets are in the root
-`AGENTS.md` ("Windows and focus", "Input").
+Desktop keyboard focus and compositor drop targets are in the
+[window notes](../../docs/agent-notes/windows.md).
 
 * `App` (`app.zig`) and its worker (`watcher.zig`) never depend on the
   compositor; the worker is a thread that never calls the host. Tests set
@@ -56,5 +56,17 @@ Desktop keyboard focus and compositor drop targets are in the root
   .trash_properties`) and routed like the delete dialog (paint, `promptRect`,
   pointer, keys; `closeTrashCard` on every way out). Its count runs on its own
   thread (`files/trash_totals.zig`) and writes the worker's `wake_main`; `tick`
-  polls it. Other Properties still use the small popup. Open reuses
+  polls it. Open reuses
   `openSelected`, so the Trash icon must stay selected under the window.
+
+* Ordinary icon Properties uses the shared Files widget
+  (`files/properties.zig` and `properties_card.zig`) through
+  `app_properties.zig`. Metadata and permission requests run on the bounded
+  `properties_executor.zig`; directory totals use `files/dirsize.zig`.
+  `embedded.zig` owns the Wayland event source and retires the executor and
+  size pool through reserved handoffs to the Server-owned `files/reaper.zig`.
+  Remove the event source before retirement. Never join these helpers on the
+  compositor thread. Completions are generation-tagged; stale replies are
+  destroyed rather than applied to a later dialog. A worker blocked in a
+  filesystem syscall can retain resources and delay final process shutdown,
+  but must not block Desktop disable/re-enable.

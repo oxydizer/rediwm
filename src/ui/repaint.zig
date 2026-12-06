@@ -8,6 +8,8 @@
 //! Rects are in whole logical pixels (the clients use integer buffer scales),
 //! a handful at most: past that they merge into bounding boxes.
 const std = @import("std");
+const button = @import("widgets/button.zig");
+const theme = @import("theme.zig");
 
 pub const Rect = struct {
     x: i32,
@@ -93,6 +95,21 @@ pub const Region = struct {
         self.len -= 1;
         self.rects[best] = self.rects[self.len];
         self.add(merged);
+    }
+
+    /// Adds a control's fractional bounds when either pointer position is
+    /// within glow reach. Callers select the visible controls that can glow.
+    pub fn addProximity(self: *Region, rect: anytype, old_x: f64, old_y: f64, new_x: f64, new_y: f64) void {
+        const box = button.Rect{
+            .x = @floatCast(rect.x),
+            .y = @floatCast(rect.y),
+            .w = @floatCast(rect.w),
+            .h = @floatCast(rect.h),
+        };
+        const before = button.sampleProximity(box, @floatCast(old_x), @floatCast(old_y), box);
+        const after = button.sampleProximity(box, @floatCast(new_x), @floatCast(new_y), box);
+        if (@min(before.distance, after.distance) <= theme.global.border_glow_reach)
+            self.add(.around(rect.x, rect.y, rect.w, rect.h));
     }
 
     pub fn merge(self: *Region, other: *const Region) void {

@@ -1,0 +1,3 @@
+*.spv binary
+# Unified-diff context prefixes precede upstream C tab indentation.
+patches/wlroots/*.patch whitespace=-space-before-tab

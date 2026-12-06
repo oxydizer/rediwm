@@ -9,28 +9,11 @@ const button_widget = @import("ui").widgets.button;
 const IconId = @import("ui").layout.IconId;
 const main_mod = @import("main.zig");
 const Client = main_mod.Client;
-const Buffer = main_mod.Buffer;
 const HeaderControl = Client.HeaderControl;
-
-pub fn acquireBuffer(self: *Client, w: i32, h: i32) !?*Buffer {
-    for (self.buffers) |slot| if (slot) |buffer| {
-        if (!buffer.busy and buffer.w == w and buffer.h == h) return buffer;
-    };
-    for (&self.buffers) |*slot| {
-        if (slot.*) |buffer| {
-            if (buffer.busy) continue;
-            buffer.destroy();
-            slot.* = null;
-        }
-        slot.* = try Buffer.create(self, w, h);
-        return slot.*;
-    }
-    return null;
-}
 
 pub fn render(self: *Client) !void {
     self.updateCursor();
-    if (!self.configured or (!self.app.dirty and !self.app.caret_dirty and !self.app.glow_dirty and !self.app.reflow_dirty) or self.outstanding >= 2) return;
+    if (!self.configured or (!self.app.dirty and !self.app.caret_dirty and !self.app.glow_dirty and !self.app.reflow_dirty) or self.buffers.outstanding >= 2) return;
     // Glow and gliding lines follow the display, not the loop's own timer; the
     // caret moving with them must not make them run ahead of it.
     if (!self.app.dirty and self.frame_callback != null and (!self.app.caret_dirty or self.app.reflow_dirty)) return;
@@ -39,7 +22,7 @@ pub fn render(self: *Client) !void {
     const tbh = self.titlebarHeight();
     const w = self.app.w;
     const h = self.app.h + tbh;
-    const buffer = (try self.acquireBuffer(w * self.scale, h * self.scale)) orelse return;
+    const buffer = (try self.buffers.acquire(w * self.scale, h * self.scale)) orelse return;
 
     const cr = c.cairo_create(buffer.image) orelse return error.CairoFailed;
     defer c.cairo_destroy(cr);
@@ -75,8 +58,7 @@ pub fn render(self: *Client) !void {
         self.applied_scale = self.scale;
     }
     self.xdg_surface.setWindowGeometry(0, 0, w, h);
-    buffer.busy = true;
-    self.outstanding += 1;
+    self.buffers.submit(buffer);
     if (self.frame_callback == null) {
         if (self.surface.frame()) |callback| {
             callback.setListener(*Client, frameDone, self);

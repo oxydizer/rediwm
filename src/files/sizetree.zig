@@ -110,7 +110,11 @@ const Ref = struct { id: Id, key: Key, gen: u64 };
 
 pub const Node = struct {
     gen: u64 = 0,
+    /// Content revision, independent of node lifetime and demand.
+    mutation_revision: u64 = 0,
+    watch: platform.watch.Watch = platform.watch.none,
     live: bool = false,
+    retired_root: bool = false,
     key: Key = .{ .dev = 0, .ino = 0 },
     /// Parent of a live node, or the next free slot after deletion.
     parent: Id = no_id,
@@ -179,6 +183,15 @@ pub fn defaultAutoPolicy(dev_major: u32, dev_minor: u32, mount_id: ?u64) ?bool {
 pub const Service = struct {
     allocator: Allocator,
     threads: []std.Thread = &.{},
+    // Optional until the process-owned dispatcher is integrated.
+    mutation_hub: ?*@import("mutation_hub.zig").Hub = null,
+    mutation_applied_epoch: u64 = 0,
+    watcher: ?platform.watch.Watcher = null,
+    notifications_enabled: bool = false,
+    notification_degraded: bool = false,
+    notification_reset: bool = false,
+    notification_retry_ms: i64 = 0,
+    watched: std.AutoHashMapUnmanaged(platform.watch.Watch, Ref) = .empty,
     mutex: c.pthread_mutex_t = undefined,
     lock_debug: bool = false,
     lock_acquired_ns: i64 = 0,
@@ -186,6 +199,7 @@ pub const Service = struct {
     lock_caller: std.builtin.SourceLocation = undefined,
     cond: c.pthread_cond_t = undefined,
     stop: bool = false,
+    park_stop: std.atomic.Value(bool) = .init(false),
     policy: AutoPolicy,
     /// Results older than this are measured again on a `revalidate` request.
     revalidate_ms: i64 = revalidate_after_ms,
@@ -196,6 +210,7 @@ pub const Service = struct {
     access_clock: u64 = 0,
 
     nodes: std.ArrayList(Node) = .empty,
+    live_nodes: usize = 0,
     free_head: Id = no_id,
     next_node_generation: u64 = 0,
     by_key: std.AutoHashMapUnmanaged(Key, Id) = .empty,
@@ -211,6 +226,12 @@ pub const Service = struct {
     working: usize = 0,
     /// Nodes whose `queued` is set.
     queued_count: usize = 0,
+    /// Active reclaim cursors retain physical slot IDs. Compaction must
+    /// wait until the final cursor completes.
+    reclaim_cursors: usize = 0,
+    pending_removed: Id = no_id,
+    pending_cursor: ?ReclaimCursor = null,
+    retired_roots: usize = 0,
     /// Changes whenever a total or status may have changed.
     generation: std.atomic.Value(u64) = .init(0),
 
@@ -267,6 +288,8 @@ pub const Service = struct {
     pub fn requestStop(self: *Service) void {
         self.lockAt(@src());
         self.stop = true;
+        self.park_stop.store(true, .release);
+        if (self.mutation_hub) |hub| hub.wakeWaiters();
         _ = c.pthread_cond_broadcast(&self.cond);
         self.unlock();
     }
@@ -276,6 +299,10 @@ pub const Service = struct {
     pub fn destroy(self: *Service) void {
         self.requestStop();
         for (self.threads) |thread| thread.join();
+        // Workers have joined. Drain service-owned retirement before freeing storage.
+        while (!self.advanceRemoved(std.math.maxInt(usize))) {}
+        if (self.watcher) |*watcher| watcher.deinit();
+        self.watched.deinit(self.allocator);
         const a = self.allocator;
         a.free(self.threads);
         for (self.nodes.items) |*node| if (node.live) {
@@ -387,7 +414,138 @@ pub const Service = struct {
 
     // ---- UI side ----
 
+    /// Attach the process-owned mutation hub. If no mutation is active,
+    /// synchronize the initial cache watermark before exposing the association.
+    pub fn attachMutationHub(self: *Service, hub: *@import("mutation_hub.zig").Hub) !void {
+        self.lockAt(@src());
+        defer self.unlock();
+        if (self.mutation_hub) |attached| {
+            if (attached != hub) return error.MutationHubAlreadyAttached;
+            return;
+        }
+        if (self.next_node_generation != 0 or self.next_resolution != 0 or self.paths.count() != 0 or self.working != 0)
+            return error.MeasurementAlreadyStarted;
+        self.mutation_hub = hub;
+        if (hub.synchronizedEpoch()) |epoch| self.mutation_applied_epoch = epoch;
+        self.bump();
+    }
+
     /// The caller owns this registration and releases it before the service.
+    pub fn enableNotifications(self: *Service) void {
+        self.lockAt(@src());
+        defer self.unlock();
+        if (self.notifications_enabled) return;
+        self.notifications_enabled = true;
+        self.watcher = platform.watch.Watcher.init() catch blk: {
+            self.degradeNotifications();
+            break :blk null;
+        };
+        _ = c.pthread_cond_broadcast(&self.cond);
+    }
+
+    // Worker-only registration before reading the directory. The service
+    // lock serializes watch ownership, event delivery and node retirement.
+    /// Return whether the scan has a watch. A pathname may disappear before
+    /// readDirectory checks its identity (notably during a rename). Do not
+    /// treat that normal race as a service-wide notification failure: the
+    /// worker reports an actual coverage failure only if the read succeeds.
+    pub fn watchDirectory(self: *Service, ref: Ref, path: []const u8) bool {
+        if (!self.notifications_enabled) return true;
+        const watcher = self.watcher orelse return false;
+        const id = self.liveId(ref) orelse return false;
+        if (self.nodes.items[id].watch != platform.watch.none) return true;
+        self.watched.ensureUnusedCapacity(self.allocator, 1) catch return false;
+        const wd = watcher.add(path, platform.watch.Flags.listing) orelse return false;
+        if (self.watched.get(wd)) |old| {
+            if (self.liveId(old)) |previous| {
+                self.nodes.items[previous].watch = platform.watch.none;
+                self.invalidateDirectoryLocked(old.key, false);
+            }
+        }
+        self.watched.putAssumeCapacity(wd, ref);
+        self.nodes.items[id].watch = wd;
+        return true;
+    }
+
+    fn forgetWatch(self: *Service, id: Id) void {
+        const node = &self.nodes.items[id];
+        const wd = node.watch;
+        node.watch = platform.watch.none;
+        if (wd == platform.watch.none) return;
+        if (self.watched.get(wd)) |ref| {
+            if (ref.gen != node.gen or !std.meta.eql(ref.key, node.key)) return;
+            _ = self.watched.remove(wd);
+            if (self.watcher) |watcher| watcher.remove(wd);
+        }
+    }
+
+    fn dirtyAllWatched(self: *Service) void {
+        for (self.nodes.items, 0..) |node, index| {
+            if (node.live and node.parent == no_id and self.isVisible(@intCast(index)))
+                self.invalidateDirectoryLocked(node.key, true);
+        }
+        resolution.invalidateScopeLocked(self, "/");
+    }
+
+    fn notification(self: *Service, event: platform.watch.Event) void {
+        if (event.flags.overflow) {
+            self.notification_reset = true;
+            return;
+        }
+        const ref = self.watched.get(event.watch) orelse return;
+        const id = self.liveId(ref) orelse return;
+        if (event.flags.lost()) {
+            var path_buf: [4096]u8 = undefined;
+            const parent = self.nodes.items[id].parent;
+            self.forgetWatch(id);
+            if (parent != no_id) self.invalidateDirectoryLocked(self.nodes.items[parent].key, false);
+            self.invalidateDirectoryLocked(ref.key, true);
+            if (self.pathOf(id, &path_buf)) |path| resolution.invalidateScopeLocked(self, path);
+        } else if (event.flags.isChange()) {
+            self.invalidateDirectoryLocked(ref.key, false);
+        }
+    }
+
+    /// Called with the service mutex held after a real directory read
+    /// confirms its notification watch could not be installed.
+    pub fn degradeNotifications(self: *Service) void {
+        if (!self.notification_degraded) {
+            self.notification_degraded = true;
+            self.notification_retry_ms = nowMs() + 5000;
+            self.bump();
+        }
+    }
+
+    fn resetNotifications(self: *Service) void {
+        if (self.watcher) |*watcher| watcher.deinit();
+        self.watcher = null;
+        self.watched.clearRetainingCapacity();
+        for (self.nodes.items) |*node| node.watch = platform.watch.none;
+        self.notification_reset = false;
+        self.degradeNotifications();
+        self.dirtyAllWatched();
+    }
+
+    pub fn drainNotifications(self: *Service) void {
+        if (!self.notifications_enabled) return;
+        if (self.notification_degraded and nowMs() >= self.notification_retry_ms) {
+            self.notification_degraded = false;
+            self.watcher = self.watcher orelse (platform.watch.Watcher.init() catch blk: {
+                self.degradeNotifications();
+                break :blk null;
+            });
+            // Retry missing registrations through the normal scan path.
+            self.dirtyAllWatched();
+        }
+        if (self.watcher) |watcher| {
+            watcher.drainBounded(self, notification, 4) catch {
+                self.notification_reset = true;
+            };
+            // Do not close the descriptor from inside the drain callback.
+            if (self.notification_reset) self.resetNotifications();
+        }
+    }
+
     pub fn registerOwner(self: *Service) Owner {
         return .{ .service = self };
     }
@@ -420,6 +578,7 @@ pub const Service = struct {
         self.lockAt(@src());
         defer self.unlock();
         const entry = self.paths.get(path) orelse return .{};
+        if (entry.node != no_id and !self.isVisible(entry.node)) return .{};
         if (expected) |key| {
             if (entry.node != no_id and !std.meta.eql(self.nodes.items[entry.node].key, key))
                 return .{};
@@ -440,6 +599,16 @@ pub const Service = struct {
                 .measuring;
             return .{ .bytes = node.total, .status = status };
         }
+        if (self.notification_degraded)
+            return .{ .bytes = node.total, .status = .stale };
+        // Exact/partial status is a publication too. Hold the hub gate
+        // until the result is constructed, with the cache mutex held.
+        if (self.mutation_hub) |hub| {
+            if (!hub.authorize(self.mutation_applied_epoch, path))
+                return .{ .bytes = node.total, .status = if (node.complete) .stale else .measuring };
+            defer hub.unlock();
+            return .{ .bytes = node.total, .status = if (node.unreadable > 0) .partial else .exact };
+        }
         return .{ .bytes = node.total, .status = if (node.unreadable > 0) .partial else .exact };
     }
 
@@ -450,13 +619,15 @@ pub const Service = struct {
         return node.subtree_demand != 0;
     }
 
-    /// The inode index has exactly one entry per live node, including reused slots.
+    /// Count owned slots even if a newer node has superseded their index entry.
     pub fn liveNodeCount(self: *const Service) usize {
-        return self.by_key.count();
+        return self.live_nodes;
     }
 
     pub fn maintainBudget(self: *Service) void {
-        eviction.maintain(self);
+        // Pending slots remain charged, but do not evict unrelated trees
+        // to compensate for storage already scheduled for removal.
+        if (!self.hasPendingRemoval()) eviction.maintain(self);
         path_cache.maintain(self);
     }
 
@@ -464,17 +635,47 @@ pub const Service = struct {
     pub fn busy(self: *Service) bool {
         self.lockAt(@src());
         defer self.unlock();
-        if (self.working > 0) return true;
+        if (self.working > 0 or self.hasPendingRemoval()) return true;
         return resolution.hasReady(self) or self.queued_count > 0;
     }
 
     // ---- the tree ----
 
+    /// Logical visibility is independent of physical slot ownership.
+    pub fn isVisible(self: *const Service, id: Id) bool {
+        if (!self.nodes.items[id].live) return false;
+        if (self.retired_roots == 0) return true;
+        var current = id;
+        while (current != no_id) {
+            const node = &self.nodes.items[current];
+            if (node.retired_root) return false;
+            current = node.parent;
+        }
+        return true;
+    }
+
+    pub fn retireRoot(self: *Service, id: Id) void {
+        const node = &self.nodes.items[id];
+        std.debug.assert(node.live and node.parent == no_id);
+        if (node.retired_root) return;
+        node.retired_root = true;
+        self.retired_roots += 1;
+    }
+
+    pub fn findNode(self: *const Service, key: Key) ?Id {
+        const id = self.by_key.get(key) orelse return null;
+        std.debug.assert(self.nodes.items[id].live);
+        return if (self.isVisible(id)) id else null;
+    }
+
     pub fn liveId(self: *Service, ref: Ref) ?Id {
-        if (ref.id < self.nodes.items.len and self.nodes.items[ref.id].gen == ref.gen) return ref.id;
+        if (ref.id < self.nodes.items.len) {
+            const node = &self.nodes.items[ref.id];
+            if (node.live and node.gen == ref.gen and self.isVisible(ref.id)) return ref.id;
+        }
         // A worker can finish after compaction moved its node. The inode
         // index finds its new slot and the generation rejects reincarnation.
-        const id = self.by_key.get(ref.key) orelse return null;
+        const id = self.findNode(ref.key) orelse return null;
         return if (self.nodes.items[id].gen == ref.gen) id else null;
     }
 
@@ -518,6 +719,7 @@ pub const Service = struct {
         self.next_node_generation += 1;
         node.* = .{ .gen = self.next_node_generation, .live = true, .key = key, .name = owned, .level = level, .self_pending = true, .pending = 1 };
         self.by_key.putAssumeCapacity(key, id);
+        self.live_nodes += 1;
         return id;
     }
 
@@ -567,57 +769,182 @@ pub const Service = struct {
         const parent = node.parent;
         if (parent == no_id) return;
         node.recency = self.nodes.items[eviction.rootOf(self, parent)].recency;
-        const siblings = &self.nodes.items[parent].children;
-        const index = node.child_index;
-        std.debug.assert(siblings.items[index] == child);
-        _ = siblings.swapRemove(index);
-        if (index < siblings.items.len) self.nodes.items[siblings.items[index]].child_index = index;
+        self.unlinkChild(parent, child);
         reclaim.childrenRemoved(self, parent);
-        node.parent = no_id;
         self.propagate(parent, -node.total, -@as(i64, node.pending), -@as(i64, node.unreadable));
         demand.adjustAncestors(self, parent, node.subtree_demand, 0);
         eviction.syncRoot(self, child);
     }
 
-    pub const Removal = enum { removed, evicted };
-
-    /// Frees a detached subtree. A worker reading one of its directories
-    /// finds the node gone (its generation changed) and drops the result.
-    pub fn freeSubtree(self: *Service, root: Id, reason: Removal) void {
-        std.debug.assert(self.nodes.items[root].parent == no_id);
-        eviction.remove(self, root);
-        var id = root;
-        while (id != no_id) {
-            const node = &self.nodes.items[id];
-            // Consume each child link on the way down, then free the node
-            // and follow its parent link once all its children are gone.
-            if (node.children.pop()) |child| {
-                id = child;
-                continue;
-            }
-            const parent = node.parent;
-            self.freeOne(id, reason);
-            id = parent;
-        }
+    /// Change only the child links. The caller must account for the subtree
+    /// and either register or reclaim the detached root before unlocking.
+    pub fn unlinkChild(self: *Service, parent: Id, child: Id) void {
+        const node = &self.nodes.items[child];
+        std.debug.assert(node.parent == parent);
+        const siblings = &self.nodes.items[parent].children;
+        const index = node.child_index;
+        std.debug.assert(siblings.items[index] == child);
+        _ = siblings.swapRemove(index);
+        if (index < siblings.items.len) self.nodes.items[siblings.items[index]].child_index = index;
+        node.parent = no_id;
     }
 
-    fn freeOne(self: *Service, id: Id, reason: Removal) void {
+    pub const Removal = enum { removed, evicted };
+
+    /// The service mutex must stay held from initialization through the last
+    /// step. Unvisited nodes still have reachable identities and bindings.
+    pub const ReclaimCursor = struct {
+        node: Id,
+        reason: Removal,
+
+        pub fn init(svc: *Service, root: Id, reason: Removal) ReclaimCursor {
+            std.debug.assert(svc.nodes.items[root].parent == no_id);
+            eviction.remove(svc, root);
+            svc.retireRoot(root);
+            svc.reclaim_cursors += 1;
+            return .{ .node = root, .reason = reason };
+        }
+
+        /// Charge descents, individual path bindings and slot retirements.
+        pub fn advance(self: *ReclaimCursor, svc: *Service, budget: usize) bool {
+            if (self.node == no_id) return true;
+            var remaining = budget;
+            while (remaining != 0 and self.node != no_id) : (remaining -= 1) {
+                const id = self.node;
+                const node = &svc.nodes.items[id];
+                if (node.children.pop()) |child| {
+                    self.node = child;
+                } else if (node.paths != null) {
+                    demand.invalidateOne(svc, id, self.reason);
+                } else {
+                    self.node = node.parent;
+                    svc.freeOne(id);
+                }
+            }
+            if (self.node == no_id) {
+                std.debug.assert(svc.reclaim_cursors != 0);
+                svc.reclaim_cursors -= 1;
+                return true;
+            }
+            return false;
+        }
+    };
+
+    /// Transfer a detached root to service ownership without allocation.
+    pub fn queueRemoved(self: *Service, root: Id) void {
+        self.retireRoot(root);
+        self.nodes.items[root].child_index = @intCast(self.pending_removed);
+        self.pending_removed = root;
+    }
+
+    pub fn hasPendingRemoval(self: *const Service) bool {
+        return self.pending_removed != no_id or self.pending_cursor != null;
+    }
+
+    /// Process at most one cursor slice. Physical slots remain charged to
+    /// live_nodes until they are actually freed.
+    pub const removal_slice_budget: usize = 256;
+
+    pub fn advanceRemoved(self: *Service, budget: usize) bool {
+        if (self.pending_cursor == null) {
+            if (self.pending_removed == no_id) return true;
+            const root = self.pending_removed;
+            self.pending_removed = @intCast(self.nodes.items[root].child_index);
+            self.pending_cursor = ReclaimCursor.init(self, root, .removed);
+        }
+        if (self.pending_cursor) |*cursor| {
+            if (cursor.advance(self, budget)) self.pending_cursor = null;
+        }
+        return !self.hasPendingRemoval();
+    }
+
+    pub fn freeSubtree(self: *Service, root: Id, reason: Removal) void {
+        var cursor = ReclaimCursor.init(self, root, reason);
+        while (!cursor.advance(self, std.math.maxInt(usize))) {}
+    }
+
+    fn freeOne(self: *Service, id: Id) void {
         const node = &self.nodes.items[id];
         if (!node.live) return;
+        self.forgetWatch(id);
         self.unqueue(id);
         reclaim.unlinkChildren(self, id);
-        demand.invalidate(self, id, reason);
-        _ = self.by_key.remove(node.key);
+        std.debug.assert(node.paths == null);
+        if (self.by_key.getEntry(node.key)) |entry| {
+            if (entry.value_ptr.* == id) self.by_key.removeByPtr(entry.key_ptr);
+        }
         self.allocator.free(node.name);
         node.children.deinit(self.allocator);
+        if (node.retired_root) self.retired_roots -= 1;
         node.* = .{ .parent = self.free_head };
         self.free_head = id;
+        self.live_nodes -= 1;
     }
 
     pub const unqueue = schedule.unqueue;
     pub const enqueue = schedule.enqueue;
     const markSubtree = schedule.markSubtree;
     pub const retryScan = schedule.retryScan;
+
+    /// Mark a cached directory (or its cached subtree) dirty by identity.
+    /// No path resolution or filesystem access is performed here.
+    pub fn invalidateDirectory(self: *Service, key: Key, recursive: bool) void {
+        self.lockAt(@src());
+        defer self.unlock();
+        self.invalidateDirectoryLocked(key, recursive);
+    }
+
+    fn invalidateDirectoryLocked(self: *Service, key: Key, recursive: bool) void {
+        const root = self.findNode(key) orelse return;
+        var id = root;
+        while (id != no_id) : (id = schedule.next(self, root, id, true)) {
+            const node = &self.nodes.items[id];
+            node.mutation_revision += 1;
+            if (!node.self_pending) {
+                node.self_pending = true;
+                self.propagate(id, 0, 1, 0);
+            }
+            if (!node.scanning and !node.waiting_for_parent) self.enqueue(id, node.level);
+            if (!recursive) break;
+        }
+        self.bump();
+    }
+
+    pub const DirtyDirectory = struct { key: Key, recursive: bool = false };
+
+    /// Apply related content and path changes as one cache transaction.
+    /// Callers include both parents and any moved/removed subtree identity.
+    pub fn invalidateMutation(self: *Service, directories: []const DirtyDirectory, scopes: []const []const u8) void {
+        self.lockAt(@src());
+        defer self.unlock();
+        for (directories) |dir| self.invalidateDirectoryLocked(dir.key, dir.recursive);
+        for (scopes) |scope| resolution.invalidateScopeLocked(self, scope);
+    }
+
+    /// Acknowledge a mutation only after its cache delivery has been applied.
+    /// The hub advances the watermark only when every token's delivery is done.
+    pub fn mutationDeliveryComplete(self: *Service, token: @import("mutation_hub.zig").Hub.Token) !void {
+        self.lockAt(@src());
+        defer self.unlock();
+        const hub = self.mutation_hub orelse return error.NoMutationHub;
+        if (try hub.completeDelivery(token)) |epoch| {
+            self.mutation_applied_epoch = epoch;
+            self.bump();
+        }
+    }
+
+    /// Called under the mutex before interpreting any scan outcome.
+    /// An obsolete read must not reconcile children or publish errors.
+    pub fn acceptScan(self: *Service, ref: Ref, revision: u64) ?Id {
+        const id = self.liveId(ref) orelse return null;
+        const node = &self.nodes.items[id];
+        if (node.mutation_revision == revision) return id;
+        node.scanning = false;
+        node.rescan = false;
+        if (!node.waiting_for_parent) self.enqueue(id, node.level);
+        self.bump();
+        return null;
+    }
 
     /// The node's path, built from its ancestors' names.
     fn pathOf(self: *Service, id: Id, buf: []u8) ?[:0]const u8 {
@@ -660,10 +987,20 @@ pub const Service = struct {
 
     const Work = union(enum) {
         resolve: Resolution,
-        scan: struct { ref: Ref },
+        scan: struct { ref: Ref, revision: u64, hub_epoch: u64 },
     };
 
-    pub fn take(self: *Service, path_buf: []u8) ?struct { work: Work, path: ?[:0]const u8 } {
+    pub const TakenWork = struct { work: Work, path: ?[:0]const u8 };
+
+    pub fn take(self: *Service, path_buf: []u8) ?TakenWork {
+        var exhausted = false;
+        return self.takeBudgeted(path_buf, std.math.maxInt(usize), &exhausted);
+    }
+
+    /// Null with exhausted set means retry after releasing the service mutex.
+    pub fn takeBudgeted(self: *Service, path_buf: []u8, budget: usize, exhausted: *bool) ?TakenWork {
+        exhausted.* = false;
+        var remaining = budget;
         while (!self.stop) {
             if (!self.prefer_scan) if (resolution.take(self)) |job| {
                 self.prefer_scan = true;
@@ -671,18 +1008,28 @@ pub const Service = struct {
             };
             for (&self.queues) |*queue| {
                 while (queue.first != no_id) {
+                    if (remaining == 0) {
+                        exhausted.* = true;
+                        return null;
+                    }
+                    remaining -= 1;
                     const id = queue.first;
                     const node = &self.nodes.items[id];
                     const ref = self.refOf(id);
                     self.unqueue(id);
-                    if (node.scanning or !node.self_pending) continue;
+                    if (!self.isVisible(id) or node.scanning or !node.self_pending) continue;
                     const path = self.pathOf(id, path_buf) orelse {
                         self.failScan(id);
                         continue;
                     };
                     node.scanning = true;
                     self.prefer_scan = false;
-                    return .{ .work = .{ .scan = .{ .ref = ref } }, .path = path };
+                    const hub_epoch = if (self.mutation_hub != null) self.mutation_applied_epoch else 0;
+                    return .{ .work = .{ .scan = .{
+                        .ref = ref,
+                        .revision = node.mutation_revision,
+                        .hub_epoch = hub_epoch,
+                    } }, .path = path };
                 }
             }
             // No eligible scan remains. Allow resolution to proceed

@@ -237,6 +237,9 @@ pub fn buildTree(cc: *ControlCenter) void {
                 tearing_card.justify = .space_between;
                 tearing_card.@"align" = .center;
                 cc.append(tearing_card);
+                var graphics = card(&cc.display.rendering.children);
+                graphics.name = "rendering_backend";
+                cc.append(graphics);
                 cc.append(.{ .name = "power_settings_link", .kind = .{ .button = .{ .label = i18n.tr("Power and lid settings"), .owner = cc, .id = @backingInt(Page.power), .on_click = pageClicked } }, .height = .{ .fixed = 36 } });
             },
             .audio => {

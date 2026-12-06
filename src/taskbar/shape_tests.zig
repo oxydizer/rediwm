@@ -16,16 +16,7 @@ const TestColor = struct {
     b: f32 = 0,
     a: f32 = 0,
 
-    pub fn over(source: TestColor, destination: TestColor) TestColor {
-        const alpha = source.a + destination.a * (1 - source.a);
-        if (alpha == 0) return .{};
-        return .{
-            .r = (source.r * source.a + destination.r * destination.a * (1 - source.a)) / alpha,
-            .g = (source.g * source.a + destination.g * destination.a * (1 - source.a)) / alpha,
-            .b = (source.b * source.a + destination.b * destination.a * (1 - source.a)) / alpha,
-            .a = alpha,
-        };
-    }
+    pub const over = @import("ui").blend.sourceOver(TestColor);
     pub fn argb(color: TestColor) u32 {
         const q = struct {
             fn channel(v: f32) u32 {

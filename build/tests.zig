@@ -81,6 +81,8 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     // Fake PAM is linked only into unit tests; the compositor always uses libpam.
     ui_tests_module.addCSourceFile(.{ .file = b.path("tests/auth_test.c"), .flags = &.{ "-std=c11", "-DREDIWM_AUTH_EMBEDDED_TEST" } });
     ui_tests_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    support.addVulkan(ui_tests_module, ctx.vulkan);
+    ui_tests_module.addIncludePath(ctx.shader_headers);
     addGlass(b, ui_tests_module, false);
     ui_tests_module.addCSourceFile(.{ .file = b.path("src/gpu_timing.c"), .flags = &.{"-std=c11"} });
     const ui_tests = b.addTest(.{ .root_module = ui_tests_module });
@@ -100,6 +102,10 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_ipc_tests = b.addRunArtifact(ipc_tests);
 
     const test_step = b.step("test", "Run the project unit tests");
+    const shader_check = b.addSystemCommand(&.{"python3"});
+    shader_check.addFileArg(b.path("tools/scene_shaders.py"));
+    shader_check.addArg("verify");
+    test_step.dependOn(&shader_check.step);
     const wlroots_tests = b.addTest(.{ .root_module = wlroots });
     const run_wlroots_tests = b.addRunArtifact(wlroots_tests);
     test_step.dependOn(&run_wlroots_tests.step);
@@ -584,6 +590,8 @@ fn addScenePassTests(ctx: Context) void {
         .name = "scene-pass-tests",
         .root_module = b.createModule(.{ .target = ctx.target, .optimize = ctx.optimize, .link_libc = true }),
     });
+    support.addVulkan(scene_pass_tests.root_module, ctx.vulkan);
+    scene_pass_tests.root_module.addIncludePath(ctx.shader_headers);
     scene_pass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_pass_test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1", "egl", "glesv2", "gbm" }) |lib| {
         scene_pass_tests.root_module.linkSystemLibrary(lib, .{});
@@ -596,6 +604,13 @@ fn addScenePassTests(ctx: Context) void {
     if (b.graph.environ_map.get("WLR_RENDER_DRM_DEVICE")) |device| {
         run_scene_pass_tests.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
         run_hdr_tests.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
+    }
+    if (ctx.vulkan) {
+        const run_vk = b.addRunArtifact(scene_pass_tests);
+        run_vk.addArg("--vulkan");
+        run_vk.setEnvironmentVariable("WLR_RENDERER", "vulkan");
+        if (b.graph.environ_map.get("WLR_RENDER_DRM_DEVICE")) |device| run_vk.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
+        b.step("test-vulkan", "Check Vulkan scene pixels, effects, colour and synchronization").dependOn(&run_vk.step);
     }
     b.step("test-hdr", "Check client colour, HDR10 encoding and YCbCr pixels on a headless GPU").dependOn(&run_hdr_tests.step);
     b.step("test-scene-pass", "Compare the owned GLES2 pass with wlroots on a headless renderer").dependOn(&run_scene_pass_tests.step);

@@ -61,7 +61,6 @@ pub fn closeDialog(self: *App) void {
     if (self.dialog) |open| if (open.service_conflict)
         std.log.info("Files conflict dialog {d} closed", .{open.manager_conflict_id orelse 0});
     self.text_dragging = false;
-    _ = self.dialog_surface.pointerMotion(null);
     self.edit_revision += 1;
     if (self.dialog) |*dlg| {
         dlg.deletion.deinit();
@@ -212,30 +211,20 @@ pub fn propertiesAction(self: *App, action: properties.Action) void {
 fn requestPermission(self: *App, bit: usize) void {
     if (!checkPropertiesAction(self)) return;
     const props = &self.dialog.?.properties.?;
-    if (props.permission_pending) return;
-    const single = [1]properties.PermissionTarget{props.singleTarget()};
-    const grouped = props.selection.len != 0;
-    const selection = if (grouped) self.allocator.alloc(properties.PermissionTarget, props.selection.len) catch {
-        props.message = tr("Could not change permissions");
-        props.permission_failures = null;
+    const targets = (props.preparePermission(bit) catch {
+        props.permissionFailed();
         self.invalidate();
         return;
-    } else null;
-    defer if (selection) |targets| self.allocator.free(targets);
-    if (selection) |targets| for (targets, props.selection) |*target, item| {
-        target.* = item.target;
-    };
-    props.permission_pending = true;
-    props.permission_failures = null;
-    props.message = "";
+    }) orelse return;
+    defer props.allocator.free(targets);
+    const grouped = props.selection.len != 0;
     if (!app_requests.send(self, .{ .change_permissions = .{
-        .targets = if (selection) |targets| targets else &single,
+        .targets = targets,
         .bit = bit,
         .enabled = if (grouped) props.permissionState(bit) != .on else null,
         .fd = if (grouped) null else props.fd,
     } }, .{ .change_permissions = .{ .revision = self.edit_revision } })) {
-        props.permission_pending = false;
-        props.message = tr("Could not change permissions");
+        props.permissionFailed();
     }
     self.invalidate();
 }
@@ -332,7 +321,7 @@ pub fn openWithSearchItem(self: *App, path: []const u8, incarnation: SearchIncar
 }
 
 fn openWithCapturedPaths(self: *App, paths: []const []const u8, archive_paths: bool, targets: ?SearchDialogTargets) bool {
-    const state = open_with.State.init(self.allocator, paths) catch {
+    const state = open_with.State.init(self.allocator, paths, @import("app_kit").settings.formatsLocale()) catch {
         if (targets) |captured| self.allocator.free(captured.incarnations);
         self.setStatusNotice(tr("Could not load applications"), true);
         return false;

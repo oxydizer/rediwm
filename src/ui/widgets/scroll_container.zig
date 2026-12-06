@@ -261,48 +261,16 @@ pub fn stepBars(root: *Widget, now_ms: i64) BarStep {
         },
         .toggle => result.active = toggle.step(root, now_ms),
         .button => |*data| {
-            const global = theme.global;
-            const relief_enabled = global.button_relief != .flat and
-                global.relief_depth > 0 and
-                (global.relief_dark[3] > 0 or global.relief_light[3] > 0);
-            const eligible = data.variant == .secondary and relief_enabled and
-                data.state != .press and data.state != .disabled;
-
-            if (!eligible) {
-                const visible = data.hover_elevation.value(now_ms) != 0 or
-                    data.hover_elevation.to != 0;
-                if (data.hover_elevation.active()) {
-                    data.hover_elevation.cancel(0);
-                    if (visible) {
-                        root.markPaintDirty();
-                        anim.observeNoteChanged();
-                    }
-                }
-            } else {
-                const target: f32 = if (data.state == .hover) 1 else 0;
-                var retargeted = false;
-
-                if (data.hover_elevation.to != target) {
-                    data.hover_elevation.retargetTo(
-                        now_ms,
-                        target,
-                        anim.curveFor(.taskbar_hover),
-                    );
-                    retargeted = true;
-                }
-
-                if (retargeted or data.hover_elevation.active()) {
-                    if (data.hover_elevation.sampleChanged(
-                        now_ms,
-                        anim.rasterAlphaQuantum(),
-                    )) {
-                        root.markPaintDirty();
-                    }
-                    if (!data.hover_elevation.settled(now_ms)) {
-                        result.active = true;
-                    }
-                }
+            const step = @import("../button_interaction.zig").stepElevation(&data.hover_elevation, now_ms, data.variant, .{
+                .pointer = data.state,
+                .selected = data.selected,
+                .focused = @import("../input.zig").isFocused(root),
+            }, theme.global);
+            if (step.changed) {
+                root.markPaintDirty();
+                anim.observeNoteChanged();
             }
+            result.active = step.active;
         },
         else => {},
     }

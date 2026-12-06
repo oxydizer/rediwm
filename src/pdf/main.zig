@@ -3,6 +3,7 @@ const std = @import("std");
 const platform = @import("platform");
 const ClientCursor = @import("ui").client_cursor;
 const Outputs = @import("app_kit").Outputs;
+const BufferPool = @import("app_kit").window_buffer.Pool;
 const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
@@ -57,8 +58,7 @@ pub const Client = struct {
     inside: bool = false,
     configured: bool = false,
     running: bool = true,
-    outstanding: usize = 0,
-    buffers: [2]?*Buffer = @splat(null),
+    buffers: BufferPool = .{ .name = "rediwm-pdf" },
     applied_scale: i32 = 0,
     /// Pending `wl_surface.frame` callback of the last commit. Glow-only
     /// frames wait for it, so they follow the display, not the pointer rate.
@@ -93,7 +93,6 @@ pub const Client = struct {
     pub const keyboardEvent = client_input.keyboardEvent;
     pub const setCursor = client_input.setCursor;
 
-    pub const acquireBuffer = client_render.acquireBuffer;
     pub const render = client_render.render;
     pub const renderTitlebar = client_render.renderTitlebar;
 
@@ -133,74 +132,6 @@ pub const ClipboardSource = struct {
 };
 
 pub fn dataDeviceEvent(_: *wl.DataDevice, _: wl.DataDevice.Event, _: *Client) void {}
-
-pub const Buffer = struct {
-    client: *Client,
-    wl_buffer: *wl.Buffer,
-    image: *c.api.cairo_surface_t,
-    memory: *anyopaque,
-    len: usize,
-    w: i32,
-    h: i32,
-    busy: bool = false,
-    /// What changed on screen since this buffer was last painted, in window
-    /// coordinates (see `ui.repaint`).
-    stale: @import("ui").repaint.Region = .whole,
-
-    pub fn create(client: *Client, w: i32, h: i32) !*Buffer {
-        if (w <= 0 or h <= 0 or w > 16384 or h > 16384) return error.InvalidSize;
-        const len: usize = @intCast(w * h * 4);
-        const fd = c.api.memfd_create("rediwm-pdf", c.api.MFD_CLOEXEC);
-        if (fd < 0) return error.ShmFailed;
-        defer _ = c.api.close(fd);
-
-        if (c.api.ftruncate(fd, @intCast(len)) != 0) return error.ShmFailed;
-        const memory = c.api.mmap(null, len, c.api.PROT_READ | c.api.PROT_WRITE, c.api.MAP_SHARED, fd, 0);
-        if (memory == c.api.MAP_FAILED) return error.ShmFailed;
-        errdefer _ = c.api.munmap(memory, len);
-
-        const pool = try client.shm.?.createPool(fd, @intCast(len));
-        defer pool.destroy();
-
-        const buffer = try pool.createBuffer(0, w, h, w * 4, .argb8888);
-        errdefer buffer.destroy();
-
-        const image = c.api.cairo_image_surface_create_for_data(
-            @ptrCast(memory),
-            c.api.CAIRO_FORMAT_ARGB32,
-            w,
-            h,
-            w * 4,
-        ) orelse return error.CairoFailed;
-        errdefer c.api.cairo_surface_destroy(image);
-        if (c.api.cairo_surface_status(image) != c.api.CAIRO_STATUS_SUCCESS) return error.CairoFailed;
-
-        const self = try a.create(Buffer);
-        self.* = .{
-            .client = client,
-            .wl_buffer = buffer,
-            .image = image,
-            .memory = memory.?,
-            .len = len,
-            .w = w,
-            .h = h,
-        };
-        buffer.setListener(*Buffer, released, self);
-        return self;
-    }
-
-    fn released(_: *wl.Buffer, _: wl.Buffer.Event, self: *Buffer) void {
-        self.busy = false;
-        self.client.outstanding -= 1;
-    }
-
-    pub fn destroy(self: *Buffer) void {
-        self.wl_buffer.destroy();
-        c.api.cairo_surface_destroy(self.image);
-        _ = c.api.munmap(self.memory, self.len);
-        a.destroy(self);
-    }
-};
 
 pub fn run(init: std.process.Init.Minimal) !void {
     platform.process.ignoreBrokenPipes();
@@ -280,9 +211,7 @@ pub fn run(init: std.process.Init.Minimal) !void {
     defer self.compose.deinit();
     defer self.closePrint();
     defer self.app.deinit();
-    defer for (self.buffers) |slot| {
-        if (slot) |buffer| buffer.destroy();
-    };
+    defer self.buffers.deinit();
     defer if (self.frame_callback) |callback| callback.destroy();
 
     const registry = try display.getRegistry();
@@ -294,6 +223,7 @@ pub fn run(init: std.process.Init.Minimal) !void {
     if (self.compositor == null or self.shm == null or self.wm_base == null) {
         return error.MissingWaylandGlobals;
     }
+    self.buffers.shm = self.shm.?;
 
     // Logical output sizes, for the first window size.
     if (self.outputs.manager != null and display.roundtrip() != .SUCCESS) return error.DisplayFailed;

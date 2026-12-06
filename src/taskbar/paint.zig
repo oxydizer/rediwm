@@ -123,7 +123,7 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
 pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_y: i32, logical_width: i32, logical_height: i32, node: *sn.Buffer, retain: ?*?*BarBuffer) void {
     const started = stats.nowNs();
     const scale = bar.wlr_output.scale;
-    const buf = BarBuffer.create(logical_width, logical_height, scale) catch |err| {
+    const buf = BarBuffer.forPart(bar, origin_x, origin_y, logical_width, logical_height) catch |err| {
         log.err("renderPart: could not create taskbar buffer: {}", .{err});
         // What is retained no longer matches the screen.
         if (retain) |slot| if (slot.*) |old| {
@@ -207,7 +207,7 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
             renderer.drawIcon(tray_x + hit / 2 - size / 2, @as(f32, @floatFromInt(bar.box.height)) / 2 - size / 2 - @as(f32, @floatFromInt(origin_y)), size, size, .{ .id = switch (kind) {
                 .wifi => .wifi,
                 .wired => .ethernet,
-                .volume => if (bar.audio_muted) .volume_muted else .volume,
+                .volume => @import("ui").layout.volumeIcon(bar.audio_volume, bar.audio_muted),
                 .power => .power,
                 .desktop_mode => switch (bar.server.world.workspaces.mode) {
                     .classic => .display,

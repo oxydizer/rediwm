@@ -126,6 +126,27 @@ test "parse virtual input actions" {
     }
 }
 
+test "optional output names accept null and at most 256 bytes" {
+    const allocator = std.testing.allocator;
+    const prefix = "{\"version\":1,\"command\":\"get_shell_state\",\"params\":{";
+    inline for (.{ "}}", "\"output\":null}}" }) |suffix| {
+        const request = try protocol.parseRequest(allocator, prefix ++ suffix);
+        try std.testing.expectEqual(null, request.get_shell_state.output);
+    }
+
+    const longest: [256]u8 = @splat('x');
+    inline for (.{ "", &longest }) |name| {
+        const request = try protocol.parseRequest(allocator, prefix ++ "\"output\":\"" ++ name ++ "\"}}");
+        const output = request.get_shell_state.output.?;
+        defer allocator.free(output);
+        try std.testing.expectEqualStrings(name, output);
+    }
+
+    inline for (.{ "false", "\"" ++ longest ++ "x\"" }) |invalid| {
+        try std.testing.expectError(error.InvalidRequest, protocol.parseRequest(allocator, prefix ++ "\"output\":" ++ invalid ++ "}}"));
+    }
+}
+
 test "parse screenshot action" {
     const allocator = std.testing.allocator;
 

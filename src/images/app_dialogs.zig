@@ -213,7 +213,7 @@ pub fn filenameText(self: *const App) shell_ui.Rect {
 
 pub fn drawDialog(self: *App, cr: *c.cairo_t) void {
     if (self.dialog == .trash) {
-        self.deletion.draw(cr, self.w, self.h, self.px, self.py, null);
+        self.deletion.draw(cr, self.w, self.h, null);
         const note = if (self.operation != null) tr("Working…") else self.notice[0..self.notice_len];
         if (note.len > 0) {
             setSource(cr, ui_theme.global.window_fg);

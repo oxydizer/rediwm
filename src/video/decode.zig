@@ -1,13 +1,13 @@
 //! Each decoder is owned by one worker. Flush on a seek, drain on EOF and
 //! keep the last pre-target picture for a seek beyond the last video PTS.
 const c = @import("c_av");
-const p = @import("pipeline.zig");
+const pipeline = @import("pipeline.zig");
 const media = @import("media.zig");
 const hw = @import("hw.zig");
 const Picture = @import("queue.zig").Picture;
 const Converter = @import("audio.zig").Converter;
 
-pub fn run(pipe: *p.Pipeline, kind: p.Kind) void {
+pub fn run(pipe: *pipeline.Pipeline, kind: pipeline.Kind) void {
     var worker: Worker = .{ .pipe = pipe, .kind = kind, .stream = if (kind == .video) pipe.media.video else pipe.audio.? };
     defer c.avcodec_free_context(&worker.codec);
     defer worker.converter.deinit();
@@ -34,14 +34,14 @@ pub fn run(pipe: *p.Pipeline, kind: p.Kind) void {
 }
 
 const Worker = struct {
-    pipe: *p.Pipeline,
-    kind: p.Kind,
+    pipe: *pipeline.Pipeline,
+    kind: pipeline.Kind,
     stream: media.Stream,
     codec: ?*c.AVCodecContext = null,
     hardware: bool = false,
     gen: u64 = 0,
     target: i64 = 0,
-    mode: p.SeekMode = .exact,
+    mode: pipeline.SeekMode = .exact,
     predicted: i64 = 0,
     before: ?Picture = null,
     converter: Converter = .{},
@@ -90,7 +90,7 @@ const Worker = struct {
             pipe.audio_eof = true;
             pipe.output.?.rv_audio_eof();
         }
-        p.signal(pipe.main_fd);
+        pipeline.signal(pipe.main_fd);
     }
 
     fn clearBefore(self: *Worker) void {

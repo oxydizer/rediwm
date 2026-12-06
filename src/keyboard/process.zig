@@ -321,6 +321,13 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
             return;
         }
     }
+    if (keyboard.server.input.open_volume) |popup| {
+        if (state == .pressed) {
+            if (event_keycode < keyboard.popup_consumed.len) keyboard.popup_consumed[event_keycode] = true;
+            popup.key(xkb_state.keyGetOneSym(keycode), wlr_keyboard.getModifiers().shift);
+        }
+        return;
+    }
     if (keyboard.server.input.open_wifi) |popup| {
         if (state == .pressed) {
             if (event_keycode < keyboard.popup_consumed.len) keyboard.popup_consumed[event_keycode] = true;
@@ -593,7 +600,7 @@ fn canToggleStart(keyboard: *Keyboard) bool {
     // Shell surfaces with their own keyboard routing retain ownership.
     // Start itself is deliberately excluded: Super must still toggle it.
     if (input.window_menu.node != null or input.open_power_menu != null or
-        input.open_calendar != null or input.open_battery != null or
+        input.open_volume != null or input.open_calendar != null or input.open_battery != null or
         input.open_wifi != null or input.open_transfers != null) return false;
     if (input.cursor_mode != .passthrough or input.active_buttons != 0 or input.seat.drag != null or input.dock_drag.active()) return false;
     if (input.open_control_center) |cc| {

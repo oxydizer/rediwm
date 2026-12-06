@@ -63,7 +63,7 @@ pub fn renderAppTray(bar: *Taskbar) void {
     if (count == 0 or (bar.app_tray_generation == mgr.generation and !bar.background_dirty)) return;
     const width: i32 = @as(i32, @intCast(count)) * (trayHit() + tray_gap);
     const scale = bar.wlr_output.scale;
-    const buf = BarBuffer.create(width, bar.box.height, scale) catch return;
+    const buf = BarBuffer.forPart(bar, left, 0, width, bar.box.height) catch return;
     defer buf.base.drop();
     @memset(buf.pixels, 0);
     const size: i32 = @min(22, trayHit() - 4);

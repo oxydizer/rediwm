@@ -174,8 +174,8 @@ pub fn launchPreview(self: *App, selected: usize) !void {
         current += 1;
         size += item.path.len + 1;
         if (size > 16 * 1024 * 1024) return error.ListTooLarge;
-        try writePreviewBytes(fd, item.path);
-        try writePreviewBytes(fd, "\x00");
+        try platform.fs.writeAll(fd, item.path);
+        try platform.fs.writeAll(fd, "\x00");
     }
     if (c.lseek(fd, 0, c.SEEK_SET) < 0) return error.SeekFailed;
     try self.launchImageList(fd, index);
@@ -202,18 +202,8 @@ pub fn launchImageList(self: *App, fd: c_int, index: usize) !void {
     };
 }
 
-pub fn writePreviewBytes(fd: c_int, bytes: []const u8) !void {
-    var offset: usize = 0;
-    while (offset < bytes.len) {
-        const wrote = c.write(fd, bytes.ptr + offset, bytes.len - offset);
-        if (wrote < 0 and std.posix.errno(wrote) == .INTR) continue;
-        if (wrote <= 0) return error.WriteFailed;
-        offset += @intCast(wrote);
-    }
-}
-
 pub fn isPdf(path: []const u8) bool {
-    return std.ascii.eqlIgnoreCase(std.fs.path.extension(path), ".pdf");
+    return @import("opening_policy.zig").isPdf(path);
 }
 
 pub fn openFile(self: *App, path: []const u8) bool {
@@ -241,12 +231,12 @@ pub fn openFileWithIncarnation(self: *App, path: []const u8, incarnation: ?@impo
     }
     // Text opens in the bundled editor, as audio plays in the bundled
     // player, unless the user chose another app for its type themselves.
-    if (@import("../editor/formats.zig").opensByDefault(path) and !@import("associations.zig").hasExplicitDefault(path, "rediwm-editor.desktop")) {
+    if (@import("opening_policy.zig").prefersEditor(path)) {
         if (self.editor_path != null) return false;
         self.editor_path = self.allocator.dupeSentinel(u8, path, 0) catch return false;
         return true;
     }
-    const pdf = isPdf(path) and !@import("associations.zig").hasAlternativeDefault(path, "rediwm-pdf.desktop");
+    const pdf = @import("opening_policy.zig").prefersPdf(path);
     if (!pdf) {
         var why: @import("associations.zig").Why = .{};
         @import("associations.zig").launchDefault(path, &why) catch |err| {
@@ -323,8 +313,8 @@ pub fn previewExtracted(self: *App, path: []const u8) !void {
     const fd = c.memfd_create("rediwm-archive-preview", c.MFD_CLOEXEC);
     if (fd < 0) return error.CreateListFailed;
     defer _ = c.close(fd);
-    try writePreviewBytes(fd, path);
-    try writePreviewBytes(fd, "\x00");
+    try platform.fs.writeAll(fd, path);
+    try platform.fs.writeAll(fd, "\x00");
     if (c.lseek(fd, 0, c.SEEK_SET) < 0) return error.SeekFailed;
     try self.launchImageList(fd, 0);
 }

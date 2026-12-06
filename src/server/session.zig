@@ -58,6 +58,7 @@ pub fn deactivateSession(server: *Server) void {
     while (iterator.next()) |out| {
         out.closeStartMenu();
         out.closePowerMenu();
+        if (out.volume_popup) |popup| popup.close();
         out.closeBattery();
         out.closeWifi();
         out.closeTransfers();
@@ -130,6 +131,9 @@ pub fn startDesktopService(server: *Server, step: usize) bool {
                 log.warn("init: could not create notifications manager: {}", .{err});
                 break :blk null;
             };
+            if (server.renderer_fallback) {
+                if (server.notifications) |manager| _ = manager.postNotification("RediWM", 0, "video-display", @import("i18n").tr("Vulkan didn't start"), @import("i18n").tr("OpenGL ES 2.0 is in use."), &.{}, 1, false, true, 6000, "", null) catch {};
+            }
             // Outputs already took their initial battery snapshots before the
             // notification service started. Warn immediately when logging in low.
             var outputs = server.outputs.iterator(.forward);

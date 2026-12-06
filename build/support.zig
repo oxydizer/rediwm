@@ -87,6 +87,13 @@ pub const projection_sources = [_][]const u8{ "src/projection.c", "src/projectio
 /// scene_output.c and its parts (scene_output_internal.h).
 pub const scene_output_sources = [_][]const u8{ "src/scene_output.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_draw.c", "src/scene_output_panorama.c", "src/scene_output_cover_flow.c", "src/scene_output_ribbon.c", "src/scene_output_snapshot.c", "src/scene_output_async.c" };
 
+pub fn addVulkan(module: *std.Build.Module, enabled: bool) void {
+    if (!enabled) return;
+    module.addCMacro("REDIWM_HAS_VULKAN", "1");
+    module.linkSystemLibrary("vulkan", .{});
+    module.addCSourceFiles(.{ .files = &.{ "src/vk/device.c", "src/vk/cache.c", "src/vk/timing.c", "src/vk/pipeline.c", "src/vk/policy.c", "src/vk/image.c", "src/vk/frame.c", "src/vk/texture.c", "src/vk/draw.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+}
+
 pub fn addGlass(build: *std.Build, module: *std.Build.Module, damage_audit: bool) void {
     module.linkSystemLibrary("wlroots-0.20", .{});
     module.linkSystemLibrary("egl", .{});
@@ -96,7 +103,7 @@ pub fn addGlass(build: *std.Build, module: *std.Build.Module, damage_audit: bool
     module.addCSourceFile(.{ .file = build.path("src/node.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addCSourceFiles(.{ .files = &.{ "src/node_surface.c", "src/node_subsurface_tree.c", "src/node_xdg_shell.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addCSourceFile(.{ .file = build.path("src/scene_outputs.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    module.addCSourceFiles(.{ .files = &.{ "src/scene_pass.c", "src/scene_pass_draw.c", "src/scene_pass_backdrop.c", "src/scene_pass_ribbon.c", "src/scene_pass_linear.c", "src/scene_pass_color.c", "src/scene_pass_yuv.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.addCSourceFiles(.{ .files = &.{ "src/scene_pass.c", "src/scene_pass_draw.c", "src/scene_pass_target.c", "src/scene_pass_backdrop.c", "src/scene_pass_ribbon.c", "src/scene_pass_linear.c", "src/scene_pass_color.c", "src/scene_pass_yuv.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addCSourceFiles(.{ .files = &scene_output_sources, .flags = if (damage_audit) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DREDIWM_DAMAGE_AUDIT" } else &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addCSourceFile(.{ .file = build.path("src/scene_damage.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     module.addCSourceFile(.{ .file = build.path("src/ribbon.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
@@ -194,7 +201,7 @@ pub fn addShellUi(build: *std.Build, module: *std.Build.Module) void {
 pub fn addShellIcons(build: *std.Build, module: *std.Build.Module) void {
     module.addAnonymousImport("redi-logo", .{ .root_source_file = build.path("assets/redi-logo.svg") });
     module.addAnonymousImport("rediwm-settings-icon", .{ .root_source_file = build.path("assets/icons/rediwm-settings.png") });
-    inline for (.{ "git-branch", "home", "folder", "terminal", "settings", "keyboard", "edit", "mouse", "touchpad", "trackball", "display", "music", "headphones", "wifi", "ethernet", "globe", "bluetooth", "battery", "notification-bell", "speaker", "speaker-xmark", "power-button", "clock", "cpu", "ram", "lock", "logout", "restart", "eye", "eye-off", "refresh", "cut", "copy", "paste", "trash-outline", "trash", "view-grid", "view-list", "sort", "filter", "zoom-in", "zoom-out", "rotate", "crop", "undo", "save", "fit", "print", "open", "usb-stick", "drive", "eject", "users", "squares", "divide", "shield", "desktop-canvas", "desktop-tiles", "desktop-scroll", "pin", "pin-off", "layers" }) |name| {
+    inline for (.{ "git-branch", "home", "folder", "terminal", "settings", "keyboard", "edit", "mouse", "touchpad", "trackball", "display", "music", "headphones", "wifi", "ethernet", "globe", "bluetooth", "battery", "notification-bell", "speaker", "speaker-zero", "speaker-low", "speaker-medium", "speaker-high", "speaker-xmark", "power-button", "clock", "cpu", "ram", "lock", "logout", "restart", "eye", "eye-off", "refresh", "cut", "copy", "paste", "trash-outline", "trash", "view-grid", "view-list", "sort", "filter", "zoom-in", "zoom-out", "rotate", "crop", "undo", "save", "fit", "print", "open", "usb-stick", "drive", "eject", "users", "squares", "divide", "shield", "desktop-canvas", "desktop-tiles", "desktop-scroll", "pin", "pin-off", "layers" }) |name| {
         module.addAnonymousImport("shell-icon-" ++ name, .{ .root_source_file = build.path("assets/icons/" ++ name ++ ".svg") });
     }
 }

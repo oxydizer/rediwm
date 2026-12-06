@@ -173,6 +173,7 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .switcher_opacity = .{ .float = .{ .min = 0, .max = 1 } },
     .switcher_circle_bg = .boolean,
     .border_radius = .{ .uint = .{ .min = 0, .max = 128 } },
+    .renderer = .enumeration,
     .allow_tearing = .boolean,
     .late_render = .boolean,
     .late_render_margin_ms = .{ .float = .{ .min = 0.5, .max = 8 } },

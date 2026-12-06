@@ -2,7 +2,7 @@
 //! --terminal for manual authentication. Production has no simulated answers.
 const std = @import("std");
 const wl = @import("wayland").server.wl;
-const Agent = @import("polkit/mod.zig").Agent;
+const Agent = @import("polkit/agent.zig").Agent;
 const helper = @import("polkit/helper.zig");
 const Terminal = @import("polkit_test_terminal.zig").Terminal;
 var stop = false;

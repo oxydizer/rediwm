@@ -16,11 +16,14 @@ const icons = @import("../icon_cache.zig");
 const icon_theme = @import("../icon_theme.zig");
 const card = @import("properties_card.zig");
 const dirsize = @import("dirsize.zig");
-const formatSize = @import("app.zig").formatSize;
+const formatSize = @import("ui").value_format.formatSize;
 const Rect = ui.Rect;
 const centeredTextX = @import("ui").paint.centeredTextX;
 
 pub const Action = union(enum) { none, close, open, permission: usize };
+/// The control under the pointer. `permission` is a drawn cell (read, write,
+/// then execute, across owner, group and others), not the Unix bit.
+pub const Target = union(enum) { none, close, open, permission: usize };
 pub const PermissionState = enum { off, on, mixed };
 pub const Identity = struct {
     device: @FieldType(c.struct_stat, "st_dev"),
@@ -41,6 +44,24 @@ pub const PermissionResult = struct {
 // Dialog cells are row-major, while Unix permission bits are grouped by owner.
 fn permissionIndex(cell: usize) usize {
     return (cell % 3) * 3 + cell / 3;
+}
+
+// Tab moves through slots: Close, Open, then the nine cells. A grouped
+// selection skips Open without renumbering the cells.
+fn focusSlot(target: Target) usize {
+    return switch (target) {
+        .none, .close => 0,
+        .open => 1,
+        .permission => |cell| 2 + cell,
+    };
+}
+
+fn targetAtSlot(slot: usize) Target {
+    return switch (slot) {
+        0 => .close,
+        1 => .open,
+        else => .{ .permission = slot - 2 },
+    };
 }
 fn contentShift() f32 {
     return @max(0, @as(f32, @floatFromInt((chrome.Metrics{}).titlebarHeight())) - 49);
@@ -77,6 +98,7 @@ pub const Geometry = struct {
 };
 
 pub const State = struct {
+    buttons: card.Buttons = .{},
     placement: frame.Placement = .{},
     allocator: std.mem.Allocator,
     path: [:0]const u8 = "",
@@ -88,12 +110,13 @@ pub const State = struct {
     group: []const u8 = "",
     selection: []Selected = &.{},
     preview: ?icons.Entry = null,
-    focus: usize = 0, // Close, Open, then the nine permission cells.
+    focus: Target = .close,
     scroll: f32 = 0,
     message: []const u8 = "",
     permission_pending: bool = false,
     permission_failures: ?usize = null,
     permissions_allowed: bool = true,
+    protected_home: bool = false,
     keyboard_focus: bool = false,
     /// A folder's Size and On disk, added up while the dialog is open
     /// (`dirsize.zig`); a file's come from `stat`.
@@ -193,11 +216,62 @@ pub const State = struct {
         };
     }
 
+    /// The host must deep-copy targets before releasing this request.
+    pub fn preparePermission(self: *State, bit: usize) !?[]PermissionTarget {
+        if (bit >= 9 or self.permission_pending or !self.editable()) return null;
+        const targets = try self.allocator.alloc(PermissionTarget, @max(1, self.selection.len));
+        if (self.selection.len == 0) {
+            targets[0] = self.singleTarget();
+        } else {
+            for (targets, self.selection) |*target, item| target.* = item.target;
+        }
+        self.permission_pending = true;
+        self.permission_failures = null;
+        self.message = "";
+        return targets;
+    }
+
+    pub fn permissionFailed(self: *State) void {
+        self.permission_pending = false;
+        self.permission_failures = null;
+        self.message = tr("Could not change permissions");
+    }
+
+    pub fn applyPermissionResults(self: *State, results: []const PermissionResult) void {
+        self.permission_pending = false;
+        if (results.len != @max(1, self.selection.len)) return self.permissionFailed();
+        if (self.selection.len == 0) {
+            const item = results[0];
+            if (item.mode) |mode| self.stat.st_mode = mode;
+            self.message = if (item.failure) |err| permissionError(err) else tr("Permissions updated");
+        } else {
+            var failed: usize = 0;
+            for (self.selection, results) |*selected, item| {
+                selected.mode = item.mode;
+                failed += @intFromBool(item.failure != null);
+            }
+            self.permission_failures = failed;
+        }
+    }
+
     pub fn singleTarget(self: *const State) PermissionTarget {
         return .{ .path = self.path, .identity = Identity.of(self.stat) };
     }
 
     /// Whether the folder's totals are still being added up.
+    /// Queue roots without opening a directory on the UI thread.
+    pub fn startSizes(self: *State, pool: *dirsize.Pool) void {
+        if (self.sizes != null or (self.selection.len == 0 and !self.isDirectory())) return;
+        if (self.selection.len == 0) {
+            self.sizes = pool.startSelection(&.{self.path}) catch null;
+            return;
+        }
+        const paths = self.allocator.alloc([]const u8, self.selection.len) catch return;
+        defer self.allocator.free(paths);
+        for (paths, self.selection) |*path, item| path.* = item.target.path;
+        self.sizes = pool.startSelection(paths) catch null;
+    }
+
     pub fn sizesRunning(self: *const State) bool {
         const job = self.sizes orelse return false;
         return !job.isDone();
@@ -216,6 +290,8 @@ pub const State = struct {
     pub const Totals = struct {
         bytes: i64,
         allocated: i64,
+        files: usize = 0,
+        dirs: usize = 0,
         state: TotalsState,
     };
 
@@ -231,6 +307,8 @@ pub const State = struct {
         return .{
             .bytes = job.bytes.load(.acquire),
             .allocated = job.allocated.load(.acquire),
+            .files = job.files.load(.acquire),
+            .dirs = job.dirs.load(.acquire),
             .state = if (!done) .running else if (job.partial.load(.acquire)) .partial else .exact,
         };
     }
@@ -291,30 +369,37 @@ pub const State = struct {
         return .{ date(self.created, created_buf), date(self.stat.st_mtim.tv_sec, modified_buf), std.fs.path.dirname(self.path) orelse "/", self.owner, self.group };
     }
 
-    pub fn hit(self: *const State, w: i32, h: i32, x: f64, y: f64) usize {
+    pub fn stepButtons(self: *State, now: i64, w: i32, h: i32, x: f64, y: f64) @import("ui").button_interaction.Frame {
+        return self.buttons.step(now, self.geometry(w, h), x, y, contentShift(), self.selection.len == 0, self.keyboard_focus and self.focus == .close, self.keyboard_focus and self.focus == .open);
+    }
+
+    pub fn hit(self: *const State, w: i32, h: i32, x: f64, y: f64) Target {
         const placed = self.geometry(w, h);
         const px: f32 = @floatCast(x - placed.box.x);
         const py: f32 = @floatCast(y - placed.box.y);
-        if (contains(placed.close, px, py)) return 1;
-        if (py < 49 + contentShift() or py >= placed.box.h - 8) return 0;
-        if (self.selection.len == 0 and contains(placed.open, px, py)) return 2;
-        for (0..9) |i| if (contains(placed.permission(i), px, py)) return 3 + i;
-        return 0;
+        if (contains(placed.close, px, py)) return .close;
+        if (py < 49 + contentShift() or py >= placed.box.h - 8) return .none;
+        if (self.selection.len == 0 and contains(placed.open, px, py)) return .open;
+        for (0..9) |cell| if (contains(placed.permission(cell), px, py)) return .{ .permission = cell };
+        return .none;
     }
 
     pub fn click(self: *State, w: i32, h: i32, x: f64, y: f64) Action {
-        const target = self.hit(w, h, x, y);
-        if (target == 0) return .none;
+        switch (self.hit(w, h, x, y)) {
+            .none => return .none,
+            .close => self.focus = .close,
+            .open => self.focus = .open,
+            .permission => |cell| self.focus = .{ .permission = cell },
+        }
         self.keyboard_focus = false;
-        self.focus = target - 1;
         return self.activate();
     }
 
     fn activate(self: *State) Action {
         return switch (self.focus) {
-            0 => .close,
-            1 => if (self.selection.len == 0) .open else .none,
-            else => if (self.editable() and !self.permission_pending) .{ .permission = permissionIndex(self.focus - 2) } else .none,
+            .none, .close => .close,
+            .open => if (self.selection.len == 0) .open else .none,
+            .permission => |cell| if (self.editable() and !self.permission_pending) .{ .permission = permissionIndex(cell) } else .none,
         };
     }
 
@@ -324,13 +409,18 @@ pub const State = struct {
             self.keyboard_focus = true;
             const grouped = self.selection.len != 0;
             const count: usize = @as(usize, if (grouped) 1 else 2) + @as(usize, if (self.editable()) 9 else 0);
-            const current = self.focus - @intFromBool(grouped and self.focus >= 2);
+            const slot = focusSlot(self.focus);
+            const current = slot - @intFromBool(grouped and slot >= 2);
             const next = (current + @as(usize, if (shift or sym == c.XKB_KEY_ISO_Left_Tab) count - 1 else 1)) % count;
-            self.focus = next + @intFromBool(grouped and next >= 1);
-            if (self.focus == 1) self.scroll = 0 else if (self.focus >= 2) {
-                const placed = self.geometry(w, h);
-                const cell = placed.permission(self.focus - 2);
-                self.scroll = std.math.clamp(placed.scroll + @max(0, cell.y + cell.h - (placed.box.h - 12)) + @min(0, cell.y - (52 + contentShift())), 0, fullHeight() - placed.box.h);
+            self.focus = targetAtSlot(next + @intFromBool(grouped and next >= 1));
+            switch (self.focus) {
+                .open => self.scroll = 0,
+                .permission => |cell| {
+                    const placed = self.geometry(w, h);
+                    const box = placed.permission(cell);
+                    self.scroll = std.math.clamp(placed.scroll + @max(0, box.y + box.h - (placed.box.h - 12)) + @min(0, box.y - (52 + contentShift())), 0, fullHeight() - placed.box.h);
+                },
+                .none, .close => {},
             }
         } else if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_space) return self.activate() else if (sym == c.XKB_KEY_Down or sym == c.XKB_KEY_Page_Down) self.wheel(70, w, h) else if (sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Page_Up) self.wheel(-70, w, h);
         return .none;
@@ -341,10 +431,18 @@ pub const State = struct {
     }
 
     pub fn draw(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
-        const placed = self.geometry(w, h);
-        self.scroll = placed.scroll;
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
         @import("ui").cairo.setSource(cr, frame.backdropColor());
         c.cairo_paint(cr);
+        self.drawWindow(cr, w, h, mx, my, cfg, io);
+    }
+
+    pub fn drawWindow(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        const placed = self.geometry(w, h);
+        self.scroll = placed.scroll;
         var layer = ui.Layer.begin(cr, placed.box) orelse return;
         defer layer.finish();
         const renderer = &layer.renderer;
@@ -358,8 +456,8 @@ pub const State = struct {
         const icon = icons.get(cfg, io, "text-x-generic", @intFromFloat(@as(f32, @floatFromInt(metrics.iconSize())) * ui.scaleOf(cr)));
         frame.paintWindowTitle(renderer, layer.local(), tr("Properties"), .view_list, if (icon) |image| .{ .pixels = image.pixels, .width = @intCast(image.size), .height = @intCast(image.size) } else null);
         const hover = self.hit(w, h, mx, my);
-        button.paint(renderer, placed.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .focused = self.keyboard_focus and self.focus == 0, .pointer = if (hover == 1) .hover else .idle });
-        renderer.clip = .{ .x = 12, .y = 49 + contentShift(), .w = placed.box.w - 24, .h = placed.box.h - 59 - contentShift() };
+        button.paint(renderer, placed.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, self.buttons.close.state);
+        renderer.clip = card.bodyClip(placed.box, contentShift());
         const shift = placed.scroll - contentShift();
         const grouped = self.selection.len != 0;
         const preview = if (grouped) null else self.preview orelse icons.get(cfg, io, if (self.isDirectory()) "folder" else "text-x-generic", @intFromFloat(44 * ui.scaleOf(cr)));
@@ -374,11 +472,16 @@ pub const State = struct {
             .name = name,
             .kind = self.description,
         });
-        if (!grouped) card.paintOpen(renderer, placed.box.w, shift, tr("Open"), self.keyboard_focus and self.focus == 1, hover == 2);
+        if (!grouped) card.paintOpen(renderer, placed.open, tr("Open"), self.buttons.open.state);
         var size_buf: [128]u8 = undefined;
         var disk_buf: [64]u8 = undefined;
         const sum = self.totals();
-        const size = sizeText(&size_buf, sum.bytes, sum.state);
+        const size_value = sizeText(&size_buf, sum.bytes, sum.state);
+        var count_buf: [256]u8 = undefined;
+        const size = if ((grouped or self.isDirectory()) and sum.state != .unknown)
+            std.fmt.bufPrint(&count_buf, "{s} · {d} {s}, {d} {s}", .{ size_value, sum.files, tr("Files"), sum.dirs, tr("Folders") }) catch size_value
+        else
+            size_value;
         const on_disk = diskText(&disk_buf, sum.allocated, sum.state);
         var created_buf: [64]u8 = undefined;
         var modified_buf: [64]u8 = undefined;
@@ -409,7 +512,7 @@ pub const State = struct {
                 .checked = state == .on,
                 .mixed = state == .mixed,
                 .mixed_question = true,
-                .focused = (self.keyboard_focus and self.focus == i + 2) or hover == i + 3,
+                .focused = (self.keyboard_focus and std.meta.eql(self.focus, Target{ .permission = i })) or std.meta.eql(hover, Target{ .permission = i }),
                 .disabled = !can_edit or self.permission_pending,
             });
         }
@@ -428,7 +531,7 @@ pub const State = struct {
             return i18n.fmt(buf, tr("Could not change permissions for {failed} of {total} items"), .{ .failed = failed, .total = self.selection.len }) catch tr("Could not change permissions");
         }
         if (self.message.len != 0) return self.message;
-        if (!self.permissions_allowed) return tr("Trash is read-only");
+        if (!self.permissions_allowed) return if (self.protected_home) tr("Permissions cannot be changed for this selection") else tr("Trash is read-only");
         if (can_edit) return "";
         if (self.selection.len != 0) return tr("Permissions cannot be changed for this selection");
         if (self.stat.st_mode & c.S_IFMT == c.S_IFLNK) return tr("Link permissions cannot be changed");
@@ -592,7 +695,7 @@ pub fn togglePathPermission(path: []const u8, index: usize) !c.mode_t {
 }
 
 fn date(timestamp: ?i64, buf: []u8) []const u8 {
-    return @import("app_kit").settings.dateTime(timestamp orelse return tr("Unavailable"), buf);
+    return @import("ui").value_format.dateTime(timestamp orelse return tr("Unavailable"), buf, @import("ui").value_format.time_format);
 }
 
 fn describe(a: std.mem.Allocator, path: [:0]const u8, mode: c.mode_t) ![]const u8 {
@@ -610,4 +713,63 @@ fn describe(a: std.mem.Allocator, path: [:0]const u8, mode: c.mode_t) ![]const u
 
 fn contains(rect: Rect, x: f32, y: f32) bool {
     return x >= rect.x and y >= rect.y and x < rect.x + rect.w and y < rect.y + rect.h;
+}
+
+pub fn permissionError(err: anyerror) []const u8 {
+    return switch (err) {
+        error.NotOwner => tr("Only the owner can change permissions"),
+        error.Symlink => tr("Symbolic link permissions cannot be changed"),
+        error.OpenFailed => tr("Could not open file to change permissions"),
+        error.StatFailed => tr("Could not read file permissions"),
+        error.ChmodFailed => tr("Could not apply permission changes"),
+        else => tr("Could not change permissions"),
+    };
+}
+
+test "protected properties reject permission preparation" {
+    var state: State = .{ .allocator = std.testing.allocator, .permissions_allowed = false, .protected_home = true };
+    try std.testing.expect((try state.preparePermission(0)) == null);
+    try std.testing.expect(!state.permission_pending);
+}
+
+test "permission preparation rejects invalid bits and duplicate requests" {
+    var state: State = .{ .allocator = std.testing.allocator };
+    state.stat.st_uid = c.geteuid();
+    state.stat.st_mode = c.S_IFREG | 0o600;
+    try std.testing.expect((try state.preparePermission(9)) == null);
+    const targets = (try state.preparePermission(0)).?;
+    defer state.allocator.free(targets);
+    try std.testing.expect(state.permission_pending);
+    try std.testing.expect((try state.preparePermission(0)) == null);
+    state.applyPermissionResults(&.{.{ .mode = c.S_IFREG | 0o700, .changed = true }});
+    try std.testing.expect(!state.permission_pending);
+    try std.testing.expectEqual(@as(c.mode_t, c.S_IFREG | 0o700), state.stat.st_mode);
+}
+
+test "malformed permission completion clears pending without changing mode" {
+    var state: State = .{ .allocator = std.testing.allocator, .permission_pending = true };
+    state.stat.st_mode = c.S_IFREG | 0o600;
+    state.applyPermissionResults(&.{});
+    try std.testing.expect(!state.permission_pending);
+    try std.testing.expectEqual(@as(c.mode_t, c.S_IFREG | 0o600), state.stat.st_mode);
+}
+
+test "permission identity mismatch rejects a different inode before chmod" {
+    // Read-only fixture: deliberately mismatch the identity of an open directory.
+    const fd = c.open("/", c.O_PATH | c.O_DIRECTORY | c.O_CLOEXEC);
+    if (fd < 0) return error.OpenFailed;
+    defer _ = c.close(fd);
+    var st: c.struct_stat = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.fstat(fd, &st));
+    var identity = Identity.of(st);
+    identity.inode +%= 1;
+    const result = changePermission(.{ .path = "/", .identity = identity }, fd, 0, true);
+    try std.testing.expectEqual(error.Replaced, result.failure.?);
+    try std.testing.expect(!result.changed);
+}
+
+test "missing permission identity fails closed" {
+    const result = changePermission(.{ .path = "/", .identity = null }, null, 0, true);
+    try std.testing.expectEqual(error.StatFailed, result.failure.?);
+    try std.testing.expect(!result.changed);
 }

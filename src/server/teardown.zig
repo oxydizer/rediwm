@@ -8,6 +8,7 @@ const log = std.log.scoped(.compositor);
 const Server = @import("../Server.zig");
 
 pub fn deinit(server: *Server) void {
+    if (!server.renderer.isGles2()) server.renderer_lost.link.remove();
     @import("../effects/window_move.zig").cancel(server);
     @import("../effects/window_minimize.zig").cancelAll(server);
     if (server.theme_job) |job| job.deinit();
@@ -235,5 +236,12 @@ fn destroyRenderer(server: *Server) void {
     if (server.wallpaper) |image| image.release();
     server.config.deinit();
     server.wl_server.destroy();
+    // The display is gone. Accepted Properties work may still be finishing.
+    // Final shutdown deliberately drains it before the std.Io provider dies.
+    if (server.desktop_properties_reaper) |reaper| {
+        reaper.deinit();
+        std.heap.c_allocator.destroy(reaper);
+        server.desktop_properties_reaper = null;
+    }
     log.info("compositor session teardown complete", .{});
 }
