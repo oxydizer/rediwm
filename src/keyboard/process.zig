@@ -158,6 +158,36 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         }
     }
 
+    // Native media keys are a fallback, not a replacement for configured
+    // shortcuts. Lock/authentication and shortcut capture retain ownership.
+    if (state == .pressed and event_keycode < keyboard.hardware_consumed.len and
+        server.locker == null and !server.input.shortcuts_inhibit.inhibiting() and
+        !@import("../input/text_input.zig").isVirtual(keyboard.device))
+    {
+        const mods = wlr_keyboard.getModifiers();
+        if (!mods.shift and !mods.ctrl and !mods.alt and !mods.logo) {
+            const syms = keyboard.bindingSyms(keycode);
+            var configured = false;
+            for (syms) |sym| {
+                if (server.config.lookupKeybind(mods, sym) != null) {
+                    configured = true;
+                    break;
+                }
+            }
+            if (!configured) {
+                for (syms) |sym| {
+                    const action = mediaAction(sym) orelse continue;
+                    const lifecycle = server.media_lifecycle orelse break;
+                    const client = lifecycle.active() orelse break;
+                    client.command(null, .{ .playback = action }, null, mediaComplete) catch break;
+                    keyboard.stopRepeat();
+                    keyboard.hardware_consumed[event_keycode] = true;
+                    return;
+                }
+            }
+        }
+    }
+
     if (keyboard.server.locker) |lock| {
         if (keyboard.server.virtual_input) |virtual_input| {
             if (keyboard.device == &virtual_input.keyboard.wlr_kbd.base) return;
@@ -706,4 +736,19 @@ pub fn bindingSyms(keyboard: *Keyboard, key: xkb.Keycode) []const xkb.Keysym {
     const device_keyboard = keyboard.device.toKeyboard();
     const state = device_keyboard.xkb_state orelse return &.{};
     return @import("config").keymap.bindingSyms(&keyboard.server.config, state, key, device_keyboard.getModifiers());
+}
+
+fn mediaAction(sym: xkb.Keysym) ?@import("media").Action {
+    return switch (sym) {
+        .XF86AudioPlay => .play_pause,
+        .XF86AudioPause => .pause,
+        .XF86AudioStop => .stop,
+        .XF86AudioNext => .next,
+        .XF86AudioPrev => .previous,
+        else => null,
+    };
+}
+
+fn mediaComplete(_: ?*anyopaque, _: @import("media").Client.CommandResult) void {
+    // No keyboard or server pointer survives asynchronous submission.
 }
