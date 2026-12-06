@@ -706,6 +706,16 @@ fn executeBatch(raw_context: ?*anyopaque, task_value: Task) Completion {
         var anchor_fd = open.anchor_fd;
         if (anchor_fd < 0) {
             opened_anchor = io_discovery.Anchor.open(open.root_path.?) catch null;
+            if (opened_anchor) |*anchor| {
+                // Validate only newly acquired roots. Borrowed anchors and
+                // retained cursors already pin the authorized object.
+                if (task.root_expected_incarnation) |expected| {
+                    if (!io_discovery.descriptorMatchesIncarnation(anchor.fd, expected)) {
+                        anchor.deinit();
+                        opened_anchor = null;
+                    }
+                }
+            }
             if (opened_anchor) |anchor| anchor_fd = anchor.fd;
         }
         const failed: Completion = .{
@@ -822,4 +832,52 @@ test "discovery executor releases retained cursors and anchors" {
         error.UnknownResource,
         executor.releaseResource(cursor_handle),
     );
+}
+
+test "discovery rejects replacement root before reading or adopting an anchor" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    _ = try std.fmt.bufPrint(&temp_buffer, "/tmp/rediwm_discovery_auth_XXXXXX\x00", .{});
+    const temp_ptr = c.mkdtemp(@ptrCast(&temp_buffer)) orelse return error.MkdtempFailed;
+    const temp = std.mem.span(@as([*:0]const u8, @ptrCast(temp_ptr)));
+    defer _ = c.rmdir(@ptrCast(temp_ptr));
+    const root = try std.fmt.allocPrintSentinel(allocator, "{s}/root", .{temp}, 0);
+    defer allocator.free(root);
+    const original = try std.fmt.allocPrintSentinel(allocator, "{s}/original", .{temp}, 0);
+    defer allocator.free(original);
+    try std.testing.expectEqual(@as(c_int, 0), c.mkdir(root, 0o700));
+    defer _ = c.rmdir(root);
+    const observed = io_discovery.inspectStatAt(c.AT_FDCWD, root) orelse return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    try std.testing.expectEqual(@as(c_int, 0), c.rename(root, original));
+    defer _ = c.rmdir(original);
+    try std.testing.expectEqual(@as(c_int, 0), c.mkdir(root, 0o700));
+
+    var ledger = Ledger.init(allocator);
+    defer ledger.deinit();
+    var context: Context = .{ .allocator = allocator, .batch_size = 8, .ledger = &ledger };
+    const cursor_handle = try ledger.register(1, .discovery_cursor, .discovery_worker);
+    const anchor_handle = try ledger.register(1, .discovery_anchor, .discovery_worker);
+    const components = try allocator.alloc([:0]u8, 0);
+    const root_path = try allocator.dupeSentinel(u8, root, 0);
+    const done = executeBatch(&context, .{
+        .token = .{ .job_id = 1, .entry_id = 1, .generation = 1 },
+        .ledger_handle = cursor_handle,
+        .open = .{ .root_id = 1, .root_path = root_path, .anchor_handle = anchor_handle, .components = components },
+        .root_expected_incarnation = expected,
+    });
+    {
+        defer discardCompletion(&context, done);
+        try std.testing.expect(done.failed);
+        try std.testing.expect(done.anchor == null);
+        try std.testing.expect(done.cursor == null);
+        try std.testing.expect(done.batch == null);
+    }
+    try std.testing.expect(ledger.isJobEmpty(1));
 }
