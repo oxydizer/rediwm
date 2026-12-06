@@ -26,6 +26,7 @@ pub const Request = struct {
     /// per source (owned); null for wherever the desktop puts new icons.
     places: ?[]const grid.Cell = null,
     tracked_drop: bool = false,
+    drop_token: u64 = 0,
 
     fn deinit(self: Request) void {
         for (self.sources) |source| a.free(source);
@@ -64,6 +65,7 @@ const Job = struct {
     submit_sent: bool = false,
     ack_deadline_ms: ?i64 = null,
     tracked_drop: bool = false,
+    drop_token: u64 = 0,
     source_count: usize = 0,
     /// Owned source identities in SubmitJob order, independent of grid placement.
     sources: []const []const u8 = &.{},
@@ -162,31 +164,28 @@ pub const Transfers = struct {
         _ = c.pthread_mutex_destroy(&self.mutex);
     }
 
-    fn completeDrop(self: *Transfers, tracked: bool, success: bool) void {
-        if (!tracked) return;
-        self.worker.drop_success.store(success, .release);
-        self.worker.drop_done.store(true, .release);
-        signal(self.worker.wake_main);
+    fn completeDrop(self: *Transfers, token: u64, success: bool) void {
+        self.worker.completeDrop(token, success);
     }
 
     /// Takes ownership of `request`'s strings, also on failure.
     pub fn submit(self: *Transfers, request: Request) void {
         if (request.sources.len == 0) {
-            self.completeDrop(request.tracked_drop, false);
+            self.completeDrop(request.drop_token, false);
             return request.deinit();
         }
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
         if (self.thread == null) {
             self.thread = std.Thread.spawn(.{}, run, .{self}) catch {
-                self.completeDrop(request.tracked_drop, false);
+                self.completeDrop(request.drop_token, false);
                 request.deinit();
                 self.setNoticeLocked("Could not start file operations");
                 return;
             };
         }
         self.queue.append(a, request) catch {
-            self.completeDrop(request.tracked_drop, false);
+            self.completeDrop(request.drop_token, false);
             request.deinit();
             return;
         };
@@ -354,13 +353,13 @@ pub const Transfers = struct {
         const id = self.next_request_id;
         self.next_request_id += 1;
         const line = formatSubmit(a, id, owned) catch {
-            self.completeDrop(owned.tracked_drop, false);
+            self.completeDrop(owned.drop_token, false);
             self.notice("Could not start the file operation", .{});
             return;
         };
         defer a.free(line);
         const sources = dupeSources(owned.sources) catch {
-            self.completeDrop(owned.tracked_drop, false);
+            self.completeDrop(owned.drop_token, false);
             self.notice("Could not track the file operation", .{});
             return;
         };
@@ -369,13 +368,14 @@ pub const Transfers = struct {
             .sources = sources,
             .targets = makeTargets(owned),
             .tracked_drop = owned.tracked_drop,
+            .drop_token = owned.drop_token,
             .source_count = owned.sources.len,
         };
         const name = std.fs.path.basename(owned.sources[0]);
         job.label_len = @min(name.len, job.label_buf.len);
         @memcpy(job.label_buf[0..job.label_len], name[0..job.label_len]);
         self.jobs.append(a, job) catch {
-            self.completeDrop(job.tracked_drop, false);
+            self.completeDrop(job.drop_token, false);
             job.deinit();
             return;
         };
@@ -477,7 +477,7 @@ pub const Transfers = struct {
                     const rejected = self.jobs.orderedRemove(index);
                     defer rejected.deinit();
                     self.notice("Could not change {s}: {s}", .{ rejected.label(), message });
-                    self.completeDrop(rejected.tracked_drop, false);
+                    self.completeDrop(rejected.drop_token, false);
                 },
                 .unknown => self.finishUnobserved(self.jobs.orderedRemove(index)),
             }
@@ -509,7 +509,7 @@ pub const Transfers = struct {
         } else if (!completed and (entry.tracked_drop or !std.mem.eql(u8, state, "cancelled"))) {
             self.notice("Files did not complete the operation on {s}. Some items may have changed.", .{entry.label()});
         }
-        self.completeDrop(entry.tracked_drop, success);
+        self.completeDrop(entry.drop_token, success);
         if (entry.targets.len == 0) return;
         const results = job.get("results") orelse return;
         if (results != .array) return;
@@ -546,7 +546,7 @@ pub const Transfers = struct {
             unknown_outcome_notice
         else
             "The file operation was not submitted to Files."});
-        self.completeDrop(job.tracked_drop, false);
+        self.completeDrop(job.drop_token, false);
     }
 
     /// Files can continue jobs it accepted before the connection closed.
@@ -572,7 +572,7 @@ pub const Transfers = struct {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
         for (self.queue.items) |request| {
-            self.completeDrop(request.tracked_drop, false);
+            self.completeDrop(request.drop_token, false);
             request.deinit();
         }
         self.queue.clearRetainingCapacity();
@@ -762,22 +762,25 @@ test "desktop transfers: each result lands at its own source's cell" {
 test "desktop transfers: fragmented completion survives connection loss" {
     var worker: Worker = undefined;
     worker.wake_main = -1;
-    worker.drop_done = .init(false);
-    worker.drop_success = .init(false);
+    worker.drop_mutex = .{};
+    worker.drop_active_token = 0;
+    worker.drop_completed_token = 0;
+    worker.drop_completed_success = false;
+    worker.drop_next_token = 1;
     var transfers: Transfers = undefined;
     try transfers.init(&worker);
     defer transfers.deinit();
 
-    try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = true, .tracked_drop = true, .sources = try dupeSources(&.{"/d/A"}), .source_count = 1 });
+    try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = true, .tracked_drop = true, .drop_token = worker.beginDrop(), .sources = try dupeSources(&.{"/d/A"}), .source_count = 1 });
     try std.testing.expect(transfers.receiveBytes("{\"version\":1,\"id\":\"r7\",\"result\":"));
-    try std.testing.expect(!worker.drop_done.load(.acquire));
+    try std.testing.expect((worker.drop_completed_token == 0));
     try std.testing.expect(transfers.receiveBytes(
         "{\"job_id\":18}}\n" ++
             "{\"version\":1,\"event\":\"jobs\",\"jobs\":[{\"id\":18,\"state\":\"completed\",\"results\":[{\"source\":\"/d/A\",\"status\":\"done\"}]}]}\n",
     ));
     transfers.lost();
-    try std.testing.expect(worker.drop_done.load(.acquire));
-    try std.testing.expect(worker.drop_success.load(.acquire));
+    try std.testing.expect((worker.drop_completed_token != 0));
+    try std.testing.expect(worker.drop_completed_success);
     var notice_buffer: [256]u8 = undefined;
     try std.testing.expectEqual(@as(usize, 0), transfers.takeNotice(&notice_buffer));
 }
@@ -785,18 +788,21 @@ test "desktop transfers: fragmented completion survives connection loss" {
 test "desktop transfers: disconnect distinguishes incomplete submit from unknown outcome" {
     var worker: Worker = undefined;
     worker.wake_main = -1;
-    worker.drop_done = .init(false);
-    worker.drop_success = .init(false);
+    worker.drop_mutex = .{};
+    worker.drop_active_token = 0;
+    worker.drop_completed_token = 0;
+    worker.drop_completed_success = false;
+    worker.drop_next_token = 1;
     var transfers: Transfers = undefined;
     try transfers.init(&worker);
     defer transfers.deinit();
 
     for ([_]bool{ false, true }) |sent| {
-        worker.drop_done.store(false, .release);
-        try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = sent, .tracked_drop = true });
+        const token = worker.beginDrop();
+        try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = sent, .tracked_drop = true, .drop_token = token });
         transfers.lost();
-        try std.testing.expect(worker.drop_done.load(.acquire));
-        try std.testing.expect(!worker.drop_success.load(.acquire));
+        try std.testing.expect((worker.drop_completed_token != 0));
+        try std.testing.expect(!worker.drop_completed_success);
         try std.testing.expectEqual(@as(usize, 0), transfers.jobs.items.len);
         var notice_buffer: [256]u8 = undefined;
         const len = transfers.takeNotice(&notice_buffer);
@@ -810,22 +816,25 @@ test "desktop transfers: disconnect distinguishes incomplete submit from unknown
 test "desktop transfers: conflicting acknowledgment cannot rebind a job" {
     var worker: Worker = undefined;
     worker.wake_main = -1;
-    worker.drop_done = .init(false);
-    worker.drop_success = .init(false);
+    worker.drop_mutex = .{};
+    worker.drop_active_token = 0;
+    worker.drop_completed_token = 0;
+    worker.drop_completed_success = false;
+    worker.drop_next_token = 1;
     var transfers: Transfers = undefined;
     try transfers.init(&worker);
     defer transfers.deinit();
 
-    try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = true, .tracked_drop = true });
+    try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = true, .tracked_drop = true, .drop_token = worker.beginDrop() });
     const ack = "{\"version\":1,\"id\":\"r7\",\"result\":{\"job_id\":18}}";
     transfers.handleLine(ack);
     transfers.handleLine(ack);
     try std.testing.expectEqual(@as(u64, 18), transfers.jobs.items[0].job_id);
-    try std.testing.expect(!worker.drop_done.load(.acquire));
+    try std.testing.expect((worker.drop_completed_token == 0));
 
     transfers.handleLine("{\"version\":1,\"id\":\"r7\",\"result\":{\"job_id\":19}}");
-    try std.testing.expect(worker.drop_done.load(.acquire));
-    try std.testing.expect(!worker.drop_success.load(.acquire));
+    try std.testing.expect((worker.drop_completed_token != 0));
+    try std.testing.expect(!worker.drop_completed_success);
     try std.testing.expectEqual(@as(usize, 0), transfers.jobs.items.len);
 
     var notice_buffer: [256]u8 = undefined;
@@ -836,22 +845,25 @@ test "desktop transfers: conflicting acknowledgment cannot rebind a job" {
 test "desktop transfers: acknowledgment timeout retires only the expired request" {
     var worker: Worker = undefined;
     worker.wake_main = -1;
-    worker.drop_done = .init(false);
-    worker.drop_success = .init(false);
+    worker.drop_mutex = .{};
+    worker.drop_active_token = 0;
+    worker.drop_completed_token = 0;
+    worker.drop_completed_success = false;
+    worker.drop_next_token = 1;
     var transfers: Transfers = undefined;
     try transfers.init(&worker);
     defer transfers.deinit();
 
-    try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = true, .tracked_drop = true, .ack_deadline_ms = 100 });
+    try transfers.jobs.append(a, .{ .request_id = 7, .submit_sent = true, .tracked_drop = true, .drop_token = worker.beginDrop(), .ack_deadline_ms = 100 });
     try transfers.jobs.append(a, .{ .request_id = 8, .submit_sent = true, .ack_deadline_ms = 110 });
     transfers.handleLine("{\"version\":1,\"id\":\"r8\",\"result\":{\"job_id\":18}}");
 
     try std.testing.expectEqual(@as(c_int, 1), transfers.pollTimeout(99));
     transfers.expireAcknowledgments(99);
-    try std.testing.expect(!worker.drop_done.load(.acquire));
+    try std.testing.expect((worker.drop_completed_token == 0));
     transfers.expireAcknowledgments(100);
-    try std.testing.expect(worker.drop_done.load(.acquire));
-    try std.testing.expect(!worker.drop_success.load(.acquire));
+    try std.testing.expect((worker.drop_completed_token != 0));
+    try std.testing.expect(!worker.drop_completed_success);
 
     transfers.handleLine("{\"version\":1,\"id\":\"r7\",\"result\":{\"job_id\":19}}");
     transfers.expireAcknowledgments(120);
