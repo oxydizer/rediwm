@@ -87,6 +87,8 @@ int rediwm_trash_remove_recover(int files, int staging, const char *name,
  * Closing the staging descriptor releases the process's lock. */
 int rediwm_trash_staging_acquire(int root, int *out);
 int rediwm_trash_staging_require_empty(int staging);
+int rediwm_trash_intent_write(int staging, const char *name);
+int rediwm_trash_intent_clear(int staging, const char *name);
 
 int rediwm_trash_remove_admitted(int root, int files, const char *name,
     const struct rediwm_fs_identity *expected, rediwm_fs_cancel cancel,
@@ -99,9 +101,15 @@ int rediwm_trash_remove_admitted(int root, int files, const char *name,
     int err = rediwm_trash_staging_acquire(root, &staging);
     if (err) return err;
     err = rediwm_trash_staging_require_empty(staging);
-    if (!err)
+    if (!err) err = rediwm_trash_intent_write(staging, name);
+    if (!err) {
+        /* The intent is durable before payload staging. On failure,
+         * retain the record for inspection even when rollback succeeds.
+         * Never infer from a leftover record that deletion is safe. */
         err = rediwm_trash_remove_recover(files, staging, name, expected,
                                           cancel, context, recovery_error, removed);
+        if (!err) err = rediwm_trash_intent_clear(staging, name);
+    }
     if (close(staging) < 0 && !err) err = errno;
     return err;
 }
