@@ -94,3 +94,23 @@ Candidate QA boundaries: immediately after mkdirat and before acquisition; befor
 ### Independent QA coordination
 
 QA accepted the division of responsibilities and proposed test/shared-filesystem-integrity as the continuing independent branch, preserving test/desktop-dnd-integrity as historical evidence. Our workstream retains original Desktop DnD production hardening responsibilities as well as shared architecture. QA owns independent fixtures, negative controls and outcome verification. Reviewed increments will be imported with provenance. Production synchronization adapters await Stage 1 review. Unknown outcomes are not passes. Hooks must not alter authorization, bypass checks, serialize competing operations or conceal residual races. No production implementation changes in this audit increment.
+
+### Destructive execution audit
+
+Source: master baseline 70f38682aa48674b7a9e1c7179e565a2ecfb453f. These are source-confirmed unsafe patterns or limitations; runtime reproduction and complete caller reachability remain pending.
+
+| Source | Decision | Evidence / limitation |
+|---|---|---|
+| ops.zig copyFileContents/copyRecursive | Migrate legacy helpers | Source open follows symlinks; lstat then opendir permits directory substitution. Error cleanup unlinks destination by path or recursively deletes it without retained identity. |
+| ops.zig deleteRecursive/crossDeviceMove/moveItem | Migrate destructive helpers | lstat/opendir and reconstructed child paths can resolve replacements; copy then delete source lacks original authorization binding; cancellation deletes destination by path. No-replace rename protects destination exclusion, not source identity. |
+| io_copy.zig | Retain descriptor continuation and publication | O_EXCL creation, descriptor ownership checks, atomic no-replace publication and exchange, no weaker exchange fallback. Baseline source acquisition checks regular type but not original incarnation (feature branch adds this). Destination parent follows symlinks. Replacement opens current destination on retry; original conflict authorization propagation requires further audit. Check then exchange/unlink is not conditional mutation. Cleanup ignores unlink failure. |
+| io_detach.zig | Retain source version policy; migrate acquisition and mutation | Parent descriptor, no-follow final stat, kind/dev/inode checks; non-directory size/mtime/ctime checks. Directory timestamps excluded because child removal changes them. Parent final-component protection only, no mount evidence, check/unlink race. |
+| io_move.zig | Extend atomic rename boundary | Atomic no-replace for directories and rename-only operations; ordinary file path uses platform renameNoReplace. Source identity binding and platform fallback audit pending. |
+| archive_create.zig | Retain traversal and version checks; fix output ownership | Descriptor-relative node traversal, opened version comparison, symlink stat/readlink/stat checks, own-output exclusion. Source parent opened by path. mkstemp error cleanup unlinks unverified pathname; successful return transfers path only. Need retained output identity and publication/cleanup contract. |
+| io_operation_executor.zig | Migrate legacy staging cleanup | Baseline ArchiveStagingLease.deinit calls ops.deleteRecursive and ignores errors before releasing ledger. Staging feature branch improves containment but still loses obligation on failure (previous audit). |
+
+Production caller evidence: io_operation_executor.zig baseline archive staging disposal calls legacy deleteRecursive; archive creation invokes createTemporaryFormatWithPassphrase. Do not assume all other legacy helpers are reachable from modern transfer operations until call sites are mapped.
+
+Preserve archive_create_tests.zig ZIP contents, symlink semantics, duplicate roots, destination aliases, cancellation/missing source cleanup, escaping/cyclic symlink rejection, encryption and TAR.GZ tests. io_coordinator_transfer_tests.zig contains an existing io_service_tasks.test_gate for suspended preparation and cancellation; inspect before designing new adapters.
+
+Candidate P0 qualification: replace source between validation and detach; replace destination during conflict suspension and before exchange; replace created output before error cleanup; substitute directory between lstat and opendir. Preserve original, replacement and unrelated sentinel separately. Partial mutation and cleanup failure must not be reported as rollback or safe rejection. No production code changed.
