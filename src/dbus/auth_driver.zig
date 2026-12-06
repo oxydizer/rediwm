@@ -221,6 +221,12 @@ test "live socket fragmented auth, readiness and exactly-once ownership" {
         try std.testing.expectEqual(@as(isize, 1), written);
         try loop.dispatch(0);
     }
+    // A readable event advances the state to send_begin. The writable
+    // readiness notification that sends BEGIN arrives on the next dispatch.
+    for (0..4) |_| {
+        if (fixture.completed != 0) break;
+        try loop.dispatch(0);
+    }
     try std.testing.expectEqual(@as(usize, 1), fixture.completed);
     try std.testing.expect(fixture.failure == null);
     try std.testing.expect(fixture.fd >= 0);
@@ -249,13 +255,19 @@ test "live socket fd negotiation and final descriptor ownership" {
     _ = c.read(pair[1], &buf, buf.len);
     try std.testing.expectEqual(@as(isize, ok_reply.len), c.write(pair[1], ok_reply.ptr, ok_reply.len));
     try loop.dispatch(0);
+    // Receiving OK changes readiness from readable to writable. Drain the
+    // next event before checking the nonblocking peer socket.
+    try loop.dispatch(0);
     const n = c.read(pair[1], &buf, buf.len);
+    try std.testing.expect(n > 0);
     try std.testing.expectEqualStrings("NEGOTIATE_UNIX_FD\r\n", buf[0..@intCast(n)]);
     try std.testing.expectEqual(@as(usize, 0), fixture.completed);
     const agreement = "AGREE_UNIX_FD\r\n";
     try std.testing.expectEqual(@as(isize, agreement.len), c.write(pair[1], agreement.ptr, agreement.len));
     try loop.dispatch(0);
+    try loop.dispatch(0);
     const begin_len = c.read(pair[1], &buf, buf.len);
+    try std.testing.expect(begin_len > 0);
     try std.testing.expectEqualStrings("BEGIN\r\n", buf[0..@intCast(begin_len)]);
     try std.testing.expectEqual(@as(usize, 1), fixture.completed);
     try std.testing.expect(fixture.fd >= 0);
