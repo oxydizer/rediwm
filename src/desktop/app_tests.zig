@@ -577,7 +577,7 @@ test "desktop group preview and Trash membership exclude built-ins and removed e
 
 test "new file preview uses the snapshot raster and disappears on cancel" {
     const size = 56;
-    var pixels = [_]u32{0xff2779c0} ** (size * size);
+    const pixels: [size * size]u32 = @splat(0xff2779c0);
     var app = App{
         .worker = undefined,
         .geometry = .{ .w = 320, .h = 240 },
