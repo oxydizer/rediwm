@@ -305,3 +305,29 @@ test "TreeIndex derives caller-owned relative paths from parent IDs" {
     try std.testing.expectEqualStrings("source/nested/file.bin", file_path);
     try std.testing.expectError(error.UnknownEntry, tree.relativePath(allocator, 999));
 }
+
+// Report the actual compiler layout, including optional tags and padding.
+test "authorization tree entry memory overhead" {
+    const LegacyEntry = struct {
+        id: EntryId,
+        parent_id: ?EntryId,
+        name: []u8,
+        kind: EntryKind,
+        metadata: Metadata,
+        children: std.ArrayList(EntryId),
+        discovery: DiscoveryState,
+        symlink_target: ?[]u8,
+        subtree_completed_bytes: u64,
+        subtree_total_bytes: u64,
+        subtree_arrived: u64,
+    };
+    const before = @sizeOf(LegacyEntry);
+    const after = @sizeOf(Entry);
+    const delta = after - before;
+    std.debug.print("\nAUTH_LAYOUT entry_before={d} entry_after={d} delta={d} identity={d} optional_identity={d} extra_100k_slots={d} extra_1m_slots={d}\n", .{
+        before, after, delta,
+        @sizeOf(@import("app_model.zig").SearchIncarnation),
+        @sizeOf(?@import("app_model.zig").SearchIncarnation),
+        delta * 100_000, delta * 1_000_000,
+    });
+}
