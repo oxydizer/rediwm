@@ -416,3 +416,26 @@ test "sizetree request detaches retired binding before changing demand" {
     try equal(@as(?Id, replacement), svc.findNode(key(1)));
     try equal(@as(usize, 1), svc.nodes.items[replacement].subtree_demand);
 }
+
+test "sizetree reclaim charges each path binding against slice budget" {
+    const svc = try Service.create(std.testing.allocator, 0, auto);
+    defer svc.destroy();
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    const root = try bind(svc, &owner, "/alias0", 1);
+    for (1..8) |i| {
+        var buf: [32]u8 = undefined;
+        const path = try std.fmt.bufPrint(&buf, "/alias{d}", .{i});
+        try equal(root, try bind(svc, &owner, path, 1));
+    }
+    var cursor = Service.ReclaimCursor.init(svc, root, .removed);
+    for (0..8) |_| {
+        const entry = svc.nodes.items[root].paths.?;
+        try expect(!cursor.advance(svc, 1));
+        try equal(tree.no_id, entry.node);
+        try equal(@as(usize, 1), svc.liveNodeCount());
+    }
+    try expect(svc.nodes.items[root].paths == null);
+    try expect(cursor.advance(svc, 1));
+    try equal(@as(usize, 0), svc.liveNodeCount());
+}

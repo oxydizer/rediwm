@@ -673,8 +673,7 @@ pub const Service = struct {
             return .{ .node = root, .reason = reason };
         }
 
-        /// Charge both descents and retirements, so a deep chain cannot use
-        /// the whole turn reaching its first leaf.
+        /// Charge descents, individual path bindings and slot retirements.
         pub fn advance(self: *ReclaimCursor, svc: *Service, budget: usize) bool {
             if (self.node == no_id) return true;
             var remaining = budget;
@@ -683,9 +682,11 @@ pub const Service = struct {
                 const node = &svc.nodes.items[id];
                 if (node.children.pop()) |child| {
                     self.node = child;
+                } else if (node.paths != null) {
+                    demand.invalidateOne(svc, id, self.reason);
                 } else {
                     self.node = node.parent;
-                    svc.freeOne(id, self.reason);
+                    svc.freeOne(id);
                 }
             }
             if (self.node == no_id) {
@@ -702,12 +703,12 @@ pub const Service = struct {
         while (!cursor.advance(self, std.math.maxInt(usize))) {}
     }
 
-    fn freeOne(self: *Service, id: Id, reason: Removal) void {
+    fn freeOne(self: *Service, id: Id) void {
         const node = &self.nodes.items[id];
         if (!node.live) return;
         self.unqueue(id);
         reclaim.unlinkChildren(self, id);
-        demand.invalidate(self, id, reason);
+        std.debug.assert(node.paths == null);
         if (self.by_key.getEntry(node.key)) |entry| {
             if (entry.value_ptr.* == id) self.by_key.removeByPtr(entry.key_ptr);
         }

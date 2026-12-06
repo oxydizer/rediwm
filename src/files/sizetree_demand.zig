@@ -414,8 +414,8 @@ pub fn unbind(entry: *Entry, svc: *Service) void {
 
 /// Used while freeing a detached subtree. Its aggregate has already been
 /// removed from surviving ancestors, and its nodes are about to be reset.
-pub fn invalidate(svc: *Service, id: Id, reason: Service.Removal) void {
-    while (svc.nodes.items[id].paths) |entry| {
+pub fn invalidateOne(svc: *Service, id: Id, reason: Service.Removal) void {
+    if (svc.nodes.items[id].paths) |entry| {
         std.debug.assert(reason != .evicted or pathLevel(entry) == null);
         svc.cancelResolution(entry);
         unbind(entry, svc);
