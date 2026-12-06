@@ -701,3 +701,70 @@ test "sizetree notifications update both measured folders after file move" {
     try waitForLiveSize(svc, &owner, left, 0);
     try waitForLiveSize(svc, &owner, right, 5);
 }
+
+test "sizetree missing path watch is not a notification outage" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", a);
+    defer a.free(root);
+    const missing = try std.fs.path.join(a, &.{ root, "renamed-away" });
+    defer a.free(missing);
+    const svc = try Service.create(a, 0, auto);
+    defer svc.destroy();
+    svc.enableNotifications();
+    if (svc.watcher == null) return error.SkipZigTest;
+    const id = try svc.newNode(key(99111), missing, .background);
+    try expect(!svc.watchDirectory(svc.refOf(id), missing));
+    try expect(!svc.notification_degraded);
+    try expectEqualNone(svc.nodes.items[id].watch);
+}
+
+fn expectEqualNone(watch: i32) !void {
+    try equal(@as(i32, -1), watch);
+}
+
+test "sizetree recovers notification coverage after overflow reset and broken stream" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "file", .data = "a" });
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", a);
+    defer a.free(root);
+    const svc = try Service.create(a, 2, auto);
+    defer svc.destroy();
+    svc.enableNotifications();
+    if (svc.watcher == null) return error.SkipZigTest;
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    try expect(svc.requestOwned(&owner, root, .visible, .{}));
+    try waitForLiveSize(svc, &owner, root, 1);
+
+    // Inject the reset requested by an overflow notification.
+    {
+        svc.lock();
+        defer svc.unlock();
+        svc.notification_reset = true;
+        svc.drainNotifications();
+        try expect(svc.watcher == null);
+        try expect(svc.notification_degraded);
+        svc.notification_retry_ms = tree.nowMs() - 1;
+    }
+    try waitForLiveSize(svc, &owner, root, 1);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "file", .data = "ab" });
+    try waitForLiveSize(svc, &owner, root, 2);
+
+    // Closing the underlying stream simulates a permanently broken fd.
+    {
+        svc.lock();
+        defer svc.unlock();
+        svc.watcher.?.deinit();
+        svc.drainNotifications();
+        try expect(svc.watcher == null);
+        try expect(svc.notification_degraded);
+        svc.notification_retry_ms = tree.nowMs() - 1;
+    }
+    try waitForLiveSize(svc, &owner, root, 2);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "file", .data = "abcd" });
+    try waitForLiveSize(svc, &owner, root, 4);
+}
