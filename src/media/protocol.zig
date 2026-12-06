@@ -298,3 +298,71 @@ test "GetAll decodes a complete snapshot with fail-closed defaults" {
     try std.testing.expect(!snapshot.eligible(.next));
     try std.testing.expect(!snapshot.can_pause);
 }
+
+test "metadata replacement resets position and preserves unrelated capability" {
+    const allocator = std.testing.allocator;
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    try body.string("org.mpris.MediaPlayer2.Player");
+    const props = try body.beginArray(8);
+    try body.alignTo(8);
+    try body.string("Metadata");
+    try body.variant("a{sv}");
+    const metadata = try body.beginArray(8);
+    try body.alignTo(8);
+    try body.string("xesam:title");
+    try body.variant("s");
+    try body.string("new title");
+    try body.alignTo(8);
+    try body.string("xesam:artist");
+    try body.variant("as");
+    const artists = try body.beginArray(4);
+    try body.string("one");
+    try body.string("two");
+    try body.endArray(artists);
+    try body.endArray(metadata);
+    try body.endArray(props);
+    const invalidated = try body.beginArray(4);
+    try body.endArray(invalidated);
+    var encoded = try wire.encode(allocator, .signal, 0, 5, .{
+        .path = "/org/mpris/MediaPlayer2",
+        .interface = "org.freedesktop.DBus.Properties",
+        .member = "PropertiesChanged",
+        .signature = "sa{sv}as",
+    }, &body);
+    defer encoded.deinit();
+    var current: snapshots.Snapshot = .{ .position_us = 100, .can_seek = true };
+    try std.testing.expect(current.metadata.album.set("old album"));
+    try std.testing.expect(current.metadata.track_id.set("/old"));
+    const update = try propertiesChangedSnapshot(try wire.decode(encoded.bytes.items), .{ .token = 1 }, current);
+    try std.testing.expect(update.observed);
+    try std.testing.expect(update.snapshot.can_seek);
+    try std.testing.expect(update.snapshot.position_us == null);
+    try std.testing.expectEqualStrings("", update.snapshot.metadata.album.slice());
+    try std.testing.expectEqualStrings("new title", update.snapshot.metadata.title.slice());
+    try std.testing.expectEqualStrings("one, two", update.snapshot.metadata.artist.slice());
+}
+
+test "complete snapshot decodes position and seek capability" {
+    const allocator = std.testing.allocator;
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    const props = try body.beginArray(8);
+    try body.alignTo(8);
+    try body.string("Position");
+    try body.variant("x");
+    try body.int(i64, 1234);
+    try body.alignTo(8);
+    try body.string("CanSeek");
+    try body.variant("b");
+    try body.boolean(true);
+    try body.endArray(props);
+    var encoded = try wire.encode(allocator, .method_return, 0, 6, .{
+        .reply_serial = 1,
+        .signature = "a{sv}",
+    }, &body);
+    defer encoded.deinit();
+    const update = try getAllSnapshot(try wire.decode(encoded.bytes.items), 1);
+    try std.testing.expectEqual(@as(?i64, 1234), update.snapshot.position_us);
+    try std.testing.expect(update.snapshot.can_seek);
+}
