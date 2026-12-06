@@ -249,7 +249,7 @@ fn birthTimeAt(dir_fd: c_int, name: [*:0]const u8) BirthTime {
     return .{};
 }
 
-fn identityFromStat(stat: c.struct_stat, birthtime: BirthTime = .{}) Identity {
+fn identityFromStat(stat: c.struct_stat, birthtime: BirthTime) Identity {
     return .{
         .device = @intCast(stat.st_dev),
         .inode = @intCast(stat.st_ino),

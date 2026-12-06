@@ -589,7 +589,6 @@ pub const Engine = struct {
                 stale.deinit(self.allocator);
                 continue;
             }
-            _ = path;
             if (!self.validation_pool.trySubmit(task)) {
                 index += 1;
                 continue;

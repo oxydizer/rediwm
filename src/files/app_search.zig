@@ -1882,7 +1882,6 @@ test "recursive result admission rolls back both structures on reservation failu
 
 
 test "recursive result candidate string allocation failures leave admission empty" {
-    const Entry = @import("io_discovery.zig").SearchEntry;
     for (0..3) |failure_point| {
         var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
         const allocator = failing.allocator();
