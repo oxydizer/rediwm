@@ -631,8 +631,8 @@ pub const Client = struct {
         }
         const message = result catch return;
         if (!std.mem.eql(u8, message.headers.sender orelse "", entry.destination())) return;
-        const state = protocol.getAll(message, request.token) catch return;
-        if (self.registry.update(request.token, request.revision, state)) self.changed();
+        const state = protocol.getAllSnapshot(message, request.token) catch return;
+        if (self.registry.updateSnapshot(request.token, request.revision, state.player, state.snapshot)) self.changed();
     }
 
     fn snapshotInFlight(self: *const Client, token: u64) bool {
@@ -653,11 +653,11 @@ pub const Client = struct {
         for (self.registry.entries[0..self.registry.count]) |*entry| {
             if (!std.mem.eql(u8, sender, entry.destination())) continue;
             const token = entry.state.token;
-            const update = try protocol.propertiesChanged(message, entry.state);
+            const update = try protocol.propertiesChangedSnapshot(message, entry.state, entry.snapshot);
             if (!update.observed) continue;
-            const state_changed = !std.meta.eql(entry.state, update.player);
+            const state_changed = !std.meta.eql(entry.state, update.player) or !std.meta.eql(entry.snapshot, update.snapshot);
             if (state_changed or self.snapshotInFlight(token)) {
-                if (self.registry.update(token, entry.revision, update.player) and state_changed) changed_any = true;
+                if (self.registry.updateSnapshot(token, entry.revision, update.player, update.snapshot) and state_changed) changed_any = true;
             }
             if (update.needs_refresh) self.requestSnapshot(token) catch |err| log.warn("MPRIS refresh failed: {}", .{err});
         }
