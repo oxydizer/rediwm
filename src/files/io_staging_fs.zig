@@ -265,4 +265,25 @@ test "signed staging rejects a replaced parent before creating any entries" {
     defer std.testing.allocator.free(stage.path);
     defer stage.root.deinit();
     try stage.root.remove("created");
+
+    // The public pathname now designates a different directory. The worker
+    // must not publish its signed staging inside that replacement.
+    var saved_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const saved = try std.fmt.bufPrintSentinel(
+        &saved_buffer, "{s}-saved", .{std.mem.span(parent)}, 0,
+    );
+    try std.testing.expectEqual(@as(c_int, 0),
+        c.renameat(c.AT_FDCWD, parent, c.AT_FDCWD, saved));
+    var replacement_created = false;
+    defer {
+        if (replacement_created) _ = c.rmdir(parent);
+        _ = c.renameat(c.AT_FDCWD, saved, c.AT_FDCWD, parent);
+    }
+    try std.testing.expectEqual(@as(c_int, 0), c.mkdir(parent, @as(c_uint, 0o700)));
+    replacement_created = true;
+    try std.testing.expectError(
+        error.StagingParentChanged,
+        createNamedPinned(std.testing.allocator, std.mem.span(parent), "replaced", identity),
+    );
+    try std.testing.expect(c.openat(parent_fd, "replaced", directory_flags) < 0);
 }
