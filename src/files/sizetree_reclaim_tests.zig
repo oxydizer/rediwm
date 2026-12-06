@@ -498,3 +498,63 @@ test "sizetree service shutdown drains queued and active retirement" {
     try expect(svc.pending_cursor != null);
     try equal(first, svc.pending_removed);
 }
+
+
+// Seed retirement while workers are excluded by the mutex. Once released,
+// the real worker loop must drain it without a scan or resolution request.
+test "sizetree workers drain pending retirement and preserve replacement identity" {
+    const svc = try Service.create(std.testing.allocator, 2, auto);
+    defer svc.destroy();
+    const replacement_ref = blk: {
+        svc.lock();
+        defer svc.unlock();
+        const root = try svc.newNode(key(1), "/old", .background);
+        for (2..8192) |ino| {
+            const member = try svc.newNode(key(ino), "member", .background);
+            try svc.attach(root, member);
+        }
+        const stale = svc.refOf(root);
+        svc.queueRemoved(root);
+        try expect(!svc.advanceRemoved(Service.removal_slice_budget));
+        const replacement = try svc.newNode(key(1), "/replacement", .background);
+        try equal(@as(?Id, null), svc.liveId(stale));
+        _ = c.pthread_cond_broadcast(&svc.cond);
+        break :blk svc.refOf(replacement);
+    };
+    const start = tree.nowMs();
+    while (tree.nowMs() - start < 5000) {
+        {
+            svc.lock();
+            defer svc.unlock();
+            const replacement = svc.liveId(replacement_ref) orelse return error.ReplacementLost;
+            try equal(@as(?Id, replacement), svc.findNode(key(1)));
+            if (!svc.hasPendingRemoval()) {
+                try equal(@as(usize, 1), svc.liveNodeCount());
+                try equal(@as(usize, 0), svc.retired_roots);
+                try equal(@as(usize, 0), svc.reclaim_cursors);
+                return;
+            }
+        }
+        const delay: c.struct_timespec = .{ .tv_sec = 0, .tv_nsec = std.time.ns_per_ms };
+        _ = c.nanosleep(&delay, null);
+    }
+    return error.RetirementTimedOut;
+}
+
+test "sizetree shutdown joins workers with pending retirement" {
+    const svc = try Service.create(std.testing.allocator, 2, auto);
+    defer svc.destroy();
+    {
+        svc.lock();
+        defer svc.unlock();
+        const root = try svc.newNode(key(1), "/old", .background);
+        for (2..8192) |ino| {
+            const member = try svc.newNode(key(ino), "member", .background);
+            try svc.attach(root, member);
+        }
+        svc.queueRemoved(root);
+        try expect(!svc.advanceRemoved(Service.removal_slice_budget));
+        _ = c.pthread_cond_broadcast(&svc.cond);
+    }
+    svc.requestStop();
+}
