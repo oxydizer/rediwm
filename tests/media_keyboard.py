@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""End-to-end native media-key delivery through a headless compositor and private MPRIS bus.
+
+No production input policy or D-Bus code is replaced. IPC automation creates a
+wlroots synthetic keyboard; the native media fallback must use its normal path.
+"""
+import os
+from pathlib import Path
+import selectors
+import subprocess
+import sys
+import tempfile
+import time
+
+from ipc_client import IPCClient, spawn_compositor, stop_process
+from media_bus_restart import start_bus, stop
+
+# Linux input-event-codes.h (EV_KEY). The US XKB evdev keymap resolves these
+# to XF86AudioPlay, XF86AudioPause, XF86AudioStop, Next and Prev.
+PLAY_PAUSE = 164
+PAUSE = 201
+STOP = 166
+NEXT = 163
+PREVIOUS = 165
+SHIFT = 42
+
+BASE = """[compositor]
+xwayland = false
+desktop_mode = "tiling"
+[animations]
+enabled = false
+"""
+
+
+class PlayerLog:
+    def __init__(self, process):
+        self.process = process
+        self.pending = b""
+        self.ready = False
+        self.commands = []
+        self.selector = selectors.DefaultSelector()
+        self.selector.register(process.stdout, selectors.EVENT_READ)
+
+    def pump(self, timeout):
+        for _key, _mask in self.selector.select(timeout):
+            data = os.read(self.process.stdout.fileno(), 65536)
+            if not data:
+                raise RuntimeError(f"fixture exited unexpectedly: {self.process.poll()}")
+            self.pending += data
+            while b"\n" in self.pending:
+                raw, self.pending = self.pending.split(b"\n", 1)
+                line = raw.decode("utf-8", errors="replace").strip()
+                if line.startswith("MEDIA: command "):
+                    parts = line.split(" ", 3)
+                    if len(parts) != 4:
+                        raise AssertionError(f"malformed fixture command: {line}")
+                    index = int(parts[2])
+                    if index != len(self.commands) + 1:
+                        raise AssertionError(f"missing/duplicate command index: {line}")
+                    self.commands.append(parts[3])
+                    print(line, flush=True)
+                elif line == "MEDIA: ready":
+                    self.ready = True
+                    print(line, flush=True)
+                elif line:
+                    print(f"fixture: {line}", flush=True)
+
+    def wait_ready(self):
+        deadline = time.monotonic() + 10
+        while not self.ready and time.monotonic() < deadline:
+            self.pump(min(0.2, max(0, deadline - time.monotonic())))
+        if not self.ready:
+            raise TimeoutError("native MPRIS fixture did not acquire its bus name")
+
+    def wait_count(self, count, timeout=5):
+        deadline = time.monotonic() + timeout
+        while len(self.commands) < count and time.monotonic() < deadline:
+            self.pump(min(0.1, max(0, deadline - time.monotonic())))
+        return len(self.commands) == count
+
+    def expect(self, commands, quiet=0.25):
+        self.pump(quiet)
+        assert self.commands == commands, f"expected {commands!r}, got {self.commands!r}"
+
+    def close(self):
+        self.selector.close()
+
+
+class Headless:
+    def __init__(self, root, binary, address, extra_config=""):
+        root.mkdir()
+        self.root = root
+        env = {key: str(root / key) for key in
+               ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME")}
+        env.update(DBUS_SESSION_BUS_ADDRESS=address, XDG_STATE_HOME=str(root / "state"))
+        self.proc, self.log = spawn_compositor(
+            root, binary=binary, config_content=BASE + extra_config,
+            env_extra=env)
+        self.ipc = None
+        try:
+            self.ipc = IPCClient(root, timeout=15).__enter__()
+            self.ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        if self.ipc:
+            self.ipc.close()
+        stop_process(self.proc)
+        self.log.close()
+
+    def dump(self):
+        print((self.root / "compositor.log").read_text()[-10000:], flush=True)
+
+
+def assert_delivery(ipc, log, code, method):
+    previous = len(log.commands)
+    ipc.key_down_up(code)
+    if not log.wait_count(previous + 1):
+        raise AssertionError(f"{method} did not reach MPRIS")
+    assert log.commands[-1] == method, (method, log.commands)
+    log.expect(log.commands.copy(), quiet=0.20)
+
+
+def main():
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: media_keyboard.py /path/to/rediwm /path/to/media-bus-test")
+    with tempfile.TemporaryDirectory(prefix="rediwm-media-key-") as directory:
+        root = Path(directory)
+        address = "unix:path=" + str(root / "bus")
+        daemon = start_bus(address)
+        fixture = None
+        reader = None
+        compositor = None
+        try:
+            env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address,
+                       REDIWM_TEST_MEDIA_FIXTURE="1")
+            fixture = subprocess.Popen([sys.argv[2]], env=env,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            reader = PlayerLog(fixture)
+            reader.wait_ready()
+
+            compositor = Headless(root / "normal", sys.argv[1], address)
+            ipc = compositor.ipc
+            # The lifecycle is asynchronous. First delivery proves it reached
+            # ready; earlier presses cannot be queued while disconnected.
+            for _attempt in range(30):
+                ipc.key_down_up(PLAY_PAUSE)
+                if reader.wait_count(1, timeout=0.25):
+                    break
+            if not reader.wait_count(1, timeout=0):
+                raise AssertionError("compositor did not deliver PlayPause after startup")
+            reader.expect(["PlayPause"])
+            print("PASS: native media key reaches MPRIS", flush=True)
+
+            ipc.key(PLAY_PAUSE, True)
+            assert reader.wait_count(2), "held press did not submit"
+            ipc.key(PLAY_PAUSE, True)
+            reader.expect(["PlayPause", "PlayPause"])
+            ipc.key(PLAY_PAUSE, False)
+            reader.expect(["PlayPause", "PlayPause"])
+            ipc.key_down_up(PLAY_PAUSE)
+            assert reader.wait_count(3), "new gesture did not submit"
+            reader.expect(["PlayPause"] * 3)
+            print("PASS: press, repeated press, release and new gesture", flush=True)
+
+            for code, method in ((PAUSE, "Pause"), (STOP, "Stop"),
+                                 (NEXT, "Next"), (PREVIOUS, "Previous")):
+                assert_delivery(ipc, reader, code, method)
+            print("PASS: exact Pause, Stop, Next and Previous delivery", flush=True)
+
+            ipc.key(SHIFT, True)
+            ipc.key_down_up(PLAY_PAUSE)
+            ipc.key(SHIFT, False)
+            reader.expect(reader.commands.copy())
+            print("PASS: modified media key is not intercepted", flush=True)
+
+            # Holding a media key across a desktop-mode change must not permit
+            # repeat delivery or leak the release to a new input owner.
+            before = len(reader.commands)
+            ipc.key(PLAY_PAUSE, True)
+            assert reader.wait_count(before + 1)
+            ipc.action("set_desktop_mode", {"mode": "canvas", "persist": False})
+            ipc.key(PLAY_PAUSE, True)
+            reader.expect(reader.commands.copy())
+            ipc.key(PLAY_PAUSE, False)
+            reader.expect(reader.commands.copy())
+            ipc.key_down_up(PLAY_PAUSE)
+            assert reader.wait_count(before + 2)
+            reader.expect(reader.commands.copy())
+            print("PASS: media ownership across desktop-mode transition", flush=True)
+
+            compositor.close()
+            compositor = None
+
+            # Verify precedence using an observable action, not merely lack of
+            # MPRIS delivery. The configured shortcut must open Start.
+            compositor = Headless(
+                root / "shortcut", sys.argv[1], address,
+                '[keybinds]\n"XF86AudioPlay" = "toggle_start_menu"\n')
+            ipc = compositor.ipc
+            assert ipc.get_shell_state()["start_menu"] is None
+            previous = reader.commands.copy()
+            ipc.key_down_up(PLAY_PAUSE)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if ipc.get_shell_state()["start_menu"] is not None:
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError("configured XF86AudioPlay shortcut did not open Start")
+            reader.expect(previous)
+            print("PASS: configured shortcut executes instead of MPRIS", flush=True)
+            print("PASS: headless native keyboard/MPRIS integration", flush=True)
+        except BaseException:
+            if compositor:
+                compositor.dump()
+            raise
+        finally:
+            if compositor:
+                compositor.close()
+            if reader:
+                reader.close()
+            stop(fixture)
+            stop(daemon)
+
+
+if __name__ == "__main__":
+    main()
