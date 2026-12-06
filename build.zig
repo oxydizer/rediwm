@@ -82,6 +82,12 @@ pub fn build(b: *std.Build) void {
     const memory_mod = b.createModule(.{ .root_source_file = b.path("src/memory/allocator.zig"), .target = target, .optimize = optimize });
     // The OS-specific parts (children, file watching, own path): std only.
     const platform_mod = b.createModule(.{ .root_source_file = b.path("src/platform/mod.zig"), .target = target, .optimize = optimize });
+    if (target.result.os.tag == .linux) {
+        platform_mod.link_libc = true;
+        inline for (.{ "src/platform/safe_fs.c", "src/files/trash_root.c", "src/files/trash_empty.c" }) |source| {
+            platform_mod.addCSourceFile(.{ .file = b.path(source), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+        }
+    }
     // Exact copies of Redinit's exported client/wire modules; no compositor protocol implementation.
     const redi_options = b.addOptions();
     redi_options.addOption([]const u8, "name", "redinit");
