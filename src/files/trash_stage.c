@@ -63,3 +63,20 @@ int rediwm_trash_stage_recover(int files, int staging, const char *name,
     if (!same(&actual, expected)) return ESTALE;
     return rediwm_fs_rename_noreplace(staging, name, files, name);
 }
+
+/* Attempt recovery on failure, including partial deletion. The original
+ * deletion error remains authoritative. A nonzero recovery_error means
+ * the caller must retain staging and metadata for explicit recovery.
+ * Requires the same exclusive-access contract as stage_remove. */
+int rediwm_trash_remove_recover(int files, int staging, const char *name,
+    const struct rediwm_fs_identity *expected, rediwm_fs_cancel cancel,
+    void *context, int *recovery_error, uint64_t *removed) {
+    if (!recovery_error || !removed) return EINVAL;
+    *recovery_error = 0;
+    int staged = 0;
+    int err = rediwm_trash_stage_remove(files, staging, name, expected,
+                                       cancel, context, &staged, removed);
+    if (err && staged)
+        *recovery_error = rediwm_trash_stage_recover(files, staging, name, expected);
+    return err;
+}
