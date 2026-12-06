@@ -19,6 +19,7 @@ struct rediwm_trash_recovery_status {
     int has_source;
     int has_snapshot;
     int metadata_match; /* 1: bytes match; 0: different/missing */
+    int has_claimed_metadata; /* may be a foreign raced replacement */
 };
 
 /* A retained transaction requires explicit operator action.
@@ -59,6 +60,15 @@ int rediwm_trash_recovery_inspect(int staging, int files, int info,
         else if (err == ESTALE || err == ENOENT || err == ELOOP)
             result.metadata_match = 0;
         else return err;
+    } else if (errno != ENOENT) return errno;
+    fd = openat(staging, "metadata-owned", O_RDONLY | O_NOFOLLOW |
+                O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0) {
+        struct stat st;
+        if (fstat(fd, &st) < 0) { err = errno; close(fd); return err; }
+        if (!S_ISREG(st.st_mode)) { close(fd); return EINVAL; }
+        result.has_claimed_metadata = 1;
+        close(fd);
     } else if (errno != ENOENT) return errno;
     *out = result;
     return 0;
