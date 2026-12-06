@@ -40,8 +40,11 @@ static int name_for(const char *name, char target[NAME_MAX + 1]) {
 /* Claim result: claimed=1 means rename succeeded, including on a later
  * error. On an error with claimed=1, preserve the moved object in staging
  * for explicit review. Never clean it up by guessing. */
-int rediwm_trash_metadata_claim(int info, int staging, const char *name,
-    int pinned, int *claimed) {
+/* Test hook runs after preflight and before the public-name rename.
+ * It must not be used by production callers. */
+int rediwm_trash_metadata_claim_with_hook(int info, int staging,
+    const char *name, int pinned, int *claimed,
+    void (*before_rename)(void *), void *context) {
     if (!claimed) return EINVAL;
     *claimed = 0;
     char entry[NAME_MAX + 1];
@@ -58,6 +61,7 @@ int rediwm_trash_metadata_claim(int info, int staging, const char *name,
     err = rediwm_trash_metadata_matches(info, staging, name);
     if (err) return err;
 
+    if (before_rename) before_rename(context);
     err = rediwm_fs_rename_noreplace(info, entry, staging, "metadata-owned");
     if (err) return err;
     *claimed = 1;
@@ -71,6 +75,12 @@ int rediwm_trash_metadata_claim(int info, int staging, const char *name,
     if (fstat(pinned, &after) < 0) return errno;
     if (!equal(&original, &after)) return ESTALE;
     return 0;
+}
+
+int rediwm_trash_metadata_claim(int info, int staging, const char *name,
+    int pinned, int *claimed) {
+    return rediwm_trash_metadata_claim_with_hook(info, staging, name,
+                                                 pinned, claimed, NULL, NULL);
 }
 
 /* Only the already-claimed private object may be removed. */
