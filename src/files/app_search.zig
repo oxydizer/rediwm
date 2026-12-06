@@ -144,6 +144,7 @@ pub fn sync(self: *App) void {
     self.recursive_search_paused = false;
     self.recursive_result_limit = initial_result_limit;
     self.recursive_result_bytes = 0;
+    self.recursive_result_reserved_slots = 0;
     self.recursive_next_projection_count = 32;
     self.loading = false;
     self.scan_notice_shown = false;
@@ -896,6 +897,7 @@ fn restartRecursiveRoot(self: *App) void {
     self.recursive_search_failed = false;
     self.recursive_result_limit = initial_result_limit;
     self.recursive_result_bytes = 0;
+    self.recursive_result_reserved_slots = 0;
     self.recursive_next_projection_count = 32;
 
     const generation = engine.start(self.search_session_id, root) catch {
@@ -1119,25 +1121,22 @@ fn admitResult(
     label: []u8,
     path: [:0]u8,
 ) !void {
-    const result_bytes = resultCharge(name.len, label.len, path.len);
-    const index_bytes = result_index_charge;
-    if (result_bytes +| index_bytes > max_result_memory_bytes -| self.recursive_result_bytes)
+    const payload = resultPayloadCharge(name.len, label.len, path.len);
+    const needed = self.recursive_results.items.len + 1;
+    const additional_slots = needed -| self.recursive_result_reserved_slots;
+    const reservation = additional_slots * (3 * @sizeOf(Item) + result_index_charge);
+    if (payload +| reservation > max_result_memory_bytes -| self.recursive_result_bytes)
         return error.ResultMemoryLimit;
 
-    self.recursive_results.ensureUnusedCapacity(self.allocator, 1) catch |err| {
-        // Capacity reservation may have changed allocator state even when a
-        // later admission step fails. Retain a full conservative slot/index
-        // reservation so the 64 MiB budget never forgets possible growth.
-        self.recursive_result_bytes += 3 * @sizeOf(Item) + result_index_charge;
-        return err;
-    };
-    self.recursive_result_index.ensureTotalCapacity(
+    // Keep the reservation even if either allocation fails: the first
+    // allocation may already have grown before the second fails.
+    self.recursive_result_reserved_slots += additional_slots;
+    self.recursive_result_bytes += reservation;
+    try self.recursive_results.ensureUnusedCapacity(self.allocator, 1);
+    try self.recursive_result_index.ensureTotalCapacity(
         self.allocator,
         self.recursive_result_index.count() + 1,
-    ) catch |err| {
-        self.recursive_result_bytes += 3 * @sizeOf(Item) + result_index_charge;
-        return err;
-    };
+    );
 
     const position = self.recursive_results.items.len;
     self.recursive_results.appendAssumeCapacity(.{
@@ -1181,7 +1180,7 @@ fn admitResult(
         .parent_birthtime_valid = parent_birthtime_valid,
         .parent_revision = parent_revision,
     });
-    self.recursive_result_bytes += result_bytes + index_bytes;
+    self.recursive_result_bytes += payload;
 }
 
 fn freeResult(allocator: std.mem.Allocator, item: Item) void {
@@ -1212,9 +1211,7 @@ pub fn pruneConfirmedRemoval(self: *App, scope: []const u8, recursive: bool) usi
     for (items) |item| {
         if (removalMatches(scope, recursive, item.path)) {
             const indexed = self.recursive_result_index.fetchRemove(item.path);
-            const charge = resultCharge(item.name.len, item.label.len, item.path.len) +
-                (if (indexed != null) result_index_charge else @as(usize, 0));
-            self.recursive_result_bytes -= charge;
+            self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
             if (indexed == null) {
                 self.recursive_search_failed = true;
             }
@@ -1383,9 +1380,7 @@ fn compactReplacementChildren(self: *App, parent: []const u8, names: ?*const Rep
         else false;
         if (remove) {
             const indexed = self.recursive_result_index.fetchRemove(item.path);
-            const charge = resultCharge(item.name.len, item.label.len, item.path.len) +
-                (if (indexed != null) result_index_charge else @as(usize, 0));
-            self.recursive_result_bytes -= charge;
+            self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
             if (indexed == null) self.recursive_search_failed = true;
             freeResult(self.allocator, item);
         } else {
@@ -1422,9 +1417,7 @@ fn pruneDescendants(self: *App, directory: []const u8) usize {
             removalMatches(directory, true, item.path);
         if (descendant) {
             const indexed = self.recursive_result_index.fetchRemove(item.path);
-            const charge = resultCharge(item.name.len, item.label.len, item.path.len) +
-                (if (indexed != null) result_index_charge else @as(usize, 0));
-            self.recursive_result_bytes -= charge;
+            self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
             if (indexed == null) {
                 self.recursive_search_failed = true;
             }
@@ -1491,6 +1484,7 @@ fn clearResults(self: *App) void {
     self.recursive_results.deinit(self.allocator);
     self.recursive_results = .empty;
     self.recursive_result_bytes = 0;
+    self.recursive_result_reserved_slots = 0;
 }
 
 /// allocPrintSentinel allocates one byte beyond the visible slice length.
@@ -1527,6 +1521,7 @@ test "recursive search includes hidden entries and reports unavailable metadata"
     app.recursive_search_dirty = false;
     app.recursive_result_limit = initial_result_limit;
     app.recursive_result_bytes = 0;
+    app.recursive_result_reserved_slots = 0;
     app.recursive_next_projection_count = 2;
     app.loading = true;
     app.scan_notice_shown = true;
@@ -1596,6 +1591,7 @@ test "recursive search matches entry names, not containing directory names" {
     app.recursive_search_dirty = false;
     app.recursive_result_limit = initial_result_limit;
     app.recursive_result_bytes = 0;
+    app.recursive_result_reserved_slots = 0;
     app.recursive_next_projection_count = 32;
     app.recursive_results = .empty;
     app.recursive_result_index = .empty;
@@ -1651,6 +1647,7 @@ test "recursive search retains more than five thousand matches within its memory
     app.recursive_search_dirty = false;
     app.recursive_result_limit = initial_result_limit;
     app.recursive_result_bytes = 0;
+    app.recursive_result_reserved_slots = 0;
     app.recursive_next_projection_count = 32;
     app.loading = true;
     app.scan_notice_shown = true;
@@ -1714,7 +1711,9 @@ test "confirmed removal compacts owned results and preserves exact accounting" {
     app.recursive_results = .empty;
     app.recursive_result_index = .empty;
     app.recursive_result_bytes = 0;
+    app.recursive_result_reserved_slots = 0;
     app.recursive_search_dirty = false;
+    app.recursive_search_failed = false;
     defer {
         clearResults(&app);
         app.recursive_results.deinit(allocator);
@@ -1740,7 +1739,9 @@ test "confirmed removal compacts owned results and preserves exact accounting" {
             .mode = 0,
             .icon_name = "",
         });
-        app.recursive_result_bytes += resultCharge(name.len, label.len, owned_path.len);
+        try app.recursive_result_index.put(allocator, owned_path, .{ .position = app.recursive_results.items.len - 1, .device = 1, .inode = @intCast(app.recursive_results.items.len) });
+        app.recursive_result_bytes += resultCharge(name.len, label.len, owned_path.len) + result_index_charge;
+        app.recursive_result_reserved_slots += 1;
     }
     try std.testing.expectEqual(@as(usize, 0), pruneConfirmedRemoval(&app, "/root/missing", true));
     try std.testing.expect(!app.recursive_search_dirty);
@@ -1749,11 +1750,12 @@ test "confirmed removal compacts owned results and preserves exact accounting" {
     try std.testing.expectEqual(@as(usize, 2), app.recursive_results.items.len);
     try std.testing.expectEqualStrings("/root/keep", app.recursive_results.items[0].path);
     try std.testing.expectEqualStrings("/root/ab", app.recursive_results.items[1].path);
-    var expected: usize = 0;
-    for (app.recursive_results.items) |item| expected += resultCharge(item.name.len, item.label.len, item.path.len);
+    const retained = paths.len * (3 * @sizeOf(Item) + result_index_charge);
+    var expected: usize = retained;
+    for (app.recursive_results.items) |item| expected += resultPayloadCharge(item.name.len, item.label.len, item.path.len);
     try std.testing.expectEqual(expected, app.recursive_result_bytes);
     try std.testing.expectEqual(@as(usize, 2), pruneConfirmedRemoval(&app, "/", true));
-    try std.testing.expectEqual(@as(usize, 0), app.recursive_result_bytes);
+    try std.testing.expectEqual(retained, app.recursive_result_bytes);
     try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
 }
 
@@ -1825,9 +1827,9 @@ test "recursive result descendant pruning preserves index positions and accounti
     try std.testing.expect(app.recursive_result_index.get("/root/dir2/child.txt") != null);
     try std.testing.expect(app.recursive_result_index.get("/root/dir/child.txt") == null);
 
-    var expected_bytes: usize = 0;
+    var expected_bytes: usize = paths.len * (3 * @sizeOf(Item) + result_index_charge);
     for (app.recursive_results.items) |item| {
-        expected_bytes += resultCharge(item.name.len, item.label.len, item.path.len) + result_index_charge;
+        expected_bytes += resultPayloadCharge(item.name.len, item.label.len, item.path.len);
     }
     try std.testing.expectEqual(expected_bytes, app.recursive_result_bytes);
     try std.testing.expect(resultIndexConsistent(&app));
@@ -1836,9 +1838,9 @@ test "recursive result descendant pruning preserves index positions and accounti
     try std.testing.expect(resultIndexConsistent(&app));
     try std.testing.expectEqual(@as(usize, 2), app.recursive_results.items.len);
     try std.testing.expectEqual(@as(usize, 2), app.recursive_result_index.count());
-    expected_bytes = 0;
+    expected_bytes = paths.len * (3 * @sizeOf(Item) + result_index_charge);
     for (app.recursive_results.items) |item| {
-        expected_bytes += resultCharge(item.name.len, item.label.len, item.path.len) + result_index_charge;
+        expected_bytes += resultPayloadCharge(item.name.len, item.label.len, item.path.len);
     }
     try std.testing.expectEqual(expected_bytes, app.recursive_result_bytes);
 
@@ -2238,7 +2240,7 @@ test "directory-to-file identity replacement prunes descendants and repairs the 
     try std.testing.expectEqual(@as(usize, 1), app.recursive_result_index.count());
     try std.testing.expect(resultIndexConsistent(&app));
     try std.testing.expectEqual(
-        resultCharge(replacement.name.len, replacement.label.len, replacement.path.len) + result_index_charge,
+        2 * (3 * @sizeOf(Item) + result_index_charge) + resultPayloadCharge(replacement.name.len, replacement.label.len, replacement.path.len),
         app.recursive_result_bytes,
     );
 
@@ -2414,7 +2416,7 @@ test "nonmatching replaced directories still prune their matching descendants" {
 
     try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
     try std.testing.expectEqual(@as(usize, 0), app.recursive_result_index.count());
-    try std.testing.expectEqual(@as(usize, 0), app.recursive_result_bytes);
+    try std.testing.expectEqual(3 * @sizeOf(Item) + result_index_charge, app.recursive_result_bytes);
     try std.testing.expect(app.recursive_search_dirty);
 }
 
