@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 int rediwm_trash_metadata_snapshot(int, int, const char *);
+int rediwm_trash_metadata_matches(int, int, const char *);
 
 static void write_file(int dir, const char *name, const char *value) {
     int fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL, 0600);
@@ -38,7 +39,16 @@ int main(void) {
     assert(!strcmp(buf, data));
     assert(close(fd) == 0);
     assert(faccessat(info, "item.trashinfo", F_OK, 0) == 0);
+    assert(rediwm_trash_metadata_matches(info, stage, "item") == 0);
+    assert(rediwm_trash_metadata_matches(info, stage, "../bad") == EINVAL);
     assert(rediwm_trash_metadata_snapshot(info, stage, "item") == EEXIST);
+    /* Identical bytes alone do not prove the live file is the same inode.
+     * The current comparator only checks content and live-file stability. */
+    assert(renameat(info, "item.trashinfo", info, "old.trashinfo") == 0);
+    write_file(info, "item.trashinfo", data);
+    assert(rediwm_trash_metadata_matches(info, stage, "item") == 0);
+    assert(unlinkat(info, "item.trashinfo", 0) == 0);
+    assert(renameat(info, "old.trashinfo", info, "item.trashinfo") == 0);
     assert(unlinkat(stage, "metadata", 0) == 0);
     assert(linkat(info, "item.trashinfo", info, "alias", 0) == 0);
     assert(rediwm_trash_metadata_snapshot(info, stage, "item") == EINVAL);
