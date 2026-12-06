@@ -49,6 +49,18 @@ pub const ServiceApp = struct {
             self.app.stepService();
             if (done(&self.app)) return;
         }
+        std.debug.print(
+            "Files service fixture timeout: transfers={d}, loading={}, request={d}, jobs={d}, grouped_pending={}, dialog_open={}, status={s}\n",
+            .{
+                self.app.service.transfers.len,
+                self.app.loading,
+                self.app.active_request_id,
+                self.app.service.jobs.len,
+                self.app.grouped_folder_selection != null,
+                self.app.dialog != null,
+                self.app.status_notice orelse "",
+            },
+        );
         return error.Timeout;
     }
 };
