@@ -1000,6 +1000,19 @@ pub const Worker = struct {
             },
             .delete => try @import("../files/ops.zig").deleteItems(self.io, &.{cmd.path}),
             .trash, .empty_trash, .copy => {
+                if (@import("builtin").os.tag == .linux and cmd.kind == .empty_trash) {
+                    const home = self.environ.getPosix("HOME") orelse return error.NoHome;
+                    const data_home = self.environ.getPosix("XDG_DATA_HOME") orelse "";
+                    const files_dir = if (std.fs.path.isAbsolute(data_home))
+                        try std.fmt.allocPrint(a, "{s}/Trash/files", .{data_home})
+                    else
+                        try std.fmt.allocPrint(a, "{s}/.local/share/Trash/files", .{home});
+                    defer a.free(files_dir);
+                    const deletion = @import("../files/io_deletion.zig");
+                    var control: deletion.Control = .{};
+                    try deletion.emptyNative(a, files_dir, &control);
+                    return;
+                }
                 const args: []const []const u8 = switch (cmd.kind) {
                     .trash => &.{ "gio", "trash", "--", cmd.path },
                     .empty_trash => &.{ "gio", "trash", "--empty" },
