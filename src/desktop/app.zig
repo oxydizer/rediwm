@@ -62,6 +62,7 @@ pub const App = struct {
     bottom_config: ?i32 = null,
     icons: std.ArrayList(Icon) = .empty,
     /// Borrowed from the icon cache and refreshed with the worker snapshot.
+    new_folder_icon: ?@import("../icon_cache.zig").Entry = null,
     new_file_icon: ?@import("../icon_cache.zig").Entry = null,
     geometry: grid.Grid = .{ .w = 1280, .h = 720 },
     x: f64 = 0,
@@ -88,7 +89,6 @@ pub const App = struct {
     menu_x: i32 = 0,
     menu_y: i32 = 0,
     edit: enum { none, rename, folder, file, trash, trash_properties, properties, add_app, open_with } = .none,
-    folder_token: u64 = 0,
     deletion: deletion.State = .{},
     /// The Trash's Properties window, the one Files shows too.
     trash_card: ?trash_properties.State = null,
@@ -273,6 +273,7 @@ pub const App = struct {
         self.refreshBottom();
         self.icon_only = snap.icon_only;
         self.new_file_icon = snap.new_file_icon;
+        self.new_folder_icon = snap.new_folder_icon;
         self.catalog = snap.catalog;
         if (self.edit == .add_app) {
             if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
@@ -309,19 +310,6 @@ pub const App = struct {
             };
             layout_changed = true;
         }
-        if (snap.created_folder) |created| {
-            if (self.edit == .folder and created.token == self.folder_token) {
-                self.edit = .none;
-                for (self.icons.items, 0..) |icon, i| {
-                    if (icon.removed == null and std.mem.eql(u8, icon.item.path, created.path)) {
-                        self.deselect();
-                        self.icons.items[i].selected = true;
-                        self.beginEdit(.rename);
-                        break;
-                    }
-                }
-            }
-        }
         self.invalidate();
         if (layout_changed) self.persist();
     }
@@ -337,7 +325,7 @@ pub const App = struct {
     pub const newFileCell = app_layout.newFileCell;
 
     pub fn editingName(self: *const App) bool {
-        return self.edit == .rename or self.edit == .file;
+        return self.edit == .rename or self.edit == .file or self.edit == .folder;
     }
 
     // app_pointer.zig
@@ -426,7 +414,6 @@ pub const App = struct {
         if (self.trash_card) |*card| if (card.poll()) self.invalidate();
         const error_len = self.worker.takeError(&self.notice);
         if (error_len > 0) {
-            if (self.edit == .folder) self.edit = .none;
             self.notice_len = error_len;
             self.notice_until = now + 5000;
             self.invalidate();
