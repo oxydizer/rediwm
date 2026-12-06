@@ -318,7 +318,7 @@ def floating_snap():
         tmp = Path(directory)
         compile_fixture(tmp)
         config = BASE.format(mode="scrolling") + '''floating_apps = ["snap-floating"]
-[keybinds]
+[keybinds.workspace]
 "Super+Shift+Right" = "tile_right"
 '''
         s = Session(tmp, config)
