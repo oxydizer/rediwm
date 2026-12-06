@@ -91,6 +91,7 @@ pub const Desktop = struct {
     drop_target: DropTarget = .{},
     /// The worker is reading a drop or paste; one runs at a time.
     transfer: enum { none, drop, paste } = .none,
+    transfer_token: u64 = 0,
     /// Hit-test role shared by every tile.
     scene_data: SceneData = undefined,
     /// The seat-client stand-in for drags that leave the desktop
@@ -367,9 +368,12 @@ pub const Desktop = struct {
     pub fn frame(self: *Desktop, output: *Output) bool {
         if (self.output != output or (!self.pending and !self.animating)) return false;
         self.pending = false;
-        if (self.transfer != .none and self.worker.drop_done.load(.acquire)) {
-            if (self.transfer == .drop) self.drop_target.finish(self.worker.drop_success.load(.acquire));
-            self.transfer = .none;
+        if (self.transfer != .none) {
+            if (self.worker.takeDropCompletion(self.transfer_token)) |success| {
+                if (self.transfer == .drop) self.drop_target.finish(success);
+                self.transfer = .none;
+                self.transfer_token = 0;
+            }
         }
         self.app.sync();
         self.paintWallpapers();
@@ -609,14 +613,16 @@ pub const Desktop = struct {
         const preferred = self.drop_target.preferredAction(seat, target.destination == .trash, ctrl);
         if (is_trash and !self.drop_target.nativeSource(seat)) return false;
         const taken = self.drop_target.take(self.server.input.seat, button, preferred, preferred == .move and !is_trash) orelse return false;
-        self.worker.drop_done.store(false, .release);
+        const token = self.worker.beginDrop();
         self.worker.enqueue(.{
             .kind = .drop,
+            .token = token,
             .path = if (is_folder) target.path.? else self.worker.dir,
             .drop_operation = if (is_trash) .trash else if (taken.action == .move) .move else .copy,
             .fd = taken.fd,
         });
         self.transfer = .drop;
+        self.transfer_token = token;
         self.app.leave();
         self.schedule();
         return true;
@@ -631,9 +637,10 @@ pub const Desktop = struct {
         if (std.c.pipe2(&fds, .{ .CLOEXEC = true }) != 0) return .ignored;
         // wlr_data_source_send closes the write end itself.
         source.send(mime, fds[1]);
-        self.worker.drop_done.store(false, .release);
-        self.worker.enqueue(.{ .kind = .drop, .path = dir, .value = "paste", .fd = fds[0] });
+        const token = self.worker.beginDrop();
+        self.worker.enqueue(.{ .kind = .drop, .path = dir, .value = "paste", .fd = fds[0], .token = token });
         self.transfer = .paste;
+        self.transfer_token = token;
         return .transfer;
     }
 
