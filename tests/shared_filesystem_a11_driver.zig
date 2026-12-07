@@ -60,6 +60,10 @@ test "QA A11 independent recursive cross-device driver" {
                     std.debug.print("QA_A11 leaf_conflict=1\n", .{});
                     // Private parent-owned checkpoint channel, outside fixture roots.
                     const permission_path = c.getenv("REDIWM_QA_A11_PERMISSION") orelse return error.QaA11MissingPermissionPath;
+                    const ready_path = c.getenv("REDIWM_QA_A11_READY") orelse return error.QaA11MissingReadyPath;
+                    const ready_fd = c.open(ready_path, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_NOFOLLOW | c.O_CLOEXEC, @as(c_uint, 0o600));
+                    if (ready_fd < 0) return error.QaA11ReadyFailed;
+                    if (c.close(ready_fd) != 0) return error.QaA11ReadyFailed;
                     var permitted = false;
                     for (0..6000) |_| {
                         const fd = c.open(permission_path, c.O_RDONLY | c.O_NOFOLLOW | c.O_CLOEXEC | c.O_NONBLOCK, @as(c_uint, 0));
