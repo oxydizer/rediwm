@@ -18,14 +18,34 @@ pub const Receiver = union(enum) {
     embedded: Endpoint,
 };
 
+pub const Loss = union(enum) {
+    source: Source,
+    endpoint: Endpoint,
+    receiver: Receiver,
+    seat: Seat,
+    drag: struct { seat: Seat, drag: Drag },
+
+    fn affectsReceiver(self: Loss, receiver: Receiver) bool {
+        return switch (self) {
+            .receiver => |lost| std.meta.eql(lost, receiver),
+            .endpoint => |lost| lost == switch (receiver) {
+                .wayland => |wayland| wayland.endpoint,
+                .embedded => |embedded| embedded,
+            },
+            else => false,
+        };
+    }
+};
+
 pub const Binding = struct { receiver: Receiver, action: Action };
 pub const Claim = struct { evidence: Evidence, action: Action };
 const ActiveDrag = struct { seat: Seat, drag: Drag, receiver: ?Receiver = null };
+const FrozenDrop = struct { seat: Seat, binding: Binding };
 const Phase = union(enum) {
     prepared,
     dragging: ActiveDrag,
-    dropped: Binding,
-    redeeming,
+    dropped: FrozenDrop,
+    redeeming: FrozenDrop,
     committed,
     revoked,
     expired,
@@ -48,6 +68,38 @@ const Session = struct {
 
     fn expire(self: *Session, now_ms: u64) void {
         if (self.phase.pending() and now_ms >= self.deadline_ms) self.phase = .expired;
+    }
+
+    fn invalidate(self: *Session, loss: Loss) void {
+        if (!self.phase.pending()) return;
+        const lost_source = switch (loss) {
+            .source => |source| source == self.source,
+            .endpoint => |endpoint| endpoint == self.endpoint,
+            else => false,
+        };
+        if (lost_source) {
+            self.phase = .revoked;
+            return;
+        }
+        switch (self.phase) {
+            .dragging => |*active| {
+                const lost_drag = switch (loss) {
+                    .seat => |seat| seat == active.seat,
+                    .drag => |drag| drag.seat == active.seat and drag.drag == active.drag,
+                    else => false,
+                };
+                if (lost_drag) {
+                    self.phase = .revoked;
+                } else if (active.receiver) |receiver| {
+                    if (loss.affectsReceiver(receiver)) active.receiver = null;
+                }
+            },
+            .dropped, .redeeming => |frozen| {
+                const lost_seat = loss == .seat and loss.seat == frozen.seat;
+                if (lost_seat or loss.affectsReceiver(frozen.binding.receiver)) self.phase = .revoked;
+            },
+            else => {},
+        }
     }
 
     fn activeDrag(self: *Session, seat: Seat, drag: Drag) !*ActiveDrag {
@@ -135,7 +187,7 @@ pub const Registry = struct {
         const active = try session.activeDrag(seat, drag);
         const receiver = active.receiver orelse return error.WrongReceiver;
         if (!std.meta.eql(receiver, binding.receiver)) return error.WrongReceiver;
-        session.phase = .{ .dropped = binding };
+        session.phase = .{ .dropped = .{ .seat = seat, .binding = binding } };
     }
 
     pub fn beginRedeem(self: *Registry, id: Id, binding: Binding, now_ms: u64) !Claim {
@@ -144,9 +196,9 @@ pub const Registry = struct {
             .dropped => |value| value,
             else => return error.WrongPhase,
         };
-        if (!std.meta.eql(dropped, binding)) return error.WrongBinding;
-        session.phase = .redeeming;
-        return .{ .evidence = session.evidence, .action = dropped.action };
+        if (!std.meta.eql(dropped.binding, binding)) return error.WrongBinding;
+        session.phase = .{ .redeeming = dropped };
+        return .{ .evidence = session.evidence, .action = dropped.binding.action };
     }
 
     /// Record the authority decision at the approved admission boundary.
@@ -155,6 +207,13 @@ pub const Registry = struct {
         const session = try self.pendingSession(id, now_ms);
         if (session.phase != .redeeming) return error.WrongPhase;
         session.phase = .committed;
+    }
+
+    /// Normal drag destruction after drop does not invalidate its frozen grant.
+    pub fn invalidate(self: *Registry, loss: Loss) void {
+        for (self.slots) |*slot| {
+            if (slot.session) |*session| session.invalidate(loss);
+        }
     }
 
     pub fn revoke(self: *Registry, id: Id) void {
@@ -242,4 +301,48 @@ test "revocation, deadline and slot reuse exclude stale authority" {
     registry.expire(50);
     try std.testing.expectError(error.Expired, registry.start(reused, source_endpoint, test_source, test_seat, test_drag, 50));
     try std.testing.expect(registry.retire(reused));
+}
+
+test "receiver loss clears focus or revokes only the exact drop" {
+    var slots: [1]Slot = undefined;
+    var registry = Registry.init(&slots);
+    const id = try registry.prepare(source_endpoint, test_source, test_evidence, 50, 10);
+    try registry.start(id, source_endpoint, test_source, test_seat, test_drag, 11);
+    try registry.setFocus(id, test_seat, test_drag, test_receiver, 12);
+    registry.invalidate(.{ .receiver = test_receiver });
+    try std.testing.expectError(error.WrongReceiver, registry.drop(id, test_seat, test_drag, drop_binding, 13));
+
+    try registry.setFocus(id, test_seat, test_drag, test_receiver, 14);
+    var sibling = test_receiver;
+    sibling.wayland.offer = @fromBackingInt(@as(u64, 10));
+    registry.invalidate(.{ .receiver = sibling });
+    try registry.drop(id, test_seat, test_drag, drop_binding, 15);
+    registry.invalidate(.{ .drag = .{ .seat = test_seat, .drag = test_drag } });
+
+    _ = try registry.beginRedeem(id, drop_binding, 16);
+    registry.invalidate(.{ .receiver = sibling });
+    try std.testing.expect(!registry.retire(id));
+    registry.invalidate(.{ .receiver = test_receiver });
+    try std.testing.expectError(error.Revoked, registry.commit(id, 17));
+}
+
+test "loss of a bound seat or endpoint revokes a pending redemption" {
+    const losses = [_]Loss{
+        .{ .seat = test_seat },
+        .{ .source = test_source },
+        .{ .endpoint = source_endpoint },
+        .{ .endpoint = test_receiver.wayland.endpoint },
+    };
+    for (losses) |loss| {
+        var slots: [1]Slot = undefined;
+        var registry = Registry.init(&slots);
+        const id = try registry.prepare(source_endpoint, test_source, test_evidence, 50, 10);
+        try registry.start(id, source_endpoint, test_source, test_seat, test_drag, 11);
+        try registry.setFocus(id, test_seat, test_drag, test_receiver, 12);
+        try registry.drop(id, test_seat, test_drag, drop_binding, 13);
+        _ = try registry.beginRedeem(id, drop_binding, 14);
+        registry.invalidate(loss);
+        try std.testing.expectError(error.Revoked, registry.commit(id, 15));
+        try std.testing.expect(registry.retire(id));
+    }
 }
