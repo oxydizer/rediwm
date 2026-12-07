@@ -166,6 +166,7 @@ void rp_engine_seek_us(rp_engine *e, int64_t position) {
     if (atomic_load(&e->running)) {
         atomic_store(&e->cursor, frame); /* position reads see it at once */
         atomic_store(&e->seek_to, frame); /* applied by the next callback */
+        atomic_store(&e->ended, 0);       /* after the seek: an ended track plays on */
     } else {
         /* The device is stopped, so nothing else touches the decoder. */
         ma_decoder_seek_to_pcm_frame(e->decoder, (ma_uint64)frame);

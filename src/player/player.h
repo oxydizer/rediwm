@@ -3,9 +3,9 @@
  * One instance per session owns the audio device, the track it plays and the
  * queue around it: the playable files of the track's folder, kept in step
  * with the folder (queue.c). It is driven over D-Bus through MPRIS (mpris.c),
- * which is also how Files starts and observes it, and shows a StatusNotifier
- * item with a menu (tray.c). It has no window, makes no wakeups while paused,
- * and exits when playback stops. */
+ * which is also how Files and the volume popup start, observe and control it.
+ * It has no window, makes no wakeups while paused, and exits when playback
+ * stops. */
 #ifndef REDIWM_PLAYER_H
 #define REDIWM_PLAYER_H
 
@@ -18,6 +18,9 @@
 #define NO_TRACK "/org/mpris/MediaPlayer2/TrackList/NoTrack"
 
 typedef enum { PL_STOPPED, PL_PLAYING, PL_PAUSED } pl_status;
+/* MPRIS LoopStatus: at a track's end, stop after the last track (None),
+ * play the track again (Track), or go round the queue (Playlist). */
+typedef enum { PL_LOOP_NONE, PL_LOOP_TRACK, PL_LOOP_PLAYLIST } pl_loop;
 
 /* One file of the queue. `id` is its MPRIS track ID, an object path that is
  * never reused within the process: a request naming an entry that has gone
@@ -40,8 +43,7 @@ typedef struct {
      * track plays. */
     pl_entry *current;
     pl_status status;
-    /* Play the next entry when a track ends, instead of stopping. */
-    gboolean continuous;
+    pl_loop repeat; /* LoopStatus */
 } Player;
 
 extern Player player;
@@ -66,10 +68,13 @@ void player_seek(gint64 offset_us);
 /* Ignored unless `id` names the current track and the position is within it. */
 void player_set_position(const char *id, gint64 position_us);
 void player_set_volume(double volume);
-void player_set_continuous(gboolean on);
+void player_set_loop(pl_loop loop);
 const char *player_status_name(void);
+const char *player_loop_name(void);
+/* FALSE for a name that is not a LoopStatus value. */
+gboolean player_loop_from_name(const char *name, pl_loop *out);
 
-/* The track, status or capabilities changed: tell MPRIS clients and the tray. */
+/* The track, status or capabilities changed: tell MPRIS clients. */
 void player_changed(void);
 
 /* queue.c */
@@ -91,9 +96,7 @@ void mpris_register(void);
 void mpris_changed(void);
 void mpris_seeked(void);
 
-void tray_register(void);
-void tray_changed(void);
 /* Places the process in its own app scope (see session/app_scope.zig). */
-void tray_place_scope(void);
+void player_place_scope(void);
 
 #endif

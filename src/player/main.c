@@ -5,6 +5,7 @@
 #include <glib-unix.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "player.h"
 
@@ -23,7 +24,22 @@ const char *player_status_name(void) {
 
 void player_changed(void) {
     mpris_changed();
-    tray_changed();
+}
+
+const char *player_loop_name(void) {
+    switch (player.repeat) {
+    case PL_LOOP_TRACK: return "Track";
+    case PL_LOOP_PLAYLIST: return "Playlist";
+    default: return "None";
+    }
+}
+
+gboolean player_loop_from_name(const char *name, pl_loop *out) {
+    if (!g_strcmp0(name, "None")) *out = PL_LOOP_NONE;
+    else if (!g_strcmp0(name, "Track")) *out = PL_LOOP_TRACK;
+    else if (!g_strcmp0(name, "Playlist")) *out = PL_LOOP_PLAYLIST;
+    else return FALSE;
+    return TRUE;
 }
 
 void player_quit(void) {
@@ -73,12 +89,23 @@ gboolean player_go_to(const char *id) {
     return TRUE;
 }
 
+/* The entry Next (`direction` 1) or Previous (-1) moves to from `from`:
+ * with LoopStatus Playlist the queue wraps round. NULL when there is none. */
+static pl_entry *neighbour(const pl_entry *from, int direction) {
+    pl_entry *e = queue_neighbour(from, direction);
+    if (e || player.repeat != PL_LOOP_PLAYLIST || !player.queue || player.queue->len < 2) return e;
+    e = player.queue->pdata[direction > 0 ? 0 : player.queue->len - 1];
+    return e == from ? NULL : e;
+}
+
 /* Next and Previous keep the playback state (MPRIS): a paused player shows
  * the new track paused at its start. Entries that cannot be played are
- * passed over. */
+ * passed over, once round the queue at most. */
 static gboolean step(int direction) {
     gboolean playing = player.status == PL_PLAYING;
-    for (pl_entry *e = queue_neighbour(player.current, direction); e; e = queue_neighbour(e, direction)) {
+    pl_entry *e = neighbour(player.current, direction);
+    for (guint tries = player.queue ? player.queue->len : 0; e && tries > 0; tries--, e = neighbour(e, direction)) {
+        if (e == player.current) break;
         if (e->missing) continue;
         if (load(e->path, playing)) {
             become_current(e, playing);
@@ -90,11 +117,11 @@ static gboolean step(int direction) {
 }
 
 gboolean player_can_go_next(void) {
-    return queue_neighbour(player.current, 1) != NULL;
+    return neighbour(player.current, 1) != NULL;
 }
 
 gboolean player_can_go_previous(void) {
-    return queue_neighbour(player.current, -1) != NULL;
+    return neighbour(player.current, -1) != NULL;
 }
 
 void player_next(void) {
@@ -122,10 +149,15 @@ void player_toggle(void) {
     if (player.status == PL_PLAYING) player_pause(); else player_play();
 }
 
-/* The end of a track: the next one when playing continuously, otherwise
- * (or after the last) playback stops and the player exits. */
-static void finish_track(gboolean continuous) {
-    if (continuous && player_can_go_next()) {
+/* The end of a track, by LoopStatus: the same track again, the next one
+ * (round the queue for Playlist), or, after the last, playback stops and the
+ * player exits. */
+static void finish_track(void) {
+    if (player.repeat == PL_LOOP_TRACK) {
+        rp_engine_seek_us(player.engine, 0);
+        return;
+    }
+    if (player_can_go_next()) {
         player.status = PL_PLAYING;
         if (step(1)) return;
     }
@@ -158,7 +190,7 @@ void player_set_volume(double volume) {
     mpris_changed();
 }
 
-/* The continuous setting lives in $XDG_STATE_HOME/rediwm/player.ini. */
+/* LoopStatus is remembered between runs in $XDG_STATE_HOME/rediwm/player.ini. */
 static char *settings_file(void) {
     return g_build_filename(g_get_user_state_dir(), "rediwm", "player.ini", NULL);
 }
@@ -166,22 +198,24 @@ static char *settings_file(void) {
 static void load_settings(void) {
     char *file = settings_file();
     GKeyFile *keys = g_key_file_new();
-    if (g_key_file_load_from_file(keys, file, G_KEY_FILE_NONE, NULL))
-        player.continuous = g_key_file_get_boolean(keys, "player", "continuous", NULL);
+    if (g_key_file_load_from_file(keys, file, G_KEY_FILE_NONE, NULL)) {
+        char *loop = g_key_file_get_string(keys, "player", "loop", NULL);
+        if (loop) player_loop_from_name(loop, &player.repeat);
+        g_free(loop);
+    }
     g_key_file_unref(keys);
     g_free(file);
 }
 
-void player_set_continuous(gboolean on) {
-    on = !!on;
-    if (on == player.continuous) return;
-    player.continuous = on;
+void player_set_loop(pl_loop loop) {
+    if (loop == player.repeat) return;
+    player.repeat = loop;
     char *file = settings_file();
     char *dir = g_path_get_dirname(file);
     g_mkdir_with_parents(dir, 0700);
     GKeyFile *keys = g_key_file_new();
     g_key_file_load_from_file(keys, file, G_KEY_FILE_KEEP_COMMENTS, NULL);
-    g_key_file_set_boolean(keys, "player", "continuous", on);
+    g_key_file_set_string(keys, "player", "loop", player_loop_name());
     GError *error = NULL;
     if (!g_key_file_save_to_file(keys, file, &error)) {
         g_printerr("rediwm-player: cannot save %s: %s\n", file, error->message);
@@ -193,10 +227,28 @@ void player_set_continuous(gboolean on) {
     player_changed();
 }
 
+/* The same transient scope contract as session/app_scope.zig: the player gets
+ * its own cgroup in app.slice, since systemd-oomd kills whole cgroups. */
+void player_place_scope(void) {
+    GVariantBuilder props, pids, aux;
+    g_variant_builder_init(&props, G_VARIANT_TYPE("a(sv)"));
+    g_variant_builder_init(&pids, G_VARIANT_TYPE("au"));
+    g_variant_builder_add(&pids, "u", (guint32)getpid());
+    g_variant_builder_add(&props, "(sv)", "PIDs", g_variant_builder_end(&pids));
+    g_variant_builder_add(&props, "(sv)", "Slice", g_variant_new_string("app.slice"));
+    g_variant_builder_add(&props, "(sv)", "CollectMode", g_variant_new_string("inactive-or-failed"));
+    g_variant_builder_init(&aux, G_VARIANT_TYPE("a(sa(sv))"));
+    char *name = g_strdup_printf("app-rediwm-player-%d.scope", (int)getpid());
+    g_dbus_connection_call(player.bus, "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
+                           "StartTransientUnit", g_variant_new("(ssa(sv)a(sa(sv)))", name, "fail", &props, &aux), NULL,
+                           G_DBUS_CALL_FLAGS_NO_AUTO_START, 1500, NULL, NULL, NULL);
+    g_free(name);
+}
+
 /* The audio thread's end-of-track report, moved to the main loop. */
 static gboolean track_ended(gpointer data) {
     (void)data;
-    finish_track(player.continuous);
+    finish_track();
     return G_SOURCE_REMOVE;
 }
 
@@ -230,8 +282,7 @@ static void name_acquired(GDBusConnection *connection, const gchar *name, gpoint
     (void)connection;
     (void)name;
     (void)data;
-    if (use_scope) tray_place_scope();
-    tray_register();
+    if (use_scope) player_place_scope();
     if (initial_path) player_open(initial_path);
 }
 

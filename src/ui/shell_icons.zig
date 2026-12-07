@@ -118,6 +118,8 @@ pub fn configure(io: std.Io, root: []const u8) void {
         .{ IconId.pin, "pin" },
         .{ IconId.pin_off, "pin-off" },
         .{ IconId.layers, "layers" },
+        .{ IconId.repeat, "repeat" },
+        .{ IconId.repeat_one, "repeat-one" },
     }) |pair| {
         loadOverride(io, root, pair[0], pair[1]);
     }
@@ -226,6 +228,8 @@ fn builtinSource(id: IconId) ?[]const u8 {
         .pin => @embedFile("shell-icon-pin"),
         .pin_off => @embedFile("shell-icon-pin-off"),
         .layers => @embedFile("shell-icon-layers"),
+        .repeat => @embedFile("shell-icon-repeat"),
+        .repeat_one => @embedFile("shell-icon-repeat-one"),
         else => null,
     };
 }

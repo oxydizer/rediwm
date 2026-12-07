@@ -23,7 +23,6 @@ NAME = "org.mpris.MediaPlayer2.rediwm"
 PATH = "/org/mpris/MediaPlayer2"
 PLAYER = "org.mpris.MediaPlayer2.Player"
 TRACKLIST = "org.mpris.MediaPlayer2.TrackList"
-REDIWM = "org.rediwm.Player1"
 NO_TRACK = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
 TRACK_ID = re.compile(r"^/org/rediwm/Player/Track/\d+$")
 SECOND = 1_000_000
@@ -277,27 +276,49 @@ def run():
             assert not old & set(tracks()), "a track ID was reused"
             assert bus.get("CanGoNext") is False and bus.get("CanGoPrevious") is False
 
-            # Continuous playback: off by default, a setting that persists.
-            assert bus.get("Continuous", REDIWM) is False
+            # LoopStatus: None by default, remembered between runs.
+            assert bus.get("LoopStatus") == "None"
+            assert bus.busctl("set-property", "--", NAME, PATH, PLAYER, "LoopStatus", "s", "Bogus",
+                              check=False).returncode != 0, "an invalid LoopStatus was accepted"
             bus.call("OpenUri", "s", (music / "c.wav").as_uri())
             wait_for(lambda: url().endswith("/c.wav"), "OpenUri c")
-            bus.set("Continuous", "b", "true", iface=REDIWM)
-            assert "continuous=true" in (state / "rediwm/player.ini").read_text()
+            # Track: the track starts again at its end.
+            bus.set("LoopStatus", "s", "Track")
+            assert "loop=Track" in (state / "rediwm/player.ini").read_text()
             bus.call("Seek", "x", 2 * SECOND)
-            wait_for(lambda: url().endswith("/d.wav"), "continuous playback did not advance", timeout=5)
+            wait_for(lambda: position() < SECOND and url().endswith("/c.wav"), "LoopStatus Track did not replay the track", timeout=5)
             assert bus.get("PlaybackStatus") == "Playing"
-            # The last track ends: Stopped is announced, then the player exits.
+            # Playlist: the last track has a Next, round to the first playable.
+            bus.set("LoopStatus", "s", "Playlist")
+            d_id = next(i for i, n in zip(tracks(), track_names()) if n == "d.wav")
+            bus.call("GoTo", "o", d_id, iface=TRACKLIST)
+            wait_for(lambda: url().endswith("/d.wav"), "GoTo d")
+            assert bus.get("CanGoNext") is True, "Playlist loop: no Next on the last track"
+            bus.call("Next")
+            wait_for(lambda: url().endswith("/c.wav"), "Next did not wrap past the broken first entry")
+            # None: a track's end plays the next one; after the last, playback stops.
+            mark = bus.mark()
+            bus.set("LoopStatus", "s", "None")
+            wait_for(lambda: any(changed_props(s)[1].get("LoopStatus") == "None" for s in bus.since(mark, "PropertiesChanged")),
+                     "LoopStatus change was not signalled")
+            bus.call("Seek", "x", 2 * SECOND)
+            wait_for(lambda: url().endswith("/d.wav"), "the end of a track did not play the next one", timeout=5)
+            assert bus.get("CanGoNext") is False
             mark = bus.mark()
             bus.call("Seek", "x", 2 * SECOND)
             player.wait(timeout=5)
             stops = [changed_props(s)[1].get("PlaybackStatus") for s in bus.since(mark, "PropertiesChanged")]
             assert "Stopped" in stops, "no Stopped before exiting"
 
-            # A new player reads the setting back; with it off, a track's end stops.
+            # A new player reads the setting back.
             player = start(music / "c.wav")
-            assert bus.get("Continuous", REDIWM) is True
-            bus.set("Continuous", "b", "false", iface=REDIWM)
-            bus.call("Seek", "x", 2 * SECOND)
+            bus.set("LoopStatus", "s", "Track")
+            bus.call("Quit", iface="org.mpris.MediaPlayer2")
+            player.wait(timeout=5)
+            player = start(music / "c.wav")
+            assert bus.get("LoopStatus") == "Track", "LoopStatus was not remembered"
+            bus.set("LoopStatus", "s", "None")
+            bus.call("Quit", iface="org.mpris.MediaPlayer2")
             player.wait(timeout=5)
 
             # Stop exits after announcing Stopped.

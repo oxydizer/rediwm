@@ -227,12 +227,13 @@ The popup ignores TrackList; nothing changes for it.
 
 | # | Question | Decision |
 |---|---|---|
-| D1 | Auto-advance at track end | **Off by default.** An option, "play next track automatically", in the player UI: discoverable, visually fitting (Files' audio bar; also the tray menu). Stored by the player (`org.rediwm.Player1.Continuous`, persisted in `$XDG_STATE_HOME/rediwm/player.ini`), since MPRIS has no property for it and every controller must see the same behaviour. |
-| D2 | Where "Previous restarts after 3 s" lives | **Open**: options set out to the owner. The player implements strict MPRIS Previous until decided. |
+| D1 | Auto-advance at track end | **Superseded (owner, later the same day): a three-state Repeat button in Files' toolbar** (off, all, one), which is MPRIS `LoopStatus` (None, Playlist, Track), remembered in `$XDG_STATE_HOME/rediwm/player.ini`. None follows the spec: the queue plays through and stops after the last track. No custom D-Bus interface. |
+| D2 | Where "Previous restarts after 3 s" lives | **A: strict MPRIS everywhere.** Previous always goes back a track and is disabled on the first; Files drops its restart rule. |
 | D3 | Folder changes during playback | **Folders are dynamic playlists**: the queue follows the folder live (GFileMonitor, relisting off the main loop). |
 | D4 | `Stop` exits the process | **Keep**; `Stopped` is announced first. The user can always click another file. |
 | D5 | Files Next/Previous while paused | **MPRIS semantics**: the state is kept. |
 | D6 | Queue size limit | **More than 2048**: 16384, windowed around the playing track. |
+| D7 | The player's own tray item | **Removed** (owner): the volume popup's native MPRIS controls replace it. |
 
 Consequences for §3: "Snapshot stays frozen" is replaced by D3 (the folder
 is watched; files that come or go join or leave the queue; entries keep their

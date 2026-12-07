@@ -4,10 +4,7 @@
  * the queue. There is no polling: PropertiesChanged carries every signalled
  * property that changed, Seeked follows a jump, TrackListReplaced a new queue;
  * clients read Position when they need it.
- *
- * One setting that MPRIS has no word for, playing the next track when one
- * ends, is the Continuous property of org.rediwm.Player1 on the same object.
- * The MPRIS interfaces themselves carry nothing nonstandard. */
+ * Repeat is LoopStatus; nothing here is nonstandard. */
 #include <math.h>
 #include <string.h>
 
@@ -16,7 +13,6 @@
 #define ROOT_IFACE "org.mpris.MediaPlayer2"
 #define PLAYER_IFACE "org.mpris.MediaPlayer2.Player"
 #define TRACKLIST_IFACE "org.mpris.MediaPlayer2.TrackList"
-#define REDIWM_IFACE "org.rediwm.Player1"
 #define PROPERTIES_IFACE "org.freedesktop.DBus.Properties"
 
 static const char root_xml[] =
@@ -40,6 +36,7 @@ static const char player_xml[] =
     "<method name='OpenUri'><arg name='Uri' type='s' direction='in'/></method>"
     "<signal name='Seeked'><arg name='Position' type='x'/></signal>"
     "<property name='PlaybackStatus' type='s' access='read'/>"
+    "<property name='LoopStatus' type='s' access='readwrite'/>"
     "<property name='Rate' type='d' access='readwrite'/>"
     "<property name='MinimumRate' type='d' access='read'/>"
     "<property name='MaximumRate' type='d' access='read'/>"
@@ -71,11 +68,6 @@ static const char tracklist_xml[] =
     "<property name='Tracks' type='ao' access='read'>"
     "<annotation name='org.freedesktop.DBus.Property.EmitsChangedSignal' value='invalidates'/></property>"
     "<property name='CanEditTracks' type='b' access='read'/>"
-    "</interface></node>";
-
-static const char rediwm_xml[] =
-    "<node><interface name='" REDIWM_IFACE "'>"
-    "<property name='Continuous' type='b' access='readwrite'/>"
     "</interface></node>";
 
 /* --- values --- */
@@ -149,6 +141,7 @@ static void root_call(GDBusConnection *c, const gchar *s, const gchar *o, const 
 static GVariant *player_get(GDBusConnection *c, const gchar *s, const gchar *o, const gchar *i, const gchar *name, GError **e, gpointer d) {
     (void)c; (void)s; (void)o; (void)i; (void)e; (void)d;
     if (!strcmp(name, "PlaybackStatus")) return g_variant_new_string(player_status_name());
+    if (!strcmp(name, "LoopStatus")) return g_variant_new_string(player_loop_name());
     if (!strcmp(name, "Rate") || !strcmp(name, "MinimumRate") || !strcmp(name, "MaximumRate")) return g_variant_new_double(1.0);
     if (!strcmp(name, "Volume")) return g_variant_new_double(rp_engine_volume(player.engine));
     if (!strcmp(name, "Position")) return g_variant_new_int64(player.current ? rp_engine_position_us(player.engine) : 0);
@@ -161,7 +154,16 @@ static GVariant *player_get(GDBusConnection *c, const gchar *s, const gchar *o, 
 }
 
 static gboolean player_set(GDBusConnection *c, const gchar *s, const gchar *o, const gchar *i, const gchar *name, GVariant *value, GError **error, gpointer d) {
-    (void)c; (void)s; (void)o; (void)i; (void)d; (void)error;
+    (void)c; (void)s; (void)o; (void)i; (void)d;
+    if (!strcmp(name, "LoopStatus")) {
+        pl_loop loop;
+        if (!player_loop_from_name(g_variant_get_string(value, NULL), &loop)) {
+            g_set_error(error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS, "LoopStatus is None, Track or Playlist");
+            return FALSE;
+        }
+        player_set_loop(loop);
+        return TRUE;
+    }
     double v = g_variant_get_double(value);
     if (!strcmp(name, "Volume")) {
         if (isfinite(v)) player_set_volume(v < 0 ? 0 : v);
@@ -245,20 +247,6 @@ static void tracklist_call(GDBusConnection *c, const gchar *s, const gchar *o, c
     g_dbus_method_invocation_return_error(inv, G_DBUS_ERROR, G_DBUS_ERROR_NOT_SUPPORTED, "the track list follows the folder and cannot be edited");
 }
 
-/* --- org.rediwm.Player1 --- */
-
-static GVariant *rediwm_get(GDBusConnection *c, const gchar *s, const gchar *o, const gchar *i, const gchar *name, GError **e, gpointer d) {
-    (void)c; (void)s; (void)o; (void)i; (void)e; (void)d;
-    if (!strcmp(name, "Continuous")) return g_variant_new_boolean(player.continuous);
-    return NULL;
-}
-
-static gboolean rediwm_set(GDBusConnection *c, const gchar *s, const gchar *o, const gchar *i, const gchar *name, GVariant *value, GError **error, gpointer d) {
-    (void)c; (void)s; (void)o; (void)i; (void)d; (void)error;
-    if (!strcmp(name, "Continuous")) player_set_continuous(g_variant_get_boolean(value));
-    return TRUE;
-}
-
 /* --- registration and signals --- */
 
 static void register_one(const char *xml, const char *iface, const GDBusInterfaceVTable *vtable) {
@@ -271,17 +259,14 @@ void mpris_register(void) {
     static const GDBusInterfaceVTable root_vtable = {root_call, root_get, NULL, {0}};
     static const GDBusInterfaceVTable player_vtable = {player_call, player_get, player_set, {0}};
     static const GDBusInterfaceVTable tracklist_vtable = {tracklist_call, tracklist_get, NULL, {0}};
-    static const GDBusInterfaceVTable rediwm_vtable = {NULL, rediwm_get, rediwm_set, {0}};
     register_one(root_xml, ROOT_IFACE, &root_vtable);
     register_one(player_xml, PLAYER_IFACE, &player_vtable);
     register_one(tracklist_xml, TRACKLIST_IFACE, &tracklist_vtable);
-    register_one(rediwm_xml, REDIWM_IFACE, &rediwm_vtable);
 }
 
 /* The values last announced, so each signal carries only what changed. */
-static const char *const signalled[] = {"PlaybackStatus", "Metadata", "Volume", "CanGoNext", "CanGoPrevious", "CanPlay", "CanPause", "CanSeek"};
+static const char *const signalled[] = {"PlaybackStatus", "LoopStatus", "Metadata", "Volume", "CanGoNext", "CanGoPrevious", "CanPlay", "CanPause", "CanSeek"};
 static GVariant *announced[G_N_ELEMENTS(signalled)];
-static gboolean announced_continuous;
 
 static void emit_properties(const char *iface, GVariantBuilder *props, const char *invalidated) {
     const char *names[] = {invalidated, NULL};
@@ -315,13 +300,6 @@ void mpris_changed(void) {
     }
     if (any) emit_properties(PLAYER_IFACE, &props, NULL);
     else g_variant_builder_clear(&props);
-    if (announced_continuous != player.continuous) {
-        announced_continuous = player.continuous;
-        GVariantBuilder mine;
-        g_variant_builder_init(&mine, G_VARIANT_TYPE("a{sv}"));
-        g_variant_builder_add(&mine, "{sv}", "Continuous", g_variant_new_boolean(player.continuous));
-        emit_properties(REDIWM_IFACE, &mine, NULL);
-    }
 }
 
 void mpris_seeked(void) {

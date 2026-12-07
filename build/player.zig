@@ -26,7 +26,7 @@ pub fn executable(ctx: Context, name: []const u8, test_null_device: bool) *std.B
         .name = name,
         .root_module = b.createModule(.{ .target = ctx.target, .optimize = ctx.optimize, .link_libc = true }),
     });
-    inline for (.{ "main.c", "engine.c", "queue.c", "mpris.c", "tray.c" }) |part| {
+    inline for (.{ "main.c", "engine.c", "queue.c", "mpris.c" }) |part| {
         player.root_module.addCSourceFile(.{
             .file = b.path("src/player/" ++ part),
             .flags = if (test_null_device) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DRP_TEST_NULL_DEVICE" } else &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" },

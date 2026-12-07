@@ -65,7 +65,7 @@ around `helper.hpp`, all in `namespace helper`.
 | `rediwm-images` | `src/images_main.zig` | `images/` (`app.zig` + `app_*.zig`) |
 | `rediwm-editor` | `src/editor_main.zig` | `editor/` (`app.zig` + `app_*.zig`, window in `main.zig` + `client_*.zig`) |
 | `rediwm-pdf` | `src/pdf_main.zig` | `pdf/` (sandboxed; window in `main.zig` + `client_*.zig`) |
-| `rediwm-player` | `src/player/main.c` | `player/`: background audio player in C (`engine.c` miniaudio, `mpris.c`, `tray.c`); Files' side is `files/player_link.*` and `files/app_audio.zig` |
+| `rediwm-player` | `src/player/main.c` | `player/`: background audio player in C (`engine.c` miniaudio, `queue.c` the folder queue, `mpris.c` MPRIS and TrackList); Files' side is `files/player_link.*` and `files/app_audio.zig` |
 | `rediwm-video` | `src/video_main.zig` | `video/`: video player on FFmpeg (`c_av`, `src/c/av.h`); workers `pipeline.zig` and `decode.zig`, audio `audio.zig` and `audio_out.c`, VAAPI export `hw.zig`, presentation `player.zig`, `buffers.zig` and `software.zig`; build in `build/video.zig` |
 | `rediwm-monitor` | `src/system_monitor_main.zig` | `system_monitor/` |
 | `rediwm-calculator` | `src/calculator_main.zig` | `calculator/` (window from `app_kit/window.zig`) |

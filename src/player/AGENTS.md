@@ -3,18 +3,18 @@
 `rediwm-player` is a background player, written in C with GIO (like
 `files/volumes.c`, no Zig). It plays one file at a time from a queue it owns:
 the playable files of that file's folder (`queue.c`). Files starts it and
-follows it (`files/player_link.c`, `files/app_audio.zig`); the taskbar sees
-only its StatusNotifier item.
+follows it (`files/player_link.c`, `files/app_audio.zig`); the volume popup
+and media keys reach it as any MPRIS player. It has no tray item of its own.
 
 * **One instance per session, owned by the bus name `org.mpris.MediaPlayer2.rediwm`.**
   A second `rediwm-player FILE` forwards `OpenUri` and exits; losing the name
   race forwards too. MPRIS (`mpris.c`) is the only control surface: Files,
-  `playerctl`, the volume popup, media keys and the tray menu all go through
-  the same `player_*` functions in `main.c`. Keep the MPRIS interfaces standard
-  (no extra properties); a setting MPRIS has no word for goes on
-  `org.rediwm.Player1` (today only `Continuous`, persisted in
-  `$XDG_STATE_HOME/rediwm/player.ini`). Files reads `Position` on
-  `PropertiesChanged`/`Seeked` and extrapolates.
+  `playerctl`, the volume popup and media keys all go through the same
+  `player_*` functions in `main.c`. Keep MPRIS standard (no extra interfaces
+  or properties). Repeat is `LoopStatus` (None plays through the queue and
+  stops after the last track, Track replays, Playlist wraps round),
+  remembered in `$XDG_STATE_HOME/rediwm/player.ini`. Files reads `Position`
+  on `PropertiesChanged`/`Seeked` and extrapolates.
 * **The queue is the folder, live.** Sorted by path; a `GFileMonitor` triggers
   a relisting on a worker thread (never block the main loop on the folder).
   An entry keeps its track ID (`/org/rediwm/Player/Track/N`, never reused)
@@ -29,7 +29,7 @@ only its StatusNotifier item.
   track is ignored; `Seek` past the end acts like Next.
 * **Idle makes no wakeups.** The miniaudio device runs only while playing
   (`rp_engine_pause` stops it), there are no timers, and the process exits
-  when playback stops: a track ends (the last one, when continuous), or
+  when playback stops: the last track ends (LoopStatus None), or
   `Stop`/`Quit` arrives. `PlaybackStatus` `Stopped` is flushed first. Nothing
   may poll `Position`.
 * **The audio callback never blocks or allocates.** Seeks while playing are an
@@ -48,10 +48,7 @@ only its StatusNotifier item.
   it in the installed binary, and never add an environment switch for it.
 * **App scope:** `--scope` (passed by Files per `terminalScopes()`) makes the
   player place itself in its own `app.slice` scope when it wins the name
-  (`tray_place_scope`).
-* **The tray icon is drawn in `tray.c`** (straight, not premultiplied, network
-  ARGB) so no icon theme is needed; `ItemIsMenu` makes a click open the menu.
-  Menu labels are English: this C program has no i18n yet.
+  (`player_place_scope`).
 * miniaudio is vendored in `third_party/miniaudio/` (v0.11.22, public domain /
   MIT-0) and compiled only in `miniaudio_impl.c`, as its own library with
   UBSan off and no `-Werror`.

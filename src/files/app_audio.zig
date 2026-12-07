@@ -47,16 +47,15 @@ pub fn drainAudio(self: *App) void {
     if (link.take(&state)) {
         if (!state.isTrack(self.audio_state.file())) self.audio_bar.drag.end();
         const list = link.playlist();
-        if (self.audio_bar.playlist) |old| {
-            if (list == null or old.handle != list.?.handle) {
-                self.audio_bar.playlist_selected = 0;
-                self.audio_bar.playlist_first = 0;
-            }
-            old.deinit();
-        }
+        const replaced = if (self.audio_bar.playlist) |old| list == null or old.handle != list.?.handle else list != null;
+        if (self.audio_bar.playlist) |old| old.deinit();
         self.audio_bar.playlist = list;
         if (state.status == .none) self.audio_bar.playlist_open = false;
+        const moved = !std.mem.eql(u8, state.trackId(), self.audio_state.trackId());
         self.audio_state = state;
+        // The player's queue follows its folder, so it is replaced whenever a
+        // file comes or goes; the selection follows the playing track.
+        if (replaced or moved) @import("app_audio_playlist.zig").replaced(self);
         self.invalidate();
     }
     self.audio_tick_at = 0;

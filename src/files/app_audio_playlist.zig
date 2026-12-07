@@ -1,4 +1,5 @@
-//! A folder snapshot presented independently of Files' current directory.
+//! The player's queue (its MPRIS TrackList: the playing track's folder, kept
+//! live by the player), shown independently of Files' current directory.
 const std = @import("std");
 const App = @import("app.zig").App;
 const bar = @import("app_audio_bar.zig");
@@ -79,29 +80,30 @@ fn current(self: *App) ?usize {
     return null;
 }
 
-/// The snapshot entry `delta` tracks away from the playing one.
-pub fn neighbour(self: *App, delta: isize) ?usize {
-    const index = current(self) orelse return null;
-    const target = @as(isize, @intCast(index)) + delta;
-    return if (target >= 0 and target < count(self)) @intCast(target) else null;
-}
-
-/// Previous and Next: another track of the snapshot, like a click on its row.
-pub fn skip(self: *App, delta: isize) void {
-    const index = neighbour(self, delta) orelse return;
-    activate(self, index);
+/// The queue was replaced or the track changed: select the playing track,
+/// or keep the selection in range.
+pub fn replaced(self: *App) void {
+    if (current(self)) |i| {
+        self.audio_bar.playlist_selected = i;
+    } else {
+        self.audio_bar.playlist_selected = @min(self.audio_bar.playlist_selected, count(self) -| 1);
+    }
     reveal(self);
 }
 
+/// A row: the playing track pauses or resumes, another one plays (MPRIS
+/// TrackList GoTo).
 fn activate(self: *App, index: usize) void {
     const list = self.audio_bar.playlist orelse return;
+    const link = self.audio_link orelse return;
     if (index >= list.count()) return;
     const path = list.path(index);
     if (self.audio_state.isTrack(path)) {
-        if (self.audio_link) |link| link.playPause();
-    } else if (self.playAudio(path)) {
+        link.playPause();
+    } else {
+        link.goTo(list.id(index));
         self.worker.recordOpened(path);
-    } else self.setStatusNotice(tr("Could not play the file"), true);
+    }
     self.audio_bar.playlist_selected = index;
     damage(self);
 }

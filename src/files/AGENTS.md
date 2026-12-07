@@ -593,20 +593,23 @@ See `docs/files-torrents.md` for dependencies, storage and lifecycle.
 in an extra row on narrow windows (`contentTop` includes it). It appears for
 playing and paused tracks, independently of the current folder; stopped/ended
 playback and file choosers have no bar. Controls are shared circular buttons
-(Previous, Play/Pause, Next, Stop, Playlist), the Settings slider through
-`ui.paint.paintSlider` (never the shaded variant directly) and MPRIS through
-`player_link`. Under 520 px the title and time stack above the slider in a
-40 px bar; wider bars put them on one row with the time in a value pill.
-Previous/Next step through the playlist snapshot with OpenUri (Previous
-restarts a track past 3 s) and are disabled at its ends. Playing progress and
-slider feedback schedule repaint deadlines. Hover keys 920–925 damage the bar.
-`tests/files_audio.py` covers toolbar seeking, Previous/Next, folder
-navigation, wide and narrow layouts, pause/resume and Stop.
+(Previous, Play/Pause, Next, Repeat, Stop, Playlist), the Settings slider
+through `ui.paint.paintSlider` (never the shaded variant directly) and MPRIS
+through `player_link`. Under 520 px the title and time stack above the slider
+in a 40 px bar; wider bars put them on one row with the time in a value pill.
+Previous/Next are the player's MPRIS `Previous`/`Next`, enabled from its
+`CanGoPrevious`/`CanGoNext`: Files never decides navigation itself, so it
+agrees with the volume popup, media keys and `playerctl`. Repeat cycles the
+player's `LoopStatus` (off, all, one) and is lit while on. Playing progress
+and slider feedback schedule repaint deadlines. Hover keys 920–926 damage the
+bar. `tests/files_audio.py` covers toolbar seeking, Previous/Next, Repeat,
+folder navigation, wide and narrow layouts, pause/resume and Stop.
 
-`app_audio_playlist.zig` owns the playlist popover (click, keyboard and scrolling).
-The link thread snapshots supported audio files beside the playing track, sorted
-by filename, once per playback folder. Browsing does not replace the snapshot;
-opening audio from another folder does. Immutable reference-counted snapshots
-cross the link mutex and are released by `stopAudio`; UI code never scans folders.
-The popover selects tracks through normal MPRIS OpenUri; it is not an automatic
-queue and does not change the player's end-of-track policy.
+`app_audio_playlist.zig` owns the playlist popover (click, keyboard and
+scrolling). Its rows are the player's queue, read by the link thread from the
+MPRIS TrackList (`Tracks`, then `GetTracksMetadata`, again on
+`TrackListReplaced`); the player keeps it in step with the playing track's
+folder. Immutable reference-counted lists cross the link mutex and are
+released by `stopAudio`; UI code never scans folders. A row plays through
+TrackList `GoTo`; audio opened from the listing goes through `OpenUri`, which
+moves the queue to that file's folder.
