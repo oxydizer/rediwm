@@ -4,9 +4,9 @@ const c = @import("c_gfx");
 
 fn printUsage() void {
     const usage =
-        \\Usage: rediwm-files [DIRECTORY|FILE]
+        \\Usage: rediwm-files [DIRECTORY|FILE [FILE ...]]
         \\
-        \\A lightweight, standalone file browser for Wayland. A file opens its folder and is selected.
+        \\A lightweight, standalone file browser for Wayland. Files in one folder are selected.
         \\
         \\Options:
         \\  -h, --help    Show this help message and exit
@@ -99,6 +99,7 @@ pub fn main(init: std.process.Init) void {
     var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const a = arena.allocator();
+    var extra_targets: std.ArrayList([]const u8) = .empty;
 
     var i: usize = 1;
     while (i < raw_args.len) : (i += 1) {
@@ -126,8 +127,16 @@ pub fn main(init: std.process.Init) void {
             if (chooser.?.current_folder.len > 0) target_arg = chooser.?.current_folder;
         } else if (std.mem.eql(u8, arg, "--open") or std.mem.eql(u8, arg, "--save") or std.mem.eql(u8, arg, "--folder")) {
             chooser = .{ .mode = if (std.mem.eql(u8, arg, "--save")) .save else if (std.mem.eql(u8, arg, "--folder")) .folder else .open };
-        } else if (target_arg == null and !std.mem.startsWith(u8, arg, "-")) {
-            target_arg = arg;
+        } else if (!std.mem.startsWith(u8, arg, "-")) {
+            if (target_arg == null) {
+                target_arg = arg;
+            } else {
+                if (extra_targets.items.len >= 15) {
+                    std.debug.print("rediwm-files: at most 16 files per launch\\n", .{});
+                    std.process.exit(1);
+                }
+                extra_targets.append(a, arg) catch std.process.exit(1);
+            }
         } else {
             std.debug.print("rediwm-files: unrecognized argument '{s}'\n\n", .{arg});
             printUsage();
@@ -165,7 +174,26 @@ pub fn main(init: std.process.Init) void {
         std.debug.print("rediwm-files: --service takes no other arguments\n", .{});
         std.process.exit(1);
     }
-    main_mod.run(init, target.directory, if (chooser == null) target.selected else null, chooser, torrent_source, service_only) catch |err| {
+    var selected_files: std.ArrayList([]const u8) = .empty;
+    if (extra_targets.items.len > 0) {
+        if (chooser != null or torrent_source != null or target.selected == null) {
+            std.debug.print("rediwm-files: multiple targets must be files in one folder\\n", .{});
+            std.process.exit(1);
+        }
+        selected_files.append(a, target.selected.?) catch std.process.exit(1);
+        for (extra_targets.items) |extra| {
+            const next = resolveTarget(a, init.minimal.environ, extra, true) catch |err| {
+                std.debug.print("rediwm-files: cannot access '{s}': {}\\n", .{ extra, err });
+                std.process.exit(1);
+            };
+            if (next.selected == null or !std.mem.eql(u8, next.directory, target.directory)) {
+                std.debug.print("rediwm-files: all selected files must have the same parent\\n", .{});
+                std.process.exit(1);
+            }
+            selected_files.append(a, next.selected.?) catch std.process.exit(1);
+        }
+    }
+    main_mod.run(init, target.directory, if (selected_files.items.len > 0 or chooser != null) null else target.selected, selected_files.items, chooser, torrent_source, service_only) catch |err| {
         std.log.err("rediwm-files: {}", .{err});
         std.process.exit(1);
     };
