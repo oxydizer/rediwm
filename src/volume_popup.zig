@@ -24,7 +24,7 @@ const anim = ui.anim;
 
 const width: f32 = 388;
 const height: f32 = 460;
-const media_extra_height: f32 = 130;
+const media_extra_height: f32 = 164;
 const caret_height: f32 = 12;
 const gap: i32 = 8;
 const margin: i32 = 12;
@@ -84,6 +84,8 @@ pub const Popup = struct {
     snapshot: audio.Snapshot = .{},
     media_view: media_presentation.View = .{},
     media_revision: ?u64 = null,
+    seek_target: ?media_presentation.SeekTarget = null,
+    seek_fraction: ?f32 = null,
     tree: Tree = .{},
     dirty: bool = true,
     layout_dirty: bool = true,
@@ -129,6 +131,8 @@ pub const Popup = struct {
     fn rebuild(self: *Popup, next: ?*const audio.Snapshot) void {
         var select_state: widgets.select.Saved = .{};
         widgets.select.capture(&self.tree.root, &select_state, self.dispatcher.focused);
+        self.seek_target = null;
+        self.seek_fraction = null;
         self.dispatcher.reset();
         if (next) |snapshot| self.snapshot = snapshot.*;
         self.tree.rebuild(self);
@@ -257,6 +261,13 @@ pub const Popup = struct {
         if (pressed) {
             const old_output = self.tree.level_rows[0][1].kind == .slider;
             const old_value = if (old_output) self.tree.level_rows[0][1].kind.slider.value else 0;
+            self.seek_target = null;
+            self.seek_fraction = null;
+            if (ui.input.hitTest(&self.tree.root, x, y)) |target| {
+                if (target == &self.tree.media_rows[5] and self.media_view.player != null) {
+                    self.seek_target = media_presentation.SeekTarget.capture(&self.media_view.player.?);
+                }
+            }
             self.dispatcher.pointerButtonDown(&self.tree.root, x, y);
             if (self.dispatcher.slider_drag) |target| {
                 self.dispatcher.setFocused(target);
@@ -264,7 +275,15 @@ pub const Popup = struct {
                 if (target.kind.slider.id == output_id and target.kind.slider.value == old_value and old_value > 0 and
                     self.tree.level_rows[0][0].kind.button.selected) volumeChanged(self, output_id, old_value);
             }
-        } else self.dispatcher.pointerButtonUp(&self.tree.root, x, y);
+        } else {
+            self.dispatcher.pointerButtonUp(&self.tree.root, x, y);
+            if (self.seek_target) |target| {
+                if (self.seek_fraction) |fraction| submitSeek(self, &target, fraction);
+            }
+            self.seek_target = null;
+            self.seek_fraction = null;
+            self.tree.syncMedia(self);
+        }
         self.requestPaint();
         self.applySettings();
     }
@@ -445,7 +464,7 @@ const Tree = struct {
     parts: [@typeInfo(Part).@"enum".field_names.len]Widget = undefined,
     header: [2]Widget = undefined,
     footer: [2]Widget = undefined,
-    media_rows: [5]Widget = undefined,
+    media_rows: [6]Widget = undefined,
     media_buttons: [3]Widget = undefined,
     level_rows: [2][3]Widget = undefined,
     options: [2][audio.device_limit][]const u8 = undefined,
@@ -526,13 +545,14 @@ const Tree = struct {
             label("", font + 1, palette.window_fg, 600, .{ .percent = 1 }, 24),
             label("", font - 1, palette.window_dim, 400, .{ .percent = 1 }, 20),
             row(&self.media_buttons, 34),
+            slider(popup, "media_seek", 0, mediaSeekChanged),
         };
         self.part(.media).* = .{
             .kind = .container,
             .direction = .column,
             .gap = 5,
             .width = .{ .percent = 1 },
-            .height = .{ .fixed = 122 },
+            .height = .{ .fixed = 156 },
             .children = &self.media_rows,
         };
         self.syncMedia(popup);
@@ -556,6 +576,12 @@ const Tree = struct {
         self.media_buttons[1].kind.button.leading_icon = if (player.playback == .playing) .pause else .play;
         self.media_buttons[1].kind.button.state = if (player.eligible(action)) .idle else .disabled;
         self.media_buttons[2].kind.button.state = if (player.eligible(.next)) .idle else .disabled;
+        const seek = &self.media_rows[5];
+        if (popup.seek_target == null) {
+            seek.kind.slider.value = if (media_presentation.SeekTarget.capture(player)) |target|
+                @as(f32, @floatCast(@as(f64, @floatFromInt(std.math.clamp(player.position_us orelse 0, 0, target.duration_us))) / @as(f64, @floatFromInt(target.duration_us))))
+            else 0;
+        }
         popup.layout_dirty = true;
     }
 
@@ -812,6 +838,28 @@ fn muteStream(owner: ?*anyopaque, id: usize) void {
         manager.setSinkInputMute(stream.index, !stream.muted);
         return;
     }
+}
+
+fn submitSeek(popup: *Popup, target: *const media_presentation.SeekTarget, fraction: f32) void {
+    const player = if (popup.media_view.player) |*value| value else return;
+    const position = target.position(player, fraction) orelse return;
+    const lifecycle = popup.output.server.media_lifecycle orelse return;
+    const client = lifecycle.active() orelse return;
+    client.command(target.token, .{ .set_position = .{ .track = target.track.slice(), .position = position } }, null, mediaCompleted) catch |err| {
+        std.log.scoped(.volume_popup).debug("media seek not submitted: {}", .{err});
+    };
+}
+
+fn mediaSeekChanged(owner: ?*anyopaque, _: usize, fraction: f32) void {
+    const popup = fromOwner(owner);
+    if (popup.pointer_down) {
+        if (popup.seek_target != null) popup.seek_fraction = fraction;
+        return;
+    }
+    const player = if (popup.media_view.player) |*value| value else return;
+    const target = media_presentation.SeekTarget.capture(player) orelse return;
+    submitSeek(popup, &target, fraction);
+    popup.tree.syncMedia(popup);
 }
 
 fn mediaTransport(owner: ?*anyopaque, action: @import("media").Action) void {
