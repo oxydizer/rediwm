@@ -115,3 +115,24 @@ Baseline: 6794fa9cfa876fbe435ac3673ee9241cca0dbccb.
 - app_listing already has owned grouped_folder_selection as a nearby lifecycle precedent. Startup reveal must not select synthetic/missing rows.
 
 Stage 1 remains open: deterministic allocator-backed regression and runtime cold/warm reproduction have not run. No production code changed. The source ownership finding is confirmed; the reported Firefox symptom is not yet reproduced.
+
+## Stage 2–4 implementation checkpoint (2026-12-07)
+
+**Production changes on `fix/files-show-items-selection` are committed but not yet qualified.** This section supersedes the earlier Stage 1 status as a historical progress update; it does not assert a passing post-fix build.
+
+- Baseline evidence from the project owner's local test: 995 Files tests passed, six skipped, and the new ownership regression failed as intended; the existing production build succeeded. The warm single-instance browser test reproduced lost startup selection. Neither failure alone proves Firefox's exact invocation path.
+- Pending startup selections now have independent window ownership. They retire on consumption, replacement, navigation, window destruction and failure after window creation. Replacement allocation failure retains the prior valid request.
+- Current-directory and stale-request checks gate reveal before selecting. Missing/ghost entries cannot satisfy selection. A valid reveal clears unrelated selections, focuses the file view and uses the existing geometry-dependent `revealIndex`.
+- Hidden-file reveal enables hidden visibility only when necessary.
+- FileManager1 groups ShowItems requests by directory, deduplicates items and enforces eight directory groups and 16 items per directory with an explicit D-Bus error rather than truncation.
+- Built-in launcher now uses `%F`. Multiple CLI file arguments in the same parent pass through the version-1 Files endpoint as bounded `select_many` paths; legacy single-path launches remain supported. The receiving process duplicates request strings before handover and the window makes its own copy before asynchronous listing. External file-manager launches continue to receive folder paths.
+- Tests cover ownership, replacement, allocation failure, stale result fencing, missing entries, offscreen icon/list reveal, grouped selection, grouped endpoint validation, and warm launches. Conditional D-Bus integration tests cover single and grouped ShowItems.
+
+### Release gates still open
+
+1. Run `zig build test-files --summary all` and `zig build` against the current branch, fixing all compilation or test failures.
+2. Run `python3 tests/files_browser.py` on a capable compositor test host; specifically verify the previous warm regression and the grouped launch.
+3. Rebuild and install the updated desktop entry, then verify real Firefox Show in folder and, if available, the conditional FileManager1 bus test. Verify activation without test-forced focus in the installed compositor.
+4. Run ReleaseSafe tests, audit the master diff and check CI before opening a non-draft PR. Do not merge without project-owner approval.
+
+The current browser script still uses short settling delays where it lacks a direct selection-ready signal; it verifies activated file paths, not precise pixel geometry or compositor activation policy. The compositor's launch code already creates an XDG activation token and the Files endpoint forwards that token, but independent runtime activation qualification remains necessary.
