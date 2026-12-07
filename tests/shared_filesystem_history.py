@@ -181,7 +181,8 @@ class HistoryControls(unittest.TestCase):
 
     def test_temporary_unauthorized_rename_still_fails(self):
         events = (TraceEvent("external-audit", "worker", "rename",
-                             "guard", (2, 20), True),)
+                             "guard", (2, 20), True,
+                             "retired", ("absent",)),)
         self.assertEqual(self.history(events), HistoryResult.VIOLATION)
         result = qualify_complete(self.final, mutation_history=self.history(events),
                                   access_history=HistoryResult.CLEAR)
