@@ -11,6 +11,7 @@
 //!   `copy_file_range`; the output names the path taken.
 //! * `REDIWM_COPY_BENCH_ROUNDS`: repetitions, each reported separately (default 3).
 const std = @import("std");
+const resources = @import("io_bench_resources.zig");
 const c = @import("c_gfx");
 const copy = @import("io_copy.zig");
 const executor = @import("io_executor.zig");
@@ -141,7 +142,9 @@ test "files copy path benchmark" {
             defer allocator.free(dst);
             defer removeTree(allocator, dst);
             var metrics: executor.CopyMetrics = .{};
+            const usage_before = try resources.Usage.read();
             const timing = try copyAll(allocator, src, dst, set, &metrics);
+            (try resources.Usage.read()).reportSince(usage_before, set.name);
             const mib = @as(f64, @floatFromInt(set.count * set.size)) / (1024 * 1024);
             const seconds = @as(f64, @floatFromInt(timing.copy_ns)) / std.time.ns_per_s;
             std.debug.print("BENCH,copy,{s},round,{d},files,{d},MiB,{d:.1},copy_s,{d:.3},sync_s,{d:.3},MiB_per_s,{d:.1},reflink_successes,{d},read_calls,{d},range_calls,{d},unit_ms,{d},reflink_ms,{d},range_ms,{d},buffered_ms,{d}\n", .{
