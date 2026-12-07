@@ -47,7 +47,7 @@ pub const Editor = struct {
     pub fn begin(self: *Editor, name: []const u8, whole_name: bool) !void {
         const owned = try a.dupe(u8, name);
         self.deinit();
-        const end = if (whole_name) name.len else @import("ui").filename_selection.stemLength(name);
+        const end = if (whole_name) name.len else @import("ui").text_selection.stemLength(name);
         self.field.kind.text_input.value = owned;
         self.field.kind.text_input.cursor_pos = end;
         self.field.kind.text_input.selection_anchor = 0;
