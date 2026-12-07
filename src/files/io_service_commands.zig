@@ -558,3 +558,22 @@ pub const RoutedCommand = struct {
     window_id: WindowId,
     command: Command,
 };
+
+
+fn testAuthorizedDeletionAllocation(allocator: std.mem.Allocator) !void {
+    const Identity = @import("app_model.zig").SearchIncarnation;
+    var identities = [_]Identity{.{ .device = 1, .inode = 2, .birthtime_valid = false, .seconds = 3, .nanoseconds = 4 }};
+    var path = [_]u8{'a'};
+    const payload = try OwnedPayload.createAuthorizedDeletion(allocator, .delete, &.{&path}, null, &identities);
+    defer payload.deinit();
+    identities[0].inode = 9;
+    path[0] = 'b';
+    try std.testing.expectEqual(@as(u64, 2), payload.data.deletion.expected_incarnations.?[0].inode);
+    try std.testing.expectEqualStrings("a", payload.data.deletion.paths[0]);
+}
+
+test "protected deletion payload owns evidence through allocation failures" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, testAuthorizedDeletionAllocation, .{});
+    try std.testing.expectError(error.StaleTransferSource, OwnedPayload.createAuthorizedDeletion(std.testing.allocator, .delete, &.{"a"}, null, &.{}));
+    try std.testing.expectError(error.StaleTransferSource, OwnedPayload.createAuthorizedDeletion(std.testing.allocator, .empty_trash, &.{}, null, &.{}));
+}
