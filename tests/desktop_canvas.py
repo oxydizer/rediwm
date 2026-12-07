@@ -69,10 +69,13 @@ def run():
                     return capture().crop(tuple(round(v * right["scale"]) for v in box))
 
                 # Count accent pixels independently of the cursor or wallpaper.
+                def is_accent(rgb):
+                    r, g, b = rgb
+                    return r > 130 and b > 110 and g < r / 2
+
                 def chevrons():
                     pixels = crop((edge - 47, middle - 23, edge - 2, middle + 23)).tobytes()
-                    return {i for i in range(0, len(pixels), 3) if pixels[i] > 130
-                            and pixels[i + 2] > 110 and pixels[i + 1] < pixels[i] / 2}
+                    return {i for i in range(0, len(pixels), 3) if is_accent(pixels[i:i+3])}
 
                 def boundary():
                     return crop((edge + 1 - 40, middle - 110, edge + 1, middle - 60)).getchannel("B")
@@ -84,11 +87,31 @@ def run():
                     ipc.wait_for_frame(output=right["name"])
 
                 tick(0)
+                # The corner draws one diagonal trail. Check its ink runs
+                # toward the corner and the camera travels on both axes.
+                if len(outputs) == 1:
+                    for dx, dy in ((1, 1), (-1, -1), (1, -1), (-1, 1)):
+                        x, y = (edge if dx > 0 else 0), (height - 1 if dy > 0 else 0)
+                        region = (max(0, x - 50), max(0, y - 50), min(edge + 1, x + 51), min(height, y + 51))
+                        before = camera()
+                        move(x, y)
+                        tick(32)
+                        after = camera()
+                        assert dx * (after["x"] - before["x"]) == dy * (after["y"] - before["y"]) > 0
+                        image = crop(region)
+                        ink = [(px, py) for py in range(image.height) for px in range(image.width)
+                               if is_accent(image.getpixel((px, py)))]
+                        assert len(ink) > 20, (dx, dy)
+                        mean_x, mean_y = (sum(point[i] for point in ink) / len(ink) for i in (0, 1))
+                        covariance = sum((px - mean_x) * (py - mean_y) for px, py in ink)
+                        spread = sum((px - mean_x)**2 + (py - mean_y)**2 for px, py in ink)
+                        assert dx * dy * covariance > 0.12 * spread, (dx, dy, covariance, spread)
+                        move(edge // 2)
                 assert not chevrons()
                 move(edge)
                 tick(32)
                 first = chevrons()
-                assert len(first) > 20 and camera()["x"] == round(520 * .032), (len(first), camera())
+                assert len(first) > 20 and camera()["x"] == round(2080 * .032), (len(first), camera())
                 tick(130)
                 assert first != chevrons(), "chevrons did not animate"
                 ipc.pointer_button(272, True)
@@ -109,7 +132,7 @@ def run():
                 # Hit the canvas limit on a known frame, then keep the pointer
                 # on the same edge. Moving along it must not restart the fade.
                 move(edge)
-                steps = round((stopped["max_x"] - stopped["x"]) / 26) + 1
+                steps = round((stopped["max_x"] - stopped["x"]) / 104) + 1
                 for _ in range(steps):
                     tick(50)
                 at_limit = camera()
@@ -213,7 +236,7 @@ def run():
                 assert "camera_zoom_min = 0.61" in saved and "# keep me" in saved
                 ipc.close_panel("control_center")
                 # Measure the same 50 ms of real camera motion for each saved preset.
-                for preset, distance in (("fast", 52), ("slow", 13)):
+                for preset, distance in (("fast", 208), ("slow", 52)):
                     if preset == "slow":
                         path.write_text(saved.replace('canvas_edge_scroll_speed = "fast"', 'canvas_edge_scroll_speed = "slow"'))
                     ipc.reload_config()

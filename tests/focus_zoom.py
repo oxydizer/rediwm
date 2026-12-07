@@ -121,13 +121,13 @@ def run():
                 assert camera()["x"] > 0
 
                 # Taskbar activation follows the same eased path, even when
-                # the selected window already has focus but only a sliver is
+                # the selected window already has focus but only half the frame is
                 # visible. Clicking it again after the pan still minimizes.
                 for focused, minimized in ((False, False), (True, False), (False, True)):
                     if not focused:
                         ipc.focus_window(other)
                     reset()
-                    ipc.action('move_window_to', {"id": target, "x": width - 1 if focused else width + 200, "y": 100})
+                    ipc.action('move_window_to', {"id": target, "x": width - zoom(target)["chrome_box"]["width"] // 2 if focused else width + 200, "y": 100})
                     if minimized:
                         ipc.minimize(target)
                     tick()

@@ -98,12 +98,12 @@ pub fn flushCameraEvent(world: *World) void {
     }
 }
 
-/// Use the same visibility threshold as window navigation. A focused window
-/// showing only a sliver should be revealed by its taskbar button, not minimized.
-pub fn isWindowVisible(world: *World, toplevel: *Toplevel, output: *@import("../Output.zig")) bool {
+/// Minimize on a repeated taskbar click only after the frame is in view.
+pub fn isWindowVisible(world: *World, toplevel: *Toplevel, output: *@import("../Output.zig"), policy: camera_mod.RevealPolicy) bool {
     if (!toplevel.frame_tree.node.enabled or toplevel.chrome_width <= 0 or toplevel.chrome_height <= 0) return false;
     if (world.workspaces.mode == .classic) return @import("../workspaces.zig").classicWindowReachable(toplevel, output);
-    return world.windowFocusOffset(toplevel, output, world.camera, toplevel.worldScale(), false) == null;
+    if (policy == .fully_visible and (world.pan_x.active() or world.pan_y.active())) return false;
+    return world.windowFocusOffset(toplevel, output, world.camera, toplevel.worldScale(), policy) == null;
 }
 
 /// Reveal `toplevel` on `output` if it is currently offscreen.
@@ -111,19 +111,27 @@ pub fn revealIfOffscreen(world: *World, toplevel: *Toplevel, output: *@import(".
     world.workspaces.reveal(toplevel);
     if (@import("../hybrid_zones.zig").settings(&world.workspaces, toplevel.workspace_id) != null) return @import("../hybrid_zones.zig").reveal(toplevel);
     if (world.workspaces.mode != .canvas) return @import("../workspaces.zig").keepClassicWindowVisible(toplevel);
-    if (world.windowFocusOffset(toplevel, output, world.camera, toplevel.worldScale(), false)) |offset| {
+    if (world.windowFocusOffset(toplevel, output, world.camera, toplevel.worldScale(), .mostly_visible)) |offset| {
         world.springPan(offset.x, offset.y, .camera_reveal);
     }
 }
 
-pub fn windowFocusOffset(world: *World, toplevel: *Toplevel, output: *@import("../Output.zig"), cam: camera_mod.Camera, scale: f64, force: bool) ?camera_mod.Vec {
+pub fn windowFocusOffset(world: *World, toplevel: *Toplevel, output: *@import("../Output.zig"), cam: camera_mod.Camera, scale: f64, policy: camera_mod.RevealPolicy) ?camera_mod.Vec {
     const usable = output.usableBox();
-    return camera_mod.focusOffset(cam, world.bounds, .{ .x = @floatFromInt(toplevel.x), .y = @floatFromInt(toplevel.y) }, .{ .x = @as(f64, @floatFromInt(toplevel.chrome_width)) * scale, .y = @as(f64, @floatFromInt(toplevel.chrome_height)) * scale }, .{ .x = @floatFromInt(usable.x), .y = @floatFromInt(usable.y) }, .{ .x = @floatFromInt(usable.width), .y = @floatFromInt(usable.height) }, force);
+    return camera_mod.focusOffset(cam, world.bounds, .{ .x = @floatFromInt(toplevel.x), .y = @floatFromInt(toplevel.y) }, .{ .x = @as(f64, @floatFromInt(toplevel.chrome_width)) * scale, .y = @as(f64, @floatFromInt(toplevel.chrome_height)) * scale }, .{ .x = @floatFromInt(usable.x), .y = @floatFromInt(usable.y) }, .{ .x = @floatFromInt(usable.width), .y = @floatFromInt(usable.height) }, policy);
 }
 
-/// Explicit navigation (Alt+Tab, directional focus and taskbar activation).
+/// Explicit navigation (Alt+Tab and directional focus).
 /// Plain pointer focus does not change the zoom beneath the pointer.
 pub fn navigateTo(world: *World, toplevel: *Toplevel, output: *@import("../Output.zig")) void {
+    navigate(world, toplevel, output, .mostly_visible);
+}
+
+pub fn navigateFromTaskbar(world: *World, toplevel: *Toplevel, output: *@import("../Output.zig")) void {
+    navigate(world, toplevel, output, .fully_visible);
+}
+
+fn navigate(world: *World, toplevel: *Toplevel, output: *@import("../Output.zig"), policy: camera_mod.RevealPolicy) void {
     world.workspaces.reveal(toplevel);
     if (@import("../hybrid_zones.zig").settings(&world.workspaces, toplevel.workspace_id) != null) return @import("../hybrid_zones.zig").reveal(toplevel);
     if (world.workspaces.mode != .canvas) return @import("../workspaces.zig").keepClassicWindowVisible(toplevel);
@@ -139,8 +147,13 @@ pub fn navigateTo(world: *World, toplevel: *Toplevel, output: *@import("../Outpu
     }
     var destination = world.camera;
     destination.zoom_value = destination.targetZoom();
+    // A second taskbar selection can arrive before the previous pan settles.
+    if (policy == .fully_visible) {
+        if (world.pan_x.active()) destination.offset_x = world.pan_x.to;
+        if (world.pan_y.active()) destination.offset_y = world.pan_y.to;
+    }
     const scale = if (mode == .boost and floating) 1 / destination.zoom() else raw;
-    if (world.windowFocusOffset(toplevel, output, destination, scale, changing_camera)) |offset| {
+    if (world.windowFocusOffset(toplevel, output, destination, scale, if (changing_camera) .center else policy)) |offset| {
         world.springPan(offset.x, offset.y, .camera_reveal);
     }
 }
@@ -161,7 +174,7 @@ pub fn reveal(
     toplevel: *Toplevel,
     output: *@import("../Output.zig"),
 ) void {
-    if (world.windowFocusOffset(toplevel, output, world.camera, toplevel.worldScale(), true)) |offset| {
+    if (world.windowFocusOffset(toplevel, output, world.camera, toplevel.worldScale(), .center)) |offset| {
         world.springPan(offset.x, offset.y, .camera_reveal);
     }
 }

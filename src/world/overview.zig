@@ -186,7 +186,7 @@ pub fn accept(self: *Self, world: *World) void {
             target.focus_zoom = target.zoom_value;
         }
         const scale = if (mode == .boost and floating) 1 / target.zoom() else top.zoom_scale;
-        if (world.windowFocusOffset(top, self.output.?, target, scale, true)) |offset| {
+        if (world.windowFocusOffset(top, self.output.?, target, scale, .center)) |offset| {
             target.offset_x = offset.x;
             target.offset_y = offset.y;
         }

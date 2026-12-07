@@ -106,6 +106,7 @@ pub const flushCameraEvent = world_camera.flushCameraEvent;
 pub const isWindowVisible = world_camera.isWindowVisible;
 pub const revealIfOffscreen = world_camera.revealIfOffscreen;
 pub const windowFocusOffset = world_camera.windowFocusOffset;
+pub const navigateFromTaskbar = world_camera.navigateFromTaskbar;
 pub const navigateTo = world_camera.navigateTo;
 pub const refreshFocusZoom = world_camera.refreshFocusZoom;
 pub const reveal = world_camera.reveal;

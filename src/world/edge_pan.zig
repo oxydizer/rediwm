@@ -17,8 +17,7 @@ start_ms: i64 = 0,
 left_held: bool = false,
 contact: Direction = .{},
 moving: bool = false,
-horizontal: Arrow = .{},
-vertical: Arrow = .{},
+arrow: Arrow = .{},
 boundary_x: Boundary = .{},
 boundary_y: Boundary = .{},
 
@@ -35,17 +34,19 @@ const Arrow = struct {
     node: ?*sn.Buffer = null,
     key: ?Key = null,
 
-    const Key = struct { icon: ui.layout.IconId, scale: f32, accent: [4]f32 };
+    const Key = struct { direction: Direction, scale: f32, accent: [4]f32 };
     const size = 46;
 
     fn hide(self: *Arrow) void {
         if (self.node) |node| node.node.setEnabled(false);
     }
 
-    fn place(self: *Arrow, output: *Output, dx: i32, dy: i32, box: wlr.Box, phase: f32) !void {
-        if (dx == 0 and dy == 0) return self.hide();
+    fn place(self: *Arrow, output: *Output, toward: Direction, box: wlr.Box, phase: f32) !void {
+        if (!toward.any()) return self.hide();
+        const dx = toward.x;
+        const dy = toward.y;
         const key = Key{
-            .icon = if (dx < 0) .chevron_left else if (dx > 0) .chevron_right else if (dy < 0) .chevron_up else .chevron_down,
+            .direction = toward,
             .scale = output.wlr_output.scale,
             .accent = ui.theme.shellPalette().accent,
         };
@@ -60,16 +61,19 @@ const Arrow = struct {
             const image = try PanelBuffer.createUnpooled(size, size, key.scale);
             defer image.base.drop();
             var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, key.scale);
+            const icon: ui.layout.IconId = if (dx < 0) .chevron_left else if (dx > 0) .chevron_right else if (dy < 0) .chevron_up else .chevron_down;
+            const rotation = @as(f32, @floatFromInt(dx * dy)) * (std.math.pi / 4.0);
+            const spacing: f32 = if (dx != 0 and dy != 0) 9 * std.math.sqrt1_2 else 9;
             for (0..3) |i| {
-                const offset = (@as(i32, @intCast(i)) - 1) * 9;
-                const x: f32 = @floatFromInt(10 + dx * offset);
-                const y: f32 = @floatFromInt(10 + dy * offset);
+                const offset = (@as(f32, @floatFromInt(i)) - 1) * spacing;
+                const x: f32 = 10 + @as(f32, @floatFromInt(dx)) * offset;
+                const y: f32 = 10 + @as(f32, @floatFromInt(dy)) * offset;
                 var accent = key.accent;
                 accent[3] *= 0.6 + 0.2 * @as(f32, @floatFromInt(i));
                 var halo = accent;
                 halo[3] *= 0.16;
-                renderer.drawIcon(x, y, 26, 26, .{ .id = key.icon, .color = halo, .stroke_width = 8 });
-                renderer.drawIcon(x, y, 26, 26, .{ .id = key.icon, .color = accent, .stroke_width = 3 });
+                renderer.drawIcon(x, y, 26, 26, .{ .id = icon, .rotation = rotation, .color = halo, .stroke_width = 8 });
+                renderer.drawIcon(x, y, 26, 26, .{ .id = icon, .rotation = rotation, .color = accent, .stroke_width = 3 });
             }
             node.setBuffer(&image.base);
             node.setDestSize(size, size);
@@ -95,15 +99,13 @@ pub fn stop(self: *Self) void {
     self.moving = false;
     self.boundary_x.reset();
     self.boundary_y.reset();
-    self.horizontal.hide();
-    self.vertical.hide();
+    self.arrow.hide();
 }
 
 pub fn deinit(self: *Self) void {
     self.boundary_x.deinit();
     self.boundary_y.deinit();
-    if (self.horizontal.node) |node| node.node.destroy();
-    if (self.vertical.node) |node| node.node.destroy();
+    if (self.arrow.node) |node| node.node.destroy();
 }
 
 fn direction(self: *const Self, output: *Output, box: wlr.Box) Direction {
@@ -178,9 +180,9 @@ pub fn tick(self: *Self, output: *Output, now_ms: i64) bool {
     self.last_ms = now_ms;
     const diagonal: f64 = if (toward.x != 0 and toward.y != 0) std.math.sqrt1_2 else 1;
     const pixels_per_second: f64 = switch (output.server.config.compositor.canvas_edge_scroll_speed) {
-        .slow => 260,
-        .normal => 520,
-        .fast => 1040,
+        .slow => 1040,
+        .normal => 2080,
+        .fast => 4160,
     };
     const distance = elapsed * pixels_per_second / 1000 * diagonal / world.camera.zoom();
     if (toward.any() and distance > 0) {
@@ -196,8 +198,7 @@ pub fn tick(self: *Self, output: *Output, now_ms: i64) bool {
         @sin(@as(f32, @floatFromInt(@mod(now_ms - self.start_ms, 600))) * (2 * std.math.pi / 600.0))
     else
         1;
-    self.horizontal.place(output, toward.x, 0, box, phase) catch self.horizontal.hide();
-    self.vertical.place(output, 0, toward.y, box, phase) catch self.vertical.hide();
+    self.arrow.place(output, toward, box, phase) catch self.arrow.hide();
     self.moving = toward.any();
     const fading_x = self.boundary_x.update(output, .vertical, contact.x - toward.x, now_ms);
     const fading_y = self.boundary_y.update(output, .horizontal, contact.y - toward.y, now_ms);

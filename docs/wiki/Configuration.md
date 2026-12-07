@@ -202,7 +202,7 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `desktop_icons_fixed` | `true` | |
 | `desktop_switch_ms` | `220` | Super+arrow slide, 100 to 3000 |
 | `zoom_steps` | `[1.0, 0.85, 0.70, 0.55, 0.40]` | |
-| `canvas_edge_scroll_speed` | `"normal"` | Pointer at a Canvas edge: `slow` (260), `normal` (520) or `fast` (1040 logical pixels per second). |
+| `canvas_edge_scroll_speed` | `"normal"` | Pointer at a Canvas edge: `slow` (1040), `normal` (2080) or `fast` (4160 logical pixels per second). |
 | `camera_zoom_min` | `0.60` | Canvas fit zoom, in steps of 0.01 up to 1.00. Each canvas dimension is the output layout dimension divided by this scale. Older configs with only `canvas_columns` and `canvas_rows` use the reciprocal of the larger screen count, rounded to a whole percent. |
 | `focus_zoom` | `"boost"` | `keep`, `boost`, `camera` |
 | `desktop_mode` | `"canvas"` | `classic` (stacking on a fixed desktop), `canvas` (stacking with pan and zoom), `tiling` (split tiles), or `scrolling` (columns on a strip with per-display `scroll_direction`). Existing configs can still use `workspaces` for `tiling`. |

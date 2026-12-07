@@ -179,17 +179,28 @@ pub const Camera = struct {
     }
 };
 
-/// Reveal a mostly hidden window in the work area. Large frames keep their
+pub const RevealPolicy = enum { mostly_visible, fully_visible, center };
+
+/// Reveal a window in the work area. Large frames keep their
 /// title and left edge reachable; ordinary frames are centered, like the
 /// prototype. A small visible sliver is not enough to skip navigation.
-pub fn focusOffset(cam: Camera, bounds: Bounds, origin: Vec, size: Vec, usable: Vec, area: Vec, force: bool) ?Vec {
+pub fn focusOffset(cam: Camera, bounds: Bounds, origin: Vec, size: Vec, usable: Vec, area: Vec, policy: RevealPolicy) ?Vec {
     if (size.x <= 0 or size.y <= 0 or area.x <= 0 or area.y <= 0) return null;
     const corner = cam.toLayout(bounds, origin.x, origin.y);
     const w = size.x * cam.zoom();
     const h = size.y * cam.zoom();
     const overlap_x = @max(0, @min(corner.x + w, usable.x + area.x) - @max(corner.x, usable.x));
     const overlap_y = @max(0, @min(corner.y + h, usable.y + area.y) - @max(corner.y, usable.y));
-    if (!force and overlap_x * overlap_y >= 0.35 * @min(w * h, area.x * area.y)) return null;
+    switch (policy) {
+        .mostly_visible => if (overlap_x * overlap_y >= 0.35 * @min(w * h, area.x * area.y)) return null,
+        .fully_visible => {
+            // Projection rounds frame edges. Ignore subpixel clipping.
+            const fits_x = if (w <= area.x) overlap_x >= w - 0.5 else @abs(corner.x - usable.x) <= 0.5;
+            const fits_y = if (h <= area.y) overlap_y >= h - 0.5 else @abs(corner.y - usable.y) <= 0.5;
+            if (fits_x and fits_y) return null;
+        },
+        .center => {},
+    }
     const x = usable.x + @max(0, (area.x - w) / 2);
     const y = usable.y + @max(0, (area.y - h) / 2);
     var result = cam;

@@ -67,7 +67,7 @@ test "computeBounds zero size" {
 test "focusOffset is null when the clamped camera cannot reveal more" {
     const b = computeGridBounds(0, 0, 1920, 1080, 1, 1);
     const cam: Camera = .{};
-    try std.testing.expect(focusOffset(cam, b, .{ .x = 200, .y = 900 }, .{ .x = 800, .y = 600 }, .{ .x = 0, .y = 0 }, .{ .x = 1920, .y = 1080 }, true) == null);
+    try std.testing.expect(focusOffset(cam, b, .{ .x = 200, .y = 900 }, .{ .x = 800, .y = 600 }, .{ .x = 0, .y = 0 }, .{ .x = 1920, .y = 1080 }, .center) == null);
 }
 
 test "applyMotion basic pan" {
@@ -360,11 +360,11 @@ test "focus reveal ignores a visible sliver and centers the destination" {
     const cam = Camera{};
     const area = Vec{ .x = 1280, .y = 660 };
     const size = Vec{ .x = 400, .y = 300 };
-    try std.testing.expectEqual(@as(?Vec, null), focusOffset(cam, bounds, .{ .x = 100, .y = 100 }, size, .{ .x = 0, .y = 0 }, area, false));
-    const offset = focusOffset(cam, bounds, .{ .x = 1279, .y = 100 }, size, .{ .x = 0, .y = 0 }, area, false).?;
+    try std.testing.expectEqual(@as(?Vec, null), focusOffset(cam, bounds, .{ .x = 100, .y = 100 }, size, .{ .x = 0, .y = 0 }, area, .mostly_visible));
+    const offset = focusOffset(cam, bounds, .{ .x = 1279, .y = 100 }, size, .{ .x = 0, .y = 0 }, area, .mostly_visible).?;
     try std.testing.expectEqual(@as(f64, 839), offset.x);
     try std.testing.expectEqual(@as(f64, -80), offset.y);
-    const oversized = focusOffset(cam, bounds, .{ .x = -200, .y = -100 }, .{ .x = 1800, .y = 1400 }, .{ .x = 0, .y = 0 }, area, true).?;
+    const oversized = focusOffset(cam, bounds, .{ .x = -200, .y = -100 }, .{ .x = 1800, .y = 1400 }, .{ .x = 0, .y = 0 }, area, .center).?;
     try std.testing.expectEqual(@as(f64, -200), oversized.x);
     try std.testing.expectEqual(@as(f64, -100), oversized.y);
 }

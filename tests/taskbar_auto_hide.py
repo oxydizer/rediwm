@@ -68,13 +68,29 @@ def run():
                 def window_bottom():
                     ipc.wait_for("window_geometry_settled", window_id=win_id)
                     box = ipc.get_window_debug(win_id)["chrome_box"]
-                    return box["y"] + box["height"]
+                    # At 100% zoom, the Canvas offset converts world to output coordinates.
+                    return box["y"] - ipc.action("get_camera")["y"] + box["height"]
 
                 # Off (the default): the bar is in place and reserves its strip.
                 ipc.move_cursor(*middle)
                 ipc.wait_for_frame()
                 assert shown(), "a bar that never hides was not hit-testable"
                 wait_for(lambda: window_bottom() == height - bar["height"], "maximized window did not leave the strip")
+
+                # Most of the focused maximized frame is still visible. Its chip
+                # should bring both clipped edges back into the work area.
+                ipc.action("set_camera", {"x": width // 5, "y": height // 6})
+                offset = ipc.action("get_camera")
+                assert offset["x"] > 0 and offset["y"] > 0, offset
+                chips = ipc.get_shell_state()["taskbars"][0]["chips"]
+                chip = next(c["box"] for c in chips if c["window_id"] == win_id)
+                ipc.click_at(chip["x"] + chip["width"] // 2, chip["y"] + chip["height"] // 2)
+                def aligned():
+                    offset = ipc.action("get_camera")
+                    return abs(offset["x"]) <= 1 and abs(offset["y"]) <= 1
+
+                wait_for(aligned, "taskbar click did not realign the maximized frame")
+                assert ipc.get_focused_window()["id"] == win_id
 
                 # Fullscreen must suppress the bar, and leaving fullscreen
                 # must restore it when auto-hide is disabled.
