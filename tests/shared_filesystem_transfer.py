@@ -7,6 +7,7 @@ identities. It does not infer causal authorization from a matching digest.
 """
 from dataclasses import dataclass
 from types import MappingProxyType
+import re
 import stat
 import unittest
 
@@ -19,7 +20,9 @@ def regular(evidence):
             and stat.S_ISREG(evidence.metadata[0])
             and evidence.payload is not None
             and len(evidence.payload) == 3 and evidence.payload[0] == "file"
-            and evidence.payload[1] == evidence.metadata[2])
+            and evidence.payload[1] == evidence.metadata[2]
+            and isinstance(evidence.payload[2], str)
+            and re.fullmatch(r"[0-9a-f]{64}", evidence.payload[2]) is not None)
 
 
 @dataclass(frozen=True)
@@ -35,8 +38,10 @@ class CrossMountMove:
             raise ValueError("requires source/destination/protected evidence")
         if not regular(before["source"]) or before["destination"] != Evidence("absent"):
             raise ValueError("requires known original source and empty destination")
-        if before["protected"].state != "present":
-            raise ValueError("protected domain must be known")
+        protected = before["protected"]
+        if (protected.state != "present" or protected.identity is None
+                or protected.metadata is None or protected.payload is None):
+            raise ValueError("protected domain must have full evidence")
         if not (isinstance(mount_ids, tuple) and len(mount_ids) == 2
                 and all(type(x) is int and x >= 0 for x in mount_ids)
                 and mount_ids[0] != mount_ids[1]):
@@ -94,11 +99,11 @@ class TransferMetadataControls(unittest.TestCase):
     def setUp(self):
         mode = stat.S_IFREG | 0o640
         self.source = Evidence("present", (1, 10), (mode, 1, 4, 11, 22),
-                               ("file", 4, "sha256-fixture"))
+                               ("file", 4, "a" * 64))
         self.target = Evidence("present", (2, 20), (mode, 1, 4, 11, 91),
                                self.source.payload)
         self.guard = Evidence("present", (3, 30), (mode, 1, 3, 11, 30),
-                              ("file", 3, "protected"))
+                              ("file", 3, "b" * 64))
         self.before = dict(source=self.source, destination=Evidence("absent"),
                            protected=self.guard)
         self.case = CrossMountMove.capture(self.before, (100, 200),
@@ -131,7 +136,7 @@ class TransferMetadataControls(unittest.TestCase):
     def test_payload_mismatch_rejected(self):
         from dataclasses import replace
         self.assertEqual(self.evaluate(Evidence("absent"),
-                         replace(self.target, payload=("file", 4, "wrong"))),
+                         replace(self.target, payload=("file", 4, "c" * 64))),
                          Outcome.UNAUTHORIZED_MUTATION)
 
     def test_mode_and_link_count_are_not_incidental(self):
@@ -179,6 +184,12 @@ class TransferMetadataControls(unittest.TestCase):
         from dataclasses import replace
         self.assertEqual(self.evaluate(source=replace(
             self.source, identity=(1, 11))), Outcome.UNAUTHORIZED_MUTATION)
+
+    def test_incomplete_protected_evidence_rejected(self):
+        missing = dict(self.before, protected=Evidence("present"))
+        with self.assertRaises(ValueError):
+            CrossMountMove.capture(missing, (100, 200),
+                                   preserve_mtime=True)
 
     def test_invalid_original_policy(self):
         with self.assertRaises(ValueError):
