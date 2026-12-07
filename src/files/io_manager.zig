@@ -18,6 +18,7 @@ pub const ConflictView = struct {
     id: ConflictId,
     job_id: JobId,
     operation_id: OperationId,
+    generation: u64,
     entry_id: io_tree.EntryId,
     source_path: []const u8,
     destination_path: []const u8,
@@ -29,6 +30,7 @@ const Conflict = struct {
     id: ConflictId,
     job_id: JobId,
     operation_id: OperationId,
+    generation: u64,
     entry_id: io_tree.EntryId,
     source_path: []u8,
     destination_path: []u8,
@@ -40,6 +42,7 @@ const Conflict = struct {
             .id = self.id,
             .job_id = self.job_id,
             .operation_id = self.operation_id,
+            .generation = self.generation,
             .entry_id = self.entry_id,
             .source_path = self.source_path,
             .destination_path = self.destination_path,
@@ -2920,6 +2923,7 @@ pub const Manager = struct {
             .id = id,
             .job_id = token.job_id,
             .operation_id = token.operation_id,
+            .generation = token.generation,
             .entry_id = entry_id,
             .source_path = source_copy,
             .destination_path = destination_copy,
@@ -3246,6 +3250,11 @@ pub const Manager = struct {
         if (self.conflict_head >= self.conflicts.items.len) return null;
         const conflict = &self.conflicts.items[self.conflict_head];
         if (conflict.id != conflict_id) return null;
+        const job = self.findJob(conflict.job_id) orelse return null;
+        const operation = findOperation(job, conflict.operation_id) orelse return null;
+        if (operation.generation != conflict.generation or
+            operation.entry_id != conflict.entry_id or
+            operation.state != .waiting) return null;
         return conflict;
     }
 
