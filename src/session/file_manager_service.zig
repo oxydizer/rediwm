@@ -51,37 +51,74 @@ fn show(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     try reader.done();
     // ShowFolders names folders; the other calls name items inside one.
     const items = !std.mem.eql(u8, msg.headers.member orelse "", "ShowFolders");
-    const Request = struct { folder: []const u8, item: ?[]const u8 };
+    const Request = struct {
+        folder: []const u8,
+        selections: std.ArrayList([]const u8) = .empty,
+    };
     var folders: std.ArrayList(Request) = .empty;
     while (uris.offset < uris.bytes.len) {
         const path = launch.fileUriPath(a, try uris.string()) catch continue;
         const folder = if (items) std.fs.path.dirname(path) orelse "/" else path;
-        const seen = for (folders.items) |known| {
-            if (std.mem.eql(u8, known.folder, folder)) break true;
-        } else false;
-        if (!seen and folders.items.len < max_folders) try folders.append(a, .{ .folder = folder, .item = if (items) path else null });
+        var index: ?usize = null;
+        for (folders.items, 0..) |known, i| {
+            if (std.mem.eql(u8, known.folder, folder)) {
+                index = i;
+                break;
+            }
+        }
+        if (index == null) {
+            if (folders.items.len >= max_folders) {
+                try conn.replyError(msg, "org.freedesktop.DBus.Error.LimitsExceeded", "At most eight folders per request");
+                return;
+            }
+            try folders.append(a, .{ .folder = folder });
+            index = folders.items.len - 1;
+        }
+        if (items) {
+            const group = &folders.items[index.?].selections;
+            const duplicate = for (group.items) |known| {
+                if (std.mem.eql(u8, known, path)) break true;
+            } else false;
+            if (!duplicate) {
+                if (group.items.len >= 16) {
+                    try conn.replyError(msg, "org.freedesktop.DBus.Error.LimitsExceeded", "At most 16 selections per folder");
+                    return;
+                }
+                try group.append(a, path);
+            }
+        }
     }
-    for (folders.items) |request| open(server, a, request.folder, request.item);
+    for (folders.items) |request| open(server, a, request.folder, request.selections.items);
     const empty: wire.Writer = .{ .allocator = gpa };
     try conn.reply(msg, "", &empty);
 }
 
-fn open(server: *Server, a: std.mem.Allocator, folder: []const u8, item: ?[]const u8) void {
+fn open(server: *Server, a: std.mem.Allocator, folder: []const u8, items: []const []const u8) void {
     const snapshot = server.start_menu_catalog.retainSnapshot();
     defer snapshot.release();
     const preferred = server.config.compositor.default_file_manager;
     const id = if (preferred.len > 0) preferred else "rediwm-files.desktop";
-    const target = if (std.mem.eql(u8, id, "rediwm-files.desktop")) item orelse folder else folder;
+    const builtin = std.mem.eql(u8, id, "rediwm-files.desktop");
+    const paths: []const []const u8 = if (builtin and items.len > 0) items else &.{folder};
     if (defaults.find(snapshot.entries, id)) |entry| {
-        const uri = fileUri(a, target) catch return;
-        launch.launchUris(gpa, server, entry, &.{uri}) catch |err| {
+        var uris: std.ArrayList([]const u8) = .empty;
+        for (paths) |path| {
+            uris.append(a, fileUri(a, path) catch return) catch return;
+        }
+        launch.launchUris(gpa, server, entry, uris.items) catch |err| {
             log.warn("could not open {s} in {s}: {}", .{ folder, id, err });
         };
         return;
     }
-    // Not installed as a desktop entry: run the built-in browser directly.
-    const command = std.fmt.allocPrint(a, "rediwm-files '{s}'", .{std.mem.replaceOwned(u8, a, item orelse folder, "'", "'\\''") catch return}) catch return;
-    @import("../config_runtime/actions.zig").spawnProcess(server, command);
+    // No desktop entry: the built-in browser still accepts grouped file paths.
+    var command: std.ArrayList(u8) = .empty;
+    command.appendSlice(a, "rediwm-files") catch return;
+    const fallback: []const []const u8 = if (items.len > 0) items else &.{folder};
+    for (fallback) |path| {
+        const escaped = std.mem.replaceOwned(u8, a, path, "'", "'\\''") catch return;
+        command.print(a, " '{s}'", .{escaped}) catch return;
+    }
+    @import("../config_runtime/actions.zig").spawnProcess(server, command.items);
 }
 
 fn fileUri(a: std.mem.Allocator, path: []const u8) ![]u8 {
