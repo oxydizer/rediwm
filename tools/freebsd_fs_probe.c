@@ -106,6 +106,12 @@ static void probe(unsigned i, const char *path)
         failure(i, "path_before", errno); close(parent); return;
     }
     evidence(i, "path_before", &before);
+    if (!S_ISDIR(before.st_mode) && !S_ISREG(before.st_mode) && !S_ISLNK(before.st_mode)) {
+        printf("fixture=%u step=acquire status=not_attempted reason=special_leaf\n", i);
+        printf("fixture=%u step=vnode_register status=not_attempted reason=special_leaf\n", i);
+        close(parent);
+        return;
+    }
     int flags = O_CLOEXEC | O_NOFOLLOW;
 #ifdef O_PATH
     flags |= O_PATH;
@@ -154,6 +160,8 @@ static void probe(unsigned i, const char *path)
             else printf("fixture=%u step=vnode_register status=ok\n", i);
             close(kq);
         }
+    } else {
+        printf("fixture=%u step=vnode_register status=not_attempted reason=unsupported_leaf_kind\n", i);
     }
 done:
     close(fd);
