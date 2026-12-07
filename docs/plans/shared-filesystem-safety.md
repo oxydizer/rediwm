@@ -462,3 +462,45 @@ Recovery capacity includes active, deferred, uncertain and quarantined obligatio
 Not every resource needs a persistent ledger. An operation may use volatile ownership only when its declared failure model and qualified mechanism establish that process loss cannot leave an unaccounted recovery obligation, or when no post-crash recovery obligation exists under the operation contract. Persistent obligations require a durable intent/effect/reconciliation protocol. Neither an application ledger nor a durable pathname establishes persistent object incarnation.
 
 Next increment defines ordering and crash windows, including the interval between successful creation and acquisition, ambiguous mutation outcomes and loss of descriptors. Numeric budgets, persistent format, ownership transfer implementation and platform-specific durability mechanisms remain open. No production implementation or new qualification.
+
+## Stage 1B.3 — durable ordering and crash windows (2026-12-07)
+
+Normative draft. Durability claims require a qualified storage failure model, including process termination and, where claimed, power loss. Atomic visibility is not persistence. No record format or universal transaction engine is selected.
+
+### Ordering contract
+
+1. Reserve bounded recovery capacity and establish original authorization.
+2. Before an effect requiring restart recovery, persist intent and the information necessary to identify and reconcile its possible effects. Confirm persistence before dispatch. If intent persistence fails or is uncertain, do not dispatch.
+3. Execute only a qualified authorized mutation. Record its actual or uncertain outcome; do not infer success from dispatch.
+4. Acquire and retain required identity and namespace evidence. If acquisition fails, retain the obligation without authorizing deletion by name.
+5. Establish the operation-specific persistence barriers for data, metadata and affected namespace entries. A file data flush alone does not establish durable namespace publication. A rename involving two parents may require persistence of both parents. Exact barriers require backend qualification.
+6. Persist the effect and ownership transition before releasing restart-required evidence or allowing dependent irreversible effects. Discharge only after the required effect and ownership transition are durable. A failed or ambiguous persistence barrier retains the obligation.
+
+These are dependency constraints, not a requirement to flush after every syscall. Batching is allowed only when it preserves the dependencies, bounded recovery capacity and per-operation outcome evidence. No filesystem I/O under admission or mutation-hub locks.
+
+### Crash-window analysis
+
+| Window | Required reconciliation |
+|---|---|
+| Before durable intent | No authorized dispatch; incomplete intent cannot authorize a mutation. |
+| After durable intent, before dispatch | Intent may be indistinguishable from a dispatched operation after restart; do not assume no effect without evidence. |
+| During mutation or before outcome recording | Effect uncertain; retain all possible obligations and independently establish what can be proven. Do not blindly replay a non-idempotent mutation. |
+| After successful creation, before acquisition | Ownership exists but object identity may be unavailable. Preserve candidates; do not acquire a replacement as the created object. A unique name or creation nonce alone is not proof. |
+| After acquisition, before durable evidence | Live descriptors may be lost. Reconcile only with qualified persistent evidence; otherwise unresolved. |
+| After visible publication, before namespace durability | Destination may survive or disappear after restart. Do not authorize dependent irreversible source detachment. |
+| After durable effect, before durable transition record | Reconcile effect against original authority and persistent evidence. Do not repeat a completed destructive action. |
+| During ownership transfer | Recover a single accountable owner and prevent concurrent destructive execution. Uncertain acceptance retains responsibility without granting duplicate mutation authority. |
+| After removal, before durable discharge | Reconcile the original authorized effect; absence of a pathname is not sufficient evidence. Preserve replacement objects. |
+| After durable discharge, before record reclamation | Replay must not recreate authority. Reclaim records only when no dependent obligation or replay path requires them. |
+
+### Failure and evidence rules
+
+A durable intent records a possible obligation, not a proof of an effect. Recovery metadata must itself have qualified integrity, ordering and access assumptions. Torn, missing, corrupt or contradictory records cannot authorize mutation; preserve affected objects and report the unresolved scope. If the scope cannot be determined, restrict admission to the affected recovery domain until reviewed. Do not silently initialize an empty recovery store over uncertain state.
+
+An ambiguous syscall result, interrupted request or remote disconnect may leave an effect even when the caller receives an error. Classify outcomes by qualified semantics rather than assuming every error means no mutation. A persistence failure is not rollback. Retain available evidence and prohibit dependent irreversible effects.
+
+A crash may destroy the only evidence that distinguishes an original object from a replacement. If the operation requires automated restart cleanup and no qualified persistent evidence or isolation exists, that recovery guarantee is unsupported. A preservation-only unresolved recovery contract may be proposed for owner review; it is not equivalent to automated cleanup and cannot weaken mandatory authorization.
+
+QA must exercise process termination and separately qualified storage-crash scenarios at each relevant dependency boundary, including failure of intent persistence, creation-before-acquisition, publication-before-durability, ambiguous ownership acceptance and record reclamation. Process-kill tests do not establish power-loss durability. Independent observation must cover unauthorized transient mutations; missing history evidence leaves qualification incomplete. No production hooks approved.
+
+Open: storage protocol, persistence barriers by platform/backend, recovery metadata protection, persistent incarnation evidence, batching policy and operator-approved preservation-only contracts.
