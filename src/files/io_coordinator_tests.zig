@@ -1324,3 +1324,96 @@ fn sendConflictWithBackpressure(window: io_service.Handle, command: *io_service.
     }
     return error.Timeout;
 }
+
+
+test "occupied rename suggestion preserves both destinations and asks again" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    try makeDirectory(destination_dir);
+    defer cleanup(destination_dir, true);
+    const source = try join(allocator, temp, "payload.txt");
+    defer allocator.free(source);
+    try writeFile(source, "source contents");
+    defer cleanup(source, false);
+    const original = try join(allocator, destination_dir, "payload.txt");
+    defer allocator.free(original);
+    try writeFile(original, "original destination");
+    defer cleanup(original, false);
+    const suggestion = try join(allocator, destination_dir, "payload (1).txt");
+    defer allocator.free(suggestion);
+    defer cleanup(suggestion, false);
+    const available = try join(allocator, destination_dir, "payload (2).txt");
+    defer allocator.free(available);
+    defer cleanup(available, false);
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(allocator, std.testing.io, &service);
+    defer coordinator.deinit();
+    var window = try service.registerWindow();
+    defer window.close();
+    var view = support.View.init(window, &service);
+
+    try submitTransfer(allocator, window, .copy, destination_dir, source);
+    const first = try view.waitFor(support.PendingConflict{});
+
+    // Model the interval between a successful free-name lookup and its
+    // delayed resolution command: the suggestion is no longer available.
+    try std.testing.expect(!pathExists(suggestion));
+    try writeFile(suggestion, "independent occupant");
+    var rename: io_service.Command = .{
+        .kind = .resolve_conflict,
+        .payload = try io_service.OwnedPayload.createConflictResolution(
+            allocator,
+            first.pending_conflict,
+            .rename,
+            suggestion,
+        ),
+    };
+    defer rename.deinitPayload();
+    try sendConflictWithBackpressure(window, &rename);
+
+    const NextConflict = struct {
+        job_id: io_service.JobId,
+        retired_id: io_manager.ConflictId,
+
+        pub fn matches(self: @This(), record: io_service.JobRecord) bool {
+            return record.id == self.job_id and
+                record.pending_conflict != 0 and
+                record.pending_conflict != self.retired_id;
+        }
+    };
+    const second = try view.waitFor(NextConflict{
+        .job_id = first.id,
+        .retired_id = first.pending_conflict,
+    });
+    try waitForContents(original, "original destination");
+    try waitForContents(suggestion, "independent occupant");
+    try waitForContents(source, "source contents");
+    try std.testing.expect(!pathExists(available));
+
+    // Positive control: explicit approval of a genuinely free name.
+    var retry: io_service.Command = .{
+        .kind = .resolve_conflict,
+        .payload = try io_service.OwnedPayload.createConflictResolution(
+            allocator,
+            second.pending_conflict,
+            .rename,
+            available,
+        ),
+    };
+    defer retry.deinitPayload();
+    try sendConflictWithBackpressure(window, &retry);
+    try view.waitState(first.id, .completed);
+    try waitForContents(available, "source contents");
+    try waitForContents(original, "original destination");
+    try waitForContents(suggestion, "independent occupant");
+    try waitForContents(source, "source contents");
+}
