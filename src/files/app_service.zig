@@ -176,7 +176,12 @@ fn finishDeletion(self: *App, kind: io_service.DeletionKind, record: io_service.
             .empty_trash => tr("Trash emptied"),
         }, false),
         .cancelled => self.setStatusNotice(tr("Cancelled"), false),
-        else => failNotice(self, kind, record.error_code),
+        else => {
+            if (record.state == .failed and record.completed_items == 0 and record.error_code == @backingInt(io_coordinator.RejectionCode.stale_transfer_source))
+                self.setStatusNotice(tr("Search results changed. Select the items again and retry."), true)
+            else
+                failNotice(self, kind, record.error_code);
+        },
     }
     self.refresh();
 }
