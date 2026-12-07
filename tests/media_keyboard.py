@@ -201,8 +201,12 @@ def main():
             compositor = Headless(
                 root / "shortcut", sys.argv[1], address,
                 '[keybinds]\n"XF86AudioPlay" = "quit"\n'
-                '[workspace_keybinds]\n"XF86AudioPlay" = "quit"\n')
+                '[keybinds.workspace]\n"XF86AudioPlay" = "quit"\n')
             ipc = compositor.ipc
+            config = ipc.get_config()
+            expected_path = str(root / "shortcut" / "rediwm-config.toml")
+            assert config["config_path"] == expected_path, config
+            assert config["last_reload_result"] == "ok", config
             before = len(reader.commands)
             for _attempt in range(30):
                 ipc.key_down_up(NEXT)
