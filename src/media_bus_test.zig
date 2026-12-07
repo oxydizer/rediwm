@@ -473,7 +473,7 @@ fn testTransportRecovery(loop: *wl.EventLoop, client: *Client, conn: *C, fixture
     const recovered = client.registry.find(token) orelse return error.LostRecoveryOwner;
     if (!std.mem.eql(u8, recovered.identity.slice(), fixture.identity) or !recovered.state.can_pause or recovered.identity_retry.delay_ms != initial or recovered.snapshot_retry.delay_ms != initial) return error.RecoveryNotCompleted;
     if (fixture.root_calls != roots + 2 or fixture.calls != snapshots + 2 or fixture.command_count != commands + 1 or command_reply.count != 1) return error.UnexpectedRecoveryCount;
-    std.debug.print("PASS: transport timeouts, coalesced recovery, backoff reset and no playback retry\\n", .{});
+    std.debug.print("PASS: transport timeouts, coalesced recovery, backoff reset and no playback retry\n", .{});
 }
 
 pub fn main(init: std.process.Init) !void {
