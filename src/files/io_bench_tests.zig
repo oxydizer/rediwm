@@ -296,6 +296,45 @@ test "files io responsiveness benchmark" {
         var service: io_service.Service = .{};
         try service.init();
         defer service.deinit();
+        const stress = if (getenv("REDIWM_IO_BENCH_STRESS")) |value| std.mem.eql(u8, value, "1") else false;
+        // Fill a real service queue before its consumer starts. No worker
+        // suspension or new synchronization hooks are needed.
+        var pressure_window = try service.registerWindow();
+        defer pressure_window.close();
+        var accepted_tags = [_]bool{false} ** 257;
+        var replied_tags = [_]bool{false} ** 257;
+        var pressure_accepted: usize = 0;
+        var pressure_refused: usize = 0;
+        var pressure_replies: usize = 0;
+        var pressure_busy: usize = 0;
+        var pressure_window_full: usize = 0;
+        var pressure_aggregate_full: usize = 0;
+        var pressure_reply_full: usize = 0;
+        var pressure_tag: u64 = 100_000;
+        const probe_paths = [_][]const u8{fixture.root};
+        if (stress) {
+            for (0..io_service.command_capacity_per_window + 1) |_| {
+                pressure_tag += 1;
+                var command: io_service.Command = .{
+                    .kind = .request,
+                    .submit_tag = pressure_tag,
+                    .payload = try io_service.OwnedPayload.createRequest(allocator, .{ .canonical = .{ .paths = &probe_paths } }),
+                };
+                if (pressure_window.trySendOwned(&command)) {
+                    accepted_tags[@intCast(pressure_tag - 100_001)] = true;
+                    pressure_accepted += 1;
+                } else |err| {
+                    command.deinitPayload();
+                    pressure_refused += 1;
+                    switch (err) {
+                        error.WindowQueueFull => pressure_window_full += 1,
+                        error.RepliesFull => pressure_reply_full += 1,
+                        else => return err,
+                    }
+                }
+            }
+            try std.testing.expect(pressure_accepted > 0 and pressure_refused > 0);
+        }
         var coordinator: io_coordinator.Coordinator = undefined;
         try coordinator.init(allocator, std.testing.io, &service);
         // Before any submit, which the coordinator reads through the service's lock.
@@ -334,15 +373,12 @@ test "files io responsiveness benchmark" {
         defer if (size_service) |svc| svc.destroy();
         var size_owner = if (size_service) |svc| svc.registerOwner() else null;
         defer if (size_owner) |*owner| owner.deinit();
-        const stress = if (getenv("REDIWM_IO_BENCH_STRESS")) |value| std.mem.eql(u8, value, "1") else false;
         if (stress and stall_path != null) return error.IncompatibleBenchmarkModes;
         var cancel_sent_ns: ?u64 = null;
         var cancel_terminal_ns: ?u64 = null;
         var cancel_attempts: usize = 0;
-        var pressure_accepted: usize = 0;
-        var pressure_refused: usize = 0;
-        var pressure_replies: usize = 0;
-        var pressure_tag: u64 = 100_000;
+        var recovery_sent = false;
+        var recovery_done = false;
         var consumer_stats: ConsumerStats = .{};
         var search_end: ?u64 = null;
         var size_end: ?u64 = null;
@@ -409,15 +445,13 @@ test "files io responsiveness benchmark" {
         const deadline_ns = started + limit_s * std.time.ns_per_s;
         const hold_s: u64 = if (getenv("REDIWM_IO_BENCH_HOLD_S")) |text| try std.fmt.parseInt(u64, text, 10) else 0;
         const hold_ns = started + hold_s * std.time.ns_per_s;
-        const probe_paths = [_][]const u8{fixture.root};
-
         while (true) {
             var finished = true;
             for (jobs.items) |*job| if (!job.stalled and !job.done()) {
                 finished = false;
             };
             if (concurrent and (search_end == null or size_end == null)) finished = false;
-            if (stress and (pressure_replies != pressure_accepted or pressure_tag < 100_256)) finished = false;
+            if (stress and (pressure_replies != pressure_accepted or pressure_tag < 100_256 or !recovery_done)) finished = false;
             if ((finished and nowNs() >= hold_ns) or nowNs() > deadline_ns) break;
             if (late_stall_ns) |at| if (nowNs() >= at) for (jobs.items) |*job| {
                 if (job.tag == 5 and job.submitted_ns == 0) try submitJob(job, windows[job.window], &destinations, &fixture, stall_path);
@@ -456,12 +490,19 @@ test "files io responsiveness benchmark" {
                     else => return err,
                 }
                 if (stress and index == 2) {
-                    while (window.takeReply() catch |err| blk: {
+                    while (pressure_window.takeReply() catch |err| blk: {
                         if (err != error.ServiceBusy) return err;
                         break :blk null;
                     }) |reply| {
-                        reply.destroy();
-                        pressure_replies += 1;
+                        defer reply.destroy();
+                        try std.testing.expect(reply.tag >= 100_001 and reply.tag <= 100_257);
+                        const slot: usize = @intCast(reply.tag - 100_001);
+                        try std.testing.expect(accepted_tags[slot] and !replied_tags[slot]);
+                        try std.testing.expect(reply.data == .canonical);
+                        try std.testing.expectEqual(@as(usize, 1), reply.data.canonical.len);
+                        try std.testing.expect(reply.data.canonical[0].path != null and reply.data.canonical[0].is_dir);
+                        replied_tags[slot] = true;
+                        if (reply.tag == 100_257) recovery_done = true else pressure_replies += 1;
                     }
                 }
                 if (index == 0) {
@@ -491,23 +532,42 @@ test "files io responsiveness benchmark" {
                 }
                 // Finite burst; never enqueue indefinitely while draining.
                 if (pressure_tag < 100_256) {
-                    for (0..16) |_| {
+                    for (0..@min(16, 100_256 - pressure_tag)) |_| {
                         pressure_tag += 1;
                         var command: io_service.Command = .{
                             .kind = .request,
                             .submit_tag = pressure_tag,
                             .payload = try io_service.OwnedPayload.createRequest(allocator, .{ .canonical = .{ .paths = &probe_paths } }),
                         };
-                        if (windows[2].trySendOwned(&command)) {
+                        if (pressure_window.trySendOwned(&command)) {
+                            accepted_tags[@intCast(pressure_tag - 100_001)] = true;
                             pressure_accepted += 1;
                         } else |err| {
                             command.deinitPayload();
+                            pressure_refused += 1;
                             switch (err) {
-                                error.ServiceBusy, error.WindowQueueFull, error.AggregateQueueFull, error.RepliesFull => pressure_refused += 1,
+                                error.ServiceBusy => pressure_busy += 1,
+                                error.WindowQueueFull => pressure_window_full += 1,
+                                error.AggregateQueueFull => pressure_aggregate_full += 1,
+                                error.RepliesFull => pressure_reply_full += 1,
                                 else => return err,
                             }
                         }
                     }
+                }
+            }
+            if (stress and pressure_tag == 100_256 and pressure_replies == pressure_accepted and !recovery_sent) {
+                var command: io_service.Command = .{
+                    .kind = .request,
+                    .submit_tag = 100_257,
+                    .payload = try io_service.OwnedPayload.createRequest(allocator, .{ .canonical = .{ .paths = &probe_paths } }),
+                };
+                if (pressure_window.trySendOwned(&command)) {
+                    accepted_tags[256] = true;
+                    recovery_sent = true;
+                } else |err| {
+                    command.deinitPayload();
+                    if (err != error.ServiceBusy) return err;
                 }
             }
             // The probe: one request at a time, every 100 ms.
@@ -625,6 +685,8 @@ test "files io responsiveness benchmark" {
             });
             try std.testing.expectEqual(@as(usize, 256), pressure_accepted + pressure_refused);
             try std.testing.expectEqual(pressure_accepted, pressure_replies);
+            try std.testing.expect(recovery_done);
+            std.debug.print("BENCH,refusals,busy,{d},window_full,{d},aggregate_full,{d},reply_full,{d},recovery,{}\n", .{ pressure_busy, pressure_window_full, pressure_aggregate_full, pressure_reply_full, recovery_done });
             try std.testing.expect(jobs.items[1].done());
         }
 
