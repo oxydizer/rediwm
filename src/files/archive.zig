@@ -35,7 +35,7 @@ fn addElapsed(target: *u64, started: u64) void {
 }
 
 pub fn candidate(path: []const u8) bool {
-    for (@import("ui").filename_selection.compound_suffixes) |suffix| {
+    for (@import("ui").text_selection.compound_suffixes) |suffix| {
         if (std.ascii.endsWithIgnoreCase(path, suffix)) return true;
     }
     inline for (.{
