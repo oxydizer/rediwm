@@ -9,6 +9,8 @@ const root_iface = "org.mpris.MediaPlayer2";
 const protocol = @import("protocol.zig");
 const registry_mod = @import("registry.zig");
 
+const recovery = @import("recovery.zig");
+const nowMs = @import("platform").clock.monotonicMs;
 const log = std.log.scoped(.media_dbus);
 const bus_name = "org.freedesktop.DBus";
 const bus_path = "/org/freedesktop/DBus";
@@ -19,6 +21,7 @@ pub const Client = struct {
     allocator: std.mem.Allocator,
     connection: *dbus.Connection,
     registry: registry_mod.Registry = .{},
+    retry_timer: ?*wl.EventSource = null,
     matches_ready: u8 = 0,
     stopped: bool = false,
     commands: [32]CommandSlot = @splat(.{}),
@@ -111,6 +114,8 @@ pub const Client = struct {
             .on_change = on_change,
             .on_change_context = context,
         };
+        self.retry_timer = try (connection.event_loop orelse return error.NoEventLoop).addTimer(*Client, retryTimer, self);
+        errdefer self.retry_timer.?.remove();
         try self.observeCapacity();
         connection.on_disconnect = .{ .owner = self, .callback = disconnected };
         errdefer {
@@ -126,6 +131,8 @@ pub const Client = struct {
     pub fn destroy(self: *Client) void {
         if (self.stopped) return;
         self.stopped = true;
+        if (self.retry_timer) |timer| timer.remove();
+        self.retry_timer = null;
         self.connection.unregisterCapacityObserver();
         self.connection.on_disconnect = null;
         self.connection.unregisterSignalsByOwner(self);
@@ -465,10 +472,43 @@ pub const Client = struct {
         return true;
     }
 
+    fn armRecovery(self: *Client) void {
+        const timer = self.retry_timer orelse return;
+        if (self.failed or self.stopped) return;
+        var earliest: ?i64 = null;
+        for (self.registry.entries[0..self.registry.count]) |*entry| {
+            for ([_]?i64{ entry.snapshot_retry.deadline, entry.identity_retry.deadline }) |maybe| {
+                if (maybe) |deadline| earliest = @min(earliest orelse deadline, deadline);
+            }
+        }
+        const delay: c_int = if (earliest) |deadline| @intCast(@max(1, deadline - nowMs())) else 0;
+        timer.timerUpdate(delay) catch |err| {
+            log.warn("MPRIS recovery timer failed: {}", .{err});
+            self.failDiscovery();
+        };
+    }
+
+    fn retryTimer(self: *Client) c_int {
+        if (self.failed or self.stopped or self.connection.closed) return 0;
+        const now = nowMs();
+        for (self.registry.entries[0..self.registry.count]) |*entry| {
+            if (entry.snapshot_retry.promote(now)) {
+                self.requestSnapshot(entry.state.token) catch |err| {
+                    log.warn("MPRIS recovery queue failed: {}", .{err});
+                    entry.snapshot_retry.deferUntil(now);
+                };
+            }
+            if (entry.identity_retry.promote(now)) entry.identity_needed = true;
+        }
+        self.pump();
+        return 0;
+    }
+
     fn pump(self: *Client) void {
         if (self.pumping or self.stopped or self.failed or self.connection.closed or self.matches_ready != required_matches) return;
         self.pumping = true;
         defer self.pumping = false;
+        defer self.armRecovery();
 
         var owners_busy: usize = 0;
         for (&self.pending_owners) |*slot| {
@@ -568,6 +608,7 @@ pub const Client = struct {
                     self.submitSnapshot(&self.pending_snapshots[next_snapshot_slot], entry, &required_bytes) catch |err| {
                         if (self.waitForCapacity(work, err, required_bytes)) return;
                         log.warn("MPRIS snapshot submission failed: {}", .{err});
+                        if (recovery.transient(err)) entry.snapshot_retry.deferUntil(nowMs());
                     };
                     snapshot_head += 1;
                 },
@@ -576,6 +617,7 @@ pub const Client = struct {
                     self.submitIdentity(&self.pending_snapshots[next_snapshot_slot], entry, &required_bytes) catch |err| {
                         if (self.waitForCapacity(work, err, required_bytes)) return;
                         log.warn("MPRIS identity submission failed: {}", .{err});
+                        if (recovery.transient(err)) entry.identity_retry.deferUntil(nowMs());
                     };
                     entry.identity_needed = false;
                 },
@@ -725,7 +767,8 @@ pub const Client = struct {
     }
 
     fn requestSnapshot(self: *Client, token: u64) !void {
-        if (self.registry.find(token) == null) return;
+        const entry = self.registry.find(token) orelse return;
+        if (entry.snapshot_retry.deadline != null) return;
         for (&self.pending_snapshots) |*slot| {
             if (slot.client != null and !slot.identity and slot.token == token) {
                 slot.refresh = true;
@@ -755,7 +798,7 @@ pub const Client = struct {
 
     fn nextIdentity(self: *Client) u64 {
         for (self.registry.entries[0..self.registry.count]) |*entry| {
-            if (!entry.identity_needed) continue;
+            if (!entry.identity_needed or entry.identity_retry.deadline != null) continue;
             var busy = false;
             for (&self.pending_snapshots) |*slot| {
                 if (slot.client != null and slot.identity and slot.token == entry.state.token) {
@@ -785,6 +828,11 @@ pub const Client = struct {
         if (self.stopped or self.failed or self.connection != connection or connection.closed) return;
         defer self.pump();
         const entry = self.registry.find(request.token) orelse return;
+        if (result) |_| {} else |err| {
+            if (recovery.transient(err)) entry.identity_retry.deferUntil(nowMs());
+            return;
+        }
+        entry.identity_retry.reset();
         // A signal received while GetAll was in flight is authoritative.
         // Keep the refresh demand and issue a new request after releasing
         // this slot; never replace the newer observation with a stale reply.
@@ -870,6 +918,13 @@ pub const Client = struct {
         if (self.stopped or self.failed or self.connection != connection or connection.closed) return;
         defer self.pump();
         const entry = self.registry.find(request.token) orelse return;
+        if (result) |_| {} else |err| {
+            if (recovery.transient(err)) entry.snapshot_retry.deferUntil(nowMs()) else if (request.refresh or entry.revision != request.revision) {
+                self.requestSnapshot(request.token) catch |queue_err| log.warn("MPRIS refresh failed: {}", .{queue_err});
+            }
+            return;
+        }
+        entry.snapshot_retry.reset();
         if (request.refresh or entry.revision != request.revision) {
             self.requestSnapshot(request.token) catch |err| log.warn("MPRIS refresh failed: {}", .{err});
             return;
