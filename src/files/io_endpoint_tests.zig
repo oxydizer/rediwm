@@ -250,3 +250,59 @@ test "endpoint: launches beyond the queue are refused, and the launcher runs on 
     try std.testing.expectEqual(io_endpoint.Claim.standalone, io_endpoint.claim(allocator, &paths, .{ .path = "/q" }));
     // deinit frees what the UI thread never took.
 }
+
+test "endpoint wire: grouped ShowItems selection roundtrips with path validation" {
+    const paths = [_][]const u8{ "/downloads/first.txt", "/downloads/second file.txt" };
+    const encoded = try wire.formatOpenWindow(allocator, "group", .{
+        .path = "/downloads",
+        .select_many = &paths,
+        .activation_token = "token",
+    });
+    defer allocator.free(encoded);
+    var parsed = try wire.parse(allocator, std.mem.trimEnd(u8, encoded, "\n"));
+    switch (parsed) {
+        .rejected => return error.TestUnexpectedResult,
+        .request => |*request| {
+            defer request.deinit();
+            const open = request.request.open_window;
+            try std.testing.expect(open.select == null);
+            try std.testing.expectEqual(@as(usize, 2), open.select_many.?.len);
+            try std.testing.expectEqualStrings(paths[0], open.select_many.?[0]);
+            try std.testing.expectEqualStrings(paths[1], open.select_many.?[1]);
+        },
+    }
+}
+
+test "endpoint wire: grouped selection rejects wrong parent and invalid counts" {
+    const cases = [_]wire.OpenWindow{
+        .{ .path = "/downloads", .select_many = &.{} },
+        .{ .path = "/downloads", .select_many = &.{"/elsewhere/file.txt"} },
+        .{ .path = "/downloads", .select = "/downloads/one.txt", .select_many = &.{"/downloads/two.txt"} },
+    };
+    for (cases) |request| {
+        const encoded = try wire.formatOpenWindow(allocator, "invalid", request);
+        defer allocator.free(encoded);
+        var parsed = try wire.parse(allocator, std.mem.trimEnd(u8, encoded, "\n"));
+        switch (parsed) {
+            .rejected => |reason| try std.testing.expectEqual(wire.ErrorCode.INVALID_ARGUMENT, reason.code),
+            .request => |*valid| {
+                valid.deinit();
+                return error.TestUnexpectedResult;
+            },
+        }
+    }
+    const many: [17][]const u8 = @splat("/downloads/file.txt");
+    const encoded = try wire.formatOpenWindow(allocator, "overflow", .{
+        .path = "/downloads",
+        .select_many = &many,
+    });
+    defer allocator.free(encoded);
+    var parsed = try wire.parse(allocator, std.mem.trimEnd(u8, encoded, "\n"));
+    switch (parsed) {
+        .rejected => |reason| try std.testing.expectEqual(wire.ErrorCode.INVALID_ARGUMENT, reason.code),
+        .request => |*valid| {
+            valid.deinit();
+            return error.TestUnexpectedResult;
+        },
+    }
+}
