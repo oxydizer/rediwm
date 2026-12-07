@@ -213,3 +213,50 @@ test "reconnect fallback and duplicate deadline delivery" {
     lifecycle.retry();
     try std.testing.expect(lifecycle.deadline == null);
 }
+
+test "real timerfd dispatch and retirement" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const lifecycle = try Lifecycle.create(std.testing.allocator, loop, "", null, null);
+    var owned = true;
+    defer if (owned) lifecycle.destroy();
+    // Force the actual fallback path, without relying on a failing kernel.
+    lifecycle.timer.?.remove();
+    lifecycle.timer = null;
+    lifecycle.deadline = null;
+    try std.testing.expect(lifecycle.schedule(1));
+    // Prevent startup from obscuring deadline consumption: the empty address
+    // fails startup and schedules another retry. Observe that transition.
+    for (0..20) |_| {
+        if (lifecycle.delay_ms > 250) break;
+        try loop.dispatch(20);
+    }
+    try std.testing.expect(lifecycle.delay_ms > 250);
+    try std.testing.expect(lifecycle.deadline != null);
+    const fd = lifecycle.fallback_fd;
+    // An armed source must be removed before the fd is closed.
+    lifecycle.destroy();
+    owned = false;
+    try std.testing.expectEqual(@as(c_int, -1), c.fcntl(fd, std.posix.F.GETFD));
+    try loop.dispatch(0);
+}
+
+test "fallback stale readiness and permanent failure" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const lifecycle = try Lifecycle.create(std.testing.allocator, loop, "", null, null);
+    defer lifecycle.destroy();
+    const deadline = lifecycle.deadline;
+    const fd = lifecycle.fallback_fd;
+    _ = Lifecycle.onFallback(fd, .{ .readable = true }, lifecycle);
+    try std.testing.expectEqual(deadline, lifecycle.deadline);
+    try std.testing.expectEqual(fd, lifecycle.fallback_fd);
+    // Simulate a terminal event. The still-available primary owns recovery.
+    _ = Lifecycle.onFallback(fd, .{ .hangup = true }, lifecycle);
+    try std.testing.expect(lifecycle.fallback_source == null);
+    try std.testing.expectEqual(@as(c_int, -1), lifecycle.fallback_fd);
+    try std.testing.expectEqual(deadline, lifecycle.deadline);
+    try std.testing.expect(!lifecycle.degraded);
+}
