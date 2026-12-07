@@ -1417,3 +1417,101 @@ test "occupied rename suggestion preserves both destinations and asks again" {
     try waitForContents(suggestion, "independent occupant");
     try waitForContents(source, "source contents");
 }
+
+
+test "occupied directory rename suggestion does not implicitly merge descendants" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+    const source = try join(allocator, temp, "folder");
+    defer allocator.free(source);
+    try makeDirectory(source);
+    defer cleanup(source, true);
+    const child = try join(allocator, source, "child.txt");
+    defer allocator.free(child);
+    try writeFile(child, "source child");
+    defer cleanup(child, false);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    try makeDirectory(destination_dir);
+    defer cleanup(destination_dir, true);
+    const original = try join(allocator, destination_dir, "folder");
+    defer allocator.free(original);
+    try makeDirectory(original);
+    defer cleanup(original, true);
+    const original_child = try join(allocator, original, "child.txt");
+    defer allocator.free(original_child);
+    try writeFile(original_child, "original child");
+    defer cleanup(original_child, false);
+    const suggestion = try join(allocator, destination_dir, "folder (1)");
+    defer allocator.free(suggestion);
+    defer cleanup(suggestion, true);
+    const sentinel = try join(allocator, suggestion, "sentinel.txt");
+    defer allocator.free(sentinel);
+    defer cleanup(sentinel, false);
+    const forbidden_child = try join(allocator, suggestion, "child.txt");
+    defer allocator.free(forbidden_child);
+    defer cleanup(forbidden_child, false);
+    const available = try join(allocator, destination_dir, "folder (2)");
+    defer allocator.free(available);
+    defer cleanup(available, true);
+    const copied = try join(allocator, available, "child.txt");
+    defer allocator.free(copied);
+    defer cleanup(copied, false);
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(allocator, std.testing.io, &service);
+    defer coordinator.deinit();
+    var window = try service.registerWindow();
+    defer window.close();
+    var view = support.View.init(window, &service);
+    try submitTransfer(allocator, window, .copy, destination_dir, source);
+    const first = try view.waitFor(support.PendingConflict{});
+
+    try std.testing.expect(!pathExists(suggestion));
+    try makeDirectory(suggestion);
+    try writeFile(sentinel, "independent directory");
+    var rename: io_service.Command = .{
+        .kind = .resolve_conflict,
+        .payload = try io_service.OwnedPayload.createConflictResolution(
+            allocator, first.pending_conflict, .rename, suggestion,
+        ),
+    };
+    defer rename.deinitPayload();
+    try sendConflictWithBackpressure(window, &rename);
+    const NextConflict = struct {
+        job_id: io_service.JobId,
+        retired_id: io_manager.ConflictId,
+
+        pub fn matches(self: @This(), record: io_service.JobRecord) bool {
+            return record.id == self.job_id and record.pending_conflict != 0 and
+                record.pending_conflict != self.retired_id;
+        }
+    };
+    const second = try view.waitFor(NextConflict{
+        .job_id = first.id,
+        .retired_id = first.pending_conflict,
+    });
+    try waitForContents(original_child, "original child");
+    try waitForContents(sentinel, "independent directory");
+    try std.testing.expect(!pathExists(forbidden_child));
+
+    var retry: io_service.Command = .{
+        .kind = .resolve_conflict,
+        .payload = try io_service.OwnedPayload.createConflictResolution(
+            allocator, second.pending_conflict, .rename, available,
+        ),
+    };
+    defer retry.deinitPayload();
+    try sendConflictWithBackpressure(window, &retry);
+    try view.waitState(first.id, .completed);
+    try waitForContents(copied, "source child");
+    try waitForContents(child, "source child");
+    try waitForContents(original_child, "original child");
+    try waitForContents(sentinel, "independent directory");
+    try std.testing.expect(!pathExists(forbidden_child));
+}
