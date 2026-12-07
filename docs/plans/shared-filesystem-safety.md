@@ -1196,3 +1196,26 @@ Budget derivation for Stage 2+:
 - For each new primitive, inventory worst-case simultaneous ownership and transient overlap, derive a finite local maximum, demonstrate allocation/fd failure before effect and cleanup after failure, and measure representative scaling. Only then propose numeric shared caps with owner/QA review; do not assign arbitrary global MiB or descriptor counts from these three runs.
 
 B7 reference calibration documented. Numeric shared caps and enforcement qualification remain open because no shared primitive implementation or independent ownership high-water evidence exists yet. Native C getrusage accessor replaces raw translated ABI offset; native verification pending. Stage 1E remains conditional, not closed by this reference envelope.
+
+### Stage 1 closure inventory and Stage 2.1 boundary — 2026-12-07
+
+This inventory refines the review sequence, not the owner approval or independent qualification requirements. References: collision contract 84e113aa, descriptor observation 4951dce3, MOD-0019/0021/0022/0024, CODEX-0014/0015, QA-0022.
+
+| Gate | Evidence available | Remaining work | Applies to |
+| --- | --- | --- | --- |
+| 1A source reachability | A01–A11 matrix at 4bc8c28d and subsequent consumer audits | Refresh affected current-master callers; resolve A07 external reachability; per-effect independent evidence; A11 separately held | affected consumer migration/effect qualification |
+| 1B recovery | Draft ownership, crash and detach contracts | Consumer review, persistent store and barrier qualification | creation, mutation, recovery; not nonowning observation |
+| 1C authorization | Draft plus collision contract and MOD refinements | LS policy/receipt review; owner policy choices; QA controls | consumer authorization and effects |
+| 1D capabilities | Native documentation, descriptor specification | Exact native ABI/masks and error semantics, backend qualification | observation prototype review first; each later capability separately |
+| 1E resources | B1–B7 Linux references and accounting contract | Native RSS verification; QA E01 review; actual ownership and exhaustion evidence | fixed local bound for isolated observation; full budgets before integration |
+| 1F notification | Draft uncertainty contract, LS/QA review findings | Descriptor-associated coverage and independent recovery tests | notification consumers |
+| 1G verification | Draft independent history contract, QA G01 | QA agreement on scoped controls and evidence, no final-state-only qualification | each milestone's claimed guarantees |
+| 1H review | MOD and CODEX semantic agreement, LS D6/F and QA E/F/G earlier reviews | Specific LS/QA observation/collision reviews; Folder Size/Native Trash/staging review; applicable owner-approved scope | staged entry and integration |
+
+Isolated Stage 2.1 entry package: borrowed descriptor only; no allocation, new fd, lock, persistent state, protected path acquisition or mutation; at most two statx calls; no production imports or consumer changes; explicit unsupported FreeBSD; pure decoding and private native fixture tests; independent review of scope and controls. Global budget numbers, durable recovery implementation and conditional mutation qualification are not technical prerequisites to designing this package. This does not declare Stage 1 closed or authorize implementation despite outstanding applicable review gates.
+
+Production integration requires affected consumer reachability and policy review, native capability qualification, actual resource reservation and retirement evidence, independent tests and preservation of existing safeguards. Mutation requires effect-specific enforcement, not successful observation. Protected protocol admission remains closed. PR205 dependencies assessed separately by LS/QA, not blanket shared-FS dependency.
+
+Native RSS accessor source review: C accesses native struct fields, checks sign/range/overflow; Zig extern matches pointer outputs and only consumes successful result; build/tests.zig attaches C source to shared Files test root module used by bench-files-io. Native build/run remains required. Existing monotonic usage test is a sanity check, not independent calibration of units. Run isolated IO benchmark with existing private fixture parent and stall disabled; no need to repeat full baseline suite. Record exact revision, exit status, resource output and test count. No FreeBSD execution claim.
+
+Next authorized action: native RSS verification and remaining source-only gate review; obtain specific observation scope/controls review without diverting LS/QA from PR205. A11 hold respected.
