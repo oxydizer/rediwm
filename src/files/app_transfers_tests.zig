@@ -392,7 +392,18 @@ test "group completion refreshes and reveals the only selected row without navig
     const navigation = s.app.navigation_count;
     const back_count = s.app.history.back_stack.items.len;
     const forward_count = s.app.history.forward_stack.items.len;
-    try std.testing.expect(@import("app_transfers.zig").submitFolderMove(&s.app, &.{source}, destination, navigation, &.{}));
+    const source_z = try allocator.dupeSentinel(u8, source, 0);
+    defer allocator.free(source_z);
+    const discovery = @import("io_discovery.zig");
+    const observed = discovery.inspectStatAt(@import("c_gfx").AT_FDCWD, source_z) orelse return error.MissingSourceIdentity;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    try std.testing.expect(@import("app_transfers.zig").submitFolderMove(&s.app, &.{source}, destination, navigation, &.{expected}));
     try s.until(struct {
         fn ready(app: *App) bool {
             if (app.worker.takeSnapshot()) |snap| @import("app_listing.zig").applySnapshot(app, snap);
