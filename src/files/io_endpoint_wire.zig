@@ -603,6 +603,7 @@ pub const Lines = struct {
 test "stale transfer source retains its distinct wire error name" {
     const Code = @import("io_coordinator_codes.zig").RejectionCode;
     try std.testing.expectEqualStrings("stale_transfer_source", errorName(@intFromEnum(Code.stale_transfer_source)).?);
+    try std.testing.expectEqualStrings("stale_transfer_destination", errorName(@intFromEnum(Code.stale_transfer_destination)).?);
     try std.testing.expectEqualStrings("other", errorName(254).?);
     try std.testing.expect(errorName(0) == null);
 }

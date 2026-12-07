@@ -334,3 +334,42 @@ test "retained clipboard identity rejects entire transfer after source replaceme
     _ = c.close(fd);
     try std.testing.expectError(error.StaleTransferSource, prepare(allocator, &payload.data.transfer));
 }
+
+test "original drop destination admits current directory and rejects replacement" {
+    const allocator = std.testing.allocator;
+    const template = "/tmp/rediwm_drop_fence_XXXXXX".*;
+    var terminated: [template.len:0]u8 = undefined;
+    @memcpy(terminated[0..template.len], &template);
+    terminated[template.len] = 0;
+    const root = std.mem.span(c.mkdtemp(&terminated) orelse return error.MkdtempFailed);
+    defer _ = c.rmdir(root);
+    const source = try std.fmt.allocPrintSentinel(allocator, "{s}/source", .{root}, 0);
+    defer allocator.free(source);
+    defer _ = c.unlink(source);
+    const destination = try std.fmt.allocPrintSentinel(allocator, "{s}/destination", .{root}, 0);
+    defer allocator.free(destination);
+    defer _ = c.rmdir(destination);
+    const old = try std.fmt.allocPrintSentinel(allocator, "{s}/old", .{root}, 0);
+    defer allocator.free(old);
+    defer _ = c.rmdir(old);
+    const fd = c.open(source, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+    if (fd < 0) return error.FileCreateFailed;
+    _ = c.close(fd);
+    if (c.mkdir(destination, 0o700) != 0) return error.MkdirFailed;
+    const observed = @import("io_discovery.zig").inspectStatAt(c.AT_FDCWD, destination) orelse return error.StatFailed;
+    const payload = try io_service.OwnedPayload.createTransfer(allocator, .copy, destination, &.{source});
+    defer payload.deinit();
+    payload.data.transfer.expected_destination = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    var plan = try prepare(allocator, &payload.data.transfer);
+    defer plan.deinit();
+    try std.testing.expectEqual(@as(usize, 1), plan.sources.items.len);
+    if (c.rename(destination, old) != 0) return error.RenameFailed;
+    if (c.mkdir(destination, 0o700) != 0) return error.MkdirFailed;
+    try std.testing.expectError(error.StaleTransferDestination, prepare(allocator, &payload.data.transfer));
+}

@@ -392,7 +392,7 @@ test "group completion refreshes and reveals the only selected row without navig
     const navigation = s.app.navigation_count;
     const back_count = s.app.history.back_stack.items.len;
     const forward_count = s.app.history.forward_stack.items.len;
-    try std.testing.expect(@import("app_transfers.zig").submitFolderMove(&s.app, &.{source}, destination, navigation));
+    try std.testing.expect(@import("app_transfers.zig").submitFolderMove(&s.app, &.{source}, destination, navigation, &.{}));
     try s.until(struct {
         fn ready(app: *App) bool {
             if (app.worker.takeSnapshot()) |snap| @import("app_listing.zig").applySnapshot(app, snap);
