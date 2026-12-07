@@ -3083,7 +3083,9 @@ test "Manager Runtime metadata match cannot complete a destructive copy" {
     try std.testing.expectEqual(@as(c_int, 0), c.utimensat(c.AT_FDCWD, source_z, &times, 0));
     try std.testing.expectEqual(@as(c_int, 0), c.utimensat(c.AT_FDCWD, destination_z, &times, 0));
 
-    for ([_]bool{ false, true }) |destructive| {
+    const Resolution = enum { ordinary, skip, cancel, replace };
+    for ([_]Resolution{ .ordinary, .skip, .cancel, .replace }) |resolution| {
+        const destructive = resolution != .ordinary;
         var manager = io_manager.Manager.init(allocator);
         defer manager.deinit();
         const job = try manager.createJob(null);
@@ -3103,8 +3105,33 @@ test "Manager Runtime metadata match cannot complete a destructive copy" {
             try std.testing.expectEqual(io_manager.OperationState.pending, manager.operationState(job, id).?);
             try std.testing.expectEqual(@as(usize, 0), try runtime.dispatchReady());
             const conflict = manager.nextConflict() orelse return error.MissingConflict;
-            try manager.skipConflict(conflict.id);
+            switch (resolution) {
+                .skip => try manager.skipConflict(conflict.id),
+                .cancel => try runtime.cancelJob(job),
+                .replace => {
+                    try manager.replaceConflict(conflict.id);
+                    var iterations: usize = 0;
+                    while (!manager.jobState(job).?.isTerminal()) {
+                        iterations += 1;
+                        try std.testing.expect(iterations <= 16);
+                        try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+                        try waitForOne(&runtime);
+                        try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+                    }
+                    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+                    try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, id).?);
+                    var source_stat: c.struct_stat = undefined;
+                    try std.testing.expect(c.lstat(source_z, &source_stat) != 0);
+                    const replaced = try readFile(allocator, destination);
+                    defer allocator.free(replaced);
+                    try std.testing.expectEqualStrings("AAAA", replaced);
+                    continue;
+                },
+                .ordinary => unreachable,
+            }
             try std.testing.expectEqual(@as(usize, 0), try runtime.dispatchReady());
+            try std.testing.expect(manager.jobState(job).?.isTerminal());
+            try std.testing.expect(manager.operationState(job, id).? != .completed);
         } else {
             try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, copy).?);
         }
