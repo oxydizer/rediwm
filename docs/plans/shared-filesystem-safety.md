@@ -638,3 +638,40 @@ Accepted refinements for Stage 1C/D/E:
 - Interim restrictions must prevent affected effects before mutation when mandatory guarantees cannot be enforced. No check-only fix, automatic copy fallback or blanket platform ban. Consumer identifies reachable paths and proposes precise restrictions; owner approves release/product dispositions. Existing safeguards remain.
 
 Shared platform owns qualified evidence/acquisition/traversal/mutation primitives and capability reporting; consumers own authorization, conflict policy, metadata permissions, job and recovery decisions. Interface and ownership transfer design remain unselected. Live search may independently continue positive symlink-copy regressions and directory ctime characterization without weakening checks or duplicating primitives. Branch merge remains blocked per consumer report. QA observation and production instrumentation approval remain separate. No production edits or new runtime qualification.
+
+## Stage 1C.2 — descendant authorization and ancestry continuity (2026-12-07)
+
+Normative draft. Root selection does not establish individual descendant identity or authorize arbitrary objects subsequently reachable through the root pathname.
+
+### Scope policies
+
+Consumers MUST explicitly select a descendant policy before admission. The following are logical policy classes, not approved product defaults:
+
+| Policy | Authority |
+|---|---|
+| Explicit selection | Only individually authorized objects; no implicit recursive mutation. |
+| Bounded discovered membership | Descendants admitted under an authorized root and qualified ancestry at a defined discovery boundary; retain their original evidence through execution. Enumeration is not an atomic snapshot. |
+| Dynamic subtree membership | Newly encountered descendants only where expressly authorized by consumer policy, with qualified root/ancestry and child acquisition at admission. Never substitutes for an already authorized child. |
+| Owned construction | Objects created by the operation with established ownership and authorized destination scope; unrelated entries in the same directory are excluded. |
+
+Dynamic membership requires separate owner approval for destructive operations. Neither discovery nor a recursive flag alone grants authority to delete new arrivals. Define whether relocation of the root or intermediate directories is permitted, whether membership is fixed or dynamic, and whether mount crossings and ancestor symlinks are allowed. Unknown policy rejects the affected effect.
+
+### Evidence and execution
+
+- Bind each descendant to its authorized root, relative component chain or equivalent qualified ancestry evidence, original child evidence, operation/attempt and permitted effects. Root identity is not child identity. A reconstructed absolute path is not ancestry evidence.
+- Acquire relative to qualified anchors; validate required root and intermediate relationships and mount policy. A retained directory descriptor can refer to a relocated directory. If original namespace placement is required, enforce that relationship through the dependent effect, not merely at lookup.
+- Treat symlinks as leaf objects unless explicit policy authorizes following them. Link text and identity must belong to the same qualified observation. Following a link does not implicitly authorize its target or crossing a containment boundary.
+- Distinguish aliases and hard links: object identity alone does not authorize removal of every name referring to that object. Namespace mutation authority binds the relevant parent/name relationship. Account for alias effects on content and metadata policies.
+- Revalidate continuation dependencies after yield, queueing, conflict and worker handoff. Do not admit a replacement under the old entry identifier. Preserve independent unaffected progress only where its scope and evidence remain valid.
+- Directory ctime changes from authorized child effects do not establish replacement or stable incarnation. Require qualified live continuity or other evidence appropriate to the claim. Missing birthtime is not permission to ignore incarnation.
+- Remove directories only under authorized directory identity, ancestry and qualified empty-directory mutation semantics. Unexpected children are not implicit cleanup authority. Partial removal reports actual effects and remaining obligations; no blind recursive retry.
+
+### Bounded representation
+
+Preserve sparse root authorization and share immutable ancestry evidence where valid. No mandatory descriptor per discovered entry. Compact references, bounded batches and reacquisition are permitted only when they preserve required evidence and lifetime. If evidence cannot be retained within budget, stop admission or yield without discarding authority or recovery obligations. Avoid repeated full ancestor/tree scans; measure depth-dependent costs in Stage 1E.
+
+### Independent qualification
+
+Test root relocation/replacement after discovery, intermediate ancestor substitution, child replacement, mount alias/crossing, symlink target inconsistency, hard-link aliases, new arrivals during recursive deletion, authorized child removal followed by directory detachment, and stale continuation. Include unchanged positive controls, permitted metadata transitions, independent operation history and unrelated sentinels. Distinguish incomplete enumeration from empty directory.
+
+Open: consumer membership and relocation policies, qualified ancestry enforcement mechanisms, evidence representation and numeric budgets. LS-A06/A07 remain source findings; no remediation or runtime qualification claimed.
