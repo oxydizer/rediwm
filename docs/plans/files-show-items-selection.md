@@ -103,3 +103,15 @@ Use deterministic readiness and assertions rather than arbitrary sleeps where po
 ## Qualification status
 
 This document records source findings, not a completed fix. No runtime reproduction, test execution or production code changes are claimed. The exact Firefox request and installed binary behavior remain to be verified. The audit used the repository default branch; indexed search results referenced fcc4a9990b7998272b8fb6ae4a0bb292eff961ba.
+
+## Stage 1 source checkpoint (2026-12-07)
+
+Baseline: 6794fa9cfa876fbe435ac3673ee9241cca0dbccb.
+
+- io_endpoint_wire.OpenWindow carries one absolute select path. io_endpoint.OpenRequest.fromWire duplicates it; OpenRequest.deinit explicitly frees it. main.zig defers this deinit around Client.create. client_lifecycle.create calls selectOnLoad, which retains the borrowed slice. applySnapshot reads it later. This establishes the ownership violation without relying on allocator reuse.
+- files_main.resolveTarget classifies directories as navigation, not selection. Explicit reveal intent is necessary for directory targets in Stage 4.
+- app_listing.applySnapshot rejects older request IDs and virtual-navigation snapshots before applying results. Pending reveal needs its own association and cancellation at navigation and tab parking boundaries; do not replace the existing stale-snapshot gate.
+- app_scroll.revealIndex uses current columns, row dimensions and viewport height. Stage 3 must qualify initial configure ordering and final layout.
+- app_listing already has owned grouped_folder_selection as a nearby lifecycle precedent. Startup reveal must not select synthetic/missing rows.
+
+Stage 1 remains open: deterministic allocator-backed regression and runtime cold/warm reproduction have not run. No production code changed. The source ownership finding is confirmed; the reported Firefox symptom is not yet reproduced.
