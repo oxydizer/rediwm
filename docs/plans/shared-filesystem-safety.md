@@ -585,3 +585,42 @@ The ordering contract applies to operations requiring restart recovery; the vola
 Feasibility gate: ordinary check-then-unlink/rename/exchange, including capture-and-verify, does not meet hostile-writer mutation guarantees. Cross-device moves additionally require the destination continuity contract through source detachment. No currently audited backend is declared to satisfy these complete guarantees. Stage 1D must establish an operation-specific capability matrix, including unsupported cases, and present practical consumer restrictions for owner review. Do not treat a normative requirement as evidence of implementation feasibility.
 
 Stage 1B drafting complete, not qualified or independently approved. Stage 1C may proceed with authorization lifetime, descendant scope, conflict Merge/Replace and Rename contracts. Stage 1A closure remains independent and outstanding. Stage 1D/E/F/G/H gates remain open. No production changes, runtime qualification, instrumentation approval or implementation selection.
+
+## Stage 1C.1 — authorization lifetime and continuation (2026-12-07)
+
+Normative draft. Authorization is an immutable decision with explicit scope and validity conditions, not a refreshed filesystem observation. Logical fields below do not prescribe a per-entry allocation, ABI or storage layout.
+
+### Authorization contract
+
+An authorization identifies the responsible consumer and operation, authorized object or selection scope, original evidence and provenance, relevant namespace relationship and mount policy, allowed effects and metadata/version transitions, collision policy, and conditions that invalidate execution. Distinguish a request to operate on a name from authorization to mutate the object originally selected at that name. A name-based creation request authorizes creation under a qualified parent with specified collision semantics, not replacement of an existing object.
+
+Retain original authorization through admission, discovery, queueing, conflict suspension, worker dispatch, retry, cancellation and recovery. Bind continuations and worker results to the operation and attempt generation. A stale completion may still report actual effects and outstanding obligations; reject its authority to advance current work without discarding its recovery information.
+
+### Validity and reauthorization
+
+| Event | Required response |
+|---|---|
+| Fresh observation matches all required original claims | Continue only within existing scope and qualified mutation guard. |
+| Object replacement or incompatible incarnation | Reject affected action; require explicit new authorization. |
+| Parent or mount relationship changes | Invalidate affected namespace claim; re-establish only if original scope permits and evidence proves continuity. |
+| Metadata or content changes | Apply operation-specific version policy; permitted changes do not grant new object authority. |
+| Required evidence unavailable or pin lost | Suspend or reject affected action; do not substitute weaker evidence. |
+| Conflict waits or retry occurs | Preserve original decision; revalidate required claims, not merely elapsed time. |
+| Operation cancelled or superseded | Revoke future effects at defined execution boundaries; retain completed effects and recovery obligations. |
+| Restart | Apply Stage 1B persistent evidence rules; no automatic authority renewal. |
+
+Authorization lifetime is claim-specific. A timeout may limit resource retention but cannot prove identity or freshness. An expired or evicted decision cannot be silently reconstructed from current paths. Queue exhaustion must reject or suspend visibly before losing required authority. Recovery obligations remain accounted independently.
+
+A new decision must bind newly established evidence and explicit permitted effects. Standing conflict policies may authorize a newly presented conflict only within their declared scope; they cannot silently approve a replacement of the object covered by an already pending decision. The service owns the evidence and decision association; client-provided paths, identifiers and action labels are request data. Do not require the client to manufacture filesystem evidence.
+
+### Execution and revocation
+
+Validate operation/attempt association, original authority, current evidence and capability before dispatch and at every boundary where a dependent claim may become invalid. Revalidation does not close a check-to-mutation race. Define the actual enforcement boundary and required guard for each effect. Revocation prevents future authorized dispatch; an already executing kernel operation may have effects and must be reconciled. Do not claim instantaneous cancellation of uninterruptible work.
+
+Keep authorization and recovery ownership independent: losing authority to mutate does not release responsibility for an existing effect. Recovery cannot bypass an expired decision; any new recovery mutation requires valid original scope or separately established authority.
+
+### QA and open decisions
+
+Verify immutable original evidence through suspended conflicts, stale worker results, retry, cancellation, generation reuse, allocation failure and restart. Test authorized unchanged controls, permitted metadata transitions and rejected replacement separately. Preserve actual effects from stale completions and verify no authorization refresh. Include operation-history evidence for destructive boundaries.
+
+Stage 1C.2 defines descendant selection and mutation scope; subsequent increments define Replace/Merge and Rename. Exact expiry policy, version rules, sparse evidence representation, generation fencing and queue limits remain consumer/design decisions. No production changes or qualification.
