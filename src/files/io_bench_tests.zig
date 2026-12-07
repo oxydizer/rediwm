@@ -328,6 +328,7 @@ test "files io responsiveness benchmark" {
         stallSignal(c.SIGSTOP);
     }
 
+    const usage_before = try resources.Usage.read();
     const started = nowNs();
     const late_stall_ns: ?u64 = if (getenv("REDIWM_IO_BENCH_LATE_STALL_S")) |text|
         started + try std.fmt.parseInt(u64, text, 10) * std.time.ns_per_s
@@ -426,6 +427,7 @@ test "files io responsiveness benchmark" {
         stats.iterations += 1;
     }
     if (probe_sent_ns != null) unanswered_probes = 1;
+    (try resources.Usage.read()).reportSince(usage_before, "io");
 
     std.debug.print("BENCH,fd_sampling_enabled,{}\n", .{sample_resources});
     if (sample_resources) {
