@@ -37,7 +37,7 @@ fn makeDir(allocator: std.mem.Allocator, base: []const u8, name: []const u8) ![:
 }
 
 fn removeTree(allocator: std.mem.Allocator, path: []const u8) void {
-    const argv = [_][]const u8{ "rm", "-rf", path };
+    const argv = [_][]const u8{ "rm", "-rf", "--", path };
     var child = std.process.spawn(std.testing.io, .{ .argv = &argv }) catch return;
     _ = child.wait(std.testing.io) catch {};
     _ = allocator;
@@ -97,7 +97,10 @@ fn copyAll(allocator: std.mem.Allocator, src: []const u8, dst: []const u8, set: 
                     input.deinit();
                     break;
                 },
-                else => return error.CopyFailed,
+                else => {
+                    copy.discard(null, done.operation_kind, done.input, done.continuation, done.result);
+                    return error.CopyFailed;
+                },
             }
         }
     }
@@ -112,10 +115,12 @@ fn copyAll(allocator: std.mem.Allocator, src: []const u8, dst: []const u8, set: 
 }
 
 test "files copy path benchmark" {
-    _ = getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
+    const enabled = getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
+    if (!std.mem.eql(u8, enabled, "1")) return error.SkipZigTest;
     const allocator = std.heap.c_allocator;
     const src_base = getenv("REDIWM_COPY_BENCH_SRC") orelse "/dev/shm";
     const dst_base = getenv("REDIWM_COPY_BENCH_DST") orelse ".";
+    if (src_base.len == 0 or dst_base.len == 0) return error.InvalidBenchmarkDirectory;
     const rounds = if (getenv("REDIWM_COPY_BENCH_ROUNDS")) |text| try std.fmt.parseInt(usize, text, 10) else 3;
 
     if (rounds == 0) return error.InvalidBenchmarkRounds;
@@ -135,7 +140,7 @@ test "files copy path benchmark" {
             const timing = try copyAll(allocator, src, dst, set, &metrics);
             const mib = @as(f64, @floatFromInt(set.count * set.size)) / (1024 * 1024);
             const seconds = @as(f64, @floatFromInt(timing.copy_ns)) / std.time.ns_per_s;
-            std.debug.print("BENCH,copy,{s},round,{d},files,{d},MiB,{d:.1},copy_s,{d:.3},sync_s,{d:.3},MiB_per_s,{d:.1},path,{s},read_calls,{d},range_calls,{d},unit_ms,{d},reflink_ms,{d},range_ms,{d},buffered_ms,{d}\n", .{
+            std.debug.print("BENCH,copy,{s},round,{d},files,{d},MiB,{d:.1},copy_s,{d:.3},sync_s,{d:.3},MiB_per_s,{d:.1},reflink_successes,{d},read_calls,{d},range_calls,{d},unit_ms,{d},reflink_ms,{d},range_ms,{d},buffered_ms,{d}\n", .{
                 set.name,
                 round + 1,
                 set.count,
@@ -143,7 +148,7 @@ test "files copy path benchmark" {
                 seconds,
                 @as(f64, @floatFromInt(timing.sync_ns)) / std.time.ns_per_s,
                 if (seconds > 0) mib / seconds else 0,
-                if (metrics.buffered_read_calls > 0) "buffered" else "copy_file_range",
+                metrics.reflink_successes,
                 metrics.buffered_read_calls,
                 metrics.copy_file_range_calls,
                 metrics.elapsed_ns / std.time.ns_per_ms,
