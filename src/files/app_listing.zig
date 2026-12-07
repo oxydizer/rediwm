@@ -79,8 +79,15 @@ pub fn toggleHidden(self: *App) void {
 }
 
 pub fn selectOnLoad(self: *App, path: []const u8) void {
-    self.initial_selection = path;
-    if (std.mem.startsWith(u8, std.fs.path.basename(path), ".")) self.toggleHidden();
+    const owned = self.allocator.dupe(u8, path) catch return;
+    cancelInitialSelection(self);
+    self.initial_selection = owned;
+    if (!self.show_hidden and std.mem.startsWith(u8, std.fs.path.basename(path), ".")) self.toggleHidden();
+}
+
+pub fn cancelInitialSelection(self: *App) void {
+    if (self.initial_selection) |path| self.allocator.free(path);
+    self.initial_selection = null;
 }
 
 pub fn back(self: *App) void {
@@ -139,6 +146,7 @@ pub fn listingAllocator(self: *const App) std.mem.Allocator {
 }
 
 pub fn applyHistoryNav(self: *App, path: []const u8) void {
+    cancelInitialSelection(self);
     // Keep browsing virtually while the target remains inside the original
     // missing directory. This also makes Back/Forward work for nested ghosts.
     var transfer_browse = false;
@@ -398,7 +406,8 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
     }
     if (self.initial_selection) |path| {
         self.initial_selection = null;
-        for (self.items.items, 0..) |*item, i| {
+        defer self.allocator.free(path);
+        if (std.mem.eql(u8, snap.dir, self.history.current)) for (self.items.items, 0..) |*item, i| {
             if (!std.mem.eql(u8, item.path, path)) continue;
             if (self.menu == .file) self.dismissMenu();
             item.selected = true;
@@ -406,7 +415,7 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
             self.selection_anchor = i;
             self.revealIndex(i);
             break;
-        }
+        };
     }
     if (self.archive_selection) |path| {
         self.archive_selection = null;
