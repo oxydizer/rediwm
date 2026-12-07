@@ -157,6 +157,19 @@ pub const Client = struct {
         return &self.registry;
     }
 
+    /// Explicit selection is local policy, not a D-Bus operation.
+    /// Reject a disappeared or no longer controllable owner.
+    pub fn selectPlayer(self: *Client, token: ?u64) !void {
+        if (!self.ready()) return error.NotReady;
+        if (token) |value| {
+            const entry = self.registry.find(value) orelse return error.StaleOwner;
+            if (!entry.state.can_control or entry.state.playback == .unknown) return error.NotSupported;
+        }
+        if (self.registry.selected == token) return;
+        self.registry.selected = token;
+        self.changed();
+    }
+
     pub const Command = union(enum) {
         playback: @import("selection.zig").Action,
         seek: i64,
