@@ -24,6 +24,7 @@ const anim = ui.anim;
 
 const width: f32 = 388;
 const height: f32 = 460;
+const media_extra_height: f32 = 130;
 const caret_height: f32 = 12;
 const gap: i32 = 8;
 const margin: i32 = 12;
@@ -35,8 +36,9 @@ const Placement = struct {
     factor: f32,
     scale: f32,
     top: bool,
+    logical_height: f32,
 
-    fn get(output: *Output) ?Placement {
+    fn get(output: *Output, expanded: bool) ?Placement {
         const bar = output.taskbar orelse return null;
         if (bar.fullscreen_hidden or bar.parked or output.idle_blanked or output.user_disabled) return null;
         const anchor = bar.itemBox(.volume) orelse return null;
@@ -44,9 +46,10 @@ const Placement = struct {
         const top = output.server.config.compositor.taskbar_position == .top;
         const available_h = if (top) bounds.y + bounds.height - (anchor.y + anchor.height) else anchor.y - bounds.y;
         if (available_h <= gap + margin or bounds.width <= 2 * margin) return null;
-        const factor = @min(1, @min(asFloat(bounds.width - 2 * margin) / width, asFloat(available_h - gap - margin) / height));
+        const logical_height = if (expanded) height + media_extra_height else height;
+        const factor = @min(1, @min(asFloat(bounds.width - 2 * margin) / width, asFloat(available_h - gap - margin) / logical_height));
         const panel_width: i32 = @intFromFloat(@max(1, @floor(width * factor)));
-        const panel_height: i32 = @intFromFloat(@max(1, @floor(height * factor)));
+        const panel_height: i32 = @intFromFloat(@max(1, @floor(logical_height * factor)));
         const center = anchor.x + @divTrunc(anchor.width, 2);
         const left = std.math.clamp(center - @divTrunc(panel_width, 2), bounds.x + margin, bounds.x + bounds.width - panel_width - margin);
         const inset_y = output.taskbarPopupY(panel_height, gap);
@@ -57,6 +60,7 @@ const Placement = struct {
             .factor = factor,
             .scale = output.wlr_output.scale,
             .top = top,
+            .logical_height = logical_height,
         };
     }
 
@@ -97,6 +101,7 @@ pub const Popup = struct {
         self.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
         self.syncAudio();
         self.syncMedia();
+        self.placement = Placement.get(output, self.media_view.player != null) orelse placement;
         if (self.tree.root.children.len == 0) self.rebuild(null);
         return self;
     }
@@ -154,15 +159,27 @@ pub const Popup = struct {
     /// No borrowed registry data survives this event-loop iteration.
     fn syncMedia(self: *Popup) void {
         const server = self.output.server;
-        if (self.media_revision == server.media_change_serial) return;
+        if (self.media_revision) |revision| {
+            if (revision == server.media_change_serial) return;
+        }
+        const previous = if (self.media_view.player) |player| player.token else null;
         self.media_revision = server.media_change_serial;
         const client = if (server.media_lifecycle) |lifecycle| lifecycle.active() else null;
         self.media_view.refreshBest(if (client) |active| active.playerRegistry() else null);
+        const current = if (self.media_view.player) |player| player.token else null;
+        if (self.tree.root.children.len != 0) {
+            if (previous != current) {
+                self.rebuild(null);
+            } else {
+                self.tree.syncMedia(self);
+            }
+        }
         self.dirty = true;
     }
 
     pub fn tick(self: *Popup, now_ms: i64) bool {
-        const placement = Placement.get(self.output) orelse {
+        self.syncMedia();
+        const placement = Placement.get(self.output, self.media_view.player != null) orelse {
             self.close();
             return false;
         };
@@ -172,7 +189,6 @@ pub const Popup = struct {
             self.dirty = true;
         }
         self.syncAudio();
-        self.syncMedia();
         const revision = ui.layout.paint_revision;
         const feedback = widgets.scroll_container.stepBars(&self.tree.root, now_ms);
         if (self.dirty or revision != ui.layout.paint_revision) self.render();
@@ -189,8 +205,8 @@ pub const Popup = struct {
         const palette = ui.theme.shellPalette();
         const tail = if (palette.popup_blur) 0 else caret_height;
         if (self.layout_dirty) {
-            ui.measure.measureAtScale(&self.tree.root, width, height - tail, scale);
-            ui.arrange.arrange(&self.tree.root, 0, if (placement.top) tail else 0, width, height - tail);
+            ui.measure.measureAtScale(&self.tree.root, width, placement.logical_height - tail, scale);
+            ui.arrange.arrange(&self.tree.root, 0, if (placement.top) tail else 0, width, placement.logical_height - tail);
             self.layout_dirty = false;
         }
         const buffer = PanelBuffer.create(placement.box.width, placement.box.height, placement.scale) catch return;
@@ -202,7 +218,7 @@ pub const Popup = struct {
             .scale = scale,
             .palette = palette,
         };
-        popup_style.background(&renderer, buffer, width, height, caret_height, placement.tip, placement.top);
+        popup_style.background(&renderer, buffer, width, placement.logical_height, caret_height, placement.tip, placement.top);
         const previous_dispatcher = ui.input.active_dispatcher;
         ui.input.active_dispatcher = &self.dispatcher;
         defer ui.input.active_dispatcher = previous_dispatcher;
@@ -328,7 +344,7 @@ pub fn toggle(output: *Output) void {
         other.close();
         if (same) return;
     }
-    const placement = Placement.get(output) orelse return;
+    const placement = Placement.get(output, false) orelse return;
     input.window_menu.close();
     if (input.open_wifi) |popup| popup.output.closeWifi();
     if (input.open_transfers) |popup| popup.output.closeTransfers();
