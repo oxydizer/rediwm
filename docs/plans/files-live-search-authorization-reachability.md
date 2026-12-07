@@ -119,3 +119,14 @@ Inspected feature-branch sources; no runtime change.
 A dedicated stale-source rejection code and localized notice are a narrow reporting improvement, independent of new shared guards. Do not overload atomic_rename_unavailable: destination exclusion and conditional source mutation are different claims. Preserve existing numeric values and distinguish planning rejection from worker failure. No new code numbers or UI strings selected yet. Future tests must cover planning rejection, worker failure, terminal record, endpoint serialization, clipboard preservation and cancellation with partial effects.
 
 Next: trace callers of path-only submission APIs, including drag/drop and folder paste, and selected-search action restrictions. Review deletion/open action paths separately. No production changes or tests in this increment.
+
+
+## Increment 5 — Drag source authorization boundary
+
+At dfc82a0f, client_dnd.zig startFileDrag checks pendingFilePressCurrent, then collects selected nonmissing paths. startFileDragPaths encodes a URI list and advertises text/uri-list and application/x-rediwm-file-transfer. Neither carries the original search incarnation. The native MIME marker identifies transfer intent, not authenticated source authority. A receiver must not infer authorization from that marker. Source lifecycle is owned by ClipboardSource and client_clipboard.zig; cancellation and finish release that object.
+
+The receiving client collects paths, canonicalizes source and parent spellings, filters the list and submits a path-only source request. Destination evidence added in 26c82300 does not repair this source gap. The same-window case must not be assumed to cover other windows, Desktop, or external clients.
+
+Required design: capture an ordered immutable source path/incarnation set at drag initiation, bind it to the actual transfer session, preserve it through asynchronous receive and filtering, and attach each surviving identity to TransferSource. Reject mismatched or missing evidence for a transfer known to originate from an authorized search selection; never silently downgrade that transfer to path-only. Ordinary external URI-list transfers retain their separate path-based contract. Do not treat arbitrary MIME data as authenticated authority. Source and destination evidence are independent. A cross-process protocol or service-owned capability requires review of compositor routing, lifetime, replay, cancellation and Desktop interoperability before implementation. External consumers cannot be assumed to enforce Files authorization; any restriction on export or move requires explicit policy disposition.
+
+This is source inspection, not runtime reproduction or qualification.
