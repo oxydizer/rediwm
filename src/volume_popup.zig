@@ -359,10 +359,9 @@ pub const Popup = struct {
             std.fmt.bufPrint(&combined, "{s} / {s}", .{ elapsed, total }) catch unreachable
         else
             std.fmt.bufPrint(&combined, "{s} / — ({s})", .{ elapsed, i18n.tr("Unknown") }) catch std.fmt.bufPrint(&combined, "{s} / —", .{elapsed}) catch unreachable;
-        const time = &self.tree.media_rows[6].kind.text;
-        if (!std.mem.eql(u8, time.content, display)) {
+        if (!std.mem.eql(u8, self.tree.media_time[0..self.tree.media_time_len], display)) {
             @memcpy(self.tree.media_time[0..display.len], display);
-            time.content = self.tree.media_time[0..display.len];
+            self.tree.media_time_len = display.len;
             self.dirty = true;
         }
         return player.advancing(now);
@@ -643,6 +642,7 @@ const Tree = struct {
     footer: [2]Widget = undefined,
     media_rows: [7]Widget = undefined,
     media_time: [72]u8 = undefined,
+    media_time_len: usize = 0,
     media_progress: f32 = 0,
     media_buttons: [3]Widget = undefined,
     media_labels: [128][]const u8 = undefined,
@@ -740,6 +740,8 @@ const Tree = struct {
             slider(popup, "media_seek", 0, mediaSeekChanged),
             label("", font - 1, palette.window_dim, 400, .{ .percent = 1 }, 20),
         };
+        self.media_rows[6].kind = .container;
+        self.media_rows[6].underlay = .{ .owner = popup, .paint = paintMediaTime };
         self.media_rows[5].width = .{ .percent = 1 };
         self.part(.media).* = .{
             .kind = .container,
@@ -985,6 +987,60 @@ fn slider(popup: *Popup, name: []const u8, id: usize, on_change: *const fn (?*an
         .height = .{ .fixed = 24 },
         .underlay = .{ .owner = popup, .paint = paintSliderFocus },
     };
+}
+
+// Keep the separator anchored to the row center. Each numeric field uses
+// the widest digit advance, with a shared font-metric baseline.
+fn paintMediaTime(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
+    const popup = fromOwner(owner);
+    const display = popup.tree.media_time[0..popup.tree.media_time_len];
+    const split = std.mem.indexOf(u8, display, " / ") orelse return;
+    const palette = renderer.palette.?;
+    var style: ui.layout.TextStyle = .{ .content = "", .font_size = palette.font_size - 1, .color = palette.window_dim, .weight = 400 };
+    var digit_width: f32 = 0;
+    for ("0123456789", 0..) |_, index| {
+        style.content = "0123456789"[index..][0..1];
+        digit_width = @max(digit_width, renderer.textWidth(style));
+    }
+    style.content = ":";
+    const colon_width = renderer.textWidth(style);
+    style.content = "/";
+    const separator_width = renderer.textWidth(style);
+    const center = widget.computed_x + widget.computed_width / 2;
+    const gap: f32 = 5;
+    renderer.drawText(center - separator_width / 2, widget.computed_y, separator_width + 2, widget.computed_height, style);
+    const left = display[0..split];
+    const right = display[split + 3 ..];
+    const edge = center - separator_width / 2 - gap;
+    var left_width: f32 = 0;
+    for (left) |ch| {
+        if (ch == ':') left_width += colon_width else if (ch >= '0' and ch <= '9') left_width += digit_width;
+    }
+    if (std.mem.eql(u8, left, "—")) {
+        style.content = left;
+        renderer.drawText(edge - renderer.textWidth(style), widget.computed_y, renderer.textWidth(style) + 2, widget.computed_height, style);
+    } else {
+        paintTimeDigits(renderer, widget, style, left, edge - left_width, digit_width, colon_width);
+    }
+    const start = center + separator_width / 2 + gap;
+    if (right.len > 0 and right[0] >= '0' and right[0] <= '9') {
+        paintTimeDigits(renderer, widget, style, right, start, digit_width, colon_width);
+    } else {
+        style.content = right;
+        renderer.drawText(start, widget.computed_y, @max(0, widget.computed_x + widget.computed_width - start), widget.computed_height, style);
+    }
+}
+
+fn paintTimeDigits(renderer: *ui.paint.Renderer, widget: *const Widget, base: ui.layout.TextStyle, digits: []const u8, start: f32, digit_width: f32, colon_width: f32) void {
+    var x = start;
+    var style = base;
+    for (digits, 0..) |ch, index| {
+        style.content = digits[index..][0..1];
+        const cell = if (ch == ':') colon_width else digit_width;
+        const inset = @max(0, (cell - renderer.textWidth(style)) / 2);
+        renderer.drawText(x + inset, widget.computed_y, cell - inset + 2, widget.computed_height, style);
+        x += cell;
+    }
 }
 
 fn paintMediaProgress(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
