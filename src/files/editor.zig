@@ -36,9 +36,13 @@ pub const Editor = struct {
     /// typing over the selection renames the file and keeps its type. A
     /// dotfile or a name without an extension is all stem.
     pub fn stemLength(name: []const u8) usize {
-        var end = name.len - std.fs.path.extension(name).len;
-        if (end > 4 and std.ascii.eqlIgnoreCase(name[end - 4 .. end], ".tar")) end -= 4;
-        return end;
+        return @import("ui").filename_selection.stemLength(name);
+    }
+    pub fn selectFilenameAt(self: *Editor, character: usize, whole_name: bool) void {
+        const range = @import("ui").filename_selection.rangeAt(self.text.items, character, whole_name);
+        self.select_all = false;
+        self.anchor = range[0];
+        self.cursor = range[1];
     }
     /// Selects the stem of the text.
     pub fn selectStem(self: *Editor) void {
