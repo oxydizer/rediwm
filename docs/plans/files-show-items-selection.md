@@ -136,3 +136,16 @@ Stage 1 remains open: deterministic allocator-backed regression and runtime cold
 4. Run ReleaseSafe tests, audit the master diff and check CI before opening a non-draft PR. Do not merge without project-owner approval.
 
 The current browser script still uses short settling delays where it lacks a direct selection-ready signal; it verifies activated file paths, not precise pixel geometry or compositor activation policy. The compositor's launch code already creates an XDG activation token and the Files endpoint forwards that token, but independent runtime activation qualification remains necessary.
+
+## Qualification batch 1 — owner-run tests (2026-12-07)
+
+The project owner tested commit `fcc4d14b` in `~/Projects/rediwm-show-items-selection`:
+
+- `git diff --check origin/master...HEAD`: pass.
+- `zig build`: pass.
+- `python3 tests/files_browser.py`: pass, including the formerly failing warm handover, grouped multi-file handover, cold file-path selection, and grouping/paste behavior.
+- `zig build test-files --summary all`: compile succeeded, but the test runner aborted at `worker_git_tests.zig:237`. The existing Git listing test used `testApp()`, whose history started in `/tmp`, then published a `/repo` snapshot. With the new same-directory guard, the snapshot was rejected; the subsequent assertion force-unwrapped a null Git result.
+
+At `5fe79ac4`, the test now navigates history to `/repo` before publishing, then confirms an unrelated `/other` snapshot leaves the current Git result intact. This is a test-fixture update rather than a production relaxation. The full Files suite has not yet been rerun after this correction. Locale and benchmark skips in the original output are expected environment-related skips; the listed cleanup mismatch is from an adversarial test fixture.
+
+Real Firefox/desktop installation, compositor activation without forced focus, ReleaseSafe, and CI qualification are still pending. No master merge has been performed.
