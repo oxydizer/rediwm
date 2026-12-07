@@ -229,6 +229,10 @@ pub const source =
     \\projection_duration_ms = 225  # 140-360, opening time; reduced motion skips it
     \\projection_sheen      = true  # a slow optical sheen across the beam and rim
     \\projection_blur       = 18    # 0-32 logical px backdrop blur behind a projected surface
+    \\projection_opening    = "scan_in" # grow out of the trigger, or scan_in: revealed from the trigger's side by a scan line
+    \\projection_motion     = "periodic" # off, open_close (one pass after opening), periodic or always
+    \\projection_motion_style = "scan" # scan (a line across the surface), trace (a dot around its outline) or both
+    \\projection_motion_period = 5   # 1-20 seconds from one pass to the next; always: the length of one pass
     \\inactive_opacity      = 1.0   # 0.0-1.0, 1.0 = no change
     \\# terminal_opacity   = 0.9   # 0.0-1.0 terminal background (RediTerm, Foot, kitty, Alacritty, Ghostty, WezTerm); new windows only. Unset keeps their own
     \\inactive_dim          = true  # windows that are not the focus lose a little brightness and colour

@@ -301,6 +301,11 @@ pub const CompositorConfig = struct {
     projection_sheen: bool = true,
     /// Backdrop blur behind a projected surface, logical px; 0 turns it off.
     projection_blur: f32 = 18,
+    projection_opening: types.ProjectionOpening = .scan_in,
+    projection_motion: types.ProjectionMotion = .periodic,
+    projection_motion_style: types.ProjectionMotionStyle = .scan,
+    /// Seconds from one pass to the next (always: the length of one pass).
+    projection_motion_period: f32 = 5,
     border_radius: u32 = 10,
     renderer: types.RenderingBackend = .auto,
     allow_tearing: bool = false,

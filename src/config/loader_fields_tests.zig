@@ -381,6 +381,10 @@ test "laser projection settings default on and keep to their ranges" {
     try std.testing.expectEqual(@as(f32, 0.75), c.projection_drift_speed);
     try std.testing.expectEqual(@as(u32, 225), c.projection_duration_ms);
     try std.testing.expectEqual(@as(f32, 18), c.projection_blur);
+    try std.testing.expectEqual(types.ProjectionOpening.scan_in, c.projection_opening);
+    try std.testing.expectEqual(types.ProjectionMotion.periodic, c.projection_motion);
+    try std.testing.expectEqual(types.ProjectionMotionStyle.scan, c.projection_motion_style);
+    try std.testing.expectEqual(@as(f32, 5), c.projection_motion_period);
     var cfg = try parse(std.testing.allocator,
         \\[compositor]
         \\taskbar_previews = false
@@ -403,4 +407,11 @@ test "laser projection settings default on and keep to their ranges" {
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_duration_ms", "100"));
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_blur", "40"));
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "preview_size", "\"huge\""));
+    try applyCompositorKey(&bad, a, "projection_motion", "\"always\"");
+    try std.testing.expectEqual(types.ProjectionMotion.always, bad.projection_motion);
+    try applyCompositorKey(&bad, a, "projection_motion_style", "\"both\"");
+    try applyCompositorKey(&bad, a, "projection_opening", "\"grow\"");
+    try applyCompositorKey(&bad, a, "projection_motion_period", "10");
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_motion_period", "30"));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_motion", "\"sometimes\""));
 }

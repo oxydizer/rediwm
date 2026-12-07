@@ -104,6 +104,28 @@ pub fn rectAt(ap: Aperture, final: Rect, progress: f32) Rect {
     };
 }
 
+/// What a scan-in reveal shows of `final` at `progress`: the part nearest
+/// the trigger, at full size, growing towards the far edge.
+pub fn revealRect(final: Rect, edge: Edge, progress: f32) Rect {
+    const p = std.math.clamp(progress, 0, 1);
+    return switch (edge) {
+        .bottom => .{ .x = final.x, .y = final.y + (1 - p) * final.h, .w = final.w, .h = p * final.h },
+        .top => .{ .x = final.x, .y = final.y, .w = final.w, .h = p * final.h },
+        .right => .{ .x = final.x + (1 - p) * final.w, .y = final.y, .w = p * final.w, .h = final.h },
+        .left => .{ .x = final.x, .y = final.y, .w = p * final.w, .h = final.h },
+    };
+}
+
+/// Where the shown part of a reveal starts inside the surface, in its
+/// natural coordinates, for a shown box of `shown` px of a `natural` one.
+pub fn revealOffset(edge: Edge, shown: [2]f32, natural: [2]f32) Point {
+    return switch (edge) {
+        .bottom => .{ 0, natural[1] - shown[1] },
+        .right => .{ natural[0] - shown[0], 0 },
+        .top, .left => .{ 0, 0 },
+    };
+}
+
 /// Integer box for a scene node at `rect`: edges rounded, never empty.
 pub fn snap(rect: Rect) [4]i32 {
     const x0: i32 = @intFromFloat(@round(rect.x));
@@ -177,6 +199,21 @@ pub const Look = struct {
     radius: f32 = 0,
     /// Drift angle in radians, wrapped at 2 pi by the caller (the shader is periodic in it).
     drift: f32 = 0,
+    /// The moving highlight this frame, if any (`laser_motion.zig` times it).
+    pass: Pass = .{},
+};
+
+/// A moving highlight on the beam: a scan line across the surface and/or a
+/// dot tracing its outline, each fed by its own fan of rays.
+pub const Pass = struct {
+    /// Scan line depth across the surface: 0 on the far edge, 1 on the edge
+    /// nearest the trigger. Null: no scan line.
+    scan: ?f32 = null,
+    /// Trace dot position around the rim, s in [0, 1) (0 the top-left
+    /// corner, clockwise). Null: no trace.
+    trace: ?f32 = null,
+    /// How strongly it shows, 0 to 1; the rest of the beam dims under it.
+    strength: f32 = 0,
 };
 
 /// The lighter core colour the rays and rim mix towards.
@@ -230,27 +267,27 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
             const along = dot(feed[i], axis) - dot(corners[i], axis);
             if (along * (dot(center, axis) - dot(corners[i], axis)) >= 0) continue;
         }
-        if (m.count > 0) {
-            // Degenerate joins between strips.
-            push(m, ap, m.vertices[m.count - 1][0..2].*, m.vertices[m.count - 1][2..4].*);
-            push(m, ap, feed[i], .{ 1, 0 });
+        strip(m, ap, feed[i], tips[i], feed[j], tips[j], curtain_rows, 0);
+    }
+    // Passes: a fan from the aperture to the scan line (w 4 + v) and one to
+    // the trace dot (w 6 + v), between the curtains and the rim.
+    m.motion = .{ -1, -1, -1, 0 };
+    const strength = std.math.clamp(look.pass.strength, 0, 1);
+    if (strength > 0) {
+        m.motion[3] = strength;
+        if (look.pass.scan) |depth| {
+            const line = scanLine(rect, radius, ap.edge, std.math.clamp(depth, 0, 1));
+            const from_left = if (nearA(ap, line[0])) ap.a else ap.b;
+            const from_right = if (nearA(ap, line[1])) ap.a else ap.b;
+            strip(m, ap, from_left, line[0], from_right, line[1], fan_rows, 4);
+            const crossing = scanCrossings(rect, radius, ap.edge, std.math.clamp(depth, 0, 1));
+            m.motion[0] = crossing[0];
+            m.motion[1] = crossing[1];
         }
-        for (0..curtain_rows + 1) |row| {
-            const v: f32 = @as(f32, @floatFromInt(row)) / curtain_rows;
-            const row_left = lerp2(feed[i], tips[i], v);
-            const row_right = lerp2(feed[j], tips[j], v);
-            // Each row reaches `aa_margin` past both edges, so the edges
-            // are faded by coverage instead of cut by the rasterizer.
-            const span = std.math.hypot(row_right[0] - row_left[0], row_right[1] - row_left[1]);
-            const dir: Point = if (span > 0.001) .{ (row_right[0] - row_left[0]) / span, (row_right[1] - row_left[1]) / span } else edgeDirection(ap);
-            const left: Point = .{ row_left[0] - dir[0] * aa_margin, row_left[1] - dir[1] * aa_margin };
-            const right: Point = .{ row_right[0] + dir[0] * aa_margin, row_right[1] + dir[1] * aa_margin };
-            const outside = aa_margin / @max(span, aa_margin);
-            // The row's length rides along (`ribbon.vert.glsl` mode 5) so
-            // the shader interpolates u straight across the trapezoid.
-            const length = 4 * @floor(@max(1, span + 2 * aa_margin));
-            push(m, ap, left, .{ length + 1 - outside, v });
-            push(m, ap, right, .{ length + 2 + outside, v });
+        if (look.pass.trace) |at| {
+            const dot_at = perimeterPoint(corners, inward, radius, at);
+            strip(m, ap, ap.a, dot_at, ap.b, dot_at, fan_rows, 6);
+            m.motion[2] = at - @floor(at);
         }
     }
     // The rim: a band just outside the surface that follows its rounded
@@ -260,7 +297,8 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
     push(m, ap, m.vertices[m.count - 1][0..2].*, m.vertices[m.count - 1][2..4].*);
     push(m, ap, start.inner, .{ start.s, 2 });
     for (0..4 * (rim_arc_steps + 1) + 1) |n| {
-        const point = rimPoint(corners, inward, radius, n / (rim_arc_steps + 1), n % (rim_arc_steps + 1));
+        const t = @as(f32, @floatFromInt(n % (rim_arc_steps + 1))) / rim_arc_steps;
+        const point = rimPoint(corners, inward, radius, n / (rim_arc_steps + 1), t);
         push(m, ap, point.inner, .{ point.s, 2 });
         push(m, ap, point.outer, .{ point.s, 3 });
     }
@@ -268,22 +306,52 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
     return g;
 }
 
+/// Rows of a pass fan.
+pub const fan_rows = 3;
+
+/// One curtain or fan: `rows` rows from the feeds to the targets, each
+/// reaching `aa_margin` past both edges so the shader fades the edges by
+/// coverage instead of the rasterizer cutting them, carrying (u + 1 + 4 *
+/// row length, offset + v). Joined to what came before by degenerate
+/// triangles.
+fn strip(m: *ribbon.Mesh, ap: Aperture, feed_left: Point, left_end: Point, feed_right: Point, right_end: Point, rows: usize, offset: f32) void {
+    if (m.count > 0) {
+        push(m, ap, m.vertices[m.count - 1][0..2].*, m.vertices[m.count - 1][2..4].*);
+        push(m, ap, feed_left, .{ 1, offset });
+    }
+    for (0..rows + 1) |row| {
+        const v: f32 = @as(f32, @floatFromInt(row)) / @as(f32, @floatFromInt(rows));
+        const row_left = lerp2(feed_left, left_end, v);
+        const row_right = lerp2(feed_right, right_end, v);
+        const span = std.math.hypot(row_right[0] - row_left[0], row_right[1] - row_left[1]);
+        const dir: Point = if (span > 0.001) .{ (row_right[0] - row_left[0]) / span, (row_right[1] - row_left[1]) / span } else edgeDirection(ap);
+        const left: Point = .{ row_left[0] - dir[0] * aa_margin, row_left[1] - dir[1] * aa_margin };
+        const right: Point = .{ row_right[0] + dir[0] * aa_margin, row_right[1] + dir[1] * aa_margin };
+        const outside = aa_margin / @max(span, aa_margin);
+        // The row's length rides along (`ribbon.vert.glsl` mode 5) so the
+        // shader interpolates u straight across the trapezoid.
+        const length = 4 * @floor(@max(1, span + 2 * aa_margin));
+        push(m, ap, left, .{ length + 1 - outside, offset + v });
+        push(m, ap, right, .{ length + 2 + outside, offset + v });
+    }
+}
+
 /// Segments per rounded corner of the rim.
-pub const rim_arc_steps = 4;
+pub const rim_arc_steps = 3;
 /// How much of the perimeter parameter s each arc spans around its middle.
-const rim_arc_span: f32 = 0.02;
+pub const rim_arc_span: f32 = 0.02;
 
 const RimPoint = struct { inner: Point, outer: Point, s: f32 };
 
-/// Step `step` of corner `corner` (4 wraps to the first) on the rim: on the
-/// arc of `radius` around the corner's centre, and `rim_width` outside it.
-fn rimPoint(corners: [4]Point, inward: [4]Point, radius: f32, corner: usize, step: usize) RimPoint {
+/// The point `t` (0 to 1) along corner `corner`'s arc (4 wraps to the
+/// first) on the rim: on the arc of `radius` around the corner's centre, and
+/// `rim_width` outside it.
+fn rimPoint(corners: [4]Point, inward: [4]Point, radius: f32, corner: usize, t: f32) RimPoint {
     const c = corner % 4;
     const centre: Point = .{ corners[c][0] + inward[c][0] * radius, corners[c][1] + inward[c][1] * radius };
     // Corner c's arc turns from the side before it to the side after it:
     // TL from left to up, TR from up to right, and so on (y down).
     const first = std.math.pi * (1 + 0.5 * @as(f32, @floatFromInt(c)));
-    const t = @as(f32, @floatFromInt(step)) / rim_arc_steps;
     const angle = first + t * std.math.pi / 2;
     const dir: Point = .{ @cos(angle), @sin(angle) };
     return .{
@@ -291,6 +359,91 @@ fn rimPoint(corners: [4]Point, inward: [4]Point, radius: f32, corner: usize, ste
         .outer = .{ centre[0] + dir[0] * (radius + rim_width), centre[1] + dir[1] * (radius + rim_width) },
         .s = @as(f32, @floatFromInt(corner)) / 4 + (t - 0.5) * rim_arc_span,
     };
+}
+
+/// The point at perimeter position `s` on the rim's inner edge, with the
+/// same s as the rim's vertices: arcs around s = corner / 4, straight sides
+/// between them.
+pub fn perimeterPoint(corners: [4]Point, inward: [4]Point, radius: f32, s: f32) Point {
+    const s4 = (s - @floor(s)) * 4;
+    const nearest = @round(s4);
+    const local = s4 - nearest;
+    const c: usize = @intFromFloat(nearest);
+    const half = rim_arc_span * 2;
+    if (@abs(local) <= half) return rimPoint(corners, inward, radius, c, local / (2 * half) + 0.5).inner;
+    if (local > 0) {
+        const from = rimPoint(corners, inward, radius, c, 1).inner;
+        const to = rimPoint(corners, inward, radius, c + 1, 0).inner;
+        return lerp2(from, to, (local - half) / (1 - 2 * half));
+    }
+    const from = rimPoint(corners, inward, radius, c + 3, 1).inner;
+    const to = rimPoint(corners, inward, radius, c, 0).inner;
+    return lerp2(from, to, (local + 1 - half) / (1 - 2 * half));
+}
+
+/// Where a pass's trace starts: the middle of the surface's far side.
+pub fn traceStart(edge: Edge) f32 {
+    return switch (edge) {
+        .bottom => 0.125,
+        .right => 0.875,
+        .top => 0.625,
+        .left => 0.375,
+    };
+}
+
+/// How far the rounded corner cuts into a line `along` from a corner's side,
+/// for a corner of `radius`.
+fn cornerInset(radius: f32, depth_into_corner: f32) f32 {
+    if (depth_into_corner <= 0 or radius <= 0) return 0;
+    const dy = @min(depth_into_corner, radius);
+    return radius - @sqrt(@max(0, radius * radius - dy * dy));
+}
+
+/// The scan line at `depth` (0 far edge, 1 near edge), across the surface
+/// between its rounded sides: left then right for a horizontal line, top
+/// then bottom for a vertical one.
+pub fn scanLine(rect: Rect, radius: f32, edge: Edge, depth: f32) [2]Point {
+    switch (edge) {
+        .bottom, .top => {
+            const y = if (edge == .bottom) rect.y + depth * rect.h else rect.y + rect.h - depth * rect.h;
+            const into = @max(rect.y + radius - y, y - (rect.y + rect.h - radius));
+            const inset = cornerInset(radius, into);
+            return .{ .{ rect.x + inset, y }, .{ rect.x + rect.w - inset, y } };
+        },
+        .left, .right => {
+            const x = if (edge == .right) rect.x + depth * rect.w else rect.x + rect.w - depth * rect.w;
+            const into = @max(rect.x + radius - x, x - (rect.x + rect.w - radius));
+            const inset = cornerInset(radius, into);
+            return .{ .{ x, rect.y + inset }, .{ x, rect.y + rect.h - inset } };
+        },
+    }
+}
+
+/// The rim positions where the scan line at `depth` meets the surface's
+/// sides, ordered for the shader's afterglow: first the crossing whose trail
+/// (where the line has been) lies towards smaller s, then the one whose
+/// trail lies towards larger s.
+pub fn scanCrossings(rect: Rect, radius: f32, edge: Edge, depth: f32) [2]f32 {
+    const side_span = 0.25 - rim_arc_span;
+    const lo = rim_arc_span / 2;
+    switch (edge) {
+        .bottom, .top => {
+            const y = if (edge == .bottom) rect.y + depth * rect.h else rect.y + rect.h - depth * rect.h;
+            const f = std.math.clamp((y - (rect.y + radius)) / @max(1, rect.h - 2 * radius), 0, 1);
+            const right = 0.25 + lo + f * side_span;
+            const left = 1 - lo - f * side_span;
+            // Moving down, the line has been above: smaller s on the right
+            // side, larger on the left. Moving up, the other way round.
+            return if (edge == .bottom) .{ right, left } else .{ left, right };
+        },
+        .left, .right => {
+            const x = if (edge == .right) rect.x + depth * rect.w else rect.x + rect.w - depth * rect.w;
+            const f = std.math.clamp((x - (rect.x + radius)) / @max(1, rect.w - 2 * radius), 0, 1);
+            const top = lo + f * side_span;
+            const bottom = 0.75 - lo - f * side_span;
+            return if (edge == .left) .{ bottom, top } else .{ top, bottom };
+        },
+    }
 }
 
 /// How far curtains reach past their edges to be antialiased, logical px.
@@ -418,4 +571,5 @@ fn clampSpan(start: f32, len: f32, lo: f32, size: f32) f32 {
 
 test {
     _ = @import("laser_tests.zig");
+    _ = @import("laser_motion.zig");
 }

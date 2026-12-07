@@ -22,6 +22,7 @@ const Output = @import("../Output.zig");
 const CompositorConfig = @import("config").loader.CompositorConfig;
 const gpa = @import("../main.zig").gpa;
 const laser = @import("laser.zig");
+const laser_motion = @import("laser_motion.zig");
 const mesh_scene = @import("ribbon_scene.zig");
 
 const log = std.log.scoped(.laser);
@@ -94,6 +95,12 @@ pub const Projector = struct {
     shown: [4]i32 = .{ 0, 0, 0, 0 },
     /// Accent while the trigger is active; the chip palette otherwise.
     active: bool = true,
+    /// How it appears, fixed when it starts opening.
+    opening: @import("config").types.ProjectionOpening = .grow,
+    /// When it last finished opening; passes are timed from here.
+    opened_ms: ?i64 = null,
+    /// The node shows part of its buffer (a scan-in reveal in progress).
+    cropped: bool = false,
     drawn: ?Drawn = null,
 
     /// What the beam on screen was built from: any change rebuilds it.
@@ -106,7 +113,7 @@ pub const Projector = struct {
         if (!enabled(server, kind) or trigger.width <= 0 or trigger.height <= 0) return false;
         self.release();
         server.laser.live.append(gpa, self) catch return false;
-        self.* = .{ .output = output, .kind = kind, .aperture = laser.aperture(rectOf(trigger), edgeFor(server)) };
+        self.* = .{ .output = output, .kind = kind, .aperture = laser.aperture(rectOf(trigger), edgeFor(server)), .opening = server.config.compositor.projection_opening };
         self.motion.retarget(now_ms, 1, laser.duration(server.config.compositor.projection_duration_ms));
         server.laser.wake(server, now_ms);
         return true;
@@ -126,11 +133,13 @@ pub const Projector = struct {
     /// Run back into the trigger (a surface that stays alive while closing).
     pub fn close(self: *Projector, now_ms: i64) void {
         const output = self.output orelse return;
+        self.opened_ms = null;
         self.motion.retarget(now_ms, 0, laser.duration(output.server.config.compositor.projection_duration_ms));
     }
 
     pub fn reopen(self: *Projector, now_ms: i64) void {
         const output = self.output orelse return;
+        self.opened_ms = null;
         self.motion.retarget(now_ms, 1, laser.duration(output.server.config.compositor.projection_duration_ms));
     }
 
@@ -148,27 +157,69 @@ pub const Projector = struct {
         const ap = self.aperture orelse return false;
         const p = self.motion.progress(now_ms);
         self.final = final;
-        const rect = laser.rectAt(ap, rectOf(final), p);
+        // Grow: the whole surface scales from the aperture. Scan-in: the
+        // part nearest the trigger shows at full size, cropped, and grows.
+        const reveal = self.opening == .scan_in;
+        const rect = if (reveal) laser.revealRect(rectOf(final), ap.edge, p) else laser.rectAt(ap, rectOf(final), p);
         const box = if (p >= 1) [4]i32{ final.x, final.y, final.width, final.height } else laser.snap(rect);
         if (node.node.x != box[0] or node.node.y != box[1]) node.node.setPosition(box[0], box[1]);
         // Against the node itself: a repaint may have reset it meanwhile.
         if (node.dst_width != box[2] or node.dst_height != box[3]) node.setDestSize(box[2], box[3]);
         self.shown = box;
+        self.crop(node, reveal and p < 1, ap.edge);
         // A short fade so the first, thinnest frames are not a bright sliver.
-        const opacity = std.math.clamp(p / 0.3, 0, 1);
+        const opacity = std.math.clamp(p / (if (reveal) @as(f32, 0.15) else 0.3), 0, 1);
         if (node.opacity != opacity) node.setOpacity(opacity);
         node.node.setEnabled(p > 0);
-        self.drawBeam(node, ap, rect, p);
-        return !self.motion.settled(now_ms);
+        const at_rest = self.motion.settled(now_ms);
+        if (at_rest and self.motion.to == 1) {
+            if (self.opened_ms == null) self.opened_ms = now_ms;
+        } else self.opened_ms = null;
+        self.drawBeam(node, ap, rect, p, self.passAt(ap.edge, p, at_rest, now_ms), reveal);
+        return !at_rest;
     }
 
-    fn drawBeam(self: *Projector, node: *sn.Buffer, ap: laser.Aperture, rect: laser.Rect, p: f32) void {
+    /// What moves on the beam now: the reveal's bright edge while a scan-in
+    /// surface opens or closes, then the configured passes.
+    fn passAt(self: *const Projector, edge: laser.Edge, p: f32, at_rest: bool, now_ms: i64) laser.Pass {
+        const output = self.output orelse return .{};
+        const server = output.server;
+        if (!at_rest) return if (self.opening == .scan_in) laser_motion.revealPass(p) else .{};
+        const opened = self.opened_ms orelse return .{};
+        if (!Hub.motionAllowed(server)) return .{};
+        return laser_motion.passAt(laser_motion.Settings.from(server.config.compositor), now_ms - opened, edge);
+    }
+
+    /// Show only the shown part of the buffer during a reveal, the whole of
+    /// it otherwise. Without a known buffer size the node scales instead.
+    fn crop(self: *Projector, node: *sn.Buffer, partial: bool, edge: laser.Edge) void {
+        const bw: f64 = @floatFromInt(node.buffer_width);
+        const bh: f64 = @floatFromInt(node.buffer_height);
+        if (!partial or bw <= 0 or bh <= 0 or self.final.width <= 0 or self.final.height <= 0) {
+            if (self.cropped) node.setSourceBox(null);
+            self.cropped = false;
+            return;
+        }
+        const fx = @as(f64, @floatFromInt(self.shown[2])) / @as(f64, @floatFromInt(self.final.width));
+        const fy = @as(f64, @floatFromInt(self.shown[3])) / @as(f64, @floatFromInt(self.final.height));
+        const box: wlr.FBox = switch (edge) {
+            .bottom => .{ .x = 0, .y = bh * (1 - fy), .width = bw, .height = bh * fy },
+            .top => .{ .x = 0, .y = 0, .width = bw, .height = bh * fy },
+            .right => .{ .x = bw * (1 - fx), .y = 0, .width = bw * fx, .height = bh },
+            .left => .{ .x = 0, .y = 0, .width = bw * fx, .height = bh },
+        };
+        node.setSourceBox(&box);
+        self.cropped = true;
+    }
+
+    fn drawBeam(self: *Projector, node: *sn.Buffer, ap: laser.Aperture, rect: laser.Rect, p: f32, pass: laser.Pass, reveal: bool) void {
         const output = self.output orelse return;
         const server = output.server;
         if (!server.ribbons_ready or p <= 0) return self.hideBeam();
         const config = server.config.compositor;
-        // The surface's corners shrink with it while it grows.
-        const shrink = if (self.final.width > 0 and self.final.height > 0)
+        // The surface's corners shrink with it while it grows; a reveal
+        // shows them at full size.
+        const shrink = if (reveal) 1 else if (self.final.width > 0 and self.final.height > 0)
             @min(rect.w / @as(f32, @floatFromInt(self.final.width)), rect.h / @as(f32, @floatFromInt(self.final.height)))
         else
             1;
@@ -179,6 +230,7 @@ pub const Projector = struct {
             .haze = std.math.clamp(config.projection_haze, 0, 1),
             .sheen = config.projection_sheen,
             .drift = server.laser.drift,
+            .pass = pass,
         };
         if (self.drawn) |drawn| if (std.meta.eql(drawn.aperture, ap) and drawn.rect.eql(rect) and drawn.progress == p and std.meta.eql(drawn.look, look)) {
             if (self.beam) |beam| beam.node.placeBelow(&node.node);
@@ -208,7 +260,15 @@ pub const Projector = struct {
     /// lands where it is drawn while the surface grows.
     pub fn localPoint(self: *const Projector, node: *sn.Buffer, lx: f64, ly: f64) geometry.Vec2 {
         const local = scene_data.toNodeLocal(&node.node, lx, ly);
-        if (self.aperture == null or self.final.width <= 0 or self.final.height <= 0) return local;
+        const ap = self.aperture orelse return local;
+        if (self.final.width <= 0 or self.final.height <= 0) return local;
+        const shown: [2]f32 = .{ @floatFromInt(self.shown[2]), @floatFromInt(self.shown[3]) };
+        const natural: [2]f32 = .{ @floatFromInt(self.final.width), @floatFromInt(self.final.height) };
+        if (self.cropped) {
+            // A reveal shows part of the surface unscaled.
+            const offset = laser.revealOffset(ap.edge, shown, natural);
+            return .{ .x = local.x + offset[0], .y = local.y + offset[1] };
+        }
         const mapped = laser.toNatural(
             .{ @floatCast(local.x), @floatCast(local.y) },
             .{ @floatFromInt(self.shown[2]), @floatFromInt(self.shown[3]) },
@@ -301,7 +361,8 @@ pub const Hub = struct {
         };
     }
 
-    fn drifting(server: *const Server) bool {
+    /// Whether anything on the beam may move: smoke drift and passes.
+    pub fn motionAllowed(server: *const Server) bool {
         return anim.enabled() and !anim.reducedMotion() and !anim.clockOverridden() and server.locker == null;
     }
 
@@ -310,7 +371,7 @@ pub const Hub = struct {
         const visible = for (self.live.items) |projector| {
             if (projector.beam != null and projector.drawn != null) break true;
         } else false;
-        if (!visible or !drifting(server)) {
+        if (!visible or !motionAllowed(server)) {
             self.drift_ms = null;
             if (self.timer) |timer| timer.timerUpdate(0) catch {};
             return;

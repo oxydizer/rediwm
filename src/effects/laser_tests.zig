@@ -217,3 +217,62 @@ test "the rim follows rounded corners and the rays end on the arcs" {
     const tip = radius * (1 - std.math.sqrt1_2);
     try expectApprox(rect.y + tip, fy + g.mesh.vertices[row][1] * fh, 0.05);
 }
+
+test "a scan-in reveal shows the part nearest the trigger at full size" {
+    const final: laser.Rect = .{ .x = 900, .y = 227, .w = 368, .h = 410 };
+    const half = laser.revealRect(final, .bottom, 0.5);
+    try expectEqual(@as(f32, 368), half.w);
+    try expectApprox(@as(f32, 205), half.h, 0.001);
+    try expectApprox(final.y + final.h, half.y + half.h, 0.001);
+    try expect(laser.revealRect(final, .bottom, 1).eql(final));
+    const from_top = laser.revealRect(final, .top, 0.25);
+    try expectEqual(final.y, from_top.y);
+    // Input: the shown part starts lower down in the panel's own coordinates.
+    try expectEqual(laser.Point{ 0, 205 }, laser.revealOffset(.bottom, .{ 368, 205 }, .{ 368, 410 }));
+    try expectEqual(laser.Point{ 0, 0 }, laser.revealOffset(.top, .{ 368, 205 }, .{ 368, 410 }));
+}
+
+test "passes: the scan line keeps inside the rounded sides, fans stay in budget" {
+    const rect: laser.Rect = .{ .x = 30, .y = 400, .w = 300, .h = 200 };
+    const line = laser.scanLine(rect, 12, .bottom, 0);
+    // On the far edge the rounded corners pull the line's ends in.
+    try expect(line[0][0] > rect.x + 6 and line[1][0] < rect.x + rect.w - 6);
+    const middle = laser.scanLine(rect, 12, .bottom, 0.5);
+    try expectEqual(laser.Point{ rect.x, 500 }, middle[0]);
+    // Moving down, the right side's crossing trails towards smaller s.
+    const crossing = laser.scanCrossings(rect, 12, .bottom, 0.5);
+    try expect(crossing[0] > 0.25 and crossing[0] < 0.5);
+    try expect(crossing[1] > 0.75 and crossing[1] < 1);
+    const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .radius = 12, .pass = .{ .scan = 0.4, .trace = 0.6, .strength = 1 } };
+    inline for (.{ laser.Edge.bottom, laser.Edge.left }) |edge| {
+        const ap = laser.aperture(trigger, edge);
+        const beside: laser.Rect = if (edge == .left) .{ .x = 200, .y = 900, .w = 300, .h = 200 } else .{ .x = -400, .y = 500, .w = 368, .h = 460 };
+        const g = laser.beam(ap, beside, look, 1).?;
+        try expect(g.mesh.count <= g.mesh.vertices.len);
+        try expectEqual(@as(f32, 1), g.mesh.motion[3]);
+        try expect(g.mesh.motion[2] > 0.59 and g.mesh.motion[2] < 0.61);
+    }
+    // No pass: the shader sees none.
+    const quiet = laser.beam(laser.aperture(trigger, .bottom), rect, .{ .color = .{ 1, 1, 1 } }, 1).?;
+    try expectEqual([4]f32{ -1, -1, -1, 0 }, quiet.mesh.motion);
+}
+
+test "the trace dot runs on the rim's inner edge" {
+    const rect: laser.Rect = .{ .x = 0, .y = 0, .w = 200, .h = 100 };
+    const corners = [4]laser.Point{ .{ 0, 0 }, .{ 200, 0 }, .{ 200, 100 }, .{ 0, 100 } };
+    const inward = [4]laser.Point{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
+    _ = rect;
+    // The middle of the top side, of the right side, and a corner's arc.
+    const top = laser.perimeterPoint(corners, inward, 10, 0.125);
+    try expectApprox(@as(f32, 100), top[0], 0.5);
+    try expectApprox(@as(f32, 0), top[1], 0.001);
+    const right = laser.perimeterPoint(corners, inward, 10, 0.375);
+    try expectApprox(@as(f32, 200), right[0], 0.001);
+    const corner = laser.perimeterPoint(corners, inward, 10, 0.25);
+    try expectApprox(@as(f32, 10), std.math.hypot(corner[0] - 190, corner[1] - 10), 0.01);
+    // Wraps.
+    const once = laser.perimeterPoint(corners, inward, 10, 0.2);
+    const again = laser.perimeterPoint(corners, inward, 10, 1.2);
+    try expectApprox(once[0], again[0], 0.01);
+    try expectApprox(once[1], again[1], 0.01);
+}

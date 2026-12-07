@@ -364,6 +364,13 @@ chrome, capture, or retained panel painting. General rules remain in
   (`taskbarPopupY` with `laser.popup_base_gap`), as do window previews.
   Attach a surface's glass before its beam is placed: a beam created first
   stays inside the glass's kept blur.
+  Motion (`effects/laser_motion.zig`): `scan_in` crops the surface's buffer
+  (`setSourceBox`) to `laser.revealRect` and draws a reveal pass; settled,
+  `passAt` gives the scan or trace pass for `projection_motion`. Passes reach
+  the shader through the ribbon `motion` uniform (scan crossings, trace
+  position, strength; negative means none) and through the fan rows
+  (w = 4+v scan, 6+v trace) that `laser.strip` adds; the hub's 33 ms timer
+  runs them only while `Hub.motionAllowed`.
 * **Scene nodes are ours** (`node.zig`/`node.c`, wlr_scene's method names). A
   buffer or rect node keeps its pixels in a hidden wlr_scene *carrier* that the
   output pass reads; every setter keeps the two in step, and every change asks

@@ -227,6 +227,10 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `projection_duration_ms` | `225` | 140–360; reduced motion skips the animation |
 | `projection_sheen` | `true` | A slow optical sheen across the beam and rim |
 | `projection_blur` | `18` | 0–32 logical px backdrop blur behind a projected surface |
+| `projection_opening` | `"scan_in"` | `scan_in` reveals the surface at full size behind a scan line that runs out from the trigger; `grow` scales it up out of the trigger |
+| `projection_motion` | `"periodic"` | Beam passes after opening: `off`, `open_close` (one pass as it settles), `periodic` (now and then) or `always` (continuously); never with reduced motion |
+| `projection_motion_style` | `"scan"` | `scan` sweeps a line across the surface, `trace` runs a spot of light around its outline, `both` does both |
+| `projection_motion_period` | `5` | 1–20 seconds between passes; Appearance offers 2, 5 and 10 |
 | `switcher_circle_bg` | `false` | `circular` style only: paint a disc behind the switcher, coloured by the window chrome's own opacity (`chrome_opacity`) and darkness (`chrome_darkness`) settings |
 | `terminal_opacity` | unset | 0.0 to 1.0, background alpha of terminals RediWM launches: RediTerm, Foot, kitty, Alacritty, Ghostty and WezTerm (new windows only; text stays opaque). Konsole, GNOME Terminal and other VTE terminals take it only from their own profiles. Unset keeps the opacity of your own terminal configuration. Adjustable in Appearance |
 | `inactive_dim` | `true` | windows that are not the focus lose a little brightness and colour; fullscreen windows never dim. Settings, Appearance has the switch |

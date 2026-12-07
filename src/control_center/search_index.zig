@@ -139,6 +139,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .appearance, .title = i18n.msg("Live window previews"), .target = "taskbar_previews", .keywords = i18n.msg("taskbar thumbnail hover") },
     .{ .page = .appearance, .title = i18n.msg("Project taskbar popups"), .target = "popup_projection", .keywords = i18n.msg("laser beam light calendar volume") },
     .{ .page = .appearance, .title = i18n.msg("Project the start menu"), .target = "start_projection", .keywords = i18n.msg("laser beam light") },
+    .{ .page = .appearance, .title = i18n.msg("Beam motion"), .target = "projection_motion", .keywords = i18n.msg("laser scan trace animation") },
     .{ .page = .appearance, .title = i18n.msg("Dock corner radius"), .target = "dock_radius", .keywords = i18n.msg("rounded") },
     .{ .page = .appearance, .title = i18n.msg("Dock active highlight"), .target = "dock_active_highlight", .keywords = i18n.msg("running apps indicator") },
     .{ .page = .appearance, .title = i18n.msg("Dock trash"), .target = "dock_show_trash", .keywords = i18n.msg("recycle bin") },

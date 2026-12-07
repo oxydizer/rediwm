@@ -13,7 +13,8 @@ void main() {
         w = 1. / max(.0001, remain * remain + .015 * pull * (1. - fade.x));
     }
     vec2 attr = position.zw;
-    if (mode == 5 && position.w <= 1.001) {
+    // Curtain rows (w 0-1) and pass fans (w 4-5, 6-7); the rim is w 2-3.
+    if (mode == 5 && (position.w < 1.5 || position.w > 3.5)) {
         // A projection curtain row carries its length in z (u + 1 + 4 *
         // length): weighting by it keeps u straight across each trapezoid.
         float q = mod(position.z, 4.);

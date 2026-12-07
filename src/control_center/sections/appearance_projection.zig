@@ -46,6 +46,10 @@ pub fn build(out: *Section) Widget {
     out.projection_children[2].children = &out.preview_size_children;
     out.projection_children[3] = toggleRow(&out.popup_projection_children, i18n.tr("Project taskbar popups"), "popup_projection", config.popup_projection, out, &Toggle("popup_projection", "popup_projection_children").changed);
     out.projection_children[4] = toggleRow(&out.start_projection_children, i18n.tr("Project the start menu"), "start_projection", config.start_projection, out, &Toggle("start_projection", "start_projection_children").changed);
+    out.projection_children[12] = segmentedRow(&out.projection_opening_children, i18n.tr("Opening"), "projection_opening", &.{ i18n.msg("Grow"), i18n.msg("Scan in") }, @backingInt(config.projection_opening), out, &EnumChoice("projection_opening", "projection_opening_children").changed);
+    out.projection_children[13] = segmentedRow(&out.projection_motion_children, i18n.tr("Beam motion"), "projection_motion", &.{ i18n.msg("Off"), i18n.msg("On open"), i18n.msg("Now and then"), i18n.msg("Always") }, @backingInt(config.projection_motion), out, &EnumChoice("projection_motion", "projection_motion_children").changed);
+    out.projection_children[14] = segmentedRow(&out.projection_motion_style_children, i18n.tr("Motion style"), "projection_motion_style", &.{ i18n.msg("Scan line"), i18n.msg("Outline trace"), i18n.msg("Both") }, @backingInt(config.projection_motion_style), out, &EnumChoice("projection_motion_style", "projection_motion_style_children").changed);
+    out.projection_children[15] = segmentedRow(&out.projection_period_children, i18n.tr("Pass every"), "projection_motion_period", &.{ i18n.msg("2 s"), i18n.msg("5 s"), i18n.msg("10 s") }, periodIndex(config.projection_motion_period), out, &onPeriodChanged);
     out.projection_children[5] = unitGroup(out, px_projection_opacity, i18n.tr("Projected surface opacity"), config.projection_surface_opacity * 100, 55, 92, 1, &Slider(px_projection_opacity, "projection_surface_opacity", 100, "%").changed, "%");
     out.projection_children[6] = unitGroup(out, px_projection_intensity, i18n.tr("Beam intensity"), config.projection_beam_intensity * 100, 8, 100, 1, &Slider(px_projection_intensity, "projection_beam_intensity", 100, "%").changed, "%");
     out.projection_children[7] = unitGroup(out, px_projection_haze, i18n.tr("Haze density"), config.projection_haze * 100, 0, 100, 1, &Slider(px_projection_haze, "projection_haze", 100, "%").changed, "%");
@@ -56,7 +60,70 @@ pub fn build(out: *Section) Widget {
     for (out.projection_children[5..11], [_][]const u8{ "projection_surface_opacity", "projection_beam_intensity", "projection_haze", "projection_drift_speed", "projection_duration_ms", "projection_blur" }) |*group, name| {
         group.children[1].name = name;
     }
-    return .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.projection_children };
+    // Motion right after the switches, then the look.
+    const order = [_]usize{ 0, 1, 2, 3, 4, 12, 13, 14, 15, 5, 6, 7, 8, 9, 10, 11 };
+    for (order, 0..) |from, i| out.projection_ordered[i] = out.projection_children[from];
+    return .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.projection_ordered };
+}
+
+const period_presets = [_]f32{ 2, 5, 10 };
+
+/// The preset nearest the configured period (any value from 1 to 20 s is
+/// accepted in the config file).
+fn periodIndex(seconds: f32) usize {
+    var best: usize = 0;
+    for (period_presets, 0..) |preset, i| {
+        if (@abs(preset - seconds) < @abs(period_presets[best] - seconds)) best = i;
+    }
+    return best;
+}
+
+fn segmentedRow(children: *[2]Widget, label: []const u8, name: []const u8, comptime labels: []const i18n.Message, selected: usize, out: *Section, on_change: *const fn (?*anyopaque, usize, usize) void) Widget {
+    children.* = .{
+        labelWidget(label),
+        .{ .name = name, .kind = .{ .segmented = .{ .labels = panel.translatedLabels(labels), .selected = selected, .owner = out, .on_change = on_change } }, .width = .{ .fixed = 300 } },
+    };
+    var widget: Widget = row;
+    widget.children = children;
+    return widget;
+}
+
+/// A segmented control over an enum `[compositor] key`, in declaration order.
+fn EnumChoice(comptime key: []const u8, comptime children: []const u8) type {
+    return struct {
+        fn changed(owner: ?*anyopaque, _: usize, index: usize) void {
+            const self = section(owner);
+            const server = self.cc.server;
+            const Value = @FieldType(loader.CompositorConfig, key);
+            if (index >= @typeInfo(Value).@"enum".field_names.len) return;
+            const value: Value = @fromBackingInt(@intCast(index));
+            if (value == @field(server.config.compositor, key)) return;
+            setting_save.saveCompositor(main.gpa, server.io, server.config.path, key, value) catch |err| {
+                std.log.warn("could not save " ++ key ++ ": {}", .{err});
+                @field(self, children)[1].kind.segmented.selected = @backingInt(@field(server.config.compositor, key));
+                @field(self, children)[1].markDirty();
+                return;
+            };
+            @field(server.config.compositor, key) = value;
+            server.scheduleFrames();
+        }
+    };
+}
+
+fn onPeriodChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    if (index >= period_presets.len) return;
+    const self = section(owner);
+    const server = self.cc.server;
+    const seconds = period_presets[index];
+    if (server.config.compositor.projection_motion_period == seconds) return;
+    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "projection_motion_period", seconds) catch |err| {
+        std.log.warn("could not save projection_motion_period: {}", .{err});
+        self.projection_period_children[1].kind.segmented.selected = periodIndex(server.config.compositor.projection_motion_period);
+        self.projection_period_children[1].markDirty();
+        return;
+    };
+    server.config.compositor.projection_motion_period = seconds;
+    server.scheduleFrames();
 }
 
 /// The ribbon program follows whether any projection is on; the rest is read live.

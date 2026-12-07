@@ -23,6 +23,9 @@ float trailOpacity(float t) {
 }
 // Laser projection (effects/laser.zig). Curtains carry (u across, v along:
 // 0 at the aperture, 1 at the surface); the rim (s around, 2 + t outward).
+// Pass fans carry (u, 4 + v) to the scan line and (u, 6 + v) to the trace
+// dot. motion: x, y the scan line's rim crossings (trail towards smaller,
+// then larger s), z the trace dot's s, w the pass strength; negative: none.
 // color.a is beam intensity, bcolor.a haze density, fade.x the opening
 // progress (+2 with the sheen on), fade.y the drift angle (radians, wrapped at
 // 2 pi): everything that drifts is periodic in it, so the wrap is seamless.
@@ -53,8 +56,11 @@ void projection_beam() {
     float drift = fade.y;
     float a;
     float hot;
-    if (ribbon.y <= 1.001) {
-        float u = clamp(ribbon.x, 0., 1.), v = clamp(ribbon.y, 0., 1.);
+    float strength = max(motion.w, 0.);
+    if (ribbon.y <= 1.001 || ribbon.y > 3.5) {
+        // 0: a curtain, 1: the scan line's fan, 2: the trace dot's fan.
+        float fan = ribbon.y > 5.5 ? 2. : (ribbon.y > 3.5 ? 1. : 0.);
+        float u = clamp(ribbon.x, 0., 1.), v = clamp(ribbon.y - 2. * fan - step(.5, fan) * 2., 0., 1.);
         // Signed distance to the nearer edge: rows reach a little past both
         // edges, where it goes negative and fades by pixel coverage, and the
         // edge rays keep a pixel footprint.
@@ -84,8 +90,17 @@ void projection_beam() {
         float aperture = ridge(v, .035);
         float glint = ridge(1. - v, .03) * ridge(max(edge, 0.), .035);
         float sheen = sheen_on * .16 * ridge(fract(u * .6 + v * .9 - drift * .3183099) - .5, .05) * falloff;
-        hot = clamp(rays + .8 * aperture + glint, 0., 1.);
-        a = (color.a * (.055 * falloff + .55 * rays + fine + .45 * aperture + .55 * glint + sheen) + .22 * haze) * coverage;
+        if (fan > .5) {
+            // A pass fan: a bright wedge with hot edges, ending on the scan
+            // line (or converging on the trace dot) in a bright seam.
+            float seam = ridge(1. - v, .06);
+            hot = clamp(rays + seam + .8 * aperture, 0., 1.);
+            a = strength * (color.a * (.10 * falloff + .9 * rays + .7 * seam + .5 * aperture + 2. * fine) + .30 * haze) * coverage;
+        } else {
+            hot = clamp(rays + .8 * aperture + glint, 0., 1.);
+            // Under a pass the cone dims, so the pass reads as the light.
+            a = (1. - .55 * strength) * (color.a * (.055 * falloff + .55 * rays + fine + .45 * aperture + .55 * glint + sheen) + .22 * haze) * coverage;
+        }
     } else {
         float s = ribbon.x, t = clamp(ribbon.y - 2., 0., 1.);
         // A bright thin perimeter with a soft outward glow.
@@ -94,8 +109,24 @@ void projection_beam() {
         float corner = s * 4.;
         float glint = ridge(corner - floor(corner + .5), .045) * ridge(t, .25);
         float sheen = sheen_on * .35 * ridge(fract(s - drift * .1591549) - .5, .035) * line;
-        hot = clamp(line + glint, 0., 1.);
-        a = color.a * (.75 * line + glow + .6 * glint + sheen);
+        // Passes on the rim: where the scan line meets it, with an afterglow
+        // where the line has been, and the trace dot with a comet tail.
+        float pass_light = 0.;
+        if (motion.x >= 0.) {
+            float behind = fract(motion.x - s);
+            pass_light += ridge(min(behind, 1. - behind), .006) + .55 * exp(-45. * behind);
+        }
+        if (motion.y >= 0.) {
+            float behind = fract(s - motion.y);
+            pass_light += ridge(min(behind, 1. - behind), .006) + .55 * exp(-45. * behind);
+        }
+        if (motion.z >= 0.) {
+            float behind = fract(motion.z - s);
+            pass_light += 1.2 * ridge(min(behind, 1. - behind), .005) + .6 * exp(-14. * behind);
+        }
+        pass_light *= strength * (line + .5 * glow);
+        hot = clamp(line + glint + pass_light, 0., 1.);
+        a = color.a * (.75 * line + glow + .6 * glint + sheen + pass_light);
     }
     // Light grows in with the surface; nothing at rest is ever fully opaque.
     a = clamp(a, 0., .85) * smoothstep(0., .2, p);
