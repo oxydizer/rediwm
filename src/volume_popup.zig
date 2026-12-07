@@ -355,7 +355,10 @@ pub const Popup = struct {
         var combined: [72]u8 = undefined;
         const elapsed = media_presentation.formatTime(&elapsed_buffer, position) catch unreachable;
         const total = media_presentation.formatTime(&duration_buffer, if (duration != null and duration.? > 0) duration else null) catch unreachable;
-        const display = std.fmt.bufPrint(&combined, "{s} / {s}", .{ elapsed, total }) catch unreachable;
+        const display = if (duration != null and duration.? > 0)
+            std.fmt.bufPrint(&combined, "{s} / {s}", .{ elapsed, total }) catch unreachable
+        else
+            std.fmt.bufPrint(&combined, "{s} / — ({s})", .{ elapsed, i18n.tr("Unknown") }) catch std.fmt.bufPrint(&combined, "{s} / —", .{elapsed}) catch unreachable;
         const time = &self.tree.media_rows[6].kind.text;
         if (!std.mem.eql(u8, time.content, display)) {
             @memcpy(self.tree.media_time[0..display.len], display);
@@ -986,6 +989,8 @@ fn slider(popup: *Popup, name: []const u8, id: usize, on_change: *const fn (?*an
 
 fn paintMediaProgress(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
     const popup = fromOwner(owner);
+    const player = if (popup.media_view.player) |*value| value else return;
+    if (player.duration_us == null or player.duration_us.? <= 0 or player.position_us == null) return;
     const palette = renderer.palette.?;
     const h: f32 = 4;
     const y = widget.computed_y + (widget.computed_height - h) / 2;
