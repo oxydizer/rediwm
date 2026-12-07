@@ -480,12 +480,8 @@ pub const Dispatcher = struct {
     type_select: TypeSelect = .{},
     /// Text input the pointer is currently sweeping a selection across.
     text_drag: ?*Widget = null,
-    /// Multi-click run: a second press close enough in time and space to the
-    /// last selects a word, a third the whole value.
-    click_count: u8 = 0,
-    last_click_ms: i64 = 0,
-    last_click_x: f32 = 0,
-    last_click_y: f32 = 0,
+    /// Click history belongs to the currently focused field in this tree.
+    text_clicks: @import("text_selection.zig").ClickRun = .{},
 
     /// Drop every pointer into a widget tree. Safe after that tree has
     /// been freed — unlike `pointerMotion`, this does not dereference.
@@ -543,6 +539,8 @@ pub const Dispatcher = struct {
 
     pub fn setFocused(self: *Dispatcher, next: ?*Widget) void {
         if (self.focused == next) return;
+        self.text_clicks.reset();
+        self.text_drag = null;
         if (self.focused) |old| {
             if (old.kind == .select) {
                 select_widget.close(old);
