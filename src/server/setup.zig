@@ -433,7 +433,7 @@ fn initProtocols(server: *Server) CompositorError!void {
         session.events.active.add(&server.session_active);
     }
     @import("../global_filter.zig").install(server);
-    if (!greeter) server.file_transfer = @import("../input/file_transfer.zig").Manager.create(wl_server) catch |err| blk: {
+    if (!greeter) server.file_transfer = @import("../input/file_transfer.zig").Manager.create(wl_server, server.input.seat, @import("../main.zig").gpa) catch |err| blk: {
         log.warn("init: private file transfer unavailable: {}", .{err});
         break :blk null;
     };

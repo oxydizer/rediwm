@@ -102,6 +102,20 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_ipc_tests = b.addRunArtifact(ipc_tests);
 
     const test_step = b.step("test", "Run the project unit tests");
+    const file_transfer_module = b.createModule(.{
+        .root_source_file = b.path("src/input/file_transfer.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    file_transfer_module.addImport("c", ctx.c.libc);
+    file_transfer_module.addImport("wayland", wayland);
+    file_transfer_module.addImport("wlroots", wlroots);
+    file_transfer_module.addImport("platform", ctx.platform_mod);
+    file_transfer_module.linkSystemLibrary("wayland-server", .{});
+    const run_file_transfer = b.addRunArtifact(b.addTest(.{ .root_module = file_transfer_module }));
+    b.step("test-file-transfer", "Test private Wayland transfer authority and endpoint lifecycle").dependOn(&run_file_transfer.step);
+    test_step.dependOn(&run_file_transfer.step);
     const shader_check = b.addSystemCommand(&.{"python3"});
     shader_check.addFileArg(b.path("tools/scene_shaders.py"));
     shader_check.addArg("verify");
