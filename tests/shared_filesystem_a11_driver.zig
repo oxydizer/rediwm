@@ -55,10 +55,13 @@ test "QA A11 independent recursive cross-device driver" {
                     try std.testing.expectEqual(io_tree.EntryKind.regular_file, conflict.source_kind);
                     try std.testing.expectEqual(io_tree.EntryKind.regular_file, conflict.destination_kind);
                     try std.testing.expect(!leaf_conflict);
-                    // No new work is dispatched while the observer is active.
-                    // Drain submitted work before exposing the checkpoint.
+                    const conflict_id = conflict.id;
+                    const leaf_operation_id = conflict.operation_id;
+                    // Finish read-only discovery before exposing the checkpoint.
+                    // Do not dispatch any additional mutation operations.
                     for (0..1500) |_| {
                         if (runtime.isJobQuiescent(job) and discovery.isJobQuiescent(job)) break;
+                        _ = try discovery.dispatchReady(&manager);
                         try waitForEither(&runtime, &discovery, 20);
                         _ = try discovery.drainCompletions(&manager);
                         _ = try runtime.drainCompletions();
@@ -66,9 +69,12 @@ test "QA A11 independent recursive cross-device driver" {
                     if (!runtime.isJobQuiescent(job) or !discovery.isJobQuiescent(job))
                         return error.QaA11CheckpointNotQuiescent;
                     const current = manager.nextConflict() orelse return error.QaA11MissingConflict;
-                    try std.testing.expectEqual(conflict.id, current.id);
+                    try std.testing.expectEqual(leaf_operation_id, current.operation_id);
+                    try std.testing.expectEqual(conflict_id, current.id);
+                    try std.testing.expectEqualStrings(leaf, current.source_path);
+                    try std.testing.expectEqualStrings(target, current.destination_path);
                     leaf_conflict = true;
-                    leaf_operation = conflict.operation_id;
+                    leaf_operation = leaf_operation_id;
                     std.debug.print("QA_A11 leaf_conflict=1\n", .{});
                     // Private parent-owned checkpoint channel, outside fixture roots.
                     const permission_path = c.getenv("REDIWM_QA_A11_PERMISSION") orelse return error.QaA11MissingPermissionPath;
@@ -91,12 +97,12 @@ test "QA A11 independent recursive cross-device driver" {
                     }
                     if (!permitted) return error.QaA11CheckpointTimeout;
                     if (std.mem.eql(u8, action, "skip")) {
-                        try manager.skipConflict(conflict.id);
+                        try manager.skipConflict(current.id);
                     } else if (std.mem.eql(u8, action, "cancel")) {
                         try runtime.cancelJob(job);
                         discovery.cancelJob(&manager, job);
                     } else if (std.mem.eql(u8, action, "replace")) {
-                        try manager.replaceConflict(conflict.id);
+                        try manager.replaceConflict(current.id);
                     } else return error.QaA11UnexpectedConflict;
                 }
             }
