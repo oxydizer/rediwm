@@ -3223,6 +3223,80 @@ test "authorized symlink copy refuses a replaced source before publishing" {
     try std.testing.expectEqualStrings("replacement-target", after);
 }
 
+
+fn expectAuthorizedSymlinkCopy(deferred_sync: bool) !void {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source = try join(allocator, temp, "source");
+    defer allocator.free(source);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    const copied = try join(allocator, destination_dir, "source");
+    defer allocator.free(copied);
+    defer {
+        cleanup(copied, false);
+        cleanup(source, false);
+        cleanup(destination_dir, true);
+        cleanup(temp, true);
+    }
+    const target = "../missing/./literal-target";
+    try makeDirectory(destination_dir);
+    try makeSymlink(target, source);
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const observed = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+        return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "source", .symlink, try metadataForPath(source), target);
+    try manager.setRootSourcePath(job, root, source);
+    try manager.setRootExpectedIncarnation(job, root, expected);
+    try manager.setDestinationDirectory(job, destination_dir);
+    const operation = try manager.addEntryOperation(job, root, .copy_symlink);
+    if (deferred_sync) try manager.setDeferredSync(job);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+    var iterations: usize = 0;
+    while (!manager.jobState(job).?.isTerminal()) : (iterations += 1) {
+        try std.testing.expect(iterations < 8);
+        try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+        try waitForOne(&runtime);
+        try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    }
+    try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, operation).?);
+    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+    try std.testing.expectEqual(@as(usize, 0), runtime.context.ledger.jobResourceCount(job));
+    const original_target = try readLink(allocator, source);
+    defer allocator.free(original_target);
+    const copied_target = try readLink(allocator, copied);
+    defer allocator.free(copied_target);
+    try std.testing.expectEqualStrings(target, original_target);
+    try std.testing.expectEqualStrings(target, copied_target);
+    const after = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+        return error.StatFailed;
+    try std.testing.expectEqual(observed.device_id, after.device_id);
+    try std.testing.expectEqual(observed.inode_id, after.inode_id);
+}
+
+test "authorized symlink copy preserves literal target with immediate sync" {
+    try expectAuthorizedSymlinkCopy(false);
+}
+
+test "authorized symlink copy preserves literal target with deferred sync" {
+    try expectAuthorizedSymlinkCopy(true);
+}
+
 test "authorized directory copy refuses a replacement before destination creation" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;
