@@ -142,7 +142,9 @@ all windows together around the pointer, up to 100%, and doesn't change their
 world positions. Desktop icons and the taskbar stay fixed on screen by default.
 The mini map shows where you are and hides itself after a moment.
 
-The volume/brightness OSD also shows the desktop zoom percentage.
+Zooming the canvas frames the active display with four accent-colored corner
+marks. A ruler above the bottom edge shows the live zoom percentage and marks
+each configured zoom step. Both fade after the zoom settles.
 
 Press **Super+A** to spread the canvas windows into separate live previews on
 the monitor under the pointer. Four windows form a 2×2 grid; five form two

@@ -117,6 +117,6 @@ pub fn finishZoomAnimation(world: *World) void {
 pub fn showZoom(world: *World, x: f64, y: f64) void {
     const Output = @import("../Output.zig");
     const output = Output.atLayout(world.server, x, y) orelse world.server.getDefaultOutput() orelse return;
-    const level = if (world.pinching) world.camera.zoom() else world.camera.targetZoom();
+    const level = world.camera.zoom();
     @import("../osd.zig").showOn(world.server, output, .{ .kind = .zoom, .level = @floatCast(level) });
 }

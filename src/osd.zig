@@ -21,11 +21,24 @@ last_kind: ?painter.Kind = null,
 last_level: f32 = 0,
 fade_start: ?i64 = null,
 scale: f32 = 0,
+zoom_frame: @import("canvas_zoom_frame.zig") = .{},
+zoom_in_progress: bool = false,
+zoom_config_generation: u64 = 0,
 const Osd = @This();
 /// Gap between the OSD and the bottom of the work area, or the top of a dock.
 const edge_gap = 20;
 const dock_gap = 12;
 const window_gap = 8;
+const hold_ms = 1100;
+
+fn canvasZoomVisible(server: *Server) bool {
+    return !server.greeter_mode and server.locker == null and server.polkit_dialog == null and
+        server.world.workspaces.mode == .canvas and !server.world.overview.active() and server.world.panorama.output == null;
+}
+
+fn cameraMoving(server: *Server) bool {
+    return server.world.pinching or server.world.zoom_anim.active();
+}
 
 pub fn show(server: *Server, state: State) void {
     const output = server.getDefaultOutput() orelse return;
@@ -76,10 +89,11 @@ fn paintState(self: *Osd, output: *Output, state: State) !void {
     self.painted_state = state;
     self.painted_level = state.level;
     self.scale = output.wlr_output.scale;
+    if (state.kind == .zoom) self.zoom_config_generation = output.server.config_generation;
 }
 
 fn present(self: *Osd, output: *Output, state: State, restart: bool) !void {
-    if (!output.isLogicallyEnabled() or output.idle_blanked) {
+    if (!output.isLogicallyEnabled() or output.idle_blanked or (state.kind == .zoom and !canvasZoomVisible(output.server))) {
         self.hide();
         return;
     }
@@ -95,12 +109,12 @@ fn present(self: *Osd, output: *Output, state: State, restart: bool) !void {
     const parent = if (output.server.locker != null) output.server.lock_tree else output.server.overlay_tree;
     if (self.node.?.node.parent != parent) self.node.?.node.reparent(parent);
 
-    const is_wide = painter.hasLevel(state.kind);
+    const glide = painter.glides(state.kind);
     const now = anim.nowMs();
     const motion_ms: i64 = @intCast(ui_input.caret_config.motion_ms);
     const is_visible = self.state != null and self.node.?.node.enabled;
 
-    if (is_wide) {
+    if (glide) {
         if (!is_visible) {
             if (self.last_kind == state.kind and @abs(state.level - self.last_level) <= 0.20 and motion_ms > 0) {
                 self.level_anim = .initCurve(self.last_level, state.level, now, anim.curveFor(.osd_level));
@@ -120,13 +134,15 @@ fn present(self: *Osd, output: *Output, state: State, restart: bool) !void {
         self.last_level = state.level;
     }
 
+    if (state.kind != .zoom) self.zoom_frame.hide();
+    const live_zoom = is_visible and self.state.?.kind == .zoom and state.kind == .zoom;
     self.state = state;
 
-    const cur_level = if (is_wide) self.level_anim.value(now) else state.level;
     var render_state = state;
-    if (is_wide) render_state.level = cur_level;
+    if (glide) render_state.level = self.level_anim.value(now);
 
-    if (self.painted_state == null or !std.meta.eql(self.painted_state.?, render_state) or self.scale != output.wlr_output.scale) {
+    // Pinch updates can outpace frames. Once visible, sample the camera in tick.
+    if (!live_zoom and (self.painted_state == null or !std.meta.eql(self.painted_state.?, render_state) or self.scale != output.wlr_output.scale)) {
         try self.paintState(output, render_state);
     }
     if (state.window_id) |id| {
@@ -137,9 +153,10 @@ fn present(self: *Osd, output: *Output, state: State, restart: bool) !void {
     if (restart) {
         self.fade_start = null;
         self.node.?.setOpacity(1);
-        try self.timer.?.timerUpdate(1100);
+        self.zoom_in_progress = state.kind == .zoom and cameraMoving(output.server);
+        try self.timer.?.timerUpdate(if (self.zoom_in_progress) 0 else hold_ms);
     }
-    if (is_wide and !self.level_anim.settled(now)) {
+    if (glide and !self.level_anim.settled(now)) {
         output.wlr_output.scheduleFrame();
     }
 }
@@ -203,6 +220,10 @@ fn positionWindow(self: *Osd, output: *Output, id: u64) bool {
 
 pub fn tick(self: *Osd, output: *Output, now: i64) bool {
     const state = self.state orelse return false;
+    if (state.kind == .zoom and !canvasZoomVisible(output.server)) {
+        self.hide();
+        return false;
+    }
     if (state.window_id) |id| {
         if (!self.positionWindow(output, id)) {
             self.hide();
@@ -213,13 +234,26 @@ pub fn tick(self: *Osd, output: *Output, now: i64) bool {
     if (self.node) |node| {
         if (node.node.parent != parent) node.node.reparent(parent);
     }
-    const is_wide = painter.hasLevel(state.kind);
+    const glide = painter.glides(state.kind);
     var dirty = false;
     var render_state = state;
-    const level_stepped = is_wide and self.level_anim.sampleChanged(now, anim.rasterPixelQuantum(output.wlr_output.scale) / painter.slider_width);
-    if (is_wide) render_state.level = self.level_anim.value(now);
+    const level_stepped = glide and self.level_anim.sampleChanged(now, anim.rasterPixelQuantum(output.wlr_output.scale) / painter.slider_width);
+    if (glide) render_state.level = self.level_anim.value(now);
     const appearance_changed = self.painted_state == null or self.painted_state.?.kind != render_state.kind or self.scale != output.wlr_output.scale;
-    if (appearance_changed or (level_stepped and (self.painted_state == null or !std.meta.eql(self.painted_state.?, render_state)))) {
+    if (state.kind == .zoom) {
+        render_state.level = @floatCast(@round(output.server.world.camera.zoom() * 100) / 100);
+        self.position(output);
+        if (self.zoom_in_progress and !cameraMoving(output.server)) {
+            self.zoom_in_progress = false;
+            self.timer.?.timerUpdate(hold_ms) catch {
+                self.hide();
+                return false;
+            };
+        }
+    }
+    const zoom_changed = state.kind == .zoom and
+        (self.painted_level != render_state.level or self.zoom_config_generation != output.server.config_generation);
+    if (appearance_changed or zoom_changed or (level_stepped and (self.painted_state == null or !std.meta.eql(self.painted_state.?, render_state)))) {
         self.paintState(output, render_state) catch return false;
         dirty = true;
     }
@@ -233,18 +267,29 @@ pub fn tick(self: *Osd, output: *Output, now: i64) bool {
         self.node.?.setOpacity(opacity);
         fade_animating = true;
     }
-    const level_animating = is_wide and !self.level_anim.settled(now);
+    if (state.kind == .zoom) {
+        self.zoom_frame.update(output, @floatCast(output.server.world.camera.zoom()), self.node.?.opacity) catch self.zoom_frame.hide();
+    }
+    const level_animating = glide and !self.level_anim.settled(now);
     const animating = level_animating or fade_animating;
     return dirty or (animating and !anim.clockOverridden());
 }
 
 fn beginFade(output: *Output) c_int {
+    if (output.osd.state) |state| {
+        if (state.kind == .zoom and (!anim.enabled() or anim.reducedMotion())) {
+            output.osd.hide();
+            return 0;
+        }
+    }
     output.osd.fade_start = anim.nowMs();
     output.wlr_output.scheduleFrame();
     return 0;
 }
 
 pub fn hide(self: *Osd) void {
+    self.zoom_frame.hide();
+    self.zoom_in_progress = false;
     if (self.node) |node| node.node.setEnabled(false);
     if (self.timer) |timer| timer.timerUpdate(0) catch {};
     self.state = null;
@@ -254,6 +299,7 @@ pub fn hide(self: *Osd) void {
 }
 
 pub fn deinit(self: *Osd) void {
+    self.zoom_frame.deinit();
     if (self.timer) |timer| timer.remove();
     if (self.node) |node| node.node.destroy();
     self.* = .{};

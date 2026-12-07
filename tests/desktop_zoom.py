@@ -307,7 +307,11 @@ def run():
                 time.sleep(.5)
                 normal = screenshot("100")
                 density = normal.width / 1280
-                bar_crop = (0, round(666*density), round(900*density), normal.height)
+                # Compare the taskbar itself. The zoom frame sits in the
+                # work area directly above it.
+                output = action("outputs")["Outputs"][0]
+                bar_top = normal.height - round(output["bottom_exclusion"] * output["scale"])
+                bar_crop = (0, bar_top, round(900*density), normal.height)
                 configures = client_log.read_text().count("configure ")
                 for percent in [85, 70, 55, 70, 85, 100, 55]:
                     action('set_zoom', {"percent": percent})
