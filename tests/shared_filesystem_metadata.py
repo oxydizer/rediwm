@@ -18,25 +18,27 @@ from shared_filesystem_evidence import collect, mount_id, EvidenceError
 from shared_filesystem_integrity import Evidence
 
 
-def compare_tree(expected, actual, *, incidental=()):
+def compare_tree(expected, actual, *, incidental=(), link_deltas=None):
     """Return True, False or None (incomplete), for final state only.
 
     Paths are tuples of literal child names relative to the observed root.
     Permissions apply to this expected alternative only, not rejection.
     """
     allowed = frozenset(incidental)
-    visited = set()
+    deltas = {} if link_deltas is None else dict(link_deltas)
+    if any(type(delta) is not int or delta == 0 for delta in deltas.values()):
+        raise ValueError("link-count deltas must be nonzero integers")
+    permitted_paths = allowed | deltas.keys()
 
     def directory(node):
         return (node.state == "present" and node.payload
                 and node.payload[0] == "directory")
 
     def walk(want, got, path):
-        permitted = path in allowed
+        permitted = path in permitted_paths
         if permitted:
             if not directory(want) or want.identity is None:
                 raise ValueError("permission requires an identified directory")
-            visited.add(path)
         if got.state == "unknown":
             return None
         if want.state != got.state or want.identity != got.identity:
@@ -52,7 +54,11 @@ def compare_tree(expected, actual, *, incidental=()):
                 raise ValueError("unexpected fingerprint shape")
             if not stat.S_ISDIR(want.metadata[0]):
                 raise ValueError("invalid directory metadata")
-            if want.metadata[:2] != got.metadata[:2]:
+            if want.metadata[0] != got.metadata[0]:
+                return False
+            if got.metadata[1] != want.metadata[1] + deltas.get(path, 0):
+                return False
+            if path not in allowed and want.metadata[2:] != got.metadata[2:]:
                 return False
         elif want.metadata != got.metadata:
             return False
@@ -70,7 +76,7 @@ def compare_tree(expected, actual, *, incidental=()):
 
     # Validate permissions independently of actual evidence, including
     # paths below an unavailable observation.
-    for path in allowed:
+    for path in permitted_paths:
         if not isinstance(path, tuple):
             raise ValueError("permission path must be a tuple")
         node = expected
@@ -150,6 +156,43 @@ class MetadataControls(unittest.TestCase):
     def test_invalid_permission(self):
         with self.assertRaises(ValueError):
             compare_tree(self.before, self.before, incidental=(("guard", "leaf"),))
+
+    def synthetic_link_change(self, subject, delta, *, mode_delta=0):
+        children = dict(self.before.payload[1])
+        item = children[subject]
+        meta = item.metadata
+        children[subject] = replace(item, metadata=(
+            meta[0] ^ mode_delta, meta[1] + delta, *meta[2:]))
+        return replace(self.before, payload=(
+            "directory", tuple(sorted(children.items()))))
+
+    def test_explicit_directory_link_count_delta(self):
+        actual = self.synthetic_link_change("target", 1)
+        self.assertIs(compare_tree(self.before, actual,
+            incidental=(("target",),), link_deltas={("target",): 1}), True)
+        self.assertIs(compare_tree(self.before, actual,
+            incidental=(("target",),)), False)
+
+    def test_wrong_directory_link_count_delta(self):
+        actual = self.synthetic_link_change("target", 2)
+        self.assertIs(compare_tree(self.before, actual,
+            incidental=(("target",),), link_deltas={("target",): 1}), False)
+
+    def test_permission_mode_not_bypassed_by_link_delta(self):
+        actual = self.synthetic_link_change("target", 1, mode_delta=0o100)
+        self.assertIs(compare_tree(self.before, actual,
+            incidental=(("target",),), link_deltas={("target",): 1}), False)
+
+    def test_unrelated_link_count_change_still_fails(self):
+        actual = self.synthetic_link_change("guard", 1)
+        self.assertIs(compare_tree(self.before, actual,
+            incidental=(("target",),), link_deltas={("target",): 1}), False)
+
+    def test_invalid_link_delta_permissions(self):
+        with self.assertRaises(ValueError):
+            compare_tree(self.before, self.before, link_deltas={("target",): True})
+        with self.assertRaises(ValueError):
+            compare_tree(self.before, self.before, link_deltas={("guard", "leaf"): 1})
 
     def test_link_count_not_ignored(self):
         self.remove()
