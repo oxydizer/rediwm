@@ -130,31 +130,12 @@ pub fn selectWordAt(widget: *Widget, pos: usize) void {
         .text_input => |*data| {
             const value = data.value;
             if (value.len == 0) return;
-            const at = alignBoundary(value, @min(pos, value.len));
-            const probe = if (at < value.len) at else prevBoundary(value, at);
-            if (isWordByte(value[probe])) {
-                var start = probe;
-                while (start > 0 and isWordByte(value[prevBoundary(value, start)])) start = prevBoundary(value, start);
-                var end = probe;
-                while (end < value.len and isWordByte(value[end])) end = nextBoundary(value, end);
-                data.selection_anchor = start;
-                data.cursor_pos = end;
-            } else {
-                selectAll(widget);
-            }
+            const range = @import("../text_selection.zig").wordRange(value, pos);
+            data.selection_anchor = range.start;
+            data.cursor_pos = range.end;
         },
         else => {},
     }
-}
-
-/// Continuation bytes are part of whatever their leading byte is, and every
-/// non-ASCII byte counts as a word byte: a word boundary inside a script this
-/// has no table for is a worse answer than treating the run as one word.
-fn isWordByte(byte: u8) bool {
-    return switch (byte) {
-        'a'...'z', 'A'...'Z', '0'...'9', '_' => true,
-        else => byte >= 0x80,
-    };
 }
 
 fn alignBoundary(bytes: []const u8, pos: usize) usize {
