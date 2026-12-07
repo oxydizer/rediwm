@@ -22,6 +22,7 @@ pub const Client = struct {
     connection: *dbus.Connection,
     registry: registry_mod.Registry = .{},
     retry_timer: ?*wl.EventSource = null,
+    enumeration_retry: recovery.Backoff = .{},
     matches_ready: u8 = 0,
     stopped: bool = false,
     commands: [32]CommandSlot = @splat(.{}),
@@ -82,6 +83,7 @@ pub const Client = struct {
         queued: bool = false,
         ticket: u64 = 0,
         retried: bool = false,
+        retry: recovery.Backoff = .{},
         name: [255]u8 = undefined,
         len: usize = 0,
     };
@@ -352,7 +354,10 @@ pub const Client = struct {
         defer self.pump();
         const message = result catch |err| {
             log.warn("MPRIS ListNames failed: {}", .{err});
-            self.listFailed();
+            if (recovery.transient(err)) {
+                self.enumeration_retry.deferUntil(nowMs());
+                if (self.listing_initial) self.initial_list_needed = true else self.reconcile_needed = true;
+            } else self.listFailed();
             return;
         };
         if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "as")) {
@@ -375,6 +380,7 @@ pub const Client = struct {
             self.listFailed();
             return;
         };
+        self.enumeration_retry.reset();
         // Keep only the smallest names above the cursor. ListNames order
         // can change between replies and its slices expire on return.
         var batch: [registry_mod.max_players][]const u8 = undefined;
@@ -475,7 +481,12 @@ pub const Client = struct {
     fn armRecovery(self: *Client) void {
         const timer = self.retry_timer orelse return;
         if (self.failed or self.stopped) return;
-        var earliest: ?i64 = null;
+        var earliest: ?i64 = self.enumeration_retry.deadline;
+        for (&self.pending_owners) |*slot| {
+            if (slot.queued) {
+                if (slot.retry.deadline) |deadline| earliest = @min(earliest orelse deadline, deadline);
+            }
+        }
         for (self.registry.entries[0..self.registry.count]) |*entry| {
             for ([_]?i64{ entry.snapshot_retry.deadline, entry.identity_retry.deadline }) |maybe| {
                 if (maybe) |deadline| earliest = @min(earliest orelse deadline, deadline);
@@ -491,6 +502,10 @@ pub const Client = struct {
     fn retryTimer(self: *Client) c_int {
         if (self.failed or self.stopped or self.connection.closed) return 0;
         const now = nowMs();
+        _ = self.enumeration_retry.promote(now);
+        for (&self.pending_owners) |*slot| {
+            if (slot.queued) _ = slot.retry.promote(now);
+        }
         for (self.registry.entries[0..self.registry.count]) |*entry| {
             if (entry.snapshot_retry.promote(now)) {
                 self.requestSnapshot(entry.state.token) catch |err| {
@@ -538,7 +553,7 @@ pub const Client = struct {
                 if (slot.queued and !slot.retried) break;
             }
             while (next_snapshot_slot < self.pending_snapshots.len and self.pending_snapshots[next_snapshot_slot].client != null) : (next_snapshot_slot += 1) {}
-            const can_list = !self.listing and (self.initial_list_needed or
+            const can_list = self.enumeration_retry.deadline == null and !self.listing and (self.initial_list_needed or
                 (self.reconcile_needed and owners_busy == 0 and self.registry.count < registry_mod.max_players));
             const owner = if (next_owner < self.pending_owners.len) &self.pending_owners[next_owner] else self.oldestOwnerRetry();
             const token = if (next_snapshot_slot < self.pending_snapshots.len and snapshot_head < self.deferred_snapshots.len)
@@ -585,6 +600,12 @@ pub const Client = struct {
                     self.listNames(&required_bytes) catch |err| {
                         if (self.waitForCapacity(work, err, required_bytes)) return;
                         log.warn("MPRIS name enumeration submission failed: {}", .{err});
+                        if (recovery.transient(err)) {
+                            self.enumeration_retry.deferUntil(nowMs());
+                            self.next_class = class.next();
+                            self.blocked = null;
+                            continue;
+                        }
                         if (self.initial_list_needed) {
                             self.failDiscovery();
                             return;
@@ -598,8 +619,13 @@ pub const Client = struct {
                     self.submitOwner(slot, &required_bytes) catch |err| {
                         if (self.waitForCapacity(work, err, required_bytes)) return;
                         log.warn("MPRIS owner lookup submission failed for {s}: {}", .{ slot.name[0..slot.len], err });
-                        slot.* = .{};
-                        owners_busy -= 1;
+                        if (recovery.transient(err)) {
+                            slot.retried = true;
+                            slot.retry.deferUntil(nowMs());
+                        } else {
+                            slot.* = .{};
+                            owners_busy -= 1;
+                        }
                     };
                     if (next_owner < self.pending_owners.len) next_owner += 1;
                 },
@@ -642,7 +668,7 @@ pub const Client = struct {
     fn oldestOwnerRetry(self: *Client) ?*OwnerRequest {
         var oldest: ?*OwnerRequest = null;
         for (&self.pending_owners) |*slot| {
-            if (!slot.queued or !slot.retried) continue;
+            if (!slot.queued or !slot.retried or slot.retry.deadline != null) continue;
             if (oldest == null or slot.ticket < oldest.?.ticket) oldest = slot;
         }
         return oldest;
@@ -677,11 +703,12 @@ pub const Client = struct {
         if (!request.valid) return;
         const name = request.name[0..request.len];
         const message = result catch |err| {
-            if (err == error.Timeout and !request.retried and self.matches_ready == required_matches and self.registry.index(name) == null) {
+            if (recovery.transient(err) and self.matches_ready == required_matches and self.registry.index(name) == null) {
                 self.owner_ticket +%= 1;
                 slot.* = request;
                 slot.queued = true;
                 slot.retried = true;
+                slot.retry.deferUntil(nowMs());
                 slot.ticket = self.owner_ticket;
             } else {
                 log.warn("MPRIS owner lookup failed for {s}: {}", .{ name, err });
