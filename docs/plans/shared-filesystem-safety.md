@@ -675,3 +675,37 @@ Preserve sparse root authorization and share immutable ancestry evidence where v
 Test root relocation/replacement after discovery, intermediate ancestor substitution, child replacement, mount alias/crossing, symlink target inconsistency, hard-link aliases, new arrivals during recursive deletion, authorized child removal followed by directory detachment, and stale continuation. Include unchanged positive controls, permitted metadata transitions, independent operation history and unrelated sentinels. Distinguish incomplete enumeration from empty directory.
 
 Open: consumer membership and relocation policies, qualified ancestry enforcement mechanisms, evidence representation and numeric budgets. LS-A06/A07 remain source findings; no remediation or runtime qualification claimed.
+
+## Stage 1C.3 — Replace and Merge authorization (2026-12-07)
+
+Normative draft. A conflict response authorizes specified effects against a particular evidenced destination, not a Boolean permission to overwrite whatever exists at a path.
+
+### Decision lifecycle
+
+1. Worker establishes collision evidence, original source authorization and destination parent/name scope. Unknown collision evidence cannot support destructive approval.
+2. Service retains bounded immutable conflict evidence and publishes a decision identifier bound to operation, attempt, client/session authority and displayed target evidence. Presentation may summarize evidence but must not misrepresent target kind or scope.
+3. Response selects an allowed action for that exact decision. Reject stale, duplicate, mismatched or unauthorized responses. Consume approval once for its defined scope; continuation does not create a new decision.
+4. Worker re-establishes required source and destination claims before execution. Changed target, parent, mount or invalidating version requires rejection or a newly presented decision. A vanished collision does not authorize replacement; a separately authorized no-replace creation may proceed only if its original scope remains valid.
+5. Enforce all required guards through the actual effect. Revalidation alone is not atomic conditional mutation. Report actual progress and retain recovery obligations even if decision expires or job is cancelled.
+
+Collision acquisition and revalidation belong in workers; coordinator retains bounded decision state without blocking filesystem I/O. Standing answers may apply to newly established conflicts within explicit policy but must not silently renew a suspended decision against a replacement. Define allowed standing policy scope, target kinds and expiry with consumers.
+
+### Replace
+
+Replace requires original source authority, approved destination object/incarnation and parent/name relationship, allowed displacement and publication effects, and recovery capacity for all possible displaced/work objects. Both operands of exchange or rename require applicable guards. Atomic exchange alone does not prove either operand is authorized.
+
+Distinguish publication, displacement, cleanup and rollback. Approval to replace does not authorize arbitrary recursive deletion, deletion of an unrelated replacement, or reversal of an exchange after either operand changes. Cleanup of displaced objects requires explicit scope and qualified authority. Type-changing replacement and directory replacement require separate consumer policy; do not infer recursive authority from a file replacement choice.
+
+### Merge
+
+Merge authorizes insertion and explicitly permitted changes within an approved destination directory, not replacement or deletion of its entire tree. Retain destination root identity, ancestry and mount scope through descendant operations. Apply Stage 1C.2 independently to source and destination. Newly discovered destination collisions require their own qualified decision or applicable explicit standing policy. Preserve unrelated destination entries and descendants. Directory metadata finalization requires separate permission; merge alone does not authorize chmod, ownership changes or restoration of source metadata onto an existing destination directory.
+
+Partial merge must retain completed authorized effects and report remaining work. Do not fall back to unrestricted recursive copy/delete or whole-root removal. Cross-device move retains Stage 1B.4 source detachment gates per authorized effect. Cancellation is not rollback.
+
+### Outcomes and qualification
+
+Distinguish target changed, source changed, scope invalid, decision expired, unsupported guard, resource exhaustion, partial completion and unresolved recovery. Re-prompt only with newly established evidence and a fresh decision identifier; never silently reuse approval. User-facing wording and standing-policy defaults remain open.
+
+QA: substitute destination before display, after display, after approval, after revalidation and during rollback; substitute source and parent independently; exercise stale/duplicate responses, vanished collisions, standing answers, type changes, unrelated merge descendants, partial progress and cancellation. Include positive unchanged controls and independent mutation history. No hook approval implied.
+
+Open: concrete decision representation, guard capabilities, conflict budgets, metadata/version policy, allowed type-changing replacement and interim restrictions. LS-A02/A05 and shared A05/A06 remain unqualified source findings.
