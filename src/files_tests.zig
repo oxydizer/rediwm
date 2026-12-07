@@ -346,6 +346,7 @@ test {
     // only this build can compile (#153).
     _ = @import("files/reaper_tests.zig");
     _ = @import("files/io_bench_tests.zig");
+    _ = @import("files/io_walk_bench_tests.zig");
     _ = @import("files/volumes.zig");
     _ = @import("files/pins.zig");
     _ = @import("files/trash_tests.zig");
