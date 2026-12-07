@@ -96,10 +96,12 @@ test "files traversal baseline benchmark" {
             if (c.mkdtemp(root.ptr) == null) return error.CreateFailed;
             defer {
                 const argv = [_][]const u8{ "rm", "-rf", "--", root };
-                if (std.process.spawn(std.testing.io, .{ .argv = &argv })) |child_value| {
-                    var child = child_value;
-                    _ = child.wait(std.testing.io) catch {};
-                } else |_| {}
+                var child = std.process.spawn(std.testing.io, .{ .argv = &argv }) catch @panic("benchmark cleanup spawn failed");
+                const term = child.wait(std.testing.io) catch @panic("benchmark cleanup wait failed");
+                switch (term) {
+                    .exited => |status| if (status != 0) @panic("benchmark cleanup failed"),
+                    else => @panic("benchmark cleanup interrupted"),
+                }
             }
             const setup = nowNs();
             const fd = c.open(root.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
