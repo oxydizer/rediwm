@@ -798,3 +798,47 @@ test "startup reveal owns the endpoint selection before request retirement" {
     @memset(request.select.?, 'x');
     try std.testing.expectEqualStrings("/downloads/sample.txt", pending);
 }
+
+test "startup reveal replacement and cancellation release owned paths" {
+    const allocator = std.testing.allocator;
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+        .show_hidden = true,
+    };
+    const listing = @import("app_listing.zig");
+    defer listing.cancelInitialSelection(&app);
+    app.selectOnLoad("/downloads/first.txt");
+    app.selectOnLoad("/downloads/.second.txt");
+    try std.testing.expectEqualStrings("/downloads/.second.txt", app.initial_selection.?);
+    try std.testing.expect(app.show_hidden);
+    listing.cancelInitialSelection(&app);
+    listing.cancelInitialSelection(&app);
+    try std.testing.expect(app.initial_selection == null);
+}
+
+test "startup reveal allocation failure preserves existing request" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 1 });
+    const allocator = failing.allocator();
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+    };
+    defer @import("app_listing.zig").cancelInitialSelection(&app);
+    app.selectOnLoad("/downloads/first.txt");
+    try std.testing.expect(app.initial_selection != null);
+    app.selectOnLoad("/downloads/second.txt");
+    try std.testing.expectEqualStrings("/downloads/first.txt", app.initial_selection.?);
+}
