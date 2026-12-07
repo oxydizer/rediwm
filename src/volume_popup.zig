@@ -1007,11 +1007,11 @@ fn paintMediaTime(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint
     style.content = "/";
     const separator_width = renderer.textWidth(style);
     const center = widget.computed_x + widget.computed_width / 2;
-    const gap: f32 = 5;
+    const timer_gap: f32 = 5;
     renderer.drawText(center - separator_width / 2, widget.computed_y, separator_width + 2, widget.computed_height, style);
     const left = display[0..split];
     const right = display[split + 3 ..];
-    const edge = center - separator_width / 2 - gap;
+    const edge = center - separator_width / 2 - timer_gap;
     var left_width: f32 = 0;
     for (left) |ch| {
         if (ch == ':') left_width += colon_width else if (ch >= '0' and ch <= '9') left_width += digit_width;
@@ -1022,7 +1022,7 @@ fn paintMediaTime(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint
     } else {
         paintTimeDigits(renderer, widget, style, left, edge - left_width, digit_width, colon_width);
     }
-    const start = center + separator_width / 2 + gap;
+    const start = center + separator_width / 2 + timer_gap;
     if (right.len > 0 and right[0] >= '0' and right[0] <= '9') {
         paintTimeDigits(renderer, widget, style, right, start, digit_width, colon_width);
     } else {
