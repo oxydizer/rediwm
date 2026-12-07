@@ -15,6 +15,9 @@ const log = std.log.scoped(.media_dbus);
 const bus_name = "org.freedesktop.DBus";
 const bus_path = "/org/freedesktop/DBus";
 const required_matches: u8 = 3;
+// Bound failed GetNameOwner attempts so one unresolved batch cannot hold
+// every owner slot and prevent the next enumeration page indefinitely.
+const max_owner_retries: u8 = 3;
 const player_prefix = "org.mpris.MediaPlayer2.";
 
 pub const Client = struct {
@@ -83,6 +86,7 @@ pub const Client = struct {
         queued: bool = false,
         ticket: u64 = 0,
         retried: bool = false,
+        retries: u8 = 0,
         retry: recovery.Backoff = .{},
         name: [255]u8 = undefined,
         len: usize = 0,
@@ -623,8 +627,7 @@ pub const Client = struct {
                         if (self.waitForCapacity(work, err, required_bytes)) return;
                         log.warn("MPRIS owner lookup submission failed for {s}: {}", .{ slot.name[0..slot.len], err });
                         if (recovery.transient(err)) {
-                            slot.retried = true;
-                            slot.retry.deferUntil(nowMs());
+                            if (!self.deferOwner(slot, nowMs())) owners_busy -= 1;
                         } else {
                             slot.* = .{};
                             owners_busy -= 1;
@@ -681,6 +684,25 @@ pub const Client = struct {
         return error.TooManyPlayers;
     }
 
+    /// Return false after the bounded retry budget is spent. Preserve the
+    /// enumeration cursor; a later page must not be stuck behind this name.
+    fn deferOwner(self: *Client, slot: *OwnerRequest, now: i64) bool {
+        if (slot.retries >= max_owner_retries) {
+            log.warn("MPRIS owner lookup exhausted retry budget for {s}", .{slot.name[0..slot.len]});
+            slot.* = .{};
+            self.reconcile_needed = true;
+            self.enumeration_retry.deferUntil(now);
+            return false;
+        }
+        slot.retries += 1;
+        slot.queued = true;
+        slot.retried = true;
+        self.owner_ticket +%= 1;
+        slot.ticket = self.owner_ticket;
+        slot.retry.deferUntil(now);
+        return true;
+    }
+
     fn oldestOwnerRetry(self: *Client) ?*OwnerRequest {
         var oldest: ?*OwnerRequest = null;
         for (&self.pending_owners) |*slot| {
@@ -720,12 +742,8 @@ pub const Client = struct {
         const name = request.name[0..request.len];
         const message = result catch |err| {
             if (recovery.transient(err) and self.matches_ready == required_matches and self.registry.index(name) == null) {
-                self.owner_ticket +%= 1;
                 slot.* = request;
-                slot.queued = true;
-                slot.retried = true;
-                slot.retry.deferUntil(nowMs());
-                slot.ticket = self.owner_ticket;
+                _ = self.deferOwner(slot, nowMs());
             } else {
                 log.warn("MPRIS owner lookup failed for {s}: {}", .{ name, err });
             }
@@ -1655,6 +1673,60 @@ test "tracked equal observation invalidates an in-flight snapshot but untracked 
     try std.testing.expect(client.registry.find(token).?.snapshot_retry.deadline != null);
     try std.testing.expectEqual(@as(u64, 0), client.deferred_snapshots[0]);
     try std.testing.expect(!client.registry.find(token).?.state.can_pause);
+}
+
+test "owner retry exhaustion releases scan slots and preserves pagination" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection, .matches_ready = required_matches };
+    const name = player_prefix ++ "persistently_unresponsive";
+    try client.queueOwner(name);
+    const slot = &client.pending_owners[0];
+    const player = (try client.registry.observe(player_prefix ++ "healthy", ":1.7")).?;
+    client.scan_after[0] = 'z';
+    client.scan_after_len = 1;
+    client.reconcile_needed = true;
+    for (0..max_owner_retries) |i| {
+        // The real dispatcher marks an admitted request as in-flight.
+        slot.queued = false;
+        Client.ownerReply(slot, &connection, error.Timeout);
+        try std.testing.expect(slot.client != null);
+        try std.testing.expect(slot.queued);
+        try std.testing.expect(slot.retried);
+        try std.testing.expectEqual(@as(u8, @intCast(i + 1)), slot.retries);
+        try std.testing.expect(slot.retry.deadline != null);
+        try std.testing.expect(slot.retry.promote(slot.retry.deadline.?));
+    }
+    slot.queued = false;
+    Client.ownerReply(slot, &connection, error.Timeout);
+    try std.testing.expect(slot.client == null);
+    try std.testing.expect(client.reconcile_needed);
+    try std.testing.expectEqual(@as(usize, 1), client.scan_after_len);
+    try std.testing.expectEqual(@as(u8, 'z'), client.scan_after[0]);
+    try std.testing.expect(client.enumeration_retry.deadline != null);
+    try std.testing.expect(client.registry.find(player) != null);
+    try std.testing.expect(!client.failed);
+}
+
+test "owner submission retry budget cannot monopolize the pool" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection, .matches_ready = required_matches };
+    var name_buf: [255]u8 = undefined;
+    for (0..registry_mod.max_players) |i| {
+        const name = try std.fmt.bufPrint(&name_buf, player_prefix ++ "stalled_{d}", .{i});
+        try client.queueOwner(name);
+    }
+    try std.testing.expectError(error.TooManyPlayers, client.queueOwner(player_prefix ++ "newcomer"));
+    for (&client.pending_owners) |*slot| {
+        slot.retries = max_owner_retries;
+        try std.testing.expect(!client.deferOwner(slot, 0));
+    }
+    try std.testing.expect(client.reconcile_needed);
+    try std.testing.expect(client.enumeration_retry.deadline != null);
+    try client.queueOwner(player_prefix ++ "newcomer");
+    try std.testing.expect(client.pending_owners[0].client != null);
+    try std.testing.expect(!client.failed);
 }
 
 test "owner submission allocation failure retains demand without losing current players" {
