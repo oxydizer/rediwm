@@ -50,6 +50,11 @@ def observe_domains(root_fd, names, *, max_domains=32, **budgets):
             try:
                 info = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
                 if not stat.S_ISDIR(info.st_mode):
+                    # Detect a stable-name replacement between acquisition
+                    # and completion; this is not an atomic identity fence.
+                    if fingerprint(os.stat(name, dir_fd=root_fd,
+                                           follow_symlinks=False)) != fingerprint(info):
+                        raise EvidenceError("non-directory domain changed")
                     result[key] = Evidence("present", (info.st_dev, info.st_ino),
                                            fingerprint(info)[2:], ("not-directory",))
                     continue
@@ -154,6 +159,29 @@ class IntegrationControls(unittest.TestCase):
         self.assertEqual(self.snapshot()[("domain", "source")].payload,
                          ("not-directory",))
         self.assertEqual(self.evaluate().verdict, Verdict.FAIL)
+
+    def test_non_directory_recheck_detects_identity_change(self):
+        from unittest.mock import patch
+        (self.root / "link").symlink_to("guard")
+        actual_stat = os.stat
+        observations = 0
+
+        def substituted(name, *args, **kwargs):
+            nonlocal observations
+            if (name == "link" and kwargs.get("dir_fd") == self.fd
+                    and kwargs.get("follow_symlinks") is False):
+                observations += 1
+                if observations == 2:
+                    # Synthetic replacement between two independent stats:
+                    # no timing assumption or real host mutation.
+                    return actual_stat("guard", dir_fd=self.fd,
+                                       follow_symlinks=False)
+            return actual_stat(name, *args, **kwargs)
+
+        with patch.object(os, "stat", side_effect=substituted):
+            result = observe_domains(self.fd, ("source", "guard", "link"))
+        self.assertEqual(observations, 2)
+        self.assertEqual(result[("domain", "link")].state, "unknown")
 
     def test_invalid_domain(self):
         with self.assertRaises(ValueError):
