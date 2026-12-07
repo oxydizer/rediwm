@@ -1,0 +1,89 @@
+// Append to io_operation_executor_tests.zig only in disposable test worktrees.
+// Reuses that test module's imports and helper functions.
+test "QA A11 independent recursive cross-device driver" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const source_base = std.mem.span(c.getenv("REDIWM_QA_A11_SOURCE") orelse return error.SkipZigTest);
+    const destination_base = std.mem.span(c.getenv("REDIWM_QA_A11_DESTINATION") orelse return error.SkipZigTest);
+    const action = std.mem.span(c.getenv("REDIWM_QA_A11_ACTION") orelse return error.SkipZigTest);
+    const source = try join(allocator, source_base, "tree");
+    defer allocator.free(source);
+    const leaf = try join(allocator, source, "nested/collision.txt");
+    defer allocator.free(leaf);
+    const target = try join(allocator, destination_base, "tree/nested/collision.txt");
+    defer allocator.free(target);
+    const dest_z = try allocZ(allocator, destination_base);
+    defer allocator.free(dest_z);
+    const device = platform_fs.stat(dest_z.ptr) orelse return error.DestinationDirectoryStatFailed;
+    const metadata = try metadataForPath(source);
+    if (metadata.device_id == device.dev) return error.SkipZigTest;
+
+    const ordinary = std.mem.eql(u8, action, "copy");
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "tree", .directory, metadata, null);
+    try manager.setDestinationDirectory(job, destination_base);
+    _ = try manager.addEntryOperation(job, root, .create_directory);
+    if (ordinary) {
+        try manager.setDeferredSync(job);
+        try manager.enableDiscoveredEntryOperations(job);
+    } else {
+        try manager.setDestinationDeviceId(job, device.dev);
+        _ = try manager.addEntryOperation(job, root, .detach_source);
+        try manager.enableDiscoveredEntryMoves(job);
+    }
+    try manager.queueJobWithDiscoveryRoots(job, &.{.{ .root_id = root, .path = source }});
+
+    var leaf_conflict = false;
+    {
+        var discovery = try io_discovery_executor.Executor.init(allocator, 1, 2, 1);
+        defer discovery.deinit();
+        var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+        defer runtime.deinit();
+        var iterations: usize = 0;
+        while (!manager.jobState(job).?.isTerminal()) : (iterations += 1) {
+            if (iterations == 1500) return error.QaA11Timeout;
+            if (manager.nextConflict()) |conflict| {
+                try std.testing.expectEqual(job, conflict.job_id);
+                if (conflict.source_kind == .directory and conflict.destination_kind == .directory) {
+                    try manager.mergeConflict(conflict.id);
+                } else {
+                    try std.testing.expectEqualStrings(leaf, conflict.source_path);
+                    try std.testing.expectEqualStrings(target, conflict.destination_path);
+                    try std.testing.expectEqual(io_tree.EntryKind.regular_file, conflict.source_kind);
+                    try std.testing.expectEqual(io_tree.EntryKind.regular_file, conflict.destination_kind);
+                    try std.testing.expect(!leaf_conflict);
+                    leaf_conflict = true;
+                    std.debug.print("QA_A11 leaf_conflict=1\n", .{});
+                    if (std.mem.eql(u8, action, "skip")) {
+                        try manager.skipConflict(conflict.id);
+                    } else if (std.mem.eql(u8, action, "cancel")) {
+                        try runtime.cancelJob(job);
+                    } else if (std.mem.eql(u8, action, "replace")) {
+                        try manager.replaceConflict(conflict.id);
+                    } else return error.QaA11UnexpectedConflict;
+                }
+            }
+            const scans = try discovery.dispatchReady(&manager);
+            const operations = try runtime.dispatchReady();
+            if (scans > 0) {
+                try waitForDiscovery(&discovery);
+                _ = try discovery.drainCompletions(&manager);
+            }
+            if (operations > 0) {
+                try waitForOne(&runtime);
+                _ = try runtime.drainCompletions();
+            }
+            if (scans == 0 and operations == 0) {
+                try waitForEither(&runtime, &discovery, 20);
+                _ = try discovery.drainCompletions(&manager);
+                _ = try runtime.drainCompletions();
+            }
+        }
+        std.debug.print("QA_A11 terminal={s} conflict={}\n", .{ @tagName(manager.jobState(job).?), leaf_conflict });
+    }
+    try std.testing.expect(manager.retireTerminalJob(job));
+    try std.testing.expect(manager.jobState(job) == null);
+    std.debug.print("QA_A11 retired=1\n", .{});
+}
