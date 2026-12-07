@@ -770,3 +770,31 @@ test "View changes hands the editor the file and its committed version" {
     // One launch at a time: the caller keeps (and removes) the second file.
     try std.testing.expect(!opening.openInEditorComparing(&app, "/repo/b.txt", "/run/user/1/rediwm-files-compare-y", "main"));
 }
+
+// Keep the request allocation alive while checking aliasing. This detects the
+// lifetime violation deterministically without reading freed memory.
+test "startup reveal owns the endpoint selection before request retirement" {
+    const allocator = std.testing.allocator;
+    var request = @import("io_endpoint.zig").OpenRequest{
+        .dir = try allocator.dupe(u8, "/downloads"),
+    };
+    defer request.deinit(allocator);
+    request.select = try allocator.dupe(u8, "/downloads/sample.txt");
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+    };
+    app.selectOnLoad(request.select.?);
+    const pending = app.initial_selection orelse return error.MissingPendingSelection;
+    // Only release independent storage; the request owns its original slice.
+    defer if (pending.ptr != request.select.?.ptr) allocator.free(pending);
+    try std.testing.expect(pending.ptr != request.select.?.ptr);
+    @memset(request.select.?, 'x');
+    try std.testing.expectEqualStrings("/downloads/sample.txt", pending);
+}
