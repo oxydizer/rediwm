@@ -68,6 +68,14 @@ pub const Player = struct {
         return @intFromFloat(value);
     }
 
+    /// Progress is presentation evidence, independent of seek capability.
+    pub fn progress(self: *const Player, now_ms: i64) ?f32 {
+        const duration = self.duration_us orelse return null;
+        if (duration <= 0) return null;
+        const position = self.estimatedPosition(now_ms) orelse return null;
+        return @floatCast(@as(f64, @floatFromInt(position)) / @as(f64, @floatFromInt(duration)));
+    }
+
     pub fn eligible(self: *const Player, action: selection.Action) bool {
         const player: selection.Player = .{
             .token = self.token,
@@ -288,4 +296,42 @@ test "position estimate respects sample time rate pause and bounds" {
     try std.testing.expectEqual(@as(?i64, 2_000_000), player.estimatedPosition(3000));
     player.position_us = null;
     try std.testing.expectEqual(@as(?i64, null), player.estimatedPosition(3000));
+}
+
+/// Format nonnegative microseconds without allocation. Unknown or invalid
+/// values are distinct from a confirmed zero position.
+pub fn formatTime(buffer: []u8, value: ?i64) ![]const u8 {
+    const us = value orelse return "—";
+    if (us < 0) return "—";
+    const seconds = @divTrunc(us, 1_000_000);
+    const minutes = @divTrunc(seconds, 60);
+    const remainder = @mod(seconds, 60);
+    if (minutes >= 60) {
+        return std.fmt.bufPrint(buffer, "{d}:{d:0>2}:{d:0>2}", .{ @divTrunc(minutes, 60), @mod(minutes, 60), remainder });
+    }
+    return std.fmt.bufPrint(buffer, "{d}:{d:0>2}", .{ minutes, remainder });
+}
+
+test "time formatting distinguishes unknown zero and long durations" {
+    var buffer: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("—", try formatTime(&buffer, null));
+    try std.testing.expectEqualStrings("—", try formatTime(&buffer, -1));
+    try std.testing.expectEqualStrings("0:00", try formatTime(&buffer, 0));
+    try std.testing.expectEqualStrings("1:05", try formatTime(&buffer, 65_999_999));
+    try std.testing.expectEqualStrings("1:01:01", try formatTime(&buffer, 3_661_000_000));
+    try std.testing.expectEqualStrings("2562047788:00:54", try formatTime(&buffer, std.math.maxInt(i64)));
+}
+
+test "progress remains available without seek authorization" {
+    var player: Player = .{ .token = 1, .duration_us = 10_000_000, .position_us = 2_500_000 };
+    try std.testing.expectEqual(@as(?f32, 0.25), player.progress(0));
+    try std.testing.expect(SeekTarget.capture(&player) == null);
+    player.position_us = null;
+    try std.testing.expect(player.progress(0) == null);
+    player.position_us = 20_000_000;
+    try std.testing.expectEqual(@as(?f32, 1), player.progress(0));
+    player.duration_us = 0;
+    try std.testing.expect(player.progress(0) == null);
+    player.duration_us = null;
+    try std.testing.expect(player.progress(0) == null);
 }
