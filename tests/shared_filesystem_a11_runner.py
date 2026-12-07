@@ -6,6 +6,8 @@ import argparse
 import os
 from pathlib import Path
 import re
+import signal
+import hashlib
 import subprocess
 import tempfile
 
@@ -41,16 +43,24 @@ def run_case(worktree, source_parent, destination_parent, action, optimize, iden
         env = dict(os.environ, REDIWM_QA_A11_SOURCE=source,
                    REDIWM_QA_A11_DESTINATION=destination, REDIWM_QA_A11_ACTION=action)
         try:
-            result = subprocess.run(["zig", "build", "test-qa-a11", "-Doptimize=" + optimize],
-                                    cwd=worktree, env=env, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, text=True, timeout=600)
-        except subprocess.TimeoutExpired:
-            print("INCONCLUSIVE timeout; no quiescence established")
+            process = subprocess.Popen(["zig", "build", "test-qa-a11", "-Doptimize=" + optimize],
+                                       cwd=worktree, env=env, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, text=True, start_new_session=True)
+            try:
+                output, _ = process.communicate(timeout=600)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                output, _ = process.communicate()
+                print(output)
+                print("INCONCLUSIVE timeout; process group terminated")
+                return Verdict.INCONCLUSIVE
+        except OSError as exc:
+            print("INCONCLUSIVE execution:", exc)
             return Verdict.INCONCLUSIVE
-        print(result.stdout)
-        terminal = re.findall(r"QA_A11 terminal=(\w+) conflict=(true|false)", result.stdout)
-        retired = result.stdout.count("QA_A11 retired=1") == 1
-        if result.returncode or len(terminal) != 1 or not retired:
+        print(output)
+        terminal = re.findall(r"QA_A11 terminal=(\w+) conflict=(true|false)", output)
+        retired = output.count("QA_A11 retired=1") == 1
+        if process.returncode or len(terminal) != 1 or not retired:
             return Verdict.INCONCLUSIVE
         state, conflict = terminal[0]
         report = {"completed": "completed", "cancelled": "cancelled",
@@ -75,6 +85,7 @@ def main():
     root = Path(git(Path(__file__).parent, "rev-parse", "--show-toplevel"))
     revision = git(root, "rev-parse", "--verify", args.revision + "^{commit}")
     print("revision:", revision)
+    print("driver sha256:", hashlib.sha256(DRIVER.read_bytes()).hexdigest())
     with tempfile.TemporaryDirectory(prefix="qa-a11-build-") as scratch:
         worktree = Path(scratch) / "checkout"
         git(root, "worktree", "add", "--detach", str(worktree), revision)
