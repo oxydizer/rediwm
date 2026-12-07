@@ -37,13 +37,13 @@ fn makeDir(allocator: std.mem.Allocator, base: []const u8, name: []const u8) ![:
     return path;
 }
 
-fn removeTree(allocator: std.mem.Allocator, path: []const u8) void {
+fn removeTree(allocator: std.mem.Allocator, path: []const u8) !void {
     const argv = [_][]const u8{ "rm", "-rf", "--", path };
-    var child = std.process.spawn(std.testing.io, .{ .argv = &argv }) catch @panic("benchmark cleanup spawn failed");
-    const term = child.wait(std.testing.io) catch @panic("benchmark cleanup wait failed");
+    var child = std.process.spawn(std.testing.io, .{ .argv = &argv }) catch return error.CleanupSpawnFailed;
+    const term = child.wait(std.testing.io) catch return error.CleanupWaitFailed;
     switch (term) {
-        .exited => |status| if (status != 0) @panic("benchmark cleanup failed"),
-        else => @panic("benchmark cleanup interrupted"),
+        .exited => |status| if (status != 0) return error.CleanupFailed,
+        else => return error.CleanupInterrupted,
     }
     _ = allocator;
 }
@@ -120,6 +120,8 @@ fn copyAll(allocator: std.mem.Allocator, src: []const u8, dst: []const u8, set: 
 }
 
 test "files copy path benchmark" {
+    var cleanup_failed = false;
+    {
     const enabled = getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
     if (!std.mem.eql(u8, enabled, "1")) return error.SkipZigTest;
     const allocator = std.heap.c_allocator;
@@ -133,14 +135,20 @@ test "files copy path benchmark" {
     for (sets) |set| {
         const src = try makeDir(allocator, src_base, set.name);
         defer {
-            removeTree(allocator, src);
+            removeTree(allocator, src) catch |err| {
+                cleanup_failed = true;
+                std.debug.print("BENCH,cleanup_failed,{s},{s}\n", .{ src, @errorName(err) });
+            };
             allocator.free(src);
         }
         try writeFiles(allocator, src, set);
         for (0..rounds) |round| {
             const dst = try makeDir(allocator, dst_base, "out");
             defer allocator.free(dst);
-            defer removeTree(allocator, dst);
+            defer removeTree(allocator, dst) catch |err| {
+                cleanup_failed = true;
+                std.debug.print("BENCH,cleanup_failed,{s},{s}\n", .{ dst, @errorName(err) });
+            };
             var metrics: executor.CopyMetrics = .{};
             const usage_before = try resources.Usage.read();
             const timing = try copyAll(allocator, src, dst, set, &metrics);
@@ -165,4 +173,6 @@ test "files copy path benchmark" {
             });
         }
     }
+    }
+    if (cleanup_failed) return error.BenchmarkCleanupFailed;
 }
