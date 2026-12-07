@@ -169,7 +169,7 @@ pub const App = struct {
     /// "Scanning folder..." notice waits `scan_notice_delay_ms` from here.
     loading_since: i64 = 0,
     scan_notice_shown: bool = false,
-    /// A file passed at startup is selected once its parent folder is listed.
+    /// Owned startup selection, retired on listing, navigation or destruction.
     initial_selection: ?[]const u8 = null,
     /// Newly created archive awaiting its refreshed listing.
     archive_selection: ?[]u8 = null,
@@ -494,6 +494,7 @@ pub const App = struct {
     }
 
     pub fn deinit(self: *App) void {
+        app_listing.cancelInitialSelection(self);
         app_search.deinit(self);
         // Leases give their staging back through the service link: first.
         if (self.archive_drag_export) |*drag_export| drag_export.deinit();
