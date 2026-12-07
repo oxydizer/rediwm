@@ -117,3 +117,25 @@ test "group suggestion skips names from the view and the underlying listing" {
         app.closeDialog();
     }
 }
+
+test "group selection rejects recursive rows without original identity" {
+    var app = try @import("app_tests.zig").testApp();
+    defer app.deinit();
+    app.loading = false;
+    for ([_][]const u8{ "first", "second" }, [_][]const u8{ "/tmp/first", "/tmp/second" }) |name, path| {
+        try app.items.append(app.allocator, .{
+            .name = name, .path = path, .is_dir = false, .is_symlink = false,
+            .is_broken = false, .bytes = 0, .mtime = 0, .mode = c.S_IFREG,
+            .icon_name = "", .selected = true,
+        });
+    }
+    try std.testing.expect(grouping.eligible(&app));
+    grouping.openDialog(&app);
+    try std.testing.expect(app.dialog != null);
+    app.recursive_search_active = true;
+    grouping.confirm(&app, &app.dialog.?);
+    try std.testing.expect(app.dialog == null);
+    try std.testing.expect(!grouping.eligible(&app));
+    grouping.openDialog(&app);
+    try std.testing.expect(app.dialog == null);
+}

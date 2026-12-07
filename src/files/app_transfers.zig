@@ -80,8 +80,8 @@ pub fn submitTransfer(self: *App, kind: ops_mod.OpKind, paths: []const []const u
     });
 }
 
-pub fn submitFolderMove(self: *App, paths: []const []const u8, directory: []const u8, navigation: u32) bool {
-    return submit(self, .move, paths, directory, .{ .folder_navigation = navigation });
+pub fn submitFolderMove(self: *App, paths: []const []const u8, directory: []const u8, navigation: u32, incarnations: []const @import("app_model.zig").SearchIncarnation) bool {
+    return submit(self, .move, paths, directory, .{ .folder_navigation = navigation, .incarnations = incarnations });
 }
 
 pub fn submitPasteIntoFolder(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory: []const u8, cut_revision: ?usize) bool {
