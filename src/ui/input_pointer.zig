@@ -92,6 +92,10 @@ pub fn pointerMotion(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {
 }
 
 pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {
+    pointerButtonDownWithMods(self, root, x, y, .{});
+}
+
+pub fn pointerButtonDownWithMods(self: *Dispatcher, root: *Widget, x: f32, y: f32, mods: input_mod.Mods) void {
     self.bindTree(root);
     if (openSelect(root)) |w| {
         if (!w.contains(x, y) and select_widget.optionAt(w, x, y) == null) {
@@ -152,7 +156,7 @@ pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void 
         },
         .text_input => {
             self.setFocused(widget);
-            self.pressInText(widget, x, y);
+            pressInTextWithMods(self, widget, x, y, mods);
         },
         .secret_input => {
             self.setFocused(widget);
@@ -168,8 +172,12 @@ pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void 
 /// Places the caret, or selects a word or the whole value on a double or
 /// triple click, and arms a drag-select.
 pub fn pressInText(self: *Dispatcher, widget: *Widget, x: f32, y: f32) void {
+    pressInTextWithMods(self, widget, x, y, .{});
+}
+
+fn pressInTextWithMods(self: *Dispatcher, widget: *Widget, x: f32, y: f32, mods: input_mod.Mods) void {
     const now = anim.nowMs();
-    const count = self.text_clicks.press(now, x, y, false, text_selection.multi_click_ms, text_selection.multi_click_slop);
+    const count = self.text_clicks.press(now, x, y, mods.shift, text_selection.multi_click_ms, text_selection.multi_click_slop);
     self.caret.noteJump(now);
 
     const value = widget.kind.text_input.value;
@@ -179,7 +187,7 @@ pub fn pressInText(self: *Dispatcher, widget: *Widget, x: f32, y: f32) void {
     const offset = self.caret.offsetAt(value, x) orelse value.len;
     switch (count) {
         1 => {
-            text_input_widget.setCursor(widget, offset, false);
+            text_input_widget.setCursor(widget, offset, mods.shift);
             self.text_drag = widget;
         },
         2 => text_input_widget.selectWordAt(widget, offset),
