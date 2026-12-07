@@ -375,6 +375,9 @@ chrome, capture, or retained panel painting. General rules remain in
   position, strength; negative means none) and through the fan rows
   (w = 4+v scan, 6+v trace) that `laser.strip` adds; the hub's 33 ms timer
   runs them only while `Hub.motionAllowed`.
+  Pointer focus (`Projector.focusAt`): while the pointer rests on a settled
+  surface, a trace-style fan (no rim dot) converges on it, eased over
+  150 ms and paced by the same drift tick.
 * **Scene nodes are ours** (`node.zig`/`node.c`, wlr_scene's method names). A
   buffer or rect node keeps its pixels in a hidden wlr_scene *carrier* that the
   output pass reads; every setter keeps the two in step, and every change asks

@@ -215,6 +215,11 @@ pub const Pass = struct {
     trace: ?f32 = null,
     /// How strongly it shows, 0 to 1; the rest of the beam dims under it.
     strength: f32 = 0,
+    /// Where the pointer rests on the surface: a fan converges on it, so the
+    /// beam meets the hovered control's glow. Null: no pointer.
+    focus: ?Point = null,
+    /// How strongly the focus fan shows, 0 to 1 (eased in and out).
+    focus_strength: f32 = 0,
 };
 
 /// The lighter core colour the rays and rim mix towards.
@@ -291,6 +296,13 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
             m.motion[2] = at - @floor(at);
         }
     }
+    // Pointer focus: a trace-style fan (no rim dot) converging on the
+    // pointer; it shares the fans' strength, so it dims the cone as a pass does.
+    const focus_strength = std.math.clamp(look.pass.focus_strength, 0, 1);
+    if (look.pass.focus) |at| if (focus_strength > 0) {
+        m.motion[3] = @max(m.motion[3], 0.8 * focus_strength);
+        strip(m, ap, ap.a, at, ap.b, at, fan_rows, 6);
+    };
     // The rim: a band just outside the surface that follows its rounded
     // corners (`rim_arc_steps` per arc, the arc's middle at s = corner / 4),
     // closing on its start.
