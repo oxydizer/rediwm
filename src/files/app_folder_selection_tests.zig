@@ -139,3 +139,71 @@ test "group selection rejects recursive rows without original identity" {
     grouping.openDialog(&app);
     try std.testing.expect(app.dialog == null);
 }
+
+
+fn addCurrentSearchRow(app: *@import("app.zig").App, name: []const u8, path: []const u8, inode: u64) !void {
+    const allocator = app.allocator;
+    const owned_name = try allocator.dupe(u8, name);
+    errdefer allocator.free(owned_name);
+    const label = try allocator.dupe(u8, name);
+    errdefer allocator.free(label);
+    const owned_path = try allocator.dupeSentinel(u8, path, 0);
+    errdefer allocator.free(owned_path);
+    try app.recursive_results.ensureUnusedCapacity(allocator, 1);
+    try app.recursive_result_index.ensureUnusedCapacity(allocator, 1);
+    try app.items.ensureUnusedCapacity(allocator, 1);
+    const position = app.recursive_results.items.len;
+    app.recursive_results.appendAssumeCapacity(.{
+        .name = owned_name, .label = label, .path = owned_path,
+        .is_dir = false, .is_symlink = false, .is_broken = false,
+        .bytes = 1, .mtime = 1, .icon_name = "",
+        .device_id = 4, .inode_id = inode, .ctime_sec = 1, .ctime_nsec = 2,
+    });
+    app.recursive_result_index.putAssumeCapacity(owned_path, .{
+        .position = position, .device = 4, .inode = inode,
+        .ctime_sec = 1, .ctime_nsec = 2, .parent_identity_valid = true,
+    });
+    app.items.appendAssumeCapacity(.{
+        .name = name, .path = path, .is_dir = false, .is_symlink = false,
+        .is_broken = false, .bytes = 1, .mtime = 1, .mode = c.S_IFREG,
+        .icon_name = "", .selected = true,
+        .search_session = app.search_session_id,
+        .search_generation = app.recursive_generation,
+        .search_incarnation = @import("app_model.zig").SearchIncarnation.fromResult(app.recursive_results.items[position]),
+    });
+}
+
+test "group dialog captures ordered search identities and rejects changed generation or replacement" {
+    var app = try @import("app_tests.zig").testApp();
+    defer app.deinit();
+    app.loading = false;
+    app.recursive_search_active = true;
+    app.search_session_id = 7;
+    app.recursive_generation = 9;
+    try addCurrentSearchRow(&app, "first", "/tmp/first", 10);
+    try addCurrentSearchRow(&app, "second", "/tmp/second", 11);
+    try std.testing.expect(grouping.eligible(&app));
+    grouping.openDialog(&app);
+    const captured = app.dialog.?.search_targets.?;
+    try std.testing.expectEqual(@as(u64, 7), captured.session);
+    try std.testing.expectEqual(@as(u64, 9), captured.generation);
+    try std.testing.expectEqual(@as(usize, 2), captured.incarnations.len);
+    for (app.items.items, captured.incarnations, app.dialog.?.folder_selection.?.paths) |row, identity, path| {
+        try std.testing.expectEqual(row.search_incarnation.?, identity);
+        try std.testing.expectEqualStrings(row.path, path);
+    }
+    // No service handle: a valid confirmation must leave the dialog open.
+    grouping.confirm(&app, &app.dialog.?);
+    try std.testing.expect(app.dialog != null);
+    app.recursive_generation += 1;
+    grouping.confirm(&app, &app.dialog.?);
+    try std.testing.expect(app.dialog == null);
+    app.recursive_generation = 9;
+    grouping.openDialog(&app);
+    try std.testing.expect(app.dialog != null);
+    app.recursive_results.items[1].inode_id = 99;
+    app.recursive_result_index.getPtr("/tmp/second").?.inode = 99;
+    grouping.confirm(&app, &app.dialog.?);
+    try std.testing.expect(app.dialog == null);
+    try std.testing.expectEqual(@as(usize, 0), app.service.transfers.len);
+}
