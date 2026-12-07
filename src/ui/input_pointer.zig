@@ -38,6 +38,7 @@ pub fn pointerMotion(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {
         .h = root.computed_height,
     });
     if (self.text_drag) |field| {
+        _ = self.text_clicks.dragMotion(x, y, text_selection.multi_click_slop);
         // Sweeping a selection: the pointer may be well outside the field
         // by now, and `offsetAtX` clamps to the ends, so no hit test.
         const value = field.kind.text_input.value;
