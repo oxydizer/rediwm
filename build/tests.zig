@@ -426,11 +426,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
         .root_module = files_tests.root_module,
         .filters = &.{"files io responsiveness benchmark"},
     });
-    const run_io_bench = if (target.result.os.tag == .linux)
-        b.addSystemCommand(&.{ "/usr/bin/time", "-f", "BENCH,process,io,wall_s,%e,user_s,%U,system_s,%S,peak_rss_kib,%M,exit,%x" })
-    else
-        b.addRunArtifact(io_bench_tests);
-    if (target.result.os.tag == .linux) run_io_bench.addArtifactArg(io_bench_tests);
+    const run_io_bench = b.addRunArtifact(io_bench_tests);
     run_io_bench.has_side_effects = true;
     b.step(
         "bench-files-io",
@@ -442,11 +438,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
         .root_module = files_tests.root_module,
         .filters = &.{"files traversal baseline benchmark"},
     });
-    const run_walk_bench = if (target.result.os.tag == .linux)
-        b.addSystemCommand(&.{ "/usr/bin/time", "-f", "BENCH,process,walk,wall_s,%e,user_s,%U,system_s,%S,peak_rss_kib,%M,exit,%x" })
-    else
-        b.addRunArtifact(walk_bench_tests);
-    if (target.result.os.tag == .linux) run_walk_bench.addArtifactArg(walk_bench_tests);
+    const run_walk_bench = b.addRunArtifact(walk_bench_tests);
     run_walk_bench.has_side_effects = true;
     b.step("bench-files-walk", "Measure directory traversal and metadata lookup").dependOn(&run_walk_bench.step);
 
@@ -454,11 +446,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
         .root_module = files_tests.root_module,
         .filters = &.{"files copy path benchmark"},
     });
-    const run_copy_bench = if (target.result.os.tag == .linux)
-        b.addSystemCommand(&.{ "/usr/bin/time", "-f", "BENCH,process,copy,wall_s,%e,user_s,%U,system_s,%S,peak_rss_kib,%M,exit,%x" })
-    else
-        b.addRunArtifact(copy_bench_tests);
-    if (target.result.os.tag == .linux) run_copy_bench.addArtifactArg(copy_bench_tests);
+    const run_copy_bench = b.addRunArtifact(copy_bench_tests);
     run_copy_bench.has_side_effects = true;
     b.step(
         "bench-files-copy",
