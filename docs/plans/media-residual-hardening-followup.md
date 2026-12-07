@@ -3,7 +3,7 @@
 Date: 2026-12-07
 Branch: `fix/media-residual-hardening`
 Base: `cd68212ab9eb85fcdeadda11e18fc89cbc01791b` (PR #202 documentation head)
-Status: source-audited implementation; qualification outstanding. Do not modify PR #202.
+Status: MH-01–09 implemented and targeted Debug-qualified on `d77607447931b098177a95264ecb35e19f5dc1da`. Full Debug/ReleaseSafe regression and PR qualification pending. PR #202 merged to master on 2026-12-07; do not modify it.
 
 ## Confirmed findings and implementation contracts
 
@@ -28,3 +28,14 @@ Status: source-audited implementation; qualification outstanding. Do not modify 
 Invariants: fixed 128-player/slot limits, bounded scheduler work, asynchronous event loop, exact owner and revision fences, independent snapshot/identity retry, no optimistic state publication and no retries for playback commands.
 
 Physical media-key testing remains deferred. Preserve local formatting-only changes to `src/media/selection.zig`; GitHub writes never touch that working-tree edit.
+
+## Targeted qualification evidence (2026-12-07)
+
+- `zig build test-media --summary all`: 52/52 passed.
+- `zig build test-media-bus --summary all`: private D-Bus transport timeout, recovery, backoff reset, and no playback replay; all scenarios passed.
+- `zig build test-media-restart --summary all`: full daemon restart, recovery and token continuity passed.
+- `zig build test-dbus --summary all`: 64/64 passed (50 unit plus 14 additional tests); full D-Bus integration passed.
+- `git diff --check origin/feat/media-controller...HEAD`: clean at tested revision.
+- Tests exercised intended fault-injection warnings; no command failures. Media unit tests cover retry budget exhaustion; production long-lived poor owners need follow-up observation.
+- Remaining qualification: full compositor/UI/config/Files regressions, production build, ReleaseSafe, base-master alignment, and physical media keys (deferred owner testing).
+- Original media-controller implementation files on `master` equal `cd68212a` after PR #202 merge. Prepare a clean `master`-based follow-up branch for review; do not rebase the already-qualified worktree branch silently.
