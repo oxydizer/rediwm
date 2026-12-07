@@ -648,7 +648,7 @@ pub const Client = struct {
                         log.warn("MPRIS identity submission failed: {}", .{err});
                         // Preserve new or unsubmitted demand. A retry deadline
                         // gates admission after a transient transport failure.
-                        if (recovery.transient(err)) entry.identity_retry.deferUntil(nowMs()) else entry.identity_needed = false;
+                        if (recovery.transient(err)) entry.identity_retry.deferUntil(nowMs());
                         self.blocked = null;
                         self.next_class = class.next();
                         continue;
@@ -1878,6 +1878,19 @@ test "new identity demand survives failed older request and invalid reply does n
     Client.identityReply(slot, &connection, try wire.decode(reply.bytes.items));
     try std.testing.expectEqual(elevated_delay, entry.identity_retry.delay_ms);
     try std.testing.expect(entry.identity_needed);
+}
+
+test "identity submission failure keeps demand pending during retry backoff" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    var connection: dbus.Connection = .{ .allocator = failing.allocator(), .fd = -1, .unique_name = ":1.42" };
+    var client: Client = .{ .allocator = failing.allocator(), .connection = &connection, .matches_ready = required_matches };
+    const token = (try client.registry.observe(player_prefix ++ "submission", ":1.7")).?;
+    const entry = client.registry.find(token).?;
+    entry.identity_needed = true;
+    client.pump();
+    try std.testing.expect(entry.identity_needed);
+    try std.testing.expect(entry.identity_retry.deadline != null);
+    try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
 }
 
 test "invalid snapshot reply cannot reset elevated recovery backoff" {
