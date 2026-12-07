@@ -129,6 +129,10 @@ pub const Popup = struct {
     pub fn close(self: *Popup) void {
         const output = self.output;
         self.removeMediaTimer();
+        self.seek_target = null;
+        self.seek_fraction = null;
+        self.pointer_down = false;
+        self.dispatcher.reset();
         output.volume_popup = null;
         output.server.input.open_volume = null;
         if (!self.projector.retire(self.buffer_node, self.effect, anim.nowMs())) {
@@ -236,6 +240,13 @@ pub const Popup = struct {
         const current = if (self.media_view.player) |*player| player.token else null;
         if (self.tree.root.children.len != 0) {
             if (previous != current) {
+                // Focus on a transport control belongs to the old player.
+                if (self.dispatcher.focused) |focused| {
+                    for (&self.tree.media_buttons) |*control| {
+                        if (focused == control) self.dispatcher.setFocused(null);
+                    }
+                    if (focused == &self.tree.media_rows[5]) self.dispatcher.setFocused(null);
+                }
                 self.rebuild(null);
             } else {
                 self.tree.syncMedia(self);
@@ -429,6 +440,8 @@ pub const Popup = struct {
     }
 
     fn mouseButton(self: *Popup, sx: f64, sy: f64, pressed: bool) void {
+        // Ignore duplicate presses and releases not owned by this popup.
+        if (pressed == self.pointer_down) return;
         if (pressed) {
             self.pointer_down = true;
             self.syncMediaTimer(false);
@@ -477,6 +490,7 @@ pub const Popup = struct {
                 return;
             },
             xkb.Keysym.Tab, xkb.Keysym.ISO_Left_Tab => {
+                if (self.pointer_down) return;
                 _ = self.closeDropdown();
                 _ = self.dispatcher.focusNext(&self.tree.root, shift or sym == xkb.Keysym.ISO_Left_Tab);
                 self.requestPaint();
