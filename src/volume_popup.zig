@@ -362,10 +362,7 @@ pub const Popup = struct {
             time.content = self.tree.media_time[0..display.len];
             self.dirty = true;
         }
-        const rate = player.rate orelse return false;
-        const pos = position orelse return false;
-        return player.playback == .playing and player.position_sample_ms != null and std.math.isFinite(rate) and
-            ((rate > 0 and pos < (duration orelse std.math.maxInt(i64))) or (rate < 0 and pos > 0));
+        return player.advancing(now);
     }
 
     fn render(self: *Popup) void {
