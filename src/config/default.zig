@@ -201,6 +201,7 @@ pub const source =
     \\desktop_switch_ms     = 220    # Super+arrow desktop slide, 100-3000 ms
     \\zoom_steps            = [1.0, 0.85, 0.70, 0.55, 0.40]
     \\camera_zoom_min       = 0.60   # whole canvas fits at this zoom
+    \\canvas_edge_scroll_speed = "normal" # slow, normal or fast
     \\focus_zoom            = "boost" # Window switching: keep, boost, or camera
     \\# Default tile gap: 0 px in canvas, 8 px in workspaces. Uncomment to override.
     \\# window_gap          = 8      # px around and between tiled windows

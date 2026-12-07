@@ -8031,3 +8031,9 @@ msgstr "файлы вычислить каталог место на диске"
 #: src/rediterm/menus.zig
 msgid "Animate busy cursor"
 msgstr "Анимировать курсор при выполнении"
+
+msgid "Edge scroll speed"
+msgstr "Скорость прокрутки у края"
+
+msgid "Fast"
+msgstr "Быстро"

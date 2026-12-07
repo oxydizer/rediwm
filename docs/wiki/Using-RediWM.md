@@ -134,7 +134,9 @@ Set **Minimum canvas zoom** in Settings → Desktop. At 60%, a 1920×1080 displa
 fits a 3200×1800 canvas. Zoom to 100% to work at normal size. Rest the pointer
 on an outer screen edge to pan in that direction. Accent-colored chevrons follow
 the pointer until you leave the edge or reach the end. Holding the left mouse
-button lets you drag or select at the edge. Desktop zoom scales
+button lets you drag or select at the edge. In the Canvas section of Desktop
+settings, **Edge scroll speed** offers Slow, Normal (default), and Fast.
+Desktop zoom scales
 all windows together around the pointer, up to 100%, and doesn't change their
 world positions. Desktop icons and the taskbar stay fixed on screen by default.
 The mini map shows where you are and hides itself after a moment.

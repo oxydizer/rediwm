@@ -8019,3 +8019,9 @@ msgstr "Dateien messen Verzeichnis Speicherplatz"
 #: src/rediterm/menus.zig
 msgid "Animate busy cursor"
 msgstr "Cursor bei Aktivität animieren"
+
+msgid "Edge scroll speed"
+msgstr "Scrollgeschwindigkeit am Rand"
+
+msgid "Fast"
+msgstr "Schnell"

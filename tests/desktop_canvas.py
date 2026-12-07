@@ -83,7 +83,7 @@ def run():
                 move(edge)
                 tick(32)
                 first = chevrons()
-                assert len(first) > 20 and camera()["x"] > 0, (len(first), camera())
+                assert len(first) > 20 and camera()["x"] == round(520 * .032), (len(first), camera())
                 tick(130)
                 assert first != chevrons(), "chevrons did not animate"
                 ipc.pointer_button(272, True)
@@ -163,6 +163,11 @@ def run():
                 box = reveal("camera_zoom_min")["global_box"]
                 ipc.click_at(round(box["x"] + box["width"] - 8), round(box["y"] + box["height"]/2), output=left["name"])
                 wait(lambda: bounds_match(.61), "Settings did not apply 61%")
+                speed = reveal("canvas_edge_scroll_speed")
+                assert speed["selected_index"] == 1, "expected Normal by default"
+                box = speed["global_box"]
+                ipc.click_at(round(box["x"] + box["width"] * 5/6), round(box["y"] + box["height"]/2), output=left["name"])
+                wait(lambda: 'canvas_edge_scroll_speed = "fast"' in path.read_text(), "Fast preset save")
                 for enabled in (False, True):
                     toggle = reveal("desktop_icons_fixed")
                     assert toggle["checked"] is not enabled
@@ -172,6 +177,19 @@ def run():
                 saved = path.read_text()
                 assert "camera_zoom_min = 0.61" in saved and "# keep me" in saved
                 ipc.close_panel("control_center")
+                # Measure the same 50 ms of real camera motion for each saved preset.
+                for preset, distance in (("fast", 52), ("slow", 13)):
+                    if preset == "slow":
+                        path.write_text(saved.replace('canvas_edge_scroll_speed = "fast"', 'canvas_edge_scroll_speed = "slow"'))
+                    ipc.reload_config()
+                    clock = int(time.monotonic() * 1000)
+                    tick(0)
+                    start = camera()["x"]
+                    move(edge)
+                    tick(50)
+                    assert camera()["x"] - start == distance, (preset, start, camera())
+                    move(edge // 2)
+                    ipc.action("set_anim_time", {"ms": None})
                 ipc.action("set_zoom", {"percent": 61})
                 wait(lambda: camera()["zoom_percent"] == 61, "custom floor unavailable")
                 path.write_text(saved.replace("camera_zoom_min = 0.61", "camera_zoom_min = 1.0"))
@@ -180,7 +198,7 @@ def run():
                 move(edge)
                 time.sleep(.2)
                 assert camera()["x"] == camera()["y"] == 0 and not chevrons()
-                print("PASS: canvas fit, edge arrows and animation, drag suppression, bounds, Settings and reload")
+                print("PASS: canvas fit, edge arrows and scroll speeds, drag suppression, bounds, Settings and reload")
         finally:
             stop_process(process)
             log.close()

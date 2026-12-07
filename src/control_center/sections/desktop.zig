@@ -93,6 +93,8 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
         panel.sectionTitle(i18n.tr("Minimum canvas zoom")),
         .{ .name = "camera_zoom_min", .kind = .{ .stepper = .{ .value = @floatFromInt(cfg.minimumZoomPercent()), .min = 1, .max = 100, .step = 1, .unit = "%", .owner = cc, .on_change = minimumZoomChanged } } },
         text(i18n.tr("The whole canvas fits at minimum zoom. At 100%, move the pointer to a screen edge to pan."), 12, true),
+        text(i18n.tr("Edge scroll speed"), 13, false),
+        .{ .name = "canvas_edge_scroll_speed", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Slow"), i18n.msg("Normal"), i18n.msg("Fast") }), .selected = @backingInt(cfg.canvas_edge_scroll_speed), .owner = cc, .on_change = edgeScrollSpeedChanged } }, .width = .{ .percent = 1 } },
     });
     const switching = try card(a, &.{
         panel.sectionTitle(i18n.tr("Desktop Switching")),
@@ -193,13 +195,22 @@ fn mapDelayChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 }
 
 fn fixedChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    saveCanvasSetting(owner, "desktop_icons_fixed", on);
+}
+
+fn edgeScrollSpeedChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    const speeds = std.enums.values(@import("config").types.CanvasEdgeScrollSpeed);
+    if (index < speeds.len) saveCanvasSetting(owner, "canvas_edge_scroll_speed", speeds[index]);
+}
+
+fn saveCanvasSetting(owner: ?*anyopaque, comptime key: []const u8, value: @FieldType(@import("config").loader.CompositorConfig, key)) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "desktop_icons_fixed", on) catch {
+    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, key, value) catch {
         cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
         cc.refresh();
         return;
     };
-    cc.server.config.compositor.desktop_icons_fixed = on;
+    @field(cc.server.config.compositor, key) = value;
     cc.server.scheduleFrames();
     cc.desktop.message = "";
 }

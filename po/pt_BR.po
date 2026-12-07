@@ -8016,3 +8016,9 @@ msgstr "arquivos medir diretório uso do disco"
 #: src/rediterm/menus.zig
 msgid "Animate busy cursor"
 msgstr "Animar o cursor quando ocupado"
+
+msgid "Edge scroll speed"
+msgstr "Velocidade de rolagem nas bordas"
+
+msgid "Fast"
+msgstr "Rápida"

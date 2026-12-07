@@ -5400,7 +5400,7 @@ msgstr ""
 msgid "Noop"
 msgstr ""
 
-#: src/control_center/sections/display.zig
+#: src/control_center/sections/desktop.zig
 msgid "Normal"
 msgstr ""
 
@@ -7431,7 +7431,7 @@ msgstr ""
 msgid "Slightly darken and mute windows that are not focused"
 msgstr ""
 
-#: src/control_center/sections/services.zig
+#: src/control_center/sections/desktop.zig
 msgid "Slow"
 msgstr ""
 
@@ -10413,4 +10413,12 @@ msgstr ""
 
 #: src/rediterm/menus.zig
 msgid "Animate busy cursor"
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "Edge scroll speed"
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "Fast"
 msgstr ""

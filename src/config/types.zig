@@ -96,6 +96,7 @@ pub const AccelCurve = struct {
     }
 };
 
+pub const CanvasEdgeScrollSpeed = enum { slow, normal, fast };
 pub const FocusZoom = enum { keep, boost, camera };
 /// When focus scrolls a strip (niri's names): never centre the column, centre
 /// one wider than the screen, or always centre it.

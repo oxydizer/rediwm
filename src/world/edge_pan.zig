@@ -17,7 +17,6 @@ left_held: bool = false,
 horizontal: Arrow = .{},
 vertical: Arrow = .{},
 
-const speed = 520; // logical pixels per second at every zoom
 const Direction = struct { x: i32 = 0, y: i32 = 0 };
 
 const Arrow = struct {
@@ -143,7 +142,12 @@ pub fn tick(self: *Self, output: *Output, now_ms: i64) bool {
     const elapsed: f64 = @floatFromInt(std.math.clamp(now_ms - self.last_ms, 0, 50));
     self.last_ms = now_ms;
     const diagonal: f64 = if (toward.x != 0 and toward.y != 0) std.math.sqrt1_2 else 1;
-    const distance = elapsed * speed / 1000 * diagonal / world.camera.zoom();
+    const pixels_per_second: f64 = switch (output.server.config.compositor.canvas_edge_scroll_speed) {
+        .slow => 260,
+        .normal => 520,
+        .fast => 1040,
+    };
+    const distance = elapsed * pixels_per_second / 1000 * diagonal / world.camera.zoom();
     if (distance > 0) {
         _ = camera.applyMotion(&world.camera, @as(f64, @floatFromInt(toward.x)) * distance, @as(f64, @floatFromInt(toward.y)) * distance, world.bounds);
         world.applyCamera();

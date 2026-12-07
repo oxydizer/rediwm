@@ -8019,3 +8019,9 @@ msgstr "fichiers mesurer dossier espace disque"
 #: src/rediterm/menus.zig
 msgid "Animate busy cursor"
 msgstr "Animer le curseur pendant l’exécution"
+
+msgid "Edge scroll speed"
+msgstr "Vitesse de défilement aux bords"
+
+msgid "Fast"
+msgstr "Rapide"

@@ -149,6 +149,7 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .zoom_steps = .zoom_steps,
     .zoom_step_count = .derived,
     .zoom_percents = .derived,
+    .canvas_edge_scroll_speed = .enumeration,
     .camera_zoom_min = .{ .float = .{ .min = 0, .max = 8, .exclusive_min = true } },
     .camera_zoom_max = .{ .float = .{ .min = 0, .max = 8, .exclusive_min = true } },
     .focus_zoom = .enumeration,
