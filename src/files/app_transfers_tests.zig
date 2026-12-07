@@ -359,6 +359,14 @@ test "a window that is not the last closes without asking" {
 }
 
 test "group completion refreshes and reveals the only selected row without navigating" {
+    try expectGroupCompletion(false);
+}
+
+test "authorized group completion preserves navigation and reveals folder" {
+    try expectGroupCompletion(true);
+}
+
+fn expectGroupCompletion(protected: bool) !void {
     if (!@import("platform").fs.hasAtomicRenameNoReplace()) return error.SkipZigTest;
     var temp_buffer: [256]u8 = undefined;
     const temp = try support.makeTempDir(&temp_buffer);
@@ -403,7 +411,7 @@ test "group completion refreshes and reveals the only selected row without navig
         .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
         .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
     };
-    try std.testing.expect(@import("app_transfers.zig").submitFolderMove(&s.app, &.{source}, destination, navigation, &.{expected}));
+    try std.testing.expect(@import("app_transfers.zig").submitFolderMove(&s.app, &.{source}, destination, navigation, if (protected) &.{expected} else &.{}));
     try s.until(struct {
         fn ready(app: *App) bool {
             if (app.worker.takeSnapshot()) |snap| @import("app_listing.zig").applySnapshot(app, snap);
