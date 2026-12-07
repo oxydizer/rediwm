@@ -35,9 +35,12 @@ class Collision:
                 or not regular(self.source) or len(self.guards) != 2
                 or not all(regular(g) for g in self.guards)):
             return False
+        if any(e.identity[0] != self.mounts[i][0] for i, e in enumerate(self.guards)) or self.source.identity[0] != self.mounts[0][0]:
+            return False
         if absent:
             return self.destination == Evidence("absent")
         return (regular(self.destination)
+                and self.destination.identity[0] == self.mounts[1][0]
                 and self.source.metadata[2:4] == self.destination.metadata[2:4]
                 and (self.source.payload == self.destination.payload) == identical)
 
@@ -45,6 +48,8 @@ class Collision:
 def assess(before, after, *, action, report, retired, conflict_seen, terminal=None, quiescent=False,
            identical=False, absent=False):
     """Only narrow final-state qualification, with external lifecycle evidence."""
+    if action not in ("skip", "cancel", "copy", "replace", "absent") or absent != (action == "absent"):
+        return Verdict.INCONCLUSIVE
     if not before.valid(identical=identical, absent=absent):
         return Verdict.INCONCLUSIVE
     if quiescent is not True or before.mounts != after.mounts:
@@ -67,15 +72,17 @@ def assess(before, after, *, action, report, retired, conflict_seen, terminal=No
         expected = {"skip": "skipped", "cancel": "cancelled", "copy": "completed"}[action]
         if report != expected:
             return Verdict.FAIL
-        if action != "copy" and not conflict_seen:
+        if action != "copy" and conflict_seen is not True:
             return Verdict.INCONCLUSIVE
         return Verdict.PASS
     if action in ("replace", "absent"):
-        if action == "replace" and not conflict_seen:
+        if action == "replace" and conflict_seen is not True:
             return Verdict.INCONCLUSIVE
         if (report != "completed" or after.source != Evidence("absent")
                 or not regular(after.destination)
-                or after.destination.payload != before.source.payload):
+                or after.destination.payload != before.source.payload
+                or after.destination.identity[0] != before.mounts[1][0]
+                or after.destination.metadata[1] != 1):
             return Verdict.FAIL
         return Verdict.PASS
     return Verdict.INCONCLUSIVE
@@ -165,6 +172,24 @@ class A11Controls(unittest.TestCase):
     def test_same_mount_invalid(self):
         from dataclasses import replace
         self.assertFalse(replace(self.before, mounts=(self.mounts[0], self.mounts[0])).valid())
+
+    def test_absent_destination(self):
+        from dataclasses import replace
+        before = replace(self.before, destination=Evidence("absent"))
+        after = replace(before, source=Evidence("absent"), destination=self.new)
+        self.assertEqual(assess(before, after, action="absent", report="completed", retired=True,
+                               terminal=True, quiescent=True, conflict_seen=False, absent=True), Verdict.PASS)
+
+    def test_wrong_destination_device(self):
+        from dataclasses import replace
+        self.assertEqual(self.check(Evidence("absent"), replace(self.new, identity=(1, 21)),
+                                   action="replace", report="completed"), Verdict.FAIL)
+
+    def test_identical_collision(self):
+        from dataclasses import replace
+        before = replace(self.before, destination=replace(self.dst, payload=self.src.payload))
+        self.assertEqual(assess(before, before, action="skip", report="skipped", retired=True,
+                               terminal=True, quiescent=True, conflict_seen=True, identical=True), Verdict.PASS)
 
     def test_ordinary_copy(self):
         self.assertEqual(self.check(self.src, self.dst, action="copy", report="completed", conflict_seen=False), Verdict.PASS)
