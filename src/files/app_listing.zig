@@ -356,7 +356,9 @@ fn replaceGit(self: *App, result: ?*worker_mod.GitResult) void {
 }
 
 pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
-    if (isStaleSnapshot(snap.request_id, self.active_request_id)) {
+    if (isStaleSnapshot(snap.request_id, self.active_request_id) or
+        !std.mem.eql(u8, snap.dir, self.history.current))
+    {
         snap.destroy();
         return;
     }
