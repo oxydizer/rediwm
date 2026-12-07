@@ -138,12 +138,9 @@ pub fn makeDestructiveInput(
     source_path: []const u8,
     destination_path: []const u8,
     token: executor.WorkToken,
-    deferred_sync: bool,
 ) !executor.OwnedPayload {
-    const input = if (deferred_sync)
-        try makeDeferredInput(allocator, source_path, destination_path, token)
-    else
-        try makeInput(allocator, source_path, destination_path, token);
+    // Source detachment must not depend on a later job-wide sync.
+    const input = try makeInput(allocator, source_path, destination_path, token);
     const bytes = input.bytes.?;
     bytes[bytes.len - 1] |= flag_require_copy;
     return input;
