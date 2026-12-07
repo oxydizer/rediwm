@@ -47,7 +47,34 @@ const io_thread_guard = @import("io_thread_guard.zig");
 const ops = @import("ops.zig");
 const support = @import("io_coordinator_test_support.zig");
 
+const search = @import("search_engine.zig");
+const search_worker = @import("search_worker.zig");
+const size_tree = @import("sizetree.zig");
 const allocator = std.heap.c_allocator;
+
+const ConsumerStats = struct {
+    entries: usize = 0,
+    failures: usize = 0,
+    truncated: bool = false,
+    first_ns: ?u64 = null,
+
+    fn collect(raw: ?*anyopaque, result: search_worker.Result) void {
+        const self: *ConsumerStats = @ptrCast(@alignCast(raw.?));
+        if (result.failed) self.failures += 1;
+        self.truncated = self.truncated or result.truncated;
+        for (result.batch.entries.items) |entry| {
+            self.entries += 1;
+            if (entry.kind == .unavailable) self.failures += 1;
+        }
+        if (self.entries != 0 and self.first_ns == null) self.first_ns = nowNs();
+        var owned = result;
+        owned.deinit();
+    }
+};
+
+fn sizePolicy(_: u32, _: u32, _: ?u64) ?bool {
+    return true;
+}
 const window_count = 3;
 const probe_interval_ms = 100;
 /// A UI iteration waits at most one 60 Hz frame for the update wake.
@@ -183,6 +210,7 @@ const Stats = struct {
     iteration_ns: std.ArrayList(u64) = .empty,
     probe_ms: std.ArrayList(u64) = .empty,
     busy: usize = 0,
+    consumer_max_ns: u64 = 0,
     iterations: usize = 0,
     /// Per window: when its fetches started failing with ServiceBusy, and the
     /// longest such stretch. A refused fetch never blocks, but the window shows
@@ -299,6 +327,18 @@ test "files io responsiveness benchmark" {
             try jobs.append(allocator, .{ .name = "stalled_copy_2", .tag = 5, .window = 0, .stalled = true });
         }
 
+        const concurrent = if (getenv("REDIWM_IO_BENCH_CONSUMERS")) |value| std.mem.eql(u8, value, "1") else false;
+        var engine = if (concurrent) try search.Engine.init(allocator) else null;
+        defer if (engine) |*e| e.deinit();
+        const size_service = if (concurrent) try size_tree.Service.create(allocator, 2, sizePolicy) else null;
+        defer if (size_service) |svc| svc.destroy();
+        var size_owner = if (size_service) |svc| svc.registerOwner() else null;
+        defer if (size_owner) |*owner| owner.deinit();
+        var consumer_stats: ConsumerStats = .{};
+        var search_end: ?u64 = null;
+        var size_end: ?u64 = null;
+        var size_info: size_tree.Info = .{};
+
         // From here this thread is the UI thread: a blocking filesystem call
         // reached through a service call aborts the run.
         io_thread_guard.markCurrent(.ui);
@@ -332,6 +372,12 @@ test "files io responsiveness benchmark" {
 
         const usage_before = try resources.Usage.read();
         const started = nowNs();
+        if (engine) |*e| {
+            const session = try e.createSession();
+            _ = try e.start(session, fixture.small);
+            try e.pump();
+        }
+        if (size_service) |svc| svc.request(&size_owner.?, fixture.small, .visible, .{});
         const late_stall_ns: ?u64 = if (getenv("REDIWM_IO_BENCH_LATE_STALL_S")) |text|
             started + try std.fmt.parseInt(u64, text, 10) * std.time.ns_per_s
         else
@@ -361,6 +407,7 @@ test "files io responsiveness benchmark" {
             for (jobs.items) |*job| if (!job.stalled and !job.done()) {
                 finished = false;
             };
+            if (concurrent and (search_end == null or size_end == null)) finished = false;
             if ((finished and nowNs() >= hold_ns) or nowNs() > deadline_ns) break;
             if (late_stall_ns) |at| if (nowNs() >= at) for (jobs.items) |*job| {
                 if (job.tag == 5 and job.submitted_ns == 0) try submitJob(job, windows[job.window], &destinations, &fixture, stall_path);
@@ -426,6 +473,20 @@ test "files io responsiveness benchmark" {
                 next_probe_ns = begin + probe_interval_ms * std.time.ns_per_ms;
             }
             try stats.iteration_ns.append(allocator, nowNs() - begin);
+            const consumer_begin = nowNs();
+            if (engine) |*e| {
+                _ = e.drainWake();
+                _ = e.drainResults(search.max_results_per_drain, &consumer_stats, ConsumerStats.collect);
+                try e.pump();
+                if (search_end == null and e.isIdle()) search_end = nowNs();
+            }
+            if (size_service) |svc| {
+                if (size_end == null) {
+                    size_info = svc.lookup(fixture.small);
+                    if (size_info.status == .exact) size_end = nowNs();
+                }
+            }
+            if (concurrent) stats.consumer_max_ns = @max(stats.consumer_max_ns, nowNs() - consumer_begin);
             stats.iterations += 1;
         }
         if (probe_sent_ns != null) unanswered_probes = 1;
@@ -484,6 +545,22 @@ test "files io responsiveness benchmark" {
                 record.total_items,
                 record.waitingFor(),
             });
+        }
+
+        if (concurrent) {
+            std.debug.print("BENCH,consumers,search_entries,{d},failures,{d},truncated,{},first_us,{d},search_done_us,{d},size_status,{s},size_bytes,{d},size_done_us,{d},consumer_iteration_max_us,{d}\n", .{
+                consumer_stats.entries, consumer_stats.failures, consumer_stats.truncated,
+                if (consumer_stats.first_ns) |at| (at - started) / 1000 else 0,
+                if (search_end) |at| (at - started) / 1000 else 0,
+                @tagName(size_info.status), size_info.bytes,
+                if (size_end) |at| (at - started) / 1000 else 0,
+                stats.consumer_max_ns / 1000,
+            });
+            try std.testing.expect(search_end != null and size_end != null);
+            try std.testing.expectEqual(fixture.small_files + 100, consumer_stats.entries);
+            try std.testing.expectEqual(@as(usize, 0), consumer_stats.failures);
+            try std.testing.expect(!consumer_stats.truncated);
+            try std.testing.expectEqual(@as(i64, @intCast(fixture.small_files * 4096)), size_info.bytes);
         }
 
         // Leave nothing running: cancel what is left, resume a stopped mount,
