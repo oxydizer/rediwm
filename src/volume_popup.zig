@@ -435,6 +435,9 @@ const Part = enum {
     apps,
     footer_rule,
     footer,
+    // Optional media section, last so the original mixer tree stays unchanged
+    // when there are no eligible media players.
+    media,
 };
 
 const Tree = struct {
@@ -442,6 +445,8 @@ const Tree = struct {
     parts: [@typeInfo(Part).@"enum".field_names.len]Widget = undefined,
     header: [2]Widget = undefined,
     footer: [2]Widget = undefined,
+    media_rows: [5]Widget = undefined,
+    media_buttons: [3]Widget = undefined,
     level_rows: [2][3]Widget = undefined,
     options: [2][audio.device_limit][]const u8 = undefined,
     stream_rows: [audio.stream_limit]Widget = undefined,
@@ -494,6 +499,8 @@ const Tree = struct {
             button(popup, "master_mute", "", null, .{ .flex = 1 }, output_id, muteDevice),
         };
         self.part(.footer).* = row(&self.footer, 34);
+        const has_media = popup.media_view.player != null;
+        if (has_media) self.buildMedia(popup, palette);
         self.root = .{
             .kind = .container,
             .direction = .column,
@@ -501,9 +508,55 @@ const Tree = struct {
             .padding = ui.layout.Edges.xy(16, 12),
             .width = .{ .percent = 1 },
             .height = .{ .percent = 1 },
-            .children = &self.parts,
+            .children = if (has_media) &self.parts else self.parts[0 .. self.parts.len - 1],
         };
         self.root.linkParents();
+    }
+
+    fn buildMedia(self: *Tree, popup: *Popup, palette: Theme) void {
+        const font = palette.font_size;
+        self.media_buttons = .{
+            button(popup, "media_previous", i18n.tr("Previous"), .skip_previous, .{ .flex = 1 }, 0, mediaPrevious),
+            button(popup, "media_play_pause", i18n.tr("Play"), .play, .{ .flex = 1 }, 0, mediaPlayPause),
+            button(popup, "media_next", i18n.tr("Next"), .skip_next, .{ .flex = 1 }, 0, mediaNext),
+        };
+        self.media_rows = .{
+            divider(palette),
+            label(i18n.tr("Now Playing"), font, palette.window_fg, 700, .{ .percent = 1 }, 20),
+            label("", font + 1, palette.window_fg, 600, .{ .percent = 1 }, 24),
+            label("", font - 1, palette.window_dim, 400, .{ .percent = 1 }, 20),
+            row(&self.media_buttons, 34),
+        };
+        self.part(.media).* = .{
+            .kind = .container,
+            .direction = .column,
+            .gap = 5,
+            .width = .{ .percent = 1 },
+            .height = .{ .fixed = 122 },
+            .children = &self.media_rows,
+        };
+        self.syncMedia(popup);
+    }
+
+    fn syncMedia(self: *Tree, popup: *Popup) void {
+        const player = if (popup.media_view.player) |*value| value else return;
+        self.media_rows[2].kind.text.content = if (player.title.len != 0)
+            player.title.slice()
+        else if (player.identity.len != 0)
+            player.identity.slice()
+        else
+            player.bus_name.slice();
+        self.media_rows[3].kind.text.content = if (player.artist.len != 0)
+            player.artist.slice()
+        else
+            player.album.slice();
+        self.media_buttons[0].kind.button.state = if (player.eligible(.previous)) .idle else .disabled;
+        const action: @import("media").Action = if (player.playback == .playing) .pause else .play;
+        self.media_buttons[1].kind.button.label = if (player.playback == .playing) i18n.tr("Pause") else i18n.tr("Play");
+        self.media_buttons[1].kind.button.leading_icon = if (player.playback == .playing) .pause else .play;
+        self.media_buttons[1].kind.button.state = if (player.eligible(action)) .idle else .disabled;
+        self.media_buttons[2].kind.button.state = if (player.eligible(.next)) .idle else .disabled;
+        popup.layout_dirty = true;
     }
 
     fn buildDevice(self: *Tree, popup: *Popup, select_part: Part, level_part: Part, id: usize, devices: []const audio.Device, palette: Theme) void {
