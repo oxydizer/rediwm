@@ -285,18 +285,52 @@ pub const Connection = struct {
         self.deliverCapacity();
     }
 
-    fn onCapacityWake(_: c_int, _: wl.EventMask, self: *Connection) c_int {
+    fn onCapacityWake(fd: c_int, mask: wl.EventMask, self: *Connection) c_int {
+        if (self.closed) return 0;
         const wake = if (self.capacity_wake) |*source| source else return 0;
-        var counter: u64 = undefined;
-        while (true) {
-            const count = c.read(wake.fd, @ptrCast(&counter), @sizeOf(u64));
-            if (count == @sizeOf(u64)) break;
-            if (std.posix.errno(count) == .INTR) continue;
-            wake.signaled = false;
+        if (fd != wake.fd) return 0;
+        // A broken wake descriptor cannot deliver another capacity turn.
+        // Close the transport instead of leaving its consumer blocked forever
+        // or repeatedly dispatching an unreadable/error fd.
+        if (mask.hangup or mask.@"error") {
+            log.warn("capacity wake source failed", .{});
+            self.close();
             return 0;
         }
-        wake.signaled = false;
-        self.deliverCapacity();
+        if (!mask.readable) return 0;
+        var counter: u64 = undefined;
+        // Leave a still-readable eventfd for a later dispatch after repeated
+        // interruptions, rather than monopolizing the compositor event loop.
+        for (0..4) |_| {
+            const count = c.read(wake.fd, @ptrCast(&counter), @sizeOf(u64));
+            if (count == @sizeOf(u64)) {
+                if (counter == 0) {
+                    log.warn("capacity wake returned zero counter", .{});
+                    self.close();
+                    return 0;
+                }
+                wake.signaled = false;
+                self.deliverCapacity();
+                return 0;
+            }
+            if (count < 0) switch (std.posix.errno(count)) {
+                .INTR => continue,
+                .AGAIN => {
+                    // A stale wake is harmless. A still-ready demand must be
+                    // signaled again so the observer cannot miss its turn.
+                    wake.signaled = false;
+                    self.checkCapacityInterest() catch self.close();
+                    return 0;
+                },
+                else => {},
+            };
+            // A short read, zero counter or terminal errno is unusable.
+            log.warn("capacity wake descriptor read failed", .{});
+            self.close();
+            return 0;
+        }
+        // Four consecutive interruptions cannot monopolize this dispatch.
+        // The level-triggered eventfd remains readable for another turn.
         return 0;
     }
 
@@ -500,4 +534,57 @@ test "failed capacity wake attachment closes its fd and permits a fresh registra
     try conn.armCapacityInterest(.{});
     try loop.dispatch(0);
     try std.testing.expectEqual(@as(usize, 1), notices);
+}
+
+test "stale capacity wake does not lose future notification" {
+    const Fixture = struct {
+        fn notified(owner: ?*anyopaque, _: *Connection) void {
+            const count: *usize = @ptrCast(@alignCast(owner.?));
+            count.* += 1;
+        }
+    };
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    var connection: Connection = .{ .allocator = std.testing.allocator, .fd = -1, .event_loop = loop };
+    defer connection.close();
+    var notices: usize = 0;
+    try connection.registerCapacityObserverWithWake(.{ .owner = &notices, .callback = Fixture.notified });
+    const fd = connection.capacity_wake.?.fd;
+    // Stale readiness on an empty nonblocking eventfd is EAGAIN.
+    _ = Connection.onCapacityWake(fd, .{ .readable = true }, &connection);
+    try std.testing.expect(!connection.closed);
+    try std.testing.expectEqual(@as(usize, 0), notices);
+    try connection.armCapacityInterest(.{});
+    try loop.dispatch(0);
+    try std.testing.expectEqual(@as(usize, 1), notices);
+    try std.testing.expect(connection.capacity_interest == null);
+}
+
+test "broken capacity wake closes connection instead of spinning" {
+    const Fixture = struct {
+        fn notified(owner: ?*anyopaque, _: *Connection) void {
+            const count: *usize = @ptrCast(@alignCast(owner.?));
+            count.* += 1;
+        }
+    };
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    var connection: Connection = .{ .allocator = std.testing.allocator, .fd = -1, .event_loop = loop };
+    defer connection.close();
+    var notices: usize = 0;
+    try connection.registerCapacityObserverWithWake(.{ .owner = &notices, .callback = Fixture.notified });
+    try connection.armCapacityInterest(.{});
+    const fd = connection.capacity_wake.?.fd;
+    // Inject a terminal read failure. No other descriptor is allocated before
+    // teardown, so the closed fd cannot alias a new resource.
+    try std.testing.expectEqual(@as(c_int, 0), c.close(fd));
+    _ = Connection.onCapacityWake(fd, .{ .readable = true }, &connection);
+    try std.testing.expect(connection.closed);
+    try std.testing.expect(connection.capacity_wake == null);
+    try std.testing.expect(connection.capacity_observer == null);
+    try std.testing.expect(connection.capacity_interest == null);
+    try std.testing.expectEqual(@as(usize, 0), notices);
+    try loop.dispatch(0);
 }

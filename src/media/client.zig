@@ -15,6 +15,9 @@ const log = std.log.scoped(.media_dbus);
 const bus_name = "org.freedesktop.DBus";
 const bus_path = "/org/freedesktop/DBus";
 const required_matches: u8 = 3;
+// Bound failed GetNameOwner attempts so one unresolved batch cannot hold
+// every owner slot and prevent the next enumeration page indefinitely.
+const max_owner_retries: u8 = 3;
 const player_prefix = "org.mpris.MediaPlayer2.";
 
 pub const Client = struct {
@@ -83,6 +86,7 @@ pub const Client = struct {
         queued: bool = false,
         ticket: u64 = 0,
         retried: bool = false,
+        retries: u8 = 0,
         retry: recovery.Backoff = .{},
         name: [255]u8 = undefined,
         len: usize = 0,
@@ -250,15 +254,23 @@ pub const Client = struct {
     fn disconnected(context: ?*anyopaque) void {
         const self: *Client = @ptrCast(@alignCast(context.?));
         if (self.stopped or self.failed) return;
+        // Disconnect invalidates the complete discovery epoch. Connection.close
+        // retires pending callbacks before reporting disconnection; failDiscovery
+        // also uses this path and closes the transport immediately afterward.
+        // Leave command slots intact so their completion remains exactly once.
         self.registry.clear();
         self.deferred_snapshots = @splat(0);
+        self.pending_snapshots = @splat(.{});
+        self.pending_owners = @splat(.{});
+        self.enumeration_retry.reset();
+        self.scan_after_len = 0;
         self.reconcile_needed = false;
         self.initial_list_needed = false;
-        self.blocked = null;
-        for (&self.pending_owners) |*slot| {
-            if (slot.queued) slot.* = .{};
-        }
         self.listing = false;
+        self.listing_initial = false;
+        self.blocked = null;
+        self.connection.cancelCapacityInterest();
+        if (self.retry_timer) |timer| timer.timerUpdate(0) catch {};
         self.failed = true;
         self.matches_ready = 0;
         self.changed();
@@ -623,8 +635,7 @@ pub const Client = struct {
                         if (self.waitForCapacity(work, err, required_bytes)) return;
                         log.warn("MPRIS owner lookup submission failed for {s}: {}", .{ slot.name[0..slot.len], err });
                         if (recovery.transient(err)) {
-                            slot.retried = true;
-                            slot.retry.deferUntil(nowMs());
+                            if (!self.deferOwner(slot, nowMs())) owners_busy -= 1;
                         } else {
                             slot.* = .{};
                             owners_busy -= 1;
@@ -646,8 +657,21 @@ pub const Client = struct {
                     self.submitIdentity(&self.pending_snapshots[next_snapshot_slot], entry, &required_bytes) catch |err| {
                         if (self.waitForCapacity(work, err, required_bytes)) return;
                         log.warn("MPRIS identity submission failed: {}", .{err});
-                        if (recovery.transient(err)) entry.identity_retry.deferUntil(nowMs());
+                        // Preserve new or unsubmitted demand. A retry deadline
+                        // gates admission after a transient transport failure.
+                        if (recovery.transient(err)) {
+                            entry.identity_retry.deferUntil(nowMs());
+                        } else {
+                            // A permanent submission error cannot leave a
+                            // runnable demand that loops in this dispatcher.
+                            entry.identity_needed = false;
+                        }
+                        self.blocked = null;
+                        self.next_class = class.next();
+                        continue;
                     };
+                    // Only an admitted request consumes the initial demand.
+                    // Later PropertiesChanged signals set the bit again.
                     entry.identity_needed = false;
                 },
             }
@@ -666,6 +690,29 @@ pub const Client = struct {
             return;
         }
         return error.TooManyPlayers;
+    }
+
+    /// Return false after the bounded retry budget is spent. Preserve the
+    /// enumeration cursor; a later page must not be stuck behind this name.
+    fn deferOwner(self: *Client, slot: *OwnerRequest, now: i64) bool {
+        if (slot.retries >= max_owner_retries) {
+            // Many aliases can fail together. Report one warning per recovery
+            // window rather than flooding logs with up to 128 identical errors.
+            if (self.enumeration_retry.deadline == null)
+                log.warn("MPRIS owner lookup retry budget exhausted; discovery continues", .{});
+            log.debug("MPRIS owner lookup exhausted retries for {s}", .{slot.name[0..slot.len]});
+            slot.* = .{};
+            self.reconcile_needed = true;
+            self.enumeration_retry.deferUntil(now);
+            return false;
+        }
+        slot.retries += 1;
+        slot.queued = true;
+        slot.retried = true;
+        self.owner_ticket +%= 1;
+        slot.ticket = self.owner_ticket;
+        slot.retry.deferUntil(now);
+        return true;
     }
 
     fn oldestOwnerRetry(self: *Client) ?*OwnerRequest {
@@ -707,12 +754,8 @@ pub const Client = struct {
         const name = request.name[0..request.len];
         const message = result catch |err| {
             if (recovery.transient(err) and self.matches_ready == required_matches and self.registry.index(name) == null) {
-                self.owner_ticket +%= 1;
                 slot.* = request;
-                slot.queued = true;
-                slot.retried = true;
-                slot.retry.deferUntil(nowMs());
-                slot.ticket = self.owner_ticket;
+                _ = self.deferOwner(slot, nowMs());
             } else {
                 log.warn("MPRIS owner lookup failed for {s}: {}", .{ name, err });
             }
@@ -862,7 +905,6 @@ pub const Client = struct {
             if (recovery.transient(err)) entry.identity_retry.deferUntil(nowMs());
             return;
         }
-        entry.identity_retry.reset();
         // A signal received while GetAll was in flight is authoritative.
         // Keep the refresh demand and issue a new request after releasing
         // this slot; never replace the newer observation with a stale reply.
@@ -876,6 +918,7 @@ pub const Client = struct {
         var body = message.body;
         const update = decodeIdentity(&body) catch return;
         body.done() catch return;
+        entry.identity_retry.reset();
         const changed_identity = !std.meta.eql(entry.identity, update.value);
         entry.identity = update.value;
         entry.identity_revision += 1;
@@ -954,7 +997,6 @@ pub const Client = struct {
             }
             return;
         }
-        entry.snapshot_retry.reset();
         if (request.refresh or entry.revision != request.revision) {
             self.requestSnapshot(request.token) catch |err| log.warn("MPRIS refresh failed: {}", .{err});
             return;
@@ -962,7 +1004,10 @@ pub const Client = struct {
         const message = result catch return;
         if (!std.mem.eql(u8, message.headers.sender orelse "", entry.destination())) return;
         const state = protocol.getAllSnapshot(message, request.token) catch return;
-        if (self.registry.updateSnapshot(request.token, request.revision, state.player, state.snapshot)) self.changed();
+        if (self.registry.updateSnapshot(request.token, request.revision, state.player, state.snapshot)) {
+            entry.snapshot_retry.reset();
+            self.changed();
+        }
     }
 
     fn snapshotInFlight(self: *const Client, token: u64) bool {
@@ -1313,6 +1358,37 @@ test "disconnect clears registry and disables discovery" {
     try std.testing.expectEqual(@as(u8, 0), client.matches_ready);
 }
 
+test "disconnect retires owner and snapshot recovery state without consuming commands" {
+    var connection: dbus.Connection = .{ .allocator = std.testing.allocator, .fd = -1 };
+    var client: Client = .{ .allocator = std.testing.allocator, .connection = &connection, .matches_ready = required_matches };
+    const token = (try client.registry.observe(player_prefix ++ "disconnect_cleanup", ":1.7")).?;
+    try client.queueOwner(player_prefix ++ "queued_owner");
+    client.pending_snapshots[0] = .{ .client = &client, .token = token };
+    client.deferred_snapshots[0] = token;
+    client.commands[0] = .{ .client = &client, .token = token };
+    client.enumeration_retry.deferUntil(100);
+    client.pending_owners[0].retry.deferUntil(100);
+    client.scan_after[0] = 'x';
+    client.scan_after_len = 1;
+    client.reconcile_needed = true;
+    client.initial_list_needed = true;
+    client.listing = true;
+    client.listing_initial = true;
+    Client.disconnected(&client);
+    try std.testing.expect(client.failed);
+    try std.testing.expectEqual(@as(usize, 0), client.registry.count);
+    try std.testing.expect(client.enumeration_retry.deadline == null);
+    try std.testing.expectEqual(@as(usize, 0), client.scan_after_len);
+    try std.testing.expect(!client.reconcile_needed and !client.initial_list_needed);
+    try std.testing.expect(!client.listing and !client.listing_initial);
+    try std.testing.expect(client.pending_owners[0].client == null);
+    try std.testing.expect(client.pending_snapshots[0].client == null);
+    try std.testing.expectEqual(@as(u64, 0), client.deferred_snapshots[0]);
+    try std.testing.expect(client.commands[0].client == &client);
+    Client.disconnected(&client);
+    try std.testing.expect(client.commands[0].client == &client);
+}
+
 test "successful stale owner reply cannot resurrect a departed player" {
     const allocator = std.testing.allocator;
     var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
@@ -1642,6 +1718,60 @@ test "tracked equal observation invalidates an in-flight snapshot but untracked 
     try std.testing.expect(!client.registry.find(token).?.state.can_pause);
 }
 
+test "owner retry exhaustion releases scan slots and preserves pagination" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection, .matches_ready = required_matches };
+    const name = player_prefix ++ "persistently_unresponsive";
+    try client.queueOwner(name);
+    const slot = &client.pending_owners[0];
+    const player = (try client.registry.observe(player_prefix ++ "healthy", ":1.7")).?;
+    client.scan_after[0] = 'z';
+    client.scan_after_len = 1;
+    client.reconcile_needed = true;
+    for (0..max_owner_retries) |i| {
+        // The real dispatcher marks an admitted request as in-flight.
+        slot.queued = false;
+        Client.ownerReply(slot, &connection, error.Timeout);
+        try std.testing.expect(slot.client != null);
+        try std.testing.expect(slot.queued);
+        try std.testing.expect(slot.retried);
+        try std.testing.expectEqual(@as(u8, @intCast(i + 1)), slot.retries);
+        try std.testing.expect(slot.retry.deadline != null);
+        try std.testing.expect(slot.retry.promote(slot.retry.deadline.?));
+    }
+    slot.queued = false;
+    Client.ownerReply(slot, &connection, error.Timeout);
+    try std.testing.expect(slot.client == null);
+    try std.testing.expect(client.reconcile_needed);
+    try std.testing.expectEqual(@as(usize, 1), client.scan_after_len);
+    try std.testing.expectEqual(@as(u8, 'z'), client.scan_after[0]);
+    try std.testing.expect(client.enumeration_retry.deadline != null);
+    try std.testing.expect(client.registry.find(player) != null);
+    try std.testing.expect(!client.failed);
+}
+
+test "owner submission retry budget cannot monopolize the pool" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection, .matches_ready = required_matches };
+    var name_buf: [255]u8 = undefined;
+    for (0..registry_mod.max_players) |i| {
+        const name = try std.fmt.bufPrint(&name_buf, player_prefix ++ "stalled_{d}", .{i});
+        try client.queueOwner(name);
+    }
+    try std.testing.expectError(error.TooManyPlayers, client.queueOwner(player_prefix ++ "newcomer"));
+    for (&client.pending_owners) |*slot| {
+        slot.retries = max_owner_retries;
+        try std.testing.expect(!client.deferOwner(slot, 0));
+    }
+    try std.testing.expect(client.reconcile_needed);
+    try std.testing.expect(client.enumeration_retry.deadline != null);
+    try client.queueOwner(player_prefix ++ "newcomer");
+    try std.testing.expect(client.pending_owners[0].client != null);
+    try std.testing.expect(!client.failed);
+}
+
 test "owner submission allocation failure retains demand without losing current players" {
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
     var connection: dbus.Connection = .{ .allocator = failing.allocator(), .fd = -1, .unique_name = ":1.42" };
@@ -1834,4 +1964,88 @@ test "valid recovered identity and snapshot reset independent backoff" {
     Client.snapshotReply(slot, &connection, message);
     try std.testing.expectEqual(recovery.initial_ms, entry.snapshot_retry.delay_ms);
     try std.testing.expectEqual(@as(u64, 1), entry.revision);
+}
+
+test "new identity demand survives failed older request and invalid reply does not reset backoff" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const token = (try client.registry.observe(player_prefix ++ "pending_identity", ":1.7")).?;
+    const entry = client.registry.find(token).?;
+    const slot = &client.pending_snapshots[0];
+
+    entry.identity_retry.deferUntil(100);
+    const elevated_delay = entry.identity_retry.delay_ms;
+    // The older GetAll predates a new invalidation.
+    slot.* = .{ .client = &client, .token = token, .revision = 0, .identity = true };
+    entry.identity_revision += 1;
+    entry.identity_needed = true;
+    Client.identityReply(slot, &connection, error.Timeout);
+    try std.testing.expect(entry.identity_needed);
+    try std.testing.expectEqual(elevated_delay, entry.identity_retry.delay_ms);
+    try std.testing.expect(entry.identity_retry.deadline != null);
+
+    // A successful D-Bus frame from an unrelated owner is not recovery.
+    entry.identity_retry.deadline = null;
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    const properties = try body.beginArray(8);
+    try body.endArray(properties);
+    var reply = try wire.encode(allocator, .method_return, 0, 1, .{
+        .sender = ":1.8", .reply_serial = 1, .signature = "a{sv}",
+    }, &body);
+    defer reply.deinit();
+    slot.* = .{ .client = &client, .token = token, .revision = 1, .identity = true };
+    Client.identityReply(slot, &connection, try wire.decode(reply.bytes.items));
+    try std.testing.expectEqual(elevated_delay, entry.identity_retry.delay_ms);
+    try std.testing.expect(entry.identity_needed);
+}
+
+test "identity submission failure keeps demand pending during retry backoff" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    var connection: dbus.Connection = .{ .allocator = failing.allocator(), .fd = -1, .unique_name = ":1.42" };
+    var client: Client = .{ .allocator = failing.allocator(), .connection = &connection, .matches_ready = required_matches };
+    const token = (try client.registry.observe(player_prefix ++ "submission", ":1.7")).?;
+    const entry = client.registry.find(token).?;
+    entry.identity_needed = true;
+    client.pump();
+    try std.testing.expect(entry.identity_needed);
+    try std.testing.expect(entry.identity_retry.deadline != null);
+    try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
+}
+
+test "permanent identity submission failure clears runnable demand" {
+    var connection: dbus.Connection = .{ .allocator = std.testing.allocator, .fd = -1 };
+    var client: Client = .{ .allocator = std.testing.allocator, .connection = &connection, .matches_ready = required_matches };
+    const token = (try client.registry.observe(player_prefix ++ "permanent_submission", ":1.7")).?;
+    const entry = client.registry.find(token).?;
+    entry.identity_needed = true;
+    client.pump();
+    try std.testing.expect(!entry.identity_needed);
+    try std.testing.expect(entry.identity_retry.deadline == null);
+    try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
+}
+
+test "invalid snapshot reply cannot reset elevated recovery backoff" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const token = (try client.registry.observe(player_prefix ++ "pending_snapshot", ":1.7")).?;
+    const entry = client.registry.find(token).?;
+    entry.snapshot_retry.deferUntil(100);
+    const elevated_delay = entry.snapshot_retry.delay_ms;
+    entry.snapshot_retry.deadline = null;
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    const properties = try body.beginArray(8);
+    try body.endArray(properties);
+    var reply = try wire.encode(allocator, .method_return, 0, 1, .{
+        .sender = ":1.8", .reply_serial = 1, .signature = "a{sv}",
+    }, &body);
+    defer reply.deinit();
+    const slot = &client.pending_snapshots[0];
+    slot.* = .{ .client = &client, .token = token, .revision = 0 };
+    Client.snapshotReply(slot, &connection, try wire.decode(reply.bytes.items));
+    try std.testing.expectEqual(elevated_delay, entry.snapshot_retry.delay_ms);
+    try std.testing.expectEqual(@as(u64, 0), entry.revision);
 }
