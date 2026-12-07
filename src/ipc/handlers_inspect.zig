@@ -132,6 +132,11 @@ pub fn handleInspectRequest(
                     result.local_x = popup.sx;
                     result.local_y = popup.sy;
                 },
+                .taskbar_preview => |preview| {
+                    result.target_type = "taskbar_preview";
+                    result.local_x = lx - @as(f64, @floatFromInt(preview.frame.node.x));
+                    result.local_y = ly - @as(f64, @floatFromInt(preview.frame.node.y));
+                },
                 .calendar => |cal| {
                     result.target_type = "calendar";
                     result.local_x = cal.sx;

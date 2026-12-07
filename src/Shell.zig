@@ -79,7 +79,7 @@ fn newXdgDecoration(
     const toplevel = switch (data.role) {
         .toplevel => |window| window,
         .chrome => |value| value,
-        .volume_popup, .wifi_popup, .transfers_popup, .battery_popup, .calendar, .taskbar, .dock, .control_center, .start_menu, .power_menu, .layer, .xwayland_unmanaged, .toast, .desktop, .mini_map, .zone_control => return,
+        .volume_popup, .wifi_popup, .transfers_popup, .battery_popup, .calendar, .taskbar_preview, .taskbar, .dock, .control_center, .start_menu, .power_menu, .layer, .xwayland_unmanaged, .toast, .desktop, .mini_map, .zone_control => return,
     };
     Decoration.create(decoration, toplevel) catch |err| {
         log.err("newXdgDecoration: could not track decoration: {}", .{err});

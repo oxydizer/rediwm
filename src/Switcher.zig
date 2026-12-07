@@ -291,30 +291,12 @@ fn place(node: *sn.Buffer, source: wlr.FBox, x: i32, y: i32, w: i32, h: i32, vie
 /// cut to the window's own bounds like the scene cuts a real one.
 fn placeContent(card: *Card, x: i32, y: i32, viewport: i32) void {
     const stack = &card.content;
-    const fx = @as(f64, @floatFromInt(card.pw)) / @as(f64, @floatFromInt(stack.width));
-    const fy = @as(f64, @floatFromInt(card.ph)) / @as(f64, @floatFromInt(stack.height));
     for (stack.active()) |layer| {
-        const x1 = @max(layer.x, 0);
-        const y1 = @max(layer.y, 0);
-        const x2 = @min(layer.x + layer.width, stack.width);
-        const y2 = @min(layer.y + layer.height, stack.height);
-        const left: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(x1)) * fx));
-        const top: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(y1)) * fy));
-        const right: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(x2)) * fx));
-        const bottom: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(y2)) * fy));
-        if (right <= left or bottom <= top) {
+        const at = preview_binding.placement(stack, layer, card.pw, card.ph) orelse {
             layer.node.node.setEnabled(false);
             continue;
-        }
-        const w: f64 = @floatFromInt(layer.width);
-        const h: f64 = @floatFromInt(layer.height);
-        const crop: wlr.FBox = .{
-            .x = layer.source.x + layer.source.width * @as(f64, @floatFromInt(x1 - layer.x)) / w,
-            .y = layer.source.y + layer.source.height * @as(f64, @floatFromInt(y1 - layer.y)) / h,
-            .width = layer.source.width * @as(f64, @floatFromInt(x2 - x1)) / w,
-            .height = layer.source.height * @as(f64, @floatFromInt(y2 - y1)) / h,
         };
-        place(layer.node, crop, x + left, y + top, right - left, bottom - top, viewport);
+        place(layer.node, at.crop, x + at.left, y + at.top, at.right - at.left, at.bottom - at.top, viewport);
     }
 }
 
@@ -396,24 +378,8 @@ pub fn refreshIcon(self: *Self, card: *Card) void {
 /// released at once, so a gesture never accumulates video frames); this keeps
 /// which surfaces there are, where they sit and the thumbnail's size.
 pub fn updatePreview(card: *Card, window: *@import("Toplevel.zig")) void {
-    const stack = &card.content;
     card.pw = 0;
-    if (window.backend == .shell) {
-        // Settings has no wl_surface: share the body it presents instead.
-        const cc = window.backend.shell.control_center orelse return stack.clear();
-        const body = cc.buffer_node;
-        if (stack.layers.items.len == 0 or body.buffer_width <= 0 or body.buffer_height <= 0 or cc.panel_box.width <= 0 or cc.panel_box.height <= 0) return stack.clear();
-        const layer = &stack.layers.items[0];
-        if (!preview_binding.setOwned(layer.node, body)) return stack.clear();
-        layer.* = .{ .node = layer.node, .width = cc.panel_box.width, .height = cc.panel_box.height, .source = .{ .x = 0, .y = 0, .width = @floatFromInt(body.buffer_width), .height = @floatFromInt(body.buffer_height) } };
-        stack.shown = 1;
-        stack.width = cc.panel_box.width;
-        stack.height = cc.panel_box.height;
-        fit(card, @floatFromInt(cc.panel_box.width), @floatFromInt(cc.panel_box.height));
-        return;
-    }
-    const surface = window.surface() orelse return stack.clear();
-    if (stack.follow(surface)) fit(card, @floatFromInt(stack.width), @floatFromInt(stack.height));
+    if (preview_binding.followWindow(&card.content, window)) |size| fit(card, size[0], size[1]);
 }
 
 /// Size the linear card's thumbnail for content of `sw`×`sh` logical pixels.
