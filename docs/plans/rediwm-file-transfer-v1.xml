@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="rediwm_file_transfer_v1">
+  <description summary="draft private protected file transfer protocol">
+    Draft for CODEX, LS, FS, QA and MOD review. This draft does not register
+    a global or select capability provisioning, service transport, numeric
+    limits or external export policy.
+
+    Core Wayland data-device objects carry the drag, MIME negotiation and
+    action. This extension binds an eligible drag to immutable service-owned
+    source evidence, an exact receiver and one service admission. Clipboard
+    offers are outside this protocol.
+  </description>
+
+  <interface name="rediwm_file_transfer_manager_v1" version="1">
+    <description summary="capability-gated manager">
+      The compositor grants this interface to a provisioned endpoint and
+      enforces that grant on bind and subsequent use. Wayland object references
+      must belong to the calling client and match the corresponding live
+      compositor objects.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager binding">
+        Existing child objects keep their own lifetimes. Revocation of the
+        endpoint capability invalidates all unused authority for the endpoint.
+      </description>
+    </request>
+
+    <request name="prepare">
+      <description summary="associate original source evidence with a core source">
+        The evidence reference names a bounded immutable record already held
+        by the service for this endpoint. It carries no authority by itself.
+        The client waits for ready before asking core Wayland to start a
+        protected drag with this source. The compositor binds the preparation
+        only when it accepts that actual source on a real seat drag.
+      </description>
+      <arg name="id" type="new_id" interface="rediwm_file_transfer_prepared_v1"/>
+      <arg name="source" type="object" interface="wl_data_source"/>
+      <arg name="evidence" type="array" summary="opaque service reference"/>
+    </request>
+
+    <request name="get_receiver">
+      <description summary="associate an eligible receiver with a surface and device">
+        The receiver is scoped to this exact pair and endpoint. Another
+        device on the same connection may receive a sibling core offer and
+        has no authority to redeem this receiver's drop.
+      </description>
+      <arg name="id" type="new_id" interface="rediwm_file_transfer_receiver_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="device" type="object" interface="wl_data_device"/>
+    </request>
+  </interface>
+
+  <interface name="rediwm_file_transfer_prepared_v1" version="1">
+    <request name="destroy" type="destructor">
+      <description summary="abandon unused preparation and release the object">
+        Releases this client object and revokes any unused authority it owns.
+        Admitted jobs keep their owned evidence.
+      </description>
+    </request>
+
+    <event name="ready">
+      <description summary="source association is prepared">
+        Core start_drag still requires a valid grab and the original source.
+      </description>
+    </event>
+
+    <event name="rejected">
+      <description summary="preparation failed">
+        The client must abandon the protected drag.
+      </description>
+    </event>
+  </interface>
+
+  <interface name="rediwm_file_transfer_receiver_v1" version="1">
+    <request name="destroy" type="destructor">
+      <description summary="release the receiver">
+        Revokes all unused authority bound to this receiver object.
+      </description>
+    </request>
+
+    <event name="protected_offer">
+      <description summary="classify the exact core offer as protected">
+        Sent after core enter introduces the offer and before it can drop.
+        This classification remains set for the offer's lifetime. A missing
+        or rejected private drop must never enable a URI-only fallback for a
+        protected transfer. The implementation needs a fail-closed rule even
+        when private negotiation is unavailable.
+      </description>
+      <arg name="offer" type="object" interface="wl_data_offer"/>
+    </event>
+
+    <event name="drop_ready">
+      <description summary="the compositor accepted this exact protected drop">
+        Sent after the core drop notification. The action is frozen from the
+        exact core offer and must be an agreed copy or move. The offer must
+        remain valid until an admission outcome is available. Core finish
+        before admission revokes unused authority. Core finish carries no
+        execution result.
+      </description>
+      <arg name="id" type="new_id" interface="rediwm_file_transfer_drop_v1"/>
+      <arg name="offer" type="object" interface="wl_data_offer"/>
+      <arg name="action" type="uint" enum="wl_data_device_manager.dnd_action"/>
+    </event>
+  </interface>
+
+  <interface name="rediwm_file_transfer_drop_v1" version="1">
+    <description summary="offer-bound admission request and receipt">
+      The compositor binds this object to one drop generation, endpoint,
+      surface, device, offer and action. Source evidence and destination
+      authorization are separate. Job ownership begins at admission.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="release the drop object">
+        Revokes unused authority. An admitted job proceeds independently.
+      </description>
+    </request>
+
+    <request name="redeem">
+      <description summary="attempt service admission once">
+        The destination reference identifies authorization for the receiver's
+        original selected operand and resolution policy. It is checked for
+        this claim and cannot replace any source entry. A duplicate request
+        can report current status and cannot start another admission.
+      </description>
+      <arg name="destination" type="array" summary="opaque destination authorization reference"/>
+    </request>
+
+    <request name="get_status">
+      <description summary="query the existing receipt from its original binding">
+        Reports current status or that the receipt is unknown. No status
+        permits resubmission. Receipts can expire independently of jobs.
+      </description>
+    </request>
+
+    <enum name="state">
+      <entry name="ready" value="0" summary="eligible for first redemption"/>
+      <entry name="pending" value="1" summary="admission outcome has not been published"/>
+      <entry name="admitted" value="2" summary="one job admitted"/>
+      <entry name="rejected" value="3" summary="no job admitted"/>
+      <entry name="revoked" value="4" summary="unused authority cancelled"/>
+      <entry name="expired" value="5" summary="unused authority expired"/>
+      <entry name="unknown" value="6" summary="no receipt available"/>
+    </enum>
+
+    <event name="status">
+      <description summary="report an admission status">
+        The job identifier words are meaningful only for admitted. This
+        reports admission and is independent of the job's execution outcome.
+      </description>
+      <arg name="state" type="uint" enum="state"/>
+      <arg name="job_id_hi" type="uint"/>
+      <arg name="job_id_lo" type="uint"/>
+    </event>
+  </interface>
+</protocol>
