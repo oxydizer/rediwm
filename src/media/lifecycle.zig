@@ -97,7 +97,7 @@ pub const Lifecycle = struct {
         if (self.schedule(self.delay_ms)) self.delay_ms = @min(self.delay_ms * 2, 8000);
     }
 
-    fn onFallback(fd: c_int, _: wl.EventLoop.FdMask, self: *Lifecycle) c_int {
+    fn onFallback(fd: c_int, _: wl.EventMask, self: *Lifecycle) c_int {
         var expirations: u64 = 0;
         if (c.read(fd, &expirations, @sizeOf(u64)) != @sizeOf(u64)) return 0;
         return onTimer(self);
