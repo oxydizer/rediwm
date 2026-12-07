@@ -10,7 +10,7 @@ const protocol = @import("protocol.zig");
 const registry_mod = @import("registry.zig");
 
 const recovery = @import("recovery.zig");
-const nowMs = @import("platform").clock.monotonicMs;
+const nowMs = dbus.connection.nowMs;
 const log = std.log.scoped(.media_dbus);
 const bus_name = "org.freedesktop.DBus";
 const bus_path = "/org/freedesktop/DBus";
@@ -501,7 +501,12 @@ pub const Client = struct {
 
     fn retryTimer(self: *Client) c_int {
         if (self.failed or self.stopped or self.connection.closed) return 0;
-        const now = nowMs();
+        self.promoteRecovery(nowMs());
+        self.pump();
+        return 0;
+    }
+
+    fn promoteRecovery(self: *Client, now: i64) void {
         _ = self.enumeration_retry.promote(now);
         for (&self.pending_owners) |*slot| {
             if (slot.queued) _ = slot.retry.promote(now);
@@ -515,8 +520,6 @@ pub const Client = struct {
             }
             if (entry.identity_retry.promote(now)) entry.identity_needed = true;
         }
-        self.pump();
-        return 0;
     }
 
     fn pump(self: *Client) void {
@@ -1771,4 +1774,59 @@ test "refresh protocol failures do not schedule automatic recovery" {
     const entry = client.registry.find(token).?;
     try std.testing.expect(entry.snapshot_retry.deadline == null);
     try std.testing.expect(entry.identity_retry.deadline == null);
+}
+
+test "simultaneous discovery allocation failures retain all four work classes" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    var connection: dbus.Connection = .{ .allocator = failing.allocator(), .fd = -1, .unique_name = ":1.42" };
+    var client: Client = .{ .allocator = failing.allocator(), .connection = &connection, .matches_ready = required_matches };
+    const token = (try client.registry.observe(player_prefix ++ "existing", ":1.7")).?;
+    client.registry.find(token).?.identity_needed = true;
+    client.initial_list_needed = true;
+    try client.queueOwner(player_prefix ++ "pending");
+    try client.requestSnapshot(token);
+    client.pump();
+    const entry = client.registry.find(token).?;
+    try std.testing.expect(!client.failed);
+    try std.testing.expect(client.initial_list_needed);
+    try std.testing.expect(client.enumeration_retry.deadline != null);
+    try std.testing.expect(client.pending_owners[0].retry.deadline != null);
+    try std.testing.expect(entry.snapshot_retry.deadline != null);
+    try std.testing.expect(entry.identity_retry.deadline != null);
+    try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
+    client.promoteRecovery(std.math.maxInt(i64));
+    try std.testing.expect(client.enumeration_retry.deadline == null);
+    try std.testing.expect(client.pending_owners[0].retry.deadline == null);
+    try std.testing.expectEqual(token, client.deferred_snapshots[0]);
+    try std.testing.expect(entry.identity_needed);
+}
+
+test "valid recovered identity and snapshot reset independent backoff" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const token = (try client.registry.observe(player_prefix ++ "recovered", ":1.7")).?;
+    const entry = client.registry.find(token).?;
+    entry.identity_retry.deferUntil(0);
+    entry.snapshot_retry.deferUntil(0);
+    client.promoteRecovery(250);
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    const props = try body.beginArray(8);
+    try body.endArray(props);
+    var reply = try wire.encode(allocator, .method_return, 0, 1, .{
+        .reply_serial = 1, .sender = ":1.7", .signature = "a{sv}",
+    }, &body);
+    defer reply.deinit();
+    const message = try wire.decode(reply.bytes.items);
+    const slot = &client.pending_snapshots[0];
+    slot.* = .{ .client = &client, .token = token, .identity = true };
+    Client.identityReply(slot, &connection, message);
+    try std.testing.expectEqual(recovery.initial_ms, entry.identity_retry.delay_ms);
+    try std.testing.expectEqual(@as(u64, 1), entry.identity_revision);
+    try std.testing.expect(entry.snapshot_retry.delay_ms > recovery.initial_ms);
+    slot.* = .{ .client = &client, .token = token };
+    Client.snapshotReply(slot, &connection, message);
+    try std.testing.expectEqual(recovery.initial_ms, entry.snapshot_retry.delay_ms);
+    try std.testing.expectEqual(@as(u64, 1), entry.revision);
 }
