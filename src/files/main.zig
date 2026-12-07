@@ -229,6 +229,7 @@ pub const Setup = struct {
 pub const Launch = struct {
     dir: []const u8,
     selected_file: ?[]const u8 = null,
+    selected_files: []const []const u8 = &.{},
     chooser: ?@import("chooser.zig").Options = null,
     torrent_source: ?[]const u8 = null,
     /// A download to show as a folder (the shell panel's "Choose files…").
@@ -251,7 +252,7 @@ const service_grace_ms = 10_000;
 /// `service_only` (`rediwm-files --service`): serve the endpoint for
 /// another RediWM component's jobs without opening a window; nothing
 /// happens if a process already serves this display.
-pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]const u8, chooser: ?@import("chooser.zig").Options, torrent_source: ?[]const u8, service_only: bool) !void {
+pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]const u8, selected_files: []const []const u8, chooser: ?@import("chooser.zig").Options, torrent_source: ?[]const u8, service_only: bool) !void {
     platform.process.ignoreBrokenPipes();
     // This thread runs the event loop for every window (plan §1).
     @import("io_thread_guard.zig").markCurrent(.ui);
@@ -266,6 +267,7 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         const launch: ?@import("io_endpoint_wire.zig").OpenWindow = if (service_only) null else .{
             .path = target_dir,
             .select = selected_file,
+            .select_many = if (selected_files.len > 0) selected_files else null,
             .activation_token = init.minimal.environ.getPosix("XDG_ACTIVATION_TOKEN"),
             .torrent = torrent_source,
         };
@@ -412,6 +414,7 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     if (!service_only) try windows.append(a, try Client.create(display, setup, .{
         .dir = target_dir,
         .selected_file = selected_file,
+        .selected_files = selected_files,
         .chooser = chooser,
         .torrent_source = torrent_source,
     }, &service));
@@ -697,6 +700,7 @@ fn openRequested(endpoint: ?*io_endpoint.Endpoint, windows: *std.ArrayList(*Clie
         const created = Client.create(display, setup, .{
             .dir = request.dir,
             .selected_file = request.select,
+            .selected_files = if (request.select_many) |paths| paths else &.{},
             .torrent_id = torrent_id,
             .torrent_source = request.torrent,
         }, service) catch |err| {
