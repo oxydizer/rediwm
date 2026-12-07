@@ -47,8 +47,7 @@ pub const Editor = struct {
     pub fn begin(self: *Editor, name: []const u8, whole_name: bool) !void {
         const owned = try a.dupe(u8, name);
         self.deinit();
-        const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse name.len;
-        const end = if (!whole_name and dot > 0) dot else name.len;
+        const end = if (whole_name) name.len else @import("ui").filename_selection.stemLength(name);
         self.field.kind.text_input.value = owned;
         self.field.kind.text_input.cursor_pos = end;
         self.field.kind.text_input.selection_anchor = 0;
@@ -166,7 +165,7 @@ test "rename selects a file stem, but whole dotfiles and folder names" {
         .{ .name = "Project Brief.pdf", .folder = false, .selected = "Project Brief" },
         .{ .name = ".config", .folder = false, .selected = ".config" },
         .{ .name = "Folder.name", .folder = true, .selected = "Folder.name" },
-        .{ .name = "archive.tar.gz", .folder = false, .selected = "archive.tar" },
+        .{ .name = "archive.tar.gz", .folder = false, .selected = "archive" },
     }) |case| {
         try editor.begin(case.name, case.folder);
         try std.testing.expectEqualStrings(case.selected, editor.field.kind.text_input.selectedText());
