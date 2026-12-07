@@ -55,8 +55,16 @@ void projection_beam() {
     float hot;
     if (ribbon.y <= 1.001) {
         float u = clamp(ribbon.x, 0., 1.), v = clamp(ribbon.y, 0., 1.);
+        // Signed distance to the nearer edge: rows reach a little past both
+        // edges, where it goes negative and fades by pixel coverage, and the
+        // edge rays keep a pixel footprint.
+        float edge = min(ribbon.x, 1. - ribbon.x);
+#if defined(GL_OES_standard_derivatives) || defined(VULKAN)
+        float coverage = clamp(.5 + edge / max(fwidth(ribbon.x), 1e-5), 0., 1.);
+#else
+        float coverage = step(0., edge);
+#endif
         float near = 1. - v;
-        float edge = min(u, 1. - u);
         // Strongest at the emitter, still there at the surface.
         float falloff = .18 + .82 * near * near;
         // Fine rays along each curtain's two corner edges, and a few inside it.
@@ -64,7 +72,7 @@ void projection_beam() {
         float fine = 0.;
         for (int k = 1; k < 5; k++) {
             float at = float(k) / 5. + .025 * sin(float(k) * 2.1 + drift);
-            fine += ridge(u - at, .0045 + .004 * v);
+            fine += filament(u - at, .0045 + .004 * v);
         }
         fine *= .22 * falloff;
         // Softly drifting smoke, denser near the emitter: the sample point
@@ -74,10 +82,10 @@ void projection_beam() {
         float haze = bcolor.a * clamp(smoke * 1.35 - .32, 0., 1.) * (.30 + .70 * near);
         // A thin hot line on the aperture and glints where the rays meet the corners.
         float aperture = ridge(v, .035);
-        float glint = ridge(1. - v, .03) * ridge(edge, .035);
+        float glint = ridge(1. - v, .03) * ridge(max(edge, 0.), .035);
         float sheen = sheen_on * .16 * ridge(fract(u * .6 + v * .9 - drift * .3183099) - .5, .05) * falloff;
         hot = clamp(rays + .8 * aperture + glint, 0., 1.);
-        a = color.a * (.055 * falloff + .55 * rays + fine + .45 * aperture + .55 * glint + sheen) + .22 * haze;
+        a = (color.a * (.055 * falloff + .55 * rays + fine + .45 * aperture + .55 * glint + sheen) + .22 * haze) * coverage;
     } else {
         float s = ribbon.x, t = clamp(ribbon.y - 2., 0., 1.);
         // A bright thin perimeter with a soft outward glow.

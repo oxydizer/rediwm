@@ -173,6 +173,8 @@ pub const Popup = struct {
         const feedback = widgets.scroll_container.stepBars(&self.tree.root, now_ms);
         if (self.dirty or revision != ui.layout.paint_revision) self.render();
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
+        // Glass first: the beam then goes between it and the panel.
+        popup_style.configureGlass(&self.effect, self.output.server.glass_engine, self.buffer_node, self.placement.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
         var moving = false;
         if (self.projector.on()) {
             if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
@@ -181,7 +183,6 @@ pub const Popup = struct {
             panel_present.applySlide(self.buffer_node, self.placement.box, self.slide.value(now_ms), self.placement.slideAway());
             moving = !self.slide.settled(now_ms);
         }
-        popup_style.configureGlass(&self.effect, self.output.server.glass_engine, self.buffer_node, self.placement.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
         return !anim.clockOverridden() and (moving or feedback.pending());
     }
 

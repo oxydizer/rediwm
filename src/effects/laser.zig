@@ -196,8 +196,9 @@ pub fn coreColor(rgb: [3]f32) [3]f32 {
 
 /// The beam from `ap` to `rect`: four curtains (one per side of the surface,
 /// each fed by the aperture end nearer to it) and a rim around the surface.
-/// Curtain vertices carry (u across + 2 * the row's length, v along the beam:
-/// 0 aperture, 1 surface);
+/// Curtain vertices carry (u + 1 + 4 * the row's length, v along the beam:
+/// 0 aperture, 1 surface), u running 0 to 1 across the curtain and a little
+/// past both edges, where the shader fades it out (antialiasing);
 /// rim vertices (s around the perimeter, 2 + t outward). Every vertex is
 /// clipped to the inward side of the emitting line. Null when nothing shows.
 pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometry {
@@ -220,23 +221,39 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
     // Each corner is fed by the aperture end on its side of the beam's axis.
     var feed: [4]Point = undefined;
     for (corners, 0..) |corner, i| feed[i] = if (nearA(ap, corner)) ap.a else ap.b;
+    const axis = edgeDirection(ap);
+    const center: Point = .{ rect.x + rect.w / 2, rect.y + rect.h / 2 };
     for (0..4) |side| {
         const i = side;
         const j = (side + 1) % 4;
+        // A side fed by one aperture end that lies within the surface's span
+        // is a sliver behind the surface on the front curtain's edge: skip it.
+        const across = @abs(dot(corners[j], axis) - dot(corners[i], axis)) < 0.5;
+        if (across and std.meta.eql(feed[i], feed[j])) {
+            const along = dot(feed[i], axis) - dot(corners[i], axis);
+            if (along * (dot(center, axis) - dot(corners[i], axis)) >= 0) continue;
+        }
         if (m.count > 0) {
             // Degenerate joins between strips.
             push(m, ap, m.vertices[m.count - 1][0..2].*, m.vertices[m.count - 1][2..4].*);
-            push(m, ap, feed[i], .{ 0, 0 });
+            push(m, ap, feed[i], .{ 1, 0 });
         }
         for (0..curtain_rows + 1) |row| {
             const v: f32 = @as(f32, @floatFromInt(row)) / curtain_rows;
-            const left = lerp2(feed[i], corners[i], v);
-            const right = lerp2(feed[j], corners[j], v);
-            // The row's length rides along in u (`ribbon.vert.glsl` mode 5)
-            // so the shader interpolates u straight across the trapezoid.
-            const length = 2 * @floor(@max(1, std.math.hypot(right[0] - left[0], right[1] - left[1])));
-            push(m, ap, left, .{ length, v });
-            push(m, ap, right, .{ 1 + length, v });
+            const row_left = lerp2(feed[i], corners[i], v);
+            const row_right = lerp2(feed[j], corners[j], v);
+            // Each row reaches `aa_margin` past both edges, so the edges
+            // are faded by coverage instead of cut by the rasterizer.
+            const span = std.math.hypot(row_right[0] - row_left[0], row_right[1] - row_left[1]);
+            const dir: Point = if (span > 0.001) .{ (row_right[0] - row_left[0]) / span, (row_right[1] - row_left[1]) / span } else edgeDirection(ap);
+            const left: Point = .{ row_left[0] - dir[0] * aa_margin, row_left[1] - dir[1] * aa_margin };
+            const right: Point = .{ row_right[0] + dir[0] * aa_margin, row_right[1] + dir[1] * aa_margin };
+            const outside = aa_margin / @max(span, aa_margin);
+            // The row's length rides along (`ribbon.vert.glsl` mode 5) so
+            // the shader interpolates u straight across the trapezoid.
+            const length = 4 * @floor(@max(1, span + 2 * aa_margin));
+            push(m, ap, left, .{ length + 1 - outside, v });
+            push(m, ap, right, .{ length + 2 + outside, v });
         }
     }
     // The rim: a mitred band just outside the surface, closing on its start.
@@ -254,12 +271,27 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
     return g;
 }
 
+/// How far curtains reach past their edges to be antialiased, logical px.
+pub const aa_margin: f32 = 1.5;
+
+/// Along the emitting line, a to b.
+fn edgeDirection(ap: Aperture) Point {
+    const dx = ap.b[0] - ap.a[0];
+    const dy = ap.b[1] - ap.a[1];
+    const len = @max(0.001, std.math.hypot(dx, dy));
+    return .{ dx / len, dy / len };
+}
+
 fn nearA(ap: Aperture, p: Point) bool {
     // Project onto the aperture's direction; the midpoint splits it.
     const dx = ap.b[0] - ap.a[0];
     const dy = ap.b[1] - ap.a[1];
     const mid: Point = .{ (ap.a[0] + ap.b[0]) / 2, (ap.a[1] + ap.b[1]) / 2 };
     return (p[0] - mid[0]) * dx + (p[1] - mid[1]) * dy < 0;
+}
+
+fn dot(a: Point, b: Point) f32 {
+    return a[0] * b[0] + a[1] * b[1];
 }
 
 fn lerp2(a: Point, b: Point, t: f32) Point {

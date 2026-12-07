@@ -81,7 +81,7 @@ test "beam stays on the inward side of the emitter and within the mesh budget" {
         for ([_]f32{ 0.01, 0.3, 1 }) |p| {
             const g = laser.beam(ap, laser.rectAt(ap, final, laser.ease(p)), look, p) orelse return error.NoBeam;
             try expect(g.mesh.count <= g.mesh.vertices.len);
-            try expect(g.mesh.count >= 60);
+            try expect(g.mesh.count >= 40);
             try expectEqual(laser.beam_mode, g.mesh.edge);
             for (g.mesh.vertices[0..g.mesh.count]) |v| {
                 const world: laser.Point = .{
@@ -105,9 +105,9 @@ test "beam rays track the transformed corners" {
     const fy: f32 = @floatFromInt(g.y);
     const fw: f32 = @floatFromInt(g.width);
     const fh: f32 = @floatFromInt(g.height);
-    try expectApprox(@as(f32, 30), fx + g.mesh.vertices[row][0] * fw, 0.01);
+    try expectApprox(30 - laser.aa_margin, fx + g.mesh.vertices[row][0] * fw, 0.01);
     try expectApprox(@as(f32, 400), fy + g.mesh.vertices[row][1] * fh, 0.01);
-    try expectApprox(@as(f32, 330), fx + g.mesh.vertices[row + 1][0] * fw, 0.01);
+    try expectApprox(330 + laser.aa_margin, fx + g.mesh.vertices[row + 1][0] * fw, 0.01);
     try expectEqual(@as(f32, 1), g.mesh.vertices[row][3]);
 }
 
@@ -181,4 +181,14 @@ test "popups lift off the trigger only where there is room" {
     try expectEqual(@as(f32, 10), laser.lift(at_margin, .bottom, out).y);
     const below: laser.Rect = .{ .x = 900, .y = 60, .w = 368, .h = 460 };
     try expectApprox(@as(f32, 100), laser.lift(below, .top, out).y, 0.001);
+}
+
+test "side curtains show only when the aperture is beside the surface" {
+    const look: laser.Look = .{ .color = .{ 1, 1, 1 } };
+    const ap = laser.aperture(trigger, .bottom);
+    // Trigger under the surface: both sides are slivers behind it.
+    const over = laser.beam(ap, .{ .x = 20, .y = 500, .w = 368, .h = 460 }, look, 1).?;
+    // Trigger right of the surface: its right side becomes a visible curtain.
+    const beside = laser.beam(ap, .{ .x = -400, .y = 500, .w = 368, .h = 460 }, look, 1).?;
+    try expect(beside.mesh.count > over.mesh.count);
 }

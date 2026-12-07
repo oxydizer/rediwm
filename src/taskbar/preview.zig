@@ -226,8 +226,8 @@ pub fn tick(output: *Output, now_ms: i64) bool {
     } else return self.destroyAnimating();
     self.projector.active = isFocused(server, window);
     self.paintFrame();
-    const moving = self.projector.present(self.frame, self.final, now_ms);
     popup_style.configureGlass(&self.glass_effect, server.glass_engine, self.frame, 1, self.surface());
+    const moving = self.projector.present(self.frame, self.final, now_ms);
     self.placeContent();
     if (self.closing and !moving) {
         self.destroy();

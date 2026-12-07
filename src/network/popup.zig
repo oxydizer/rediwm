@@ -148,8 +148,8 @@ pub const Popup = struct {
     }
     pub fn tick(self: *Popup, now: i64) bool {
         _ = self.slide.sampleChanged(now, anim.quantum_alpha);
-        const moving = self.placePanel(now);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
+        const moving = self.placePanel(now);
         if (self.caret.placed) |*placed| placed.origin_y = @floatFromInt(self.buffer_node.node.y);
         const active = self.caret.frame(now);
         self.paintSonar(now);
@@ -656,8 +656,8 @@ pub const Popup = struct {
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(w, h);
         if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
-        _ = self.placePanel(anim.nowMs());
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, surface);
+        _ = self.placePanel(anim.nowMs());
         self.sonar_step = -1;
         self.paintSonar(anim.nowMs());
         if (self.caret.placed) |*placed| {

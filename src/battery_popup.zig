@@ -52,8 +52,8 @@ pub const Popup = struct {
 
     pub fn tick(self: *Popup, now_ms: i64) bool {
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
-        const moving = self.place(now_ms);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
+        const moving = self.place(now_ms);
         return moving;
     }
 
@@ -180,8 +180,8 @@ pub const Popup = struct {
         self.buffer_node.setDestSize(width, height);
         self.panel_box = .{ .x = left, .y = self.output.taskbarPopupY(height, 12), .width = width, .height = height };
         if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
-        _ = self.place(anim.nowMs());
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, surface);
+        _ = self.place(anim.nowMs());
         self.output.wlr_output.scheduleFrame();
     }
 };

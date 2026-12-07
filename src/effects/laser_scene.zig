@@ -187,7 +187,8 @@ pub const Projector = struct {
             break :created created;
         };
         // Right below the surface: above its glass, so the drifting smoke
-        // never re-blurs the backdrop, and above everything else behind it.
+        // never re-blurs the backdrop. Callers attach the glass first; a
+        // beam that started below it would stay in a kept blur.
         beam.node.placeBelow(&node.node);
         mesh_scene.present(beam, &g);
         self.drawn = .{ .rect = rect, .progress = p, .look = look };
