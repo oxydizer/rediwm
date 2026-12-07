@@ -1420,14 +1420,31 @@ test "owner discovery requests complete through event loop transport" {
 
     try client.queueOwner(player_prefix ++ "timeout");
     client.pump();
-    for (0..2) |attempt| {
+    for (0..3) |attempt| {
         try std.testing.expectEqual(@as(usize, 1), connection.pending.items.len);
         try std.testing.expectEqual(attempt != 0, client.pending_owners[0].retried);
         connection.pending.items[0].deadline = 0;
         _ = dbus.Connection.onTimer(&connection);
+        try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
+        const owner_slot = &client.pending_owners[0];
+        try std.testing.expect(owner_slot.queued);
+        try std.testing.expect(owner_slot.retry.deadline != null);
+        client.pump();
+        try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
+        if (attempt != 2) {
+            try std.testing.expect(owner_slot.retry.promote(owner_slot.retry.deadline.?));
+            client.pump();
+        }
     }
-    try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
+    client.invalidateOwner(player_prefix ++ "timeout");
     try std.testing.expect(client.pending_owners[0].client == null);
+
+    // Both refresh classes retained independent demand after timeout.
+    const recovered = &client.registry.entries[0];
+    try std.testing.expect(recovered.snapshot_retry.deadline != null);
+    try std.testing.expect(recovered.identity_retry.deadline != null);
+    recovered.snapshot_retry.reset();
+    recovered.identity_retry.reset();
 
     // Occupied slots may belong to departed owners. A current owner must
     // retain its snapshot demand until one of those callbacks completes.
