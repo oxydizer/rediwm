@@ -556,6 +556,7 @@ pub const Dispatcher = struct {
 
     pub const pointerMotion = input_pointer.pointerMotion;
     pub const pointerButtonDown = input_pointer.pointerButtonDown;
+    pub const pointerButtonDownWithMods = input_pointer.pointerButtonDownWithMods;
     pub const pressInText = input_pointer.pressInText;
     pub const pointerButtonUp = input_pointer.pointerButtonUp;
     pub const scrollWheel = input_pointer.scrollWheel;
