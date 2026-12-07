@@ -87,7 +87,12 @@ pub fn build(menu: *StartMenu) void {
     menu.visible_icon_ids = a.alloc(?u64, @max(results.len, menu.list.len)) catch return;
     @memset(menu.visible_icon_ids, null);
 
-    menu.root = view.build(a, spec, panel.menuPalette()) catch return;
+    var palette = panel.menuPalette();
+    // Projected out of the start button, the panel takes the projection's
+    // one background opacity, as popups do, so the beam shows through.
+    if (menu.mode == .start and @import("../effects/laser_scene.zig").enabled(menu.server, .start))
+        palette.start_menu_bg[3] = @import("../effects/laser_scene.zig").surfaceAlpha(menu.server);
+    menu.root = view.build(a, spec, palette) catch return;
     // Hover buttons outlive a rebuild (a pin click rebuilds under the pointer).
     if (menu.hover_item) |index| {
         if (findItem(&menu.root, index)) |item| view.revealActions(item, actionsFor(menu, index), callbacks(menu));

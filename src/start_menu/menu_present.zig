@@ -88,6 +88,10 @@ pub fn relayout(menu: *StartMenu) void {
         .width = @intFromFloat(target_width),
         .height = @intFromFloat(target_height),
     };
+    // Projected, Start stands on the same base as the taskbar popups.
+    if (menu.mode == .start and @import("../effects/laser_scene.zig").enabled(menu.server, .start)) {
+        if (Output.fromWlr(menu.wlr_output)) |output| menu.panel_box.y = output.taskbarPopupY(menu.panel_box.height, @import("../effects/laser.zig").popup_base_gap);
+    }
     if (menu.mode == .launcher) {
         menu.panel_box.x = output_box.x + @divTrunc(output_box.width - menu.panel_box.width, 2);
         menu.panel_box.y = output_box.y + @divTrunc(output_box.height - menu.panel_box.height, 2);

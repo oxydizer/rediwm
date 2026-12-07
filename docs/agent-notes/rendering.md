@@ -359,7 +359,11 @@ chrome, capture, or retained panel painting. General rules remain in
   runs back into the trigger, then the hub destroys it; `outputGone` and
   shutdown finish those at once. With projection on, `popup_style` draws the
   whole box as panel at `projection_surface_opacity` (no tail) and the
-  popup's glass uses `projection_blur` (`glass.Effect.setSigma`).
+  popup's glass uses `projection_blur` (`glass.Effect.setSigma`). Start (start
+  mode) takes the same background opacity and stands on the popups' base
+  (`taskbarPopupY` with `laser.popup_base_gap`), as do window previews.
+  Attach a surface's glass before its beam is placed: a beam created first
+  stays inside the glass's kept blur.
 * **Scene nodes are ours** (`node.zig`/`node.c`, wlr_scene's method names). A
   buffer or rect node keeps its pixels in a hidden wlr_scene *carrier* that the
   output pass reads; every setter keeps the two in step, and every change asks

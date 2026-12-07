@@ -52,6 +52,11 @@ pub fn enabled(server: *const Server, kind: Kind) bool {
 /// keep their theme's own look.
 pub fn popupSurfaceAlpha(server: *const Server) ?f32 {
     if (!enabled(server, .popup)) return null;
+    return surfaceAlpha(server);
+}
+
+/// Background opacity of any projected surface.
+pub fn surfaceAlpha(server: *const Server) f32 {
     return std.math.clamp(server.config.compositor.projection_surface_opacity, 0.55, 0.92);
 }
 
@@ -139,16 +144,9 @@ pub const Projector = struct {
 
     /// Place `node` for this frame, growing from the aperture to `final`, and
     /// the beam behind it. True while it still moves.
-    pub fn present(self: *Projector, node: *sn.Buffer, placed: wlr.Box, now_ms: i64) bool {
+    pub fn present(self: *Projector, node: *sn.Buffer, final: wlr.Box, now_ms: i64) bool {
         const ap = self.aperture orelse return false;
         const p = self.motion.progress(now_ms);
-        // Popups and Start keep their own placement, lifted off the trigger
-        // where there is room so the beam shows; previews bring their gap.
-        const final = if (self.kind == .preview) placed else blk: {
-            const output = self.output orelse break :blk placed;
-            const lifted = laser.snap(laser.lift(rectOf(placed), ap.edge, rectOf(output.cached_box)));
-            break :blk wlr.Box{ .x = lifted[0], .y = lifted[1], .width = placed.width, .height = placed.height };
-        };
         self.final = final;
         const rect = laser.rectAt(ap, rectOf(final), p);
         const box = if (p >= 1) [4]i32{ final.x, final.y, final.width, final.height } else laser.snap(rect);

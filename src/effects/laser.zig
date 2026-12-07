@@ -113,23 +113,10 @@ pub fn snap(rect: Rect) [4]i32 {
     return .{ x0, y0, @max(1, x1 - x0), @max(1, y1 - y0) };
 }
 
-/// Extra distance a projected popup keeps from its trigger, at the 1080p
-/// reference, so the beam shows between them; less where there is no room.
-pub const popup_gap: f32 = 40;
-
-/// `final` moved away from the emitting edge by up to `popup_gap` (scaled to
-/// the output), without leaving `bounds` minus `edge_margin`.
-pub fn lift(final: Rect, edge: Edge, bounds: Rect) Rect {
-    const gap = popup_gap * bounds.h / reference_height;
-    var r = final;
-    switch (edge) {
-        .bottom => r.y -= std.math.clamp(final.y - (bounds.y + edge_margin), 0, gap),
-        .top => r.y += std.math.clamp(bounds.y + bounds.h - edge_margin - (final.y + final.h), 0, gap),
-        .right => r.x -= std.math.clamp(final.x - (bounds.x + edge_margin), 0, gap),
-        .left => r.x += std.math.clamp(bounds.x + bounds.w - edge_margin - (final.x + final.w), 0, gap),
-    }
-    return r;
-}
+/// The gap between the taskbar and the base of a projected surface, as the
+/// taskbar popups keep (`Output.taskbarPopupY`): Start and previews stand
+/// on the same line.
+pub const popup_base_gap: i32 = 12;
 
 /// A point on the animated surface mapped back into its natural (settled)
 /// local coordinates, so input agrees with what is drawn mid-animation.

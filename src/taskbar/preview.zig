@@ -145,7 +145,10 @@ fn layout(self: *Preview, trigger: wlr.Box) bool {
         laser_scene.rectOf(output.usableBox()),
         laser_scene.rectOf(output.cached_box),
     ) orelse return false;
-    const box = laser.snap(rect);
+    var box = laser.snap(rect);
+    // On the popups' base line, whatever the preset's gap.
+    if (laser_scene.edgeFor(self.server) == .bottom or laser_scene.edgeFor(self.server) == .top)
+        box[1] = output.taskbarPopupY(box[3], laser.popup_base_gap);
     if (box[2] < 2 * @as(i32, @intFromFloat(pad)) + 8 or box[3] < 2 * @as(i32, @intFromFloat(pad)) + 8) return false;
     self.final = .{ .x = box[0], .y = box[1], .width = box[2], .height = box[3] };
     return true;

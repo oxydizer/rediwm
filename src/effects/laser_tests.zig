@@ -170,19 +170,6 @@ test "snap rounds edges and is never empty" {
     try expectEqual([4]i32{ 10, 20, 31, 1 }, laser.snap(.{ .x = 10.4, .y = 19.6, .w = 30.7, .h = 0.2 }));
 }
 
-test "popups lift off the trigger only where there is room" {
-    const out: laser.Rect = .{ .x = 0, .y = 0, .w = 1920, .h = 1080 };
-    const popup: laser.Rect = .{ .x = 900, .y = 500, .w = 368, .h = 460 };
-    try expectApprox(@as(f32, 460), laser.lift(popup, .bottom, out).y, 0.001);
-    // A tall popup near the top keeps the margin and gives up the gap.
-    const tall: laser.Rect = .{ .x = 900, .y = 30, .w = 368, .h = 980 };
-    try expectApprox(@as(f32, 16), laser.lift(tall, .bottom, out).y, 0.001);
-    const at_margin: laser.Rect = .{ .x = 900, .y = 10, .w = 368, .h = 980 };
-    try expectEqual(@as(f32, 10), laser.lift(at_margin, .bottom, out).y);
-    const below: laser.Rect = .{ .x = 900, .y = 60, .w = 368, .h = 460 };
-    try expectApprox(@as(f32, 100), laser.lift(below, .top, out).y, 0.001);
-}
-
 test "side curtains show only when the aperture is beside the surface" {
     const look: laser.Look = .{ .color = .{ 1, 1, 1 } };
     const ap = laser.aperture(trigger, .bottom);
