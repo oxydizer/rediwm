@@ -58,11 +58,22 @@ test "QA A11 independent recursive cross-device driver" {
                     leaf_conflict = true;
                     leaf_operation = conflict.operation_id;
                     std.debug.print("QA_A11 leaf_conflict=1\n", .{});
-                    // The parent independently observes both operands before
-                    // authorizing a response. EOF fails closed.
-                    var permission: [1]u8 = undefined;
-                    if (c.read(0, &permission, 1) != 1 or permission[0] != 'Y')
-                        return error.QaA11CheckpointRejected;
+                    // Private parent-owned checkpoint channel, outside fixture roots.
+                    const permission_path = c.getenv("REDIWM_QA_A11_PERMISSION") orelse return error.QaA11MissingPermissionPath;
+                    var permitted = false;
+                    for (0..6000) |_| {
+                        const fd = c.open(permission_path, c.O_RDONLY | c.O_NOFOLLOW | c.O_CLOEXEC | c.O_NONBLOCK, @as(c_uint, 0));
+                        if (fd >= 0) {
+                            var permission: [1]u8 = undefined;
+                            const count = c.read(fd, &permission, 1);
+                            _ = c.close(fd);
+                            if (count != 1 or permission[0] != 'Y') return error.QaA11CheckpointRejected;
+                            permitted = true;
+                            break;
+                        }
+                        _ = c.usleep(10000);
+                    }
+                    if (!permitted) return error.QaA11CheckpointTimeout;
                     if (std.mem.eql(u8, action, "skip")) {
                         try manager.skipConflict(conflict.id);
                     } else if (std.mem.eql(u8, action, "cancel")) {
