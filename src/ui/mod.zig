@@ -7,6 +7,7 @@ pub const paint = @import("paint.zig");
 pub const window_chrome = @import("window_chrome.zig");
 pub const theme = @import("theme.zig");
 pub const border_glow = @import("border_glow");
+pub const filename_selection = @import("filename_selection.zig");
 pub const input = @import("input.zig");
 pub const button_interaction = @import("button_interaction.zig");
 pub const interaction_surface = @import("interaction_surface.zig");
