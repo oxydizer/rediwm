@@ -1057,3 +1057,36 @@ Master 4bc8c28d Manager.completeWork:3510–3568 treats completed copy as full p
 ### Stage 1A refresh — native Trash experimental staging
 
 Inspected exact 7757f9f026ff075ba1a813e02b511b7414d32e0d trash_stage.c and safe_fs.h, not assumed current feature head. Experimental helper explicitly not production Empty Trash caller. Borrowed source/staging fds, distinct directory identity, same mount, staging uid/mode0700, cancellation before acquisition, expected identity check then atomic destination-excluding rename. Sets staged=1 immediately after successful rename, verifies staged identity then recursive remove; removed count retained on partial failure. Improvements: explicit ownership transition and partial effect count; metadata deliberately outside helper. Limitations: private mode and caller serialization do not establish exclusion of hostile same-UID writers; source check/rename gap can capture unauthorized replacement, post-check detects only after mutation. No qualified durable intent or recovery owner shown; staged flag is effect evidence, not authority to delete current staging name. Runtime identity not persistent per header. Preserve experimental isolation precondition, do not migrate into production until enforceable authorization and recovery contracts hold. LS-0010 confirms A11 compatibility, QA-0010 accepts fixture; MOD ownership response pending, independent audit continues. No production changes or runtime qualification.
+
+
+### Stage 1A closure matrix — 2026-12-07
+
+Source baseline 4bc8c28d; feature observations retain their individual revisions above. All rows remain open for qualification. E1 denotes source evidence, not reproduced failure. Interim restrictions below are candidates, not authorization to deploy blanket restrictions. QA owns independent evidence; FS owns shared primitives; consumer owners own narrow mitigations. A11 implementation transferred to MOD by owner approval (FS-0018, MOD-0006).
+
+| Finding | Evidence and remaining exposure | Closure requirement |
+| --- | --- | --- |
+| A01 | E1 staging cleanup uses retained paths | Original creation authority through cleanup, guarded removal; QA V1 history |
+| A02 | E1 cleanup ownership lost on failure, creation rollback and shutdown paths | Reserve recovery before effects; retain unresolved ownership through failure/restart; QA V6 |
+| A03 | E1 Trash restore reacquires payload and metadata by name | Original payload/metadata authority, destination publication and guarded parent rollback; QA V4 |
+| A04 | E1 selected Trash deletion and Empty Trash; Linux native improvement not conditional removal | Explicit membership, guarded payload/metadata removal and cache reconciliation; QA V4 |
+| A05 | E1 Replace approval retains path/kind rather than incarnation | Bind approval to acquired collision object; reject changed or unguardable replacement; QA V2 |
+| A06 | E1 Merge approval not bound to original directory | Bind directory authority and descendant acquisition/publication; QA V2 |
+| A07 | E1 absolute rename override accepted; external reachability unresolved | Trace registered callers; enforce sibling component or explicit relocation authority; QA V5 |
+| A08 | E1 FreeBSD generic rename fallback weaker than atomic exclusion | Native backend evidence, strict capability selection, no silent fallback; QA V8 |
+| A09 | E1 permanent deletion path batches and ambiguous partial outcomes | Original membership and guarded deletion, accurate partial outcomes; QA V3 |
+| A10 | E1 detach check/unlink gap despite source evidence | Preserve existing checks; qualify source conditional mutation and destination continuity; QA V7 |
+| A11 | E1 destructive copy dependency can consume metadata-only success | MOD patch qualification and independent cross-device fixture; no general continuity claim |
+
+Closure is per reachable operation/backend/threat contract, not per source file. Record current SHA, caller reachability, original authority, effect boundary, mitigation, independent positive/negative evidence and remaining restriction for each row. Source-level mitigation does not establish E4. Unavailable native capabilities are not PASS. No row is closed by this matrix.
+
+### Destination authorization continuity — LS-0013 through LS-0018
+
+An authenticated transfer session establishes provenance of a decision, not authority over a subsequently resolved filesystem object. Source and destination evidence remain distinct. A selected destination directory is an original authorization operand, not merely a canonical path or a worker-time directory identity.
+
+Retain original destination evidence through request admission, canonicalization, planning, worker dispatch, collision resolution, descendant creation, publication and any dependent source detach. Resolve each component with the required containment and mount policy before protected access. A symlink target requires explicit applicable authority; do not follow a replacement symlink merely to compare its target with an earlier stamp. Canonicalization is not a safe authorization primitive. Pre/post checks can reject sequential substitutions but cannot prove absence of unauthorized intermediate access.
+
+An acquired directory descriptor pins an object, not its current namespace location. Ancestor relocation may invalidate namespace-scoped authority even when device/inode/type remain equal. The consumer must specify whether object-bound relocation is permitted; destructive destination publication defaults to requiring the applicable original namespace authority. Missing evidence must prevent the protected effect, not merely suppress its success report. Preserve partial owned output and recovery obligations without deleting a replacement.
+
+Private Wayland transfer protocol and service-owned evidence can bind endpoint/session/decision provenance; they do not substitute for filesystem acquisition, incarnation, containment or guarded mutation. FS defines the evidence contract; LS owns transport and consumer policy. QA independently observes protected access as well as mutation, including replacement symlink, ancestor relocation, mount alias, stale session, ordinary positive transfer and late publication failure. No production adapter or protocol implementation authorized by this addendum.
+
+Next: verify initial planner graph for architectural completeness (no A11 branch edits), native capability matrix and measured resource baseline. FreeBSD probe delivery HEAD 6756e8c5 is source-reviewed only; await native observations without blocking independent architecture work.
