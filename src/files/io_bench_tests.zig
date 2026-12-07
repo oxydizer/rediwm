@@ -39,6 +39,7 @@
 //!   other jobs are done, so a stalled job's `waiting_for` (reported after
 //!   30 s) shows in its line.
 const std = @import("std");
+const resources = @import("io_bench_resources.zig");
 const c = @import("c_gfx");
 const io_coordinator = @import("io_coordinator.zig");
 const io_service = @import("io_service.zig");
@@ -336,6 +337,8 @@ test "files io responsiveness benchmark" {
         try submitJob(job, windows[job.window], &destinations, &fixture, stall_path);
     }
 
+    var resource_samples: resources.Samples = .{};
+    var next_resource_ns = started;
     var stats: Stats = .{};
     defer stats.deinit();
     var probe_sent_ns: ?u64 = null;
@@ -358,6 +361,10 @@ test "files io responsiveness benchmark" {
             if (job.tag == 5 and job.submitted_ns == 0) try submitJob(job, windows[job.window], &destinations, &fixture, stall_path);
         };
 
+        if (nowNs() >= next_resource_ns) {
+            resource_samples.sample();
+            next_resource_ns = nowNs() + 100 * std.time.ns_per_ms;
+        }
         _ = support.waitReadable(service.updateWakeFd(), frame_ms);
         const begin = nowNs();
         _ = service.drainUpdateWake();
@@ -418,6 +425,8 @@ test "files io responsiveness benchmark" {
     }
     if (probe_sent_ns != null) unanswered_probes = 1;
 
+    resource_samples.sample();
+    resource_samples.report("io");
     // Report.
     std.mem.sort(u64, stats.iteration_ns.items, {}, std.sort.asc(u64));
     std.mem.sort(u64, stats.probe_ms.items, {}, std.sort.asc(u64));
