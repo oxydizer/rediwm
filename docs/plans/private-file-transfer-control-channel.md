@@ -1,6 +1,6 @@
 # Protected transfer control channel decision
 
-Review draft for MOD-0010 and LS-0021. This compares transport choices for the [protected Files admission proposal](private-file-transfer-service-admission.md). The earlier service-local commit transition describes the shared atomic candidate. The preferred candidate below places the commit decision on the compositor event loop and gives the Files service a pre-reserved admission. Both require review before protected transfers can be enabled.
+Review draft for MOD-0029 and LS-0021. The [protected Files admission proposal](private-file-transfer-service-admission.md) uses the serialized compositor decision and service reservation described here. Production integration requires review. The earlier shared atomic decision model is superseded.
 
 ## Capability and data ownership
 
@@ -44,7 +44,13 @@ A malformed or truncated record ends processing after the ordered prefix of comp
 
 Use one unnamed, connected Unix `SOCK_SEQPACKET` socketpair between the compositor and the managed Files service. The compositor creates both descriptors with close-on-exec and nonblocking mode before publishing either. Its managed launcher passes exactly one peer to the designated service binary, closes its own copy of that peer, and keeps the other descriptor out of all child launches. The service adopts the inherited descriptor rather than connecting through a pathname. Neither this channel nor its bootstrap can be issued through the normal Files socket, a Wayland request, a PID or app ID claim, or the launch environment of an arbitrary application. Descriptor possession on this privately provisioned route authenticates the peer. Bootstrap messages identify the connection lifetime and protocol version. They do not grant authority to a connection that was never provisioned.
 
-The compositor chooses a fresh, nonzero 128-bit epoch for each pair and sends `hello`. The service enforces the expected version and unused channel state before echoing the epoch in `hello_ack`. Both sides reject additional bootstrap records once established. Never reopen the old endpoint, attach a new service to its epoch, or replay queued application records after a restart. Use the connection only after bootstrap completes and an origin and evidence interface has been provisioned. If an ordinary Files instance already owns the display service, protected transfer stays unavailable until an approved service-lifecycle path exists. A bootstrap timeout closes the pair. Keep Files admission and protected external export disabled during design and native probe work.
+The compositor initializes a nonzero 96-bit incarnation nonce from the OS CSPRNG once per process startup, away from either UI event loop. A 32-bit counter starts at one and advances for every new pair, including failed spawns. Encode the nonce followed by the big-endian counter as the 128-bit epoch. Counter exhaustion disables provisioning for that incarnation. Unavailable entropy disables provisioning. No child inherits the authority to issue epochs, and a restarted compositor obtains a new nonce. This gives strict non-reuse within each incarnation. Across restarts the nonce supplies probabilistic uniqueness, while descriptor confinement independently prevents an old pair or buffered record from reaching the new connection. [Linux getentropy(3)](https://man7.org/linux/man-pages/man3/getentropy.3.html)
+
+The compositor sends `hello` on the new pair. The service checks the expected version and unused channel state before echoing the epoch in `hello_ack`. Both sides reject additional bootstrap records once established. Use the connection only after bootstrap completes and an origin and evidence interface has been provisioned. If an ordinary Files instance already owns the display service, protected transfer stays unavailable until an approved service-lifecycle path exists. A bootstrap timeout closes the pair.
+
+The parent never clears close-on-exec on a shared descriptor. The launcher declares a reserved child descriptor slot and uses a spawn file action to duplicate only the peer into that slot. If the peer already occupies the slot, first duplicate it to a different close-on-exec descriptor so the child action performs a real duplication. Close the old peer copy and the compositor end in the child where they are distinct from the target. Other launcher descriptors must be close-on-exec or closed by file actions. Run spawn off the compositor and UI event loops. The parent closes its peer copy immediately when spawn returns, including on failure. Successful spawn alone does not publish a usable capability. The service adopts the designated descriptor, verifies the connected socket type and nonblocking settings, then restores close-on-exec before starting other workers or children. The handle is unavailable through a public launch argument or a client-provided descriptor index. [Linux posix_spawn(3)](https://man7.org/linux/man-pages/man3/posix_spawn.3.html)
+
+The provisioned connection authenticates the compositor and service as control peers. Origin lifetime, original source evidence, destination authorization and permission to access or mutate the filesystem require their own validations.
 
 ### Framing and limits
 
@@ -78,7 +84,28 @@ The receiver validates size, flags, version, direction, unused arguments and the
 
 The proposed refusal reasons are `1 invalid_authority`, `2 capacity`, and `3 unavailable`. Receipt statuses are `1 admitted`, `2 aborted`, and `3 unknown`. Receipt `admitted` describes queue publication. A commit message or successful socket write carries no receipt. Before `ready` the compositor can record local cancellation and then send an exact `abort` on `ready`. Closing the connection resolves a missing or stalled reply by draining the valid prefix and retiring unresolved reservations at the peer.
 
-Start with one pair and one in-flight protected decision, matching the current compositor guard. Retain at most the configured receipt budget, which must fit a separate bounded service reservation. Admit no more ready records than the minimum of job, origin, evidence, queue and receipt capacity. Per dispatch use a fixed record budget with another event-loop turn scheduled if a pending read remains. A limit of 16 records per dispatch is proposed for review. Provisional limits do not replace measured service budgets. There is no heap-backed commit queue. Reserve bounded control reply storage before ready and close the epoch on watchdog expiry or unrecoverable control backpressure. Never block either UI thread or hold a service lock across socket I/O.
+### Independent limits and retirement
+
+Start with one pair for the current compositor guard. The following are provisional v1 ceilings per live epoch, with actual service capacity allowed to be lower. Charge all required budgets before sending `ready`. A full or unconfigured budget rejects preparation and releases unused reservations.
+
+| Resource | Proposed ceiling | Charge and release |
+| --- | ---: | --- |
+| Staged evidence | 1 source lease and 1 destination lease | Charge original evidence records against separate FS byte, descriptor and borrowed-anchor limits. Staged records expire even if no prepare arrives. Move the charges to the ready reservation or release on ordered retirement. |
+| Ready reservations | 1 | Reserve queue position, job ID, origin pin, evidence custody, bounded reply space and a receipt slot before ready. Publication transfers job ownership. Ordered abort or uncommitted epoch teardown releases the hold. |
+| Receipts | 16 including ready holds | Charge each retained result independently of the job queue. Release on explicit receipt retirement, 30 seconds after publication, or epoch teardown, whichever comes first. Queries never extend retention or return a used claim sequence. |
+| Origin leases | 16 | Charge each window handle generation and its exact compositor binding. UI closure suppresses new prepares and delivery. A ready pin resolves through ordered commit, abort or epoch teardown before slot reuse. |
+
+Service evidence budgets and ownership ledgers govern real payloads and descriptors. A receipt retains correlation and outcome only. An acknowledgment may retire delivery or authorize reuse of the route after all pins return. It cannot release job-owned descriptors, outstanding borrows or FS recovery obligations. The initial no-ancillary profile requires source and destination evidence already held by the service, per FS-0042/0043/0046.
+
+### Readiness, pressure and watchdog
+
+Use a level-triggered read watch. On readability, hangup or error, read at most 16 packets nonblocking. Keep the watch armed after a full turn so the next event-loop dispatch can drain the remaining prefix. A normal would-block leaves the same watch armed. With simultaneous readability and hangup, service complete valid packets first. EOF retires unresolved state only after the prefix. A malformed or truncated packet removes the watch immediately after the valid prefix. A permanent event error after the readable prefix closes the epoch. Do not rearm via an idle callback that can recursively run another drain in the same turn. Bind each callback to its epoch and detach its sources before freeing or reusing its state.
+
+Reserve reply storage before ready. Commit has no application-side buffer and performs exactly one nonblocking send. On known would-block try one ordered abort. If that cannot fit, stop new sends and close the epoch. For ambiguous sends, suppress further decisions and preserve the unknown outcome unless a valid, exactly bound receipt is still recoverable. An orderly local shutdown may half-close writes and drain peer responses only on a qualified backend with bounded close behavior. Otherwise close the pair and invalidate the epoch. The peer must still account for the valid prefix already queued.
+
+Use absolute monotonic deadlines during bootstrap, an unresolved ready decision or origin retirement, and a closing drain. Arm timers only for outstanding work. Provisional ceilings for review are 5 seconds for bootstrap, 2 seconds for an unresolved control decision or origin retirement, and 500 milliseconds for a closing drain. A ready grant also has its original, possibly earlier, eligibility deadline. Unrelated or duplicate packets cannot extend a deadline. The compositor watchdog stops new decisions and begins teardown. The service must preserve a ready reservation while draining its ordered prefix. Service-side timer expiry cannot act as an abort ahead of a queued commit. If a hard deadline or fatal I/O failure prevents a complete drain, fail the epoch and report unresolved decisions as unknown. Preserve all already-published job custody. Do not hold a service lock across channel I/O.
+
+Loss of a reply permits a bounded receipt query on the same still-established epoch and exact original binding. Use the 2-second control watchdog for the query, capped by remaining receipt retention. A terminal receiver or origin cannot attach to a fresh generation to recover the result. Escalate a missing response after the watchdog to unknown. Do not try a second commit or restage prior authority. After both endpoints die, OS descriptor cleanup does not establish the scope of any admitted job's effects. Any effect or recovery uncertainty belongs to the real FS recovery contract.
 
 ### Commit, failure and receipt recovery
 
@@ -117,21 +144,22 @@ A rejected preparation consumes its request sequence once the service has accept
 
 The [Debug tests](../../tests/file_transfer_admission_tests.zig) run with `zig test -ODebug tests/file_transfer_admission_tests.zig`. They inject complete records, backpressure, malformed records, ambiguous sends and process death with deterministic ordering. The fixture does not exercise socket behavior, cross-process locking, recovery durability or actual evidence ownership. LS still needs to identify the logical origin retirement events. FS-0042 and FS-0043 supply the custody ordering that the real service handoff must preserve.
 
-The [native probe](../../tests/file_transfer_transport_probe.c) and [composed tests](../../tests/file_transfer_transport_tests.zig) separately check packet framing, actual would-block behavior, EOF ordering, ancillary discard and peer exit. The decoder feeds validated commit and abort records to the synthetic admission model. Linux passed this batch. FreeBSD, managed launcher provisioning, and actual service receipt and evidence custody remain unverified.
+The [native probe](../../tests/file_transfer_transport_probe.c) and [composed tests](../../tests/file_transfer_transport_tests.zig) separately check packet framing, actual would-block behavior, EOF ordering, ancillary discard and peer exit. The decoder feeds validated commit and abort records to the synthetic admission model. The separate [lifecycle probe](../../tests/file_transfer_transport_lifecycle.c) exercises epoch issuance, native exec descriptor confinement including failed spawn, level-triggered Wayland dispatch with simultaneous readability and hangup, and watchdog teardown. Linux passed these isolated checks. FreeBSD, production launcher provisioning, and actual service receipt and evidence custody remain unverified.
 
 ```sh
 zig test -ODebug -lc tests/file_transfer_transport_tests.zig \
   -cflags -std=c11 -Wall -Wextra -Werror -DREDIWM_TRANSPORT_COMPOSED_TEST -- \
   tests/file_transfer_transport_probe.c
+
+cc -std=c11 -Wall -Wextra -Werror -O0 -g \
+  tests/file_transfer_transport_lifecycle.c $(pkg-config --cflags --libs wayland-server) \
+  -o /tmp/rediwm-file-transfer-transport-lifecycle
+/tmp/rediwm-file-transfer-transport-lifecycle
 ```
 
-## Shared atomic decision record
+## Superseded shared atomic decision model
 
-This candidate keeps the admission decision with the service. The compositor publishes revocation in the same generation-scoped record. After reserving resources under the service lock, the service would compare-and-exchange the exact pending generation to committed. A losing side retires its unused resources. Before a successful decision, a service failure or compositor revocation schedules no work. After decision, queue insertion and receipt publication remain in-process steps.
-
-A service process can die after a successful compare-and-exchange and before queue insertion. In that case the shared word may show the winning decision, but the queue was never published and the epoch has failed. A committed word cannot serve as a receipt or restore work. If the service dies after enqueue, only FS recovery can settle execution effects. Both cases forbid replay on an unknown outcome. Compositor death likewise needs an explicit channel-death rule. A process cannot be assumed to publish a final revocation after it dies.
-
-This candidate needs a verified interprocess atomic ABI on each supported OS/architecture, including lock freedom, alignment, endianness and release/acquire publication. It also needs a versioned bounded mapping, explicit writable-descriptor ownership, a generation and reclamation protocol that excludes ABA and use after unmap, and a tested method for ordering peer death and deadline checks against the decision. A shared writable mapping increases the state both endpoints can alter. Favor proving the serialized design first because it preserves single-process ownership and avoids relying on unqualified cross-process atomics. Preserve the atomic candidate if ordered origin retirement or record delivery cannot meet the contract.
+MOD-0029 supersedes the earlier service-local shared atomic model with the compositor-serialized transport direction. The older model is historical and non-normative. If a backend cannot establish the required ordering, protected admission stays disabled on that backend.
 
 ## Review gates
 
