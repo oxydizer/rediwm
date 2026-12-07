@@ -422,3 +422,43 @@ Normative draft; independent review pending. Applies to S01–S10, including ope
 Independent QA plan inspected: [Stage 1A verification](https://github.com/oxydizer/rediwm/blob/test/shared-filesystem-integrity/docs/plans/shared-filesystem-stage1a-verification.md). V1–V8 cover A01–A10 with separate positive controls, original/replacement evidence and explicit blockers. Accept the proposed prioritization as a review input, not hook approval or runtime qualification. Extend review to operation-history evidence, same-UID interference, backend capability loss and recovery across restart. Separate pre-verification rejection from post-verification residual races. Existing preparation gates require exact boundary and perturbation review. V5 lexical validation may proceed with an existing qualified service fixture; no new production adapter is authorized.
 
 Open decisions: exact isolation mechanisms (if any), operation-specific capability matrix, trust establishment for remote backends, persistent evidence availability, consumer restrictions and resource limits. No platform is declared qualified by this threat model. Stage 1A closure and owner dispositions remain outstanding. Next: recovery ownership states and durable ordering.
+
+## Stage 1B.2 — recovery ownership state model (2026-12-07)
+
+Normative draft. These are logical states and obligations, not a selected enum, ABI or persistent record format. Multiple obligations may coexist within one operation. Job state and recovery state are independent.
+
+| State | Required invariant |
+|---|---|
+| Reserved | Capacity and responsible owner established before an effect that could require recovery. No object creation implied. |
+| Intent recorded | Authorized scope, intended effect, owner and recovery policy retained; durable before mutation where restart recovery is required. Intent is not proof of creation or authority over a later object at the same name. |
+| Effect uncertain | Creation or mutation may have occurred but outcome or identity is not established. Preserve possible objects and obligation; no destructive retry based on name alone. |
+| Acquired | Required object and namespace evidence obtained and bound to the obligation. Acquisition does not renew original authorization. |
+| Active | Authorized consumer or worker holds the resource; cleanup cannot proceed while relevant holds remain. |
+| Cleanup pending | New incompatible holds excluded; existing holds drained; cleanup still requires qualified mutation authority. |
+| Quarantined | Authorized namespace transfer completed; destination evidence and ownership retained. Transfer is not removal or obligation discharge. |
+| Published | Authorized destination effect established; publication visibility and durability tracked separately. Transfer to final consumer ownership requires explicit acceptance semantics. |
+| Unresolved | Required evidence, capability, access or outcome unavailable; preserve objects, retain accountable ownership and expose reason. Retry only within bounded policy and original authority. |
+| Discharged | All applicable obligations satisfied by verified authorized removal or explicit valid ownership transfer. Durable discharge requires the relevant persistence guarantees. |
+
+### Transition requirements
+
+- Reserve capacity before creating an object or entering a mutation phase that can create an unresolved obligation. Reservation failure rejects admission without filesystem effects. Preallocate or otherwise guarantee representation of failure outcomes; allocation failure after mutation must not erase ownership.
+- Successful creation immediately establishes ownership even if subsequent acquisition, metadata recording or registration fails. An ambiguous syscall outcome enters effect-uncertain state; it does not imply absence.
+- A cleanup request transitions ownership, not authorization. Seal admission and drain holds independently of filesystem validation. Cancellation, worker exit, client disconnect, job retirement and shutdown cannot discharge an outstanding obligation.
+- Transfer ownership only through a defined acceptance boundary. Until acceptance is established, the sender remains accountable. Avoid both unowned intervals and two independent destructive owners. Acknowledgment of message receipt is not acceptance of cleanup responsibility.
+- Cleanup failure retains the obligation and all available evidence. A retry may revalidate evidence but must not replace original authority with fresh observation. If the evidence cannot establish authority, transition to unresolved and preserve the object.
+- A verified absence of the original name does not establish removal of the original object or authorize removal of its replacement. Define the required discharge property per operation: authorized namespace detachment, verified removal, ownership transfer, or durable removal. Object reclamation is separate and may be outside application control.
+- Partial cleanup records completed and remaining obligations separately. Do not report rollback, completion or discharge for unverified effects. A known unauthorized mutation remains a violation in every later state.
+- An operator may explicitly authorize a new operation after review; this does not retroactively authorize earlier effects or erase their history. Administrative abandonment, if permitted by product policy, is an unresolved disposition, not verified cleanup.
+
+### Ownership and boundedness
+
+Each obligation has one accountable owner, a stable operation/attempt association, original authorization reference, effect/evidence status and permitted next actions. Exact storage and synchronization design remain open. Consumers may retain compact aggregate obligations only if they can represent partial progress and uncertain effects without loss of authority or accountability.
+
+Recovery capacity includes active, deferred, uncertain and quarantined obligations. Exhaustion stops affected admission before new effects; it must not evict unresolved obligations. Retry scheduling is bounded and must not block unrelated work or perform filesystem I/O under admission or mutation-hub locks. Shutdown must preserve restart-required obligations or report inability to establish a clean shutdown; a log alone is not durable ownership.
+
+### Persistence boundary
+
+Not every resource needs a persistent ledger. An operation may use volatile ownership only when its declared failure model and qualified mechanism establish that process loss cannot leave an unaccounted recovery obligation, or when no post-crash recovery obligation exists under the operation contract. Persistent obligations require a durable intent/effect/reconciliation protocol. Neither an application ledger nor a durable pathname establishes persistent object incarnation.
+
+Next increment defines ordering and crash windows, including the interval between successful creation and acquisition, ambiguous mutation outcomes and loss of descriptors. Numeric budgets, persistent format, ownership transfer implementation and platform-specific durability mechanisms remain open. No production implementation or new qualification.
