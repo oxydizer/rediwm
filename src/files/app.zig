@@ -171,6 +171,8 @@ pub const App = struct {
     scan_notice_shown: bool = false,
     /// Owned startup selection, retired on listing, navigation or destruction.
     initial_selection: ?[]const u8 = null,
+    /// Owned bounded group of items to select after the same parent is listed.
+    initial_selections: std.ArrayList([]const u8) = .empty,
     /// Newly created archive awaiting its refreshed listing.
     archive_selection: ?[]u8 = null,
     grouped_folder_selection: ?[:0]u8 = null,
