@@ -38,6 +38,22 @@ Service and compositor phases own no shared lock. The service synchronizes its r
 
 A malformed or truncated record ends processing after the ordered prefix of complete, validated records. A previously committed reservation remains committed. The affected record and any suffix grant no work. Retire unresolved claims with the epoch and report unknown when a published receipt cannot be recovered. Peer death and pressure never authorize replay.
 
+## Bounded transaction mock
+
+The [mock implementation](../../tests/file_transfer_admission_mock.zig) models the serialized candidate using fixed arrays and synthetic evidence. It uses the epoch and monotonic claim sequence as the reservation key. A real transport must define its reservation encoding and authenticate the channel before relying on any received key.
+
+| Transition | Model invariant |
+| --- | --- |
+| Prepare → ready | Reserve a queue slot, a terminal receipt slot and a job identifier before returning ready. Keep the original source evidence, independent destination authorization and exact origin binding with that reservation. |
+| Ready → commit record accepted | Use one compositor eligibility sample. Acceptance consumes the local grant immediately. Backpressure attempts ordered abort and closes the channel if that cannot fit. An ambiguous send closes the channel with an unknown outcome. |
+| Commit record → published | A matching ready entry transfers evidence to its reserved job. Mark the receipt admitted after queue publication. Duplicate decisions and stale epochs have no publication effects. |
+| Ready → aborted or retired | Release the unpublished reservation once. UI closure suppresses delivery and new prepares. An ordered origin retirement or epoch shutdown resolves outstanding ready reservations before their routes can be reused. |
+| Published → receipt or job retired | The exact original binding can read its retained receipt. Receipt retirement cannot affect the job or its evidence. An expired or unavailable receipt yields unknown and cannot revive the claim. |
+
+A rejected preparation consumes its request sequence once the service has accepted the current-epoch envelope, including a capacity rejection. A staged evidence record that never became ready can retire separately. Reclaiming either kind of record leaves its sequence fenced for the epoch.
+
+The [Debug tests](../../tests/file_transfer_admission_tests.zig) run with `zig test -ODebug tests/file_transfer_admission_tests.zig`. They inject complete records, backpressure, malformed records, ambiguous sends and process death with deterministic ordering. The fixture does not exercise socket behavior, cross-process locking, recovery durability or actual evidence ownership. LS still needs to identify the logical origin retirement events. FS-0042 and FS-0043 supply the custody ordering that the real service handoff must preserve.
+
 ## Shared atomic decision record
 
 This candidate keeps the admission decision with the service. The compositor publishes revocation in the same generation-scoped record. After reserving resources under the service lock, the service would compare-and-exchange the exact pending generation to committed. A losing side retires its unused resources. Before a successful decision, a service failure or compositor revocation schedules no work. After decision, queue insertion and receipt publication remain in-process steps.
