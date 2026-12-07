@@ -30,6 +30,44 @@ def compare_tree(expected, actual, *, incidental=(), link_deltas=None):
         raise ValueError("link-count deltas must be nonzero integers")
     permitted_paths = allowed | deltas.keys()
 
+    def validate_expected(node, depth=0):
+        if depth > 64:
+            raise ValueError("expected evidence too deep")
+        if node.state == "absent":
+            if node != Evidence("absent"):
+                raise ValueError("invalid absent expectation")
+            return
+        if (node.state != "present" or not isinstance(node.identity, tuple)
+                or len(node.identity) != 2
+                or not isinstance(node.metadata, tuple)
+                or len(node.metadata) != 5
+                or not isinstance(node.payload, tuple) or not node.payload):
+            raise ValueError("expected evidence must be complete")
+        mode = node.metadata[0]
+        if stat.S_ISDIR(mode):
+            if len(node.payload) != 2 or node.payload[0] != "directory":
+                raise ValueError("invalid directory payload")
+            entries = node.payload[1]
+            if not isinstance(entries, tuple):
+                raise ValueError("invalid directory entries")
+            seen = set()
+            for name, child in entries:
+                if (not isinstance(name, str) or name in ("", ".", "..")
+                        or "/" in name or "\x00" in name or name in seen):
+                    raise ValueError("invalid or duplicate child name")
+                seen.add(name)
+                validate_expected(child, depth + 1)
+        elif stat.S_ISREG(mode):
+            if len(node.payload) != 3 or node.payload[0] != "file":
+                raise ValueError("invalid file payload")
+        elif stat.S_ISLNK(mode):
+            if len(node.payload) != 2 or node.payload[0] != "symlink":
+                raise ValueError("invalid symlink payload")
+        else:
+            raise ValueError("unsupported expected type")
+
+    validate_expected(expected)
+
     def directory(node):
         return (node.state == "present" and node.payload
                 and node.payload[0] == "directory")
@@ -193,6 +231,21 @@ class MetadataControls(unittest.TestCase):
             compare_tree(self.before, self.before, link_deltas={("target",): True})
         with self.assertRaises(ValueError):
             compare_tree(self.before, self.before, link_deltas={("guard", "leaf"): 1})
+
+    def test_unknown_expected_is_invalid(self):
+        with self.assertRaises(ValueError):
+            compare_tree(Evidence("unknown"), self.before)
+
+    def test_incomplete_expected_is_invalid(self):
+        with self.assertRaises(ValueError):
+            compare_tree(Evidence("present"), self.before)
+
+    def test_duplicate_expected_child_is_invalid(self):
+        guard = dict(self.before.payload[1])["guard"]
+        bad = replace(self.before, payload=(
+            "directory", (("guard", guard), ("guard", guard))))
+        with self.assertRaises(ValueError):
+            compare_tree(bad, self.before)
 
     def test_link_count_not_ignored(self):
         self.remove()
