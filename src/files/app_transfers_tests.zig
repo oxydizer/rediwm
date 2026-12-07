@@ -433,3 +433,85 @@ fn expectGroupCompletion(protected: bool) !void {
 test {
     _ = @import("app_paste_tests.zig");
 }
+
+
+test "asynchronous conflict Rename reply cannot overwrite a newly occupied suggestion" {
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try support.makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(allocator, temp) catch {};
+    const source = try support.join(allocator, temp, "a.txt");
+    defer allocator.free(source);
+    const destination = try support.join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    const original = try support.join(allocator, destination, "a.txt");
+    defer allocator.free(original);
+
+    try support.writeFile(source, "source bytes");
+    try support.makeDirectory(destination);
+    try support.writeFile(original, "original bytes");
+
+    var s: ServiceApp = .{};
+    try s.start();
+    defer s.stop();
+
+    try std.testing.expect(s.app.executeTransfer(.copy, &.{source}, destination, false));
+    try s.until(conflictShown);
+    const first_id = s.app.dialog.?.manager_conflict_id.?;
+
+    // Get the same candidate as the worker, while it is still free.
+    const proposed_name = try ops.generateUniqueName(allocator, destination, "a.txt");
+    defer allocator.free(proposed_name);
+    const proposed_path = try support.join(allocator, destination, proposed_name);
+    defer allocator.free(proposed_path);
+    try std.testing.expect(!support.pathExists(proposed_path));
+
+    s.app.resolveConflictDialog(.rename);
+    try std.testing.expect(!conflictShown(&s.app));
+    try std.testing.expectEqual(@as(usize, 1), s.app.service.request_count);
+
+    // Do not pump the window. Let the *actual asynchronous request worker*
+    // finish generating the free name, then occupy it before the window
+    // consumes that reply.
+    var reply_ready = false;
+    for (0..1000) |_| {
+        if (s.service.tryLock()) {
+            const slot = s.service.findSlot(s.app.service.handle.?.window_id).?;
+            reply_ready = slot.replies.count != 0;
+            s.service.unlock();
+            if (reply_ready) break;
+        }
+        support.waitBriefly();
+    }
+    try std.testing.expect(reply_ready);
+    try support.writeFile(proposed_path, "late writer");
+
+    s.app.serviceUpdated();
+    try s.until(conflictShown);
+    try std.testing.expect(s.app.dialog.?.manager_conflict_id.? != first_id);
+
+    const original_contents = try support.readFile(allocator, original);
+    defer allocator.free(original_contents);
+    try std.testing.expectEqualStrings("original bytes", original_contents);
+    const occupied_contents = try support.readFile(allocator, proposed_path);
+    defer allocator.free(occupied_contents);
+    try std.testing.expectEqualStrings("late writer", occupied_contents);
+
+    // The fresh conflict's Rename request must find a different free name.
+    s.app.resolveConflictDialog(.rename);
+    try s.until(idle);
+    const kept_original = try support.readFile(allocator, original);
+    defer allocator.free(kept_original);
+    try std.testing.expectEqualStrings("original bytes", kept_original);
+    const kept_occupant = try support.readFile(allocator, proposed_path);
+    defer allocator.free(kept_occupant);
+    try std.testing.expectEqualStrings("late writer", kept_occupant);
+    const source_contents = try support.readFile(allocator, source);
+    defer allocator.free(source_contents);
+    try std.testing.expectEqualStrings("source bytes", source_contents);
+    var entries: usize = 0;
+    var dir = try std.Io.Dir.cwd().openDir(std.testing.io, destination, .{ .iterate = true });
+    defer dir.close(std.testing.io);
+    var it = dir.iterate();
+    while (try it.next(std.testing.io)) |_| entries += 1;
+    try std.testing.expectEqual(@as(usize, 3), entries);
+}
