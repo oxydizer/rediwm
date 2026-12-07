@@ -32,11 +32,11 @@ def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
 
-def run_case(worktree, source_parent, destination_parent, action, optimize, identical=False):
+def run_case(worktree, source_parent, destination_parent, action, optimize, identical=False, absent_tree=False):
     with tempfile.TemporaryDirectory(prefix="qa-a11-", dir=source_parent) as source, \
          tempfile.TemporaryDirectory(prefix="qa-a11-", dir=destination_parent) as destination:
         try:
-            fixture = Fixture(source, destination, identical=identical, absent=action == "absent")
+            fixture = Fixture(source, destination, identical=identical, absent=action == "absent", absent_tree=absent_tree)
         except OSError as exc:
             print("INCONCLUSIVE fixture:", exc)
             return Verdict.INCONCLUSIVE
@@ -71,7 +71,13 @@ def run_case(worktree, source_parent, destination_parent, action, optimize, iden
                          retired=True, terminal=True, quiescent=True,
                          conflict_seen=conflict == "true", identical=identical,
                          absent=action == "absent")
-        print(action, "identical=" + str(identical), optimize, verdict.value)
+        namespace = fixture.assess_namespace(action)
+        if Verdict.FAIL in (verdict, namespace):
+            verdict = Verdict.FAIL
+        elif Verdict.INCONCLUSIVE in (verdict, namespace):
+            verdict = Verdict.INCONCLUSIVE
+        print(action, "identical=" + str(identical), "absent_tree=" + str(absent_tree),
+              optimize, verdict.value)
         return verdict
 
 
@@ -99,9 +105,10 @@ def main():
             with test.open("a") as output:
                 output.write("\n" + DRIVER.read_text())
             results = [run_case(worktree, args.source_parent, args.destination_parent,
-                                action, args.optimize, identical)
-                       for action, identical in [("skip", False), ("cancel", False),
-                           ("replace", False), ("absent", False), ("skip", True), ("copy", False)]]
+                                action, args.optimize, identical, absent_tree)
+                       for action, identical, absent_tree in [("skip", False, False), ("cancel", False, False),
+                           ("replace", False, False), ("absent", False, False), ("absent", False, True),
+                           ("skip", True, False), ("copy", False, False)]]
         finally:
             git(root, "worktree", "remove", "--force", str(worktree))
     return 1 if Verdict.FAIL in results else 2 if Verdict.INCONCLUSIVE in results else 0
