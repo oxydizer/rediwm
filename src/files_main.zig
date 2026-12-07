@@ -132,7 +132,7 @@ pub fn main(init: std.process.Init) void {
                 target_arg = arg;
             } else {
                 if (extra_targets.items.len >= 15) {
-                    std.debug.print("rediwm-files: at most 16 files per launch\\n", .{});
+                    std.debug.print("rediwm-files: at most 16 files per launch\n", .{});
                     std.process.exit(1);
                 }
                 extra_targets.append(a, arg) catch std.process.exit(1);
@@ -177,17 +177,17 @@ pub fn main(init: std.process.Init) void {
     var selected_files: std.ArrayList([]const u8) = .empty;
     if (extra_targets.items.len > 0) {
         if (chooser != null or torrent_source != null or target.selected == null) {
-            std.debug.print("rediwm-files: multiple targets must be files in one folder\\n", .{});
+            std.debug.print("rediwm-files: multiple targets must be files in one folder\n", .{});
             std.process.exit(1);
         }
         selected_files.append(a, target.selected.?) catch std.process.exit(1);
         for (extra_targets.items) |extra| {
             const next = resolveTarget(a, init.minimal.environ, extra, true) catch |err| {
-                std.debug.print("rediwm-files: cannot access '{s}': {}\\n", .{ extra, err });
+                std.debug.print("rediwm-files: cannot access '{s}': {}\n", .{ extra, err });
                 std.process.exit(1);
             };
             if (next.selected == null or !std.mem.eql(u8, next.directory, target.directory)) {
-                std.debug.print("rediwm-files: all selected files must have the same parent\\n", .{});
+                std.debug.print("rediwm-files: all selected files must have the same parent\n", .{});
                 std.process.exit(1);
             }
             selected_files.append(a, next.selected.?) catch std.process.exit(1);
