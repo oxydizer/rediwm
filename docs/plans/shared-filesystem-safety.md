@@ -538,3 +538,36 @@ On restart, do not infer copy completion from matching sizes, names or destinati
 QA must independently observe source and destination originals, replacements, displaced objects and unrelated sentinels. Exercise source mutation during copy, destination substitution before publication and after publication before detachment, failed persistence, cancellation at every phase, partial directory progress, ambiguous detachment and restart. Verify operation-history integrity as well as final state. Distinguish source-side mutation guard from destination exclusion and cross-object continuity. Native same-device rename and cross-device paths require separate qualification.
 
 Open: feasible cross-object exclusion mechanisms, version/consistency policy per consumer, metadata fidelity, descendant authorization granularity, persistence capabilities and owner-approved restrictions where guarantees are unavailable. No production implementation, runtime reproduction or platform qualification.
+
+## Stage 1B.5 — restart reconciliation and bounded recovery (2026-12-07)
+
+Normative draft. Restart is a new evidence lifetime, not a continuation of live descriptor authority. Recovery must not grant new mutation authority merely because an earlier process recorded intent.
+
+### Reconciliation procedure
+
+1. Establish qualified recovery-store provenance, integrity and exclusive execution ownership for the affected obligation domain. If unavailable, prevent automatic destructive recovery in that domain.
+2. Restore bounded admission accounting before accepting new effects. Include uncertain and deferred obligations. Do not assume an empty in-memory registry means no outstanding obligations.
+3. Validate record version, ordering, completeness, original authorization and dependency relationships. Contradictory, corrupt or unsupported records enter unresolved state; do not discard them.
+4. Reacquire qualified persistent object, namespace and mount evidence where available. Live descriptor numbers, process IDs, reused mount IDs, paths, inode numbers alone, timestamps and content similarity are not sufficient persistent incarnation proof.
+5. Classify each obligation as proven no effect, authorized effect established, partial effect established, unresolved, or known violation. Preserve known violations even when later reconciliation succeeds. Determine permitted next actions from original authorization and qualified current capabilities.
+6. Resume only independently authorized effects whose prerequisites remain established. Persist the resulting transition before discharge or dependent irreversible work. Repeated recovery must not duplicate destructive effects or renew expired authority.
+
+### Admission and scheduling
+
+Define independent hard limits for obligation count, retained evidence bytes, persistent storage bytes, descriptors, queued recovery work, retry rate and work per reconciliation slice. Account for worst-case expansion before admission, including partial effects and uncertain outcomes. An operation that can create more obligations than its reservation must stop at a safe boundary before exceeding it. Aggregate representation is permitted only when it preserves every necessary distinction.
+
+Recovery scans must be bounded, resumable and cancellable. Avoid unbounded startup enumeration, recursive sweeps of candidate names and repeated full scans. Recovery workers perform filesystem I/O outside UI, admission and mutation-hub locks. Use domain-scoped execution ownership rather than global filesystem serialization. A blocked domain must not prevent unrelated work when isolation and independent budgets are established.
+
+Reserve sufficient capacity for recovery transitions and failure reporting even when new admission is stopped. Persistent storage exhaustion must not cause deletion of unresolved records or unrecorded effects. If existing evidence cannot be safely updated, preserve the last established durable state, mark the affected domain unavailable for dependent effects and report uncertainty. Retry with bounded backoff; repeated failure must not consume unbounded CPU, descriptors or memory.
+
+### Operator-visible outcomes
+
+Expose affected operation, obligation scope, last established effect, missing evidence or capability, retry eligibility and whether new admission is restricted. Do not present an unresolved obligation as completed cleanup. Avoid exposing sensitive path information to unauthorized clients. Operator review may authorize a new scoped operation with fresh evidence, but must not retroactively legitimize earlier effects. No generic force-delete recovery action.
+
+A preservation-only recovery mode may retain objects indefinitely when authority cannot be re-established. It consumes bounded accounted capacity and may restrict affected admission. Product approval is required for the exact user-facing contract and escalation policy. Do not promise automatic cleanup in unsupported environments.
+
+### QA and closure conditions
+
+Exercise repeated restart, crash during reconciliation, duplicate workers, stale and corrupt records, unavailable/remounted storage, replaced names, missing persistent identity, full recovery capacity, allocation/storage failure and retry starvation. Independently verify effects, ownership continuity, resource peaks and unrelated-domain progress. Separate process restart from power-loss qualification. No production instrumentation approved.
+
+Stage 1E must establish numeric limits and measurement workloads. Stage 1D must establish persistent evidence and storage capability contracts. Stage 1C must define authorization expiry and descendant semantics. Record format, recovery-store placement, ownership fencing implementation and operator interface remain open. Stage 1B.6 reviews consistency before independent review; Stage 2 remains gated.
