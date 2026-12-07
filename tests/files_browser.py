@@ -449,6 +449,25 @@ fi
                 action('close_window', {'id': shown_win['id']})
                 print('Verified D-Bus ShowItems selection.')
 
+                # ShowItems groups two URIs with one parent into one Files
+                # window. This also exercises the desktop %F expansion.
+                opened_marker.unlink(missing_ok=True)
+                dbus_group = [browse_dir / 'sample.txt', browse_dir / 'dynamic.txt']
+                subprocess.run(['busctl', '--user', 'call', 'org.freedesktop.FileManager1',
+                                '/org/freedesktop/FileManager1', 'org.freedesktop.FileManager1',
+                                'ShowItems', 'ass', str(len(dbus_group)),
+                                *[path.as_uri() for path in dbus_group], ''],
+                               env=env, check=True, capture_output=True, text=True)
+                grouped_win = wait_for(find_window, 'Grouped D-Bus ShowItems did not open Files')
+                action('focus_window', {'id': grouped_win['id']})
+                time.sleep(.4)
+                send_key(28)
+                wait_for(opened_marker.exists, 'Grouped D-Bus ShowItems lost selection')
+                assert opened_marker.read_text().strip() in {str(path) for path in dbus_group}
+                action('close_window', {'id': grouped_win['id']})
+                wait_for(check_closed, 'Grouped D-Bus ShowItems window did not close')
+                print('Verified grouped D-Bus ShowItems selection.')
+
         except Exception as e:
             for log_file in tmp.glob('*.log'):
                 print(f"=== {log_file.name} ===")
