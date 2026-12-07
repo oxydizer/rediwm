@@ -825,3 +825,44 @@ Existing safeguards remain. This inventory does not authorize replacing or remov
 ### Proposed Stage 1D sequence
 
 D2 containment and access acquisition; D3 live/persistent identity; D4 namespace mutation and owned creation; D5 cross-object continuity, metadata and durability; D6 capability matrix and consumer restriction proposals; D7 consistency and independent review entry. These are drafting subdivisions, not approved implementation decisions. Native platform evidence and exact backend semantics remain necessary.
+
+## Stage 1D.2 — containment and access acquisition (2026-12-07)
+
+Normative draft and candidate API analysis, not platform qualification. Inspected src/platform/dirwalk.zig and mounts.zig in addition to D1 sources.
+
+### Distinct claims
+
+Resolution containment (lookup stays within a specified anchor and crossing policy), acquired object identity, current namespace membership, continuous membership through an effect, and authorization to access contents are separate claims. A successful restricted lookup cannot establish future membership. Consumer must specify whether object-bound access may continue after relocation or whether namespace-bound access requires continuous membership. The latter needs an enforceable guard or qualified isolation; repeated checks cannot establish continuity.
+
+### Candidate acquisition mechanisms
+
+| Mechanism | Candidate claim | Limitation |
+|---|---|---|
+| Linux openat2 BENEATH / IN_ROOT | Restricted resolution relative to anchor, with distinct escape versus rooted resolution semantics | Does not freeze ancestors or establish original authorization; choose semantics explicitly |
+| Linux NO_SYMLINKS / NO_MAGICLINKS / NO_XDEV | Restrict link resolution and mount crossings, including bind mounts for NO_XDEV | Does not establish authorized mount identity or future placement; qualify exact final-link behavior |
+| Linux O_PATH + O_NOFOLLOW | Least-effect reference to leaf, including symlink object | Not a content-readable descriptor; subsequent access must bind to same authorized object |
+| Linux readlinkat on pinned symlink with empty path | Candidate literal target acquisition from same object | Requires supported descriptor semantics and prior link access authority |
+| Linux procfd reopen | Candidate conversion of pinned regular file to readable descriptor | Requires trusted procfs, descriptor lifetime, type and access semantics; not general pathname fallback |
+| FreeBSD openat/O_NOFOLLOW and candidate O_RESOLVE_BENEATH | Component or restricted resolution | Native version/backend semantics and mount alias handling unqualified |
+| FreeBSD O_PATH or other least-effect references | Candidate live identity acquisition | Native availability, symlink and reopen semantics require verification |
+| Descriptor-relative stat | Minimal metadata inspection | Not atomic authorization of subsequent open/read; backend effects and evidence masks matter |
+
+No candidate selected. Consult native documentation and qualify exact versions and backend behavior before implementation. Ordinary readable opens of unknown types are not safe probes: device/FIFO opens may have effects or block. Do not use truncation, directory enumeration or link-target reads to establish identity. If conversion from a least-effect reference cannot guarantee same authorized object before protected access, reject that access under the applicable policy.
+
+### Existing traversal and mount interfaces
+
+dirwalk.Reader enumerates an already-open directory via getdents64 or fdopendir/readdir; it does not establish authorization. FreeBSD duplicates the descriptor, sharing the underlying open-file description and offset; do not assume independent cursor state. Linux statAt/statFd request fields with STATX_DONT_SYNC but do not validate returned field or attribute support masks. mount_root false is not proof of no mount boundary. FreeBSD reports mount_root false and device identity only. Device equality cannot exclude mount aliases.
+
+mounts.idOfFd checks Linux STATX_MNT_ID availability; FreeBSD returns null. Table.find uses textual mountpoint prefix matching for scheduling/display, not authoritative containment. Table.load has a bounded read loop but does not distinguish a truncated table from a complete table at the cap. Do not promote scheduling hints or partial snapshots to authorization evidence.
+
+### Traversal and access boundary
+
+Validate authorized root before enumeration; retain cursor ownership and scope through yields. Directory names returned by enumeration are observations, not authority. Copy borrowed names before buffer reuse where required; bind child evidence to actual acquired object. For each protected access establish type, original authority and required ancestry/mount claims before reading. A read followed by rejection is not prevention. Distinguish permitted minimal identity probes from protected access in QA policy. No symlink following or mount crossing unless explicitly authorized. If relocation is permitted, define the exact object-bound scope and prevent admission of unrelated new descendants under stale path mappings.
+
+Retries on transient resolution errors must be bounded and preserve original authority. Unsupported flags, missing evidence or uncertain backend semantics must not trigger a weaker unrestricted open. Report unavailable evidence separately from absent object. Blocking acquisition and enumeration remain worker-side.
+
+### Qualification
+
+Independent tests: root/intermediate relocation during lookup and after acquisition, same-device bind mount, mount replacement, magic links, final symlink literal access, FIFO/device substitution without effectful open, pinned regular-file conversion, cursor resume and cancellation, unsupported flags, missing statx fields and truncated mount tables. Verify authorized positive access and independently detect unauthorized reads/enumeration even when final state is unchanged. Native FreeBSD and mount namespace fixtures remain prerequisites for relevant claims. No production instrumentation approved.
+
+Open: consumer relocation policies, minimal metadata inspection policy, exact native API semantics, least-effect reference conversion, continuous namespace enforcement and resource limits. No runtime qualification or production edits.
