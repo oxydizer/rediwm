@@ -167,7 +167,13 @@ pub const Projector = struct {
         const server = output.server;
         if (!server.ribbons_ready or p <= 0) return self.hideBeam();
         const config = server.config.compositor;
+        // The surface's corners shrink with it while it grows.
+        const shrink = if (self.final.width > 0 and self.final.height > 0)
+            @min(rect.w / @as(f32, @floatFromInt(self.final.width)), rect.h / @as(f32, @floatFromInt(self.final.height)))
+        else
+            1;
         const look: laser.Look = .{
+            .radius = cornerRadius(self.kind) * std.math.clamp(shrink, 0, 1),
             .color = beamColor(self.active),
             .intensity = std.math.clamp(config.projection_beam_intensity, 0.08, 1),
             .haze = std.math.clamp(config.projection_haze, 0, 1),
@@ -248,6 +254,15 @@ pub const Projector = struct {
         return true;
     }
 };
+
+/// The corner radius each kind of surface is drawn with, logical px.
+fn cornerRadius(kind: Kind) f32 {
+    const tokens = ui.theme.global;
+    return switch (kind) {
+        .popup, .preview => tokens.popup_radius,
+        .start => tokens.start_menu_radius,
+    };
+}
 
 pub fn beamColor(active: bool) [3]f32 {
     const color = if (active)

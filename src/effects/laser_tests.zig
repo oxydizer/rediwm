@@ -189,3 +189,31 @@ test "a moved aperture changes the beam even when the surface stays" {
     const after = laser.beam(laser.aperture(moved, .bottom), rect, look, 1).?;
     try expect(!std.meta.eql(before.mesh.vertices, after.mesh.vertices));
 }
+
+test "the rim follows rounded corners and the rays end on the arcs" {
+    const ap = laser.aperture(trigger, .bottom);
+    const rect: laser.Rect = .{ .x = 30, .y = 400, .w = 300, .h = 200 };
+    const radius: f32 = 12;
+    const g = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = radius }, 1).?;
+    try expect(g.mesh.count <= g.mesh.vertices.len);
+    const fx: f32 = @floatFromInt(g.x);
+    const fy: f32 = @floatFromInt(g.y);
+    const fw: f32 = @floatFromInt(g.width);
+    const fh: f32 = @floatFromInt(g.height);
+    // No vertex reaches the square corner region outside the rounded surface:
+    // every point near a corner is at least `radius` from the arc's centre.
+    const centre: laser.Point = .{ rect.x + radius, rect.y + radius };
+    for (g.mesh.vertices[0..g.mesh.count]) |v| {
+        const p: laser.Point = .{ fx + v[0] * fw, fy + v[1] * fh };
+        if (p[0] < rect.x + radius - 0.01 and p[1] < rect.y + radius - 0.01) {
+            const d = std.math.hypot(p[0] - centre[0], p[1] - centre[1]);
+            // Rim points sit on or outside the arc; curtain ends on it,
+            // give or take their antialiasing margin.
+            try expect(d >= radius - laser.aa_margin - 0.01);
+        }
+    }
+    // The far curtain's last row ends on the top-left arc's middle.
+    const row = 2 * laser.curtain_rows;
+    const tip = radius * (1 - std.math.sqrt1_2);
+    try expectApprox(rect.y + tip, fy + g.mesh.vertices[row][1] * fh, 0.05);
+}

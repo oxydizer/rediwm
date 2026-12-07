@@ -172,6 +172,9 @@ pub const Look = struct {
     intensity: f32 = 1,
     haze: f32 = 1,
     sheen: bool = true,
+    /// Corner radius of the surface as shown, logical px: the rim follows
+    /// it and the rays end on its arcs.
+    radius: f32 = 0,
     /// Drift angle in radians, wrapped at 2 pi by the caller (the shader is periodic in it).
     drift: f32 = 0,
 };
@@ -205,6 +208,13 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
         .{ rect.x + rect.w, rect.y + rect.h },
         .{ rect.x, rect.y + rect.h },
     };
+    // Rounded corners: rays end on the middle of each arc, not on the
+    // square corner outside the surface.
+    const radius = std.math.clamp(look.radius, 0, @min(rect.w, rect.h) / 2);
+    const inward = [4]Point{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
+    const tip_inset = radius * (1 - std.math.sqrt1_2);
+    var tips: [4]Point = undefined;
+    for (corners, 0..) |corner, i| tips[i] = .{ corner[0] + inward[i][0] * tip_inset, corner[1] + inward[i][1] * tip_inset };
     // Each corner is fed by the aperture end on its side of the beam's axis.
     var feed: [4]Point = undefined;
     for (corners, 0..) |corner, i| feed[i] = if (nearA(ap, corner)) ap.a else ap.b;
@@ -227,8 +237,8 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
         }
         for (0..curtain_rows + 1) |row| {
             const v: f32 = @as(f32, @floatFromInt(row)) / curtain_rows;
-            const row_left = lerp2(feed[i], corners[i], v);
-            const row_right = lerp2(feed[j], corners[j], v);
+            const row_left = lerp2(feed[i], tips[i], v);
+            const row_right = lerp2(feed[j], tips[j], v);
             // Each row reaches `aa_margin` past both edges, so the edges
             // are faded by coverage instead of cut by the rasterizer.
             const span = std.math.hypot(row_right[0] - row_left[0], row_right[1] - row_left[1]);
@@ -243,19 +253,44 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
             push(m, ap, right, .{ length + 2 + outside, v });
         }
     }
-    // The rim: a mitred band just outside the surface, closing on its start.
-    const out = [4]Point{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } };
-    const first_inner = corners[0];
+    // The rim: a band just outside the surface that follows its rounded
+    // corners (`rim_arc_steps` per arc, the arc's middle at s = corner / 4),
+    // closing on its start.
+    const start = rimPoint(corners, inward, radius, 0, 0);
     push(m, ap, m.vertices[m.count - 1][0..2].*, m.vertices[m.count - 1][2..4].*);
-    push(m, ap, first_inner, .{ 0, 2 });
-    for (0..5) |k| {
-        const c = k % 4;
-        const s: f32 = @as(f32, @floatFromInt(k)) / 4;
-        push(m, ap, corners[c], .{ s, 2 });
-        push(m, ap, .{ corners[c][0] + out[c][0] * rim_width, corners[c][1] + out[c][1] * rim_width }, .{ s, 3 });
+    push(m, ap, start.inner, .{ start.s, 2 });
+    for (0..4 * (rim_arc_steps + 1) + 1) |n| {
+        const point = rimPoint(corners, inward, radius, n / (rim_arc_steps + 1), n % (rim_arc_steps + 1));
+        push(m, ap, point.inner, .{ point.s, 2 });
+        push(m, ap, point.outer, .{ point.s, 3 });
     }
     g.enclose();
     return g;
+}
+
+/// Segments per rounded corner of the rim.
+pub const rim_arc_steps = 4;
+/// How much of the perimeter parameter s each arc spans around its middle.
+const rim_arc_span: f32 = 0.02;
+
+const RimPoint = struct { inner: Point, outer: Point, s: f32 };
+
+/// Step `step` of corner `corner` (4 wraps to the first) on the rim: on the
+/// arc of `radius` around the corner's centre, and `rim_width` outside it.
+fn rimPoint(corners: [4]Point, inward: [4]Point, radius: f32, corner: usize, step: usize) RimPoint {
+    const c = corner % 4;
+    const centre: Point = .{ corners[c][0] + inward[c][0] * radius, corners[c][1] + inward[c][1] * radius };
+    // Corner c's arc turns from the side before it to the side after it:
+    // TL from left to up, TR from up to right, and so on (y down).
+    const first = std.math.pi * (1 + 0.5 * @as(f32, @floatFromInt(c)));
+    const t = @as(f32, @floatFromInt(step)) / rim_arc_steps;
+    const angle = first + t * std.math.pi / 2;
+    const dir: Point = .{ @cos(angle), @sin(angle) };
+    return .{
+        .inner = .{ centre[0] + dir[0] * radius, centre[1] + dir[1] * radius },
+        .outer = .{ centre[0] + dir[0] * (radius + rim_width), centre[1] + dir[1] * (radius + rim_width) },
+        .s = @as(f32, @floatFromInt(corner)) / 4 + (t - 0.5) * rim_arc_span,
+    };
 }
 
 /// How far curtains reach past their edges to be antialiased, logical px.
