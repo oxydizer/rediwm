@@ -30,9 +30,9 @@ const sets = [_]Set{
 };
 
 fn makeDir(allocator: std.mem.Allocator, base: []const u8, name: []const u8) ![:0]u8 {
-    const path = try std.fmt.allocPrintSentinel(allocator, "{s}/rediwm_copy_bench_{s}_{d}", .{ base, name, c.getpid() }, 0);
+    const path = try std.fmt.allocPrintSentinel(allocator, "{s}/rediwm_copy_bench_{s}_XXXXXX", .{ base, name }, 0);
     errdefer allocator.free(path);
-    if (c.mkdir(path, 0o700) != 0) return error.MkdirFailed;
+    if (c.mkdtemp(path.ptr) == null) return error.MkdirFailed;
     return path;
 }
 
@@ -50,7 +50,7 @@ fn writeFiles(allocator: std.mem.Allocator, dir: []const u8, set: Set) !void {
     for (0..set.count) |i| {
         const path = try std.fmt.allocPrintSentinel(allocator, "{s}/f{d}", .{ dir, i }, 0);
         defer allocator.free(path);
-        const fd = c.open(path, c.O_WRONLY | c.O_CREAT | c.O_TRUNC | c.O_CLOEXEC, @as(c_uint, 0o644));
+        const fd = c.open(path, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_NOFOLLOW | c.O_CLOEXEC, @as(c_uint, 0o644));
         if (fd < 0) return error.OpenFailed;
         defer _ = c.close(fd);
         var left = set.size;
@@ -128,11 +128,8 @@ test "files copy path benchmark" {
         }
         try writeFiles(allocator, src, set);
         for (0..rounds) |round| {
-            const dst = try std.fmt.allocPrint(allocator, "{s}/rediwm_copy_bench_out_{d}_{d}", .{ dst_base, c.getpid(), round });
+            const dst = try makeDir(allocator, dst_base, "out");
             defer allocator.free(dst);
-            const dst_z = try allocator.dupeSentinel(u8, dst, 0);
-            defer allocator.free(dst_z);
-            if (c.mkdir(dst_z, 0o700) != 0) return error.MkdirFailed;
             defer removeTree(allocator, dst);
             var metrics: executor.CopyMetrics = .{};
             const timing = try copyAll(allocator, src, dst, set, &metrics);
