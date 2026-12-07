@@ -14,9 +14,7 @@ const Bounds = camera_mod.Bounds;
 const ZoomScroll = camera_mod.ZoomScroll;
 const default_multiplier = camera_mod.default_multiplier;
 const computeBounds = camera_mod.computeBounds;
-const desktopOffset = camera_mod.desktopOffset;
 const computeGridBounds = camera_mod.computeGridBounds;
-const expandToFrame = camera_mod.expandToFrame;
 const applyMotion = camera_mod.applyMotion;
 const applyMotionRubber = camera_mod.applyMotionRubber;
 const appliedOffset = camera_mod.appliedOffset;
@@ -24,25 +22,13 @@ const layoutToWorld = camera_mod.layoutToWorld;
 const worldToLayout = camera_mod.worldToLayout;
 const reveal = camera_mod.reveal;
 
-test "desktopOffset steps between grid cells and stops at the edges" {
-    // 3 columns of 1000: desktops at -1000, 0, 1000.
-    try std.testing.expectEqual(@as(f64, 1000), desktopOffset(0, 1000, 3, 1, 1));
-    try std.testing.expectEqual(@as(f64, 1000), desktopOffset(1000, 1000, 3, 1, 1));
-    try std.testing.expectEqual(@as(f64, -1000), desktopOffset(-1000, 1000, 3, 1, -1));
-    // A drag left the camera between desktops: snap, then step.
-    try std.testing.expectEqual(@as(f64, 0), desktopOffset(-620, 1000, 3, 1, 1));
-    try std.testing.expectEqual(@as(f64, 0), desktopOffset(310, 1000, 3, 1, 0));
-    // Beyond the grid (bounds grown to reach a window) counts as the edge desktop.
-    try std.testing.expectEqual(@as(f64, 0), desktopOffset(4000, 1000, 3, 1, -1));
-    // Even counts sit on half cells.
-    try std.testing.expectEqual(@as(f64, 500), desktopOffset(-500, 1000, 2, 1, 1));
-    try std.testing.expectEqual(@as(f64, 0), desktopOffset(123, 1000, 1, 1, 1));
-}
-
-test "desktopOffset centres the desktop when zoomed out" {
-    // At 0.5x the view is 2000 wide; centring the right desktop
-    // (world 1000..2000) puts the view's left edge at 500.
-    try std.testing.expectEqual(@as(f64, 500), desktopOffset(-500, 1000, 3, 0.5, 1));
+test "minimum zoom fits the canvas and remains selectable with custom steps" {
+    const table = camera_mod.DesktopSteps.init(&.{ 30, 155, 85, 85, 62 }, 60);
+    try std.testing.expectEqualSlices(u8, &.{ 100, 85, 62, 60 }, table.items());
+    const bounds = computeBounds(-100, -200, 1920, 1080, 1 / @as(f64, 0.6));
+    const limits = offsetLimits(bounds, 0.6);
+    try std.testing.expectApproxEqAbs(limits.lo_x, limits.hi_x, 1e-9);
+    try std.testing.expectApproxEqAbs(limits.lo_y, limits.hi_y, 1e-9);
 }
 
 test "rectangular canvas sizes include even counts and a single screen" {
@@ -78,64 +64,10 @@ test "computeBounds zero size" {
     try std.testing.expectEqual(@as(f64, 0), b.max_y);
 }
 
-test "expandToFrame grows bounds to reach a window" {
-    var b = computeBounds(0, 0, 1920, 1080, default_multiplier);
-    // Pan only far enough to bring the outside edge into the viewport.
-    expandToFrame(&b, -2500, 0, 400, 300, 0, 0, 1920, 1080);
-    try std.testing.expectEqual(@as(f64, 2500), b.max_x);
-    try std.testing.expectEqual(@as(f64, 1080), b.max_y);
-
-    b = computeBounds(0, 0, 1920, 1080, default_multiplier);
-    expandToFrame(&b, 5000, 0, 400, 300, 0, 0, 1920, 1080);
-    try std.testing.expectEqual(@as(f64, 3480), b.max_x);
-}
-
-test "visible windows do not expand a resized canvas" {
-    for ([_]u32{ 1, 2, 3 }) |count| {
-        var b = computeGridBounds(-1920, -200, 1920, 1080, count, count);
-        const before = b;
-        expandToFrame(&b, -1820, -100, 400, 300, -1920, -200, 1920, 1080);
-        try std.testing.expectEqual(before, b);
-    }
-}
-
-test "single-screen canvas keeps the top-left frame edges reachable" {
-    var b = computeGridBounds(-1920, -200, 1920, 1080, 1, 1);
-    expandToFrame(&b, -2020, -250, 2220, 1200, -1920, -200, 1920, 1080);
-    try std.testing.expectEqual(@as(f64, 100), b.max_x);
-    try std.testing.expectEqual(@as(f64, 50), b.max_y);
-}
-
-test "a frame nudged past the bottom or right does not add a row or column" {
-    // One row of three: a window hanging 300 below the screen keeps max_y at 0.
-    var b = computeGridBounds(0, 0, 1920, 1080, 3, 1);
-    const before = b;
-    expandToFrame(&b, 200, 600, 800, 780, 0, 0, 1920, 1080);
-    expandToFrame(&b, 3500, 100, 800, 600, 0, 0, 1920, 1080);
-    try std.testing.expectEqual(before, b);
-    // A frame whose grab strip left the grid is still reachable in full.
-    expandToFrame(&b, 200, 1050, 800, 600, 0, 0, 1920, 1080);
-    try std.testing.expectEqual(@as(f64, 570), b.max_y);
-}
-
 test "focusOffset is null when the clamped camera cannot reveal more" {
     const b = computeGridBounds(0, 0, 1920, 1080, 1, 1);
     const cam: Camera = .{};
     try std.testing.expect(focusOffset(cam, b, .{ .x = 200, .y = 900 }, .{ .x = 800, .y = 600 }, .{ .x = 0, .y = 0 }, .{ .x = 1920, .y = 1080 }, true) == null);
-}
-
-test "expandToFrame no-op when window already reachable" {
-    var b = computeBounds(0, 0, 1920, 1080, default_multiplier);
-    expandToFrame(&b, 100, 100, 400, 300, 0, 0, 1920, 1080);
-    try std.testing.expectEqual(@as(f64, 1920), b.max_x);
-    try std.testing.expectEqual(@as(f64, 1080), b.max_y);
-}
-
-test "expandToFrame skips empty usable area" {
-    var b = computeBounds(0, 0, 0, 0, default_multiplier);
-    expandToFrame(&b, 100, 100, 400, 300, 0, 0, 0, 0);
-    try std.testing.expectEqual(@as(f64, 0), b.max_x);
-    try std.testing.expectEqual(@as(f64, 0), b.max_y);
 }
 
 test "applyMotion basic pan" {
@@ -394,9 +326,9 @@ test "nearestIndex picks the closest discrete zoom step" {
 }
 
 test "camera zoom caps custom steps and continuous magnification at 100 percent" {
-    const previous = camera_mod.zoom_levels;
-    defer camera_mod.zoom_levels = previous;
-    camera_mod.zoom_levels = &.{ 150, 100, 70, 55 };
+    const previous = camera_mod.desktop_steps;
+    defer camera_mod.desktop_steps = previous;
+    camera_mod.desktop_steps = camera_mod.DesktopSteps.init(&.{ 150, 100, 85, 70, 55 }, 60);
     const bounds = computeBounds(0, 0, 1280, 720, 3);
     var cam: Camera = .{};
     const anchor: Vec = .{ .x = 320, .y = 240 };
@@ -437,18 +369,9 @@ test "focus reveal ignores a visible sliver and centers the destination" {
     try std.testing.expectEqual(@as(f64, -100), oversized.y);
 }
 
-test "camera focus supports reciprocal depths and percentages above 255" {
-    const bounds = computeBounds(-1280, 0, 2560, 720, 3);
-    var cam = Camera{ .zoom_limit = 4, .focus_zoom = 4 };
-    const anchor = Vec{ .x = -600, .y = 200 };
-    const point = cam.toWorld(bounds, anchor.x, anchor.y);
-    cam.placeZoom(bounds, 4, point, anchor);
-    try std.testing.expectEqual(@as(u16, 400), cam.targetPercent());
-    try std.testing.expectEqual(@as(f64, 4), cam.zoom());
-    const screen = cam.toLayout(bounds, point.x, point.y);
-    try std.testing.expectApproxEqAbs(anchor.x, screen.x, 1e-9);
-    try std.testing.expectApproxEqAbs(anchor.y, screen.y, 1e-9);
-    cam.setZoom(bounds, 0, anchor);
-    try std.testing.expectEqual(@as(f64, 1), cam.zoom());
-    try std.testing.expectEqual(@as(?f64, null), cam.focus_zoom);
+test "camera focus respects the same floor and ceiling as manual zoom" {
+    var cam = Camera{ .focus_zoom = 4 };
+    try std.testing.expectEqual(@as(u16, 100), cam.targetPercent());
+    cam.focus_zoom = 0.25;
+    try std.testing.expectEqual(@as(u16, 60), cam.targetPercent());
 }

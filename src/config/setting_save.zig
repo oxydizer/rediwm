@@ -173,19 +173,6 @@ fn save(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime section
     try writeChecked(allocator, io, path, result, original);
 }
 
-pub fn saveCanvas(allocator: std.mem.Allocator, io: Io, path: []const u8, columns: u32, rows: u32) !void {
-    if (path.len == 0) return error.NoConfigPath;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
-    defer allocator.free(original);
-    var old = try loader.parse(allocator, original, path);
-    defer old.deinit();
-    const horizontal = try patch(allocator, original, "compositor", "canvas_columns", columns);
-    defer allocator.free(horizontal);
-    const result = try patch(allocator, horizontal, "compositor", "canvas_rows", rows);
-    defer allocator.free(result);
-    try writeValidated(allocator, io, path, result);
-}
-
 /// The keyboard layout lists (`input_sources.zig`) in one write, so a reload
 /// never sees a layout list paired with the previous variants.
 pub fn saveInputSources(allocator: std.mem.Allocator, io: Io, path: []const u8, layout: []const u8, variant: []const u8, labels: []const u8) !void {

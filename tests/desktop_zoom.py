@@ -48,7 +48,7 @@ def run():
         # Protocol deltas below deliberately use the non-inverted direction.
         # pan_speed = 1.0 keeps pan assertions below at raw screen-space motion
         # (see the default 2x pan_speed in config/loader.zig's InputConfig).
-        config_path.write_text("[input]\npan_speed = 1.0\n")
+        config_path.write_text("[compositor]\ncamera_zoom_min = 0.25\ninactive_dim = false\n[input]\npan_speed = 1.0\n")
         env["REDIWM_CONFIG"] = str(config_path)
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("REDIWM_SOCKET", None)
@@ -206,17 +206,19 @@ def run():
                 wait_window_zoom()
                 # Camera and window zoom multiply, without changing world geometry.
                 world_before = geometry()
-                pointer(0, 0)
+                pointer(3, 3)
                 action('set_zoom', {"percent": 70})
                 wait_camera()
                 assert geometry() == world_before, "camera zoom moved/resized windows in the world"
+                frame = action("get_window_debug", {"id": win["id"]})["WindowDebug"]
+                client_top = frame["titlebar_height"]
                 composed = screenshot("window-and-desktop-zoom")
                 density = composed.width / 1280
                 for name, x, y, expected_x, expected_y, color in [
-                    ("main",201,235,200,180,(0,0,255)),
-                    ("child",121,145,20,10,(0,255,0)),
+                    ("main",201,client_top+180,200,180,(0,0,255)),
+                    ("child",121,client_top+90,20,10,(0,255,0)),
                 ]:
-                    pointer(0,0)
+                    pointer(3, 3)
                     start = len(client_log.read_text())
                     px, py = window_point(x,y)
                     pointer(px,py)
@@ -234,7 +236,7 @@ def run():
                     assert abs(actual_x-expected_x-30) < 3 and abs(actual_y-expected_y-20) < 3, (name, motions)
                     button(272, False)
                 # Resetting individual zoom to 100% still respects the 55% camera.
-                pointer(0,0)
+                pointer(3, 3)
                 action('set_zoom', {"percent":55})
                 wait_camera()
                 pointer(*window_point(100,30))
@@ -242,7 +244,7 @@ def run():
                     action('scroll', {"dx":0,"dy":-40})
                     assert current_window()["zoom_percent"] == percent
                     assert camera()["zoom_percent"] == 55
-                pointer(0,0)
+                pointer(3, 3)
                 time.sleep(.2)
                 full_window = screenshot("full-window-small-desktop")
                 # Client pixels follow the combined scale.
@@ -253,7 +255,7 @@ def run():
                 for percent in (85,70,55):
                     action('scroll', {"dx":0,"dy":40})
                     assert current_window()["zoom_percent"] == percent
-                pointer(0,0)
+                pointer(3, 3)
                 action('set_zoom', {"percent":70})
                 wait_camera()
                 # Moving follows camera coordinates; resizing uses the combined scale.
@@ -300,7 +302,7 @@ def run():
                 win = current_window()
                 before = geometry()
                 # Keep full-sized windows above the translucent taskbar in both captures.
-                pointer(0, 0)
+                pointer(3, 3)
                 # Wait for the taskbar's mapping/hover animations to settle.
                 time.sleep(.5)
                 normal = screenshot("100")
@@ -318,8 +320,8 @@ def run():
                 assert client_log.read_text().count("configure ") == configures, "zoom reconfigured the client"
                 # Pointer mapping into a main surface and a positioned subsurface.
                 for name, wx, wy, expected_x, expected_y in [
-                    ("main", win["x"]+1+200, win["y"]+55+220, 200, 220),
-                    ("child", win["x"]+1+120, win["y"]+55+90, 20, 10),
+                    ("main", win["x"]+1+200, win["y"]+client_top+220, 200, 220),
+                    ("child", win["x"]+1+120, win["y"]+client_top+90, 20, 10),
                 ]:
                     pointer(1200, 550)
                     start = len(client_log.read_text())
@@ -345,7 +347,7 @@ def run():
                 pointer(1200, 550)
                 axis_count = client_log.read_text().count("axis ")
                 key(56, True)
-                for dy, percent in [(-40, 70), (-40, 85), (-40, 100), (-40, 100), (40, 85), (40, 70), (40, 55), (40, 55)]:
+                for dy, percent in [(-40, 70), (-40, 85), (-40, 100), (-40, 100), (40, 85), (40, 70), (40, 55), (40, 25), (40, 25), (-40, 55)]:
                     action('scroll', {"dx": 0, "dy": dy})
                     assert camera()["zoom_percent"] == percent
                 key(56, False)

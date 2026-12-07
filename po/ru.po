@@ -869,21 +869,9 @@ msgstr "Холст"
 msgid "Canvas & Focus"
 msgstr "Холст и фокус"
 
-#: src/control_center/sections/desktop.zig
-msgid "Canvas Preview"
-msgstr "Предпросмотр холста"
-
-#: src/control_center/search_index.zig
-msgid "Canvas Size"
-msgstr "Размер холста"
-
 #: src/control_center/search_index.zig
 msgid "Canvas pan speed"
 msgstr "Скорость перемещения по холсту"
-
-#: src/control_center/search_index.zig
-msgid "Canvas size"
-msgstr "Размер холста"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Classic and Canvas · RediWM preset"
@@ -1515,6 +1503,12 @@ msgstr "Не удалось прочитать результат выбора �
 #: src/control_center/sections/users.zig
 msgid "Could not read login accounts."
 msgstr "Не удалось прочитать учётные записи."
+
+msgid "Minimum canvas zoom"
+msgstr "Минимальный масштаб холста"
+
+msgid "The whole canvas fits at minimum zoom. At 100%, move the pointer to a screen edge to pan."
+msgstr "При минимальном масштабе виден весь холст. При масштабе 100 % подведите указатель к краю экрана, чтобы переместить область просмотра."
 
 #: src/control_center/sections/users.zig
 msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
@@ -2379,10 +2373,6 @@ msgstr "Отлично"
 msgid "Execute"
 msgstr "Выполнение"
 
-#: src/control_center/sections/desktop.zig
-msgid "Existing windows outside a smaller canvas stay reachable."
-msgstr "Окна за границами уменьшенного холста остаются доступны."
-
 #: src/system_monitor/app.zig
 msgid "Exited"
 msgstr "Завершён"
@@ -2795,17 +2785,9 @@ msgstr "Высокое"
 msgid "Highlight active app"
 msgstr "Подсвечивать активное приложение"
 
-#: src/control_center/sections/desktop.zig
-msgid "Highlighted: bottom-left screen"
-msgstr "Выбран: нижний левый экран"
-
 #: src/desktop/watcher.zig
 msgid "Home"
 msgstr "Домашняя папка"
-
-#: src/control_center/sections/desktop.zig
-msgid "Horizontal Pan"
-msgstr "Горизонтальное перемещение"
 
 #: src/control_center/sections/desktop.zig
 msgid "How long Super + arrow keys take to slide to the next desktop."
@@ -4743,10 +4725,6 @@ msgstr "Зарезервированное имя папки"
 msgid "Reset theme"
 msgstr "Сбросить тему"
 
-#: src/control_center/sections/desktop.zig
-msgid "Reset to Default"
-msgstr "Сбросить к стандартным настройкам"
-
 #: src/control_center/sections/appearance_sections.zig
 msgid "Reset to default"
 msgstr "Сбросить к стандартным настройкам"
@@ -5053,14 +5031,6 @@ msgstr "Сканирование папки…"
 #: src/control_center/sections/appearance_sections.zig
 msgid "Screen capture appears while recording or sharing your screen. Keeping it enabled is recommended."
 msgstr "Индикатор захвата экрана появляется при записи или демонстрации экрана. Рекомендуется оставить его включённым."
-
-#: src/control_center/sections/desktop.zig
-msgid "Screens tall (1–10)"
-msgstr "Высота в экранах (1–10)"
-
-#: src/control_center/sections/desktop.zig
-msgid "Screens wide (1–10)"
-msgstr "Ширина в экранах (1–10)"
 
 #: src/screenshot/selector.zig
 msgid "Screenshot"
@@ -6423,10 +6393,6 @@ msgstr "Используется основная тема. Примените �
 msgid "Variable refresh rate"
 msgstr "Переменная частота обновления"
 
-#: src/control_center/sections/desktop.zig
-msgid "Vertical Pan"
-msgstr "Вертикальное перемещение"
-
 #: src/files/app.zig
 msgid "Videos"
 msgstr "Видео"
@@ -6702,10 +6668,6 @@ msgstr "Вы в сети."
 #: src/control_center/sections/printers_details.zig
 msgid "Your default printer"
 msgstr "Ваш принтер по умолчанию"
-
-#: src/control_center/sections/desktop.zig
-msgid "Your desktop panning area."
-msgstr "Область перемещения по рабочему столу."
 
 #: src/control_center/panel.zig
 msgid "Your language, regional formats and calendar preferences."
@@ -7012,10 +6974,6 @@ msgid "rounded windows"
 msgstr "закруглённые окна"
 
 #: src/control_center/search_index.zig
-msgid "rows columns panning area"
-msgstr "строки столбцы область перемещения"
-
-#: src/control_center/search_index.zig
 msgid "rules tiling windows"
 msgstr "правила размещение окна"
 
@@ -7211,16 +7169,12 @@ msgstr "беспроводной сопряжение наушники мышь 
 msgid "x11 legacy apps scaling"
 msgstr "x11 устаревшие приложения масштаб"
 
+msgid "zoom panning area"
+msgstr "масштаб область прокрутки"
+
 #: src/session/power_requests.zig
 msgid "{action} failed"
 msgstr "Не удалось выполнить действие «{action}»"
-
-#: src/control_center/sections/desktop.zig
-msgid "{columns} × {rows}  ·  {n} screen total"
-msgid_plural "{columns} × {rows}  ·  {n} screens total"
-msgstr[0] "{columns} × {rows}  ·  всего экранов: {n}"
-msgstr[1] "{columns} × {rows}  ·  всего экранов: {n}"
-msgstr[2] "{columns} × {rows}  ·  всего экранов: {n}"
 
 #: src/files/app_trash.zig
 msgid "{count} could not be restored"

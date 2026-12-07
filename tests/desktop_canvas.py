@@ -1,166 +1,186 @@
 #!/usr/bin/env python3
-"""Canvas UI persistence, bounds, screen-sized keys and drag settlement."""
+"""Canvas fit zoom, Settings persistence, edge panning and its rendered cue."""
 from pathlib import Path
 import os
-import shutil
 import tempfile
 import time
+
+from PIL import Image
+from desktop_zoom import wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
 
 def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-canvas-") as directory:
         tmp = Path(directory)
-        # A 100 ms desktop slide settles well inside the 0.25 s waits below.
-        original = '# keep me\n[input]\npan_speed = 1.0\n[compositor]\nxwayland = false\ndesktop_switch_ms = 100\n'
+        path = tmp / "rediwm-config.toml"
+        original = ('# keep me\n[input]\npan_speed = 1.0\n[theme]\nshell_accent = "rgba(255,0,217,1)"\n'
+                    '[compositor]\nxwayland = false\ndesktop_switch_ms = 100\nmini_map_enabled = false\n')
         process, log = spawn_compositor(
-            tmp, config_content=original, renderer=os.getenv("REDIWM_TEST_RENDERER", "gles2"),
-            env_extra={"DBUS_SESSION_BUS_ADDRESS": ""})
+            tmp, config_content=original, scale=os.getenv("REDIWM_TEST_SCALE", "1"),
+            outputs=os.getenv("REDIWM_TEST_OUTPUTS", "1"),
+            env_extra={"DBUS_SESSION_BUS_ADDRESS": "", "XDG_CACHE_HOME": str(tmp / "cache"),
+                       "XDG_CONFIG_HOME": str(tmp / "config")})
         try:
             with IPCClient(tmp, timeout=20) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                outputs = sorted(ipc.get_outputs(), key=lambda o: o["x"])
+                left, right = outputs[0], outputs[-1]
+                width = right["x"] + right["logical_width"] - left["x"]
+                height = right["logical_height"]
+                edge = right["logical_width"] - 1
+                middle = height // 2
+
                 def camera():
-                    return ipc.request(raw_cmd={'version': 1, 'command': 'get_camera'})
+                    return ipc.action("get_camera")
+
+                def move(x, y=middle, output=right):
+                    ipc.move_cursor(x, y, output["name"])
+
+                def bounds_match(floor):
+                    state = camera()
+                    return all(abs(state[key] - dimension * (1 / floor - 1) / 2) <= 1
+                               for key, dimension in (("max_x", width), ("max_y", height)))
+
+                def wait(check, message):
+                    wait_for(check, message, timeout=5)
 
                 def chord(key):
                     ipc.key(125, True)
                     ipc.key_press(key)
                     ipc.key(125, False)
 
-                def widgets():
-                    return ipc.get_widget_tree("control_center")["widgets"]
+                assert bounds_match(.60), camera()
+                move(edge // 2)
+                if len(outputs) > 1:
+                    for output, x in ((left, left["logical_width"] - 1), (right, 0)):
+                        move(x, output=output)
+                        time.sleep(.2)
+                        assert camera()["x"] == 0, "monitor seam panned"
 
-                def check_grid(columns, rows):
-                    cells = [w["box"] for w in widgets() if w.get("name") == "desktop_preview_cell"]
-                    assert len(cells) == columns * rows, cells
-                    size = cells[0]["width"]
-                    assert size > 0
-                    assert all(c["width"] == size and c["height"] == size for c in cells), cells
-                    xs = sorted({c["x"] for c in cells})
-                    ys = sorted({c["y"] for c in cells})
-                    assert len(xs) == columns and len(ys) == rows, cells
-                    for positions in (xs, ys):
-                        assert all(abs(b - a - size - 3) < .01 for a, b in zip(positions, positions[1:])), cells
+                # Count accent pixels independently of the cursor or wallpaper.
+                def chevrons():
+                    shot = tmp / "edge.png"
+                    shot.unlink(missing_ok=True)
+                    ipc.screenshot(output=right["name"], path=str(shot))
+                    scale = right["scale"]
+                    box = tuple(round(v * scale) for v in (edge - 47, middle - 23, edge - 2, middle + 23))
+                    with Image.open(shot) as image:
+                        cropped = image.convert("RGB").crop(box)
+                        pixels = cropped.tobytes()
+                        return {i for i in range(0, len(pixels), 3) if pixels[i] > 130
+                                and pixels[i + 2] > 110 and pixels[i + 1] < pixels[i] / 2}
 
-                def click(label, index=0):
-                    widget = [w for w in widgets() if w["label"] == label][index]
-                    box = widget["box"]
-                    panel = ipc.get_shell_state()["control_center"]["box"]
-                    ipc.click_at(round(panel["x"] + box["x"] + box["width"] / 2),
-                                 round(panel["y"] + box["y"] + box["height"] / 2))
-                    time.sleep(.2)
+                clock = int(time.monotonic() * 1000)
+                def tick(dt):
+                    nonlocal clock
+                    clock += dt
+                    ipc.action("set_anim_time", {"ms": clock})
+                    ipc.wait_for_frame(output=right["name"])
 
-                base = camera()
-                width, height = base["max_x"], base["max_y"]
-                assert width > 0 and height > 0, base
-                chord("Right")
-                time.sleep(.25)
-                assert camera()["x"] == width, camera()
-                chord("Right")
-                time.sleep(.25)
-                assert camera()["x"] == width
-                chord("Left")
-                chord("Left")
-                time.sleep(.25)
-                assert camera()["x"] == -width, camera()
-                chord("Down")
-                time.sleep(.25)
-                assert camera()["y"] == height
-                chord("Up")
-                time.sleep(.25)
-                assert camera()["y"] == 0
+                tick(0)
+                assert not chevrons()
+                move(edge)
+                tick(32)
+                first = chevrons()
+                assert len(first) > 20 and camera()["x"] > 0, (len(first), camera())
+                tick(130)
+                assert first != chevrons(), "chevrons did not animate"
+                ipc.pointer_button(272, True)
+                held = camera()
+                move(edge - 5)
+                move(edge)
+                tick(100)
+                assert camera() == held and not chevrons(), "left drag started a pan"
+                ipc.pointer_button(272, False)
+                move(edge - 2)
+                move(edge)
+                tick(32)
+                assert camera()["x"] > held["x"]
+                move(edge - 2)
+                stopped = camera()
+                tick(100)
+                assert camera() == stopped and not chevrons()
+                ipc.action("set_anim_time", {"ms": None})
 
-                # Back home: the settings window opens on the visible screen,
-                # and a window keeps whatever canvas it sits on reachable.
-                chord("Right")
-                time.sleep(.25)
-                assert camera()["x"] == 0 and camera()["y"] == 0, camera()
-                ipc.action('open_control_center')
-                time.sleep(.3)
-                click("Desktop")
-                assert any(w["label"] == "3 × 3  ·  9 screens total" for w in widgets())
-                check_grid(3, 3)
-                def fixed_toggle():
-                    return next(w for w in widgets() if w.get("name") == "desktop_icons_fixed")
-                assert fixed_toggle()["checked"] is True
-                panel = ipc.get_shell_state()["control_center"]["box"]
-                ipc.move_cursor(panel["x"] + panel["width"] - 100, panel["y"] + panel["height"] - 100)
-                ipc.scroll(0, 400)
+                move(edge)
+                wait(lambda: abs(camera()["x"] - camera()["max_x"]) <= 1, "edge pan did not reach boundary")
+                wait(lambda: not chevrons(), "chevrons remained at boundary")
+                move(edge // 2, 0)
+                wait(lambda: camera()["y"] < -20, "top edge did not pan")
+                move(edge // 2, height - 1)
+                wait(lambda: camera()["y"] > 20, "bottom edge did not pan")
+                move(0, output=left)
+                wait(lambda: camera()["x"] < 0, "left edge did not pan")
+                move(edge // 2)
+                ipc.action("set_zoom", {"percent": 60})
+                wait(lambda: abs(camera()["x"] + width / 3) <= 1, "whole canvas did not fit")
+                wait(lambda: all(a["settled"] for a in ipc.action("get_animations")
+                                 if a["site"].startswith("camera.")), "zoom did not settle")
+                move(edge)
+                fitted = camera()
                 time.sleep(.2)
-                for enabled in (False, True):
-                    toggle = fixed_toggle()
-                    box = toggle["box"]
-                    panel = ipc.get_shell_state()["control_center"]["box"]
-                    ipc.click_at(round(panel["x"] + box["x"] + box["width"] / 2),
-                                 round(panel["y"] + box["y"] + box["height"] / 2))
-                    time.sleep(.2)
-                    assert fixed_toggle()["checked"] is enabled, (toggle, panel, fixed_toggle())
-                    assert "desktop_icons_fixed = " + str(enabled).lower() in (tmp / "rediwm-config.toml").read_text()
-                ipc.scroll(0, -400)
-                time.sleep(.2)
-                click("→", 0)
-                click("←", 1)
-                check_grid(4, 2)
-                state = camera()
-                assert state["max_x"] == width * 1.5 and state["max_y"] == height / 2, state
-                saved = (tmp / "rediwm-config.toml").read_text()
-                assert "canvas_columns = 4" in saved and "canvas_rows = 2" in saved
-                assert "# keep me" in saved and "pan_speed = 1.0" in saved
-                ipc.screenshot(path=str(tmp / "canvas.png"))
-                shutil.copyfile(tmp / "canvas.png", "/tmp/rediwm-desktop-canvas.png")
-                for _ in range(6):
-                    click("→", 0)
-                assert camera()["max_x"] == width * 4.5
-                assert [w for w in widgets() if w["label"] == "→"][0]["is_disabled"]
-                for _ in range(8):
-                    click("→", 1)
-                assert camera()["max_y"] == height * 4.5
-                assert any(w["label"] == "10 × 10  ·  100 screens total" for w in widgets())
-                check_grid(10, 10)
-                click("Reset to Default")
-                assert camera()["max_x"] == width and camera()["max_y"] == height
-                for _ in range(2):
-                    click("←", 0)
-                    click("←", 1)
-                assert camera()["max_x"] == 0 and camera()["max_y"] == 0
-                assert camera()["x"] == 0 and camera()["y"] == 0
-                click("Reset to Default")
-                ipc.close_panel("control_center")
-                ipc.wait_for("control_center_closed", timeout_ms=5000)
+                assert camera() == fitted and not chevrons(), (fitted, camera())
+                move(edge // 2, output=left)
+                ipc.action("reset_camera")
+                wait(lambda: camera()["x"] == 0 and camera()["zoom_percent"] == 100, "reset did not settle")
+                chord("Right")
+                wait(lambda: abs(camera()["x"] - camera()["max_x"]) <= 1, "keyboard pan did not reach edge")
+                ipc.action("reset_camera")
+                wait(lambda: camera()["x"] == 0, "reset did not return home")
 
-                # A drag must stop immediately inside the bounds.
-                ipc.action('move_cursor', {"x": 600, "y": 350})
+                move(500, 320, left)
                 ipc.key(125, True)
                 ipc.key(56, True)
-                ipc.action('move_cursor', {"x": 580, "y": 350})
-                ipc.action('move_cursor', {"x": 540, "y": 350})
+                move(450, 320, left)
+                move(410, 320, left)
                 ipc.key(56, False)
                 ipc.key(125, False)
                 released = camera()
-                time.sleep(.35)
-                assert camera()["x"] == released["x"], (released, camera())
+                time.sleep(.3)
+                assert camera()["x"] == released["x"], "manual pan continued after release"
+                ipc.action("reset_camera")
+                wait(lambda: camera()["x"] == 0, "manual pan reset")
+                ipc.action("open_control_center")
+                def widgets():
+                    return ipc.get_widget_tree("control_center")["widgets"]
+                desktop = wait_for(lambda: next((w for w in widgets() if w["label"] == "Desktop"), None), "Desktop page")
+                box = desktop["global_box"]
+                ipc.click_at(round(box["x"] + box["width"]/2), round(box["y"] + box["height"]/2), output=left["name"])
+                def reveal(name):
+                    for _ in range(20):
+                        widget = next(w for w in widgets() if w.get("name") == name)
+                        if widget["visible"] and not widget["clipped"]:
+                            return widget
+                        panel = ipc.get_shell_state()["control_center"]["box"]
+                        y = round(panel["y"] + panel["height"]/2)
+                        ipc.move_cursor(round(panel["x"] + panel["width"] - 90), y, left["name"])
+                        ipc.scroll(0, 100 if widget["global_box"]["y"] > y else -100)
+                        time.sleep(.08)
+                    raise AssertionError(f"{name} outside the Settings viewport")
 
-                # External config reload updates bounds without reopening Settings.
-                path = tmp / "rediwm-config.toml"
-                path.write_text(path.read_text().replace("canvas_columns = 3", "canvas_columns = 5"))
-                time.sleep(.7)
-                assert camera()["max_x"] == width * 2, camera()
-                chord("Right")
-                chord("Right")
-                time.sleep(.25)
-                assert camera()["x"] == width * 2, camera()
-                # At 70% zoom the key snaps to the nearest desktop, steps, and
-                # centres it: from desktop +1, Left centres the home desktop.
-                chord("Left")
-                time.sleep(.25)
-                ipc.action('set_zoom', {"percent": 70})
-                time.sleep(.8)
-                chord("Left")
-                time.sleep(.25)
-                assert abs(camera()["x"] + width * (1 / .7 - 1) / 2) <= 2, camera()
-                print("PASS: canvas settings, persistence, limits, hot reload, desktop keys and drag stop")
-        except Exception:
-            print((tmp / "compositor.log").read_text()[-4000:])
-            raise
+                wait(lambda: any(w.get("name") == "camera_zoom_min" for w in widgets()), "minimum zoom stepper")
+                box = reveal("camera_zoom_min")["global_box"]
+                ipc.click_at(round(box["x"] + box["width"] - 8), round(box["y"] + box["height"]/2), output=left["name"])
+                wait(lambda: bounds_match(.61), "Settings did not apply 61%")
+                for enabled in (False, True):
+                    toggle = reveal("desktop_icons_fixed")
+                    assert toggle["checked"] is not enabled
+                    box = toggle["global_box"]
+                    ipc.click_at(round(box["x"] + box["width"]/2), round(box["y"] + box["height"]/2), output=left["name"])
+                    wait(lambda: f"desktop_icons_fixed = {str(enabled).lower()}" in path.read_text(), f"icon setting {enabled}")
+                saved = path.read_text()
+                assert "camera_zoom_min = 0.61" in saved and "# keep me" in saved
+                ipc.close_panel("control_center")
+                ipc.action("set_zoom", {"percent": 61})
+                wait(lambda: camera()["zoom_percent"] == 61, "custom floor unavailable")
+                path.write_text(saved.replace("camera_zoom_min = 0.61", "camera_zoom_min = 1.0"))
+                ipc.reload_config()
+                wait(lambda: bounds_match(1) and camera()["zoom_percent"] == 100, "live floor change")
+                move(edge)
+                time.sleep(.2)
+                assert camera()["x"] == camera()["y"] == 0 and not chevrons()
+                print("PASS: canvas fit, edge arrows and animation, drag suppression, bounds, Settings and reload")
         finally:
             stop_process(process)
             log.close()

@@ -597,6 +597,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
 
     server.input.detachOutput(output);
     if (output.server.switcher.output == output) output.server.switcher.cancel();
+    if (server.world.edge_pan.output == output) server.world.edge_pan.stop();
     server.world.mini_map.outputRemoved(output);
     if (server.input.zone_divider == output) server.input.zone_divider = null;
     output.zone_headers.deinit();

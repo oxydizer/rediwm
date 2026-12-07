@@ -303,7 +303,7 @@ fn setFocusedZoom(server: *Server, index: usize) void {
     toplevel.setZoomAnimated(index, server.input.cursor.x, server.input.cursor.y);
 }
 
-/// Scroll to the neighbouring desktop of the canvas grid.
+/// Pan one viewport along the requested axis.
 fn panScreen(server: *Server, dx: i32, dy: i32) void {
     if (!server.input.canZoom()) return;
     if (server.input.cursor_mode == .pan) {
@@ -311,14 +311,13 @@ fn panScreen(server: *Server, dx: i32, dy: i32) void {
         server.input.pan_session = null;
     }
     const world = &server.world;
-    const compositor = server.config.compositor;
     const zoom = world.camera.zoom();
     // Queue consecutive presses from the previous destination, not a mid-frame sample.
     const x: f64 = if (world.pan_x.active()) world.pan_x.to else world.camera.offset_x;
     const y: f64 = if (world.pan_y.active()) world.pan_y.to else world.camera.offset_y;
     world.springPan(
-        camera_mod.desktopOffset(x, world.bounds.width, compositor.canvas_columns, zoom, dx),
-        camera_mod.desktopOffset(y, world.bounds.height, compositor.canvas_rows, zoom, dy),
+        x + @as(f64, @floatFromInt(dx)) * world.bounds.width / zoom,
+        y + @as(f64, @floatFromInt(dy)) * world.bounds.height / zoom,
         .camera_desktop,
     );
 }
@@ -689,7 +688,6 @@ fn executeUndo(server: *Server) void {
             };
             server.world.camera.setZoom(server.world.bounds, cam.zoom_index, anchor);
             server.world.camera.focus_zoom = cam.focus_zoom;
-            server.world.camera.zoom_limit = @max(1, server.world.camera.targetZoom());
             server.world.snapCamera();
         }
         server.world.camera.offset_x = cam.offset_x;

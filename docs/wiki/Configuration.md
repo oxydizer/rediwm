@@ -196,14 +196,13 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `dock_show_trash` | `true` | a Trash icon at the dock's far end that opens the trash in the default file manager |
 | `taskbar_items` | Start and window list left, tray/status items right, Power hidden | ordered `section:item` entries; prefix with `-` to hide an item |
 | `focus_follows_mouse` | `false` | |
-| `canvas_columns`, `canvas_rows` | `3`, `3` | 1 to 10 |
 | `mini_map_enabled` | `true` | also the position bar of a scrolling strip |
 | `mini_map_position` | `"bottom_right"` | `bottom_left`, `bottom_center`, `bottom_right` |
 | `mini_map_hide_ms` | `1500` | 500 to 10000; also how long the strip's position bar stays after it settles |
 | `desktop_icons_fixed` | `true` | |
 | `desktop_switch_ms` | `220` | Super+arrow slide, 100 to 3000 |
 | `zoom_steps` | `[1.0, 0.85, 0.70, 0.55, 0.40]` | |
-| `camera_zoom_min`, `camera_zoom_max` | `0.25`, `1.0` | |
+| `camera_zoom_min` | `0.60` | Canvas fit zoom, in steps of 0.01 up to 1.00. Each canvas dimension is the output layout dimension divided by this scale. Older configs with only `canvas_columns` and `canvas_rows` use the reciprocal of the larger screen count, rounded to a whole percent. |
 | `focus_zoom` | `"boost"` | `keep`, `boost`, `camera` |
 | `desktop_mode` | `"canvas"` | `classic` (stacking on a fixed desktop), `canvas` (stacking with pan and zoom), `tiling` (split tiles), or `scrolling` (columns on a strip with per-display `scroll_direction`). Existing configs can still use `workspaces` for `tiling`. |
 | `scroll_column_width` | `0.5` | fraction of the viewport used for a new column, from 0.05 to 1 |

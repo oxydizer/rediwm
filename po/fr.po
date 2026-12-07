@@ -869,21 +869,9 @@ msgstr "Canevas"
 msgid "Canvas & Focus"
 msgstr "Canevas et focus"
 
-#: src/control_center/sections/desktop.zig
-msgid "Canvas Preview"
-msgstr "Aperçu du canevas"
-
-#: src/control_center/search_index.zig
-msgid "Canvas Size"
-msgstr "Taille du canevas"
-
 #: src/control_center/search_index.zig
 msgid "Canvas pan speed"
 msgstr "Vitesse de déplacement du canevas"
-
-#: src/control_center/search_index.zig
-msgid "Canvas size"
-msgstr "Taille du canevas"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Classic and Canvas · RediWM preset"
@@ -1514,6 +1502,12 @@ msgstr "Impossible de lire le résultat du sélecteur de dossier"
 #: src/control_center/sections/users.zig
 msgid "Could not read login accounts."
 msgstr "Impossible de lire les comptes de connexion."
+
+msgid "Minimum canvas zoom"
+msgstr "Zoom minimal du canevas"
+
+msgid "The whole canvas fits at minimum zoom. At 100%, move the pointer to a screen edge to pan."
+msgstr "Le zoom minimal affiche tout le canevas. À 100 %, déplacez le pointeur vers un bord de l’écran pour faire défiler le canevas."
 
 #: src/control_center/sections/users.zig
 msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
@@ -2377,10 +2371,6 @@ msgstr "Excellent"
 msgid "Execute"
 msgstr "Exécuter"
 
-#: src/control_center/sections/desktop.zig
-msgid "Existing windows outside a smaller canvas stay reachable."
-msgstr "Les fenêtres hors d'un canevas réduit restent accessibles."
-
 #: src/system_monitor/app.zig
 msgid "Exited"
 msgstr "Terminé"
@@ -2793,17 +2783,9 @@ msgstr "Élevée"
 msgid "Highlight active app"
 msgstr "Mettre l'application active en évidence"
 
-#: src/control_center/sections/desktop.zig
-msgid "Highlighted: bottom-left screen"
-msgstr "En évidence : écran en bas à gauche"
-
 #: src/desktop/watcher.zig
 msgid "Home"
 msgstr "Dossier personnel"
-
-#: src/control_center/sections/desktop.zig
-msgid "Horizontal Pan"
-msgstr "Déplacement horizontal"
 
 #: src/control_center/sections/desktop.zig
 msgid "How long Super + arrow keys take to slide to the next desktop."
@@ -4741,10 +4723,6 @@ msgstr "Nom de dossier réservé"
 msgid "Reset theme"
 msgstr "Réinitialiser le thème"
 
-#: src/control_center/sections/desktop.zig
-msgid "Reset to Default"
-msgstr "Rétablir la valeur par défaut"
-
 #: src/control_center/sections/appearance_sections.zig
 msgid "Reset to default"
 msgstr "Rétablir la valeur par défaut"
@@ -5050,14 +5028,6 @@ msgstr "Analyse du dossier…"
 #: src/control_center/sections/appearance_sections.zig
 msgid "Screen capture appears while recording or sharing your screen. Keeping it enabled is recommended."
 msgstr "La capture d'écran apparaît pendant l'enregistrement ou le partage de votre écran. Il est recommandé de la laisser activée."
-
-#: src/control_center/sections/desktop.zig
-msgid "Screens tall (1–10)"
-msgstr "Hauteur en écrans (1–10)"
-
-#: src/control_center/sections/desktop.zig
-msgid "Screens wide (1–10)"
-msgstr "Largeur en écrans (1–10)"
 
 #: src/screenshot/selector.zig
 msgid "Screenshot"
@@ -6420,10 +6390,6 @@ msgstr "Utilise le thème principal. Appliquez de nouveau après toute modificat
 msgid "Variable refresh rate"
 msgstr "Taux de rafraîchissement variable"
 
-#: src/control_center/sections/desktop.zig
-msgid "Vertical Pan"
-msgstr "Déplacement vertical"
-
 #: src/files/app.zig
 msgid "Videos"
 msgstr "Vidéos"
@@ -6699,10 +6665,6 @@ msgstr "Vous êtes en ligne."
 #: src/control_center/sections/printers_details.zig
 msgid "Your default printer"
 msgstr "Votre imprimante par défaut"
-
-#: src/control_center/sections/desktop.zig
-msgid "Your desktop panning area."
-msgstr "La zone de déplacement de votre bureau."
 
 #: src/control_center/panel.zig
 msgid "Your language, regional formats and calendar preferences."
@@ -7009,10 +6971,6 @@ msgid "rounded windows"
 msgstr "fenêtres arrondies"
 
 #: src/control_center/search_index.zig
-msgid "rows columns panning area"
-msgstr "lignes colonnes zone de déplacement"
-
-#: src/control_center/search_index.zig
 msgid "rules tiling windows"
 msgstr "règles mosaïque fenêtres"
 
@@ -7208,15 +7166,12 @@ msgstr "sans fil association casque souris clavier"
 msgid "x11 legacy apps scaling"
 msgstr "x11 anciennes applications échelle"
 
+msgid "zoom panning area"
+msgstr "zoom zone de déplacement"
+
 #: src/session/power_requests.zig
 msgid "{action} failed"
 msgstr "Échec de {action}"
-
-#: src/control_center/sections/desktop.zig
-msgid "{columns} × {rows}  ·  {n} screen total"
-msgid_plural "{columns} × {rows}  ·  {n} screens total"
-msgstr[0] "{columns} × {rows}  ·  {n} écran au total"
-msgstr[1] "{columns} × {rows}  ·  {n} écrans au total"
 
 #: src/files/app_trash.zig
 msgid "{count} could not be restored"

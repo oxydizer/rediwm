@@ -226,7 +226,7 @@ pub const CompositorConfig = struct {
     /// App identities opted into compositor tabs. Only + launches join a group.
     window_tab_apps: []const []const u8 = &.{},
     focus_follows_mouse: bool = false,
-    // Legacy pixel settings remain parseable; canvas dimensions now use screens.
+    // Legacy screen counts supply a zoom floor when camera_zoom_min is absent.
     canvas_columns: u32 = 3,
     canvas_rows: u32 = 3,
     // Super+arrow desktop slide; see `anim.desktopSwitchCurve`.
@@ -240,7 +240,7 @@ pub const CompositorConfig = struct {
     zoom_steps: [max_zoom_steps]f32 = .{ 1.0, 0.85, 0.70, 0.55, 0, 0, 0, 0 },
     zoom_step_count: u8 = 4,
     zoom_percents: []const u8 = &default_zoom_percents,
-    camera_zoom_min: f32 = 0.25,
+    camera_zoom_min: f32 = 0.60,
     camera_zoom_max: f32 = 1.0,
     /// How explicit window switching brings a small window into focus.
     focus_zoom: types.FocusZoom = .boost,
@@ -317,6 +317,10 @@ pub const CompositorConfig = struct {
     /// Lock before the system sleeps, however sleep was requested; logind
     /// waits until the lock is on screen (`session/power.zig`).
     lock_on_suspend: bool = true,
+
+    pub fn minimumZoomPercent(self: CompositorConfig) u8 {
+        return @intFromFloat(std.math.clamp(@round(self.camera_zoom_min * 100), 1, 100));
+    }
 
     pub fn windowGap(self: CompositorConfig) u32 {
         return self.window_gap orelse if (self.desktop_mode.tiled()) 8 else 0;

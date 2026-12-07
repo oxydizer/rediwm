@@ -212,8 +212,8 @@ pub fn makeCameraData(server: *Server) protocol.CameraData {
     const now = @import("ui").anim.nowMs();
     const cam = server.world.sampledCamera(now);
     const offset = @import("../camera.zig").appliedOffset(cam);
-    const max_xi: i32 = @intFromFloat(server.world.bounds.max_x);
-    const max_yi: i32 = @intFromFloat(server.world.bounds.max_y);
+    const max_xi: i32 = @intFromFloat(@round(server.world.bounds.max_x));
+    const max_yi: i32 = @intFromFloat(@round(server.world.bounds.max_y));
     return .{
         .x = offset.x,
         .y = offset.y,

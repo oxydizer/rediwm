@@ -70,6 +70,7 @@ pub fn cursorMotion(
     input.cursor.move(&event.pointer.base, allowed.dx, allowed.dy);
     input.processCursorMotion(event.time_msec);
     input.pointer_constraints.sync();
+    input.server.world.edge_pan.motion(input);
 }
 
 pub fn cursorMotionAbsolute(
@@ -132,6 +133,7 @@ pub fn layoutMotion(input: *Input, device: ?*wlr.InputDevice, x: f64, y: f64, ti
     }
     input.processCursorMotion(time_msec);
     input.pointer_constraints.sync();
+    input.server.world.edge_pan.motion(input);
 }
 
 /// Synthetic absolute motion follows the same pan policy as physical motion.
@@ -162,6 +164,7 @@ pub fn warpCursor(input: *Input, x: f64, y: f64, time_msec: u32) void {
         input.processCursorMotion(time_msec);
         input.seat.pointerNotifyFrame();
         input.pointer_constraints.sync();
+        input.server.world.edge_pan.motion(input);
         return;
     }
     _ = input.cursor.warp(null, x, y);

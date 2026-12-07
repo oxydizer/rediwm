@@ -194,16 +194,13 @@ pub const source =
     \\# one keyboard layout or input method; a plain or - entry always shows or hides it.
     \\# Hiding capture (-right:capture) removes the recording/sharing indicator; not recommended.
     \\focus_follows_mouse   = false
-    \\canvas_columns        = 3      # screens wide (1-10)
-    \\canvas_rows           = 3      # screens tall (1-10)
     \\mini_map_enabled     = true
     \\mini_map_position    = "bottom_right" # bottom_left, bottom_center, bottom_right
     \\mini_map_hide_ms     = 1500  # idle delay before hiding, 500-10000 ms
     \\desktop_icons_fixed   = true   # keep desktop icons fixed on screen
     \\desktop_switch_ms     = 220    # Super+arrow desktop slide, 100-3000 ms
     \\zoom_steps            = [1.0, 0.85, 0.70, 0.55, 0.40]
-    \\camera_zoom_min       = 0.25
-    \\camera_zoom_max       = 1.0
+    \\camera_zoom_min       = 0.60   # whole canvas fits at this zoom
     \\focus_zoom            = "boost" # Window switching: keep, boost, or camera
     \\# Default tile gap: 0 px in canvas, 8 px in workspaces. Uncomment to override.
     \\# window_gap          = 8      # px around and between tiled windows

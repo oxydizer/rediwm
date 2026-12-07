@@ -130,8 +130,11 @@ opening or closing push their neighbours aside smoothly.
 
 ## The canvas
 
-The desktop is one big canvas, `canvas_columns` x `canvas_rows` screens (3x3 by
-default). You pan around it and zoom out to see everything. Desktop zoom scales
+Set **Minimum canvas zoom** in Settings → Desktop. At 60%, a 1920×1080 display
+fits a 3200×1800 canvas. Zoom to 100% to work at normal size. Rest the pointer
+on an outer screen edge to pan in that direction. Accent-colored chevrons follow
+the pointer until you leave the edge or reach the end. Holding the left mouse
+button lets you drag or select at the edge. Desktop zoom scales
 all windows together around the pointer, up to 100%, and doesn't change their
 world positions. Desktop icons and the taskbar stay fixed on screen by default.
 The mini map shows where you are and hides itself after a moment.
@@ -209,7 +212,7 @@ directional focus and taskbar clicks do to the camera.
 | --- | --- |
 | `boost` (default) | the selected floating window goes to 100% on-screen size, then goes back when you switch away. Saved zoom and position are untouched |
 | `keep` | just pans |
-| `camera` | zooms the desktop to the window's depth and fades windows that would grow past full size. Desktop zoom then steps through window depths |
+| `camera` | zooms toward the window’s native size within the canvas zoom limits |
 
 Reveals ease over 320 ms. Animation speed and reduced motion apply. You can
 override the pan with `[animations.camera_reveal]`.

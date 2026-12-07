@@ -64,7 +64,7 @@ def check_window_zoom(ipc, tmp, scale):
             return label.point(lambda value: 255 if value > 180 else 0).convert('L')
 
         label_85 = step(85, 100)
-        ipc.move_cursor(0, 0)
+        ipc.move_cursor(3, 3)
         ipc.action('set_zoom', {'percent': 70})
         ipc.move_cursor(320, 270)
         label_70 = step(70, 70)
@@ -86,6 +86,7 @@ xwayland = false
 mini_map_enabled = false
 focus_zoom = "keep"
 zoom_steps = [1.5, 1.0, 0.85, 0.70, 0.55]
+camera_zoom_min = 0.55
 camera_zoom_max = 2.0
 [desktop]
 enabled = false
@@ -155,6 +156,7 @@ enabled = false
                 time.sleep(1.5)
                 assert ImageChops.difference(baseline, capture()).getbbox() is None, 'zoom OSD did not fade out'
                 print(f'PASS: zoom OSD pixels, percentage, input, timeout and 100% cap ({scale}x)')
+                ipc.action("reset_camera")
                 check_window_zoom(ipc, tmp, scale)
         except Exception:
             print((tmp/'compositor.log').read_text()[-2500:])

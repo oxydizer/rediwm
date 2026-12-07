@@ -1220,20 +1220,8 @@ msgstr ""
 msgid "Canvas & Focus"
 msgstr ""
 
-#: src/control_center/sections/desktop.zig
-msgid "Canvas Preview"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Canvas Size"
-msgstr ""
-
 #: src/control_center/search_index.zig
 msgid "Canvas pan speed"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Canvas size"
 msgstr ""
 
 #: src/control_center/sections/input_sources.zig
@@ -2170,6 +2158,10 @@ msgstr ""
 msgid "In use: Vulkan. WLR_RENDERER overrides the saved setting."
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Minimum canvas zoom"
+msgstr ""
+
 #: src/control_center/sections/display_rendering.zig
 msgid "Modern graphics interface for current hardware."
 msgstr ""
@@ -2228,6 +2220,10 @@ msgstr ""
 
 #: src/capture/recording.zig
 msgid "The screen recorder did not save a video."
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "The whole canvas fits at minimum zoom. At 100%, move the pointer to a screen edge to pan."
 msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
@@ -3312,10 +3308,6 @@ msgstr ""
 msgid "Execute"
 msgstr ""
 
-#: src/control_center/sections/desktop.zig
-msgid "Existing windows outside a smaller canvas stay reachable."
-msgstr ""
-
 #: src/control_center/sections/desktop_panorama.zig
 msgid "Exit Panorama"
 msgstr ""
@@ -3916,10 +3908,6 @@ msgstr ""
 msgid "Highlight active app"
 msgstr ""
 
-#: src/control_center/sections/desktop.zig
-msgid "Highlighted: bottom-left screen"
-msgstr ""
-
 #: src/control_center/sections/firewall_cards.zig
 msgid "Home"
 msgstr ""
@@ -3938,10 +3926,6 @@ msgstr ""
 
 #: src/control_center/sections/display.zig
 msgid "Horizontal"
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Horizontal Pan"
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
@@ -6701,10 +6685,6 @@ msgstr ""
 msgid "Reset theme"
 msgstr ""
 
-#: src/control_center/sections/desktop.zig
-msgid "Reset to Default"
-msgstr ""
-
 #: src/control_center/sections/appearance_sections.zig
 msgid "Reset to default"
 msgstr ""
@@ -7061,14 +7041,6 @@ msgstr ""
 
 #: src/control_center/panel.zig
 msgid "Screen, sleep and power-source preferences."
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Screens tall (1–10)"
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Screens wide (1–10)"
 msgstr ""
 
 #: src/screenshot/selector.zig
@@ -8851,10 +8823,6 @@ msgstr ""
 msgid "Vertical"
 msgstr ""
 
-#: src/control_center/sections/desktop.zig
-msgid "Vertical Pan"
-msgstr ""
-
 #: src/screenshot/selector.zig
 msgid "Video"
 msgstr ""
@@ -9201,10 +9169,6 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Your default printer"
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Your desktop panning area."
 msgstr ""
 
 #: src/control_center/panel.zig
@@ -9756,10 +9720,6 @@ msgid "rounded windows"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "rows columns panning area"
-msgstr ""
-
-#: src/control_center/search_index.zig
 msgid "rules tiling windows"
 msgstr ""
 
@@ -9999,6 +9959,10 @@ msgstr ""
 msgid "x11 legacy apps scaling"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "zoom panning area"
+msgstr ""
+
 #: src/session/power_requests.zig
 msgid "{action} failed"
 msgstr ""
@@ -10010,12 +9974,6 @@ msgstr ""
 #: src/control_center/sections/network_details.zig
 msgid "{band} · channel {channel}"
 msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "{columns} × {rows}  ·  {n} screen total"
-msgid_plural "{columns} × {rows}  ·  {n} screens total"
-msgstr[0] ""
-msgstr[1] ""
 
 #: src/transfers/popup.zig
 msgid "{count} active"

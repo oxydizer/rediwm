@@ -292,6 +292,10 @@ qualify lid close/open, external-monitor removal with the lid closed, suspend
 and resume after unplugging, keyboard lighting and firmware charging-limit
 readback. Keep real power actions out of automated tests.
 
+Run `python3 tests/desktop_canvas.py` for Canvas fit zoom, edge panning,
+arrow pixels, drag suppression, Settings persistence and live reload. Repeat with
+`REDIWM_TEST_OUTPUTS=2 REDIWM_TEST_SCALE=1.5` to check shared monitor edges.
+
 Canvas overview: `python3 tests/overview.py` checks the rendered 2×2 and
 2+3 grids, live minimized previews, restoration, pointer and keyboard selection,
 hover and wheel magnification of a preview,
