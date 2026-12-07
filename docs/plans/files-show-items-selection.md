@@ -149,3 +149,7 @@ The project owner tested commit `fcc4d14b` in `~/Projects/rediwm-show-items-sele
 At `5fe79ac4`, the test now navigates history to `/repo` before publishing, then confirms an unrelated `/other` snapshot leaves the current Git result intact. This is a test-fixture update rather than a production relaxation. The full Files suite has not yet been rerun after this correction. Locale and benchmark skips in the original output are expected environment-related skips; the listed cleanup mismatch is from an adversarial test fixture.
 
 Real Firefox/desktop installation, compositor activation without forced focus, ReleaseSafe, and CI qualification are still pending. No master merge has been performed.
+
+## Qualification batch 2 — owner-run tests (2026-12-07)
+
+At commit `d62013dd256cfa41138de42494e9a1af54e18a68`, the owner reran `zig build test-files --summary all`: **1006 passed, 6 skipped, 0 failed**, and **20/20 build steps succeeded**. Git diff whitespace check also passed. The earlier full production build and headless browser integration passed at `fcc4d14b` before the Git fixture-only changes. The Git fixture correction is qualified by this run. Remaining: ReleaseSafe, current-head CI, installed FileManager1/Firefox verification, and compositor activation without test-forced focus. No merge has occurred.
