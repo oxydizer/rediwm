@@ -1128,7 +1128,6 @@ test "group preparation and plan application failure leave no destination" {
     try waitForContents(source, "original");
 }
 
-
 test "retired conflict responses cannot authorize a subsequent file conflict" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;
@@ -1215,4 +1214,87 @@ test "retired conflict responses cannot authorize a subsequent file conflict" {
     try waitForContents(destination, "source contents");
     try std.testing.expect(pathExists(source));
     try std.testing.expect(!pathExists(renamed));
+}
+
+
+test "orphaned directory conflict rejects another window's retired merge answer" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const source = try join(allocator, temp, "folder");
+    defer allocator.free(source);
+    try makeDirectory(source);
+    defer cleanup(source, true);
+    const child = try join(allocator, source, "child.txt");
+    defer allocator.free(child);
+    try writeFile(child, "child contents");
+    defer cleanup(child, false);
+
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    try makeDirectory(destination_dir);
+    defer cleanup(destination_dir, true);
+    const destination = try join(allocator, destination_dir, "folder");
+    defer allocator.free(destination);
+    try makeDirectory(destination);
+    defer cleanup(destination, true);
+    const sentinel = try join(allocator, destination, "sentinel.txt");
+    defer allocator.free(sentinel);
+    try writeFile(sentinel, "preserve");
+    defer cleanup(sentinel, false);
+    const copied = try join(allocator, destination, "child.txt");
+    defer allocator.free(copied);
+    defer cleanup(copied, false);
+
+    const marker = try join(allocator, temp, "marker.txt");
+    defer allocator.free(marker);
+    try writeFile(marker, "barrier");
+    defer cleanup(marker, false);
+    const marker_copy = try join(allocator, destination_dir, "marker.txt");
+    defer allocator.free(marker_copy);
+    defer cleanup(marker_copy, false);
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(allocator, std.testing.io, &service);
+    var owner = try service.registerWindow();
+    var owner_closed = false;
+    defer if (!owner_closed) owner.close();
+    var observer = try service.registerWindow();
+    defer observer.close();
+    defer coordinator.deinit();
+    var view = support.View.init(observer, &service);
+
+    try submitTransfer(allocator, owner, .copy, destination_dir, source);
+    const first = try view.waitFor(support.PendingConflict{});
+    try resolveConflict(allocator, observer, first.pending_conflict, .skip);
+    try view.waitState(first.id, .completed);
+
+    try submitTransfer(allocator, owner, .copy, destination_dir, source);
+    const second = try view.waitFor(support.PendingConflict{});
+    try std.testing.expect(first.id != second.id);
+    try std.testing.expect(first.pending_conflict != second.pending_conflict);
+    owner.close();
+    owner_closed = true;
+
+    try resolveConflict(allocator, observer, first.pending_conflict, .merge);
+    try submitTransfer(allocator, observer, .copy, destination_dir, marker);
+    try waitForContents(marker_copy, "barrier");
+    try view.sync();
+    const pending = view.find(second.id) orelse return error.MissingConflictJob;
+    try std.testing.expectEqual(second.pending_conflict, pending.pending_conflict);
+    try std.testing.expect(pending.conflict_orphaned);
+    try std.testing.expect(!pathExists(copied));
+    try waitForContents(sentinel, "preserve");
+
+    // The surviving window can still explicitly approve the current conflict.
+    try resolveConflict(allocator, observer, second.pending_conflict, .merge);
+    try view.waitState(second.id, .completed);
+    try waitForContents(copied, "child contents");
+    try waitForContents(sentinel, "preserve");
+    try waitForContents(child, "child contents");
 }
