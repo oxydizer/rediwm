@@ -1090,3 +1090,25 @@ An acquired directory descriptor pins an object, not its current namespace locat
 Private Wayland transfer protocol and service-owned evidence can bind endpoint/session/decision provenance; they do not substitute for filesystem acquisition, incarnation, containment or guarded mutation. FS defines the evidence contract; LS owns transport and consumer policy. QA independently observes protected access as well as mutation, including replacement symlink, ancestor relocation, mount alias, stale session, ordinary positive transfer and late publication failure. No production adapter or protocol implementation authorized by this addendum.
 
 Next: verify initial planner graph for architectural completeness (no A11 branch edits), native capability matrix and measured resource baseline. FreeBSD probe delivery HEAD 6756e8c5 is source-reviewed only; await native observations without blocking independent architecture work.
+
+
+### Stage 1A — initial transfer graph audit
+
+Pinned master 4bc8c28da62bb0c512e87a7095a94e1dc37052e3. io_coordinator_tasks.applyPrepared:281 onward discards cancelled planning result, applies successful plan or ends failed job. applyTransferPlan:296–384 creates tree roots from plan metadata and symlink target. Group destination creation sets rename-only, creates destination operation and each root move depends on it. Ordinary same-device directory move uses move_entry only when atomic destination exclusion capability is advertised; otherwise directory discovery. Regular/symlink same-device move uses move_entry; cross-device move registers copy and detach before queueing. Copy jobs alone call setDeferredSync; move jobs set destination device ID. Recursive move roots register create_directory and detach_source before enableDiscoveredEntryMoves and queueJobWithDiscoveryRoots. Recursive copy registers create_directory and ordinary discovery. Existing dynamic and fallback graph audit applies. Thus initial ordinary destructive file copies have indexed detach dependencies before dispatch; this is source evidence for MOD's A11 review, not patch qualification.
+
+io_transfer_plan.prepare:59–205 optionally realpath-resolves destination then stat; records device ID, not original destination incarnation or pinned authority. Source lstat precedes optional source resolution and separate readlink. Source metadata can therefore describe a different observation from resolved parent or link target. Descendant check uses resolved spelling; mounted-directory rejection compares source and parent st_dev. Same-device selection compares source and destination st_dev. Neither device equality nor lexical containment proves mount-instance equality or continuous namespace authority. Group validates lexical sibling parent and atomic rename capability but does not bind original parent through creation and moves. Preserve current no-op, overlap, unsupported-kind and rename-only safeguards; strengthen, do not replace with weaker heuristics. QA must cover bind/nullfs aliases, ancestor relocation, source replacement before readlink, destination replacement between planning and publication, and partial group effects. These refine A03/A05/A06/A07/A08/A10 and access-history scope; no new reproduced defect claimed.
+
+### Native capability evidence matrix — draft
+
+| Required property | Linux candidate | FreeBSD candidate | Qualification status |
+| --- | --- | --- | --- |
+| Metadata-only leaf pin | O_PATH, no-follow | O_PATH where available | Native backend semantics and special/symlink controls pending |
+| Contained acquisition | openat2 resolution flags | descriptor-relative no-follow, O_RESOLVE_BENEATH candidate | No general namespace continuity established |
+| Live identity | fstat/statx with validated masks | fstat, generation/birthtime observations | Not persistent incarnation |
+| Mount instance | statx mount ID / unique ID candidate | fstatfs fsid, device observations | FreeBSD equality not instance proof; Linux lifetime/alias scope pending |
+| Destination exclusion | renameat2 NOREPLACE | strict native rename capability | Per-backend native tests pending |
+| Conditional source mutation | no qualified general primitive identified | no qualified general primitive identified | Do not substitute check-then-mutate |
+| Descriptor notification | inotify descriptor-associated registration candidate | kqueue vnode registration | Baseline/coverage/loss semantics pending |
+| Durable effect evidence | object and directory sync candidates | object and directory sync candidates | Backend-specific ordering and failure evidence pending |
+
+FreeBSD probe 6756e8c5 provides read-only observations for selected rows, not mutation, containment or notification delivery qualification. Native documentation and independent tests must establish guarantees separately. Resource measurements remain outstanding; no numeric cap selected from this table.
