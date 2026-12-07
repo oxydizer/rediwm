@@ -122,57 +122,57 @@ fn copyAll(allocator: std.mem.Allocator, src: []const u8, dst: []const u8, set: 
 test "files copy path benchmark" {
     var cleanup_failed = false;
     {
-    const enabled = getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
-    if (!std.mem.eql(u8, enabled, "1")) return error.SkipZigTest;
-    const allocator = std.heap.c_allocator;
-    const src_base = getenv("REDIWM_COPY_BENCH_SRC") orelse "/dev/shm";
-    const dst_base = getenv("REDIWM_COPY_BENCH_DST") orelse ".";
-    if (src_base.len == 0 or dst_base.len == 0) return error.InvalidBenchmarkDirectory;
-    const rounds = if (getenv("REDIWM_COPY_BENCH_ROUNDS")) |text| try std.fmt.parseInt(usize, text, 10) else 3;
+        const enabled = getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
+        if (!std.mem.eql(u8, enabled, "1")) return error.SkipZigTest;
+        const allocator = std.heap.c_allocator;
+        const src_base = getenv("REDIWM_COPY_BENCH_SRC") orelse "/dev/shm";
+        const dst_base = getenv("REDIWM_COPY_BENCH_DST") orelse ".";
+        if (src_base.len == 0 or dst_base.len == 0) return error.InvalidBenchmarkDirectory;
+        const rounds = if (getenv("REDIWM_COPY_BENCH_ROUNDS")) |text| try std.fmt.parseInt(usize, text, 10) else 3;
 
-    if (rounds == 0) return error.InvalidBenchmarkRounds;
+        if (rounds == 0) return error.InvalidBenchmarkRounds;
 
-    for (sets) |set| {
-        const src = try makeDir(allocator, src_base, set.name);
-        defer {
-            removeTree(allocator, src) catch |err| {
-                cleanup_failed = true;
-                std.debug.print("BENCH,cleanup_failed,{s},{s}\n", .{ src, @errorName(err) });
-            };
-            allocator.free(src);
+        for (sets) |set| {
+            const src = try makeDir(allocator, src_base, set.name);
+            defer {
+                removeTree(allocator, src) catch |err| {
+                    cleanup_failed = true;
+                    std.debug.print("BENCH,cleanup_failed,{s},{s}\n", .{ src, @errorName(err) });
+                };
+                allocator.free(src);
+            }
+            try writeFiles(allocator, src, set);
+            for (0..rounds) |round| {
+                const dst = try makeDir(allocator, dst_base, "out");
+                defer allocator.free(dst);
+                defer removeTree(allocator, dst) catch |err| {
+                    cleanup_failed = true;
+                    std.debug.print("BENCH,cleanup_failed,{s},{s}\n", .{ dst, @errorName(err) });
+                };
+                var metrics: executor.CopyMetrics = .{};
+                const usage_before = try resources.Usage.read();
+                const timing = try copyAll(allocator, src, dst, set, &metrics);
+                (try resources.Usage.read()).reportSince(usage_before, set.name);
+                const mib = @as(f64, @floatFromInt(set.count * set.size)) / (1024 * 1024);
+                const seconds = @as(f64, @floatFromInt(timing.copy_ns)) / std.time.ns_per_s;
+                std.debug.print("BENCH,copy,{s},round,{d},files,{d},MiB,{d:.1},copy_s,{d:.3},sync_s,{d:.3},MiB_per_s,{d:.1},reflink_successes,{d},read_calls,{d},range_calls,{d},unit_ms,{d},reflink_ms,{d},range_ms,{d},buffered_ms,{d}\n", .{
+                    set.name,
+                    round + 1,
+                    set.count,
+                    mib,
+                    seconds,
+                    @as(f64, @floatFromInt(timing.sync_ns)) / std.time.ns_per_s,
+                    if (seconds > 0) mib / seconds else 0,
+                    metrics.reflink_successes,
+                    metrics.buffered_read_calls,
+                    metrics.copy_file_range_calls,
+                    metrics.elapsed_ns / std.time.ns_per_ms,
+                    metrics.reflink_ns / std.time.ns_per_ms,
+                    metrics.copy_file_range_ns / std.time.ns_per_ms,
+                    metrics.buffered_ns / std.time.ns_per_ms,
+                });
+            }
         }
-        try writeFiles(allocator, src, set);
-        for (0..rounds) |round| {
-            const dst = try makeDir(allocator, dst_base, "out");
-            defer allocator.free(dst);
-            defer removeTree(allocator, dst) catch |err| {
-                cleanup_failed = true;
-                std.debug.print("BENCH,cleanup_failed,{s},{s}\n", .{ dst, @errorName(err) });
-            };
-            var metrics: executor.CopyMetrics = .{};
-            const usage_before = try resources.Usage.read();
-            const timing = try copyAll(allocator, src, dst, set, &metrics);
-            (try resources.Usage.read()).reportSince(usage_before, set.name);
-            const mib = @as(f64, @floatFromInt(set.count * set.size)) / (1024 * 1024);
-            const seconds = @as(f64, @floatFromInt(timing.copy_ns)) / std.time.ns_per_s;
-            std.debug.print("BENCH,copy,{s},round,{d},files,{d},MiB,{d:.1},copy_s,{d:.3},sync_s,{d:.3},MiB_per_s,{d:.1},reflink_successes,{d},read_calls,{d},range_calls,{d},unit_ms,{d},reflink_ms,{d},range_ms,{d},buffered_ms,{d}\n", .{
-                set.name,
-                round + 1,
-                set.count,
-                mib,
-                seconds,
-                @as(f64, @floatFromInt(timing.sync_ns)) / std.time.ns_per_s,
-                if (seconds > 0) mib / seconds else 0,
-                metrics.reflink_successes,
-                metrics.buffered_read_calls,
-                metrics.copy_file_range_calls,
-                metrics.elapsed_ns / std.time.ns_per_ms,
-                metrics.reflink_ns / std.time.ns_per_ms,
-                metrics.copy_file_range_ns / std.time.ns_per_ms,
-                metrics.buffered_ns / std.time.ns_per_ms,
-            });
-        }
-    }
     }
     if (cleanup_failed) return error.BenchmarkCleanupFailed;
 }
