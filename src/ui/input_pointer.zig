@@ -25,8 +25,7 @@ const findInteractive = input_mod.findInteractive;
 const isInteractiveButtonOrRow = input_mod.isInteractiveButtonOrRow;
 const setButtonOrRowState = input_mod.setButtonOrRowState;
 const fireRowClick = input_mod.fireRowClick;
-const multi_click_ms = input_mod.multi_click_ms;
-const multi_click_slop = input_mod.multi_click_slop;
+const text_selection = @import("text_selection.zig");
 const setThumbHover = input_mod.setThumbHover;
 const findScrollContainer = input_mod.findScrollContainer;
 
@@ -95,6 +94,7 @@ pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void 
     self.bindTree(root);
     if (openSelect(root)) |w| {
         if (!w.contains(x, y) and select_widget.optionAt(w, x, y) == null) {
+            self.text_clicks.reset();
             select_widget.close(w);
             self.pressed = null;
             return;
@@ -105,15 +105,20 @@ pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void 
     if (result.scroll_ancestor) |scroll| {
         switch (scroll_widget.pressBar(scroll, x, y)) {
             .grabbed => {
+                self.text_clicks.reset();
                 self.scroll_drag = scroll;
                 return;
             },
-            .paged => return,
+            .paged => {
+                self.text_clicks.reset();
+                return;
+            },
             .none => {},
         }
     }
 
     const target = findInteractive(result.widget);
+    if (target == null or target.?.kind != .text_input) self.text_clicks.reset();
     if (target) |w| {
         if (std.meta.activeTag(w.kind) == .slider) {
             self.slider_drag = w;
@@ -163,13 +168,7 @@ pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void 
 /// triple click, and arms a drag-select.
 pub fn pressInText(self: *Dispatcher, widget: *Widget, x: f32, y: f32) void {
     const now = anim.nowMs();
-    const repeat = now - self.last_click_ms <= multi_click_ms and
-        @abs(x - self.last_click_x) <= multi_click_slop and
-        @abs(y - self.last_click_y) <= multi_click_slop;
-    self.click_count = if (repeat) self.click_count +| 1 else 1;
-    self.last_click_ms = now;
-    self.last_click_x = x;
-    self.last_click_y = y;
+    const count = self.text_clicks.press(now, x, y, false, text_selection.multi_click_ms, text_selection.multi_click_slop);
     self.caret.noteJump(now);
 
     const value = widget.kind.text_input.value;
@@ -177,7 +176,7 @@ pub fn pressInText(self: *Dispatcher, widget: *Widget, x: f32, y: f32) void {
     // the caret at the end is what clicking an unpainted field should do
     // anyway, and the next frame fills the metrics in.
     const offset = self.caret.offsetAt(value, x) orelse value.len;
-    switch (self.click_count) {
+    switch (count) {
         1 => {
             text_input_widget.setCursor(widget, offset, false);
             self.text_drag = widget;
