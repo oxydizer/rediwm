@@ -117,6 +117,14 @@ A rejected preparation consumes its request sequence once the service has accept
 
 The [Debug tests](../../tests/file_transfer_admission_tests.zig) run with `zig test -ODebug tests/file_transfer_admission_tests.zig`. They inject complete records, backpressure, malformed records, ambiguous sends and process death with deterministic ordering. The fixture does not exercise socket behavior, cross-process locking, recovery durability or actual evidence ownership. LS still needs to identify the logical origin retirement events. FS-0042 and FS-0043 supply the custody ordering that the real service handoff must preserve.
 
+The [native probe](../../tests/file_transfer_transport_probe.c) and [composed tests](../../tests/file_transfer_transport_tests.zig) separately check packet framing, actual would-block behavior, EOF ordering, ancillary discard and peer exit. The decoder feeds validated commit and abort records to the synthetic admission model. Linux passed this batch. FreeBSD, managed launcher provisioning, and actual service receipt and evidence custody remain unverified.
+
+```sh
+zig test -ODebug -lc tests/file_transfer_transport_tests.zig \
+  -cflags -std=c11 -Wall -Wextra -Werror -DREDIWM_TRANSPORT_COMPOSED_TEST -- \
+  tests/file_transfer_transport_probe.c
+```
+
 ## Shared atomic decision record
 
 This candidate keeps the admission decision with the service. The compositor publishes revocation in the same generation-scoped record. After reserving resources under the service lock, the service would compare-and-exchange the exact pending generation to committed. A losing side retires its unused resources. Before a successful decision, a service failure or compositor revocation schedules no work. After decision, queue insertion and receipt publication remain in-process steps.

@@ -333,7 +333,7 @@ pub const Decision = struct {
 
     /// The caller supplies one eligibility sample. The accepted send consumes
     /// the grant immediately and no other transition can run in this dispatch.
-    pub fn commit(self: *Decision, channel: *Channel, sample: u64, mode: SendMode) bool {
+    pub fn commit(self: *Decision, channel: anytype, sample: u64, mode: SendMode) bool {
         if (self.state != .ready) return false;
         if (sample >= self.deadline) {
             self.reject(channel);
@@ -347,7 +347,7 @@ pub const Decision = struct {
         return self.state == .committed;
     }
 
-    pub fn reject(self: *Decision, channel: *Channel) void {
+    pub fn reject(self: *Decision, channel: anytype) void {
         if (self.state != .ready) return;
         self.state = .rejected;
         if (channel.send(.{ .abort = self.key }, .normal) != .accepted) channel.close();
