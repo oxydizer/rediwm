@@ -59,8 +59,8 @@ test "benchmark descriptor observer tracks open and closed descriptor" {
     try std.testing.expectEqual(before, try countDescriptors());
 }
 
- // libc getrusage uses the native ABI; keep the declaration in the translated
- // libc module rather than duplicating its struct layout in Zig.
+// libc getrusage uses the native ABI; keep the declaration in the translated
+// libc module rather than duplicating its struct layout in Zig.
 pub const Usage = struct {
     user_us: u64,
     system_us: u64,
