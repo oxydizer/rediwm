@@ -85,6 +85,7 @@ pub const Popup = struct {
     snapshot: audio.Snapshot = .{},
     media_view: media_presentation.View = .{},
     media_revision: ?u64 = null,
+    media_progress_refresh: bool = true,
     media_timer: ?*wl.EventSource = null,
     media_timer_armed: bool = false,
     media_timer_failed: bool = false,
@@ -216,6 +217,7 @@ pub const Popup = struct {
         }
         const previous = if (self.media_view.player) |*player| player.token else null;
         self.media_revision = server.media_change_serial;
+        self.media_progress_refresh = true;
         const client = if (server.media_lifecycle) |lifecycle| lifecycle.active() else null;
         const registry = if (client) |active| active.playerRegistry() else null;
         self.media_choice_count = 0;
@@ -327,6 +329,11 @@ pub const Popup = struct {
 
     fn mediaTimerTick(self: *Popup) c_int {
         self.media_timer_armed = false;
+        // Let the frame consume a newer owned snapshot before extrapolating.
+        if (self.media_revision == null or self.media_revision.? != self.output.server.media_change_serial) {
+            self.output.wlr_output.scheduleFrame();
+            return 0;
+        }
         const advancing = self.updateMediaProgress();
         if (self.dirty) self.output.wlr_output.scheduleFrame();
         self.syncMediaTimer(advancing);
@@ -342,7 +349,9 @@ pub const Popup = struct {
         const fraction = player.progress(now) orelse 0;
         const seek = &self.tree.media_rows[5];
         const previous = self.tree.media_progress;
-        if (@abs(previous - fraction) >= 0.002 or (previous != fraction and (fraction == 0 or fraction == 1))) {
+        const refresh = self.media_progress_refresh;
+        self.media_progress_refresh = false;
+        if (refresh or @abs(previous - fraction) >= 0.002 or (previous != fraction and (fraction == 0 or fraction == 1))) {
             self.tree.media_progress = fraction;
             self.dirty = true;
         }
