@@ -250,247 +250,247 @@ fn stallSignal(signal: c_int) void {
 test "files io responsiveness benchmark" {
     var cleanup_failed = false;
     {
-    const enabled = getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
-    if (!std.mem.eql(u8, enabled, "1")) return error.SkipZigTest;
-    const scale = if (getenv("REDIWM_IO_BENCH_SCALE")) |text| try std.fmt.parseInt(usize, text, 10) else 1;
-    if (scale == 0) return error.InvalidBenchmarkScale;
+        const enabled = getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
+        if (!std.mem.eql(u8, enabled, "1")) return error.SkipZigTest;
+        const scale = if (getenv("REDIWM_IO_BENCH_SCALE")) |text| try std.fmt.parseInt(usize, text, 10) else 1;
+        if (scale == 0) return error.InvalidBenchmarkScale;
 
-    const setup_start = nowNs();
-    var fixture = try Fixture.create(scale);
-    defer fixture.destroy() catch { cleanup_failed = true; };
-    std.debug.print("BENCH,dir,{s},temporary,{}\n", .{ fixture.root, fixture.temporary });
-    if (fixture.temporary) std.debug.print(
-        "note: REDIWM_IO_BENCH_DIR is not set; this measures the temporary directory's filesystem\n",
-        .{},
-    );
-    std.debug.print("BENCH,setup_s,{d:.1}\n", .{@as(f64, @floatFromInt(nowNs() - setup_start)) / 1e9});
+        const setup_start = nowNs();
+        var fixture = try Fixture.create(scale);
+        defer fixture.destroy() catch { cleanup_failed = true; };
+        std.debug.print("BENCH,dir,{s},temporary,{}\n", .{ fixture.root, fixture.temporary });
+        if (fixture.temporary) std.debug.print(
+            "note: REDIWM_IO_BENCH_DIR is not set; this measures the temporary directory's filesystem\n",
+            .{},
+        );
+        std.debug.print("BENCH,setup_s,{d:.1}\n", .{@as(f64, @floatFromInt(nowNs() - setup_start)) / 1e9});
 
-    var service: io_service.Service = .{};
-    try service.init();
-    defer service.deinit();
-    var coordinator: io_coordinator.Coordinator = undefined;
-    try coordinator.init(allocator, std.testing.io, &service);
-    // Before any submit, which the coordinator reads through the service's lock.
-    if (getenv("REDIWM_IO_BENCH_SERIAL_LIMIT")) |text| coordinator.serial_limit = try std.fmt.parseInt(u32, text, 10);
-    defer coordinator.deinit();
-    var windows: [window_count]io_service.Handle = undefined;
-    for (&windows) |*window| window.* = try service.registerWindow();
-    defer for (&windows) |*window| window.close();
+        var service: io_service.Service = .{};
+        try service.init();
+        defer service.deinit();
+        var coordinator: io_coordinator.Coordinator = undefined;
+        try coordinator.init(allocator, std.testing.io, &service);
+        // Before any submit, which the coordinator reads through the service's lock.
+        if (getenv("REDIWM_IO_BENCH_SERIAL_LIMIT")) |text| coordinator.serial_limit = try std.fmt.parseInt(u32, text, 10);
+        defer coordinator.deinit();
+        var windows: [window_count]io_service.Handle = undefined;
+        for (&windows) |*window| window.* = try service.registerWindow();
+        defer for (&windows) |*window| window.close();
 
-    // Destinations, one per job, so nothing conflicts.
-    const names = [_][]const u8{ "out-big", "out-small", "out-extract", "out-stall", "out-stall-2" };
-    var destinations: [names.len][]u8 = @splat(&.{});
-    defer for (destinations) |destination| if (destination.len != 0) allocator.free(destination);
-    for (names, &destinations) |name, *destination| {
-        destination.* = try fixture.path(name);
-        try support.makeDirectory(destination.*);
-    }
-
-    var jobs: std.ArrayList(Job) = .empty;
-    defer jobs.deinit(allocator);
-    try jobs.append(allocator, .{ .name = "big_copy", .tag = 1, .window = 0 });
-    try jobs.append(allocator, .{ .name = "small_copy", .tag = 2, .window = 1 });
-    try jobs.append(allocator, .{ .name = "extract", .tag = 3, .window = 1 });
-    const stall_path = getenv("REDIWM_IO_BENCH_STALL");
-    // Two windows each copy from the dead mount: more stalled prepares than
-    // the service task pool has workers.
-    if (stall_path != null) {
-        try jobs.append(allocator, .{ .name = "stalled_copy", .tag = 4, .window = 2, .stalled = true });
-        try jobs.append(allocator, .{ .name = "stalled_copy_2", .tag = 5, .window = 0, .stalled = true });
-    }
-
-    // From here this thread is the UI thread: a blocking filesystem call
-    // reached through a service call aborts the run.
-    io_thread_guard.markCurrent(.ui);
-    defer io_thread_guard.markCurrent(.none);
-
-    const stall_running = if (getenv("REDIWM_IO_BENCH_STALL_MODE")) |mode| std.mem.eql(u8, mode, "running") else false;
-    defer if (stall_path) |_| stallSignal(c.SIGCONT);
-    if (stall_path) |path| {
-        if (stall_running) {
-            // One stalled copy, started while the mount still answers.
-            // A second one comes only late, once its mount is suspect.
-            if (getenv("REDIWM_IO_BENCH_LATE_STALL_S") == null) _ = jobs.pop();
-            const job = &jobs.items[3];
-            job.submitted_ns = nowNs();
-            try submitCopy(windows[job.window], job.tag, destinations[3], &.{path});
-            const give_up = nowNs() + 60 * std.time.ns_per_s;
-            while (nowNs() < give_up) {
-                _ = support.waitReadable(service.updateWakeFd(), frame_ms);
-                _ = service.drainUpdateWake();
-                var out: [16]io_service.JobRecord = undefined;
-                const result = windows[job.window].fetchChanges(&out) catch continue;
-                for (out[0..result.count]) |record| if (record.submit_tag == job.tag) {
-                    job.record = record;
-                };
-                if (job.record) |record| if (record.state == .running and record.completed_bytes > 0) break;
-            } else return error.StalledCopyNeverStarted;
-            std.debug.print("BENCH,stall,running,after_bytes,{d}\n", .{job.record.?.completed_bytes});
+        // Destinations, one per job, so nothing conflicts.
+        const names = [_][]const u8{ "out-big", "out-small", "out-extract", "out-stall", "out-stall-2" };
+        var destinations: [names.len][]u8 = @splat(&.{});
+        defer for (destinations) |destination| if (destination.len != 0) allocator.free(destination);
+        for (names, &destinations) |name, *destination| {
+            destination.* = try fixture.path(name);
+            try support.makeDirectory(destination.*);
         }
-        stallSignal(c.SIGSTOP);
-    }
 
-    const usage_before = try resources.Usage.read();
-    const started = nowNs();
-    const late_stall_ns: ?u64 = if (getenv("REDIWM_IO_BENCH_LATE_STALL_S")) |text|
-        started + try std.fmt.parseInt(u64, text, 10) * std.time.ns_per_s
-    else
-        null;
-    for (jobs.items) |*job| {
-        if (job.submitted_ns != 0 or (job.tag == 5 and late_stall_ns != null)) continue;
-        try submitJob(job, windows[job.window], &destinations, &fixture, stall_path);
-    }
-
-    const sample_resources = if (getenv("REDIWM_IO_BENCH_SAMPLE_FDS")) |value| std.mem.eql(u8, value, "1") else false;
-    var resource_samples: resources.Samples = .{};
-    var next_resource_ns = started;
-    var stats: Stats = .{};
-    defer stats.deinit();
-    var probe_sent_ns: ?u64 = null;
-    var next_probe_ns = started;
-    var probe_tag: u64 = 1000;
-    var unanswered_probes: usize = 0;
-    const limit_s: u64 = if (getenv("REDIWM_IO_BENCH_LIMIT_S")) |text| try std.fmt.parseInt(u64, text, 10) else 600 * @as(u64, scale);
-    const deadline_ns = started + limit_s * std.time.ns_per_s;
-    const hold_s: u64 = if (getenv("REDIWM_IO_BENCH_HOLD_S")) |text| try std.fmt.parseInt(u64, text, 10) else 0;
-    const hold_ns = started + hold_s * std.time.ns_per_s;
-    const probe_paths = [_][]const u8{fixture.root};
-
-    while (true) {
-        var finished = true;
-        for (jobs.items) |*job| if (!job.stalled and !job.done()) {
-            finished = false;
-        };
-        if ((finished and nowNs() >= hold_ns) or nowNs() > deadline_ns) break;
-        if (late_stall_ns) |at| if (nowNs() >= at) for (jobs.items) |*job| {
-            if (job.tag == 5 and job.submitted_ns == 0) try submitJob(job, windows[job.window], &destinations, &fixture, stall_path);
-        };
-
-        if (sample_resources and nowNs() >= next_resource_ns) {
-            resource_samples.sample();
-            next_resource_ns = nowNs() + 100 * std.time.ns_per_ms;
+        var jobs: std.ArrayList(Job) = .empty;
+        defer jobs.deinit(allocator);
+        try jobs.append(allocator, .{ .name = "big_copy", .tag = 1, .window = 0 });
+        try jobs.append(allocator, .{ .name = "small_copy", .tag = 2, .window = 1 });
+        try jobs.append(allocator, .{ .name = "extract", .tag = 3, .window = 1 });
+        const stall_path = getenv("REDIWM_IO_BENCH_STALL");
+        // Two windows each copy from the dead mount: more stalled prepares than
+        // the service task pool has workers.
+        if (stall_path != null) {
+            try jobs.append(allocator, .{ .name = "stalled_copy", .tag = 4, .window = 2, .stalled = true });
+            try jobs.append(allocator, .{ .name = "stalled_copy_2", .tag = 5, .window = 0, .stalled = true });
         }
-        _ = support.waitReadable(service.updateWakeFd(), frame_ms);
-        const begin = nowNs();
-        _ = service.drainUpdateWake();
-        for (&windows, 0..) |window, index| {
-            // One buffer per window per iteration, as a Files window reads.
-            var out: [16]io_service.JobRecord = undefined;
-            stats.fetches += 1;
-            if (window.fetchChanges(&out)) |result| {
-                if (stats.refused_since[index]) |since| {
-                    stats.longest_refused_ns = @max(stats.longest_refused_ns, nowNs() - since);
-                    stats.refused_since[index] = null;
-                }
-                for (out[0..result.count]) |record| {
-                    for (jobs.items) |*job| {
-                        if (job.window != index or job.tag != record.submit_tag) continue;
-                        if (job.record) |old| if (old.revision > record.revision) continue;
+
+        // From here this thread is the UI thread: a blocking filesystem call
+        // reached through a service call aborts the run.
+        io_thread_guard.markCurrent(.ui);
+        defer io_thread_guard.markCurrent(.none);
+
+        const stall_running = if (getenv("REDIWM_IO_BENCH_STALL_MODE")) |mode| std.mem.eql(u8, mode, "running") else false;
+        defer if (stall_path) |_| stallSignal(c.SIGCONT);
+        if (stall_path) |path| {
+            if (stall_running) {
+                // One stalled copy, started while the mount still answers.
+                // A second one comes only late, once its mount is suspect.
+                if (getenv("REDIWM_IO_BENCH_LATE_STALL_S") == null) _ = jobs.pop();
+                const job = &jobs.items[3];
+                job.submitted_ns = nowNs();
+                try submitCopy(windows[job.window], job.tag, destinations[3], &.{path});
+                const give_up = nowNs() + 60 * std.time.ns_per_s;
+                while (nowNs() < give_up) {
+                    _ = support.waitReadable(service.updateWakeFd(), frame_ms);
+                    _ = service.drainUpdateWake();
+                    var out: [16]io_service.JobRecord = undefined;
+                    const result = windows[job.window].fetchChanges(&out) catch continue;
+                    for (out[0..result.count]) |record| if (record.submit_tag == job.tag) {
                         job.record = record;
-                        if (job.ended_ns == 0 and job.done()) job.ended_ns = nowNs();
+                    };
+                    if (job.record) |record| if (record.state == .running and record.completed_bytes > 0) break;
+                } else return error.StalledCopyNeverStarted;
+                std.debug.print("BENCH,stall,running,after_bytes,{d}\n", .{job.record.?.completed_bytes});
+            }
+            stallSignal(c.SIGSTOP);
+        }
+
+        const usage_before = try resources.Usage.read();
+        const started = nowNs();
+        const late_stall_ns: ?u64 = if (getenv("REDIWM_IO_BENCH_LATE_STALL_S")) |text|
+            started + try std.fmt.parseInt(u64, text, 10) * std.time.ns_per_s
+        else
+            null;
+        for (jobs.items) |*job| {
+            if (job.submitted_ns != 0 or (job.tag == 5 and late_stall_ns != null)) continue;
+            try submitJob(job, windows[job.window], &destinations, &fixture, stall_path);
+        }
+
+        const sample_resources = if (getenv("REDIWM_IO_BENCH_SAMPLE_FDS")) |value| std.mem.eql(u8, value, "1") else false;
+        var resource_samples: resources.Samples = .{};
+        var next_resource_ns = started;
+        var stats: Stats = .{};
+        defer stats.deinit();
+        var probe_sent_ns: ?u64 = null;
+        var next_probe_ns = started;
+        var probe_tag: u64 = 1000;
+        var unanswered_probes: usize = 0;
+        const limit_s: u64 = if (getenv("REDIWM_IO_BENCH_LIMIT_S")) |text| try std.fmt.parseInt(u64, text, 10) else 600 * @as(u64, scale);
+        const deadline_ns = started + limit_s * std.time.ns_per_s;
+        const hold_s: u64 = if (getenv("REDIWM_IO_BENCH_HOLD_S")) |text| try std.fmt.parseInt(u64, text, 10) else 0;
+        const hold_ns = started + hold_s * std.time.ns_per_s;
+        const probe_paths = [_][]const u8{fixture.root};
+
+        while (true) {
+            var finished = true;
+            for (jobs.items) |*job| if (!job.stalled and !job.done()) {
+                finished = false;
+            };
+            if ((finished and nowNs() >= hold_ns) or nowNs() > deadline_ns) break;
+            if (late_stall_ns) |at| if (nowNs() >= at) for (jobs.items) |*job| {
+                if (job.tag == 5 and job.submitted_ns == 0) try submitJob(job, windows[job.window], &destinations, &fixture, stall_path);
+            };
+
+            if (sample_resources and nowNs() >= next_resource_ns) {
+                resource_samples.sample();
+                next_resource_ns = nowNs() + 100 * std.time.ns_per_ms;
+            }
+            _ = support.waitReadable(service.updateWakeFd(), frame_ms);
+            const begin = nowNs();
+            _ = service.drainUpdateWake();
+            for (&windows, 0..) |window, index| {
+                // One buffer per window per iteration, as a Files window reads.
+                var out: [16]io_service.JobRecord = undefined;
+                stats.fetches += 1;
+                if (window.fetchChanges(&out)) |result| {
+                    if (stats.refused_since[index]) |since| {
+                        stats.longest_refused_ns = @max(stats.longest_refused_ns, nowNs() - since);
+                        stats.refused_since[index] = null;
+                    }
+                    for (out[0..result.count]) |record| {
+                        for (jobs.items) |*job| {
+                            if (job.window != index or job.tag != record.submit_tag) continue;
+                            if (job.record) |old| if (old.revision > record.revision) continue;
+                            job.record = record;
+                            if (job.ended_ns == 0 and job.done()) job.ended_ns = nowNs();
+                        }
+                    }
+                } else |err| switch (err) {
+                    error.ServiceBusy => {
+                        stats.busy += 1;
+                        stats.refused_fetches += 1;
+                        if (stats.refused_since[index] == null) stats.refused_since[index] = nowNs();
+                    },
+                    else => return err,
+                }
+                if (index == 0) {
+                    while (window.takeReply() catch blk: {
+                        stats.busy += 1;
+                        break :blk null;
+                    }) |reply| {
+                        reply.destroy();
+                        if (probe_sent_ns) |sent| try stats.probe_ms.append(allocator, (nowNs() - sent) / std.time.ns_per_ms);
+                        probe_sent_ns = null;
                     }
                 }
-            } else |err| switch (err) {
-                error.ServiceBusy => {
-                    stats.busy += 1;
-                    stats.refused_fetches += 1;
-                    if (stats.refused_since[index] == null) stats.refused_since[index] = nowNs();
-                },
-                else => return err,
             }
-            if (index == 0) {
-                while (window.takeReply() catch blk: {
-                    stats.busy += 1;
-                    break :blk null;
-                }) |reply| {
-                    reply.destroy();
-                    if (probe_sent_ns) |sent| try stats.probe_ms.append(allocator, (nowNs() - sent) / std.time.ns_per_ms);
-                    probe_sent_ns = null;
+            // The probe: one request at a time, every 100 ms.
+            if (probe_sent_ns == null and begin >= next_probe_ns) {
+                probe_tag += 1;
+                var command: io_service.Command = .{
+                    .kind = .request,
+                    .submit_tag = probe_tag,
+                    .payload = try io_service.OwnedPayload.createRequest(allocator, .{ .canonical = .{ .paths = &probe_paths } }),
+                };
+                if (windows[0].trySendOwned(&command)) {
+                    probe_sent_ns = nowNs();
+                } else |err| {
+                    command.deinitPayload();
+                    if (err == error.ServiceBusy) stats.busy += 1 else return err;
                 }
+                next_probe_ns = begin + probe_interval_ms * std.time.ns_per_ms;
             }
+            try stats.iteration_ns.append(allocator, nowNs() - begin);
+            stats.iterations += 1;
         }
-        // The probe: one request at a time, every 100 ms.
-        if (probe_sent_ns == null and begin >= next_probe_ns) {
-            probe_tag += 1;
-            var command: io_service.Command = .{
-                .kind = .request,
-                .submit_tag = probe_tag,
-                .payload = try io_service.OwnedPayload.createRequest(allocator, .{ .canonical = .{ .paths = &probe_paths } }),
-            };
-            if (windows[0].trySendOwned(&command)) {
-                probe_sent_ns = nowNs();
-            } else |err| {
-                command.deinitPayload();
-                if (err == error.ServiceBusy) stats.busy += 1 else return err;
-            }
-            next_probe_ns = begin + probe_interval_ms * std.time.ns_per_ms;
-        }
-        try stats.iteration_ns.append(allocator, nowNs() - begin);
-        stats.iterations += 1;
-    }
-    if (probe_sent_ns != null) unanswered_probes = 1;
-    (try resources.Usage.read()).reportSince(usage_before, "io");
+        if (probe_sent_ns != null) unanswered_probes = 1;
+        (try resources.Usage.read()).reportSince(usage_before, "io");
 
-    std.debug.print("BENCH,fd_sampling_enabled,{}\n", .{sample_resources});
-    if (sample_resources) {
-        resource_samples.sample();
-        resource_samples.report("io");
-    }
-    // Report.
-    std.mem.sort(u64, stats.iteration_ns.items, {}, std.sort.asc(u64));
-    std.mem.sort(u64, stats.probe_ms.items, {}, std.sort.asc(u64));
-    const it = stats.iteration_ns.items;
-    std.debug.print("BENCH,windows,{d},scale,{d}\n", .{ window_count, scale });
-    std.debug.print("BENCH,ui_iterations,{d},service_busy,{d}\n", .{ stats.iterations, stats.busy });
-    std.debug.print("BENCH,fetches,{d},refused,{d},longest_refused_ms,{d}\n", .{
-        stats.fetches,
-        stats.refused_fetches,
-        stats.longest_refused_ns / std.time.ns_per_ms,
-    });
-    std.debug.print("BENCH,ui_service_us,p50,{d},p99,{d},p999,{d},max,{d}\n", .{
-        percentile(it, 0.5) / 1000,
-        percentile(it, 0.99) / 1000,
-        percentile(it, 0.999) / 1000,
-        if (it.len > 0) it[it.len - 1] / 1000 else 0,
-    });
-    const pr = stats.probe_ms.items;
-    std.debug.print("BENCH,probe_rtt_ms,count,{d},p50,{d},p99,{d},max,{d},unanswered,{d}\n", .{
-        pr.len,
-        percentile(pr, 0.5),
-        percentile(pr, 0.99),
-        if (pr.len > 0) pr[pr.len - 1] else 0,
-        unanswered_probes,
-    });
-    // Reading pool sizes from the test thread is safe: they lock.
-    std.debug.print("BENCH,workers,tasks,{d},staging,{d},deletion,{d},discovery,{d},operations,{d}\n", .{
-        coordinator.tasks.workerCount(),
-        coordinator.staging_tasks.workerCount(),
-        coordinator.deletion_pool.workerCount(),
-        if (coordinator.runtime.discovery_executor) |*e| e.pool.workerCount() else 0,
-        if (coordinator.runtime.operation_executor) |*e| e.executor.pool.workerCount() else 0,
-    });
-    for (jobs.items) |job| {
-        const record = job.record orelse io_service.JobRecord{};
-        const end = if (job.ended_ns != 0) job.ended_ns else nowNs();
-        const seconds = @as(f64, @floatFromInt(end - job.submitted_ns)) / 1e9;
-        const mib = @as(f64, @floatFromInt(record.completed_bytes)) / (1024 * 1024);
-        std.debug.print("BENCH,job,{s},state,{s},seconds,{d:.2},MiB,{d:.1},MiB_per_s,{d:.1},items,{d}/{d},waiting_for,{s}\n", .{
-            job.name,
-            @tagName(record.state),
-            seconds,
-            mib,
-            if (seconds > 0) mib / seconds else 0,
-            record.completed_items,
-            record.total_items,
-            record.waitingFor(),
+        std.debug.print("BENCH,fd_sampling_enabled,{}\n", .{sample_resources});
+        if (sample_resources) {
+            resource_samples.sample();
+            resource_samples.report("io");
+        }
+        // Report.
+        std.mem.sort(u64, stats.iteration_ns.items, {}, std.sort.asc(u64));
+        std.mem.sort(u64, stats.probe_ms.items, {}, std.sort.asc(u64));
+        const it = stats.iteration_ns.items;
+        std.debug.print("BENCH,windows,{d},scale,{d}\n", .{ window_count, scale });
+        std.debug.print("BENCH,ui_iterations,{d},service_busy,{d}\n", .{ stats.iterations, stats.busy });
+        std.debug.print("BENCH,fetches,{d},refused,{d},longest_refused_ms,{d}\n", .{
+            stats.fetches,
+            stats.refused_fetches,
+            stats.longest_refused_ns / std.time.ns_per_ms,
         });
-    }
+        std.debug.print("BENCH,ui_service_us,p50,{d},p99,{d},p999,{d},max,{d}\n", .{
+            percentile(it, 0.5) / 1000,
+            percentile(it, 0.99) / 1000,
+            percentile(it, 0.999) / 1000,
+            if (it.len > 0) it[it.len - 1] / 1000 else 0,
+        });
+        const pr = stats.probe_ms.items;
+        std.debug.print("BENCH,probe_rtt_ms,count,{d},p50,{d},p99,{d},max,{d},unanswered,{d}\n", .{
+            pr.len,
+            percentile(pr, 0.5),
+            percentile(pr, 0.99),
+            if (pr.len > 0) pr[pr.len - 1] else 0,
+            unanswered_probes,
+        });
+        // Reading pool sizes from the test thread is safe: they lock.
+        std.debug.print("BENCH,workers,tasks,{d},staging,{d},deletion,{d},discovery,{d},operations,{d}\n", .{
+            coordinator.tasks.workerCount(),
+            coordinator.staging_tasks.workerCount(),
+            coordinator.deletion_pool.workerCount(),
+            if (coordinator.runtime.discovery_executor) |*e| e.pool.workerCount() else 0,
+            if (coordinator.runtime.operation_executor) |*e| e.executor.pool.workerCount() else 0,
+        });
+        for (jobs.items) |job| {
+            const record = job.record orelse io_service.JobRecord{};
+            const end = if (job.ended_ns != 0) job.ended_ns else nowNs();
+            const seconds = @as(f64, @floatFromInt(end - job.submitted_ns)) / 1e9;
+            const mib = @as(f64, @floatFromInt(record.completed_bytes)) / (1024 * 1024);
+            std.debug.print("BENCH,job,{s},state,{s},seconds,{d:.2},MiB,{d:.1},MiB_per_s,{d:.1},items,{d}/{d},waiting_for,{s}\n", .{
+                job.name,
+                @tagName(record.state),
+                seconds,
+                mib,
+                if (seconds > 0) mib / seconds else 0,
+                record.completed_items,
+                record.total_items,
+                record.waitingFor(),
+            });
+        }
 
-    // Leave nothing running: cancel what is left, resume a stopped mount,
-    // and let the coordinator drain.
-    for (jobs.items) |job| if (!job.done()) if (job.record) |record| {
-        support.send(windows[job.window], .{ .kind = .cancel_job, .job_id = record.id }) catch {};
-    };
+        // Leave nothing running: cancel what is left, resume a stopped mount,
+        // and let the coordinator drain.
+        for (jobs.items) |job| if (!job.done()) if (job.record) |record| {
+            support.send(windows[job.window], .{ .kind = .cancel_job, .job_id = record.id }) catch {};
+        };
     }
     if (cleanup_failed) return error.BenchmarkCleanupFailed;
 }
