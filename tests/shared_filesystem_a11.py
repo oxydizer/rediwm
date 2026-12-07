@@ -1,8 +1,9 @@
-"""A11 fixture and narrow final-state oracle; no production runner yet."""
+"""A11 fixture and narrow final-state oracle."""
 from dataclasses import dataclass
 from pathlib import Path
 import hashlib
 import os
+import stat
 import unittest
 
 from shared_filesystem_integrity import Evidence, observe
@@ -90,14 +91,18 @@ def assess(before, after, *, action, report, retired, conflict_seen, terminal=No
 
 class Fixture:
     """Caller supplies fresh private directories; no mount creation."""
-    def __init__(self, source_root, destination_root, *, identical=False, absent=False):
+    def __init__(self, source_root, destination_root, *, identical=False, absent=False, absent_tree=False):
+        if absent_tree and not absent:
+            raise ValueError("absent tree requires absent leaf")
         self.roots = (Path(source_root), Path(destination_root))
         self.mounts = tuple(mount_identity(p) for p in self.roots)
         if self.mounts[0][0] == self.mounts[1][0] or self.mounts[0][1] == self.mounts[1][1]:
             raise OSError("distinct filesystem and mount required")
         self.paths = tuple(p / "tree" / "nested" / "collision.txt" for p in self.roots)
         self.guards = tuple(p / "sentinel" for p in self.roots)
-        for path in self.paths:
+        for i, path in enumerate(self.paths):
+            if i == 1 and absent_tree:
+                continue
             path.parent.mkdir(parents=True, exist_ok=False)
         for guard in self.guards:
             with guard.open("xb") as f:
@@ -110,8 +115,59 @@ class Fixture:
                 f.write(b"AAAA" if i == 0 or identical else b"BBBB")
             os.utime(path, ns=(stamp, stamp))
         self.before = self.snapshot()
+        self.namespace_before = self.namespace()
         if not self.before.valid(identical=identical, absent=absent):
             raise OSError("fixture preconditions not established")
+
+    def namespace(self):
+        """Bounded no-follow inventory of the private, quiescent fixture."""
+        inventories = []
+        for root in self.roots:
+            entries = {}
+            pending = [(root, ".", 0)]
+            while pending:
+                path, name, depth = pending.pop()
+                if depth > 8 or len(entries) >= 64:
+                    raise OSError("fixture inventory budget exceeded")
+                st = path.lstat()
+                entries[name] = (stat.S_IFMT(st.st_mode), st.st_dev, st.st_ino,
+                                 stat.S_IMODE(st.st_mode))
+                if stat.S_ISDIR(st.st_mode):
+                    with os.scandir(path) as children:
+                        for child in children:
+                            if len(pending) + len(entries) >= 64:
+                                raise OSError("fixture inventory budget exceeded")
+                            pending.append((Path(child.path),
+                                            child.name if name == "." else name + "/" + child.name,
+                                            depth + 1))
+            inventories.append(entries)
+        return tuple(inventories)
+
+    def assess_namespace(self, action):
+        try:
+            after = self.namespace()
+        except OSError:
+            return Verdict.INCONCLUSIVE
+        before = self.namespace_before
+        if action in ("skip", "cancel", "copy"):
+            return Verdict.PASS if before == after else Verdict.FAIL
+        if action not in ("replace", "absent"):
+            return Verdict.INCONCLUSIVE
+        expected_source = {".", "sentinel"}
+        expected_destination = {".", "sentinel", "tree", "tree/nested",
+                                "tree/nested/collision.txt"}
+        if set(after[0]) != expected_source or set(after[1]) != expected_destination:
+            return Verdict.FAIL
+        for i in range(2):
+            for name in (".", "sentinel"):
+                if after[i][name] != before[i][name]:
+                    return Verdict.FAIL
+        for name in ("tree", "tree/nested"):
+            if after[1][name][0] != stat.S_IFDIR:
+                return Verdict.FAIL
+            if name in before[1] and after[1][name] != before[1][name]:
+                return Verdict.FAIL
+        return Verdict.PASS
 
     def snapshot(self):
         return Collision(*(observe(p) for p in self.paths),
