@@ -45,11 +45,16 @@ fn countDescriptors() !usize {
     return count - 1;
 }
 
-test "benchmark descriptor observer counts its own descriptor only once" {
+test "benchmark descriptor observer tracks open and closed descriptor" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
-    var samples: Samples = .{};
-    samples.sample();
-    if (samples.failed != 0) return error.SkipZigTest;
-    try std.testing.expectEqual(@as(u64, 1), samples.count);
-    try std.testing.expect(samples.fd_peak_sampled > 0);
+    const before = countDescriptors() catch return error.SkipZigTest;
+    const fd = c.open("/dev/null", c.O_RDONLY | c.O_CLOEXEC);
+    if (fd < 0) return error.OpenFailed;
+    const during = countDescriptors() catch |err| {
+        _ = c.close(fd);
+        return err;
+    };
+    _ = c.close(fd);
+    try std.testing.expectEqual(before + 1, during);
+    try std.testing.expectEqual(before, try countDescriptors());
 }
