@@ -30,3 +30,25 @@ Popup actions target the displayed explicit token; a vanished or replaced token 
 7. UI tests for player churn, stale actions, missing/large metadata, reconnect, popup teardown, theme/scaling and all existing volume controls.
 
 Use incremental Debug tests and postpone ReleaseSafe until PR qualification. Do not merge to master or modify PR #202 without owner approval. Coordinate backend hardening before final UI qualification.
+
+## Stage 0 source audit (2026-12-07)
+
+The current `src/volume_popup.zig` has a 388×460 fixed viewport. The popup owns the UI tree and audio snapshot; its tick path refreshes audio. Its 13 tree parts are always present, and Applications scrolls within the remaining height. The rebuild path resets the dispatcher and restores select focus. Adding media controls must preserve audio streams, devices, mute, footer, theme scaling and focus. It also needs an explicit height/scroll policy: appending another fixed-height section would crowd the existing controls.
+
+`Server.initMedia` currently passes null lifecycle change callbacks. `Lifecycle.changed` is already invoked on the Wayland loop; `Client.playerRegistry()` returns a borrowed pointer whose lifetime ends with the client. Reconnect preserves token serial, but `Lifecycle.active()` may return null temporarily. Do not retain registry pointers or render from within D-Bus dispatch. Clear stale presentation when the active client disappears.
+
+`Registry` owns at most 128 entries, containing bounded text and retry state. Metadata limits include 512-byte title/artist/album, 1024-byte track ID and 2048-byte artwork URI. Copy a small owned presentation of the visible player, not whole entries or the 128-player registry each frame. Preserve the owner token, name/identity, playback capabilities, track ID, duration, position and metadata. Missing capability evidence disables controls.
+
+`Client.command(token, action, context, completion)` can complete after popup closure. Its completion context must remain alive independently of the popup. UI actions must always provide an explicit token; null is for hardware automatic selection. An accepted D-Bus command is not proof of changed playback state: wait for registry evidence. Absolute seek supplies the copied track ID and lets the client reject replaced tracks.
+
+### Implementation seam
+
+1. Introduce allocation-free `media/presentation.zig` with copied player data and bounded visible-player view. Pure tests cover owned strings, token replacement, missing metadata and track identity.
+2. Wire lifecycle change callbacks to a server-owned generation/dirty marker. Refresh the popup from tick; handle disconnect and teardown without dangling contexts.
+3. Integrate a theme-token media section and a defensible viewport policy. Rebuild for topology, sync for ordinary state; preserve focus and audio slider dragging.
+4. Wire explicit-token transport commands, capability gates and track-fenced seek. Keep callbacks independent of popup lifetime.
+5. Defer separate artwork decoding and browser session specifics until core controls work.
+
+### Qualification
+
+Batch Debug tests after implementation increments: `zig build test-media --summary all`, focused UI and compositor tests. Defer ReleaseSafe until PR gate. Add churn, metadata bounds, track replacement, disconnect/reconnect, popup teardown, theme/scaling and audio interaction tests.
