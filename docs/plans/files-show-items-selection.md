@@ -44,13 +44,46 @@ The service deduplicates by parent directory and retains only one item per paren
 
 Existing tests verify Enter opens the intended file, but explicitly focus the window and use a fixed delay. They do not prove the selection is visible or that activation works without assistance. Audit revealIndex, initial geometry, sorting, folder view restoration and activation token handling. Respect compositor activation policy.
 
-## Implementation sequence
+## Implementation plan and stage gates
 
-1. Reproduce cold and warm launches; isolate the ownership defect with a deterministic regression.
-2. Fix ownership and all retirement paths; fence pending selection to the correct directory/listing.
-3. Fix hidden visibility and qualify visual reveal in both views.
-4. Extend ShowItems to bounded multi-item requests, preserving directory grouping and normal launch behavior.
-5. Run focused tests, full Files tests, integration tests and production builds. ReleaseSafe qualification before PR.
+### Stage 1 — Reproduction and baseline
+- Trace CLI argument classification, endpoint encoding/decoding and request destruction, Client.create, App initialization, worker publication, and revealIndex geometry.
+- Record the exact branch baseline and existing tests. Inspect request deinit and allocator ownership before changing code.
+- Add deterministic warm-handover coverage that destroys the request before publishing the listing. Use allocator-backed tests to detect invalid lifetime, not reliance on freed bytes changing.
+- Establish cold-launch control and reproduce the Firefox symptom where possible.
+Gate: demonstrate the lifetime violation independently of Firefox; record any reproduction limitations.
+
+### Stage 2 — Owned, fenced selection
+- Introduce an App-owned pending reveal state with owned paths and explicit directory/request identity. Allocate transactionally and release on every exit path.
+- Keep the existing single-item transport initially. Arm against the correct listing generation, including hidden-filter reloads.
+- Apply only to an authoritative matching listing. Cancel on superseding navigation, tab switch where appropriate, teardown or terminal failure. Inspect tab state ownership before choosing the storage location.
+- Resolve exact paths, update selection/focus/anchor consistently, and avoid stale indices across sorting or refresh.
+- Test allocation failure, repeated requests, delayed and stale results, cancellation, missing targets and teardown.
+Gate: no borrowed request memory survives handover; no stale selection crosses directory/tab boundaries; existing startup behavior passes.
+
+### Stage 3 — Visibility and activation
+- Make hidden visibility idempotent; prefer destination-view-only changes unless existing policy requires persistence.
+- Inspect initial configure/layout and revealIndex. Defer geometry-dependent scrolling until layout is valid; clamp against the final sorted projection in both view modes.
+- Use existing activation tokens and compositor policy; do not bypass focus-stealing protections.
+- Test offscreen targets, restored views, hidden targets in both initial states, resize/configure ordering, and activation without test-forced focus where policy permits.
+Gate: selected target is actually visible after layout; Enter acts on it; no unexpected preference changes.
+
+### Stage 4 — Complete ShowItems transport
+- Separate reveal intent from ordinary directory opening. Audit CLI and endpoint wire compatibility before choosing an explicit multi-item representation.
+- Group decoded local paths by containing directory, deduplicate exact paths, retain all items within explicit bounded request limits. Define behavior for invalid URIs, excessive requests and partial launch failures; avoid silent truncation.
+- Carry the bounded list through launch, IPC, window creation and pending reveal ownership. Preserve existing single-path CLI, external-manager fallback, ShowFolders and unrelated endpoint operations.
+- Select matching items in one listing pass using bounded lookup; focus/reveal the first matching requested item. A directory requested via ShowItems must be selected in its parent, not entered.
+- Test same-parent and cross-parent requests, duplicates, directory items, mixed missing targets, special characters, limits and wire compatibility.
+Gate: every accepted item is represented through the full request path; normal launches remain compatible.
+
+### Stage 5 — Qualification and PR readiness
+- Run focused unit and integration tests, then zig build test-files --summary all, zig build test, and zig build rediwm plus the Files production target (verify target names in build definitions).
+- Run ReleaseSafe qualification before PR. Batch local tests where practical; report skips and failures separately.
+- Manually verify Firefox Show in folder with Files closed and already running, using a populated Downloads directory in both views.
+- Review diff against current master, reconcile relevant upstream changes, check memory ownership, bounds, no UI-thread filesystem I/O, and no new dependencies.
+Gate: all applicable tests pass, manual symptom resolved or explicitly unverified, documented limitations reviewed. Do not merge without authorization.
+
+Each stage is a reviewable commit or series of small commits. Update this document with evidence and actual checkpoints. Do not treat planned tests as executed.
 
 ## Regression matrix
 
