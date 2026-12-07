@@ -273,6 +273,7 @@ security_context: ?*wlr.SecurityContextManagerV1 = null,
 security_context_destroy: wl.Listener(void) = .init(handleSecurityContextDestroy),
 security_context_commit: wl.Listener(*wlr.SecurityContextManagerV1.event.Commit) = .init(handleSecurityContextCommit),
 notifications: ?*notifications_mod.Manager = null,
+media_lifecycle: ?*@import("media").Lifecycle = null,
 polkit: ?*polkit_mod.Agent = null,
 polkit_dialog: ?*@import("polkit/dialog.zig").Dialog = null,
 tray: ?*@import("tray.zig").Tray = null,
@@ -462,6 +463,17 @@ pub const getSystemd = server_session.getSystemd;
 pub const startDesktopService = server_session.startDesktopService;
 
 const teardown = @import("server/teardown.zig");
+/// Optional session media service; never waits for D-Bus authentication.
+pub fn initMedia(server: *Server) void {
+    if (server.greeter_mode or server.media_lifecycle != null) return;
+    const addresses = server.environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return;
+    if (addresses.len == 0) return;
+    server.media_lifecycle = @import("media").Lifecycle.create(@import("main.zig").gpa, server.wl_server.getEventLoop(), addresses, null, null) catch |err| blk: {
+        log.warn("media lifecycle unavailable: {}", .{err});
+        break :blk null;
+    };
+}
+
 pub fn deinit(server: *Server) void {
     teardown.deinit(server);
 }

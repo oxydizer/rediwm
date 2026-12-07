@@ -241,10 +241,11 @@ test "signal handler registration, duplicate prevention, and unregistration" {
     const dummy_fn = struct {
         fn cb(_: ?*anyopaque, _: *Connection, _: wire.Message) !void {}
     }.cb;
-    // Different results keep the optimizer from merging the two callbacks.
     const dummy_fn2 = struct {
+        // Keep this callback observably distinct so identical-code folding
+        // cannot make the function-identity test depend on optimizer choices.
         fn cb(_: ?*anyopaque, _: *Connection, _: wire.Message) !void {
-            return error.UnexpectedSignal;
+            return error.DistinctCallback;
         }
     }.cb;
 
@@ -474,5 +475,408 @@ test "received FDs are frame scoped, cloexec, validated and closed after dispatc
         try std.testing.expectEqual(0, conn.read_fd_count);
         try std.testing.expectEqual(-1, c.fcntl(borrowed, std.posix.F.GETFD));
         try std.testing.expectEqual(std.posix.E.BADF, std.posix.errno(@as(c_int, -1)));
+    }
+}
+
+test "capacity-aware calls report exact queue requirements and restore rejected reservations" {
+    const a = std.testing.allocator;
+    var conn: Connection = .{ .allocator = a, .fd = -1, .unique_name = ":1.42" };
+    defer {
+        conn.pending.deinit(a);
+        conn.write_buf.deinit(a);
+    }
+    const body: wire.Writer = .{ .allocator = a };
+    const dest = "org.example.Service";
+    const path = "/org/example/Service";
+    const iface = "org.example.Service";
+    const member = "Ping";
+    var encoded = try wire.encode(a, .method_call, 0, 1, .{
+        .destination = dest, .path = path, .interface = iface, .member = member,
+    }, &body);
+    defer encoded.deinit();
+    const needed = encoded.bytes.items.len;
+    try conn.write_buf.resize(a, connection.queue_limit - needed + 1);
+    const before = conn.write_buf.items.len;
+    var required: usize = 0;
+    try std.testing.expectError(error.QueueFull, conn.callWithCapacity(
+        dest, path, iface, member, "", &body, null, TestResult.callback, 5000, 0, &required,
+    ));
+    try std.testing.expectEqual(needed, required);
+    try std.testing.expectEqual(before, conn.write_buf.items.len);
+    try std.testing.expectEqual(@as(usize, 0), conn.pending.items.len);
+
+    // Rejecting another call must preserve unrelated pending ownership and
+    // never invoke its callback synchronously.
+    const Observer = struct {
+        fn callback(owner: ?*anyopaque, _: *Connection, _: Connection.Failure!wire.Message) void {
+            const count: *usize = @ptrCast(@alignCast(owner.?));
+            count.* += 1;
+        }
+    };
+    var completions: usize = 0;
+    try conn.pending.append(a, .{ .serial = 100, .deadline = 0, .owner = &completions, .callback = Observer.callback });
+    try std.testing.expectError(error.QueueFull, conn.callWithCapacity(
+        dest, path, iface, member, "", &body, null, TestResult.callback, 5000, 0, &required,
+    ));
+    try std.testing.expectEqual(@as(usize, 1), conn.pending.items.len);
+    try std.testing.expectEqual(@as(u32, 100), conn.pending.items[0].serial);
+    try std.testing.expectEqual(@as(usize, 0), completions);
+    _ = conn.pending.pop();
+
+    conn.write_buf.items.len -= 1;
+    required = 777;
+    _ = try conn.callWithCapacity(dest, path, iface, member, "", &body, null, TestResult.callback, 5000, 0, &required);
+    try std.testing.expectEqual(@as(usize, 777), required);
+    try std.testing.expectEqual(@as(usize, 1), conn.pending.items.len);
+    try std.testing.expectEqual(connection.queue_limit, conn.write_buf.items.len);
+}
+
+test "capacity-aware calls distinguish permanently oversized messages and pending saturation" {
+    const a = std.testing.allocator;
+    var conn: Connection = .{ .allocator = a, .fd = -1, .unique_name = ":1.42" };
+    defer {
+        conn.pending.deinit(a);
+        conn.write_buf.deinit(a);
+    }
+    const empty: wire.Writer = .{ .allocator = a };
+    var huge: wire.Writer = .{ .allocator = a };
+    defer huge.deinit();
+    const payload = try a.alloc(u8, connection.queue_limit);
+    defer a.free(payload);
+    @memset(payload, 'x');
+    try huge.string(payload);
+
+    var required: usize = 123;
+    try std.testing.expectError(error.MessageTooLarge, conn.callWithCapacity(
+        "org.example.Service", "/org/example/Service", "org.example.Service",
+        "Ping", "s", &huge, null, null, 5000, 0, &required,
+    ));
+    try std.testing.expectEqual(@as(usize, 123), required);
+    try std.testing.expectEqual(@as(usize, 0), conn.write_buf.items.len);
+
+    for (0..connection.pending_limit) |i| {
+        try conn.pending.append(a, .{ .serial = @intCast(i + 1), .deadline = 0, .owner = null, .callback = TestResult.callback });
+    }
+    try std.testing.expectError(error.TooManyPendingCalls, conn.callWithCapacity(
+        "org.example.Service", "/org/example/Service", "org.example.Service",
+        "Ping", "", &empty, null, TestResult.callback, 5000, 0, &required,
+    ));
+    try std.testing.expectEqual(@as(usize, 123), required);
+    try std.testing.expectEqual(connection.pending_limit, conn.pending.items.len);
+    try std.testing.expectEqual(@as(usize, 0), conn.write_buf.items.len);
+}
+
+
+test "capacity observer readiness combines pending and outbound requirements" {
+    const a = std.testing.allocator;
+    var conn: Connection = .{ .allocator = a, .fd = -1 };
+    defer {
+        conn.pending.deinit(a);
+        conn.write_buf.deinit(a);
+    }
+    try std.testing.expect(conn.capacityReady(.{}));
+    try std.testing.expect(conn.capacityReady(.{ .pending_slot = true, .outbound_bytes = connection.queue_limit }));
+    try conn.write_buf.append(a, 0);
+    try std.testing.expect(!conn.capacityReady(.{ .outbound_bytes = connection.queue_limit }));
+    try std.testing.expect(conn.capacityReady(.{ .outbound_bytes = connection.queue_limit - 1 }));
+    try std.testing.expect(conn.capacityReady(.{ .outbound_bytes = 1 }));
+    try std.testing.expect(!conn.capacityReady(.{ .outbound_bytes = connection.queue_limit + 1 }));
+    for (0..connection.pending_limit) |i| {
+        try conn.pending.append(a, .{ .serial = @intCast(i + 1), .deadline = 0, .owner = null, .callback = TestResult.callback });
+    }
+    try std.testing.expect(!conn.capacityReady(.{ .pending_slot = true }));
+    try std.testing.expect(conn.capacityReady(.{ .outbound_bytes = 1 }));
+    _ = conn.pending.pop();
+    try std.testing.expect(conn.capacityReady(.{ .pending_slot = true, .outbound_bytes = 1 }));
+    conn.closed = true;
+    try std.testing.expect(!conn.capacityReady(.{}));
+}
+
+test "capacity observer queues only one idle, cancels safely, and disarms before callback" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const Owner = struct {
+        calls: usize = 0,
+        fn notify(owner: ?*anyopaque, conn: *Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.calls += 1;
+            std.debug.assert(conn.callback_depth > 0);
+            std.debug.assert(conn.capacity_interest == null);
+        }
+    };
+    var owner: Owner = .{};
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = -1, .event_loop = loop };
+    try std.testing.expectError(error.NoCapacityObserver, conn.armCapacityInterest(.{}));
+    try conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notify });
+    try std.testing.expectError(error.AlreadyRegistered, conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notify }));
+    try conn.armCapacityInterest(.{ .outbound_bytes = 1 });
+    try std.testing.expect(conn.capacity_idle != null);
+    try conn.checkCapacityInterest();
+    const previous = conn.capacity_idle;
+    try std.testing.expectEqual(previous, conn.capacity_idle);
+    conn.cancelCapacityInterest();
+    try std.testing.expect(conn.capacity_idle == null);
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 0), owner.calls);
+    try conn.armCapacityInterest(.{});
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 1), owner.calls);
+    try std.testing.expect(conn.capacity_interest == null);
+    try std.testing.expect(conn.capacity_idle == null);
+    try std.testing.expectError(error.MessageTooLarge, conn.armCapacityInterest(.{ .outbound_bytes = connection.queue_limit + 1 }));
+    try std.testing.expect(conn.capacity_interest == null);
+    conn.unregisterCapacityObserver();
+    try std.testing.expect(conn.capacity_observer == null);
+}
+
+test "capacity observer can rearm inside callback without spinning idle dispatch" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const Owner = struct {
+        calls: usize = 0,
+        fn notified(owner: ?*anyopaque, conn: *Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.calls += 1;
+            std.debug.assert(conn.capacity_callback_active);
+            if (self.calls == 1) conn.armCapacityInterest(.{}) catch unreachable;
+        }
+    };
+    var owner: Owner = .{};
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = -1, .event_loop = loop };
+    try conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notified });
+    defer conn.unregisterCapacityObserver();
+    try conn.armCapacityInterest(.{});
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 1), owner.calls);
+    try std.testing.expect(conn.capacity_idle == null);
+    try std.testing.expect(conn.capacity_interest != null);
+    try conn.checkCapacityInterest();
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 2), owner.calls);
+}
+
+
+test "pending reply releases observer capacity without synchronous callback" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const Owner = struct {
+        calls: usize = 0,
+        fn notified(owner: ?*anyopaque, _: *Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.calls += 1;
+        }
+        fn finished(_: ?*anyopaque, _: *Connection, _: Connection.Failure!wire.Message) void {}
+    };
+    var owner: Owner = .{};
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = -1, .event_loop = loop };
+    defer conn.pending.deinit(std.testing.allocator);
+    try conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notified });
+    for (0..connection.pending_limit) |i| {
+        try conn.pending.append(std.testing.allocator, .{ .serial = @intCast(i + 1), .deadline = 12345678, .owner = null, .callback = Owner.finished });
+    }
+    try conn.armCapacityInterest(.{ .pending_slot = true });
+    try std.testing.expect(conn.capacity_idle == null);
+    var body: wire.Writer = .{ .allocator = std.testing.allocator };
+    defer body.deinit();
+    var encoded = try wire.encode(std.testing.allocator, .method_return, 0, 400, .{
+        .reply_serial = 1,
+    }, &body);
+    defer encoded.deinit();
+    try conn.dispatch(try wire.decode(encoded.bytes.items));
+    try std.testing.expectEqual(@as(usize, 0), owner.calls);
+    try std.testing.expect(conn.capacity_idle != null);
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 1), owner.calls);
+    try std.testing.expect(conn.capacity_interest == null);
+    conn.unregisterCapacityObserver();
+}
+
+test "socket write releases outbound capacity without flush callbacks" {
+    try checkWriteCapacityWake(false);
+    try checkWriteCapacityWake(true);
+}
+
+fn checkWriteCapacityWake(preallocated: bool) !void {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    var fds: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.socketpair(
+        std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &fds,
+    ));
+    defer _ = c.close(fds[1]);
+    const Owner = struct {
+        calls: usize = 0,
+        fn notified(owner: ?*anyopaque, _: *Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.calls += 1;
+        }
+    };
+    var owner: Owner = .{};
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = fds[0], .event_loop = loop };
+    defer {
+        conn.unregisterCapacityObserver();
+        _ = c.close(fds[0]);
+        conn.write_buf.deinit(std.testing.allocator);
+    }
+    const observer: Connection.CapacityObserver = .{ .owner = &owner, .callback = Owner.notified };
+    if (preallocated) {
+        try conn.registerCapacityObserverWithWake(observer);
+    } else {
+        try conn.registerCapacityObserver(observer);
+    }
+    try conn.write_buf.appendSlice(std.testing.allocator, "abc");
+    try conn.armCapacityInterest(.{ .outbound_bytes = connection.queue_limit });
+    try std.testing.expect(conn.capacity_idle == null);
+    try conn.flush();
+    try std.testing.expectEqual(@as(usize, 0), owner.calls);
+    if (preallocated) {
+        try std.testing.expect(conn.capacity_idle == null);
+        // Take away readiness between the write and the queued wake.
+        try conn.write_buf.appendSlice(std.testing.allocator, "x");
+        try loop.dispatch(0);
+        try std.testing.expectEqual(@as(usize, 0), owner.calls);
+        try std.testing.expect(conn.capacity_interest != null);
+        try conn.flush();
+        conn.cancelCapacityInterest();
+        try loop.dispatch(0);
+        try std.testing.expectEqual(@as(usize, 0), owner.calls);
+        try conn.armCapacityInterest(.{ .outbound_bytes = connection.queue_limit });
+        try loop.dispatch(0);
+    } else {
+        try std.testing.expect(conn.capacity_idle != null);
+        loop.dispatchIdle();
+    }
+    try std.testing.expectEqual(@as(usize, 1), owner.calls);
+}
+
+
+test "capacity observer callback may close and unregister itself" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    var sockets: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.socketpair(
+        std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &sockets,
+    ));
+    defer _ = c.close(sockets[1]);
+    const Owner = struct {
+        calls: usize = 0,
+        fn notified(owner: ?*anyopaque, conn: *Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.calls += 1;
+            conn.unregisterCapacityObserver();
+            conn.close();
+        }
+    };
+    var owner: Owner = .{};
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = sockets[0], .event_loop = loop };
+    try conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notified });
+    try conn.armCapacityInterest(.{});
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 1), owner.calls);
+    try std.testing.expect(conn.closed);
+    try std.testing.expect(conn.capacity_observer == null);
+    try std.testing.expect(conn.capacity_idle == null);
+    try std.testing.expectEqual(@as(usize, 0), conn.callback_depth);
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 1), owner.calls);
+}
+
+test "capacity observer cancellation precedes pending callbacks on close" {
+    try checkCapacityClose(false);
+    try checkCapacityClose(true);
+}
+
+fn checkCapacityClose(preallocated: bool) !void {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    var sockets: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.socketpair(
+        std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &sockets,
+    ));
+    defer _ = c.close(sockets[1]);
+    const Owner = struct {
+        notices: usize = 0,
+        completions: usize = 0,
+        fn notified(owner: ?*anyopaque, _: *Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.notices += 1;
+        }
+        fn finished(owner: ?*anyopaque, conn: *Connection, _: Connection.Failure!wire.Message) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.completions += 1;
+            std.debug.assert(conn.capacity_observer == null);
+            std.debug.assert(conn.capacity_idle == null);
+            std.debug.assert(conn.capacity_wake == null);
+        }
+    };
+    var owner: Owner = .{};
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = sockets[0], .event_loop = loop };
+    defer conn.pending.deinit(std.testing.allocator);
+    const observer: Connection.CapacityObserver = .{ .owner = &owner, .callback = Owner.notified };
+    if (preallocated) {
+        try conn.registerCapacityObserverWithWake(observer);
+    } else {
+        try conn.registerCapacityObserver(observer);
+    }
+    try conn.pending.append(std.testing.allocator, .{ .serial = 7, .deadline = 0, .owner = &owner, .callback = Owner.finished });
+    try conn.armCapacityInterest(.{});
+    conn.close();
+    try loop.dispatch(0);
+    try std.testing.expectEqual(@as(usize, 1), owner.completions);
+    try std.testing.expectEqual(@as(usize, 0), owner.notices);
+}
+
+
+test "socket writes remain successful without armed capacity demand" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    var fds: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.socketpair(
+        std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &fds,
+    ));
+    defer _ = c.close(fds[1]);
+    const Owner = struct {
+        fn notified(_: ?*anyopaque, _: *Connection) void {}
+    };
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = fds[0], .event_loop = display.getEventLoop() };
+    defer {
+        conn.unregisterCapacityObserver();
+        _ = c.close(fds[0]);
+        conn.write_buf.deinit(std.testing.allocator);
+    }
+    try conn.registerCapacityObserver(.{ .owner = null, .callback = Owner.notified });
+    try conn.write_buf.appendSlice(std.testing.allocator, "abc");
+    // A registered but unarmed observer never affects socket I/O.
+    try conn.write();
+    try std.testing.expectEqual(@as(usize, 0), conn.write_buf.items.len);
+    try std.testing.expect(!conn.closed);
+}
+
+test "Hello malformed name and allocation failure complete exactly once" {
+    const allocator = std.testing.allocator;
+    for ([_][]const u8{ ":1..2", ":1.2" }, [_]Connection.Failure{ error.InvalidReply, error.OutOfMemory }) |name, failure| {
+        var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = 0 });
+        var conn: Connection = .{ .allocator = failing.allocator(), .fd = -1 };
+        defer conn.pending.deinit(allocator);
+        var result: TestResult = .{};
+        try conn.pending.append(allocator, .{ .serial = 1, .deadline = 0, .owner = &result, .callback = TestResult.callback, .hello = true });
+        var body: wire.Writer = .{ .allocator = allocator };
+        defer body.deinit();
+        try body.string(name);
+        var reply = try wire.encode(allocator, .method_return, 0, 2, .{ .reply_serial = 1, .signature = "s" }, &body);
+        defer reply.deinit();
+
+        try conn.dispatch(try wire.decode(reply.bytes.items));
+        try std.testing.expect(conn.closed);
+        try std.testing.expect(conn.unique_name == null);
+        try std.testing.expectEqual(failure, result.failure.?);
+        try std.testing.expectEqual(@as(usize, 1), result.count);
+        try std.testing.expectEqual(@as(usize, 0), conn.pending.items.len);
     }
 }

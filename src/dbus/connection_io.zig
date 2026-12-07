@@ -27,10 +27,20 @@ pub fn allocateSerial(self: *Connection) u32 {
 }
 
 pub fn send(self: *Connection, kind: wire.Kind, flags: u8, value: u32, h: wire.Headers, body: *const wire.Writer) !void {
+    return sendWithRequiredBytes(self, kind, flags, value, h, body, null);
+}
+
+/// Report the encoded size only when queue saturation is retryable.
+/// The output belongs to the caller; no encoded message is retained.
+pub fn sendWithRequiredBytes(self: *Connection, kind: wire.Kind, flags: u8, value: u32, h: wire.Headers, body: *const wire.Writer, required_bytes: ?*usize) !void {
     if (self.closed) return error.Disconnected;
     var message = try wire.encode(self.allocator, kind, flags, value, h, body);
     defer message.deinit();
-    if (message.bytes.items.len > queue_limit - (self.write_buf.items.len - self.write_offset)) return error.QueueFull;
+    if (message.bytes.items.len > queue_limit) return error.MessageTooLarge;
+    if (message.bytes.items.len > queue_limit - (self.write_buf.items.len - self.write_offset)) {
+        if (required_bytes) |out| out.* = message.bytes.items.len;
+        return error.QueueFull;
+    }
     self.compactWrites();
     const old_len = self.write_buf.items.len;
     try self.write_buf.appendSlice(self.allocator, message.bytes.items);
@@ -55,6 +65,11 @@ pub fn dispatch(self: *Connection, message: wire.Message) !void {
         for (self.pending.items, 0..) |call, i| {
             if (call.serial != message.headers.reply_serial.?) continue;
             _ = self.pending.orderedRemove(i);
+            // A reply releases a pending slot. Defer observer delivery until
+            // an idle boundary rather than reentering from reply dispatch.
+            self.checkCapacityInterest() catch |err| {
+                log.warn("capacity notification scheduling failed: {}", .{err});
+            };
             if (call.hello) {
                 if (message.kind != .method_return or !eq(message.headers.signature, "s")) {
                     self.complete(call, error.InvalidReply);
@@ -62,8 +77,12 @@ pub fn dispatch(self: *Connection, message: wire.Message) !void {
                     return;
                 }
                 var body = message.body;
-                const name = try body.string();
-                if (name.len < 3 or name[0] != ':') {
+                const name = body.string() catch {
+                    self.complete(call, error.InvalidReply);
+                    self.close();
+                    return;
+                };
+                if (!wire.validUniqueName(name) or body.offset != body.bytes.len) {
                     self.complete(call, error.InvalidReply);
                     self.close();
                     return;
@@ -223,6 +242,13 @@ pub fn write(self: *Connection) !void {
     if (sent == 0) return error.Disconnected;
     self.write_offset += @intCast(sent);
     self.compactWrites();
+    // Socket progress may now admit a previously rejected whole message.
+    // Notification scheduling is best-effort here: an allocation failure
+    // must not be reported as a socket write failure, since onFd would close
+    // an otherwise healthy connection. Demand remains armed for retry.
+    self.checkCapacityInterest() catch |err| {
+        log.warn("capacity notification scheduling failed: {}", .{err});
+    };
 }
 
 pub fn onFd(_: c_int, mask: wl.EventMask, self: *Connection) c_int {
@@ -246,6 +272,9 @@ pub fn onTimer(self: *Connection) c_int {
     while (!self.closed and i < self.pending.items.len) {
         if (self.pending.items[i].deadline <= now) {
             const call = self.pending.orderedRemove(i);
+            self.checkCapacityInterest() catch |err| {
+                log.warn("capacity notification scheduling failed: {}", .{err});
+            };
             self.complete(call, error.Timeout);
             if (call.hello) self.close();
         } else i += 1;

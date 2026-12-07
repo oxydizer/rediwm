@@ -115,6 +115,7 @@ fn start(init: std.process.Init) !bool {
     defer @import("icon_cache.zig").deinit();
     defer @import("chrome_plate.zig").deinit();
     defer server.deinit();
+    server.initMedia();
 
     var buf: [11]u8 = undefined;
     const socket = server.wl_server.addSocketAuto(&buf) catch return error.SocketCreateFailed;
