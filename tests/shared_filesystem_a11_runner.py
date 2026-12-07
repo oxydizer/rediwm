@@ -10,7 +10,7 @@ import signal
 import hashlib
 import subprocess
 import tempfile
-import threading
+import time
 
 from shared_filesystem_a11 import Fixture, assess
 from shared_filesystem_verdict import Verdict
@@ -43,53 +43,54 @@ def run_case(worktree, source_parent, destination_parent, action, optimize, iden
             print("INCONCLUSIVE fixture:", exc)
             return Verdict.INCONCLUSIVE
         permission = Path(control) / "permission"
-        env = dict(os.environ, REDIWM_QA_A11_PERMISSION=str(permission), REDIWM_QA_A11_SOURCE=source,
+        ready = Path(control) / "ready"
+        env = dict(os.environ, REDIWM_QA_A11_READY=str(ready), REDIWM_QA_A11_PERMISSION=str(permission), REDIWM_QA_A11_SOURCE=source,
                    REDIWM_QA_A11_DESTINATION=destination, REDIWM_QA_A11_ACTION=action)
-        try:
-            process = subprocess.Popen(["zig", "build", "test-qa-a11", "-Doptimize=" + optimize],
-                                       cwd=worktree, env=env, stdout=subprocess.PIPE,
-                                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                       text=True, start_new_session=True)
-            lines = []
-            checkpoints = []
-            def observe_output():
-                for line in process.stdout:
-                    lines.append(line)
-                    if "QA_A11 leaf_conflict=1" in line:
-                        try:
-                            same = (fixture.snapshot() == fixture.before and
+        checkpoints = []
+        with tempfile.TemporaryFile(mode="w+t") as log:
+            try:
+                process = subprocess.Popen(["zig", "build", "test-qa-a11", "-Doptimize=" + optimize],
+                                           cwd=worktree, env=env, stdout=log,
+                                           stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                           start_new_session=True)
+            except OSError as exc:
+                print("INCONCLUSIVE execution:", exc)
+                return Verdict.INCONCLUSIVE
+            deadline = time.monotonic() + 600
+            try:
+                while process.poll() is None:
+                    if time.monotonic() >= deadline:
+                        print("INCONCLUSIVE execution timeout")
+                        return Verdict.INCONCLUSIVE
+                    if not checkpoints and ready.exists():
+                        snapshot = fixture.snapshot()
+                        observations = (snapshot.source, snapshot.destination, *snapshot.guards)
+                        if any(e.state == "unknown" for e in observations):
+                            checkpoints.append(Verdict.INCONCLUSIVE)
+                        else:
+                            same = (snapshot == fixture.before and
                                     fixture.namespace() == fixture.namespace_before)
                             checkpoints.append(Verdict.PASS if same else Verdict.FAIL)
-                        except OSError:
-                            checkpoints.append(Verdict.INCONCLUSIVE)
-                        try:
-                            pending = permission.with_suffix(".pending")
-                            with pending.open("x") as decision:
-                                decision.write("Y" if checkpoints[-1] == Verdict.PASS else "N")
-                            os.replace(pending, permission)
-                        except OSError:
-                            checkpoints.append(Verdict.INCONCLUSIVE)
-            reader = threading.Thread(target=observe_output, daemon=True)
-            reader.start()
-            try:
-                process.wait(timeout=600)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-                reader.join(timeout=10)
-                print("INCONCLUSIVE timeout; process group terminated")
+                        pending = permission.with_suffix(".pending")
+                        with pending.open("x") as decision:
+                            decision.write("Y" if checkpoints[-1] == Verdict.PASS else "N")
+                        os.replace(pending, permission)
+                    time.sleep(0.02)
+            except OSError as exc:
+                print("INCONCLUSIVE observer:", exc)
                 return Verdict.INCONCLUSIVE
-            reader.join(timeout=10)
-            if reader.is_alive():
-                return Verdict.INCONCLUSIVE
-            process.stdout.close()
-            output = "".join(lines)
-            if Verdict.FAIL in checkpoints:
-                return Verdict.FAIL
-            if Verdict.INCONCLUSIVE in checkpoints:
-                return Verdict.INCONCLUSIVE
-        except OSError as exc:
-            print("INCONCLUSIVE execution:", exc)
+            finally:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+            log.seek(0)
+            output = log.read()
+        if Verdict.FAIL in checkpoints:
+            return Verdict.FAIL
+        if Verdict.INCONCLUSIVE in checkpoints:
             return Verdict.INCONCLUSIVE
         print(output)
         terminal = re.findall(r"QA_A11 terminal=(\w+) conflict=(true|false) leaf=(\w+)", output)
