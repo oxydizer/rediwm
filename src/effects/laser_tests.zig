@@ -239,10 +239,11 @@ test "passes: the scan line keeps inside the rounded sides, fans stay in budget"
     try expect(line[0][0] > rect.x + 6 and line[1][0] < rect.x + rect.w - 6);
     const middle = laser.scanLine(rect, 12, .bottom, 0.5);
     try expectEqual(laser.Point{ rect.x, 500 }, middle[0]);
-    // Moving down, the right side's crossing trails towards smaller s.
+    // Moving up, away from the trigger, the left side's crossing trails
+    // towards smaller s.
     const crossing = laser.scanCrossings(rect, 12, .bottom, 0.5);
-    try expect(crossing[0] > 0.25 and crossing[0] < 0.5);
-    try expect(crossing[1] > 0.75 and crossing[1] < 1);
+    try expect(crossing[0] > 0.75 and crossing[0] < 1);
+    try expect(crossing[1] > 0.25 and crossing[1] < 0.5);
     const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .radius = 12, .pass = .{ .scan = 0.4, .trace = 0.6, .strength = 1 } };
     inline for (.{ laser.Edge.bottom, laser.Edge.left }) |edge| {
         const ap = laser.aperture(trigger, edge);

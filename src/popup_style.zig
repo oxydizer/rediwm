@@ -57,24 +57,35 @@ pub fn background(renderer: *ui.paint.Renderer, buf: *PanelBuffer, width: f32, h
         renderer.fillRect(1, 1, width - 2, height - 2, .{ .color = .{ 0, 0, 0, 0 }, .radius = @max(0, palette.popup_radius - 1), .border_width = 1, .border_color = .{ border[0], border[1], border[2], border[3] * 0.18 } });
         return;
     }
-    for (0..@intCast(buf.height)) |iy| {
-        const y = (@as(f32, @floatFromInt(iy)) + 0.5) / renderer.scale;
+    paintTail(buf, renderer.scale, height, tail, tip, popup_bg, border, false);
+    if (top) buf.flipVertical();
+}
+
+/// The popup's tail: a chevron pointing down to `tip` (logical x) at the
+/// bottom of a buffer `height` logical px tall, filling its last `tail`
+/// px (and one more, over the panel's border). `up` points it up instead,
+/// to the top of the buffer. Start uses it too (`start_menu/menu_present.zig`).
+pub fn paintTail(buf: *PanelBuffer, scale: f32, height: f32, tail: f32, tip: f32, fill: [4]f32, border: [4]f32, up: bool) void {
+    const rows: usize = @intCast(buf.height);
+    for (0..rows) |row| {
+        // Pointing up is the same chevron, mirrored row for row.
+        const iy = if (up) rows - 1 - row else row;
+        const y = (@as(f32, @floatFromInt(iy)) + 0.5) / scale;
         if (y < height - tail - 1) continue;
         for (0..@intCast(buf.width)) |ix| {
-            const x = (@as(f32, @floatFromInt(ix)) + 0.5) / renderer.scale;
+            const x = (@as(f32, @floatFromInt(ix)) + 0.5) / scale;
             const distance = (@abs(x - tip) + y - height) / @sqrt(@as(f32, 2));
-            const coverage = std.math.clamp(0.5 - distance * renderer.scale, 0, 1);
+            const coverage = std.math.clamp(0.5 - distance * scale, 0, 1);
             if (coverage == 0) continue;
-            const mix = (1 - std.math.clamp((-distance - 1) * renderer.scale + 0.5, 0, 1)) * border[3];
-            buf.pixels[iy * @as(usize, @intCast(buf.width)) + ix] = (@import("color.zig").Straight{
-                .r = popup_bg[0] * (1 - mix) + border[0] * mix,
-                .g = popup_bg[1] * (1 - mix) + border[1] * mix,
-                .b = popup_bg[2] * (1 - mix) + border[2] * mix,
-                .a = coverage * popup_bg[3],
+            const mix = (1 - std.math.clamp((-distance - 1) * scale + 0.5, 0, 1)) * border[3];
+            buf.pixels[row * @as(usize, @intCast(buf.width)) + ix] = (@import("color.zig").Straight{
+                .r = fill[0] * (1 - mix) + border[0] * mix,
+                .g = fill[1] * (1 - mix) + border[1] * mix,
+                .b = fill[2] * (1 - mix) + border[2] * mix,
+                .a = coverage * fill[3],
             }).argb();
         }
     }
-    if (top) buf.flipVertical();
 }
 
 pub fn cardPalette(theme: ui.theme.Theme) ui.theme.Theme {

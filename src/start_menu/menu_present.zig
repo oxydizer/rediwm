@@ -92,11 +92,20 @@ pub fn relayout(menu: *StartMenu) void {
     if (menu.mode == .start and @import("../effects/laser_scene.zig").enabled(menu.server, .start)) {
         if (Output.fromWlr(menu.wlr_output)) |output| menu.panel_box.y = output.taskbarPopupY(menu.panel_box.height, @import("../effects/laser.zig").popup_base_gap);
     }
+    // Not projected, Start points at the start button with the popups' tail
+    // and stands where their panels do.
+    if (chevronWanted(menu)) {
+        if (Output.fromWlr(menu.wlr_output)) |output| {
+            const y = output.taskbarPopupY(menu.panel_box.height + chevron_tail, popup_gap);
+            menu.panel_box.y = if (menu.server.config.compositor.taskbar_position == .top) y + chevron_tail else y;
+        }
+    }
     if (menu.mode == .launcher) {
         menu.panel_box.x = output_box.x + @divTrunc(output_box.width - menu.panel_box.width, 2);
         menu.panel_box.y = output_box.y + @divTrunc(output_box.height - menu.panel_box.height, 2);
     }
     menu.dirty = true;
+    syncChevron(menu);
     menu.paintContent();
     menu.applyPresentation(anim.nowMs());
 }
@@ -248,13 +257,66 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
     if (menu.projector.on()) {
         if (@import("../Output.zig").fromWlr(menu.wlr_output)) |output| if (output.taskbar) |bar| menu.projector.retrigger(bar.startButtonBox());
         _ = menu.projector.present(menu.buffer_node, menu.panel_box, now_ms);
+        if (menu.chevron) |chevron| chevron.node.setEnabled(false);
         glass.Effect.configure(menu.glass_effect, radius, menu.buffer_node.opacity);
         const blur = @import("../effects/laser_scene.zig").blur(menu.server);
         glass.Effect.setSigma(menu.glass_effect, blur);
     } else {
-        panel_present.applySlide(menu.buffer_node, menu.panel_box, progress, if (menu.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
+        const distance = if (menu.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance;
+        panel_present.applySlide(menu.buffer_node, menu.panel_box, progress, distance);
+        if (menu.chevron) |chevron| if (chevronWanted(menu)) panel_present.applySlide(chevron, menu.chevron_box, progress, distance);
         glass.Effect.configure(menu.glass_effect, radius, progress);
         glass.Effect.setSigma(menu.glass_effect, 0);
     }
     if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(progress, slide_distance) == 0)) menu.state = .open;
+}
+
+/// The popups' tail and gap (`battery_popup.zig` and the rest).
+const chevron_tail: i32 = 16;
+const popup_gap: i32 = 12;
+
+/// Start in start mode, not projected, on a theme whose popups keep their
+/// tail (glass popups have none).
+fn chevronWanted(menu: *const StartMenu) bool {
+    return menu.mode == .start and !menu.projector.on() and
+        !@import("../effects/laser_scene.zig").enabled(menu.server, .start) and
+        !theme.global.popup_blur;
+}
+
+/// Paint and place the chevron under the panel, its tip over the start
+/// button; hidden when not wanted.
+fn syncChevron(menu: *StartMenu) void {
+    const bar = if (Output.fromWlr(menu.wlr_output)) |output| output.taskbar else null;
+    if (!chevronWanted(menu) or bar == null or menu.panel_box.width <= 0) {
+        if (menu.chevron) |chevron| chevron.node.setEnabled(false);
+        return;
+    }
+    const chevron = menu.chevron orelse blk: {
+        const node = menu.server.overlay_tree.createSceneBuffer(null) catch return;
+        node.setFilterMode(.bilinear);
+        node.node.placeAbove(&menu.buffer_node.node);
+        menu.chevron = node;
+        break :blk node;
+    };
+    const button = bar.?.startButtonBox();
+    const margin: i32 = @as(i32, @intFromFloat(@ceil(theme.global.start_menu_radius))) + chevron_tail;
+    const tip = std.math.clamp(button.x + @divTrunc(button.width, 2), menu.panel_box.x + margin, @max(menu.panel_box.x + margin, menu.panel_box.x + menu.panel_box.width - margin));
+    const top = menu.server.config.compositor.taskbar_position == .top;
+    // One row over the panel's edge, as the popups' tail covers its border.
+    const width = 2 * chevron_tail + 2;
+    const height = chevron_tail + 1;
+    menu.chevron_box = .{
+        .x = tip - chevron_tail - 1,
+        .y = if (top) menu.panel_box.y - chevron_tail else menu.panel_box.y + menu.panel_box.height - 1,
+        .width = width,
+        .height = height,
+    };
+    const scale = menu.wlr_output.scale;
+    const buf = PanelBuffer.create(width, height, scale) catch return;
+    defer buf.base.drop();
+    const palette = menuPalette();
+    @import("../popup_style.zig").paintTail(buf, scale, @floatFromInt(height), @floatFromInt(chevron_tail), @floatFromInt(chevron_tail + 1), palette.start_menu_bg, palette.start_menu_border, top);
+    chevron.setBuffer(&buf.base);
+    chevron.setDestSize(width, height);
+    chevron.node.setEnabled(true);
 }

@@ -362,11 +362,15 @@ chrome, capture, or retained panel painting. General rules remain in
   popup's glass uses `projection_blur` (`glass.Effect.setSigma`). Start (start
   mode) takes the same background opacity and stands on the popups' base
   (`taskbarPopupY` with `laser.popup_base_gap`), as do window previews.
+  Not projected, Start takes the popups' tail (`popup_style.paintTail`) in
+  a node of its own (`menu_present.syncChevron`) and stands where their
+  panels do; glass themes, whose popups have no tail, keep it plain.
   Attach a surface's glass before its beam is placed: a beam created first
   stays inside the glass's kept blur.
   Motion (`effects/laser_motion.zig`): `scan_in` crops the surface's buffer
   (`setSourceBox`) to `laser.revealRect` and draws a reveal pass; settled,
-  `passAt` gives the scan or trace pass for `projection_motion`. Passes reach
+  `passAt` gives the scan or trace pass for `projection_motion`; a scan
+  runs away from the trigger, as the reveal does. Passes reach
   the shader through the ribbon `motion` uniform (scan crossings, trace
   position, strength; negative means none) and through the fan rows
   (w = 4+v scan, 6+v trace) that `laser.strip` adds; the hub's 33 ms timer

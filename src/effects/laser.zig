@@ -207,7 +207,8 @@ pub const Look = struct {
 /// dot tracing its outline, each fed by its own fan of rays.
 pub const Pass = struct {
     /// Scan line depth across the surface: 0 on the far edge, 1 on the edge
-    /// nearest the trigger. Null: no scan line.
+    /// nearest the trigger. Passes run from 1 to 0, away from the trigger.
+    /// Null: no scan line.
     scan: ?f32 = null,
     /// Trace dot position around the rim, s in [0, 1) (0 the top-left
     /// corner, clockwise). Null: no trace.
@@ -420,7 +421,8 @@ pub fn scanLine(rect: Rect, radius: f32, edge: Edge, depth: f32) [2]Point {
 }
 
 /// The rim positions where the scan line at `depth` meets the surface's
-/// sides, ordered for the shader's afterglow: first the crossing whose trail
+/// sides, ordered for the shader's afterglow as the line moves away from
+/// the trigger: first the crossing whose trail
 /// (where the line has been) lies towards smaller s, then the one whose
 /// trail lies towards larger s.
 pub fn scanCrossings(rect: Rect, radius: f32, edge: Edge, depth: f32) [2]f32 {
@@ -432,16 +434,17 @@ pub fn scanCrossings(rect: Rect, radius: f32, edge: Edge, depth: f32) [2]f32 {
             const f = std.math.clamp((y - (rect.y + radius)) / @max(1, rect.h - 2 * radius), 0, 1);
             const right = 0.25 + lo + f * side_span;
             const left = 1 - lo - f * side_span;
-            // Moving down, the line has been above: smaller s on the right
-            // side, larger on the left. Moving up, the other way round.
-            return if (edge == .bottom) .{ right, left } else .{ left, right };
+            // The line moves away from the trigger. Moving up (bottom edge),
+            // it has been below: larger s on the right side, smaller on the
+            // left. Moving down, the other way round.
+            return if (edge == .bottom) .{ left, right } else .{ right, left };
         },
         .left, .right => {
             const x = if (edge == .right) rect.x + depth * rect.w else rect.x + rect.w - depth * rect.w;
             const f = std.math.clamp((x - (rect.x + radius)) / @max(1, rect.w - 2 * radius), 0, 1);
             const top = lo + f * side_span;
             const bottom = 0.75 - lo - f * side_span;
-            return if (edge == .left) .{ bottom, top } else .{ top, bottom };
+            return if (edge == .left) .{ top, bottom } else .{ bottom, top };
         },
     }
 }

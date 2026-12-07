@@ -71,6 +71,10 @@ server: *Server,
 wlr_output: *wlr.Output,
 buffer_node: *sn.Buffer,
 glass_effect: ?*glass.Effect = null,
+/// The chevron joining Start to the start button when it is not projected
+/// (`menu_present.syncChevron`); created on first use.
+chevron: ?*sn.Buffer = null,
+chevron_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
 node_data: scene_data.SceneData = undefined,
 
 state: State = .opening,
@@ -192,6 +196,7 @@ pub fn destroy(menu: *StartMenu) void {
     menu.tree_arena.deinit();
     menu.background.deinit(gpa);
     menu.projector.release();
+    if (menu.chevron) |chevron| chevron.node.destroy();
     menu.buffer_node.node.destroy();
     PanelBuffer.drainPool();
     gpa.destroy(menu);

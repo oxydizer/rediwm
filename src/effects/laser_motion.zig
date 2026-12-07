@@ -54,7 +54,8 @@ pub fn passAt(settings: Settings, since_open_ms: i64, edge: laser.Edge) laser.Pa
     const scan = settings.style == .scan or settings.style == .both;
     const trace = settings.style == .trace or settings.style == .both;
     return .{
-        .scan = if (scan) progress else null,
+        // Away from the trigger, as the scan-in reveal runs.
+        .scan = if (scan) 1 - progress else null,
         .trace = if (trace) @mod(laser.traceStart(edge) + progress, 1) else null,
         .strength = strength,
     };
@@ -85,7 +86,7 @@ test "passes: off, one after opening, now and then, back to back" {
     try std.testing.expectEqual(@as(?f32, null), passAt(once, 2000 + 500, edge).scan);
     // Always: one pass per period, fading at the wrap.
     const always: Settings = .{ .motion = .always, .period_ms = 10000 };
-    try std.testing.expectApproxEqAbs(@as(f32, 0.25), passAt(always, 12500, edge).scan.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.75), passAt(always, 12500, edge).scan.?, 0.001);
     try std.testing.expect(passAt(always, 10000, edge).strength < 0.01);
 }
 
