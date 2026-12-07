@@ -85,9 +85,36 @@ pub fn selectOnLoad(self: *App, path: []const u8) void {
     if (!self.show_hidden and std.mem.startsWith(u8, std.fs.path.basename(path), ".")) self.toggleHidden();
 }
 
+/// Install one bounded, owned group. An allocation failure preserves the old reveal.
+pub fn selectManyOnLoad(self: *App, paths: []const []const u8) !void {
+    if (paths.len == 0 or paths.len > 16) return error.InvalidSelectionCount;
+    var pending: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (pending.items) |path| self.allocator.free(path);
+        pending.deinit(self.allocator);
+    }
+    var needs_hidden = false;
+    for (paths) |path| {
+        if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse "/", self.history.current))
+            return error.InvalidSelectionParent;
+        const owned = try self.allocator.dupe(u8, path);
+        pending.append(self.allocator, owned) catch |err| {
+            self.allocator.free(owned);
+            return err;
+        };
+        needs_hidden = needs_hidden or std.mem.startsWith(u8, std.fs.path.basename(path), ".");
+    }
+    cancelInitialSelection(self);
+    self.initial_selections = pending;
+    if (needs_hidden and !self.show_hidden) self.toggleHidden();
+}
+
 pub fn cancelInitialSelection(self: *App) void {
     if (self.initial_selection) |path| self.allocator.free(path);
     self.initial_selection = null;
+    for (self.initial_selections.items) |path| self.allocator.free(path);
+    self.initial_selections.deinit(self.allocator);
+    self.initial_selections = .empty;
 }
 
 pub fn back(self: *App) void {
@@ -440,23 +467,43 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
 
 /// Only a current listing of the requested parent may consume the reveal.
 pub fn applyInitialSelection(self: *App, dir: []const u8, request_id: u64) void {
-    const path = self.initial_selection orelse return;
     if (isStaleSnapshot(request_id, self.active_request_id)) return;
     if (!std.mem.eql(u8, dir, self.history.current)) return;
-    if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse "/", dir)) return;
-    self.initial_selection = null;
-    defer self.allocator.free(path);
-    for (self.items.items, 0..) |*item, i| {
-        if (item.missing or !std.mem.eql(u8, item.path, path)) continue;
-        if (self.menu == .file) self.dismissMenu();
-        for (self.items.items) |*row| row.selected = false;
-        item.selected = true;
-        self.focus = .file_view;
-        self.focused_index = i;
-        self.selection_anchor = i;
-        self.revealIndex(i);
-        break;
+    const one = self.initial_selection;
+    if (one == null and self.initial_selections.items.len == 0) return;
+    const paths: []const []const u8 = if (self.initial_selections.items.len > 0)
+        self.initial_selections.items
+    else
+        &.{one.?};
+    for (paths) |path| {
+        if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse "/", dir)) return;
     }
+    defer cancelInitialSelection(self);
+    var first: ?usize = null;
+    for (self.items.items, 0..) |item, i| {
+        if (item.missing) continue;
+        for (paths) |path| {
+            if (!std.mem.eql(u8, item.path, path)) continue;
+            if (first == null) first = i;
+            break;
+        }
+    }
+    const reveal = first orelse return;
+    if (self.menu == .file) self.dismissMenu();
+    for (self.items.items) |*row| row.selected = false;
+    for (self.items.items) |*row| {
+        if (row.missing) continue;
+        for (paths) |path| {
+            if (std.mem.eql(u8, row.path, path)) {
+                row.selected = true;
+                break;
+            }
+        }
+    }
+    self.focus = .file_view;
+    self.focused_index = reveal;
+    self.selection_anchor = reveal;
+    self.revealIndex(reveal);
 }
 
 /// Switches Details between File View and a repository's Git View. Either
