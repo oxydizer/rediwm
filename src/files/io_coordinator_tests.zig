@@ -1127,3 +1127,92 @@ test "group preparation and plan application failure leave no destination" {
     try std.testing.expect(!pathExists(destination));
     try waitForContents(source, "original");
 }
+
+
+test "retired conflict responses cannot authorize a subsequent file conflict" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    try makeDirectory(destination_dir);
+    defer cleanup(destination_dir, true);
+
+    const source = try join(allocator, temp, "payload.txt");
+    defer allocator.free(source);
+    try writeFile(source, "source contents");
+    defer cleanup(source, false);
+    const destination = try join(allocator, destination_dir, "payload.txt");
+    defer allocator.free(destination);
+    try writeFile(destination, "existing");
+    defer cleanup(destination, false);
+    const renamed = try join(allocator, destination_dir, "delayed.txt");
+    defer allocator.free(renamed);
+    defer cleanup(renamed, false);
+
+    const marker = try join(allocator, temp, "marker.txt");
+    defer allocator.free(marker);
+    try writeFile(marker, "barrier");
+    defer cleanup(marker, false);
+    const marker_copy = try join(allocator, destination_dir, "marker.txt");
+    defer allocator.free(marker_copy);
+    defer cleanup(marker_copy, false);
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(allocator, std.testing.io, &service);
+    defer coordinator.deinit();
+    var window = try service.registerWindow();
+    defer window.close();
+    var view = support.View.init(window, &service);
+
+    try submitTransfer(allocator, window, .copy, destination_dir, source);
+    const first = try view.waitFor(support.PendingConflict{});
+    try resolveConflict(allocator, window, first.pending_conflict, .skip);
+    try view.waitState(first.id, .completed);
+
+    try submitTransfer(allocator, window, .copy, destination_dir, source);
+    const second = try view.waitFor(support.PendingConflict{});
+    try std.testing.expect(first.id != second.id);
+    try std.testing.expect(first.pending_conflict != second.pending_conflict);
+
+    // Simulate duplicate and delayed answers, including the final command
+    // produced by a completed asynchronous free-name lookup.
+    for ([_]io_service.ConflictAction{ .replace, .skip, .cancel, .retry, .merge }) |action| {
+        try resolveConflict(allocator, window, first.pending_conflict, action);
+    }
+    var rename: io_service.Command = .{
+        .kind = .resolve_conflict,
+        .payload = try io_service.OwnedPayload.createConflictResolution(
+            allocator,
+            first.pending_conflict,
+            .rename,
+            renamed,
+        ),
+    };
+    defer rename.deinitPayload();
+    try sendOwned(window, &rename);
+
+    // A later command on the same window must reach the coordinator.
+    // Its successful copy is a processing barrier, not a timing sleep.
+    try submitTransfer(allocator, window, .copy, destination_dir, marker);
+    try waitForContents(marker_copy, "barrier");
+    try view.sync();
+    const still_pending = view.find(second.id) orelse return error.MissingConflictJob;
+    try std.testing.expectEqual(second.pending_conflict, still_pending.pending_conflict);
+    const kept = try readFile(allocator, destination);
+    defer allocator.free(kept);
+    try std.testing.expectEqualStrings("existing", kept);
+    try std.testing.expect(!pathExists(renamed));
+
+    // Positive control: the current conflict remains answerable.
+    try resolveConflict(allocator, window, second.pending_conflict, .replace);
+    try view.waitState(second.id, .completed);
+    try waitForContents(destination, "source contents");
+    try std.testing.expect(pathExists(source));
+    try std.testing.expect(!pathExists(renamed));
+}
