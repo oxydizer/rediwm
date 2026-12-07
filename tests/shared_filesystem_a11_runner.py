@@ -35,18 +35,20 @@ def git(root, *args):
 
 def run_case(worktree, source_parent, destination_parent, action, optimize, identical=False, absent_tree=False):
     with tempfile.TemporaryDirectory(prefix="qa-a11-", dir=source_parent) as source, \
-         tempfile.TemporaryDirectory(prefix="qa-a11-", dir=destination_parent) as destination:
+         tempfile.TemporaryDirectory(prefix="qa-a11-", dir=destination_parent) as destination, \
+         tempfile.TemporaryDirectory(prefix="qa-a11-control-") as control:
         try:
             fixture = Fixture(source, destination, identical=identical, absent=action == "absent", absent_tree=absent_tree)
         except OSError as exc:
             print("INCONCLUSIVE fixture:", exc)
             return Verdict.INCONCLUSIVE
-        env = dict(os.environ, REDIWM_QA_A11_SOURCE=source,
+        permission = Path(control) / "permission"
+        env = dict(os.environ, REDIWM_QA_A11_PERMISSION=str(permission), REDIWM_QA_A11_SOURCE=source,
                    REDIWM_QA_A11_DESTINATION=destination, REDIWM_QA_A11_ACTION=action)
         try:
             process = subprocess.Popen(["zig", "build", "test-qa-a11", "-Doptimize=" + optimize],
                                        cwd=worktree, env=env, stdout=subprocess.PIPE,
-                                       stderr=subprocess.STDOUT, stdin=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                        text=True, start_new_session=True)
             lines = []
             checkpoints = []
@@ -61,8 +63,10 @@ def run_case(worktree, source_parent, destination_parent, action, optimize, iden
                         except OSError:
                             checkpoints.append(Verdict.INCONCLUSIVE)
                         try:
-                            process.stdin.write("Y" if checkpoints[-1] == Verdict.PASS else "N")
-                            process.stdin.flush()
+                            pending = permission.with_suffix(".pending")
+                            with pending.open("x") as decision:
+                                decision.write("Y" if checkpoints[-1] == Verdict.PASS else "N")
+                            os.replace(pending, permission)
                         except OSError:
                             checkpoints.append(Verdict.INCONCLUSIVE)
             reader = threading.Thread(target=observe_output, daemon=True)
@@ -78,7 +82,6 @@ def run_case(worktree, source_parent, destination_parent, action, optimize, iden
             reader.join(timeout=10)
             if reader.is_alive():
                 return Verdict.INCONCLUSIVE
-            process.stdin.close()
             process.stdout.close()
             output = "".join(lines)
             if Verdict.FAIL in checkpoints:
