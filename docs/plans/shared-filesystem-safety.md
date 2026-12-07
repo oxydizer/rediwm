@@ -504,3 +504,37 @@ A crash may destroy the only evidence that distinguishes an original object from
 QA must exercise process termination and separately qualified storage-crash scenarios at each relevant dependency boundary, including failure of intent persistence, creation-before-acquisition, publication-before-durability, ambiguous ownership acceptance and record reclamation. Process-kill tests do not establish power-loss durability. Independent observation must cover unauthorized transient mutations; missing history evidence leaves qualification incomplete. No production hooks approved.
 
 Open: storage protocol, persistence barriers by platform/backend, recovery metadata protection, persistent incarnation evidence, batching policy and operator-approved preservation-only contracts.
+
+## Stage 1B.4 — cross-device transfer and source detachment (2026-12-07)
+
+Normative draft. Cross-device move is a multi-effect operation, not atomic rename. Preserve source authorization through acquisition, copy, destination publication and source detachment. The destination and source may require separate recovery obligations.
+
+| Phase | Required guarantee | Cancellation or failure |
+|---|---|---|
+| Admission | Retain original source and destination scope, version policy, collision authorization and recovery capacity. | Reject before effects when required capability or evidence unavailable. |
+| Acquisition and copy | Read authorized source through qualified acquisition; create destination work object under authorized scope and retain ownership. | Preserve source; clean up only with qualified authority, otherwise retain unresolved obligation. |
+| Copy verification | Establish required content, metadata, descendant and consistency contract. Detect invalidating source changes. | No source detachment on incomplete or uncertain copy. |
+| Publication | Publish only authorized destination object with qualified collision semantics and destination continuity. | Preserve source when publication fails or is uncertain. Track displaced-object obligations independently. |
+| Durability | Establish required destination data, metadata and namespace persistence; persist recovery transition before irreversible source detachment. | Preserve source on failed or uncertain persistence. |
+| Detachment | Revalidate original source authorization, required version, namespace and mount evidence; enforce mutation guard through effect. | Retain published destination and report incomplete move if detachment cannot be authorized or completed. |
+| Completion | Establish actual per-entry effects and required durability, then discharge or transfer remaining obligations. | Report partial or uncertain outcome, not successful move or blanket rollback. |
+
+### Irreversible-effect gate
+
+Before source detachment, the operation MUST establish that the authorized destination represents the required source data and metadata, that publication and required durability are established, and that source removal remains authorized. The destination must remain protected against invalidating replacement or modification through the dependent mutation boundary where the move guarantee requires it. A historical successful publication is insufficient if the destination can be invalidated before detachment. A check followed by source unlink does not establish this guarantee. If qualified guards or isolation are unavailable, preserve the source and report incomplete move; do not silently weaken the contract.
+
+A descriptor can retain access to destination data after namespace removal but cannot prove continued destination publication. Define the required destination relationship and version for each consumer. Concurrent independent deletion after a completed authorized move is not attributed to that move; the boundary and causal evidence must be explicit.
+
+### Partial progress and recovery
+
+Directory transfers require explicit descendant scope and consistency semantics under Stage 1C. Do not detach an entire source tree because a subset copied successfully. Per-entry detachment requires its own qualified destination and source evidence. Directory removal requires authorized containment and permitted empty-directory removal semantics; new or substituted children must not be implicitly deleted. Parent metadata changes caused by authorized child effects must not silently renew authority.
+
+A cancellation before publication preserves the source and retains cleanup responsibility for work objects. After publication, cancellation may leave both copies. Do not remove the published destination as automatic rollback without separate authorization and qualified preservation of displaced objects. Once source detachment starts, cancellation stops future effects at defined boundaries; it cannot undo completed effects.
+
+On restart, do not infer copy completion from matching sizes, names or destination existence. Reconcile durable evidence, source/destination authorization and actual effects. Never replay detachment from a stale pathname. Unknown destination persistence or source identity prevents automated detachment. A duplicate is preferable to unauthorized deletion; report it as incomplete move, not successful copy unless copy was separately authorized and accepted.
+
+### Qualification
+
+QA must independently observe source and destination originals, replacements, displaced objects and unrelated sentinels. Exercise source mutation during copy, destination substitution before publication and after publication before detachment, failed persistence, cancellation at every phase, partial directory progress, ambiguous detachment and restart. Verify operation-history integrity as well as final state. Distinguish source-side mutation guard from destination exclusion and cross-object continuity. Native same-device rename and cross-device paths require separate qualification.
+
+Open: feasible cross-object exclusion mechanisms, version/consistency policy per consumer, metadata fidelity, descendant authorization granularity, persistence capabilities and owner-approved restrictions where guarantees are unavailable. No production implementation, runtime reproduction or platform qualification.
