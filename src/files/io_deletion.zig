@@ -259,3 +259,69 @@ fn checkIdentity(allocator: Allocator, path: []const u8, expected: @import("app_
     const observed = discovery.inspectStatAt(@import("c_gfx").AT_FDCWD, name) orelse return error.StaleTransferSource;
     if (!discovery.matchesIncarnation(expected, observed)) return error.StaleTransferSource;
 }
+
+test "protected deletion rejects entire stale selection before dispatch" {
+    const allocator = std.testing.allocator;
+    const support = @import("io_coordinator_test_support.zig");
+    var buffer: [128]u8 = undefined;
+    const root = try support.makeTempDir(&buffer);
+    defer @import("ops.zig").deleteRecursive(allocator, root) catch {};
+    const source = try support.join(allocator, root, "source");
+    defer allocator.free(source);
+    const old = try support.join(allocator, root, "old");
+    defer allocator.free(old);
+    const other = try support.join(allocator, root, "other");
+    defer allocator.free(other);
+    try support.writeFile(source, "original");
+    try support.writeFile(other, "other");
+    const source_z = try support.allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const old_z = try support.allocZ(allocator, old);
+    defer allocator.free(old_z);
+    const discovery = @import("io_discovery.zig");
+    const observed = discovery.inspectStatAt(@import("c_gfx").AT_FDCWD, source_z) orelse return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+
+    const other_z = try support.allocZ(allocator, other);
+    defer allocator.free(other_z);
+    const other_stat = discovery.inspectStatAt(@import("c_gfx").AT_FDCWD, other_z) orelse return error.StatFailed;
+    const other_identity: @import("app_model.zig").SearchIncarnation = .{
+        .device = other_stat.device_id,
+        .inode = other_stat.inode_id,
+        .birthtime_valid = other_stat.birthtime_valid,
+        .seconds = if (other_stat.birthtime_valid) other_stat.birthtime_sec else other_stat.ctime_sec,
+        .nanoseconds = if (other_stat.birthtime_valid) other_stat.birthtime_nsec else other_stat.ctime_nsec,
+    };
+    if (@import("c_gfx").rename(source_z, old_z) != 0) return error.RenameFailed;
+    try support.writeFile(source, "replacement");
+    const payload = try io_service.OwnedPayload.createDeletion(allocator, .delete, &.{ other, source }, null);
+    defer payload.deinit();
+    payload.data.deletion.expected_incarnations = try allocator.dupe(@import("app_model.zig").SearchIncarnation, &.{ other_identity, expected });
+    var context: Context = .{ .allocator = allocator, .io = std.testing.io };
+    for ([_]io_service.DeletionKind{ .delete, .trash }) |kind| {
+        payload.data.deletion.kind = kind;
+        var control: Control = .{};
+        const outcome = run(&context, &payload.data.deletion, &control);
+        try std.testing.expectEqual(io_service.JobState.failed, outcome.state);
+        try std.testing.expectEqual(@as(?anyerror, error.StaleTransferSource), outcome.err);
+        try std.testing.expectEqual(@as(u64, 0), control.done_items.load(.acquire));
+        try std.testing.expect(support.pathExists(other));
+        try std.testing.expect(support.pathExists(source));
+        try std.testing.expect(support.pathExists(old));
+    }
+    const positive = try io_service.OwnedPayload.createDeletion(allocator, .delete, &.{other}, null);
+    defer positive.deinit();
+    positive.data.deletion.expected_incarnations = try allocator.dupe(@import("app_model.zig").SearchIncarnation, &.{other_identity});
+    var control: Control = .{};
+    const outcome = run(&context, &positive.data.deletion, &control);
+    try std.testing.expectEqual(io_service.JobState.completed, outcome.state);
+    try std.testing.expect(!support.pathExists(other));
+    try std.testing.expect(support.pathExists(source));
+    try std.testing.expect(support.pathExists(old));
+}

@@ -521,3 +521,52 @@ fn renameAuthorized(allocator: Allocator, target: []const u8, name: []const u8, 
     }
     try ops.renameItem(allocator, target, name);
 }
+
+test "rename worker rejects replacement and accepts original selection" {
+    const allocator = std.testing.allocator;
+    const support = @import("io_coordinator_test_support.zig");
+    var buffer: [128]u8 = undefined;
+    const root = try support.makeTempDir(&buffer);
+    defer @import("ops.zig").deleteRecursive(allocator, root) catch {};
+    const source = try support.join(allocator, root, "source");
+    defer allocator.free(source);
+    const old = try support.join(allocator, root, "old");
+    defer allocator.free(old);
+    const other = try support.join(allocator, root, "other");
+    defer allocator.free(other);
+    try support.writeFile(source, "original");
+    try support.writeFile(other, "other");
+    const source_z = try support.allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const old_z = try support.allocZ(allocator, old);
+    defer allocator.free(old_z);
+    const discovery = @import("io_discovery.zig");
+    const observed = discovery.inspectStatAt(@import("c_gfx").AT_FDCWD, source_z) orelse return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+
+    if (c.rename(source_z, old_z) != 0) return error.RenameFailed;
+    try support.writeFile(source, "replacement");
+    const destination = try support.join(allocator, root, "destination");
+    defer allocator.free(destination);
+    try std.testing.expectError(error.StaleTransferSource, renameAuthorized(allocator, source, "destination", expected));
+    try std.testing.expect(support.pathExists(source));
+    try std.testing.expect(support.pathExists(old));
+    try std.testing.expect(!support.pathExists(destination));
+    const current = discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse return error.StatFailed;
+    try renameAuthorized(allocator, source, "destination", .{
+        .device = current.device_id,
+        .inode = current.inode_id,
+        .birthtime_valid = current.birthtime_valid,
+        .seconds = if (current.birthtime_valid) current.birthtime_sec else current.ctime_sec,
+        .nanoseconds = if (current.birthtime_valid) current.birthtime_nsec else current.ctime_nsec,
+    });
+    try std.testing.expect(!support.pathExists(source));
+    try std.testing.expect(support.pathExists(destination));
+    try std.testing.expect(support.pathExists(old));
+}
