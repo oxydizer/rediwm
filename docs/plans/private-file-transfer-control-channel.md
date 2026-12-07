@@ -38,6 +38,69 @@ Service and compositor phases own no shared lock. The service synchronizes its r
 
 A malformed or truncated record ends processing after the ordered prefix of complete, validated records. A previously committed reservation remains committed. The affected record and any suffix grant no work. Retire unresolved claims with the epoch and report unknown when a published receipt cannot be recovered. Peer death and pressure never authorize replay.
 
+## Concrete v1 candidate for MOD-0028 review
+
+### Provisioning and bootstrap
+
+Use one unnamed, connected Unix `SOCK_SEQPACKET` socketpair between the compositor and the managed Files service. The compositor creates both descriptors with close-on-exec and nonblocking mode before publishing either. Its managed launcher passes exactly one peer to the designated service binary, closes its own copy of that peer, and keeps the other descriptor out of all child launches. The service adopts the inherited descriptor rather than connecting through a pathname. Neither this channel nor its bootstrap can be issued through the normal Files socket, a Wayland request, a PID or app ID claim, or the launch environment of an arbitrary application. Descriptor possession on this privately provisioned route authenticates the peer. Bootstrap messages identify the connection lifetime and protocol version. They do not grant authority to a connection that was never provisioned.
+
+The compositor chooses a fresh, nonzero 128-bit epoch for each pair and sends `hello`. The service enforces the expected version and unused channel state before echoing the epoch in `hello_ack`. Both sides reject additional bootstrap records once established. Never reopen the old endpoint, attach a new service to its epoch, or replay queued application records after a restart. Use the connection only after bootstrap completes and an origin and evidence interface has been provisioned. If an ordinary Files instance already owns the display service, protected transfer stays unavailable until an approved service-lifecycle path exists. A bootstrap timeout closes the pair. Keep Files admission and protected external export disabled during design and native probe work.
+
+### Framing and limits
+
+Use one 64-byte packet per record. Encode fields explicitly in byte order. The wire format has no native struct layout, paths, evidence payloads, credentials or descriptor attachments. The Linux manual documents ordered packet boundaries for Unix sequenced sockets. FreeBSD manual support is a candidate for native verification, including record completion flags. A backend without the verified message and close semantics cannot enable this transport. [Linux unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html) · [FreeBSD unix(4)](https://man.freebsd.org/cgi/man.cgi?manpath=FreeBSD+14.4-STABLE&query=unix&sektion=4)
+
+| Offset | Size | Field |
+| --- | ---: | --- |
+| 0 | 4 | ASCII magic `RFT1` |
+| 4 | 2 | Protocol version, big-endian unsigned integer, currently 1 |
+| 6 | 1 | Opcode |
+| 7 | 1 | Flags, zero in v1 |
+| 8 | 16 | Opaque channel epoch |
+| 24 | 8 | Strictly increasing nonzero claim sequence, or zero for channel and origin messages |
+| 32 | 8 | Generation, interpreted per opcode |
+| 40, 48, 56 | 8 each | Three arguments, big-endian unsigned integers |
+
+The receiver validates size, flags, version, direction, unused arguments and the epoch before dispatch. A claim sequence identifies one attempt and never wraps or rolls back after capacity refusal. An origin reference identifies a pre-registered lease with its own generation and validated receiving surface, device and offer. It cannot name a caller-selected window. Source and destination references resolve to independent service-owned records bound to the claim. A reservation is addressed by epoch, claim sequence, slot and generation. A reused slot must have a new generation. Exhausted counters retire the epoch or slot rather than wrapping.
+
+| Opcode | Direction | Claim sequence | Generation | Arguments in wire order |
+| --- | --- | --- | --- | --- |
+| 1 `hello`, 2 `hello_ack` | Compositor → Files, Files → compositor respectively | 0 | 0 | All zero |
+| 3 `prepare` | Compositor → Files | New claim | 0 | Origin lease, original source evidence lease, original destination authorization |
+| 4 `ready` | Files → compositor | Claim | Reservation generation | Reservation slot, 0, 0 |
+| 5 `refused` | Files → compositor | Claim | 0 | Reason, 0, 0 |
+| 6 `commit`, 7 `abort` | Compositor → Files | Claim | Reservation generation | Reservation slot, 0, 0 |
+| 8 `retirement_requested` | Files → compositor | 0 | Origin generation | Origin lease, 0, 0 |
+| 9 `retire_origin` | Compositor → Files | 0 | Origin generation | Origin lease, 0, 0 |
+| 10 `origin_retired` | Files → compositor | 0 | Origin generation | Origin lease, 0, 0 |
+| 11 `query_receipt`, 12 `release_receipt` | Compositor → Files | Claim | Reservation generation | Reservation slot, 0, 0 |
+| 13 `receipt` | Files → compositor | Claim | Reservation generation | Reservation slot, status, job ID if admitted or zero otherwise |
+
+The proposed refusal reasons are `1 invalid_authority`, `2 capacity`, and `3 unavailable`. Receipt statuses are `1 admitted`, `2 aborted`, and `3 unknown`. Receipt `admitted` describes queue publication. A commit message or successful socket write carries no receipt. Before `ready` the compositor can record local cancellation and then send an exact `abort` on `ready`. Closing the connection resolves a missing or stalled reply by draining the valid prefix and retiring unresolved reservations at the peer.
+
+Start with one pair and one in-flight protected decision, matching the current compositor guard. Retain at most the configured receipt budget, which must fit a separate bounded service reservation. Admit no more ready records than the minimum of job, origin, evidence, queue and receipt capacity. Per dispatch use a fixed record budget with another event-loop turn scheduled if a pending read remains. A limit of 16 records per dispatch is proposed for review. Provisional limits do not replace measured service budgets. There is no heap-backed commit queue. Reserve bounded control reply storage before ready and close the epoch on watchdog expiry or unrecoverable control backpressure. Never block either UI thread or hold a service lock across socket I/O.
+
+### Commit, failure and receipt recovery
+
+Preflight one commit in the compositor dispatch. Validate the live protected binding, current epoch and exact ready reservation, and reserve local outcome space before sampling monotonic eligibility. Build bytes in preallocated storage. Submit one nonblocking send with broken-pipe signal suppression. A complete return consumes the grant with an infallible local transition before any further callback. A verified would-block result admits no bytes for this attempt. Try one ordered abort or close the epoch. A short return or uncertainty poisons the epoch and leaves an unknown outcome. Do not send the same commit again, even across a new connection. A platform-specific error is a known non-commit only when the backend proves no packet was sent. [Linux send(2)](https://man7.org/linux/man-pages/man2/send.2.html)
+
+Read one packet with truncation and ancillary detection. The proposed v1 profile accepts no ancillary data. Verify that the platform discards any attached descriptors when receiving without a control buffer and signals truncation. If that property is unavailable, a separately reviewed receive path must collect and close unexpected descriptors before failing the epoch. Reject short, oversized, ancillary-bearing and empty records. A zero-length receive may also indicate orderly shutdown. In both cases stop after the valid prefix and discard the suffix. Treat hangup as a reason to drain, subject to the dispatch budget, until the readable prefix is exhausted. An explicit malformed packet stops the prefix immediately. Any earlier accepted commit still publishes into its reserved slot while the service is alive. Duplicate complete decision records cannot create another job. Any contradictory or stale identity has no authority. [Linux recvmsg(2)](https://man7.org/linux/man-pages/man2/recvmsg.2.html)
+
+With either process dead, retire or invalidate the epoch. A live service consumes a valid queued commit before orderly retirement. A service that dies before publication has no recoverable in-memory command. If it dies after publication, execution effects require the FS recovery contract. A query only reads a retained receipt under the original epoch and exact authorized receiver binding. A closed endpoint, lost receipt beyond retention, or unknown result never permits retry or restaging of the claim. Job-owned evidence survives receipt expiration.
+
+### Origin and evidence decisions still required
+
+An origin is keyed by the exact compositor receiver surface, data device, offer and endpoint generation plus the service window handle generation. UI close may stop notification delivery immediately and initiate `retirement_requested`. It cannot independently invalidate a ready reservation or recycle the handle. The compositor inserts `retire_origin` in the same outgoing record order as commit. The service acknowledges `origin_retired` only after resolving all ready reservations for that generation and releasing its pin. A prior commit leaves job-owned evidence intact. LS must identify where the existing window and service lifecycle can enforce that ordering, including what happens when the request or acknowledgment cannot be delivered.
+
+The service reserves the source and destination custody it needs before ready. An ordered abort or uncommitted epoch retirement releases the leases it still owns. Publication moves them once to the job, including the obligation to release or recover mutable resources later. FS must specify descriptor borrowing, release acknowledgment and any recovery ownership that outlives the channel. Transport carries correlation only and never confers filesystem authority. [Admission interface proposal](private-file-transfer-service-admission.md)
+
+### Implementation sequence and activation gates
+
+1. Review the field layout, platform envelope and ownership ordering with MOD, LS and FS. Keep the current production gate closed.
+2. Exercise fixed records on an unnamed native socketpair using synthetic state. Independently probe bounded nonblocking pressure, complete records before EOF, truncation and ancillary rejection. Verify Linux and FreeBSD separately before offering this backend on either supported target.
+3. Connect the codec to the bounded transaction model. Before touching Files, test clock sampling, queue and receipt ownership, origin retirement ordering, process death at both publication boundaries and lost-reply recovery.
+4. After review, integrate the managed launcher and Files service reservation/retirement points with LS and FS. Preserve the disabled admission gate pending effect authority, independent QA and activation approval. Protected export remains disabled pending owner policy.
+
 ## Bounded transaction mock
 
 The [mock implementation](../../tests/file_transfer_admission_mock.zig) models the serialized candidate using fixed arrays and synthetic evidence. It uses the epoch and monotonic claim sequence as the reservation key. A real transport must define its reservation encoding and authenticate the channel before relying on any received key.
