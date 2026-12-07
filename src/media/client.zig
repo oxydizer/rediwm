@@ -646,8 +646,15 @@ pub const Client = struct {
                     self.submitIdentity(&self.pending_snapshots[next_snapshot_slot], entry, &required_bytes) catch |err| {
                         if (self.waitForCapacity(work, err, required_bytes)) return;
                         log.warn("MPRIS identity submission failed: {}", .{err});
-                        if (recovery.transient(err)) entry.identity_retry.deferUntil(nowMs());
+                        // Preserve new or unsubmitted demand. A retry deadline
+                        // gates admission after a transient transport failure.
+                        if (recovery.transient(err)) entry.identity_retry.deferUntil(nowMs()) else entry.identity_needed = false;
+                        self.blocked = null;
+                        self.next_class = class.next();
+                        continue;
                     };
+                    // Only an admitted request consumes the initial demand.
+                    // Later PropertiesChanged signals set the bit again.
                     entry.identity_needed = false;
                 },
             }
@@ -862,7 +869,6 @@ pub const Client = struct {
             if (recovery.transient(err)) entry.identity_retry.deferUntil(nowMs());
             return;
         }
-        entry.identity_retry.reset();
         // A signal received while GetAll was in flight is authoritative.
         // Keep the refresh demand and issue a new request after releasing
         // this slot; never replace the newer observation with a stale reply.
@@ -876,6 +882,7 @@ pub const Client = struct {
         var body = message.body;
         const update = decodeIdentity(&body) catch return;
         body.done() catch return;
+        entry.identity_retry.reset();
         const changed_identity = !std.meta.eql(entry.identity, update.value);
         entry.identity = update.value;
         entry.identity_revision += 1;
@@ -954,7 +961,6 @@ pub const Client = struct {
             }
             return;
         }
-        entry.snapshot_retry.reset();
         if (request.refresh or entry.revision != request.revision) {
             self.requestSnapshot(request.token) catch |err| log.warn("MPRIS refresh failed: {}", .{err});
             return;
@@ -962,7 +968,10 @@ pub const Client = struct {
         const message = result catch return;
         if (!std.mem.eql(u8, message.headers.sender orelse "", entry.destination())) return;
         const state = protocol.getAllSnapshot(message, request.token) catch return;
-        if (self.registry.updateSnapshot(request.token, request.revision, state.player, state.snapshot)) self.changed();
+        if (self.registry.updateSnapshot(request.token, request.revision, state.player, state.snapshot)) {
+            entry.snapshot_retry.reset();
+            self.changed();
+        }
     }
 
     fn snapshotInFlight(self: *const Client, token: u64) bool {
