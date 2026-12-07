@@ -162,11 +162,11 @@ pub const Popup = struct {
         if (self.media_revision) |revision| {
             if (revision == server.media_change_serial) return;
         }
-        const previous = if (self.media_view.player) |player| player.token else null;
+        const previous = if (self.media_view.player) |*player| player.token else null;
         self.media_revision = server.media_change_serial;
         const client = if (server.media_lifecycle) |lifecycle| lifecycle.active() else null;
         self.media_view.refreshBest(if (client) |active| active.playerRegistry() else null);
-        const current = if (self.media_view.player) |player| player.token else null;
+        const current = if (self.media_view.player) |*player| player.token else null;
         if (self.tree.root.children.len != 0) {
             if (previous != current) {
                 self.rebuild(null);
@@ -508,7 +508,7 @@ const Tree = struct {
             .padding = ui.layout.Edges.xy(16, 12),
             .width = .{ .percent = 1 },
             .height = .{ .percent = 1 },
-            .children = if (has_media) &self.parts else self.parts[0 .. self.parts.len - 1],
+            .children = if (has_media) self.parts[0..] else self.parts[0 .. self.parts.len - 1],
         };
         self.root.linkParents();
     }
@@ -838,7 +838,7 @@ fn mediaPrevious(owner: ?*anyopaque, _: usize) void {
 
 fn mediaPlayPause(owner: ?*anyopaque, _: usize) void {
     const popup = fromOwner(owner);
-    const player = popup.media_view.player orelse return;
+    const player = if (popup.media_view.player) |*presented| presented else return;
     mediaTransport(owner, if (player.playback == .playing) .pause else .play);
 }
 
