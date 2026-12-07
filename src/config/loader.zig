@@ -241,6 +241,7 @@ pub const CompositorConfig = struct {
     zoom_step_count: u8 = 4,
     zoom_percents: []const u8 = &default_zoom_percents,
     camera_zoom_min: f32 = 0.60,
+    canvas_scroll_grid: bool = true,
     canvas_edge_scroll_speed: types.CanvasEdgeScrollSpeed = .normal,
     camera_zoom_max: f32 = 1.0,
     /// How explicit window switching brings a small window into focus.

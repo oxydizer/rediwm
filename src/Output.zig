@@ -69,6 +69,7 @@ greeter_presented: bool = false,
 greeter_unveiled: bool = true,
 server: *Server,
 wlr_output: *wlr.Output,
+canvas_grid: @import("world/canvas_grid.zig") = .{},
 wallpaper: ?*sn.Buffer = null,
 wallpaper_fog: output_wallpaper.Fog = .{},
 taskbar: ?*Taskbar = null,
@@ -600,6 +601,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     if (server.world.edge_pan.output == output) server.world.edge_pan.stop();
     server.world.mini_map.outputRemoved(output);
     if (server.input.zone_divider == output) server.input.zone_divider = null;
+    output.canvas_grid.deinit();
     output.zone_headers.deinit();
     output.strip_indicator.deinit();
     output.osd.deinit();

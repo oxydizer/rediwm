@@ -307,6 +307,7 @@ pub fn runFrame(output: *Output) void {
     const projection_started = if (observing) stats.nowNs() else 0;
     output.server.world.keepWindowsReachable();
     const osd_animating = output.osd.tick(output, now_ms);
+    const grid_animating = output.canvas_grid.tick(output, now_ms);
     const wallpaper = @import("wallpaper.zig");
     wallpaper.tickFog(output, scene_output, now_ms);
     output.server.world.syncPresentation();
@@ -419,7 +420,7 @@ pub fn runFrame(output: *Output) void {
     // Keep repainting every refresh interval until the last hover/press/FLIP
     // animation settles; otherwise chrome and the bar only redraw when a
     // client does.
-    const keep_going = edge_panning or minimize_animating or ribbons_animating or mini_map_animating or indicator_animating or switcher_animating or osd_animating or dock_animating or bar_animating or chrome_animating or cc_animating or sm_animating or pm_animating or taskbar_popup_animating or notif_animating or desktop_animating or lock_animating or polkit_animating or reveal_animating or panorama.active;
+    const keep_going = grid_animating or edge_panning or minimize_animating or ribbons_animating or mini_map_animating or indicator_animating or switcher_animating or osd_animating or dock_animating or bar_animating or chrome_animating or cc_animating or sm_animating or pm_animating or taskbar_popup_animating or notif_animating or desktop_animating or lock_animating or polkit_animating or reveal_animating or panorama.active;
     output.late_animating = keep_going;
     // A pinned clock is advanced explicitly by IPC, which schedules its own
     // frame. Global window/taskbar springs must not spin between those steps.

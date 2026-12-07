@@ -95,6 +95,7 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
         text(i18n.tr("The whole canvas fits at minimum zoom. At 100%, move the pointer to a screen edge to pan."), 12, true),
         text(i18n.tr("Edge scroll speed"), 13, false),
         .{ .name = "canvas_edge_scroll_speed", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Slow"), i18n.msg("Normal"), i18n.msg("Fast") }), .selected = @backingInt(cfg.canvas_edge_scroll_speed), .owner = cc, .on_change = edgeScrollSpeedChanged } }, .width = .{ .percent = 1 } },
+        .{ .name = "canvas_scroll_grid", .kind = .{ .checkbox = .{ .label = i18n.tr("Show grid while scrolling"), .checked = cfg.canvas_scroll_grid, .owner = cc, .on_change = gridChanged } }, .width = .{ .percent = 1 } },
     });
     const switching = try card(a, &.{
         panel.sectionTitle(i18n.tr("Desktop Switching")),
@@ -196,6 +197,10 @@ fn mapDelayChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 
 fn fixedChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     saveCanvasSetting(owner, "desktop_icons_fixed", on);
+}
+
+fn gridChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    saveCanvasSetting(owner, "canvas_scroll_grid", on);
 }
 
 fn edgeScrollSpeedChanged(owner: ?*anyopaque, _: usize, index: usize) void {

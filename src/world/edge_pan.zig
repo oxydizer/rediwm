@@ -94,6 +94,7 @@ fn ignoreInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
 }
 
 pub fn stop(self: *Self) void {
+    if (self.output) |output| output.server.input.setCursorHeld(.edge_chevrons, false);
     self.output = null;
     self.contact = .{};
     self.moving = false;
@@ -199,6 +200,7 @@ pub fn tick(self: *Self, output: *Output, now_ms: i64) bool {
     else
         1;
     self.arrow.place(output, toward, box, phase) catch self.arrow.hide();
+    output.server.input.setCursorHeld(.edge_chevrons, if (self.arrow.node) |node| node.node.enabled else false);
     self.moving = toward.any();
     const fading_x = self.boundary_x.update(output, .vertical, contact.x - toward.x, now_ms);
     const fading_y = self.boundary_y.update(output, .horizontal, contact.y - toward.y, now_ms);

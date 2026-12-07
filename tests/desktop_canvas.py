@@ -5,7 +5,7 @@ import os
 import tempfile
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 from desktop_zoom import wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
@@ -98,6 +98,7 @@ def run():
                         tick(32)
                         after = camera()
                         assert dx * (after["x"] - before["x"]) == dy * (after["y"] - before["y"]) > 0
+                        assert ipc.get_input_state()["cursor_source"] == "hidden", "pointer visible over corner cue"
                         image = crop(region)
                         ink = [(px, py) for py in range(image.height) for px in range(image.width)
                                if is_accent(image.getpixel((px, py)))]
@@ -107,7 +108,7 @@ def run():
                         spread = sum((px - mean_x)**2 + (py - mean_y)**2 for px, py in ink)
                         assert dx * dy * covariance > 0.12 * spread, (dx, dy, covariance, spread)
                         move(edge // 2)
-                assert not chevrons()
+                assert not chevrons() and ipc.get_input_state()["cursor_source"] != "hidden"
                 move(edge)
                 tick(32)
                 first = chevrons()
@@ -127,8 +128,26 @@ def run():
                 assert camera()["x"] > held["x"]
                 move(edge - 2)
                 stopped = camera()
+                # At 100% zoom the lines are 200 logical pixels apart. Sample
+                # across two cells away from the shell, first in motion and
+                # then at the same camera position after the grid fades.
+                first_x = 200 + (-stopped["x"] - right["x"]) % 200
+                region = (first_x - 3, 143, first_x + 207, 146)
+                moving_grid = crop(region)
                 tick(100)
                 assert camera() == stopped and not chevrons()
+                fading_grid = crop(region)
+                tick(200)
+                idle_grid = crop(region)
+                def grid_peaks(image):
+                    delta = ImageChops.difference(image, idle_grid)
+                    return [max(delta.getpixel((x, delta.height // 2))) for x in range(delta.width)]
+                peaks = grid_peaks(moving_grid)
+                dimmed = grid_peaks(fading_grid)
+                for at in (3, 203):
+                    px = round(at * right["scale"])
+                    assert max(peaks[px-2:px+3]) > max(dimmed[px-2:px+3]) > 0, (at, peaks)
+                assert max(peaks[10:round(190 * right["scale"])]) == 0, "grid filled the cell interior"
                 # Hit the canvas limit on a known frame, then keep the pointer
                 # on the same edge. Moving along it must not restart the fade.
                 move(edge)
@@ -137,6 +156,7 @@ def run():
                     tick(50)
                 at_limit = camera()
                 assert abs(at_limit["x"] - at_limit["max_x"]) <= 1, at_limit
+                assert ipc.get_input_state()["cursor_source"] != "hidden", "pointer stayed hidden at the canvas limit"
                 peak = boundary()
                 tick(350)
                 halfway = boundary()
@@ -226,6 +246,11 @@ def run():
                 box = speed["global_box"]
                 ipc.click_at(round(box["x"] + box["width"] * 5/6), round(box["y"] + box["height"]/2), output=left["name"])
                 wait(lambda: 'canvas_edge_scroll_speed = "fast"' in path.read_text(), "Fast preset save")
+                grid = reveal("canvas_scroll_grid")
+                assert grid["checked"], "scroll grid should default on"
+                box = grid["global_box"]
+                ipc.click_at(round(box["x"] + 10), round(box["y"] + box["height"]/2), output=left["name"])
+                wait(lambda: "canvas_scroll_grid = false" in path.read_text(), "scroll grid preference save")
                 for enabled in (False, True):
                     toggle = reveal("desktop_icons_fixed")
                     assert toggle["checked"] is not enabled
@@ -246,7 +271,10 @@ def run():
                     move(edge)
                     tick(50)
                     assert camera()["x"] - start == distance, (preset, start, camera())
+                    without_grid = crop(region)
                     move(edge // 2)
+                    tick(300)
+                    assert ImageChops.difference(crop(region), without_grid).getbbox() is None, "disabled grid drew during scroll"
                     ipc.action("set_anim_time", {"ms": None})
                 ipc.action("set_zoom", {"percent": 61})
                 wait(lambda: camera()["zoom_percent"] == 61, "custom floor unavailable")
@@ -256,7 +284,7 @@ def run():
                 move(edge)
                 time.sleep(.2)
                 assert camera()["x"] == camera()["y"] == 0
-                print("PASS: canvas fit, edge arrows and scroll speeds, boundary hatch and fade, drag suppression, Settings and reload")
+                print("PASS: canvas fit, scroll grid and speeds, corner chevrons and cursor, boundary fade, Settings and reload")
         finally:
             stop_process(process)
             log.close()

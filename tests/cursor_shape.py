@@ -6,6 +6,7 @@ import re
 import struct
 import subprocess
 import tempfile
+import time
 
 from desktop_zoom import ROOT, wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
@@ -112,7 +113,7 @@ def run():
                 first, win = spawn("cursor-first")
                 ipc.action("move_window_to", {"id": win["id"], "x": 100, "y": 100})
                 win = next(w for w in ipc.get_windows() if w["id"] == win["id"])
-                ipc.move_cursor(0, 0)
+                ipc.move_cursor(5, 5)
                 first_serial = enter(first, win)
                 expect("default", "default")
                 for shape, name in enumerate(SHAPES, 1):
@@ -150,7 +151,7 @@ def run():
                 expect("theme", "text")
                 first.send("shape 4")
                 expect("theme", "pointer")
-                ipc.move_cursor(0, 0)
+                ipc.move_cursor(5, 5)
                 expect("default", "default")
                 enter(first, win)
                 first.send("shape 9")
@@ -171,6 +172,26 @@ def run():
                 first.send("device")
                 first.send("shape 9")
                 expect("theme", "text")
+
+                # Keep the same client under the pointer on and off the edge.
+                # Cursor requests while the chevrons are up take effect on exit.
+                ipc.action("move_window_to", {"id": win["id"], "x": -100, "y": 100})
+                ipc.wait_for("window_geometry_settled", window_id=win["id"])
+                ipc.move_cursor(10, 250)
+                ipc.action("set_anim_time", {"ms": int(time.monotonic() * 1000)})
+                for request, source, name in (("surface", "surface", None), ("shape 9", "theme", "text"), ("hide", "hidden", None)):
+                    first.send("shape 4")
+                    expect("theme", "pointer")
+                    ipc.move_cursor(0, 250)
+                    ipc.wait_for_frame()
+                    expect("hidden", None)
+                    first.send(request)
+                    expect("hidden", None)
+                    ipc.move_cursor(10, 250)
+                    expect(source, name)
+                ipc.action("set_anim_time", {"ms": None})
+                ipc.action("move_window_to", {"id": win["id"], "x": win["x"], "y": win["y"]})
+                ipc.wait_for("window_geometry_settled", window_id=win["id"])
 
                 # Keyboard focus alone grants no cursor authority.
                 second, other = spawn("cursor-second", 1)
@@ -208,7 +229,7 @@ def run():
                 assert state() == pan_cursor
                 ipc.action("key", {"keycode": 56, "pressed": False})
                 ipc.action("key", {"keycode": 125, "pressed": False})
-                ipc.move_cursor(0, 0)
+                ipc.move_cursor(5, 5)
                 enter(first, win)
 
                 # Manager destruction leaves existing devices usable.
@@ -225,7 +246,7 @@ def run():
                 first.send("shape 0", error=True)
                 assert compositor.poll() is None
                 third, third_win = spawn("cursor-after-errors")
-                ipc.move_cursor(0, 0)
+                ipc.move_cursor(5, 5)
                 enter(third, third_win)
                 third.send("shape 9")
                 expect("theme", "text")
@@ -237,7 +258,7 @@ def run():
                 third.process.wait(timeout=5)
                 wait_for(lambda: ipc.get_input_state()["cursor_mode"] == "passthrough", "destroy did not cancel resize")
                 ipc.action("pointer_button", {"button": 272, "pressed": False})
-                ipc.move_cursor(0, 0)
+                ipc.move_cursor(5, 5)
                 expect("default", "default")
                 # Quit through the normal compositor keybinding so deinit runs;
                 # SIGTERM would bypass cleanup and only test process termination.
