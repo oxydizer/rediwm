@@ -58,14 +58,15 @@ def run_case(worktree, source_parent, destination_parent, action, optimize, iden
             print("INCONCLUSIVE execution:", exc)
             return Verdict.INCONCLUSIVE
         print(output)
-        terminal = re.findall(r"QA_A11 terminal=(\w+) conflict=(true|false)", output)
+        terminal = re.findall(r"QA_A11 terminal=(\w+) conflict=(true|false) leaf=(\w+)", output)
         retired = output.count("QA_A11 retired=1") == 1
         if process.returncode or len(terminal) != 1 or not retired:
             return Verdict.INCONCLUSIVE
-        state, conflict = terminal[0]
+        state, conflict, leaf = terminal[0]
         report = {"completed": "completed", "cancelled": "cancelled",
-                  "completed_with_errors": "skipped" if action == "skip" else "failed",
-                  "failed": "failed"}.get(state)
+                  "completed_with_errors": "failed", "failed": "failed"}.get(state)
+        if action == "skip" and state == "completed" and conflict == "true" and leaf == "skipped":
+            report = "skipped"
         after = fixture.snapshot()
         verdict = assess(fixture.before, after, action=action, report=report,
                          retired=True, terminal=True, quiescent=True,
