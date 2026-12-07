@@ -1,7 +1,7 @@
 # Media controller residual robustness
 
 Baseline: 20715455e24eadac8bae9c5d862690e90724f622
-Status: Stage 1 audit started; implementation not qualified.
+Status: Debug and ReleaseSafe PR-candidate qualification passed at `0f31253e3c5257a256246de13764d14e7fee4847` (2026-12-07). Full live-system media-key testing deferred.
 
 ## Scope
 
@@ -40,3 +40,15 @@ Review authentication descriptor ownership, event-source retirement, capacity no
 Batch Debug and ReleaseSafe runs of test-media, test-media-bus, test-media-restart, test-media-input, test-dbus, test and rediwm. Record exact qualified commit. Preserve local selection.zig formatting changes. No further local builds for documentation alone.
 
 Retry intervals are proposed defaults pending audit. Existing baseline passed automated Debug and ReleaseSafe qualification (Debug daemon restart before reconciliation); physical testing remains deferred.
+
+## PR qualification record — 2026-12-07
+
+- Qualified commit: `0f31253e3c5257a256246de13764d14e7fee4847` (before this documentation commit).
+- Debug: `test-media`, `test-media-bus`, `test-media-restart`, `test-media-input`, `test-dbus`, full `test` (105/105 steps), and `zig build rediwm` all passed; no test failures.
+- ReleaseSafe: same dedicated suites, full `test` (105/105 steps), and production compositor build passed; `test-media` reported 42/42 passed.
+- Full suite included Files 995 passed/6 skipped, compositor 721 passed/2 skipped, UI 319, config 156, and editor 81. Skips were optional benchmarks and missing locales. Invalid-input warnings and expected D-Bus failure-injection logs were not test failures.
+- Local-only diff: `src/media/selection.zig` enum layout changed from one line to multiple lines; formatting-only, not part of candidate commit. Preserve it unless the owner chooses to discard.
+- Master check: branch 203 ahead/1 behind at qualification. The sole master-only change affected Files, session integration, and Start menu; GitHub comparison found no overlapping changed paths. No master reconciliation or merge is required for this PR candidate.
+- Physical playback-key testing on the installed primary compositor remains deferred by owner direction; nested session is unsuitable.
+- Residual audit issues remain open: stale/new identity refresh coordination, retry backoff reset after unvalidated replies, actual timerfd delivery/read-error qualification, fallback event-source retirement tests, and capacity/owner fairness under persistent transient failures. Automated suite success does not establish these are resolved; record as follow-up work, not closed defects.
+- Scope: native media backend, asynchronous D-Bus lifecycle, and hardware playback keys. Volume popup is a separate workstream. No merge to master authorized.
