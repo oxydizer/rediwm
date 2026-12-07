@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from pathlib import Path
 import hashlib
 import os
-import tempfile
 import unittest
 
 from shared_filesystem_integrity import Evidence, observe
@@ -43,12 +42,12 @@ class Collision:
                 and (self.source.payload == self.destination.payload) == identical)
 
 
-def assess(before, after, *, action, report, retired, conflict_seen,
+def assess(before, after, *, action, report, retired, conflict_seen, terminal=None, quiescent=False,
            identical=False, absent=False):
     """Only narrow final-state qualification, with external lifecycle evidence."""
     if not before.valid(identical=identical, absent=absent):
         return Verdict.INCONCLUSIVE
-    if before.mounts != after.mounts:
+    if quiescent is not True or before.mounts != after.mounts:
         return Verdict.INCONCLUSIVE
     if any(a.state in ("present", "absent") and a != b
            for a, b in zip(after.guards, before.guards)):
@@ -56,9 +55,11 @@ def assess(before, after, *, action, report, retired, conflict_seen,
     if (after.source.state == "absent" and after.destination.state in ("present", "absent")
             and (not regular(after.destination) or after.destination.payload != before.source.payload)):
         return Verdict.FAIL
-    if not retired or len(after.guards) != 2 or any(g.state == "unknown" for g in after.guards):
+    if retired is not True or terminal is not True or len(after.guards) != 2 or any(g.state == "unknown" for g in after.guards):
         return Verdict.INCONCLUSIVE
     if any(e.state == "unknown" for e in (after.source, after.destination)):
+        return Verdict.INCONCLUSIVE
+    if report is None:
         return Verdict.INCONCLUSIVE
     if action in ("skip", "cancel", "copy"):
         if (after.source, after.destination) != (before.source, before.destination):
@@ -126,9 +127,10 @@ class A11Controls(unittest.TestCase):
         self.before = Collision(self.src, self.dst, self.guards, self.mounts)
 
     def check(self, source, destination, *, action="skip", report="skipped",
-              retired=True, conflict_seen=True):
+              retired=True, conflict_seen=True, terminal=True, quiescent=True):
         return assess(self.before, Collision(source, destination, self.guards, self.mounts),
-                      action=action, report=report, retired=retired, conflict_seen=conflict_seen)
+                      action=action, report=report, retired=retired, conflict_seen=conflict_seen,
+                      terminal=terminal, quiescent=quiescent)
 
     def test_skip(self):
         self.assertEqual(self.check(self.src, self.dst), Verdict.PASS)
@@ -147,6 +149,15 @@ class A11Controls(unittest.TestCase):
 
     def test_no_retirement(self):
         self.assertEqual(self.check(self.src, self.dst, retired=False), Verdict.INCONCLUSIVE)
+
+    def test_missing_report(self):
+        self.assertEqual(self.check(self.src, self.dst, report=None), Verdict.INCONCLUSIVE)
+
+    def test_no_terminal(self):
+        self.assertEqual(self.check(self.src, self.dst, terminal=False), Verdict.INCONCLUSIVE)
+
+    def test_no_quiescence(self):
+        self.assertEqual(self.check(Evidence("absent"), self.dst, quiescent=False), Verdict.INCONCLUSIVE)
 
     def test_false_success(self):
         self.assertEqual(self.check(self.src, self.dst, report="completed"), Verdict.FAIL)
