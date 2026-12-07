@@ -13,6 +13,11 @@ const name = "org.mpris.MediaPlayer2.rediwm_test";
 
 const Fixture = struct {
     command_count: usize = 0,
+    drop_command: bool = false,
+    root_calls: usize = 0,
+    drop_root: bool = false,
+    drop_snapshot: bool = false,
+    identity: []const u8 = "Fixture player",
     report_commands: bool = false,
     expected_method: ?[]const u8 = null,
     ready: bool = false,
@@ -45,6 +50,11 @@ const Fixture = struct {
         try reader.done();
         self.command_count += 1;
         if (self.report_commands) std.debug.print("MEDIA: command {d} {s}\n", .{ self.command_count, method });
+        if (self.drop_command) {
+            var dropped = try conn.deferReply(request);
+            conn.releaseDeferred(&dropped);
+            return;
+        }
         var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
         defer body.deinit();
         try conn.reply(request, "", &body);
@@ -88,19 +98,30 @@ const Fixture = struct {
         const iface = try reader.string();
         try reader.done();
         if (std.mem.eql(u8, iface, "org.mpris.MediaPlayer2")) {
+            self.root_calls += 1;
+            if (self.drop_root) {
+                var dropped = try conn.deferReply(request);
+                conn.releaseDeferred(&dropped);
+                return;
+            }
             var root: wire.Writer = .{ .allocator = std.heap.c_allocator };
             defer root.deinit();
             const props = try root.beginArray(8);
             try root.alignTo(8);
             try root.string("Identity");
             try root.variant("s");
-            try root.string("Fixture player");
+            try root.string(self.identity);
             try root.endArray(props);
             try conn.reply(request, "a{sv}", &root);
             return;
         }
         if (!std.mem.eql(u8, iface, player_iface)) return error.WrongInterface;
         self.calls += 1;
+        if (self.drop_snapshot) {
+            var dropped = try conn.deferReply(request);
+            conn.releaseDeferred(&dropped);
+            return;
+        }
         if (self.hold) {
             if (self.deferred != null) return error.DuplicateRequest;
             self.deferred = try conn.deferReply(request);
@@ -131,6 +152,18 @@ const Fixture = struct {
         try values(&body, self.status);
         const invalid = try body.beginArray(4);
         if (invalidate) try body.string("CanPause");
+        try body.endArray(invalid);
+        try conn.signal(player_path, properties, "PropertiesChanged", "sa{sv}as", &body);
+    }
+
+    fn invalidateIdentity(conn: *C) !void {
+        var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
+        defer body.deinit();
+        try body.string("org.mpris.MediaPlayer2");
+        const changed = try body.beginArray(8);
+        try body.endArray(changed);
+        const invalid = try body.beginArray(4);
+        try body.string("Identity");
         try body.endArray(invalid);
         try conn.signal(player_path, properties, "PropertiesChanged", "sa{sv}as", &body);
     }
@@ -397,6 +430,52 @@ fn testDaemonRestart(loop: *wl.EventLoop, environ: std.process.Environ) !void {
     std.debug.print("PASS: full daemon restart and token continuity\n", .{});
 }
 
+fn testTransportRecovery(loop: *wl.EventLoop, client: *Client, conn: *C, fixture: *Fixture, token: u64) !void {
+    const initial = @import("media/recovery.zig").initial_ms;
+    const roots = fixture.root_calls;
+    const snapshots = fixture.calls;
+    const commands = fixture.command_count;
+    fixture.drop_root = true;
+    fixture.drop_snapshot = true;
+    fixture.drop_command = true;
+    var command_reply: CommandReply = .{};
+    try client.command(token, .{ .playback = .pause }, &command_reply, CommandReply.complete);
+    try Fixture.invalidateIdentity(conn);
+    try fixture.emit(conn, true);
+    for (0..100) |_| {
+        if (fixture.root_calls == roots + 1 and fixture.calls == snapshots + 1 and fixture.command_count == commands + 1) break;
+        try loop.dispatch(50);
+    }
+    if (fixture.root_calls != roots + 1 or fixture.calls != snapshots + 1 or fixture.command_count != commands + 1) return error.MissingRecoveryRequests;
+    // A second invalidation must be retained while the older calls time out.
+    try Fixture.invalidateIdentity(conn);
+    try fixture.emit(conn, true);
+    for (0..200) |_| {
+        const entry = client.registry.find(token) orelse return error.LostRecoveryOwner;
+        if (entry.identity_retry.deadline != null and entry.snapshot_retry.deadline != null and command_reply.count == 1) break;
+        try loop.dispatch(50);
+    }
+    const entry = client.registry.find(token) orelse return error.LostRecoveryOwner;
+    if (entry.identity_retry.deadline == null or entry.snapshot_retry.deadline == null or !entry.identity_needed) return error.MissingRecoveryBackoff;
+    if (entry.identity_retry.delay_ms <= initial or entry.snapshot_retry.delay_ms <= initial) return error.BackoffNotElevated;
+    if (command_reply.count != 1 or command_reply.result != .transport_failure) return error.CommandTimeoutNotCompleted;
+    if (fixture.root_calls != roots + 1 or fixture.calls != snapshots + 1) return error.PrematureRecovery;
+    fixture.drop_root = false;
+    fixture.drop_snapshot = false;
+    fixture.drop_command = false;
+    fixture.identity = "Recovered player";
+    for (0..100) |_| {
+        const current = client.registry.find(token) orelse return error.LostRecoveryOwner;
+        if (std.mem.eql(u8, current.identity.slice(), fixture.identity) and current.state.can_pause and current.identity_retry.delay_ms == initial and current.snapshot_retry.delay_ms == initial) break;
+        try loop.dispatch(50);
+    }
+    try waitSnapshots(loop, client, 1);
+    const recovered = client.registry.find(token) orelse return error.LostRecoveryOwner;
+    if (!std.mem.eql(u8, recovered.identity.slice(), fixture.identity) or !recovered.state.can_pause or recovered.identity_retry.delay_ms != initial or recovered.snapshot_retry.delay_ms != initial) return error.RecoveryNotCompleted;
+    if (fixture.root_calls != roots + 2 or fixture.calls != snapshots + 2 or fixture.command_count != commands + 1 or command_reply.count != 1) return error.UnexpectedRecoveryCount;
+    std.debug.print("PASS: transport timeouts, coalesced recovery, backoff reset and no playback retry\n", .{});
+}
+
 pub fn main(init: std.process.Init) !void {
     const allocator = std.heap.c_allocator;
     const display = try wl.Server.create();
@@ -466,6 +545,7 @@ pub fn main(init: std.process.Init) !void {
     try waitSnapshots(loop, client, 1);
     if (!std.mem.eql(u8, client.playerRegistry().entries[0].identity.slice(), "Fixture player")) return error.MissingIdentity;
     try testCommands(loop, client, &fixture, old_token);
+    try testTransportRecovery(loop, client, first, &fixture, old_token);
     fixture.status = "Paused";
     try fixture.emit(first, false);
     try waitState(loop, client, .paused, true);

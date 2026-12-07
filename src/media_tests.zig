@@ -5,4 +5,5 @@ test {
     _ = @import("media/registry.zig");
     _ = @import("media/protocol.zig");
     _ = @import("media/client.zig");
+    _ = @import("media/lifecycle.zig");
 }

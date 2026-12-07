@@ -172,6 +172,7 @@ pub fn build(b: *std.Build) void {
     media_tests_module.addImport("dbus", dbus_mod);
     media_tests_module.addImport("wayland", wayland);
     media_tests_module.addImport("platform", platform_mod);
+    media_tests_module.linkSystemLibrary("wayland-server", .{});
     const media_tests = b.addTest(.{ .root_module = media_tests_module });
     const run_media_tests = b.addRunArtifact(media_tests);
     b.step("test-media", "Run media selection, registry and MPRIS protocol tests").dependOn(&run_media_tests.step);
