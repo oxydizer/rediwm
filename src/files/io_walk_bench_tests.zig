@@ -86,6 +86,8 @@ fn scan(fd: c_int, shape: Shape, metadata: bool, depth: usize, counts: *Counts) 
 }
 
 test "files traversal baseline benchmark" {
+    var cleanup_failed = false;
+    {
     const enabled = c.getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
     if (!std.mem.eql(u8, std.mem.span(enabled), "1")) return error.SkipZigTest;
     const base = c.getenv("REDIWM_WALK_BENCH_DIR") orelse return error.ExplicitFixtureParentRequired;
@@ -97,12 +99,10 @@ test "files traversal baseline benchmark" {
             if (c.mkdtemp(root.ptr) == null) return error.CreateFailed;
             defer {
                 const argv = [_][]const u8{ "rm", "-rf", "--", root };
-                var child = std.process.spawn(std.testing.io, .{ .argv = &argv }) catch @panic("benchmark cleanup spawn failed");
-                const term = child.wait(std.testing.io) catch @panic("benchmark cleanup wait failed");
-                switch (term) {
-                    .exited => |status| if (status != 0) @panic("benchmark cleanup failed"),
-                    else => @panic("benchmark cleanup interrupted"),
-                }
+                removeTree(root) catch |err| {
+                    cleanup_failed = true;
+                    std.debug.print("BENCH,cleanup_failed,{s},{s}\n", .{ root, @errorName(err) });
+                };
             }
             const setup = nowNs();
             const fd = c.open(root.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
@@ -131,5 +131,17 @@ test "files traversal baseline benchmark" {
                 }
             }
         }
+    }
+    }
+    if (cleanup_failed) return error.BenchmarkCleanupFailed;
+}
+
+fn removeTree(path: []const u8) !void {
+    const argv = [_][]const u8{ "rm", "-rf", "--", path };
+    var child = try std.process.spawn(std.testing.io, .{ .argv = &argv });
+    const term = try child.wait(std.testing.io);
+    switch (term) {
+        .exited => |status| if (status != 0) return error.CleanupFailed,
+        else => return error.CleanupInterrupted,
     }
 }
