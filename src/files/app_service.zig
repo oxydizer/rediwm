@@ -74,6 +74,10 @@ pub const Link = struct {
 /// Starts a deletion job. The dialog's paths are copied; the job runs in the
 /// service and reports back through this window's job records.
 pub fn submitDeletion(self: *App, kind: io_service.DeletionKind, paths: []const []const u8, trash_dir: ?[]const u8) void {
+    submitAuthorizedDeletion(self, kind, paths, trash_dir, null);
+}
+
+pub fn submitAuthorizedDeletion(self: *App, kind: io_service.DeletionKind, paths: []const []const u8, trash_dir: ?[]const u8, expected: ?[]const @import("app_model.zig").SearchIncarnation) void {
     const link = &self.service;
     const handle = link.handle orelse return failNotice(self, kind, null);
     if (link.deletion_count == max_deletions) return self.setStatusNotice(tr("Too many deletions running"), true);
@@ -84,6 +88,11 @@ pub fn submitDeletion(self: *App, kind: io_service.DeletionKind, paths: []const 
             return failNotice(self, kind, null),
     };
     defer command.deinitPayload();
+    if (expected) |identities| {
+        if (identities.len != paths.len) return failNotice(self, kind, null);
+        command.payload.?.data.deletion.expected_incarnations = self.allocator.dupe(@import("app_model.zig").SearchIncarnation, identities) catch
+            return failNotice(self, kind, null);
+    }
     link.outbox.send(handle, &command) catch |err| {
         std.log.warn("Files deletion not submitted: {s}", .{@errorName(err)});
         return failNotice(self, kind, null);

@@ -94,6 +94,7 @@ pub const DeletionKind = enum {
 pub const DeletionRequest = struct {
     kind: DeletionKind,
     paths: [][]u8,
+    expected_incarnations: ?[]@import("app_model.zig").SearchIncarnation = null,
     /// The Trash `files/` directory, for `empty_trash` and
     /// `delete_from_trash`; null otherwise.
     trash_dir: ?[]u8 = null,
@@ -101,6 +102,7 @@ pub const DeletionRequest = struct {
     fn deinit(self: *DeletionRequest, allocator: std.mem.Allocator) void {
         for (self.paths) |path| allocator.free(path);
         allocator.free(self.paths);
+        if (self.expected_incarnations) |identities| allocator.free(identities);
         if (self.trash_dir) |dir| allocator.free(dir);
     }
 };

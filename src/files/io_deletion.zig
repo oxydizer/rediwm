@@ -100,6 +100,14 @@ const Tally = struct {
 
 fn run(context: *Context, request: *const io_service.DeletionRequest, control: *Control) Outcome {
     var tally: Tally = .{};
+    if (request.expected_incarnations) |identities| {
+        if ((request.kind != .delete and request.kind != .trash) or identities.len != request.paths.len)
+            return .{ .state = .failed, .err = error.StaleTransferSource };
+        for (request.paths, identities) |path, identity| {
+            if (control.cancel.load(.acquire)) return .{ .state = .cancelled };
+            checkIdentity(context.allocator, path, identity) catch |err| return .{ .state = .failed, .err = err };
+        }
+    }
     const err: ?anyerror = switch (request.kind) {
         .delete, .trash => runBatches(context, request, control, &tally),
         .empty_trash => emptyTrash(context, request, control, &tally),
@@ -108,6 +116,7 @@ fn run(context: *Context, request: *const io_service.DeletionRequest, control: *
     const total = itemCount(request);
     if (control.cancel.load(.acquire) and tally.done < total) return .{ .state = .cancelled };
     if (err) |failure| if (tally.done == 0) return .{ .state = .failed, .err = failure };
+    if (err) |failure| return .{ .state = .completed_with_errors, .err = failure };
     if (tally.failed == 0) return .{ .state = .completed };
     if (tally.failed >= total) return .{ .state = .failed, .err = err orelse error.DeletionFailed };
     return .{ .state = .completed_with_errors, .err = err orelse error.DeletionFailed };
@@ -128,7 +137,12 @@ fn runBatches(context: *Context, request: *const io_service.DeletionRequest, con
     var index: usize = 0;
     while (index < request.paths.len) {
         if (control.cancel.load(.acquire)) return null;
-        const batch = request.paths[index..@min(index + batch_size, request.paths.len)];
+        // Protected operands retain their original identity. This is a
+        // sequential fence, not atomic authorization of the child process.
+        if (request.expected_incarnations) |identities|
+            checkIdentity(context.allocator, request.paths[index], identities[index]) catch |err| return err;
+        const limit: usize = if (request.expected_incarnations != null) 1 else batch_size;
+        const batch = request.paths[index..@min(index + limit, request.paths.len)];
         for (batch, 0..) |path, i| argv[prefix.len + i] = path;
         switch (runChild(context.io, argv[0 .. prefix.len + batch.len], control)) {
             .ok => tally.done += batch.len,
@@ -236,3 +250,12 @@ pub fn runChild(io: std.Io, argv: []const []const u8, control: *Control) ChildOu
     }
 }
 
+
+
+fn checkIdentity(allocator: Allocator, path: []const u8, expected: @import("app_model.zig").SearchIncarnation) !void {
+    const name = try allocator.dupeSentinel(u8, path, 0);
+    defer allocator.free(name);
+    const discovery = @import("io_discovery.zig");
+    const observed = discovery.inspectStatAt(@import("c_gfx").AT_FDCWD, name) orelse return error.StaleTransferSource;
+    if (!discovery.matchesIncarnation(expected, observed)) return error.StaleTransferSource;
+}

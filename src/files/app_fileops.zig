@@ -210,7 +210,8 @@ pub fn executeDeletion(self: *App) void {
     const state = &self.dialog.?.deletion;
     if (state.in_trash) return self.deleteFromTrash(state.paths.items);
     if (state.empty_trash) return self.submitDeletion(.empty_trash, &.{}, self.trash_dir);
-    self.submitDeletion(if (state.permanent) .delete else .trash, state.paths.items, null);
+    @import("app_service.zig").submitAuthorizedDeletion(self, if (state.permanent) .delete else .trash, state.paths.items, null,
+        if (self.dialog.?.search_targets) |targets| targets.incarnations else null);
 }
 
 /// Permanently deletes entries of the Trash view with their metadata.
