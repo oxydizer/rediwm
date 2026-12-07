@@ -69,6 +69,15 @@ pub const Player = struct {
     }
 
     /// Progress is presentation evidence, independent of seek capability.
+    pub fn advancing(self: *const Player, now_ms: i64) bool {
+        if (self.playback != .playing or self.position_sample_ms == null) return false;
+        const rate = self.rate orelse return false;
+        if (!std.math.isFinite(rate)) return false;
+        const position = self.estimatedPosition(now_ms) orelse return false;
+        return (rate > 0 and position < (self.duration_us orelse std.math.maxInt(i64))) or
+            (rate < 0 and position > 0);
+    }
+
     pub fn progress(self: *const Player, now_ms: i64) ?f32 {
         const duration = self.duration_us orelse return null;
         if (duration <= 0) return null;
@@ -334,4 +343,47 @@ test "progress remains available without seek authorization" {
     try std.testing.expect(player.progress(0) == null);
     player.duration_us = null;
     try std.testing.expect(player.progress(0) == null);
+}
+
+test "refresh eligibility follows playback and sample replacement" {
+    var player: Player = .{
+        .token = 1,
+        .position_us = 2_000_000,
+        .position_sample_ms = 1000,
+        .duration_us = 10_000_000,
+        .rate = 1,
+        .playback = .playing,
+    };
+    try std.testing.expect(player.advancing(2000));
+    try std.testing.expect(!player.advancing(9000));
+    player.playback = .paused;
+    try std.testing.expect(!player.advancing(2000));
+    player.playback = .playing;
+    player.position_us = 5_000_000;
+    player.position_sample_ms = 3000;
+    try std.testing.expectEqual(@as(?i64, 6_000_000), player.estimatedPosition(4000));
+    player.rate = std.math.nan(f64);
+    try std.testing.expect(!player.advancing(4000));
+    player.rate = std.math.inf(f64);
+    try std.testing.expect(!player.advancing(4000));
+    player.rate = 0;
+    try std.testing.expect(!player.advancing(4000));
+    player.rate = -1;
+    try std.testing.expect(player.advancing(4000));
+    try std.testing.expect(!player.advancing(8000));
+    player.position_sample_ms = null;
+    try std.testing.expect(!player.advancing(4000));
+}
+
+test "seek authorization rejects revoked capability and nonfinite input" {
+    var player: Player = .{ .token = 1, .can_control = true, .can_seek = true, .playback = .playing, .duration_us = 1000 };
+    try std.testing.expect(player.track_id.set("/track/one"));
+    const target = SeekTarget.capture(&player).?;
+    try std.testing.expect(target.position(&player, std.math.nan(f32)) == null);
+    try std.testing.expect(target.position(&player, std.math.inf(f32)) == null);
+    player.can_seek = false;
+    try std.testing.expect(target.position(&player, 0.5) == null);
+    player.can_seek = true;
+    player.can_control = false;
+    try std.testing.expect(target.position(&player, 0.5) == null);
 }
