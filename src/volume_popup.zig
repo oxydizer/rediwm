@@ -25,7 +25,7 @@ const anim = ui.anim;
 
 const width: f32 = 388;
 const height: f32 = 460;
-const media_extra_height: f32 = 178;
+const media_extra_height: f32 = 203;
 const caret_height: f32 = 12;
 const gap: i32 = 8;
 const margin: i32 = 12;
@@ -261,18 +261,36 @@ pub const Popup = struct {
     fn updateMediaProgress(self: *Popup) bool {
         if (self.pointer_down or ui.input.openSelect(&self.tree.root) != null) return false;
         const player = if (self.media_view.player) |*value| value else return false;
-        const duration = player.duration_us orelse return false;
-        if (duration <= 0) return false;
-        const position = player.estimatedPosition(@import("media").nowMs()) orelse return false;
-        const fraction: f32 = @floatCast(@as(f64, @floatFromInt(position)) / @as(f64, @floatFromInt(duration)));
-        const seek = &self.tree.media_rows[5].kind.slider;
-        if (@abs(seek.value - fraction) >= 0.002 or (seek.value != fraction and (position == 0 or position == duration))) {
-            seek.value = fraction;
+        const now = @import("media").nowMs();
+        const position = player.estimatedPosition(now);
+        const duration = player.duration_us;
+        const fraction = player.progress(now) orelse 0;
+        const seek = &self.tree.media_rows[5];
+        const previous = self.tree.media_progress;
+        if (@abs(previous - fraction) >= 0.002 or (previous != fraction and (fraction == 0 or fraction == 1))) {
+            self.tree.media_progress = fraction;
+            self.dirty = true;
+        }
+        if (seek.kind == .slider and seek.kind.slider.value != self.tree.media_progress) {
+            seek.kind.slider.value = self.tree.media_progress;
+            self.dirty = true;
+        }
+        var elapsed_buffer: [32]u8 = undefined;
+        var duration_buffer: [32]u8 = undefined;
+        var combined: [72]u8 = undefined;
+        const elapsed = media_presentation.formatTime(&elapsed_buffer, position) catch unreachable;
+        const total = media_presentation.formatTime(&duration_buffer, if (duration != null and duration.? > 0) duration else null) catch unreachable;
+        const display = std.fmt.bufPrint(&combined, "{s} / {s}", .{ elapsed, total }) catch unreachable;
+        const time = &self.tree.media_rows[6].kind.text;
+        if (!std.mem.eql(u8, time.content, display)) {
+            @memcpy(self.tree.media_time[0..display.len], display);
+            time.content = self.tree.media_time[0..display.len];
             self.dirty = true;
         }
         const rate = player.rate orelse return false;
-        return player.playback == .playing and player.position_sample_ms != null and
-            ((rate > 0 and position < duration) or (rate < 0 and position > 0));
+        const pos = position orelse return false;
+        return player.playback == .playing and player.position_sample_ms != null and std.math.isFinite(rate) and
+            ((rate > 0 and pos < (duration orelse std.math.maxInt(i64))) or (rate < 0 and pos > 0));
     }
 
     fn render(self: *Popup) void {
@@ -545,7 +563,9 @@ const Tree = struct {
     parts: [@typeInfo(Part).@"enum".field_names.len]Widget = undefined,
     header: [2]Widget = undefined,
     footer: [2]Widget = undefined,
-    media_rows: [6]Widget = undefined,
+    media_rows: [7]Widget = undefined,
+    media_time: [72]u8 = undefined,
+    media_progress: f32 = 0,
     media_buttons: [3]Widget = undefined,
     media_labels: [128][]const u8 = undefined,
     level_rows: [2][3]Widget = undefined,
@@ -640,6 +660,7 @@ const Tree = struct {
             label("", font - 1, palette.window_dim, 400, .{ .percent = 1 }, 20),
             row(&self.media_buttons, 34),
             slider(popup, "media_seek", 0, mediaSeekChanged),
+            label("", font - 1, palette.window_dim, 400, .{ .percent = 1 }, 20),
         };
         self.media_rows[5].width = .{ .percent = 1 };
         self.part(.media).* = .{
@@ -647,7 +668,7 @@ const Tree = struct {
             .direction = .column,
             .gap = 5,
             .width = .{ .percent = 1 },
-            .height = .{ .fixed = 170 },
+            .height = .{ .fixed = 195 },
             .children = &self.media_rows,
         };
         self.syncMedia(popup);
@@ -681,10 +702,24 @@ const Tree = struct {
         self.media_buttons[2].kind.button.state = if (player.eligible(.next)) .idle else .disabled;
         const seek = &self.media_rows[5];
         if (popup.seek_target == null) {
-            seek.kind.slider.value = if (media_presentation.SeekTarget.capture(player)) |target|
-                @as(f32, @floatCast(@as(f64, @floatFromInt(std.math.clamp(player.position_us orelse 0, 0, target.duration_us))) / @as(f64, @floatFromInt(target.duration_us))))
-            else
-                0;
+            const enabled = media_presentation.SeekTarget.capture(player) != null;
+            if (enabled and seek.kind != .slider) {
+                seek.* = slider(popup, "media_seek", 0, mediaSeekChanged);
+                seek.width = .{ .percent = 1 };
+                popup.dispatcher.reset();
+                seek.parent = self.part(.media);
+            } else if (!enabled and seek.kind == .slider) {
+                popup.dispatcher.reset();
+                seek.* = .{
+                    .name = "media_progress",
+                    .kind = .container,
+                    .width = .{ .percent = 1 },
+                    .height = .{ .fixed = 24 },
+                    .underlay = .{ .owner = popup, .paint = paintMediaProgress },
+                };
+                seek.parent = self.part(.media);
+            }
+            _ = popup.updateMediaProgress();
         }
         popup.layout_dirty = true;
     }
@@ -861,6 +896,16 @@ fn slider(popup: *Popup, name: []const u8, id: usize, on_change: *const fn (?*an
         .height = .{ .fixed = 24 },
         .underlay = .{ .owner = popup, .paint = paintSliderFocus },
     };
+}
+
+fn paintMediaProgress(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
+    const popup = fromOwner(owner);
+    const palette = renderer.palette.?;
+    const h: f32 = 4;
+    const y = widget.computed_y + (widget.computed_height - h) / 2;
+    renderer.fillRect(widget.computed_x, y, widget.computed_width, h, .{ .color = palette.slider_track, .radius = 2 });
+    const filled = widget.computed_width * popup.tree.media_progress;
+    if (filled > 0) renderer.fillRect(widget.computed_x, y, filled, h, .{ .color = palette.accent, .radius = 2 });
 }
 
 fn paintSliderFocus(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
