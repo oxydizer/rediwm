@@ -1182,7 +1182,17 @@ test "retired conflict responses cannot authorize a subsequent file conflict" {
     // Simulate duplicate and delayed answers, including the final command
     // produced by a completed asynchronous free-name lookup.
     for ([_]io_service.ConflictAction{ .replace, .skip, .cancel, .retry, .merge }) |action| {
-        try resolveConflict(allocator, window, first.pending_conflict, action);
+        var command: io_service.Command = .{
+            .kind = .resolve_conflict,
+            .payload = try io_service.OwnedPayload.createConflictResolution(
+                allocator,
+                first.pending_conflict,
+                action,
+                null,
+            ),
+        };
+        defer command.deinitPayload();
+        try sendConflictWithBackpressure(window, &command);
     }
     var rename: io_service.Command = .{
         .kind = .resolve_conflict,
@@ -1194,7 +1204,7 @@ test "retired conflict responses cannot authorize a subsequent file conflict" {
         ),
     };
     defer rename.deinitPayload();
-    try sendOwned(window, &rename);
+    try sendConflictWithBackpressure(window, &rename);
 
     // A later command on the same window must reach the coordinator.
     // Its successful copy is a processing barrier, not a timing sleep.
@@ -1297,4 +1307,20 @@ test "orphaned directory conflict rejects another window's retired merge answer"
     try waitForContents(copied, "child contents");
     try waitForContents(sentinel, "preserve");
     try waitForContents(child, "child contents");
+}
+
+// The service deliberately bounds control admission. Retain the owned payload
+// across transient admission failures, and never treat rejection as delivery.
+fn sendConflictWithBackpressure(window: io_service.Handle, command: *io_service.Command) !void {
+    for (0..1000) |_| {
+        window.trySendOwned(command) catch |err| switch (err) {
+            error.ServiceBusy, error.ControlQueueFull => {
+                waitBriefly();
+                continue;
+            },
+            else => return err,
+        };
+        return;
+    }
+    return error.Timeout;
 }
