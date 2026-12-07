@@ -1225,3 +1225,26 @@ pub fn complete(
         owned.deinit();
     }
 }
+
+test "destructive copy input requires actual copy and per-file synchronization" {
+    const allocator = std.testing.allocator;
+    const token: executor.WorkToken = .{ .job_id = 1, .operation_id = 2, .generation = 3 };
+    var destructive = try makeDestructiveInput(allocator, "/source/file", "/destination/file", token);
+    defer destructive.deinit();
+    const destructive_paths = try paths(&destructive);
+    try std.testing.expect(destructive_paths.require_copy);
+    try std.testing.expect(!destructive_paths.deferred_sync);
+    try std.testing.expect(!destructive_paths.replacement);
+
+    var ordinary = try makeDeferredInput(allocator, "/source/file", "/destination/file", token);
+    defer ordinary.deinit();
+    const ordinary_paths = try paths(&ordinary);
+    try std.testing.expect(!ordinary_paths.require_copy);
+    try std.testing.expect(ordinary_paths.deferred_sync);
+
+    var replacement = try makeReplacementInput(allocator, "/source/file", "/destination/file", token);
+    defer replacement.deinit();
+    const replacement_paths = try paths(&replacement);
+    try std.testing.expect(replacement_paths.replacement);
+    try std.testing.expect(!replacement_paths.deferred_sync);
+}
