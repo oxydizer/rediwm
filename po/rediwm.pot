@@ -1236,6 +1236,10 @@ msgstr ""
 msgid "Canvas size"
 msgstr ""
 
+#: src/disk_manager/view.zig
+msgid "Capacity"
+msgstr ""
+
 #: src/control_center/sections/input_sources.zig
 msgid "Caps Lock"
 msgstr ""
@@ -2134,12 +2138,36 @@ msgstr ""
 msgid "Cover flow"
 msgstr ""
 
+#: src/disk_manager/app.zig
+msgid "Disk Manager"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Disk details"
+msgstr ""
+
 #: src/screenshot/selector.zig
 msgid "Drag to record a region · Esc to cancel"
 msgstr ""
 
+#: src/disk_manager/view.zig
+msgid "Drive health"
+msgstr ""
+
 #: src/control_center/sections/display_rendering.zig
 msgid "Experimental"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Filesystem available"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Filesystem used"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Filesystem"
 msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
@@ -2174,6 +2202,22 @@ msgstr ""
 msgid "Modern graphics interface for current hardware."
 msgstr ""
 
+#: src/disk_manager/view.zig
+msgid "Mount points"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "No partitions found"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "No partitions"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "No physical disks found"
+msgstr ""
+
 #: src/control_center/sections/display_rendering.zig
 msgid "Not available on this system"
 msgstr ""
@@ -2184,6 +2228,42 @@ msgstr ""
 
 #: src/server/session.zig
 msgid "OpenGL ES 2.0 is in use."
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Outside partitions"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Overview"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Partition details"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Partition offset"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Partition table"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Partitions"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Physical disk"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Physical disks"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Reading disks…"
 msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
@@ -2210,6 +2290,18 @@ msgstr ""
 msgid "Rendering backend"
 msgstr ""
 
+#: src/disk_manager/view.zig
+msgid "SMART passed"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "SMART unavailable"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "SMART warning"
+msgstr ""
+
 #: src/taskbar/chip_text.zig
 msgid "Saving recording"
 msgstr ""
@@ -2228,6 +2320,14 @@ msgstr ""
 
 #: src/capture/recording.zig
 msgid "The screen recorder did not save a video."
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Total capacity"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "UDisks2 is unavailable"
 msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
@@ -10311,6 +10411,11 @@ msgctxt "desktop:Comment"
 msgid "Edit text files in tabs"
 msgstr ""
 
+#: data/rediwm-disk-manager.desktop
+msgctxt "desktop:Comment"
+msgid "Inspect drives, partitions and filesystem space"
+msgstr ""
+
 #: data/rediwm-player.desktop
 msgctxt "desktop:Comment"
 msgid "Play audio files in the background with RediWM"
@@ -10371,6 +10476,11 @@ msgctxt "desktop:Keywords"
 msgid "arithmetic;math;calculate;"
 msgstr ""
 
+#: data/rediwm-disk-manager.desktop
+msgctxt "desktop:Keywords"
+msgid "disk;drive;partition;storage;"
+msgstr ""
+
 #: data/rediwm-files.desktop
 msgctxt "desktop:Keywords"
 msgid "files;folder;browser;explorer;manager;"
@@ -10394,6 +10504,11 @@ msgstr ""
 #: data/rediwm-calculator.desktop
 msgctxt "desktop:Name"
 msgid "Calculator"
+msgstr ""
+
+#: data/rediwm-disk-manager.desktop
+msgctxt "desktop:Name"
+msgid "Disk Manager"
 msgstr ""
 
 #: data/rediwm-transfers.desktop

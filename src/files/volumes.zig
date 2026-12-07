@@ -172,7 +172,7 @@ pub const Monitor = struct {
     pub fn take(self: Monitor, allocator: std.mem.Allocator, list: *List) !bool {
         var records: [*c]c.vol_record = null;
         var count: usize = 0;
-        if (c.vol_take(self.handle, &records, &count) == 0) return false;
+        if (c.vol_take(self.handle, &records, &count, null) == 0) return false;
         defer std.c.free(records);
         try list.replace(allocator, if (count == 0) &.{} else records[0..count]);
         return true;

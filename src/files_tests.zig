@@ -347,6 +347,7 @@ test {
     _ = @import("files/reaper_tests.zig");
     _ = @import("files/io_bench_tests.zig");
     _ = @import("files/volumes.zig");
+    _ = @import("disk_manager/inventory_tests.zig");
     _ = @import("files/pins.zig");
     _ = @import("files/trash_tests.zig");
     _ = @import("files/terminal/tests.zig");

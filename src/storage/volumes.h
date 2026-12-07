@@ -1,9 +1,8 @@
-/* Mountable volumes from UDisks2, for Files' sidebar.
+/* UDisks2 snapshots shared by Files and Disk Manager.
  *
  * A GLib thread owns a D-Bus object-manager client for the system bus and
- * publishes a flat list of every block device that has a filesystem. It says
- * nothing about which of them a user wants to see: that policy lives in
- * volumes.zig. Changes arrive coalesced and only when the list really changed,
+ * publishes filesystem devices for Files, or block devices with drive and
+ * partition relationships for Disk Manager. Each app selects its own rows. Changes arrive coalesced and only when the list really changed,
  * announced on an eventfd, so an idle Files makes no wakeups. Mount and
  * unmount run asynchronously (with interactive polkit authorization) and
  * report through the same eventfd.
@@ -35,6 +34,13 @@ typedef struct {
     uint64_t size;      /* bytes */
     uint8_t hint_ignore, hint_system;
     uint8_t removable, optical; /* the drive's Removable and Optical */
+    /* Read-only disk inventory fields. Partition.Table points at the parent
+     * block object. The mount path stays raw for statvfs; display_mounts is UTF-8. */
+    char table[160], scheme[24], model[128], display_mounts[512];
+    uint64_t offset, available_bytes, used_bytes;
+    double temperature_kelvin;
+    uint8_t physical, partition, container, usage_known;
+    uint8_t health_known, health_warning;
 } vol_record;
 
 typedef struct {
@@ -47,6 +53,7 @@ typedef struct {
 
 /* Starts the thread. NULL when it cannot be started. */
 vol_monitor *vol_start(void);
+vol_monitor *vol_start_inventory(void);
 
 /* Readable when `vol_take` or `vol_next_result` has something new. */
 int vol_wake_fd(const vol_monitor *m);
@@ -54,8 +61,9 @@ void vol_clear_wake(vol_monitor *m);
 
 /* Hands over the newest list (ordered by `object`; free with free()) and
  * returns 1 if it differs from the one handed over last time, else 0. `*out`
- * is NULL for an empty list. */
-int vol_take(vol_monitor *m, vol_record **out, size_t *count);
+ * is NULL for an empty list. If supplied, `available` receives whether the
+ * daemon owns its bus name in this snapshot. */
+int vol_take(vol_monitor *m, vol_record **out, size_t *count, int *available);
 
 /* Starts a mount or unmount of the volume with this `object`. */
 void vol_mount(vol_monitor *m, const char *object);

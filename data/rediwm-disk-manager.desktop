@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Disk Manager
+Comment=Inspect drives, partitions and filesystem space
+Exec=@BINDIR@/rediwm-disk-manager
+Icon=drive-harddisk
+Terminal=false
+Categories=System;Utility;Filesystem;
+Keywords=disk;drive;partition;storage;
+StartupWMClass=rediwm-disk-manager

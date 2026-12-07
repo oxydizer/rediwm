@@ -175,9 +175,9 @@ fn patchVterm(build: *std.Build, dependency: *std.Build.Dependency, comptime ste
 }
 
 pub fn addVolumes(build: *std.Build, module: *std.Build.Module) void {
-    module.addIncludePath(build.path("src/files"));
-    module.addCSourceFile(.{ .file = build.path("src/files/volumes.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    module.addImport("c_volumes", cHeader(build, module.resolved_target.?, module.optimize.?, build.path("src/files/volumes.h"), &.{}));
+    module.addIncludePath(build.path("src/storage"));
+    module.addCSourceFile(.{ .file = build.path("src/storage/volumes.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.addImport("c_volumes", cHeader(build, module.resolved_target.?, module.optimize.?, build.path("src/storage/volumes.h"), &.{}));
     inline for (.{ "gio-2.0", "gobject-2.0", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
 }
 

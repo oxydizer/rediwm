@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #define UD_NAME "org.freedesktop.UDisks2"
@@ -26,6 +27,8 @@ struct vol_monitor {
     gboolean rebuild_pending;    /* monitor thread only */
     int wake_fd;
 
+    gboolean inventory;
+    int available; /* -1 before the first snapshot */
     GMutex lock;
     vol_record *records; /* the newest list */
     size_t count;
@@ -110,6 +113,41 @@ static uint8_t flag_property(GDBusProxy *proxy, const char *name)
     return flag;
 }
 
+static uint64_t uint64_property(GDBusProxy *proxy, const char *name)
+{
+    GVariant *value = property(proxy, name);
+    uint64_t result = value && g_variant_is_of_type(value, G_VARIANT_TYPE_UINT64) ? g_variant_get_uint64(value) : 0;
+    g_clear_pointer(&value, g_variant_unref);
+    return result;
+}
+
+static void fill_health(GDBusObject *drive, vol_record *record)
+{
+    GDBusProxy *ata = interface_of(drive, UD_DRIVE ".Ata");
+    GDBusProxy *nvme = interface_of(drive, UD_NAME ".NVMe.Controller");
+    if (uint64_property(ata, "SmartUpdated") && flag_property(ata, "SmartEnabled")) {
+        GVariant *failing = property(ata, "SmartFailing");
+        record->health_known = failing && g_variant_is_of_type(failing, G_VARIANT_TYPE_BOOLEAN);
+        record->health_warning = record->health_known && g_variant_get_boolean(failing);
+        g_clear_pointer(&failing, g_variant_unref);
+        GVariant *temp = property(ata, "SmartTemperature");
+        if (temp && g_variant_is_of_type(temp, G_VARIANT_TYPE_DOUBLE))
+            record->temperature_kelvin = g_variant_get_double(temp);
+        g_clear_pointer(&temp, g_variant_unref);
+    } else if (uint64_property(nvme, "SmartUpdated")) {
+        GVariant *warnings = property(nvme, "SmartCriticalWarning");
+        record->health_known = warnings && g_variant_is_of_type(warnings, G_VARIANT_TYPE_STRING_ARRAY);
+        record->health_warning = record->health_known && g_variant_n_children(warnings) > 0;
+        g_clear_pointer(&warnings, g_variant_unref);
+        GVariant *temp = property(nvme, "SmartTemperature");
+        if (temp && g_variant_is_of_type(temp, G_VARIANT_TYPE_UINT16))
+            record->temperature_kelvin = g_variant_get_uint16(temp);
+        g_clear_pointer(&temp, g_variant_unref);
+    }
+    g_clear_object(&ata);
+    g_clear_object(&nvme);
+}
+
 static void fill_drive(vol_monitor *m, const char *drive_path, vol_record *r)
 {
     if (!drive_path[0] || strcmp(drive_path, "/") == 0)
@@ -122,8 +160,12 @@ static void fill_drive(vol_monitor *m, const char *drive_path, vol_record *r)
     text_property(proxy, "Media", r->media, sizeof r->media, 0);
     r->removable = flag_property(proxy, "Removable");
     r->optical = flag_property(proxy, "Optical");
-    if (proxy)
-        g_object_unref(proxy);
+    if (m->inventory && !r->partition && proxy) {
+        r->physical = 1;
+        text_property(proxy, "Model", r->model, sizeof r->model, 0);
+        fill_health(drive, r);
+    }
+    g_clear_object(&proxy);
     g_object_unref(drive);
 }
 
@@ -131,7 +173,7 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
 {
     GDBusProxy *filesystem = interface_of(object, UD_FILESYSTEM);
     GDBusProxy *block = interface_of(object, UD_BLOCK);
-    gboolean usable = filesystem && block;
+    gboolean usable = block && (filesystem || m->inventory);
     const char *path = g_dbus_object_get_object_path(object);
     if (usable && strlen(path) >= sizeof r->object)
         usable = FALSE; /* Cannot be addressed later. */
@@ -143,11 +185,22 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
         text_property(block, "IdType", r->fstype, sizeof r->fstype, 0);
         r->hint_ignore = flag_property(block, "HintIgnore");
         r->hint_system = flag_property(block, "HintSystem");
-        GVariant *size = property(block, "Size");
-        if (size) {
-            if (g_variant_is_of_type(size, G_VARIANT_TYPE_UINT64))
-                r->size = g_variant_get_uint64(size);
-            g_variant_unref(size);
+        r->size = uint64_property(block, "Size");
+        if (m->inventory) {
+            GDBusProxy *part = interface_of(object, UD_NAME ".Partition");
+            r->partition = part != NULL;
+            if (part) {
+                text_property(part, "Table", r->table, sizeof r->table, 1);
+                r->offset = uint64_property(part, "Offset");
+                r->size = uint64_property(part, "Size");
+                r->container = flag_property(part, "IsContainer");
+                if (!r->label[0])
+                    text_property(part, "Name", r->label, sizeof r->label, 0);
+                g_object_unref(part);
+            }
+            GDBusProxy *table = interface_of(object, UD_NAME ".PartitionTable");
+            text_property(table, "Type", r->scheme, sizeof r->scheme, 0);
+            g_clear_object(&table);
         }
         char drive[160] = "";
         text_property(block, "Drive", drive, sizeof drive, 1);
@@ -158,6 +211,25 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
             const gchar **list = g_variant_get_bytestring_array(mounts, &n);
             if (n > 0)
                 copy_path(r->mount, sizeof r->mount, list[0]);
+            if (m->inventory && (r->physical || r->partition) && n > 0) {
+                GString *paths = g_string_new(NULL);
+                for (gsize i = 0; i < n; i++) {
+                    char *display = g_filename_display_name(list[i]);
+                    if (i) g_string_append(paths, ", ");
+                    g_string_append(paths, display);
+                    g_free(display);
+                }
+                copy_text(r->display_mounts, sizeof r->display_mounts, paths->str);
+                g_string_free(paths, TRUE);
+                struct statvfs usage;
+                if (r->mount[0] && statvfs(r->mount, &usage) == 0) {
+                    r->available_bytes = (uint64_t)usage.f_bavail * usage.f_frsize;
+                    if (usage.f_blocks >= usage.f_bfree) {
+                        r->used_bytes = (uint64_t)(usage.f_blocks - usage.f_bfree) * usage.f_frsize;
+                        r->usage_known = 1;
+                    }
+                }
+            }
             g_free(list);
         }
         if (mounts)
@@ -177,9 +249,10 @@ static int by_object(const void *a, const void *b)
 
 static void rebuild(vol_monitor *m)
 {
-    if (!m->manager)
-        return;
-    GList *objects = g_dbus_object_manager_get_objects(m->manager);
+    gchar *owner = m->manager ? g_dbus_object_manager_client_get_name_owner(G_DBUS_OBJECT_MANAGER_CLIENT(m->manager)) : NULL;
+    int available = owner != NULL;
+    g_free(owner);
+    GList *objects = available ? g_dbus_object_manager_get_objects(m->manager) : NULL;
     size_t capacity = g_list_length(objects), n = 0;
     vol_record *records = capacity ? calloc(capacity, sizeof *records) : NULL;
     if (records) {
@@ -192,9 +265,10 @@ static void rebuild(vol_monitor *m)
 
     g_mutex_lock(&m->lock);
     /* The records are zero-filled before each copy, so equal lists compare equal. */
-    if (n != m->count || (n > 0 && memcmp(records, m->records, n * sizeof *records) != 0)) {
+    if ((m->inventory && available != m->available) || n != m->count || (n > 0 && memcmp(records, m->records, n * sizeof *records) != 0)) {
         free(m->records);
         m->records = n > 0 ? records : NULL;
+        m->available = available;
         m->count = n;
         m->dirty = 1;
         records = n > 0 ? NULL : records;
@@ -221,6 +295,13 @@ static void schedule(vol_monitor *m)
     g_source_set_callback(source, rebuild_later, m, NULL);
     g_source_attach(source, m->context);
     g_source_unref(source);
+}
+
+static void on_owner(GObject *object, GParamSpec *property_spec, gpointer data)
+{
+    (void)object;
+    (void)property_spec;
+    schedule(data);
 }
 
 static void on_object(GDBusObjectManager *manager, GDBusObject *object, gpointer data)
@@ -338,8 +419,9 @@ static gpointer monitor_thread(gpointer data)
         g_signal_connect(m->manager, "interface-added", G_CALLBACK(on_interface), m);
         g_signal_connect(m->manager, "interface-removed", G_CALLBACK(on_interface), m);
         g_signal_connect(m->manager, "interface-proxy-properties-changed", G_CALLBACK(on_properties), m);
-        rebuild(m);
+        g_signal_connect(m->manager, "notify::name-owner", G_CALLBACK(on_owner), m);
     }
+    rebuild(m);
     /* Runs even without UDisks2, so mount requests are answered and a stop
      * request always has a loop to end. */
     g_main_loop_run(m->loop);
@@ -357,11 +439,13 @@ static gpointer monitor_thread(gpointer data)
     return NULL;
 }
 
-vol_monitor *vol_start(void)
+static vol_monitor *start(gboolean inventory)
 {
     vol_monitor *m = calloc(1, sizeof *m);
     if (!m)
         return NULL;
+    m->inventory = inventory;
+    m->available = -1;
     m->wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     if (m->wake_fd < 0) {
         free(m);
@@ -384,6 +468,16 @@ vol_monitor *vol_start(void)
     return m;
 }
 
+vol_monitor *vol_start(void)
+{
+    return start(FALSE);
+}
+
+vol_monitor *vol_start_inventory(void)
+{
+    return start(TRUE);
+}
+
 int vol_wake_fd(const vol_monitor *m)
 {
     return m->wake_fd;
@@ -396,7 +490,7 @@ void vol_clear_wake(vol_monitor *m)
     (void)got; /* EAGAIN: nothing was pending. */
 }
 
-int vol_take(vol_monitor *m, vol_record **out, size_t *count)
+int vol_take(vol_monitor *m, vol_record **out, size_t *count, int *available)
 {
     int changed = 0;
     *out = NULL;
@@ -405,6 +499,7 @@ int vol_take(vol_monitor *m, vol_record **out, size_t *count)
     if (m->dirty) {
         changed = 1;
         m->dirty = 0;
+        if (available) *available = m->available;
         *count = m->count;
         if (m->count > 0) {
             *out = malloc(m->count * sizeof **out);
@@ -453,5 +548,9 @@ int vol_next_result(vol_monitor *m, vol_result *out)
 
 void vol_stop(vol_monitor *m)
 {
-    g_main_context_invoke(m->context, quit_loop, m->loop);
+    /* Queue even when startup has not yet entered the loop. */
+    GSource *source = g_idle_source_new();
+    g_source_set_callback(source, quit_loop, m->loop, NULL);
+    g_source_attach(source, m->context);
+    g_source_unref(source);
 }

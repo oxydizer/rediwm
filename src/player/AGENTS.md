@@ -1,7 +1,7 @@
 # Audio player
 
 `rediwm-player` is a background player for one file at a time, written in C
-with GIO (like `files/volumes.c`, no Zig). Files starts it and follows it
+with GIO (like `storage/volumes.c`, no Zig). Files starts it and follows it
 (`files/player_link.c`, `files/app_audio.zig`); the taskbar sees only its
 StatusNotifier item.
 

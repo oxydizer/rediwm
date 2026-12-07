@@ -14,6 +14,7 @@ pub const Apps = struct {
     images: *std.Build.Step.Compile,
     monitor: *std.Build.Step.Compile,
     calculator: *std.Build.Step.Compile,
+    disk_manager: *std.Build.Step.Compile,
     rediterm: *std.Build.Step.Compile,
     editor: *std.Build.Step.Compile,
     pdf: *std.Build.Step.Compile,
@@ -164,6 +165,22 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         monitor_step.dependOn(step);
     }
 
+    const disk_manager = b.addExecutable(.{
+        .name = "rediwm-disk-manager",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/disk_manager/main.zig"), .target = target, .optimize = optimize, .link_libc = true }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    disk_manager.root_module.addImport("app_kit", ctx.app_kit_mod);
+    addVolumes(b, disk_manager.root_module);
+    const disk_step = b.step("disk-manager", "Build the standalone Disk Manager");
+    const disk_binary = b.addInstallArtifact(disk_manager, .{});
+    const disk_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-disk-manager.desktop"), .prefix, "share/applications/rediwm-disk-manager.desktop");
+    inline for (.{ &disk_binary.step, &disk_entry.step }) |step| {
+        b.getInstallStep().dependOn(step);
+        disk_step.dependOn(step);
+    }
+
     const calculator = b.addExecutable(.{
         .name = "rediwm-calculator",
         .root_module = b.createModule(.{ .root_source_file = b.path("src/calculator_main.zig"), .target = target, .optimize = optimize, .link_libc = true }),
@@ -256,5 +273,5 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     share_picker.root_module.addImport("wayland", wayland);
     inline for (.{ "wayland-client", "xkbcommon" }) |lib| share_picker.root_module.linkSystemLibrary(lib, .{});
     b.installArtifact(share_picker);
-    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
+    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .disk_manager = disk_manager, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
 }
