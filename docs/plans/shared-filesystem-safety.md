@@ -709,3 +709,32 @@ Distinguish target changed, source changed, scope invalid, decision expired, uns
 QA: substitute destination before display, after display, after approval, after revalidation and during rollback; substitute source and parent independently; exercise stale/duplicate responses, vanished collisions, standing answers, type changes, unrelated merge descendants, partial progress and cancellation. Include positive unchanged controls and independent mutation history. No hook approval implied.
 
 Open: concrete decision representation, guard capabilities, conflict budgets, metadata/version policy, allowed type-changing replacement and interim restrictions. LS-A02/A05 and shared A05/A06 remain unqualified source findings.
+
+## Stage 1C.4 — Rename scope and destination validation (2026-12-07)
+
+Normative draft. A rename request changes an authorized namespace relationship; it does not authorize arbitrary destination selection or source replacement.
+
+### Request classes
+
+Distinguish sibling rename, explicitly authorized relocation to another parent, conflict rename of a destination work item, and cross-device move. Each has separate scope and capability requirements. A conflict rename response must not implicitly become a relocation request. Existing product behavior and registered-window service access require consumer review; no external exploit is asserted.
+
+For sibling rename, accept exactly one valid filesystem component under the originally authorized parent. Reject empty names, dot/dot-dot, separators, embedded NUL and platform-invalid components. Do not silently normalize a multi-component or absolute request into a sibling name. Platform-specific encoding and name limits require explicit validation; lexical validity is not containment.
+
+For explicitly authorized relocation, establish a new destination parent scope and collision policy through the responsible consumer. A supplied absolute path is request data, not proof of authority. Resolve with qualified acquisition and mount/ancestry policy; reject unsupported transitions. Do not infer authority from a common textual prefix, canonicalized path or client registration alone.
+
+### Execution contract
+
+- Bind request to operation, attempt, decision and authorized client/session scope. Validate source identity, original parent/name relationship and destination parent scope independently. A conflict rename changes destination naming only within its authorized scope; it does not refresh source authority.
+- Enforce destination exclusion for no-replace semantics and qualified source mutation authority through the effect. No-replace does not condition source identity. Replacement requires Stage 1C.3 approval; never silently overwrite on collision.
+- Detect source/destination aliases, same-name and same-object cases, case-only rename and directory ancestry cycles using qualified semantics. Define no-op behavior and case-folding policy per backend; do not infer equivalence from string comparison. Do not implement case-only rename through unguarded temporary moves.
+- A destination override affecting descendants must preserve the authorized mapping from source scope to destination scope. Revalidate affected pending work and conflicts; stale continuations cannot write into the old or new scope without valid authority. Preserve actual effects and recovery obligations from superseded attempts.
+- Cross-device relocation requires the separate Stage 1B.4 contract. Do not automatically convert a failed atomic rename into copy/delete without authorized move semantics and qualified capability.
+- Temporary names, rollback and cleanup require original or separately established authority, recovery reservation and operation-history integrity. Do not use a temporary unauthorized mutation to discover whether a rename is safe.
+
+### Outcomes and QA
+
+Reject invalid component, out-of-scope destination, stale decision, source/parent replacement, unsupported guard and collision distinctly. Preserve pending conflict on invalid response where its original evidence remains valid; otherwise invalidate it and require fresh evidence. No blocking filesystem validation in UI/coordinator admission locks.
+
+QA: valid sibling rename, explicit relocation where supported, absolute/out-of-parent override, dot components, stale and mismatched decisions, ancestor substitution, mount transition, case-only rename, aliases, directory cycles, destination collision and descendant redirection. Observe transient effects independently; distinguish lexical rejection from mutation guard qualification. Native FreeBSD fallback remains a separate capability gate.
+
+Open: consumer-approved relocation scope, platform component rules, case-only semantics, destination mapping representation and service authorization details. A07 remains source-level potential risk; no production change or runtime qualification.
