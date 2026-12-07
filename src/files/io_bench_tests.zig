@@ -301,8 +301,8 @@ test "files io responsiveness benchmark" {
         // suspension or new synchronization hooks are needed.
         var pressure_window = if (stress) try service.registerWindow() else null;
         defer if (pressure_window) |*window| window.close();
-        var accepted_tags = [_]bool{false} ** 257;
-        var replied_tags = [_]bool{false} ** 257;
+        var accepted_tags = @as([257]bool, @splat(false));
+        var replied_tags = @as([257]bool, @splat(false));
         var pressure_accepted: usize = 0;
         var pressure_refused: usize = 0;
         var pressure_replies: usize = 0;
