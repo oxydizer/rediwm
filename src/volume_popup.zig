@@ -97,6 +97,7 @@ pub const Popup = struct {
     layout_dirty: bool = true,
     settings_pending: bool = false,
     pointer_down: bool = false,
+    theme_rebuild_pending: bool = false,
     projector: laser_scene.Projector = .{},
 
     fn create(output: *Output, placement: Placement) !*Popup {
@@ -144,11 +145,26 @@ pub const Popup = struct {
     }
 
     pub fn themeChanged(self: *Popup) void {
-        self.rebuild(null);
+        if (self.inputActive()) {
+            self.theme_rebuild_pending = true;
+        } else {
+            self.rebuild(null);
+        }
         self.requestPaint();
     }
 
+    fn inputActive(self: *Popup) bool {
+        return self.pointer_down or ui.input.openSelect(&self.tree.root) != null;
+    }
+
     fn rebuild(self: *Popup, next: ?*const audio.Snapshot) void {
+        const media_focus = if (self.dispatcher.focused) |focused| blk: {
+            if (self.media_view.player == null) break :blk null;
+            for (&self.tree.media_buttons, 0..) |*button_widget, index| {
+                if (focused == button_widget) break :blk @as(?usize, index);
+            }
+            break :blk if (focused == &self.tree.media_rows[5]) @as(?usize, 3) else null;
+        } else null;
         var select_state: widgets.select.Saved = .{};
         widgets.select.capture(&self.tree.root, &select_state, self.dispatcher.focused);
         self.seek_target = null;
@@ -162,6 +178,15 @@ pub const Popup = struct {
             self.dispatcher.bindTree(&self.tree.root);
             self.dispatcher.setFocused(focused);
         }
+        if (media_focus) |index| {
+            if (self.media_view.player != null) {
+                const focused = if (index == 3) &self.tree.media_rows[5] else &self.tree.media_buttons[index];
+                if (ui.input.isTabFocusable(focused)) {
+                    self.dispatcher.bindTree(&self.tree.root);
+                    self.dispatcher.setFocused(focused);
+                }
+            }
+        }
         self.layout_dirty = true;
     }
 
@@ -172,6 +197,7 @@ pub const Popup = struct {
         const rebuild_tree = !self.snapshot.sameTopology(&next) or
             audio.defaultDevice(self.snapshot.outputs()) != audio.defaultDevice(next.outputs()) or
             audio.defaultDevice(self.snapshot.inputs()) != audio.defaultDevice(next.inputs());
+        if (rebuild_tree and self.inputActive()) return;
         if (rebuild_tree) self.rebuild(&next) else {
             self.snapshot = next;
             self.tree.sync(self);
@@ -183,7 +209,7 @@ pub const Popup = struct {
     /// No borrowed registry data survives this event-loop iteration.
     fn syncMedia(self: *Popup) void {
         // Freeze the displayed authorization and option mapping during input.
-        if (self.pointer_down or ui.input.openSelect(&self.tree.root) != null) return;
+        if (self.inputActive()) return;
         const server = self.output.server;
         if (self.media_revision) |revision| {
             if (revision == server.media_change_serial) return;
@@ -217,6 +243,11 @@ pub const Popup = struct {
     }
 
     pub fn tick(self: *Popup, now_ms: i64) bool {
+        if (self.theme_rebuild_pending and !self.inputActive()) {
+            self.theme_rebuild_pending = false;
+            self.rebuild(null);
+            self.dirty = true;
+        }
         self.syncMedia();
         const placement = Placement.get(self.output, self.media_view.player != null) orelse {
             self.close();
@@ -753,10 +784,12 @@ const Tree = struct {
             if (enabled and seek.kind != .slider) {
                 seek.* = slider(popup, "media_seek", 0, mediaSeekChanged);
                 seek.width = .{ .percent = 1 };
-                popup.dispatcher.reset();
                 seek.parent = self.part(.media);
             } else if (!enabled and seek.kind == .slider) {
+                const focused = popup.dispatcher.focused;
                 popup.dispatcher.reset();
+                popup.dispatcher.bindTree(&self.root);
+                if (focused != seek) popup.dispatcher.setFocused(focused);
                 seek.* = .{
                     .name = "media_progress",
                     .kind = .container,
