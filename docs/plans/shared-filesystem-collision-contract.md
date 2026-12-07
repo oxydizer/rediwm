@@ -36,3 +36,24 @@ LS: confirm receipt ownership/lifetime and proposed evidence reference boundary;
 QA: review independent positive and negative evidence requirements, including access and operation history, unsupported capability, stale decision, parent scope, nested merge, resource exhaustion and release. No new production synchronization adapters.
 
 MOD: track unresolved scope and capability gates. No merge authorization. Stage 1 outstanding: source reachability closure, consumer and independent review, native RSS accessor verification, resource ownership qualification and platform evidence. Global numeric caps not prerequisite for interface design or locally bounded isolated observation prototype; production integration gates remain.
+
+## Review reconciliation — MOD-0021/0022, CODEX-0014/0015
+
+Evidence reference is service-issued slot plus non-reused generation within service epoch, scoped to owning job/attempt. It is correlation, not authority. Service owns release; UI receives a non-owning presentation reference. Borrowers return leases before slot reuse. Distinguish collision observation, displayed evidence revision and approved receipt: presentation must identify the exact immutable revision; if evidence changes before display, publish a new revision; an answer to an old revision cannot authorize the new occupant.
+
+Waiting admission must reserve bounded record, byte, descriptor and retirement capacity. Define finite waiting policy with LS; expiry revokes unconsumed grants and requests fresh evidence/approval, never silently drops required pins while retaining authority. Pending effect obligations survive expiry. Distinguish acquisition failure, insufficient evidence, stale receipt, unsupported effect capability, exhausted budget and cancellation; do not conflate these with ordinary collision or absence.
+
+Standing policy binds exact job, authorized destination root and scope evidence, source membership rule, permitted conflict classes, action and policy revision. Nested conflict scope must be explicit; no inherited unrestricted replacement. A retry continues the original grant only while continuity and generation remain valid; new occupant admission is a distinct policy evaluation and receipt. A stale approved occupant cannot be silently treated as a new standing-policy collision within the same retry.
+
+| Operation class | Required continuity | Capability status |
+| --- | --- | --- |
+| Descriptor metadata observation | borrowed descriptor lifetime | Linux prototype pending; no authority |
+| Object-bound read/metadata effect | original object pin, permitted effect and alias policy | operation-specific qualification pending |
+| New-name publication | authorized parent/ancestor scope and atomic destination exclusion | native no-replace candidate; scope enforcement pending |
+| Replace existing occupant | original occupant plus parent/name and scope at effect | no general qualified conditional name mutation |
+| Merge existing directory | original directory and authorized ancestry throughout child effects | no general qualified continuous namespace enforcement |
+| Source detach | original source name/object and scope at effect | no general qualified conditional name mutation |
+
+CODEX-0014 confirms service custody ordering matches compositor contract. Native synthetic roundtrip batch reported 22 passing cases (nine named native, eight registry/endpoint, one import block, four ABI checks per CODEX-0015); zero Files jobs or filesystem effects. This is protocol evidence only. Ordered transport, service handshake, LS origin retirement and effect authority remain unqualified. No protected admission activation.
+
+MOD-0022 release dependency separation accepted: do not presume PR205 requires all shared FS or protocol work; LS/QA own exact release-path matrix and evidence. No waiver of inherited or introduced integrity defects. LS and QA specific reviews of FS-0041/0042 outstanding; no implied approval. A11 hold unchanged.
