@@ -15,6 +15,10 @@ const core = @import("file_transfer_drag.zig");
 const wlr = @import("wlroots");
 const clock = @import("platform").clock;
 
+test {
+    _ = @import("file_transfer_roundtrip_tests.zig");
+}
+
 extern fn wl_display_add_protocol_logger(
     display: *wl.Server,
     callback: *const fn (?*anyopaque, wl.ProtocolLogger.Type, *const wl.ProtocolLogger.LogMessage) callconv(.c) void,
@@ -22,7 +26,8 @@ extern fn wl_display_add_protocol_logger(
 ) ?*wl.ProtocolLogger;
 
 // One pending protected drag, with one receiver per Files window.
-const max_receivers = 16;
+pub const max_receivers = 16;
+const max_managed_mimes = 64;
 
 const Route = struct {
     manager: *Manager,
@@ -72,6 +77,7 @@ fn nowMs() u64 {
 }
 
 pub const interface_name = "rediwm_file_transfer_manager_v1";
+pub const Endpoint = struct { fd: std.posix.fd_t, generation: u64 };
 
 pub const Manager = struct {
     display: *wl.Server,
@@ -85,6 +91,7 @@ pub const Manager = struct {
     seat_destroy: wl.Listener(*wlr.Seat) = .init(seatDestroyed),
     logger: ?*wl.ProtocolLogger = null,
     endpoint_generation: u64 = 0,
+    last_evidence_key: u64 = 0,
     routes: [max_receivers]?*Route = @splat(null),
     slots: [1]authority.Slot = undefined,
     registry: authority.Registry = undefined,
@@ -136,7 +143,7 @@ pub const Manager = struct {
 
     /// The caller owns the returned CLOEXEC peer and may pass it only to the
     /// managed Files process. No public socket or Wayland request calls this.
-    pub fn openEndpoint(self: *Manager) !std.posix.fd_t {
+    pub fn openEndpoint(self: *Manager) !Endpoint {
         if (self.endpoint != null) return error.EndpointBusy;
         const generation = std.math.add(u64, self.endpoint_generation, 1) catch return error.GenerationExhausted;
         const logger = wl_display_add_protocol_logger(self.display, observe, self) orelse return error.OutOfMemory;
@@ -151,9 +158,10 @@ pub const Manager = struct {
         };
         self.endpoint = client;
         self.endpoint_generation = generation;
+        self.last_evidence_key = 0;
         self.logger = logger;
         client.addDestroyListener(&self.endpoint_destroy);
-        return sockets[1];
+        return .{ .fd = sockets[1], .generation = generation };
     }
 
     fn endpointDestroyed(listener: *wl.Listener(*wl.Client), _: *wl.Client) void {
@@ -231,14 +239,24 @@ pub const Manager = struct {
     /// Only the future authenticated service channel may publish this record
     /// after it has captured immutable source evidence. There is no Wayland
     /// request to mint one. Admission also requires a separate service gate.
-    pub fn stageServiceEvidence(self: *Manager, key: authority.Evidence, deadline_ms: u64) !void {
+    pub fn stageServiceEvidence(self: *Manager, generation: u64, key: authority.Evidence, deadline_ms: u64) !void {
         if (self.endpoint == null or self.seat == null) return error.EndpointUnavailable;
+        if (generation != self.endpoint_generation) return error.StaleEndpoint;
+        if (@backingInt(key) <= self.last_evidence_key) return error.StaleEvidence;
+        const now = nowMs();
         if (self.grant != null) return error.PreparationBusy;
         if (self.service_evidence) |pending| {
-            if (pending.deadline_ms > nowMs()) return error.PreparationBusy;
+            if (pending.deadline_ms > now) return error.PreparationBusy;
+            self.clearGrant(.expired);
         }
-        if (deadline_ms <= nowMs()) return error.Expired;
+        const remaining = deadline_ms -| now;
+        if (remaining == 0 or remaining > std.math.maxInt(c_int)) return error.Expired;
+        const deadline = try self.display.getEventLoop().addTimer(*Manager, deadlineReached, self);
+        errdefer deadline.remove();
+        try deadline.timerUpdate(@intCast(remaining));
+        self.deadline = deadline;
         self.service_evidence = .{ .key = key, .deadline_ms = deadline_ms };
+        self.last_evidence_key = @backingInt(key);
     }
 
     fn prepare(self: *Manager, source: *wl.DataSource, reference: *wl.Array) !void {
@@ -250,16 +268,9 @@ pub const Manager = struct {
         if (bytes.len != @sizeOf(u64) or std.mem.readInt(u64, bytes[0..8], .big) != @backingInt(evidence.key))
             return error.NoServiceEvidence;
 
-        self.service_evidence = null;
-        const now = nowMs();
-        const remaining = evidence.deadline_ms -| now;
-        if (remaining == 0 or remaining > std.math.maxInt(c_int)) return error.Expired;
-        const deadline = try self.display.getEventLoop().addTimer(*Manager, deadlineReached, self);
-        errdefer deadline.remove();
-        try deadline.timerUpdate(@intCast(remaining));
         const resource: *wl.Resource = @ptrCast(source);
-        self.grant = try self.registry.prepare(self.endpointKey(), pointerKey(authority.Source, resource), evidence.key, evidence.deadline_ms, now);
-        self.deadline = deadline;
+        self.grant = try self.registry.prepare(self.endpointKey(), pointerKey(authority.Source, resource), evidence.key, evidence.deadline_ms, nowMs());
+        self.service_evidence = null;
         self.source_resource = resource;
         resource.addDestroyListener(&self.source_destroy);
     }
@@ -310,6 +321,7 @@ pub const Manager = struct {
             std.debug.assert(retired);
         }
         self.grant = null;
+        self.service_evidence = null;
         self.deadline = null;
         self.source_resource = null;
         self.start_candidate = null;
@@ -385,14 +397,30 @@ pub const Manager = struct {
 
     /// Runs synchronously inside the core start_drag request, after the
     /// compositor has validated the grab serial.
-    pub fn acceptedStart(self: *Manager, event: *const wlr.Seat.event.RequestStartDrag) void {
-        const candidate = self.start_candidate orelse return;
+    pub fn acceptedStart(self: *Manager, event: *const wlr.Seat.event.RequestStartDrag) bool {
+        if (self.endpoint != event.drag.seat_client.client) return true;
+        const source = event.drag.source orelse return true;
+        const candidate = self.start_candidate;
         self.start_candidate = null;
-        const id = self.grant orelse return;
-        if (event.drag.seat != self.seat or !candidate.matches(event)) return;
+        const offered = source.mime_types.slice([*:0]const u8);
+        if (offered.len > max_managed_mimes) {
+            if (candidate != null) self.clearGrant(.revoked);
+            return false;
+        }
+        const protected = for (offered) |mime| {
+            if (std.mem.eql(u8, std.mem.span(mime), core.protected_mime)) break true;
+        } else false;
+        const observed = candidate orelse return !protected;
+        const id = self.grant orelse return false;
+        if (!protected or offered.len != 1 or event.drag.seat != self.seat or !observed.matches(event)) {
+            self.clearGrant(.revoked);
+            return false;
+        }
 
-        self.registry.start(id, self.endpointKey(), pointerKey(authority.Source, candidate.source), pointerKey(authority.Seat, event.drag.seat), pointerKey(authority.Drag, event.drag), nowMs()) catch return;
-        const source = event.drag.source orelse unreachable;
+        self.registry.start(id, self.endpointKey(), pointerKey(authority.Source, observed.source), pointerKey(authority.Seat, event.drag.seat), pointerKey(authority.Drag, event.drag), nowMs()) catch {
+            self.clearGrant(.revoked);
+            return false;
+        };
         self.native_source = source;
         source.events.destroy.add(&self.native_source_destroy);
         const origin: *wl.Resource = @ptrCast(event.origin.resource);
@@ -402,6 +430,7 @@ pub const Manager = struct {
         event.drag.events.focus.add(&self.drag_focus);
         event.drag.events.drop.add(&self.drag_drop);
         event.drag.events.destroy.add(&self.drag_destroy);
+        return true;
     }
 
     fn observe(data: ?*anyopaque, direction: wl.ProtocolLogger.Type, message: *const wl.ProtocolLogger.LogMessage) callconv(.c) void {
@@ -542,7 +571,7 @@ test "private global grants only the provisioned connection and bounds its endpo
 
     try std.testing.expect(!manager.visible(ordinary));
     const peer = try manager.openEndpoint();
-    defer _ = c.close(peer);
+    defer _ = c.close(peer.fd);
     const managed = manager.endpoint.?;
     try std.testing.expect(manager.visible(managed));
     try std.testing.expect(!manager.visible(ordinary));
@@ -552,8 +581,9 @@ test "private global grants only the provisioned connection and bounds its endpo
     try std.testing.expect(manager.endpoint == null);
     try std.testing.expect(manager.logger == null);
     const replacement = try manager.openEndpoint();
-    defer _ = c.close(replacement);
-    try std.testing.expectEqual(@as(u64, 2), manager.endpoint_generation);
+    defer _ = c.close(replacement.fd);
+    try std.testing.expectEqual(@as(u64, 2), replacement.generation);
+    try std.testing.expectError(error.StaleEndpoint, manager.stageServiceEvidence(peer.generation, @fromBackingInt(@as(u64, 1)), nowMs() + 1000));
     try std.testing.expect(!manager.visible(ordinary));
 }
 
@@ -570,10 +600,10 @@ test "sibling core offers cannot set the delivered offer action or acceptance" {
     try std.testing.expect(delivery.action == null);
     delivery.setAction(offer, 1);
     try std.testing.expectEqual(authority.Action.copy, delivery.action.?);
-    delivery.accept(offer, 8, "text/uri-list");
+    delivery.accept(offer, 8, core.protected_mime);
     try std.testing.expect(!delivery.accepted);
-    delivery.accept(offer, 9, "text/uri-list");
+    delivery.accept(offer, 9, core.protected_mime);
     try std.testing.expect(delivery.accepted);
-    delivery.accept(sibling, 9, "text/uri-list");
+    delivery.accept(sibling, 9, core.protected_mime);
     try std.testing.expect(!delivery.accepted);
 }

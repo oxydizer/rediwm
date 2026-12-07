@@ -131,8 +131,8 @@ pub fn requestStartDrag(listener: *wl.Listener(*wlr.Seat.event.RequestStartDrag)
         if (event.drag.source) |source| source.destroy();
         return;
     }
-    if (input.seat.validatePointerGrabSerial(event.origin, event.serial)) {
-        if (input.server.file_transfer) |manager| manager.acceptedStart(event);
+    const valid_serial = input.seat.validatePointerGrabSerial(event.origin, event.serial);
+    if (valid_serial and (if (input.server.file_transfer) |manager| manager.acceptedStart(event) else true)) {
         input.seat.startPointerDrag(event.drag, event.serial);
     } else if (event.drag.source) |source| source.destroy();
 }

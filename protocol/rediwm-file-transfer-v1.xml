@@ -33,10 +33,14 @@
         The client waits for ready before asking core Wayland to start a
         protected drag with this source. The compositor binds the preparation
         only when it accepts that actual source on a real seat drag.
+        The source offers only application/x-rediwm-protected-file-transfer.
+        It never supplies URI-list data and never deletes data on core finish.
+        An endpoint may have one live preparation object at a time.
+        Evidence references strictly increase within a provisioned endpoint epoch.
       </description>
       <arg name="id" type="new_id" interface="rediwm_file_transfer_prepared_v1"/>
       <arg name="source" type="object" interface="wl_data_source"/>
-      <arg name="evidence" type="array" summary="opaque service reference"/>
+      <arg name="evidence" type="array" summary="eight-byte big-endian service reference scoped to this endpoint epoch"/>
     </request>
 
     <request name="get_receiver">
@@ -44,6 +48,7 @@
         The receiver is scoped to this exact pair and endpoint. Another
         device on the same connection may receive a sibling core offer and
         has no authority to redeem this receiver's drop.
+        Duplicate registration for a surface is a connection error.
       </description>
       <arg name="id" type="new_id" interface="rediwm_file_transfer_receiver_v1"/>
       <arg name="surface" type="object" interface="wl_surface"/>

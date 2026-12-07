@@ -346,3 +346,41 @@ test "loss of a bound seat or endpoint revokes a pending redemption" {
         try std.testing.expect(registry.retire(id));
     }
 }
+
+test "seat teardown only revokes grants on that seat" {
+    var slots: [2]Slot = undefined;
+    var registry = Registry.init(&slots);
+    const other_seat: Seat = @fromBackingInt(@as(u64, 24));
+    const other_drag: Drag = @fromBackingInt(@as(u64, 25));
+    const other_source: Source = @fromBackingInt(@as(u64, 26));
+    const other_binding: Binding = .{ .receiver = .{ .embedded = @fromBackingInt(@as(u64, 27)) }, .action = .move };
+    const first = try registry.prepare(source_endpoint, test_source, test_evidence, 50, 10);
+    const second = try registry.prepare(source_endpoint, other_source, test_evidence, 50, 10);
+    try registry.start(first, source_endpoint, test_source, test_seat, test_drag, 11);
+    try std.testing.expectError(error.SeatBusy, registry.start(second, source_endpoint, other_source, test_seat, other_drag, 11));
+    try registry.start(second, source_endpoint, other_source, other_seat, other_drag, 11);
+    try registry.setFocus(first, test_seat, test_drag, test_receiver, 12);
+    try registry.setFocus(second, other_seat, other_drag, other_binding.receiver, 12);
+    try registry.drop(first, test_seat, test_drag, drop_binding, 13);
+    try registry.drop(second, other_seat, other_drag, other_binding, 13);
+    _ = try registry.beginRedeem(first, drop_binding, 14);
+    _ = try registry.beginRedeem(second, other_binding, 14);
+
+    registry.invalidate(.{ .seat = test_seat });
+    try std.testing.expectError(error.Revoked, registry.commit(first, 15));
+    try registry.commit(second, 15);
+    try std.testing.expect(registry.retire(first));
+    try std.testing.expect(registry.retire(second));
+}
+
+test "redemption has no authority at the deadline" {
+    var slots: [1]Slot = undefined;
+    var registry = Registry.init(&slots);
+    const id = try registry.prepare(source_endpoint, test_source, test_evidence, 50, 10);
+    try registry.start(id, source_endpoint, test_source, test_seat, test_drag, 11);
+    try registry.setFocus(id, test_seat, test_drag, test_receiver, 12);
+    try registry.drop(id, test_seat, test_drag, drop_binding, 13);
+    _ = try registry.beginRedeem(id, drop_binding, 49);
+    try std.testing.expectError(error.Expired, registry.commit(id, 50));
+    try std.testing.expect(registry.retire(id));
+}

@@ -5,6 +5,8 @@ const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
 const authority = @import("file_transfer_registry.zig");
 
+pub const protected_mime = "application/x-rediwm-protected-file-transfer";
+
 pub const Start = struct {
     device: *wl.DataDevice,
     source: *wl.DataSource,
@@ -43,7 +45,7 @@ pub const Delivery = struct {
     /// wlroots stores acceptance on the source, which siblings share.
     pub fn accept(self: *Delivery, offer: *wl.DataOffer, serial: u32, mime: ?[*:0]const u8) void {
         self.accepted = offer == self.offer and serial == self.serial and
-            std.mem.eql(u8, std.mem.span(mime orelse return self.clearAcceptance()), "text/uri-list");
+            std.mem.eql(u8, std.mem.span(mime orelse return self.clearAcceptance()), protected_mime);
     }
 
     fn clearAcceptance(self: *Delivery) void {

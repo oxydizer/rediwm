@@ -21,6 +21,8 @@ Use a service epoch and a compositor/channel epoch plus a fresh generation for e
 
 The compositor uses its monotonic clock and checks expiry immediately before the nonblocking send in the same event-loop dispatch that checks revocation. At or past the deadline on that sample, expiry wins. This defines an eligibility cutoff at the sampled time. It does not establish that kernel acceptance occurred strictly before the wall-clock deadline if the compositor was descheduled between the sample and syscall. MOD and QA should review that definition before selecting numeric lifetimes. The service does not reinterpret the compositor deadline after observing a valid commit. Its independent timeout is a liveness watchdog, with channel-teardown semantics that must be qualified.
 
+Reserve all fallible resources and validate the local registry transition before that send. A complete accepted send consumes the grant through an infallible state update in the same dispatch, with no second clock check or callback that can revoke the prechecked grant. The current time-checking registry commit helper exercises the local state model. Protected wire admission remains disabled pending the transport transaction.
+
 A connected Unix `SOCK_SEQPACKET` socket is a candidate. RediWM already uses a [private session socketpair](../../src/session/supervisor.zig). Verify that a bounded nonblocking commit record is atomic on each supported backend and that complete queued records are observable before hangup is treated as terminal. Handle truncation, malformed frames, backpressure and duplicate packets with no second admission. The platform documentation describes record boundaries, with different end-of-record details on Linux and FreeBSD. Neither the existing session usage nor the manuals qualify this transaction. [Linux socket documentation](https://www.man7.org/linux/man-pages/man2/socket.2.html) · [FreeBSD socket documentation](https://man.freebsd.org/cgi/man.cgi?query=socket&sektion=2&manpath=FreeBSD+14.4-STABLE)
 
 ## Process death and receipt visibility
@@ -33,6 +35,8 @@ A connected Unix `SOCK_SEQPACKET` socket is a candidate. RediWM already uses a [
 | Service exits after publication, including before sending a receipt | The receiver may have an unknown outcome. Any effects follow FS recovery policy. The private protocol cannot infer their extent and cannot permit a second admission. |
 
 Service and compositor phases own no shared lock. The service synchronizes its reservations, queue and receipt under its existing lock by bounded operations. The compositor checks Wayland object state and sends a fixed-size, nonblocking record. UI threads submit work and observe asynchronous outcomes. Shutdown must not discard a complete commit due to readiness arriving with hangup.
+
+A malformed or truncated record ends processing after the ordered prefix of complete, validated records. A previously committed reservation remains committed. The affected record and any suffix grant no work. Retire unresolved claims with the epoch and report unknown when a published receipt cannot be recovered. Peer death and pressure never authorize replay.
 
 ## Shared atomic decision record
 

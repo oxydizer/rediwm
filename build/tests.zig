@@ -113,6 +113,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     file_transfer_module.addImport("wlroots", wlroots);
     file_transfer_module.addImport("platform", ctx.platform_mod);
     file_transfer_module.linkSystemLibrary("wayland-server", .{});
+    file_transfer_module.linkSystemLibrary("wayland-client", .{});
     const run_file_transfer = b.addRunArtifact(b.addTest(.{ .root_module = file_transfer_module }));
     b.step("test-file-transfer", "Test private Wayland transfer authority and endpoint lifecycle").dependOn(&run_file_transfer.step);
     test_step.dependOn(&run_file_transfer.step);
