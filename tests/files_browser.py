@@ -309,6 +309,32 @@ fi
             assert str(doomed) not in trash_marker.read_text(), 'Permanent deletion used Trash'
             print("Verified cancellation, permanent deletion, and symlink safety")
 
+            # Keep the original Files process alive while another launch
+            # hands it a selection request. The launcher must exit before
+            # we exercise the selection in the receiving window.
+            opened_marker.unlink(missing_ok=True)
+            existing_ids = {w['id'] for w in get_windows()}
+            launcher = start('rediwm-files', [str(browse_dir / 'sample.txt')],
+                             WAYLAND_DISPLAY=display)
+            assert launcher.wait(timeout=10) == 0, 'Warm launcher failed to hand over'
+            assert client.poll() is None, 'Original Files process exited'
+
+            def find_reveal_window():
+                return next((w for w in get_windows()
+                             if w.get('app_id') == 'rediwm-files'
+                             and w['id'] not in existing_ids), None)
+
+            reveal_win = wait_for(find_reveal_window, 'Warm reveal window did not appear')
+            assert reveal_win['title'] == f'{browse_dir.name} — RediWM Files'
+            action('focus_window', {'id': reveal_win['id']})
+            time.sleep(.4)
+            send_key(28)
+            wait_for(opened_marker.exists, 'Warm handover lost startup selection')
+            assert opened_marker.read_text().strip() == str(browse_dir / 'sample.txt')
+            action('close_window', {'id': reveal_win['id']})
+            wait_for(lambda: find_reveal_window() is None, 'Warm reveal window did not close')
+            print('Verified warm single-instance startup selection.')
+
             # Close window
             action('close_window', {'id': win['id']})
             time.sleep(0.2)
