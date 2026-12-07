@@ -63,19 +63,32 @@ pub const Lifecycle = struct {
     fn schedule(self: *Lifecycle, delay: u32) bool {
         if (self.deadline != null) return true;
         self.deadline = nowMs() + @as(i64, delay);
-        if (self.timer.?.timerUpdate(@intCast(delay))) |_| {
-            return true;
-        } else |err| {
-            std.log.scoped(.media_lifecycle).warn("reconnect timer failed, using timerfd: {}", .{err});
-        }
+        return self.armScheduled(delay, armPrimary, armFallback);
+    }
+
+    const Arm = *const fn (*Lifecycle, u32) bool;
+
+    fn armPrimary(self: *Lifecycle, delay: u32) bool {
+        self.timer.?.timerUpdate(@intCast(delay)) catch return false;
+        return true;
+    }
+
+    fn armScheduled(self: *Lifecycle, delay: u32, primary: Arm, fallback: Arm) bool {
+        if (primary(self, delay)) return true;
+        if (fallback(self, delay)) return true;
+        self.deadline = null;
+        self.degraded = true;
+        return false;
+    }
+
+    fn armFallback(self: *Lifecycle, delay: u32) bool {
+        std.log.scoped(.media_lifecycle).warn("reconnect timer failed, using timerfd", .{});
         const spec: TimerSpec = .{
             .interval = .{ .sec = 0, .nsec = 0 },
             .value = .{ .sec = @intCast(delay / 1000), .nsec = @intCast((delay % 1000) * 1000000) },
         };
         if (timerfd_settime(self.fallback_fd, 0, &spec, null) == 0) return true;
-        self.deadline = null;
-        self.degraded = true;
-        std.log.scoped(.media_lifecycle).err("media reconnect unavailable: both schedulers failed", .{});
+        std.log.scoped(.media_lifecycle).warn("media reconnect unavailable: both schedulers failed", .{});
         return false;
     }
 
@@ -90,11 +103,16 @@ pub const Lifecycle = struct {
         return onTimer(self);
     }
 
-    fn onTimer(self: *Lifecycle) c_int {
-        if (self.stopped or self.degraded) return 0;
-        const deadline = self.deadline orelse return 0;
-        if (nowMs() < deadline) return 0;
+    fn claimDeadline(self: *Lifecycle, now: i64) bool {
+        if (self.stopped or self.degraded) return false;
+        const deadline = self.deadline orelse return false;
+        if (now < deadline) return false;
         self.deadline = null;
+        return true;
+    }
+
+    fn onTimer(self: *Lifecycle) c_int {
+        if (!self.claimDeadline(nowMs())) return 0;
         if (self.startup.callback != null) return 0;
         if (self.client) |client| {
             if (!client.failed and !client.connection.closed) return 0;
@@ -131,3 +149,31 @@ pub const Lifecycle = struct {
         if (self.on_change) |callback| callback(self.context, registry);
     }
 };
+
+test "reconnect fallback and duplicate deadline delivery" {
+    const Fixture = struct {
+        fn fail(_: *Lifecycle, _: u32) bool { return false; }
+        fn succeed(_: *Lifecycle, _: u32) bool { return true; }
+        fn unexpected(_: *Lifecycle, _: u32) bool { unreachable; }
+    };
+    var lifecycle: Lifecycle = .{
+        .allocator = std.testing.allocator, .loop = undefined,
+        .addresses = undefined, .context = null, .on_change = null,
+    };
+    lifecycle.deadline = 250;
+    try std.testing.expect(lifecycle.armScheduled(250, Fixture.fail, Fixture.succeed));
+    try std.testing.expect(!lifecycle.degraded);
+    try std.testing.expect(!lifecycle.claimDeadline(249));
+    try std.testing.expect(lifecycle.claimDeadline(250));
+    try std.testing.expect(!lifecycle.claimDeadline(250));
+    lifecycle.deadline = 500;
+    try std.testing.expect(lifecycle.armScheduled(250, Fixture.succeed, Fixture.unexpected));
+    try std.testing.expect(lifecycle.claimDeadline(500));
+    lifecycle.deadline = 750;
+    try std.testing.expect(!lifecycle.armScheduled(250, Fixture.fail, Fixture.fail));
+    try std.testing.expect(lifecycle.degraded);
+    try std.testing.expect(lifecycle.deadline == null);
+    try std.testing.expect(!lifecycle.claimDeadline(750));
+    lifecycle.retry();
+    try std.testing.expect(lifecycle.deadline == null);
+}
