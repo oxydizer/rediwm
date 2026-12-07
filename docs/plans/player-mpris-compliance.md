@@ -113,16 +113,14 @@ Files becomes a view of the player's queue.
   the life of the process, stable while the entry stays in the queue, and
   never reused, so a `SetPosition` aimed at a previous queue or track is
   always recognisably stale. (`/org/mpris` is reserved; `/org/rediwm` is not.)
-* Bounded: at most `queue_limit` entries (proposed 2048). A larger folder
+* Bounded: at most `queue_limit` entries (16384 (D6)). A larger folder
   keeps a window of entries around the opened track. Paths over the existing
   1024-byte limit are skipped, as today.
 * Built off the main loop (`GTask` thread or async enumeration), so a slow
   mount never stalls MPRIS replies; the opened track starts at once and the
   queue (and `CanGoNext/Previous`) is published when the scan finishes.
-* Snapshot stays frozen (today's behaviour). A missing or undecodable entry
-  is found when it is reached: it is dropped from the queue (`TrackRemoved`)
-  and navigation continues in the same direction. No folder monitoring
-  (decision D3).
+* The folder is watched (D3). An undecodable entry is passed over when it is
+  reached; navigation continues in the same direction.
 * No queue at all for a URI outside a readable folder: a one-entry queue.
 
 ### Exposing the queue: the standard TrackList interface
@@ -225,16 +223,27 @@ The popup ignores TrackList; nothing changes for it.
 * Memory: the queue is ≤ `queue_limit` paths; the engine holds one decoder
   (two briefly during a swap). Exits after the last track, `Stop`, `Quit`.
 
-## 4. Decisions needing the owner's approval
+## 4. Decisions (owner, 2026-12-07)
 
-| # | Question | Proposal |
+| # | Question | Decision |
 |---|---|---|
-| D1 | Auto-advance at track end (new behaviour) | Yes: play the next entry; exit after the last. |
-| D2 | Where the 3-second "Previous restarts" rule lives | In the player, for all controllers; `CanGoPrevious` = a previous entry exists; Files keeps a first-entry restart via `SetPosition`. |
-| D3 | Folder changes during playback | Frozen snapshot (today); drop missing entries lazily. No inotify. |
-| D4 | `Stop` exits the process | Keep (documented lifecycle); emit `Stopped` first. |
-| D5 | Files Next/Previous while paused | Follow MPRIS (stay paused) — a visible change from today, where Files' Next always plays. Alternative: Files sends `Next` then `Play`. |
-| D6 | Queue size limit | 2048 entries, windowed around the opened track. |
+| D1 | Auto-advance at track end | **Off by default.** An option, "play next track automatically", in the player UI: discoverable, visually fitting (Files' audio bar; also the tray menu). Stored by the player (`org.rediwm.Player1.Continuous`, persisted in `$XDG_STATE_HOME/rediwm/player.ini`), since MPRIS has no property for it and every controller must see the same behaviour. |
+| D2 | Where "Previous restarts after 3 s" lives | **Open**: options set out to the owner. The player implements strict MPRIS Previous until decided. |
+| D3 | Folder changes during playback | **Folders are dynamic playlists**: the queue follows the folder live (GFileMonitor, relisting off the main loop). |
+| D4 | `Stop` exits the process | **Keep**; `Stopped` is announced first. The user can always click another file. |
+| D5 | Files Next/Previous while paused | **MPRIS semantics**: the state is kept. |
+| D6 | Queue size limit | **More than 2048**: 16384, windowed around the playing track. |
+
+Consequences for §3: "Snapshot stays frozen" is replaced by D3 (the folder
+is watched; files that come or go join or leave the queue; entries keep their
+IDs; the current track stays queued after its file goes until playback moves
+on). TrackList changes are announced as `TrackListReplaced` (the spec leaves
+the choice to the implementation). `AddTrack`/`RemoveTrack` return
+`NotSupported`, which the spec allows when `CanEditTracks` is false.
+
+Testing: code here, qualification on the owner's machine. The sandbox has no
+Zig toolchain; the player (plain C) is built with gcc and its protocol test
+run here, the Files side is built and tested by the owner.
 
 ## 5. Implementation stages and commits
 
