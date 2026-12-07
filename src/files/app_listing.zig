@@ -479,14 +479,15 @@ pub fn applyInitialSelection(self: *App, dir: []const u8, request_id: u64) void 
         if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse "/", dir)) return;
     }
     defer cancelInitialSelection(self);
+    // Give keyboard focus to the first requested item that is actually shown.
     var first: ?usize = null;
-    for (self.items.items, 0..) |item, i| {
-        if (item.missing) continue;
-        for (paths) |path| {
-            if (!std.mem.eql(u8, item.path, path)) continue;
-            if (first == null) first = i;
+    for (paths) |path| {
+        for (self.items.items, 0..) |item, i| {
+            if (item.missing or !std.mem.eql(u8, item.path, path)) continue;
+            first = i;
             break;
         }
+        if (first != null) break;
     }
     const reveal = first orelse return;
     if (self.menu == .file) self.dismissMenu();
