@@ -551,6 +551,8 @@ fn prepare(
                     destination,
                     token,
                 )
+            else if (context.manager.sourceDetachOperationState(token.job_id, details.entry_id) != null)
+                try io_copy.makeDestructiveInput(context.allocator, source, destination, token, defers_sync)
             else if (defers_sync)
                 try io_copy.makeDeferredInput(context.allocator, source, destination, token)
             else
