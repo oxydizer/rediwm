@@ -1629,18 +1629,20 @@ test "tracked equal observation invalidates an in-flight snapshot but untracked 
         try std.testing.expectEqual(@as(u64, @intCast(expected_revision)), client.registry.find(token).?.revision);
     }
     Client.snapshotReply(slot, &connection, error.Timeout);
-    try std.testing.expectEqual(token, client.deferred_snapshots[0]);
+    try std.testing.expect(client.registry.find(token).?.snapshot_retry.deadline != null);
+    try std.testing.expectEqual(@as(u64, 0), client.deferred_snapshots[0]);
     try std.testing.expect(!client.registry.find(token).?.state.can_pause);
 }
 
-test "owner submission allocation failure retires the request without losing current players" {
+test "owner submission allocation failure retains demand without losing current players" {
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
     var connection: dbus.Connection = .{ .allocator = failing.allocator(), .fd = -1, .unique_name = ":1.42" };
     var client: Client = .{ .allocator = failing.allocator(), .connection = &connection, .matches_ready = required_matches };
     const token = (try client.registry.observe(player_prefix ++ "existing", ":1.7")).?;
     try client.queueOwner(player_prefix ++ "unresolved");
     client.pump();
-    try std.testing.expect(client.pending_owners[0].client == null);
+    try std.testing.expect(client.pending_owners[0].queued);
+    try std.testing.expect(client.pending_owners[0].retry.deadline != null);
     try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
     try std.testing.expect(client.registry.find(token) != null);
     try std.testing.expect(!client.failed);
@@ -1717,3 +1719,56 @@ pub const Startup = struct {
         callback(owner, client);
     }
 };
+
+test "enumeration timeout retains initial and reconciliation demand" {
+    var connection: dbus.Connection = .{ .allocator = std.testing.allocator, .fd = -1 };
+    for ([_]bool{ true, false }) |initial| {
+        var client: Client = .{ .allocator = std.testing.allocator, .connection = &connection, .listing = true, .listing_initial = initial };
+        client.scan_after[0] = 'a';
+        client.scan_after_len = 1;
+        Client.namesReply(&client, &connection, error.Timeout);
+        try std.testing.expect(!client.listing);
+        try std.testing.expect(!client.failed);
+        try std.testing.expectEqual(initial, client.initial_list_needed);
+        try std.testing.expectEqual(!initial, client.reconcile_needed);
+        try std.testing.expectEqual(@as(usize, 1), client.scan_after_len);
+        try std.testing.expect(client.enumeration_retry.deadline != null);
+    }
+}
+
+test "refresh recovery coalesces demand and expires with owner epoch" {
+    var connection: dbus.Connection = .{ .allocator = std.testing.allocator, .fd = -1 };
+    var client: Client = .{ .allocator = std.testing.allocator, .connection = &connection };
+    const name = player_prefix ++ "recovery";
+    const token = (try client.registry.observe(name, ":1.7")).?;
+    const slot = &client.pending_snapshots[0];
+    slot.* = .{ .client = &client, .token = token };
+    Client.snapshotReply(slot, &connection, error.Timeout);
+    slot.* = .{ .client = &client, .token = token, .identity = true };
+    Client.identityReply(slot, &connection, error.OutOfMemory);
+    const entry = client.registry.find(token).?;
+    const deadline = entry.snapshot_retry.deadline.?;
+    try std.testing.expect(entry.identity_retry.deadline != null);
+    try client.requestSnapshot(token);
+    try std.testing.expectEqual(@as(?i64, deadline), entry.snapshot_retry.deadline);
+    try std.testing.expectEqual(@as(u64, 0), client.deferred_snapshots[0]);
+    const replacement = (try client.registry.observe(name, ":1.8")).?;
+    try std.testing.expect(client.registry.find(token) == null);
+    const fresh = client.registry.find(replacement).?;
+    try std.testing.expect(fresh.snapshot_retry.deadline == null);
+    try std.testing.expect(fresh.identity_retry.deadline == null);
+}
+
+test "refresh protocol failures do not schedule automatic recovery" {
+    var connection: dbus.Connection = .{ .allocator = std.testing.allocator, .fd = -1 };
+    var client: Client = .{ .allocator = std.testing.allocator, .connection = &connection };
+    const token = (try client.registry.observe(player_prefix ++ "invalid", ":1.7")).?;
+    const slot = &client.pending_snapshots[0];
+    slot.* = .{ .client = &client, .token = token };
+    Client.snapshotReply(slot, &connection, error.InvalidReply);
+    slot.* = .{ .client = &client, .token = token, .identity = true };
+    Client.identityReply(slot, &connection, error.InvalidReply);
+    const entry = client.registry.find(token).?;
+    try std.testing.expect(entry.snapshot_retry.deadline == null);
+    try std.testing.expect(entry.identity_retry.deadline == null);
+}
