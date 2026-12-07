@@ -304,7 +304,11 @@ pub const Connection = struct {
         for (0..4) |_| {
             const count = c.read(wake.fd, @ptrCast(&counter), @sizeOf(u64));
             if (count == @sizeOf(u64)) {
-                if (counter == 0) break;
+                if (counter == 0) {
+                    log.warn("capacity wake returned zero counter", .{});
+                    self.close();
+                    return 0;
+                }
                 wake.signaled = false;
                 self.deliverCapacity();
                 return 0;
