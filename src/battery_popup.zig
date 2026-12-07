@@ -53,6 +53,8 @@ pub const Popup = struct {
     pub fn tick(self: *Popup, now_ms: i64) bool {
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
+        // The trigger can move after opening (taskbar relayout): the beam follows.
+        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
         const moving = self.place(now_ms);
         return moving;
     }

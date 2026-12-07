@@ -91,7 +91,8 @@ pub const Projector = struct {
     active: bool = true,
     drawn: ?Drawn = null,
 
-    const Drawn = struct { rect: laser.Rect, progress: f32, look: laser.Look };
+    /// What the beam on screen was built from: any change rebuilds it.
+    const Drawn = struct { aperture: laser.Aperture, rect: laser.Rect, progress: f32, look: laser.Look };
 
     /// Start growing out of `trigger`. False, and nothing changes, when
     /// projection is off for `kind`; the caller keeps its own presentation.
@@ -175,7 +176,7 @@ pub const Projector = struct {
             .sheen = config.projection_sheen,
             .drift = server.laser.drift,
         };
-        if (self.drawn) |drawn| if (drawn.rect.eql(rect) and drawn.progress == p and std.meta.eql(drawn.look, look)) {
+        if (self.drawn) |drawn| if (std.meta.eql(drawn.aperture, ap) and drawn.rect.eql(rect) and drawn.progress == p and std.meta.eql(drawn.look, look)) {
             if (self.beam) |beam| beam.node.placeBelow(&node.node);
             return;
         };
@@ -191,7 +192,7 @@ pub const Projector = struct {
         // beam that started below it would stay in a kept blur.
         beam.node.placeBelow(&node.node);
         mesh_scene.present(beam, &g);
-        self.drawn = .{ .rect = rect, .progress = p, .look = look };
+        self.drawn = .{ .aperture = ap, .rect = rect, .progress = p, .look = look };
     }
 
     fn hideBeam(self: *Projector) void {

@@ -192,3 +192,13 @@ test "side curtains show only when the aperture is beside the surface" {
     const beside = laser.beam(ap, .{ .x = -400, .y = 500, .w = 368, .h = 460 }, look, 1).?;
     try expect(beside.mesh.count > over.mesh.count);
 }
+
+test "a moved aperture changes the beam even when the surface stays" {
+    const rect: laser.Rect = .{ .x = 20, .y = 500, .w = 368, .h = 460 };
+    const look: laser.Look = .{ .color = .{ 1, 1, 1 } };
+    const before = laser.beam(laser.aperture(trigger, .bottom), rect, look, 1).?;
+    var moved = trigger;
+    moved.x += 1;
+    const after = laser.beam(laser.aperture(moved, .bottom), rect, look, 1).?;
+    try expect(!std.meta.eql(before.mesh.vertices, after.mesh.vertices));
+}

@@ -242,6 +242,7 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
     // Keep the rounded blur inside a straight corner cut, as on the dock.
     const radius = @max(theme.global.start_menu_radius, theme.global.start_menu_bevel * 1.71);
     if (menu.projector.on()) {
+        if (@import("../Output.zig").fromWlr(menu.wlr_output)) |output| if (output.taskbar) |bar| menu.projector.retrigger(bar.startButtonBox());
         _ = menu.projector.present(menu.buffer_node, menu.panel_box, now_ms);
         glass.Effect.configure(menu.glass_effect, radius, menu.buffer_node.opacity);
         const blur = @import("../effects/laser_scene.zig").blur(menu.server);
