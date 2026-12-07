@@ -70,14 +70,16 @@ def assess_filesystem(actual, success, rejection, *, partials=(),
     return next(iter(matches))
 
 
-def qualify(actual, success, rejection, *, partials=(), quiescent=False,
-            reported=None, terminal=None, retired=None, accepted=None):
-    """Evaluate filesystem, service report and lifecycle separately.
+def qualify_outcome(filesystem, *, reported=None, terminal=None,
+                    retired=None, accepted=None):
+    """Judge independently classified *final-state* outcome and lifecycle.
 
-    accepted: explicit map from permitted filesystem Outcome values to
-    permitted Report values. No default policy exists.
-    terminal and retired must be independently observed booleans.
+    PASS here means preliminary final-state/lifecycle agreement, not
+    complete filesystem integrity. Use qualify_complete with independently
+    validated mutation and access history before any complete PASS.
     """
+    if not isinstance(filesystem, Outcome):
+        raise ValueError("filesystem outcome must be classified independently")
     if accepted is None or not isinstance(accepted, dict):
         raise ValueError("case must provide explicit accepted outcome/report policy")
     if any(not isinstance(k, Outcome)
@@ -90,8 +92,7 @@ def qualify(actual, success, rejection, *, partials=(), quiescent=False,
         raise ValueError("report must be a Report or None")
     if terminal not in (True, False, None) or retired not in (True, False, None):
         raise ValueError("lifecycle evidence must be booleans or None")
-    filesystem = assess_filesystem(actual, success, rejection,
-                                   partials=partials, quiescent=quiescent)
+
     def result(verdict, reason):
         return Qualification(filesystem, reported, verdict, reason)
 
@@ -108,7 +109,19 @@ def qualify(actual, success, rejection, *, partials=(), quiescent=False,
     if terminal is not True or retired is not True:
         return result(Verdict.INCONCLUSIVE,
                       "terminal state and retirement not independently confirmed")
-    return result(Verdict.PASS, "filesystem, report and retirement agree")
+    return result(Verdict.PASS, "preliminary filesystem, report and retirement agree")
+
+
+def qualify(actual, success, rejection, *, partials=(), quiescent=False,
+            reported=None, terminal=None, retired=None, accepted=None):
+    """Classify exact final-state snapshots, then judge report and lifecycle.
+
+    This function does not inspect transient effects or protected reads.
+    """
+    filesystem = assess_filesystem(actual, success, rejection,
+                                   partials=partials, quiescent=quiescent)
+    return qualify_outcome(filesystem, reported=reported, terminal=terminal,
+                           retired=retired, accepted=accepted)
 
 
 class VerdictControls(unittest.TestCase):
