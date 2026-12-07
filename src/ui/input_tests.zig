@@ -994,3 +994,39 @@ test "text click run cannot cross focus or tree lifetime" {
     d.pressInText(&first, 20, 10);
     try std.testing.expect(first.kind.text_input.selection() == null);
 }
+
+test "drag keyboard and shift interrupt text click sequences" {
+    defer anim.setNowMs(null);
+    const Ignore = struct {
+        fn call(_: ?*anyopaque, _: usize, _: []const u8) void {}
+    };
+    var value = "alpha beta".*;
+    var kids = [_]Widget{.{ .kind = .{ .text_input = .{
+        .placeholder = "", .value = &value, .cursor_pos = 0, .on_change = &Ignore.call,
+    } }, .computed_width = 200, .computed_height = 30 }};
+    var root = Widget{ .kind = .container, .children = &kids, .computed_width = 200, .computed_height = 30 };
+    root.linkParents();
+    const field = &kids[0];
+    var d = Dispatcher{};
+    d.caret.field = .{ .text_x = 0, .font_size = 13, .scale = 1 };
+    anim.setNowMs(1000);
+    d.pointerButtonDown(&root, 0, 10);
+    d.pointerMotion(&root, 60, 10);
+    d.pointerButtonUp(&root, 60, 10);
+    anim.setNowMs(1010);
+    d.pointerButtonDown(&root, 0, 10);
+    try std.testing.expect(field.kind.text_input.selection() == null);
+    d.pointerButtonUp(&root, 0, 10);
+    _ = try d.keyEvent(std.testing.allocator, .end, .{});
+    anim.setNowMs(1020);
+    d.pointerButtonDown(&root, 0, 10);
+    try std.testing.expect(field.kind.text_input.selection() == null);
+    d.pointerButtonUp(&root, 0, 10);
+    anim.setNowMs(1030);
+    d.pointerButtonDownWithMods(&root, 190, 10, .{ .shift = true });
+    try std.testing.expectEqualStrings("alpha beta", field.kind.text_input.selectedText());
+    d.pointerButtonUp(&root, 190, 10);
+    anim.setNowMs(1040);
+    d.pointerButtonDown(&root, 190, 10);
+    try std.testing.expect(field.kind.text_input.selection() == null);
+}
