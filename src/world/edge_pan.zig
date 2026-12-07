@@ -132,6 +132,7 @@ fn direction(self: *const Self, output: *Output, box: wlr.Box) Direction {
     if (x >= right - 1 and layout.outputAt(right, y) == null) result.x = 1;
     if (y < top + 1 and layout.outputAt(x, top - 1) == null) result.y = -1;
     if (y >= bottom - 1 and layout.outputAt(x, bottom) == null) result.y = 1;
+    if (result.any() and output.hasFullscreenWindow()) return .{};
     return result;
 }
 

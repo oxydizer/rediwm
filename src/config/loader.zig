@@ -107,9 +107,9 @@ pub const InputConfig = struct {
     accel_p1: [2]f32 = .{ 0.0, 0.0 },
     accel_p2: [2]f32 = .{ 0.15, 1.0 },
     accel_max_speed: f32 = 10.0,
-    // Multiplies camera-pan distance for modifier-drag and middle-drag panning;
-    // 1.0 keeps the canvas glued 1:1 under the cursor (see Input.startPan).
+    // Multiplies camera-pan distance. At 1.0 the canvas follows the pointer or fingers 1:1.
     pan_speed: f32 = 2.0,
+    canvas_three_finger_pan: bool = true,
     // Modifiers that, held while the pointer moves, pan the canvas
     // (`Input.isPanModifierHeld`). Super+Alt+wheel zooms the whole desktop
     // whichever is chosen.

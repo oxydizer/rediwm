@@ -10430,3 +10430,11 @@ msgstr ""
 #: src/control_center/search_index.zig
 msgid "canvas panning grid"
 msgstr ""
+
+#: src/control_center/search_index.zig src/control_center/sections/input.zig
+msgid "Three-finger Canvas pan"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "touchpad trackpad swipe gesture"
+msgstr ""

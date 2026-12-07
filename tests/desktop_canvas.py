@@ -8,6 +8,7 @@ import time
 from PIL import Image, ImageChops
 from desktop_zoom import wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from ui_driver import UIDriver
 
 
 def run():
@@ -257,9 +258,23 @@ def run():
                     box = toggle["global_box"]
                     ipc.click_at(round(box["x"] + box["width"]/2), round(box["y"] + box["height"]/2), output=left["name"])
                     wait(lambda: f"desktop_icons_fixed = {str(enabled).lower()}" in path.read_text(), f"icon setting {enabled}")
+                ui = UIDriver(ipc)
+                ui.click("Input", panel="control_center")
+                ui.wait_settled("control_center")
+                pan_toggle = ui.scroll_into_view("canvas_three_finger_pan")
+                assert pan_toggle["checked"], "three-finger pan should default on"
+                ui.click(pan_toggle, panel="control_center")
+                wait(lambda: "canvas_three_finger_pan = false" in path.read_text(), "three-finger pan preference save")
                 saved = path.read_text()
                 assert "camera_zoom_min = 0.61" in saved and "# keep me" in saved
                 ipc.close_panel("control_center")
+                ipc.reload_config()
+                move(edge // 2)
+                baseline = camera()
+                ipc.action("swipe", {"phase": "begin", "fingers": 3})
+                ipc.action("swipe", {"phase": "update", "dx": -40, "dy": -30})
+                ipc.action("swipe", {"phase": "end"})
+                assert camera() == baseline, "disabled three-finger swipe panned the Canvas"
                 # Measure the same 50 ms of real camera motion for each saved preset.
                 for preset, distance in (("fast", 208), ("slow", 52)):
                     if preset == "slow":
@@ -284,7 +299,7 @@ def run():
                 move(edge)
                 time.sleep(.2)
                 assert camera()["x"] == camera()["y"] == 0
-                print("PASS: canvas fit, scroll grid and speeds, corner chevrons and cursor, boundary fade, Settings and reload")
+                print("PASS: canvas fit, scroll grid and speeds, corner chevrons and cursor, boundary fade, three-finger pan opt-out, Settings and reload")
         finally:
             stop_process(process)
             log.close()

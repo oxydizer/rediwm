@@ -678,7 +678,6 @@ pub const cursorHoldEnd = input_gestures.cursorHoldEnd;
 pub const canZoom = input_gestures.canZoom;
 pub const clientSurfaceHit = input_gestures.clientSurfaceHit;
 pub const compositorOwnsPinch = input_gestures.compositorOwnsPinch;
-pub const compositorOwnsSwipe = input_gestures.compositorOwnsSwipe;
 pub const handlePinchBegin = input_gestures.handlePinchBegin;
 pub const handlePinchUpdate = input_gestures.handlePinchUpdate;
 pub const handlePinchEnd = input_gestures.handlePinchEnd;

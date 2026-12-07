@@ -65,6 +65,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .input, .title = i18n.msg("Natural scroll"), .target = "natural_scroll", .keywords = i18n.msg("scrolling direction reverse invert mouse touchpad") },
     .{ .page = .input, .title = i18n.msg("Tap to click"), .target = "tap_to_click", .keywords = i18n.msg("touchpad trackpad") },
     .{ .page = .input, .title = i18n.msg("Canvas pan speed"), .target = "pan_speed", .keywords = i18n.msg("desktop panning") },
+    .{ .page = .input, .title = i18n.msg("Three-finger Canvas pan"), .target = "canvas_three_finger_pan", .keywords = i18n.msg("touchpad trackpad swipe gesture") },
     .{ .page = .input, .title = i18n.msg("Keyboard repeat delay"), .target = "repeat_delay", .keywords = i18n.msg("typing keys") },
     .{ .page = .input, .title = i18n.msg("Keyboard repeat rate"), .target = "repeat_rate", .keywords = i18n.msg("typing keys speed") },
     .{ .page = .displays, .title = i18n.msg("Monitor"), .target = "monitor", .keywords = i18n.msg("screen output") },

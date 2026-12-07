@@ -395,6 +395,7 @@ pub fn dockAreaBox(output: *Output) wlr.Box {
 
 pub const shellUsableBox = output_layout.shellUsableBox;
 pub const usableBox = output_layout.usableBox;
+pub const hasFullscreenWindow = output_layout.hasFullscreenWindow;
 
 /// Place a taskbar popup on the inward side of the selected edge.
 pub fn taskbarPopupY(output: *Output, height: i32, gap: i32) i32 {

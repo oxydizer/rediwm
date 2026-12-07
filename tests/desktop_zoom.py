@@ -465,9 +465,52 @@ def run():
                 output = request({'version': 1, 'command': 'outputs'})["Outputs"][0]
                 wait_for(lambda: abs(current_window()["width"]*.55-output["logical_width"])<=1, "maximized window did not fill output at its zoom")
                 assert abs(current_window()["height"]*.55-(output["logical_height"]-output["bottom_exclusion"]))<=1
+
+                def check_swipe(fingers, expected_dx, expected_dy):
+                    start = camera()
+                    action("swipe", {"phase": "begin", "fingers": fingers})
+                    action("swipe", {"phase": "update", "dx": -40, "dy": -30})
+                    action("swipe", {"phase": "end"})
+                    wait_camera()
+                    assert (camera()["x"], camera()["y"]) == (start["x"] + expected_dx, start["y"] + expected_dy), camera()
+
+                def set_fullscreen(enabled):
+                    action("fullscreen_window", {"id": win["id"]})
+                    wait_for(lambda: action("get_window_debug", {"id": win["id"]})["WindowDebug"]["fullscreen"] == enabled,
+                             f"fullscreen state did not become {enabled}")
+                    action("wait_for", {"condition": {"window_geometry_settled": {"id": win["id"]}}, "timeout_ms": 5000})
+
+                def check_edge_pan(should_pan):
+                    start = camera()
+                    now = int(time.monotonic() * 1000)
+                    action("set_anim_time", {"ms": now})
+                    pointer(x, output["y"])
+                    action("set_anim_time", {"ms": now + 32})
+                    action("wait_for_frame", {})
+                    assert (camera() != start) == should_pan, (start, camera())
+                    pointer(x, y)
+                    action("set_anim_time", {"ms": None})
+
+                set_fullscreen(True)
+                x = output["x"] + output["logical_width"] // 2
+                y = output["y"] + output["logical_height"] // 2
+                pointer(x, y)
+                assert action("hit_test", {"x": x, "y": y})["HitTest"]["window_id"] == win["id"]
+                check_swipe(3, 0, 0)
+                check_edge_pan(False)
+
+                # Windowed clients keep two fingers, and three pan both axes again.
+                set_fullscreen(False)
+                check_edge_pan(True)
+                action("reset_camera")
+                wait_camera()
+                pointer(*window_point(200, 220))
+                check_swipe(2, 0, 0)
+                check_swipe(3, 40, 30)
+
                 action('close_window', {"id": win["id"]})
                 wait_for(lambda: not windows(), "window/mirror cleanup failed")
-                print("desktop/window zoom: levels, isolation, geometry, pixels, taskbar, configure stability, frames, input, Alt-wheel, subsurface, popup, pan, dragging, resizing and cleanup passed")
+                print("desktop/window zoom: levels, isolation, geometry, pixels, taskbar, configure stability, frames, input, Alt-wheel, subsurface, popup, pan, dragging, resizing, fullscreen swipe and edge-pan suppression, and cleanup passed")
         except Exception:
             print((tmp / "compositor.log").read_text()[-2500:])
             if client_log.exists():

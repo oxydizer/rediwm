@@ -130,6 +130,11 @@ opening or closing push their neighbours aside smoothly.
 
 ## The canvas
 
+Swipe with three fingers on the touchpad to pan in any direction, including
+over windows. **Three-finger Canvas pan** is on by default in Settings → Input.
+It uses **Pan speed** and also works in Canvas zones. A fullscreen window
+pauses three-finger panning and mouse edge scrolling on its display.
+
 Set **Minimum canvas zoom** in Settings → Desktop. At 60%, a 1920×1080 display
 fits a 3200×1800 canvas. Zoom to 100% to work at normal size. Rest the pointer
 on an outer screen edge to pan in that direction. Accent-colored chevrons follow

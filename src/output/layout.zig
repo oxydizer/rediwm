@@ -44,6 +44,16 @@ pub fn usableBox(output: *Output) wlr.Box {
     return output.layer_work_area orelse output.shellUsableBox();
 }
 
+/// Fullscreen intent takes effect before the client acknowledges its configure.
+pub fn hasFullscreenWindow(output: *Output) bool {
+    var windows = output.server.world.toplevels.iterator(.forward);
+    while (windows.next()) |window| {
+        if (window.fullscreen and window.in_world and !window.closing and !window.backend_gone and
+            @import("../window_tabs.zig").visible(window) and window.currentOutput() == output) return true;
+    }
+    return false;
+}
+
 /// Apply and persist one output patch, shared by IPC and Settings. Mode and scale
 /// are tested/committed together; a failed publication restores the previous state.
 pub fn applyAndPersist(output: *Output, requested: @import("config").output_config.Patch) !void {

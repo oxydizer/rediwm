@@ -70,6 +70,12 @@
   finger scroll that goes quiet for 400 ms ends itself, since its stop event
   can be routed elsewhere. Super+Shift+wheel and Super+horizontal wheel step
   columns; plain Super+wheel still cycles workspaces.
+* **Canvas gestures** (`gestures.zig`, `zone_gesture.zig`): a three-finger
+  swipe pans the Canvas or the Canvas zone where it began, including over
+  windowed client surfaces. A fullscreen window suppresses swipes and
+  pointer-edge panning on its output (`Output.hasFullscreenWindow`).
+  Swipes also respect shortcut inhibitors and grabs, and read
+  `[input] canvas_three_finger_pan` (on by default) at swipe begin.
 * **Drag tab hover** (`drag_tab_hover.zig`): a pointer drag resting
   `delay_ms` on a tab a client published sends that tab's `select`, as a
   click does, so a drop can land in another tab's view. Deadline-only timer;
