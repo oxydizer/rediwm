@@ -299,8 +299,8 @@ test "files io responsiveness benchmark" {
         const stress = if (getenv("REDIWM_IO_BENCH_STRESS")) |value| std.mem.eql(u8, value, "1") else false;
         // Fill a real service queue before its consumer starts. No worker
         // suspension or new synchronization hooks are needed.
-        var pressure_window = try service.registerWindow();
-        defer pressure_window.close();
+        var pressure_window = if (stress) try service.registerWindow() else null;
+        defer if (pressure_window) |*window| window.close();
         var accepted_tags = [_]bool{false} ** 257;
         var replied_tags = [_]bool{false} ** 257;
         var pressure_accepted: usize = 0;
@@ -320,7 +320,7 @@ test "files io responsiveness benchmark" {
                     .submit_tag = pressure_tag,
                     .payload = try io_service.OwnedPayload.createRequest(allocator, .{ .canonical = .{ .paths = &probe_paths } }),
                 };
-                if (pressure_window.trySendOwned(&command)) {
+                if (pressure_window.?.trySendOwned(&command)) {
                     accepted_tags[@intCast(pressure_tag - 100_001)] = true;
                     pressure_accepted += 1;
                 } else |err| {
@@ -339,10 +339,18 @@ test "files io responsiveness benchmark" {
         try coordinator.init(allocator, std.testing.io, &service);
         // Before any submit, which the coordinator reads through the service's lock.
         if (getenv("REDIWM_IO_BENCH_SERIAL_LIMIT")) |text| coordinator.serial_limit = try std.fmt.parseInt(u32, text, 10);
-        defer coordinator.deinit();
+        defer {
+            const retirement_start = nowNs();
+            coordinator.deinit();
+            if (stress) std.debug.print("BENCH,coordinator_shutdown_us,{d}\n", .{(nowNs() - retirement_start) / 1000});
+        }
         var windows: [window_count]io_service.Handle = undefined;
-        for (&windows) |*window| window.* = try service.registerWindow();
-        defer for (&windows) |*window| window.close();
+        var registered: usize = 0;
+        defer for (windows[0..registered]) |*window| window.close();
+        for (&windows) |*window| {
+            window.* = try service.registerWindow();
+            registered += 1;
+        }
 
         // Destinations, one per job, so nothing conflicts.
         const names = [_][]const u8{ "out-big", "out-small", "out-extract", "out-stall", "out-stall-2" };
@@ -490,7 +498,7 @@ test "files io responsiveness benchmark" {
                     else => return err,
                 }
                 if (stress and index == 2) {
-                    while (pressure_window.takeReply() catch |err| blk: {
+                    while (pressure_window.?.takeReply() catch |err| blk: {
                         if (err != error.ServiceBusy) return err;
                         break :blk null;
                     }) |reply| {
@@ -532,14 +540,14 @@ test "files io responsiveness benchmark" {
                 }
                 // Finite burst; never enqueue indefinitely while draining.
                 if (pressure_tag < 100_256) {
-                    for (0..@min(16, 100_256 - pressure_tag)) |_| {
+                    for (0..@as(usize, @intCast(@min(16, 100_256 - pressure_tag)))) |_| {
                         pressure_tag += 1;
                         var command: io_service.Command = .{
                             .kind = .request,
                             .submit_tag = pressure_tag,
                             .payload = try io_service.OwnedPayload.createRequest(allocator, .{ .canonical = .{ .paths = &probe_paths } }),
                         };
-                        if (pressure_window.trySendOwned(&command)) {
+                        if (pressure_window.?.trySendOwned(&command)) {
                             accepted_tags[@intCast(pressure_tag - 100_001)] = true;
                             pressure_accepted += 1;
                         } else |err| {
@@ -562,7 +570,7 @@ test "files io responsiveness benchmark" {
                     .submit_tag = 100_257,
                     .payload = try io_service.OwnedPayload.createRequest(allocator, .{ .canonical = .{ .paths = &probe_paths } }),
                 };
-                if (pressure_window.trySendOwned(&command)) {
+                if (pressure_window.?.trySendOwned(&command)) {
                     accepted_tags[256] = true;
                     recovery_sent = true;
                 } else |err| {
