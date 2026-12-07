@@ -31,3 +31,26 @@ Standard mode preserves existing word classification and whitespace behavior per
 
 ## Current checkpoint
 Initial filename range/click policy and stem integrations are committed through d8b6d96c. They have not been compiled or wired into pointer dispatch. Generalization precedes further dialog integration. No filesystem mutations or new dependencies required. No master merge without approval.
+
+## Stage 3 — detailed implementation sequence
+
+Baseline: 6340c49b; Stage 2 accepted on owner machine: 7 standalone tests, 326 shared UI tests, 745 compositor tests (2 skipped), 1006 Files tests (6 skipped), full test 105/105 steps. Debug only; ReleaseSafe deferred to release qualification.
+
+### 3.1 Dispatcher click ownership and lifecycle
+- Replace dispatcher timestamp/coordinate/count duplication with text_selection.ClickRun. Audit all references before removal. Keep one active run scoped to a live focused field and tree generation; never dereference a retired widget. Reset on focus change, tree reset/rebind, non-text press (including early-return scrollbar/slider/select paths), dismissal, and interrupted input. Ordinary release does not reset. Rebuilt trees conservatively start a fresh run; do not infer identity from reused addresses. Inspect Start Menu rebuild paths and preserve caret/selection persistence independently.
+- Route timing and distance constants to the shared module, preserving 400 ms and 4 logical pixels. Cycle 1/2/3/1. Add deterministic timestamp-driven dispatcher tests for cross-field, interruption, fourth click, reset/rebind and same-field repeat.
+
+### 3.2 Drag and edit invalidation
+- Preserve immediate caret placement and existing drag selection geometry. Invalidate the click run when an armed drag crosses slop, not on incidental jitter or ordinary release. Keep drag ownership separate from click history. Clear stale drag ownership on focus loss/tree retirement. Audit keyboard, clipboard completion, IME and programmatic edits; reset on edits/navigation, including changes that rebuild the widget. Do not change clipboard, PRIMARY or protected input behavior.
+- Inspect modifier routing before enabling shift-click; carry explicit modifier state through compatible APIs, retain defaults for existing callers, preserve anchor and reset the click run on shift-click. Test drag interruption, shift extension, keyboard interruption and release behavior.
+
+### 3.3 Selection mode and widget adapter
+- Add explicit selection mode to TextInputData with standard default. Expose a widget adapter applying text_selection.Decision through existing cursor/range primitives; mark dirty when caret or selection changes. Keep empty-field and standard word fallback behavior compatible. No filename mode activation in unrelated fields. Protected widgets and specialized multiline/document selection remain separate.
+
+### 3.4 Hit geometry
+- Inspect text shaping and caret metrics. Provide separate nearest insertion boundary and character-under-pointer hit for filename modes, with UTF-8 safe boundaries, scroll and scale accounted for. Preserve standard mode's existing nearest-caret word selection. Prevent stale metrics from another field from being used; document unpainted fallback and test it. Test both halves of separator glyph, compound suffix internal dot, ends, empty text and Unicode. Avoid modifying shaping/rendering beyond required hit-test support.
+
+### 3.5 Integration and acceptance
+- Exercise actual dispatcher and widget adapters with deterministic time, distinct fields, tree rebuild/reopen, edit interruption, drag, selection replacement and standard/filename/whole-name modes. Audit all generic dispatcher call sites and record newly discovered Stage 1 findings in the audit. Keep native Files/Desktop/Images activation for Stage 4. Batch owner tests only after integration is coherent: standalone text_selection tests, git diff --check, zig build test --summary all (shared UI and compositor suites are included; this branch has no test-ui step). Production and ReleaseSafe qualification later. No master merge or PR in Stage 3.
+
+Commit each increment independently; do not mark Stage 3 accepted until tests pass. Escalate only behavior decisions that cannot be resolved from the agreed selection contract.
