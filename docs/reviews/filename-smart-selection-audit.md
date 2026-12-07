@@ -15,3 +15,37 @@
 Trace all filename field constructors, portal launch paths, folder/name distinctions, archive name suffix presentation, and native application dialogs before declaring coverage complete. Confirm character hit testing versus nearest caret boundary at separator edges. Audit focus, dismissal, mutation and drag reset paths. Third-party independent dialogs are outside scope.
 
 No builds or runtime tests performed during this source audit.
+
+
+## Expanded selection architecture audit (2026-12-07)
+
+Discovery used default-branch code searches for text_input, secret_input, selection_anchor, selectWordAt, placeCaret, characterAt, multi_click and editor.zig, followed by feature-branch source inspection. Search results are not an exhaustive branch tree inventory; remaining coverage must be verified before closing Stage 1.
+
+| Consumer | Evidence | Migration |
+| --- | --- | --- |
+| Generic widgets | ui/input_pointer.zig, ui/widgets/text_input.zig, ui/input_caret.zig | Standard mode; preserve word-byte classification and whole-value fallback on whitespace/punctuation. Current click count lacks field identity and saturates rather than cycles. |
+| Start Menu | start_menu/menu_keys.zig, menu_view.zig | Generic widget, persistent query anchor/caret across rebuilds; avoid transient pointer identity. |
+| Control Center | control_center/search.zig, sections/{network,users,keys_forms,shortcuts,printers,services,bluetooth,input_sources}.zig | Generic text fields inherit policy; search clear explicitly resets anchor. Protected fields remain separate. |
+| System Monitor | system_monitor/app.zig (search hit) | Verify generic dispatcher wiring. |
+| Files / portal | files/app_buttons.zig, app_chooser.zig, editor_field.zig, app_paint.zig, app_archive_create.zig | Shared Editor adapter; nearest caret vs character hit; explicit mode for filename/folder vs ordinary search/location. |
+| Open With | files/open_with.zig | Separate search_dragging and search_edit; standard mode. |
+| Desktop rename | desktop/rename.zig, app_pointer.zig | Generic widget with custom pointer dispatch; explicit filename/whole-name policy. |
+| Images Save | images/app_input.zig, app_dialogs.zig | Shared Files Editor; own filename_drag and cancelDrag. Distinguish release from interruption. |
+| Text Editor search | editor/app_search.zig | Files Editor consumer; inspect pointer routing. |
+| PDF | pdf/app.zig | Files Editor and dedicated secret input; inspect ordinary field routing. |
+| Terminal find | rediterm/find.zig | Files Editor consumer; inspect pointer routing. |
+| Git commit | files/git_commit_dialog.zig | Files Editor; preserve multiline semantics. |
+| Text Editor document | editor/app_input.zig, view.zig | Document-specific wordRange, characterAt and tab identity. Do not impose whole-document triple-click selection; share click primitives only where semantics match. |
+| Terminal grid | files/terminal/selection.zig | Cell/line selection and extended word/line drag; not a text input. Preserve grid semantics; optional click primitive reuse only after compatibility tests. |
+| Protected inputs | ui/widgets/secret_input.zig; PDF, archive, network, session lock, polkit and Control Center credentials | Exclude content range selection and preserve existing masking, storage and clipboard restrictions. |
+
+### Integration constraints
+- Generic dispatcher must fence click sequences by logical field identity and lifecycle. Start Menu rebuilds widget trees; a raw pointer alone is insufficient.
+- Existing generic word selection treats non-ASCII bytes as word bytes and traverses UTF-8 boundaries; preserve this policy, including whole-value fallback on non-word hits.
+- Existing generic dispatcher uses 400 ms and 4 logical pixel thresholds. Centralize constants and deterministic click state without changing document/grid semantics.
+- Files Cairo caret measurement uses buffer scale and midpoint insertion boundaries. Character hit testing needs full glyph advance intervals, not the midpoint boundary.
+- Keep rendering, scrolling, damage, selection publication, IME and model edits in adapters. Do not store text or widget pointers in pure selection policy.
+- Check standalone build module dependencies before adding UI imports to shared Files Editor and archive code; existing integration commits are uncompiled.
+
+### Remaining Stage 1 closure
+Inspect branch-specific inventory beyond search hits, PDF/Terminal/Text Editor search and Git commit pointer paths, generic dispatcher focus/reset and widget rebuild ownership, folder rename identity and build module dependency graph. Record explicit exclusions and verify all native editable fields are covered. No implementation changes in this audit increment.
