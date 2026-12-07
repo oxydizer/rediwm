@@ -277,12 +277,12 @@ test "files io responsiveness benchmark" {
 
     // Destinations, one per job, so nothing conflicts.
     const names = [_][]const u8{ "out-big", "out-small", "out-extract", "out-stall", "out-stall-2" };
-    var destinations: [names.len][]u8 = undefined;
+    var destinations: [names.len][]u8 = @splat(&.{});
+    defer for (destinations) |destination| if (destination.len != 0) allocator.free(destination);
     for (names, &destinations) |name, *destination| {
         destination.* = try fixture.path(name);
         try support.makeDirectory(destination.*);
     }
-    defer for (destinations) |destination| allocator.free(destination);
 
     var jobs: std.ArrayList(Job) = .empty;
     defer jobs.deinit(allocator);
