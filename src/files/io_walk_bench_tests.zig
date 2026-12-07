@@ -1,5 +1,6 @@
 //! Opt-in baseline of the existing platform directory reader.
 const std = @import("std");
+const resources = @import("io_bench_resources.zig");
 const c = @import("c_gfx");
 const walk = @import("platform").dirwalk;
 const nowNs = @import("platform").clock.monotonicNs;
@@ -119,9 +120,11 @@ test "files traversal baseline benchmark" {
                     if (scan_fd < 0) return error.OpenFailed;
                     defer _ = c.close(scan_fd);
                     var counts: Counts = .{};
+                    const usage_before = try resources.Usage.read();
                     const start = nowNs();
                     try scan(scan_fd, shape, metadata, 0, &counts);
                     const elapsed = nowNs() - start;
+                    (try resources.Usage.read()).reportSince(usage_before, @tagName(shape));
                     try std.testing.expectEqual(count, counts.files);
                     try std.testing.expectEqual(dirs, counts.dirs);
                     std.debug.print("BENCH,walk,{s},round,{d},metadata,{},files,{d},dirs,{d},ns,{d}\n", .{ @tagName(shape), round + 1, metadata, counts.files, counts.dirs, elapsed });
