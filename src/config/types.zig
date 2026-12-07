@@ -102,6 +102,9 @@ pub const FocusZoom = enum { keep, boost, camera };
 pub const ScrollCenter = enum { never, on_overflow, always };
 pub const SwitcherStyle = enum { linear, circular, cover_flow };
 
+/// Taskbar window preview size (`effects/laser.zig` `presetSpec`).
+pub const PreviewSize = enum { compact, balanced, detailed, quarter_max };
+
 pub const MiniMapPosition = enum { bottom_right, bottom_center, bottom_left };
 
 pub const LidAction = enum {

@@ -1,0 +1,338 @@
+//! Live window previews over taskbar chips, projected out of the chip they
+//! belong to (`effects/laser_scene.zig`). One at a time, owned by the server:
+//! hovering another chip moves it, leaving both the chip and the preview
+//! closes it after `grace_ms`, a click on it focuses (or restores) the window.
+//!
+//! The preview shows the window's own surfaces through switcher thumbnail
+//! bindings (`switcher/preview.zig`): nothing is captured, read back or
+//! asked of the client, so a minimized window is neither activated nor
+//! restored to be shown. With nothing safe to show there is no preview.
+const std = @import("std");
+const wl = @import("wayland").server.wl;
+const wlr = @import("wlroots");
+const ui = @import("ui");
+const anim = ui.anim;
+const sn = @import("../node.zig");
+const scene = @import("../scene_data.zig");
+const glass = @import("../glass.zig");
+const Server = @import("../Server.zig");
+const Output = @import("../Output.zig");
+const Taskbar = @import("../Taskbar.zig");
+const Toplevel = @import("../Toplevel.zig");
+const PanelBuffer = @import("../panel_buffer.zig").PanelBuffer;
+const popup_style = @import("../popup_style.zig");
+const laser = @import("../effects/laser.zig");
+const laser_scene = @import("../effects/laser_scene.zig");
+const binding = @import("../switcher/preview.zig");
+const gpa = @import("../main.zig").gpa;
+
+const Preview = @This();
+
+/// How long a preview outlives the pointer leaving both it and its chip.
+pub const grace_ms: i32 = 90;
+/// Space between the panel's edge and the window inside it, logical px.
+const pad: f32 = 8;
+
+server: *Server,
+output: *Output,
+window_id: u64,
+tree: *sn.Tree,
+/// The panel behind the window: the surface the projector grows.
+frame: *sn.Buffer,
+content: binding.Stack = .{},
+content_size: [2]f32 = .{ 0, 0 },
+glass_effect: ?*glass.Effect = null,
+node_data: scene.SceneData = undefined,
+projector: laser_scene.Projector = .{},
+final: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+pointer_inside: bool = false,
+closing: bool = false,
+timer: ?*wl.EventSource = null,
+painted: ?Painted = null,
+
+const Painted = struct { width: i32, height: i32, scale: f32, surface: popup_style.Surface };
+
+fn noInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
+    return false;
+}
+
+/// The chip of `window` on `bar`, in layout px.
+pub fn chipBox(bar: *Taskbar, window: *const Toplevel) ?wlr.Box {
+    const now_ms = Taskbar.nowMs();
+    const chip_h = Taskbar.chipSize();
+    for (bar.chips.items) |*chip| {
+        if (chip.toplevel != window) continue;
+        return .{
+            .x = bar.box.x + @as(i32, @intFromFloat(@round(chip.renderX(now_ms)))),
+            .y = bar.box.y + @divTrunc(bar.box.height - chip_h, 2),
+            .width = @max(1, @as(i32, @intFromFloat(@round(chip.width)))),
+            .height = chip_h,
+        };
+    }
+    return null;
+}
+
+fn usable(bar: *const Taskbar) bool {
+    return !bar.fullscreen_hidden and !bar.parked;
+}
+
+/// The taskbar's hover target changed: show the hovered window, or let the
+/// preview go after its grace.
+pub fn hoverChanged(bar: *Taskbar, target: Taskbar.Target) void {
+    const server = bar.server;
+    // The pointer is on the taskbar, not on the preview.
+    if (server.taskbar_preview) |self| self.pointer_inside = false;
+    switch (target) {
+        .chip => |window| show(bar, window),
+        else => if (server.taskbar_preview) |self| self.leave(),
+    }
+}
+
+fn show(bar: *Taskbar, window: *Toplevel) void {
+    const server = bar.server;
+    const output = Output.fromWlr(bar.wlr_output) orelse return;
+    if (!laser_scene.enabled(server, .preview) or !usable(bar) or server.locker != null or server.switcher.active()) return;
+    if (server.taskbar_preview) |self| {
+        if (self.window_id == window.id and self.output == output and !self.closing) {
+            self.cancelGrace();
+            return;
+        }
+        self.destroy();
+    }
+    const self = create(output, window) catch return;
+    server.taskbar_preview = self;
+}
+
+fn create(output: *Output, window: *Toplevel) !*Preview {
+    const server = output.server;
+    const bar = output.taskbar orelse return error.NoTaskbar;
+    const trigger = chipBox(bar, window) orelse return error.NoChip;
+    const self = try gpa.create(Preview);
+    errdefer gpa.destroy(self);
+    const tree = try server.overlay_tree.createSceneTree();
+    errdefer tree.node.destroy();
+    const frame = try tree.createSceneBuffer(null);
+    frame.setFilterMode(.bilinear);
+    self.* = .{ .server = server, .output = output, .window_id = window.id, .tree = tree, .frame = frame };
+    errdefer self.content.deinit();
+    self.node_data = .{ .role = .{ .taskbar_preview = self } };
+    scene.SceneData.attach(&self.node_data, &frame.node);
+    // The window's surfaces sit above the panel and take no input: the panel
+    // below them is what is clicked.
+    _ = try self.content.addNode(tree, noInput);
+    self.content_size = binding.followWindow(&self.content, window) orelse return error.NothingToShow;
+    if (!self.layout(trigger)) return error.NoRoom;
+    if (!self.projector.begin(output, .preview, trigger, anim.nowMs())) return error.Disabled;
+    self.projector.active = isFocused(server, window);
+    output.wlr_output.scheduleFrame();
+    return self;
+}
+
+fn isFocused(server: *Server, window: *const Toplevel) bool {
+    return @import("../ipc/handlers.zig").findFocusedToplevel(server) == window;
+}
+
+/// Where the preview settles for a chip at `trigger`; false when there is no room.
+fn layout(self: *Preview, trigger: wlr.Box) bool {
+    const output = self.output;
+    const preset = self.server.config.compositor.preview_size;
+    const rect = laser.previewRect(
+        preset,
+        self.content_size[0] + 2 * pad,
+        self.content_size[1] + 2 * pad,
+        laser_scene.rectOf(trigger),
+        laser_scene.edgeFor(self.server),
+        laser_scene.rectOf(output.usableBox()),
+        laser_scene.rectOf(output.cached_box),
+    ) orelse return false;
+    const box = laser.snap(rect);
+    if (box[2] < 2 * @as(i32, @intFromFloat(pad)) + 8 or box[3] < 2 * @as(i32, @intFromFloat(pad)) + 8) return false;
+    self.final = .{ .x = box[0], .y = box[1], .width = box[2], .height = box[3] };
+    return true;
+}
+
+fn surface(self: *const Preview) popup_style.Surface {
+    return .{
+        .projected = true,
+        .alpha = std.math.clamp(self.server.config.compositor.projection_surface_opacity, 0.55, 0.92),
+        .blur = laser_scene.blur(self.server),
+    };
+}
+
+fn paintFrame(self: *Preview) void {
+    const scale = self.output.wlr_output.scale;
+    const wanted: Painted = .{ .width = self.final.width, .height = self.final.height, .scale = scale, .surface = self.surface() };
+    if (self.painted) |painted| if (std.meta.eql(painted, wanted)) return;
+    const buf = PanelBuffer.create(self.final.width, self.final.height, scale) catch return;
+    defer buf.base.drop();
+    var renderer: ui.paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale, .palette = ui.theme.shellPalette() };
+    const w: f32 = @floatFromInt(self.final.width);
+    const h: f32 = @floatFromInt(self.final.height);
+    popup_style.background(&renderer, buf, w, h, 0, 0, false, wanted.surface);
+    self.frame.setBuffer(&buf.base);
+    self.frame.setDestSize(self.final.width, self.final.height);
+    self.painted = wanted;
+}
+
+/// The window's layers inside the panel as it is shown now.
+fn placeContent(self: *Preview) void {
+    const stack = &self.content;
+    const shown = self.projector.shown;
+    const visible = self.frame.node.enabled and shown[2] > 0 and shown[3] > 0;
+    const shrink = if (self.final.width > 0) @as(f32, @floatFromInt(shown[2])) / @as(f32, @floatFromInt(self.final.width)) else 1;
+    const inset = pad * shrink;
+    const inner_w = @as(f32, @floatFromInt(shown[2])) - 2 * inset;
+    const inner_h = @as(f32, @floatFromInt(shown[3])) - 2 * inset;
+    if (!visible or inner_w < 1 or inner_h < 1 or stack.width <= 0 or stack.height <= 0) {
+        for (stack.active()) |layer| layer.node.node.setEnabled(false);
+        return;
+    }
+    const fit = @min(inner_w / @as(f32, @floatFromInt(stack.width)), inner_h / @as(f32, @floatFromInt(stack.height)));
+    const pw: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(stack.width)) * fit))));
+    const ph: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(stack.height)) * fit))));
+    const x = shown[0] + @divTrunc(shown[2] - pw, 2);
+    const y = shown[1] + @divTrunc(shown[3] - ph, 2);
+    for (stack.active()) |layer| {
+        const at = binding.placement(stack, layer, pw, ph) orelse {
+            layer.node.node.setEnabled(false);
+            continue;
+        };
+        layer.node.setSourceBox(&at.crop);
+        layer.node.setDestSize(at.right - at.left, at.bottom - at.top);
+        layer.node.node.setPosition(x + at.left, y + at.top);
+        if (layer.node.opacity != self.frame.opacity) layer.node.setOpacity(self.frame.opacity);
+        layer.node.node.setEnabled(true);
+    }
+}
+
+/// Per output frame. True while it animates.
+pub fn tick(output: *Output, now_ms: i64) bool {
+    const self = output.server.taskbar_preview orelse return false;
+    if (self.output != output) return false;
+    const server = self.server;
+    const bar = output.taskbar orelse return self.destroyAnimating();
+    const window = server.findToplevelById(self.window_id) orelse return self.destroyAnimating();
+    if (!usable(bar) or server.locker != null or !output.isAvailable() or server.switcher.active() or !laser_scene.enabled(server, .preview))
+        return self.destroyAnimating();
+    // A Wayland window is followed by its nodes, commit by commit; which
+    // surfaces it is made of is read again here. A Settings body is shared
+    // when it presents (`committed`).
+    if (window.backend != .shell) {
+        self.content_size = binding.followWindow(&self.content, window) orelse return self.destroyAnimating();
+    }
+    if (chipBox(bar, window)) |trigger| {
+        self.projector.retrigger(trigger);
+        if (!self.closing) _ = self.layout(trigger);
+    } else return self.destroyAnimating();
+    self.projector.active = isFocused(server, window);
+    self.paintFrame();
+    const moving = self.projector.present(self.frame, self.final, now_ms);
+    popup_style.configureGlass(&self.glass_effect, server.glass_engine, self.frame, 1, self.surface());
+    self.placeContent();
+    if (self.closing and !moving) {
+        self.destroy();
+        return false;
+    }
+    return moving;
+}
+
+fn destroyAnimating(self: *Preview) bool {
+    self.destroy();
+    return false;
+}
+
+/// A Settings window presented its body: share it again.
+pub fn committed(server: *Server, window: *Toplevel) void {
+    const self = server.taskbar_preview orelse return;
+    if (self.window_id != window.id or window.backend != .shell) return;
+    if (binding.followWindow(&self.content, window)) |size| self.content_size = size;
+    self.output.wlr_output.scheduleFrame();
+}
+
+/// Frame callbacks for what the preview shows: a minimized or covered window
+/// still animates in it.
+pub fn frameDone(output: *Output, when: *const std.posix.timespec) void {
+    const self = output.server.taskbar_preview orelse return;
+    if (self.output != output) return;
+    for (self.content.active()) |layer| {
+        if (!layer.node.node.visible()) continue;
+        if (binding.getSurface(layer.node)) |s| s.sendFrameDone(when);
+    }
+}
+
+/// The pointer is on the preview: it stays.
+pub fn pointerOver(self: *Preview) void {
+    self.pointer_inside = true;
+    self.cancelGrace();
+}
+
+/// The pointer went somewhere that is neither the preview nor a chip.
+pub fn pointerAway(server: *Server) void {
+    const self = server.taskbar_preview orelse return;
+    if (!self.pointer_inside) return;
+    self.pointer_inside = false;
+    self.leave();
+}
+
+pub fn press(self: *Preview) void {
+    if (self.closing) return;
+    const server = self.server;
+    const window = server.findToplevelById(self.window_id) orelse return self.destroy();
+    self.dismiss();
+    if (window.minimized) window.restore() else server.world.focus(window);
+    server.world.navigateTo(window, self.output);
+}
+
+fn leave(self: *Preview) void {
+    if (self.closing or self.pointer_inside) return;
+    const timer = self.timer orelse blk: {
+        const source = self.server.wl_server.getEventLoop().addTimer(*Preview, expire, self) catch return self.dismiss();
+        self.timer = source;
+        break :blk source;
+    };
+    timer.timerUpdate(grace_ms) catch self.dismiss();
+}
+
+fn cancelGrace(self: *Preview) void {
+    if (self.timer) |timer| timer.timerUpdate(0) catch {};
+    if (self.closing) {
+        self.closing = false;
+        self.projector.reopen(anim.nowMs());
+        self.frame.point_accepts_input = null;
+        self.output.wlr_output.scheduleFrame();
+    }
+}
+
+fn expire(self: *Preview) c_int {
+    self.dismiss();
+    return 0;
+}
+
+/// Run back into the chip, then go; takes no more input meanwhile.
+pub fn dismiss(self: *Preview) void {
+    if (self.closing) return;
+    if (self.timer) |timer| timer.timerUpdate(0) catch {};
+    if (self.projector.settled(anim.nowMs()) and laser.duration(self.server.config.compositor.projection_duration_ms) == 0) return self.destroy();
+    self.closing = true;
+    self.pointer_inside = false;
+    self.frame.point_accepts_input = noInput;
+    self.projector.close(anim.nowMs());
+    self.output.wlr_output.scheduleFrame();
+}
+
+pub fn destroy(self: *Preview) void {
+    if (self.server.taskbar_preview == self) self.server.taskbar_preview = null;
+    if (self.timer) |timer| timer.remove();
+    self.projector.release();
+    glass.Effect.detach(self.glass_effect);
+    self.content.clear();
+    self.content.deinit();
+    self.tree.node.destroy();
+    self.output.wlr_output.scheduleFrame();
+    gpa.destroy(self);
+}
+
+/// Every preview goes at once (output removed, shutdown, setting turned off).
+pub fn closeAll(server: *Server) void {
+    if (server.taskbar_preview) |self| self.destroy();
+}

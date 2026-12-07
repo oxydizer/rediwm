@@ -6,22 +6,50 @@ const ui = @import("ui");
 const glass = @import("glass.zig");
 const PanelBuffer = @import("panel_buffer.zig").PanelBuffer;
 
-pub fn configureGlass(effect: *?*glass.Effect, engine: ?*glass.Engine, node: *sn.Buffer, factor: f32) void {
+/// How a popup's surface is drawn: its theme's own (the default), or
+/// projected out of its trigger (`effects/laser_scene.zig`), which replaces
+/// the decorative tail with the whole panel at one background opacity and
+/// blurs the backdrop by the projection's own setting.
+pub const Surface = struct {
+    projected: bool = false,
+    alpha: f32 = 1,
+    /// Logical px; 0 for none.
+    blur: f32 = 0,
+};
+
+/// The surface of a popup whose projector is `on`.
+pub fn surfaceFor(server: *const @import("Server.zig"), on: bool) Surface {
+    if (!on) return .{};
+    const laser_scene = @import("effects/laser_scene.zig");
+    return .{ .projected = true, .alpha = laser_scene.popupSurfaceAlpha(server) orelse 1, .blur = laser_scene.blur(server) };
+}
+
+pub fn configureGlass(effect: *?*glass.Effect, engine: ?*glass.Engine, node: *sn.Buffer, factor: f32, surface: Surface) void {
     const tokens = ui.theme.global;
-    if (!tokens.popup_blur) {
+    const wanted = if (surface.projected) surface.blur > 0 else tokens.popup_blur;
+    if (!wanted) {
         glass.Effect.detach(effect.*);
         effect.* = null;
         return;
     }
     if (effect.* == null) effect.* = glass.Engine.attach(engine, node, &node.node, .panel);
     glass.Effect.configure(effect.*, tokens.popup_radius * factor, node.opacity);
+    glass.Effect.setSigma(effect.*, if (surface.projected) surface.blur else 0);
 }
 
-pub fn background(renderer: *ui.paint.Renderer, buf: *PanelBuffer, width: f32, height: f32, tail: f32, tip: f32, top: bool) void {
+pub fn background(renderer: *ui.paint.Renderer, buf: *PanelBuffer, width: f32, height: f32, tail: f32, tip: f32, top: bool, surface: Surface) void {
     const palette = renderer.palette.?;
     var popup_bg = palette.popup_bg orelse palette.window_bg;
     if (palette.popup_bg == null) popup_bg[3] = 1;
     const border = palette.popup_border orelse palette.border_hover;
+    if (surface.projected) {
+        // One opacity for the whole surface, never the theme's on top of it:
+        // the beam shows through, the text above stays opaque.
+        popup_bg[3] = surface.alpha;
+        renderer.fillRect(0, 0, width, height, .{ .color = popup_bg, .radius = palette.popup_radius, .border_width = 1, .border_color = border });
+        renderer.fillRect(1, 1, width - 2, height - 2, .{ .color = .{ 0, 0, 0, 0 }, .radius = @max(0, palette.popup_radius - 1), .border_width = 1, .border_color = .{ border[0], border[1], border[2], border[3] * 0.18 } });
+        return;
+    }
     // A glass panel uses one rounded footprint, matching the backdrop clip.
     renderer.fillRect(0, 0, width, height - (if (palette.popup_blur) @as(f32, 0) else tail), .{ .color = popup_bg, .radius = palette.popup_radius, .border_width = 1, .border_color = border });
     if (palette.popup_blur) {

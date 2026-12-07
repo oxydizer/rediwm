@@ -239,9 +239,17 @@ pub fn paintContent(menu: *StartMenu) void {
 pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
     if (menu.panel_box.width <= 0 or menu.panel_box.height <= 0) return;
     const progress = menu.slide.value(now_ms);
-    panel_present.applySlide(menu.buffer_node, menu.panel_box, progress, if (menu.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
     // Keep the rounded blur inside a straight corner cut, as on the dock.
     const radius = @max(theme.global.start_menu_radius, theme.global.start_menu_bevel * 1.71);
-    glass.Effect.configure(menu.glass_effect, radius, progress);
+    if (menu.projector.on()) {
+        _ = menu.projector.present(menu.buffer_node, menu.panel_box, now_ms);
+        glass.Effect.configure(menu.glass_effect, radius, menu.buffer_node.opacity);
+        const blur = @import("../effects/laser_scene.zig").blur(menu.server);
+        glass.Effect.setSigma(menu.glass_effect, blur);
+    } else {
+        panel_present.applySlide(menu.buffer_node, menu.panel_box, progress, if (menu.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
+        glass.Effect.configure(menu.glass_effect, radius, progress);
+        glass.Effect.setSigma(menu.glass_effect, 0);
+    }
     if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(progress, slide_distance) == 0)) menu.state = .open;
 }

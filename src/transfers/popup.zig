@@ -9,6 +9,7 @@
 const i18n = @import("i18n");
 const std = @import("std");
 const popup_style = @import("../popup_style.zig");
+const laser_scene = @import("../effects/laser_scene.zig");
 const glass = @import("../glass.zig");
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
@@ -73,6 +74,7 @@ pub const Popup = struct {
     scroll: f32 = 0,
     content_height: f32 = 0,
     list_top: f32 = header,
+    projector: laser_scene.Projector = .{},
 
     pub fn create(output: *Output) !*Popup {
         const self = try gpa.create(Popup);
@@ -95,14 +97,29 @@ pub const Popup = struct {
                 }
             }
         }
+        if (trigger(output)) |trigger_box| _ = self.projector.begin(output, .popup, trigger_box, anim.nowMs());
         self.refresh();
         return self;
     }
 
+    fn trigger(output: *Output) ?wlr.Box {
+        const bar = output.taskbar orelse return null;
+        return laser_scene.trayTrigger(bar.itemBox(.transfers) orelse return null, @import("../Taskbar.zig").trayHit());
+    }
+
     pub fn destroy(self: *Popup) void {
         if (self.output.server.input.open_transfers == self) self.output.server.input.open_transfers = null;
-        self.buffer_node.node.destroy();
+        if (!self.projector.retire(self.buffer_node, self.glass_effect, anim.nowMs())) {
+            self.projector.release();
+            self.buffer_node.node.destroy();
+        }
         gpa.destroy(self);
+    }
+
+    fn place(self: *Popup, now: i64) bool {
+        if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now);
+        present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now), self.slideDistance());
+        return !self.slide.settled(now);
     }
 
     pub fn client(self: *Popup) ?*Client {
@@ -111,9 +128,9 @@ pub const Popup = struct {
 
     pub fn tick(self: *Popup, now: i64) bool {
         _ = self.slide.sampleChanged(now, anim.quantum_alpha);
-        present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now), self.slideDistance());
-        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor);
-        return !self.slide.settled(now);
+        const moving = self.place(now);
+        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
+        return moving;
     }
 
     fn slideDistance(self: *Popup) f32 {
@@ -306,7 +323,8 @@ pub const Popup = struct {
         var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
         renderer.palette = tokens;
         const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
-        popup_style.background(&renderer, buf, width, self.height, popup_tail, tip, top);
+        const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
+        popup_style.background(&renderer, buf, width, self.height, popup_tail, tip, top, surface);
         self.hit_count = 0;
         const summary = model.summary();
         self.paintHeader(&renderer, summary);
@@ -321,8 +339,9 @@ pub const Popup = struct {
         self.paintFooter(&renderer, model);
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(w, h);
-        present.applySlide(self.buffer_node, self.panel_box, self.slide.value(anim.nowMs()), self.slideDistance());
-        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor);
+        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+        _ = self.place(anim.nowMs());
+        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, surface);
         self.output.wlr_output.scheduleFrame();
     }
 

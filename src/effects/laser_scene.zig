@@ -1,0 +1,396 @@
+//! Scene side of the laser projection (`laser.zig`): one `Projector` per
+//! projected surface (a taskbar popup, the start menu, a window preview) and
+//! the server's `Hub`, which keeps surfaces whose owner already closed until
+//! their beam has run back into the trigger, and paces the smoke's drift.
+//!
+//! A projector only places the surface's own buffer node (position, size,
+//! opacity) and a beam node just below it, in the same tree: the surface keeps
+//! its rasters, glass, input and dismissal. The beam is a ribbon mesh (mode 5)
+//! that takes no input. With the ribbon program unavailable the surface still
+//! grows out of its trigger, without the beam.
+const std = @import("std");
+const wl = @import("wayland").server.wl;
+const wlr = @import("wlroots");
+const ui = @import("ui");
+const anim = ui.anim;
+const sn = @import("../node.zig");
+const glass = @import("../glass.zig");
+const geometry = @import("../geometry.zig");
+const scene_data = @import("../scene_data.zig");
+const Server = @import("../Server.zig");
+const Output = @import("../Output.zig");
+const CompositorConfig = @import("config").loader.CompositorConfig;
+const gpa = @import("../main.zig").gpa;
+const laser = @import("laser.zig");
+const mesh_scene = @import("ribbon_scene.zig");
+
+const log = std.log.scoped(.laser);
+
+pub const Kind = enum { popup, start, preview };
+
+/// Drift pacing: the smoke moves at most this often while nothing else animates.
+const drift_interval_ms: i64 = 33;
+/// Radians per second at drift speed 1: one turn through the noise in ~18 s.
+const drift_rate: f32 = 0.35;
+
+/// Whether any projection needs the ribbon program.
+pub fn wanted(config: CompositorConfig) bool {
+    return config.popup_projection or config.start_projection or config.taskbar_previews;
+}
+
+pub fn enabled(server: *const Server, kind: Kind) bool {
+    if (server.greeter_mode) return false;
+    const config = server.config.compositor;
+    return switch (kind) {
+        .popup => config.popup_projection,
+        .start => config.start_projection,
+        .preview => config.taskbar_previews,
+    };
+}
+
+/// Background opacity for projected popup surfaces, or null when popups
+/// keep their theme's own look.
+pub fn popupSurfaceAlpha(server: *const Server) ?f32 {
+    if (!enabled(server, .popup)) return null;
+    return std.math.clamp(server.config.compositor.projection_surface_opacity, 0.55, 0.92);
+}
+
+/// The projection's backdrop blur in logical px, 0 for none.
+pub fn blur(server: *const Server) f32 {
+    return std.math.clamp(server.config.compositor.projection_blur, 0, 32);
+}
+
+pub fn edgeFor(server: *const Server) laser.Edge {
+    return if (server.config.compositor.taskbar_position == .top) .top else .bottom;
+}
+
+pub fn rectOf(box: wlr.Box) laser.Rect {
+    return .{ .x = @floatFromInt(box.x), .y = @floatFromInt(box.y), .w = @floatFromInt(box.width), .h = @floatFromInt(box.height) };
+}
+
+/// A taskbar item's visible tile: its column, cut to the tray hit height.
+pub fn trayTrigger(item: wlr.Box, hit: i32) wlr.Box {
+    const h = @min(item.height, hit);
+    return .{ .x = item.x, .y = item.y + @divTrunc(item.height - h, 2), .width = item.width, .height = h };
+}
+
+fn noInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
+    return false;
+}
+
+pub const Projector = struct {
+    output: ?*Output = null,
+    kind: Kind = .popup,
+    aperture: ?laser.Aperture = null,
+    motion: laser.Motion = .{},
+    beam: ?*sn.Buffer = null,
+    /// The settled box last presented, and what is on screen now.
+    final: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+    shown: [4]i32 = .{ 0, 0, 0, 0 },
+    /// Accent while the trigger is active; the chip palette otherwise.
+    active: bool = true,
+    drawn: ?Drawn = null,
+
+    const Drawn = struct { rect: laser.Rect, progress: f32, look: laser.Look };
+
+    /// Start growing out of `trigger`. False, and nothing changes, when
+    /// projection is off for `kind`; the caller keeps its own presentation.
+    pub fn begin(self: *Projector, output: *Output, kind: Kind, trigger: wlr.Box, now_ms: i64) bool {
+        const server = output.server;
+        if (!enabled(server, kind) or trigger.width <= 0 or trigger.height <= 0) return false;
+        self.release();
+        server.laser.live.append(gpa, self) catch return false;
+        self.* = .{ .output = output, .kind = kind, .aperture = laser.aperture(rectOf(trigger), edgeFor(server)) };
+        self.motion.retarget(now_ms, 1, laser.duration(server.config.compositor.projection_duration_ms));
+        server.laser.wake(server, now_ms);
+        return true;
+    }
+
+    pub fn on(self: *const Projector) bool {
+        return self.aperture != null;
+    }
+
+    /// The trigger moved (taskbar relayout): the beam follows it.
+    pub fn retrigger(self: *Projector, trigger: wlr.Box) void {
+        const output = self.output orelse return;
+        if (self.aperture == null or trigger.width <= 0 or trigger.height <= 0) return;
+        self.aperture = laser.aperture(rectOf(trigger), edgeFor(output.server));
+    }
+
+    /// Run back into the trigger (a surface that stays alive while closing).
+    pub fn close(self: *Projector, now_ms: i64) void {
+        const output = self.output orelse return;
+        self.motion.retarget(now_ms, 0, laser.duration(output.server.config.compositor.projection_duration_ms));
+    }
+
+    pub fn reopen(self: *Projector, now_ms: i64) void {
+        const output = self.output orelse return;
+        self.motion.retarget(now_ms, 1, laser.duration(output.server.config.compositor.projection_duration_ms));
+    }
+
+    pub fn settled(self: *const Projector, now_ms: i64) bool {
+        return self.aperture == null or self.motion.settled(now_ms);
+    }
+
+    pub fn progress(self: *const Projector, now_ms: i64) f32 {
+        return if (self.aperture == null) 1 else self.motion.progress(now_ms);
+    }
+
+    /// Place `node` for this frame, growing from the aperture to `final`, and
+    /// the beam behind it. True while it still moves.
+    pub fn present(self: *Projector, node: *sn.Buffer, placed: wlr.Box, now_ms: i64) bool {
+        const ap = self.aperture orelse return false;
+        const p = self.motion.progress(now_ms);
+        // Popups and Start keep their own placement, lifted off the trigger
+        // where there is room so the beam shows; previews bring their gap.
+        const final = if (self.kind == .preview) placed else blk: {
+            const output = self.output orelse break :blk placed;
+            const lifted = laser.snap(laser.lift(rectOf(placed), ap.edge, rectOf(output.cached_box)));
+            break :blk wlr.Box{ .x = lifted[0], .y = lifted[1], .width = placed.width, .height = placed.height };
+        };
+        self.final = final;
+        const rect = laser.rectAt(ap, rectOf(final), p);
+        const box = if (p >= 1) [4]i32{ final.x, final.y, final.width, final.height } else laser.snap(rect);
+        if (node.node.x != box[0] or node.node.y != box[1]) node.node.setPosition(box[0], box[1]);
+        // Against the node itself: a repaint may have reset it meanwhile.
+        if (node.dst_width != box[2] or node.dst_height != box[3]) node.setDestSize(box[2], box[3]);
+        self.shown = box;
+        // A short fade so the first, thinnest frames are not a bright sliver.
+        const opacity = std.math.clamp(p / 0.3, 0, 1);
+        if (node.opacity != opacity) node.setOpacity(opacity);
+        node.node.setEnabled(p > 0);
+        self.drawBeam(node, ap, rect, p);
+        return !self.motion.settled(now_ms);
+    }
+
+    fn drawBeam(self: *Projector, node: *sn.Buffer, ap: laser.Aperture, rect: laser.Rect, p: f32) void {
+        const output = self.output orelse return;
+        const server = output.server;
+        if (!server.ribbons_ready or p <= 0) return self.hideBeam();
+        const config = server.config.compositor;
+        const look: laser.Look = .{
+            .color = beamColor(self.active),
+            .intensity = std.math.clamp(config.projection_beam_intensity, 0.08, 1),
+            .haze = std.math.clamp(config.projection_haze, 0, 1),
+            .sheen = config.projection_sheen,
+            .drift = server.laser.drift,
+        };
+        if (self.drawn) |drawn| if (drawn.rect.eql(rect) and drawn.progress == p and std.meta.eql(drawn.look, look)) {
+            if (self.beam) |beam| beam.node.placeBelow(&node.node);
+            return;
+        };
+        const g = laser.beam(ap, rect, look, p) orelse return self.hideBeam();
+        const parent = node.node.parent orelse return;
+        const beam = self.beam orelse created: {
+            const created = mesh_scene.create(parent) orelse return;
+            self.beam = created;
+            break :created created;
+        };
+        // Right below the surface: above its glass, so the drifting smoke
+        // never re-blurs the backdrop, and above everything else behind it.
+        beam.node.placeBelow(&node.node);
+        mesh_scene.present(beam, &g);
+        self.drawn = .{ .rect = rect, .progress = p, .look = look };
+    }
+
+    fn hideBeam(self: *Projector) void {
+        if (self.beam) |beam| beam.node.setEnabled(false);
+        self.drawn = null;
+    }
+
+    /// A layout point in the surface's natural (settled) coordinates: input
+    /// lands where it is drawn while the surface grows.
+    pub fn localPoint(self: *const Projector, node: *sn.Buffer, lx: f64, ly: f64) geometry.Vec2 {
+        const local = scene_data.toNodeLocal(&node.node, lx, ly);
+        if (self.aperture == null or self.final.width <= 0 or self.final.height <= 0) return local;
+        const mapped = laser.toNatural(
+            .{ @floatCast(local.x), @floatCast(local.y) },
+            .{ @floatFromInt(self.shown[2]), @floatFromInt(self.shown[3]) },
+            .{ @floatFromInt(self.final.width), @floatFromInt(self.final.height) },
+        );
+        return .{ .x = mapped[0], .y = mapped[1] };
+    }
+
+    /// Drop the beam and stop projecting; the surface is the caller's.
+    pub fn release(self: *Projector) void {
+        if (self.beam) |beam| beam.node.destroy();
+        if (self.output) |output| output.server.laser.forget(self);
+        self.* = .{};
+    }
+
+    /// Hand a closing surface over so it can run back into its trigger after
+    /// its owner is gone: the hub then owns `node` (and `effect`), which take
+    /// no more input. False when there is nothing to animate; the caller then
+    /// destroys them itself.
+    pub fn retire(self: *Projector, node: *sn.Buffer, effect: ?*glass.Effect, now_ms: i64) bool {
+        const output = self.output orelse return false;
+        const server = output.server;
+        if (self.aperture == null or output.laser_gone or anim.clockOverridden() or
+            laser.duration(server.config.compositor.projection_duration_ms) == 0) return false;
+        const retired = gpa.create(Retired) catch return false;
+        server.laser.retired.ensureUnusedCapacity(gpa, 1) catch {
+            gpa.destroy(retired);
+            return false;
+        };
+        server.laser.live.ensureUnusedCapacity(gpa, 1) catch {
+            gpa.destroy(retired);
+            return false;
+        };
+        node.node.data = null;
+        node.point_accepts_input = noInput;
+        server.laser.forget(self);
+        retired.* = .{ .projector = self.*, .node = node, .effect = effect };
+        self.* = .{};
+        retired.projector.close(now_ms);
+        server.laser.live.appendAssumeCapacity(&retired.projector);
+        server.laser.retired.appendAssumeCapacity(retired);
+        output.wlr_output.scheduleFrame();
+        return true;
+    }
+};
+
+pub fn beamColor(active: bool) [3]f32 {
+    const color = if (active)
+        ui.theme.shellPalette().accent
+    else
+        @import("../taskbar/chip_button.zig").palette().border;
+    return .{ color[0], color[1], color[2] };
+}
+
+const Retired = struct {
+    projector: Projector,
+    node: *sn.Buffer,
+    effect: ?*glass.Effect,
+
+    fn finish(self: *Retired) void {
+        self.projector.release();
+        glass.Effect.detach(self.effect);
+        self.node.node.destroy();
+        gpa.destroy(self);
+    }
+};
+
+pub const Hub = struct {
+    /// Every projector that is on, retired ones included.
+    live: std.ArrayList(*Projector) = .empty,
+    retired: std.ArrayList(*Retired) = .empty,
+    /// The smoke's drift angle, radians in [0, 2 pi).
+    drift: f32 = 0,
+    drift_ms: ?i64 = null,
+    timer: ?*wl.EventSource = null,
+
+    fn forget(self: *Hub, projector: *Projector) void {
+        for (self.live.items, 0..) |item, i| if (item == projector) {
+            _ = self.live.swapRemove(i);
+            return;
+        };
+    }
+
+    fn drifting(server: *const Server) bool {
+        return anim.enabled() and !anim.reducedMotion() and !anim.clockOverridden() and server.locker == null;
+    }
+
+    /// Advance the drift to `now_ms` and keep it moving while any beam shows.
+    fn wake(self: *Hub, server: *Server, now_ms: i64) void {
+        const visible = for (self.live.items) |projector| {
+            if (projector.beam != null and projector.drawn != null) break true;
+        } else false;
+        if (!visible or !drifting(server)) {
+            self.drift_ms = null;
+            if (self.timer) |timer| timer.timerUpdate(0) catch {};
+            return;
+        }
+        const last = self.drift_ms orelse now_ms;
+        const elapsed = now_ms - last;
+        if (elapsed >= drift_interval_ms or self.drift_ms == null) {
+            const seconds: f32 = @as(f32, @floatFromInt(@min(@max(elapsed, 0), 250))) / 1000;
+            const speed = std.math.clamp(server.config.compositor.projection_drift_speed, 0.2, 2);
+            self.drift = @mod(self.drift + seconds * speed * drift_rate, 2 * std.math.pi);
+            self.drift_ms = now_ms;
+        }
+        const timer = self.timer orelse blk: {
+            const source = server.wl_server.getEventLoop().addTimer(*Server, wakeDrift, server) catch return;
+            self.timer = source;
+            break :blk source;
+        };
+        const delay = drift_interval_ms - std.math.clamp(now_ms - self.drift_ms.?, 0, drift_interval_ms - 1);
+        timer.timerUpdate(@intCast(delay)) catch {};
+    }
+
+    fn wakeDrift(server: *Server) c_int {
+        for (server.laser.live.items) |projector| {
+            if (projector.beam != null) if (projector.output) |output| output.wlr_output.scheduleFrame();
+        }
+        return 0;
+    }
+};
+
+/// Per output frame, after the projected surfaces have presented: runs
+/// retired surfaces back into their triggers and paces the drift. True while
+/// anything here still moves.
+pub fn tick(output: *Output, now_ms: i64) bool {
+    const hub = &output.server.laser;
+    var animating = false;
+    var i: usize = 0;
+    while (i < hub.retired.items.len) {
+        const retired = hub.retired.items[i];
+        if (retired.projector.output != output) {
+            i += 1;
+            continue;
+        }
+        const moving = retired.projector.present(retired.node, retired.projector.final, now_ms);
+        // The backdrop blur fades with the surface it is behind.
+        glass.Effect.configure(retired.effect, ui.theme.global.popup_radius, retired.node.opacity);
+        if (moving) {
+            animating = true;
+            i += 1;
+            continue;
+        }
+        _ = hub.retired.swapRemove(i);
+        retired.finish();
+    }
+    hub.wake(output.server, now_ms);
+    return animating;
+}
+
+/// Drop every beam (the ribbon program may go away) and finish every
+/// retired surface at once. Live projectors draw a new beam on their next
+/// frame if the program is still there.
+pub fn releaseAll(server: *Server) void {
+    const hub = &server.laser;
+    while (hub.retired.pop()) |retired| retired.finish();
+    for (hub.live.items) |projector| {
+        if (projector.beam) |beam| beam.node.destroy();
+        projector.beam = null;
+        projector.drawn = null;
+    }
+}
+
+/// The output is going away: nothing of it may linger.
+pub fn outputGone(output: *Output) void {
+    output.laser_gone = true;
+    const hub = &output.server.laser;
+    var i: usize = 0;
+    while (i < hub.retired.items.len) {
+        const retired = hub.retired.items[i];
+        if (retired.projector.output == output) {
+            _ = hub.retired.swapRemove(i);
+            retired.finish();
+        } else i += 1;
+    }
+    for (hub.live.items) |projector| if (projector.output == output) {
+        if (projector.beam) |beam| beam.node.destroy();
+        projector.beam = null;
+        projector.drawn = null;
+    };
+}
+
+pub fn deinit(server: *Server) void {
+    const hub = &server.laser;
+    while (hub.retired.pop()) |retired| retired.finish();
+    if (hub.live.items.len > 0) log.warn("{d} projectors still live at shutdown", .{hub.live.items.len});
+    hub.live.deinit(gpa);
+    hub.retired.deinit(gpa);
+    if (hub.timer) |timer| timer.remove();
+    hub.* = .{};
+}

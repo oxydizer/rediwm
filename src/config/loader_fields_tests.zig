@@ -368,3 +368,39 @@ test "night_light config parsing and defaults" {
     try std.testing.expectEqual(@as(u16, 6 * 60 + 30), snapshot.end);
     try std.testing.expectEqual(@as(u16, 45), snapshot.transition_minutes);
 }
+
+test "laser projection settings default on and keep to their ranges" {
+    var defaults = try parse(std.testing.allocator, "", "mem");
+    defer defaults.deinit();
+    const c = defaults.compositor;
+    try std.testing.expect(c.taskbar_previews and c.popup_projection and c.start_projection and c.projection_sheen);
+    try std.testing.expectEqual(types.PreviewSize.balanced, c.preview_size);
+    try std.testing.expectEqual(@as(f32, 0.82), c.projection_surface_opacity);
+    try std.testing.expectEqual(@as(f32, 1), c.projection_beam_intensity);
+    try std.testing.expectEqual(@as(f32, 1), c.projection_haze);
+    try std.testing.expectEqual(@as(f32, 0.75), c.projection_drift_speed);
+    try std.testing.expectEqual(@as(u32, 225), c.projection_duration_ms);
+    try std.testing.expectEqual(@as(f32, 18), c.projection_blur);
+    var cfg = try parse(std.testing.allocator,
+        \\[compositor]
+        \\taskbar_previews = false
+        \\preview_size = "quarter_max"
+        \\projection_surface_opacity = 0.6
+        \\projection_duration_ms = 300
+        \\projection_blur = 0
+    , "mem");
+    defer cfg.deinit();
+    try std.testing.expect(!cfg.compositor.taskbar_previews);
+    try std.testing.expectEqual(types.PreviewSize.quarter_max, cfg.compositor.preview_size);
+    try std.testing.expectEqual(@as(f32, 0.6), cfg.compositor.projection_surface_opacity);
+    try std.testing.expectEqual(@as(u32, 300), cfg.compositor.projection_duration_ms);
+    try std.testing.expectEqual(@as(f32, 0), cfg.compositor.projection_blur);
+    const a = std.testing.allocator;
+    var bad = defaults.compositor;
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_surface_opacity", "0.95"));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_beam_intensity", "0.01"));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_drift_speed", "3"));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_duration_ms", "100"));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_blur", "40"));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "preview_size", "\"huge\""));
+}

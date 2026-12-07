@@ -12,6 +12,9 @@ pub const Effect = opaque {
     pub const detach = rediwm_glass_detach;
     extern fn rediwm_glass_configure(effect: ?*Effect, radius: f32, opacity: f32) void;
     pub const configure = rediwm_glass_configure;
+    extern fn rediwm_glass_set_sigma(effect: ?*Effect, sigma: f32) void;
+    /// Blur radius in logical px for this effect alone; 0 restores the kind's.
+    pub const setSigma = rediwm_glass_set_sigma;
 };
 pub const Engine = opaque {
     extern fn rediwm_glass_create() ?*Engine;

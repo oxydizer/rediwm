@@ -43,7 +43,7 @@ fn paintPanel(popup: *popup_mod.Popup, model: *const model_mod.Model, scale: f32
     const buf = try PanelBuffer.create(@intFromFloat(popup_mod.width), @intFromFloat(@ceil(popup.height)), scale);
     var r: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale };
     r.palette = theme.shellPalette();
-    popup_style.background(&r, buf, popup_mod.width, popup.height, 12, 200, false);
+    popup_style.background(&r, buf, popup_mod.width, popup.height, 12, 200, false, .{});
     popup.hit_count = 0;
     popup.paintHeader(&r, model.summary());
     if (model.liveJobs().len > 0) rows.paintTotal(&r, model);
@@ -117,4 +117,32 @@ test "transfers panel icon states" {
     const accent = theme.global.accent;
     try std.testing.expectApproxEqAbs(accent[1] * 255, @as(f32, @floatFromInt((pixel >> 8) & 255)), 24);
     try preview("icons", buf);
+}
+
+test "projected popup surfaces replace the tail; off keeps the theme's look" {
+    const width: f32 = 200;
+    const height: f32 = 120;
+    const tail: f32 = 12;
+    const tip: f32 = 100;
+    var palette = theme.shellPalette();
+    palette.popup_blur = false;
+    palette.popup_bg = .{ 0.1, 0.1, 0.1, 1 };
+    // Off: a solid panel above a pointed tail, transparent beside the tip.
+    const plain = try PanelBuffer.create(@intFromFloat(width), @intFromFloat(height), 1);
+    defer plain.base.drop();
+    var r: paint.Renderer = .{ .pixels = plain.pixels, .width = plain.width, .height = plain.height, .scale = 1, .palette = palette };
+    popup_style.background(&r, plain, width, height, tail, tip, false, .{});
+    const row: usize = @intFromFloat(height - 3);
+    const w: usize = @intCast(plain.width);
+    try std.testing.expectEqual(@as(u32, 0), plain.pixels[row * w + 20] >> 24);
+    try std.testing.expect(plain.pixels[row * w + @as(usize, @intFromFloat(tip))] >> 24 > 0);
+    // Projected: the whole box is panel, at the projection's opacity.
+    const projected = try PanelBuffer.create(@intFromFloat(width), @intFromFloat(height), 1);
+    defer projected.base.drop();
+    r = .{ .pixels = projected.pixels, .width = projected.width, .height = projected.height, .scale = 1, .palette = palette };
+    popup_style.background(&r, projected, width, height, tail, tip, false, .{ .projected = true, .alpha = 0.82, .blur = 18 });
+    const alpha = projected.pixels[row * w + 20] >> 24;
+    try std.testing.expect(alpha > 190 and alpha < 230);
+    const centre = projected.pixels[@as(usize, @intFromFloat(height / 2)) * w + 100] >> 24;
+    try std.testing.expect(centre > 200 and centre < 215);
 }
