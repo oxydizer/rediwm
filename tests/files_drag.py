@@ -492,7 +492,7 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
             (source / "bundle").mkdir()
             (source / "bundle" / "child.txt").write_text("nested payload")
         comp, log = spawn_compositor(tmp, scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
-                                     config_content="[compositor]\nxwayland = false\ndodge_file_drags = false\n",
+                                     config_content="[compositor]\nxwayland = false\ndodge_file_drags = false\nfiles_single_click_open = false\n",
                                      env_extra={"HOME": str(home)})
         peers = []
         try:
@@ -574,7 +574,10 @@ def run_transfer(same_window=False, copy=False, list_view=False, folder=True, ct
                         assert (source / "bundle" / "child.txt").read_text() == "nested payload"
                     else:
                         wait_for(lambda: not (source / "bundle").exists(), "folder move left the source behind")
-                assert all(peer.poll() is None for peer in peers), "Files exited during transfer"
+                # A successful second launch can hand the window to the first process and exit.
+                assert peers[0].poll() is None, "Files exited during transfer"
+                assert all(peer.poll() in (None, 0) for peer in peers[1:]), "Files launcher failed during transfer"
+                assert {src["id"], dst["id"]} <= {window["id"] for window in ipc.get_windows()}, "Files window disappeared"
                 changes = f" Ctrl changes={ctrl_changes}" if ctrl_changes else ""
                 print(f"PASS Files {'copy' if expected_copy else 'move'} {'within window' if same_window else 'between windows'} {'folder' if folder else 'background'} {'list' if list_view else 'grid'}{changes}")
         finally:
