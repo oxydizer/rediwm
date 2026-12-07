@@ -216,7 +216,12 @@ def main():
             assert reader.commands[-1] == "Next"
             previous = reader.commands.copy()
             reader.expect(previous)
-            ipc.key(PLAY_PAUSE, True)
+            # The quit shortcut can terminate the compositor before IPC
+            # sends a response. EOF is expected only if clean exit follows.
+            try:
+                ipc.key(PLAY_PAUSE, True)
+            except (EOFError, ConnectionResetError, BrokenPipeError):
+                pass
             try:
                 status = compositor.proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
