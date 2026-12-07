@@ -494,6 +494,8 @@ pub const Popup = struct {
             xkb.Keysym.space => .{ .char = " " },
             else => return,
         };
+        // Do not let keyboard commands alter a pointer-owned gesture.
+        if (self.pointer_down) return;
         const target = self.dispatcher.focused orelse return;
         switch (target.kind) {
             .select => _ = self.dispatcher.keyEvent(gpa, key_event, .{ .shift = shift }) catch return,
@@ -1159,6 +1161,9 @@ fn mediaPlayerChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 }
 
 fn submitSeek(popup: *Popup, target: *const media_presentation.SeekTarget, fraction: f32) void {
+    // A gesture changes the widget locally, not the authoritative position.
+    // Reconcile even when submission fails or the backend revision is unchanged.
+    popup.media_progress_refresh = true;
     const player = if (popup.media_view.player) |*value| value else return;
     _ = target.position(player, fraction) orelse return;
     const lifecycle = popup.output.server.media_lifecycle orelse return;
@@ -1178,6 +1183,7 @@ fn mediaSeekChanged(owner: ?*anyopaque, _: usize, fraction: f32) void {
         if (popup.seek_target != null) popup.seek_fraction = fraction;
         return;
     }
+    popup.media_progress_refresh = true;
     const player = if (popup.media_view.player) |*value| value else return;
     const target = media_presentation.SeekTarget.capture(player) orelse return;
     submitSeek(popup, &target, fraction);
