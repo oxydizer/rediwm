@@ -3,7 +3,7 @@
 Use a FreeBSD base-system compiler. No root, packages or network required to build or run.
 
 ```sh
-cc -std=c11 -D__BSD_VISIBLE=1 -Wall -Wextra -Werror -O2 tools/freebsd_fs_probe.c -o /tmp/rediwm-freebsd-fs-probe
+cc -std=gnu11 -Wall -Wextra -Werror -O2 tools/freebsd_fs_probe.c -o /tmp/rediwm-freebsd-fs-probe
 /tmp/rediwm-freebsd-fs-probe /absolute/existing/directory /absolute/existing/regular-file /absolute/existing/symlink
 ```
 
