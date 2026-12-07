@@ -265,7 +265,7 @@ fn paths(input: *const executor.OwnedPayload) !struct {
         .destination_name = @ptrCast(name.ptr),
         .staging_name = staging_name,
         .replacement = replacement,
-        .deferred_sync = !replacement and flags & flag_deferred_sync != 0,
+        .deferred_sync = !replacement and flags & flag_require_copy == 0 and flags & flag_deferred_sync != 0,
         .require_copy = flags & flag_require_copy != 0,
     };
 }
@@ -1235,6 +1235,13 @@ test "destructive copy input requires actual copy and per-file synchronization" 
     try std.testing.expect(destructive_paths.require_copy);
     try std.testing.expect(!destructive_paths.deferred_sync);
     try std.testing.expect(!destructive_paths.replacement);
+
+    // Even a contradictory input must not defer a destructive copy's sync.
+    const destructive_bytes = destructive.bytes.?;
+    destructive_bytes[destructive_bytes.len - 1] |= flag_deferred_sync;
+    const contradictory_paths = try paths(&destructive);
+    try std.testing.expect(contradictory_paths.require_copy);
+    try std.testing.expect(!contradictory_paths.deferred_sync);
 
     var ordinary = try makeDeferredInput(allocator, "/source/file", "/destination/file", token);
     defer ordinary.deinit();
