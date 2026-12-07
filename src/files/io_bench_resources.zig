@@ -69,10 +69,18 @@ pub const Usage = struct {
     pub fn read() !Usage {
         var value: c.struct_rusage = undefined;
         if (c.getrusage(c.RUSAGE_SELF, &value) != 0) return error.ResourceUsageUnavailable;
+        // Zig's translated libc may flatten the anonymous struct grouping
+        // ru_maxrss and subsequent resource counters. Avoid depending on a
+        // translation-specific field name: the kernel ABI prefix is two
+        // timeval values followed by the first long resource counter.
+        // ru_maxrss is in KiB on Linux and FreeBSD.
+        const peak_kib: c_long = @as(*const c_long, @ptrCast(@alignCast(
+            @as([*]const u8, @ptrCast(&value)) + 2 * @sizeOf(c.struct_timeval),
+        ))).*;
         return .{
             .user_us = @as(u64, @intCast(value.ru_utime.tv_sec)) * 1_000_000 + @as(u64, @intCast(value.ru_utime.tv_usec)),
             .system_us = @as(u64, @intCast(value.ru_stime.tv_sec)) * 1_000_000 + @as(u64, @intCast(value.ru_stime.tv_usec)),
-            .lifetime_peak_rss_kib = @intCast(value.ru_maxrss),
+            .lifetime_peak_rss_kib = @intCast(peak_kib),
         };
     }
 
