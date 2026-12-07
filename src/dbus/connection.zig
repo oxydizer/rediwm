@@ -320,12 +320,13 @@ pub const Connection = struct {
                 },
                 else => {},
             };
-            break;
+            // A short read, zero counter or terminal errno is unusable.
+            log.warn("capacity wake descriptor read failed", .{});
+            self.close();
+            return 0;
         }
-        // A short read, zero counter or terminal errno is an unusable wake.
-        // Conservatively retire the connection and notify its lifecycle.
-        log.warn("capacity wake descriptor read failed", .{});
-        self.close();
+        // Four consecutive interruptions cannot monopolize this dispatch.
+        // The level-triggered eventfd remains readable for another turn.
         return 0;
     }
 
