@@ -899,3 +899,43 @@ test "startup reveal never selects a missing placeholder" {
     try std.testing.expect(!rows[0].selected);
     try std.testing.expect(app.initial_selection == null);
 }
+
+test "startup reveal scrolls an offscreen target in grid and list layouts" {
+    const listing = @import("app_listing.zig");
+    inline for (.{ false, true }) |details| {
+        var app = App{
+            .allocator = std.testing.allocator,
+            .io = undefined,
+            .environ = undefined,
+            .theme_cfg = undefined,
+            .worker = undefined,
+            .history = .{ .allocator = std.testing.allocator, .current = "/downloads" },
+            .home_dir = "/",
+            .items_arena = undefined,
+            .w = 360,
+            .h = 240,
+            .list_view = details,
+        };
+        defer listing.cancelInitialSelection(&app);
+        var rows: [40]ViewItem = undefined;
+        for (&rows, 0..) |*row, idx| {
+            row.* = .{
+                .name = "sample.txt",
+                .path = if (idx == 39) "/downloads/target.txt" else "/downloads/sample.txt",
+                .is_dir = false,
+                .is_symlink = false,
+                .is_broken = false,
+                .bytes = 0,
+                .mtime = 0,
+                .icon_name = "",
+            };
+        }
+        app.items = .fromOwnedSlice(&rows);
+        app.selectOnLoad("/downloads/target.txt");
+        listing.applyInitialSelection(&app, "/downloads", 1);
+        try std.testing.expect(rows[39].selected);
+        try std.testing.expectEqual(@as(?usize, 39), app.focused_index);
+        try std.testing.expect(app.scroll_y > 0);
+        try std.testing.expect(app.initial_selection == null);
+    }
+}
