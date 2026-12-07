@@ -3482,3 +3482,82 @@ test "authorized source detach permits an unchanged regular file" {
     var stat: c.struct_stat = undefined;
     try std.testing.expect(c.lstat(source_z, &stat) != 0);
 }
+
+test "directory detach characterizes original incarnation after child removal" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source = try join(allocator, temp, "source");
+    defer allocator.free(source);
+    const child = try join(allocator, source, "child");
+    defer allocator.free(child);
+    defer {
+        cleanup(child, false);
+        cleanup(source, true);
+        cleanup(temp, true);
+    }
+    try makeDirectory(source);
+    try writeFile(child, "transferred");
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const child_z = try allocZ(allocator, child);
+    defer allocator.free(child_z);
+    const before = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+        return error.StatFailed;
+    const metadata = try metadataForPath(source);
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = before.device_id,
+        .inode = before.inode_id,
+        .birthtime_valid = before.birthtime_valid,
+        .seconds = if (before.birthtime_valid) before.birthtime_sec else before.ctime_sec,
+        .nanoseconds = if (before.birthtime_valid) before.birthtime_nsec else before.ctime_nsec,
+    };
+    try std.testing.expect(io_discovery.matchesIncarnation(expected, before));
+    // Separate the namespace changes on filesystems with second-resolution
+    // timestamps. This is characterization, not a race synchronization hook.
+    _ = c.sleep(2);
+    try std.testing.expectEqual(@as(c_int, 0), c.unlink(child_z));
+    const after = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+        return error.StatFailed;
+    try std.testing.expectEqual(before.device_id, after.device_id);
+    try std.testing.expectEqual(before.inode_id, after.inode_id);
+    try std.testing.expectEqual(before.birthtime_valid, after.birthtime_valid);
+    if (before.ctime_sec == after.ctime_sec and before.ctime_nsec == after.ctime_nsec)
+        return error.SkipZigTest;
+
+    // Exercise the fallback comparison even on a birth-time-capable volume.
+    // Only the local evidence copies are modified; worker evidence is native.
+    var fallback_before = before;
+    fallback_before.birthtime_valid = false;
+    var fallback_after = after;
+    fallback_after.birthtime_valid = false;
+    const fallback_expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = before.device_id,
+        .inode = before.inode_id,
+        .birthtime_valid = false,
+        .seconds = before.ctime_sec,
+        .nanoseconds = before.ctime_nsec,
+    };
+    try std.testing.expect(io_discovery.matchesIncarnation(fallback_expected, fallback_before));
+    try std.testing.expect(!io_discovery.matchesIncarnation(fallback_expected, fallback_after));
+
+    var input = try @import("io_detach.zig").makeInput(allocator, source, .directory, metadata);
+    input.expected_incarnation = expected;
+    var completion = @import("io_detach.zig").execute(allocator, .{
+        .token = .{ .job_id = 1, .operation_id = 1, .generation = 1 },
+        .operation_kind = .detach_source,
+        .input = input,
+    });
+    defer completion.deinit();
+    // Document current behavior, not the desired eventual fallback contract.
+    if (before.birthtime_valid) {
+        try std.testing.expectEqual(io_manager.WorkResult.completed, completion.outcome);
+        try std.testing.expect(io_discovery.inspectStatAt(c.AT_FDCWD, source_z) == null);
+    } else {
+        try std.testing.expectEqual(io_manager.WorkResult.failed, completion.outcome);
+        const retained = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+            return error.StatFailed;
+        try std.testing.expectEqual(before.inode_id, retained.inode_id);
+        try std.testing.expectEqual(before.device_id, retained.device_id);
+    }
+}
