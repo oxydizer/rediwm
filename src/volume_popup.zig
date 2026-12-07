@@ -779,14 +779,16 @@ const Tree = struct {
         if (popup.seek_target == null) {
             const enabled = media_presentation.SeekTarget.capture(player) != null;
             if (enabled and seek.kind != .slider) {
+                // A widget changes role in place, but cached dispatcher state
+                // may still treat it as noninteractive. Drop that state first.
+                self.resetSeekInput(popup, seek);
                 seek.* = slider(popup, "media_seek", 0, mediaSeekChanged);
                 seek.width = .{ .percent = 1 };
                 seek.parent = self.part(.media);
             } else if (!enabled and seek.kind == .slider) {
-                const focused = popup.dispatcher.focused;
-                popup.dispatcher.reset();
-                popup.dispatcher.bindTree(&self.root);
-                if (focused != seek) popup.dispatcher.setFocused(focused);
+                // Never keep keyboard focus or hover/drag state on a widget
+                // that is about to become read-only.
+                self.resetSeekInput(popup, seek);
                 seek.* = .{
                     .name = "media_progress",
                     .kind = .container,
@@ -799,6 +801,13 @@ const Tree = struct {
             _ = popup.updateMediaProgress();
         }
         popup.layout_dirty = true;
+    }
+
+    fn resetSeekInput(self: *Tree, popup: *Popup, seek: *Widget) void {
+        const focused = popup.dispatcher.focused;
+        popup.dispatcher.reset();
+        popup.dispatcher.bindTree(&self.root);
+        if (focused != seek) popup.dispatcher.setFocused(focused);
     }
 
     fn buildDevice(self: *Tree, popup: *Popup, select_part: Part, level_part: Part, id: usize, devices: []const audio.Device, palette: Theme) void {
