@@ -3288,7 +3288,10 @@ pub const Manager = struct {
             var is_waiting = false;
             if (self.findJobConst(conflict.job_id)) |job| {
                 if (job.operation_indices.get(conflict.operation_id)) |operation_index| {
-                    is_waiting = job.operations.items[operation_index].state == .waiting;
+                    const operation = &job.operations.items[operation_index];
+                    is_waiting = operation.state == .waiting and
+                        operation.generation == conflict.generation and
+                        operation.entry_id == conflict.entry_id;
                 }
             }
             if (is_waiting) {
@@ -4446,4 +4449,35 @@ test "archive extraction operations reject pause requests" {
     try manager.queueJob(job);
 
     try std.testing.expectError(error.InvalidJobState, manager.pauseJob(job));
+}
+
+test "invalid conflict generation cannot authorize replacement and is retired" {
+    var manager = Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job_id = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job_id, "file", .regular_file, .{}, null);
+    const operation_id = try manager.addEntryOperation(job_id, root, .copy_file);
+    try manager.queueJob(job_id);
+    const token = manager.dispatchNext().?;
+    const id = try manager.registerConflict(token, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+    try std.testing.expectEqual(token.generation, manager.nextConflict().?.generation);
+
+    // Model an obsolete queue record without performing filesystem work.
+    const job = manager.findJob(job_id).?;
+    const operation = findOperation(job, operation_id).?;
+    operation.generation += 1;
+    try std.testing.expectError(error.ConflictNotAtQueueHead, manager.replaceConflict(id));
+    try std.testing.expect(!operation.replace_existing_file);
+    try std.testing.expectEqual(OperationState.waiting, operation.state);
+    manager.pruneInvalidConflicts();
+    try std.testing.expect(manager.nextConflict() == null);
+    try std.testing.expect(!manager.conflict_operation_ids.contains(operation_id));
+
+    // A current observation can register and resolve normally.
+    const current: WorkToken = .{ .job_id = job_id, .operation_id = operation_id, .generation = operation.generation };
+    const fresh = try manager.registerConflict(current, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+    try std.testing.expect(fresh != id);
+    try manager.replaceConflict(fresh);
+    try std.testing.expect(operation.replace_existing_file);
+    try std.testing.expectEqual(OperationState.pending, operation.state);
 }
