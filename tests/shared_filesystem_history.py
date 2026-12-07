@@ -43,7 +43,7 @@ class TraceEvent:
 
     def as_permission(self):
         if (not self.actor or not self.identity
-                or (self.action == "exchange" and
+                or (self.action in ("exchange", "rename") and
                     (not self.other_subject or not self.other_identity))):
             return None
         return AllowedEffect(self.actor, self.action, self.subject,
@@ -107,6 +107,11 @@ def classify_history(events, *, allowed, coverage, required):
             continue
         if permission not in allowed:
             return HistoryResult.VIOLATION
+        if (event.subject not in coverage.subjects
+                or (event.other_subject is not None
+                    and event.other_subject not in coverage.subjects)
+                or event.actor not in coverage.actors):
+            uncertain = True
 
     if (uncertain or not coverage.installed_before_admission
             or not coverage.drained_after_retirement or not coverage.complete
@@ -157,12 +162,13 @@ class HistoryControls(unittest.TestCase):
             "external-audit", "fixture-artifact:raw-records", True,
             True, True, True, False,
             frozenset(("rename", "exchange", "unlink", "chmod", "read")),
-            frozenset(("source", "guard")), frozenset(("worker", "injector")))
+            frozenset(("source", "guard", "retired")), frozenset(("worker", "injector")))
         self.required = WatchContract(frozenset(("rename", "unlink", "read")),
-                                       frozenset(("source", "guard")),
+                                       frozenset(("source", "guard", "retired")),
                                        frozenset(("worker",)))
         self.allowed = {AllowedEffect("worker", "read", "source", (1, 10)),
-                        AllowedEffect("injector", "rename", "source", (1, 10))}
+                        AllowedEffect("injector", "rename", "source", (1, 10),
+                                      "retired", ("absent",))}
 
     def history(self, events=(), *, coverage=None, allowed=None, required=None):
         return classify_history(events, allowed=self.allowed if allowed is None else allowed,
@@ -253,11 +259,19 @@ class HistoryControls(unittest.TestCase):
 
     def test_authorized_adversary_event_not_worker_authority(self):
         injected = TraceEvent("external-audit", "injector", "rename",
-                              "source", (1, 10), True)
+                              "source", (1, 10), True, "retired", ("absent",))
         worker = TraceEvent("external-audit", "worker", "rename",
-                            "source", (1, 10), True)
+                            "source", (1, 10), True, "retired", ("absent",))
         self.assertEqual(self.history((injected,)), HistoryResult.CLEAR)
         self.assertEqual(self.history((worker,)), HistoryResult.VIOLATION)
+
+    def test_rename_requires_destination_identity(self):
+        missing = TraceEvent("external-audit", "injector", "rename",
+                             "source", (1, 10), True)
+        self.assertEqual(self.history((missing,)), HistoryResult.UNKNOWN)
+        changed = TraceEvent("external-audit", "injector", "rename",
+                             "source", (1, 10), True, "retired", (2, 20))
+        self.assertEqual(self.history((changed,)), HistoryResult.VIOLATION)
 
     def test_failed_mutation_is_not_successful_effect(self):
         e = TraceEvent("external-audit", "worker", "unlink", "guard", (2, 20), False)
