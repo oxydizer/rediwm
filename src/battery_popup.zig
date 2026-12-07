@@ -16,6 +16,7 @@ const Profile = @import("power_profiles.zig").Profile;
 const anim = @import("ui").anim;
 const panel_present = @import("panel_present.zig");
 const Anim = anim.Anim;
+const laser_scene = @import("effects/laser_scene.zig");
 const slide_distance: f32 = 20;
 
 pub const Popup = struct {
@@ -27,6 +28,7 @@ pub const Popup = struct {
     slide: Anim = .{},
     panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     focused: ?usize = null,
+    projector: laser_scene.Projector = .{},
     settings_button: @import("ui").layout.Widget = .{ .kind = .container },
 
     pub fn create(output: *Output) !*Popup {
@@ -38,21 +40,37 @@ pub const Popup = struct {
         self.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
         scene.SceneData.attach(&self.node_data, &node.node);
         node.setFilterMode(.bilinear);
+        if (trigger(output)) |trigger_box| _ = self.projector.begin(output, .popup, trigger_box, anim.nowMs());
         self.refresh();
         return self;
     }
 
+    fn trigger(output: *Output) ?wlr.Box {
+        const bar = output.taskbar orelse return null;
+        return laser_scene.trayTrigger(bar.itemBox(.battery) orelse return null, @import("Taskbar.zig").trayHit());
+    }
+
     pub fn tick(self: *Popup, now_ms: i64) bool {
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
-        const progress = self.slide.value(now_ms);
-        panel_present.applySlide(self.buffer_node, self.panel_box, progress, if (self.output.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
-        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor);
+        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
+        // The trigger can move after opening (taskbar relayout): the beam follows.
+        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+        const moving = self.place(now_ms);
+        return moving;
+    }
+
+    fn place(self: *Popup, now_ms: i64) bool {
+        if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now_ms);
+        panel_present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now_ms), if (self.output.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
         return !self.slide.settled(now_ms);
     }
 
     pub fn destroy(self: *Popup) void {
         if (self.output.server.input.open_battery == self) self.output.server.input.open_battery = null;
-        self.buffer_node.node.destroy();
+        if (!self.projector.retire(self.buffer_node, self.glass_effect, anim.nowMs())) {
+            self.projector.release();
+            self.buffer_node.node.destroy();
+        }
         gpa.destroy(self);
     }
 
@@ -105,7 +123,8 @@ pub const Popup = struct {
         var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
         const palette = theme.shellPalette();
         renderer.palette = palette;
-        popup_style.background(&renderer, buf, 368, 536, 16, tip, self.output.server.config.compositor.taskbar_position == .top);
+        const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
+        popup_style.background(&renderer, buf, 368, 536, 16, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
         const card_t = popup_style.cardPalette(palette);
         const state = bar.battery_state;
         var pct: [16]u8 = undefined;
@@ -162,8 +181,9 @@ pub const Popup = struct {
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(width, height);
         self.panel_box = .{ .x = left, .y = self.output.taskbarPopupY(height, 12), .width = width, .height = height };
-        self.buffer_node.node.setPosition(left, self.panel_box.y + panel_present.slideOffset(self.slide.value(anim.nowMs()), if (self.output.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance));
-        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor);
+        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, surface);
+        _ = self.place(anim.nowMs());
         self.output.wlr_output.scheduleFrame();
     }
 };

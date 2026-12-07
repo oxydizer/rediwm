@@ -204,6 +204,7 @@ pub fn pointerMotion(bar: *Taskbar, sx: f64, sy: f64) void {
     bar.setHover(target, 1, now_ms);
     const next = markPaintCauseFromTarget(target);
     bar.hover_target = target;
+    @import("preview.zig").hoverChanged(bar, target);
     _ = bar.server.world.peekTarget();
     bar.server.scheduleFrames();
     bar.markDirty(old | next | paint_hover);

@@ -31,7 +31,9 @@ def run(scale, gold=False, top=False):
             elif state == "Discharging":
                 readings += "POWER_SUPPLY_CHARGE_NOW=3000000\nPOWER_SUPPLY_CURRENT_NOW=2000000\n"
             (supply / "uevent").write_text(readings)
-            config = '[compositor]\nxwayland = false\ntaskbar_position = "' + ('top' if top else 'bottom') + '"\n'
+            # Pixel comparisons inside the panel run with animations on: the
+            # projection's drifting smoke shows through it, so keep it off.
+            config = '[compositor]\nxwayland = false\npopup_projection = false\ntaskbar_position = "' + ('top' if top else 'bottom') + '"\n'
             if gold:
                 config += '[theme]\nbase = "gold"\n'
             fake = start_fake()
@@ -141,7 +143,7 @@ def run(scale, gold=False, top=False):
                     ipc.click_at(*battery)
                     assert ipc.hit_test(*point)["target_type"] == "battery_popup"
                     # Hiding the taskbar anchor on reload closes its popup.
-                    (tmp / "rediwm-config.toml").write_text('[compositor]\nxwayland = false\ntaskbar_items = ["-battery", "volume", "network", "clock"]\n')
+                    (tmp / "rediwm-config.toml").write_text('[compositor]\nxwayland = false\npopup_projection = false\ntaskbar_items = ["-battery", "volume", "network", "clock"]\n')
                     wait_for(lambda: ipc.hit_test(*point)["target_type"] != "battery_popup", "hidden battery closes popup")
                     print(f"PASS: {state}, details={details}, scale={scale}: popup, checkbox, keyboard, service loss and dismissal")
             finally:

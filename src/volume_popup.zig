@@ -17,6 +17,7 @@ const panel_present = @import("panel_present.zig");
 const popup_style = @import("popup_style.zig");
 const audio = @import("volume_snapshot.zig");
 const media_presentation = @import("media").presentation;
+const laser_scene = @import("effects/laser_scene.zig");
 const Widget = ui.layout.Widget;
 const Theme = ui.theme.Theme;
 const widgets = ui.widgets;
@@ -93,6 +94,7 @@ pub const Popup = struct {
     layout_dirty: bool = true,
     settings_pending: bool = false,
     pointer_down: bool = false,
+    projector: laser_scene.Projector = .{},
 
     fn create(output: *Output, placement: Placement) !*Popup {
         const self = try gpa.create(Popup);
@@ -103,6 +105,7 @@ pub const Popup = struct {
         scene.SceneData.attach(&self.node_data, &node.node);
         node.setFilterMode(.bilinear);
         self.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
+        if (trigger(output)) |trigger_box| _ = self.projector.begin(output, .popup, trigger_box, anim.nowMs());
         self.syncAudio();
         self.syncMedia();
         self.placement = Placement.get(output, self.media_view.player != null) orelse placement;
@@ -110,12 +113,23 @@ pub const Popup = struct {
         return self;
     }
 
+    fn trigger(output: *Output) ?wlr.Box {
+        const bar = output.taskbar orelse return null;
+        return laser_scene.trayTrigger(
+            bar.itemBox(.volume) orelse return null,
+            Taskbar.trayHit(),
+        );
+    }
+
     pub fn close(self: *Popup) void {
         const output = self.output;
         output.volume_popup = null;
         output.server.input.open_volume = null;
-        glass.Effect.detach(self.effect);
-        self.buffer_node.node.destroy();
+        if (!self.projector.retire(self.buffer_node, self.effect, anim.nowMs())) {
+            self.projector.release();
+            glass.Effect.detach(self.effect);
+            self.buffer_node.node.destroy();
+        }
         gpa.destroy(self);
         output.wlr_output.scheduleFrame();
     }
@@ -215,9 +229,33 @@ pub const Popup = struct {
         const feedback = widgets.scroll_container.stepBars(&self.tree.root, now_ms);
         if (self.dirty or revision != ui.layout.paint_revision) self.render();
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
-        panel_present.applySlide(self.buffer_node, self.placement.box, self.slide.value(now_ms), self.placement.slideAway());
-        popup_style.configureGlass(&self.effect, self.output.server.glass_engine, self.buffer_node, self.placement.factor);
-        return !anim.clockOverridden() and (!self.slide.settled(now_ms) or feedback.pending() or media_pending);
+        popup_style.configureGlass(
+            &self.effect,
+            self.output.server.glass_engine,
+            self.buffer_node,
+            self.placement.factor,
+            popup_style.surfaceFor(self.output.server, self.projector.on()),
+        );
+        var moving = false;
+        if (self.projector.on()) {
+            if (trigger(self.output)) |trigger_box|
+                self.projector.retrigger(trigger_box);
+            moving = self.projector.present(
+                self.buffer_node,
+                self.placement.box,
+                now_ms,
+            );
+        } else {
+            panel_present.applySlide(
+                self.buffer_node,
+                self.placement.box,
+                self.slide.value(now_ms),
+                self.placement.slideAway(),
+            );
+            moving = !self.slide.settled(now_ms);
+        }
+        return !anim.clockOverridden() and
+            (moving or feedback.pending() or media_pending);
     }
 
     fn updateMediaProgress(self: *Popup) bool {
@@ -257,7 +295,7 @@ pub const Popup = struct {
             .scale = scale,
             .palette = palette,
         };
-        popup_style.background(&renderer, buffer, width, placement.logical_height, caret_height, placement.tip, placement.top);
+        popup_style.background(&renderer, buffer, width, placement.logical_height, caret_height, placement.tip, placement.top, popup_style.surfaceFor(self.output.server, self.projector.on()));
         const previous_dispatcher = ui.input.active_dispatcher;
         ui.input.active_dispatcher = &self.dispatcher;
         defer ui.input.active_dispatcher = previous_dispatcher;
@@ -644,7 +682,8 @@ const Tree = struct {
         if (popup.seek_target == null) {
             seek.kind.slider.value = if (media_presentation.SeekTarget.capture(player)) |target|
                 @as(f32, @floatCast(@as(f64, @floatFromInt(std.math.clamp(player.position_us orelse 0, 0, target.duration_us))) / @as(f64, @floatFromInt(target.duration_us))))
-            else 0;
+            else
+                0;
         }
         popup.layout_dirty = true;
     }
@@ -738,7 +777,8 @@ const Tree = struct {
         mute.selected = muted;
         mute.icon = if (id == input_id)
             (if (muted) .mic_muted else .mic)
-        else ui.layout.volumeIcon(if (selected) |index| devices[index].volume else 0, muted);
+        else
+            ui.layout.volumeIcon(if (selected) |index| devices[index].volume else 0, muted);
         if (selected) |index| {
             if (popup.dispatcher.slider_drag != &control[1]) control[1].kind.slider.value = clampLevel(devices[index].volume);
             self.updatePercent(control, id);

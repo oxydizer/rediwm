@@ -218,6 +218,19 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `files_audio_player` | `true` | Files shows a play button on MP3, FLAC and WAV files and plays them in the background player (`rediwm-player`); a default application chosen in Open With takes precedence |
 | `switcher_style` | `"linear"` | `linear` keeps the horizontal Alt+Tab strip; `circular` arranges app previews around a circle and stacks windows from the same app; `cover_flow` shows windows as turned cards in a row, in taskbar order on a scrolling desktop |
 | `switcher_opacity`, `inactive_opacity` | `1.0` | |
+| `taskbar_previews` | `true` | Hovering a taskbar window shows a live preview projected from its chip; click it to focus or restore the window |
+| `popup_projection`, `start_projection` | `true` | Taskbar popups (calendar, volume, network, battery, transfers) and the start menu grow out of their item in a beam of light instead of sliding in |
+| `preview_size` | `"balanced"` | `compact`, `balanced`, `detailed` or `quarter_max` |
+| `projection_surface_opacity` | `0.82` | 0.55–0.92, background of a projected surface; text stays opaque |
+| `projection_beam_intensity`, `projection_haze` | `1.0` | 0.08–1.0 and 0.0–1.0 |
+| `projection_drift_speed` | `0.75` | 0.2–2.0, how fast the smoke in the beam drifts |
+| `projection_duration_ms` | `225` | 140–360; reduced motion skips the animation |
+| `projection_sheen` | `true` | A slow optical sheen across the beam and rim |
+| `projection_blur` | `18` | 0–32 logical px backdrop blur behind a projected surface |
+| `projection_opening` | `"scan_in"` | `scan_in` reveals the surface at full size behind a scan line that runs out from the trigger; `grow` scales it up out of the trigger |
+| `projection_motion` | `"periodic"` | Beam passes after opening: `off`, `open_close` (one pass as it settles), `periodic` (now and then) or `always` (continuously); never with reduced motion |
+| `projection_motion_style` | `"scan"` | `scan` sweeps a line across the surface, `trace` runs a spot of light around its outline, `both` does both |
+| `projection_motion_period` | `5` | 1–20 seconds between passes; Appearance offers 2, 5 and 10 |
 | `switcher_circle_bg` | `false` | `circular` style only: paint a disc behind the switcher, coloured by the window chrome's own opacity (`chrome_opacity`) and darkness (`chrome_darkness`) settings |
 | `terminal_opacity` | unset | 0.0 to 1.0, background alpha of terminals RediWM launches: RediTerm, Foot, kitty, Alacritty, Ghostty and WezTerm (new windows only; text stays opaque). Konsole, GNOME Terminal and other VTE terminals take it only from their own profiles. Unset keeps the opacity of your own terminal configuration. Adjustable in Appearance |
 | `inactive_dim` | `true` | windows that are not the focus lose a little brightness and colour; fullscreen windows never dim. Settings, Appearance has the switch |
