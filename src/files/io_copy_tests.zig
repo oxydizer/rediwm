@@ -757,3 +757,58 @@ test "authorized regular-file copy accepts the unchanged source" {
     var buffer: [64]u8 = undefined;
     try std.testing.expectEqualStrings("authorized payload", buffer[0..try readFile(destination, &buffer)]);
 }
+
+
+test "copy publication refuses a destination occupied between bounded units" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanupTemp(allocator, temp, &.{ "source", "destination" });
+    const source = try join(allocator, temp, "source");
+    defer allocator.free(source);
+    const destination = try join(allocator, temp, "destination");
+    defer allocator.free(destination);
+
+    const contents = try allocator.alloc(u8, copy.unit_bytes * 2);
+    defer allocator.free(contents);
+    @memset(contents, 0x5a);
+    try writeFile(source, contents);
+
+    const token = executor.WorkItem{
+        .token = .{ .job_id = 7, .operation_id = 3, .generation = 1 },
+        .operation_kind = .copy_file,
+        .input = try copy.makeInput(allocator, source, destination, .{
+            .job_id = 7,
+            .operation_id = 3,
+            .generation = 1,
+        }),
+    };
+    const first = copy.execute(allocator, token);
+    if (first.outcome != .yielded) {
+        copy.discard(null, first.operation_kind, first.input, first.continuation, first.result);
+        return error.ExpectedCopyContinuation;
+    }
+    const resumed = executor.WorkItem{
+        .token = .{ .job_id = 7, .operation_id = 3, .generation = 2 },
+        .operation_kind = first.operation_kind,
+        .input = first.input,
+        .continuation = first.continuation,
+    };
+    writeFile(destination, "late occupant") catch |err| {
+        copy.discard(null, resumed.operation_kind, resumed.input, resumed.continuation, null);
+        return err;
+    };
+    const done = executeToTerminal(allocator, resumed);
+    defer {
+        copy.complete(null, done.token, done.outcome, done.result);
+        var input = done.input;
+        input.deinit();
+    }
+    try std.testing.expectEqual(executor.WorkResult.waiting, done.outcome);
+    var buffer: [32]u8 = undefined;
+    const count = try readFile(destination, &buffer);
+    try std.testing.expectEqualStrings("late occupant", buffer[0..count]);
+    const source_count = try readFile(source, contents);
+    try std.testing.expectEqual(contents.len, source_count);
+    for (contents) |byte| try std.testing.expectEqual(@as(u8, 0x5a), byte);
+}
