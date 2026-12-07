@@ -19,7 +19,9 @@
 #define MAX_COMPONENTS 64
 static void failure(unsigned i, const char *step, int err)
 {
-    printf("fixture=%u step=%s status=error errno=%d\n", i, step, err);
+    const char *classification = err == ENOSYS || err == EOPNOTSUPP ?
+        "unsupported" : "error";
+    printf("fixture=%u step=%s status=%s errno=%d\n", i, step, classification, err);
 }
 static const char *kind(mode_t mode)
 {
@@ -43,13 +45,23 @@ static void token(const char *s, size_t n)
             ch == '.' ? ch : '_');
     }
 }
+static struct { int valid_stat, valid_fs; dev_t dev; fsid_t fsid; } observations[MAX_FIXTURES];
+
+static void compare(unsigned i, const char *step, const struct stat *a, const struct stat *b)
+{
+    printf("fixture=%u step=%s same_object_fields=%d generation_equal=%d birthtime_equal=%d ctime_equal=%d\n",
+        i, step, same(a, b), a->st_gen == b->st_gen,
+        a->st_birthtim.tv_sec == b->st_birthtim.tv_sec && a->st_birthtim.tv_nsec == b->st_birthtim.tv_nsec,
+        a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec);
+}
+
 static void evidence(unsigned i, const char *step, const struct stat *s)
 {
     printf("fixture=%u step=%s status=ok kind=%s inode_nonzero=%d "
-        "generation_nonzero=%d birthtime_nonzero=%d birth_nsec=%ld ctime_nsec=%ld\n",
+        "generation_nonzero=%d birthtime_nonzero=%d birth_fraction_nonzero=%d ctime_fraction_nonzero=%d\n",
         i, step, kind(s->st_mode), s->st_ino != 0, s->st_gen != 0,
         s->st_birthtim.tv_sec != 0 || s->st_birthtim.tv_nsec != 0,
-        s->st_birthtim.tv_nsec, s->st_ctim.tv_nsec);
+        s->st_birthtim.tv_nsec != 0, s->st_ctim.tv_nsec != 0);
 }
 /* Walk absolute paths one component at a time; never follow symlinks.
  * No directory enumeration. O_DIRECTORY prevents opening special leaves.
@@ -110,14 +122,18 @@ static void probe(unsigned i, const char *path)
         failure(i, "descriptor_stat", errno); goto done;
     }
     evidence(i, "descriptor_stat", &acquired);
-    printf("fixture=%u step=compare_before same_object_fields=%d\n", i, same(&before, &acquired));
+    compare(i, "compare_before", &before, &acquired);
+    observations[i - 1].valid_stat = 1;
+    observations[i - 1].dev = acquired.st_dev;
     if (fstatat(parent, leaf, &after, AT_SYMLINK_NOFOLLOW) < 0)
         failure(i, "path_after", errno);
     else
-        printf("fixture=%u step=compare_after same_object_fields=%d\n", i, same(&after, &acquired));
+        compare(i, "compare_after", &after, &acquired);
     struct statfs fs, pfs;
     if (fstatfs(fd, &fs) < 0) failure(i, "descriptor_statfs", errno);
     else {
+        observations[i - 1].valid_fs = 1;
+        observations[i - 1].fsid = fs.f_fsid;
         printf("fixture=%u step=descriptor_statfs status=ok type=", i);
         token(fs.f_fstypename, sizeof(fs.f_fstypename));
         putchar('\n');
@@ -173,6 +189,19 @@ int main(int argc, char **argv)
 #endif
     puts("compile_O_NOFOLLOW=1 compile_AT_SYMLINK_NOFOLLOW=1 compile_EVFILT_VNODE=1");
     for (int j = 1; j < argc; ++j) probe((unsigned)j, argv[j]);
+    for (int j = 0; j < argc - 1; ++j) {
+        for (int k = j + 1; k < argc - 1; ++k) {
+            printf("pair=%d,%d device_equal=", j + 1, k + 1);
+            if (observations[j].valid_stat && observations[k].valid_stat)
+                printf("%d", observations[j].dev == observations[k].dev);
+            else fputs("unknown", stdout);
+            fputs(" fsid_equal=", stdout);
+            if (observations[j].valid_fs && observations[k].valid_fs)
+                printf("%d", memcmp(&observations[j].fsid, &observations[k].fsid, sizeof(fsid_t)) == 0);
+            else fputs("unknown", stdout);
+            putchar('\n');
+        }
+    }
     puts("end=1");
     return ferror(stdout) ? 1 : 0;
 }
