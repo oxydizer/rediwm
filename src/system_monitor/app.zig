@@ -338,7 +338,7 @@ pub const App = struct {
                     self.dispatcher.focus(&self.root, null);
                 }
             }
-            self.dispatcher.pointerButtonDown(self.tree(), self.px, self.py);
+            self.dispatcher.pointerButtonDownWithMods(self.tree(), self.px, self.py, .{ .shift = self.shift });
         }
         self.dirty = true;
     }
@@ -424,7 +424,7 @@ pub const App = struct {
             self.clampScroll();
         } else if (!self.ctrl and !self.alt and text.len > 0) {
             self.dispatcher.focus(&self.root, &self.toolbar[0]);
-            ui.widgets.text_input.insertText(a, &self.toolbar[0], text) catch {};
+            _ = self.dispatcher.keyEvent(a, .{ .char = text }, .{}) catch return;
         }
     }
     fn activateFocused(self: *App) void {
