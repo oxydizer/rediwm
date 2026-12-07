@@ -60,7 +60,7 @@ pub fn allowsOverscroll(world: *const World) bool {
 
 /// Hold backdrops while the camera moves or this output's strip glides.
 pub fn holdingGlass(world: *const World, output: *@import("../Output.zig")) bool {
-    return world.edge_pan.output != null or (world.overview.active() and world.overview.spread.active()) or world.panning or world.pinching or world.pan_x.active() or world.pan_y.active() or world.zoom_anim.active() or
+    return world.edge_pan.moving or (world.overview.active() and world.overview.spread.active()) or world.panning or world.pinching or world.pan_x.active() or world.pan_y.active() or world.zoom_anim.active() or
         @import("../scroll_tiling.zig").moving(world.server, output.workspace_id);
 }
 

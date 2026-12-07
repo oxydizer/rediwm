@@ -133,8 +133,9 @@ opening or closing push their neighbours aside smoothly.
 Set **Minimum canvas zoom** in Settings → Desktop. At 60%, a 1920×1080 display
 fits a 3200×1800 canvas. Zoom to 100% to work at normal size. Rest the pointer
 on an outer screen edge to pan in that direction. Accent-colored chevrons follow
-the pointer until you leave the edge or reach the end. Holding the left mouse
-button lets you drag or select at the edge. In the Canvas section of Desktop
+the pointer as you pan. At the limit, a striped band in the theme accent fades
+out over 700 ms. With reduced motion, the band stays still until you leave
+the edge. Holding the left mouse button lets you drag or select there. In the Canvas section of Desktop
 settings, **Edge scroll speed** offers Slow, Normal (default), and Fast.
 Desktop zoom scales
 all windows together around the pointer, up to 100%, and doesn't change their

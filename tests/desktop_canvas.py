@@ -58,19 +58,24 @@ def run():
                         time.sleep(.2)
                         assert camera()["x"] == 0, "monitor seam panned"
 
-                # Count accent pixels independently of the cursor or wallpaper.
-                def chevrons():
+                def capture():
                     shot = tmp / "edge.png"
                     shot.unlink(missing_ok=True)
                     ipc.screenshot(output=right["name"], path=str(shot))
-                    scale = right["scale"]
-                    box = tuple(round(v * scale) for v in (edge - 47, middle - 23, edge - 2, middle + 23))
                     with Image.open(shot) as image:
-                        cropped = image.convert("RGB").crop(box)
-                        pixels = cropped.tobytes()
-                        return {i for i in range(0, len(pixels), 3) if pixels[i] > 130
-                                and pixels[i + 2] > 110 and pixels[i + 1] < pixels[i] / 2}
+                        return image.convert("RGB")
 
+                def crop(box):
+                    return capture().crop(tuple(round(v * right["scale"]) for v in box))
+
+                # Count accent pixels independently of the cursor or wallpaper.
+                def chevrons():
+                    pixels = crop((edge - 47, middle - 23, edge - 2, middle + 23)).tobytes()
+                    return {i for i in range(0, len(pixels), 3) if pixels[i] > 130
+                            and pixels[i + 2] > 110 and pixels[i + 1] < pixels[i] / 2}
+
+                def boundary():
+                    return crop((edge + 1 - 40, middle - 110, edge + 1, middle - 60)).getchannel("B")
                 clock = int(time.monotonic() * 1000)
                 def tick(dt):
                     nonlocal clock
@@ -101,11 +106,41 @@ def run():
                 stopped = camera()
                 tick(100)
                 assert camera() == stopped and not chevrons()
-                ipc.action("set_anim_time", {"ms": None})
-
+                # Hit the canvas limit on a known frame, then keep the pointer
+                # on the same edge. Moving along it must not restart the fade.
                 move(edge)
-                wait(lambda: abs(camera()["x"] - camera()["max_x"]) <= 1, "edge pan did not reach boundary")
-                wait(lambda: not chevrons(), "chevrons remained at boundary")
+                steps = round((stopped["max_x"] - stopped["x"]) / 26) + 1
+                for _ in range(steps):
+                    tick(50)
+                at_limit = camera()
+                assert abs(at_limit["x"] - at_limit["max_x"]) <= 1, at_limit
+                peak = boundary()
+                tick(350)
+                halfway = boundary()
+                move(edge, middle + 8)
+                tick(750)
+                background = boundary()
+                assert camera() == at_limit and not chevrons()
+
+                def brightness(image, inset):
+                    x = image.width - 1 - round(inset * right["scale"])
+                    return [image.getpixel((x, y)) - background.getpixel((x, y)) for y in range(image.height)]
+
+                # Strong rim, alternating diagonal ink, and a soft inner edge.
+                rim = brightness(peak, 0)
+                bands = brightness(peak, 5)
+                inner = brightness(peak, 21)
+                assert min(rim) > max(inner) + 30
+                assert max(bands) - min(bands) > 12
+                assert sum(rim) > sum(brightness(halfway, 0)) > 0
+                assert max(map(abs, brightness(peak, 31))) <= 2
+                move(edge - 3)
+                move(edge)
+                tick(20)
+                assert sum(brightness(boundary(), 0)) > 0, "re-entering a blocked edge gave no feedback"
+                move(edge // 2)
+                assert max(map(abs, brightness(boundary(), 0))) <= 2
+                ipc.action("set_anim_time", {"ms": None})
                 move(edge // 2, 0)
                 wait(lambda: camera()["y"] < -20, "top edge did not pan")
                 move(edge // 2, height - 1)
@@ -120,7 +155,7 @@ def run():
                 move(edge)
                 fitted = camera()
                 time.sleep(.2)
-                assert camera() == fitted and not chevrons(), (fitted, camera())
+                assert camera() == fitted, (fitted, camera())
                 move(edge // 2, output=left)
                 ipc.action("reset_camera")
                 wait(lambda: camera()["x"] == 0 and camera()["zoom_percent"] == 100, "reset did not settle")
@@ -197,8 +232,8 @@ def run():
                 wait(lambda: bounds_match(1) and camera()["zoom_percent"] == 100, "live floor change")
                 move(edge)
                 time.sleep(.2)
-                assert camera()["x"] == camera()["y"] == 0 and not chevrons()
-                print("PASS: canvas fit, edge arrows and scroll speeds, drag suppression, bounds, Settings and reload")
+                assert camera()["x"] == camera()["y"] == 0
+                print("PASS: canvas fit, edge arrows and scroll speeds, boundary hatch and fade, drag suppression, Settings and reload")
         finally:
             stop_process(process)
             log.close()
