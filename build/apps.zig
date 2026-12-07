@@ -172,6 +172,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         .use_lld = use_llvm,
     });
     disk_manager.root_module.addImport("app_kit", ctx.app_kit_mod);
+    disk_manager.root_module.addImport("platform", ctx.platform_mod);
     addVolumes(b, disk_manager.root_module);
     const disk_step = b.step("disk-manager", "Build the standalone Disk Manager");
     const disk_binary = b.addInstallArtifact(disk_manager, .{});

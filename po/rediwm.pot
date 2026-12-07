@@ -1922,6 +1922,10 @@ msgstr ""
 msgid "Could not delete. The file was kept."
 msgstr ""
 
+#: src/disk_manager/view.zig
+msgid "Could not eject the media"
+msgstr ""
+
 #: src/files/volumes.zig
 msgid "Could not eject {name}"
 msgstr ""
@@ -1960,6 +1964,10 @@ msgstr ""
 
 #: src/control_center/sections/zone_wallpaper.zig
 msgid "Could not load this wallpaper."
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Could not mount the filesystem"
 msgstr ""
 
 #: src/files/volumes.zig
@@ -2036,6 +2044,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_themes.zig
 msgid "Could not open the file chooser."
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Could not open the mount point in Files"
 msgstr ""
 
 #: src/capture/recording.zig
@@ -2126,12 +2138,20 @@ msgstr ""
 msgid "Could not read the connection settings."
 msgstr ""
 
+#: src/disk_manager/view.zig
+msgid "Could not safely remove the drive"
+msgstr ""
+
 #: src/control_center/sections/display_rendering.zig
 msgid "Could not save the rendering backend."
 msgstr ""
 
 #: src/capture/recording.zig
 msgid "Could not start the screen recorder."
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Could not unmount the filesystem"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
@@ -2218,8 +2238,16 @@ msgstr ""
 msgid "No physical disks found"
 msgstr ""
 
+#: src/disk_manager/view.zig
+msgid "Not authorized"
+msgstr ""
+
 #: src/control_center/sections/display_rendering.zig
 msgid "Not available on this system"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Open in Files"
 msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
@@ -2228,6 +2256,10 @@ msgstr ""
 
 #: src/server/session.zig
 msgid "OpenGL ES 2.0 is in use."
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Opening Files…"
 msgstr ""
 
 #: src/disk_manager/view.zig
@@ -2263,6 +2295,10 @@ msgid "Physical disks"
 msgstr ""
 
 #: src/disk_manager/view.zig
+msgid "Preparing drive for removal…"
+msgstr ""
+
+#: src/disk_manager/view.zig
 msgid "Reading disks…"
 msgstr ""
 
@@ -2284,6 +2320,10 @@ msgstr ""
 
 #: src/capture/recording.zig
 msgid "Recording saved"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Remove Drive"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -2318,6 +2358,22 @@ msgstr ""
 msgid "Stop recording"
 msgstr ""
 
+#: src/disk_manager/view.zig
+msgid "The drive is in use"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "The drive is no longer available"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "The filesystem is busy"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "The filesystem is no longer available"
+msgstr ""
+
 #: src/capture/recording.zig
 msgid "The screen recorder did not save a video."
 msgstr ""
@@ -2328,6 +2384,14 @@ msgstr ""
 
 #: src/disk_manager/view.zig
 msgid "UDisks2 is unavailable"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Unmount"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "Unmounting…"
 msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
@@ -10202,6 +10266,14 @@ msgid "{count}{more} item"
 msgid_plural "{count}{more} items"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/disk_manager/view.zig
+msgid "{device} is safe to unplug"
+msgstr ""
+
+#: src/disk_manager/view.zig
+msgid "{device} was ejected"
+msgstr ""
 
 #: src/transfers/popup_rows.zig
 msgid "{done} of {total} items"

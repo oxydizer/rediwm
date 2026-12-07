@@ -8,8 +8,35 @@ const view = @import("view.zig");
 const a = std.heap.c_allocator;
 
 pub const Section = enum { overview, disks, partitions };
-pub const Action = union(enum) { section: Section, inspect: *const model.Record, partitions_of: *const model.Record, back, previous, next, refresh };
+pub const Action = union(enum) {
+    section: Section,
+    inspect: *const model.Record,
+    partitions_of: *const model.Record,
+    operate: struct { record: *const model.Record, action: Operation },
+    back,
+    previous,
+    next,
+    refresh,
+};
 pub const Status = enum { loading, ready, unavailable };
+pub const Operation = enum {
+    mount,
+    unmount,
+    open_files,
+    eject,
+    power_off,
+
+    pub fn removesDrive(self: Operation) bool {
+        return self == .eject or self == .power_off;
+    }
+};
+pub const Request = struct {
+    object: [160]u8,
+    device: [64]u8,
+    action: Operation,
+    result: ?volumes.vol_result = null,
+    removal_observed: bool = false,
+};
 
 pub const App = struct {
     w: i32 = 1100,
@@ -29,6 +56,9 @@ pub const App = struct {
     monitor: ?*volumes.vol_monitor = null,
     inventory: ?model.Inventory = null,
     status: Status = .unavailable,
+    request: ?Request = null,
+    launcher: [:0]const u8,
+    files: [:0]const u8,
     section: Section = .overview,
     page: usize = 0,
     pages: usize = 1,
@@ -48,7 +78,8 @@ pub const App = struct {
     }
 
     pub fn refresh(self: *App) void {
-        if (self.status == .loading) return;
+        if (self.status == .loading or self.operationPending()) return;
+        self.request = null;
         if (self.monitor) |monitor| volumes.vol_stop(monitor);
         self.monitor = volumes.vol_start_inventory();
         self.status = if (self.monitor != null) .loading else .unavailable;
@@ -65,6 +96,12 @@ pub const App = struct {
         const monitor = self.monitor orelse return;
         if (fds.len == 0 or fds[0].revents & c.POLLIN == 0 or fds[0].fd != volumes.vol_wake_fd(monitor)) return;
         volumes.vol_clear_wake(monitor);
+        var result: volumes.vol_result = undefined;
+        if (volumes.vol_next_result(monitor, &result) != 0) {
+            if (self.request) |*request| request.result = result;
+            self.invalidate();
+        }
+        defer self.settleOperation();
         var records: [*c]model.Record = null;
         var count: usize = 0;
         var available: c_int = 0;
@@ -81,6 +118,71 @@ pub const App = struct {
         self.status = if (available != 0) .ready else .unavailable;
         if (self.filter[0] != 0 and inventory.find(model.text(&self.filter)) == null) self.filter[0] = 0;
         if (self.selected[0] != 0 and inventory.find(model.text(&self.selected)) == null) self.selected[0] = 0;
+    }
+
+    pub fn operationPending(self: *const App) bool {
+        return if (self.request) |request| request.result == null else false;
+    }
+    pub fn operationBusy(self: *const App) bool {
+        const request = self.request orelse return false;
+        const result = request.result orelse return true;
+        return result.ok != 0 and (request.action == .mount or request.action == .unmount);
+    }
+    fn settleOperation(self: *App) void {
+        const request = if (self.request) |*existing| existing else return;
+        const result = request.result orelse return;
+        if (result.ok == 0 or request.action == .open_files) return;
+        // The reply can arrive before the device or mount change is visible.
+        if (self.inventory) |inventory| {
+            if (inventory.find(model.text(&request.object))) |found| {
+                const current = if (request.action.removesDrive()) removeAction(found.record) else mountAction(found.record);
+                if (current == request.action) return;
+            }
+        }
+        if (request.action.removesDrive()) {
+            request.removal_observed = true;
+        } else {
+            self.request = null;
+        }
+        self.invalidate();
+    }
+    pub fn mountAction(record: *const model.Record) ?Operation {
+        if (record.hint_ignore != 0) return null;
+        return switch (record.mount_state) {
+            volumes.VOL_UNMOUNTED => .mount,
+            volumes.VOL_MOUNTED => .unmount,
+            else => null,
+        };
+    }
+    pub fn removeAction(record: *const model.Record) ?Operation {
+        if (record.hint_ignore != 0) return null;
+        return switch (record.remove_action) {
+            volumes.VOL_REMOVE_EJECT => .eject,
+            volumes.VOL_REMOVE_POWER_OFF => .power_off,
+            else => null,
+        };
+    }
+    pub fn openAvailable(record: *const model.Record) bool {
+        const path = model.text(&record.mount);
+        return record.mount_state == volumes.VOL_MOUNTED and std.fs.path.isAbsolute(path) and std.unicode.utf8ValidateSlice(path);
+    }
+    pub fn operationDisabled(self: *const App, record: *const model.Record) bool {
+        if (self.operationBusy()) return true;
+        const request = self.request orelse return false;
+        const result = request.result orelse return false;
+        return result.ok != 0 and request.action.removesDrive() and !request.removal_observed and
+            std.mem.eql(u8, model.text(&request.object), model.text(&record.object));
+    }
+    fn operate(self: *App, record: *const model.Record, action: Operation) void {
+        const monitor = self.monitor orelse return;
+        if (self.operationDisabled(record)) return;
+        self.request = .{ .object = record.object, .device = record.device, .action = action };
+        switch (action) {
+            .mount => volumes.vol_mount(monitor, &record.object),
+            .unmount => volumes.vol_unmount(monitor, &record.object),
+            .open_files => volumes.vol_open_files(monitor, &record.object, self.launcher, self.files),
+            .eject, .power_off => volumes.vol_remove_drive(monitor, record),
+        }
     }
 
     pub fn getTitle(_: *App) [*:0]const u8 {
@@ -131,6 +233,7 @@ pub const App = struct {
                 self.filter = record.object;
             },
             .inspect => |record| self.selected = record.object,
+            .operate => |operation| self.operate(operation.record, operation.action),
             .back => self.selected[0] = 0,
             .previous => self.page -|= 1,
             .next => self.page = @min(self.page + 1, self.pages - 1),

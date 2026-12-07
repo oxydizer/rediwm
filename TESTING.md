@@ -146,7 +146,7 @@ and rendering with blur disabled. `python3 tests/night_light.py` uses wlsunset
 or gammastep when installed to test gamma ownership, rejection and restoration
 against simulated per-output gamma tables.
 
-Run `python3 tests/disk_manager.py` for drive discovery, partition selection, hot removal and refresh against a private UDisks2 service. Repeat with `REDIWM_TEST_SCALE=1.5`.
+Run `python3 tests/disk_manager.py` for drive discovery, partition selection, mount, unmount, Open in Files, safe drive removal, optical eject, busy-device feedback, hot removal and refresh against a private UDisks2 service. Repeat with `REDIWM_TEST_SCALE=1.5`.
 
 App checks include [calculator](tests/calculator.py), [RediTerm](tests/terminal.py)
 (its Bash and zsh integration alone, no compositor:

@@ -36,9 +36,18 @@ struct vol_monitor {
     GQueue results;
 };
 
+typedef enum { MOUNT, UNMOUNT, REMOVE_DRIVE, OPEN_FILES } command_kind;
+
 typedef struct {
     vol_monitor *m;
-    int unmount;
+    command_kind kind;
+    vol_remove_action removal;
+    char expected_drive[sizeof(((vol_record *)0)->drive)];
+    uint64_t time_detected, time_media_detected;
+    GDBusProxy *drive;
+    GPtrArray *filesystems;
+    guint next_filesystem;
+    char *launcher, *files;
     char object[sizeof(((vol_record *)0)->object)];
 } command;
 
@@ -148,6 +157,15 @@ static void fill_health(GDBusObject *drive, vol_record *record)
     g_clear_object(&nvme);
 }
 
+static vol_remove_action drive_removal(GDBusProxy *drive)
+{
+    gboolean power_off = flag_property(drive, "CanPowerOff");
+    gboolean eject = flag_property(drive, "Ejectable") && flag_property(drive, "MediaAvailable");
+    if (eject && (!power_off || flag_property(drive, "Optical")))
+        return VOL_REMOVE_EJECT;
+    return power_off ? VOL_REMOVE_POWER_OFF : VOL_REMOVE_NONE;
+}
+
 static void fill_drive(vol_monitor *m, const char *drive_path, vol_record *r)
 {
     if (!drive_path[0] || strcmp(drive_path, "/") == 0)
@@ -162,6 +180,10 @@ static void fill_drive(vol_monitor *m, const char *drive_path, vol_record *r)
     r->optical = flag_property(proxy, "Optical");
     if (m->inventory && !r->partition && proxy) {
         r->physical = 1;
+        copy_path(r->drive, sizeof r->drive, drive_path);
+        r->time_detected = uint64_property(proxy, "TimeDetected");
+        r->time_media_detected = uint64_property(proxy, "TimeMediaDetected");
+        r->remove_action = drive_removal(proxy);
         text_property(proxy, "Model", r->model, sizeof r->model, 0);
         fill_health(drive, r);
     }
@@ -209,6 +231,8 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
         if (mounts && g_variant_is_of_type(mounts, G_VARIANT_TYPE("aay"))) {
             gsize n = 0;
             const gchar **list = g_variant_get_bytestring_array(mounts, &n);
+            if (m->inventory)
+                r->mount_state = n ? VOL_MOUNTED : VOL_UNMOUNTED;
             if (n > 0)
                 copy_path(r->mount, sizeof r->mount, list[0]);
             if (m->inventory && (r->physical || r->partition) && n > 0) {
@@ -332,9 +356,7 @@ static void on_properties(GDBusObjectManagerClient *manager, GDBusObjectProxy *o
 
 static void push_result(vol_monitor *m, const vol_result *result)
 {
-    vol_result *copy = malloc(sizeof *copy);
-    if (!copy)
-        return;
+    vol_result *copy = g_new(vol_result, 1);
     *copy = *result;
     g_mutex_lock(&m->lock);
     g_queue_push_tail(&m->results, copy);
@@ -342,58 +364,195 @@ static void push_result(vol_monitor *m, const vol_result *result)
     g_mutex_unlock(&m->lock);
 }
 
+static void complete(command *cmd, gboolean ok, const char *path, const char *code)
+{
+    vol_result result;
+    memset(&result, 0, sizeof result);
+    result.unmount = cmd->kind == UNMOUNT;
+    result.ok = ok;
+    copy_path(result.object, sizeof result.object, cmd->object);
+    copy_path(result.path, sizeof result.path, path);
+    copy_text(result.code, sizeof result.code, code);
+    push_result(cmd->m, &result);
+    g_clear_object(&cmd->drive);
+    g_clear_pointer(&cmd->filesystems, g_ptr_array_unref);
+    g_free(cmd->launcher);
+    g_free(cmd->files);
+    g_free(cmd);
+}
+
+static GDBusProxy *lookup(vol_monitor *m, const char *path, const char *interface)
+{
+    GDBusObject *object = m->manager ? g_dbus_object_manager_get_object(m->manager, path) : NULL;
+    if (!object)
+        return NULL;
+    GDBusProxy *proxy = interface_of(object, interface);
+    g_object_unref(object);
+    return proxy;
+}
+
+static void call(GDBusProxy *proxy, const char *method, GAsyncReadyCallback callback, command *cmd)
+{
+    GVariantBuilder options;
+    g_variant_builder_init(&options, G_VARIANT_TYPE("a{sv}"));
+    g_dbus_proxy_call(proxy, method, g_variant_new("(a{sv})", &options),
+                      G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION, CALL_TIMEOUT_MS, NULL, callback, cmd);
+}
+
+static void finish_removal_step(GObject *source, GAsyncResult *res, gpointer data);
+
+static void remove_next(command *cmd)
+{
+    GDBusProxy *current = lookup(cmd->m, g_dbus_proxy_get_object_path(cmd->drive), UD_DRIVE);
+    gboolean same_drive = current == cmd->drive &&
+        uint64_property(current, "TimeDetected") == cmd->time_detected &&
+        uint64_property(current, "TimeMediaDetected") == cmd->time_media_detected;
+    g_clear_object(&current);
+    if (!same_drive) {
+        complete(cmd, FALSE, NULL, "rediwm.Error.Gone");
+        return;
+    }
+    while (cmd->next_filesystem < cmd->filesystems->len) {
+        GDBusProxy *filesystem = cmd->filesystems->pdata[cmd->next_filesystem++];
+        current = lookup(cmd->m, g_dbus_proxy_get_object_path(filesystem), UD_FILESYSTEM);
+        gboolean same_filesystem = current == filesystem;
+        g_clear_object(&current);
+        if (!same_filesystem)
+            continue;
+        call(filesystem, "Unmount", finish_removal_step, cmd);
+        return;
+    }
+    call(cmd->drive, cmd->removal == VOL_REMOVE_EJECT ? "Eject" : "PowerOff", finish_removal_step, cmd);
+}
+
+static void finish_removal_step(GObject *source, GAsyncResult *res, gpointer data)
+{
+    command *cmd = data;
+    GError *error = NULL;
+    GVariant *reply = g_dbus_proxy_call_finish(G_DBUS_PROXY(source), res, &error);
+    if (reply) {
+        g_variant_unref(reply);
+        if (source == G_OBJECT(cmd->drive))
+            complete(cmd, TRUE, NULL, NULL);
+        else
+            remove_next(cmd);
+        return;
+    }
+    char *name = g_dbus_error_get_remote_error(error);
+    if (source != G_OBJECT(cmd->drive) && g_strcmp0(name, UD_NAME ".Error.NotMounted") == 0)
+        remove_next(cmd); /* Another client already unmounted it. */
+    else
+        complete(cmd, FALSE, NULL, name);
+    g_free(name);
+    g_error_free(error);
+}
+
+static void start_removal(command *cmd)
+{
+    GDBusProxy *block = lookup(cmd->m, cmd->object, UD_BLOCK);
+    char drive[160] = "";
+    text_property(block, "Drive", drive, sizeof drive, 1);
+    gboolean ignored = flag_property(block, "HintIgnore");
+    g_clear_object(&block);
+    if (drive[0] && strcmp(drive, cmd->expected_drive) == 0 && !ignored)
+        cmd->drive = lookup(cmd->m, drive, UD_DRIVE);
+    if (!cmd->drive) {
+        complete(cmd, FALSE, NULL, "rediwm.Error.Gone");
+        return;
+    }
+    if (drive_removal(cmd->drive) != cmd->removal) {
+        complete(cmd, FALSE, NULL, "rediwm.Error.NotSupported");
+        return;
+    }
+
+    cmd->filesystems = g_ptr_array_new_with_free_func(g_object_unref);
+    GList *objects = g_dbus_object_manager_get_objects(cmd->m->manager);
+    for (GList *item = objects; item; item = item->next) {
+        GDBusObject *object = item->data;
+        GDBusProxy *filesystem = interface_of(object, UD_FILESYSTEM);
+        if (!filesystem)
+            continue;
+        GVariant *mounts = property(filesystem, "MountPoints");
+        if (mounts && g_variant_is_of_type(mounts, G_VARIANT_TYPE("aay")) && g_variant_n_children(mounts) > 0) {
+            block = interface_of(object, UD_BLOCK);
+            char parent[sizeof drive] = "";
+            text_property(block, "Drive", parent, sizeof parent, 1);
+            g_clear_object(&block);
+            if (strcmp(parent, drive) == 0)
+                g_ptr_array_add(cmd->filesystems, g_object_ref(filesystem));
+        }
+        g_clear_pointer(&mounts, g_variant_unref);
+        g_object_unref(filesystem);
+    }
+    g_list_free_full(objects, g_object_unref);
+    remove_next(cmd);
+}
+
+static void finish_open(GObject *source, GAsyncResult *res, gpointer data)
+{
+    gboolean ok = g_subprocess_wait_check_finish(G_SUBPROCESS(source), res, NULL);
+    complete(data, ok, NULL, NULL);
+}
+
+static void open_files(command *cmd, GDBusProxy *filesystem)
+{
+    GVariant *mounts = property(filesystem, "MountPoints");
+    GSubprocess *child = NULL;
+    if (mounts && g_variant_is_of_type(mounts, G_VARIANT_TYPE("aay")) && g_variant_n_children(mounts) > 0) {
+        GVariant *first = g_variant_get_child_value(mounts, 0);
+        const char *path = g_variant_get_bytestring(first);
+        /* IPC encodes argv as JSON strings. Do not pass a lossy display path. */
+        if (g_path_is_absolute(path) && g_utf8_validate(path, -1, NULL)) {
+            const char *argv[] = { cmd->launcher, "action", "spawn", "--", cmd->files, path, NULL };
+            child = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDOUT_SILENCE, NULL);
+        }
+        g_variant_unref(first);
+    }
+    g_clear_pointer(&mounts, g_variant_unref);
+    if (!child) {
+        complete(cmd, FALSE, NULL, NULL);
+        return;
+    }
+    g_subprocess_wait_check_async(child, NULL, finish_open, cmd);
+    g_object_unref(child);
+}
+
 static void finish_command(GObject *source, GAsyncResult *res, gpointer data)
 {
     command *cmd = data;
     GError *error = NULL;
     GVariant *reply = g_dbus_proxy_call_finish(G_DBUS_PROXY(source), res, &error);
-    vol_result result;
-    memset(&result, 0, sizeof result);
-    result.unmount = cmd->unmount;
-    copy_path(result.object, sizeof result.object, cmd->object);
     if (reply) {
-        result.ok = 1;
-        if (!cmd->unmount && g_variant_is_of_type(reply, G_VARIANT_TYPE("(s)"))) {
-            const char *path = NULL;
+        const char *path = NULL;
+        if (cmd->kind == MOUNT && g_variant_is_of_type(reply, G_VARIANT_TYPE("(s)")))
             g_variant_get(reply, "(&s)", &path);
-            copy_path(result.path, sizeof result.path, path);
-        }
+        complete(cmd, TRUE, path, NULL);
         g_variant_unref(reply);
     } else {
         char *name = g_dbus_error_get_remote_error(error);
-        copy_text(result.code, sizeof result.code, name);
+        complete(cmd, FALSE, NULL, name);
         g_free(name);
         g_error_free(error);
     }
-    push_result(cmd->m, &result);
-    free(cmd);
 }
 
 static gboolean run_command(gpointer data)
 {
     command *cmd = data;
-    vol_monitor *m = cmd->m;
-    GDBusProxy *filesystem = NULL;
-    GDBusObject *object = m->manager ? g_dbus_object_manager_get_object(m->manager, cmd->object) : NULL;
-    if (object) {
-        filesystem = interface_of(object, UD_FILESYSTEM);
-        g_object_unref(object);
-    }
-    if (!filesystem) {
-        vol_result result;
-        memset(&result, 0, sizeof result);
-        result.unmount = cmd->unmount;
-        copy_path(result.object, sizeof result.object, cmd->object);
-        copy_text(result.code, sizeof result.code, "rediwm.Error.Gone");
-        push_result(m, &result);
-        free(cmd);
+    if (cmd->kind == REMOVE_DRIVE) {
+        start_removal(cmd);
         return G_SOURCE_REMOVE;
     }
-    GVariantBuilder options;
-    g_variant_builder_init(&options, G_VARIANT_TYPE("a{sv}"));
-    g_dbus_proxy_call(filesystem, cmd->unmount ? "Unmount" : "Mount", g_variant_new("(a{sv})", &options),
-                      G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION, CALL_TIMEOUT_MS, NULL, finish_command, cmd);
-    g_object_unref(filesystem); /* The call holds its own reference. */
+    GDBusProxy *filesystem = lookup(cmd->m, cmd->object, UD_FILESYSTEM);
+    if (!filesystem) {
+        complete(cmd, FALSE, NULL, "rediwm.Error.Gone");
+        return G_SOURCE_REMOVE;
+    }
+    if (cmd->kind == OPEN_FILES)
+        open_files(cmd, filesystem);
+    else
+        call(filesystem, cmd->kind == UNMOUNT ? "Unmount" : "Mount", finish_command, cmd);
+    g_object_unref(filesystem);
     return G_SOURCE_REMOVE;
 }
 
@@ -432,7 +591,7 @@ static gpointer monitor_thread(gpointer data)
     g_main_context_unref(m->context);
     free(m->records);
     for (gpointer item; (item = g_queue_pop_head(&m->results));)
-        free(item);
+        g_free(item);
     g_mutex_clear(&m->lock);
     close(m->wake_fd);
     free(m);
@@ -513,25 +672,41 @@ int vol_take(vol_monitor *m, vol_record **out, size_t *count, int *available)
     return changed;
 }
 
-static void submit(vol_monitor *m, const char *object, int unmount)
+static command *new_command(vol_monitor *m, const char *object, command_kind kind)
 {
-    command *cmd = calloc(1, sizeof *cmd);
-    if (!cmd)
-        return;
+    command *cmd = g_new0(command, 1);
     cmd->m = m;
-    cmd->unmount = unmount;
+    cmd->kind = kind;
     copy_path(cmd->object, sizeof cmd->object, object);
-    g_main_context_invoke(m->context, run_command, cmd);
+    return cmd;
 }
 
 void vol_mount(vol_monitor *m, const char *object)
 {
-    submit(m, object, 0);
+    g_main_context_invoke(m->context, run_command, new_command(m, object, MOUNT));
 }
 
 void vol_unmount(vol_monitor *m, const char *object)
 {
-    submit(m, object, 1);
+    g_main_context_invoke(m->context, run_command, new_command(m, object, UNMOUNT));
+}
+
+void vol_remove_drive(vol_monitor *m, const vol_record *record)
+{
+    command *cmd = new_command(m, record->object, REMOVE_DRIVE);
+    cmd->removal = record->remove_action;
+    copy_path(cmd->expected_drive, sizeof cmd->expected_drive, record->drive);
+    cmd->time_detected = record->time_detected;
+    cmd->time_media_detected = record->time_media_detected;
+    g_main_context_invoke(m->context, run_command, cmd);
+}
+
+void vol_open_files(vol_monitor *m, const char *object, const char *launcher, const char *files)
+{
+    command *cmd = new_command(m, object, OPEN_FILES);
+    cmd->launcher = g_strdup(launcher);
+    cmd->files = g_strdup(files);
+    g_main_context_invoke(m->context, run_command, cmd);
 }
 
 int vol_next_result(vol_monitor *m, vol_result *out)
@@ -542,7 +717,7 @@ int vol_next_result(vol_monitor *m, vol_result *out)
     if (!next)
         return 0;
     *out = *next;
-    free(next);
+    g_free(next);
     return 1;
 }
 

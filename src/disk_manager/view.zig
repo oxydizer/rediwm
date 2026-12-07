@@ -196,11 +196,70 @@ const Layout = struct {
         try self.label(box(bounds.x, bounds.y + 20, bounds.w, 23), value, ui.cairo.textSize(), true);
     }
 
+    fn operationStatus(self: *Layout, request: host.Request, y: f32) !void {
+        const message = if (request.result) |result| blk: {
+            if (result.ok == 0) break :blk operationError(request.action, text(&result.code));
+            break :blk switch (request.action) {
+                .eject => try kit.i18n.allocPrint(self.a, tr("{device} was ejected"), .{ .device = text(&request.device) }),
+                .power_off => try kit.i18n.allocPrint(self.a, tr("{device} is safe to unplug"), .{ .device = text(&request.device) }),
+                else => return,
+            };
+        } else switch (request.action) {
+            .mount => tr("Mounting…"),
+            .unmount => tr("Unmounting…"),
+            .open_files => tr("Opening Files…"),
+            .eject => tr("Ejecting…"),
+            .power_off => tr("Preparing drive for removal…"),
+        };
+        try self.label(box(self.x, y, self.w, 26), message, ui.cairo.statusSize(), false);
+    }
+
+    fn detailButtons(self: *Layout, disk: model.Disk, record: *const Record) !void {
+        const back_w: f32 = 92;
+        const gap: f32 = 8;
+        try self.button(box(self.x, 67, back_w, 32), .{ .leading_icon = .chevron_left, .label = tr("Back"), .variant = .ghost }, .back);
+        const actions = [_]?host.Operation{
+            host.App.mountAction(record),
+            if (host.App.openAvailable(record)) .open_files else null,
+            host.App.removeAction(record),
+        };
+        const show_partitions = record.partition == 0 and disk.partitions.len != 0;
+        var count: f32 = if (show_partitions) 1 else 0;
+        for (actions) |action| if (action != null) {
+            count += 1;
+        };
+        if (count == 0) return;
+        const width = @min(150, (self.w - back_w) / count - gap);
+        var x = self.x + self.w;
+        for (actions) |maybe_action| {
+            const action = maybe_action orelse continue;
+            x -= width;
+            try self.button(box(x, 67, width, 32), .{
+                .label = switch (action) {
+                    .mount => tr("Mount"),
+                    .unmount => tr("Unmount"),
+                    .open_files => tr("Open in Files"),
+                    .eject => tr("Eject"),
+                    .power_off => tr("Remove Drive"),
+                },
+                .state = if (self.app.operationDisabled(record)) .disabled else .idle,
+            }, .{ .operate = .{ .record = record, .action = action } });
+            x -= gap;
+        }
+        if (show_partitions) {
+            try self.button(box(x - width, 67, width, 32), .{
+                .leading_icon = if (width >= 125) .layers else null,
+                .label = tr("Partitions"),
+            }, .{ .partitions_of = record });
+        }
+    }
+
     fn details(self: *Layout, disk: model.Disk, record: *const Record) !void {
         const part = record.partition != 0;
-        try self.button(box(self.x, 67, 92, 32), .{ .leading_icon = .chevron_left, .label = tr("Back"), .variant = .ghost }, .back);
+        try self.detailButtons(disk, record);
         const y: f32 = 113;
-        try self.rect(box(self.x, y, self.w, 256), ui.theme.global.app_item, 8, 1);
+        const height: f32 = 256;
+        try self.rect(box(self.x, y, self.w, height), ui.theme.global.app_item, 8, 1);
         const x = self.x + 16;
         const col = (self.w - 40) / 2;
         try self.icon(box(x, y + 14, 36, 36), if (part) .layers else .drive);
@@ -216,7 +275,10 @@ const Layout = struct {
             try self.field(box(x + col, y + 204, col, 44), tr("Filesystem used"), if (record.usage_known != 0) try self.size(record.used_bytes) else "—");
         } else {
             try self.field(box(x + col, y + 204, col, 44), tr("Drive health"), try self.fmt("{s}   ·   {s}", .{ health(record), try self.temp(record) }));
-            if (disk.partitions.len != 0) try self.button(box(self.x + self.w - 150, 67, 150, 32), .{ .leading_icon = .layers, .label = tr("Partitions") }, .{ .partitions_of = record });
+        }
+        if (self.app.request) |request| {
+            if (!request.action.removesDrive() and std.mem.eql(u8, text(&request.object), text(&record.object)))
+                try self.operationStatus(request, y + height + 1);
         }
     }
 
@@ -265,6 +327,22 @@ const Layout = struct {
     }
 };
 
+fn operationError(action: host.Operation, code: []const u8) []const u8 {
+    if (std.mem.endsWith(u8, code, ".DeviceBusy"))
+        return if (action.removesDrive()) tr("The drive is in use") else tr("The filesystem is busy");
+    if (std.mem.endsWith(u8, code, ".NotAuthorizedDismissed") or std.mem.endsWith(u8, code, ".Cancelled")) return tr("Cancelled");
+    if (std.mem.indexOf(u8, code, ".NotAuthorized") != null) return tr("Not authorized");
+    if (std.mem.endsWith(u8, code, ".Gone"))
+        return if (action.removesDrive()) tr("The drive is no longer available") else tr("The filesystem is no longer available");
+    return switch (action) {
+        .mount => tr("Could not mount the filesystem"),
+        .unmount => tr("Could not unmount the filesystem"),
+        .open_files => tr("Could not open the mount point in Files"),
+        .eject => tr("Could not eject the media"),
+        .power_off => tr("Could not safely remove the drive"),
+    };
+}
+
 pub fn build(app: *host.App) !void {
     const width = real(app.w);
     const sidebar: f32 = if (width < 800) 58 else 166;
@@ -278,7 +356,17 @@ pub fn build(app: *host.App) !void {
         try layout.fmt("{s}   ·   {s}", .{ title, device(filtered.?.record) })
     else
         title, ui.cairo.textSize() * 1.6, true);
-    try layout.button(box(width - 121, 16, 105, 34), .{ .label = tr("Refresh"), .leading_icon = .refresh }, .refresh);
+    try layout.button(box(width - 121, 16, 105, 34), .{
+        .label = tr("Refresh"),
+        .leading_icon = .refresh,
+        .state = if (app.operationPending()) .disabled else .idle,
+    }, .refresh);
+    if (app.request) |request| {
+        if (request.action.removesDrive()) {
+            layout.h -= 30;
+            try layout.operationStatus(request, layout.h);
+        }
+    }
     if (app.status != .ready) {
         try layout.label(box(x, 76, layout.w, 42), if (app.status == .loading) tr("Reading disks…") else tr("UDisks2 is unavailable"), ui.cairo.textSize(), false);
     } else if (found) |item| {
@@ -287,7 +375,7 @@ pub fn build(app: *host.App) !void {
         try layout.content(inventory);
     }
     app.root.computed_width = width;
-    app.root.computed_height = layout.h;
+    app.root.computed_height = real(app.h);
     app.root.children = layout.nodes.items;
     app.root.linkParents();
     app.actions = layout.actions.items;
