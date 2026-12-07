@@ -33,6 +33,15 @@ pub const ClickRun = struct {
         self.last = null;
     }
 
+    /// Call during an armed drag, not on ordinary button release.
+    /// Once the pointer leaves the press slop, the next click starts fresh.
+    pub fn dragMotion(self: *ClickRun, x: f64, y: f64, slop: f64) bool {
+        const last = self.last orelse return false;
+        if (@abs(x - last.x) <= slop and @abs(y - last.y) <= slop) return false;
+        self.reset();
+        return true;
+    }
+
     pub fn press(self: *ClickRun, now: i64, x: f64, y: f64, shift: bool, max_ms: i64, slop: f64) u8 {
         if (shift) {
             self.reset();
@@ -159,4 +168,39 @@ test "press decisions separate insertion and character hits" {
     const shifted = decide("é", .standard, 3, 1, 0, true);
     try std.testing.expect(shifted.caret.extend);
     try std.testing.expectEqual(@as(usize, 0), shifted.caret.offset);
+}
+
+test "click threshold boundaries and clock reversal" {
+    var run: ClickRun = .{};
+    try std.testing.expectEqual(@as(u8, 1), run.press(0, 0, 0, false, multi_click_ms, multi_click_slop));
+    try std.testing.expectEqual(@as(u8, 2), run.press(400, 4, -4, false, multi_click_ms, multi_click_slop));
+    try std.testing.expectEqual(@as(u8, 1), run.press(801, 4, -4, false, multi_click_ms, multi_click_slop));
+    try std.testing.expectEqual(@as(u8, 1), run.press(800, 4, -4, false, multi_click_ms, multi_click_slop));
+}
+
+test "drag interruption and independent fields" {
+    var a: ClickRun = .{};
+    var b: ClickRun = .{};
+    _ = a.press(0, 0, 0, false, multi_click_ms, multi_click_slop);
+    try std.testing.expect(!a.dragMotion(4, 4, multi_click_slop));
+    try std.testing.expectEqual(@as(u8, 1), b.press(50, 0, 0, false, multi_click_ms, multi_click_slop));
+    try std.testing.expect(a.dragMotion(4.1, 0, multi_click_slop));
+    try std.testing.expectEqual(@as(u8, 1), a.press(100, 0, 0, false, multi_click_ms, multi_click_slop));
+    try std.testing.expectEqual(@as(u8, 2), b.press(100, 0, 0, false, multi_click_ms, multi_click_slop));
+    b.reset();
+    try std.testing.expectEqual(@as(u8, 1), b.press(150, 0, 0, false, multi_click_ms, multi_click_slop));
+}
+
+test "all modes return bounded UTF-8 ranges" {
+    const names = [_][]const u8{ "", "雪.été", "a.🦊", ".config.json", "archive.TAR.GZ", "a b", "name." };
+    for (names) |name| {
+        for (0..name.len + 2) |hit| {
+            for ([_]Mode{ .standard, .filename, .whole_name }) |mode| {
+                const range = doubleRange(name, hit, mode);
+                try std.testing.expect(range.start <= range.end and range.end <= name.len);
+                try std.testing.expectEqual(range.start, boundary(name, range.start));
+                try std.testing.expectEqual(range.end, boundary(name, range.end));
+            }
+        }
+    }
 }
