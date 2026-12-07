@@ -1,0 +1,100 @@
+"""Run identical QA driver against a disposable clean Git worktree.
+
+Linux only. No mounts, no privileged operations. Run from the QA checkout.
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+from shared_filesystem_a11 import Fixture, assess
+from shared_filesystem_verdict import Verdict
+
+DRIVER = Path(__file__).with_name("shared_filesystem_a11_driver.zig")
+STEP = """
+    const qa_a11 = b.addTest(.{
+        .root_module = files_tests.root_module,
+        .filters = &.{"QA A11 independent recursive cross-device driver"},
+    });
+    const run_qa_a11 = b.addSystemCommand(&.{"env"});
+    run_qa_a11.addArtifactArg(qa_a11);
+    run_qa_a11.has_side_effects = true;
+    b.step("test-qa-a11", "Independent A11 driver").dependOn(&run_qa_a11.step);
+"""
+ANCHOR = '    const run_files_tests = b.addSystemCommand(&.{"env"});'
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+
+
+def run_case(worktree, source_parent, destination_parent, action, optimize, identical=False):
+    with tempfile.TemporaryDirectory(prefix="qa-a11-", dir=source_parent) as source, \
+         tempfile.TemporaryDirectory(prefix="qa-a11-", dir=destination_parent) as destination:
+        try:
+            fixture = Fixture(source, destination, identical=identical, absent=action == "absent")
+        except OSError as exc:
+            print("INCONCLUSIVE fixture:", exc)
+            return Verdict.INCONCLUSIVE
+        env = dict(os.environ, REDIWM_QA_A11_SOURCE=source,
+                   REDIWM_QA_A11_DESTINATION=destination, REDIWM_QA_A11_ACTION=action)
+        try:
+            result = subprocess.run(["zig", "build", "test-qa-a11", "-Doptimize=" + optimize],
+                                    cwd=worktree, env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, timeout=600)
+        except subprocess.TimeoutExpired:
+            print("INCONCLUSIVE timeout; no quiescence established")
+            return Verdict.INCONCLUSIVE
+        print(result.stdout)
+        terminal = re.findall(r"QA_A11 terminal=(\w+) conflict=(true|false)", result.stdout)
+        retired = result.stdout.count("QA_A11 retired=1") == 1
+        if result.returncode or len(terminal) != 1 or not retired:
+            return Verdict.INCONCLUSIVE
+        state, conflict = terminal[0]
+        report = {"completed": "completed", "cancelled": "cancelled",
+                  "completed_with_errors": "skipped" if action == "skip" else "failed",
+                  "failed": "failed"}.get(state)
+        after = fixture.snapshot()
+        verdict = assess(fixture.before, after, action=action, report=report,
+                         retired=True, terminal=True, quiescent=True,
+                         conflict_seen=conflict == "true", identical=identical,
+                         absent=action == "absent")
+        print(action, "identical=" + str(identical), optimize, verdict.value)
+        return verdict
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("revision")
+    parser.add_argument("--source-parent", default="/tmp")
+    parser.add_argument("--destination-parent", default="/dev/shm")
+    parser.add_argument("--optimize", choices=["Debug", "ReleaseSafe"], default="Debug")
+    args = parser.parse_args()
+    root = Path(git(Path(__file__).parent, "rev-parse", "--show-toplevel"))
+    revision = git(root, "rev-parse", "--verify", args.revision + "^{commit}")
+    print("revision:", revision)
+    with tempfile.TemporaryDirectory(prefix="qa-a11-build-") as scratch:
+        worktree = Path(scratch) / "checkout"
+        git(root, "worktree", "add", "--detach", str(worktree), revision)
+        try:
+            build = worktree / "build/tests.zig"
+            content = build.read_text()
+            if content.count(ANCHOR) != 1:
+                raise RuntimeError("unsupported Files test build layout")
+            build.write_text(content.replace(ANCHOR, STEP + ANCHOR))
+            test = worktree / "src/files/io_operation_executor_tests.zig"
+            with test.open("a") as output:
+                output.write("\n" + DRIVER.read_text())
+            results = [run_case(worktree, args.source_parent, args.destination_parent,
+                                action, args.optimize, identical)
+                       for action, identical in [("skip", False), ("cancel", False),
+                           ("replace", False), ("absent", False), ("skip", True), ("copy", False)]]
+        finally:
+            git(root, "worktree", "remove", "--force", str(worktree))
+    return 1 if Verdict.FAIL in results else 2 if Verdict.INCONCLUSIVE in results else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
