@@ -393,6 +393,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     test_pdf_step.dependOn(&run_pdf_tests.step);
 
     const files_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/files_tests.zig"), .target = target, .optimize = optimize, .link_libc = true }) });
+    files_tests.root_module.addCSourceFile(.{ .file = b.path("src/files/io_bench_usage.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     files_tests.root_module.linkSystemLibrary("xkbcommon", .{});
     files_tests.root_module.linkSystemLibrary("gio-2.0", .{});
     inline for (.{ "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files_tests.root_module.linkSystemLibrary(lib, .{});
