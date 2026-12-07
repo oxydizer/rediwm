@@ -99,7 +99,7 @@ pub const Lifecycle = struct {
 
     fn onFallback(fd: c_int, _: wl.EventMask, self: *Lifecycle) c_int {
         var expirations: u64 = 0;
-        if (c.read(fd, &expirations, @sizeOf(u64)) != @sizeOf(u64)) return 0;
+        if (c.read(fd, std.mem.asBytes(&expirations), @sizeOf(u64)) != @sizeOf(u64)) return 0;
         return onTimer(self);
     }
 
