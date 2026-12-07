@@ -47,7 +47,7 @@ pub const Player = struct {
     }
 
     pub fn eligible(self: *const Player, action: selection.Action) bool {
-        return selection.Player{
+        const player: selection.Player = .{
             .token = self.token,
             .playback = self.playback,
             .can_control = self.can_control,
@@ -55,7 +55,8 @@ pub const Player = struct {
             .can_pause = self.can_pause,
             .can_next = self.can_next,
             .can_previous = self.can_previous,
-        }.eligible(action);
+        };
+        return player.eligible(action);
     }
 
     /// Only the track captured for this presentation can authorize a seek.
