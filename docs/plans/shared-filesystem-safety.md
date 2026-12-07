@@ -1112,3 +1112,24 @@ io_transfer_plan.prepare:59–205 optionally realpath-resolves destination then 
 | Durable effect evidence | object and directory sync candidates | object and directory sync candidates | Backend-specific ordering and failure evidence pending |
 
 FreeBSD probe 6756e8c5 provides read-only observations for selected rows, not mutation, containment or notification delivery qualification. Native documentation and independent tests must establish guarantees separately. Resource measurements remain outstanding; no numeric cap selected from this table.
+
+
+### Native documentation evidence — acquisition and notification
+
+Reviewed Linux openat2(2), FreeBSD 13.4 and 14.4 open(2), and FreeBSD 14.4 kqueue(2) manual pages on 2026-12-07. Documentation evidence is not runtime qualification.
+
+- Linux: https://man7.org/linux/man-pages/man2/openat2.2.html — BENEATH constrains lookup relative to dirfd; NO_XDEV excludes mount traversal including bind mounts. Explicitly request NO_MAGICLINKS rather than relying on incidental BENEATH behavior. EAGAIN on uncertain containment permits bounded retry with the same security policy; EXDEV can indicate containment violation or mount crossing, not necessarily a transfer requiring copy fallback. Preserve operation-specific error context.
+- FreeBSD: https://man.freebsd.org/cgi/man.cgi?manpath=FreeBSD+13.4-RELEASE&query=open&sektion=2 and https://man.freebsd.org/cgi/man.cgi?manpath=FreeBSD+14.4-RELEASE+and+Ports&query=open&sektion=2 — O_RESOLVE_BENEATH constrains relative lookup; ENOTCAPABLE denotes escape. O_PATH and O_EMPTY_PATH are documented candidates for descriptor acquisition and conversion. O_SEARCH changes when directory search permission is checked; do not select it implicitly. Final-component O_NOFOLLOW is not a whole-path restriction; FreeBSD documents EMLINK for ordinary final symlink rejection. Exact O_PATH combination semantics and backend support require native verification.
+- FreeBSD: https://man.freebsd.org/cgi/man.cgi?manpath=FreeBSD+14.4-RELEASE+and+Ports&query=kqueue&sektion=2 — EVFILT_VNODE identifies a descriptor and reports requested vnode event classes. This supports descriptor association as a candidate, not complete descendant coverage, ordered mutation history or a gap-free baseline.
+
+Do not infer FreeBSD mount exclusion from BENEATH, or continued namespace authority from either platform's successful lookup. Do not interpret an unsupported flag as permission to retry without it. Documented availability is release-specific; runtime backend and evidence lifetime remain separate capability fields. Remaining native documentation: statx mount identifiers/masks, FreeBSD stat/fstatfs identity limits, native rename exclusion, file handles, sync ordering and notification loss semantics.
+
+### Stage 1E — baseline measurement protocol
+
+Measure existing master behavior before proposing numeric production caps. Use isolated synthetic fixtures, never scan the owner's home directory. Record exact commit, build mode, OS/kernel, filesystem/mount type, CPU/RAM, descriptor limit, fixture seed and actual counts. Keep Linux and FreeBSD samples separate.
+
+Workloads: flat 1k/10k/100k entries; nested trees at bounded depths; mixed regular/directory/symlink entries; concurrent search and size consumers; transfer discovery with collisions; cancellation during discovery and publication; slow backend and saturated notification queue. A million-entry run is a later scaling check, not a prerequisite for initial baseline. Separate warm/cold cache observations without requiring privileged cache flushing. Repeat comparable runs and report individual values and median; do not claim tail percentiles from tiny samples.
+
+Collect wall time, CPU time, peak RSS, live descriptor high-water, time to first result, cancellation acknowledgement and actual retirement, queue high-water, retained recovery records, and throughput. Process RSS is not allocator ownership; use existing instrumentation where available and identify unobservable quantities explicitly. External sampling may miss transient peaks; report sampling interval and limitation. No production instrumentation added by this plan. Independent QA verifies accounting and exhaustion behavior separately.
+
+Start with source inventory of existing runners and measurable counters; choose the smallest reusable baseline harness before requesting owner execution. Numeric limits remain unselected. Budget exhaustion must reject admission before effects or retain already-owned obligations; never evict recovery evidence to meet a cap.
