@@ -49,3 +49,7 @@ Discovery used default-branch code searches for text_input, secret_input, select
 
 ### Remaining Stage 1 closure
 Inspect branch-specific inventory beyond search hits, PDF/Terminal/Text Editor search and Git commit pointer paths, generic dispatcher focus/reset and widget rebuild ownership, folder rename identity and build module dependency graph. Record explicit exclusions and verify all native editable fields are covered. No implementation changes in this audit increment.
+
+### Stage 2 dependency verification
+
+Branch build.zig explicitly supplies the same ui module to compositor, UI tests, Files, Images, Editor, PDF, Rediterm and their listed test roots. build/tests.zig reuses the Files test root for benchmarks and tests the shared UI module directly. No additional UI import is required for the migrated Files Editor, archive or Desktop consumers in these targets. Standalone text_selection.zig depends only on std. The UI text_area.zig is a separate wrapping/caret geometry helper, not a selection policy owner; preserve it. Runtime and compile validation of the migrated consumers remains required. Stage 1 is provisionally complete per owner direction; inventory discoveries continue to be recorded.
