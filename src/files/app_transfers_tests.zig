@@ -515,3 +515,73 @@ test "asynchronous conflict Rename reply cannot overwrite a newly occupied sugge
     while (try it.next(std.testing.io)) |_| entries += 1;
     try std.testing.expectEqual(@as(usize, 3), entries);
 }
+
+
+test "Merge all remains directory scoped and does not survive into another job" {
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try support.makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(allocator, temp) catch {};
+    const destination = try support.join(allocator, temp, "Backup");
+    defer allocator.free(destination);
+    try support.makeDirectory(destination);
+    const first = try support.join(allocator, temp, "First");
+    defer allocator.free(first);
+    const second = try support.join(allocator, temp, "Second");
+    defer allocator.free(second);
+    for ([_][]const u8{ first, second }) |source| {
+        try support.makeDirectory(source);
+        const target = try support.join(allocator, destination, std.fs.path.basename(source));
+        defer allocator.free(target);
+        try support.makeDirectory(target);
+        const child = try support.join(allocator, source, "new.txt");
+        defer allocator.free(child);
+        try support.writeFile(child, "new child");
+        const conflict = try support.join(allocator, source, "existing.txt");
+        defer allocator.free(conflict);
+        try support.writeFile(conflict, "source version");
+        const existing = try support.join(allocator, target, "existing.txt");
+        defer allocator.free(existing);
+        try support.writeFile(existing, "old");
+        const sentinel = try support.join(allocator, target, "sentinel.txt");
+        defer allocator.free(sentinel);
+        try support.writeFile(sentinel, "unrelated");
+    }
+
+    var s: ServiceApp = .{};
+    try s.start();
+    defer s.stop();
+    try std.testing.expect(s.app.executeTransfer(.copy, &.{ first, second }, destination, false));
+    try s.until(mergeOffered);
+    const first_job = s.app.dialog.?.conflict_job_id;
+    s.app.toggleApplyAll();
+    s.app.resolveConflictDialog(.merge);
+
+    // A directory-only standing Merge must not answer a file collision.
+    try s.until(conflictShown);
+    try std.testing.expect(!s.app.managerConflictCanMerge());
+    try std.testing.expectEqual(first_job, s.app.dialog.?.conflict_job_id);
+    s.app.toggleApplyAll();
+    s.app.resolveConflictDialog(.skip);
+    try s.until(idle);
+    try std.testing.expect(!conflictShown(&s.app));
+
+    // Both directory merges completed, but neither file was overwritten.
+    for ([_][]const u8{ "First", "Second" }) |name| {
+        const target = try support.join(allocator, destination, name);
+        defer allocator.free(target);
+        for ([_][]const u8{ "new.txt", "existing.txt", "sentinel.txt" }, [_][]const u8{ "new child", "old", "unrelated" }) |leaf, expected| {
+            const path = try support.join(allocator, target, leaf);
+            defer allocator.free(path);
+            const actual = try support.readFile(allocator, path);
+            defer allocator.free(actual);
+            try std.testing.expectEqualStrings(expected, actual);
+        }
+    }
+
+    // A new job must ask again even when the source and destination match.
+    try std.testing.expect(s.app.executeTransfer(.copy, &.{first}, destination, false));
+    try s.until(mergeOffered);
+    try std.testing.expect(s.app.dialog.?.conflict_job_id != first_job);
+    s.app.resolveConflictDialog(.skip);
+    try s.until(idle);
+}
