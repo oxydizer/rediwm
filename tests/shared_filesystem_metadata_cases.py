@@ -102,6 +102,18 @@ class MetadataCaseControls(unittest.TestCase):
         self.assertEqual(result.filesystem, Outcome.UNAUTHORIZED_MUTATION)
         self.assertEqual(result.verdict, Verdict.FAIL)
 
+    def test_hardlink_alias_metadata_scope_is_object_wide(self):
+        alias = self.root / "target/alias"
+        os.link(self.root / "guard/leaf", alias)
+        original = collect(self.fd)
+        self.assertEqual(original.state, "present")
+        alias.chmod(0o600)
+        actual = collect(self.fd)
+        # A directory-incidental allowance must not authorize changing
+        # an aliased protected file's mode through another pathname.
+        self.assertIs(compare_tree(original, actual,
+            incidental=(("target",),)), False)
+
     def test_unknown_evidence_cannot_pass(self):
         self.assertEqual(self.evaluate(actual=Evidence("unknown")).verdict,
                          Verdict.INCONCLUSIVE)
