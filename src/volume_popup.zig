@@ -210,13 +210,31 @@ pub const Popup = struct {
             self.dirty = true;
         }
         self.syncAudio();
+        const media_pending = self.updateMediaProgress();
         const revision = ui.layout.paint_revision;
         const feedback = widgets.scroll_container.stepBars(&self.tree.root, now_ms);
         if (self.dirty or revision != ui.layout.paint_revision) self.render();
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
         panel_present.applySlide(self.buffer_node, self.placement.box, self.slide.value(now_ms), self.placement.slideAway());
         popup_style.configureGlass(&self.effect, self.output.server.glass_engine, self.buffer_node, self.placement.factor);
-        return !anim.clockOverridden() and (!self.slide.settled(now_ms) or feedback.pending());
+        return !anim.clockOverridden() and (!self.slide.settled(now_ms) or feedback.pending() or media_pending);
+    }
+
+    fn updateMediaProgress(self: *Popup) bool {
+        if (self.pointer_down or ui.input.openSelect(&self.tree.root) != null) return false;
+        const player = if (self.media_view.player) |*value| value else return false;
+        const duration = player.duration_us orelse return false;
+        if (duration <= 0) return false;
+        const position = player.estimatedPosition(@import("media").nowMs()) orelse return false;
+        const fraction: f32 = @floatCast(@as(f64, @floatFromInt(position)) / @as(f64, @floatFromInt(duration)));
+        const seek = &self.tree.media_rows[5].kind.slider;
+        if (@abs(seek.value - fraction) >= 0.002 or (seek.value != fraction and (position == 0 or position == duration))) {
+            seek.value = fraction;
+            self.dirty = true;
+        }
+        const rate = player.rate orelse return false;
+        return player.playback == .playing and player.position_sample_ms != null and
+            ((rate > 0 and position < duration) or (rate < 0 and position > 0));
     }
 
     fn render(self: *Popup) void {
@@ -272,7 +290,7 @@ pub const Popup = struct {
     }
 
     fn mouseButton(self: *Popup, sx: f64, sy: f64, pressed: bool) void {
-        self.pointer_down = pressed;
+        if (pressed) self.pointer_down = true;
         const x = self.coordinate(sx);
         const y = self.coordinate(sy);
         if (pressed) {
@@ -294,11 +312,13 @@ pub const Popup = struct {
             }
         } else {
             self.dispatcher.pointerButtonUp(&self.tree.root, x, y);
+            self.pointer_down = false;
             if (self.seek_target) |target| {
                 if (self.seek_fraction) |fraction| submitSeek(self, &target, fraction);
             }
             self.seek_target = null;
             self.seek_fraction = null;
+            self.syncMedia();
             self.tree.syncMedia(self);
         }
         self.requestPaint();
@@ -898,9 +918,13 @@ fn mediaPlayerChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 
 fn submitSeek(popup: *Popup, target: *const media_presentation.SeekTarget, fraction: f32) void {
     const player = if (popup.media_view.player) |*value| value else return;
-    const position = target.position(player, fraction) orelse return;
+    _ = target.position(player, fraction) orelse return;
     const lifecycle = popup.output.server.media_lifecycle orelse return;
     const client = lifecycle.active() orelse return;
+    const live = client.playerRegistry();
+    const index = live.index(player.bus_name.slice()) orelse return;
+    const current = media_presentation.Player.fromEntry(&live.entries[index]);
+    const position = target.position(&current, fraction) orelse return;
     client.command(target.token, .{ .set_position = .{ .track = target.track.slice(), .position = position } }, null, mediaCompleted) catch |err| {
         std.log.scoped(.volume_popup).debug("media seek not submitted: {}", .{err});
     };
