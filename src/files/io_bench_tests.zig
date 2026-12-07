@@ -84,7 +84,7 @@ const Fixture = struct {
             return error.CannotCreateBenchmarkDirectory;
         }
         var self: Fixture = .{ .root = template, .temporary = configured == null };
-        errdefer self.destroy();
+        errdefer self.destroy() catch {};
 
         // Large files: real blocks, not holes, so a copy moves the bytes.
         self.big_bytes = 256 * 1024 * 1024 * @as(u64, scale);
@@ -127,15 +127,15 @@ const Fixture = struct {
         return self;
     }
 
-    fn destroy(self: *Fixture) void {
+    fn destroy(self: *Fixture) !void {
+        defer allocator.free(self.root);
+        defer for (self.big) |big| if (big.len != 0) allocator.free(big);
+        defer if (self.small.len != 0) allocator.free(self.small);
+        defer if (self.archive.len != 0) allocator.free(self.archive);
         ops.deleteRecursive(allocator, self.root) catch |err| {
             std.debug.print("BENCH,cleanup_failed,{s},{s}\n", .{ self.root, @errorName(err) });
-            @panic("benchmark fixture cleanup failed");
+            return err;
         };
-        for (self.big) |big| if (big.len != 0) allocator.free(big);
-        if (self.small.len != 0) allocator.free(self.small);
-        if (self.archive.len != 0) allocator.free(self.archive);
-        allocator.free(self.root);
     }
 };
 
@@ -248,6 +248,8 @@ fn stallSignal(signal: c_int) void {
 }
 
 test "files io responsiveness benchmark" {
+    var cleanup_failed = false;
+    {
     const enabled = getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
     if (!std.mem.eql(u8, enabled, "1")) return error.SkipZigTest;
     const scale = if (getenv("REDIWM_IO_BENCH_SCALE")) |text| try std.fmt.parseInt(usize, text, 10) else 1;
@@ -255,7 +257,7 @@ test "files io responsiveness benchmark" {
 
     const setup_start = nowNs();
     var fixture = try Fixture.create(scale);
-    defer fixture.destroy();
+    defer fixture.destroy() catch { cleanup_failed = true; };
     std.debug.print("BENCH,dir,{s},temporary,{}\n", .{ fixture.root, fixture.temporary });
     if (fixture.temporary) std.debug.print(
         "note: REDIWM_IO_BENCH_DIR is not set; this measures the temporary directory's filesystem\n",
@@ -489,4 +491,6 @@ test "files io responsiveness benchmark" {
     for (jobs.items) |job| if (!job.done()) if (job.record) |record| {
         support.send(windows[job.window], .{ .kind = .cancel_job, .job_id = record.id }) catch {};
     };
+    }
+    if (cleanup_failed) return error.BenchmarkCleanupFailed;
 }
