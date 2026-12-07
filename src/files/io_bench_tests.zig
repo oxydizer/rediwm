@@ -334,6 +334,15 @@ test "files io responsiveness benchmark" {
         defer if (size_service) |svc| svc.destroy();
         var size_owner = if (size_service) |svc| svc.registerOwner() else null;
         defer if (size_owner) |*owner| owner.deinit();
+        const stress = if (getenv("REDIWM_IO_BENCH_STRESS")) |value| std.mem.eql(u8, value, "1") else false;
+        if (stress and stall_path != null) return error.IncompatibleBenchmarkModes;
+        var cancel_sent_ns: ?u64 = null;
+        var cancel_terminal_ns: ?u64 = null;
+        var cancel_attempts: usize = 0;
+        var pressure_accepted: usize = 0;
+        var pressure_refused: usize = 0;
+        var pressure_replies: usize = 0;
+        var pressure_tag: u64 = 100_000;
         var consumer_stats: ConsumerStats = .{};
         var search_end: ?u64 = null;
         var size_end: ?u64 = null;
@@ -408,6 +417,7 @@ test "files io responsiveness benchmark" {
                 finished = false;
             };
             if (concurrent and (search_end == null or size_end == null)) finished = false;
+            if (stress and (pressure_replies != pressure_accepted or pressure_tag < 100_256)) finished = false;
             if ((finished and nowNs() >= hold_ns) or nowNs() > deadline_ns) break;
             if (late_stall_ns) |at| if (nowNs() >= at) for (jobs.items) |*job| {
                 if (job.tag == 5 and job.submitted_ns == 0) try submitJob(job, windows[job.window], &destinations, &fixture, stall_path);
@@ -445,6 +455,15 @@ test "files io responsiveness benchmark" {
                     },
                     else => return err,
                 }
+                if (stress and index == 2) {
+                    while (window.takeReply() catch |err| blk: {
+                        if (err != error.ServiceBusy) return err;
+                        break :blk null;
+                    }) |reply| {
+                        reply.destroy();
+                        pressure_replies += 1;
+                    }
+                }
                 if (index == 0) {
                     while (window.takeReply() catch blk: {
                         stats.busy += 1;
@@ -453,6 +472,41 @@ test "files io responsiveness benchmark" {
                         reply.destroy();
                         if (probe_sent_ns) |sent| try stats.probe_ms.append(allocator, (nowNs() - sent) / std.time.ns_per_ms);
                         probe_sent_ns = null;
+                    }
+                }
+            }
+            if (stress) {
+                const target = &jobs.items[1];
+                if (target.record) |record| {
+                    if (!target.done() and cancel_sent_ns == null) {
+                        cancel_attempts += 1;
+                        if (windows[target.window].trySend(.{ .kind = .cancel_job, .job_id = record.id })) {
+                            cancel_sent_ns = nowNs();
+                        } else |err| switch (err) {
+                            error.ServiceBusy, error.ControlQueueFull => {},
+                            else => return err,
+                        }
+                    }
+                    if (target.done() and cancel_terminal_ns == null) cancel_terminal_ns = nowNs();
+                }
+                // Finite burst; never enqueue indefinitely while draining.
+                if (pressure_tag < 100_256) {
+                    for (0..16) |_| {
+                        pressure_tag += 1;
+                        var command: io_service.Command = .{
+                            .kind = .request,
+                            .submit_tag = pressure_tag,
+                            .payload = try io_service.OwnedPayload.createRequest(allocator, .{ .canonical = .{ .paths = &probe_paths } }),
+                        };
+                        if (windows[2].trySendOwned(&command)) {
+                            pressure_accepted += 1;
+                        } else |err| {
+                            command.deinitPayload();
+                            switch (err) {
+                                error.ServiceBusy, error.WindowQueueFull, error.AggregateQueueFull, error.RepliesFull => pressure_refused += 1,
+                                else => return err,
+                            }
+                        }
                     }
                 }
             }
@@ -561,6 +615,17 @@ test "files io responsiveness benchmark" {
             try std.testing.expectEqual(@as(usize, 0), consumer_stats.failures);
             try std.testing.expect(!consumer_stats.truncated);
             try std.testing.expectEqual(@as(i64, @intCast(fixture.small_files * 4096)), size_info.bytes);
+        }
+
+        if (stress) {
+            std.debug.print("BENCH,pressure,accepted,{d},refused,{d},replies,{d},cancel_attempts,{d},cancel_accepted,{},terminal_state,{s},cancel_to_terminal_us,{d}\n", .{
+                pressure_accepted, pressure_refused, pressure_replies, cancel_attempts, cancel_sent_ns != null,
+                @tagName(if (jobs.items[1].record) |record| record.state else (io_service.JobRecord{}).state),
+                if (cancel_sent_ns) |sent| if (cancel_terminal_ns) |at| (at -| sent) / 1000 else 0 else 0,
+            });
+            try std.testing.expectEqual(@as(usize, 256), pressure_accepted + pressure_refused);
+            try std.testing.expectEqual(pressure_accepted, pressure_replies);
+            try std.testing.expect(jobs.items[1].done());
         }
 
         // Leave nothing running: cancel what is left, resume a stopped mount,
