@@ -1521,6 +1521,11 @@ test "owner discovery requests complete through event loop transport" {
     _ = dbus.Connection.onTimer(&connection);
     try std.testing.expect(client.pending_owners[0].client == &client);
     try std.testing.expect(!client.pending_owners[0].queued);
+    const retry = &client.registry.find(token).?.snapshot_retry;
+    try std.testing.expect(retry.deadline != null);
+    try std.testing.expectEqual(@as(u64, 0), client.deferred_snapshots[0]);
+    client.promoteRecovery(retry.deadline.?);
+    client.pump();
     try std.testing.expectEqual(token, client.deferred_snapshots[0]);
     connection.pending.items[2].deadline = 0; // Release one unrelated filler.
     _ = dbus.Connection.onTimer(&connection);
