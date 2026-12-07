@@ -36,10 +36,10 @@ pub const Editor = struct {
     /// typing over the selection renames the file and keeps its type. A
     /// dotfile or a name without an extension is all stem.
     pub fn stemLength(name: []const u8) usize {
-        return @import("ui").filename_selection.stemLength(name);
+        return @import("ui").text_selection.stemLength(name);
     }
     pub fn selectFilenameAt(self: *Editor, character: usize, whole_name: bool) void {
-        const range = @import("ui").filename_selection.rangeAt(self.text.items, character, whole_name);
+        const range = @import("ui").text_selection.rangeAt(self.text.items, character, whole_name);
         self.select_all = false;
         self.anchor = range[0];
         self.cursor = range[1];
