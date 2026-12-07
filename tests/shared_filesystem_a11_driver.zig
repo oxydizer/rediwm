@@ -58,6 +58,11 @@ test "QA A11 independent recursive cross-device driver" {
                     leaf_conflict = true;
                     leaf_operation = conflict.operation_id;
                     std.debug.print("QA_A11 leaf_conflict=1\n", .{});
+                    // The parent independently observes both operands before
+                    // authorizing a response. EOF fails closed.
+                    var permission: [1]u8 = undefined;
+                    if (c.read(0, &permission, 1) != 1 or permission[0] != 'Y')
+                        return error.QaA11CheckpointRejected;
                     if (std.mem.eql(u8, action, "skip")) {
                         try manager.skipConflict(conflict.id);
                     } else if (std.mem.eql(u8, action, "cancel")) {
