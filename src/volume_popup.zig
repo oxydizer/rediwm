@@ -24,7 +24,7 @@ const anim = ui.anim;
 
 const width: f32 = 388;
 const height: f32 = 460;
-const media_extra_height: f32 = 164;
+const media_extra_height: f32 = 178;
 const caret_height: f32 = 12;
 const gap: i32 = 8;
 const margin: i32 = 12;
@@ -84,6 +84,8 @@ pub const Popup = struct {
     snapshot: audio.Snapshot = .{},
     media_view: media_presentation.View = .{},
     media_revision: ?u64 = null,
+    media_choices: [128]MediaChoice = undefined,
+    media_choice_count: usize = 0,
     seek_target: ?media_presentation.SeekTarget = null,
     seek_fraction: ?f32 = null,
     tree: Tree = .{},
@@ -162,6 +164,8 @@ pub const Popup = struct {
     /// Consume at most one owned player snapshot per backend generation.
     /// No borrowed registry data survives this event-loop iteration.
     fn syncMedia(self: *Popup) void {
+        // Freeze the displayed authorization and option mapping during input.
+        if (self.pointer_down or ui.input.openSelect(&self.tree.root) != null) return;
         const server = self.output.server;
         if (self.media_revision) |revision| {
             if (revision == server.media_change_serial) return;
@@ -169,7 +173,20 @@ pub const Popup = struct {
         const previous = if (self.media_view.player) |*player| player.token else null;
         self.media_revision = server.media_change_serial;
         const client = if (server.media_lifecycle) |lifecycle| lifecycle.active() else null;
-        self.media_view.refreshBest(if (client) |active| active.playerRegistry() else null);
+        const registry = if (client) |active| active.playerRegistry() else null;
+        self.media_choice_count = 0;
+        if (registry) |live| {
+            for (live.entries[0..live.count]) |*entry| {
+                if (!entry.state.can_control or entry.state.playback == .unknown) continue;
+                const choice = &self.media_choices[self.media_choice_count];
+                choice.* = .{ .token = entry.state.token };
+                const name = if (entry.identity.len != 0) entry.identity.slice() else entry.busName();
+                @memcpy(choice.bytes[0..name.len], name);
+                choice.len = name.len;
+                self.media_choice_count += 1;
+            }
+        }
+        self.media_view.refreshBest(registry);
         const current = if (self.media_view.player) |*player| player.token else null;
         if (self.tree.root.children.len != 0) {
             if (previous != current) {
@@ -437,6 +454,12 @@ pub fn routeMotion(input: *Input) bool {
     return true;
 }
 
+const MediaChoice = struct {
+    token: u64,
+    bytes: [512]u8 = undefined,
+    len: usize = 0,
+};
+
 const output_id = 0;
 const input_id = 1;
 
@@ -466,6 +489,7 @@ const Tree = struct {
     footer: [2]Widget = undefined,
     media_rows: [6]Widget = undefined,
     media_buttons: [3]Widget = undefined,
+    media_labels: [128][]const u8 = undefined,
     level_rows: [2][3]Widget = undefined,
     options: [2][audio.device_limit][]const u8 = undefined,
     stream_rows: [audio.stream_limit]Widget = undefined,
@@ -541,7 +565,19 @@ const Tree = struct {
         };
         self.media_rows = .{
             divider(palette),
-            label(i18n.tr("Now Playing"), font, palette.window_fg, 700, .{ .percent = 1 }, 20),
+            .{
+                .name = "media_player",
+                .kind = .{ .select = .{
+                    .owner = popup,
+                    .id = 0,
+                    .labels = self.media_labels[0..0],
+                    .selected = null,
+                    .placeholder = i18n.tr("Now Playing"),
+                    .on_change = mediaPlayerChanged,
+                } },
+                .width = .{ .percent = 1 },
+                .height = .{ .fixed = 34 },
+            },
             label("", font + 1, palette.window_fg, 600, .{ .percent = 1 }, 24),
             label("", font - 1, palette.window_dim, 400, .{ .percent = 1 }, 20),
             row(&self.media_buttons, 34),
@@ -552,7 +588,7 @@ const Tree = struct {
             .direction = .column,
             .gap = 5,
             .width = .{ .percent = 1 },
-            .height = .{ .fixed = 156 },
+            .height = .{ .fixed = 170 },
             .children = &self.media_rows,
         };
         self.syncMedia(popup);
@@ -560,6 +596,14 @@ const Tree = struct {
 
     fn syncMedia(self: *Tree, popup: *Popup) void {
         const player = if (popup.media_view.player) |*value| value else return;
+        const picker = &self.media_rows[1].kind.select;
+        picker.selected = null;
+        for (popup.media_choices[0..popup.media_choice_count], 0..) |*choice, index| {
+            self.media_labels[index] = choice.bytes[0..choice.len];
+            if (choice.token == player.token) picker.selected = index;
+        }
+        picker.labels = self.media_labels[0..popup.media_choice_count];
+        picker.disabled = popup.media_choice_count < 2;
         self.media_rows[2].kind.text.content = if (player.title.len != 0)
             player.title.slice()
         else if (player.identity.len != 0)
@@ -838,6 +882,18 @@ fn muteStream(owner: ?*anyopaque, id: usize) void {
         manager.setSinkInputMute(stream.index, !stream.muted);
         return;
     }
+}
+
+fn mediaPlayerChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    const popup = fromOwner(owner);
+    if (index >= popup.media_choice_count) return;
+    const lifecycle = popup.output.server.media_lifecycle orelse return;
+    const client = lifecycle.active() orelse return;
+    client.selectPlayer(popup.media_choices[index].token) catch |err| {
+        std.log.scoped(.volume_popup).debug("media selection rejected: {}", .{err});
+    };
+    popup.media_revision = null;
+    popup.requestPaint();
 }
 
 fn submitSeek(popup: *Popup, target: *const media_presentation.SeekTarget, fraction: f32) void {
