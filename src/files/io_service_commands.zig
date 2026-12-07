@@ -68,6 +68,7 @@ pub const TransferRequest = struct {
     sources: []TransferSource,
     create_destination: bool = false,
     resolve_destination: bool = false,
+    expected_destination: ?@import("app_model.zig").SearchIncarnation = null,
     conflict_policy: ConflictPolicy = .ask,
 
     fn deinit(self: *TransferRequest, allocator: std.mem.Allocator) void {

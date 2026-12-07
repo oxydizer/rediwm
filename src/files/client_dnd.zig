@@ -253,7 +253,7 @@ pub fn receiveDrop(self: *Client) void {
             all[1 + count + i] = std.fs.path.dirname(path) orelse path;
         }
         const owned = @import("app_requests.zig").dupeAll(a, all) catch return;
-        _ = @import("app_requests.zig").send(&self.app, .{ .canonical = .{ .paths = all } }, .{ .drop = .{
+        _ = @import("app_requests.zig").send(&self.app, .{ .canonical = .{ .paths = all, .expected_destination = if (receive.search_destination) |target| target.incarnation else null } }, .{ .drop = .{
             .paths = owned,
             .move = self.drop_move,
             .search_destination = receive.search_destination,

@@ -96,7 +96,12 @@ pub fn submitLocalPaste(self: *App, kind: ops_mod.OpKind, directory: []const u8,
     });
 }
 
+pub fn submitAuthorizedDrop(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory: []const u8, expected: @import("app_model.zig").SearchIncarnation) bool {
+    return submit(self, kind, paths, directory, .{ .expected_destination = expected });
+}
+
 const SubmitOptions = struct {
+    expected_destination: ?@import("app_model.zig").SearchIncarnation = null,
     incarnations: []const @import("app_model.zig").SearchIncarnation = &.{},
     folder_navigation: ?u32 = null,
     cut_revision: ?usize = null,
@@ -132,6 +137,7 @@ fn submit(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory
     for (options.incarnations, command.payload.?.data.transfer.sources[0..options.incarnations.len]) |identity, *source| {
         source.expected_incarnation = identity;
     }
+    command.payload.?.data.transfer.expected_destination = options.expected_destination;
     command.payload.?.data.transfer.create_destination = options.folder_navigation != null;
     command.payload.?.data.transfer.resolve_destination = options.resolve_destination;
     link.outbox.send(handle, &command) catch |err| {
@@ -268,7 +274,7 @@ fn rejection(code: u8) ?[]const u8 {
         .folder_exists => tr("Folder already exists"),
         .folder_create_failed => tr("Failed to create folder"),
         .invalid_destination => tr("The destination folder is unavailable"),
-        .stale_transfer_source => tr("Search results changed. Select the items again and retry."),
+        .stale_transfer_source, .stale_transfer_destination => tr("Search results changed. Select the items again and retry."),
         .invalid_source, .unsupported_source => tr("Some items cannot be transferred"),
         .nothing_to_transfer => tr("The items are already here"),
         .mounted_directory_move => tr("Cannot move a mounted directory"),

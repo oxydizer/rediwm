@@ -129,10 +129,14 @@ pub fn executePaste(self: *App, kind: ops_mod.OpKind, paths: []const []const u8)
 }
 
 pub fn executeTransfer(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory: []const u8, clipboard: bool) bool {
-    return transferTo(self, kind, paths, directory, clipboard, null);
+    return transferTo(self, kind, paths, directory, clipboard, null, null);
 }
 
-fn transferTo(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory: []const u8, clipboard: bool, folder_paste: ?FolderPaste) bool {
+pub fn executeAuthorizedDrop(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory: []const u8, expected: @import("app_model.zig").SearchIncarnation) bool {
+    return transferTo(self, kind, paths, directory, false, null, expected);
+}
+
+fn transferTo(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory: []const u8, clipboard: bool, folder_paste: ?FolderPaste, expected_destination: ?@import("app_model.zig").SearchIncarnation) bool {
     if ((folder_paste == null and self.history.archive_len > 0) or recent.isLocation(directory)) return false;
     if (paths.len == 0) return false;
     // Nothing is pasted or dropped into the Trash: Move to Trash is how items get there.
@@ -146,13 +150,14 @@ fn transferTo(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, direc
         if (paste.local) return @import("app_transfers.zig").submitLocalPaste(self, kind, directory, paste.resolve_destination);
         return @import("app_transfers.zig").submitPasteIntoFolder(self, kind, paths, directory, paste.cut_revision);
     }
+    if (expected_destination) |expected| return @import("app_transfers.zig").submitAuthorizedDrop(self, kind, paths, directory, expected);
     return self.submitTransfer(kind, paths, directory, clipboard);
 }
 
 const FolderPaste = struct { cut_revision: ?usize, local: bool = false, resolve_destination: bool = true };
 
 fn pasteTo(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, folder: ?[]const u8, cut_revision: ?usize) bool {
-    if (folder) |destination| return transferTo(self, kind, paths, destination, true, .{ .cut_revision = cut_revision });
+    if (folder) |destination| return transferTo(self, kind, paths, destination, true, .{ .cut_revision = cut_revision }, null);
     return self.executePaste(kind, paths);
 }
 
@@ -164,7 +169,7 @@ pub fn executePasteLocal(self: *App, folder: ?[]const u8) void {
         .cut_revision = if (self.clipboard_cut) self.clipboard_revision else null,
         .local = true,
         .resolve_destination = folder != null,
-    });
+    }, null);
 }
 
 pub fn executePasteExternal(self: *App, mode: clipboard_mod.ClipboardMode, paths: []const []const u8, folder: ?[]const u8) void {

@@ -24,6 +24,7 @@ pub const RejectionCode = enum(u8) {
     /// The archive reader explicitly reported missing or invalid credentials.
     archive_authentication_required = 18,
     stale_transfer_source = 19,
+    stale_transfer_destination = 20,
     other = 255,
 };
 
@@ -48,6 +49,8 @@ pub fn rejectionCode(err: anyerror) RejectionCode {
         .atomic_rename_unavailable
     else if (err == error.InvalidTransferDestination)
         .invalid_destination
+    else if (err == error.StaleTransferDestination)
+        .stale_transfer_destination
     else if (err == error.StaleTransferSource)
         .stale_transfer_source
     else if (err == error.InvalidTransferSource or err == error.EmptyTransfer)

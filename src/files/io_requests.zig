@@ -38,7 +38,7 @@ pub const Request = union(enum) {
     path_kinds: struct { paths: []const []const u8 },
     bookmarks: pins_store.Params,
     /// The real path of each path, and whether it is a folder.
-    canonical: struct { paths: []const []const u8 },
+    canonical: struct { paths: []const []const u8, expected_destination: ?@import("app_model.zig").SearchIncarnation = null },
     /// File chooser checks on confirm (`app_chooser.collectChooser`).
     chooser: ChooserCheck,
     /// A free name in `dir` for `name` ("name (1)"), for a conflict renamed.
@@ -252,7 +252,7 @@ pub fn create(allocator: Allocator, request: Request) !Owned {
         .make_directory => |payload| .{ .make_directory = .{ .path = try a.dupe(u8, payload.path) } },
         .path_kinds => |payload| .{ .path_kinds = .{ .paths = try dupeAll(a, payload.paths) } },
         .bookmarks => |payload| .{ .bookmarks = try pins_store.cloneParams(a, payload) },
-        .canonical => |payload| .{ .canonical = .{ .paths = try dupeAll(a, payload.paths) } },
+        .canonical => |payload| .{ .canonical = .{ .paths = try dupeAll(a, payload.paths), .expected_destination = payload.expected_destination } },
         .chooser => |payload| .{ .chooser = .{
             .mode = payload.mode,
             .named = if (payload.named) |named_path| try a.dupe(u8, named_path) else null,
@@ -309,7 +309,7 @@ fn run(allocator: Allocator, io: std.Io, request: *const Request) ReplyData {
             for (payload.paths, kinds) |path, *kind| kind.* = pins.kindOf(path);
             break :kinds kinds;
         } },
-        .canonical => |payload| .{ .canonical = canonicalAll(allocator, payload.paths) },
+        .canonical => |payload| .{ .canonical = canonicalAll(allocator, payload.paths, payload.expected_destination) },
         .bookmarks => |payload| .{ .bookmarks = pins_store.run(allocator, io, payload) },
         .chooser => |payload| .{ .chooser = checkChooser(allocator, payload) catch .{ .verdict = .inaccessible } },
         .unique_name => |payload| .{ .unique_name = ops.generateUniqueName(allocator, payload.dir, payload.name) },
@@ -341,10 +341,36 @@ fn makeDirectory(io: std.Io, path: []const u8) ?anyerror {
     return null;
 }
 
-fn canonicalAll(allocator: Allocator, paths: []const []const u8) []Canonical {
+fn canonicalAll(allocator: Allocator, paths: []const []const u8, expected_destination: ?@import("app_model.zig").SearchIncarnation) []Canonical {
     const out = allocator.alloc(Canonical, paths.len) catch return &.{};
-    for (paths, out) |path, *entry| entry.* = canonical(allocator, path);
+    for (paths, out, 0..) |path, *entry, index| {
+        entry.* = if (index == 0 and expected_destination != null)
+            canonicalAuthorized(allocator, path, expected_destination.?)
+        else
+            canonical(allocator, path);
+    }
     return out;
+}
+
+// Identity fences only: neither observation pins the namespace.
+fn canonicalAuthorized(allocator: Allocator, path: []const u8, expected: @import("app_model.zig").SearchIncarnation) Canonical {
+    const discovery = @import("io_discovery.zig");
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const name = zPath(&buffer, path) catch return .{ .path = null };
+    const before = discovery.inspectStatAt(c.AT_FDCWD, name) orelse return .{ .path = null };
+    if (!discovery.matchesIncarnation(expected, before)) return .{ .path = null };
+    const result = canonical(allocator, path);
+    const resolved = result.path orelse return result;
+    const resolved_z = zPath(&buffer, resolved) catch {
+        allocator.free(resolved);
+        return .{ .path = null };
+    };
+    const after = discovery.inspectStatAt(c.AT_FDCWD, resolved_z);
+    if (after == null or !discovery.matchesIncarnation(expected, after.?)) {
+        allocator.free(resolved);
+        return .{ .path = null };
+    }
+    return result;
 }
 
 fn canonical(allocator: Allocator, path: []const u8) Canonical {

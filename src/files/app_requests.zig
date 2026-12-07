@@ -412,7 +412,11 @@ fn finishDrop(self: *App, paths: [][]u8, move: bool, search_destination: ?search
         kept.append(self.allocator, paths[1 + i]) catch return;
     }
     if (kept.items.len == 0) return;
-    _ = self.executeTransfer(if (move) .move else .copy, kept.items, destination, false);
+    if (search_destination) |target| {
+        _ = @import("app_fileops.zig").executeAuthorizedDrop(self, if (move) .move else .copy, kept.items, destination, target.incarnation);
+    } else {
+        _ = self.executeTransfer(if (move) .move else .copy, kept.items, destination, false);
+    }
 }
 
 test "drop rejects a search destination that retired during canonicalization" {

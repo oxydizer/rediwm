@@ -76,6 +76,11 @@ pub fn prepare(
     }
     const destination_z = try allocator.dupeSentinel(u8, if (request.create_destination) parent else request.destination_path, 0);
     defer allocator.free(destination_z);
+    if (request.expected_destination) |expected| {
+        if (request.create_destination or request.resolve_destination) return error.InvalidTransferDestination;
+        const observed = @import("io_discovery.zig").inspectStatAt(c.AT_FDCWD, destination_z) orelse return error.StaleTransferDestination;
+        if (!@import("io_discovery.zig").matchesIncarnation(expected, observed)) return error.StaleTransferDestination;
+    }
     // A selected directory can be a symlink whose target is inside a source.
     var resolved_buffer: [std.fs.max_path_bytes]u8 = undefined;
     const resolved_z = if (request.resolve_destination)
