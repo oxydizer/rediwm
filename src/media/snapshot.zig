@@ -41,6 +41,7 @@ pub const Metadata = struct {
 pub const Snapshot = struct {
     metadata: Metadata = .{},
     position_us: ?i64 = null,
+    rate: ?f64 = null,
     can_seek: bool = false,
 };
 
