@@ -33,6 +33,8 @@ pub const Entry = struct {
     identity: snapshots.Text(512) = .{},
     identity_revision: u64 = 0,
     identity_needed: bool = false,
+    identity_retry: @import("recovery.zig").Backoff = .{},
+    snapshot_retry: @import("recovery.zig").Backoff = .{},
     snapshot: snapshots.Snapshot = .{},
 
     pub fn destination(self: *const Entry) []const u8 {
