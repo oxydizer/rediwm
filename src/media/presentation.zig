@@ -314,11 +314,19 @@ pub fn formatTime(buffer: []u8, value: ?i64) ![]const u8 {
     if (us < 0) return "—";
     const seconds = @divTrunc(us, 1_000_000);
     const minutes = @divTrunc(seconds, 60);
-    const remainder = @mod(seconds, 60);
+    const remainder: u8 = @intCast(@mod(seconds, 60));
+    const suffix: []const u8 = if (remainder < 10) "0" else "";
     if (minutes >= 60) {
-        return std.fmt.bufPrint(buffer, "{d}:{d:0>2}:{d:0>2}", .{ @divTrunc(minutes, 60), @mod(minutes, 60), remainder });
+        const minute_part: u8 = @intCast(@mod(minutes, 60));
+        return std.fmt.bufPrint(buffer, "{d}:{s}{d}:{s}{d}", .{
+            @divTrunc(minutes, 60),
+            if (minute_part < 10) @as([]const u8, "0") else "",
+            minute_part,
+            suffix,
+            remainder,
+        });
     }
-    return std.fmt.bufPrint(buffer, "{d}:{d:0>2}", .{ minutes, remainder });
+    return std.fmt.bufPrint(buffer, "{d}:{s}{d}", .{ minutes, suffix, remainder });
 }
 
 test "time formatting distinguishes unknown zero and long durations" {
