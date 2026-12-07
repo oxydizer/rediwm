@@ -16,6 +16,7 @@ const PanelBuffer = @import("panel_buffer.zig").PanelBuffer;
 const panel_present = @import("panel_present.zig");
 const popup_style = @import("popup_style.zig");
 const audio = @import("volume_snapshot.zig");
+const media_presentation = @import("media").presentation;
 const Widget = ui.layout.Widget;
 const Theme = ui.theme.Theme;
 const widgets = ui.widgets;
@@ -77,6 +78,8 @@ pub const Popup = struct {
     slide: anim.Anim = .{},
     dispatcher: ui.input.Dispatcher = .{},
     snapshot: audio.Snapshot = .{},
+    media_view: media_presentation.View = .{},
+    media_revision: ?u64 = null,
     tree: Tree = .{},
     dirty: bool = true,
     layout_dirty: bool = true,
@@ -93,6 +96,7 @@ pub const Popup = struct {
         node.setFilterMode(.bilinear);
         self.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
         self.syncAudio();
+        self.syncMedia();
         if (self.tree.root.children.len == 0) self.rebuild(null);
         return self;
     }
@@ -146,6 +150,17 @@ pub const Popup = struct {
         self.dirty = true;
     }
 
+    /// Consume at most one owned player snapshot per backend generation.
+    /// No borrowed registry data survives this event-loop iteration.
+    fn syncMedia(self: *Popup) void {
+        const server = self.output.server;
+        if (self.media_revision == server.media_change_serial) return;
+        self.media_revision = server.media_change_serial;
+        const client = if (server.media_lifecycle) |lifecycle| lifecycle.active() else null;
+        self.media_view.refreshBest(if (client) |active| active.playerRegistry() else null);
+        self.dirty = true;
+    }
+
     pub fn tick(self: *Popup, now_ms: i64) bool {
         const placement = Placement.get(self.output) orelse {
             self.close();
@@ -157,6 +172,7 @@ pub const Popup = struct {
             self.dirty = true;
         }
         self.syncAudio();
+        self.syncMedia();
         const revision = ui.layout.paint_revision;
         const feedback = widgets.scroll_container.stepBars(&self.tree.root, now_ms);
         if (self.dirty or revision != ui.layout.paint_revision) self.render();
