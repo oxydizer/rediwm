@@ -48,8 +48,7 @@ pub const Lifecycle = struct {
         self.stopped = true;
         self.startup.cancel();
         if (self.timer) |timer| timer.remove();
-        if (self.fallback_source) |source| source.remove();
-        if (self.fallback_fd >= 0) _ = c.close(self.fallback_fd);
+        self.retireFallback();
         if (self.client) |client| client.destroy();
         self.allocator.free(self.addresses);
         self.allocator.destroy(self);
@@ -69,7 +68,8 @@ pub const Lifecycle = struct {
     const Arm = *const fn (*Lifecycle, u32) bool;
 
     fn armPrimary(self: *Lifecycle, delay: u32) bool {
-        self.timer.?.timerUpdate(@intCast(delay)) catch return false;
+        const timer = self.timer orelse return false;
+        timer.timerUpdate(@intCast(delay)) catch return false;
         return true;
     }
 
@@ -82,6 +82,7 @@ pub const Lifecycle = struct {
     }
 
     fn armFallback(self: *Lifecycle, delay: u32) bool {
+        if (self.fallback_fd < 0) return false;
         std.log.scoped(.media_lifecycle).warn("reconnect timer failed, using timerfd", .{});
         const spec: TimerSpec = .{
             .interval = .{ .sec = 0, .nsec = 0 },
@@ -97,10 +98,45 @@ pub const Lifecycle = struct {
         if (self.schedule(self.delay_ms)) self.delay_ms = @min(self.delay_ms * 2, 8000);
     }
 
-    fn onFallback(fd: c_int, _: wl.EventMask, self: *Lifecycle) c_int {
+    fn retireFallback(self: *Lifecycle) void {
+        if (self.fallback_source) |source| source.remove();
+        self.fallback_source = null;
+        if (self.fallback_fd >= 0) _ = c.close(self.fallback_fd);
+        self.fallback_fd = -1;
+    }
+
+    fn fallbackFailed(self: *Lifecycle) void {
+        self.retireFallback();
+        const deadline = self.deadline orelse return;
+        const remaining: u32 = @intCast(@max(1, deadline - nowMs()));
+        if (self.armPrimary(remaining)) return;
+        self.deadline = null;
+        self.degraded = true;
+        std.log.scoped(.media_lifecycle).warn("media reconnect unavailable: fallback read and primary scheduler failed", .{});
+    }
+
+    fn onFallback(fd: c_int, mask: wl.EventMask, self: *Lifecycle) c_int {
+        if (self.stopped or fd != self.fallback_fd) return 0;
+        if (mask.hangup or mask.@"error") {
+            self.fallbackFailed();
+            return 0;
+        }
+        if (!mask.readable) return 0;
         var expirations: u64 = 0;
-        if (c.read(fd, std.mem.asBytes(&expirations), @sizeOf(u64)) != @sizeOf(u64)) return 0;
-        return onTimer(self);
+        // Bound interrupted reads per dispatch. An unread expiration remains
+        // readable and will be delivered again by the event loop.
+        for (0..4) |_| {
+            const n = c.read(fd, std.mem.asBytes(&expirations), @sizeOf(u64));
+            if (n == @sizeOf(u64) and expirations != 0) return onTimer(self);
+            if (n < 0) switch (std.posix.errno(n)) {
+                .INTR => continue,
+                .AGAIN => return 0,
+                else => {},
+            };
+            self.fallbackFailed();
+            return 0;
+        }
+        return 0;
     }
 
     fn claimDeadline(self: *Lifecycle, now: i64) bool {
