@@ -939,3 +939,65 @@ test "startup reveal scrolls an offscreen target in grid and list layouts" {
         try std.testing.expect(app.initial_selection == null);
     }
 }
+
+test "grouped startup reveal owns and selects all requested items" {
+    const allocator = std.testing.allocator;
+    const listing = @import("app_listing.zig");
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+        .w = 960,
+        .h = 640,
+        .show_hidden = true,
+    };
+    defer listing.cancelInitialSelection(&app);
+    var rows = [_]ViewItem{
+        .{ .name = "other", .path = "/downloads/other", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "", .selected = true },
+        .{ .name = "first", .path = "/downloads/first", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "" },
+        .{ .name = ".second", .path = "/downloads/.second", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "" },
+    };
+    app.items = .fromOwnedSlice(&rows);
+    const supplied = try allocator.dupe(u8, "/downloads/first");
+    defer allocator.free(supplied);
+    try app.selectManyOnLoad(&.{ supplied, "/downloads/.second" });
+    try std.testing.expect(app.show_hidden);
+    try std.testing.expect(app.initial_selection == null);
+    try std.testing.expect(app.initial_selections.items[0].ptr != supplied.ptr);
+    @memset(supplied, 'x');
+    try std.testing.expectEqualStrings("/downloads/first", app.initial_selections.items[0]);
+    listing.applyInitialSelection(&app, "/downloads", 1);
+    try std.testing.expect(!rows[0].selected);
+    try std.testing.expect(rows[1].selected);
+    try std.testing.expect(rows[2].selected);
+    try std.testing.expectEqual(@as(?usize, 1), app.focused_index);
+    try std.testing.expectEqual(@as(usize, 0), app.initial_selections.items.len);
+}
+
+test "grouped startup reveal rejects unrelated folders without losing existing selection" {
+    const allocator = std.testing.allocator;
+    const listing = @import("app_listing.zig");
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+    };
+    defer listing.cancelInitialSelection(&app);
+    app.selectOnLoad("/downloads/original");
+    try std.testing.expectError(error.InvalidSelectionParent,
+        app.selectManyOnLoad(&.{ "/downloads/a", "/other/b" }));
+    try std.testing.expectEqualStrings("/downloads/original", app.initial_selection.?);
+    const too_many: [17][]const u8 = @splat("/downloads/file");
+    try std.testing.expectError(error.InvalidSelectionCount, app.selectManyOnLoad(&too_many));
+    try std.testing.expectEqualStrings("/downloads/original", app.initial_selection.?);
+}
