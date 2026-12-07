@@ -841,3 +841,61 @@ test "startup reveal allocation failure preserves existing request" {
     app.selectOnLoad("/downloads/second.txt");
     try std.testing.expectEqualStrings("/downloads/first.txt", app.initial_selection.?);
 }
+
+test "startup reveal ignores stale and unrelated listings until current parent arrives" {
+    var app = App{
+        .allocator = std.testing.allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = std.testing.allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+        .active_request_id = 7,
+        .w = 960,
+        .h = 640,
+    };
+    const listing = @import("app_listing.zig");
+    defer listing.cancelInitialSelection(&app);
+    var rows = [_]ViewItem{
+        .{ .name = "other.txt", .path = "/downloads/other.txt", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "" },
+        .{ .name = "sample.txt", .path = "/downloads/sample.txt", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "" },
+    };
+    app.items = .fromOwnedSlice(&rows);
+    app.selectOnLoad("/downloads/sample.txt");
+    listing.applyInitialSelection(&app, "/downloads", 6);
+    try std.testing.expect(app.initial_selection != null);
+    listing.applyInitialSelection(&app, "/elsewhere", 7);
+    try std.testing.expect(app.initial_selection != null);
+    listing.applyInitialSelection(&app, "/downloads", 7);
+    try std.testing.expect(app.initial_selection == null);
+    try std.testing.expect(rows[1].selected);
+    try std.testing.expect(!rows[0].selected);
+    try std.testing.expectEqual(@as(?usize, 1), app.focused_index);
+    try std.testing.expectEqual(@as(?usize, 1), app.selection_anchor);
+}
+
+test "startup reveal never selects a missing placeholder" {
+    var app = App{
+        .allocator = std.testing.allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = std.testing.allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+        .active_request_id = 1,
+    };
+    const listing = @import("app_listing.zig");
+    defer listing.cancelInitialSelection(&app);
+    var rows = [_]ViewItem{
+        .{ .name = "missing.txt", .path = "/downloads/missing.txt", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "", .missing = true },
+    };
+    app.items = .fromOwnedSlice(&rows);
+    app.selectOnLoad("/downloads/missing.txt");
+    listing.applyInitialSelection(&app, "/downloads", 1);
+    try std.testing.expect(!rows[0].selected);
+    try std.testing.expect(app.initial_selection == null);
+}
