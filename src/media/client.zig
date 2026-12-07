@@ -1844,3 +1844,62 @@ test "valid recovered identity and snapshot reset independent backoff" {
     try std.testing.expectEqual(recovery.initial_ms, entry.snapshot_retry.delay_ms);
     try std.testing.expectEqual(@as(u64, 1), entry.revision);
 }
+
+test "new identity demand survives failed older request and invalid reply does not reset backoff" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const token = (try client.registry.observe(player_prefix ++ "pending_identity", ":1.7")).?;
+    const entry = client.registry.find(token).?;
+    const slot = &client.pending_snapshots[0];
+
+    entry.identity_retry.deferUntil(100);
+    const elevated_delay = entry.identity_retry.delay_ms;
+    // The older GetAll predates a new invalidation.
+    slot.* = .{ .client = &client, .token = token, .revision = 0, .identity = true };
+    entry.identity_revision += 1;
+    entry.identity_needed = true;
+    Client.identityReply(slot, &connection, error.Timeout);
+    try std.testing.expect(entry.identity_needed);
+    try std.testing.expectEqual(elevated_delay, entry.identity_retry.delay_ms);
+    try std.testing.expect(entry.identity_retry.deadline != null);
+
+    // A successful D-Bus frame from an unrelated owner is not recovery.
+    entry.identity_retry.deadline = null;
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    const properties = try body.beginArray(8);
+    try body.endArray(properties);
+    var reply = try wire.encode(allocator, .method_return, 0, 1, .{
+        .sender = ":1.8", .reply_serial = 1, .signature = "a{sv}",
+    }, &body);
+    defer reply.deinit();
+    slot.* = .{ .client = &client, .token = token, .revision = 1, .identity = true };
+    Client.identityReply(slot, &connection, try wire.decode(reply.bytes.items));
+    try std.testing.expectEqual(elevated_delay, entry.identity_retry.delay_ms);
+    try std.testing.expect(entry.identity_needed);
+}
+
+test "invalid snapshot reply cannot reset elevated recovery backoff" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const token = (try client.registry.observe(player_prefix ++ "pending_snapshot", ":1.7")).?;
+    const entry = client.registry.find(token).?;
+    entry.snapshot_retry.deferUntil(100);
+    const elevated_delay = entry.snapshot_retry.delay_ms;
+    entry.snapshot_retry.deadline = null;
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    const properties = try body.beginArray(8);
+    try body.endArray(properties);
+    var reply = try wire.encode(allocator, .method_return, 0, 1, .{
+        .sender = ":1.8", .reply_serial = 1, .signature = "a{sv}",
+    }, &body);
+    defer reply.deinit();
+    const slot = &client.pending_snapshots[0];
+    slot.* = .{ .client = &client, .token = token, .revision = 0 };
+    Client.snapshotReply(slot, &connection, try wire.decode(reply.bytes.items));
+    try std.testing.expectEqual(elevated_delay, entry.snapshot_retry.delay_ms);
+    try std.testing.expectEqual(@as(u64, 0), entry.revision);
+}
