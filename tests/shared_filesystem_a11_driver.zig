@@ -55,6 +55,18 @@ test "QA A11 independent recursive cross-device driver" {
                     try std.testing.expectEqual(io_tree.EntryKind.regular_file, conflict.source_kind);
                     try std.testing.expectEqual(io_tree.EntryKind.regular_file, conflict.destination_kind);
                     try std.testing.expect(!leaf_conflict);
+                    // No new work is dispatched while the observer is active.
+                    // Drain submitted work before exposing the checkpoint.
+                    for (0..1500) |_| {
+                        if (runtime.isJobQuiescent(job) and discovery.isJobQuiescent(job)) break;
+                        try waitForEither(&runtime, &discovery, 20);
+                        _ = try discovery.drainCompletions(&manager);
+                        _ = try runtime.drainCompletions();
+                    }
+                    if (!runtime.isJobQuiescent(job) or !discovery.isJobQuiescent(job))
+                        return error.QaA11CheckpointNotQuiescent;
+                    const current = manager.nextConflict() orelse return error.QaA11MissingConflict;
+                    try std.testing.expectEqual(conflict.id, current.id);
                     leaf_conflict = true;
                     leaf_operation = conflict.operation_id;
                     std.debug.print("QA_A11 leaf_conflict=1\n", .{});
@@ -82,11 +94,13 @@ test "QA A11 independent recursive cross-device driver" {
                         try manager.skipConflict(conflict.id);
                     } else if (std.mem.eql(u8, action, "cancel")) {
                         try runtime.cancelJob(job);
+                        discovery.cancelJob(&manager, job);
                     } else if (std.mem.eql(u8, action, "replace")) {
                         try manager.replaceConflict(conflict.id);
                     } else return error.QaA11UnexpectedConflict;
                 }
             }
+            if (manager.jobState(job).?.isTerminal()) break;
             const scans = try discovery.dispatchReady(&manager);
             const operations = try runtime.dispatchReady();
             if (scans > 0) {
