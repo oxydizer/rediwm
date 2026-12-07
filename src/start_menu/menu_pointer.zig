@@ -72,8 +72,8 @@ pub fn cancelPress(menu: *StartMenu) void {
     menu.requestRepaint();
 }
 
-pub fn pointerButtonDown(menu: *StartMenu, sx: f64, sy: f64) void {
-    menu.dispatcher.pointerButtonDown(&menu.root, @floatCast(sx), @floatCast(sy));
+pub fn pointerButtonDown(menu: *StartMenu, sx: f64, sy: f64, shift: bool) void {
+    menu.dispatcher.pointerButtonDownWithMods(&menu.root, @floatCast(sx), @floatCast(sy), .{ .shift = shift });
     // A click or a drag-select moves the caret, and the next
     // rebuild would otherwise put it back at the end.
     menu.syncQueryState();
