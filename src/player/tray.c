@@ -103,7 +103,7 @@ static GVariant *item_get(GDBusConnection *c, const gchar *s, const gchar *o, co
     if (!strcmp(name, "ItemIsMenu")) return g_variant_new_boolean(TRUE);
     if (!strcmp(name, "Menu")) return g_variant_new_object_path(MENU_PATH);
     if (!strcmp(name, "ToolTip"))
-        return g_variant_new("(s@a(iiay)ss)", "", g_variant_new_array(G_VARIANT_TYPE("(iiay)"), NULL, 0), player.title ? player.title : "Audio Player",
+        return g_variant_new("(s@a(iiay)ss)", "", g_variant_new_array(G_VARIANT_TYPE("(iiay)"), NULL, 0), player.current ? player.current->title : "Audio Player",
                              player.status == PL_PAUSED ? "Paused" : "Playing");
     return NULL;
 }
@@ -115,13 +115,18 @@ static void item_call(GDBusConnection *c, const gchar *s, const gchar *o, const 
     g_dbus_method_invocation_return_value(inv, NULL);
 }
 
-static GVariant *menu_row(int id, const char *label, gboolean enabled, gboolean separator) {
+/* `check`: -1 for a plain row, else a checkmark row in that state. */
+static GVariant *menu_row(int id, const char *label, gboolean enabled, gboolean separator, int check) {
     GVariantBuilder properties, children;
     g_variant_builder_init(&properties, G_VARIANT_TYPE("a{sv}"));
     if (separator) g_variant_builder_add(&properties, "{sv}", "type", g_variant_new_string("separator"));
     else {
         g_variant_builder_add(&properties, "{sv}", "label", g_variant_new_string(label));
         g_variant_builder_add(&properties, "{sv}", "enabled", g_variant_new_boolean(enabled));
+        if (check >= 0) {
+            g_variant_builder_add(&properties, "{sv}", "toggle-type", g_variant_new_string("checkmark"));
+            g_variant_builder_add(&properties, "{sv}", "toggle-state", g_variant_new_int32(check));
+        }
     }
     g_variant_builder_init(&children, G_VARIANT_TYPE("av"));
     return g_variant_new("(ia{sv}av)", id, &properties, &children);
@@ -135,7 +140,7 @@ static GVariant *menu_get(GDBusConnection *c, const gchar *s, const gchar *o, co
     return NULL;
 }
 
-enum { ROW_TITLE = 1, ROW_SEPARATOR, ROW_TOGGLE, ROW_STOP, ROW_BACK, ROW_FORWARD };
+enum { ROW_TITLE = 1, ROW_SEPARATOR, ROW_TOGGLE, ROW_STOP, ROW_BACK, ROW_FORWARD, ROW_PREVIOUS, ROW_NEXT, ROW_SEPARATOR_2, ROW_CONTINUOUS };
 
 static void menu_call(GDBusConnection *c, const gchar *s, const gchar *o, const gchar *i, const gchar *method, GVariant *p, GDBusMethodInvocation *inv, gpointer d) {
     (void)c; (void)s; (void)o; (void)i; (void)d;
@@ -143,12 +148,16 @@ static void menu_call(GDBusConnection *c, const gchar *s, const gchar *o, const 
         GVariantBuilder properties, children;
         g_variant_builder_init(&properties, G_VARIANT_TYPE("a{sv}"));
         g_variant_builder_init(&children, G_VARIANT_TYPE("av"));
-        g_variant_builder_add(&children, "v", menu_row(ROW_TITLE, player.title ? player.title : "Audio Player", FALSE, FALSE));
-        g_variant_builder_add(&children, "v", menu_row(ROW_SEPARATOR, "", FALSE, TRUE));
-        g_variant_builder_add(&children, "v", menu_row(ROW_TOGGLE, player.status == PL_PLAYING ? "Pause" : "Play", TRUE, FALSE));
-        g_variant_builder_add(&children, "v", menu_row(ROW_BACK, "Back 10 seconds", TRUE, FALSE));
-        g_variant_builder_add(&children, "v", menu_row(ROW_FORWARD, "Forward 10 seconds", TRUE, FALSE));
-        g_variant_builder_add(&children, "v", menu_row(ROW_STOP, "Stop", TRUE, FALSE));
+        g_variant_builder_add(&children, "v", menu_row(ROW_TITLE, player.current ? player.current->title : "Audio Player", FALSE, FALSE, -1));
+        g_variant_builder_add(&children, "v", menu_row(ROW_SEPARATOR, "", FALSE, TRUE, -1));
+        g_variant_builder_add(&children, "v", menu_row(ROW_TOGGLE, player.status == PL_PLAYING ? "Pause" : "Play", TRUE, FALSE, -1));
+        g_variant_builder_add(&children, "v", menu_row(ROW_PREVIOUS, "Previous track", player_can_go_previous(), FALSE, -1));
+        g_variant_builder_add(&children, "v", menu_row(ROW_NEXT, "Next track", player_can_go_next(), FALSE, -1));
+        g_variant_builder_add(&children, "v", menu_row(ROW_BACK, "Back 10 seconds", TRUE, FALSE, -1));
+        g_variant_builder_add(&children, "v", menu_row(ROW_FORWARD, "Forward 10 seconds", TRUE, FALSE, -1));
+        g_variant_builder_add(&children, "v", menu_row(ROW_STOP, "Stop", TRUE, FALSE, -1));
+        g_variant_builder_add(&children, "v", menu_row(ROW_SEPARATOR_2, "", FALSE, TRUE, -1));
+        g_variant_builder_add(&children, "v", menu_row(ROW_CONTINUOUS, "Play next track automatically", TRUE, FALSE, player.continuous ? 1 : 0));
         g_dbus_method_invocation_return_value(inv, g_variant_new("(u(ia{sv}av))", menu_revision, 0, &properties, &children));
         return;
     }
@@ -168,6 +177,9 @@ static void menu_call(GDBusConnection *c, const gchar *s, const gchar *o, const 
             else if (id == ROW_BACK) player_seek(-10 * G_USEC_PER_SEC);
             else if (id == ROW_FORWARD) player_seek(10 * G_USEC_PER_SEC);
             else if (id == ROW_STOP) player_quit();
+            else if (id == ROW_PREVIOUS) player_previous();
+            else if (id == ROW_NEXT) player_next();
+            else if (id == ROW_CONTINUOUS) player_set_continuous(!player.continuous);
         }
     }
     g_dbus_method_invocation_return_value(inv, NULL);
