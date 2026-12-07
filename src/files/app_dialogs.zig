@@ -618,7 +618,7 @@ pub fn confirmDialog(self: *App) void {
             const name = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
             const target = dlg.target_path orelse "";
             if (!dialogTargetsCurrent(self, dlg.search_targets, &[_][]const u8{target})) return;
-            _ = app_requests.send(self, .{ .rename = .{ .target = target, .name = name } }, .rename);
+            _ = app_requests.send(self, .{ .rename = .{ .target = target, .name = name, .expected_incarnation = if (dlg.search_targets) |targets| targets.incarnations[0] else null } }, .rename);
             self.closeDialog();
         },
         .trash_confirm => {

@@ -260,6 +260,7 @@ fn finishMutation(self: *App, kind: std.meta.Tag(Pending), result: ?anyerror) vo
             .create_file => tr("File already exists"),
             else => tr("Target name already exists"),
         },
+        error.StaleTransferSource => tr("Search results changed. Select the items again and retry."),
         error.AccessDenied => tr("Permission denied"),
         error.EmptyName => tr("Name cannot be empty"),
         error.InvalidCharacter => tr("Invalid characters in name"),

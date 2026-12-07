@@ -22,7 +22,7 @@ pub const Request = union(enum) {
     restore: struct { trash_dir: []const u8, names: []const []const u8 = &.{}, all: bool = false },
     create_folder: struct { dir: []const u8, name: []const u8 },
     create_file: struct { dir: []const u8, name: []const u8 },
-    rename: struct { target: []const u8, name: []const u8 },
+    rename: struct { target: []const u8, name: []const u8, expected_incarnation: ?@import("app_model.zig").SearchIncarnation = null },
     /// Reads what the Properties dialog shows.
     properties: struct { paths: []const []const u8 },
     change_permissions: struct {
@@ -239,7 +239,7 @@ pub fn create(allocator: Allocator, request: Request) !Owned {
         .restore => |payload| .{ .restore = .{ .trash_dir = try a.dupe(u8, payload.trash_dir), .names = try dupeAll(a, payload.names), .all = payload.all } },
         .create_folder => |payload| .{ .create_folder = .{ .dir = try a.dupe(u8, payload.dir), .name = try a.dupe(u8, payload.name) } },
         .create_file => |payload| .{ .create_file = .{ .dir = try a.dupe(u8, payload.dir), .name = try a.dupe(u8, payload.name) } },
-        .rename => |payload| .{ .rename = .{ .target = try a.dupe(u8, payload.target), .name = try a.dupe(u8, payload.name) } },
+        .rename => |payload| .{ .rename = .{ .target = try a.dupe(u8, payload.target), .name = try a.dupe(u8, payload.name), .expected_incarnation = payload.expected_incarnation } },
         .properties => |payload| .{ .properties = .{ .paths = try dupeAll(a, payload.paths) } },
         .change_permissions => |payload| change: {
             const targets = try a.dupe(properties.PermissionTarget, payload.targets);
@@ -295,7 +295,7 @@ fn run(allocator: Allocator, io: std.Io, request: *const Request) ReplyData {
         .restore => |payload| .{ .restore = restore(allocator, payload.trash_dir, payload.names, payload.all) },
         .create_folder => |payload| .{ .done = if (ops.createFolder(allocator, payload.dir, payload.name)) |_| null else |err| err },
         .create_file => |payload| .{ .done = if (ops.createFile(allocator, payload.dir, payload.name)) |_| null else |err| err },
-        .rename => |payload| .{ .done = if (ops.renameItem(allocator, payload.target, payload.name)) |_| null else |err| err },
+        .rename => |payload| .{ .done = if (renameAuthorized(allocator, payload.target, payload.name, payload.expected_incarnation)) |_| null else |err| err },
         .properties => |payload| .{ .properties = properties.State.initSelection(allocator, payload.paths) },
         .change_permissions => |payload| .{ .permissions = changes: {
             const results = allocator.alloc(properties.PermissionResult, payload.targets.len) catch |err| break :changes err;
@@ -507,4 +507,17 @@ test "canonical worker retains original destination authorization" {
     defer for (entries) |entry| if (entry.path) |resolved| allocator.free(resolved);
     try std.testing.expectEqual(@as(usize, 1), entries.len);
     try std.testing.expect(entries[0].path == null);
+}
+
+
+// Sequential admission fence; guarded namespace mutation remains an FS requirement.
+fn renameAuthorized(allocator: Allocator, target: []const u8, name: []const u8, expected: ?@import("app_model.zig").SearchIncarnation) !void {
+    if (expected) |identity| {
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
+        const target_z = try zPath(&buffer, target);
+        const discovery = @import("io_discovery.zig");
+        const observed = discovery.inspectStatAt(c.AT_FDCWD, target_z) orelse return error.StaleTransferSource;
+        if (!discovery.matchesIncarnation(identity, observed)) return error.StaleTransferSource;
+    }
+    try ops.renameItem(allocator, target, name);
 }
