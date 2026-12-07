@@ -16,6 +16,8 @@ pub const Player = struct {
     artwork_uri: snapshot.Text(2048) = .{},
     duration_us: ?i64 = null,
     position_us: ?i64 = null,
+    position_sample_ms: ?i64 = null,
+    rate: ?f64 = null,
     playback: selection.Playback = .unknown,
     can_control: bool = false,
     can_play: bool = false,
@@ -36,6 +38,8 @@ pub const Player = struct {
             .artwork_uri = entry.snapshot.metadata.artwork_uri,
             .duration_us = entry.snapshot.metadata.duration_us,
             .position_us = entry.snapshot.position_us,
+            .position_sample_ms = entry.position_sample_ms,
+            .rate = entry.snapshot.rate,
             .playback = entry.state.playback,
             .can_control = entry.state.can_control,
             .can_play = entry.state.can_play,
@@ -44,6 +48,24 @@ pub const Player = struct {
             .can_previous = entry.state.can_previous,
             .can_seek = entry.snapshot.can_seek,
         };
+    }
+
+    /// Estimate only from an accepted sample and a known playback rate.
+    /// Clamp before converting to integer, including extreme remote rates.
+    pub fn estimatedPosition(self: *const Player, now_ms: i64) ?i64 {
+        const position = self.position_us orelse return null;
+        const duration = self.duration_us orelse std.math.maxInt(i64);
+        if (duration <= 0) return null;
+        const base = std.math.clamp(position, 0, duration);
+        if (self.playback != .playing) return base;
+        const sampled = self.position_sample_ms orelse return base;
+        const rate = self.rate orelse return base;
+        if (!std.math.isFinite(rate) or rate == 0 or now_ms <= sampled) return base;
+        const elapsed: f64 = @floatFromInt(@as(i128, now_ms) - @as(i128, sampled));
+        const value = @as(f64, @floatFromInt(base)) + elapsed * 1000 * rate;
+        if (value <= 0) return 0;
+        if (value >= @as(f64, @floatFromInt(duration))) return duration;
+        return @intFromFloat(value);
     }
 
     pub fn eligible(self: *const Player, action: selection.Action) bool {
@@ -243,4 +265,27 @@ test "seek gesture rejects replacement owner, track and duration" {
     try std.testing.expect(player.track_id.set("/track/one"));
     player.duration_us = 2000;
     try std.testing.expect(target.position(&player, 0.5) == null);
+}
+
+test "position estimate respects sample time rate pause and bounds" {
+    var player: Player = .{
+        .token = 1,
+        .position_us = 2_000_000,
+        .position_sample_ms = 1000,
+        .duration_us = 10_000_000,
+        .rate = 1.5,
+        .playback = .playing,
+    };
+    try std.testing.expectEqual(@as(?i64, 3_500_000), player.estimatedPosition(2000));
+    try std.testing.expectEqual(@as(?i64, 2_000_000), player.estimatedPosition(900));
+    try std.testing.expectEqual(@as(?i64, 10_000_000), player.estimatedPosition(100000));
+    player.rate = -2;
+    try std.testing.expectEqual(@as(?i64, 0), player.estimatedPosition(3000));
+    player.playback = .paused;
+    try std.testing.expectEqual(@as(?i64, 2_000_000), player.estimatedPosition(3000));
+    player.playback = .playing;
+    player.position_sample_ms = null;
+    try std.testing.expectEqual(@as(?i64, 2_000_000), player.estimatedPosition(3000));
+    player.position_us = null;
+    try std.testing.expectEqual(@as(?i64, null), player.estimatedPosition(3000));
 }
