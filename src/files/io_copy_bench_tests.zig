@@ -31,6 +31,7 @@ const sets = [_]Set{
 
 fn makeDir(allocator: std.mem.Allocator, base: []const u8, name: []const u8) ![:0]u8 {
     const path = try std.fmt.allocPrintSentinel(allocator, "{s}/rediwm_copy_bench_{s}_{d}", .{ base, name, c.getpid() }, 0);
+    errdefer allocator.free(path);
     if (c.mkdir(path, 0o700) != 0) return error.MkdirFailed;
     return path;
 }
@@ -128,13 +129,11 @@ test "files copy path benchmark" {
         try writeFiles(allocator, src, set);
         for (0..rounds) |round| {
             const dst = try std.fmt.allocPrint(allocator, "{s}/rediwm_copy_bench_out_{d}_{d}", .{ dst_base, c.getpid(), round });
-            defer {
-                removeTree(allocator, dst);
-                allocator.free(dst);
-            }
+            defer allocator.free(dst);
             const dst_z = try allocator.dupeSentinel(u8, dst, 0);
             defer allocator.free(dst_z);
             if (c.mkdir(dst_z, 0o700) != 0) return error.MkdirFailed;
+            defer removeTree(allocator, dst);
             var metrics: executor.CopyMetrics = .{};
             const timing = try copyAll(allocator, src, dst, set, &metrics);
             const mib = @as(f64, @floatFromInt(set.count * set.size)) / (1024 * 1024);
