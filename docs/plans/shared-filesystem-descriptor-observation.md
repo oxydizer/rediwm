@@ -1,0 +1,25 @@
+# Stage 2.1 — descriptor observation specification
+
+Draft for FS/LS/QA review. First milestone is isolated read-only observation, not authorization or production integration.
+
+## Existing interfaces
+
+At FS 5886c410: src/platform/fs.zig stat uses path-based statx with UID/MODE/INO and no returned-mask validation. mounts.zig idOfFd uses ordinary mountinfo ID and DONT_SYNC; preserve its namespace and scheduling purpose. dirwalk.zig statFd/statAt use cached traversal metadata, omit returned-mask checks and mount-root attribute availability. None is a substitute for this contract. No changes to existing callers in this milestone.
+
+## Semantic interface
+
+Observation is fixed-size, immutable by convention, non-owning. Fields: device pair (u32 major/minor), inode u64, kind enum (regular, directory, symlink, block, character, fifo, socket), optional birthtime (signed seconds, nanoseconds 0..999999999), mount evidence tagged unique/ordinary/unavailable, optional mount-root boolean. Required inode/type availability is checked before constructing a successful observation. Device pair is statx stx_dev_major/minor, not rdev and not packed libc dev_t. No invented mask bit for device fields. Unknown kind or malformed timestamp is explicit invalid evidence. Zero numeric fields are not absence sentinels.
+
+Input is a borrowed nonnegative fd, guaranteed by caller to remain open and not be reused for the entire call. No dup, close, pathname resolution, content read, heap allocation, lock or ownership transfer. Caller runs on worker context; metadata syscall may block. No guarantee of bounded wall time. Return discriminated observation / invalid descriptor / missing required evidence / unsupported backend / native syscall failure with errno / invalid evidence. Never collapse error into absence of object.
+
+Linux: statx(fd, empty string, AT_EMPTY_PATH | AT_STATX_SYNC_AS_STAT, mask TYPE|INO|BTIME plus requested mount class). Request unique mount ID separately from ordinary; never request both in one call. Validate returned mask, including actual mount class, and attributes_mask before mount-root bit. Missing optional evidence remains unavailable. Explicit caller choice permits one ordinary mount query if unique bit absent on successful query; no fallback after arbitrary errno, no unbounded retry. If required mount class unavailable return missing evidence. Separate calls are not atomic snapshot; do not combine different observations into a single purported atomic result. Normal sync is not forced freshness. No cached authorization mode. FreeBSD returns unsupported for this milestone; native probe evidence pending, existing platform behavior unchanged.
+
+Comparison reports matching fields, differing fields or insufficient/incomparable evidence. Device/inode/kind equality alone does not establish incarnation across unpinned intervals. Mount comparison requires same class and valid observation domain; ordinary IDs are namespace/lifetime scoped, unique IDs boot scoped. Neither is persistent identity. Different mount IDs do not imply different underlying objects. No universal sameObject or authorize boolean. Birthtime absence is not equality and timestamp match is not proof of incarnation.
+
+## Resource and tests
+
+At most two metadata syscalls per call, constant stack, zero allocations and new descriptors; no retained state. Caller must hold existing descriptor lease and worker admission. Pure decoding tests cover absent required bits, optional absence, zero values, all kinds, unknown kind, invalid nanoseconds, mount class mismatch, mount-root unsupported vs false, missing unique and explicit ordinary policy, syscall error propagation. Native private fixtures cover regular, directory, symlink descriptor, hardlink alias, distinct objects, invalid and closed fd, unchanged caller ownership. No privileged mounts required; bind mount evidence only with separately available fixture. Tests must not claim race-proof namespace mutation or persistent identity. No production hooks. QA review before integration; native RSS accessor verification and remaining Stage 1 gates still tracked.
+
+## Protocol custody (MOD-0022 / CODEX-0013)
+
+Service owns bounded evidence leases, not UI or wire correlation references. Reserve evidence slot, bytes, descriptors and terminal/abort capacity before ready. Ready freezes original evidence and attempt/epoch association; no silent reacquisition or substitution. UI closure may suppress delivery but does not release a ready lease while commit decision outstanding. Ordered commit transfers custody to admitted job before ready record retirement; ordered abort releases only after decision is resolved and no effect obligation remains. Epoch teardown rejects new admission, resolves outstanding decisions and drains ownership; uncertain effects retain recovery records independently of UI/epoch. No reuse of slot/generation before logical retirement and all borrows returned. Correlation reference is not filesystem authority. No I/O under admission locks, no protocol implementation or protected admission enabled. LS owns origin state ordering; CODEX owns wire lifecycle.
