@@ -59,32 +59,20 @@ test "benchmark descriptor observer tracks open and closed descriptor" {
     try std.testing.expectEqual(before, try countDescriptors());
 }
 
-// libc getrusage uses the native ABI; keep the declaration in the translated
-// libc module rather than duplicating its struct layout in Zig.
+// Native C accesses the actual libc fields; no translated layout assumptions.
+extern fn rediwm_bench_usage_read(*u64, *u64, *u64) c_int;
 pub const Usage = struct {
     user_us: u64,
     system_us: u64,
     lifetime_peak_rss_kib: u64,
 
     pub fn read() !Usage {
-        var value: c.struct_rusage = undefined;
-        if (c.getrusage(c.RUSAGE_SELF, &value) != 0) return error.ResourceUsageUnavailable;
-        // Zig's translated libc may flatten the anonymous struct grouping
-        // ru_maxrss and subsequent resource counters. Avoid depending on a
-        // translation-specific field name: the kernel ABI prefix is two
-        // timeval values followed by the first long resource counter.
-        // ru_maxrss is in KiB on Linux and FreeBSD.
-        const usage_bytes: [*]const u8 = @ptrCast(&value);
-        const peak_ptr: *const c_long = @ptrCast(@alignCast(
-            usage_bytes + 2 * @sizeOf(c.struct_timeval),
-        ));
-        const peak_kib = peak_ptr.*;
-
-        return .{
-            .user_us = @as(u64, @intCast(value.ru_utime.tv_sec)) * 1_000_000 + @as(u64, @intCast(value.ru_utime.tv_usec)),
-            .system_us = @as(u64, @intCast(value.ru_stime.tv_sec)) * 1_000_000 + @as(u64, @intCast(value.ru_stime.tv_usec)),
-            .lifetime_peak_rss_kib = @intCast(peak_kib),
-        };
+        if (builtin.os.tag != .linux and builtin.os.tag != .freebsd)
+            return error.ResourceUsageUnavailable;
+        var value: Usage = undefined;
+        if (rediwm_bench_usage_read(&value.user_us, &value.system_us, &value.lifetime_peak_rss_kib) != 0)
+            return error.ResourceUsageUnavailable;
+        return value;
     }
 
     pub fn reportSince(self: Usage, before: Usage, workload: []const u8) void {
