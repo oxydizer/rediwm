@@ -814,6 +814,38 @@ fn muteStream(owner: ?*anyopaque, id: usize) void {
     }
 }
 
+fn mediaTransport(owner: ?*anyopaque, action: @import("media").Action) void {
+    const popup = fromOwner(owner);
+    const player = if (popup.media_view.player) |*presented| presented else return;
+    if (!player.eligible(action)) return;
+    const lifecycle = popup.output.server.media_lifecycle orelse return;
+    const client = lifecycle.active() orelse return;
+    // Explicit owner token: never redirect a stale popup action to a new
+    // player. Completion intentionally owns no popup pointer.
+    client.command(player.token, .{ .playback = action }, null, mediaCompleted) catch |err| {
+        std.log.scoped(.volume_popup).debug("media command not submitted: {}", .{err});
+    };
+}
+
+fn mediaCompleted(_: ?*anyopaque, result: @import("media").Client.CommandResult) void {
+    // A successful D-Bus reply is not playback state; await registry changes.
+    if (result != .accepted) std.log.scoped(.volume_popup).debug("media command completion: {}", .{result});
+}
+
+fn mediaPrevious(owner: ?*anyopaque, _: usize) void {
+    mediaTransport(owner, .previous);
+}
+
+fn mediaPlayPause(owner: ?*anyopaque, _: usize) void {
+    const popup = fromOwner(owner);
+    const player = popup.media_view.player orelse return;
+    mediaTransport(owner, if (player.playback == .playing) .pause else .play);
+}
+
+fn mediaNext(owner: ?*anyopaque, _: usize) void {
+    mediaTransport(owner, .next);
+}
+
 fn openSettings(owner: ?*anyopaque, _: usize) void {
     fromOwner(owner).settings_pending = true;
 }
