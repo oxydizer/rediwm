@@ -67,6 +67,30 @@ pub const Player = struct {
     }
 };
 
+/// Capture the authorization at gesture start, never at release.
+pub const SeekTarget = struct {
+    token: u64,
+    track: snapshot.Text(1024),
+    duration_us: i64,
+
+    pub fn capture(player: *const Player) ?SeekTarget {
+        if (!player.canSetPosition()) return null;
+        const duration = player.duration_us orelse return null;
+        if (duration <= 0) return null;
+        return .{ .token = player.token, .track = player.track_id, .duration_us = duration };
+    }
+
+    pub fn position(self: *const SeekTarget, player: *const Player, fraction: f32) ?i64 {
+        if (!player.canSetPosition() or player.token != self.token or
+            player.duration_us != self.duration_us or
+            !std.mem.eql(u8, self.track.slice(), player.track_id.slice()) or
+            !std.math.isFinite(fraction)) return null;
+        const scaled = @as(f64, @floatFromInt(self.duration_us)) * @as(f64, std.math.clamp(fraction, 0, 1));
+        if (scaled >= @as(f64, @floatFromInt(self.duration_us))) return self.duration_us;
+        return @intFromFloat(scaled);
+    }
+};
+
 pub const View = struct {
     player: ?Player = null,
 
@@ -204,4 +228,19 @@ test "preferred view follows selection, activity, removal and disconnect" {
     try std.testing.expect(view.player == null);
     view.refreshBest(null);
     try std.testing.expect(view.player == null);
+}
+
+test "seek gesture rejects replacement owner, track and duration" {
+    var player: Player = .{ .token = 1, .can_control = true, .can_seek = true, .playback = .playing, .duration_us = 1000 };
+    try std.testing.expect(player.track_id.set("/track/one"));
+    const target = SeekTarget.capture(&player).?;
+    try std.testing.expectEqual(@as(?i64, 500), target.position(&player, 0.5));
+    player.token = 2;
+    try std.testing.expect(target.position(&player, 0.5) == null);
+    player.token = 1;
+    try std.testing.expect(player.track_id.set("/track/two"));
+    try std.testing.expect(target.position(&player, 0.5) == null);
+    try std.testing.expect(player.track_id.set("/track/one"));
+    player.duration_us = 2000;
+    try std.testing.expect(target.position(&player, 0.5) == null);
 }
