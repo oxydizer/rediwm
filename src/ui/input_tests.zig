@@ -873,6 +873,11 @@ test "a second press in the same spot selects a word, a third the whole value" {
     try std.testing.expectEqualStrings("alpha beta", field.kind.text_input.selectedText());
     d.pointerButtonUp(&root, 20, 10);
 
+    anim.setNowMs(1000 + multi_click_ms + 1);
+    d.pointerButtonDown(&root, 20, 10);
+    try std.testing.expect(field.kind.text_input.selection() == null);
+    d.pointerButtonUp(&root, 20, 10);
+
     // Too slow to continue the run, so it starts over as a single click.
     anim.setNowMs(1000 + multi_click_ms * 10);
     d.pointerButtonDown(&root, 20, 10);
@@ -953,4 +958,39 @@ test "pointer motion invalidates changed proximity samples but not repeated samp
     try std.testing.expectEqual(revision, layout.paint_revision);
     _ = dispatcher.scrollWheel(&scroll, 10, 10, 40, null);
     try std.testing.expect(revision != layout.paint_revision);
+}
+
+test "text click run cannot cross focus or tree lifetime" {
+    defer anim.setNowMs(null);
+    const Ignore = struct {
+        fn call(_: ?*anyopaque, _: usize, _: []const u8) void {}
+    };
+    var a = "alpha beta".*;
+    var b = "gamma delta".*;
+    var first = Widget{ .kind = .{ .text_input = .{ .placeholder = "", .value = &a, .on_change = &Ignore.call } } };
+    var second = Widget{ .kind = .{ .text_input = .{ .placeholder = "", .value = &b, .on_change = &Ignore.call } } };
+    var d = Dispatcher{};
+    d.bindTree(&first);
+    d.setFocused(&first);
+    anim.setNowMs(1000);
+    d.pressInText(&first, 20, 10);
+    d.setFocused(&second);
+    try std.testing.expect(d.text_drag == null);
+    anim.setNowMs(1010);
+    d.pressInText(&second, 20, 10);
+    try std.testing.expect(second.kind.text_input.selection() == null);
+    anim.setNowMs(1020);
+    d.pressInText(&second, 20, 10);
+    try std.testing.expectEqualStrings("delta", second.kind.text_input.selectedText());
+    d.reset();
+    d.bindTree(&second);
+    d.setFocused(&second);
+    anim.setNowMs(1030);
+    d.pressInText(&second, 20, 10);
+    try std.testing.expect(second.kind.text_input.selection() == null);
+    d.bindTree(&first);
+    d.setFocused(&first);
+    anim.setNowMs(1040);
+    d.pressInText(&first, 20, 10);
+    try std.testing.expect(first.kind.text_input.selection() == null);
 }
