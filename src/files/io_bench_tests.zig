@@ -341,6 +341,8 @@ test "files io responsiveness benchmark" {
         if (getenv("REDIWM_IO_BENCH_SERIAL_LIMIT")) |text| coordinator.serial_limit = try std.fmt.parseInt(u32, text, 10);
         defer {
             const retirement_start = nowNs();
+            if (pressure_window) |*window| window.close();
+            pressure_window = null;
             coordinator.deinit();
             if (stress) std.debug.print("BENCH,coordinator_shutdown_us,{d}\n", .{(nowNs() - retirement_start) / 1000});
         }
@@ -384,6 +386,7 @@ test "files io responsiveness benchmark" {
         if (stress and stall_path != null) return error.IncompatibleBenchmarkModes;
         var cancel_sent_ns: ?u64 = null;
         var cancel_terminal_ns: ?u64 = null;
+        var cancel_observed_ns: ?u64 = null;
         var cancel_attempts: usize = 0;
         var recovery_sent = false;
         var recovery_done = false;
@@ -536,6 +539,7 @@ test "files io responsiveness benchmark" {
                             else => return err,
                         }
                     }
+                    if (record.cancel_requested and cancel_observed_ns == null) cancel_observed_ns = nowNs();
                     if (target.done() and cancel_terminal_ns == null) cancel_terminal_ns = nowNs();
                 }
                 // Finite burst; never enqueue indefinitely while draining.
@@ -696,6 +700,7 @@ test "files io responsiveness benchmark" {
             try std.testing.expect(recovery_done);
             std.debug.print("BENCH,refusals,busy,{d},window_full,{d},aggregate_full,{d},reply_full,{d},recovery,{}\n", .{ pressure_busy, pressure_window_full, pressure_aggregate_full, pressure_reply_full, recovery_done });
             try std.testing.expect(jobs.items[1].done());
+            std.debug.print("BENCH,cancel_observed,{},cancel_to_observed_us,{d}\n", .{ cancel_observed_ns != null, if (cancel_sent_ns) |sent| if (cancel_observed_ns) |at| (at -| sent) / 1000 else 0 else 0 });
         }
 
         // Leave nothing running: cancel what is left, resume a stopped mount,
@@ -703,6 +708,15 @@ test "files io responsiveness benchmark" {
         for (jobs.items) |job| if (!job.done()) if (job.record) |record| {
             support.send(windows[job.window], .{ .kind = .cancel_job, .job_id = record.id }) catch {};
         };
+        for (jobs.items) |job| {
+            if (job.stalled) continue;
+            const record = job.record orelse return error.MissingBenchmarkJob;
+            if (stress and job.tag == 2) {
+                try std.testing.expect(record.state == .completed or record.state == .cancelled);
+            } else {
+                try std.testing.expectEqual(io_service.JobState.completed, record.state);
+            }
+        }
     }
     if (cleanup_failed) return error.BenchmarkCleanupFailed;
 }
