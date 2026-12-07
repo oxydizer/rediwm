@@ -3057,34 +3057,34 @@ test "Manager Runtime removes partial staging after encrypted extraction rejects
 
 test "Manager Runtime metadata match cannot complete a destructive copy" {
     const allocator = std.testing.allocator;
-    var temp_buffer: [256]u8 = undefined;
-    const temp = try makeTempDir(&temp_buffer);
-    defer cleanup(temp, true);
-    const source = try join(allocator, temp, "payload");
-    defer allocator.free(source);
-    defer cleanup(source, false);
-    const destination_dir = try join(allocator, temp, "destination");
-    defer allocator.free(destination_dir);
-    defer cleanup(destination_dir, true);
-    const destination = try join(allocator, destination_dir, "payload");
-    defer allocator.free(destination);
-    defer cleanup(destination, false);
-    try makeDirectory(destination_dir);
-    try writeFile(source, "AAAA");
-    try writeFile(destination, "BBBB");
-    const source_z = try allocZ(allocator, source);
-    defer allocator.free(source_z);
-    const destination_z = try allocZ(allocator, destination);
-    defer allocator.free(destination_z);
-    const times = [2]c.struct_timespec{
-        .{ .tv_sec = 1700000000, .tv_nsec = 0 },
-        .{ .tv_sec = 1700000000, .tv_nsec = 0 },
-    };
-    try std.testing.expectEqual(@as(c_int, 0), c.utimensat(c.AT_FDCWD, source_z, &times, 0));
-    try std.testing.expectEqual(@as(c_int, 0), c.utimensat(c.AT_FDCWD, destination_z, &times, 0));
-
     const Resolution = enum { ordinary, skip, cancel, replace };
     for ([_]Resolution{ .ordinary, .skip, .cancel, .replace }) |resolution| {
+        var temp_buffer: [256]u8 = undefined;
+        const temp = try makeTempDir(&temp_buffer);
+        defer cleanup(temp, true);
+        const source = try join(allocator, temp, "payload");
+        defer allocator.free(source);
+        defer cleanup(source, false);
+        const destination_dir = try join(allocator, temp, "destination");
+        defer allocator.free(destination_dir);
+        defer cleanup(destination_dir, true);
+        const destination = try join(allocator, destination_dir, "payload");
+        defer allocator.free(destination);
+        defer cleanup(destination, false);
+        try makeDirectory(destination_dir);
+        try writeFile(source, "AAAA");
+        try writeFile(destination, "BBBB");
+        const source_z = try allocZ(allocator, source);
+        defer allocator.free(source_z);
+        const destination_z = try allocZ(allocator, destination);
+        defer allocator.free(destination_z);
+        const times = [2]c.struct_timespec{
+            .{ .tv_sec = 1700000000, .tv_nsec = 0 },
+            .{ .tv_sec = 1700000000, .tv_nsec = 0 },
+        };
+        try std.testing.expectEqual(@as(c_int, 0), c.utimensat(c.AT_FDCWD, source_z, &times, 0));
+        try std.testing.expectEqual(@as(c_int, 0), c.utimensat(c.AT_FDCWD, destination_z, &times, 0));
+
         const destructive = resolution != .ordinary;
         var manager = io_manager.Manager.init(allocator);
         defer manager.deinit();
@@ -3131,7 +3131,8 @@ test "Manager Runtime metadata match cannot complete a destructive copy" {
             }
             try std.testing.expectEqual(@as(usize, 0), try runtime.dispatchReady());
             try std.testing.expect(manager.jobState(job).?.isTerminal());
-            try std.testing.expect(manager.operationState(job, id).? != .completed);
+            try std.testing.expectEqual(if (resolution == .cancel) io_manager.OperationState.cancelled else .skipped, manager.operationState(job, id).?);
+            if (resolution == .cancel) try std.testing.expectEqual(io_manager.JobState.cancelled, manager.jobState(job).?);
         } else {
             try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, copy).?);
         }
