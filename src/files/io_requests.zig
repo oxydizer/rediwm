@@ -449,3 +449,62 @@ fn checkChooser(allocator: Allocator, check: ChooserCheck) !ChooserResult {
     }
     return .{ .verdict = .accept, .paths = try paths.toOwnedSlice(allocator) };
 }
+
+
+test "canonical worker retains original destination authorization" {
+    const allocator = std.testing.allocator;
+    const template = "/tmp/rediwm_canonical_fence_XXXXXX".*;
+    var terminated: [template.len:0]u8 = undefined;
+    @memcpy(terminated[0..template.len], &template);
+    terminated[template.len] = 0;
+    const root = std.mem.span(c.mkdtemp(&terminated) orelse return error.MkdtempFailed);
+    defer _ = c.rmdir(root);
+    const destination = try std.fmt.allocPrintSentinel(allocator, "{s}/destination", .{root}, 0);
+    defer allocator.free(destination);
+    defer _ = c.rmdir(destination);
+    const old = try std.fmt.allocPrintSentinel(allocator, "{s}/old", .{root}, 0);
+    defer allocator.free(old);
+    defer _ = c.rmdir(old);
+    if (c.mkdir(destination, 0o700) != 0) return error.MkdirFailed;
+    const observed = @import("io_discovery.zig").inspectStatAt(c.AT_FDCWD, destination) orelse return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    {
+        const entries = canonicalAll(allocator, &.{ destination, root }, expected);
+        defer allocator.free(entries);
+        defer for (entries) |entry| if (entry.path) |resolved| allocator.free(resolved);
+        try std.testing.expectEqual(@as(usize, 2), entries.len);
+        try std.testing.expect(entries[0].path != null and entries[0].is_dir);
+        try std.testing.expect(entries[1].path != null and entries[1].is_dir);
+    }
+    if (c.rename(destination, old) != 0) return error.RenameFailed;
+    if (c.mkdir(destination, 0o700) != 0) return error.MkdirFailed;
+    {
+        const entries = canonicalAll(allocator, &.{ destination, root }, expected);
+        defer allocator.free(entries);
+        defer for (entries) |entry| if (entry.path) |resolved| allocator.free(resolved);
+        try std.testing.expectEqual(@as(usize, 2), entries.len);
+        try std.testing.expect(entries[0].path == null);
+        try std.testing.expect(entries[1].path != null);
+    }
+    {
+        const entries = canonicalAll(allocator, &.{destination}, null);
+        defer allocator.free(entries);
+        defer for (entries) |entry| if (entry.path) |resolved| allocator.free(resolved);
+        try std.testing.expectEqual(@as(usize, 1), entries.len);
+        try std.testing.expect(entries[0].path != null and entries[0].is_dir);
+    }
+    if (c.rmdir(destination) != 0) return error.RemoveFailed;
+    if (c.symlink(old, destination) != 0) return error.SymlinkFailed;
+    defer _ = c.unlink(destination);
+    const entries = canonicalAll(allocator, &.{destination}, expected);
+    defer allocator.free(entries);
+    defer for (entries) |entry| if (entry.path) |resolved| allocator.free(resolved);
+    try std.testing.expectEqual(@as(usize, 1), entries.len);
+    try std.testing.expect(entries[0].path == null);
+}
