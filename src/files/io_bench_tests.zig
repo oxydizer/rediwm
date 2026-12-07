@@ -61,11 +61,11 @@ fn getenv(name: [:0]const u8) ?[]const u8 {
 const nowNs = @import("platform").clock.monotonicNs;
 
 const Fixture = struct {
-    root: []u8,
+    root: [:0]u8,
     temporary: bool,
-    big: [2][]u8 = undefined,
-    small: []u8 = undefined,
-    archive: []u8 = undefined,
+    big: [2][]u8 = @splat(&.{}),
+    small: []u8 = &.{},
+    archive: []u8 = &.{},
     big_bytes: u64 = 0,
     small_files: usize = 0,
     archive_entries: usize = 0,
@@ -75,18 +75,16 @@ const Fixture = struct {
     }
 
     fn create(scale: usize) !Fixture {
-        var self: Fixture = blk: {
-            if (getenv("REDIWM_IO_BENCH_DIR")) |base| {
-                if (base.len == 0) return error.InvalidBenchmarkDirectory;
-                const template = try std.fmt.allocPrintSentinel(allocator, "{s}/rediwm_io_bench_XXXXXX", .{base}, 0);
-                defer allocator.free(template);
-                if (c.mkdtemp(template.ptr) == null) return error.CannotCreateBenchmarkDirectory;
-                break :blk .{ .root = try allocator.dupe(u8, template), .temporary = false };
-            }
-            var buffer: [256]u8 = undefined;
-            break :blk .{ .root = try allocator.dupe(u8, try support.makeTempDir(&buffer)), .temporary = true };
-        };
-        errdefer ops.deleteRecursive(allocator, self.root) catch {};
+        const configured = getenv("REDIWM_IO_BENCH_DIR");
+        const base = configured orelse getenv("TMPDIR") orelse "/tmp";
+        if (base.len == 0) return error.InvalidBenchmarkDirectory;
+        const template = try std.fmt.allocPrintSentinel(allocator, "{s}/rediwm_io_bench_XXXXXX", .{base}, 0);
+        if (c.mkdtemp(template.ptr) == null) {
+            allocator.free(template);
+            return error.CannotCreateBenchmarkDirectory;
+        }
+        var self: Fixture = .{ .root = template, .temporary = configured == null };
+        errdefer self.destroy();
 
         // Large files: real blocks, not holes, so a copy moves the bytes.
         self.big_bytes = 256 * 1024 * 1024 * @as(u64, scale);
@@ -97,7 +95,7 @@ const Fixture = struct {
             big.* = try std.fmt.allocPrint(allocator, "{s}/big-{d}.bin", .{ self.root, index });
             const z = try allocator.dupeSentinel(u8, big.*, 0);
             defer allocator.free(z);
-            const fd = c.open(z, c.O_WRONLY | c.O_CREAT | c.O_TRUNC | c.O_CLOEXEC, @as(c_uint, 0o644));
+            const fd = c.open(z, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_NOFOLLOW | c.O_CLOEXEC, @as(c_uint, 0o644));
             if (fd < 0) return error.CannotWriteFixture;
             defer _ = c.close(fd);
             var written: u64 = 0;
@@ -130,10 +128,13 @@ const Fixture = struct {
     }
 
     fn destroy(self: *Fixture) void {
-        ops.deleteRecursive(allocator, self.root) catch {};
-        for (self.big) |big| allocator.free(big);
-        allocator.free(self.small);
-        allocator.free(self.archive);
+        ops.deleteRecursive(allocator, self.root) catch |err| {
+            std.debug.print("BENCH,cleanup_failed,{s},{s}\n", .{ self.root, @errorName(err) });
+            @panic("benchmark fixture cleanup failed");
+        };
+        for (self.big) |big| if (big.len != 0) allocator.free(big);
+        if (self.small.len != 0) allocator.free(self.small);
+        if (self.archive.len != 0) allocator.free(self.archive);
         allocator.free(self.root);
     }
 };
@@ -337,6 +338,7 @@ test "files io responsiveness benchmark" {
         try submitJob(job, windows[job.window], &destinations, &fixture, stall_path);
     }
 
+    const sample_resources = if (getenv("REDIWM_IO_BENCH_SAMPLE_FDS")) |value| std.mem.eql(u8, value, "1") else false;
     var resource_samples: resources.Samples = .{};
     var next_resource_ns = started;
     var stats: Stats = .{};
@@ -361,7 +363,7 @@ test "files io responsiveness benchmark" {
             if (job.tag == 5 and job.submitted_ns == 0) try submitJob(job, windows[job.window], &destinations, &fixture, stall_path);
         };
 
-        if (nowNs() >= next_resource_ns) {
+        if (sample_resources and nowNs() >= next_resource_ns) {
             resource_samples.sample();
             next_resource_ns = nowNs() + 100 * std.time.ns_per_ms;
         }
@@ -425,8 +427,11 @@ test "files io responsiveness benchmark" {
     }
     if (probe_sent_ns != null) unanswered_probes = 1;
 
-    resource_samples.sample();
-    resource_samples.report("io");
+    std.debug.print("BENCH,fd_sampling_enabled,{}\n", .{sample_resources});
+    if (sample_resources) {
+        resource_samples.sample();
+        resource_samples.report("io");
+    }
     // Report.
     std.mem.sort(u64, stats.iteration_ns.items, {}, std.sort.asc(u64));
     std.mem.sort(u64, stats.probe_ms.items, {}, std.sort.asc(u64));
