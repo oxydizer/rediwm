@@ -254,15 +254,23 @@ pub const Client = struct {
     fn disconnected(context: ?*anyopaque) void {
         const self: *Client = @ptrCast(@alignCast(context.?));
         if (self.stopped or self.failed) return;
+        // Disconnect invalidates the complete discovery epoch. Connection.close
+        // retires pending callbacks before reporting disconnection; failDiscovery
+        // also uses this path and closes the transport immediately afterward.
+        // Leave command slots intact so their completion remains exactly once.
         self.registry.clear();
         self.deferred_snapshots = @splat(0);
+        self.pending_snapshots = @splat(.{});
+        self.pending_owners = @splat(.{});
+        self.enumeration_retry.reset();
+        self.scan_after_len = 0;
         self.reconcile_needed = false;
         self.initial_list_needed = false;
-        self.blocked = null;
-        for (&self.pending_owners) |*slot| {
-            if (slot.queued) slot.* = .{};
-        }
         self.listing = false;
+        self.listing_initial = false;
+        self.blocked = null;
+        self.connection.cancelCapacityInterest();
+        if (self.retry_timer) |timer| timer.timerUpdate(0) catch {};
         self.failed = true;
         self.matches_ready = 0;
         self.changed();
@@ -1344,6 +1352,37 @@ test "disconnect clears registry and disables discovery" {
     try std.testing.expect(client.failed);
     try std.testing.expectEqual(@as(usize, 0), client.registry.count);
     try std.testing.expectEqual(@as(u8, 0), client.matches_ready);
+}
+
+test "disconnect retires owner and snapshot recovery state without consuming commands" {
+    var connection: dbus.Connection = .{ .allocator = std.testing.allocator, .fd = -1 };
+    var client: Client = .{ .allocator = std.testing.allocator, .connection = &connection, .matches_ready = required_matches };
+    const token = (try client.registry.observe(player_prefix ++ "disconnect_cleanup", ":1.7")).?;
+    try client.queueOwner(player_prefix ++ "queued_owner");
+    client.pending_snapshots[0] = .{ .client = &client, .token = token };
+    client.deferred_snapshots[0] = token;
+    client.commands[0] = .{ .client = &client, .token = token };
+    client.enumeration_retry.deferUntil(100);
+    client.pending_owners[0].retry.deferUntil(100);
+    client.scan_after[0] = 'x';
+    client.scan_after_len = 1;
+    client.reconcile_needed = true;
+    client.initial_list_needed = true;
+    client.listing = true;
+    client.listing_initial = true;
+    Client.disconnected(&client);
+    try std.testing.expect(client.failed);
+    try std.testing.expectEqual(@as(usize, 0), client.registry.count);
+    try std.testing.expect(client.enumeration_retry.deadline == null);
+    try std.testing.expectEqual(@as(usize, 0), client.scan_after_len);
+    try std.testing.expect(!client.reconcile_needed and !client.initial_list_needed);
+    try std.testing.expect(!client.listing and !client.listing_initial);
+    try std.testing.expect(client.pending_owners[0].client == null);
+    try std.testing.expect(client.pending_snapshots[0].client == null);
+    try std.testing.expectEqual(@as(u64, 0), client.deferred_snapshots[0]);
+    try std.testing.expect(client.commands[0].client == &client);
+    Client.disconnected(&client);
+    try std.testing.expect(client.commands[0].client == &client);
 }
 
 test "successful stale owner reply cannot resurrect a departed player" {
