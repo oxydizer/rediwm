@@ -438,6 +438,18 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     ).dependOn(&run_io_bench.step);
 
     // The copy path alone (io_copy.execute), without the service.
+    const walk_bench_tests = b.addTest(.{
+        .root_module = files_tests.root_module,
+        .filters = &.{"files traversal baseline benchmark"},
+    });
+    const run_walk_bench = if (target.result.os.tag == .linux)
+        b.addSystemCommand(&.{ "/usr/bin/time", "-f", "BENCH,process,walk,wall_s,%e,user_s,%U,system_s,%S,peak_rss_kib,%M,exit,%x" })
+    else
+        b.addRunArtifact(walk_bench_tests);
+    if (target.result.os.tag == .linux) run_walk_bench.addArtifactArg(walk_bench_tests);
+    run_walk_bench.has_side_effects = true;
+    b.step("bench-files-walk", "Measure directory traversal and metadata lookup").dependOn(&run_walk_bench.step);
+
     const copy_bench_tests = b.addTest(.{
         .root_module = files_tests.root_module,
         .filters = &.{"files copy path benchmark"},
