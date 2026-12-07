@@ -10,6 +10,7 @@ import signal
 import hashlib
 import subprocess
 import tempfile
+import threading
 
 from shared_filesystem_a11 import Fixture, assess
 from shared_filesystem_verdict import Verdict
@@ -45,14 +46,44 @@ def run_case(worktree, source_parent, destination_parent, action, optimize, iden
         try:
             process = subprocess.Popen(["zig", "build", "test-qa-a11", "-Doptimize=" + optimize],
                                        cwd=worktree, env=env, stdout=subprocess.PIPE,
-                                       stderr=subprocess.STDOUT, text=True, start_new_session=True)
+                                       stderr=subprocess.STDOUT, stdin=subprocess.PIPE,
+                                       text=True, start_new_session=True)
+            lines = []
+            checkpoints = []
+            def observe_output():
+                for line in process.stdout:
+                    lines.append(line)
+                    if "QA_A11 leaf_conflict=1" in line:
+                        try:
+                            same = (fixture.snapshot() == fixture.before and
+                                    fixture.namespace() == fixture.namespace_before)
+                            checkpoints.append(Verdict.PASS if same else Verdict.FAIL)
+                        except OSError:
+                            checkpoints.append(Verdict.INCONCLUSIVE)
+                        try:
+                            process.stdin.write("Y" if checkpoints[-1] == Verdict.PASS else "N")
+                            process.stdin.flush()
+                        except OSError:
+                            checkpoints.append(Verdict.INCONCLUSIVE)
+            reader = threading.Thread(target=observe_output, daemon=True)
+            reader.start()
             try:
-                output, _ = process.communicate(timeout=600)
+                process.wait(timeout=600)
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
-                output, _ = process.communicate()
-                print(output)
+                process.wait()
+                reader.join(timeout=10)
                 print("INCONCLUSIVE timeout; process group terminated")
+                return Verdict.INCONCLUSIVE
+            reader.join(timeout=10)
+            if reader.is_alive():
+                return Verdict.INCONCLUSIVE
+            process.stdin.close()
+            process.stdout.close()
+            output = "".join(lines)
+            if Verdict.FAIL in checkpoints:
+                return Verdict.FAIL
+            if Verdict.INCONCLUSIVE in checkpoints:
                 return Verdict.INCONCLUSIVE
         except OSError as exc:
             print("INCONCLUSIVE execution:", exc)
@@ -63,6 +94,8 @@ def run_case(worktree, source_parent, destination_parent, action, optimize, iden
         if process.returncode or len(terminal) != 1 or not retired:
             return Verdict.INCONCLUSIVE
         state, conflict, leaf = terminal[0]
+        if conflict == "true" and checkpoints != [Verdict.PASS]:
+            return Verdict.INCONCLUSIVE
         report = {"completed": "completed", "cancelled": "cancelled",
                   "completed_with_errors": "failed", "failed": "failed"}.get(state)
         if action == "skip" and state == "completed" and conflict == "true" and leaf == "skipped":
