@@ -641,6 +641,7 @@ const Tree = struct {
             row(&self.media_buttons, 34),
             slider(popup, "media_seek", 0, mediaSeekChanged),
         };
+        self.media_rows[5].width = .{ .percent = 1 };
         self.part(.media).* = .{
             .kind = .container,
             .direction = .column,
