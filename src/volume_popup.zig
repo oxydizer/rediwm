@@ -85,6 +85,9 @@ pub const Popup = struct {
     snapshot: audio.Snapshot = .{},
     media_view: media_presentation.View = .{},
     media_revision: ?u64 = null,
+    media_timer: ?*wl.EventSource = null,
+    media_timer_armed: bool = false,
+    media_timer_failed: bool = false,
     media_choices: [128]MediaChoice = undefined,
     media_choice_count: usize = 0,
     seek_target: ?media_presentation.SeekTarget = null,
@@ -123,6 +126,7 @@ pub const Popup = struct {
 
     pub fn close(self: *Popup) void {
         const output = self.output;
+        self.removeMediaTimer();
         output.volume_popup = null;
         output.server.input.open_volume = null;
         if (!self.projector.retire(self.buffer_node, self.effect, anim.nowMs())) {
@@ -224,7 +228,7 @@ pub const Popup = struct {
             self.dirty = true;
         }
         self.syncAudio();
-        const media_pending = self.updateMediaProgress();
+        self.syncMediaTimer(self.updateMediaProgress());
         const revision = ui.layout.paint_revision;
         const feedback = widgets.scroll_container.stepBars(&self.tree.root, now_ms);
         if (self.dirty or revision != ui.layout.paint_revision) self.render();
@@ -255,7 +259,47 @@ pub const Popup = struct {
             moving = !self.slide.settled(now_ms);
         }
         return !anim.clockOverridden() and
-            (moving or feedback.pending() or media_pending);
+            (moving or feedback.pending());
+    }
+
+    fn removeMediaTimer(self: *Popup) void {
+        if (self.media_timer) |timer| timer.remove();
+        self.media_timer = null;
+        self.media_timer_armed = false;
+    }
+
+    fn syncMediaTimer(self: *Popup, advancing: bool) void {
+        if (!advancing or anim.clockOverridden()) {
+            if (self.media_timer_armed) {
+                self.media_timer.?.timerUpdate(0) catch {
+                    self.removeMediaTimer();
+                    self.media_timer_failed = true;
+                };
+                self.media_timer_armed = false;
+            }
+            return;
+        }
+        if (self.media_timer_armed or self.media_timer_failed) return;
+        if (self.media_timer == null) {
+            self.media_timer = self.output.server.wl_server.getEventLoop().addTimer(*Popup, mediaTimerTick, self) catch {
+                self.media_timer_failed = true;
+                return;
+            };
+        }
+        self.media_timer.?.timerUpdate(250) catch {
+            self.removeMediaTimer();
+            self.media_timer_failed = true;
+            return;
+        };
+        self.media_timer_armed = true;
+    }
+
+    fn mediaTimerTick(self: *Popup) c_int {
+        self.media_timer_armed = false;
+        const advancing = self.updateMediaProgress();
+        if (self.dirty) self.output.wlr_output.scheduleFrame();
+        self.syncMediaTimer(advancing);
+        return 0;
     }
 
     fn updateMediaProgress(self: *Popup) bool {
@@ -346,7 +390,10 @@ pub const Popup = struct {
     }
 
     fn mouseButton(self: *Popup, sx: f64, sy: f64, pressed: bool) void {
-        if (pressed) self.pointer_down = true;
+        if (pressed) {
+            self.pointer_down = true;
+            self.syncMediaTimer(false);
+        }
         const x = self.coordinate(sx);
         const y = self.coordinate(sy);
         if (pressed) {
