@@ -93,3 +93,29 @@ Next authorized action: compare master admission/plan differences and refine the
 **Release posture:** remain on production feature branch, do not merge or rebase without deliberate reconciliation and full qualification. A restriction added only to a selected-search UI action would not protect other Files consumers sharing the Manager/executor. Admission must distinguish explicit search authority from ordinary transfer policy; the latter needs its own original-authority model and owner-approved scope.
 
 **Checkpoint:** next audit step traces specific UI/service action submit sites and existing rejection codes. Refine policy map, rather than implementing restrictions without owner approval.
+
+
+## Increment 4 — UI, endpoint and rejection propagation
+
+Inspected feature-branch sources; no runtime change.
+
+- app_transfers.zig:77–145: submitLocalPaste carries clipboard_incarnations into SubmitOptions and copies them into each TransferSource. submitTransfer, submitFolderMove and submitPasteIntoFolder do not themselves supply incarnations. This is a distinction between entry points, not proof that their callers expose a search selection. Audit callers before declaring bypasses.
+- io_endpoint.zig:598–612: copy/move/duplicate construct path-only transfer payloads; trash/delete use separate deletion payloads. Endpoint conflict policy is retained. Do not invent selected-search authority for endpoint paths; ordinary transfer authorization is a separate policy.
+- io_coordinator.zig:516–546: failSubmit/endPlanningJob convert errors to bounded record.error_code and retire the record. io_coordinator_codes.zig maps StaleTransferSource to other (255), not a distinct code. app_transfers.zig:233–278 renders generic failure for this code. io_endpoint_wire.zig:464–480 emits both numeric code and enum name, so additive codes require wire compatibility review.
+- io_job_table.zig retains bounded outcome records (64 live jobs, 16 outcome slots per window, 64 tombstones). These records describe job lifecycle, not independent evidence of actual effects or recovery ownership.
+- app_transfers.finish clears cut clipboard paths only on completed move and matching clipboard revision; cancellation displays a generic cancelled notice. Preserve that clipboard rule, but distinguish partial effects/recovery from pre-effect rejection. Do not automatically reauthorize stale clipboard paths.
+
+### Proposed reporting contract
+
+| Outcome | Required meaning |
+|---|---|
+| stale source | Original selected identity no longer matches; reselect, never silently refresh authority |
+| unsupported safety capability | Required guard unavailable or unqualified; no dependent effect dispatched |
+| changed conflict | Prior approval no longer valid; new evidence and decision required |
+| partial move/copy | Some authorized effects occurred; do not imply rollback |
+| unresolved recovery | Retained obligation remains; do not discharge merely on job retirement |
+| incomplete durability/metadata | Required fidelity or persistence not established |
+
+A dedicated stale-source rejection code and localized notice are a narrow reporting improvement, independent of new shared guards. Do not overload atomic_rename_unavailable: destination exclusion and conditional source mutation are different claims. Preserve existing numeric values and distinguish planning rejection from worker failure. No new code numbers or UI strings selected yet. Future tests must cover planning rejection, worker failure, terminal record, endpoint serialization, clipboard preservation and cancellation with partial effects.
+
+Next: trace callers of path-only submission APIs, including drag/drop and folder paste, and selected-search action restrictions. Review deletion/open action paths separately. No production changes or tests in this increment.
