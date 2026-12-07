@@ -153,3 +153,7 @@ Real Firefox/desktop installation, compositor activation without forced focus, R
 ## Qualification batch 2 — owner-run tests (2026-12-07)
 
 At commit `d62013dd256cfa41138de42494e9a1af54e18a68`, the owner reran `zig build test-files --summary all`: **1006 passed, 6 skipped, 0 failed**, and **20/20 build steps succeeded**. Git diff whitespace check also passed. The earlier full production build and headless browser integration passed at `fcc4d14b` before the Git fixture-only changes. The Git fixture correction is qualified by this run. Remaining: ReleaseSafe, current-head CI, installed FileManager1/Firefox verification, and compositor activation without test-forced focus. No merge has occurred.
+
+## ReleaseSafe qualification — owner-run (2026-12-07)
+
+At `d181d6c4bc674d29918cde30f060467b5386704a`, the owner ran `zig build test-files -Doptimize=ReleaseSafe --summary all`: **1006 passed, 6 skipped, 0 failed; 20/20 build steps succeeded**. `zig build -Doptimize=ReleaseSafe` also passed. GitHub Nix CI run `47735214946` completed successfully for that commit. The branch compared with master is 35 ahead and 0 behind as checked after CI. Remaining: installed desktop entry and live Firefox `Show in folder`, plus real compositor activation without test-forced focus. No PR or master merge has been performed.
