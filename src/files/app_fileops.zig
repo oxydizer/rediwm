@@ -208,7 +208,11 @@ pub fn deleteAction(self: *App, action: deletion.Action) void {
 /// when the job's record says so (`app_service.zig`).
 pub fn executeDeletion(self: *App) void {
     const state = &self.dialog.?.deletion;
-    if (state.in_trash) return self.deleteFromTrash(state.paths.items);
+    if (state.in_trash) {
+        // Trash metadata deletion has no protected operand contract yet.
+        if (self.dialog.?.search_targets != null) return @import("app_search.zig").interactionChanged(self);
+        return self.deleteFromTrash(state.paths.items);
+    }
     if (state.empty_trash) return self.submitDeletion(.empty_trash, &.{}, self.trash_dir);
     @import("app_service.zig").submitAuthorizedDeletion(self, if (state.permanent) .delete else .trash, state.paths.items, null,
         if (self.dialog.?.search_targets) |targets| targets.incarnations else null);

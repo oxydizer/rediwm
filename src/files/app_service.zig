@@ -84,15 +84,10 @@ pub fn submitAuthorizedDeletion(self: *App, kind: io_service.DeletionKind, paths
     var command: io_service.Command = .{
         .kind = .submit_job,
         .submit_tag = link.next_tag,
-        .payload = io_service.OwnedPayload.createDeletion(self.allocator, kind, paths, trash_dir) catch
+        .payload = io_service.OwnedPayload.createAuthorizedDeletion(self.allocator, kind, paths, trash_dir, expected) catch
             return failNotice(self, kind, null),
     };
     defer command.deinitPayload();
-    if (expected) |identities| {
-        if (identities.len != paths.len) return failNotice(self, kind, null);
-        command.payload.?.data.deletion.expected_incarnations = self.allocator.dupe(@import("app_model.zig").SearchIncarnation, identities) catch
-            return failNotice(self, kind, null);
-    }
     link.outbox.send(handle, &command) catch |err| {
         std.log.warn("Files deletion not submitted: {s}", .{@errorName(err)});
         return failNotice(self, kind, null);

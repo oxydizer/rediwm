@@ -240,8 +240,23 @@ pub const OwnedPayload = struct {
         paths: []const []const u8,
         trash_dir: ?[]const u8,
     ) !*OwnedPayload {
+        return createAuthorizedDeletion(allocator, kind, paths, trash_dir, null);
+    }
+
+    pub fn createAuthorizedDeletion(
+        allocator: std.mem.Allocator,
+        kind: DeletionKind,
+        paths: []const []const u8,
+        trash_dir: ?[]const u8,
+        expected: ?[]const @import("app_model.zig").SearchIncarnation,
+    ) !*OwnedPayload {
+        if (expected) |identities| {
+            if (identities.len != paths.len or (kind != .delete and kind != .trash)) return error.StaleTransferSource;
+        }
         const payload = try allocator.create(OwnedPayload);
         errdefer allocator.destroy(payload);
+        const owned_identities = if (expected) |identities| try allocator.dupe(@import("app_model.zig").SearchIncarnation, identities) else null;
+        errdefer if (owned_identities) |identities| allocator.free(identities);
 
         const owned_dir = if (trash_dir) |dir| try allocator.dupe(u8, dir) else null;
         errdefer if (owned_dir) |dir| allocator.free(dir);
@@ -259,7 +274,7 @@ pub const OwnedPayload = struct {
 
         payload.* = .{
             .allocator = allocator,
-            .data = .{ .deletion = .{ .kind = kind, .paths = owned, .trash_dir = owned_dir } },
+            .data = .{ .deletion = .{ .kind = kind, .paths = owned, .trash_dir = owned_dir, .expected_incarnations = owned_identities } },
         };
         return payload;
     }
