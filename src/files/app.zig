@@ -169,8 +169,10 @@ pub const App = struct {
     /// "Scanning folder..." notice waits `scan_notice_delay_ms` from here.
     loading_since: i64 = 0,
     scan_notice_shown: bool = false,
-    /// A file passed at startup is selected once its parent folder is listed.
+    /// Owned startup selection, retired on listing, navigation or destruction.
     initial_selection: ?[]const u8 = null,
+    /// Owned bounded group of items to select after the same parent is listed.
+    initial_selections: std.ArrayList([]const u8) = .empty,
     /// Newly created archive awaiting its refreshed listing.
     archive_selection: ?[]u8 = null,
     grouped_folder_selection: ?[:0]u8 = null,
@@ -494,6 +496,7 @@ pub const App = struct {
     }
 
     pub fn deinit(self: *App) void {
+        app_listing.cancelInitialSelection(self);
         app_search.deinit(self);
         // Leases give their staging back through the service link: first.
         if (self.archive_drag_export) |*drag_export| drag_export.deinit();
@@ -744,6 +747,7 @@ pub const App = struct {
     pub const refresh = app_listing.refresh;
     pub const toggleHidden = app_listing.toggleHidden;
     pub const selectOnLoad = app_listing.selectOnLoad;
+    pub const selectManyOnLoad = app_listing.selectManyOnLoad;
     pub const refreshAndSelectFolder = app_listing.refreshAndSelectFolder;
     pub const back = app_listing.back;
     pub const forward = app_listing.forward;

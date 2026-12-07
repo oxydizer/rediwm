@@ -99,7 +99,9 @@ pub fn create(
     self.app.service.handle = io_handle;
     self.app.refreshPins();
     if (launch.chooser) |options| try self.app.configureChooser(options);
+    errdefer @import("app_listing.zig").cancelInitialSelection(&self.app);
     if (launch.selected_file) |path| self.app.selectOnLoad(path);
+    if (launch.selected_files.len > 0) try self.app.selectManyOnLoad(launch.selected_files);
     self.app.conflict_host = launch.conflict_host;
     if (launch.conflict_host) self.app.updateTitle();
     if (!launch.conflict_host) {

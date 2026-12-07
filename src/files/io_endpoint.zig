@@ -44,6 +44,7 @@ const handover_timeout_ms = 2_000;
 pub const OpenRequest = struct {
     dir: []u8,
     select: ?[]u8 = null,
+    select_many: ?[][]const u8 = null,
     activation_token: ?[]u8 = null,
     job_id: ?u64 = null,
     torrent: ?[]u8 = null,
@@ -52,6 +53,7 @@ pub const OpenRequest = struct {
         allocator.free(self.dir);
         if (self.torrent) |source| allocator.free(source);
         if (self.select) |path| allocator.free(path);
+        if (self.select_many) |paths| freeSelectionPaths(allocator, paths);
         if (self.activation_token) |token| allocator.free(token);
         self.* = undefined;
     }
@@ -61,12 +63,33 @@ pub const OpenRequest = struct {
         errdefer allocator.free(dir);
         const select = if (open.select) |path| try allocator.dupe(u8, path) else null;
         errdefer if (select) |path| allocator.free(path);
+        const select_many = if (open.select_many) |paths| try duplicateSelectionPaths(allocator, paths) else null;
+        errdefer if (select_many) |paths| freeSelectionPaths(allocator, paths);
         const token = if (open.activation_token) |value| try allocator.dupe(u8, value) else null;
         errdefer if (token) |value| allocator.free(value);
         const torrent = if (open.torrent) |source| try allocator.dupe(u8, source) else null;
-        return .{ .dir = dir, .select = select, .activation_token = token, .job_id = open.job_id, .torrent = torrent };
+        return .{ .dir = dir, .select = select, .select_many = select_many, .activation_token = token, .job_id = open.job_id, .torrent = torrent };
     }
 };
+
+fn freeSelectionPaths(allocator: Allocator, paths: [][]const u8) void {
+    for (paths) |path| allocator.free(path);
+    allocator.free(paths);
+}
+
+fn duplicateSelectionPaths(allocator: Allocator, paths: []const []const u8) ![][]const u8 {
+    const owned = try allocator.alloc([]const u8, paths.len);
+    var initialized: usize = 0;
+    errdefer {
+        for (owned[0..initialized]) |path| allocator.free(path);
+        allocator.free(owned);
+    }
+    for (paths, 0..) |path, i| {
+        owned[i] = try allocator.dupe(u8, path);
+        initialized += 1;
+    }
+    return owned;
+}
 
 /// The socket a process of this display serves, and its lock file.
 pub const Paths = struct {

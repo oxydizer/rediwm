@@ -202,6 +202,7 @@ test "a provisional repository has its row and no blank branch" {
 test "the window merges a Git result for the folder on screen and drops others" {
     var app = try testApp();
     defer app.deinit();
+    try app.history.navigate("/repo");
     var items = [_]worker_mod.Item{.{ .name = "a.txt", .path = "/repo/a.txt", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 1, .mtime = 0, .icon_name = "" }};
     const snap = try std.heap.c_allocator.create(worker_mod.Snapshot);
     snap.* = .{ .arena = std.heap.ArenaAllocator.init(std.heap.c_allocator), .request_id = app.active_request_id, .dir = "/repo", .items = &items };
@@ -251,10 +252,13 @@ test "the window merges a Git result for the folder on screen and drops others" 
     rescan.* = .{ .arena = std.heap.ArenaAllocator.init(std.heap.c_allocator), .request_id = app.active_request_id, .dir = "/repo", .items = &items };
     app_listing.applySnapshot(&app, rescan);
     try std.testing.expectEqual(result, app.git_result.?);
+    // A snapshot for a directory not reached by navigation is ignored:
+    // it must not evict the current folder's Git result.
     const next = try std.heap.c_allocator.create(worker_mod.Snapshot);
     next.* = .{ .arena = std.heap.ArenaAllocator.init(std.heap.c_allocator), .request_id = app.active_request_id, .dir = "/other", .items = &.{} };
     app_listing.applySnapshot(&app, next);
-    try std.testing.expect(app.git_result == null);
+    try std.testing.expectEqual(result, app.git_result.?);
+    try std.testing.expectEqualStrings("/repo", app.snapshot.?.dir);
 }
 
 test "untracked line counts stop at their budget, statuses do not" {
