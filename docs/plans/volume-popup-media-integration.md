@@ -52,3 +52,13 @@ The current `src/volume_popup.zig` has a 388×460 fixed viewport. The popup owns
 ### Qualification
 
 Batch Debug tests after implementation increments: `zig build test-media --summary all`, focused UI and compositor tests. Defer ReleaseSafe until PR gate. Add churn, metadata bounds, track replacement, disconnect/reconnect, popup teardown, theme/scaling and audio interaction tests.
+
+## Implementation checkpoint — initial popup transport (2026-12-07)
+
+Source increments through `da93d7b3` are committed to the clean branch. Stage 1's owned view passed `zig build test-media` before the UI changes; the new UI wiring and transport controls are **not yet built or qualified**.
+
+The implementation exports the small owned presentation from the shared media module, ranks playable sessions by explicit selection/playback/activity, and drops replaced owners. Server-owned lifecycle callbacks increment a generation and schedule repaint; popup tick consumes the latest generation. The callback never retains the borrowed registry, and command completion never retains the popup.
+
+An optional theme-based Now Playing section sits after the existing audio footer. It expands the popup by 130 logical units only when a presentable MPRIS player exists; without a player the original widget slice and 460-unit height are unchanged. Previous, play/pause and next use explicit owner tokens and capability gates. No seek bar, player selector, artwork, or browser-specific identity is implemented yet.
+
+Before further interaction work, run Debug `zig build test-media --summary all`, `zig build --summary all`, and `zig build test --summary all`. Investigate any compile or UI regressions before proceeding. No ReleaseSafe qualification until PR gate.
