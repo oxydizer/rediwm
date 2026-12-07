@@ -82,3 +82,14 @@ Source inspected on `feat/files-live-search-reconciliation` after the preceding 
 **Shared design alignment:** FS Stage 1D.6 capability matrix and Stage 1F notification recovery match the above effect classes. Watch/hub invalidation is freshness evidence only, not authorization or history. A precise consumer gate will need separate capability predicates for protected planning access, selected-root/child scope, each namespace effect and recovery. No blanket search-result restriction follows merely from a known gap.
 
 Next authorized action: compare master admission/plan differences and refine the remaining service/API entry points and user-visible rejection mapping. No restriction implemented or approved; merge remains blocked.
+
+
+## Increment 3 — master comparison and authorization delta
+
+`compare_commits(master, feat/files-live-search-reconciliation)` at review time: feature branch 296 ahead / 6 behind. Current master `io_transfer_plan.zig` has 269 lines versus 332 on feature; the feature adds 63 lines, including `TransferSource.expected_incarnation` propagation, original-incarnation comparison and tests. `io_coordinator_tasks.zig` adds 2 lines attaching root authorization; `io_service_commands.zig` adds 1 field. No unreviewed merge was performed.
+
+**Consequences:** the live-search authorization additions are feature-specific, not inherited by current master. The generic Files transfer planner on master retains pathname-based lstat/readlink acquisition; the feature's selected-source checks narrow stale-root exposure without establishing continuity across the actual read/mutation. Stage 1A master review must not assume selected search authority is present for generic transfers or already merged. The service `handleSubmit` architecture remains the same shape, but FS must independently verify any differences from latest master before implementing shared guards.
+
+**Release posture:** remain on production feature branch, do not merge or rebase without deliberate reconciliation and full qualification. A restriction added only to a selected-search UI action would not protect other Files consumers sharing the Manager/executor. Admission must distinguish explicit search authority from ordinary transfer policy; the latter needs its own original-authority model and owner-approved scope.
+
+**Checkpoint:** next audit step traces specific UI/service action submit sites and existing rejection codes. Refine policy map, rather than implementing restrictions without owner approval.
