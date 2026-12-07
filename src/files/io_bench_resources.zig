@@ -58,3 +58,36 @@ test "benchmark descriptor observer tracks open and closed descriptor" {
     try std.testing.expectEqual(before + 1, during);
     try std.testing.expectEqual(before, try countDescriptors());
 }
+
+ // libc getrusage uses the native ABI; keep the declaration in the translated
+ // libc module rather than duplicating its struct layout in Zig.
+pub const Usage = struct {
+    user_us: u64,
+    system_us: u64,
+    lifetime_peak_rss_kib: u64,
+
+    pub fn read() !Usage {
+        var value: c.struct_rusage = undefined;
+        if (c.getrusage(c.RUSAGE_SELF, &value) != 0) return error.ResourceUsageUnavailable;
+        return .{
+            .user_us = @as(u64, @intCast(value.ru_utime.tv_sec)) * 1_000_000 + @as(u64, @intCast(value.ru_utime.tv_usec)),
+            .system_us = @as(u64, @intCast(value.ru_stime.tv_sec)) * 1_000_000 + @as(u64, @intCast(value.ru_stime.tv_usec)),
+            .lifetime_peak_rss_kib = @intCast(value.ru_maxrss),
+        };
+    }
+
+    pub fn reportSince(self: Usage, before: Usage, workload: []const u8) void {
+        std.debug.print("BENCH,usage,{s},user_us,{d},system_us,{d},lifetime_peak_rss_before_kib,{d},lifetime_peak_rss_after_kib,{d}\n", .{
+            workload, self.user_us -| before.user_us, self.system_us -| before.system_us,
+            before.lifetime_peak_rss_kib, self.lifetime_peak_rss_kib,
+        });
+    }
+};
+
+test "benchmark process usage is monotonic" {
+    const before = try Usage.read();
+    const after = try Usage.read();
+    try std.testing.expect(after.user_us >= before.user_us);
+    try std.testing.expect(after.system_us >= before.system_us);
+    try std.testing.expect(after.lifetime_peak_rss_kib >= before.lifetime_peak_rss_kib);
+}
