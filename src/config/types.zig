@@ -103,6 +103,18 @@ pub const FocusZoom = enum { keep, boost, camera };
 pub const ScrollCenter = enum { never, on_overflow, always };
 pub const SwitcherStyle = enum { linear, circular, cover_flow };
 
+/// Taskbar window preview size (`effects/laser.zig` `presetSpec`).
+pub const PreviewSize = enum { compact, balanced, detailed, quarter_max };
+
+/// How a projected surface appears (`effects/laser_motion.zig`): grown out of
+/// its trigger, or revealed from the trigger's side by a scan line.
+pub const ProjectionOpening = enum { grow, scan_in };
+/// When the beam moves at rest: never, one pass after opening, a pass now
+/// and then, or passes back to back.
+pub const ProjectionMotion = enum { off, open_close, periodic, always };
+/// What a pass is: a scan line across the surface, a dot tracing its outline, or both.
+pub const ProjectionMotionStyle = enum { scan, trace, both };
+
 pub const MiniMapPosition = enum { bottom_right, bottom_center, bottom_left };
 
 pub const LidAction = enum {

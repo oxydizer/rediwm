@@ -16,6 +16,7 @@ const PanelBuffer = @import("panel_buffer.zig").PanelBuffer;
 const panel_present = @import("panel_present.zig");
 const popup_style = @import("popup_style.zig");
 const audio = @import("volume_snapshot.zig");
+const laser_scene = @import("effects/laser_scene.zig");
 const Widget = ui.layout.Widget;
 const Theme = ui.theme.Theme;
 const widgets = ui.widgets;
@@ -82,6 +83,7 @@ pub const Popup = struct {
     layout_dirty: bool = true,
     settings_pending: bool = false,
     pointer_down: bool = false,
+    projector: laser_scene.Projector = .{},
 
     fn create(output: *Output, placement: Placement) !*Popup {
         const self = try gpa.create(Popup);
@@ -92,17 +94,27 @@ pub const Popup = struct {
         scene.SceneData.attach(&self.node_data, &node.node);
         node.setFilterMode(.bilinear);
         self.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
+        if (trigger(output)) |trigger_box| _ = self.projector.begin(output, .popup, trigger_box, anim.nowMs());
         self.syncAudio();
         if (self.tree.root.children.len == 0) self.rebuild(null);
         return self;
+    }
+
+    fn trigger(output: *Output) ?wlr.Box {
+        const bar = output.taskbar orelse return null;
+        return laser_scene.trayTrigger(bar.itemBox(.volume) orelse return null, Taskbar.trayHit());
     }
 
     pub fn close(self: *Popup) void {
         const output = self.output;
         output.volume_popup = null;
         output.server.input.open_volume = null;
-        glass.Effect.detach(self.effect);
-        self.buffer_node.node.destroy();
+        // A projected mixer runs back into its icon after it is gone.
+        if (!self.projector.retire(self.buffer_node, self.effect, anim.nowMs())) {
+            self.projector.release();
+            glass.Effect.detach(self.effect);
+            self.buffer_node.node.destroy();
+        }
         gpa.destroy(self);
         output.wlr_output.scheduleFrame();
     }
@@ -161,9 +173,17 @@ pub const Popup = struct {
         const feedback = widgets.scroll_container.stepBars(&self.tree.root, now_ms);
         if (self.dirty or revision != ui.layout.paint_revision) self.render();
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
-        panel_present.applySlide(self.buffer_node, self.placement.box, self.slide.value(now_ms), self.placement.slideAway());
-        popup_style.configureGlass(&self.effect, self.output.server.glass_engine, self.buffer_node, self.placement.factor);
-        return !anim.clockOverridden() and (!self.slide.settled(now_ms) or feedback.pending());
+        // Glass first: the beam then goes between it and the panel.
+        popup_style.configureGlass(&self.effect, self.output.server.glass_engine, self.buffer_node, self.placement.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
+        var moving = false;
+        if (self.projector.on()) {
+            if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+            moving = self.projector.present(self.buffer_node, self.placement.box, now_ms);
+        } else {
+            panel_present.applySlide(self.buffer_node, self.placement.box, self.slide.value(now_ms), self.placement.slideAway());
+            moving = !self.slide.settled(now_ms);
+        }
+        return !anim.clockOverridden() and (moving or feedback.pending());
     }
 
     fn render(self: *Popup) void {
@@ -186,7 +206,7 @@ pub const Popup = struct {
             .scale = scale,
             .palette = palette,
         };
-        popup_style.background(&renderer, buffer, width, height, caret_height, placement.tip, placement.top);
+        popup_style.background(&renderer, buffer, width, height, caret_height, placement.tip, placement.top, popup_style.surfaceFor(self.output.server, self.projector.on()));
         const previous_dispatcher = ui.input.active_dispatcher;
         ui.input.active_dispatcher = &self.dispatcher;
         defer ui.input.active_dispatcher = previous_dispatcher;

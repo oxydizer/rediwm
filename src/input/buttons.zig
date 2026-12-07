@@ -557,6 +557,9 @@ pub fn processClientButton(
             if (button == btn_left) res.popup.press(res.sx, res.sy);
             return;
         },
+        .taskbar_preview => |preview| {
+            if (button == btn_left) preview.press();
+        },
         .calendar => |res| {
             if (button == btn_left) res.calendar.press(res.sx, res.sy);
         },

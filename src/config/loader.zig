@@ -287,6 +287,27 @@ pub const CompositorConfig = struct {
     /// Circular style only: paint a disc behind it, coloured by the window
     /// chrome's own opacity and darkness settings.
     switcher_circle_bg: bool = false,
+    /// Laser projection (`effects/laser.zig`): live window previews over
+    /// taskbar chips, and taskbar popups and the start menu growing out of
+    /// their trigger in a beam of light.
+    taskbar_previews: bool = true,
+    popup_projection: bool = true,
+    start_projection: bool = true,
+    preview_size: types.PreviewSize = .balanced,
+    /// Background opacity of a projected surface; its text stays opaque.
+    projection_surface_opacity: f32 = 0.82,
+    projection_beam_intensity: f32 = 1.0,
+    projection_haze: f32 = 1.0,
+    projection_drift_speed: f32 = 0.75,
+    projection_duration_ms: u32 = 225,
+    projection_sheen: bool = true,
+    /// Backdrop blur behind a projected surface, logical px; 0 turns it off.
+    projection_blur: f32 = 18,
+    projection_opening: types.ProjectionOpening = .scan_in,
+    projection_motion: types.ProjectionMotion = .periodic,
+    projection_motion_style: types.ProjectionMotionStyle = .scan,
+    /// Seconds from one pass to the next (always: the length of one pass).
+    projection_motion_period: f32 = 5,
     border_radius: u32 = 10,
     renderer: types.RenderingBackend = .auto,
     allow_tearing: bool = false,

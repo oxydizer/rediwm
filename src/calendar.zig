@@ -16,6 +16,8 @@ const panel_present = @import("panel_present.zig");
 const Anim = anim.Anim;
 const glass = @import("glass.zig");
 const popup_style = @import("popup_style.zig");
+const laser_scene = @import("effects/laser_scene.zig");
+const Taskbar = @import("Taskbar.zig");
 const slide_distance: f32 = 20;
 
 pub const Calendar = struct {
@@ -28,6 +30,7 @@ pub const Calendar = struct {
     factor: f32 = 1,
     slide: Anim = .{},
     panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+    projector: laser_scene.Projector = .{},
 
     pub fn create(output: *Output) !*Calendar {
         const self = try gpa.create(Calendar);
@@ -39,20 +42,39 @@ pub const Calendar = struct {
         self.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
         scene.SceneData.attach(&self.node_data, &node.node);
         node.setFilterMode(.bilinear);
+        if (trigger(output)) |trigger_box| _ = self.projector.begin(output, .popup, trigger_box, anim.nowMs());
         self.refresh();
         return self;
     }
 
+    /// The clock's tile, where a projected calendar comes from.
+    fn trigger(output: *Output) ?wlr.Box {
+        const bar = output.taskbar orelse return null;
+        return laser_scene.trayTrigger(bar.itemBox(.clock) orelse return null, Taskbar.trayHit());
+    }
+
     pub fn tick(self: *Calendar, now_ms: i64) bool {
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
+        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
+        // The trigger can move after opening (taskbar relayout): the beam follows.
+        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+        const moving = self.place(now_ms);
+        return moving;
+    }
+
+    fn place(self: *Calendar, now_ms: i64) bool {
+        if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now_ms);
         panel_present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now_ms), if (self.output.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
-        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor);
         return !self.slide.settled(now_ms);
     }
 
     pub fn destroy(self: *Calendar) void {
         if (self.output.server.input.open_calendar == self) self.output.server.input.open_calendar = null;
-        self.buffer_node.node.destroy();
+        // A projected calendar runs back into the clock after it is gone.
+        if (!self.projector.retire(self.buffer_node, self.glass_effect, anim.nowMs())) {
+            self.projector.release();
+            self.buffer_node.node.destroy();
+        }
         gpa.destroy(self);
     }
 
@@ -111,10 +133,11 @@ pub const Calendar = struct {
         defer buf.base.drop();
         var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
         var tokens = theme.shellPalette();
-        const popup_surface = tokens.popup_bg != null or tokens.popup_blur;
+        const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
+        const popup_surface = surface.projected or tokens.popup_bg != null or tokens.popup_blur;
         renderer.palette = tokens;
         if (popup_surface) {
-            popup_style.background(&renderer, buf, 368, full_height, 16, tip, self.output.server.config.compositor.taskbar_position == .top);
+            popup_style.background(&renderer, buf, 368, full_height, 16, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
             tokens.text_secondary = tokens.window_fg;
             tokens.faint = tokens.window_dim;
         } else {
@@ -171,8 +194,9 @@ pub const Calendar = struct {
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(@max(1, width), @max(1, height));
         self.panel_box = .{ .x = left, .y = self.output.taskbarPopupY(height, 12), .width = @max(1, width), .height = @max(1, height) };
-        panel_present.applySlide(self.buffer_node, self.panel_box, self.slide.value(anim.nowMs()), if (self.output.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
-        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor);
+        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, surface);
+        _ = self.place(anim.nowMs());
         self.output.wlr_output.scheduleFrame();
     }
 };

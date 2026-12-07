@@ -34,7 +34,11 @@ bounds: [4]struct { x: f64 = 0, y: f64 = 0, w: f64 = 0, h: f64 = 0 } = @splat(.{
 pub fn configure(server: *Server) void {
     cancel(server);
     @import("window_minimize.zig").cancelAll(server);
-    const enabled = !server.greeter_mode and (server.config.effects.window_move.enabled or server.config.effects.minimize().enabled or server.config.effects.resize().enabled);
+    // Laser projection beams are drawn by the same program: drop them before
+    // it can go away (a ribbon draw without it fails the pass).
+    @import("laser_scene.zig").releaseAll(server);
+    const enabled = !server.greeter_mode and (server.config.effects.window_move.enabled or server.config.effects.minimize().enabled or server.config.effects.resize().enabled or
+        @import("laser_scene.zig").wanted(server.config.compositor));
     server.ribbons_ready = enabled and server.output_renderer.setRibbons(true);
     if (!enabled) _ = server.output_renderer.setRibbons(false);
     if (enabled and !server.ribbons_ready) std.log.warn("flame ribbons: shader unavailable; effect disabled", .{});

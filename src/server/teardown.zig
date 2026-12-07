@@ -224,6 +224,8 @@ fn destroyRenderer(server: *Server) void {
     server.backend.destroy();
     server.input.deinit();
     server.world.deinit();
+    @import("../taskbar/preview.zig").closeAll(server);
+    @import("../effects/laser_scene.zig").deinit(server);
     server.nodes.destroy();
     server.start_menu_catalog.deinit();
     glass.Engine.destroy(server.glass_engine);

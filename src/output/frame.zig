@@ -192,6 +192,7 @@ pub fn sendFrameDone(output: *Output) void {
     }
     var preview_time = timestamp();
     output.server.switcher.frameDone(output, &preview_time);
+    @import("../taskbar/preview.zig").frameDone(output, &preview_time);
 }
 
 pub fn handleFrame(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
@@ -281,6 +282,8 @@ pub fn runFrame(output: *Output) void {
     if (output.battery_popup) |popup| taskbar_popup_animating = popup.tick(now_ms) or taskbar_popup_animating;
     if (output.transfers_popup) |popup| taskbar_popup_animating = popup.tick(now_ms) or taskbar_popup_animating;
     if (output.calendar) |calendar| taskbar_popup_animating = calendar.tick(now_ms) or taskbar_popup_animating;
+    if (@import("../taskbar/preview.zig").tick(output, now_ms)) taskbar_popup_animating = true;
+    if (@import("../effects/laser_scene.zig").tick(output, now_ms)) taskbar_popup_animating = true;
 
     var notif_animating = false;
     if (output.server.notifications) |mgr| {
@@ -408,6 +411,7 @@ pub fn runFrame(output: *Output) void {
     } else if (late_plan == null) {
         var preview_time = timestamp();
         output.server.switcher.frameDone(output, &preview_time);
+        @import("../taskbar/preview.zig").frameDone(output, &preview_time);
     }
     if (gpu_active) output.server.gpu_timer.?.end();
     wallpaper.armFog(output, scene_output, now_ms);

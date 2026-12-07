@@ -138,7 +138,9 @@ output pass); `glass.zig`/`.c`; `chrome.zig`
 `panel_paint` and `panel_present.zig` for compositor-drawn panels;
 `camera.zig`, `geometry.zig`, `color.zig`. Optional movement ribbons use
 `effects/ribbon.zig` (bounded path/mesh), `effects/border.zig` (frame halo),
-`effects/window_move.zig` (movement/resize lifecycle), `effects/window_resize.zig`
+`effects/window_move.zig` (movement/resize lifecycle), `effects/laser.zig` and `effects/laser_scene.zig` (laser projection of
+popups, Start and taskbar previews; previews in `taskbar/preview.zig`),
+`effects/window_resize.zig`
 and `effects/resize_mesh.zig` (filled resize membranes), `effects/resize_outline.zig`
 (elastic perimeter), `effects/resize_follow.zig`
 (bounded size lag), `effects/window_minimize.zig`

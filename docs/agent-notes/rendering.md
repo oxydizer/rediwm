@@ -341,6 +341,43 @@ chrome, capture, or retained panel painting. General rules remain in
   rounded outline (the quad reaches 1.5 device pixels past it) and mirrors the
   card below its floor line; panes pass the defaults, and their output is
   unchanged.
+* **Laser projection** (`effects/laser.zig` geometry, animation and beam mesh;
+  `effects/laser_scene.zig` the `Projector` and the server's `Hub`). Taskbar
+  popups, Start (start mode only) and taskbar window previews
+  (`taskbar/preview.zig`) grow out of their trigger: a projector moves and
+  sizes the surface's own buffer node (one eased progress for position and
+  size, input mapped back through `Projector.localPoint`) and draws the beam
+  as a ribbon mesh (mode 5 of `ribbon.frag.glsl`) placed directly below that
+  node: above its glass, so the drifting smoke never re-blurs the backdrop.
+  The ribbon program is on while any projection is (`window_move.configure`
+  asks `laser_scene.wanted`); `releaseAll` drops every beam before it can go.
+  Every beam vertex is clipped to the inward side of the trigger's emitting
+  edge. The drift is an angle the shader is periodic in, advanced at most
+  every 33 ms by the hub's timer while a beam shows, never with reduced
+  motion; settled, nothing else asks for frames. A popup whose owner closes
+  hands its node to the hub (`retire`): it loses its scene data and input and
+  runs back into the trigger, then the hub destroys it; `outputGone` and
+  shutdown finish those at once. With projection on, `popup_style` draws the
+  whole box as panel at `projection_surface_opacity` (no tail) and the
+  popup's glass uses `projection_blur` (`glass.Effect.setSigma`). Start (start
+  mode) takes the same background opacity and stands on the popups' base
+  (`taskbarPopupY` with `laser.popup_base_gap`), as do window previews.
+  Not projected, Start takes the popups' tail (`popup_style.paintTail`) in
+  a node of its own (`menu_present.syncChevron`) and stands where their
+  panels do; glass themes, whose popups have no tail, keep it plain.
+  Attach a surface's glass before its beam is placed: a beam created first
+  stays inside the glass's kept blur.
+  Motion (`effects/laser_motion.zig`): `scan_in` crops the surface's buffer
+  (`setSourceBox`) to `laser.revealRect` and draws a reveal pass; settled,
+  `passAt` gives the scan or trace pass for `projection_motion`; a scan
+  runs away from the trigger, as the reveal does. Passes reach
+  the shader through the ribbon `motion` uniform (scan crossings, trace
+  position, strength; negative means none) and through the fan rows
+  (w = 4+v scan, 6+v trace) that `laser.strip` adds; the hub's 33 ms timer
+  runs them only while `Hub.motionAllowed`.
+  Pointer focus (`Projector.focusAt`): while the pointer rests on a settled
+  surface, a trace-style fan (no rim dot) converges on it, eased over
+  150 ms and paced by the same drift tick.
 * **Scene nodes are ours** (`node.zig`/`node.c`, wlr_scene's method names). A
   buffer or rect node keeps its pixels in a hidden wlr_scene *carrier* that the
   output pass reads; every setter keeps the two in step, and every change asks

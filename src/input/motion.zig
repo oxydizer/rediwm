@@ -200,7 +200,7 @@ pub fn updateDockReveal(input: *Input) void {
 
 fn updateWidgetProximity(input: *Input) void {
     if (input.open_start_menu) |menu| {
-        const local = scene_data.toNodeLocal(&menu.buffer_node.node, input.cursor.x, input.cursor.y);
+        const local = menu.projector.localPoint(menu.buffer_node, input.cursor.x, input.cursor.y);
         if (ui_input.updateButtonProximity(&menu.root, @floatCast(local.x), @floatCast(local.y), .{
             .x = 0,
             .y = 0,
@@ -443,7 +443,17 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
     if (hit != .desktop) {
         if (input.server.desktop) |desktop| desktop.pointerLeave();
     }
+    if (hit != .taskbar_preview and hit != .taskbar) @import("../taskbar/preview.zig").pointerAway(input.server);
     switch (hit) {
+        .taskbar_preview => |preview| {
+            input.hovered_resize_edges = null;
+            input.clearTaskbarHover();
+            input.setHover(null, null);
+            input.setDefaultCursor();
+            input.seat.pointerClearFocus();
+            // After the taskbar's leave: the preview keeps itself open.
+            preview.pointerOver();
+        },
         .mini_map => {
             input.hovered_resize_edges = null;
             input.clearTaskbarHover();

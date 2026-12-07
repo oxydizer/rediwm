@@ -56,7 +56,7 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
     // The blink is a phase timer, not an Anim: it holds the output awake
     // for the whole timeout window and would otherwise report nothing.
     if (caret.animating) anim.observeNoteActive(menu.dispatcher.caret.last_edit_ms, now_ms);
-    const animating = !menu.slide.settled(now_ms) or caret.animating or menu.scroll_gliding or menu.bars.pending() or
+    const animating = !menu.slide.settled(now_ms) or !menu.projector.settled(now_ms) or caret.animating or menu.scroll_gliding or menu.bars.pending() or
         !menu.sel_pos.settled(now_ms) or !menu.hover_pos.settled(now_ms) or !menu.hover_alpha.settled(now_ms);
     // A frozen test clock must not spin the output; the fixture advances
     // time and schedules the next frame itself. A failed paint stays dirty

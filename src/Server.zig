@@ -126,6 +126,10 @@ glass_engine: ?*glass.Engine = null,
 ribbons_ready: bool = false,
 window_ribbons: ?*@import("effects/window_move.zig") = null,
 minimize_ribbons: ?*@import("effects/window_minimize.zig") = null,
+/// Laser projection: live projectors, surfaces closing back into their trigger, drift pacing.
+laser: @import("effects/laser_scene.zig").Hub = .{},
+/// The one live window preview over a taskbar chip, if any.
+taskbar_preview: ?*@import("taskbar/preview.zig") = null,
 output_renderer: *scene_output_mod.Renderer = undefined,
 // Set when wp_linux_drm_syncobj_v1 is advertised: release points for client
 // buffers the glass and window capture passes read (see explicit_sync.c).

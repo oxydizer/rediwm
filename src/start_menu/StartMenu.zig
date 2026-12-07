@@ -71,10 +71,16 @@ server: *Server,
 wlr_output: *wlr.Output,
 buffer_node: *sn.Buffer,
 glass_effect: ?*glass.Effect = null,
+/// The chevron joining Start to the start button when it is not projected
+/// (`menu_present.syncChevron`); created on first use.
+chevron: ?*sn.Buffer = null,
+chevron_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
 node_data: scene_data.SceneData = undefined,
 
 state: State = .opening,
 slide: Anim = .{},
+/// Start mode grows out of the start button (`effects/laser_scene.zig`).
+projector: @import("../effects/laser_scene.zig").Projector = .{},
 dirty: bool = true,
 /// A wheel glide is in flight somewhere in `root` (`stepGlides`).
 scroll_gliding: bool = false,
@@ -156,9 +162,24 @@ pub fn createMode(server: *Server, wlr_output: *wlr.Output, mode: Mode) !*StartM
 
     menu.buildTree();
     menu.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
+    menu.syncProjector(anim.nowMs());
     menu.relayout();
 
     return menu;
+}
+
+/// Project out of the start button in start mode; the centred launcher has
+/// no trigger and keeps its slide.
+fn syncProjector(menu: *StartMenu, now_ms: i64) void {
+    const output = @import("../Output.zig").fromWlr(menu.wlr_output) orelse return menu.projector.release();
+    const bar = output.taskbar orelse return menu.projector.release();
+    if (menu.mode != .start) return menu.projector.release();
+    if (menu.projector.on()) {
+        menu.projector.retrigger(bar.startButtonBox());
+        if (menu.state == .closing) menu.projector.close(now_ms) else menu.projector.reopen(now_ms);
+    } else if (menu.state != .closing) {
+        _ = menu.projector.begin(output, .start, bar.startButtonBox(), now_ms);
+    }
 }
 
 pub fn destroy(menu: *StartMenu) void {
@@ -174,6 +195,8 @@ pub fn destroy(menu: *StartMenu) void {
     menu.model.deinit();
     menu.tree_arena.deinit();
     menu.background.deinit(gpa);
+    menu.projector.release();
+    if (menu.chevron) |chevron| chevron.node.destroy();
     menu.buffer_node.node.destroy();
     PanelBuffer.drainPool();
     gpa.destroy(menu);
@@ -194,6 +217,7 @@ pub fn beginClose(menu: *StartMenu) void {
     if (menu.state == .closing) return;
     menu.state = .closing;
     menu.slide.retargetTo(anim.nowMs(), 0, anim.curveFor(.panel_slide));
+    menu.syncProjector(anim.nowMs());
     menu.wlr_output.scheduleFrame();
 }
 
@@ -206,11 +230,12 @@ pub fn beginClose(menu: *StartMenu) void {
 pub fn reopen(menu: *StartMenu) void {
     menu.state = .opening;
     menu.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
+    menu.syncProjector(anim.nowMs());
     menu.wlr_output.scheduleFrame();
 }
 
 pub fn finishedClosing(menu: *StartMenu, now_ms: i64) bool {
-    return menu.state == .closing and menu.slide.settled(now_ms);
+    return menu.state == .closing and menu.slide.settled(now_ms) and menu.projector.settled(now_ms);
 }
 
 const menu_start = @import("menu_start.zig");
