@@ -696,7 +696,11 @@ pub const Client = struct {
     /// enumeration cursor; a later page must not be stuck behind this name.
     fn deferOwner(self: *Client, slot: *OwnerRequest, now: i64) bool {
         if (slot.retries >= max_owner_retries) {
-            log.warn("MPRIS owner lookup exhausted retry budget for {s}", .{slot.name[0..slot.len]});
+            // Many aliases can fail together. Report one warning per recovery
+            // window rather than flooding logs with up to 128 identical errors.
+            if (self.enumeration_retry.deadline == null)
+                log.warn("MPRIS owner lookup retry budget exhausted; discovery continues", .{});
+            log.debug("MPRIS owner lookup exhausted retries for {s}", .{slot.name[0..slot.len]});
             slot.* = .{};
             self.reconcile_needed = true;
             self.enumeration_retry.deferUntil(now);
