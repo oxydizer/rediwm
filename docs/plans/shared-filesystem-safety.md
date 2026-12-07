@@ -738,3 +738,36 @@ Reject invalid component, out-of-scope destination, stale decision, source/paren
 QA: valid sibling rename, explicit relocation where supported, absolute/out-of-parent override, dot components, stale and mismatched decisions, ancestor substitution, mount transition, case-only rename, aliases, directory cycles, destination collision and descendant redirection. Observe transient effects independently; distinguish lexical rejection from mutation guard qualification. Native FreeBSD fallback remains a separate capability gate.
 
 Open: consumer-approved relocation scope, platform component rules, case-only semantics, destination mapping representation and service authorization details. A07 remains source-level potential risk; no production change or runtime qualification.
+
+## Stage 1C.5 — metadata mutation permissions (2026-12-07)
+
+Normative draft. Metadata permissions are distinct from object authorization. Permission to change a field does not authorize changing that field on a replacement object. An expected metadata transition is not proof that an authorized operation caused it.
+
+### Effect classes
+
+| Effect | Required policy |
+|---|---|
+| Namespace insertion, removal or rename | Explicit parent/name authority; permit only qualified incidental parent metadata transitions. |
+| Owned object initialization | Explicit fields, values and ordering within established creation ownership; no authority over replacement objects. |
+| Existing destination merge | Preserve existing directory metadata except authorized incidental effects or separately approved explicit changes. |
+| Copy metadata preservation | Specify source observation/version, destination fields, fidelity and failure policy; do not silently grant privilege or broaden access. |
+| Recursive deletion | Permit incidental metadata changes to authorized parents; do not infer authority to modify unrelated descendants. |
+| Cross-device transfer | Distinguish new destination identity and permitted metadata transitions from original source identity and detachment authority. |
+| Explicit metadata edit | Bind target identity, applicable namespace scope, fields and permitted values to the user decision. |
+| Rollback/recovery | Require separate authorized effect and current evidence; never restore metadata blindly from stale observations. |
+
+### Evidence and enforcement
+
+- Separate stable incarnation evidence from mutable change evidence. Directory ctime, mtime, size and link count may change during authorized child operations; neither matching nor differing values alone establish continuity. Do not replace original authorization with a post-effect stat. Birthtime availability alone does not establish sufficient incarnation evidence.
+- Specify explicit metadata fields and permitted transitions, including mode, ownership, timestamps, ACLs, extended attributes, security labels and flags where supported. Distinguish requested changes, kernel side effects and unrelated changes. Do not use a blanket ignore-metadata rule.
+- A descriptor-bound metadata operation can target a pinned object without a leaf pathname race; it still requires original object authority and any required namespace/mount continuity. Reopening a path and comparing device/inode alone is insufficient where incarnation or ancestry is required.
+- Metadata operations may affect every hard-link alias of an object. Consumer policy must authorize object-wide effects or reject where required alias scope cannot be established. Never infer exclusive ownership from a single observed name.
+- Preserve existing access restrictions until authorized finalization. Specify ordering and failure semantics for ownership, mode, ACL and other security-sensitive fields; backend-dependent implicit changes must be qualified. Do not claim exact metadata preservation when fields are unsupported or failed.
+- Distinguish finalization from durability. A sync operation must target the qualified object or namespace required by the persistence contract; a successful sync of a reopened replacement cannot establish original effect durability.
+- Where authorized effects and concurrent external changes cannot be distinguished, classify evidence as uncertain rather than attributing all changes to the operation. Retain obligations and reject dependent mutations requiring unavailable claims.
+
+### QA and consumer policy
+
+Coordinate with QA increment 4.5: define permitted metadata transitions separately from identity and independent history evidence. Include merge into existing directory, recursive child removal, directory detachment with missing birthtime, cross-device metadata fidelity, unrelated sentinel preservation, hard-link aliases, finalization after relocation/replacement, failed metadata application and wrong sync target. Positive controls must distinguish legitimate metadata change from unauthorized object substitution. Do not treat a metadata allowlist as a causal oracle.
+
+Open: per-consumer field policies, platform side effects and supported metadata fidelity, incarnation alternatives, alias scope, ordering and failure behavior. LS-A07/A08 remain source-level findings; no production changes or qualification.
