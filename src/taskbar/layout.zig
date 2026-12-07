@@ -20,6 +20,7 @@ const paint_chips = Taskbar.paint_chips;
 const paint_tray = Taskbar.paint_tray;
 const paint_clock = Taskbar.paint_clock;
 const capture_label = Taskbar.capture_label;
+const i18n = @import("i18n");
 const TrayKind = Taskbar.TrayKind;
 const Bleed = Taskbar.Bleed;
 const battery_width = Taskbar.battery_width;
@@ -219,6 +220,7 @@ pub fn itemShown(bar: *Taskbar, item: taskbar_items.Item) bool {
 
 pub fn capturing(bar: *Taskbar) bool {
     if (!bar.itemShown(.capture)) return false;
+    if (bar.server.recording.elapsed_seconds != null) return true;
     const capture_mgr = bar.server.capture_mgr orelse return false;
     return capture_mgr.activeCount() > 0;
 }
@@ -229,9 +231,15 @@ pub fn captureWidth(bar: *Taskbar) i32 {
 
 pub fn captureLabelWidth(bar: *Taskbar) i32 {
     const scale = bar.wlr_output.scale;
-    if (bar.capture_width.get(scale)) |width| return @intFromFloat(width);
-    const width = text.measureWidth(capture_label, .manrope, 12, scale) catch return 80;
-    return @intFromFloat(bar.capture_width.put(scale, @floatFromInt(width)));
+    const recording = bar.server.recording.elapsed_seconds != null;
+    const cache = if (recording) &bar.recording_width else &bar.capture_width;
+    if (cache.get(scale)) |width| return @intFromFloat(width);
+    var storage: [128]u8 = undefined;
+    const three_digit_minutes = 999 * std.time.s_per_min + 59;
+    const label = if (recording) @import("../capture/recording.zig").label(three_digit_minutes, &storage) else capture_label;
+    const width = text.measureWidth(label, .manrope, 12, scale) catch return 80;
+    const saving_width = if (recording) text.measureWidth(i18n.tr("Saving recording"), .manrope, 12, scale) catch 0 else 0;
+    return @intFromFloat(cache.put(scale, @floatFromInt(@max(width, saving_width))));
 }
 
 pub fn captureX(bar: *Taskbar) f32 {

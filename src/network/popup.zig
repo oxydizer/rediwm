@@ -1,6 +1,7 @@
 const i18n = @import("i18n");
 const std = @import("std");
 const popup_style = @import("../popup_style.zig");
+const laser_scene = @import("../effects/laser_scene.zig");
 const glass = @import("../glass.zig");
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
@@ -56,6 +57,7 @@ pub const Popup = struct {
     sonar_fade_start: i64 = -1,
     node_data: scene.SceneData = undefined,
     glass_effect: ?*glass.Effect = null,
+    projector: laser_scene.Projector = .{},
     caret: Caret,
     factor: f32 = 1,
     height: f32 = 400,
@@ -110,8 +112,18 @@ pub const Popup = struct {
         if (self.manager()) |backend| {
             if (backend.available and backend.hardware and backend.enabled and backend.device.len != 0 and backend.count > 0) self.focus = .row;
         }
+        if (trigger(output)) |trigger_box| _ = self.projector.begin(output, .popup, trigger_box, anim.nowMs());
         self.refresh();
         return self;
+    }
+    fn trigger(output: *Output) ?wlr.Box {
+        const bar = output.taskbar orelse return null;
+        return laser_scene.trayTrigger(bar.itemBox(.wifi) orelse return null, @import("../Taskbar.zig").trayHit());
+    }
+    fn placePanel(self: *Popup, now: i64) bool {
+        if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now);
+        present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now), if (self.output.server.config.compositor.taskbar_position == .top) -20 else 20);
+        return !self.slide.settled(now);
     }
     pub fn destroy(self: *Popup) void {
         @import("../Keyboard.zig").forgetShellTarget(self.output.server, self);
@@ -120,7 +132,10 @@ pub const Popup = struct {
         secure.free(self.password.storage);
         self.caret.destroy();
         self.sonar_node.node.destroy();
-        self.buffer_node.node.destroy();
+        if (!self.projector.retire(self.buffer_node, self.glass_effect, anim.nowMs())) {
+            self.projector.release();
+            self.buffer_node.node.destroy();
+        }
         gpa.destroy(self);
     }
     fn openSettings(self: *Popup) void {
@@ -133,11 +148,15 @@ pub const Popup = struct {
     }
     pub fn tick(self: *Popup, now: i64) bool {
         _ = self.slide.sampleChanged(now, anim.quantum_alpha);
-        present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now), if (self.output.server.config.compositor.taskbar_position == .top) -20 else 20);
-        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor);
+        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
+        // The trigger can move after opening (taskbar relayout): the beam follows.
+        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+        const moving = self.placePanel(now);
         if (self.caret.placed) |*placed| placed.origin_y = @floatFromInt(self.buffer_node.node.y);
         const active = self.caret.frame(now);
         self.paintSonar(now);
+        // The sonar sits at a fixed spot on the settled panel: not while it grows.
+        if (moving and self.projector.on()) self.sonar_node.node.setEnabled(false);
         const row_quantum = anim.rasterPixelQuantum(self.output.wlr_output.scale) / (row_height * self.factor);
         if (self.item_hover.step(now, 1, row_quantum)) self.refresh();
         const expanding = !self.opening.height.settled(now) or !self.closing.height.settled(now);
@@ -149,7 +168,7 @@ pub const Popup = struct {
             self.refresh();
             if (!self.opening.height.settled(now)) self.ensureFormVisible();
         }
-        return active or expanding or self.item_hover.animating(now) or !self.slide.settled(now) or self.sonarFading() or (self.sonarVisible() and self.searching() and anim.enabled() and !anim.reducedMotion());
+        return active or expanding or self.item_hover.animating(now) or moving or self.sonarFading() or (self.sonarVisible() and self.searching() and anim.enabled() and !anim.reducedMotion());
     }
     fn searching(self: *Popup) bool {
         return if (self.manager()) |backend| backend.searching() else false;
@@ -555,7 +574,8 @@ pub const Popup = struct {
         const palette = theme.shellPalette();
         renderer.palette = palette;
         const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
-        popup_style.background(&renderer, buf, width, self.height, 12, tip, self.output.server.config.compositor.taskbar_position == .top);
+        const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
+        popup_style.background(&renderer, buf, width, self.height, 12, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
         const card_t = popup_style.cardPalette(palette);
         self.hit_count = 0;
         label(&renderer, 24, 14, 180, 42, i18n.tr("Wi-Fi"), 23, palette.window_fg, true);
@@ -637,8 +657,9 @@ pub const Popup = struct {
         button.paint(&renderer, settings_box, .{ .variant = .ghost, .leading_icon = .settings, .label = i18n.tr("Network Settings"), .alignment = .left }, .{ .focused = self.focus == .settings, .pointer = if (settings_hovered) .hover else .idle });
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(w, h);
-        present.applySlide(self.buffer_node, self.panel_box, self.slide.value(anim.nowMs()), if (self.output.server.config.compositor.taskbar_position == .top) -20 else 20);
-        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor);
+        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, surface);
+        _ = self.placePanel(anim.nowMs());
         self.sonar_step = -1;
         self.paintSonar(anim.nowMs());
         if (self.caret.placed) |*placed| {

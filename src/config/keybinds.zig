@@ -99,6 +99,7 @@ pub const Action = union(enum) {
     restart_shell,
     screenshot_region,
     screenshot_output,
+    record_screen,
     save_layout: []const u8,
     restore_layout: []const u8,
     undo,

@@ -528,6 +528,10 @@ test "malformed signatures, lengths, booleans, paths and padding" {
     try std.testing.expectError(error.TooLarge, frameLength(&oversized));
 }
 
+pub fn validUniqueName(value: []const u8) bool {
+    return value.len != 0 and value[0] == ':' and validName(value, .bus);
+}
+
 fn validName(value: []const u8, kind: enum { interface, member, bus }) bool {
     if (value.len == 0 or value.len > 255) return false;
     const unique = kind == .bus and value[0] == ':';

@@ -17,7 +17,9 @@
 | Super+Shift+=/-/0 | desktop zoom |
 | Super+A | canvas window overview |
 | Super+L | lock |
-| Ctrl+Shift+S, Print | region / full-screen screenshot |
+| Ctrl+Shift+S | open the screenshot and video capture picker |
+| Print | take a full-screen screenshot |
+| Ctrl+Shift+R | choose a region or monitor to record, or stop recording |
 | Super+Z | undo the last window move or resize |
 | Super+Shift+E | quit |
 | Super+Escape | take shortcuts back from a VM or remote desktop |

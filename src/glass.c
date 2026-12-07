@@ -36,6 +36,7 @@ struct glass_effect {
 	enum glass_kind kind;
 	uint64_t serial;
 	float radius, opacity;
+	float sigma; // logical px; 0 keeps the kind's own
 	struct rediwm_glass_region region; // GLASS_CLIENT only
 };
 
@@ -87,7 +88,7 @@ bool rediwm_glass_effect_info(struct rediwm_node *node, struct rediwm_glass_info
 	*out = (struct rediwm_glass_info){
 	    .target = effect->target,
 	    .region = effect->kind == GLASS_CLIENT ? &effect->region : NULL,
-	    .sigma = appearance[effect->kind].sigma,
+	    .sigma = effect->sigma > 0 ? effect->sigma : appearance[effect->kind].sigma,
 	    .saturation = appearance[effect->kind].saturation,
 	    .opacity = effect->opacity,
 	    .radius = effect->radius,
@@ -147,6 +148,15 @@ void rediwm_glass_configure(struct glass_effect *effect, float radius, float opa
 		return;
 	effect->radius = radius;
 	effect->opacity = opacity;
+	rediwm_node_touch(&effect->node->node);
+}
+// Another blur radius for one effect (the laser projection's setting);
+// 0 restores its kind's. The pass re-takes the blur when sigma changes.
+void rediwm_glass_set_sigma(struct glass_effect *effect, float sigma)
+{
+	if (!effect || effect->sigma == sigma)
+		return;
+	effect->sigma = sigma;
 	rediwm_node_touch(&effect->node->node);
 }
 void rediwm_glass_detach(struct glass_effect *effect)

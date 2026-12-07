@@ -21,6 +21,118 @@ float trailOpacity(float t) {
     return mix(fade.x, 1., t) * smoothstep(front - .10, front + .10, t) * smoothstep(0., .14, t) *
            (1. - smoothstep(1., 2., ribbon.y));
 }
+// Laser projection (effects/laser.zig). Curtains carry (u across, v along:
+// 0 at the aperture, 1 at the surface); the rim (s around, 2 + t outward).
+// Pass fans carry (u, 4 + v) to the scan line and (u, 6 + v) to the trace
+// dot. motion: x, y the scan line's rim crossings (trail towards smaller,
+// then larger s), z the trace dot's s, w the pass strength; negative: none.
+// color.a is beam intensity, bcolor.a haze density, fade.x the opening
+// progress (+2 with the sheen on), fade.y the drift angle (radians, wrapped at
+// 2 pi): everything that drifts is periodic in it, so the wrap is seamless.
+float beam_hash(vec2 p) {
+    p = fract(p * vec2(0.1031, 0.1030));
+    p += dot(p, p.yx + 33.33);
+    return fract((p.x + p.y) * p.x);
+}
+float beam_noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3. - 2. * f);
+    return mix(mix(beam_hash(i), beam_hash(i + vec2(1., 0.)), f.x),
+               mix(beam_hash(i + vec2(0., 1.)), beam_hash(i + vec2(1., 1.)), f.x), f.y);
+}
+// Four octaves, bounded to [0, 0.9375].
+float beam_fbm(vec2 p) {
+    float sum = 0., amp = .5;
+    for (int i = 0; i < 4; i++) {
+        sum += amp * beam_noise(p);
+        p = p * 2.03 + vec2(1.7, 9.2);
+        amp *= .5;
+    }
+    return sum;
+}
+void projection_beam() {
+    float sheen_on = step(2., fade.x);
+    float p = clamp(fade.x - 2. * sheen_on, 0., 1.);
+    float drift = fade.y;
+    float a;
+    float hot;
+    float strength = max(motion.w, 0.);
+    if (ribbon.y <= 1.001 || ribbon.y > 3.5) {
+        // 0: a curtain, 1: the scan line's fan, 2: the trace dot's fan.
+        float fan = ribbon.y > 5.5 ? 2. : (ribbon.y > 3.5 ? 1. : 0.);
+        float u = clamp(ribbon.x, 0., 1.), v = clamp(ribbon.y - 2. * fan - step(.5, fan) * 2., 0., 1.);
+        // Signed distance to the nearer edge: rows reach a little past both
+        // edges, where it goes negative and fades by pixel coverage, and the
+        // edge rays keep a pixel footprint.
+        float edge = min(ribbon.x, 1. - ribbon.x);
+#if defined(GL_OES_standard_derivatives) || defined(VULKAN)
+        float coverage = clamp(.5 + edge / max(fwidth(ribbon.x), 1e-5), 0., 1.);
+#else
+        float coverage = step(0., edge);
+#endif
+        float near = 1. - v;
+        // Strongest at the emitter, still there at the surface.
+        float falloff = .18 + .82 * near * near;
+        // Fine rays along each curtain's two corner edges, and a few inside it.
+        float rays = filament(edge, .010) * (.45 + .55 * near);
+        float fine = 0.;
+        for (int k = 1; k < 5; k++) {
+            float at = float(k) / 5. + .025 * sin(float(k) * 2.1 + drift);
+            fine += filament(u - at, .0045 + .004 * v);
+        }
+        fine *= .22 * falloff;
+        // Softly drifting smoke, denser near the emitter: the sample point
+        // circles through the noise, so the drift loops without a seam.
+        vec2 swirl = 2.5 * vec2(cos(drift), sin(drift));
+        float smoke = beam_fbm(vec2(u * 3.2, v * 2.4) + swirl);
+        float haze = bcolor.a * clamp(smoke * 1.35 - .32, 0., 1.) * (.30 + .70 * near);
+        // A thin hot line on the aperture and glints where the rays meet the corners.
+        float aperture = ridge(v, .035);
+        float glint = ridge(1. - v, .03) * ridge(max(edge, 0.), .035);
+        float sheen = sheen_on * .16 * ridge(fract(u * .6 + v * .9 - drift * .3183099) - .5, .05) * falloff;
+        if (fan > .5) {
+            // A pass fan: a bright wedge with hot edges, ending on the scan
+            // line (or converging on the trace dot) in a bright seam.
+            float seam = ridge(1. - v, .06);
+            hot = clamp(rays + seam + .8 * aperture, 0., 1.);
+            a = strength * (color.a * (.10 * falloff + .9 * rays + .7 * seam + .5 * aperture + 2. * fine) + .30 * haze) * coverage;
+        } else {
+            hot = clamp(rays + .8 * aperture + glint, 0., 1.);
+            // Under a pass the cone dims, so the pass reads as the light.
+            a = (1. - .55 * strength) * (color.a * (.055 * falloff + .55 * rays + fine + .45 * aperture + .55 * glint + sheen) + .22 * haze) * coverage;
+        }
+    } else {
+        float s = ribbon.x, t = clamp(ribbon.y - 2., 0., 1.);
+        // A bright thin perimeter with a soft outward glow.
+        float line = filament(t, .07);
+        float glow = .22 * exp(-5. * t);
+        float corner = s * 4.;
+        float glint = ridge(corner - floor(corner + .5), .045) * ridge(t, .25);
+        float sheen = sheen_on * .35 * ridge(fract(s - drift * .1591549) - .5, .035) * line;
+        // Passes on the rim: where the scan line meets it, with an afterglow
+        // where the line has been, and the trace dot with a comet tail.
+        float pass_light = 0.;
+        if (motion.x >= 0.) {
+            float behind = fract(motion.x - s);
+            pass_light += ridge(min(behind, 1. - behind), .006) + .55 * exp(-45. * behind);
+        }
+        if (motion.y >= 0.) {
+            float behind = fract(s - motion.y);
+            pass_light += ridge(min(behind, 1. - behind), .006) + .55 * exp(-45. * behind);
+        }
+        if (motion.z >= 0.) {
+            float behind = fract(motion.z - s);
+            pass_light += 1.2 * ridge(min(behind, 1. - behind), .005) + .6 * exp(-14. * behind);
+        }
+        pass_light *= strength * (line + .5 * glow);
+        hot = clamp(line + glint + pass_light, 0., 1.);
+        a = color.a * (.75 * line + glow + .6 * glint + sheen + pass_light);
+    }
+    // Light grows in with the surface; nothing at rest is ever fully opaque.
+    a = clamp(a, 0., .85) * smoothstep(0., .2, p);
+    vec4 c = mix(color, bcolor, hot * .55);
+    pass_color = vec4(c.rgb * a, a);
+}
 void ribbon_main() {
     float x = ribbon.x, d = abs(x), t = clamp(ribbon.y, 0., 1.);
     if (mode == 2) {
@@ -51,6 +163,10 @@ void ribbon_main() {
         body.rgb *= 1. + fold;
         body.rgb = min(body.rgb, vec3(body.a));
         pass_color = vec4(fire.rgb * a, a) + body * (1. - a);
+        return;
+    }
+    if (mode == 5) {
+        projection_beam();
         return;
     }
     float core, light, opacity = t;

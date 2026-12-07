@@ -142,6 +142,70 @@ pub const Stack = struct {
     }
 };
 
+/// Where one layer lands in a thumbnail of `pw`×`ph` px showing the whole
+/// stack, cut to the window's own bounds like the scene cuts a real one:
+/// its box inside the thumbnail and the part of its buffer that shows there.
+/// Null when nothing of it is inside.
+pub const Placement = struct { left: i32, top: i32, right: i32, bottom: i32, crop: wlr.FBox };
+
+pub fn placement(stack: *const Stack, layer: Layer, pw: i32, ph: i32) ?Placement {
+    if (stack.width <= 0 or stack.height <= 0 or layer.width <= 0 or layer.height <= 0) return null;
+    const fx = @as(f64, @floatFromInt(pw)) / @as(f64, @floatFromInt(stack.width));
+    const fy = @as(f64, @floatFromInt(ph)) / @as(f64, @floatFromInt(stack.height));
+    const x1 = @max(layer.x, 0);
+    const y1 = @max(layer.y, 0);
+    const x2 = @min(layer.x + layer.width, stack.width);
+    const y2 = @min(layer.y + layer.height, stack.height);
+    const left: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(x1)) * fx));
+    const top: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(y1)) * fy));
+    const right: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(x2)) * fx));
+    const bottom: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(y2)) * fy));
+    if (right <= left or bottom <= top) return null;
+    const w: f64 = @floatFromInt(layer.width);
+    const h: f64 = @floatFromInt(layer.height);
+    return .{ .left = left, .top = top, .right = right, .bottom = bottom, .crop = .{
+        .x = layer.source.x + layer.source.width * @as(f64, @floatFromInt(x1 - layer.x)) / w,
+        .y = layer.source.y + layer.source.height * @as(f64, @floatFromInt(y1 - layer.y)) / h,
+        .width = layer.source.width * @as(f64, @floatFromInt(x2 - x1)) / w,
+        .height = layer.source.height * @as(f64, @floatFromInt(y2 - y1)) / h,
+    } };
+}
+
+/// What `window` shows now: its surfaces, or the body a `.shell` window
+/// (Settings, which has no wl_surface) presents. The content's size in
+/// logical px, or null with nothing shown. Surfaces are followed by the nodes
+/// themselves; a `.shell` body is shared again only by this call, so call it
+/// for one after it presents, not on every frame.
+pub fn followWindow(stack: *Stack, window: *@import("../Toplevel.zig")) ?[2]f32 {
+    if (window.backend == .shell) {
+        const cc = window.backend.shell.control_center orelse {
+            stack.clear();
+            return null;
+        };
+        const body = cc.buffer_node;
+        if (stack.layers.items.len == 0 or body.buffer_width <= 0 or body.buffer_height <= 0 or cc.panel_box.width <= 0 or cc.panel_box.height <= 0) {
+            stack.clear();
+            return null;
+        }
+        const layer = &stack.layers.items[0];
+        if (!setOwned(layer.node, body)) {
+            stack.clear();
+            return null;
+        }
+        layer.* = .{ .node = layer.node, .width = cc.panel_box.width, .height = cc.panel_box.height, .source = .{ .x = 0, .y = 0, .width = @floatFromInt(body.buffer_width), .height = @floatFromInt(body.buffer_height) } };
+        stack.shown = 1;
+        stack.width = cc.panel_box.width;
+        stack.height = cc.panel_box.height;
+        return .{ @floatFromInt(stack.width), @floatFromInt(stack.height) };
+    }
+    const surface = window.surface() orelse {
+        stack.clear();
+        return null;
+    };
+    if (!stack.follow(surface)) return null;
+    return .{ @floatFromInt(stack.width), @floatFromInt(stack.height) };
+}
+
 /// A rotated or flipped buffer is left out, as it always was for the toplevel.
 fn showable(surface: *wlr.Surface) bool {
     return surface.buffer != null and surface.current.transform == .normal and

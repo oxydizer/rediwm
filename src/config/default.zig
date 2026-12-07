@@ -218,6 +218,21 @@ pub const source =
     \\switcher_style        = "linear" # linear, circular or cover_flow; circular stacks windows from the same app, cover_flow follows the taskbar in scrolling mode
     \\switcher_opacity      = 1.0   # 0.0-1.0, background only; previews stay opaque
     \\switcher_circle_bg    = false # circular style only: paint a disc behind it, using window chrome's opacity/darkness
+    \\taskbar_previews      = true  # hovering or focusing a taskbar window shows a live preview projected from it
+    \\popup_projection      = true  # taskbar popups (calendar, volume, network, battery, transfers) grow out of their item in a beam of light
+    \\start_projection      = true  # the start menu grows out of the start button the same way
+    \\preview_size          = "balanced" # compact, balanced, detailed or quarter_max
+    \\projection_surface_opacity = 0.82 # 0.55-0.92, background of a projected surface; text stays opaque
+    \\projection_beam_intensity  = 1.0  # 0.08-1.0
+    \\projection_haze       = 1.0   # 0.0-1.0, smoke in the beam
+    \\projection_drift_speed = 0.75 # 0.2-2.0, how fast the smoke drifts
+    \\projection_duration_ms = 225  # 140-360, opening time; reduced motion skips it
+    \\projection_sheen      = true  # a slow optical sheen across the beam and rim
+    \\projection_blur       = 18    # 0-32 logical px backdrop blur behind a projected surface
+    \\projection_opening    = "scan_in" # grow out of the trigger, or scan_in: revealed from the trigger's side by a scan line
+    \\projection_motion     = "periodic" # off, open_close (one pass after opening), periodic or always
+    \\projection_motion_style = "scan" # scan (a line across the surface), trace (a dot around its outline) or both
+    \\projection_motion_period = 5   # 1-20 seconds from one pass to the next; always: the length of one pass
     \\inactive_opacity      = 1.0   # 0.0-1.0, 1.0 = no change
     \\# terminal_opacity   = 0.9   # 0.0-1.0 terminal background (RediTerm, Foot, kitty, Alacritty, Ghostty, WezTerm); new windows only. Unset keeps their own
     \\inactive_dim          = true  # windows that are not the focus lose a little brightness and colour
@@ -492,6 +507,7 @@ pub const source =
     \\
     \\# Screenshots
     \\"ctrl+shift+s"      = "screenshot_region"
+    \\"ctrl+shift+r"      = "record_screen"
     \\"super+print"       = "screenshot_output"
     \\"print"             = "screenshot_output"
     \\

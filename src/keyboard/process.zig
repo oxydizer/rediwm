@@ -16,6 +16,14 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     const pending_start = server.input.start_key;
     server.input.start_key = null;
 
+    // Media owns the complete key gesture, even across modal transitions.
+    if (event_keycode < keyboard.media_consumed.len and
+        consumeMediaOwned(&keyboard.media_consumed[event_keycode], state))
+    {
+        if (state == .released) keyboard.mode_consumed[event_keycode] = false;
+        return;
+    }
+
     if (event_keycode < keyboard.mode_consumed.len and keyboard.mode_consumed[event_keycode]) {
         if (state == .pressed) return;
         keyboard.mode_consumed[event_keycode] = false;
@@ -158,6 +166,39 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         }
     }
 
+    // Native media keys are a fallback, not a replacement for configured
+    // shortcuts. Lock/authentication and shortcut capture retain ownership.
+    if (state == .pressed and event_keycode < keyboard.hardware_consumed.len and
+        mediaAllowed(server.locker != null, server.input.shortcuts_inhibit.inhibiting(),
+            @import("../input/text_input.zig").isVirtual(keyboard.device), wlr_keyboard.getModifiers()) and
+        !keyboard.client_pressed[event_keycode] and keyboard.grab_pressed[event_keycode] == 0)
+    {
+        const mods = wlr_keyboard.getModifiers();
+        const syms = keyboard.bindingSyms(keycode);
+        var configured = false;
+        for (syms) |sym| {
+            if (server.config.lookupKeybind(mods, sym) != null) {
+                configured = true;
+                break;
+            }
+        }
+        if (mediaCandidate(syms, configured, keyboard.shortcut_consumed[event_keycode] or
+            keyboard.menu_consumed[event_keycode] or keyboard.popup_consumed[event_keycode] or
+            keyboard.switcher_consumed[event_keycode] or keyboard.screenshot_consumed[event_keycode] or
+            keyboard.polkit_consumed[event_keycode])) |action|
+        {
+            if (server.media_lifecycle) |lifecycle| {
+                if (lifecycle.active()) |client| {
+                    if (client.command(null, .{ .playback = action }, null, mediaComplete)) |_| {
+                        keyboard.stopRepeat();
+                        keyboard.media_consumed[event_keycode] = true;
+                        return;
+                    } else |_| {}
+                }
+            }
+        }
+    }
+
     if (keyboard.server.locker) |lock| {
         if (keyboard.server.virtual_input) |virtual_input| {
             if (keyboard.device == &virtual_input.keyboard.wlr_kbd.base) return;
@@ -279,12 +320,15 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         }
     }
 
-    // Screenshot shortcuts work over shell panels without dismissing them or
+    // Capture shortcuts work over shell panels without dismissing them or
     // feeding the shortcut into a search field. Consume the matching release.
     if (state == .pressed and !inhibited) {
         for (keyboard.bindingSyms(keycode)) |sym| {
             const action = keyboard.server.config.lookupKeybind(wlr_keyboard.getModifiers(), sym) orelse continue;
-            if (action != .screenshot_region and action != .screenshot_output) continue;
+            switch (action) {
+                .screenshot_region, .screenshot_output, .record_screen => {},
+                else => continue,
+            }
             if (event_keycode < keyboard.screenshot_consumed.len) keyboard.screenshot_consumed[event_keycode] = true;
             keyboard.server.executeAction(action);
             return;
@@ -706,4 +750,89 @@ pub fn bindingSyms(keyboard: *Keyboard, key: xkb.Keycode) []const xkb.Keysym {
     const device_keyboard = keyboard.device.toKeyboard();
     const state = device_keyboard.xkb_state orelse return &.{};
     return @import("config").keymap.bindingSyms(&keyboard.server.config, state, key, device_keyboard.getModifiers());
+}
+
+fn mediaAction(sym: xkb.Keysym) ?@import("media").Action {
+    // XF86 keysyms are not named enum members in the local XKB binding.
+    return switch (@intFromEnum(sym)) {
+        0x1008ff14 => .play_pause,
+        0x1008ff31 => .pause,
+        0x1008ff15 => .stop,
+        0x1008ff17 => .next,
+        0x1008ff16 => .previous,
+        else => null,
+    };
+}
+
+fn mediaComplete(_: ?*anyopaque, _: @import("media").Client.CommandResult) void {
+    // No keyboard or server pointer survives asynchronous submission.
+}
+
+fn mediaAllowed(locked: bool, inhibited: bool, virtual: bool, mods: wlr.Keyboard.ModifierMask) bool {
+    return !locked and !inhibited and !virtual and !mods.shift and !mods.ctrl and !mods.alt and !mods.logo;
+}
+
+test "native media key mapping excludes unrelated hardware keys" {
+    const cases = .{
+        .{ 0x1008ff14, @import("media").Action.play_pause },
+        .{ 0x1008ff31, @import("media").Action.pause },
+        .{ 0x1008ff15, @import("media").Action.stop },
+        .{ 0x1008ff17, @import("media").Action.next },
+        .{ 0x1008ff16, @import("media").Action.previous },
+    };
+    inline for (cases) |entry| {
+        try std.testing.expectEqual(@as(?@import("media").Action, entry[1]), mediaAction(@enumFromInt(entry[0])));
+    }
+    for ([_]u32{ 0x1008ff11, 0x1008ff12, 0x1008ff13, 0xff1b, 0x61 }) |sym| {
+        try std.testing.expect(mediaAction(@enumFromInt(sym)) == null);
+    }
+}
+
+test "native media routing respects lock inhibitor virtual input and modifiers" {
+    try std.testing.expect(mediaAllowed(false, false, false, .{}));
+    try std.testing.expect(!mediaAllowed(true, false, false, .{}));
+    try std.testing.expect(!mediaAllowed(false, true, false, .{}));
+    try std.testing.expect(!mediaAllowed(false, false, true, .{}));
+    try std.testing.expect(!mediaAllowed(false, false, false, .{ .shift = true }));
+    try std.testing.expect(!mediaAllowed(false, false, false, .{ .ctrl = true }));
+    try std.testing.expect(!mediaAllowed(false, false, false, .{ .alt = true }));
+    try std.testing.expect(!mediaAllowed(false, false, false, .{ .logo = true }));
+}
+
+fn consumeMediaOwned(owned: *bool, state: wl.Keyboard.KeyState) bool {
+    if (!owned.*) return false;
+    if (state == .released) owned.* = false;
+    return true;
+}
+
+fn mediaCandidate(syms: []const xkb.Keysym, configured: bool, other_owner: bool) ?@import("media").Action {
+    if (configured or other_owner) return null;
+    for (syms) |sym| {
+        if (mediaAction(sym)) |action| return action;
+    }
+    return null;
+}
+
+test "media ownership survives repeat and release across routing changes" {
+    var owned = false;
+    try std.testing.expect(!consumeMediaOwned(&owned, .pressed));
+    // Successful submission takes ownership.
+    owned = true;
+    try std.testing.expect(consumeMediaOwned(&owned, .pressed));
+    try std.testing.expect(consumeMediaOwned(&owned, .pressed));
+    try std.testing.expect(owned);
+    try std.testing.expect(consumeMediaOwned(&owned, .released));
+    try std.testing.expect(!owned);
+    try std.testing.expect(!consumeMediaOwned(&owned, .pressed));
+    // Failed submission never takes ownership.
+    try std.testing.expect(!consumeMediaOwned(&owned, .released));
+}
+
+test "media candidate yields to configured shortcut and existing input owner" {
+    const syms = [_]xkb.Keysym{ @enumFromInt(0x61), @enumFromInt(0x1008ff14) };
+    try std.testing.expectEqual(@as(?@import("media").Action, .play_pause), mediaCandidate(&syms, false, false));
+    try std.testing.expect(mediaCandidate(&syms, true, false) == null);
+    try std.testing.expect(mediaCandidate(&syms, false, true) == null);
+    try std.testing.expect(mediaCandidate(&syms, true, true) == null);
+    try std.testing.expect(mediaCandidate(syms[0..1], false, false) == null);
 }

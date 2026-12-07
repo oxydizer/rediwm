@@ -100,6 +100,7 @@ pub fn executeAction(server: *Server, action: Action) void {
         .restart_shell => restartShell(server),
         .screenshot_region => screenshot(server, true),
         .screenshot_output => screenshot(server, false),
+        .record_screen => @import("../capture/recording.zig").toggle(server),
         .save_layout => |name| saveLayout(server, name),
         .restore_layout => |name| restoreLayout(server, name),
         .undo => executeUndo(server),

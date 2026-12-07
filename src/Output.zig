@@ -97,6 +97,8 @@ lid_blanked: bool = false,
 /// held `idle_blanked` until a client turns it back on.
 power_off: bool = false,
 user_disabled: bool = false,
+/// Set while the output is destroyed: projected surfaces close at once.
+laser_gone: bool = false,
 cached_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
 /// Set while mapped layer surfaces reserve part of the shell's work area.
 layer_work_area: ?wlr.Box = null,
@@ -607,6 +609,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     output_wallpaper.stopFog(output);
     if (output.wallpaper) |node| node.node.destroy();
     output.dock.deinit();
+    if (output.server.taskbar_preview) |preview| if (preview.output == output) preview.destroy();
     if (output.taskbar) |bar| {
         // Destruction and subsequent shell-window closes can synchronously
         // refresh taskbars while this output is still in the server list.
@@ -631,6 +634,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     };
     if (output.start_menu) |start_menu| start_menu.destroy();
     if (output.power_menu) |power_menu| power_menu.destroy();
+    @import("effects/laser_scene.zig").outputGone(output);
     output.color.replaceTransform(null);
     if (output.vblank_timer) |timer| timer.remove();
     if (output.late_timer) |timer| timer.remove();
