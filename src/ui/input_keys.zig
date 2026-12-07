@@ -140,6 +140,10 @@ pub fn keyEvent(self: *Dispatcher, allocator: Allocator, key: Key, mods: Mods) !
         return .{};
     }
     if (std.meta.activeTag(widget.kind) != .text_input) return .{};
+    // Keyboard input interrupts a pointer click sequence before callbacks
+    // can replace the focused widget or its tree.
+    self.text_clicks.reset();
+    self.text_drag = null;
     // Before the edit: `insertText` and friends call `on_change`, which is
     // what rebuilds the start menu's tree, and the rebuild must already
     // see the caret held solid.
