@@ -53,6 +53,33 @@ An unauthorized *observed* successful effect must fail even when final state is 
 
 Probe observer interference (privileges, descriptor pins, scheduler perturbation, memory/CPU and event queues) and ensure installing the observer does not change the production access decision or narrow the tested race. Native FreeBSD requires independent capability assessment. No production dependency or synchronization adapter is approved.
 
+## Remediation increments recorded after initial audit
+
+- Non-directory domain evidence now checks its name identity again before
+  publishing a known state (b21321b9); synthetic between-stat replacement
+  must produce UNKNOWN. This reduces an observation gap but cannot defeat
+  an ABA substitution or provide atomic namespace authority.
+- Exact expected trees now reject missing identity, missing metadata,
+  unknown expected states and duplicate child names (eafd78ed).
+- The complete-integrity gate (shared_filesystem_history.py at eb3bfe77)
+  explicitly requires independent mutation *and* access evidence; a known
+  forbidden transient effect outweighs incomplete coverage. Both sides of
+  rename/exchange require named identities. Declarations of observer
+  independence and coverage remain unqualified until raw artifacts and
+  native monitor behavior are tested.
+- Preliminary protocol evaluation has been factored into qualify_outcome
+  (cbdc3565) so operation-specific metadata comparators and cross-mount
+  final-state candidates can reuse exactly the same report and retirement
+  requirements. shared_filesystem_metadata_cases.py integrates these
+  stages; a preliminary PASS without history remains INCONCLUSIVE at the
+  complete gate.
+- Hard-link alias metadata effects have a real-filesystem negative control
+  (7010079a). Other metadata fields not collected still require explicit
+  coverage and cannot be claimed preserved.
+
+No code above creates a production adapter or independently reproduces
+a RediWM worker race. All new controls require local qualification.
+
 ## Next independent work
 
 1. Add observer-coverage/operation-event contract and a complete-integrity qualification gate separate from preliminary final-state PASS.
