@@ -648,7 +648,13 @@ pub const Client = struct {
                         log.warn("MPRIS identity submission failed: {}", .{err});
                         // Preserve new or unsubmitted demand. A retry deadline
                         // gates admission after a transient transport failure.
-                        if (recovery.transient(err)) entry.identity_retry.deferUntil(nowMs());
+                        if (recovery.transient(err)) {
+                            entry.identity_retry.deferUntil(nowMs());
+                        } else {
+                            // A permanent submission error cannot leave a
+                            // runnable demand that loops in this dispatcher.
+                            entry.identity_needed = false;
+                        }
                         self.blocked = null;
                         self.next_class = class.next();
                         continue;
@@ -1890,6 +1896,18 @@ test "identity submission failure keeps demand pending during retry backoff" {
     client.pump();
     try std.testing.expect(entry.identity_needed);
     try std.testing.expect(entry.identity_retry.deadline != null);
+    try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
+}
+
+test "permanent identity submission failure clears runnable demand" {
+    var connection: dbus.Connection = .{ .allocator = std.testing.allocator, .fd = -1 };
+    var client: Client = .{ .allocator = std.testing.allocator, .connection = &connection, .matches_ready = required_matches };
+    const token = (try client.registry.observe(player_prefix ++ "permanent_submission", ":1.7")).?;
+    const entry = client.registry.find(token).?;
+    entry.identity_needed = true;
+    client.pump();
+    try std.testing.expect(!entry.identity_needed);
+    try std.testing.expect(entry.identity_retry.deadline == null);
     try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
 }
 
