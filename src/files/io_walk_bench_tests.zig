@@ -88,50 +88,49 @@ fn scan(fd: c_int, shape: Shape, metadata: bool, depth: usize, counts: *Counts) 
 test "files traversal baseline benchmark" {
     var cleanup_failed = false;
     {
-    const enabled = c.getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
-    if (!std.mem.eql(u8, std.mem.span(enabled), "1")) return error.SkipZigTest;
-    const base = c.getenv("REDIWM_WALK_BENCH_DIR") orelse return error.ExplicitFixtureParentRequired;
-    if (std.mem.span(base).len == 0) return error.InvalidBenchmarkDirectory;
-    for ([_]usize{ 1000, 10000, 100000 }) |count| {
-        for ([_]Shape{ .flat, .deep, .mixed }) |shape| {
-            const root = try std.fmt.allocPrintSentinel(allocator, "{s}/rediwm_walk_XXXXXX", .{std.mem.span(base)}, 0);
-            defer allocator.free(root);
-            if (c.mkdtemp(root.ptr) == null) return error.CreateFailed;
-            defer {
-                const argv = [_][]const u8{ "rm", "-rf", "--", root };
-                removeTree(root) catch |err| {
-                    cleanup_failed = true;
-                    std.debug.print("BENCH,cleanup_failed,{s},{s}\n", .{ root, @errorName(err) });
+        const enabled = c.getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
+        if (!std.mem.eql(u8, std.mem.span(enabled), "1")) return error.SkipZigTest;
+        const base = c.getenv("REDIWM_WALK_BENCH_DIR") orelse return error.ExplicitFixtureParentRequired;
+        if (std.mem.span(base).len == 0) return error.InvalidBenchmarkDirectory;
+        for ([_]usize{ 1000, 10000, 100000 }) |count| {
+            for ([_]Shape{ .flat, .deep, .mixed }) |shape| {
+                const root = try std.fmt.allocPrintSentinel(allocator, "{s}/rediwm_walk_XXXXXX", .{std.mem.span(base)}, 0);
+                defer allocator.free(root);
+                if (c.mkdtemp(root.ptr) == null) return error.CreateFailed;
+                defer {
+                    removeTree(root) catch |err| {
+                        cleanup_failed = true;
+                        std.debug.print("BENCH,cleanup_failed,{s},{s}\n", .{ root, @errorName(err) });
+                    };
+                }
+                const setup = nowNs();
+                const fd = c.open(root.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
+                if (fd < 0) return error.OpenFailed;
+                const dirs = populate(fd, shape, count, 32) catch |err| {
+                    _ = c.close(fd);
+                    return err;
                 };
-            }
-            const setup = nowNs();
-            const fd = c.open(root.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
-            if (fd < 0) return error.OpenFailed;
-            const dirs = populate(fd, shape, count, 32) catch |err| {
                 _ = c.close(fd);
-                return err;
-            };
-            _ = c.close(fd);
-            std.debug.print("BENCH,walk_setup,{s},files,{d},dirs,{d},ns,{d}\n", .{ @tagName(shape), count, dirs, nowNs() - setup });
-            for (0..3) |round| {
-                for (0..2) |mode| {
-                    const metadata = (round + mode) % 2 != 0;
-                    const scan_fd = c.open(root.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
-                    if (scan_fd < 0) return error.OpenFailed;
-                    defer _ = c.close(scan_fd);
-                    var counts: Counts = .{};
-                    const usage_before = try resources.Usage.read();
-                    const start = nowNs();
-                    try scan(scan_fd, shape, metadata, 0, &counts);
-                    const elapsed = nowNs() - start;
-                    (try resources.Usage.read()).reportSince(usage_before, @tagName(shape));
-                    try std.testing.expectEqual(count, counts.files);
-                    try std.testing.expectEqual(dirs, counts.dirs);
-                    std.debug.print("BENCH,walk,{s},round,{d},metadata,{},files,{d},dirs,{d},ns,{d}\n", .{ @tagName(shape), round + 1, metadata, counts.files, counts.dirs, elapsed });
+                std.debug.print("BENCH,walk_setup,{s},files,{d},dirs,{d},ns,{d}\n", .{ @tagName(shape), count, dirs, nowNs() - setup });
+                for (0..3) |round| {
+                    for (0..2) |mode| {
+                        const metadata = (round + mode) % 2 != 0;
+                        const scan_fd = c.open(root.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
+                        if (scan_fd < 0) return error.OpenFailed;
+                        defer _ = c.close(scan_fd);
+                        var counts: Counts = .{};
+                        const usage_before = try resources.Usage.read();
+                        const start = nowNs();
+                        try scan(scan_fd, shape, metadata, 0, &counts);
+                        const elapsed = nowNs() - start;
+                        (try resources.Usage.read()).reportSince(usage_before, @tagName(shape));
+                        try std.testing.expectEqual(count, counts.files);
+                        try std.testing.expectEqual(dirs, counts.dirs);
+                        std.debug.print("BENCH,walk,{s},round,{d},metadata,{},files,{d},dirs,{d},ns,{d}\n", .{ @tagName(shape), round + 1, metadata, counts.files, counts.dirs, elapsed });
+                    }
                 }
             }
         }
-    }
     }
     if (cleanup_failed) return error.BenchmarkCleanupFailed;
 }
