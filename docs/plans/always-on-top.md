@@ -8,6 +8,8 @@ Status: Design; implementation and qualification pending.
 
 Provide a compositor-owned Always on Top property for individual windows, accessible through IPC and window menus. Automatically apply it to recognized browser picture-in-picture (PiP) windows. A user must be able to watch a PiP video over a fullscreen game without losing game focus or breaking relative pointer input.
 
+Additional objective (2026-12-07): titlebar wheel maximize/restore/minimize, middle-click Always on Top toggle, and accent-colored maximize/restore glyph feedback.
+
 ## 2. Behavioral contract
 
 - Always on Top is a stacking property, not a focus, workspace, geometry or visibility property.
@@ -40,6 +42,17 @@ Proposed wire actions: set_window_always_on_top (id, enabled), toggle_window_alw
 
 Add a localized checked Always on Top action to relevant window menus, including taskbar/dock and titlebar where supported. Menu state must reflect effective state and handle destroyed targets safely. Consider reset-to-rule in UI if consistent with existing controls; IPC reset is required. No default keyboard shortcut is required.
 
+### 5.1 Titlebar gestures and visual feedback
+
+- Wheel up on eligible titlebar background: maximize a normal window; no-op when already maximized.
+- Wheel down: restore a maximized window; minimize a normal window. Evaluate the state at the start of the deliberate scroll gesture; do not cascade restore into minimize from residual events in the same gesture.
+- Middle mouse click toggles Always on Top through the same central mutation path as IPC and menus.
+- Proposed scope for middle click is titlebar background only, pending owner confirmation; preserve client middle-click, tab actions and window-control buttons. Wheel gestures exclude tabs and controls. Do not intercept client-side decorations as compositor titlebars.
+- Audit existing axis routing, discrete and high-resolution wheel input, gesture boundaries, button press/release ownership, drag/grab handling and existing bindings. Consume only handled decoration input; preserve unrelated input. Use existing maximize/restore/minimize operations and layout policy; do not invent fullscreen or tiled-state transitions without audit.
+- When effective Always on Top is true, replace the maximize glyph with a variant whose top border uses the active system theme accent color. Apply equivalent treatment to the restore glyph when maximized. Preserve geometry, hit target, hover/pressed behavior and button action. When false, use ordinary glyphs.
+- Render the accent from the current theme, not a hardcoded color. Update on effective state changes from any source and theme changes, including inactive windows. Audit glyph caches and decoration invalidation; no per-frame rebuilding.
+- Fullscreen or client-decorated windows without compositor controls remain operable through IPC and existing supported menus.
+
 ## 6. Automatic PiP rules
 
 Extend existing window-rule configuration with always_on_top = true/false. Use existing identity fields and glob matching; do not create a separate browser detector unless audit demonstrates a missing capability. Prefer combined application identity and verified PiP-specific characteristics. Never match a generic browser title alone.
@@ -52,7 +65,7 @@ Target Firefox and derivatives, Chromium/Chrome, Brave, Edge and Vivaldi on nati
 2. Core state and stacking: central mutation path, priority ordering, transient and tab handling, visibility and focus invariants. Add deterministic tests for ordering and lifecycle.
 3. Fullscreen/render/input integration: scanout rejection and recovery, damage, hit testing, pointer constraints and relative motion. Test overlapping and non-overlapping outputs and secure surfaces.
 4. IPC and CLI: set/toggle/reset, queries, events, schemas, documentation and negative tests.
-5. UI: checked menu action, localization, stale target handling, accessibility and menu state tests.
+5. UI and titlebar input: checked menu action, localization, stale target handling, accessibility, wheel and middle-click routing, accent glyph variants, theme invalidation and regression tests.
 6. Rules and PiP defaults: parser/resolver/serialization, precedence, late metadata, verified browser identity fixtures and user opt-out.
 7. Qualification: full compositor tests, relevant IPC and headless integration tests, debug and ReleaseSafe builds, real-browser and real-game validation. Review regressions and document evidence before PR readiness.
 
@@ -69,6 +82,11 @@ Commit coherent increments on this branch. Do not merge master without explicit 
 - Rule true/false, default precedence, user opt-out, late title/app identity, config reload, manual override and reset, non-PiP browser negative fixtures.
 - IPC invalid/stale ID, idempotence, state/event consistency, CLI help/schema and menu checked state.
 - Real native Wayland and Xwayland browser PiP; localized titles where relevant; fullscreen game with relative pointer input; multi-output behavior.
+
+- Titlebar wheel: normal to maximized, maximized up no-op, maximized down restore, normal down minimize; discrete and high-resolution input, gesture isolation and no accidental restore/minimize cascade.
+- Middle click toggles exactly once; tabs, client content, control buttons and active grabs retain their existing behavior.
+- Accent maximize/restore glyph reflects effective state from IPC, rules, menu and middle click; theme changes, inactive windows, hover/pressed states and normal glyph restoration. Button action and hit target remain unchanged.
+- Audit and test tiled/snapped/fullscreen behavior and client-side decorations; no new layout policy implied.
 
 ## 9. Initial source evidence and open decisions
 
