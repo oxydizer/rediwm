@@ -3144,3 +3144,23 @@ test "Manager Runtime metadata match cannot complete a destructive copy" {
         try std.testing.expectEqualStrings("BBBB", destination_contents);
     }
 }
+
+test "Manager failed destructive copy cannot release source detach" {
+    var manager = io_manager.Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "payload", .regular_file, .{}, null);
+    const copy = try manager.addEntryOperation(job, root, .copy_file);
+    const detach = try manager.addEntryOperation(job, root, .detach_source);
+    try manager.queueJob(job);
+
+    const token = manager.dispatchNext() orelse return error.MissingCopyWork;
+    try std.testing.expectEqual(copy, token.operation_id);
+    // A failed fsync is reported by io_copy as a failed work completion.
+    // Exercise the dependency boundary without claiming a real fsync fault.
+    try std.testing.expect(manager.completeWork(token, .failed));
+    try std.testing.expectEqual(io_manager.OperationState.failed, manager.operationState(job, copy).?);
+    try std.testing.expectEqual(io_manager.OperationState.skipped, manager.operationState(job, detach).?);
+    try std.testing.expect(manager.dispatchNext() == null);
+    try std.testing.expectEqual(io_manager.JobState.failed, manager.jobState(job).?);
+}
