@@ -268,6 +268,7 @@ fn rejection(code: u8) ?[]const u8 {
         .folder_exists => tr("Folder already exists"),
         .folder_create_failed => tr("Failed to create folder"),
         .invalid_destination => tr("The destination folder is unavailable"),
+        .stale_transfer_source => tr("Search results changed. Select the items again and retry."),
         .invalid_source, .unsupported_source => tr("Some items cannot be transferred"),
         .nothing_to_transfer => tr("The items are already here"),
         .mounted_directory_move => tr("Cannot move a mounted directory"),
