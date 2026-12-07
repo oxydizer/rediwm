@@ -38,8 +38,12 @@ fn makeDir(allocator: std.mem.Allocator, base: []const u8, name: []const u8) ![:
 
 fn removeTree(allocator: std.mem.Allocator, path: []const u8) void {
     const argv = [_][]const u8{ "rm", "-rf", "--", path };
-    var child = std.process.spawn(std.testing.io, .{ .argv = &argv }) catch return;
-    _ = child.wait(std.testing.io) catch {};
+    var child = std.process.spawn(std.testing.io, .{ .argv = &argv }) catch @panic("benchmark cleanup spawn failed");
+    const term = child.wait(std.testing.io) catch @panic("benchmark cleanup wait failed");
+    switch (term) {
+        .exited => |status| if (status != 0) @panic("benchmark cleanup failed"),
+        else => @panic("benchmark cleanup interrupted"),
+    }
     _ = allocator;
 }
 
