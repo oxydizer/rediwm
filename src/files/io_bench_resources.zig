@@ -74,9 +74,12 @@ pub const Usage = struct {
         // translation-specific field name: the kernel ABI prefix is two
         // timeval values followed by the first long resource counter.
         // ru_maxrss is in KiB on Linux and FreeBSD.
-        const peak_kib: c_long = @as(*const c_long, @ptrCast(@alignCast(
-            @as([*]const u8, @ptrCast(&value)) + 2 * @sizeOf(c.struct_timeval),
-        ))).*;
+        const usage_bytes: [*]const u8 = @ptrCast(&value);
+        const peak_ptr: *const c_long = @ptrCast(@alignCast(
+            usage_bytes + 2 * @sizeOf(c.struct_timeval),
+        ));
+        const peak_kib = peak_ptr.*;
+
         return .{
             .user_us = @as(u64, @intCast(value.ru_utime.tv_sec)) * 1_000_000 + @as(u64, @intCast(value.ru_utime.tv_usec)),
             .system_us = @as(u64, @intCast(value.ru_stime.tv_sec)) * 1_000_000 + @as(u64, @intCast(value.ru_stime.tv_usec)),
