@@ -686,3 +686,19 @@ fn launchNewWindowBytes(allocator: Allocator, server: *Server, entry: *const App
     if (server.ipc) |ipc| events.onLaunchStarted(ipc, entry.id, pid, null);
     return pid;
 }
+
+test "Files desktop %F preserves two Unicode and escaped filename arguments" {
+    const allocator = std.testing.allocator;
+    const argv = try parseExecUris(allocator, "rediwm-files %F", null, &.{
+        "file:///tmp/na%C3%AFve%25%20demo.txt",
+        "file:///tmp/second%20file.txt",
+    });
+    defer {
+        for (argv) |arg| allocator.free(arg);
+        allocator.free(argv);
+    }
+    try std.testing.expectEqual(@as(usize, 3), argv.len);
+    try std.testing.expectEqualStrings("rediwm-files", argv[0]);
+    try std.testing.expectEqualStrings("/tmp/naïve% demo.txt", argv[1]);
+    try std.testing.expectEqualStrings("/tmp/second file.txt", argv[2]);
+}

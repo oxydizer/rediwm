@@ -79,8 +79,42 @@ pub fn toggleHidden(self: *App) void {
 }
 
 pub fn selectOnLoad(self: *App, path: []const u8) void {
-    self.initial_selection = path;
-    if (std.mem.startsWith(u8, std.fs.path.basename(path), ".")) self.toggleHidden();
+    const owned = self.allocator.dupe(u8, path) catch return;
+    cancelInitialSelection(self);
+    self.initial_selection = owned;
+    if (!self.show_hidden and std.mem.startsWith(u8, std.fs.path.basename(path), ".")) self.toggleHidden();
+}
+
+/// Install one bounded, owned group. An allocation failure preserves the old reveal.
+pub fn selectManyOnLoad(self: *App, paths: []const []const u8) !void {
+    if (paths.len == 0 or paths.len > 16) return error.InvalidSelectionCount;
+    var pending: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (pending.items) |path| self.allocator.free(path);
+        pending.deinit(self.allocator);
+    }
+    var needs_hidden = false;
+    for (paths) |path| {
+        if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse "/", self.history.current))
+            return error.InvalidSelectionParent;
+        const owned = try self.allocator.dupe(u8, path);
+        pending.append(self.allocator, owned) catch |err| {
+            self.allocator.free(owned);
+            return err;
+        };
+        needs_hidden = needs_hidden or std.mem.startsWith(u8, std.fs.path.basename(path), ".");
+    }
+    cancelInitialSelection(self);
+    self.initial_selections = pending;
+    if (needs_hidden and !self.show_hidden) self.toggleHidden();
+}
+
+pub fn cancelInitialSelection(self: *App) void {
+    if (self.initial_selection) |path| self.allocator.free(path);
+    self.initial_selection = null;
+    for (self.initial_selections.items) |path| self.allocator.free(path);
+    self.initial_selections.deinit(self.allocator);
+    self.initial_selections = .empty;
 }
 
 pub fn back(self: *App) void {
@@ -139,6 +173,7 @@ pub fn listingAllocator(self: *const App) std.mem.Allocator {
 }
 
 pub fn applyHistoryNav(self: *App, path: []const u8) void {
+    cancelInitialSelection(self);
     // Keep browsing virtually while the target remains inside the original
     // missing directory. This also makes Back/Forward work for nested ghosts.
     var transfer_browse = false;
@@ -348,7 +383,9 @@ fn replaceGit(self: *App, result: ?*worker_mod.GitResult) void {
 }
 
 pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
-    if (isStaleSnapshot(snap.request_id, self.active_request_id)) {
+    if (isStaleSnapshot(snap.request_id, self.active_request_id) or
+        !std.mem.eql(u8, snap.dir, self.history.current))
+    {
         snap.destroy();
         return;
     }
@@ -396,18 +433,7 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
         if (self.menu == .file) self.dismissMenu();
         self.restoreView();
     }
-    if (self.initial_selection) |path| {
-        self.initial_selection = null;
-        for (self.items.items, 0..) |*item, i| {
-            if (!std.mem.eql(u8, item.path, path)) continue;
-            if (self.menu == .file) self.dismissMenu();
-            item.selected = true;
-            self.focused_index = i;
-            self.selection_anchor = i;
-            self.revealIndex(i);
-            break;
-        }
-    }
+    applyInitialSelection(self, snap.dir, snap.request_id);
     if (self.archive_selection) |path| {
         self.archive_selection = null;
         defer self.allocator.free(path);
@@ -437,6 +463,48 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
             break;
         }
     }
+}
+
+/// Only a current listing of the requested parent may consume the reveal.
+pub fn applyInitialSelection(self: *App, dir: []const u8, request_id: u64) void {
+    if (isStaleSnapshot(request_id, self.active_request_id)) return;
+    if (!std.mem.eql(u8, dir, self.history.current)) return;
+    const one = self.initial_selection;
+    if (one == null and self.initial_selections.items.len == 0) return;
+    const paths: []const []const u8 = if (self.initial_selections.items.len > 0)
+        self.initial_selections.items
+    else
+        &.{one.?};
+    for (paths) |path| {
+        if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse "/", dir)) return;
+    }
+    defer cancelInitialSelection(self);
+    // Give keyboard focus to the first requested item that is actually shown.
+    var first: ?usize = null;
+    for (paths) |path| {
+        for (self.items.items, 0..) |item, i| {
+            if (item.missing or !std.mem.eql(u8, item.path, path)) continue;
+            first = i;
+            break;
+        }
+        if (first != null) break;
+    }
+    const reveal = first orelse return;
+    if (self.menu == .file) self.dismissMenu();
+    for (self.items.items) |*row| row.selected = false;
+    for (self.items.items) |*row| {
+        if (row.missing) continue;
+        for (paths) |path| {
+            if (std.mem.eql(u8, row.path, path)) {
+                row.selected = true;
+                break;
+            }
+        }
+    }
+    self.focus = .file_view;
+    self.focused_index = reveal;
+    self.selection_anchor = reveal;
+    self.revealIndex(reveal);
 }
 
 /// Switches Details between File View and a repository's Git View. Either

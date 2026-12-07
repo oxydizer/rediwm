@@ -75,6 +75,8 @@ pub const OpenWindow = struct {
     path: []const u8,
     /// A file in it to select, absolute.
     select: ?[]const u8 = null,
+    /// Bounded selections in the same folder, for ShowItems with multiple URIs.
+    select_many: ?[]const []const u8 = null,
     /// The launcher's XDG activation token, so the new window may take focus.
     activation_token: ?[]const u8 = null,
     /// A job whose window to raise (its conflict asks there); a new window
@@ -249,6 +251,20 @@ pub fn parse(allocator: Allocator, line: []const u8) error{OutOfMemory}!ParseRes
         rejection.code = .INVALID_ARGUMENT;
         rejection.message = "Paths must be absolute, without NUL, at most 4096 bytes";
         return .{ .rejected = rejection };
+    }
+    if (open.select_many) |paths| {
+        if (open.select != null or paths.len == 0 or paths.len > 16) {
+            rejection.code = .INVALID_ARGUMENT;
+            rejection.message = "OpenWindow accepts at most 16 grouped selections";
+            return .{ .rejected = rejection };
+        }
+        for (paths) |path| {
+            if (!validPath(path) or !std.mem.eql(u8, std.fs.path.dirname(path) orelse "/", open.path)) {
+                rejection.code = .INVALID_ARGUMENT;
+                rejection.message = "Every selected path must be in the requested folder";
+                return .{ .rejected = rejection };
+            }
+        }
     }
     if (open.activation_token) |token| if (token.len > max_token or std.mem.indexOfScalar(u8, token, 0) != null) {
         rejection.code = .INVALID_ARGUMENT;
