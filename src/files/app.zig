@@ -747,6 +747,7 @@ pub const App = struct {
     pub const refresh = app_listing.refresh;
     pub const toggleHidden = app_listing.toggleHidden;
     pub const selectOnLoad = app_listing.selectOnLoad;
+    pub const selectManyOnLoad = app_listing.selectManyOnLoad;
     pub const refreshAndSelectFolder = app_listing.refreshAndSelectFolder;
     pub const back = app_listing.back;
     pub const forward = app_listing.forward;
