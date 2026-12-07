@@ -404,19 +404,7 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
         if (self.menu == .file) self.dismissMenu();
         self.restoreView();
     }
-    if (self.initial_selection) |path| {
-        self.initial_selection = null;
-        defer self.allocator.free(path);
-        if (std.mem.eql(u8, snap.dir, self.history.current)) for (self.items.items, 0..) |*item, i| {
-            if (!std.mem.eql(u8, item.path, path)) continue;
-            if (self.menu == .file) self.dismissMenu();
-            item.selected = true;
-            self.focused_index = i;
-            self.selection_anchor = i;
-            self.revealIndex(i);
-            break;
-        };
-    }
+    applyInitialSelection(self, snap.dir, snap.request_id);
     if (self.archive_selection) |path| {
         self.archive_selection = null;
         defer self.allocator.free(path);
@@ -445,6 +433,27 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
             self.revealIndex(i);
             break;
         }
+    }
+}
+
+/// Only a current listing of the requested parent may consume the reveal.
+pub fn applyInitialSelection(self: *App, dir: []const u8, request_id: u64) void {
+    const path = self.initial_selection orelse return;
+    if (isStaleSnapshot(request_id, self.active_request_id)) return;
+    if (!std.mem.eql(u8, dir, self.history.current)) return;
+    if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse "/", dir)) return;
+    self.initial_selection = null;
+    defer self.allocator.free(path);
+    for (self.items.items, 0..) |*item, i| {
+        if (item.missing or !std.mem.eql(u8, item.path, path)) continue;
+        if (self.menu == .file) self.dismissMenu();
+        for (self.items.items) |*row| row.selected = false;
+        item.selected = true;
+        self.focus = .file_view;
+        self.focused_index = i;
+        self.selection_anchor = i;
+        self.revealIndex(i);
+        break;
     }
 }
 
