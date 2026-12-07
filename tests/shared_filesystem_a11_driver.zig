@@ -36,6 +36,7 @@ test "QA A11 independent recursive cross-device driver" {
     try manager.queueJobWithDiscoveryRoots(job, &.{.{ .root_id = root, .path = source }});
 
     var leaf_conflict = false;
+    var leaf_operation: ?io_manager.OperationId = null;
     {
         var discovery = try io_discovery_executor.Executor.init(allocator, 1, 2, 1);
         defer discovery.deinit();
@@ -55,6 +56,7 @@ test "QA A11 independent recursive cross-device driver" {
                     try std.testing.expectEqual(io_tree.EntryKind.regular_file, conflict.destination_kind);
                     try std.testing.expect(!leaf_conflict);
                     leaf_conflict = true;
+                    leaf_operation = conflict.operation_id;
                     std.debug.print("QA_A11 leaf_conflict=1\n", .{});
                     if (std.mem.eql(u8, action, "skip")) {
                         try manager.skipConflict(conflict.id);
@@ -81,7 +83,8 @@ test "QA A11 independent recursive cross-device driver" {
                 _ = try runtime.drainCompletions();
             }
         }
-        std.debug.print("QA_A11 terminal={s} conflict={}\n", .{ @tagName(manager.jobState(job).?), leaf_conflict });
+        const leaf_state = if (leaf_operation) |id| @tagName(manager.operationState(job, id) orelse return error.QaA11MissingOperation) else "none";
+        std.debug.print("QA_A11 terminal={s} conflict={} leaf={s}\n", .{ @tagName(manager.jobState(job).?), leaf_conflict, leaf_state });
     }
     try std.testing.expect(manager.retireTerminalJob(job));
     try std.testing.expect(manager.jobState(job) == null);
