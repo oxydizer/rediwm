@@ -12,6 +12,15 @@ void main() {
         float remain = 1. - pull;
         w = 1. / max(.0001, remain * remain + .015 * pull * (1. - fade.x));
     }
+    vec2 attr = position.zw;
+    // Curtain rows (w 0-1) and pass fans (w 4-5, 6-7); the rim is w 2-3.
+    if (mode == 5 && (position.w < 1.5 || position.w > 3.5)) {
+        // A projection curtain row carries its length in z (u + 1 + 4 *
+        // length): weighting by it keeps u straight across each trapezoid.
+        float q = mod(position.z, 4.);
+        w = 1. / max(1., (position.z - q) * .25);
+        attr.x = q - 1.;
+    }
     gl_Position = vec4((p / target * 2. - 1.) * w, 0., w);
-    ribbon = position.zw;
+    ribbon = attr;
 }

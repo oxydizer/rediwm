@@ -1,5 +1,6 @@
 //! Explicit opt-in D-Bus client/service support. Import from a consumer and open
 //! on its Wayland event loop; this module never acquires a bus name by itself.
+pub const Opener = @import("opener.zig").Opener;
 pub const wire = @import("wire.zig");
 pub const address = @import("address.zig");
 pub const Connection = @import("connection.zig").Connection;

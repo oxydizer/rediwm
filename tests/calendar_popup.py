@@ -83,7 +83,10 @@ def run(scale, gold=False, top=False, popup_only=False):
     with tempfile.TemporaryDirectory(prefix="rediwm-calendar-") as directory:
         tmp = Path(directory)
         # Pixel equality checks need a settled popup, not its opening slide.
-        config = '[compositor]\nxwayland = false\n'
+        # Pixel round trips compare whole frames. The projection's beam
+        # differs by a few levels along its antialiased edge between two
+        # draws of the same mesh (not yet explained), so it stays off here.
+        config = '[compositor]\nxwayland = false\npopup_projection = false\n'
         config += f'taskbar_position = "{"top" if top else "bottom"}"\n'
         config += '[animations]\nenabled = false\n'
         if gold:

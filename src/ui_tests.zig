@@ -3,6 +3,7 @@
 test {
     _ = @import("session/login_manager.zig");
     _ = @import("effects/ribbon.zig");
+    _ = @import("effects/laser.zig");
     _ = @import("effects/move_heading.zig");
     _ = @import("effects/minimize_mesh.zig");
     _ = @import("effects/resize_mesh.zig");
@@ -27,6 +28,7 @@ test {
     _ = @import("files/reaper.zig");
     _ = @import("config").keymap;
     _ = @import("input/repeat_keys.zig");
+    _ = @import("keyboard/process.zig");
     _ = @import("input/wheel_debounce.zig");
     _ = @import("input_sources.zig");
     _ = @import("pointer_identity.zig");
