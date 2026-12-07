@@ -27,14 +27,14 @@ pub fn keyboardLeft(self: *App, refocusing: bool) void {
 /// menu, list and icon navigation otherwise. The delete dialog, Return,
 /// Escape and Ctrl shortcuts fire once.
 pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
-    if (self.edit == .trash or self.edit == .trash_properties or self.edit == .properties or self.edit == .folder or self.ctrl) return false;
+    if (self.edit == .trash or self.edit == .trash_properties or self.edit == .properties or self.ctrl) return false;
     const vertical = sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Down;
     if (self.menu) return vertical;
     const typing = switch (sym) {
         c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right => true,
         else => utf8.len > 0 and utf8[0] >= 32 and utf8[0] != 127,
     };
-    if (self.edit == .rename) return typing;
+    if (self.editingName()) return typing;
     if (self.edit != .none) return typing or vertical;
     return vertical or sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right;
 }
@@ -115,7 +115,6 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
         self.host.keyboard(false);
         return;
     }
-    if (self.edit == .folder) return;
     if (self.menu) {
         const count = self.menuLabels().len;
         if (sym == c.XKB_KEY_Down) self.menu_selected = (self.menu_selected + 1) % count else if (sym == c.XKB_KEY_Up) self.menu_selected = (self.menu_selected + count - 1) % count else if (sym == c.XKB_KEY_Return) {
@@ -124,28 +123,8 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
         }
         return;
     }
-    if (self.edit == .rename) {
+    if (self.editingName()) {
         if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) self.finishEdit() else self.rename_editor.key(sym, utf8, self.ctrl, self.shift);
-        return;
-    }
-    if (self.edit != .none) {
-        if (self.ctrl and (sym == c.XKB_KEY_a or sym == c.XKB_KEY_A)) {
-            self.edit_text.clearRetainingCapacity();
-            return;
-        }
-        if (sym == c.XKB_KEY_Return) {
-            self.finishEdit();
-            return;
-        }
-        if (sym == c.XKB_KEY_BackSpace) {
-            if (self.edit_text.items.len > 0) {
-                var at = self.edit_text.items.len - 1;
-                while (at > 0 and self.edit_text.items[at] & 0xc0 == 0x80) at -= 1;
-                self.edit_text.shrinkRetainingCapacity(at);
-            }
-        } else if (utf8.len > 0 and utf8[0] >= 32 and self.edit_text.items.len + utf8.len < 255) {
-            self.edit_text.appendSlice(a, utf8) catch {};
-        }
         return;
     }
     if (self.ctrl) {
@@ -165,7 +144,10 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
     switch (sym) {
         c.XKB_KEY_Return => self.openSelected(),
         c.XKB_KEY_F2 => self.beginEdit(.rename),
-        c.XKB_KEY_Delete => self.beginEdit(.trash),
+        c.XKB_KEY_Delete, c.XKB_KEY_KP_Delete => {
+            self.beginEdit(.trash);
+            if (self.edit == .trash) self.deletion.permanent = self.shift;
+        },
         c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down => {
             var selected: ?usize = null;
             for (self.icons.items, 0..) |icon, i| if (icon.selected) {

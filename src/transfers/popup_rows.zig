@@ -221,13 +221,17 @@ fn paintDone(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32) 
     const palette = renderer.palette.?;
     const has_place = job.destination.len > 0;
     const row_box: Rect = .{ .x = 12, .y = y, .w = width - 24, .h = done_height };
+    const close_padding: f32 = 8;
+    const side = done_height - 4 - 2 * close_padding;
+    const close_box: Rect = .{ .x = row_box.x + row_box.w - close_padding - side, .y = y + 2 + close_padding, .w = side, .h = side };
     const state = if (has_place) popup.addHit(row_box, .done_row, job.id) else button.State{};
-    row_widget.paint(renderer, .{ .x = row_box.x, .y = y + 2, .w = row_box.w, .h = done_height - 4 }, .{ .hover = state.pointer == .hover, .focused = state.focused }, done_height - 4);
+    const close_state = popup.addHit(close_box, .dismiss_done, job.id);
+    row_widget.paint(renderer, .{ .x = row_box.x, .y = y + 2, .w = row_box.w, .h = done_height - 4 }, .{ .hover = state.pointer == .hover or close_state.pointer == .hover, .focused = state.focused }, done_height - 4);
     const failed = job.state == .failed;
     const partial = job.state == .completed_with_errors;
     renderer.drawIcon(28, y + 10, 18, 18, .{ .id = if (failed) .close else .checkmark, .color = if (failed) palette.danger else if (partial) palette.accent else success() });
     var label_buf: [192]u8 = undefined;
-    renderer.drawText(text_x, y + 7, right - text_x - 4, 22, .{ .content = jobLabel(&label_buf, job), .font_size = 13, .color = palette.window_fg });
+    renderer.drawText(text_x, y + 7, close_box.x - text_x - 8, 22, .{ .content = jobLabel(&label_buf, job), .font_size = 13, .color = palette.window_fg });
     var line_buf: [400]u8 = undefined;
     var size_buf: [32]u8 = undefined;
     var path_buf: [300]u8 = undefined;
@@ -240,7 +244,8 @@ fn paintDone(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32) 
         std.fmt.bufPrint(&line_buf, "{s} · {s}", .{ outcome, if (amount.len > 0) amount else place }) catch outcome
     else
         outcome;
-    renderer.drawText(text_x, y + 29, right - text_x - 4, 18, .{ .content = line, .font_size = 11, .color = if (failed) palette.danger else palette.window_dim, .family = .mono });
+    renderer.drawText(text_x, y + 29, close_box.x - text_x - 8, 18, .{ .content = line, .font_size = 11, .color = if (failed) palette.danger else palette.window_dim, .family = .mono });
+    button.paint(renderer, close_box, .{ .variant = .chrome, .size = .sm, .icon = .close, .icon_scale = 0.39 }, close_state);
 }
 
 /// "photo.jpg", or "photo.jpg and 3 more".

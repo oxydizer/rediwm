@@ -76,12 +76,15 @@ test "transfers panel paints every row state with its controls" {
         try std.testing.expect(has(&popup, .stop_seeding, 7) and !has(&popup, .pause, 7) and !has(&popup, .cancel, 7));
         try std.testing.expect(has(&popup, .choose, 8) and !has(&popup, .pause, 8) and has(&popup, .cancel, 8));
         try std.testing.expect(has(&popup, .pause, 6) and has(&popup, .cancel, 6));
+        try std.testing.expect(!has(&popup, .dismiss_done, 1));
         if (scale == 1.5) try preview("panel", buf);
     }
     _ = try model.applyLine(std.testing.allocator, finished);
     var popup: popup_mod.Popup = .{ .output = undefined, .buffer_node = undefined };
     const buf = try paintPanel(&popup, &model, 1.5);
     defer buf.base.drop();
+    try std.testing.expect(has(&popup, .dismiss_done, 9));
+    try std.testing.expect(has(&popup, .dismiss_done, 8));
     try std.testing.expect(has(&popup, .done_row, 9) and !has(&popup, .done_row, 8) and has(&popup, .clear_done, 0));
     try preview("finished", buf);
     model.disconnected();

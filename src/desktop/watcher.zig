@@ -26,6 +26,9 @@ pub const Snapshot = struct {
     bottom: ?i32 = null,
     icon_only: bool = false,
     created_folder: ?CreatedFolder = null,
+    /// Worker-resolved preview; the icon cache owns the pixels.
+    new_folder_icon: ?icons.Entry = null,
+    new_file_icon: ?icons.Entry = null,
     pub fn destroy(self: *Snapshot) void {
         if (self.created_folder) |created| a.free(created.path);
         self.arena.deinit();
@@ -87,6 +90,9 @@ pub const Command = struct {
     fd: i32 = -1,
     launch_file: bool = false,
     token: u64 = 0,
+    file_cell: ?grid.Cell = null,
+    /// Explicit operation negotiated by an inbound desktop drop.
+    drop_operation: ?@import("transfers.zig").Operation = null,
     /// Ownership transfers to the worker when this command is enqueued.
     launch_intent: ?associations.LaunchIntent = null,
     paths: ?OwnedPaths = null,
@@ -373,6 +379,14 @@ pub const Worker = struct {
         _ = self.enqueueOwned(cmd);
     }
 
+    pub fn enqueueFile(self: *Worker, path: []const u8, cell: grid.Cell) bool {
+        return self.enqueueCreation(path, cell, false);
+    }
+
+    pub fn enqueueCreation(self: *Worker, path: []const u8, cell: grid.Cell, folder: bool) bool {
+        return self.enqueueOwned(.{ .kind = if (folder) .folder else .file, .path = path, .file_cell = cell });
+    }
+
     fn enqueueOwned(self: *Worker, cmd: Command) bool {
         var owned = cmd;
         owned.path = a.dupe(u8, cmd.path) catch {
@@ -456,6 +470,9 @@ pub const Worker = struct {
         snap.* = .{ .arena = std.heap.ArenaAllocator.init(a), .items = &.{} };
         errdefer snap.destroy();
         snap.catalog = self.catalog;
+        // Icon lookup and decoding belong to the worker, never the paint path.
+        snap.new_folder_icon = icons.get(self.theme_cfg, self.io, "folder", self.icon_size.load(.acquire));
+        snap.new_file_icon = icons.get(self.theme_cfg, self.io, "text-x-generic", self.icon_size.load(.acquire));
         const mem = snap.arena.allocator();
         var list: std.ArrayList(Item) = .empty;
         const settings_path = try std.fmt.allocPrint(mem, "{s}/config.toml", .{std.fs.path.dirname(self.layout).?});
@@ -756,8 +773,9 @@ pub const Worker = struct {
                 try self.execute(.{ .kind = .launch, .path = path });
             },
             .drop => {
-                defer {
-                    _ = c.close(cmd.fd);
+                defer _ = c.close(cmd.fd);
+                errdefer {
+                    self.drop_success.store(false, .release);
                     self.drop_done.store(true, .release);
                     signal(self.wake_main);
                 }
@@ -779,9 +797,13 @@ pub const Worker = struct {
                 // Trash, copy and move are Files I/O jobs (`transfers.zig`);
                 // a link on empty desktop space is not a transfer and stays
                 // here.
-                const operation: ?@import("transfers.zig").Operation = if (std.mem.eql(u8, cmd.value, "trash"))
+                const is_cut = std.mem.startsWith(u8, data.items, "cut\n") or
+                    std.mem.startsWith(u8, data.items, "cut\r\n");
+                const operation: ?@import("transfers.zig").Operation = if (cmd.drop_operation) |explicit|
+                    explicit
+                else if (std.mem.eql(u8, cmd.value, "trash"))
                     .trash
-                else if (cmd.folder or std.mem.startsWith(u8, data.items, "cut\n"))
+                else if (cmd.folder or is_cut)
                     .move
                 else if (std.mem.eql(u8, cmd.value, "paste"))
                     .copy
@@ -792,14 +814,18 @@ pub const Worker = struct {
                     for (sources.items) |source| a.free(source);
                     sources.deinit(a);
                 }
+                var linked = false;
                 var lines = std.mem.splitScalar(u8, data.items, '\n');
                 while (lines.next()) |raw| {
                     const uri = std.mem.trim(u8, raw, " \t\r");
-                    if (uri.len == 0 or uri[0] == '#' or std.mem.eql(u8, uri, "copy") or std.mem.eql(u8, uri, "cut")) continue;
+                    if (uri.len == 0 or uri[0] == '#') continue;
+                    if (cmd.drop_operation == null and
+                        (std.mem.eql(u8, uri, "copy") or std.mem.eql(u8, uri, "cut"))) continue;
                     const path = try @import("dnd.zig").localPath(mem, uri);
                     if (operation == null) {
                         const dest = try std.fmt.allocPrint(mem, "{s}/{s}", .{ cmd.path, std.fs.path.basename(path) });
                         try self.execute(.{ .kind = .link, .path = path, .value = dest });
+                        linked = true;
                         continue;
                     }
                     const owned = try a.dupe(u8, path);
@@ -808,17 +834,33 @@ pub const Worker = struct {
                         return err;
                     };
                 }
-                if (operation) |current| if (sources.items.len > 0) {
+                if (operation) |current| {
+                    if (sources.items.len == 0) return error.EmptyTransfer;
                     const list = try sources.toOwnedSlice(a);
                     const destination: ?[]const u8 = if (current == .trash) null else a.dupe(u8, cmd.path) catch |err| {
                         for (list) |source| a.free(source);
                         a.free(list);
                         return err;
                     };
+                    const places: ?[]grid.Cell = if (cmd.file_cell) |cell| blk: {
+                        const cells = a.alloc(grid.Cell, list.len) catch break :blk null;
+                        @memset(cells, cell);
+                        break :blk cells;
+                    } else null;
                     // Submitted: the transfer thread owns them now.
-                    self.transfers.submit(.{ .operation = current, .sources = list, .destination = destination });
-                };
-                self.drop_success.store(true, .release);
+                    self.transfers.submit(.{
+                        .operation = current,
+                        .sources = list,
+                        .destination = destination,
+                        .tracked_drop = true,
+                        .places = places,
+                    });
+                } else {
+                    if (!linked) return error.EmptyTransfer;
+                    self.drop_success.store(true, .release);
+                    self.drop_done.store(true, .release);
+                    signal(self.wake_main);
+                }
             },
             .save => {
                 try std.Io.Dir.cwd().createDirPath(self.io, std.fs.path.dirname(self.layout).?);
@@ -906,6 +948,13 @@ pub const Worker = struct {
                 signal(self.wake_main);
             },
             .folder => {
+                if (cmd.file_cell) |cell| {
+                    const path = try a.dupeSentinel(u8, cmd.path, 0);
+                    defer a.free(path);
+                    if (c.mkdir(path, 0o755) != 0) return error.CreateFailed;
+                    self.transfers.recordLanded(cmd.path, cell);
+                    return;
+                }
                 var suffix: usize = 1;
                 while (true) : (suffix += 1) {
                     const path = if (suffix == 1) try a.dupeSentinel(u8, cmd.path, 0) else try std.fmt.allocPrintSentinel(a, "{s} ({d})", .{ cmd.path, suffix }, 0);
@@ -933,6 +982,7 @@ pub const Worker = struct {
                 const fd = c.open(path_z, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o644));
                 if (fd < 0) return error.CreateFailed;
                 _ = c.close(fd);
+                if (cmd.file_cell) |cell| self.transfers.recordLanded(cmd.path, cell);
             },
             .rename, .move => { // No overwriting another desktop item.
                 const from = try a.dupeSentinel(u8, cmd.path, 0);
@@ -950,6 +1000,19 @@ pub const Worker = struct {
             },
             .delete => try @import("../files/ops.zig").deleteItems(self.io, &.{cmd.path}),
             .trash, .empty_trash, .copy => {
+                if (@import("builtin").os.tag == .linux and cmd.kind == .empty_trash) {
+                    const home = self.environ.getPosix("HOME") orelse return error.NoHome;
+                    const data_home = self.environ.getPosix("XDG_DATA_HOME") orelse "";
+                    const files_dir = if (std.fs.path.isAbsolute(data_home))
+                        try std.fmt.allocPrint(a, "{s}/Trash/files", .{data_home})
+                    else
+                        try std.fmt.allocPrint(a, "{s}/.local/share/Trash/files", .{home});
+                    defer a.free(files_dir);
+                    const deletion = @import("../files/io_deletion.zig");
+                    var control: deletion.Control = .{};
+                    try deletion.emptyNative(a, files_dir, &control);
+                    return;
+                }
                 const args: []const []const u8 = switch (cmd.kind) {
                     .trash => &.{ "gio", "trash", "--", cmd.path },
                     .empty_trash => &.{ "gio", "trash", "--empty" },

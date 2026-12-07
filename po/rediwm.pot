@@ -2034,6 +2034,10 @@ msgstr ""
 msgid "Could not open the file chooser."
 msgstr ""
 
+#: src/capture/recording.zig
+msgid "Could not open the screen recording picker."
+msgstr ""
+
 #: src/systemd/actions.zig
 msgid "Could not open the service edit for authorization."
 msgstr ""
@@ -2122,8 +2126,16 @@ msgstr ""
 msgid "Could not save the rendering backend."
 msgstr ""
 
+#: src/capture/recording.zig
+msgid "Could not start the screen recorder."
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Cover flow"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Drag to record a region · Esc to cancel"
 msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
@@ -2178,12 +2190,44 @@ msgstr ""
 msgid "Recommended"
 msgstr ""
 
+#: src/control_center/sections/shortcut_catalogue.zig
+msgid "Record Screen"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalogue.zig
+msgid "Record a display or region, or stop the current recording."
+msgstr ""
+
+#: src/capture/recording.zig
+msgid "Recording failed"
+msgstr ""
+
+#: src/capture/recording.zig
+msgid "Recording saved"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Rendering backend"
 msgstr ""
 
+#: src/taskbar/chip_text.zig
+msgid "Saving recording"
+msgstr ""
+
+#: src/capture/recording.zig
+msgid "Screen recording"
+msgstr ""
+
 #: src/control_center/sections/display_rendering.zig
 msgid "Select the best supported renderer."
+msgstr ""
+
+#: src/capture/recording.zig
+msgid "Stop recording"
+msgstr ""
+
+#: src/capture/recording.zig
+msgid "The screen recorder did not save a video."
 msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
@@ -8809,6 +8853,10 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Vertical Pan"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Video"
 msgstr ""
 
 #: src/files/app.zig

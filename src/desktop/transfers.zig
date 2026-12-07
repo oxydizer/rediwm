@@ -25,6 +25,7 @@ pub const Request = struct {
     /// Where what each source lands as should appear on the grid, one cell
     /// per source (owned); null for wherever the desktop puts new icons.
     places: ?[]const grid.Cell = null,
+    tracked_drop: bool = false,
 
     fn deinit(self: Request) void {
         for (self.sources) |source| a.free(source);
@@ -42,7 +43,7 @@ pub const Landed = struct { path: []u8, place: grid.Cell };
 
 /// How long a started Files gets to serve before its requests fail.
 const start_timeout_ms = 5000;
-/// Not started twice in this window: a Files that failed once fails again.
+/// Throttle repeated startup attempts until a connection succeeds.
 const restart_after_ms = 15000;
 
 /// A submitted request, until its job ends.
@@ -50,6 +51,8 @@ const Job = struct {
     request_id: u64,
     /// 0 until the answer to `SubmitJob` arrives.
     job_id: u64 = 0,
+    tracked_drop: bool = false,
+    source_count: usize = 0,
     /// Owned; empty when the request had no `places`.
     targets: []Target = &.{},
     label_buf: [64]u8 = undefined,
@@ -104,7 +107,7 @@ pub const Transfers = struct {
     input: std.ArrayList(u8) = .empty,
     jobs: std.ArrayList(Job) = .empty,
     next_request_id: u64 = 1,
-    started_at: i64 = -restart_after_ms,
+    started_at: ?i64 = null,
     /// While a started Files gets ready: when to give up.
     starting_until: i64 = 0,
 
@@ -132,19 +135,31 @@ pub const Transfers = struct {
         _ = c.pthread_mutex_destroy(&self.mutex);
     }
 
-    /// Main thread. Takes ownership of `request`'s strings, also on failure.
+    fn completeDrop(self: *Transfers, tracked: bool, success: bool) void {
+        if (!tracked) return;
+        self.worker.drop_success.store(success, .release);
+        self.worker.drop_done.store(true, .release);
+        signal(self.worker.wake_main);
+    }
+
+    /// Takes ownership of `request`'s strings, also on failure.
     pub fn submit(self: *Transfers, request: Request) void {
-        if (request.sources.len == 0) return request.deinit();
+        if (request.sources.len == 0) {
+            self.completeDrop(request.tracked_drop, false);
+            return request.deinit();
+        }
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
         if (self.thread == null) {
             self.thread = std.Thread.spawn(.{}, run, .{self}) catch {
+                self.completeDrop(request.tracked_drop, false);
                 request.deinit();
                 self.setNoticeLocked("Could not start file operations");
                 return;
             };
         }
         self.queue.append(a, request) catch {
+            self.completeDrop(request.tracked_drop, false);
             request.deinit();
             return;
         };
@@ -221,6 +236,9 @@ pub const Transfers = struct {
         if (connectSocket(path)) |fd| {
             self.fd = fd;
             self.starting_until = 0;
+            // A successful connection ends startup failure throttling.
+            // Files may exit normally after the last job.
+            self.started_at = null;
             self.write("{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\",\"params\":{\"scope\":\"own\"}}\n");
             return;
         }
@@ -232,7 +250,9 @@ pub const Transfers = struct {
             }
             return;
         }
-        if (now - self.started_at < restart_after_ms) return self.failQueued("Files is not available; nothing was changed");
+        if (self.started_at) |started| {
+            if (now - started < restart_after_ms) return self.failQueued("Files is not available; nothing was changed");
+        }
         self.started_at = now;
         self.startFiles(&env) catch return self.failQueued("Could not start Files; nothing was changed");
         self.starting_until = now + start_timeout_ms;
@@ -258,15 +278,22 @@ pub const Transfers = struct {
             const id = self.next_request_id;
             self.next_request_id += 1;
             const line = formatSubmit(a, id, owned) catch {
+                self.completeDrop(owned.tracked_drop, false);
                 self.notice("Could not start the file operation", .{});
                 continue;
             };
             defer a.free(line);
-            var job: Job = .{ .request_id = id, .targets = makeTargets(owned) };
+            var job: Job = .{
+                .request_id = id,
+                .targets = makeTargets(owned),
+                .tracked_drop = owned.tracked_drop,
+                .source_count = owned.sources.len,
+            };
             const name = std.fs.path.basename(owned.sources[0]);
             job.label_len = @min(name.len, job.label_buf.len);
             @memcpy(job.label_buf[0..job.label_len], name[0..job.label_len]);
             self.jobs.append(a, job) catch {
+                self.completeDrop(job.tracked_drop, false);
                 job.deinit();
                 continue;
             };
@@ -292,9 +319,13 @@ pub const Transfers = struct {
 
     fn receive(self: *Transfers) void {
         var buf: [16384]u8 = undefined;
+        var disconnected = false;
         while (true) {
             const got = c.recv(self.fd, &buf, buf.len, c.MSG_DONTWAIT);
-            if (got == 0) return self.lost();
+            if (got == 0) {
+                disconnected = true;
+                break;
+            }
             if (got < 0) {
                 if (std.c._errno().* == c.EAGAIN) break;
                 return self.lost();
@@ -308,6 +339,7 @@ pub const Transfers = struct {
             self.input.replaceRangeAssumeCapacity(0, end + 1, &.{});
             if (self.fd < 0) return;
         }
+        if (disconnected) self.lost();
     }
 
     fn handleLine(self: *Transfers, line: []const u8) void {
@@ -321,12 +353,14 @@ pub const Transfers = struct {
         if (object.get("id")) |id_value| if (id_value == .string and id_value.string.len > 1 and id_value.string[0] == 'r') {
             const request_id = std.fmt.parseInt(u64, id_value.string[1..], 10) catch return;
             const index = self.jobIndex(.request, request_id) orelse return;
-            if (object.get("result")) |result| if (result == .object) if (result.object.get("job_id")) |job_id| if (job_id == .integer) {
+            if (object.get("result")) |result| if (result == .object) if (result.object.get("job_id")) |job_id| if (job_id == .integer and job_id.integer > 0) {
                 self.jobs.items[index].job_id = @intCast(job_id.integer);
                 return;
             };
             self.notice("Could not change {s}: {s}", .{ self.jobs.items[index].label(), errorMessage(object) });
-            self.jobs.orderedRemove(index).deinit();
+            const rejected = self.jobs.orderedRemove(index);
+            self.completeDrop(rejected.tracked_drop, false);
+            rejected.deinit();
             return;
         };
         const jobs = object.get("jobs") orelse return;
@@ -336,7 +370,7 @@ pub const Transfers = struct {
 
     fn jobChanged(self: *Transfers, job: std.json.ObjectMap) void {
         const id = job.get("id") orelse return;
-        if (id != .integer) return;
+        if (id != .integer or id.integer <= 0) return;
         const index = self.jobIndex(.job, @intCast(id.integer)) orelse return;
         const state = if (job.get("state")) |state_value| if (state_value == .string) state_value.string else "" else "";
         const ended = std.mem.eql(u8, state, "completed") or std.mem.eql(u8, state, "completed_with_errors") or
@@ -344,28 +378,36 @@ pub const Transfers = struct {
         if (!ended) return;
         const entry = self.jobs.orderedRemove(index);
         defer entry.deinit();
-        if (std.mem.eql(u8, state, "failed") or std.mem.eql(u8, state, "completed_with_errors"))
+        const success = std.mem.eql(u8, state, "completed") and
+            allResultsDone(job.get("results"), entry.source_count);
+        self.completeDrop(entry.tracked_drop, success);
+        if ((entry.tracked_drop and !success) or
+            std.mem.eql(u8, state, "failed") or
+            std.mem.eql(u8, state, "completed_with_errors"))
             self.notice("Some items of {s} could not be changed", .{entry.label()});
         if (entry.targets.len == 0) return;
         const results = job.get("results") orelse return;
         if (results != .array) return;
         for (results.array.items, 0..) |result, i| {
             if (result != .object) continue;
+            if (!resultDone(result)) continue;
             const path = result.object.get("path") orelse continue;
             if (path != .string) continue;
             const source: ?[]const u8 = if (result.object.get("source")) |source_value| if (source_value == .string) source_value.string else null else null;
             // Each copy at its own cell; the desktop moves it to the nearest
             // free one if that is taken.
             const place = entry.placeFor(source, i) orelse continue;
-            const owned = a.dupe(u8, path.string) catch continue;
-            _ = c.pthread_mutex_lock(&self.mutex);
-            defer _ = c.pthread_mutex_unlock(&self.mutex);
-            self.landed.append(a, .{ .path = owned, .place = place }) catch {
-                a.free(owned);
-                continue;
-            };
+            self.recordLanded(path.string, place);
         }
         signal(self.worker.wake_main);
+    }
+
+    /// Publish placement only after a filesystem operation succeeds.
+    pub fn recordLanded(self: *Transfers, path: []const u8, place: grid.Cell) void {
+        const owned = a.dupe(u8, path) catch return;
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        self.landed.append(a, .{ .path = owned, .place = place }) catch a.free(owned);
     }
 
     fn jobIndex(self: *Transfers, by: enum { request, job }, id: u64) ?usize {
@@ -378,7 +420,10 @@ pub const Transfers = struct {
     /// The connection dropped: jobs already accepted carry on in Files.
     fn lost(self: *Transfers) void {
         self.closeConnection();
-        for (self.jobs.items) |job| job.deinit();
+        for (self.jobs.items) |job| {
+            self.completeDrop(job.tracked_drop, false);
+            job.deinit();
+        }
         self.jobs.clearRetainingCapacity();
     }
 
@@ -391,11 +436,29 @@ pub const Transfers = struct {
     fn failQueued(self: *Transfers, text: []const u8) void {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        for (self.queue.items) |request| request.deinit();
+        for (self.queue.items) |request| {
+            self.completeDrop(request.tracked_drop, false);
+            request.deinit();
+        }
         self.queue.clearRetainingCapacity();
         self.setNoticeLocked(text);
     }
 };
+
+fn resultDone(result: std.json.Value) bool {
+    if (result != .object) return false;
+    const status = result.object.get("status") orelse return false;
+    return status == .string and std.mem.eql(u8, status.string, "done");
+}
+
+fn allResultsDone(value: ?std.json.Value, count: usize) bool {
+    const results = value orelse return false;
+    if (count == 0 or results != .array or results.array.items.len != count) return false;
+    for (results.array.items) |result| {
+        if (!resultDone(result)) return false;
+    }
+    return true;
+}
 
 /// The `message` of an answer's `error`, or "".
 fn errorMessage(object: std.json.ObjectMap) []const u8 {

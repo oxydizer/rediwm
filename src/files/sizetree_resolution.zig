@@ -79,6 +79,7 @@ pub const Job = struct {
     entry: *PathEntry,
     path: []const u8,
     id: u64,
+    hub_epoch: u64,
 
     pub fn deinit(self: Job, a: std.mem.Allocator) void {
         self.entry.release(a);
@@ -145,12 +146,48 @@ pub fn cancel(svc: *Service, entry: *PathEntry) void {
     entry.resolution = null;
 }
 
+/// Match an absolute directory scope on component boundaries.
+fn covers(root: []const u8, path: []const u8) bool {
+    const scope = std.mem.trimEnd(u8, root, "/");
+    if (scope.len == 0) return root.len != 0 and std.mem.startsWith(u8, path, "/");
+    return std.mem.eql(u8, scope, path) or
+        (path.len > scope.len and std.mem.startsWith(u8, path, scope) and path[scope.len] == '/');
+}
+
+/// Invalidate identity bindings, not directory contents. Owner records survive.
+/// The caller must separately dirty affected content/ancestor measurements.
+pub fn invalidateScope(svc: *Service, root: []const u8) void {
+    svc.lockAt(@src());
+    defer svc.unlock();
+    invalidateScopeLocked(svc, root);
+}
+
+/// Caller holds the service mutex.
+pub fn invalidateScopeLocked(svc: *Service, root: []const u8) void {
+    var iterator = svc.paths.valueIterator();
+    while (iterator.next()) |slot| {
+        const entry = slot.*;
+        if (!covers(root, entry.path)) continue;
+        _ = demand.detachRetired(svc, entry);
+        cancel(svc, entry);
+        if (entry.node != no_id) {
+            demand.adjustDirect(svc, entry.node, demand.pathLevel(entry), null);
+            demand.unbind(entry, svc);
+        }
+        entry.expected_key = null;
+        entry.auto_allowed = true;
+        queue(svc, entry);
+    }
+    svc.bump();
+}
+
 pub fn take(svc: *Service) ?Job {
     for (&svc.resolve_ready) |*ready| {
         const entry = ready.first orelse continue;
         unlink(svc, entry);
         _ = entry.refs.fetchAdd(1, .monotonic);
-        return .{ .entry = entry, .path = entry.path, .id = entry.resolution.? };
+        const hub_epoch = if (svc.mutation_hub != null) svc.mutation_applied_epoch else 0;
+        return .{ .entry = entry, .path = entry.path, .id = entry.resolution.?, .hub_epoch = hub_epoch };
     }
     return null;
 }
@@ -190,20 +227,71 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
     defer svc.unlock();
     if (!current(svc, job)) return false;
     const entry = job.entry;
-    entry.resolution = null;
     defer svc.bump();
-    const k = key orelse {
+    if (demand.detachRetired(svc, entry)) return true;
+
+    const k = key;
+    const level = demand.resolutionLevel(entry);
+    var prepared_name: ?[]u8 = null;
+    defer if (prepared_name) |name| svc.allocator.free(name);
+
+    if (k != null and svc.findNode(k.?) == null) {
+        if (level == null) return false;
+        prepared_name = svc.allocator.dupe(u8, job.path) catch {
+            entry.resolution = null;
+            svc.queueResolution(entry);
+            return true;
+        };
+        svc.by_key.ensureUnusedCapacity(svc.allocator, 1) catch {
+            entry.resolution = null;
+            svc.queueResolution(entry);
+            return true;
+        };
+        if (svc.free_head == no_id) {
+            svc.reserveNodeSlots(1) catch {
+                entry.resolution = null;
+                svc.queueResolution(entry);
+                return true;
+            };
+        }
+    }
+
+    var publication_hub: ?*@import("mutation_hub.zig").Hub = null;
+    if (svc.mutation_hub) |hub| {
+        if (!hub.beginPublication(job.hub_epoch, job.path)) {
+            if (prepared_name) |name| {
+                svc.allocator.free(name);
+                prepared_name = null;
+            }
+            svc.unlock();
+            const ready = hub.waitForPublicationReady(job.path, &svc.park_stop);
+            svc.lockAt(@src());
+            if (!ready or !current(svc, job)) return false;
+            entry.resolution = null;
+            svc.queueResolution(entry);
+            return true;
+        }
+        publication_hub = hub;
+    }
+    defer if (publication_hub) |hub| hub.endPublication();
+    entry.resolution = null;
+
+    const resolved_key = k orelse {
         if (entry.node != no_id) {
             demand.adjustDirect(svc, entry.node, demand.pathLevel(entry), null);
             demand.unbind(entry, svc);
         }
+        if (svc.mutation_hub != null) svc.mutation_applied_epoch = job.hub_epoch;
         return false;
     };
-    const level = demand.resolutionLevel(entry).?;
-    const id = svc.by_key.get(k) orelse (svc.newNode(k, job.path, level) catch {
-        svc.queueResolution(entry);
-        return true;
-    });
+    const wanted_level = level orelse return false;
+    const id = svc.findNode(resolved_key) orelse blk: {
+        const owned = prepared_name orelse unreachable;
+        prepared_name = null;
+        const created = svc.newNodePrepared(resolved_key, owned, wanted_level);
+        eviction.syncRoot(svc, created);
+        break :blk created;
+    };
     if (entry.node == id) {
         const before = demand.pathLevel(entry);
         entry.auto_allowed = auto;
@@ -226,6 +314,61 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
         svc.propagate(id, 0, 1, 0);
     }
     if (node.self_pending and !node.paused and !node.scanning) svc.enqueue(id, node.level);
+
+    if (svc.mutation_hub != null) {
+        svc.mutation_applied_epoch = job.hub_epoch;
+        if (publication_hub) |hub| {
+            hub.endPublication();
+            publication_hub = null;
+        }
+    }
     svc.maintainBudget();
     return false;
+}
+
+test "mutation scope matches directory components" {
+    try std.testing.expect(covers("/home/foo", "/home/foo"));
+    try std.testing.expect(covers("/home/foo/", "/home/foo/bar"));
+    try std.testing.expect(!covers("/home/foo", "/home/foobar"));
+    try std.testing.expect(covers("/", "/home/foo"));
+    try std.testing.expect(!covers("", "/home/foo"));
+}
+
+fn testPolicy(_: u32, _: u32, _: ?u64) ?bool {
+    return true;
+}
+
+test "path mutation rejects obsolete resolution and preserves demand" {
+    const svc = try Service.create(std.testing.allocator, 0, testPolicy);
+    defer svc.destroy();
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    svc.request(&owner, "/fixture/foo", .visible, .{});
+    svc.request(&owner, "/fixture/foobar", .visible, .{});
+    const old = blk: {
+        svc.lock();
+        defer svc.unlock();
+        break :blk take(svc).?;
+    };
+    defer old.deinit(svc.allocator);
+    try std.testing.expectEqualStrings("/fixture/foo", old.path);
+    const sibling_id = svc.paths.get("/fixture/foobar").?.resolution;
+    invalidateScope(svc, "/fixture/foo");
+    try std.testing.expect(!resolved(svc, old, .{ .dev = 1, .ino = 1 }, true));
+    try std.testing.expectEqual(no_id, old.entry.node);
+    try std.testing.expectEqual(sibling_id, svc.paths.get("/fixture/foobar").?.resolution);
+    const replacement = blk: {
+        svc.lock();
+        defer svc.unlock();
+        const sibling = take(svc).?;
+        sibling.deinit(svc.allocator);
+        break :blk take(svc).?;
+    };
+    defer replacement.deinit(svc.allocator);
+    try std.testing.expect(old.id != replacement.id);
+    try std.testing.expect(!resolved(svc, replacement, .{ .dev = 1, .ino = 2 }, true));
+    try std.testing.expectEqual(@as(u64, 2), svc.nodes.items[replacement.entry.node].key.ino);
+    invalidateScope(svc, "/fixture/foo");
+    try std.testing.expectEqual(no_id, replacement.entry.node);
+    try std.testing.expect(replacement.entry.resolution != null);
 }

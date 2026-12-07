@@ -143,6 +143,11 @@ pub const Pool = struct {
     queue_count: usize = 0,
     // Lifecycle qualification only: hold dequeued work until retirement.
     test_hold_worker: bool = false,
+    // Models a worker stalled in a non-cooperative filesystem operation.
+    // Unlike test_hold_worker, stop does not release this barrier.
+    test_hold_worker_until_release: bool = false,
+    test_release_worker: bool = false,
+    test_worker_held: bool = false,
 
     pub fn init(allocator: Allocator) !*Pool {
         const self = try allocator.create(Pool);
@@ -169,30 +174,53 @@ pub const Pool = struct {
         const nproc: usize = if (nproc_raw > 0) @intCast(nproc_raw) else 1;
         const thread_count: usize = @min(@max(1, 2 * nproc), 16);
 
-        var spawned: std.ArrayList(std.Thread) = .empty;
+        const threads = try allocator.alloc(std.Thread, thread_count);
+        errdefer allocator.free(threads);
+        var spawned: usize = 0;
         errdefer {
             self.stop.store(true, .release);
             _ = c.pthread_mutex_lock(&self.mutex);
             _ = c.pthread_cond_broadcast(&self.cond);
             _ = c.pthread_mutex_unlock(&self.mutex);
-            for (spawned.items) |thread| thread.join();
-            spawned.deinit(allocator);
+            for (threads[0..spawned]) |thread| thread.join();
         }
 
-        for (0..thread_count) |_| {
-            const thread = try std.Thread.spawn(.{}, workerLoop, .{ self, allocator });
-            try spawned.append(allocator, thread);
+        for (threads) |*thread| {
+            thread.* = try std.Thread.spawn(.{}, workerLoop, .{ self, allocator });
+            spawned += 1;
         }
 
-        self.threads = try spawned.toOwnedSlice(allocator);
+        self.threads = threads;
         return self;
     }
 
-    /// Arm before submitting any work. Retirement releases the barrier.
+    /// Arm before submitting work. Retirement releases this cooperative barrier.
     pub fn holdWorkerForLifecycleTest(self: *Pool) void {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
         self.test_hold_worker = true;
+    }
+
+    /// Arm before submitting work. Stop requests deliberately do not release
+    /// this barrier; the test must release it explicitly after proving that
+    /// retirement was handed off without blocking its caller.
+    pub fn holdWorkerUntilTestRelease(self: *Pool) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        self.test_hold_worker_until_release = true;
+    }
+
+    pub fn releaseHeldWorkerForTest(self: *Pool) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        self.test_release_worker = true;
+        _ = c.pthread_cond_broadcast(&self.cond);
+        _ = c.pthread_mutex_unlock(&self.mutex);
+    }
+
+    pub fn testWorkerIsHeld(self: *Pool) bool {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        return self.test_worker_held;
     }
 
     /// Asks the workers to stop and returns at once (`reaper.retire`).
@@ -361,12 +389,22 @@ fn workerLoop(self: *Pool, allocator: Allocator) void {
         {
             _ = c.pthread_mutex_lock(&self.mutex);
             defer _ = c.pthread_mutex_unlock(&self.mutex);
-            if (self.test_hold_worker) {
-                std.log.info("properties lifecycle: scanner worker held", .{});
-                while (!self.stop.load(.acquire)) {
-                    _ = c.pthread_cond_wait(&self.cond, &self.mutex);
+            if (self.test_hold_worker or self.test_hold_worker_until_release) {
+                if (self.test_hold_worker) {
+                    std.log.info("properties lifecycle: scanner worker held", .{});
                 }
-                if (entry.job.cancelled.load(.acquire)) {
+                self.test_worker_held = true;
+                _ = c.pthread_cond_broadcast(&self.cond);
+                if (self.test_hold_worker_until_release) {
+                    while (!self.test_release_worker) {
+                        _ = c.pthread_cond_wait(&self.cond, &self.mutex);
+                    }
+                } else {
+                    while (!self.stop.load(.acquire)) {
+                        _ = c.pthread_cond_wait(&self.cond, &self.mutex);
+                    }
+                }
+                if (entry.job.cancelled.load(.acquire) and self.test_hold_worker) {
                     std.log.info("properties lifecycle: held scanner cancelled", .{});
                 }
             }

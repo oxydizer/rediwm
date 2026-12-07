@@ -127,6 +127,15 @@ fn handleModifiers(listener: *wl.Listener(*wlr.Keyboard), wlr_keyboard: *wlr.Key
     const seat = keyboard.server.input.seat;
     seat.setKeyboard(wlr_keyboard);
     @import("input/drag.zig").updateDragAction(seat, mods.ctrl);
+    // Compositor-owned desktop targets have no client data offer.
+    // Refresh their negotiated action even while the pointer is stationary.
+    if (seat.drag != null and keyboard.server.locker == null) {
+        const input = &keyboard.server.input;
+        switch (@import("scene_data.zig").hitTest(keyboard.server, input.cursor.x, input.cursor.y)) {
+            .desktop => |res| res.desktop.dragHover(),
+            else => {},
+        }
+    }
     // wlroots' DnD keyboard grab does not forward modifier events.
     // Keep the focused source client synchronized while the drag is active.
     if (seat.drag != null) seat.keyboardSendModifiers(&wlr_keyboard.modifiers);
@@ -171,9 +180,9 @@ fn handleModifiers(listener: *wl.Listener(*wlr.Keyboard), wlr_keyboard: *wlr.Key
 pub fn switchVt(keyboard: *Keyboard, syms: []const xkb.Keysym) bool {
     const session = keyboard.server.session orelse return false;
     for (syms) |sym| {
-        const value = @intFromEnum(sym);
-        const first = @intFromEnum(xkb.Keysym.XF86Switch_VT_1);
-        if (value < first or value > @intFromEnum(xkb.Keysym.XF86Switch_VT_12)) continue;
+        const value = @backingInt(sym);
+        const first = @backingInt(xkb.Keysym.XF86Switch_VT_1);
+        if (value < first or value > @backingInt(xkb.Keysym.XF86Switch_VT_12)) continue;
         session.changeVt(value - first + 1) catch log.warn("could not switch to VT {d}", .{value - first + 1});
         return true;
     }

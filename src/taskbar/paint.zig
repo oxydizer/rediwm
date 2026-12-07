@@ -207,7 +207,7 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
             renderer.drawIcon(tray_x + hit / 2 - size / 2, @as(f32, @floatFromInt(bar.box.height)) / 2 - size / 2 - @as(f32, @floatFromInt(origin_y)), size, size, .{ .id = switch (kind) {
                 .wifi => .wifi,
                 .wired => .ethernet,
-                .volume => if (bar.audio_muted) .volume_muted else .volume,
+                .volume => @import("ui").layout.volumeIcon(bar.audio_volume, bar.audio_muted),
                 .power => .power,
                 .desktop_mode => switch (bar.server.world.workspaces.mode) {
                     .classic => .display,

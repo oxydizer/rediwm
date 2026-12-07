@@ -15,6 +15,7 @@ const icon_text_gap = Taskbar.icon_text_gap;
 const title_pad_right = Taskbar.title_pad_right;
 const paint_chips = Taskbar.paint_chips;
 const capture_label = Taskbar.capture_label;
+const i18n = @import("i18n");
 const ChipState = Taskbar.ChipState;
 const ChipMemo = Taskbar.ChipMemo;
 const ChipRasterKey = Taskbar.ChipRasterKey;
@@ -219,13 +220,20 @@ pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
         .capture => {
             const capture_x: i32 = @intFromFloat(@round(bar.captureX()));
             const capture_width = bar.captureWidth();
-            const label_w = text.measureWidth(capture_label, .manrope, 12, scale) catch 0;
+            var storage: [128]u8 = undefined;
+            const label = if (bar.recording_saving)
+                i18n.tr("Saving recording")
+            else if (bar.recording_seconds) |seconds|
+                @import("../capture/recording.zig").label(seconds, &storage)
+            else
+                capture_label;
+            const label_w = text.measureWidth(label, .manrope, 12, scale) catch 0;
             drawCenteredText(
                 buf.pixels,
                 buf.width,
                 buf.height,
                 local(capture_x + @divTrunc(capture_width - label_w, 2), @divTrunc(bar.box.height - trayHit(), 2), capture_width, trayHit(), ox, oy),
-                capture_label,
+                label,
                 .{ .r = 1, .g = 1, .b = 1, .a = 1 },
                 scale,
                 .manrope,

@@ -153,6 +153,7 @@ pub const Manager = struct {
     /// other sessions the same client happens to hold — a client is only
     /// ever destroyed once, since doing it twice would use a freed pointer.
     pub fn stopAll(mgr: *Manager) void {
+        mgr.server.recording.stop();
         // Destroy listeners remove every session belonging to that client.
         // No allocation: authentication must also stop capture under OOM.
         var count: usize = 0;

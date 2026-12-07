@@ -182,6 +182,66 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
         c.cairo_paint_with_alpha(cr, opacity);
         c.cairo_pattern_destroy(group);
     }
+    if (self.edit == .file or self.edit == .folder) {
+        const bounds = self.geometry.rect(self.newFileCell());
+        if (damage.intersects(bounds)) {
+            const x = bounds.x + @divTrunc(bounds.w - 56, 2);
+            const y = bounds.y + 8;
+            var painted = false;
+            if (if (self.edit == .folder) self.new_folder_icon else self.new_file_icon) |icon| {
+                if (c.cairo_image_surface_create_for_data(@ptrCast(@constCast(icon.pixels.ptr)), c.CAIRO_FORMAT_ARGB32, icon.size, icon.size, icon.size * 4)) |surface| {
+                    defer c.cairo_surface_destroy(surface);
+                    if (c.cairo_surface_status(surface) == c.CAIRO_STATUS_SUCCESS) {
+                        const raster = @import("app_draw.zig").RasterScale.of(cr);
+                        if (raster.aligned and raster.pixels(56) == icon.size) {
+                            @import("app_draw.zig").paintRaster(cr, surface, x, y, raster);
+                        } else {
+                            c.cairo_save(cr);
+                            c.cairo_translate(cr, @floatFromInt(x), @floatFromInt(y));
+                            c.cairo_scale(cr, 56.0 / @as(f64, @floatFromInt(icon.size)), 56.0 / @as(f64, @floatFromInt(icon.size)));
+                            c.cairo_set_source_surface(cr, surface, 0, 0);
+                            c.cairo_paint(cr);
+                            c.cairo_restore(cr);
+                        }
+                        painted = true;
+                    }
+                }
+            }
+            if (!painted) {
+                // Some themes have no generic-file raster. Draw a document
+                // outline rather than the shell's missing-glyph circle.
+                const left: f64 = @floatFromInt(x + 12);
+                const top: f64 = @floatFromInt(y + 4);
+                c.cairo_save(cr);
+                c.cairo_set_source_rgba(cr, 0.85, 0.85, 0.85, 0.85);
+                c.cairo_set_line_width(cr, 2.5);
+                if (self.edit == .folder) {
+                    c.cairo_move_to(cr, left - 5, top + 12);
+                    c.cairo_line_to(cr, left - 5, top + 5);
+                    c.cairo_line_to(cr, left + 10, top + 5);
+                    c.cairo_line_to(cr, left + 17, top + 12);
+                    c.cairo_line_to(cr, left + 39, top + 12);
+                    c.cairo_line_to(cr, left + 39, top + 44);
+                    c.cairo_line_to(cr, left - 5, top + 44);
+                    c.cairo_close_path(cr);
+                    c.cairo_stroke(cr);
+                } else {
+                c.cairo_move_to(cr, left, top);
+                c.cairo_line_to(cr, left + 22, top);
+                c.cairo_line_to(cr, left + 34, top + 12);
+                c.cairo_line_to(cr, left + 34, top + 48);
+                c.cairo_line_to(cr, left, top + 48);
+                c.cairo_close_path(cr);
+                c.cairo_stroke(cr);
+                c.cairo_move_to(cr, left + 22, top);
+                c.cairo_line_to(cr, left + 22, top + 12);
+                c.cairo_line_to(cr, left + 34, top + 12);
+                c.cairo_stroke(cr);
+                }
+                c.cairo_restore(cr);
+            }
+        }
+    }
     if (self.dragging) {
         const bounds = self.geometry.rect(self.geometry.snap(self.x, self.y));
         rounded(cr, bounds.x, bounds.y, bounds.w, bounds.h, 8);
@@ -227,7 +287,6 @@ pub fn promptRect(self: *App) ?grid.Rect {
         }
     }
     if (self.edit == .open_with) return .{ .x = @divTrunc(self.geometry.w - 420, 2), .y = @divTrunc(self.geometry.h - 120, 2), .w = 420, .h = 120 };
-    if (self.edit != .none and self.edit != .folder) return .{ .x = @divTrunc(self.geometry.w - 420, 2), .y = @divTrunc(self.geometry.h - 120, 2), .w = 420, .h = 120 };
     if (self.menu) return .{ .x = self.menu_x, .y = self.menu_y, .w = context_menu.width, .h = Menu.height(self.menuLabels().len, self.menu_icon != null) };
     return null;
 }
@@ -256,7 +315,7 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
         c.cairo_rectangle(cr, @floatFromInt(bounds.x), @floatFromInt(bounds.y), @floatFromInt(bounds.w), @floatFromInt(bounds.h));
         c.cairo_clip(cr);
         c.cairo_push_group(cr);
-        self.rename_editor.draw(cr, placed);
+        self.rename_editor.draw(cr, placed, self.edit != .rename);
         const overlay = c.cairo_pop_group(cr);
         c.cairo_restore(cr);
         c.cairo_set_source(cr, overlay);
@@ -318,31 +377,6 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
             else
                 card.draw(cr, w, h, null, self.picker_theme, self.worker.io);
         }
-    } else if (self.edit != .none and self.edit != .rename and self.edit != .folder) {
-        const x = @divTrunc(self.geometry.w - 420, 2);
-        const y = @divTrunc(self.geometry.h - 120, 2);
-        rounded(cr, x, y, 420, 120, 10);
-        shell_cairo.setSource(cr, appearance_theme.global.desktop_dialog_bg);
-        c.cairo_fill(cr);
-        const title: []const u8 = switch (self.edit) {
-            .properties => i18n.tr("Properties — Escape closes"),
-            .rename => i18n.tr("Rename — Enter saves, Escape cancels"),
-            .file => i18n.tr("New File — Enter creates"),
-            else => "",
-        };
-        label(cr, title, x + 12, y + 12, 396, 32, false);
-        var property_path = self.worker.dir;
-        var details_buf: [128]u8 = undefined;
-        var details: []const u8 = "";
-        if (self.edit == .properties) for (self.icons.items) |icon| {
-            if (icon.selected) {
-                property_path = icon.item.path;
-                details = i18n.fmt(&details_buf, i18n.tr("{kind} · {bytes} bytes"), .{ .kind = if (icon.item.folder) i18n.tr("Folder") else i18n.tr("File"), .bytes = icon.item.bytes }) catch "";
-                break;
-            }
-        };
-        label(cr, if (self.edit == .properties) property_path else self.edit_text.items, x + 12, y + 44, 396, 32, false);
-        if (self.edit == .properties) label(cr, details, x + 12, y + 78, 396, 26, false);
     }
     if (self.notice_until > now) {
         const w = @min(500, self.geometry.w - 48);

@@ -154,7 +154,7 @@ pub fn group(action: keys.Action) usize {
         .toggle_floating, .toggle_split, .toggle_workspace_tiling, .swap_left, .swap_right, .swap_up, .swap_down, .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down, .consume_left, .consume_right, .cycle_column_width, .toggle_desktop_mode, .close_window, .toggle_fullscreen, .toggle_maximize, .tile_left, .tile_right, .tile_up, .tile_down => 0,
         .toggle_overview, .toggle_panorama, .set_depth, .zoom_in, .zoom_out, .zoom_reset, .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset, .pan_left, .pan_right, .pan_up, .pan_down, .focus_next, .focus_prev, .focus_left, .focus_right, .focus_up, .focus_down, .save_layout, .restore_layout, .undo => 1,
         .toggle_start_menu, .input_source_next, .input_source_prev => 2,
-        .screenshot_region, .screenshot_output => 3,
+        .screenshot_region, .screenshot_output, .record_screen => 3,
         .volume_up, .volume_down, .volume_mute, .mic_mute, .brightness_up, .brightness_down, .power_profile_cycle => 4,
         .workspace, .move_to_workspace, .workspace_next, .workspace_prev => 6,
         .spawn => if (keys.isBuiltIn(action)) 2 else 7,
@@ -236,6 +236,7 @@ pub fn description(action: keys.Action, buf: []u8) []const u8 {
         .close_window => i18n.tr("Close the focused window."),
         .screenshot_region => i18n.tr("Capture a region of your screen."),
         .screenshot_output => i18n.tr("Capture the current display."),
+        .record_screen => i18n.tr("Record a display or region, or stop the current recording."),
         .lock_screen => i18n.tr("Lock the session and turn off the display."),
     };
 }
@@ -320,6 +321,7 @@ pub fn title(action: keys.Action, buf: []u8) []const u8 {
         .restart_shell => i18n.tr("Restart Shell"),
         .screenshot_region => i18n.tr("Screenshot Region"),
         .screenshot_output => i18n.tr("Screenshot Output"),
+        .record_screen => i18n.tr("Record Screen"),
         .save_layout => i18n.tr("Save Layout"),
         .restore_layout => i18n.tr("Restore Layout"),
         .undo => i18n.tr("Undo"),

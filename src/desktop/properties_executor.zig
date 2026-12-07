@@ -29,8 +29,12 @@ pub const Executor = struct {
     thread: std.Thread = undefined,
     stopping: bool = false,
     running: bool = false,
-    // Test-only execution barrier, controlled under mutex.
+    // Test-only queue barrier, controlled under mutex.
     paused: bool = false,
+    // Models an in-flight request blocked in a non-cancellable operation.
+    test_hold_running_until_release: bool = false,
+    test_release_running: bool = false,
+    test_running_held: bool = false,
     pending: ?Pending = null,
     completed: ?Completion = null,
 
@@ -50,6 +54,27 @@ pub const Executor = struct {
         errdefer _ = c.pthread_cond_destroy(&self.cond);
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
+    }
+
+    /// Hold a request after it has left the queue, until explicitly released.
+    /// Retirement must not release this barrier or join the worker on its caller.
+    pub fn holdRunningUntilTestRelease(self: *Executor) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        self.test_hold_running_until_release = true;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+    }
+
+    pub fn releaseRunningForTest(self: *Executor) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        self.test_release_running = true;
+        _ = c.pthread_cond_broadcast(&self.cond);
+        _ = c.pthread_mutex_unlock(&self.mutex);
+    }
+
+    pub fn testWorkerIsHeld(self: *Executor) bool {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        return self.test_running_held;
     }
 
     /// One outstanding request/completion, plus a replaceable queued read.
@@ -117,7 +142,17 @@ pub const Executor = struct {
             var pending = self.pending.?;
             self.pending = null;
             self.running = true;
+            const hold_for_test = self.test_hold_running_until_release;
             _ = c.pthread_mutex_unlock(&self.mutex);
+            if (hold_for_test) {
+                _ = c.pthread_mutex_lock(&self.mutex);
+                self.test_running_held = true;
+                _ = c.pthread_cond_broadcast(&self.cond);
+                while (!self.test_release_running) {
+                    _ = c.pthread_cond_wait(&self.cond, &self.mutex);
+                }
+                _ = c.pthread_mutex_unlock(&self.mutex);
+            }
             const reply = requests.execute(a, self.io, pending.tag, &pending.owned.request);
             pending.owned.deinit();
             _ = c.pthread_mutex_lock(&self.mutex);
@@ -138,6 +173,36 @@ test "executor rejects unsupported and empty requests" {
     defer executor.retire();
     try std.testing.expectError(error.UnsupportedRequest, executor.submit(1, .{ .toggle_permission = .{ .path = "/", .bit = 0 } }));
     try std.testing.expectError(error.EmptySelection, executor.submit(2, .{ .properties = .{ .paths = &.{} } }));
+}
+
+test "permission request owns its duplicated descriptor through dialog teardown" {
+    const fd = c.open("/dev/null", c.O_RDONLY | c.O_CLOEXEC);
+    if (fd < 0) return error.OpenFailed;
+    var original_open = true;
+    defer if (original_open) {
+        _ = c.close(fd);
+    };
+
+    const target = @import("../files/properties.zig").PermissionTarget{
+        .path = "/dev/null",
+        .identity = null,
+    };
+    var owned = try requests.create(a, .{ .change_permissions = .{
+        .targets = &.{target},
+        .bit = 0,
+        .enabled = true,
+        .fd = fd,
+    } });
+    const duplicate = owned.request.change_permissions.fd orelse return error.MissingOwnedFd;
+
+    // Closing the dialog closes its pinned descriptor. The accepted request
+    // must retain its independent duplicate until the worker finishes.
+    _ = c.close(fd);
+    original_open = false;
+    try std.testing.expect(c.fcntl(duplicate, c.F_GETFD, @as(c_int, 0)) >= 0);
+
+    owned.deinit();
+    try std.testing.expectEqual(@as(c_int, -1), c.fcntl(duplicate, c.F_GETFD, @as(c_int, 0)));
 }
 
 test "executor returns tagged metadata and retires" {
@@ -208,6 +273,75 @@ test "completion backpressure rejects mutation and retains newest queued read" {
     const last = try waitCompletion(executor);
     defer last.deinit();
     try std.testing.expectEqual(@as(u64, 4), last.tag);
+}
+
+test "accepted permission survives dialog close and path replacement" {
+    // A paused executor models the time between acceptance and execution.
+    // The request must pin the old inode even after its original dialog
+    // closes and the pathname begins referring to a replacement.
+    const properties = @import("../files/properties.zig");
+    var storage = "/tmp/rediwm_properties_XXXXXX".*;
+    const root_ptr = c.mkdtemp(&storage) orelse return error.MkdtempFailed;
+    const root = std.mem.span(@as([*:0]const u8, @ptrCast(root_ptr)));
+    defer _ = c.rmdir(root.ptr);
+
+    const original = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/original", .{root}, 0);
+    defer std.testing.allocator.free(original);
+    const moved = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/moved", .{root}, 0);
+    defer std.testing.allocator.free(moved);
+
+    defer _ = c.unlink(original);
+    defer _ = c.unlink(moved);
+    const original_fd = c.open(original, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+    if (original_fd < 0) return error.OpenFailed;
+    _ = c.close(original_fd);
+    try std.testing.expectEqual(@as(c_int, 0), c.chmod(original, 0o600));
+    var dialog = try properties.State.init(std.testing.allocator, original, null);
+    var dialog_closed = false;
+    defer if (!dialog_closed) dialog.deinit();
+
+    var reaper: reaping.Reaper = undefined;
+    try reaper.start();
+    defer reaper.deinit();
+    const executor = try Executor.start(std.testing.io, &reaper);
+    defer executor.retire();
+    pause(executor, true);
+
+    const target = dialog.singleTarget();
+    try executor.submit(73, .{ .change_permissions = .{
+        .targets = &.{target},
+        .bit = 2,
+        .enabled = true,
+        .fd = dialog.fd,
+    } });
+
+    // This is the lifetime boundary: the source fd and snapshot are gone,
+    // but the accepted request still owns its duplicated fd and identity.
+    dialog.deinit();
+    dialog_closed = true;
+    try std.testing.expectEqual(@as(c_int, 0), c.rename(original, moved));
+    const replacement_fd = c.open(original, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+    if (replacement_fd < 0) return error.OpenFailed;
+    _ = c.close(replacement_fd);
+    try std.testing.expectEqual(@as(c_int, 0), c.chmod(original, 0o600));
+
+    pause(executor, false);
+    const completion = try waitCompletion(executor);
+    defer completion.deinit();
+    try std.testing.expectEqual(@as(u64, 73), completion.tag);
+    const reply = completion.reply orelse return error.MissingReply;
+    const results = try reply.data.permissions;
+    try std.testing.expectEqual(@as(usize, 1), results.len);
+    try std.testing.expect(results[0].failure == null);
+    try std.testing.expect(results[0].changed);
+
+    var old_stat: c.struct_stat = undefined;
+    var new_stat: c.struct_stat = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.lstat(moved, &old_stat));
+    try std.testing.expectEqual(@as(c_int, 0), c.lstat(original, &new_stat));
+    try std.testing.expect(old_stat.st_ino != new_stat.st_ino or old_stat.st_dev != new_stat.st_dev);
+    try std.testing.expectEqual(@as(c.mode_t, 0o700), old_stat.st_mode & 0o7777);
+    try std.testing.expectEqual(@as(c.mode_t, 0o600), new_stat.st_mode & 0o7777);
 }
 
 test "queued permission is not superseded by metadata" {

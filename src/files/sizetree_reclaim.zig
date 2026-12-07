@@ -50,7 +50,7 @@ pub fn shrinkMap(a: Allocator, map: anytype, floor: usize) !void {
 pub fn sharedOversized(svc: *const Service) bool {
     const live = svc.liveNodeCount();
     const paths = svc.paths.count();
-    return oversized(svc.nodes.capacity, live, shared_floor) or
+    return (svc.reclaim_cursors == 0 and svc.retired_roots == 0 and oversized(svc.nodes.capacity, live, shared_floor)) or
         oversized(svc.by_key.capacity(), live, shared_floor) or
         oversized(svc.inactive_roots.capacity, svc.nodes.items.len, shared_floor) or
         oversized(svc.paths.capacity(), paths, shared_floor) or
@@ -95,13 +95,13 @@ pub fn run(svc: *Service) void {
 /// Called with the mutex held after finding no scans or resolutions to
 /// dispatch. Retry after OOM even if the service receives no more requests.
 pub fn wait(svc: *Service) void {
-    if (!hasWork(svc)) {
+    if (!hasWork(svc) and !svc.notifications_enabled) {
         svc.beforeWait();
         _ = c.pthread_cond_wait(&svc.cond, &svc.mutex);
         svc.resumedAfterWait(@src());
         return;
     }
-    const delay = retryDelay(svc);
+    const delay = if (!hasWork(svc)) @as(i64, 250) else retryDelay(svc);
     if (delay == 0) {
         // Another bounded batch is ready. Give requesters a turn first.
         svc.unlock();
@@ -129,7 +129,9 @@ pub fn pass(svc: *Service) !void {
     const paths = svc.paths.count();
     // Limit each turn to one shared replacement. These operations can hold
     // the mutex longer than the normal scan and request bookkeeping.
-    if (oversized(svc.nodes.capacity, live, shared_floor)) return compactNodes(svc);
+    // Cursor slot IDs must stay stable across reclamation steps.
+    if (svc.reclaim_cursors == 0 and svc.retired_roots == 0 and oversized(svc.nodes.capacity, live, shared_floor))
+        return compactNodes(svc);
     if (oversized(svc.by_key.capacity(), live, shared_floor)) return shrinkMap(a, &svc.by_key, shared_floor);
     if (oversized(svc.inactive_roots.capacity, svc.nodes.items.len, shared_floor))
         return shrinkList(Id, a, &svc.inactive_roots, svc.nodes.items.len, shared_floor);
@@ -158,6 +160,7 @@ fn remap(ids: []const Id, id: Id) Id {
 }
 
 fn compactNodes(svc: *Service) !void {
+    std.debug.assert(svc.reclaim_cursors == 0 and svc.retired_roots == 0);
     const a = svc.allocator;
     const capacity = target(svc.liveNodeCount(), shared_floor);
     const ids = try a.alloc(Id, if (capacity == 0) 0 else svc.nodes.items.len);

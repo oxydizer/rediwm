@@ -71,10 +71,12 @@ pub const IconId = enum {
     minimize,
     maximize,
     checkmark,
-    /// Speaker + two waves — also used as "high" for the mic level, since
+    /// Speaker + three waves — also used as "high" for the mic level, since
     /// there is no separate low/high distinction for input devices.
     volume,
     volume_low,
+    volume_zero,
+    volume_medium,
     volume_muted,
     mic,
     mic_outline,
@@ -729,4 +731,32 @@ test "markDirty bubbles to root" {
     root.children[0].markDirty();
     try std.testing.expect(root.needs_layout);
     try std.testing.expect(root.children[0].needs_layout);
+}
+
+/// Select the speaker glyph from normalized volume; mute is independent of zero.
+pub fn volumeIcon(level: f32, muted: bool) IconId {
+    if (muted) return .volume_muted;
+    if (level < 0.25) return .volume_zero;
+    if (level < 0.50) return .volume_low;
+    if (level < 0.75) return .volume_medium;
+    return .volume;
+}
+
+test "speaker volume glyph thresholds and mute precedence" {
+    const expect = std.testing.expectEqual;
+    try expect(IconId.volume_zero, volumeIcon(0, false));
+    try expect(IconId.volume_zero, volumeIcon(-0.1, false));
+    try expect(IconId.volume_zero, volumeIcon(0.01, false));
+    try expect(IconId.volume_zero, volumeIcon(0.249, false));
+    try expect(IconId.volume_low, volumeIcon(0.25, false));
+    try expect(IconId.volume_low, volumeIcon(0.333, false));
+    try expect(IconId.volume_low, volumeIcon(0.499, false));
+    try expect(IconId.volume_medium, volumeIcon(0.50, false));
+    try expect(IconId.volume_medium, volumeIcon(0.666, false));
+    try expect(IconId.volume_medium, volumeIcon(0.749, false));
+    try expect(IconId.volume, volumeIcon(0.75, false));
+    try expect(IconId.volume, volumeIcon(1.5, false));
+    for ([_]f32{ 0, 0.1, 0.5, 1, 1.5 }) |level| {
+        try expect(IconId.volume_muted, volumeIcon(level, true));
+    }
 }

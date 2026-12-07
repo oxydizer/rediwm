@@ -13,6 +13,7 @@ pub const source =
     \\"Ctrl+Alt+Delete" = "open_system_monitor"
     \\"Super+z" = "undo"
     \\"Ctrl+Shift+s" = "screenshot_region"
+    \\"Ctrl+Shift+r" = "record_screen"
     \\"Ctrl+Tab" = "focus_next"
     \\"Ctrl+Shift+Tab" = "focus_prev"
     \\"Alt+Tab" = "focus_next"

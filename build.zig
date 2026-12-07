@@ -82,6 +82,12 @@ pub fn build(b: *std.Build) void {
     const memory_mod = b.createModule(.{ .root_source_file = b.path("src/memory/allocator.zig"), .target = target, .optimize = optimize });
     // The OS-specific parts (children, file watching, own path): std only.
     const platform_mod = b.createModule(.{ .root_source_file = b.path("src/platform/mod.zig"), .target = target, .optimize = optimize });
+    if (target.result.os.tag == .linux) {
+        platform_mod.link_libc = true;
+        inline for (.{ "src/platform/safe_fs.c", "src/files/trash_root.c", "src/files/trash_empty.c" }) |source| {
+            platform_mod.addCSourceFile(.{ .file = b.path(source), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+        }
+    }
     // Exact copies of Redinit's exported client/wire modules; no compositor protocol implementation.
     const redi_options = b.addOptions();
     redi_options.addOption([]const u8, "name", "redinit");
@@ -350,6 +356,20 @@ pub fn build(b: *std.Build) void {
         .c = c_headers,
     };
     const video = video_build.add(ctx);
+    const recorder = b.addExecutable(.{
+        .name = "rediwm-recorder",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/recorder_main.zig"), .target = target, .optimize = optimize, .link_libc = true }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    recorder.root_module.addImport("wayland", wayland);
+    recorder.root_module.addImport("platform", platform_mod);
+    recorder.root_module.addImport("c", c_headers.libc);
+    recorder.root_module.addImport("c_av", c_headers.av);
+    for ([_][]const u8{ "wayland-client", "libavformat", "libavcodec", "libavutil", "libswscale" }) |lib| recorder.root_module.linkSystemLibrary(lib, .{});
+    const install_recorder = b.addInstallArtifact(recorder, .{});
+    b.getInstallStep().dependOn(&install_recorder.step);
+    b.step("recorder", "Build the screen recorder").dependOn(&install_recorder.step);
     const app = apps.add(ctx, video.install_step);
     player_build.add(ctx);
     qt_style.add(ctx);
@@ -368,7 +388,7 @@ pub fn build(b: *std.Build) void {
             .install_dir = .lib,
             .install_subdir = "rediwm",
         });
-        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, rediterm, theme_helper, video.executable }) |exe|
+        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, rediterm, theme_helper, video.executable, recorder }) |exe|
             exe.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm");
     }
     data.add(ctx);

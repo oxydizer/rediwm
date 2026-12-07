@@ -543,7 +543,7 @@ const Tree = struct {
         self.syncDevice(popup, input_id, snapshot.inputs());
         for (snapshot.applications(), 0..) |stream, index| {
             const controls = &self.stream_levels[index];
-            controls[0].kind.button.icon = if (stream.muted) .volume_muted else .volume;
+            controls[0].kind.button.icon = ui.layout.volumeIcon(stream.volume, stream.muted);
             controls[0].kind.button.selected = stream.muted;
             if (popup.dispatcher.slider_drag != &controls[1]) controls[1].kind.slider.value = clampLevel(stream.volume);
             self.updatePercent(controls, index + 2);
@@ -563,7 +563,7 @@ const Tree = struct {
         mute.selected = muted;
         mute.icon = if (id == input_id)
             (if (muted) .mic_muted else .mic)
-        else if (muted) .volume_muted else .volume;
+        else ui.layout.volumeIcon(if (selected) |index| devices[index].volume else 0, muted);
         if (selected) |index| {
             if (popup.dispatcher.slider_drag != &control[1]) control[1].kind.slider.value = clampLevel(devices[index].volume);
             self.updatePercent(control, id);
@@ -683,6 +683,10 @@ fn setLevel(target: *Widget, value: f32) void {
 fn volumeChanged(owner: ?*anyopaque, id: usize, value: f32) void {
     const popup = fromOwner(owner);
     popup.tree.updatePercent(&popup.tree.level_rows[id], id);
+    if (id == output_id) {
+        const mute_button = &popup.tree.level_rows[id][0].kind.button;
+        mute_button.icon = ui.layout.volumeIcon(value, mute_button.selected);
+    }
     const manager = popup.output.server.audio orelse return;
     if (id == output_id) manager.setMasterVolumeFromSlider(value) else manager.setInputVolume(value);
 }
@@ -709,6 +713,7 @@ fn streamVolumeChanged(owner: ?*anyopaque, id: usize, value: f32) void {
     for (popup.snapshot.applications(), 0..) |stream, index| {
         if (stream.index != id) continue;
         popup.tree.updatePercent(&popup.tree.stream_levels[index], index + 2);
+        popup.tree.stream_levels[index][0].kind.button.icon = ui.layout.volumeIcon(value, stream.muted);
         manager.setSinkInputVolume(stream.index, value);
         return;
     }

@@ -11,6 +11,7 @@ const geometry = @import("../geometry.zig");
 const glass = @import("../glass.zig");
 const resize = @import("../resize.zig");
 const snap = @import("../snap.zig");
+const tiler = @import("../auto_tiling.zig");
 const panorama = @import("../world/panorama.zig");
 const TitlePress = Input.TitlePress;
 
@@ -85,7 +86,17 @@ pub fn endMove(input: *Input, apply_snap: bool) void {
             input.server.world.workspaces.placed(toplevel, out);
         }
     }
-    if (apply_snap and !transferred) if (target) |tile| if (output) |out| toplevel.snapTo(out, tile, origin);
+    if (apply_snap and !transferred) if (target) |snap_target| if (output) |out| {
+        if (snap_target == .tile and tiler.snapsIntoStrip(toplevel, toplevel.workspace_id)) {
+            const manager = &input.server.world.workspaces.tiler;
+            manager.flushNow(input.server);
+            if (tiler.prepareStripSnap(toplevel, toplevel.workspace_id, snap_target.tile) catch null) |drop| {
+                var prepared = drop;
+                defer prepared.deinit();
+                tiler.commitStripSnap(toplevel, &prepared, origin);
+            }
+        } else toplevel.snapTo(out, snap_target, origin);
+    };
     @import("../workspaces.zig").keepClassicWindowVisible(toplevel);
     const geom = toplevel.clientGeometry();
     if (!@import("../layout_undo.zig").commitGesture(input.server, null)) input.server.undo.commit(Server.undoNowMs(), .{
@@ -127,8 +138,24 @@ pub fn updateSnapTarget(input: *Input, toplevel: *Toplevel) void {
     input.move_snap.target = target;
     input.move_snap.output = output;
     if (found) |found_drop| {
-        const rect = snap.targetRect(found_drop.output.usableBox(), found_drop.target, input.server.config.compositor.windowGap());
-        input.move_snap.preview.show(input.server.overlay_tree, rect);
+        const workspace = if (@import("../hybrid_zones.zig").owner(toplevel.workspace_id) == found_drop.output.workspace_id)
+            toplevel.workspace_id
+        else
+            found_drop.output.workspace_id;
+        if (found_drop.target == .tile and tiler.snapsIntoStrip(toplevel, workspace)) {
+            input.move_snap.preview.hide();
+            var prepared = (tiler.prepareStripSnap(toplevel, workspace, found_drop.target.tile) catch return) orelse return;
+            defer prepared.deinit();
+            const strip = &prepared.strip.?;
+            const view = strip.revealView(tiler.key(toplevel), @import("../scroll_tiling.zig").center(input.server));
+            const shift: i32 = @as(i32, @intFromFloat(@round(strip.view))) - @as(i32, @intFromFloat(@round(view)));
+            var rect = prepared.rect;
+            if (strip.direction == .horizontal) rect.x += shift else rect.y += shift;
+            input.move_snap.preview.show(input.server.overlay_tree, rect);
+        } else {
+            const rect = snap.targetRect(found_drop.output.usableBox(), found_drop.target, input.server.config.compositor.windowGap());
+            input.move_snap.preview.show(input.server.overlay_tree, rect);
+        }
     } else {
         input.move_snap.preview.hide();
     }

@@ -34,6 +34,7 @@ pub fn deinit(server: *Server) void {
         if (server.layout_autosave) |autosave| autosave.saveNow();
     }
     server.screenshot_selector.cancel();
+    server.recording.deinit();
     @import("../clipboard.zig").cancelTransfers();
     // Shutting down, its window is freed at once rather than animating out.
     if (server.input.open_control_center) |cc| cc.close();

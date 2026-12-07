@@ -497,7 +497,7 @@ pub const Osd = struct {
         const buf = try self.pool.acquire(px, py) orelse return next;
         self.get(.play).kind.button.label = if (paused) tr("Play") else tr("Pause");
         self.get(.play).kind.button.icon = if (paused) .play else .pause;
-        self.get(.mute).kind.button.icon = if (self.muted or self.volume == 0) .volume_muted else .volume;
+        self.get(.mute).kind.button.icon = ui.layout.volumeIcon(@as(f32, @floatFromInt(self.volume)) / 100, self.muted);
         self.setLabel(.elapsed, timestamp(&self.elapsed_text, sec, false));
         self.setLabel(.remaining, timestamp(&self.remaining_text, @divTrunc(@max(0, duration - display_pos), ns), true));
         self.setLabel(.percent, std.fmt.bufPrint(&self.volume_text, "{d}%", .{if (self.muted) @as(i32, 0) else self.volume}) catch "");
