@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="rediwm_file_transfer_v1">
   <description summary="draft private protected file transfer protocol">
-    Draft for CODEX, LS, FS, QA and MOD review. This draft does not register
-    a global or select capability provisioning, service transport, numeric
-    limits or external export policy.
+    This interface is restricted to compositor-provisioned endpoints.
+    Protected admission remains unavailable until the service authorization
+    and evidence contracts are in place.
 
     Core Wayland data-device objects carry the drag, MIME negotiation and
     action. This extension binds an eligible drag to immutable service-owned

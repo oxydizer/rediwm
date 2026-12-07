@@ -162,6 +162,7 @@ auto_order: @import("output/auto_place.zig").Order = .{},
 layer_surfaces: wl.list.Head(@import("LayerSurface.zig"), .link) = undefined,
 
 input: Input,
+file_transfer: ?*@import("input/file_transfer.zig").Manager = null,
 activation: @import("input/activation.zig") = .{},
 extra_protocols: ?*@import("extra_protocols.zig").Protocols = null,
 last_system_bell_ms: ?i64 = null,

@@ -79,6 +79,10 @@ pub fn isGlobalVisible(
     client: *const wl.Client,
     global: *const wl.Global,
 ) bool {
+    if (std.mem.eql(u8, std.mem.span(global.getInterface().name), @import("input/file_transfer.zig").interface_name)) {
+        const manager = server.file_transfer orelse return false;
+        return !sandboxed(server, client) and manager.visible(client);
+    }
     if (server.xwayland) |xwayland| {
         if (xwayland.globalVisible(client, global)) |decided| return decided;
     }

@@ -81,6 +81,10 @@ pub fn deinit(server: *Server) void {
     if (server.services) |services| {
         services.stopOwnedHelpers(1000);
     }
+    if (server.file_transfer) |manager| {
+        server.file_transfer = null;
+        manager.destroy();
+    }
     server.wl_server.destroyClients();
     if (server.commit_timing) |timing| {
         server.commit_timing = null;
