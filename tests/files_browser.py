@@ -335,6 +335,29 @@ fi
             wait_for(lambda: find_reveal_window() is None, 'Warm reveal window did not close')
             print('Verified warm single-instance startup selection.')
 
+            # Two file arguments must reach the same warm Files window and
+            # activate one of the selected files without manual row selection.
+            opened_marker.unlink(missing_ok=True)
+            existing_ids = {w['id'] for w in get_windows()}
+            group_paths = [browse_dir / 'sample.txt', browse_dir / 'dynamic.txt']
+            group_launcher = start('rediwm-files', [str(path) for path in group_paths],
+                                   WAYLAND_DISPLAY=display)
+            assert group_launcher.wait(timeout=10) == 0, 'Grouped launch failed to hand over'
+            group_window = wait_for(
+                lambda: next((w for w in get_windows()
+                              if w.get('app_id') == 'rediwm-files'
+                              and w['id'] not in existing_ids), None),
+                'Grouped reveal window did not appear')
+            action('focus_window', {'id': group_window['id']})
+            time.sleep(.4)
+            send_key(28)
+            wait_for(opened_marker.exists, 'Grouped handover lost its focused selection')
+            assert opened_marker.read_text().strip() in {str(path) for path in group_paths}
+            action('close_window', {'id': group_window['id']})
+            wait_for(lambda: all(w['id'] != group_window['id'] for w in get_windows()),
+                     'Grouped reveal window did not close')
+            print('Verified grouped multi-file startup handover.')
+
             # Close window
             action('close_window', {'id': win['id']})
             time.sleep(0.2)
