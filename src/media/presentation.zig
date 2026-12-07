@@ -81,7 +81,46 @@ pub const View = struct {
             return;
         }
     }
+
+    /// Present explicit selection when it is still valid; otherwise use the
+    /// highest-ranked playable session. Called only on registry notifications.
+    pub fn refreshBest(self: *View, source: ?*const registry.Registry) void {
+        self.player = null;
+        const live = source orelse return;
+        if (live.selected) |selected| {
+            for (live.entries[0..live.count]) |*entry| {
+                if (entry.state.token != selected or !presentable(entry)) continue;
+                self.player = Player.fromEntry(entry);
+                return;
+            }
+        }
+        var best: ?*const registry.Entry = null;
+        for (live.entries[0..live.count]) |*entry| {
+            if (!presentable(entry)) continue;
+            if (best) |current| {
+                const candidate_rank = rank(entry.state.playback);
+                const current_rank = rank(current.state.playback);
+                if (candidate_rank < current_rank or
+                    (candidate_rank == current_rank and entry.state.activity <= current.state.activity)) continue;
+            }
+            best = entry;
+        }
+        if (best) |entry| self.player = Player.fromEntry(entry);
+    }
 };
+
+fn presentable(entry: *const registry.Entry) bool {
+    return entry.state.can_control and entry.state.playback != .unknown;
+}
+
+fn rank(playback: selection.Playback) u8 {
+    return switch (playback) {
+        .playing => 3,
+        .paused => 2,
+        .stopped => 1,
+        .unknown => 0,
+    };
+}
 
 fn copyText(comptime capacity: usize, value: []const u8) snapshot.Text(capacity) {
     var result: snapshot.Text(capacity) = .{};
@@ -132,5 +171,37 @@ test "missing capabilities and stale tracks cannot authorize controls" {
     view.refresh(&live, token);
     try std.testing.expect(view.player.?.canSetPosition());
     view.refresh(null, token);
+    try std.testing.expect(view.player == null);
+}
+
+test "preferred view follows selection, activity, removal and disconnect" {
+    var live: registry.Registry = .{};
+    const playing = (try live.observe("org.mpris.MediaPlayer2.a", ":1.21")).?;
+    const paused = (try live.observe("org.mpris.MediaPlayer2.b", ":1.22")).?;
+    const first = live.find(playing).?;
+    first.state.playback = .playing;
+    first.state.can_control = true;
+    first.state.activity = 4;
+    const second = live.find(paused).?;
+    second.state.playback = .paused;
+    second.state.can_control = true;
+    second.state.activity = 10;
+
+    var view: View = .{};
+    view.refreshBest(&live);
+    try std.testing.expectEqual(playing, view.player.?.token);
+
+    live.selected = paused;
+    view.refreshBest(&live);
+    try std.testing.expectEqual(paused, view.player.?.token);
+
+    _ = try live.observe("org.mpris.MediaPlayer2.b", "");
+    view.refreshBest(&live);
+    try std.testing.expectEqual(playing, view.player.?.token);
+
+    live.clear();
+    view.refreshBest(&live);
+    try std.testing.expect(view.player == null);
+    view.refreshBest(null);
     try std.testing.expect(view.player == null);
 }
