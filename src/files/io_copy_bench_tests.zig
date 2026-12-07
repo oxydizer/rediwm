@@ -9,7 +9,7 @@
 //!   directory). Put them on different filesystem types (tmpfs to ext4, say)
 //!   to measure the read/write fallback, or on one to measure
 //!   `copy_file_range`; the output names the path taken.
-//! * `REDIWM_COPY_BENCH_ROUNDS`: repetitions, best kept (default 3).
+//! * `REDIWM_COPY_BENCH_ROUNDS`: repetitions, each reported separately (default 3).
 const std = @import("std");
 const c = @import("c_gfx");
 const copy = @import("io_copy.zig");
@@ -104,10 +104,9 @@ fn copyAll(allocator: std.mem.Allocator, src: []const u8, dst: []const u8, set: 
     const dst_z = try allocator.dupeSentinel(u8, dst, 0);
     defer allocator.free(dst_z);
     const fd = c.open(dst_z, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
-    if (fd >= 0) {
-        _ = c.syncfs(fd);
-        _ = c.close(fd);
-    }
+    if (fd < 0) return error.SyncOpenFailed;
+    defer _ = c.close(fd);
+    if (c.syncfs(fd) != 0) return error.SyncFailed;
     return .{ .copy_ns = copied - started, .sync_ns = nowNs() - copied };
 }
 
@@ -118,6 +117,8 @@ test "files copy path benchmark" {
     const dst_base = getenv("REDIWM_COPY_BENCH_DST") orelse ".";
     const rounds = if (getenv("REDIWM_COPY_BENCH_ROUNDS")) |text| try std.fmt.parseInt(usize, text, 10) else 3;
 
+    if (rounds == 0) return error.InvalidBenchmarkRounds;
+
     for (sets) |set| {
         const src = try makeDir(allocator, src_base, set.name);
         defer {
@@ -125,9 +126,6 @@ test "files copy path benchmark" {
             allocator.free(src);
         }
         try writeFiles(allocator, src, set);
-        var best: u64 = std.math.maxInt(u64);
-        var best_sync: u64 = std.math.maxInt(u64);
-        var metrics: executor.CopyMetrics = .{};
         for (0..rounds) |round| {
             const dst = try std.fmt.allocPrint(allocator, "{s}/rediwm_copy_bench_out_{d}_{d}", .{ dst_base, c.getpid(), round });
             defer {
@@ -137,27 +135,26 @@ test "files copy path benchmark" {
             const dst_z = try allocator.dupeSentinel(u8, dst, 0);
             defer allocator.free(dst_z);
             if (c.mkdir(dst_z, 0o700) != 0) return error.MkdirFailed;
-            metrics = .{};
+            var metrics: executor.CopyMetrics = .{};
             const timing = try copyAll(allocator, src, dst, set, &metrics);
-            best = @min(best, timing.copy_ns);
-            best_sync = @min(best_sync, timing.sync_ns);
+            const mib = @as(f64, @floatFromInt(set.count * set.size)) / (1024 * 1024);
+            const seconds = @as(f64, @floatFromInt(timing.copy_ns)) / std.time.ns_per_s;
+            std.debug.print("BENCH,copy,{s},round,{d},files,{d},MiB,{d:.1},copy_s,{d:.3},sync_s,{d:.3},MiB_per_s,{d:.1},path,{s},read_calls,{d},range_calls,{d},unit_ms,{d},reflink_ms,{d},range_ms,{d},buffered_ms,{d}\n", .{
+                set.name,
+                round + 1,
+                set.count,
+                mib,
+                seconds,
+                @as(f64, @floatFromInt(timing.sync_ns)) / std.time.ns_per_s,
+                if (seconds > 0) mib / seconds else 0,
+                if (metrics.buffered_read_calls > 0) "buffered" else "copy_file_range",
+                metrics.buffered_read_calls,
+                metrics.copy_file_range_calls,
+                metrics.elapsed_ns / std.time.ns_per_ms,
+                metrics.reflink_ns / std.time.ns_per_ms,
+                metrics.copy_file_range_ns / std.time.ns_per_ms,
+                metrics.buffered_ns / std.time.ns_per_ms,
+            });
         }
-        const mib = @as(f64, @floatFromInt(set.count * set.size)) / (1024 * 1024);
-        const seconds = @as(f64, @floatFromInt(best)) / std.time.ns_per_s;
-        std.debug.print("BENCH,copy,{s},files,{d},MiB,{d:.1},copy_s,{d:.3},sync_s,{d:.3},MiB_per_s,{d:.1},path,{s},read_calls,{d},range_calls,{d},unit_ms,{d},reflink_ms,{d},range_ms,{d},buffered_ms,{d}\n", .{
-            set.name,
-            set.count,
-            mib,
-            seconds,
-            @as(f64, @floatFromInt(best_sync)) / std.time.ns_per_s,
-            mib / seconds,
-            if (metrics.buffered_read_calls > 0) "buffered" else "copy_file_range",
-            metrics.buffered_read_calls,
-            metrics.copy_file_range_calls,
-            metrics.elapsed_ns / std.time.ns_per_ms,
-            metrics.reflink_ns / std.time.ns_per_ms,
-            metrics.copy_file_range_ns / std.time.ns_per_ms,
-            metrics.buffered_ns / std.time.ns_per_ms,
-        });
     }
 }
