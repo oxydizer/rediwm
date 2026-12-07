@@ -793,3 +793,35 @@ Stage 1C drafting complete, not implementation approval. Consumer policy decisio
 Stage 1D must classify actual capabilities per operation, platform/backend and threat model. Separate API availability, observed semantics and qualified enforceable guarantees; record unsupported and unknown cases explicitly. Prioritize source/destination conditional mutation, containment, live and persistent identity, owned creation, cross-object continuity, metadata and durability. A capability matrix must not presume that all mandatory guarantees are implementable. Present user-visible restrictions and feasibility tradeoffs for owner approval before production selection.
 
 Stage 1A closure remains independent. Stage 1E–1H remain open. No production changes, tests, instrumentation approval or platform qualification.
+
+## Stage 1D.1 — capability classification and access-history integrity (2026-12-07)
+
+Normative draft. S01–S04 and S10 also require access-history integrity. Unauthorized content reads, directory enumeration, link-target reads and other protected access are violations even without namespace mutation. Define separately the minimum metadata inspection permitted for identity acquisition; this is not blanket permission to read replacement contents. Acquire the least-privileged reference available, establish original authority before protected access, and enforce required scope through the access. Opening an object may itself have effects (including device access or truncation); do not use an effectful open as an identity probe. Account for incidental metadata effects under 1C.5. QA must independently observe relevant access as well as mutations; final-state manifests and production reports alone cannot qualify either history. Missing required coverage leaves qualification incomplete. No observation mechanism or hook approved.
+
+### Capability classification
+
+Record API availability, documented semantic scope, source implementation, runtime support and independent qualification separately. A capability is scoped to operation, kernel, backend/mount, access mode, threat model, evidence lifetime and failure model. Use unsupported when a required guarantee is absent, unknown when evidence is insufficient, and qualified only with applicable independent evidence. API presence or successful probe does not establish stronger semantics. Runtime loss invalidates dependent authority; do not silently downgrade.
+
+### Initial source inventory
+
+Inspected src/platform/AGENTS.md, safe_fs.h, safe_fs.c and fs.zig on the feature branch before this increment. Source observations only; no new native execution.
+
+| Interface | Existing behavior | Missing guarantee |
+|---|---|---|
+| safe_fs open_root (Linux) | Component-wise directory open, nofollow | Original root identity, continuous ancestry, explicit mount-crossing policy; opens directories before original identity validation |
+| safe_fs open_child (Linux) | openat2 BENEATH/NO_SYMLINKS/NO_XDEV | Original authorization and post-acquisition namespace continuity |
+| safe_fs identity | statx required mask, runtime mount/device/inode/type/uid | Stable incarnation across unpinned intervals or restart; metadata/version policy |
+| safe_fs remove_tree_at | O_PATH pin, checks, recursive enumeration, unlinkat; depth <=64, cancellation and removal count | Atomic conditional unlink, qualified writer isolation, original descendant membership, resumable resource contract |
+| safe_fs rename_noreplace | Linux renameat2 NOREPLACE | Conditional source identity and parent continuity |
+| safe_fs non-Linux | ENOTSUP stubs | Native FreeBSD implementation/qualification |
+| fs.stat | Linux statx or FreeBSD fstatat following links | Explicit evidence availability, normalized cross-interface identity, nofollow scope; Linux does not check returned statx mask |
+| fs.renameNoReplaceAtomic | Linux renameat2; FreeBSD dynamically resolved renameat2 | Runtime backend support and source identity guard; symbol presence is not qualification |
+| fs.renameNoReplace | FreeBSD link/unlink with rollback unlink, or check/rename fallback | Atomic destination exclusion for directory fallback, guarded source/rollback effects |
+| fs.copyAttributes | Descriptor-bound xattr copying; unsupported attributes may return success; FreeBSD user namespace only | Explicit fidelity result, source version continuity and metadata authorization |
+| fs.syncFilesystem | Linux syncfs error result; FreeBSD sync() then true | Operation-specific durability evidence; FreeBSD wrapper cannot report relevant persistence errors |
+
+Existing safeguards remain. This inventory does not authorize replacing or removing helpers. Source-level limitations do not establish runtime reachability or observed violations.
+
+### Proposed Stage 1D sequence
+
+D2 containment and access acquisition; D3 live/persistent identity; D4 namespace mutation and owned creation; D5 cross-object continuity, metadata and durability; D6 capability matrix and consumer restriction proposals; D7 consistency and independent review entry. These are drafting subdivisions, not approved implementation decisions. Native platform evidence and exact backend semantics remain necessary.
