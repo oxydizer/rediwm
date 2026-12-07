@@ -791,9 +791,8 @@ test "startup reveal owns the endpoint selection before request retirement" {
         .items_arena = undefined,
     };
     app.selectOnLoad(request.select.?);
+    defer @import("app_listing.zig").cancelInitialSelection(&app);
     const pending = app.initial_selection orelse return error.MissingPendingSelection;
-    // Only release independent storage; the request owns its original slice.
-    defer if (pending.ptr != request.select.?.ptr) allocator.free(pending);
     try std.testing.expect(pending.ptr != request.select.?.ptr);
     @memset(request.select.?, 'x');
     try std.testing.expectEqualStrings("/downloads/sample.txt", pending);
