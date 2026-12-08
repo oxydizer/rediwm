@@ -206,9 +206,9 @@ pub const Transaction = struct {
 
 /// Takes the trees out of the snapshot. No saved pointer is ever dereferenced;
 /// absent clients disappear in reflow and new clients keep their insertion order.
-pub fn apply(server: *Server, snapshot: *Snapshot) void {
+pub fn apply(server: *Server, snapshot: *Snapshot) bool {
     const manager = &server.world.workspaces;
-    if (!manager.active or manager.generation != snapshot.generation) return;
+    if (!manager.active or manager.generation != snapshot.generation) return false;
     workspaces.cancelGestures(server);
     for (snapshot.workspaces.items) |*saved| {
         const slot = &manager.slots[saved.id - 1];
@@ -296,8 +296,9 @@ pub fn apply(server: *Server, snapshot: *Snapshot) void {
         if (!top.minimized and !top.tab_hidden) {
             manager.reveal(top);
             server.world.focus(top);
-            return;
+            return true;
         }
     };
     workspaces.focusFallback(server, null);
+    return true;
 }

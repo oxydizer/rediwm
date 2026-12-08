@@ -482,7 +482,7 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
             const fields = params orelse return error.InvalidRequest;
             const pct_v = fields.get("percent") orelse return error.InvalidRequest;
             if (pct_v != .integer) return error.InvalidRequest;
-            if (pct_v.integer != 100 and pct_v.integer != 85 and pct_v.integer != 70 and pct_v.integer != 55) return error.InvalidRequest;
+            if (pct_v.integer < 1 or pct_v.integer > 100) return error.InvalidRequest;
             return .{ .set_zoom = .{ .percent = @intCast(pct_v.integer) } };
         },
         .set_master_volume => {

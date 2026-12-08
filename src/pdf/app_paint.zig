@@ -63,18 +63,36 @@ pub fn render(self: *App, cr: *c.api.cairo_t) void {
 }
 
 pub fn renderCanvas(self: *App, cr: *c.api.cairo_t) void {
-    const canvas = self.canvasRect();
-    if (canvas.w <= 0 or canvas.h <= 0) return;
+    const area = self.canvasArea();
+    if (area.w <= 0 or area.h <= 0) return;
 
     c.api.cairo_save(cr);
     defer c.api.cairo_restore(cr);
 
-    c.api.cairo_rectangle(cr, canvas.x, canvas.y, canvas.w, canvas.h);
+    c.api.cairo_rectangle(cr, area.x, area.y, area.w, area.h);
     c.api.cairo_clip(cr);
 
-    // Canvas neutral background
+    // Clear the pages and the reserved scrollbar gutters together.
+    c.api.cairo_set_operator(cr, c.api.CAIRO_OPERATOR_SOURCE);
     shell_ui.setSource(cr, ui_theme.global.app_bg);
     c.api.cairo_paint(cr);
+    c.api.cairo_set_operator(cr, c.api.CAIRO_OPERATOR_OVER);
+
+    paintPages(self, cr, self.canvasRect());
+    const palette = ui_theme.shellPalette();
+    for (std.meta.tags(scrollbar.Axis)) |axis| {
+        const bar = self.scrollbarGeometry(axis) orelse continue;
+        const appearance = self.scrollbars.get(axis).appearance;
+        shell_ui.drawScrollbarAt(cr, scrollbar.look(bar, appearance, ui_theme.global.scrollbar_width, palette), .{ .x = self.px, .y = self.py });
+    }
+}
+
+fn paintPages(self: *App, cr: *c.api.cairo_t, canvas: app_mod.Rect) void {
+    if (canvas.w <= 0 or canvas.h <= 0) return;
+    c.api.cairo_save(cr);
+    defer c.api.cairo_restore(cr);
+    c.api.cairo_rectangle(cr, canvas.x, canvas.y, canvas.w, canvas.h);
+    c.api.cairo_clip(cr);
 
     if (self.loading) {
         shell_ui.setSource(cr, ui_theme.global.window_fg);
@@ -200,8 +218,6 @@ pub fn renderCanvas(self: *App, cr: *c.api.cairo_t) void {
             }
         }
     }
-
-    if (self.hbar()) |bar| shell_ui.drawScrollbarAt(cr, scrollbar.look(bar, self.hbar_appearance, ui_theme.global.scrollbar_width, ui_theme.shellPalette()), .{ .x = self.px, .y = self.py });
 }
 
 /// Draws a raster at the current zoom one pixel per device pixel, with

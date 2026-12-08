@@ -69,6 +69,7 @@ greeter_presented: bool = false,
 greeter_unveiled: bool = true,
 server: *Server,
 wlr_output: *wlr.Output,
+canvas_grid: @import("world/canvas_grid.zig") = .{},
 wallpaper: ?*sn.Buffer = null,
 wallpaper_fog: output_wallpaper.Fog = .{},
 taskbar: ?*Taskbar = null,
@@ -394,6 +395,7 @@ pub fn dockAreaBox(output: *Output) wlr.Box {
 
 pub const shellUsableBox = output_layout.shellUsableBox;
 pub const usableBox = output_layout.usableBox;
+pub const hasFullscreenWindow = output_layout.hasFullscreenWindow;
 
 /// Place a taskbar popup on the inward side of the selected edge.
 pub fn taskbarPopupY(output: *Output, height: i32, gap: i32) i32 {
@@ -599,8 +601,10 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
 
     server.input.detachOutput(output);
     if (output.server.switcher.output == output) output.server.switcher.cancel();
+    if (server.world.edge_pan.output == output) server.world.edge_pan.stop();
     server.world.mini_map.outputRemoved(output);
     if (server.input.zone_divider == output) server.input.zone_divider = null;
+    output.canvas_grid.deinit();
     output.zone_headers.deinit();
     output.strip_indicator.deinit();
     output.osd.deinit();

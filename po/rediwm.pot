@@ -275,10 +275,6 @@ msgstr ""
 msgid "Accounts"
 msgstr ""
 
-#: src/control_center/sections/users.zig
-msgid "Accounts may be missing or shown as read only."
-msgstr ""
-
 #: src/control_center/sections/firewall_rules.zig
 msgid "Action"
 msgstr ""
@@ -389,10 +385,6 @@ msgstr ""
 
 #: src/polkit/dialog.zig
 msgid "Administrator privileges are required to continue."
-msgstr ""
-
-#: src/control_center/sections/users.zig
-msgid "Administrator roles and group memberships may be wrong."
 msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
@@ -514,10 +506,6 @@ msgstr ""
 
 #: src/control_center/sections/services.zig
 msgid "Analyzing…"
-msgstr ""
-
-#: src/rediterm/menus.zig
-msgid "Animate busy cursor"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -890,10 +878,6 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Automatic login"
-msgstr ""
-
-#: src/control_center/sections/users.zig
-msgid "Automatic login may not show its real setting. Choosing a user rewrites the file."
 msgstr ""
 
 #: src/control_center/sections/power.zig
@@ -1352,20 +1336,16 @@ msgstr ""
 msgid "Canvas & Focus"
 msgstr ""
 
-#: src/control_center/sections/desktop.zig
-msgid "Canvas Preview"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Canvas Size"
-msgstr ""
-
 #: src/control_center/search_index.zig
 msgid "Canvas pan speed"
 msgstr ""
 
-#: src/control_center/search_index.zig
-msgid "Canvas size"
+#: src/osd_paint.zig
+msgid "Canvas pan undone"
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "Canvas zoom undone"
 msgstr ""
 
 #: src/control_center/sections/input_sources.zig
@@ -2418,6 +2398,210 @@ msgstr ""
 msgid "Could not read the current commit"
 msgstr ""
 
+#: src/control_center/sections/display_rendering.zig
+msgid "Could not save the rendering backend."
+msgstr ""
+
+#: src/capture/recording.zig
+msgid "Could not start the screen recorder."
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Cover flow"
+msgstr ""
+
+#: src/desktop/rename.zig
+msgid "Create"
+msgstr ""
+
+#: src/files/app_archive_create.zig
+msgid "Create Archive"
+msgstr ""
+
+#: src/files/app_model.zig
+msgid "Create Archive…"
+msgstr ""
+
+#: src/screenshot/selector.zig
+msgid "Drag to record a region · Esc to cancel"
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Experimental"
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "Focus restored"
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Graphics & Rendering"
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "In use: OpenGL ES 2.0. Changes apply the next time you sign in."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "In use: OpenGL ES 2.0. Vulkan starts the next time you sign in."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "In use: OpenGL ES 2.0. WLR_RENDERER overrides the saved setting."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "In use: Vulkan. Changes apply the next time you sign in."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "In use: Vulkan. The new setting applies the next time you sign in."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "In use: Vulkan. WLR_RENDERER overrides the saved setting."
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "Layout restored"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Minimum canvas zoom"
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Modern graphics interface for current hardware."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Not available on this system"
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "Nothing to undo"
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "OpenGL ES 2.0"
+msgstr ""
+
+#: src/server/session.zig
+msgid "OpenGL ES 2.0 is in use."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Recommended"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalogue.zig
+msgid "Record Screen"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalogue.zig
+msgid "Record a display or region, or stop the current recording."
+msgstr ""
+
+#: src/capture/recording.zig
+msgid "Recording failed"
+msgstr ""
+
+#: src/capture/recording.zig
+msgid "Recording saved"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Rendering backend"
+msgstr ""
+
+#: src/taskbar/chip_text.zig
+msgid "Saving recording"
+msgstr ""
+
+#: src/capture/recording.zig
+msgid "Screen recording"
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Select the best supported renderer."
+msgstr ""
+
+#: src/files/app_git.zig
+msgid "Select the files to commit"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Show window chrome"
+msgstr ""
+
+#: src/capture/recording.zig
+msgid "Stop recording"
+msgstr ""
+
+#: src/capture/recording.zig
+msgid "The screen recorder did not save a video."
+msgstr ""
+
+#: src/files/git_ops.zig
+msgid "The selected files have no changes to commit"
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "The whole canvas fits at minimum zoom. At 100%, move the pointer to a screen edge to pan."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Vulkan"
+msgstr ""
+
+#: src/server/session.zig
+msgid "Vulkan didn't start"
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Vulkan didn't start, so OpenGL ES 2.0 is in use."
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "Window move undone"
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "Window resize undone"
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "Window zoom undone"
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Could not read {path}."
+msgstr ""
+
+#: src/files/app_listing.zig
+msgid "Could not remove recent entry"
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Accounts may be missing or shown as read only."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Administrator roles and group memberships may be wrong."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Some accounts may be missing."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Automatic login may not show its real setting. Choosing a user rewrites the file."
+msgstr ""
+
 #: src/files/client_dnd.zig
 msgid "Could not read the dropped items"
 msgstr ""
@@ -2432,14 +2616,6 @@ msgstr ""
 
 #: src/images/app_thumbs.zig
 msgid "Could not read this image"
-msgstr ""
-
-#: src/control_center/sections/users.zig
-msgid "Could not read {path}."
-msgstr ""
-
-#: src/files/app_listing.zig
-msgid "Could not remove recent entry"
 msgstr ""
 
 #: src/printing/admin.zig
@@ -2540,10 +2716,6 @@ msgstr ""
 
 #: src/control_center/sections/display.zig
 msgid "Could not save the display setting."
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "Could not save the rendering backend."
 msgstr ""
 
 #: src/files/app.zig
@@ -2654,10 +2826,6 @@ msgstr ""
 msgid "Could not start the request."
 msgstr ""
 
-#: src/capture/recording.zig
-msgid "Could not start the screen recorder."
-msgstr ""
-
 #: src/network/manager_edit.zig
 msgid "Could not stop the connection."
 msgstr ""
@@ -2708,22 +2876,6 @@ msgstr ""
 
 #: src/transfers/popup_rows.zig
 msgid "Counting…"
-msgstr ""
-
-#: src/control_center/sections/appearance_rows.zig
-msgid "Cover flow"
-msgstr ""
-
-#: src/desktop/rename.zig
-msgid "Create"
-msgstr ""
-
-#: src/files/app_archive_create.zig
-msgid "Create Archive"
-msgstr ""
-
-#: src/files/app_model.zig
-msgid "Create Archive…"
 msgstr ""
 
 #: src/control_center/sections/printers_add.zig
@@ -3265,10 +3417,6 @@ msgid "Drag to move"
 msgstr ""
 
 #: src/screenshot/selector.zig
-msgid "Drag to record a region · Esc to cancel"
-msgstr ""
-
-#: src/screenshot/selector.zig
 msgid "Drag to save and copy · Esc to cancel"
 msgstr ""
 
@@ -3600,20 +3748,12 @@ msgstr ""
 msgid "Execute"
 msgstr ""
 
-#: src/control_center/sections/desktop.zig
-msgid "Existing windows outside a smaller canvas stay reachable."
-msgstr ""
-
 #: src/control_center/sections/desktop_panorama.zig
 msgid "Exit Panorama"
 msgstr ""
 
 #: src/system_monitor/app_table.zig
 msgid "Exited"
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "Experimental"
 msgstr ""
 
 #: src/calculator/model.zig
@@ -3662,10 +3802,6 @@ msgstr ""
 
 #: src/files/app_transfers.zig
 msgid "Failed to start transfer job"
-msgstr ""
-
-#: src/files/app_archive_create.zig
-msgid "Fast"
 msgstr ""
 
 #: src/control_center/sections/input_sources.zig
@@ -4029,11 +4165,11 @@ msgid "Following the main theme. Choose GTK in Brave or Chrome, System theme in 
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "Font"
+msgid "Font rendering"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "Font rendering"
+msgid "Font"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -4220,10 +4356,6 @@ msgstr ""
 msgid "Graphics"
 msgstr ""
 
-#: src/control_center/sections/display_rendering.zig
-msgid "Graphics & Rendering"
-msgstr ""
-
 #: src/files/app_paint.zig
 msgid "Group"
 msgstr ""
@@ -4234,6 +4366,18 @@ msgstr ""
 
 #: src/files/app_model.zig
 msgid "Group in New Folder…"
+msgstr ""
+
+#: src/editor/compare_view.zig
+msgid "On disk"
+msgstr ""
+
+#: src/editor/compare_view.zig
+msgid "On disk  +{added} −{removed}"
+msgstr ""
+
+#: src/control_center/sections/appearance_projection.zig
+msgid "On open"
 msgstr ""
 
 #: src/control_center/sections/users.zig
@@ -4300,10 +4444,6 @@ msgstr ""
 msgid "Highlight active app"
 msgstr ""
 
-#: src/control_center/sections/desktop.zig
-msgid "Highlighted: bottom-left screen"
-msgstr ""
-
 #: src/control_center/sections/firewall_cards.zig
 msgid "Home"
 msgstr ""
@@ -4322,10 +4462,6 @@ msgstr ""
 
 #: src/control_center/sections/display.zig
 msgid "Horizontal"
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Horizontal Pan"
 msgstr ""
 
 #: src/control_center/sections/desktop.zig
@@ -4426,30 +4562,6 @@ msgstr ""
 
 #: src/control_center/tree.zig
 msgid "In Files, show a play button on audio files and play them in the background player. A default application chosen in Open With still takes over."
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "In use: OpenGL ES 2.0. Changes apply the next time you sign in."
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "In use: OpenGL ES 2.0. Vulkan starts the next time you sign in."
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "In use: OpenGL ES 2.0. WLR_RENDERER overrides the saved setting."
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "In use: Vulkan. Changes apply the next time you sign in."
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "In use: Vulkan. The new setting applies the next time you sign in."
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "In use: Vulkan. WLR_RENDERER overrides the saved setting."
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -5268,10 +5380,6 @@ msgstr ""
 msgid "Missing .pub file"
 msgstr ""
 
-#: src/control_center/sections/display_rendering.zig
-msgid "Modern graphics interface for current hardware."
-msgstr ""
-
 #: src/files/app_layout.zig
 msgid "Modified"
 msgstr ""
@@ -5940,7 +6048,7 @@ msgstr ""
 msgid "Noop"
 msgstr ""
 
-#: src/control_center/sections/display.zig
+#: src/control_center/sections/desktop.zig
 msgid "Normal"
 msgstr ""
 
@@ -5966,10 +6074,6 @@ msgstr ""
 
 #: src/control_center/sections/firewall.zig
 msgid "Not available"
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "Not available on this system"
 msgstr ""
 
 #: src/session/power_requests.zig
@@ -6112,18 +6216,6 @@ msgstr ""
 msgid "On battery"
 msgstr ""
 
-#: src/editor/compare_view.zig
-msgid "On disk"
-msgstr ""
-
-#: src/editor/compare_view.zig
-msgid "On disk  +{added} −{removed}"
-msgstr ""
-
-#: src/control_center/sections/appearance_projection.zig
-msgid "On open"
-msgstr ""
-
 #: src/control_center/sections/desktop.zig
 msgid "One third"
 msgstr ""
@@ -6235,14 +6327,6 @@ msgstr ""
 
 #: src/control_center/sections/shortcut_catalogue.zig
 msgid "Open the session and power menu."
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "OpenGL ES 2.0"
-msgstr ""
-
-#: src/server/session.zig
-msgid "OpenGL ES 2.0 is in use."
 msgstr ""
 
 #: src/files/app_layout.zig
@@ -7166,28 +7250,8 @@ msgstr ""
 msgid "Recent blocks"
 msgstr ""
 
-#: src/control_center/sections/display_rendering.zig
-msgid "Recommended"
-msgstr ""
-
 #: src/files/open_with.zig
 msgid "Recommended Apps"
-msgstr ""
-
-#: src/control_center/sections/shortcut_catalogue.zig
-msgid "Record Screen"
-msgstr ""
-
-#: src/control_center/sections/shortcut_catalogue.zig
-msgid "Record a display or region, or stop the current recording."
-msgstr ""
-
-#: src/capture/recording.zig
-msgid "Recording failed"
-msgstr ""
-
-#: src/capture/recording.zig
-msgid "Recording saved"
 msgstr ""
 
 #: src/control_center/sections/firewall_cards.zig
@@ -7322,10 +7386,6 @@ msgstr ""
 msgid "Renamed successfully"
 msgstr ""
 
-#: src/control_center/search_index.zig
-msgid "Rendering backend"
-msgstr ""
-
 #: src/pdf/app_paint.zig
 msgid "Rendering page {value}..."
 msgstr ""
@@ -7416,10 +7476,6 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Reset theme"
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Reset to Default"
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
@@ -7784,10 +7840,6 @@ msgstr ""
 msgid "Saving image…"
 msgstr ""
 
-#: src/taskbar/chip_text.zig
-msgid "Saving recording"
-msgstr ""
-
 #: src/editor/app_files.zig
 msgid "Saving…"
 msgstr ""
@@ -7816,24 +7868,12 @@ msgstr ""
 msgid "Screen capture appears while recording or sharing your screen. Keeping it enabled is recommended."
 msgstr ""
 
-#: src/capture/recording.zig
-msgid "Screen recording"
-msgstr ""
-
 #: src/control_center/sections/firewall_rules.zig
 msgid "Screen sharing (VNC)"
 msgstr ""
 
 #: src/control_center/panel.zig
 msgid "Screen, sleep and power-source preferences."
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Screens tall (1–10)"
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Screens wide (1–10)"
 msgstr ""
 
 #: src/screenshot/selector.zig
@@ -8018,14 +8058,6 @@ msgstr ""
 
 #: src/control_center/sections/printers_add.zig
 msgid "Select an installed USB backend from discovery, or enter a network address. This changes the connection for the selected queue."
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "Select the best supported renderer."
-msgstr ""
-
-#: src/files/app_git.zig
-msgid "Select the files to commit"
 msgstr ""
 
 #: src/files/open_with.zig
@@ -8264,7 +8296,7 @@ msgstr ""
 msgid "Slightly darken and mute windows that are not focused"
 msgstr ""
 
-#: src/control_center/sections/services.zig
+#: src/control_center/sections/desktop.zig
 msgid "Slow"
 msgstr ""
 
@@ -8314,10 +8346,6 @@ msgstr ""
 
 #: src/control_center/sections/appearance.zig
 msgid "Soft"
-msgstr ""
-
-#: src/control_center/sections/users.zig
-msgid "Some accounts may be missing."
 msgstr ""
 
 #: src/files/app_trash.zig
@@ -8486,10 +8514,6 @@ msgstr ""
 
 #: src/control_center/sections/power.zig
 msgid "Stop charging at"
-msgstr ""
-
-#: src/capture/recording.zig
-msgid "Stop recording"
 msgstr ""
 
 #: src/transfers/popup_rows.zig
@@ -9122,14 +9146,6 @@ msgstr ""
 
 #: src/files/git_ops.zig
 msgid "The repository is no longer there"
-msgstr ""
-
-#: src/capture/recording.zig
-msgid "The screen recorder did not save a video."
-msgstr ""
-
-#: src/files/git_ops.zig
-msgid "The selected files have no changes to commit"
 msgstr ""
 
 #: src/printing/ladder.zig
@@ -9788,10 +9804,6 @@ msgstr ""
 msgid "Vertical"
 msgstr ""
 
-#: src/control_center/sections/desktop.zig
-msgid "Vertical Pan"
-msgstr ""
-
 #: src/screenshot/selector.zig
 msgid "Video"
 msgstr ""
@@ -9830,18 +9842,6 @@ msgstr ""
 
 #: src/control_center/panel.zig
 msgid "Volume, microphones and output devices."
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "Vulkan"
-msgstr ""
-
-#: src/server/session.zig
-msgid "Vulkan didn't start"
-msgstr ""
-
-#: src/control_center/sections/display_rendering.zig
-msgid "Vulkan didn't start, so OpenGL ES 2.0 is in use."
 msgstr ""
 
 #: src/control_center/sections/network.zig
@@ -10177,20 +10177,12 @@ msgstr ""
 msgid "Your SSH keys, public identities and passphrases."
 msgstr ""
 
-#: src/control_center/sections/users.zig
-msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
-msgstr ""
-
 #: src/control_center/sections/network.zig
 msgid "Your account is not allowed to change network connections."
 msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Your default printer"
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Your desktop panning area."
 msgstr ""
 
 #: src/control_center/panel.zig
@@ -10766,10 +10758,6 @@ msgid "rounded windows"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "rows columns panning area"
-msgstr ""
-
-#: src/control_center/search_index.zig
 msgid "rules tiling windows"
 msgstr ""
 
@@ -10902,6 +10890,10 @@ msgid "tiling master stack"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "tiling scrolling decorations title bars borders"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "time"
 msgstr ""
 
@@ -11013,6 +11005,10 @@ msgstr ""
 msgid "x11 legacy apps scaling"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "zoom panning area"
+msgstr ""
+
 #: src/session/power_requests.zig
 msgid "{action} failed"
 msgstr ""
@@ -11024,12 +11020,6 @@ msgstr ""
 #: src/control_center/sections/network_details.zig
 msgid "{band} · channel {channel}"
 msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "{columns} × {rows}  ·  {n} screen total"
-msgid_plural "{columns} × {rows}  ·  {n} screens total"
-msgstr[0] ""
-msgstr[1] ""
 
 #: src/transfers/popup.zig
 msgid "{count} active"
@@ -11491,3 +11481,30 @@ msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"
 msgstr ""
 
+#: src/rediterm/menus.zig
+msgid "Animate busy cursor"
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "Edge scroll speed"
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "Fast"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Show grid while scrolling"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "canvas panning grid"
+msgstr ""
+
+#: src/control_center/search_index.zig src/control_center/sections/input.zig
+msgid "Three-finger Canvas pan"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "touchpad trackpad swipe gesture"
+msgstr ""

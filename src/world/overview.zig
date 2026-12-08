@@ -147,7 +147,6 @@ fn transition(self: *Self, world: *World, target: camera.Camera) void {
     world.zoom_keeps_anchor = false;
     world.camera.zoom_index = target.zoom_index;
     world.camera.focus_zoom = target.targetZoom();
-    world.camera.zoom_limit = @max(world.camera.zoom_limit, target.zoom());
     world.pan_target = .camera_reveal;
     world.pan_x = .{ .from = @floatCast(world.camera.offset_x), .to = @floatCast(world.camera.offset_x) };
     world.pan_y = .{ .from = @floatCast(world.camera.offset_y), .to = @floatCast(world.camera.offset_y) };
@@ -183,12 +182,11 @@ pub fn accept(self: *Self, world: *World) void {
         const floating = top.layout() == .floating and !top.isFullscreen();
         // Return to the selected window's depth in camera-focus mode.
         if (mode == .camera and floating) {
-            target.zoom_value = 1 / top.zoom_scale;
+            target.zoom_value = camera.clampZoom(1 / top.zoom_scale);
             target.focus_zoom = target.zoom_value;
-            target.zoom_limit = @max(1, target.zoom_value);
         }
         const scale = if (mode == .boost and floating) 1 / target.zoom() else top.zoom_scale;
-        if (world.windowFocusOffset(top, self.output.?, target, scale, true)) |offset| {
+        if (world.windowFocusOffset(top, self.output.?, target, scale, .center)) |offset| {
             target.offset_x = offset.x;
             target.offset_y = offset.y;
         }

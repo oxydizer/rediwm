@@ -866,21 +866,9 @@ msgstr "Lienzo"
 msgid "Canvas & Focus"
 msgstr "Lienzo y foco"
 
-#: src/control_center/sections/desktop.zig
-msgid "Canvas Preview"
-msgstr "Vista previa del lienzo"
-
-#: src/control_center/search_index.zig
-msgid "Canvas Size"
-msgstr "Tamaño del lienzo"
-
 #: src/control_center/search_index.zig
 msgid "Canvas pan speed"
 msgstr "Velocidad de desplazamiento del lienzo"
-
-#: src/control_center/search_index.zig
-msgid "Canvas size"
-msgstr "Tamaño del lienzo"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Classic and Canvas · RediWM preset"
@@ -1511,6 +1499,12 @@ msgstr "No se pudo leer el resultado del selector de carpetas"
 #: src/control_center/sections/users.zig
 msgid "Could not read login accounts."
 msgstr "No se pudieron leer las cuentas de usuario."
+
+msgid "Minimum canvas zoom"
+msgstr "Zoom mínimo del lienzo"
+
+msgid "The whole canvas fits at minimum zoom. At 100%, move the pointer to a screen edge to pan."
+msgstr "Con el zoom mínimo se ve todo el lienzo. Al 100 %, mueve el puntero a un borde de la pantalla para desplazarte."
 
 #: src/control_center/sections/users.zig
 msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
@@ -2374,10 +2368,6 @@ msgstr "Excelente"
 msgid "Execute"
 msgstr "Ejecutar"
 
-#: src/control_center/sections/desktop.zig
-msgid "Existing windows outside a smaller canvas stay reachable."
-msgstr "Las ventanas que queden fuera de un lienzo reducido seguirán siendo accesibles."
-
 #: src/system_monitor/app.zig
 msgid "Exited"
 msgstr "Finalizado"
@@ -2790,17 +2780,9 @@ msgstr "Alta"
 msgid "Highlight active app"
 msgstr "Resaltar la aplicación activa"
 
-#: src/control_center/sections/desktop.zig
-msgid "Highlighted: bottom-left screen"
-msgstr "Resaltada: pantalla inferior izquierda"
-
 #: src/desktop/watcher.zig
 msgid "Home"
 msgstr "Inicio"
-
-#: src/control_center/sections/desktop.zig
-msgid "Horizontal Pan"
-msgstr "Desplazamiento horizontal"
 
 #: src/control_center/sections/desktop.zig
 msgid "How long Super + arrow keys take to slide to the next desktop."
@@ -4738,10 +4720,6 @@ msgstr "Nombre de carpeta reservado"
 msgid "Reset theme"
 msgstr "Restablecer tema"
 
-#: src/control_center/sections/desktop.zig
-msgid "Reset to Default"
-msgstr "Restablecer valores predeterminados"
-
 #: src/control_center/sections/appearance_sections.zig
 msgid "Reset to default"
 msgstr "Restablecer valores predeterminados"
@@ -5047,14 +5025,6 @@ msgstr "Explorando carpeta..."
 #: src/control_center/sections/appearance_sections.zig
 msgid "Screen capture appears while recording or sharing your screen. Keeping it enabled is recommended."
 msgstr "El indicador de captura aparece al grabar o compartir la pantalla. Se recomienda mantenerlo activado."
-
-#: src/control_center/sections/desktop.zig
-msgid "Screens tall (1–10)"
-msgstr "Alto en pantallas (1–10)"
-
-#: src/control_center/sections/desktop.zig
-msgid "Screens wide (1–10)"
-msgstr "Ancho en pantallas (1–10)"
 
 #: src/screenshot/selector.zig
 msgid "Screenshot"
@@ -6417,10 +6387,6 @@ msgstr "Usa el tema principal. Vuelve a aplicar tras cambiarlo; reinicia las apl
 msgid "Variable refresh rate"
 msgstr "Frecuencia de actualización variable"
 
-#: src/control_center/sections/desktop.zig
-msgid "Vertical Pan"
-msgstr "Desplazamiento vertical"
-
 #: src/files/app.zig
 msgid "Videos"
 msgstr "Vídeos"
@@ -6696,10 +6662,6 @@ msgstr "Tienes conexión."
 #: src/control_center/sections/printers_details.zig
 msgid "Your default printer"
 msgstr "Tu impresora predeterminada"
-
-#: src/control_center/sections/desktop.zig
-msgid "Your desktop panning area."
-msgstr "El área de desplazamiento de tu escritorio."
 
 #: src/control_center/panel.zig
 msgid "Your language, regional formats and calendar preferences."
@@ -7006,10 +6968,6 @@ msgid "rounded windows"
 msgstr "ventanas redondeadas"
 
 #: src/control_center/search_index.zig
-msgid "rows columns panning area"
-msgstr "filas columnas área desplazamiento"
-
-#: src/control_center/search_index.zig
 msgid "rules tiling windows"
 msgstr "reglas mosaico ventanas"
 
@@ -7205,15 +7163,12 @@ msgstr "inalámbrico emparejamiento emparejado auriculares ratón teclado"
 msgid "x11 legacy apps scaling"
 msgstr "x11 aplicaciones antiguas escala"
 
+msgid "zoom panning area"
+msgstr "zoom área de desplazamiento"
+
 #: src/session/power_requests.zig
 msgid "{action} failed"
 msgstr "Falló {action}"
-
-#: src/control_center/sections/desktop.zig
-msgid "{columns} × {rows}  ·  {n} screen total"
-msgid_plural "{columns} × {rows}  ·  {n} screens total"
-msgstr[0] "{columns} × {rows}  ·  {n} pantalla en total"
-msgstr[1] "{columns} × {rows}  ·  {n} pantallas en total"
 
 #: src/files/app_trash.zig
 msgid "{count} could not be restored"
@@ -8061,3 +8016,9 @@ msgstr "archivos medir directorio espacio en disco"
 #: src/rediterm/menus.zig
 msgid "Animate busy cursor"
 msgstr "Animar el cursor al estar ocupado"
+
+msgid "Edge scroll speed"
+msgstr "Velocidad de desplazamiento en los bordes"
+
+msgid "Fast"
+msgstr "Rápida"

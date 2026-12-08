@@ -208,7 +208,7 @@ test "caret colour follows the accent in effect until the file sets one" {
     try std.testing.expectEqual([4]f32{ 0, 1, 0, 1 }, parsed.caret.?);
 }
 
-test "bundled RediWM Dark preset round-trips to Theme{}'s defaults field-for-field" {
+test "bundled RediWM Dark preset matches default colours and sizes" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.80), (Theme{}).window_bg[3], 1e-5);
     try std.testing.expectApproxEqAbs(@as(f32, 0.80), chromeDarkness((Theme{}).window_bg), 1e-5);
     const bytes = @embedFile("theme-rediwm-dark");
@@ -224,6 +224,16 @@ test "bundled RediWM Dark preset round-trips to Theme{}'s defaults field-for-fie
         for (@field(defaults, name), @field(t, name)) |expected, actual| {
             try std.testing.expectApproxEqAbs(expected, actual, 1.0 / 255.0);
         }
+    }
+}
+
+test "only the RediWM Dark and Light presets disable button edge shading" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for (@import("theme_presets.zig").bundled) |preset| {
+        const tokens = try parse(arena.allocator(), preset.bytes);
+        const flat = std.mem.eql(u8, preset.id, "rediwm-dark") or std.mem.eql(u8, preset.id, "rediwm-light");
+        try std.testing.expectEqual(!flat, tokens.button_edge_shading);
     }
 }
 

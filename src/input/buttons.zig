@@ -49,6 +49,8 @@ pub fn processButton(
     state: wl.Pointer.ButtonState,
     time_msec: u32,
 ) void {
+    if (button == btn_left) input.server.world.edge_pan.left_held = state == .pressed;
+    if (state == .pressed) input.server.world.edge_pan.stop();
     if (state == .pressed) input.start_key = null;
     @import("../startup.zig").markFirstInput();
     if (input.server.idle) |idle| {

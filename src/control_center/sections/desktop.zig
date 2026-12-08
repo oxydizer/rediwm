@@ -50,33 +50,6 @@ fn card(a: std.mem.Allocator, items: []const W) !W {
     return w;
 }
 
-fn button(cc: *panel.ControlCenter, id: usize, label: []const u8, disabled: bool) W {
-    var w: W = .{ .kind = .{ .button = .{ .label = label, .owner = cc, .id = id, .on_click = change, .state = if (disabled) .disabled else .idle } } };
-    if (id == 4) {
-        w.width = .{ .fixed = 180 };
-        w.height = .{ .fixed = 36 };
-    } else {
-        w.kind.button.size = .lg;
-        w.width = .{ .fixed = 56 };
-        w.height = .{ .fixed = 52 };
-    }
-    return w;
-}
-
-fn dimension(a: std.mem.Allocator, cc: *panel.ControlCenter, vertical: bool, value: u32) !W {
-    const id: usize = if (vertical) 2 else 0;
-    var number = text(try std.fmt.allocPrint(a, "{d}", .{value}), 22, false);
-    number.width = .{ .fixed = 28 };
-    var row = try container(a, .row, &.{ button(cc, id, "←", value == 1), number, button(cc, id + 1, "→", value == 10) });
-    row.@"align" = .center;
-    row.justify = .center;
-    return container(a, .column, &.{
-        text(if (vertical) i18n.tr("Vertical Pan") else i18n.tr("Horizontal Pan"), 13, false),
-        row,
-        text(if (vertical) i18n.tr("Screens tall (1–10)") else i18n.tr("Screens wide (1–10)"), 12, true),
-    });
-}
-
 pub fn build(section: *Section, cc: *panel.ControlCenter) void {
     _ = section.arena.reset(.retain_capacity);
     section.root = tree(section, cc, section.arena.allocator()) catch panel.outOfMemory();
@@ -96,7 +69,7 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
         self.header_zone = null;
     }
     const cfg = cc.server.config.compositor;
-    const mode_card = try card(a, &.{
+    const mode_items = [_]W{
         panel.sectionTitle(i18n.tr("Desktop mode")),
         .{ .name = "desktop_mode", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Classic"), i18n.msg("Canvas"), i18n.msg("Tiling"), i18n.msg("Scrolling") }), .selected = @backingInt(cfg.desktop_mode), .owner = cc, .on_change = modeChanged } }, .width = .{ .percent = 1 } },
         text(switch (cfg.desktop_mode) {
@@ -105,7 +78,9 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             .scrolling => i18n.tr("New windows open as columns on a strip that scrolls. Super+arrows move along it; Super+W changes a column's width."),
             .canvas => i18n.tr("Pan and zoom the canvas."),
         }, 12, true),
-    });
+        .{ .name = "workspace_window_chrome", .kind = .{ .checkbox = .{ .label = i18n.tr("Show window chrome"), .checked = cfg.workspace_window_chrome, .owner = cc, .on_change = windowChromeChanged } }, .width = .{ .percent = 1 } },
+    };
+    const mode_card = try card(a, mode_items[0..if (cfg.desktop_mode.tiled()) mode_items.len else mode_items.len - 1]);
     const zone_id = if (cc.server.world.workspaces.active and self.selected_workspace != 0) self.selected_workspace else if (cc.server.getDefaultOutput()) |out| @max(1, out.workspace_id) else 1;
     const panorama_card = try @import("desktop_panorama.zig").build(cc, a);
     const zone_card = try zoneCard(cc, a, zone_id);
@@ -116,43 +91,14 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
         root.width = .{ .percent = 1 };
         return root;
     }
-    const columns = cfg.canvas_columns;
-    const rows = cfg.canvas_rows;
-    const tokens = ui.theme.global;
-    const accent = tokens.start_menu_selected_marker;
-    // Keep every screen square, including even row/column counts. Centre a
-    // compact grid instead of stretching its cells to fill the preview card.
-    const gap: f32 = 3;
-    const longest: f32 = @floatFromInt(@max(columns, rows));
-    const cell_size = @floor((180 - gap * (longest - 1)) / longest);
-    const grid_rows = try a.alloc(W, rows);
-    for (grid_rows, 0..) |*row, y| {
-        const cells = try a.alloc(W, columns);
-        for (cells, 0..) |*cell, x| {
-            const highlighted = x == 0 and y == rows - 1;
-            cell.* = .{ .name = "desktop_preview_cell", .kind = .{ .rect = .{
-                .color = if (highlighted) .{ accent[0], accent[1], accent[2], 0.16 } else .{ 1, 1, 1, 0.025 },
-                .border_width = if (highlighted) 2 else 1,
-                .border_color = if (highlighted) accent else tokens.window_border,
-                .radius = 3,
-            } }, .width = .{ .fixed = cell_size }, .height = .{ .fixed = cell_size } };
-        }
-        row.* = .{ .kind = .container, .direction = .row, .justify = .center, .gap = gap, .width = .{ .percent = 1 }, .height = .{ .fixed = cell_size }, .children = cells };
-    }
-    // The grid is exactly as tall as its rows: a single row stays one strip
-    // instead of floating in a padded box.
-    const grid_height = cell_size * @as(f32, @floatFromInt(rows)) + gap * @as(f32, @floatFromInt(rows -| 1));
-    const grid: W = .{ .kind = .container, .direction = .column, .justify = .center, .gap = gap, .width = .{ .percent = 1 }, .height = .{ .fixed = grid_height }, .children = grid_rows };
-    const preview = try card(a, &.{ panel.sectionTitle(i18n.tr("Canvas Preview")), text(i18n.tr("Your desktop panning area."), 12, true), grid, text(i18n.tr("Highlighted: bottom-left screen"), 12, true) });
     const controls = try card(a, &.{
-        panel.sectionTitle(i18n.tr("Canvas Size")),
-        try dimension(a, cc, false, columns),
-        try dimension(a, cc, true, rows),
-        text(try i18n.allocPrint(a, i18n.trn("{columns} × {rows}  ·  {n} screen total", "{columns} × {rows}  ·  {n} screens total", columns * rows), .{ .columns = columns, .rows = rows, .n = columns * rows }), 18, false),
-        button(cc, 4, i18n.tr("Reset to Default"), columns == 3 and rows == 3),
+        panel.sectionTitle(i18n.tr("Minimum canvas zoom")),
+        .{ .name = "camera_zoom_min", .kind = .{ .stepper = .{ .value = @floatFromInt(cfg.minimumZoomPercent()), .min = 1, .max = 100, .step = 1, .unit = "%", .owner = cc, .on_change = minimumZoomChanged } } },
+        text(i18n.tr("The whole canvas fits at minimum zoom. At 100%, move the pointer to a screen edge to pan."), 12, true),
+        text(i18n.tr("Edge scroll speed"), 13, false),
+        .{ .name = "canvas_edge_scroll_speed", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Slow"), i18n.msg("Normal"), i18n.msg("Fast") }), .selected = @backingInt(cfg.canvas_edge_scroll_speed), .owner = cc, .on_change = edgeScrollSpeedChanged } }, .width = .{ .percent = 1 } },
+        .{ .name = "canvas_scroll_grid", .kind = .{ .checkbox = .{ .label = i18n.tr("Show grid while scrolling"), .checked = cfg.canvas_scroll_grid, .owner = cc, .on_change = gridChanged } }, .width = .{ .percent = 1 } },
     });
-    var body = try container(a, if (cc.panel_box.width < 760) .column else .row, &.{ preview, controls });
-    body.width = .{ .percent = 1 };
     const switching = try card(a, &.{
         panel.sectionTitle(i18n.tr("Desktop Switching")),
         text(i18n.tr("How long Super + arrow keys take to slide to the next desktop."), 12, true),
@@ -188,14 +134,13 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     fixed_row.@"align" = .center;
     var root = try container(a, .column, &.{
         mode_card,
+        controls,
         panorama_card,
-        body,
         zone_card,
         switching,
         mini_map,
         try card(a, &.{ fixed_row, text(i18n.tr("Keep icons fixed on screen while panning and zooming."), 12, true) }),
         text(i18n.tr("Dragging stops on release. Edges settle with a short animation."), 12, true),
-        text(i18n.tr("Existing windows outside a smaller canvas stay reachable."), 12, true),
         text(self.message, 12, true),
     });
     if (self.message.len == 0) root.children = root.children[0 .. root.children.len - 1];
@@ -253,13 +198,26 @@ fn mapDelayChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 }
 
 fn fixedChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    saveCanvasSetting(owner, "desktop_icons_fixed", on);
+}
+
+fn gridChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    saveCanvasSetting(owner, "canvas_scroll_grid", on);
+}
+
+fn edgeScrollSpeedChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    const speeds = std.enums.values(@import("config").types.CanvasEdgeScrollSpeed);
+    if (index < speeds.len) saveCanvasSetting(owner, "canvas_edge_scroll_speed", speeds[index]);
+}
+
+fn saveCanvasSetting(owner: ?*anyopaque, comptime key: []const u8, value: @FieldType(@import("config").loader.CompositorConfig, key)) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "desktop_icons_fixed", on) catch {
+    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, key, value) catch {
         cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
         cc.refresh();
         return;
     };
-    cc.server.config.compositor.desktop_icons_fixed = on;
+    @field(cc.server.config.compositor, key) = value;
     cc.server.scheduleFrames();
     cc.desktop.message = "";
 }
@@ -280,33 +238,16 @@ fn switchChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     }
 }
 
-fn change(owner: ?*anyopaque, id: usize) void {
+fn minimumZoomChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    var columns = cc.server.config.compositor.canvas_columns;
-    var rows = cc.server.config.compositor.canvas_rows;
-    switch (id) {
-        0 => columns -|= 1,
-        1 => columns += 1,
-        2 => rows -|= 1,
-        3 => rows += 1,
-        4 => {
-            columns = 3;
-            rows = 3;
-        },
-        else => return,
-    }
-    columns = std.math.clamp(columns, 1, 10);
-    rows = std.math.clamp(rows, 1, 10);
-    @import("config").setting_save.saveCanvas(gpa, cc.server.io, cc.server.config.path, columns, rows) catch {
+    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "camera_zoom_min", value / 100) catch {
         cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
         cc.refresh();
         return;
     };
     cc.desktop.message = "";
-    cc.server.config.compositor.canvas_columns = columns;
-    cc.server.config.compositor.canvas_rows = rows;
-    @import("../../Output.zig").recomputeWorldBounds(cc.server);
-    cc.refresh();
+    // Apply through the same path even on systems without a file watcher.
+    if (cc.server.config_watcher == null) @import("../../config_runtime/watcher.zig").reloadConfig(cc.server);
 }
 
 fn modeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
@@ -318,6 +259,18 @@ fn modeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
         cc.desktop.message = i18n.tr("Could not save desktop mode.");
         cc.refresh();
     };
+}
+
+fn windowChromeChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
+    defer cc.refresh();
+    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "workspace_window_chrome", on) catch {
+        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
+        return;
+    };
+    cc.desktop.message = "";
+    cc.server.config.compositor.workspace_window_chrome = on;
+    @import("../../config_runtime/workspace_controls.zig").refreshWindowChrome(cc.server);
 }
 
 const gaps = [_]u32{ 0, 4, 8, 12, 16, 24, 32 };

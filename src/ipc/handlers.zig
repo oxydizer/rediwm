@@ -261,8 +261,8 @@ pub fn handleAction(
         },
         .set_zoom => |args| {
             if (!server.input.canZoom()) return .{ .err = "Busy" };
-            for (@import("../camera.zig").zoom_levels, 0..) |percent, index| {
-                if (@min(percent, 100) == args.percent) {
+            for (@import("../camera.zig").desktop_steps.items(), 0..) |percent, index| {
+                if (percent == args.percent) {
                     server.world.setZoom(index, server.input.cursor.x, server.input.cursor.y);
                     return .{ .ok = .handled };
                 }

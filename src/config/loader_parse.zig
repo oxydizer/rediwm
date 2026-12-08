@@ -40,6 +40,8 @@ const Config = loader.Config;
 const input_device = @import("input_device.zig");
 
 const ParseState = struct {
+    seen_canvas_grid: bool = false,
+    seen_zoom_min: bool = false,
     seen_keybinds: bool = false,
     seen_frame_radius: bool = false,
     autostart_list: std.ArrayListUnmanaged([]const u8) = .empty,
@@ -97,9 +99,13 @@ const ParseState = struct {
                 fail(path, line_no, "invalid input_device field '{s}': {s}", .{ key, @errorName(err) });
                 return error.InvalidConfig;
             },
-            .compositor => applyCompositorKey(&cfg.compositor, cfg.arena.allocator(), key, value) catch |err| {
-                fail(path, line_no, "invalid compositor field '{s}': {s}", .{ key, @errorName(err) });
-                return error.InvalidConfig;
+            .compositor => {
+                applyCompositorKey(&cfg.compositor, cfg.arena.allocator(), key, value) catch |err| {
+                    fail(path, line_no, "invalid compositor field '{s}': {s}", .{ key, @errorName(err) });
+                    return error.InvalidConfig;
+                };
+                if (std.mem.eql(u8, key, "camera_zoom_min")) state.seen_zoom_min = true;
+                if (std.mem.eql(u8, key, "canvas_columns") or std.mem.eql(u8, key, "canvas_rows")) state.seen_canvas_grid = true;
             },
             .region => {
                 const known = applyField(&cfg.region, cfg.arena.allocator(), region_rules, key, value) catch return error.InvalidConfig;
@@ -312,6 +318,9 @@ const ParseState = struct {
         cfg.sandbox_allow = state.sandbox_allow_list.items;
         try cfg.effects.validate();
         try rebuildLookup(cfg);
+        if (state.seen_canvas_grid and !state.seen_zoom_min) {
+            cfg.compositor.camera_zoom_min = 1 / @as(f32, @floatFromInt(@max(cfg.compositor.canvas_columns, cfg.compositor.canvas_rows)));
+        }
         finishCompositor(cfg);
         // An explicit [animations.camera_desktop] table wins over the settings value.
         if (std.meta.eql(state.target_flags[@backingInt(anim.Target.camera_desktop)], anim_cfg.TargetFlags{})) {

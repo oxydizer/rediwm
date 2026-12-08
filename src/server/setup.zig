@@ -111,7 +111,7 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     };
     @import("ui").wheel.accel = config_loader.wheelAccel(loaded.input);
     @import("ui").anim.applySettings(loaded.animations);
-    @import("../camera.zig").zoom_levels = loaded.compositor.zoom_percents;
+    @import("../camera.zig").configureZoom(loaded.compositor);
     startup.markConfigReady(@intCast(loaded.autostart.len));
 
     server.* = .{

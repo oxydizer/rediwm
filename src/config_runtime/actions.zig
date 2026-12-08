@@ -5,6 +5,7 @@ const wlr = @import("wlroots");
 const Server = @import("../Server.zig");
 const Output = @import("../Output.zig");
 const Toplevel = @import("../Toplevel.zig");
+const undo = @import("../undo.zig");
 const keybinds = @import("config").keybinds;
 const app_scope = @import("../session/app_scope.zig");
 pub const Action = keybinds.Action;
@@ -103,7 +104,10 @@ pub fn executeAction(server: *Server, action: Action) void {
         .record_screen => @import("../capture/recording.zig").toggle(server),
         .save_layout => |name| saveLayout(server, name),
         .restore_layout => |name| restoreLayout(server, name),
-        .undo => executeUndo(server),
+        .undo => {
+            const restored = executeUndo(server);
+            @import("../osd.zig").show(server, .{ .kind = .undo, .undo_change = restored });
+        },
         .restore_shortcuts => _ = server.input.shortcuts_inhibit.revoke(),
     }
 }
@@ -303,7 +307,7 @@ fn setFocusedZoom(server: *Server, index: usize) void {
     toplevel.setZoomAnimated(index, server.input.cursor.x, server.input.cursor.y);
 }
 
-/// Scroll to the neighbouring desktop of the canvas grid.
+/// Pan one viewport along the requested axis.
 fn panScreen(server: *Server, dx: i32, dy: i32) void {
     if (!server.input.canZoom()) return;
     if (server.input.cursor_mode == .pan) {
@@ -311,14 +315,13 @@ fn panScreen(server: *Server, dx: i32, dy: i32) void {
         server.input.pan_session = null;
     }
     const world = &server.world;
-    const compositor = server.config.compositor;
     const zoom = world.camera.zoom();
     // Queue consecutive presses from the previous destination, not a mid-frame sample.
     const x: f64 = if (world.pan_x.active()) world.pan_x.to else world.camera.offset_x;
     const y: f64 = if (world.pan_y.active()) world.pan_y.to else world.camera.offset_y;
     world.springPan(
-        camera_mod.desktopOffset(x, world.bounds.width, compositor.canvas_columns, zoom, dx),
-        camera_mod.desktopOffset(y, world.bounds.height, compositor.canvas_rows, zoom, dy),
+        x + @as(f64, @floatFromInt(dx)) * world.bounds.width / zoom,
+        y + @as(f64, @floatFromInt(dy)) * world.bounds.height / zoom,
         .camera_desktop,
     );
 }
@@ -617,7 +620,7 @@ fn matchSavedWindow(server: *Server, app_id: []const u8, used: *std.AutoHashMapU
     return null;
 }
 
-fn executeUndo(server: *Server) void {
+fn executeUndo(server: *Server) ?undo.Kind {
     if (server.input.tiling_grab != null) server.input.finishTilingGrab(true);
     const resizing = if (server.input.resize_session) |session| @as(?@import("../layout_undo.zig").Resize, .{
         .id = session.toplevel.id,
@@ -628,7 +631,7 @@ fn executeUndo(server: *Server) void {
     const now_ms = Server.undoNowMs();
     // Commit any in-flight gesture so a late event cannot clobber the restored state.
     if (server.undo.pending) |pending| {
-        const live: @import("../undo.zig").Live = switch (pending.kind) {
+        const live: undo.Live = switch (pending.kind) {
             .move, .resize, .window_zoom => if (pending.window) |w| blk: {
                 if (server.findToplevelById(w.id)) |toplevel| {
                     const geom = toplevel.clientGeometry();
@@ -662,7 +665,7 @@ fn executeUndo(server: *Server) void {
         server.undo.applying = applying;
     }
 
-    const change = server.undo.slot orelse return;
+    const change = server.undo.slot orelse return null;
     server.undo.slot = null;
     defer change.deinit();
 
@@ -672,10 +675,10 @@ fn executeUndo(server: *Server) void {
     defer server.undo.applying = false;
 
     if (change.snapshot) |snapshot| {
-        @import("../layout_undo.zig").apply(server, snapshot);
-        return;
+        return if (@import("../layout_undo.zig").apply(server, snapshot)) change.kind else null;
     }
 
+    var restored: ?undo.Kind = null;
     // 1. Camera
     if (change.camera) |cam| {
         server.world.panning = false;
@@ -689,12 +692,12 @@ fn executeUndo(server: *Server) void {
             };
             server.world.camera.setZoom(server.world.bounds, cam.zoom_index, anchor);
             server.world.camera.focus_zoom = cam.focus_zoom;
-            server.world.camera.zoom_limit = @max(1, server.world.camera.targetZoom());
             server.world.snapCamera();
         }
         server.world.camera.offset_x = cam.offset_x;
         server.world.camera.offset_y = cam.offset_y;
         server.world.applyCamera();
+        restored = change.kind;
     }
 
     // 2. Window
@@ -724,15 +727,20 @@ fn executeUndo(server: *Server) void {
                 if (win.layout == .maximized) toplevel.maximize_restore = win.maximize_restore;
                 if (server.world.panorama.output != null) server.world.focus(toplevel);
             }
+            restored = change.kind;
         }
     }
 
     // 3. Focus
     if (change.focus) |focus_id| {
         if (server.findToplevelById(focus_id)) |toplevel| {
+            const ipc = @import("../ipc/handlers.zig");
+            const previous = ipc.findFocusedToplevel(server);
             server.world.focus(toplevel);
+            if (restored == null and previous != ipc.findFocusedToplevel(server)) restored = .focus;
         }
     }
+    return restored;
 }
 
 const camera_mod = @import("../camera.zig");

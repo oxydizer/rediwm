@@ -189,9 +189,7 @@ pub const App = struct {
     drag_start_scroll_y: f64 = 0,
     drag_start_x: f64 = 0,
     drag_start_scroll_x: f64 = 0,
-    hbar_drag: scrollbar.Drag = .{},
-    hbar_appearance: scrollbar.Appearance = .{},
-    hbar_observed: f64 = 0,
+    scrollbars: std.EnumArray(scrollbar.Axis, app_scroll.BarState) = .initFill(.{}),
     px: f64 = 0,
     py: f64 = 0,
     hover: ?Action = null,
@@ -337,15 +335,20 @@ pub const App = struct {
     // app_layout.zig
     pub const toolbarRect = app_layout.toolbarRect;
     pub const sidebarRect = app_layout.sidebarRect;
+    pub const canvasArea = app_layout.canvasArea;
     pub const canvasRect = app_layout.canvasRect;
     pub const contentWidth = app_layout.contentWidth;
     pub const maxScrollX = app_layout.maxScrollX;
+    pub const maxScrollY = app_layout.maxScrollY;
     pub const pageX = app_layout.pageX;
 
     pub const page_margin: f64 = 20.0;
 
     // app_scroll.zig
-    pub const hbar = app_scroll.hbar;
+    pub const scrollbarGeometry = app_scroll.scrollbarGeometry;
+    pub const scrollbarOffset = app_scroll.scrollbarOffset;
+    pub const seekScrollbar = app_scroll.seekScrollbar;
+    pub const setVerticalScroll = app_scroll.setVerticalScroll;
     pub const stepBar = app_scroll.stepBar;
     pub const barTimeout = app_scroll.barTimeout;
     pub const handleHorizontalScroll = app_scroll.handleHorizontalScroll;

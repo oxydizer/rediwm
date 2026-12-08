@@ -24,7 +24,7 @@ def run():
         process, log = spawn_compositor(
             tmp, scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
             renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
-            config_content=base, env_extra={"DBUS_SESSION_BUS_ADDRESS": ""})
+            config_content=base + "[compositor]\ncamera_zoom_min = 0.20\n", env_extra={"DBUS_SESSION_BUS_ADDRESS": ""})
         clients = []
         handles = []
         try:
@@ -51,7 +51,7 @@ def run():
 
                 def mode(value, reduced="off", enabled=True, extra=""):
                     (tmp / "rediwm-config.toml").write_text(
-                        base + f'[compositor]\nfocus_zoom = "{value}"\n' + extra +
+                        base + f'[compositor]\nfocus_zoom = "{value}"\ncamera_zoom_min = 0.20\n' + extra +
                         f'[animations]\nreduced_motion = "{reduced}"\nenabled = {str(enabled).lower()}\n')
                     ipc.action('reload_config')
                     tick()
@@ -121,13 +121,13 @@ def run():
                 assert camera()["x"] > 0
 
                 # Taskbar activation follows the same eased path, even when
-                # the selected window already has focus but only a sliver is
+                # the selected window already has focus but only half the frame is
                 # visible. Clicking it again after the pan still minimizes.
                 for focused, minimized in ((False, False), (True, False), (False, True)):
                     if not focused:
                         ipc.focus_window(other)
                     reset()
-                    ipc.action('move_window_to', {"id": target, "x": width - 1 if focused else width + 200, "y": 100})
+                    ipc.action('move_window_to', {"id": target, "x": width - zoom(target)["chrome_box"]["width"] // 2 if focused else width + 200, "y": 100})
                     if minimized:
                         ipc.minimize(target)
                     tick()
@@ -153,7 +153,7 @@ def run():
                 ipc.action('set_window_zoom', {"id": target, "percent": 55})
                 ipc.action('move_window_to', {"id": target, "x": 100, "y": 100})
                 ipc.action('move_window_to', {"id": other, "x": 850, "y": 100})
-                ipc.move_cursor(0, 0)
+                ipc.move_cursor(3, 3)
                 ipc.action('set_zoom', {"percent": 55})
                 tick()
                 saved = window(target)
@@ -183,7 +183,7 @@ def run():
                 text = (tmp / "client-0.log").read_text()
                 points = re.findall(r"(?:enter main|motion) ([\d.]+) ([\d.]+)", text)
                 assert any(abs(float(x) - 100) <= 1 and abs(float(y) - 180) <= 1 for x, y in points), text[-1000:]
-                ipc.move_cursor(0, 0)
+                ipc.move_cursor(3, 3)
                 image_path = tmp / "boost.png"
                 ipc.screenshot(path=str(image_path))
                 image = Image.open(image_path).convert("RGB")
@@ -225,43 +225,27 @@ def run():
                 tick()
                 assert camera()["zoom_percent"] == 100
                 switch_to(target)
-                tick(80)
-                live = next(a for a in ipc.action('get_animations') if a["site"] == "camera.zoom")
-                assert 1 < live["value"] < 1 / 0.55 and not live["settled"], live
                 tick()
-                assert camera()["zoom_percent"] == 182
-                assert abs(zoom(target)["effective_zoom"] - 1) < 1e-5
+                assert camera()["zoom_percent"] == 100
+                assert abs(zoom(target)["effective_zoom"] - 0.55) < 1e-5
                 assert window(target)["zoom_percent"] == 55
                 assert not zoom(target)["zoom_boosted"]
 
-                def opacity(wid):
-                    return ipc.request(raw_cmd={"version": 1, "command": 'get_window_rules', "params": {"id": wid}})["live"]["effective_opacity"]
-
-                assert abs(opacity(target) - 1) < 1e-5
-                assert opacity(other) == 0, "windows passed by the camera remain visible"
-                # Place the faded window in a clear part of this output: its
-                # disabled scene must not intercept pointer input.
-                cam = camera()
-                ipc.action('move_window_to', {"id": other, "x": cam["x"] + 5, "y": cam["y"] + 50})
-                hit = ipc.hit_test(35, 135)
-                assert hit.get("window_id") != other, hit
-
-                # Zooming out first returns to 100%, rather than skipping to
-                # 85%; zooming in can return to the window's depth.
+                # Manual zoom from the ceiling uses the next desktop step.
                 ipc.key(125, True)
                 ipc.key(56, True)
                 ipc.action('scroll', {"dx": 0, "dy": 40})
                 ipc.key(56, False)
                 ipc.key(125, False)
                 tick()
-                assert camera()["zoom_percent"] == 100
+                assert camera()["zoom_percent"] == 85
                 ipc.key(125, True)
                 ipc.key(56, True)
                 ipc.action('scroll', {"dx": 0, "dy": -40})
                 ipc.key(56, False)
                 ipc.key(125, False)
                 tick()
-                assert camera()["zoom_percent"] == 182
+                assert camera()["zoom_percent"] == 100
 
                 # A new Settings window must remain reachable from a magnified
                 # camera; it also gives users a way to turn this mode off.
@@ -282,8 +266,8 @@ def run():
                 ipc.focus_window(other)
                 switch_to(target)
                 tick()
-                assert camera()["zoom_percent"] == 400, camera()
-                assert abs(zoom(target)["effective_zoom"] - 1) < 1e-5
+                assert camera()["zoom_percent"] == 100, camera()
+                assert abs(zoom(target)["effective_zoom"] - 0.25) < 1e-5
 
                 # Changing modes while magnified returns to an ordinary camera.
                 mode("boost")
@@ -303,7 +287,8 @@ def run():
                     ipc.focus_window(other)
                     switch_to(target)
                     tick(0)
-                    assert abs(zoom(target)["effective_zoom"] - 1) < 1e-5
+                    expected = 1 if selected_mode == "boost" else window(target)["zoom_percent"] / 100
+                    assert abs(zoom(target)["effective_zoom"] - expected) < 1e-5
                     assert all(a["settled"] for a in ipc.action('get_animations') if a["site"].startswith("camera.") or a["site"].endswith("zoom_boost"))
                 ipc.action('set_anim_time', {"ms": None})
                 print("PASS: Alt+Tab/taskbar eased reveal, boost geometry/pixels/input/lifetime, camera focus, mode changes and reduced motion")

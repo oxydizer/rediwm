@@ -130,13 +130,26 @@ opening or closing push their neighbours aside smoothly.
 
 ## The canvas
 
-The desktop is one big canvas, `canvas_columns` x `canvas_rows` screens (3x3 by
-default). You pan around it and zoom out to see everything. Desktop zoom scales
+Swipe with three fingers on the touchpad to pan in any direction, including
+over windows. **Three-finger Canvas pan** is on by default in Settings → Input.
+It uses **Pan speed** and also works in Canvas zones. A fullscreen window
+pauses three-finger panning and mouse edge scrolling on its display.
+
+Set **Minimum canvas zoom** in Settings → Desktop. At 60%, a 1920×1080 display
+fits a 3200×1800 canvas. Zoom to 100% to work at normal size. Rest the pointer
+on an outer screen edge to pan in that direction. Accent-colored chevrons follow
+the pointer as you pan. At the limit, a striped band in the theme accent fades
+out over 700 ms. With reduced motion, the band stays still until you leave
+the edge. Holding the left mouse button lets you drag or select there. In the Canvas section of Desktop
+settings, **Edge scroll speed** offers Slow, Normal (default), and Fast.
+Desktop zoom scales
 all windows together around the pointer, up to 100%, and doesn't change their
 world positions. Desktop icons and the taskbar stay fixed on screen by default.
 The mini map shows where you are and hides itself after a moment.
 
-The volume/brightness OSD also shows the desktop zoom percentage.
+Zooming the canvas frames the active display with four accent-colored corner
+marks. A ruler above the bottom edge shows the live zoom percentage and marks
+each configured zoom step. Both fade after the zoom settles.
 
 Press **Super+A** to spread the canvas windows into separate live previews on
 the monitor under the pointer. Four windows form a 2×2 grid; five form two
@@ -209,7 +222,7 @@ directional focus and taskbar clicks do to the camera.
 | --- | --- |
 | `boost` (default) | the selected floating window goes to 100% on-screen size, then goes back when you switch away. Saved zoom and position are untouched |
 | `keep` | just pans |
-| `camera` | zooms the desktop to the window's depth and fades windows that would grow past full size. Desktop zoom then steps through window depths |
+| `camera` | zooms toward the window’s native size within the canvas zoom limits |
 
 Reveals ease over 320 ms. Animation speed and reduced motion apply. You can
 override the pan with `[animations.camera_reveal]`.

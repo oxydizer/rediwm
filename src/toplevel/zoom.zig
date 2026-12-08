@@ -103,10 +103,8 @@ pub fn tickZoom(toplevel: *Toplevel, now_ms: i64) bool {
     } else {
         const round_x: i32 = @intFromFloat(@round(nx));
         const round_y: i32 = @intFromFloat(@round(ny));
-        const moved = toplevel.x != round_x or toplevel.y != round_y;
         toplevel.x = round_x;
         toplevel.y = round_y;
-        if (moved) toplevel.server.world.ensureToplevelInBounds(toplevel);
         return true;
     }
 }

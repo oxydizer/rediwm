@@ -83,7 +83,6 @@ pub fn beginPinch(world: *World, lx: f64, ly: f64) void {
     world.pinch_start_zoom = zoom;
     world.pinch_start_index = world.camera.zoom_index;
     world.pinch_start_target = world.camera.targetZoom();
-    world.camera.zoom_limit = @max(world.camera.zoom_limit, world.zoomLimits().hi);
     world.zoom_raw = zoom;
     world.zoom_anchor = .{ .x = lx, .y = ly };
     world.zoom_world = world.camera.toWorld(world.bounds, lx, ly);
@@ -98,9 +97,7 @@ pub fn pinchTo(world: *World, scale: f64) void {
     const now_ms = anim.nowMs();
     const raw = world.pinch_start_zoom * @max(scale, 1e-3);
     world.zoom_raw = raw;
-    const range = world.zoomLimits();
-    const dim = @max(range.hi - range.lo, 0.25);
-    const zoom = @min(world.camera.zoom_limit, camera_mod.rubberBand(raw, range.lo, range.hi, dim));
+    const zoom = camera_mod.clampZoom(raw);
     world.camera.placeZoom(world.bounds, zoom, world.zoom_world, world.zoom_anchor);
     world.vel_z.push(now_ms, @floatCast(world.camera.zoom_value));
     world.applyCamera();
@@ -112,7 +109,7 @@ pub fn endPinch(world: *World, cancelled: bool) void {
     world.pinching = false;
     const now_ms = anim.nowMs();
     const visual = world.camera.zoom_value;
-    const target = if (cancelled) world.pinch_start_target else world.nearestZoom(visual);
+    const target = if (cancelled) world.pinch_start_target else camera_mod.zoomAtIndex(camera_mod.nearestIndex(visual));
     const idx: usize = if (cancelled) world.pinch_start_index else camera_mod.nearestIndex(target);
     world.camera.zoom_index = idx;
     world.camera.focus_zoom = if (target != camera_mod.zoomAtIndex(idx)) target else null;

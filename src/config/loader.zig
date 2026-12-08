@@ -107,9 +107,9 @@ pub const InputConfig = struct {
     accel_p1: [2]f32 = .{ 0.0, 0.0 },
     accel_p2: [2]f32 = .{ 0.15, 1.0 },
     accel_max_speed: f32 = 10.0,
-    // Multiplies camera-pan distance for modifier-drag and middle-drag panning;
-    // 1.0 keeps the canvas glued 1:1 under the cursor (see Input.startPan).
+    // Multiplies camera-pan distance. At 1.0 the canvas follows the pointer or fingers 1:1.
     pan_speed: f32 = 2.0,
+    canvas_three_finger_pan: bool = true,
     // Modifiers that, held while the pointer moves, pan the canvas
     // (`Input.isPanModifierHeld`). Super+Alt+wheel zooms the whole desktop
     // whichever is chosen.
@@ -197,6 +197,7 @@ pub const dock_hover_zoom_max: f32 = 1.5;
 
 pub const CompositorConfig = struct {
     desktop_mode: DesktopMode = .canvas,
+    workspace_window_chrome: bool = true,
     panorama_angle: u32 = 65,
     panorama_width: u32 = 22,
     panorama_peripheral_height: u32 = 40,
@@ -226,7 +227,7 @@ pub const CompositorConfig = struct {
     /// App identities opted into compositor tabs. Only + launches join a group.
     window_tab_apps: []const []const u8 = &.{},
     focus_follows_mouse: bool = false,
-    // Legacy pixel settings remain parseable; canvas dimensions now use screens.
+    // Legacy screen counts supply a zoom floor when camera_zoom_min is absent.
     canvas_columns: u32 = 3,
     canvas_rows: u32 = 3,
     // Super+arrow desktop slide; see `anim.desktopSwitchCurve`.
@@ -240,7 +241,9 @@ pub const CompositorConfig = struct {
     zoom_steps: [max_zoom_steps]f32 = .{ 1.0, 0.85, 0.70, 0.55, 0, 0, 0, 0 },
     zoom_step_count: u8 = 4,
     zoom_percents: []const u8 = &default_zoom_percents,
-    camera_zoom_min: f32 = 0.25,
+    camera_zoom_min: f32 = 0.60,
+    canvas_scroll_grid: bool = true,
+    canvas_edge_scroll_speed: types.CanvasEdgeScrollSpeed = .normal,
     camera_zoom_max: f32 = 1.0,
     /// How explicit window switching brings a small window into focus.
     focus_zoom: types.FocusZoom = .boost,
@@ -338,6 +341,10 @@ pub const CompositorConfig = struct {
     /// Lock before the system sleeps, however sleep was requested; logind
     /// waits until the lock is on screen (`session/power.zig`).
     lock_on_suspend: bool = true,
+
+    pub fn minimumZoomPercent(self: CompositorConfig) u8 {
+        return @intFromFloat(std.math.clamp(@round(self.camera_zoom_min * 100), 1, 100));
+    }
 
     pub fn windowGap(self: CompositorConfig) u32 {
         return self.window_gap orelse if (self.desktop_mode.tiled()) 8 else 0;
