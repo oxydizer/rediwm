@@ -4,7 +4,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
-#define REDIWM_RIBBON_VERTICES 128
+#define REDIWM_RIBBON_VERTICES 256
 struct rediwm_node;
 struct rediwm_tree;
 struct rediwm_ribbon {
