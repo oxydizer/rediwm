@@ -473,11 +473,9 @@ pub fn dialogSelectionMode(self: *App) ?@import("ui").text_selection.Mode {
 
 pub fn pressDialogEditor(self: *App, x: f64, y: f64) void {
     const edit = self.activeEditor() orelse return;
-    const mode = dialogSelectionMode(self) orelse {
-        self.placeCaret(x, self.shift);
-        self.text_dragging = true;
-        return;
-    };
+    // Ordinary single-line fields share word, all and drag selection with
+    // filename and folder fields. Commit-message geometry remains separate.
+    const mode = dialogSelectionMode(self) orelse .standard;
     pressNameEditor(self, edit, x, y, mode);
 }
 
