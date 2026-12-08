@@ -281,11 +281,11 @@ fn pressChip(bar: *Taskbar, toplevel: *Toplevel) void {
     if (Output.fromWlr(bar.wlr_output)) |output| {
         const world = &bar.server.world;
         const focused = @import("../ipc/handlers.zig").findFocusedToplevel(bar.server) == toplevel;
-        if (!toplevel.minimized and focused and world.isWindowVisible(toplevel, output)) {
+        if (!toplevel.minimized and focused and world.isWindowVisible(toplevel, output, .fully_visible)) {
             toplevel.minimize();
         } else {
             if (toplevel.minimized) toplevel.restore() else world.focus(toplevel);
-            world.navigateTo(toplevel, output);
+            world.navigateFromTaskbar(toplevel, output);
         }
     }
 }

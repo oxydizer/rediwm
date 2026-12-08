@@ -26,7 +26,7 @@ pub fn start(self: *Tasks, server: *Server) !void {
         try server.backend.start();
     }
     startup.markBackendReady();
-    if (self.input_pending) server.input.holdCursor() else startup.markInputReady();
+    if (self.input_pending) server.input.setCursorHeld(.startup, true) else startup.markInputReady();
     if (server.greeter_mode) {
         self.complete = true;
         @import("session/greeter_ready.zig").check(server);
@@ -84,7 +84,7 @@ fn tick(self: *Tasks) c_int {
             return 0;
         }
         startup.markInputReady();
-        server.input.releaseCursor();
+        server.input.setCursorHeld(.startup, false);
     } else if (server.startDesktopService(self.step)) {
         self.step += 1;
     } else {

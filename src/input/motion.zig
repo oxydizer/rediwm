@@ -70,6 +70,7 @@ pub fn cursorMotion(
     input.cursor.move(&event.pointer.base, allowed.dx, allowed.dy);
     input.processCursorMotion(event.time_msec);
     input.pointer_constraints.sync();
+    input.server.world.edge_pan.motion(input);
 }
 
 pub fn cursorMotionAbsolute(
@@ -132,6 +133,7 @@ pub fn layoutMotion(input: *Input, device: ?*wlr.InputDevice, x: f64, y: f64, ti
     }
     input.processCursorMotion(time_msec);
     input.pointer_constraints.sync();
+    input.server.world.edge_pan.motion(input);
 }
 
 /// Synthetic absolute motion follows the same pan policy as physical motion.
@@ -162,6 +164,7 @@ pub fn warpCursor(input: *Input, x: f64, y: f64, time_msec: u32) void {
         input.processCursorMotion(time_msec);
         input.seat.pointerNotifyFrame();
         input.pointer_constraints.sync();
+        input.server.world.edge_pan.motion(input);
         return;
     }
     _ = input.cursor.warp(null, x, y);
@@ -516,7 +519,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
                 input.server.world.focus(toplevel);
             }
             const local = toplevel.frameLocal(input.cursor.x, input.cursor.y);
-            const has_control = toplevel.controlAt(hit_chrome.sx, hit_chrome.sy) != null or toplevel.tabAt(hit_chrome.sx, hit_chrome.sy) != .none;
+            const has_control = toplevel.controlAt(hit_chrome.sx, hit_chrome.sy) != null or toplevel.tabAt(hit_chrome.sx, hit_chrome.sy) != .none or toplevel.iconAt(hit_chrome.sx, hit_chrome.sy);
             toplevel.hoverTab(hit_chrome.sx, hit_chrome.sy);
             if (resize.detectResizeEdges(local.x, local.y, toplevel.chrome_width, toplevel.chrome_height, toplevel.titlebarHeight(), chrome.frameBorder(), chrome.frameBorder(), has_control)) |edges| {
                 input.hovered_resize_edges = edges;

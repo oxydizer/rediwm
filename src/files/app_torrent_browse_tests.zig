@@ -273,13 +273,14 @@ test "a magnet fetches its file list first" {
     try std.testing.expectEqualStrings("bundle", browse.crumbLabel(&app, "abc"));
 }
 
-test "New Torrent adds a pasted magnet to the folder shown" {
+test "New Torrent prefills supported clipboard content and adds a magnet on confirmation" {
     var app = try app_tests.testApp();
     defer app.deinit();
     var helper = try FakeHelper.init(&app);
     defer helper.deinit();
     @import("app_torrents.zig").newTorrent(&app);
     try std.testing.expectEqual(@import("app_model.zig").DialogKind.torrent_source, app.dialog.?.kind);
+    try std.testing.expectEqual(@as(?usize, app.edit_revision), app.torrent_prefill_revision);
     if (std.c.getenv("REDIWM_FILES_SHOTS")) |dir| {
         app.w = 760;
         app.h = 420;
@@ -293,17 +294,28 @@ test "New Torrent adds a pasted magnet to the folder shown" {
             _ = c.cairo_surface_write_to_png(surf, name.ptr);
         } else |_| {}
     }
+    app.prefillTorrent("https://example.org/x");
+    try std.testing.expectEqualStrings("", app.dialog.?.edit.text.items);
+    app.prefillTorrent("file:///tmp/a%20bundle.TORRENT\r\n");
+    try std.testing.expectEqualStrings("/tmp/a bundle.TORRENT", app.dialog.?.edit.text.items);
+    try std.testing.expectError(error.NoRequest, helper.request());
+    app.prefillTorrent("magnet:?xt=urn:btih:abc");
+    try std.testing.expectEqualStrings("/tmp/a bundle.TORRENT", app.dialog.?.edit.text.items);
+    app.dialog.?.edit.text.clearRetainingCapacity();
     // Anything else is refused, and the dialog stays.
     try app.dialog.?.edit.text.appendSlice(app.allocator, "https://example.org/x");
     app.confirmTorrent();
     try std.testing.expect(app.dialog != null);
     try std.testing.expectError(error.NoRequest, helper.request());
     app.dialog.?.edit.text.clearRetainingCapacity();
-    try app.dialog.?.edit.text.appendSlice(app.allocator, " magnet:?xt=urn:btih:abc\n");
+    const magnet = "magnet:?dn=bundle&xt=urn:btih:abc";
+    app.prefillTorrent(" " ++ magnet ++ "\n");
+    try std.testing.expectEqualStrings(magnet, app.dialog.?.edit.text.items);
+    try std.testing.expectError(error.NoRequest, helper.request());
     app.confirmTorrent();
     try std.testing.expect(app.dialog == null);
     const added = try helper.expect("add");
     defer added.deinit();
-    try std.testing.expectEqualStrings("magnet:?xt=urn:btih:abc", added.value.object.get("source").?.string);
+    try std.testing.expectEqualStrings(magnet, added.value.object.get("source").?.string);
     try std.testing.expectEqualStrings("/tmp", added.value.object.get("destination").?.string);
 }

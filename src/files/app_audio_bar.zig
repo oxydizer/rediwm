@@ -28,8 +28,11 @@ pub fn visible(self: *App) bool {
 
 pub fn extraHeight(self: *App) i32 {
     if (!visible(self)) return 0;
-    return if (inlineWidth(self) >= 340) 0 else 44;
+    return if (inlineWidth(self) >= inline_min) 0 else 44;
 }
+
+/// Narrower than this, the bar takes its own row below the toolbar.
+const inline_min = 374;
 
 /// Below this width the title and time stack above the slider instead of
 /// sharing its row.
@@ -54,11 +57,11 @@ pub fn rect(self: *App) ?header.Rect {
 }
 
 /// Controls, in hit-test order; the value is the hover-key offset from 920.
-const Id = enum(usize) { play = 0, stop = 1, slider = 2, playlist = 3, previous = 4, next = 5 };
+const Id = enum(usize) { play = 0, stop = 1, slider = 2, playlist = 3, previous = 4, next = 5, repeat = 6 };
 const count = std.enums.values(Id).len;
 
 /// Left to right: Previous, Play, Next, the title, the slider, the time
-/// readout, Stop and Playlist. A narrow bar stacks the title and time
+/// readout, Repeat, Stop and Playlist. A narrow bar stacks the title and time
 /// above the slider.
 const Layout = struct {
     stacked: bool,
@@ -75,7 +78,7 @@ const time_sample = "00:00 / 00:00";
 
 fn arrange(bar: header.Rect) Layout {
     const title_x = bar.x + 112;
-    const end = bar.x + bar.w - 82;
+    const end = bar.x + bar.w - 116;
     if (bar.w < single_row_min) {
         const time_w: f64 = ui.paint.labelWidth(time_sample, @floatCast(ui.cairo.statusSize()));
         const content_w = @max(0, end - title_x);
@@ -98,6 +101,7 @@ fn box(bar: header.Rect, id: Id) header.Rect {
         .play => .{ .x = bar.x + 38, .y = large, .w = 32, .h = 32 },
         .next => .{ .x = bar.x + 74, .y = small, .w = 28, .h = 28 },
         .slider => if (parts.stacked) .{ .x = parts.slider_x, .y = bar.y + bar.h - 21, .w = parts.slider_w, .h = 20 } else .{ .x = parts.slider_x, .y = large, .w = parts.slider_w, .h = 32 },
+        .repeat => .{ .x = bar.x + bar.w - 106, .y = large, .w = 32, .h = 32 },
         .stop => .{ .x = bar.x + bar.w - 72, .y = large, .w = 32, .h = 32 },
         .playlist => .{ .x = bar.x + bar.w - 38, .y = large, .w = 32, .h = 32 },
     };
@@ -114,18 +118,13 @@ fn control(self: *App, id: Id) ?ui.layout.Widget {
     };
 }
 
-/// Previous restarts a track that has played a while, as players do.
-const restart_after_s = 3;
-
-fn elapsedSeconds(self: *App) f64 {
-    return @as(f64, fraction(self)) * @as(f64, @floatFromInt(self.audio_state.length_us)) / 1_000_000;
-}
-
 fn enabled(self: *App, id: Id) bool {
     return switch (id) {
         .slider => self.audio_state.length_us > 0,
-        .next => playlist.neighbour(self, 1) != null,
-        .previous => playlist.neighbour(self, -1) != null or elapsedSeconds(self) >= 0.5,
+        // The player's own CanGoNext/CanGoPrevious (MPRIS): Previous always
+        // goes back a track, like every other controller's.
+        .next => self.audio_state.can_next,
+        .previous => self.audio_state.can_previous,
         else => true,
     };
 }
@@ -198,13 +197,9 @@ pub fn click(self: *App, x: f64, y: f64) bool {
         .play => link.playPause(),
         .stop => link.stopPlayback(),
         .playlist => playlist.toggle(self),
-        .next => playlist.skip(self, 1),
-        .previous => {
-            const elapsed = elapsedSeconds(self);
-            if (elapsed >= restart_after_s or playlist.neighbour(self, -1) == null) {
-                link.seek(-@as(i64, @intFromFloat(elapsed * 1_000_000)));
-            } else playlist.skip(self, -1);
-        },
+        .next => link.next(),
+        .previous => link.previous(),
+        .repeat => link.setLoop(self.audio_state.loop.following()),
         .slider => {
             self.audio_bar.preview = fraction(self);
             self.audio_bar.drag.active = true;
@@ -268,6 +263,7 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
                 .next => .skip_next,
                 .stop => .stop,
                 .playlist => .view_list,
+                .repeat => if (self.audio_state.loop == .track) .repeat_one else .repeat,
                 else => if (playing) .pause else .play,
             },
             .icon_scale = if (id == .play) 0.42 else 0.5,
@@ -276,10 +272,15 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
                 .next => tr("Next"),
                 .stop => tr("Stop"),
                 .playlist => tr("Playlist"),
+                .repeat => switch (self.audio_state.loop) {
+                    .none => tr("Repeat off"),
+                    .playlist => tr("Repeat all"),
+                    .track => tr("Repeat one"),
+                },
                 else => if (playing) tr("Pause") else tr("Play"),
             },
         }, .{
-            .selected = id == .playlist and self.audio_bar.playlist_open,
+            .selected = (id == .playlist and self.audio_bar.playlist_open) or (id == .repeat and self.audio_state.loop != .none),
             .pointer = if (!enabled(self, id)) .disabled else if (hovered == index) .hover else .idle,
         });
     }

@@ -13,7 +13,7 @@ pub fn window(output: *Output) ?*Toplevel {
     if (server.world.panorama.output == output) return null;
     const focused = server.input.seat.keyboard_state.focused_surface orelse return null;
     const top = Toplevel.fromSurface(server, focused) orelse return null;
-    if (!top.in_world or top.minimized or top.tab_hidden or top.currentOutput() != output) return null;
+    if (!top.in_world or top.minimized or top.currentOutput() != output) return null;
     if (top.isFullscreen() or coversOutput(top, output)) return top;
     return null;
 }
@@ -22,7 +22,7 @@ pub fn window(output: *Output) ?*Toplevel {
 /// asked, before the client acks) or a borderless window filling its output.
 pub fn inFront(server: *Server) ?*Toplevel {
     const top = server.world.toplevels.first() orelse return null;
-    if (!top.in_world or top.minimized or top.tab_hidden or !workspaces.visible(top)) return null;
+    if (!top.in_world or top.minimized or !workspaces.visible(top)) return null;
     const keyboard = server.input.seat.keyboard_state.focused_surface orelse return null;
     if (Toplevel.fromSurface(server, keyboard) != top) return null;
     if (top.fullscreen) return top;

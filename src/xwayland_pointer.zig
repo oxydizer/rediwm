@@ -53,7 +53,7 @@ const Target = struct {
         const top = xwayland.server.findToplevelById(target.id) orelse return null;
         if (!top.in_world or top.closing or top.backend_gone or top.backend != .xwayland or
             Xwayland.pointerGroup(top) != target.workspace or !top.frame_tree.node.enabled or
-            !@import("window_tabs.zig").visible(top)) return null;
+            !@import("window_visibility.zig").visible(top)) return null;
         return top.surface();
     }
 };
@@ -170,7 +170,7 @@ fn competing(xwayland: *Xwayland, workspace: u8) bool {
     var iterator = xwayland.server.world.toplevels.iterator(.forward);
     while (iterator.next()) |top| {
         if (Xwayland.pointerGroup(top) != workspace and top.backend == .xwayland and !top.backend_gone and
-            top.in_world and !top.closing and @import("window_tabs.zig").visible(top)) return true;
+            top.in_world and !top.closing and @import("window_visibility.zig").visible(top)) return true;
     }
     return false;
 }

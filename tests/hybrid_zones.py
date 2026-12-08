@@ -215,7 +215,15 @@ def run(tmp):
         ipc.action("scroll", {"dx": -16, "dy": 0, "finger": True})
         ipc.action("scroll", {"dx": 0, "dy": 0, "finger": True})
         wait_for(lambda: s.workspace(1)["zones"]["first"]["pan_x"] > pan_x, "two-finger canvas pan")
-        pan_x = s.workspace(1)["zones"]["first"]["pan_x"]
+        before_swipe = s.workspace(1)["zones"]
+        ipc.action("swipe", {"phase": "begin", "fingers": 3})
+        ipc.action("swipe", {"phase": "update", "dx": -16, "dy": -12})
+        ipc.action("swipe", {"phase": "end"})
+        after_swipe = s.workspace(1)["zones"]
+        assert after_swipe["first"]["pan_x"] > before_swipe["first"]["pan_x"]
+        assert after_swipe["first"]["pan_y"] > before_swipe["first"]["pan_y"]
+        assert after_swipe["second"] == before_swipe["second"]
+        pan_x = after_swipe["first"]["pan_x"]
         # A late map on the panned canvas stays visible and restores to A.
         sidebar = s.launch("zone-notes")
         assert s.window(sidebar)["zone"] == "first"

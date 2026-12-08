@@ -185,7 +185,6 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `allow_tearing` | `false` | lets focused fullscreen clients request async presentation |
 | `late_render` | `false` | start each frame of a stream (dragging, scrolling, animation) as late as the display allows so input made just before a refresh still reaches it: roughly one refresh period less latency for continuous input, none for a single event. Needs a display that reports presentation times (DRM); VRR, tearing and nested sessions keep the normal path, and repeated missed deadlines pause it for a while |
 | `late_render_margin_ms` | `2.0` | 0.5 to 8, the least safety time kept before the refresh; it grows by itself after a miss |
-| `window_tab_apps` | `[]` | app IDs that get tabs |
 | `default_file_manager`, `default_terminal` | `""` | Desktop IDs. When empty, RediWM uses Files and resolves the terminal from `$TERMINAL` or defaults to RediTerm. |
 | `taskbar_position` | `"bottom"` | `top` or `bottom` |
 | `taskbar_auto_hide` | `false` | `true` hides the taskbar until the pointer reaches its edge, and frees its strip for windows; `false` reserves it |
@@ -196,14 +195,15 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `dock_show_trash` | `true` | a Trash icon at the dock's far end that opens the trash in the default file manager |
 | `taskbar_items` | Start and window list left, tray/status items right, Power hidden | ordered `section:item` entries; prefix with `-` to hide an item |
 | `focus_follows_mouse` | `false` | |
-| `canvas_columns`, `canvas_rows` | `3`, `3` | 1 to 10 |
 | `mini_map_enabled` | `true` | also the position bar of a scrolling strip |
 | `mini_map_position` | `"bottom_right"` | `bottom_left`, `bottom_center`, `bottom_right` |
 | `mini_map_hide_ms` | `1500` | 500 to 10000; also how long the strip's position bar stays after it settles |
 | `desktop_icons_fixed` | `true` | |
 | `desktop_switch_ms` | `220` | Super+arrow slide, 100 to 3000 |
 | `zoom_steps` | `[1.0, 0.85, 0.70, 0.55, 0.40]` | |
-| `camera_zoom_min`, `camera_zoom_max` | `0.25`, `1.0` | |
+| `canvas_scroll_grid` | `true` | Show a faint 200 × 200 grid anchored to the Canvas. It fades out after panning stops. |
+| `canvas_edge_scroll_speed` | `"normal"` | Pointer at a Canvas edge: `slow` (1040), `normal` (2080) or `fast` (4160 logical pixels per second). |
+| `camera_zoom_min` | `0.60` | Canvas fit zoom, in steps of 0.01 up to 1.00. Each canvas dimension is the output layout dimension divided by this scale. Older configs with only `canvas_columns` and `canvas_rows` use the reciprocal of the larger screen count, rounded to a whole percent. |
 | `focus_zoom` | `"boost"` | `keep`, `boost`, `camera` |
 | `desktop_mode` | `"canvas"` | `classic` (stacking on a fixed desktop), `canvas` (stacking with pan and zoom), `tiling` (split tiles), or `scrolling` (columns on a strip with per-display `scroll_direction`). Existing configs can still use `workspaces` for `tiling`. |
 | `scroll_column_width` | `0.5` | fraction of the viewport used for a new column, from 0.05 to 1 |
@@ -308,6 +308,17 @@ light. `rediwm-msg outputs` shows `hdr`, `hdr_supported`, `hdr_linear`,
 `hdr_active` (the signal is on), `hdr_refused` and `sdr_white`. Settings
 offers the switch only on displays that take HDR10.
 
+The rediwm-dm login screen sends HDR10 where the account it shows last had
+it: on the same connector, monitor and display mode on which that account's
+desktop session actually committed the signal (an output the driver refused
+HDR on is not included). The desktop then starts on the signal the login
+screen already sends instead of switching it. The login screen still picks
+its display mode from `greeter.toml`, though: when that mode differs from the
+desktop's, it stays SDR and logging in changes the mode as before. For a
+transition without a modeset, give `greeter.toml` the desktop's resolution
+and refresh rate. Accounts whose session hasn't saved this yet use
+`greeter.toml`'s own `hdr` setting.
+
 ## Power and battery
 
 Settings → Power & Battery (Power without a system battery) saves source-specific
@@ -409,6 +420,34 @@ rediwm-msg match-window-rules --app-id foo       # dry run
 
 `tag` comes from the client (xdg-toplevel-tag), so it's metadata, not trusted
 identity.
+
+## Floating windows
+
+In Tiling and Scrolling, a window floats when, in this order (the first
+that applies wins):
+
+1. you floated or tiled that window (Super+V or **Float**/**Tile** in its
+   window menu);
+2. it is a dialog or a fixed-size window;
+3. a `[[window_rules]]` rule sets `floating`;
+4. you chose **Always float this app** or **Always tile this app** for its
+   app (window menu, or `always_float_app` / `always_tile_app`);
+5. its app ID matches a glob in `[compositor] floating_apps`.
+
+```toml
+[compositor]
+floating_apps = ["pavucontrol", "*.Calculator"]
+
+[keybinds]
+"Super+Shift+v" = "always_float_app"   # the default
+"Super+Alt+v" = "forget_app_floating"
+```
+
+Saved app choices are not a list of names. Each app ID is stored as
+HMAC-SHA256 under a random key of yours, in `$XDG_STATE_HOME/rediwm/app_float`
+next to the key in `app_key` (both 0600). Settings never lists them.
+**Forget choice for this app** in a window's menu removes one; deleting
+`app_key` forgets them all.
 
 ## `[ipc]`
 

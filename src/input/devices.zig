@@ -69,10 +69,7 @@ pub fn requestSetCursor(
 ) void {
     const input: *Input = @fieldParentPtr("request_set_cursor", listener);
     if (input.clientMaySetCursor(event.seat_client)) {
-        input.default_cursor_applied = false;
-        if (!input.cursor_held) input.cursor.setSurface(event.surface, event.hotspot_x, event.hotspot_y);
-        input.cursor_source = if (event.surface != null) .surface else .hidden;
-        input.cursor_name = null;
+        input.setClientCursor(event.surface, event.hotspot_x, event.hotspot_y);
     }
 }
 

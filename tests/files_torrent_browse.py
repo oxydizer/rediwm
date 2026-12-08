@@ -2,7 +2,8 @@
 """A torrent file opens as a folder: its files are ghosts with checkboxes,
 ticking downloads, a folder's tick takes everything in it, and a finished
 file is a real one. Real libtorrent over loopback only (see
-files_torrents.py); the shell is headless. Needs the libtorrent module:
+files_torrents.py); the shell is headless. Needs the libtorrent module and
+wl-clipboard:
 
     /usr/bin/python3.12 tests/files_torrent_browse.py
 
@@ -28,6 +29,7 @@ from ipc_client import IPCClient, spawn_compositor, stop_process
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTER, SPACE, HOME, RIGHT, BACKSPACE, ALT, LEFT = 28, 57, 102, 106, 14, 56, 105
+DOWN = 108
 
 
 class Helper:
@@ -149,6 +151,31 @@ def run():
                     return rows[0] if rows else None
 
                 title('Downloads')
+                # A Wayland URI-list offer prefills New Torrent and only opens on Enter.
+                clipboard = subprocess.Popen(['wl-copy', '--foreground', '--type', 'text/uri-list'],
+                                             env=env, stdin=subprocess.PIPE)
+                processes.append(clipboard)
+                clipboard.stdin.write((torrent_path.as_uri() + '\r\n').encode())
+                clipboard.stdin.close()
+
+                def clipboard_ready():
+                    offered = subprocess.run(['wl-paste', '--list-types'], env=env, capture_output=True,
+                                             text=True, timeout=3)
+                    return 'text/uri-list' in offered.stdout.splitlines()
+
+                wait_for(clipboard_ready, 'torrent URI clipboard offer did not arrive')
+                ipc.wait_for('window_geometry_settled', window_id=win['id'])
+                box = ipc.get_window_debug(win['id'])['client_box']
+                ipc.click_at(box['x'] + 50, box['y'] + 62)  # New toolbar menu
+                key(DOWN)
+                key(DOWN)
+                key(ENTER)
+                title('Downloads')
+                key(ENTER)
+                title('bundle')
+                key(LEFT, ALT)
+                title('Downloads')
+                print('PASS: New Torrent prefills the clipboard file URI and waits for confirmation')
                 time.sleep(.6)
                 # Entering the torrent file looks into it; nothing is added.
                 key(HOME)

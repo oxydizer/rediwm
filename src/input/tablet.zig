@@ -211,10 +211,7 @@ fn setCursor(listener: *wl.Listener(*wlr.TabletV2TabletTool.event.SetCursor), ev
     if (tool.route != .client or input.server.locker != null or input.server.polkit_dialog != null) return;
     const focused = (tool.v2 orelse return).focused_surface orelse return;
     if (event.seat_client.client != focused.resource.getClient()) return;
-    input.default_cursor_applied = false;
-    if (!input.cursor_held) input.cursor.setSurface(event.surface, event.hotspot_x, event.hotspot_y);
-    input.cursor_source = if (event.surface != null) .surface else .hidden;
-    input.cursor_name = null;
+    input.setClientCursor(event.surface, event.hotspot_x, event.hotspot_y);
 }
 
 fn handleAxis(listener: *wl.Listener(*wlr.Tablet.event.Axis), event: *wlr.Tablet.event.Axis) void {

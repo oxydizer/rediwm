@@ -155,13 +155,15 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     const icon_lookup = toplevel.server.iconLookup(app_id, geometry.devicePixels(toplevel.chromeMetrics().iconSize(), toplevel.render_scale));
     const icon: ?icon_service.Entry = switch (icon_lookup) {
         .ready => |ready| ready,
-        .pending, .missing => null,
+        .pending => null,
+        // Every server-decorated window shows an icon: it opens the window menu.
+        .missing => fallbackIcon(geometry.devicePixels(toplevel.chromeMetrics().iconSize(), toplevel.render_scale)),
     };
     const hover = toplevel.hover_anim.value(now_ms);
     const chip_alpha = toplevel.chip_alpha.value(now_ms);
-    // Only a grouped window or one with published tabs has a strip. Others skip the 4 KiB scratch, which
+    // Only a window with published tabs has a strip. Others skip the 4 KiB scratch, which
     // ReleaseSafe would fill on every client commit.
-    const tab_storage = if (toplevel.hasTabStrip()) try gpa.create([@import("../window_tabs.zig").max_tabs]@import("../chrome_tabs.zig").Tab) else null;
+    const tab_storage = if (toplevel.hasTabStrip()) try gpa.create([@import("ui").tab_strip.max_tabs]@import("../chrome_tabs.zig").Tab) else null;
     defer if (tab_storage) |storage| gpa.destroy(storage);
     toplevel.chrome_width = width;
     toplevel.chrome_height = height;
@@ -423,4 +425,37 @@ pub fn syncBorders(toplevel: *Toplevel, width: i32, height: i32) void {
     toplevel.frame_fills[1].setSize(edge, body_height);
     toplevel.frame_fills[2].node.setPosition(0, height - edge);
     toplevel.frame_fills[2].setSize(width, edge);
+}
+
+/// A generic application glyph for windows whose app has no icon, drawn
+/// in the title colour. A few sizes and colours are kept (outputs of
+/// different scales); the pixels outlive every titlebar raster.
+const fallback_slots = 4;
+const fallback_max_size = 128;
+var fallback_pixels: [fallback_slots][fallback_max_size * fallback_max_size]u32 = undefined;
+var fallback_keys: [fallback_slots]u64 = @splat(0);
+var fallback_next: usize = 0;
+/// Above the icon service's ids, which count up from 1.
+const fallback_id_bit: u64 = 1 << 63;
+
+fn fallbackIcon(size: i32) ?icon_service.Entry {
+    if (size <= 0 or size > fallback_max_size) return null;
+    const color = theme.global.window_fg;
+    var hasher = std.hash.Wyhash.init(0);
+    hasher.update(std.mem.asBytes(&size));
+    hasher.update(std.mem.asBytes(&color));
+    const key = hasher.final() | fallback_id_bit;
+    const pixel_count: usize = @intCast(size * size);
+    for (fallback_keys, 0..) |slot_key, slot| {
+        if (slot_key == key) return .{ .id = key, .pixels = fallback_pixels[slot][0..pixel_count], .size = size };
+    }
+    const slot = fallback_next;
+    fallback_next = (fallback_next + 1) % fallback_slots;
+    const pixels = fallback_pixels[slot][0..pixel_count];
+    @memset(pixels, 0);
+    var renderer = @import("ui").paint.Renderer.init(pixels, size, size, 1);
+    const side: f32 = @floatFromInt(size);
+    renderer.drawIcon(0, 0, side, side, .{ .id = .generic, .color = color });
+    fallback_keys[slot] = key;
+    return .{ .id = key, .pixels = pixels, .size = size };
 }

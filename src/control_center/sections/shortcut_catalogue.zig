@@ -6,7 +6,7 @@ const keys = config.keybinds;
 fn applicable(action: keys.Action, mode: config.loader.DesktopMode) bool {
     return switch (action) {
         .set_depth, .zoom_in, .zoom_out, .zoom_reset, .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset, .pan_left, .pan_right, .pan_up, .pan_down => !mode.tiled(),
-        .toggle_floating, .toggle_split, .toggle_workspace_tiling, .swap_left, .swap_right, .swap_up, .swap_down, .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down, .consume_left, .consume_right, .cycle_column_width, .workspace, .move_to_workspace, .workspace_next, .workspace_prev => mode.tiled(),
+        .toggle_floating, .toggle_split, .toggle_workspace_tiling, .swap_left, .swap_right, .swap_up, .swap_down, .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down, .consume_left, .consume_right, .cycle_column_width, .always_float_app, .always_tile_app, .forget_app_floating, .workspace, .move_to_workspace, .workspace_next, .workspace_prev => mode.tiled(),
         else => true,
     };
 }
@@ -151,7 +151,7 @@ test "factory layout actions survive unassignment and keep their Canvas order" {
 
 pub fn group(action: keys.Action) usize {
     return switch (action) {
-        .toggle_floating, .toggle_split, .toggle_workspace_tiling, .swap_left, .swap_right, .swap_up, .swap_down, .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down, .consume_left, .consume_right, .cycle_column_width, .toggle_desktop_mode, .close_window, .toggle_fullscreen, .toggle_maximize, .tile_left, .tile_right, .tile_up, .tile_down => 0,
+        .toggle_floating, .toggle_split, .toggle_workspace_tiling, .swap_left, .swap_right, .swap_up, .swap_down, .resize_split_left, .resize_split_right, .resize_split_up, .resize_split_down, .consume_left, .consume_right, .cycle_column_width, .always_float_app, .always_tile_app, .forget_app_floating, .toggle_desktop_mode, .close_window, .toggle_fullscreen, .toggle_maximize, .tile_left, .tile_right, .tile_up, .tile_down => 0,
         .toggle_overview, .toggle_panorama, .set_depth, .zoom_in, .zoom_out, .zoom_reset, .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset, .pan_left, .pan_right, .pan_up, .pan_down, .focus_next, .focus_prev, .focus_left, .focus_right, .focus_up, .focus_down, .save_layout, .restore_layout, .undo => 1,
         .toggle_start_menu, .input_source_next, .input_source_prev => 2,
         .screenshot_region, .screenshot_output, .record_screen => 3,
@@ -166,6 +166,9 @@ pub fn group(action: keys.Action) usize {
 pub fn description(action: keys.Action, buf: []u8) []const u8 {
     return switch (action) {
         .toggle_floating => i18n.tr("Toggle the focused window between floating and automatic tiling."),
+        .always_float_app => i18n.tr("Open the focused window's app floating from now on."),
+        .always_tile_app => i18n.tr("Open the focused window's app tiled from now on."),
+        .forget_app_floating => i18n.tr("Remove the floating choice saved for the focused window's app."),
         .toggle_split => i18n.tr("Rotate the nearest tiled split."),
         .toggle_workspace_tiling => i18n.tr("Toggle automatic tiling for the current workspace."),
         .swap_left => i18n.tr("Swap the focused tile left."),
@@ -244,6 +247,9 @@ pub fn description(action: keys.Action, buf: []u8) []const u8 {
 pub fn title(action: keys.Action, buf: []u8) []const u8 {
     return switch (action) {
         .toggle_floating => i18n.tr("Toggle Floating"),
+        .always_float_app => i18n.tr("Always Float This App"),
+        .always_tile_app => i18n.tr("Always Tile This App"),
+        .forget_app_floating => i18n.tr("Forget App Floating Choice"),
         .toggle_split => i18n.tr("Toggle Split"),
         .toggle_workspace_tiling => i18n.tr("Toggle Workspace Tiling"),
         .swap_left => i18n.tr("Swap Left"),

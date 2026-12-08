@@ -198,8 +198,8 @@ pub fn handleStateRequest(
                 .held_buttons = try held_b.toOwnedSlice(allocator),
                 .held_keys = try held_k.toOwnedSlice(allocator),
                 .cursor_mode = @tagName(server.input.cursor_mode),
-                .cursor_source = @tagName(server.input.cursor_source),
-                .cursor_name = if (server.input.cursor_name) |name| std.mem.span(name) else null,
+                .cursor_source = if (server.input.cursorImageHidden()) "hidden" else @tagName(server.input.cursor_source),
+                .cursor_name = if (server.input.cursorImageHidden()) null else if (server.input.cursor_name) |name| std.mem.span(name) else null,
                 .grabbed_window_id = if (server.input.grabbed_toplevel) |window| window.id else null,
                 .resize_edges = if (server.input.cursor_mode == .resize and server.input.resize_session != null)
                     std.mem.span(server.input.resize_session.?.edges.cursorName())

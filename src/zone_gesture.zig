@@ -4,6 +4,8 @@ const Input = @import("Input.zig");
 const zones = @import("hybrid_zones.zig");
 const Zone = @import("config").workspace_layout.Zone;
 const Self = @This();
+pub const Kind = enum { pinch, swipe, three_finger_swipe };
+
 slot: u8,
 start: Zone,
 x: f64,
@@ -19,16 +21,18 @@ pub fn canvasAt(input: *Input) u8 {
     return if (zone.mode == .canvas) id else 0;
 }
 
-pub fn begin(input: *Input, is_pinch: bool) bool {
+pub fn begin(input: *Input, kind: Kind) bool {
     const slot = canvasAt(input);
     if (slot == 0 or input.server.locker != null or input.active_buttons != 0 or input.cursor_mode != .passthrough or input.seat.pointerHasGrab() or input.server.switcher.active()) return false;
-    const hit = @import("scene_data.zig").hitTest(input.server, input.cursor.x, input.cursor.y);
-    if (hit != .none and hit != .desktop and hit != .chrome) return false;
+    if (kind != .three_finger_swipe) {
+        const hit = @import("scene_data.zig").hitTest(input.server, input.cursor.x, input.cursor.y);
+        if (hit != .none and hit != .desktop and hit != .chrome) return false;
+    }
     const workspaces = &input.server.world.workspaces;
     const zone_view = zones.view(workspaces.slots[slot - 1].output orelse return false, slot) orelse return false;
     const point = zone_view.source(input.cursor.x, input.cursor.y);
     input.zone_gesture = .{ .slot = slot, .start = zones.settings(workspaces, slot).?, .x = point.x, .y = point.y };
-    input.gesture = if (is_pinch) .compositor_pinch else .compositor_swipe;
+    input.gesture = if (kind == .pinch) .compositor_pinch else .compositor_swipe;
     return true;
 }
 
@@ -36,7 +40,7 @@ pub fn begin(input: *Input, is_pinch: bool) bool {
 /// sequence on the starting Canvas just like a compositor swipe.
 pub fn fingerAxis(input: *Input, hit: @import("scene_data.zig").Hit, dx: f64, dy: f64) bool {
     if (!input.finger_pan or input.zone_gesture == null) {
-        if ((dx == 0 and dy == 0) or (hit != .none and hit != .desktop) or input.gesture != .none or !begin(input, false)) return false;
+        if ((dx == 0 and dy == 0) or (hit != .none and hit != .desktop) or input.gesture != .none or !begin(input, .swipe)) return false;
         input.finger_pan = true;
     }
     if (dx == 0 and dy == 0) {

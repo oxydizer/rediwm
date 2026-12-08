@@ -49,14 +49,20 @@ pub fn processButton(
     state: wl.Pointer.ButtonState,
     time_msec: u32,
 ) void {
+    if (button == btn_left) input.server.world.edge_pan.left_held = state == .pressed;
+    if (state == .pressed) input.server.world.edge_pan.stop();
     if (state == .pressed) input.start_key = null;
     @import("../startup.zig").markFirstInput();
     if (input.server.idle) |idle| {
         if (idle.interceptWakeButton(button, state)) return;
         idle.notifyActivity(.pointer);
     }
-    if (state == .released and input.volume_buttons != 0 and @import("../volume_popup.zig").routeButton(input, button, state)) return;
     const map_bit: u32 = if (button >= 272 and button < 304) @as(u32, 1) << @as(u5, @intCast(button - 272)) else 0;
+    // Keep popup-owned buttons until release, even after popup closure.
+    if (input.volume_buttons & map_bit != 0) {
+        if (state == .pressed) return;
+        if (@import("../volume_popup.zig").routeButton(input, button, state)) return;
+    }
     if (state == .pressed) input.server.world.panorama.holdLook();
     if (state == .released and input.mini_map_buttons & map_bit != 0) {
         input.mini_map_buttons &= ~map_bit;
@@ -525,7 +531,7 @@ pub fn processClientButton(
             input.server.world.focus(res.toplevel);
             if (button == btn_left) {
                 const local = res.toplevel.frameLocal(input.cursor.x, input.cursor.y);
-                const has_control = res.toplevel.controlAt(res.sx, res.sy) != null or res.toplevel.tabAt(res.sx, res.sy) != .none;
+                const has_control = res.toplevel.controlAt(res.sx, res.sy) != null or res.toplevel.tabAt(res.sx, res.sy) != .none or res.toplevel.iconAt(res.sx, res.sy);
                 if (resize.detectResizeEdges(local.x, local.y, res.toplevel.chrome_width, res.toplevel.chrome_height, res.toplevel.titlebarHeight(), chrome.frameBorder(), chrome.frameBorder(), has_control)) |edges| {
                     input.startResize(res.toplevel, edges.toWlr(), device, button);
                     return;

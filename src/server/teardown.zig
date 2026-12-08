@@ -62,6 +62,7 @@ pub fn deinit(server: *Server) void {
     }
     server.stopWallpaperLoad();
     server.forgetWallpaperSource();
+    @import("../session/login_hdr.zig").deinit(server);
     if (server.login_appearance_dir) |dir| @import("../main.zig").gpa.free(dir);
     server.login_appearance_dir = null;
     @import("../control_center/folder_picker.zig").cancel();
@@ -89,7 +90,6 @@ pub fn deinit(server: *Server) void {
     if (!server.greeter_mode) server.set_gamma.link.remove();
     while (server.pending_launches.pop()) |pending| pending.destroy();
     server.pending_launches.deinit(@import("../main.zig").gpa);
-    server.window_tabs.deinit();
     @import("../extra_protocols.zig").rediwm_protocols_destroy(server.extra_protocols);
     server.extra_protocols = null;
     if (server.fifo) |fifo| {

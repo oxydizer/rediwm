@@ -487,7 +487,7 @@ pub fn updatePopups(self: *Self) void {
             var x: f64 = @floatFromInt(sx);
             var y: f64 = @floatFromInt(sy);
             if (Toplevel.fromSurface(self.server, surface)) |top| {
-                if (!top.in_world or !top.frame_tree.node.enabled or !@import("../window_tabs.zig").visible(top) or top.backend != .xdg) break :visible false;
+                if (!top.in_world or !top.frame_tree.node.enabled or !@import("../window_visibility.zig").visible(top) or top.backend != .xdg) break :visible false;
                 home = @import("../workspaces.zig").outputFor(top);
                 zone = @import("../hybrid_zones.zig").forWindow(top);
                 scale = top.worldScale();

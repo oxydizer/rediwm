@@ -157,6 +157,19 @@ pub const Client = struct {
         return &self.registry;
     }
 
+    /// Explicit selection is local policy, not a D-Bus operation.
+    /// Reject a disappeared or no longer controllable owner.
+    pub fn selectPlayer(self: *Client, token: ?u64) !void {
+        if (!self.ready()) return error.NotReady;
+        if (token) |value| {
+            const entry = self.registry.find(value) orelse return error.StaleOwner;
+            if (!entry.state.can_control or entry.state.playback == .unknown) return error.NotSupported;
+        }
+        if (self.registry.selected == token) return;
+        self.registry.selected = token;
+        self.changed();
+    }
+
     pub const Command = union(enum) {
         playback: @import("selection.zig").Action,
         seek: i64,
@@ -1005,6 +1018,7 @@ pub const Client = struct {
         if (!std.mem.eql(u8, message.headers.sender orelse "", entry.destination())) return;
         const state = protocol.getAllSnapshot(message, request.token) catch return;
         if (self.registry.updateSnapshot(request.token, request.revision, state.player, state.snapshot)) {
+            entry.position_sample_ms = if (state.snapshot.position_us != null) nowMs() else null;
             entry.snapshot_retry.reset();
             self.changed();
         }
@@ -1034,12 +1048,12 @@ pub const Client = struct {
         for (self.registry.entries[0..self.registry.count]) |*entry| {
             if (!std.mem.eql(u8, sender, entry.destination())) continue;
             const token = entry.state.token;
-            const changed_position = entry.snapshot.position_us != position;
-            if (!changed_position and !self.snapshotInFlight(token)) continue;
             var snapshot = entry.snapshot;
             snapshot.position_us = position;
-            if (self.registry.updateSnapshot(token, entry.revision, entry.state, snapshot) and changed_position)
+            if (self.registry.updateSnapshot(token, entry.revision, entry.state, snapshot)) {
+                entry.position_sample_ms = nowMs();
                 changed_any = true;
+            }
         }
         if (changed_any) self.changed();
     }
@@ -1060,10 +1074,18 @@ pub const Client = struct {
             const update = try protocol.propertiesChangedSnapshot(message, entry.state, entry.snapshot);
             if (!update.observed) continue;
             const state_changed = !std.meta.eql(entry.state, update.player) or !std.meta.eql(entry.snapshot, update.snapshot);
-            if (state_changed or self.snapshotInFlight(token)) {
-                if (self.registry.updateSnapshot(token, entry.revision, update.player, update.snapshot) and state_changed) changed_any = true;
+            const clock_changed = entry.state.playback != update.player.playback or entry.snapshot.rate != update.snapshot.rate;
+            if (state_changed or update.position_observed or self.snapshotInFlight(token)) {
+                if (self.registry.updateSnapshot(token, entry.revision, update.player, update.snapshot)) {
+                    if (entry.snapshot.position_us == null or (clock_changed and !update.position_observed)) {
+                        entry.position_sample_ms = null;
+                    } else if (update.position_observed) {
+                        entry.position_sample_ms = nowMs();
+                    }
+                    changed_any = changed_any or state_changed or update.position_observed;
+                }
             }
-            if (update.needs_refresh) self.requestSnapshot(token) catch |err| log.warn("MPRIS refresh failed: {}", .{err});
+            if (update.needs_refresh or (clock_changed and !update.position_observed)) self.requestSnapshot(token) catch |err| log.warn("MPRIS refresh failed: {}", .{err});
         }
         if (changed_any) self.changed();
         self.pump();

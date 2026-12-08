@@ -260,10 +260,12 @@ test "canvas screen counts default to three and reject values outside one to ten
     const a = std.testing.allocator;
     var defaults = try parse(a, "", "mem");
     defer defaults.deinit();
+    try std.testing.expectEqual(@as(u8, 60), defaults.compositor.minimumZoomPercent());
     try std.testing.expectEqual(@as(u32, 3), defaults.compositor.canvas_columns);
     try std.testing.expectEqual(@as(u32, 3), defaults.compositor.canvas_rows);
     var rectangular = try parse(a, "[compositor]\ncanvas_columns = 10\ncanvas_rows = 1\n", "mem");
     defer rectangular.deinit();
+    try std.testing.expectEqual(@as(u8, 10), rectangular.compositor.minimumZoomPercent());
     try std.testing.expectEqual(@as(u32, 10), rectangular.compositor.canvas_columns);
     try std.testing.expectEqual(@as(u32, 1), rectangular.compositor.canvas_rows);
     inline for (.{ "canvas_columns", "canvas_rows" }) |key| {

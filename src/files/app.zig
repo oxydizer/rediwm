@@ -418,6 +418,7 @@ pub const App = struct {
     clipboard_cut: bool = false,
     clipboard_revision: usize = 0,
     paste_requested: bool = false,
+    torrent_prefill_revision: ?usize = null,
     clipboard_offer_files: bool = false,
     paste_folder_requested: ?[]u8 = null,
     paste_search_destination: ?app_search.TargetStamp = null,
@@ -1082,6 +1083,7 @@ pub const App = struct {
     pub const toggleTorrent = app_torrents.toggleTorrent;
     pub const openTorrentDetails = app_torrents.openTorrentDetails;
     pub const torrentSource = app_torrents.torrentSource;
+    pub const prefillTorrent = app_torrents.prefillTorrent;
     pub const confirmTorrent = app_torrents.confirmTorrent;
 
     // app_git_sidebar.zig

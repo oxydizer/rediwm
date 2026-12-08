@@ -19,9 +19,11 @@ typedef void (*rp_ended_fn)(void *user);
 rp_engine *rp_engine_new(rp_ended_fn ended, void *user);
 void rp_engine_free(rp_engine *e);
 
-/* Replaces the current track and starts it. 0 on success; -1 when the file
- * cannot be decoded, -2 when no output device can be opened. */
-int rp_engine_open(rp_engine *e, const char *path);
+/* Replaces the current track, starting it when `start` (paused at its
+ * beginning otherwise). 0 on success; -1 when the file cannot be decoded, and
+ * then the current track is untouched; -2 when no output device can be
+ * opened, and then there is no track. */
+int rp_engine_open(rp_engine *e, const char *path, int start);
 /* Drops the current track and releases the device. */
 void rp_engine_close(rp_engine *e);
 

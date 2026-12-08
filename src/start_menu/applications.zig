@@ -502,6 +502,43 @@ pub const scanAll = applications_scan.scanAll;
 pub const scanAllWithLocale = applications_scan.scanAllWithLocale;
 const collectSources = applications_scan.collectSources;
 
+/// A window's app ID without per-instance parts. Transmission's GTK
+/// application ID carries a numeric per-instance suffix.
+pub fn appIdentity(raw: []const u8) []const u8 {
+    const base = "com.transmissionbt.transmission";
+    if (std.mem.startsWith(u8, raw, base ++ "_")) {
+        var parts = std.mem.splitScalar(u8, raw[base.len + 1 ..], '_');
+        const first = parts.next() orelse return raw;
+        const second = parts.next() orelse return raw;
+        if (first.len == 0 or second.len == 0 or parts.next() != null) return raw;
+        for (first) |char| if (!std.ascii.isDigit(char)) return raw;
+        for (second) |char| if (!std.ascii.isDigit(char)) return raw;
+        return base;
+    }
+    return raw;
+}
+
+/// The desktop entry for a window's app ID: an exact ID match first, then a
+/// unique StartupWMClass. Null when that is ambiguous.
+pub fn entryForAppId(entries: []const AppEntry, raw: []const u8) ?*const AppEntry {
+    const id = appIdentity(raw);
+    for (entries) |*candidate| {
+        const stem = if (std.mem.endsWith(u8, candidate.id, ".desktop")) candidate.id[0 .. candidate.id.len - 8] else candidate.id;
+        if (std.mem.eql(u8, id, candidate.id) or std.mem.eql(u8, id, stem)) return candidate;
+    }
+    if (std.mem.eql(u8, id, "com.transmissionbt.transmission")) {
+        for (entries) |*candidate| if (std.mem.eql(u8, candidate.id, "transmission-gtk.desktop")) return candidate;
+    }
+    var found: ?*const AppEntry = null;
+    for (entries) |*candidate| if (candidate.startup_wm_class) |startup_wm_class| {
+        if (std.mem.eql(u8, startup_wm_class, id)) {
+            if (found != null) return null;
+            found = candidate;
+        }
+    };
+    return found;
+}
+
 test "desktop file parsing and localization" {
     const fixture =
         \\[Desktop Entry]

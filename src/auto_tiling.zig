@@ -7,36 +7,132 @@ const layout = @import("auto_layout.zig");
 const scroll = @import("scroll_layout.zig");
 const scrolling = @import("scroll_tiling.zig");
 const gpa = @import("main.zig").gpa;
+const app_float = @import("app_float.zig");
 
 pub const State = struct {
     workspace: u8,
-    group: u64,
     constraints: @import("resize.zig").SizeConstraints,
     horizontal: i32,
     vertical: i32,
     excluded: bool,
     suspended: bool,
     cover: layout.Cover,
-    hidden: bool,
+};
+
+/// What decides whether a window floats, strongest first: this window's own
+/// choice beats rules for its app, a hand-written rule beats the choice
+/// saved for the app, and that beats the `floating_apps` patterns.
+pub const Floating = struct {
+    /// The welcome chooser stays usable while switching into tiling mode.
+    welcome: bool = false,
+    /// Super+V or the window menu, for this window only.
+    override: ?bool = null,
+    /// Dialogs and size-constrained windows (`auto_float`).
+    dialog: bool = false,
+    /// `[[window_rules]]`.
+    rule: ?bool = null,
+    /// "Always float/tile this app" (`app_float.zig`).
+    saved: ?bool = null,
+
+    pub fn decide(self: Floating, glob: anytype) bool {
+        if (self.welcome) return true;
+        if (self.override) |value| return value;
+        if (self.dialog) return true;
+        if (self.rule) |value| return value;
+        if (self.saved) |value| return value;
+        return glob.matches();
+    }
 };
 
 pub fn isFloating(top: *const Top) bool {
-    // The welcome chooser stays usable while switching into tiling mode.
-    if (top.backend == .shell and top.backend.shell.welcome) return true;
-    if (top.auto_float_override) |value| return value;
-    if (top.auto_float) return true;
-    if (top.live_rules.floating) |value| return value;
-    for (top.server.config.compositor.floating_apps) |pattern| {
-        if (@import("config").window_rules.matchGlob(pattern, top.appId())) return true;
+    const facts: Floating = .{
+        .welcome = top.backend == .shell and top.backend.shell.welcome,
+        .override = top.auto_float_override,
+        .dialog = top.auto_float,
+        .rule = top.live_rules.floating,
+    };
+    if (facts.welcome or facts.override != null or facts.dialog or facts.rule != null) return facts.decide(GlobMatch{ .top = top });
+    var with_saved = facts;
+    with_saved.saved = savedChoice(top);
+    return with_saved.decide(GlobMatch{ .top = top });
+}
+
+const GlobMatch = struct {
+    top: *const Top,
+
+    fn matches(self: GlobMatch) bool {
+        for (self.top.server.config.compositor.floating_apps) |pattern| {
+            if (@import("config").window_rules.matchGlob(pattern, self.top.appId())) return true;
+        }
+        return false;
     }
-    return false;
+};
+
+/// The choice saved for the window's app, cached on the window until the app
+/// ID or the saved choices change: layout passes call this often, and the
+/// lookup hashes the app ID. The cache is the only state written here.
+pub fn savedChoice(top: *const Top) ?bool {
+    const mutable: *Top = @constCast(top);
+    if (mutable.app_float_generation != app_float.generation) {
+        mutable.app_float = app_float.lookup(app_float.contextOf(top.server), top.appId());
+        mutable.app_float_generation = app_float.generation;
+    }
+    return mutable.app_float;
+}
+
+/// Floating can be toggled for this window: on a tiled workspace, and not a
+/// dialog or a fixed-size window, which never tile.
+pub fn canToggleFloating(top: *Top) bool {
+    const spaces = &top.server.world.workspaces;
+    if (!spaces.active or top.workspace_id == 0 or !spaces.tiles(top.workspace_id) or top.minimized) return false;
+    return !floatsBySize(top, top.sizeConstraints()) and !top.currentIdentity().dialog;
+}
+
+/// Floats as the menu shows it: by a rule, or placed by hand.
+pub fn floatsNow(top: *const Top) bool {
+    return isFloating(top) or top.tile != null;
+}
+
+pub const AppAction = enum { always_float, always_tile, forget };
+
+/// Saves (or forgets) the choice for `top`'s app and applies it to the app's
+/// open windows; a window floated or tiled by hand keeps its own choice.
+pub fn applyAppChoice(server: *Server, top: *Top, action: AppAction) void {
+    if (server.locker != null or server.greeter_mode) return;
+    const app_id = top.appId();
+    if (app_id.len == 0) return;
+    const context = app_float.contextOf(server);
+    switch (action) {
+        .always_float, .always_tile => app_float.set(context, app_id, action == .always_float) catch |err| {
+            std.log.scoped(.tiling).warn("could not save the floating choice: {s}", .{@errorName(err)});
+            return;
+        },
+        .forget => if (!(app_float.forget(context, app_id) catch |err| {
+            std.log.scoped(.tiling).warn("could not forget the floating choice: {s}", .{@errorName(err)});
+            return;
+        })) return,
+    }
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |other| observe(other);
+    server.world.workspaces.tiler.schedule(server);
+    // The menu's own name for the app when it has one; the name is shown
+    // only here, to the user who just chose.
+    const snapshot = server.start_menu_catalog.retainSnapshot();
+    defer snapshot.release();
+    const entry = @import("start_menu/applications.zig").entryForAppId(snapshot.entries, app_id);
+    const notice = @import("osd_paint.zig").AppChoice.init(switch (action) {
+        .always_float => .float,
+        .always_tile => .tile,
+        .forget => .forget,
+    }, if (entry) |found| found.name else app_id);
+    const output = top.currentOutput() orelse server.getDefaultOutput() orelse return;
+    @import("osd.zig").showOn(server, output, .{ .kind = .app_choice, .app_choice = notice });
 }
 
 fn state(top: *Top) State {
     const constraints = top.sizeConstraints();
     return .{
         .workspace = top.workspace_id,
-        .group = top.tab_group,
         .constraints = constraints,
         .horizontal = 2 * top.borderWidth(),
         // Fullscreen/maximize decoration suppression must not alter the saved tile.
@@ -44,7 +140,6 @@ fn state(top: *Top) State {
         .excluded = isFloating(top) or top.tile != null or floatsBySize(top, constraints) or top.currentIdentity().dialog,
         .suspended = top.minimized or top.fullscreen or top.maximized,
         .cover = if (top.fullscreen) .fullscreen else if (top.maximized) .maximized else .none,
-        .hidden = top.tab_hidden,
     };
 }
 
@@ -87,48 +182,26 @@ fn floatsBySize(top: *const Top, constraints: @import("resize.zig").SizeConstrai
 pub fn observe(top: *Top) void {
     if (!top.in_world or !top.server.world.workspaces.active) return;
     const next = state(top);
-    if ((next.suspended or next.excluded or next.hidden) and top.server.input.tiling_grab != null and top.server.input.grabbed_toplevel == top)
+    if ((next.suspended or next.excluded) and top.server.input.tiling_grab != null and top.server.input.grabbed_toplevel == top)
         top.server.input.finishTilingGrab(false);
     if (top.auto_seen) |previous| if (std.meta.eql(next, previous)) return;
-    if (top.auto_seen) |previous| {
-        if (previous.group != next.group and previous.workspace == next.workspace and next.workspace != 0) {
-            const old: layout.Key = if (previous.group != 0) .{ .id = previous.group, .group = true } else .{ .id = top.workspace_order };
-            var shared = false;
-            var iterator = top.server.world.toplevels.iterator(.forward);
-            while (iterator.next()) |other| if (other != top and std.meta.eql(key(other), old)) {
-                shared = true;
-                break;
-            };
-            if (!shared) {
-                const manager = &top.server.world.workspaces.tiler;
-                manager.trees[next.workspace - 1].rename(old, key(top));
-                manager.strips[next.workspace - 1].rename(old, key(top));
-            }
-        }
-    }
     top.auto_seen = next;
     top.server.world.workspaces.tiler.schedule(top.server);
 }
 
 pub fn key(top: *Top) layout.Key {
-    return if (top.tab_group != 0) .{ .id = top.tab_group, .group = true } else .{ .id = top.workspace_order };
+    return .{ .id = top.workspace_order };
 }
 
-/// Manual placement opts the whole tab group out until explicitly rejoined.
+/// Manual placement opts the window out until explicitly rejoined.
 pub fn setFloating(top: *Top, floating: bool) void {
     if (!top.server.world.workspaces.active) return;
-    var iterator = top.server.world.toplevels.iterator(.forward);
-    while (iterator.next()) |member| {
-        if (member != top and (top.tab_group == 0 or member.tab_group != top.tab_group)) continue;
-        if (floating and member.auto_target != null and member.workspace_id != 0)
-            member.auto_reinsert = top.server.world.workspaces.tiler.trees[member.workspace_id - 1].placement(key(member));
-        member.auto_float = floating;
-        member.auto_float_override = floating;
-        if (floating) member.clearAutoTile(false);
-        observe(member);
-    }
+    if (floating and top.auto_target != null and top.workspace_id != 0)
+        top.auto_reinsert = top.server.world.workspaces.tiler.trees[top.workspace_id - 1].placement(key(top));
     top.auto_float = floating;
     top.auto_float_override = floating;
+    if (floating) top.clearAutoTile(false);
+    observe(top);
     top.server.world.workspaces.tiler.schedule(top.server);
 }
 
@@ -206,25 +279,20 @@ pub const Manager = struct {
             for (tops.items) |top| {
                 if (top.workspace_id != id) continue;
                 const tile_state = state(top);
-                const k = key(top);
-                const active = server.world.workspaces.tiles(id) and !tile_state.excluded and !tile_state.hidden and
+                const active = server.world.workspaces.tiles(id) and !tile_state.excluded and
                     (if (is_scrolling) !top.minimized else !tile_state.suspended);
                 const cover = if (is_scrolling and active) tile_state.cover else .none;
                 const member = layoutMember(top, tile_state, active, cover);
-                // A group occupies one leaf. Inactive tabs contribute constraints
-                // so selecting a tab cannot shuffle neighbouring tiles.
-                var found = false;
-                for (members.items) |*existing| {
-                    if (!std.meta.eql(existing.key, k)) continue;
-                    mergeMember(existing, member);
-                    found = true;
-                    break;
-                }
-                if (!found and !tile_state.excluded) try members.append(gpa, member);
+                // A launch placeholder hands its order to the window replacing
+                // it while both are mapped: they share one leaf.
+                const existing = for (members.items) |*candidate| {
+                    if (std.meta.eql(candidate.key, member.key)) break candidate;
+                } else null;
+                if (existing) |shared| mergeMember(shared, member) else if (!tile_state.excluded) try members.append(gpa, member);
             }
             for (members.items) |*member| {
-                // Conflicting limits in a tab group have no valid shared tile.
-                // Keep the group floating instead of violating a client's max.
+                // Conflicting size limits have no valid tile. Keep the window
+                // floating instead of violating the client's max.
                 if (member.cover == .none and ((member.max_width > 0 and member.min_width > member.max_width) or
                     (member.max_height > 0 and member.min_height > member.max_height))) member.active = false;
             }
@@ -236,9 +304,9 @@ pub const Manager = struct {
                 const tile_state = state(top);
                 // Used by the sync above, or moot for a window that floats.
                 top.auto_anchor = null;
-                if (is_scrolling and !tile_state.excluded and !top.minimized and !tile_state.hidden) {
+                if (is_scrolling and !tile_state.excluded and !top.minimized) {
                     if (!scrolling.placeWindow(top, animate)) top.clearAutoTile(true);
-                } else if (!tile_state.excluded and !tile_state.suspended and !tile_state.hidden) {
+                } else if (!tile_state.excluded and !tile_state.suspended) {
                     if (tree.rectangle(key(top))) |rect| {
                         top.setAutoTile(.{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height }, animate and @import("workspaces.zig").visible(top));
                     } else top.clearAutoTile(true);
@@ -298,9 +366,19 @@ pub fn execute(server: *Server, target: ?*Top, action: @import("config").keybind
         @import("config_runtime/workspace_controls.zig").layout(server, id, if (server.world.workspaces.tiles(id)) .floating else null);
         return;
     }
+    const app_action: ?AppAction = switch (action) {
+        .always_float_app => .always_float,
+        .always_tile_app => .always_tile,
+        .forget_app_floating => .forget,
+        else => null,
+    };
+    if (app_action) |choice| {
+        if (target) |top| if (top.in_world) applyAppChoice(server, top, choice);
+        return;
+    }
     manager.flushNow(server);
     const top = target orelse return;
-    if (!top.in_world or top.workspace_id == 0 or top.minimized or top.fullscreen or top.maximized or top.tab_hidden) return;
+    if (!top.in_world or top.workspace_id == 0 or top.minimized or top.fullscreen or top.maximized) return;
     if (!@import("workspaces.zig").visible(top)) return;
     var transaction = @import("layout_undo.zig").Transaction.begin(server, &.{top.workspace_id});
     defer transaction.finish();
@@ -394,7 +472,7 @@ pub fn dropAt(top: *Top, lx: f64, ly: f64) ?Drop {
     var distance: f64 = std.math.inf(f64);
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |candidate| {
-        if (candidate.workspace_id != id or candidate.tab_hidden or candidate.minimized or candidate.maximized or candidate.fullscreen or candidate.auto_target == null) continue;
+        if (candidate.workspace_id != id or candidate.minimized or candidate.maximized or candidate.fullscreen or candidate.auto_target == null) continue;
         if (std.meta.eql(key(candidate), key(top))) continue;
         const box = server.world.workspaces.tiler.trees[id - 1].rectangle(key(candidate)) orelse continue;
         const dx = @max(0, @max(@as(f64, @floatFromInt(box.x)) - x, x - @as(f64, @floatFromInt(box.x + box.width))));
@@ -448,7 +526,7 @@ pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
     // Refuse an insertion that would evict any of the target's current tiles.
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |other| {
-        if (other.workspace_id != drop.workspace or other.auto_target == null or other.minimized or other.fullscreen or other.maximized or other.tab_hidden) continue;
+        if (other.workspace_id != drop.workspace or other.auto_target == null or other.minimized or other.fullscreen or other.maximized) continue;
         if (copy.rectangle(key(other)) == null) return null;
     }
     keep = true;
@@ -458,7 +536,7 @@ pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
 /// Whether a manual snap should enter the strip instead of using screen geometry.
 pub fn snapsIntoStrip(top: *Top, workspace: u8) bool {
     return scrolling.scrolling(top.server, workspace) and top.layout() == .floating and
-        top.in_world and !top.minimized and !top.fullscreen and !top.tab_hidden and
+        top.in_world and !top.minimized and !top.fullscreen and
         top.parentWindow() == null and !top.currentIdentity().dialog and
         !(top.backend == .shell and top.backend.shell.welcome);
 }
@@ -467,14 +545,7 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
     const server = top.server;
     const strip = &server.world.workspaces.tiler.strips[workspace - 1];
     if (strip.viewport.width <= 0 or strip.viewport.height <= 0) return null;
-    var member = layoutMember(top, state(top), true, .none);
-    if (top.tab_group != 0) {
-        var iterator = server.world.toplevels.iterator(.forward);
-        while (iterator.next()) |tab| {
-            if (tab != top and tab.tab_group == top.tab_group and tab.workspace_id == top.workspace_id)
-                mergeMember(&member, layoutMember(tab, state(tab), false, .none));
-        }
-    }
+    const member = layoutMember(top, state(top), true, .none);
     if ((member.max_width > 0 and member.min_width > member.max_width) or
         (member.max_height > 0 and member.min_height > member.max_height)) return null;
 
@@ -553,4 +624,30 @@ pub fn commitDrop(top: *Top, drop: Drop, prepared: *PreparedDrop) void {
     }
     if (drop.workspace != top.workspace_id) server.world.workspaces.moveTo(top, drop.workspace);
     server.world.workspaces.tiler.schedule(server);
+}
+
+test "floating precedence: window, dialog, rule, saved choice, patterns" {
+    const Glob = struct {
+        value: bool,
+        fn matches(self: @This()) bool {
+            return self.value;
+        }
+    };
+    const glob: Glob = .{ .value = true };
+    const no_glob: Glob = .{ .value = false };
+    // The window's own choice wins over everything below it.
+    try std.testing.expect(!(Floating{ .override = false, .dialog = true, .rule = true, .saved = true }).decide(glob));
+    try std.testing.expect((Floating{ .override = true, .rule = false, .saved = false }).decide(no_glob));
+    // Dialogs float whatever the rules or the saved choice say.
+    try std.testing.expect((Floating{ .dialog = true, .rule = false, .saved = false }).decide(no_glob));
+    // A rule beats the saved choice.
+    try std.testing.expect(!(Floating{ .rule = false, .saved = true }).decide(glob));
+    try std.testing.expect((Floating{ .rule = true, .saved = false }).decide(no_glob));
+    // A saved choice beats the patterns, both ways.
+    try std.testing.expect((Floating{ .saved = true }).decide(no_glob));
+    try std.testing.expect(!(Floating{ .saved = false }).decide(glob));
+    // Nothing else: the patterns decide.
+    try std.testing.expect((Floating{}).decide(glob));
+    try std.testing.expect(!(Floating{}).decide(no_glob));
+    try std.testing.expect((Floating{ .welcome = true, .override = false }).decide(no_glob));
 }

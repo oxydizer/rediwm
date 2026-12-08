@@ -639,54 +639,6 @@ test "application Activate and Open bodies carry activation platform data" {
     }
 }
 
-/// Explicit + launch: no splash and no generic D-Bus Activate (which may
-/// simply focus an existing window). Prefer the desktop file's new-window
-/// action, otherwise execute its regular command and verify a new map.
-pub fn launchNewWindow(allocator: Allocator, server: *Server, entry: *const AppEntry, token: []const u8) !i32 {
-    const bytes = try Io.Dir.cwd().readFileAlloc(server.io, entry.desktop_file_path, allocator, .limited(512 * 1024));
-    defer allocator.free(bytes);
-    return launchNewWindowBytes(allocator, server, entry, token, bytes);
-}
-
-fn launchNewWindowBytes(allocator: Allocator, server: *Server, entry: *const AppEntry, token: []const u8, bytes: []const u8) !i32 {
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const parsed = applications.parseDesktopFile(a, bytes, applications.Locale.forLanguage(i18n.resolve(server.config.region.language, server.environ))) orelse return error.EntryNoLongerAvailable;
-    if (!applications.checkDesktopVisibility(parsed, server.environ.getPosix("XDG_CURRENT_DESKTOP"))) return error.EntryNoLongerAvailable;
-    var live = entry.*;
-    live.exec = parsed.exec orelse "";
-    live.path = parsed.path;
-    live.terminal = parsed.terminal;
-    var in_action = false;
-    var lines = std.mem.splitScalar(u8, bytes, '\n');
-    while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t\r");
-        if (std.mem.startsWith(u8, line, "[")) in_action = std.mem.eql(u8, line, "[Desktop Action new-window]") or std.mem.eql(u8, line, "[Desktop Action NewWindow]");
-        if (in_action and std.mem.startsWith(u8, line, "Exec=")) {
-            live.exec = line[5..];
-            break;
-        }
-    }
-    if (live.exec.len == 0) return error.EmptyCommand;
-    const snapshot = server.start_menu_catalog.retainSnapshot();
-    defer snapshot.release();
-    const terminal = @import("../config_runtime/default_apps.zig").find(snapshot.entries, server.config.compositor.default_terminal);
-    const argv = try buildLaunchArgvUris(a, &live, server.environ, &.{}, terminal);
-    const themed_argv = try @import("config").terminal_theme.wrap(a, server.io, argv, server.config.theme, server.config.compositor.terminal_opacity);
-    var env_map = try server.environ.createMap(a);
-    defer env_map.deinit();
-    try server.applyChildEnvWithToken(&env_map, token);
-    const cwd: std.process.Child.Cwd = if (live.path) |path| (if (path.len > 0) .{ .path = path } else .inherit) else .inherit;
-    const child = try std.process.spawn(server.io, .{ .argv = themed_argv, .environ_map = &env_map, .cwd = cwd });
-    const pid = child.id orelse return error.SpawnFailed;
-    server.launch_feedback.begin(.{ .pid = pid, .token = token, .desktop_id = entry.id, .startup_wm_class = entry.startup_wm_class });
-    app_scope.place(server, pid, trimDesktopSuffix(entry.id));
-    if (server.services) |services| services.trackChild(pid) catch {};
-    if (server.ipc) |ipc| events.onLaunchStarted(ipc, entry.id, pid, null);
-    return pid;
-}
-
 test "Files desktop %F preserves two Unicode and escaped filename arguments" {
     const allocator = std.testing.allocator;
     const argv = try parseExecUris(allocator, "rediwm-files %F", null, &.{

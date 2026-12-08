@@ -206,9 +206,9 @@ pub const Transaction = struct {
 
 /// Takes the trees out of the snapshot. No saved pointer is ever dereferenced;
 /// absent clients disappear in reflow and new clients keep their insertion order.
-pub fn apply(server: *Server, snapshot: *Snapshot) void {
+pub fn apply(server: *Server, snapshot: *Snapshot) bool {
     const manager = &server.world.workspaces;
-    if (!manager.active or manager.generation != snapshot.generation) return;
+    if (!manager.active or manager.generation != snapshot.generation) return false;
     workspaces.cancelGestures(server);
     for (snapshot.workspaces.items) |*saved| {
         const slot = &manager.slots[saved.id - 1];
@@ -274,30 +274,21 @@ pub fn apply(server: *Server, snapshot: *Snapshot) void {
         }
         top.tile_restore = saved.tile_restore;
     }
-    // Tabs or dialogs opened after capture follow their surviving group/owner.
+    // Dialogs opened after capture follow their surviving owner.
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |top| {
         if (top.parentWindow()) |owner| top.workspace_id = owner.workspace_id;
-        if (top.tab_group == 0) continue;
-        for (snapshot.windows.items) |saved| {
-            const member = find(server, saved) orelse continue;
-            if (member.tab_group == top.tab_group) {
-                top.workspace_id = member.workspace_id;
-                top.auto_float = member.auto_float;
-                top.auto_float_override = member.auto_float_override;
-                break;
-            }
-        }
     }
     manager.tiler.flushNow(server);
     manager.refresh(server);
     if (server.input.open_control_center) |cc| cc.refresh();
     if (snapshot.focus) |id| if (server.findToplevelById(id)) |top| {
-        if (!top.minimized and !top.tab_hidden) {
+        if (!top.minimized) {
             manager.reveal(top);
             server.world.focus(top);
-            return;
+            return true;
         }
     };
     workspaces.focusFallback(server, null);
+    return true;
 }

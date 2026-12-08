@@ -215,7 +215,7 @@ pub fn clicked(owner: ?*anyopaque, index: usize) void {
     if (self.openWindowPicker(index)) return;
     if (self.topAt(index)) |top| {
         const focused = @import("../ipc/handlers.zig").findFocusedToplevel(server) == top;
-        if (!top.minimized and focused and server.world.isWindowVisible(top, output)) {
+        if (!top.minimized and focused and server.world.isWindowVisible(top, output, .mostly_visible)) {
             top.minimize();
         } else {
             if (top.minimized) top.restore() else server.world.focus(top);

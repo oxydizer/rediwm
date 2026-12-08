@@ -9,6 +9,8 @@ const tr = i18n.tr;
 const App = @import("app.zig").App;
 const Transfer = @import("torrents.zig").Transfer;
 const draw = @import("app_draw.zig");
+const clipboard = @import("clipboard.zig");
+const magnet_prefix = "magnet:?";
 
 /// Torrents on or off as a whole: off, there is no sidebar entry, no helper
 /// started, no dialogs, and a torrent file is a plain file.
@@ -75,22 +77,47 @@ pub fn newTorrent(self: *App) void {
     self.startTorrents();
     self.closeDialog();
     self.dialog = .{ .kind = .torrent_source, .title = tr("New Torrent") };
+    self.torrent_prefill_revision = self.edit_revision;
     self.invalidate();
 }
+
+pub fn prefillTorrent(self: *App, bytes: []const u8) void {
+    const dlg = if (self.dialog) |*dialog| dialog else return;
+    if (dlg.kind != .torrent_source or dlg.edit.text.items.len != 0 or self.preedit_editor == &dlg.edit) return;
+    const value = std.mem.trim(u8, bytes, " \t\r\n");
+    const local_path = if (std.mem.startsWith(u8, value, "file://"))
+        clipboard.decodeLocalPath(self.allocator, value) catch return
+    else
+        null;
+    defer if (local_path) |path| self.allocator.free(path);
+    const source = local_path orelse value;
+    const magnet = std.mem.startsWith(u8, source, magnet_prefix) and source.len > magnet_prefix.len and
+        std.mem.indexOfAny(u8, source, " \t\r\n") == null;
+    if (!magnet and !isTorrentPath(source)) return;
+    dlg.edit.insert(self.allocator, source) catch return;
+    dlg.edit.select_all = true;
+    self.edit_revision += 1;
+    self.invalidate();
+}
+
+fn isTorrentPath(value: []const u8) bool {
+    return std.mem.startsWith(u8, value, "/") and std.ascii.endsWithIgnoreCase(value, ".torrent");
+}
+
 pub fn confirmTorrent(self: *App) void {
     const dlg = self.dialog orelse return;
     const value = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
     if (value.len == 0) return;
     if (dlg.kind == .torrent_source) {
         // A torrent file's path opens it as a folder instead.
-        if (value[0] == '/' and std.ascii.endsWithIgnoreCase(value, ".torrent")) {
+        if (isTorrentPath(value)) {
             const path = self.allocator.dupe(u8, value) catch return;
             defer self.allocator.free(path);
             self.closeDialog();
             self.browseTorrent(path);
             return;
         }
-        if (!std.mem.startsWith(u8, value, "magnet:?"))
+        if (!std.mem.startsWith(u8, value, magnet_prefix))
             return self.setStatusNotice(tr("Paste a magnet link (magnet:?…)"), true);
         // It shows up here as a folder that has not materialized yet.
         if (!self.torrents.send(.{ .op = "add", .source = value, .destination = self.history.current }))

@@ -12,6 +12,7 @@ const a = std.heap.c_allocator;
 const main = @import("main.zig");
 const ClipboardSource = main.ClipboardSource;
 const Client = @import("Client.zig");
+const ReceiveKind = enum { files, text, torrent_prefill };
 
 fn releaseSource(clip: *ClipboardSource) void {
     if (clip.staging_lease) |*lease| lease.deinit();
@@ -111,23 +112,31 @@ pub fn publishClipboard(self: *Client) !void {
 pub fn cancelReceive(self: *Client) void {
     if (self.receiving) |*receive| receive.deinit();
     self.receiving = null;
+    self.receiving_torrent_prefill = false;
 }
 
 pub fn receiveClipboard(self: *Client) void {
     const receive = if (self.receiving) |*receiving| receiving else return;
+    const prefill = self.receiving_torrent_prefill;
+    if (prefill and (!self.focused or receive.revision != self.app.edit_revision)) {
+        self.cancelReceive();
+        return;
+    }
     if (app_mod.nowMs() - receive.started > transfer.timeout_ms) {
-        self.app.setStatusNotice(@import("i18n").tr("Clipboard transfer timed out"), true);
+        if (!prefill) self.app.setStatusNotice(@import("i18n").tr("Clipboard transfer timed out"), true);
         self.cancelReceive();
         return;
     }
     const done = receive.read() catch {
-        self.app.setStatusNotice(@import("i18n").tr("Clipboard transfer failed or exceeded 1 MiB"), true);
+        if (!prefill) self.app.setStatusNotice(@import("i18n").tr("Clipboard transfer failed or exceeded 1 MiB"), true);
         self.cancelReceive();
         return;
     };
     if (!done) return;
     defer self.cancelReceive();
-    if (receive.text) {
+    if (prefill) {
+        self.app.prefillTorrent(receive.bytes.items);
+    } else if (receive.text) {
         if (receive.revision == self.app.edit_revision) self.app.pasteText(receive.bytes.items);
     } else {
         if (receive.search_destination) |target| {
@@ -190,13 +199,20 @@ pub fn handleClipboard(self: *Client) !void {
     const requested_folder = self.app.paste_folder_requested;
     const search_destination = self.app.paste_search_destination;
     const bookmark = self.app.paste_bookmark_requested;
-    if (!self.app.paste_requested and !self.app.text_paste_requested and requested_folder == null) return;
+    const prefill = self.focused and self.app.torrent_prefill_revision == self.app.edit_revision;
+    self.app.torrent_prefill_revision = null;
+    if (!self.app.paste_requested and !self.app.text_paste_requested and requested_folder == null and !prefill) return;
     self.app.paste_folder_requested = null;
     self.app.paste_search_destination = null;
     self.app.paste_bookmark_requested = false;
     defer if (requested_folder) |path| self.app.allocator.free(path);
-    const text = self.app.text_paste_requested;
-    const folder = if (text or self.app.paste_requested) null else requested_folder;
+    const kind: ReceiveKind = if (self.app.text_paste_requested)
+        .text
+    else if (self.app.paste_requested or requested_folder != null)
+        .files
+    else
+        .torrent_prefill;
+    const folder = if (kind == .files and !self.app.paste_requested) requested_folder else null;
     self.app.paste_requested = false;
     self.app.text_paste_requested = false;
     self.cancelReceive();
@@ -206,12 +222,29 @@ pub fn handleClipboard(self: *Client) !void {
         }
     }
     if (self.clipboard_source) |clip| {
-        if (text and clip.text) self.app.pasteText(clip.uris);
-        if (!text and !clip.text) self.app.executePasteLocal(folder);
+        switch (kind) {
+            .files => if (!clip.text) self.app.executePasteLocal(folder),
+            .text => if (clip.text) self.app.pasteText(clip.uris),
+            .torrent_prefill => self.app.prefillTorrent(clip.uris),
+        }
         return;
     }
     const offer = self.selection_offer orelse return;
-    const mime: [:0]const u8 = if (text) (if (offer.utf8) "text/plain;charset=utf-8" else if (offer.text) "text/plain" else return) else (if (offer.gnome) "x-special/gnome-copied-files" else if (offer.uri) "text/uri-list" else return);
+    const mime: [:0]const u8 = if (kind == .files)
+        (if (offer.gnome) "x-special/gnome-copied-files" else if (offer.uri) "text/uri-list" else return)
+    else if (offer.utf8)
+        "text/plain;charset=utf-8"
+    else if (offer.text)
+        "text/plain"
+    else if (kind == .torrent_prefill and offer.uri)
+        "text/uri-list"
+    else
+        return;
+    const result = requestReceive(self, offer, mime, kind, folder, bookmark, search_destination);
+    if (kind == .torrent_prefill) result catch {} else try result;
+}
+
+fn requestReceive(self: *Client, offer: *main.Offer, mime: [:0]const u8, kind: ReceiveKind, folder: ?[]const u8, bookmark: bool, search_destination: ?search.TargetStamp) !void {
     var fds: [2]c_int = undefined;
     if (c.pipe2(&fds, c.O_CLOEXEC) != 0) return error.PipeFailed;
     defer _ = c.close(fds[1]);
@@ -220,7 +253,7 @@ pub fn handleClipboard(self: *Client) !void {
     const directory = try a.dupe(u8, folder orelse self.app.history.current);
     self.receiving = .{
         .fd = fds[0],
-        .text = text,
+        .text = kind != .files,
         .revision = self.app.edit_revision,
         .directory = directory,
         .folder_paste = folder != null,
@@ -228,6 +261,7 @@ pub fn handleClipboard(self: *Client) !void {
         .search_destination = if (folder != null) search_destination else null,
         .started = app_mod.nowMs(),
     };
+    self.receiving_torrent_prefill = kind == .torrent_prefill;
     offer.proxy.receive(mime, fds[1]);
     // The main loop flushes this request before polling the receive pipe.
 }

@@ -458,7 +458,7 @@ pub const Manager = struct {
         }
 
         // Optionally draw cursor
-        if (job.include_cursor and !is_isolated) {
+        if (job.include_cursor and !is_isolated and !mgr.server.input.cursorImageHidden()) {
             var out_box: wlr.Box = undefined;
             mgr.server.output_layout.getBox(job.output.wlr_output, &out_box);
             const cur_lx = mgr.server.input.cursor.x - @as(f64, @floatFromInt(out_box.x));

@@ -356,7 +356,7 @@ pub fn paintBackground(renderer: *Renderer, box: Rect, opts: Options, state: Sta
 
     // Directional lighting gives quiet graphite buttons a subtle raised feel.
     // Preserve selected, disabled, primary, ghost, and chrome treatments.
-    if (opts.variant == .secondary and !state.selected and !disabled and !state.focused and !renderer.reliefActive(relief) and box.w > 0 and box.h >= 6) {
+    if (palette.button_edge_shading and opts.variant == .secondary and !state.selected and !disabled and !state.focused and !renderer.reliefActive(relief) and box.w > 0 and box.h >= 6) {
         const inset = @min(sizes.radius, @min(box.w, box.h) / 3);
         const strip_w = box.w - inset * 2;
         if (strip_w > 0) {

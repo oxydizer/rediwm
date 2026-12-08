@@ -20,7 +20,7 @@ fn liveOptional(restore: ?format.Geometry) ?Top.RestoreGeometry {
     return if (restore) |value| liveGeometry(value) else null;
 }
 pub fn nodes(a: std.mem.Allocator, list: *std.ArrayList(format.Node), node: *const layout.Node) !void {
-    try list.append(a, .{ .id = if (node.member) |member| member.key.id else null, .group = if (node.member) |member| member.key.group else false, .axis = @enumFromInt(@intFromEnum(node.axis)), .ratio = node.ratio });
+    try list.append(a, .{ .id = if (node.member) |member| member.key.id else null, .axis = @enumFromInt(@intFromEnum(node.axis)), .ratio = node.ratio });
     if (node.children) |children| {
         try nodes(a, list, children.a);
         try nodes(a, list, children.b);
@@ -30,7 +30,7 @@ pub fn columns(a: std.mem.Allocator, strip: *const @import("scroll_layout.zig").
     const result = try a.alloc(format.Column, strip.columns.items.len);
     for (strip.columns.items, result) |column, *out| {
         const members = try a.alloc(format.ColumnMember, column.cells.items.len);
-        for (column.cells.items, members) |cell, *member| member.* = .{ .id = cell.member.key.id, .group = cell.member.key.group, .weight = cell.weight };
+        for (column.cells.items, members) |cell, *member| member.* = .{ .id = cell.member.key.id, .weight = cell.weight };
         out.* = .{ .width = column.width, .members = members };
     }
     return result;
@@ -65,11 +65,9 @@ pub fn save(server: *Server, path: []const u8, last_hash: ?*?u64) !void {
             .ordinal = ordinal,
             .workspace = top.workspace_id,
             .order = top.workspace_order,
-            .group = top.tab_group,
-            .tab_active = !top.tab_hidden,
             .floating = top.auto_float,
             .floating_override = top.auto_float_override,
-            .reinsert = if (top.auto_reinsert) |at| .{ .anchor = at.anchor.id, .group = at.anchor.group, .axis = @enumFromInt(@intFromEnum(at.axis)), .ratio = at.ratio, .before = at.before } else null,
+            .reinsert = if (top.auto_reinsert) |at| .{ .anchor = at.anchor.id, .axis = @enumFromInt(@intFromEnum(at.axis)), .ratio = at.ratio, .before = at.before } else null,
             .geometry = geometry(top.auto_restore orelse top.tile_restore orelse top.maximize_restore orelse top.fullscreen_restore orelse top.rememberGeometry()),
             .auto_restore = optional(top.auto_restore),
             .maximize_restore = optional(top.maximize_restore),
@@ -271,7 +269,7 @@ pub const Restore = struct {
             for (self.matches, self.parsed.value.windows) |id, window| {
                 if (window.order != focus) continue;
                 const remembered = top.server.findToplevelById(id orelse break) orelse break;
-                return !@import("window_tabs.zig").visible(remembered);
+                return !@import("window_visibility.zig").visible(remembered);
             }
             break;
         }
@@ -282,33 +280,20 @@ pub const Restore = struct {
         for (self.matches, self.parsed.value.windows, 0..) |id, saved, index| if (id == top.id) {
             if (self.finished[index]) return;
             self.finished[index] = true;
-            if (saved.group != 0 and top.tab_group != 0) {
-                for (self.matches, self.parsed.value.windows) |other_id, other_saved| {
-                    if (other_saved.group != saved.group or other_id == null or other_id == top.id) continue;
-                    const other = server.findToplevelById(other_id.?) orelse continue;
-                    if (other.tab_group == 0) continue;
-                    top.tab_group = other.tab_group;
-                    const hidden = if (saved.tab_active) other else top;
-                    hidden.detachInput();
-                    hidden.setActivated(false);
-                    hidden.tab_hidden = true;
-                    break;
-                }
-                @import("window_tabs.zig").refreshVisibility(server);
-            }
             if (saved.minimized) top.minimize();
             self.rebuild(server) catch |err| std.log.warn("workspace restore: {s}", .{@errorName(err)});
-            if (top.tab_hidden or top.minimized) @import("workspaces.zig").focusFallback(server, if (@import("workspaces.zig").visible(top)) top.workspace_id else null);
+            if (top.minimized) @import("workspaces.zig").focusFallback(server, if (@import("workspaces.zig").visible(top)) top.workspace_id else null);
             break;
         };
     }
     pub fn rebuild(self: *Restore, server: *Server) !void {
         for (self.parsed.value.windows, self.matches) |saved, id| {
             const at = saved.reinsert orelse continue;
+            if (at.group) continue;
             const top = server.findToplevelById(id orelse continue) orelse continue;
             if (self.touched[top.workspace_id - 1]) continue;
             for (self.parsed.value.windows, self.matches) |anchor, anchor_id| {
-                if ((if (at.group) anchor.group else anchor.order) != at.anchor) continue;
+                if (anchor.order != at.anchor) continue;
                 const other = server.findToplevelById(anchor_id orelse continue) orelse continue;
                 top.auto_reinsert = .{ .anchor = @import("auto_tiling.zig").key(other), .axis = @enumFromInt(@intFromEnum(at.axis)), .ratio = at.ratio, .before = at.before };
                 break;
@@ -337,10 +322,12 @@ pub const Restore = struct {
         server.world.workspaces.tiler.schedule(server);
         server.world.workspaces.refresh(server);
     }
-    /// The live, tiling window a saved leaf or column member named.
+    /// The live, tiling window a saved leaf or column member named. A tab
+    /// group's leaf from an older version names none.
     fn liveMember(self: *Restore, server: *Server, key: u64, group: bool) ?*Top {
+        if (group) return null;
         for (self.parsed.value.windows, self.matches) |window, id| {
-            if (id == null or (if (group) window.group else window.order) != key) continue;
+            if (id == null or window.order != key) continue;
             const top = server.findToplevelById(id.?) orelse continue;
             if (top.workspace_id != window.workspace or @import("auto_tiling.zig").isFloating(top)) continue;
             return top;

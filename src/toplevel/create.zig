@@ -187,7 +187,7 @@ pub fn handleDelayTimeout(toplevel: *Toplevel) c_int {
         placeholder.delay_timer = null;
     }
     if (!placeholder.matched and !placeholder.cancelled and toplevel.in_world) {
-        toplevel.frame_tree.node.setEnabled(@import("../window_tabs.zig").visible(toplevel));
+        toplevel.frame_tree.node.setEnabled(@import("../window_visibility.zig").visible(toplevel));
         toplevel.server.scheduleFrames();
     }
     return 0;
@@ -367,7 +367,7 @@ pub fn createPlaceholder(
             _ = timer.timerUpdate(@intCast(delay_ms)) catch {};
         }
     } else {
-        toplevel.frame_tree.node.setEnabled(@import("../window_tabs.zig").visible(toplevel));
+        toplevel.frame_tree.node.setEnabled(@import("../window_visibility.zig").visible(toplevel));
     }
 
     toplevel.backend.placeholder.timeout_timer = server.wl_server.getEventLoop().addTimer(

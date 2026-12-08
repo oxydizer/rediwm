@@ -156,6 +156,7 @@ pub const Lock = struct {
             cc.refresh();
         }
         @import("../extra_protocols.zig").rediwm_protocols_revoke(server.extra_protocols);
+        if (server.input.gesture == .compositor_swipe) server.input.handleSwipeEnd(0, true);
         server.world.mini_map.hide();
         if (server.ipc) |ipc| ipc.wait_mgr.failAll("SessionLocked");
         if (server.polkit) |agent| agent.pauseForLock();

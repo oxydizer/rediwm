@@ -173,7 +173,6 @@ last_system_bell_ms: ?i64 = null,
 fifo: ?*@import("fifo.zig").Manager = null,
 commit_timing: ?*@import("commit_timing.zig") = null,
 launch_feedback: @import("launch_feedback.zig") = .{},
-window_tabs: @import("window_tabs.zig") = .{},
 text_input: ?*@import("input/text_input.zig") = null,
 virtual_input: ?*VirtualInput = null,
 compositor: *wlr.Compositor = undefined,
@@ -253,6 +252,14 @@ wallpaper_source: ?[]u8 = null,
 wallpaper_thumb: ?wallpaper_load.Thumb = null,
 /// User-owned public snapshot directory, provisioned by rediwm-dm.
 login_appearance_dir: ?[]u8 = null,
+/// Greeter: the shown account's published HDR outputs, which then decide
+/// over `[[outputs]] hdr` (`output/hdr_login.zig`). Owned by the lock's
+/// `greeter_appearance`; null without one.
+greeter_hdr: ?[]const @import("session/login_appearance.zig").OutputHdr = null,
+/// Desktop session: the HDR list last published to the snapshot
+/// (`session/login_hdr.zig`), and the idle source of a pending write.
+login_hdr_published: ?@import("session/login_appearance.zig").HdrList = null,
+login_hdr_idle: ?*wl.EventSource = null,
 
 ipc: ?*ipc_server.Server = null,
 ipc_socket_path: ?[]const u8 = null,
@@ -278,6 +285,8 @@ security_context_destroy: wl.Listener(void) = .init(handleSecurityContextDestroy
 security_context_commit: wl.Listener(*wlr.SecurityContextManagerV1.event.Commit) = .init(handleSecurityContextCommit),
 notifications: ?*notifications_mod.Manager = null,
 media_lifecycle: ?*@import("media").Lifecycle = null,
+/// Incremented only by event-loop MPRIS notifications; the popup copies on tick.
+media_change_serial: u64 = 1,
 polkit: ?*polkit_mod.Agent = null,
 polkit_dialog: ?*@import("polkit/dialog.zig").Dialog = null,
 tray: ?*@import("tray.zig").Tray = null,
@@ -467,12 +476,21 @@ pub const getSystemd = server_session.getSystemd;
 pub const startDesktopService = server_session.startDesktopService;
 
 const teardown = @import("server/teardown.zig");
+/// Event-loop notification only. Never retain the borrowed registry or
+/// render while the transport is dispatching its callbacks.
+fn mediaChanged(context: ?*anyopaque, _: *const @import("media").Registry) void {
+    const server: *Server = @ptrCast(@alignCast(context.?));
+    if (server.shutting_down) return;
+    server.media_change_serial +%= 1;
+    if (server.input.open_volume) |popup| popup.requestPaint();
+}
+
 /// Optional session media service; never waits for D-Bus authentication.
 pub fn initMedia(server: *Server) void {
     if (server.greeter_mode or server.media_lifecycle != null) return;
     const addresses = server.environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return;
     if (addresses.len == 0) return;
-    server.media_lifecycle = @import("media").Lifecycle.create(@import("main.zig").gpa, server.wl_server.getEventLoop(), addresses, null, null) catch |err| blk: {
+    server.media_lifecycle = @import("media").Lifecycle.create(@import("main.zig").gpa, server.wl_server.getEventLoop(), addresses, server, mediaChanged) catch |err| blk: {
         log.warn("media lifecycle unavailable: {}", .{err});
         break :blk null;
     };
@@ -608,6 +626,7 @@ pub const themeColorArgb = server_wallpaper.themeColorArgb;
 pub const handleCatalogWake = server_wallpaper.handleCatalogWake;
 pub const reloadWallpaper = server_wallpaper.reloadWallpaper;
 pub const saveLoginTheme = server_wallpaper.saveLoginTheme;
+pub const queueLoginHdr = @import("session/login_hdr.zig").queue;
 pub const loadWallpaper = server_wallpaper.loadWallpaper;
 pub const stopWallpaperLoad = server_wallpaper.stopWallpaperLoad;
 pub const forgetWallpaperSource = server_wallpaper.forgetWallpaperSource;
