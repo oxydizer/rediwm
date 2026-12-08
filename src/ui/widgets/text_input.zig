@@ -138,6 +138,21 @@ pub fn selectWordAt(widget: *Widget, pos: usize) void {
     }
 }
 
+/// Apply a shared selection decision without changing the text value.
+pub fn applySelection(widget: *Widget, decision: @import("../text_selection.zig").Decision) void {
+    if (widget.kind != .text_input) return;
+    const before = widget.kind.text_input;
+    switch (decision) {
+        .caret => |caret| setCursor(widget, caret.offset, caret.extend),
+        .select_range => |range| {
+            setCursor(widget, range.start, false);
+            setCursor(widget, range.end, true);
+        },
+    }
+    const after = widget.kind.text_input;
+    if (before.cursor_pos != after.cursor_pos or before.selection_anchor != after.selection_anchor) widget.markDirty();
+}
+
 fn alignBoundary(bytes: []const u8, pos: usize) usize {
     var i = @min(pos, bytes.len);
     while (i > 0 and i < bytes.len and (bytes[i] & 0xc0) == 0x80) : (i -= 1) {}
