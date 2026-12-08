@@ -34,12 +34,23 @@ pub const Menu = struct {
     picker_root: ui.layout.Widget = .{ .kind = .container },
     tray_menu: TrayMenu = .none,
     anchor_x: i32 = 0,
+    /// The rows, fixed when the menu opens.
+    rows: [max_rows]Action = undefined,
+    row_count: usize = 0,
 
     const TrayMenu = union(enum) { none, sources: usize, desktop_mode };
     const padding = 6;
     const row_height = 32;
     const separator = 7;
+    const max_rows = 8;
     const Action = union(enum) {
+        /// This window only, as Super+V.
+        float_window,
+        tile_window,
+        /// A choice saved for the window's app (`auto_tiling.applyAppChoice`).
+        always_float_app,
+        always_tile_app,
+        forget_app,
         close,
         force_close,
         remove,
@@ -48,6 +59,11 @@ pub const Menu = struct {
 
         fn label(action: Action) []const u8 {
             return switch (action) {
+                .float_window => i18n.tr("Float"),
+                .tile_window => i18n.tr("Tile"),
+                .always_float_app => i18n.tr("Always float this app"),
+                .always_tile_app => i18n.tr("Always tile this app"),
+                .forget_app => i18n.tr("Forget choice for this app"),
                 .close => i18n.tr("Close"),
                 .force_close => i18n.tr("Force Close"),
                 .remove => i18n.tr("Remove from dock"),
@@ -63,16 +79,71 @@ pub const Menu = struct {
     };
 
     fn actions(self: *const Menu) []const Action {
-        if (self.tray_menu == .desktop_mode) return &.{ .{ .desktop_mode = .classic }, .{ .desktop_mode = .canvas }, .{ .desktop_mode = .tiling }, .{ .desktop_mode = .scrolling } };
-        if (self.pinned) return if (self.target == null) &.{.unpin} else &.{ .close, .force_close, .unpin };
-        // Only a shortcut can be removed; a running app always stays.
-        if (self.shortcut != null and self.dock != null) return if (self.target == null) &.{.remove} else &.{ .close, .force_close, .remove };
-        return &.{ .close, .force_close };
+        return self.rows[0..self.row_count];
+    }
+
+    fn add(self: *Menu, action: Action) void {
+        if (self.row_count == max_rows) return;
+        self.rows[self.row_count] = action;
+        self.row_count += 1;
+    }
+
+    fn fillRows(self: *Menu) void {
+        self.row_count = 0;
+        if (self.tray_menu == .desktop_mode) {
+            for ([_]DesktopMode{ .classic, .canvas, .tiling, .scrolling }) |mode| self.add(.{ .desktop_mode = mode });
+            return;
+        }
+        if (self.target) |top| self.addFloatingRows(top);
+        if (self.target != null) {
+            self.add(.close);
+            self.add(.force_close);
+        }
+        if (self.pinned) {
+            self.add(.unpin);
+        } else if (self.shortcut != null and self.dock != null) {
+            // Only a shortcut can be removed; a running app always stays.
+            self.add(.remove);
+        }
+    }
+
+    /// Floating rows, where the window's workspace tiles. Dialogs and
+    /// fixed-size windows cannot tile, so they get no Float/Tile row.
+    fn addFloatingRows(self: *Menu, top: *Toplevel) void {
+        const tiling = @import("../auto_tiling.zig");
+        const spaces = &top.server.world.workspaces;
+        if (!spaces.active or top.workspace_id == 0 or !spaces.tiles(top.workspace_id)) return;
+        if (tiling.canToggleFloating(top)) self.add(if (tiling.floatsNow(top)) .tile_window else .float_window);
+        if (top.appId().len == 0 or top.server.greeter_mode) return;
+        const saved = tiling.savedChoice(top);
+        self.add(if (saved orelse false) .always_tile_app else .always_float_app);
+        if (saved != null) self.add(.forget_app);
+    }
+
+    fn hasFloatingRows(self: *const Menu) bool {
+        for (self.actions()) |action| switch (action) {
+            .float_window, .tile_window, .always_float_app, .always_tile_app, .forget_app => return true,
+            else => {},
+        };
+        return false;
     }
 
     pub fn open(self: *Menu, bar: *Taskbar, target: *Toplevel, x: i32) void {
         const output = Output.fromWlr(bar.wlr_output) orelse return;
         self.openOn(output, bar, null, target, null, null, x, 0, &.{}, .none);
+    }
+
+    /// The window menu of a titlebar, under `anchor` (its app icon, in
+    /// layout coordinates); above it when there is no room below.
+    pub fn openWindow(self: *Menu, output: *Output, target: *Toplevel, anchor: wlr.Box) void {
+        self.openOn(output, null, null, target, null, null, anchor.x, 0, &.{}, .none);
+        if (self.node == null) return;
+        const bounds = output.dockAreaBox();
+        var y = anchor.y + anchor.height + 4;
+        if (y + self.box.height > bounds.y + bounds.height) y = anchor.y - self.box.height - 4;
+        self.box.x = std.math.clamp(anchor.x, bounds.x, @max(bounds.x, bounds.x + bounds.width - self.box.width));
+        self.box.y = std.math.clamp(y, bounds.y, @max(bounds.y, bounds.y + bounds.height - self.box.height));
+        self.paint();
     }
 
     pub fn openDesktopMode(self: *Menu, bar: *Taskbar) void {
@@ -138,7 +209,6 @@ pub const Menu = struct {
         if (input.open_calendar) |other| other.output.closeCalendar();
         if (server.tray) |tray| tray.closeMenu();
         const bounds = output.dockAreaBox();
-        const width = @min(if (ids.len > 0) @as(i32, 360) else if (tray_menu == .sources) @as(i32, 280) else 216, bounds.width);
         self.node = server.overlay_tree.createSceneBuffer(null) catch return;
         if (ids.len > 0) self.window_ids = gpa.dupe(u64, ids) catch {
             self.close();
@@ -154,6 +224,9 @@ pub const Menu = struct {
             @memcpy(self.pin_bytes[0..self.pin_len], id[0..self.pin_len]);
             self.pinned = true;
         }
+        self.fillRows();
+        const natural_width: i32 = if (ids.len > 0) 360 else if (tray_menu == .sources) 280 else if (self.hasFloatingRows()) 248 else 216;
+        const width = @min(natural_width, bounds.width);
         const available_height = if (dock) |owner| switch (owner.position) {
             .top => bounds.y + bounds.height - owner.box.y - owner.box.height - 4,
             .bottom => owner.box.y - bounds.y - 4,
@@ -346,6 +419,10 @@ pub const Menu = struct {
         // Shell windows can destroy themselves synchronously when closed.
         self.close();
         switch (action) {
+            .float_window, .tile_window => if (target) |window| @import("../auto_tiling.zig").execute(server, window, .toggle_floating),
+            .always_float_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .always_float),
+            .always_tile_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .always_tile),
+            .forget_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .forget),
             .close => if (target) |window| window.sendClose(),
             .force_close => if (target) |window| window.forceClose(),
             .remove => if (dock) |owner| if (shortcut) |entry| owner.removeShortcut(entry),

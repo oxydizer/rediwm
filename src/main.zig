@@ -114,6 +114,7 @@ fn start(init: std.process.Init) !bool {
     defer @import("desktop/watcher.zig").deinitIcons();
     defer @import("icon_cache.zig").deinit();
     defer @import("chrome_plate.zig").deinit();
+    defer @import("app_key.zig").deinit();
     defer server.deinit();
     server.initMedia();
 

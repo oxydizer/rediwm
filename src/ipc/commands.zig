@@ -59,8 +59,8 @@ pub const specs = [_]CommandSpec{
     .{
         .id = .tiling_action,
         .kind = .action,
-        .description = "Toggle floating/workspace tiling, rotate, swap or resize an automatic split",
-        .params_schema = "{\"action\": \"toggle_floating\" | \"toggle_workspace_tiling\" | \"toggle_split\" | \"swap_left\" | \"swap_right\" | \"swap_up\" | \"swap_down\" | \"resize_split_left\" | \"resize_split_right\" | \"resize_split_up\" | \"resize_split_down\" | \"consume_left\" | \"consume_right\" | \"cycle_column_width\", \"id\"?: number}",
+        .description = "Toggle floating/workspace tiling, rotate, swap or resize an automatic split, or save a floating choice for the window's app",
+        .params_schema = "{\"action\": \"toggle_floating\" | \"toggle_workspace_tiling\" | \"toggle_split\" | \"swap_left\" | \"swap_right\" | \"swap_up\" | \"swap_down\" | \"resize_split_left\" | \"resize_split_right\" | \"resize_split_up\" | \"resize_split_down\" | \"consume_left\" | \"consume_right\" | \"cycle_column_width\" | \"always_float_app\" | \"always_tile_app\" | \"forget_app_floating\", \"id\"?: number}",
         .description_order = 100,
     },
     .{

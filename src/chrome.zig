@@ -266,6 +266,13 @@ fn iconEql(first: ?icon_service.Entry, second: ?icon_service.Entry) bool {
 
 pub const Rect = window_chrome.Rect;
 
+/// The app icon in a titlebar without tabs, in frame coordinates: drawn
+/// there, and clicked there to open the window menu.
+pub fn iconRect(inset_left: i32, sizes: Metrics) Rect {
+    const side = sizes.iconSize();
+    return .{ .x = inset_left + sizes.titleInset(), .y = @divTrunc(sizes.titlebarHeight() - side, 2), .w = side, .h = side };
+}
+
 /// Where a control sits on the hover chip's glide axis.
 pub fn controlSlot(kind: ControlKind) f32 {
     return switch (kind) {
@@ -472,8 +479,9 @@ pub const ChromeBuffer = struct {
         const control_top = @as(f32, @floatFromInt(min_btn.y)) - 1 / scale;
         const control_bottom = @as(f32, @floatFromInt(min_btn.y + min_btn.h)) + 1 / scale;
         const diag = std.math.sqrt1_2;
-        const icon_left: f32 = @floatFromInt(frame.state.inset_left + sizes.titleInset());
-        const icon_top: f32 = @floatFromInt(@divTrunc(sizes.titlebarHeight() - sizes.iconSize(), 2));
+        const icon_rect = iconRect(frame.state.inset_left, sizes);
+        const icon_left: f32 = @floatFromInt(icon_rect.x);
+        const icon_top: f32 = @floatFromInt(icon_rect.y);
         const base = Color.chrome();
         const title_plate = plate.polygon(frame.logical_width, frame.state);
         const plate_mask = if (title_plate) |polygon| try plate.mask(polygon, frame.logical_width, frame.state, @intCast(frame.height)) else null;

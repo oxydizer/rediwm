@@ -7,6 +7,7 @@ const layout = @import("auto_layout.zig");
 const scroll = @import("scroll_layout.zig");
 const scrolling = @import("scroll_tiling.zig");
 const gpa = @import("main.zig").gpa;
+const app_float = @import("app_float.zig");
 
 pub const State = struct {
     workspace: u8,
@@ -18,16 +19,114 @@ pub const State = struct {
     cover: layout.Cover,
 };
 
-pub fn isFloating(top: *const Top) bool {
-    // The welcome chooser stays usable while switching into tiling mode.
-    if (top.backend == .shell and top.backend.shell.welcome) return true;
-    if (top.auto_float_override) |value| return value;
-    if (top.auto_float) return true;
-    if (top.live_rules.floating) |value| return value;
-    for (top.server.config.compositor.floating_apps) |pattern| {
-        if (@import("config").window_rules.matchGlob(pattern, top.appId())) return true;
+/// What decides whether a window floats, strongest first: this window's own
+/// choice beats rules for its app, a hand-written rule beats the choice
+/// saved for the app, and that beats the `floating_apps` patterns.
+pub const Floating = struct {
+    /// The welcome chooser stays usable while switching into tiling mode.
+    welcome: bool = false,
+    /// Super+V or the window menu, for this window only.
+    override: ?bool = null,
+    /// Dialogs and size-constrained windows (`auto_float`).
+    dialog: bool = false,
+    /// `[[window_rules]]`.
+    rule: ?bool = null,
+    /// "Always float/tile this app" (`app_float.zig`).
+    saved: ?bool = null,
+
+    pub fn decide(self: Floating, glob: anytype) bool {
+        if (self.welcome) return true;
+        if (self.override) |value| return value;
+        if (self.dialog) return true;
+        if (self.rule) |value| return value;
+        if (self.saved) |value| return value;
+        return glob.matches();
     }
-    return false;
+};
+
+pub fn isFloating(top: *const Top) bool {
+    const facts: Floating = .{
+        .welcome = top.backend == .shell and top.backend.shell.welcome,
+        .override = top.auto_float_override,
+        .dialog = top.auto_float,
+        .rule = top.live_rules.floating,
+    };
+    if (facts.welcome or facts.override != null or facts.dialog or facts.rule != null) return facts.decide(GlobMatch{ .top = top });
+    var with_saved = facts;
+    with_saved.saved = savedChoice(top);
+    return with_saved.decide(GlobMatch{ .top = top });
+}
+
+const GlobMatch = struct {
+    top: *const Top,
+
+    fn matches(self: GlobMatch) bool {
+        for (self.top.server.config.compositor.floating_apps) |pattern| {
+            if (@import("config").window_rules.matchGlob(pattern, self.top.appId())) return true;
+        }
+        return false;
+    }
+};
+
+/// The choice saved for the window's app, cached on the window until the app
+/// ID or the saved choices change: layout passes call this often, and the
+/// lookup hashes the app ID. The cache is the only state written here.
+pub fn savedChoice(top: *const Top) ?bool {
+    const mutable: *Top = @constCast(top);
+    if (mutable.app_float_generation != app_float.generation) {
+        mutable.app_float = app_float.lookup(app_float.contextOf(top.server), top.appId());
+        mutable.app_float_generation = app_float.generation;
+    }
+    return mutable.app_float;
+}
+
+/// Floating can be toggled for this window: on a tiled workspace, and not a
+/// dialog or a fixed-size window, which never tile.
+pub fn canToggleFloating(top: *Top) bool {
+    const spaces = &top.server.world.workspaces;
+    if (!spaces.active or top.workspace_id == 0 or !spaces.tiles(top.workspace_id) or top.minimized) return false;
+    return !floatsBySize(top, top.sizeConstraints()) and !top.currentIdentity().dialog;
+}
+
+/// Floats as the menu shows it: by a rule, or placed by hand.
+pub fn floatsNow(top: *const Top) bool {
+    return isFloating(top) or top.tile != null;
+}
+
+pub const AppAction = enum { always_float, always_tile, forget };
+
+/// Saves (or forgets) the choice for `top`'s app and applies it to the app's
+/// open windows; a window floated or tiled by hand keeps its own choice.
+pub fn applyAppChoice(server: *Server, top: *Top, action: AppAction) void {
+    if (server.locker != null or server.greeter_mode) return;
+    const app_id = top.appId();
+    if (app_id.len == 0) return;
+    const context = app_float.contextOf(server);
+    switch (action) {
+        .always_float, .always_tile => app_float.set(context, app_id, action == .always_float) catch |err| {
+            std.log.scoped(.tiling).warn("could not save the floating choice: {s}", .{@errorName(err)});
+            return;
+        },
+        .forget => if (!(app_float.forget(context, app_id) catch |err| {
+            std.log.scoped(.tiling).warn("could not forget the floating choice: {s}", .{@errorName(err)});
+            return;
+        })) return,
+    }
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |other| observe(other);
+    server.world.workspaces.tiler.schedule(server);
+    // The menu's own name for the app when it has one; the name is shown
+    // only here, to the user who just chose.
+    const snapshot = server.start_menu_catalog.retainSnapshot();
+    defer snapshot.release();
+    const entry = @import("start_menu/applications.zig").entryForAppId(snapshot.entries, app_id);
+    const notice = @import("osd_paint.zig").AppChoice.init(switch (action) {
+        .always_float => .float,
+        .always_tile => .tile,
+        .forget => .forget,
+    }, if (entry) |found| found.name else app_id);
+    const output = top.currentOutput() orelse server.getDefaultOutput() orelse return;
+    @import("osd.zig").showOn(server, output, .{ .kind = .app_choice, .app_choice = notice });
 }
 
 fn state(top: *Top) State {
@@ -265,6 +364,16 @@ pub fn execute(server: *Server, target: ?*Top, action: @import("config").keybind
         const id = if (target) |top| top.workspace_id else (server.getDefaultOutput() orelse return).workspace_id;
         // Floating, or back to the desktop mode's layout.
         @import("config_runtime/workspace_controls.zig").layout(server, id, if (server.world.workspaces.tiles(id)) .floating else null);
+        return;
+    }
+    const app_action: ?AppAction = switch (action) {
+        .always_float_app => .always_float,
+        .always_tile_app => .always_tile,
+        .forget_app_floating => .forget,
+        else => null,
+    };
+    if (app_action) |choice| {
+        if (target) |top| if (top.in_world) applyAppChoice(server, top, choice);
         return;
     }
     manager.flushNow(server);
@@ -515,4 +624,30 @@ pub fn commitDrop(top: *Top, drop: Drop, prepared: *PreparedDrop) void {
     }
     if (drop.workspace != top.workspace_id) server.world.workspaces.moveTo(top, drop.workspace);
     server.world.workspaces.tiler.schedule(server);
+}
+
+test "floating precedence: window, dialog, rule, saved choice, patterns" {
+    const Glob = struct {
+        value: bool,
+        fn matches(self: @This()) bool {
+            return self.value;
+        }
+    };
+    const glob: Glob = .{ .value = true };
+    const no_glob: Glob = .{ .value = false };
+    // The window's own choice wins over everything below it.
+    try std.testing.expect(!(Floating{ .override = false, .dialog = true, .rule = true, .saved = true }).decide(glob));
+    try std.testing.expect((Floating{ .override = true, .rule = false, .saved = false }).decide(no_glob));
+    // Dialogs float whatever the rules or the saved choice say.
+    try std.testing.expect((Floating{ .dialog = true, .rule = false, .saved = false }).decide(no_glob));
+    // A rule beats the saved choice.
+    try std.testing.expect(!(Floating{ .rule = false, .saved = true }).decide(glob));
+    try std.testing.expect((Floating{ .rule = true, .saved = false }).decide(no_glob));
+    // A saved choice beats the patterns, both ways.
+    try std.testing.expect((Floating{ .saved = true }).decide(no_glob));
+    try std.testing.expect(!(Floating{ .saved = false }).decide(glob));
+    // Nothing else: the patterns decide.
+    try std.testing.expect((Floating{}).decide(glob));
+    try std.testing.expect(!(Floating{}).decide(no_glob));
+    try std.testing.expect((Floating{ .welcome = true, .override = false }).decide(no_glob));
 }

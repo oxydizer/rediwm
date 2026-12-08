@@ -17,7 +17,7 @@ const xkb = @import("xkbcommon");
 
 const log = std.log.scoped(.config);
 
-pub const TilingAction = enum { toggle_floating, toggle_split, toggle_workspace_tiling, swap_left, swap_right, swap_up, swap_down, resize_split_left, resize_split_right, resize_split_up, resize_split_down, consume_left, consume_right, cycle_column_width };
+pub const TilingAction = enum { toggle_floating, toggle_split, toggle_workspace_tiling, swap_left, swap_right, swap_up, swap_down, resize_split_left, resize_split_right, resize_split_up, resize_split_down, consume_left, consume_right, cycle_column_width, always_float_app, always_tile_app, forget_app_floating };
 
 pub const Action = union(enum) {
     toggle_floating,
@@ -38,6 +38,11 @@ pub const Action = union(enum) {
     consume_right,
     /// Scrolling: the focused column's next preset width.
     cycle_column_width,
+    /// Save a choice for the focused window's app: its windows open floating
+    /// (or tiled) from now on. `forget_app_floating` removes the choice.
+    always_float_app,
+    always_tile_app,
+    forget_app_floating,
     noop,
     workspace: u8,
     move_to_workspace: u8,
