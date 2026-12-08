@@ -136,8 +136,9 @@ pub fn hitAtWithPreedit(edit: *Editor, area: header.Rect, font_size: f64, scale:
     if (dragging) edit.scroll = @max(0, edit.scroll + if (x < area.x) @as(f64, -24) else if (x > area.x + area.w) @as(f64, 24) else @as(f64, 0));
     var target = x - area.x + edit.scroll;
     const insertion = @min(edit.cursor, edit.text.items.len);
+    var prefix: f64 = 0;
     if (preedit.len != 0) {
-        const prefix = measureText(cr, edit.text.items[0..insertion], font_size, false);
+        prefix = measureText(cr, edit.text.items[0..insertion], font_size, false);
         const width = measureText(cr, preedit, font_size, false);
         if (target >= prefix and target < prefix + width)
             return .{ .caret = insertion, .character = insertion };
@@ -147,7 +148,10 @@ pub fn hitAtWithPreedit(edit: *Editor, area: header.Rect, font_size: f64, scale:
     var previous: f64 = 0;
     while (offset < edit.text.items.len) {
         const next_offset = Editor.next(edit.text.items, offset);
-        const pen = measureText(cr, edit.text.items[0..next_offset], font_size, false);
+        const pen = if (preedit.len != 0 and offset >= insertion)
+            prefix + measureText(cr, edit.text.items[insertion..next_offset], font_size, false)
+        else
+            measureText(cr, edit.text.items[0..next_offset], font_size, false);
         if (target < pen) return .{
             .caret = if (target < (previous + pen) / 2) offset else next_offset,
             .character = offset,
@@ -168,4 +172,31 @@ pub fn applyHit(edit: *Editor, hit: Hit, mode: selection.Mode, count: u8, shift:
     const decision = selection.decide(edit.text.items, mode, count, hit.caret, if (mode == .filename) hit.character else hit.caret, shift);
     edit.applySelection(decision);
     return decision.startsDrag();
+}
+
+test "composition hit testing follows painted prefix and suffix" {
+    const a = std.testing.allocator;
+    var edit: Editor = .{};
+    defer edit.deinit(a);
+    try edit.set(a, "AV.雪");
+    edit.move(1, false);
+    const area: header.Rect = .{ .x = 20, .y = 0, .w = 300, .h = 30 };
+    const composition = "été";
+    for ([_]f64{ 1, 2 }) |scale| {
+        const surf = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1) orelse return error.TestUnexpectedResult;
+        defer c.cairo_surface_destroy(surf);
+        const cr = c.cairo_create(surf) orelse return error.TestUnexpectedResult;
+        defer c.cairo_destroy(cr);
+        c.cairo_scale(cr, scale, scale);
+        const prefix = measureText(cr, "A", 14, false);
+        const width = measureText(cr, composition, 14, false);
+        const suffix = measureText(cr, "V", 14, false);
+        edit.scroll = 3;
+        const origin = area.x - edit.scroll;
+        const inside = hitAtWithPreedit(&edit, area, 14, scale, origin + prefix + width / 2, false, composition).?;
+        try std.testing.expectEqual(@as(usize, 1), inside.caret);
+        const after = hitAtWithPreedit(&edit, area, 14, scale, origin + prefix + width + suffix * 0.75, false, composition).?;
+        try std.testing.expectEqual(@as(usize, 1), after.character);
+        try std.testing.expectEqual(@as(usize, 2), after.caret);
+    }
 }
