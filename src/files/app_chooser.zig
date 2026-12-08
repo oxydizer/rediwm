@@ -94,8 +94,7 @@ pub fn chooserClick(self: *App, x: f64, y: f64, button: u32) bool {
             self.filename.scroll = 0;
         }
         self.focus = .filename;
-        const count = self.filename.clickCount(@import("app_draw.zig").nowMs(), x, y, self.shift);
-        self.text_dragging = @import("editor_field.zig").press(&self.filename, @import("app_paint.zig").editorTextArea(self), self.fieldFontSize(&self.filename), @floatFromInt(self.scale), x, .filename, count, self.shift);
+        @import("app_paint.zig").pressNameEditor(self, &self.filename, x, y, .filename);
     } else if (self.chooserRect(3).contains(x, y)) {
         self.focus = .chooser_filter;
         if (self.chooser.?.filters.len > 0) {
