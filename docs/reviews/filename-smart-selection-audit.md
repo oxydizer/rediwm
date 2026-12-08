@@ -136,3 +136,12 @@ Recursive Git tree at `61ffd4aa` returned 2560 entries, not truncated. Session a
 - The host deliberately holds the candidate rectangle steady while a preedit is visible. This avoids invalidating an active IME transaction when the terminal cursor moves during composition.
 - No other app-kit consumer was found by repository-wide code search. This is a bounded source-search result, not proof that external downstream apps do not consume the public app-kit API.
 - No production code was changed in this audit increment.
+
+
+## Post-merge selection coverage follow-up (2026-12-09)
+
+Owner qualified merged-master checkpoint `4839e590`: `git diff --check`, 7 standalone shared-selection tests, all 107 Debug build-test steps, 332 shared UI tests, 1,012 Files tests (6 skips), 755 compositor/integration tests (2 skips), production Debug build and branch push passed. Runtime dialog interaction is still unverified.
+
+Stage 5 inventory on that exact branch found several ordinary single-line Files editors still using caret-only pointer presses: Files location/search header via `app_buttons.chromeClick`, Open With search via `dialogClick`, and non-name dialog editors via `app_paint.pressDialogEditor`. They now dispatch through the same shared selection policy and Cairo hit adapter as filename/whole-name fields. The existing multiline Git commit handler is not switched to whole-field triple-click semantics. Nonfield presses interrupt the header editor history; Open With search history is separately fenced to its focus and search rectangle. This is an integration checkpoint, not yet qualified on the owner machine.
+
+The Stage 1 audit also identified specialized Text Editor document, Terminal terminal-grid, RediTerm find, PDF search/page-number, and protected fields; these retain separate pointer paths pending compatibility review. Do not describe them as covered by this Files increment. Images Save scale-dependent hit geometry and keyboard focus invalidation still need explicit verification. The IME ownership correction landed independently on master through PR #219; the earlier AK-IME-01 characterization must not be treated as a filename-feature change or as justification for dropping older-but-valid text-input-v3 batches without protocol checks.
