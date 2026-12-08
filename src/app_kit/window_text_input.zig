@@ -8,6 +8,21 @@ const wl = @import("wayland").client.wl;
 const zwp = @import("wayland").client.zwp;
 const a = std.heap.c_allocator;
 
+/// text-input-v3 done replies must match the latest client commit. Wrapping
+/// is intentional: the protocol serial is a uint, not a monotonic u64.
+fn acceptsDone(expected: u32, received: u32, enabled: bool) bool {
+    return enabled and received == expected;
+}
+
+test "text-input-v3 done serial fences stale batches" {
+    const testing = std.testing;
+    try testing.expect(acceptsDone(7, 7, true));
+    try testing.expect(!acceptsDone(8, 7, true));
+    try testing.expect(!acceptsDone(7, 7, false));
+    try testing.expect(acceptsDone(0, 0, true));
+    try testing.expect(!acceptsDone(0, std.math.maxInt(u32), true));
+}
+
 /// Where an App wants composition now: its optional
 /// `composition(*App) ?Composition`, asked every loop iteration and again
 /// before a commit is delivered. Null turns the input method off.
@@ -57,6 +72,8 @@ pub fn TextInput(comptime App: type) type {
         surface: ?*wl.Surface = null,
         entered: bool = false,
         enabled: bool = false,
+        /// Serial of the latest text-input state commit sent by this client.
+        serial: u32 = 0,
         /// The state the input method has, while enabled.
         sent: ?Sent = null,
         /// The batch being received, applied on `done`.
@@ -116,6 +133,7 @@ pub fn TextInput(comptime App: type) type {
             if (self.enabled) {
                 input.disable();
                 input.commit();
+                self.serial +%= 1;
             }
             self.enabled = false;
             self.sent = null;
@@ -145,14 +163,14 @@ pub fn TextInput(comptime App: type) type {
                 .delete_surrounding_text => {},
                 // A done answering an older commit still carries text the user
                 // composed: it is applied all the same (text-input-v3 `done`).
-                .done => self.apply(),
+                .done => |args| self.apply(args.serial),
             }
         }
 
-        fn apply(self: *Self) void {
+        fn apply(self: *Self, serial: u32) void {
             defer self.reset();
+            if (!acceptsDone(self.serial, serial, self.enabled)) return;
             const sent = self.sent orelse return;
-            if (!self.enabled) return;
             // The App moved on (another tab or field); sync starts over there.
             const now = self.app.composition() orelse return self.show(.{});
             if (now.target != sent.target) return self.show(.{});
@@ -204,6 +222,7 @@ pub fn TextInput(comptime App: type) type {
             input.setContentType(next.hint, next.purpose);
             input.setCursorRectangle(next.caret[0], next.caret[1], next.caret[2], next.caret[3]);
             input.commit();
+            self.serial +%= 1;
         }
     };
 }
