@@ -88,10 +88,7 @@ fn damageBar(self: *App) void {
 
 pub fn open(self: *App) void {
     self.cancelDrag();
-    self.preedit.clearRetainingCapacity();
-    self.preedit_caret = null;
-    self.preedit_changed = true;
-    self.composition_generation +%= 1;
+    self.invalidateComposition();
     self.find_open = true;
     self.find_query.select_all = true;
     self.find_query.cursor = self.find_query.text.items.len;
