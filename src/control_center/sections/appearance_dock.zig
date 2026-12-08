@@ -1,4 +1,4 @@
-//! Appearance window tabs and dock callbacks.
+//! Appearance dock callbacks.
 
 const std = @import("std");
 const layout = @import("ui").layout;
@@ -11,73 +11,6 @@ const px_dock_height = @import("appearance.zig").px_dock_height;
 const px_dock_hover_zoom = @import("appearance.zig").px_dock_hover_zoom;
 const px_dock_opacity = @import("appearance.zig").px_dock_opacity;
 const Section = @import("appearance.zig").Section;
-const labelWidget = @import("appearance.zig").labelWidget;
-const valueWidget = @import("appearance.zig").valueWidget;
-
-pub fn buildWindowTabs(out: *Section) Widget {
-    const list = @import("ui").widgets.checkbox_list;
-    const tabs = @import("../../window_tabs.zig");
-    const a = out.arena.allocator();
-    var items: std.ArrayList(list.Item) = .empty;
-    {
-        const server = out.cc.server;
-        server.window_tabs.loadKnown(server);
-        for (server.config.compositor.window_tab_apps) |id| _ = server.window_tabs.remember(id);
-        const snapshot = server.start_menu_catalog.retainSnapshot();
-        defer snapshot.release();
-        for (server.window_tabs.known.items, 0..) |id, index| {
-            const app = tabs.entry(snapshot.entries, id);
-            var icon: @import("ui").layout.ImageData = .{};
-            switch (server.iconLookup(id, 32)) {
-                .ready => |image| {
-                    icon = .{ .pixels = a.dupe(u32, image.pixels) catch null, .width = image.size, .height = image.size };
-                },
-                else => {},
-            }
-            items.append(a, .{
-                .id = index,
-                .name = std.fmt.allocPrint(a, "window_tabs:{s}", .{id}) catch id,
-                .label = a.dupe(u8, if (app) |found| found.name else id) catch id,
-                .icon = icon,
-                .checked = tabs.enabled(server, id),
-            }) catch break;
-        }
-    }
-    std.mem.sort(list.Item, items.items, {}, struct {
-        fn less(_: void, x: list.Item, y: list.Item) bool {
-            return std.ascii.lessThanIgnoreCase(x.label, y.label);
-        }
-    }.less);
-    out.tabs_children = .{
-        labelWidget("Enable window tabs for these apps"),
-        valueWidget(if (items.items.len == 0) "Open an app with RediWM chrome once to list it here." else "Use + in a window’s title bar to open another window as a tab."),
-        list.build(a, items.items, out, onWindowTabsChanged, out.tabs_scroll) catch .{ .kind = .container },
-    };
-    out.tabs_built = true;
-    return .{ .name = "window_tabs", .kind = .container, .direction = .column, .gap = 8, .children = &out.tabs_children };
-}
-
-pub fn onWindowTabsChanged(owner: ?*anyopaque, index: usize, checked: bool) void {
-    const server = section(owner).cc.server;
-    if (index >= server.window_tabs.known.items.len) return;
-    const id = server.window_tabs.known.items[index];
-    var arena = std.heap.ArenaAllocator.init(main.gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var enabled: std.ArrayList([]const u8) = .empty;
-    for (server.config.compositor.window_tab_apps) |app| {
-        if (!std.mem.eql(u8, @import("../../window_tabs.zig").identity(app), id)) enabled.append(a, app) catch return;
-    }
-    if (checked) enabled.append(a, id) catch return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "window_tab_apps", @as([]const []const u8, enabled.items)) catch |err| {
-        std.log.warn("could not save window tabs: {}", .{err});
-        return;
-    };
-    const owned = server.config.arena.allocator().alloc([]const u8, enabled.items.len) catch return;
-    for (enabled.items, owned) |app, *dest| dest.* = server.config.arena.allocator().dupe(u8, app) catch return;
-    server.config.compositor.window_tab_apps = owned;
-    server.window_tabs.reconfigure(server);
-}
 
 pub fn section(owner: ?*anyopaque) *Section {
     return @ptrCast(@alignCast(owner.?));

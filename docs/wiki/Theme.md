@@ -190,7 +190,7 @@ radii stay editable and the presets leave `taskbar_radius` alone. Cursor styling
 is `[input].cursor_theme` and `cursor_size`; animation belongs in `[animations]`.
 
 **Round window controls.** `chrome_round_buttons = true` makes window controls
-circular and window tabs pill-shaped (tab close, new-tab and overflow follow).
+circular and title bar tabs pill-shaped (tab close, new-tab and overflow follow).
 Default `false`; reloads live; sizes and hit targets are unchanged.
 
 **Window shape.** `window_shape` replaces the rounded rectangle of

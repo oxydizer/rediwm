@@ -19,6 +19,7 @@ const greeter_mod = @import("greeter.zig");
 const lock_controls = @import("lock_controls.zig");
 const Greeter = greeter_mod.Greeter;
 const login_appearance = @import("login_appearance.zig");
+const hdr_login = @import("../output/hdr_login.zig");
 const Lock = @import("lock.zig").Lock;
 const controlsPick = @import("lock.zig").controlsPick;
 const focus_account = @import("lock.zig").focus_account;
@@ -531,6 +532,10 @@ test "greeter appearance follows account selection and resets missing or broken 
     defer lock.clearAccountAppearance();
     var pixels = [_]u32{0xff123456};
     try login_appearance.saveWallpaper(a, path, .{ .width = 1, .height = 1, .pixels = &pixels, .has_alpha = false });
+    const monitor = hdr_login.identity("Dell Inc.", "AW3225QF", "ABC123");
+    const dp1: hdr_login.Facts = .{ .name = "DP-1", .identity = monitor, .width = 3840, .height = 2160, .refresh_mhz = 239991 };
+    const published = [_]hdr_login.OutputHdr{.{ .name = "DP-1", .identity = monitor, .width = 3840, .height = 2160, .refresh_mhz = 239991, .sdr_white = 250 }};
+    try login_appearance.saveHdr(a, path, &published);
     for (@import("ui").theme_presets.bundled) |preset| {
         var arena = std.heap.ArenaAllocator.init(a);
         defer arena.deinit();
@@ -542,10 +547,12 @@ test "greeter appearance follows account selection and resets missing or broken 
         for (tokens.lock_bg, ui.theme.global.lock_bg) |want, got| try std.testing.expectApproxEqAbs(want, got, 1.0 / 255.0);
         for (tokens.lock_fg, ui.theme.global.lock_fg) |want, got| try std.testing.expectApproxEqAbs(want, got, 1.0 / 255.0);
         try std.testing.expectEqualSlices(u32, &pixels, lock.greeter_wallpaper.?.pixels);
+        try std.testing.expectEqualStrings("DP-1", server.greeter_hdr.?[0].name);
         greeter.user = 1;
         lock.applyAccountAppearance(greeter.selectedUser().?.uid);
         try std.testing.expectEqual(lock.greeter_default_theme.lock_bg, ui.theme.global.lock_bg);
         try std.testing.expect(lock.greeter_wallpaper == null and lock.greeter_appearance == null);
+        try std.testing.expect(server.greeter_hdr == null);
     }
     const file = try std.fs.path.join(a, &.{ path, "theme.toml" });
     defer a.free(file);
@@ -553,6 +560,29 @@ test "greeter appearance follows account selection and resets missing or broken 
     lock.applyAccountAppearance(uid);
     try std.testing.expect(lock.greeter_appearance == null);
     try std.testing.expectEqual(lock.greeter_default_theme.lock_bg, ui.theme.global.lock_bg);
+    try std.testing.expect(server.greeter_hdr == null);
+
+    // The HDR the greeter applies, over repeated account changes: on, no
+    // snapshot (own config), empty list (off), malformed (own config).
+    try login_appearance.saveTheme(a, path, .{});
+    const hdr_file = try std.fs.path.join(a, &.{ path, "hdr" });
+    defer a.free(hdr_file);
+    for (0..3) |_| {
+        try login_appearance.saveHdr(a, path, &published);
+        lock.applyAccountAppearance(uid);
+        const on = hdr_login.greeterSetting(server.greeter_hdr.?, dp1);
+        try std.testing.expectEqual(@import("config").output_config.Hdr.on, on.mode);
+        try std.testing.expectEqual(@as(f32, 250), on.sdr_white);
+        lock.applyAccountAppearance(uid + 1);
+        try std.testing.expect(server.greeter_hdr == null);
+        try login_appearance.saveHdr(a, path, &.{});
+        lock.applyAccountAppearance(uid);
+        try std.testing.expectEqual(hdr_login.Setting{}, hdr_login.greeterSetting(server.greeter_hdr.?, dp1));
+        try std.testing.expectEqual(@as(usize, 0), server.greeter_hdr.?.len);
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = hdr_file, .data = "rediwm-hdr 2\nnot an entry\n" });
+        lock.applyAccountAppearance(uid);
+        try std.testing.expect(lock.greeter_appearance != null and server.greeter_hdr == null);
+    }
 }
 
 test "the lock shows the active keyboard layout only while there are several" {

@@ -74,7 +74,7 @@ pub fn paint(renderer: *Renderer, width: i32, density: f32, strip: Strip, leadin
             left += renderer.textWidth(bullet);
         }
         renderer.drawText(left, rect.y, @max(0, close.x - left - 3), rect.h, .{
-            .content = if (tab.active and strip.notice != .none) (if (strip.notice == .opening) "Opening…" else "No new window; retry +") else tab.title,
+            .content = tab.title,
             .font_size = size,
             .color = color,
         });
@@ -93,7 +93,7 @@ pub fn paint(renderer: *Renderer, width: i32, density: f32, strip: Strip, leadin
             renderer.drawImageCover(x, y, side, side, 0, image);
         } else renderer.drawIcon(x, y, side, side, .{ .id = leading.icon, .color = theme.global.window_fg });
     }
-    button.paint(renderer, layout.plus, .{ .variant = .ghost, .size = .sm, .icon = .plus, .label = i18n.tr("New tab"), .radius = navigationRadius(layout.plus) }, .{ .pointer = if (strip.notice == .opening) .disabled else if (strip.hover == key(.plus)) .hover else .idle });
+    button.paint(renderer, layout.plus, .{ .variant = .ghost, .size = .sm, .icon = .plus, .label = i18n.tr("New tab"), .radius = navigationRadius(layout.plus) }, .{ .pointer = if (strip.hover == key(.plus)) .hover else .idle });
     if (layout.previous) |box| button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .icon = .chevron_left, .radius = navigationRadius(box) }, .{ .pointer = if (strip.hover == key(.previous)) .hover else .idle });
     if (layout.next) |box| button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .icon = .chevron_right, .radius = navigationRadius(box) }, .{ .pointer = if (strip.hover == key(.next)) .hover else .idle });
 }

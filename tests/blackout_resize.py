@@ -12,7 +12,7 @@ def check_narrow(ipc, scale, tmp, capture, crop):
     config_path = tmp / "rediwm-config.toml"
     original = config_path.read_text()
     # Files has a 360 px minimum. Use the existing resizable xdg fixture to
-    # exercise smaller frames, including the grouped titlebar in the report.
+    # exercise smaller frames.
     build_client(tmp)
     display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
     client = subprocess.Popen([str(tmp / "client"), "--app-id", "blackout-narrow", "--title", "Narrow"],
@@ -27,30 +27,27 @@ def check_narrow(ipc, scale, tmp, capture, crop):
         ipc.action("move_window_to", {"id": wid, "x": 80, "y": 80})
         ipc.focus_window(wid)
         ipc.move_cursor(10, 10)
-        for grouped in (False, True):
-            config = original.replace('[compositor]', '[compositor]\nwindow_tab_apps = ["blackout-narrow"]', 1) if grouped else original
+        config = original
+        for width in (360, 294, 293, 278, 270, 250, 210, 360):
+            ipc.action("set_window_size", {"id": wid, "width": width, "height": 300})
+            wait_for(lambda: ipc.get_window_debug(wid)["client_box"]["width"] == width,
+                     f"narrow resize to {width}")
+            ipc.wait_for("window_geometry_settled", window_id=wid)
+            box = ipc.get_window_debug(wid)["chrome_box"]
+            rect = (0, 0, box["width"], ipc.get_window_debug(wid)["titlebar_height"])
+            actual = capture()
+            actual.save(f"/tmp/blackout-narrow-{width}-{scale}.png")
+            config_path.write_text(config + '\nwindow_shape = ""\n')
+            ipc.reload_config()
+            ipc.wait_for_frame()
+            fallback = capture()
+            same = crop(actual, box, rect).tobytes() == crop(fallback, box, rect).tobytes()
+            # The raised step and the right chamfer need 297.5 logical px,
+            # including both reserved frame bands around the client.
+            assert same == (box["width"] < 297.5), (width, box, same)
             config_path.write_text(config)
             ipc.reload_config()
-            for width in (360, 294, 293, 278, 270, 250, 210, 360):
-                ipc.action("set_window_size", {"id": wid, "width": width, "height": 300})
-                wait_for(lambda: ipc.get_window_debug(wid)["client_box"]["width"] == width,
-                         f"narrow resize to {width}")
-                ipc.wait_for("window_geometry_settled", window_id=wid)
-                box = ipc.get_window_debug(wid)["chrome_box"]
-                rect = (0, 0, box["width"], ipc.get_window_debug(wid)["titlebar_height"])
-                actual = capture()
-                actual.save(f"/tmp/blackout-narrow-{width}-{scale}.png")
-                config_path.write_text(config + '\nwindow_shape = ""\n')
-                ipc.reload_config()
-                ipc.wait_for_frame()
-                fallback = capture()
-                same = crop(actual, box, rect).tobytes() == crop(fallback, box, rect).tobytes()
-                # The raised step and the right chamfer need 297.5 logical px,
-                # including both reserved frame bands around the client.
-                assert same == (box["width"] < 297.5), (grouped, width, box, same)
-                config_path.write_text(config)
-                ipc.reload_config()
-                ipc.wait_for_frame()
+            ipc.wait_for_frame()
     finally:
         stop_process(client)
         wait_for(lambda: not any(w["app_id"] == "blackout-narrow" for w in ipc.get_windows()), "narrow client closed")

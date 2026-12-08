@@ -292,6 +292,10 @@ qualify lid close/open, external-monitor removal with the lid closed, suspend
 and resume after unplugging, keyboard lighting and firmware charging-limit
 readback. Keep real power actions out of automated tests.
 
+Run `python3 tests/desktop_canvas.py` for Canvas fit zoom, edge panning,
+arrow pixels, drag suppression, Settings persistence and live reload. Repeat with
+`REDIWM_TEST_OUTPUTS=2 REDIWM_TEST_SCALE=1.5` to check shared monitor edges.
+
 Canvas overview: `python3 tests/overview.py` checks the rendered 2×2 and
 2+3 grids, live minimized previews, restoration, pointer and keyboard selection,
 hover and wheel magnification of a preview,
@@ -432,4 +436,21 @@ picture mode alongside the results.
    in OBS or wf-recorder. Compare SDR highlights and skin tones on an SDR
    display. Lock and unlock during a share, then unplug and reconnect the
    HDR monitor. Check capture denial while locked, correct preferred colours
-   after reconnect, and SDR output in the greeter.
+   after reconnect, and the greeter's signal as in step 5.
+5. Login transition (rediwm-dm). Give `greeter.toml` the same `[[outputs]]`
+   mode as the desktop, or none if both use the display's preferred mode.
+   Log in with HDR on, log out, and read
+   `/var/lib/rediwm-appearance/<uid>/hdr`: one line per HDR output with the
+   connector, a monitor hash, the mode and SDR white. The greeter's journal
+   shows `HDR10 on` for that output, the monitor shows its HDR indicator
+   from the first greeter frame, and logging in neither blanks the display
+   nor logs another switch. Then check each fallback, which must keep the
+   greeter SDR (or on its own `greeter.toml` setting) without errors: HDR
+   turned off in Settings (the file lists nothing), a different refresh rate
+   in `greeter.toml` (mode mismatch: SDR greeter, one modeset at login), a
+   different monitor on the same connector, an account that never logged in
+   since the change (no file), and a hand-corrupted file. With two accounts,
+   one with HDR on and one off, move between them several times: the signal
+   follows the shown account each time. Turn the HDR output off by idling
+   until it blanks, then log out: the file still lists it. On a mode the
+   driver refuses HDR in (`hdr_refused`), the file must not list it.

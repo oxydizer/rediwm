@@ -131,8 +131,8 @@ break from outside:
 
 * **Unmapped ≠ destroyed:** `focusSurface`/`minimize`/`restore` need
   `in_world`.
-* Anything picking a window to focus checks `window_tabs.visible`: focusing a
-  hidden modal dialog restores its owner.
+* Anything picking a window to focus checks `window_visibility.visible`:
+  focusing a hidden modal dialog restores its owner.
 * **Geometry animates** and input follows what is drawn: tests
   `wait_for("window_geometry_settled")` before pointer input or geometry
   snapshots.

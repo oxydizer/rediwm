@@ -41,6 +41,7 @@ pub const Section = struct {
     bool_label_children: [bool_keys.len][2]Widget = undefined,
     speed_value_buf: [16]u8 = undefined,
     pan_speed_row_children: [2]Widget = undefined,
+    canvas_three_finger_pan_row_children: [2]Widget = undefined,
     delay_row_children: [2]Widget = undefined,
     rate_row_children: [2]Widget = undefined,
 
@@ -480,6 +481,15 @@ pub fn build(out: *Section, input: *Input) void {
     const pan_speed_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.pan_speed_row_children };
     layout.appendRow(&out.row_storage, &row_count, pan_speed_row);
 
+    out.canvas_three_finger_pan_row_children = .{
+        fgLabel(i18n.tr("Three-finger Canvas pan")),
+        .{
+            .name = "canvas_three_finger_pan",
+            .kind = .{ .toggle = .{ .on = input.server.config.input.canvas_three_finger_pan, .owner = out, .on_change = &onCanvasThreeFingerPanChanged } },
+        },
+    };
+    layout.appendRow(&out.row_storage, &row_count, row(&out.canvas_three_finger_pan_row_children));
+
     out.delay_row_children = .{
         fgLabel(i18n.tr("Repeat delay")),
         .{ .name = "repeat_delay", .kind = .{ .stepper = .{ .value = repeat.delay, .min = 100, .max = 2000, .step = default_delay_step, .unit = "ms", .owner = out, .on_change = &onRepeatDelayChanged } } },
@@ -506,6 +516,11 @@ pub fn build(out: *Section, input: *Input) void {
 fn onPanSpeedChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     const section: *Section = @ptrCast(@alignCast(owner orelse return));
     persist(section, "pan_speed", pan_speed_values[index]);
+}
+
+fn onCanvasThreeFingerPanChanged(owner: ?*anyopaque, _: usize, enabled: bool) void {
+    const section: *Section = @ptrCast(@alignCast(owner orelse return));
+    persist(section, "canvas_three_finger_pan", enabled);
 }
 
 fn applyRepeatInfo(section: *Section) void {

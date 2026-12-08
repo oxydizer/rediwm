@@ -340,8 +340,8 @@ test "snapshots compare placement, not the view" {
     try testing.expect(strip.eql(&saved));
     strip.cycleWidth(members[0].key, &presets);
     try testing.expect(!strip.eql(&saved));
-    saved.rename(members[1].key, .{ .id = 9, .group = true });
-    try testing.expect(saved.contains(.{ .id = 9, .group = true }));
+    saved.rename(members[1].key, .{ .id = 9 });
+    try testing.expect(saved.contains(.{ .id = 9 }));
 }
 
 test "allocation failures leave the strip intact" {

@@ -461,6 +461,11 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     audio_integration.addArtifactArg(audio_fixture);
     audio_integration.step.dependOn(b.getInstallStep());
     b.step("test-files-audio", "Test Files with the audio player on a private session bus").dependOn(&audio_integration.step);
+    // The player alone as an MPRIS provider, driven by busctl on a private bus.
+    const mpris_integration = b.addSystemCommand(&.{"python3"});
+    mpris_integration.addFileArg(b.path("tests/player_mpris.py"));
+    mpris_integration.addArtifactArg(audio_fixture);
+    b.step("test-player-mpris", "Test rediwm-player's MPRIS and TrackList interfaces from an independent client").dependOn(&mpris_integration.step);
     const share_picker_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/share_picker_tests.zig"),
         .target = target,

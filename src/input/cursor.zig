@@ -1,6 +1,7 @@
 //! Input cursor: theme, named shapes, busy cursor and holds.
 
 const std = @import("std");
+const wl = @import("wayland").server.wl;
 const Input = @import("../Input.zig");
 const wlr = @import("wlroots");
 const cursor_theme = @import("../cursor_theme.zig");
@@ -91,26 +92,62 @@ pub fn setDefaultCursor(input: *Input) void {
 }
 
 pub fn showXcursor(input: *Input, name: [*:0]const u8) void {
-    if (!input.cursor_held) input.cursor.setXcursor(input.cursor_mgr, name);
+    input.client_cursor.clear();
+    if (input.cursor_holds.count() == 0) input.cursor.setXcursor(input.cursor_mgr, name);
 }
 
-/// Startup with native input still pending: no cursor image until
-/// `releaseCursor`.
-pub fn holdCursor(input: *Input) void {
-    input.cursor_held = true;
-    input.cursor.unsetImage();
+pub const Hold = enum { startup, edge_chevrons };
+
+pub fn cursorImageHidden(input: *const Input) bool {
+    return input.cursor_holds.count() != 0 or input.cursor_source == .hidden or
+        (input.cursor_source == .surface and input.client_cursor.surface == null);
 }
 
-/// Shows whatever image the held cursor would have had.
-pub fn releaseCursor(input: *Input) void {
-    if (!input.cursor_held) return;
-    input.cursor_held = false;
+/// Keep client images and hotspots current even while a shell cue owns the pointer image.
+pub const ClientCursor = struct {
+    surface: ?*wlr.Surface = null,
+    hotspot_x: i32 = 0,
+    hotspot_y: i32 = 0,
+    destroy: wl.Listener(*wlr.Surface) = .init(destroyed),
+
+    pub fn clear(self: *ClientCursor) void {
+        if (self.surface != null) self.destroy.link.remove();
+        self.surface = null;
+    }
+
+    fn destroyed(listener: *wl.Listener(*wlr.Surface), _: *wlr.Surface) void {
+        const self: *ClientCursor = @fieldParentPtr("destroy", listener);
+        self.clear();
+    }
+};
+
+pub fn setClientCursor(input: *Input, surface: ?*wlr.Surface, hotspot_x: i32, hotspot_y: i32) void {
+    const client = &input.client_cursor;
+    client.clear();
+    client.surface = surface;
+    client.hotspot_x = hotspot_x;
+    client.hotspot_y = hotspot_y;
+    if (surface) |image| image.events.destroy.add(&client.destroy);
+    input.default_cursor_applied = false;
+    input.cursor_source = if (surface != null) .surface else .hidden;
+    input.cursor_name = null;
+    if (input.cursor_holds.count() == 0) input.cursor.setSurface(surface, hotspot_x, hotspot_y);
+}
+
+pub fn setCursorHeld(input: *Input, reason: Hold, held: bool) void {
+    if (input.cursor_holds.contains(reason) == held) return;
+    if (held) {
+        input.cursor_holds.insert(reason);
+        input.cursor.unsetImage();
+        return;
+    }
+    input.cursor_holds.remove(reason);
+    if (input.cursor_holds.count() != 0) return;
     switch (input.cursor_source) {
-        .theme => if (input.cursor_name) |name| input.showXcursor(name),
-        // A client surface image was never applied; the next enter sets it.
-        .default, .surface => {
-            input.default_cursor_applied = false;
-            input.setDefaultCursor();
+        .default, .theme => if (input.cursor_name) |name| input.showXcursor(name),
+        .surface => {
+            const client = &input.client_cursor;
+            input.cursor.setSurface(client.surface, client.hotspot_x, client.hotspot_y);
         },
         .hidden => {},
     }

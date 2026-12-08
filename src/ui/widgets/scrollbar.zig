@@ -13,6 +13,7 @@ const theme = @import("../theme.zig");
 const sdf = @import("../sdf.zig");
 const text = @import("../text.zig");
 
+pub const TrackStripes = @import("scrollbar_track.zig").Stripes;
 pub const Axis = enum { vertical, horizontal };
 
 pub const Rect = struct {

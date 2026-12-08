@@ -173,7 +173,7 @@ def run():
                     click(338, 62)
                     wait_for(lambda: status() == 's "Paused"', "toolbar did not pause")
                     # Narrow inline bar: Previous, Play, Next, then the title and
-                    # time above the Settings slider (x 402–594), Stop, Playlist.
+                    # time above the Settings slider (x 402–560), Repeat, Stop, Playlist.
                     click(500, 70)
                     wait_for(lambda: int(mpris("Position").split()[1]) > 10_000_000,
                              "toolbar seek did not move position")
@@ -190,11 +190,14 @@ def run():
                     wait_for(lambda: int(mpris("Position").split()[1]) > 10_000_000,
                              "scrollbar click did not seek forwards")
                     shot("toolbar-paused")
-                    # Previous restarts a track that has played past 3 s; the
-                    # first track has nothing before it either way.
+                    # Previous is the player's (MPRIS CanGoPrevious): the first
+                    # track has nothing before it, however long it has played.
+                    move(304, 62)
+                    assert cursor() != "pointer", "Previous is enabled on the first track"
+                    position = int(mpris("Position").split()[1])
                     click(304, 62)
-                    wait_for(lambda: int(mpris("Position").split()[1]) < 3_000_000,
-                             "Previous did not restart the track")
+                    time.sleep(.3)
+                    assert int(mpris("Position").split()[1]) >= position, "Previous on the first track seeked"
                     assert "song.wav" in mpris("Metadata"), mpris("Metadata")
                     # Navigation must not hide the controls for the current track.
                     click(92, 28)  # Up to Home
@@ -216,14 +219,25 @@ def run():
                     wait_for(lambda: "zz-09.wav" in mpris("Metadata"),
                              "playlist keyboard navigation did not reach last track")
                     click(660, 62)  # dismiss playlist
-                    # The last track has no Next; Previous early in a track
-                    # goes back one, and Next returns.
+                    # The last track has no Next; Previous goes back one, and
+                    # Next returns.
                     move(372, 62)
                     assert cursor() != "pointer", "Next is enabled on the last track"
                     click(304, 62)
                     wait_for(lambda: "zz-08.wav" in mpris("Metadata"), "Previous did not go back a track")
                     click(372, 62)
                     wait_for(lambda: "zz-09.wav" in mpris("Metadata"), "Next did not advance a track")
+                    # Repeat cycles the player's LoopStatus: off, all, one, off.
+                    # Repeat all gives the last track a Next.
+                    click(592, 62)
+                    wait_for(lambda: mpris("LoopStatus") == 's "Playlist"', "Repeat did not turn on repeat all")
+                    wait_for(lambda: (move(372, 62), cursor())[1] == "pointer", "Next stayed disabled with repeat all")
+                    shot("toolbar-repeat-all")
+                    click(592, 62)
+                    wait_for(lambda: mpris("LoopStatus") == 's "Track"', "Repeat did not turn on repeat one")
+                    shot("toolbar-repeat-one")
+                    click(592, 62)
+                    wait_for(lambda: mpris("LoopStatus") == 's "None"', "Repeat did not turn off")
                     click(338, 62)
                     wait_for(lambda: status() == 's "Paused"', "playlist track did not pause")
                     # A wide window fits the title and the time pill beside the slider.

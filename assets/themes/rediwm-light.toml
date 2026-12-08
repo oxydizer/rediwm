@@ -28,6 +28,7 @@ chip_gap = 4
 chip_width = 220
 start_button_gap = 4
 button_font_size = 12.5
+button_edge_shading = false
 caret_width = 1.5
 field_radius = 8
 shadow_size = 24

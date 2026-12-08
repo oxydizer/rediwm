@@ -458,6 +458,27 @@ fn adaptiveButtonPixels(palette: theme.Theme, state: button_widget.State) [80 * 
     return pixels;
 }
 
+test "secondary buttons can keep flat fills and hover shading" {
+    const top = 22 * 80 + 40;
+    const middle = 32 * 80 + 40;
+    const bottom = 42 * 80 + 40;
+
+    var palette: theme.Theme = .{};
+    const shaded = adaptiveButtonPixels(palette, .{});
+    palette.button_edge_shading = false;
+    const idle = adaptiveButtonPixels(palette, .{});
+    const hovered = adaptiveButtonPixels(palette, .{ .pointer = .hover });
+
+    try std.testing.expect(shaded[top] != shaded[middle]);
+    try std.testing.expect(shaded[bottom] != shaded[middle]);
+    try std.testing.expectEqual(shaded[middle], idle[middle]);
+    for ([_][80 * 60]u32{ idle, hovered }) |pixels| {
+        try std.testing.expectEqual(pixels[middle], pixels[top]);
+        try std.testing.expectEqual(pixels[middle], pixels[bottom]);
+    }
+    try std.testing.expect(idle[middle] != hovered[middle]);
+}
+
 test "adaptive button relief transitions inset, lifts raised, and leaves flat and protected states unchanged" {
     var inset = reliefTheme();
     inset.button_relief = .inset;

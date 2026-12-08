@@ -354,7 +354,7 @@ pub const specs = [_]CommandSpec{
         .id = .set_zoom,
         .kind = .action,
         .description = "Set camera zoom to a supported percentage",
-        .params_schema = "{\"percent\": 100 | 85 | 70 | 55}",
+        .params_schema = "{\"percent\": configured desktop zoom percent (1-100)}",
         .description_order = 54,
     },
     .{

@@ -27,7 +27,6 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     const pack_changed = !std.mem.eql(u8, old.theme_base, new.theme_base) or
         !std.mem.eql(u8, if (old.theme_pack) |pack| pack.root else "", if (new.theme_pack) |pack| pack.root else "") or
         !std.mem.eql(u8, if (old.theme_pack) |pack| pack.bytes else "", if (new.theme_pack) |pack| pack.bytes else "");
-    server.window_tabs.reconfigure(server);
     if (old.compositor.window_gap != new.compositor.window_gap or old.compositor.scroll_center != new.compositor.scroll_center or
         old.compositor.scroll_column_width != new.compositor.scroll_column_width) server.world.workspaces.tiler.schedule(server);
     if (!std.meta.eql(old.region, new.region)) applyRegion(server);
@@ -51,7 +50,10 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     // Adaptive sync is decided per frame (output/vrr.zig); a frame applies it.
     if (!loader.outputsAdaptiveSyncEql(old.outputs, new.outputs)) server.scheduleFrames();
     // Linear blending switches at once (output/hdr.zig), not with the next damage.
-    if (!loader.outputsHdrEql(old.outputs, new.outputs)) @import("../output/hdr.zig").syncAll(server);
+    if (!loader.outputsHdrEql(old.outputs, new.outputs)) {
+        @import("../output/hdr.zig").syncAll(server);
+        server.queueLoginHdr();
+    }
     if (!outputsColorEql(old.outputs, new.outputs) or !nightLightEql(old.night_light, new.night_light)) {
         server.night_light.reconfigure(new.night_light);
     }
@@ -60,16 +62,15 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     theme_mod.global = new.theme;
     theme_mod.taskbar_override = if (new.taskbar_theme) |chosen| theme_mod.taskbarTokens(chosen) else null;
     @import("ui").text.setFontPreferences(theme_mod.global.font, theme_mod.global.mono_font, theme_mod.global.font_rendering);
-    camera_mod.zoom_levels = new.compositor.zoom_percents;
+    const previous_zoom = server.world.camera.targetZoom();
+    const saved_zoom = server.world.workspaces.saved_camera.targetZoom();
+    camera_mod.configureZoom(new.compositor);
 
     // Clamp zoom indices to the new table without creating undo entries.
     {
         server.undo.applying = true;
         defer server.undo.applying = false;
         const max_index = camera_mod.zoom_levels.len - 1;
-        if (server.world.camera.zoom_index > max_index) {
-            server.world.setZoom(max_index, server.input.cursor.x, server.input.cursor.y);
-        }
         var tops = server.world.toplevels.iterator(.forward);
         while (tops.next()) |top| {
             if (top.zoom_index > max_index) {
@@ -94,9 +95,13 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         if (server.input_sources) |sources| sources.reload();
     }
 
-    if (old.compositor.canvas_columns != new.compositor.canvas_columns or
-        old.compositor.canvas_rows != new.compositor.canvas_rows)
+    if (old.compositor.minimumZoomPercent() != new.compositor.minimumZoomPercent() or
+        !std.mem.eql(u8, old.compositor.zoom_percents, new.compositor.zoom_percents))
     {
+        const world = &server.world;
+        world.workspaces.saved_camera.zoom_index = camera_mod.nearestIndex(saved_zoom);
+        world.camera.zoom_index = camera_mod.nearestIndex(previous_zoom);
+        if (world.camera.focus_zoom != null) world.camera.focus_zoom = camera_mod.clampZoom(previous_zoom);
         @import("../Output.zig").recomputeWorldBounds(server);
         if (server.input.open_control_center) |cc| cc.refresh();
     }
@@ -136,6 +141,8 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     }
 
     server.world.workspaces.setMode(server, new.compositor.desktop_mode);
+    if (old.compositor.workspace_window_chrome != new.compositor.workspace_window_chrome)
+        @import("workspace_controls.zig").refreshWindowChrome(server);
     if (old.compositor.panorama_angle != new.compositor.panorama_angle or
         old.compositor.panorama_width != new.compositor.panorama_width or
         old.compositor.panorama_peripheral_height != new.compositor.panorama_peripheral_height or
@@ -363,7 +370,7 @@ pub fn applyWindowOpacity(server: *Server) void {
 }
 
 pub fn applyZoomTable(server: *Server) void {
-    camera_mod.zoom_levels = server.config.compositor.zoom_percents;
+    camera_mod.configureZoom(server.config.compositor);
 }
 
 fn containsCmd(list: []const []const u8, cmd: []const u8) bool {

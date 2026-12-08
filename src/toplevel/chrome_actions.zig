@@ -20,44 +20,29 @@ pub fn controlAt(toplevel: *Toplevel, sx: f64, sy: f64) ?chrome.ControlKind {
 pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) void {
     if (!toplevel.hasServerDecorations() or sy >= @as(f64, @floatFromInt(toplevel.titlebarHeight()))) return;
 
+    // Tabs the client published: it owns them, so a click is a request. (A
+    // left press on a tab itself is tracked from the button handler, so it can
+    // become a reorder; this is the fallback and the other buttons.)
     const hit = toplevel.tabAt(sx, sy);
-    if (hit != .none) {
-        // Tabs the client published: it owns them, so a click is a request.
-        // (A left press on a tab itself is tracked from the button handler, so
-        // it can become a reorder; this is the fallback and the other buttons.)
-        if (toplevel.titlebar_tabs) |published| if (published.active()) {
-            if (button == Input.btn_middle) {
-                if (hit == .tab) published.sendClose(hit.tab);
-                return;
-            }
-            if (button != Input.btn_left) return;
-            switch (hit) {
-                .tab => |id| published.sendSelect(id),
-                .close => |id| published.sendClose(id),
-                .plus => published.sendNewTab(),
-                .previous => published.step(false),
-                .next => published.step(true),
-                .leading => toplevel.activateLeading(),
-                .none => {},
-            }
+    if (hit != .none) if (toplevel.titlebar_tabs) |published| {
+        if (button == Input.btn_middle) {
+            if (hit == .tab) published.sendClose(hit.tab);
             return;
-        };
+        }
         if (button != Input.btn_left) return;
         switch (hit) {
-            .tab => |id| if (toplevel.server.findToplevelById(id)) |target| toplevel.server.world.focus(target),
-            .close => |id| if (toplevel.server.findToplevelById(id)) |target| {
-                toplevel.server.world.focus(target);
-                target.sendClose();
-            },
-            .plus => toplevel.server.window_tabs.launch(toplevel),
-            .previous => toplevel.stepTab(false),
-            .next => toplevel.stepTab(true),
-            .leading, .none => {},
+            .tab => |id| published.sendSelect(id),
+            .close => |id| published.sendClose(id),
+            .plus => published.sendNewTab(),
+            .previous => published.step(false),
+            .next => published.step(true),
+            .leading => toplevel.activateLeading(),
+            .none => {},
         }
         return;
-    }
+    };
     if (toplevel.controlAt(sx, sy)) |kind| switch (kind) {
-        .close => @import("../window_tabs.zig").closeGroup(toplevel),
+        .close => toplevel.sendClose(),
         .maximize => toplevel.toggleMaximize(),
         .minimize => toplevel.minimize(),
     } else if (button == Input.btn_left) {
@@ -67,13 +52,9 @@ pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) voi
 
 // The client stays mapped while minimized. xdg-shell v6 reports suspended
 // so native clients can stop background work until restore. Dialogs are not
-// minimized with their owner but hidden with it (`window_tabs.visible`), and
+// minimized with their owner but hidden with it (`window_visibility.visible`), and
 // show again when it is restored.
 pub fn minimize(toplevel: *Toplevel) void {
-    if (toplevel.tab_hidden) {
-        if (@import("../window_tabs.zig").active(toplevel.server, toplevel.tab_group)) |active_tab| active_tab.minimize();
-        return;
-    }
     // A modal dialog goes with the owner it holds: minimized alone, it would
     // leave behind an owner that ignores input.
     var owner = toplevel;
@@ -86,7 +67,7 @@ pub fn minimize(toplevel: *Toplevel) void {
     // needs the window to be in it.
     if (toplevel.minimized or !toplevel.in_world) return;
     // The flame snapshots the shown window, and a minimized window's frame is
-    // hidden by the visual sync in detachInput (window_tabs.visible), so with
+    // hidden by the visual sync in detachInput (window_visibility.visible), so with
     // the flame on the flag is set after the snapshot. Off, it is set first, as
     // it always was.
     const flame = @import("../effects/window_minimize.zig").wanted(toplevel.server);
@@ -134,7 +115,7 @@ pub fn minimize(toplevel: *Toplevel) void {
         idle.recheckInhibitors();
     }
 
-    if (toplevel.tab_group != 0 or hasDialogs(toplevel)) @import("../window_tabs.zig").refreshVisibility(server);
+    if (hasDialogs(toplevel)) @import("../window_visibility.zig").refresh(server);
     if (server.world.workspaces.active) {
         @import("../workspaces.zig").focusFallback(server, toplevel.workspace_id);
     } else if (held_focus) {
@@ -186,12 +167,11 @@ fn hasDialogs(owner: *Toplevel) bool {
 /// Restoring an owner shows its dialogs again, and focusing it passes the
 /// keyboard to a modal one (`World.focusSurface`).
 pub fn restore(toplevel: *Toplevel) void {
-    toplevel.server.window_tabs.select(toplevel);
-    defer if (toplevel.tab_group != 0 or hasDialogs(toplevel)) @import("../window_tabs.zig").refreshVisibility(toplevel.server);
+    defer if (hasDialogs(toplevel)) @import("../window_visibility.zig").refresh(toplevel.server);
     if (!toplevel.minimized or !toplevel.in_world) return;
     @import("../effects/window_minimize.zig").cancelFor(toplevel.server, toplevel.id);
     toplevel.minimized = false;
-    toplevel.frame_tree.node.setEnabled(@import("../window_tabs.zig").visible(toplevel));
+    toplevel.frame_tree.node.setEnabled(@import("../window_visibility.zig").visible(toplevel));
     switch (toplevel.backend) {
         .xwayland => |*adapter| adapter.xsurface.setMinimized(false),
         .xdg => |*adapter| setXdgSuspended(adapter, false),

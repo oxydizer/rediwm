@@ -209,7 +209,7 @@ fn open(self: *Self, server: *Server) !void {
     self.background = try self.makeNode(&panel.base, self.width, height);
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |window| {
-        if (!window.isMapped() or window.tab_hidden or !@import("workspaces.zig").visible(window)) continue;
+        if (!window.isMapped() or !@import("workspaces.zig").visible(window)) continue;
         const image = try PanelBuffer.create(card_w, card_h, self.scale);
         defer image.base.drop();
         renderer = Renderer.init(image.pixels, image.width, image.height, self.scale);

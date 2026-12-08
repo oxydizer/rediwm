@@ -119,8 +119,6 @@ pub fn makeWindowData(server: *Server, toplevel: *Toplevel) protocol.WindowData 
         .is_focused = is_focused,
         .is_urgent = toplevel.needs_attention,
         .is_minimized = toplevel.minimized,
-        .tab_group = if (toplevel.tab_group != 0) toplevel.tab_group else null,
-        .tab_active = !toplevel.tab_hidden,
         .is_maximized = toplevel.isMaximized(),
         .workspace_order = toplevel.workspace_order,
         .placement = if (toplevel.fullscreen) "fullscreen" else if (toplevel.maximized) "maximized" else if (toplevel.tile != null) "manual" else if (toplevel.auto_target != null) "automatic" else "floating",
@@ -212,8 +210,8 @@ pub fn makeCameraData(server: *Server) protocol.CameraData {
     const now = @import("ui").anim.nowMs();
     const cam = server.world.sampledCamera(now);
     const offset = @import("../camera.zig").appliedOffset(cam);
-    const max_xi: i32 = @intFromFloat(server.world.bounds.max_x);
-    const max_yi: i32 = @intFromFloat(server.world.bounds.max_y);
+    const max_xi: i32 = @intFromFloat(@round(server.world.bounds.max_x));
+    const max_yi: i32 = @intFromFloat(@round(server.world.bounds.max_y));
     return .{
         .x = offset.x,
         .y = offset.y,

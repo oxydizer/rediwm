@@ -34,9 +34,11 @@ The file manager. Space opens images, PDFs and text files.
 - MP3, FLAC and WAV files show a play button (list view: right of the name; icons
   view: over the icon on hover) and open in the built-in audio player,
   `rediwm-player`, unless you picked another default application in Open With.
-  Playback continues after Files closes; the player shows an icon in the taskbar
-  tray whose menu pauses, seeks 10 s or stops it. Turn this off in Settings →
-  General (`files_audio_player`).
+  The player goes on through the folder, which is a live playlist (files added
+  or removed join or leave it); the toolbar's Repeat button cycles off, all and
+  one. Playback continues after Files closes and can be controlled from the
+  volume popup, media keys or any MPRIS client such as `playerctl`. Turn this
+  off in Settings → General (`files_audio_player`).
 
 ## Text editor (`rediwm-editor [FILE ...]`)
 

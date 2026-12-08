@@ -3054,3 +3054,113 @@ test "Manager Runtime removes partial staging after encrypted extraction rejects
     try std.testing.expect(runtime.archiveStagingToken(job, operation) == null);
     try expectDirectoryEmpty(destination);
 }
+
+test "Manager Runtime metadata match cannot complete a destructive copy" {
+    const allocator = std.testing.allocator;
+    const Resolution = enum { ordinary, skip, cancel, replace };
+    for ([_]Resolution{ .ordinary, .skip, .cancel, .replace }) |resolution| {
+        var temp_buffer: [256]u8 = undefined;
+        const temp = try makeTempDir(&temp_buffer);
+        defer cleanup(temp, true);
+        const source = try join(allocator, temp, "payload");
+        defer allocator.free(source);
+        defer cleanup(source, false);
+        const destination_dir = try join(allocator, temp, "destination");
+        defer allocator.free(destination_dir);
+        defer cleanup(destination_dir, true);
+        const destination = try join(allocator, destination_dir, "payload");
+        defer allocator.free(destination);
+        defer cleanup(destination, false);
+        try makeDirectory(destination_dir);
+        try writeFile(source, "AAAA");
+        try writeFile(destination, "BBBB");
+        const source_z = try allocZ(allocator, source);
+        defer allocator.free(source_z);
+        const destination_z = try allocZ(allocator, destination);
+        defer allocator.free(destination_z);
+        const times = [2]c.struct_timespec{
+            .{ .tv_sec = 1700000000, .tv_nsec = 0 },
+            .{ .tv_sec = 1700000000, .tv_nsec = 0 },
+        };
+        try std.testing.expectEqual(@as(c_int, 0), c.utimensat(c.AT_FDCWD, source_z, &times, 0));
+        try std.testing.expectEqual(@as(c_int, 0), c.utimensat(c.AT_FDCWD, destination_z, &times, 0));
+
+        const destructive = resolution != .ordinary;
+        var manager = io_manager.Manager.init(allocator);
+        defer manager.deinit();
+        const job = try manager.createJob(null);
+        const root = try manager.addTreeRoot(job, "payload", .regular_file, try metadataForPath(source), null);
+        try manager.setSourceRootPath(job, source);
+        try manager.setDestinationDirectory(job, destination_dir);
+        const copy = try manager.addEntryOperation(job, root, .copy_file);
+        const detach = if (destructive) try manager.addEntryOperation(job, root, .detach_source) else null;
+        try manager.queueJob(job);
+        var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+        defer runtime.deinit();
+        try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+        try waitForOne(&runtime);
+        try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+        if (detach) |id| {
+            try std.testing.expectEqual(io_manager.OperationState.waiting, manager.operationState(job, copy).?);
+            try std.testing.expectEqual(io_manager.OperationState.pending, manager.operationState(job, id).?);
+            try std.testing.expectEqual(@as(usize, 0), try runtime.dispatchReady());
+            const conflict = manager.nextConflict() orelse return error.MissingConflict;
+            switch (resolution) {
+                .skip => try manager.skipConflict(conflict.id),
+                .cancel => try runtime.cancelJob(job),
+                .replace => {
+                    try manager.replaceConflict(conflict.id);
+                    var iterations: usize = 0;
+                    while (!manager.jobState(job).?.isTerminal()) {
+                        iterations += 1;
+                        try std.testing.expect(iterations <= 16);
+                        try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+                        try waitForOne(&runtime);
+                        try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+                    }
+                    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+                    try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, id).?);
+                    var source_stat: c.struct_stat = undefined;
+                    try std.testing.expect(c.lstat(source_z, &source_stat) != 0);
+                    const replaced = try readFile(allocator, destination);
+                    defer allocator.free(replaced);
+                    try std.testing.expectEqualStrings("AAAA", replaced);
+                    continue;
+                },
+                .ordinary => unreachable,
+            }
+            try std.testing.expectEqual(@as(usize, 0), try runtime.dispatchReady());
+            try std.testing.expect(manager.jobState(job).?.isTerminal());
+            try std.testing.expectEqual(if (resolution == .cancel) io_manager.OperationState.cancelled else .skipped, manager.operationState(job, id).?);
+            if (resolution == .cancel) try std.testing.expectEqual(io_manager.JobState.cancelled, manager.jobState(job).?);
+        } else {
+            try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, copy).?);
+        }
+        const source_contents = try readFile(allocator, source);
+        defer allocator.free(source_contents);
+        const destination_contents = try readFile(allocator, destination);
+        defer allocator.free(destination_contents);
+        try std.testing.expectEqualStrings("AAAA", source_contents);
+        try std.testing.expectEqualStrings("BBBB", destination_contents);
+    }
+}
+
+test "Manager failed destructive copy cannot release source detach" {
+    var manager = io_manager.Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "payload", .regular_file, .{}, null);
+    const copy = try manager.addEntryOperation(job, root, .copy_file);
+    const detach = try manager.addEntryOperation(job, root, .detach_source);
+    try manager.queueJob(job);
+
+    const token = manager.dispatchNext() orelse return error.MissingCopyWork;
+    try std.testing.expectEqual(copy, token.operation_id);
+    // A failed fsync is reported by io_copy as a failed work completion.
+    // Exercise the dependency boundary without claiming a real fsync fault.
+    try std.testing.expect(manager.completeWork(token, .failed));
+    try std.testing.expectEqual(io_manager.OperationState.failed, manager.operationState(job, copy).?);
+    try std.testing.expectEqual(io_manager.OperationState.skipped, manager.operationState(job, detach).?);
+    try std.testing.expect(manager.dispatchNext() == null);
+    try std.testing.expectEqual(io_manager.JobState.failed, manager.jobState(job).?);
+}

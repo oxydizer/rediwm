@@ -39,7 +39,7 @@ output placement, drags or Xwayland. General rules remain in
   `_NET_WM_STATE_MODAL`, only with an owner). `focusSurface` passes focus to
   `World.modalHolder` and raises the owners right beneath it; minimizing the
   dialog minimizes the owner. A minimized owner's dialogs are hidden, not
-  minimized (`window_tabs.visible`): anything picking a window to focus must
+  minimized (`window_visibility.visible`): anything picking a window to focus must
   check that, since focusing a hidden dialog restores its owner.
 * **Desktop keyboard focus is shell focus:** taking it clears seat focus; a
   surface gaining seat focus, or a `.shell` window, takes it back.
