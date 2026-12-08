@@ -2892,6 +2892,7 @@ pub const Manager = struct {
         destination_kind: io_tree.EntryKind,
     ) !ConflictId {
         const job = self.findJob(token.job_id) orelse return error.UnknownJob;
+        if (job.cancel_requested or job.state.isTerminal()) return error.StaleWorkToken;
         const operation = findOperation(job, token.operation_id) orelse
             return error.UnknownOperation;
         if ((operation.state != .running and operation.state != .waiting) or
@@ -4560,4 +4561,25 @@ test "conflict Rename permits only a distinct sibling leaf" {
     try std.testing.expectEqual(operation, retry.operation_id);
     try std.testing.expect(!manager.operationDetails(retry).?.replace_existing_file);
     try std.testing.expect(manager.completeWork(retry, .completed));
+}
+
+test "cancelled in-flight work cannot register a new conflict" {
+    var manager = Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "file", .regular_file, .{}, null);
+    const operation = try manager.addEntryOperation(job, root, .copy_file);
+    try manager.queueJob(job);
+    const token = manager.dispatchNext().?;
+    try manager.cancelJob(job);
+    try std.testing.expectError(error.StaleWorkToken, manager.registerConflict(
+        token, root, "/source/file", "/destination/file", .regular_file, .regular_file,
+    ));
+    try std.testing.expect(manager.nextConflict() == null);
+    try std.testing.expect(!manager.conflict_operation_ids.contains(operation));
+    try std.testing.expectEqual(OperationState.running, manager.operationState(job, operation).?);
+    try std.testing.expect(manager.completeWork(token, .waiting));
+    try std.testing.expectEqual(OperationState.cancelled, manager.operationState(job, operation).?);
+    try std.testing.expectEqual(JobState.cancelled, manager.jobState(job).?);
+    try std.testing.expect(manager.dispatchNext() == null);
 }
