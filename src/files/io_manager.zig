@@ -3098,6 +3098,18 @@ pub const Manager = struct {
             std.mem.indexOfScalar(u8, destination_path, 0) != null)
             return error.InvalidConflictDestinationPath;
 
+        // Rename grants a new leaf name, not relocation. Compare the exact
+        // parent spelling; normalization must not hide traversal components.
+        const original_separator = std.mem.lastIndexOfScalar(u8, conflict.destination_path, '/') orelse
+            return error.InvalidConflictDestinationPath;
+        const proposed_separator = std.mem.lastIndexOfScalar(u8, destination_path, '/') orelse
+            return error.InvalidConflictDestinationPath;
+        const leaf = destination_path[proposed_separator + 1 ..];
+        if (!std.mem.eql(u8, conflict.destination_path[0 .. original_separator + 1], destination_path[0 .. proposed_separator + 1]) or
+            leaf.len == 0 or std.mem.eql(u8, leaf, ".") or std.mem.eql(u8, leaf, "..") or
+            std.mem.eql(u8, destination_path, conflict.destination_path))
+            return error.InvalidConflictDestinationPath;
+
         const job = self.findJob(conflict.job_id) orelse return error.UnknownJob;
         const operation_index = findOperationIndex(job, conflict.operation_id) orelse
             return error.UnknownOperation;
@@ -4520,4 +4532,32 @@ test "new collision retires previous replacement policy before rename or retry" 
         try std.testing.expect(!manager.operationDetails(retry).?.merge_existing_directory);
         try std.testing.expect(manager.completeWork(retry, .completed));
     }
+}
+
+test "conflict Rename permits only a distinct sibling leaf" {
+    var manager = Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "file", .regular_file, .{}, null);
+    const operation = try manager.addEntryOperation(job, root, .copy_file);
+    try manager.queueJob(job);
+    const token = manager.dispatchNext().?;
+    const id = try manager.registerConflict(token, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+    for ([_][]const u8{
+        "/other/file", "/destination/../file", "/destination/sub/file",
+        "/destination/.", "/destination/..", "/destination/",
+        "/destination//file2", "/destination/file", "relative",
+        "/destination/bad\x00name",
+    }) |candidate| {
+        try std.testing.expectError(error.InvalidConflictDestinationPath, manager.renameConflict(id, candidate));
+        try std.testing.expectEqual(id, manager.nextConflict().?.id);
+        try std.testing.expectEqual(OperationState.waiting, manager.operationState(job, operation).?);
+        try std.testing.expect(findOperation(manager.findJob(job).?, operation).?.destination_override == null);
+    }
+    try manager.renameConflict(id, "/destination/file (1)");
+    try std.testing.expect(manager.nextConflict() == null);
+    const retry = manager.dispatchNext().?;
+    try std.testing.expectEqual(operation, retry.operation_id);
+    try std.testing.expect(!manager.operationDetails(retry).?.replace_existing_file);
+    try std.testing.expect(manager.completeWork(retry, .completed));
 }
