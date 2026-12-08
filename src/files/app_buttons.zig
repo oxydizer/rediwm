@@ -18,9 +18,15 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         if (!same_filename) self.filename.interruptClicks();
         if (self.dialog) |*dlg| {
             const same_dialog_field = button == 0x110 and self.menu == null and
-                @import("app_paint.zig").dialogSelectionMode(self) != null and
+                self.activeEditor() == &dlg.edit and
                 @import("app_paint.zig").editorRect(self).contains(self.mouse_x, self.mouse_y);
             if (!same_dialog_field) dlg.edit.interruptClicks();
+            if (dlg.applications) |*picker| {
+                const same_search_field = button == 0x110 and self.menu == null and
+                    self.activeEditor() == &picker.search_edit and
+                    picker.searchRect(self.w, self.h).contains(self.mouse_x, self.mouse_y);
+                if (!same_search_field) picker.search_edit.interruptClicks();
+            }
         }
         self.text_dragging = false;
     }
@@ -202,8 +208,7 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
         if (picker.searchRect(self.w, self.h).contains(x, y)) {
             if (picker.focus != .search) picker.search_edit.scroll = 0;
             picker.focus = .search;
-            self.placeCaret(x, self.shift);
-            self.text_dragging = true;
+            @import("app_paint.zig").pressDialogEditor(self, x, y);
             self.invalidate();
         } else self.openWithAction(picker.click(self.w, self.h, x, y));
         return;
@@ -325,9 +330,17 @@ fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
                 return true;
             }
         }
-        self.focus = if (self.search_visible) .search else .location_bar;
-        self.placeCaret(x, self.shift);
-        self.text_dragging = true;
+        const next_focus: @TypeOf(self.focus) = if (self.search_visible) .search else .location_bar;
+        if (self.focus != next_focus) {
+            self.search.interruptClicks();
+            self.location.interruptClicks();
+        }
+        self.focus = next_focus;
+        const edit = self.activeEditor() orelse return true;
+        const field = @import("app_paint.zig").editorTextArea();
+        const hit = @import("editor_field.zig").hitAt(edit, field, self.fieldFontSize(edit), @floatFromInt(self.scale), x, false) orelse return true;
+        const count = edit.clickCount(nowMs(), x, y, self.shift);
+        self.text_dragging = @import("editor_field.zig").applyHit(edit, hit, .standard, count, self.shift);
         self.invalidate();
         return true;
     }
