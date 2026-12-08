@@ -69,7 +69,7 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
         self.header_zone = null;
     }
     const cfg = cc.server.config.compositor;
-    const mode_card = try card(a, &.{
+    const mode_items = [_]W{
         panel.sectionTitle(i18n.tr("Desktop mode")),
         .{ .name = "desktop_mode", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Classic"), i18n.msg("Canvas"), i18n.msg("Tiling"), i18n.msg("Scrolling") }), .selected = @backingInt(cfg.desktop_mode), .owner = cc, .on_change = modeChanged } }, .width = .{ .percent = 1 } },
         text(switch (cfg.desktop_mode) {
@@ -78,7 +78,9 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             .scrolling => i18n.tr("New windows open as columns on a strip that scrolls. Super+arrows move along it; Super+W changes a column's width."),
             .canvas => i18n.tr("Pan and zoom the canvas."),
         }, 12, true),
-    });
+        .{ .name = "workspace_window_chrome", .kind = .{ .checkbox = .{ .label = i18n.tr("Show window chrome"), .checked = cfg.workspace_window_chrome, .owner = cc, .on_change = windowChromeChanged } }, .width = .{ .percent = 1 } },
+    };
+    const mode_card = try card(a, mode_items[0..if (cfg.desktop_mode.tiled()) mode_items.len else mode_items.len - 1]);
     const zone_id = if (cc.server.world.workspaces.active and self.selected_workspace != 0) self.selected_workspace else if (cc.server.getDefaultOutput()) |out| @max(1, out.workspace_id) else 1;
     const panorama_card = try @import("desktop_panorama.zig").build(cc, a);
     const zone_card = try zoneCard(cc, a, zone_id);
@@ -257,6 +259,18 @@ fn modeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
         cc.desktop.message = i18n.tr("Could not save desktop mode.");
         cc.refresh();
     };
+}
+
+fn windowChromeChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
+    defer cc.refresh();
+    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "workspace_window_chrome", on) catch {
+        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
+        return;
+    };
+    cc.desktop.message = "";
+    cc.server.config.compositor.workspace_window_chrome = on;
+    @import("../../config_runtime/workspace_controls.zig").refreshWindowChrome(cc.server);
 }
 
 const gaps = [_]u32{ 0, 4, 8, 12, 16, 24, 32 };

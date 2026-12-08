@@ -156,6 +156,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .desktop, .title = i18n.msg("Center zoom"), .target = "panorama_zoom", .keywords = i18n.msg("panorama magnification") },
     .{ .page = .desktop, .title = i18n.msg("Peripheral zoom"), .target = "panorama_peripheral_zoom", .keywords = i18n.msg("panorama side pane magnification") },
     .{ .page = .desktop, .title = i18n.msg("Desktop mode"), .target = "desktop_mode", .keywords = i18n.msg("classic stacking canvas tiling scrolling workspaces") },
+    .{ .page = .desktop, .title = i18n.msg("Show window chrome"), .target = "workspace_window_chrome", .keywords = i18n.msg("tiling scrolling decorations title bars borders") },
     .{ .page = .desktop, .title = i18n.msg("Show grid while scrolling"), .target = "canvas_scroll_grid", .keywords = i18n.msg("canvas panning grid") },
     .{ .page = .desktop, .title = i18n.msg("Minimum canvas zoom"), .target = "camera_zoom_min", .heading = i18n.msg("Minimum canvas zoom"), .keywords = i18n.msg("zoom panning area") },
     .{ .page = .desktop, .title = i18n.msg("Desktop switching"), .target = "@Desktop Switching", .heading = i18n.msg("Desktop Switching"), .keywords = i18n.msg("edge pan transitions") },

@@ -249,7 +249,7 @@ pub fn setMode(self: *Self, server: *Server, mode: DesktopMode) void {
         focusFallback(server, if (self.active and output != null) output.?.workspace_id else null);
     }
     var tops = server.world.toplevels.iterator(.forward);
-    while (tops.next()) |top| if (top.in_world) top.syncChrome(false, Top.nowMs()) catch {};
+    while (tops.next()) |top| if (top.in_world) top.syncChrome(workspace_change, Top.nowMs()) catch {};
     announceMode(server);
 }
 

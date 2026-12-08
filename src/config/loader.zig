@@ -197,6 +197,7 @@ pub const dock_hover_zoom_max: f32 = 1.5;
 
 pub const CompositorConfig = struct {
     desktop_mode: DesktopMode = .canvas,
+    workspace_window_chrome: bool = true,
     panorama_angle: u32 = 65,
     panorama_width: u32 = 22,
     panorama_peripheral_height: u32 = 40,

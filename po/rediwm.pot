@@ -2234,6 +2234,10 @@ msgstr ""
 msgid "Select the best supported renderer."
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Show window chrome"
+msgstr ""
+
 #: src/capture/recording.zig
 msgid "Stop recording"
 msgstr ""
@@ -9877,6 +9881,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "tiling master stack"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "tiling scrolling decorations title bars borders"
 msgstr ""
 
 #: src/control_center/search_index.zig

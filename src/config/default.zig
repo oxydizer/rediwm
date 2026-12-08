@@ -147,6 +147,7 @@ pub const source =
     \\# Override workspace shortcuts in [keybinds.workspace]. Super+Shift+W
     \\# (toggle_desktop_mode) switches between the last stacking and tiled modes.
     \\desktop_mode = "canvas"     # classic | canvas | tiling | scrolling
+    \\workspace_window_chrome = true # show RediWM window chrome in Tiling and Scrolling
     \\panorama_angle = 65         # 0 flat to 100 pronounced
     \\panorama_width = 22         # percent of output width for each side pane
     \\panorama_peripheral_height = 40 # outer side edges: 0 as tall as the center, 100 full perspective
