@@ -79,6 +79,17 @@ Floating windows stay in place.
 Settings → Desktop lets you change the initial column width, centring, and
 the layout of individual workspaces.
 
+### Floating windows
+
+Super+V floats the focused window or puts it back in the layout. The same
+choice is in the window menu: click the app icon at the left of a titlebar,
+or right-click the window's taskbar button (the way in for apps that draw
+their own titlebar). The menu can also save a choice for the whole app:
+**Always float this app** (Super+Shift+V) or **Always tile this app**, and
+**Forget choice for this app** removes it. A short notice confirms each one.
+Window rules still beat a saved choice; see
+[Floating windows](Configuration.md#floating-windows).
+
 On a portrait or rotated display the strip runs up and down instead: each
 column becomes a full-width row, and Up/Down take the role of Left/Right in
 the shortcuts below. Settings → Displays → **Scrolling direction** chooses

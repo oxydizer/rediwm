@@ -303,9 +303,14 @@ fn workspaceTree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocat
         try mapSelect(cc, a, try i18n.allocPrint(a, i18n.tr("Gap ({n} px)"), .{ .n = value }), "workspace_gap", &gap_labels, gap_index, false, gapChanged),
         text(i18n.tr("Applies to output edges and the space between automatic tiles."), 12, true),
     });
+    // No list of apps here: choices are made from each window's menu.
+    const floating = try card(a, &.{
+        panel.sectionTitle(i18n.tr("Floating windows")),
+        text(i18n.tr("Use the window menu or Super+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."), 12, true),
+    });
     if (cc.server.config.compositor.desktop_mode == .scrolling)
-        return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, try scrollingCard(cc, a), spacing, text(section.message, 12, true) });
-    return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, spacing, text(section.message, 12, true) });
+        return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, try scrollingCard(cc, a), spacing, floating, text(section.message, 12, true) });
+    return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, spacing, floating, text(section.message, 12, true) });
 }
 
 const column_widths = [_]f32{ 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0 };

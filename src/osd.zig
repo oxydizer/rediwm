@@ -36,7 +36,7 @@ fn canvasZoomVisible(server: *Server) bool {
 }
 
 fn allowedInSession(server: *Server, kind: painter.Kind) bool {
-    if (kind != .zoom and kind != .undo) return true;
+    if (kind != .zoom and !painter.textNotice(kind)) return true;
     if (server.greeter_mode or server.locker != null or server.polkit_dialog != null) return false;
     return kind != .zoom or canvasZoomVisible(server);
 }
@@ -51,7 +51,7 @@ pub fn show(server: *Server, state: State) void {
 }
 
 pub fn showOn(server: *Server, output: *Output, state: State) void {
-    if (state.kind == .undo and !allowedInSession(server, state.kind)) return;
+    if (painter.textNotice(state.kind) and !allowedInSession(server, state.kind)) return;
     if (server.locker) |lock| if (lock.greeter == null and lock.client == null) {
         switch (state.kind) {
             .volume, .brightness => {
@@ -95,7 +95,7 @@ fn paintState(self: *Osd, output: *Output, state: State) !void {
     self.painted_state = state;
     self.painted_level = state.level;
     self.scale = output.wlr_output.scale;
-    if (state.kind == .zoom or state.kind == .undo) self.painted_config_generation = output.server.config_generation;
+    if (state.kind == .zoom or painter.textNotice(state.kind)) self.painted_config_generation = output.server.config_generation;
 }
 
 fn present(self: *Osd, output: *Output, state: State, restart: bool) !void {
@@ -149,7 +149,7 @@ fn present(self: *Osd, output: *Output, state: State, restart: bool) !void {
 
     // Pinch updates can outpace frames. Once visible, sample the camera in tick.
     if (!live_zoom and (self.painted_state == null or !std.meta.eql(self.painted_state.?, render_state) or self.scale != output.wlr_output.scale or
-        (state.kind == .undo and self.painted_config_generation != output.server.config_generation)))
+        (painter.textNotice(state.kind) and self.painted_config_generation != output.server.config_generation)))
     {
         try self.paintState(output, render_state);
     }
@@ -248,7 +248,7 @@ pub fn tick(self: *Osd, output: *Output, now: i64) bool {
     const level_stepped = glide and self.level_anim.sampleChanged(now, anim.rasterPixelQuantum(output.wlr_output.scale) / painter.slider_width);
     if (glide) render_state.level = self.level_anim.value(now);
     const appearance_changed = self.painted_state == null or self.painted_state.?.kind != render_state.kind or self.scale != output.wlr_output.scale;
-    if (state.kind == .zoom or state.kind == .undo) self.position(output);
+    if (state.kind == .zoom or painter.textNotice(state.kind)) self.position(output);
     if (state.kind == .zoom) {
         render_state.level = @floatCast(@round(output.server.world.camera.zoom() * 100) / 100);
         if (self.zoom_in_progress and !cameraMoving(output.server)) {
@@ -259,7 +259,7 @@ pub fn tick(self: *Osd, output: *Output, now: i64) bool {
             };
         }
     }
-    const config_changed = (state.kind == .zoom or state.kind == .undo) and self.painted_config_generation != output.server.config_generation;
+    const config_changed = (state.kind == .zoom or painter.textNotice(state.kind)) and self.painted_config_generation != output.server.config_generation;
     const zoom_changed = state.kind == .zoom and self.painted_level != render_state.level;
     if (appearance_changed or config_changed or zoom_changed or (level_stepped and (self.painted_state == null or !std.meta.eql(self.painted_state.?, render_state)))) {
         self.paintState(output, render_state) catch return false;
@@ -285,7 +285,7 @@ pub fn tick(self: *Osd, output: *Output, now: i64) bool {
 
 fn beginFade(output: *Output) c_int {
     if (output.osd.state) |state| {
-        if ((state.kind == .zoom or state.kind == .undo) and (!anim.enabled() or anim.reducedMotion())) {
+        if ((state.kind == .zoom or painter.textNotice(state.kind)) and (!anim.enabled() or anim.reducedMotion())) {
             output.osd.hide();
             return 0;
         }

@@ -4,7 +4,40 @@ const ui = @import("ui");
 const Profile = @import("power_profiles.zig").Profile;
 const UndoKind = @import("undo.zig").Kind;
 
-pub const Kind = enum { volume, microphone, brightness, keyboard_backlight, caps_lock, power_profile, zoom, window_zoom, undo };
+pub const Kind = enum { volume, microphone, brightness, keyboard_backlight, caps_lock, power_profile, zoom, window_zoom, undo, app_choice };
+
+/// A line of text that confirms an action: Undo, and a floating choice saved for an app.
+pub fn textNotice(kind: Kind) bool {
+    return kind == .undo or kind == .app_choice;
+}
+
+/// "Firefox will open floating": shown only to the user who just chose it,
+/// the one place the app's name appears (`auto_tiling.applyAppChoice`).
+pub const AppChoice = struct {
+    action: Action = .forget,
+    name: [max_name]u8 = @splat(0),
+    name_len: u8 = 0,
+
+    pub const Action = enum { float, tile, forget };
+    const max_name = 96;
+
+    pub fn init(action: Action, name: []const u8) AppChoice {
+        var choice: AppChoice = .{ .action = action };
+        const length = utf8Prefix(name, max_name);
+        @memcpy(choice.name[0..length], name[0..length]);
+        choice.name_len = @intCast(length);
+        return choice;
+    }
+
+    pub fn label(self: *const AppChoice, buffer: []u8) []const u8 {
+        const app = self.name[0..self.name_len];
+        return switch (self.action) {
+            .float => i18n.fmt(buffer, i18n.tr("{app} will open floating"), .{ .app = app }) catch app,
+            .tile => i18n.fmt(buffer, i18n.tr("{app} will open tiled"), .{ .app = app }) catch app,
+            .forget => i18n.tr("Saved choice removed"),
+        };
+    }
+};
 const KeyboardLevel = struct {
     current: u32 = 0,
     maximum: u32 = 3,
@@ -25,6 +58,7 @@ pub const State = struct {
     keyboard: KeyboardLevel = .{},
     window_id: ?u64 = null,
     undo_change: ?UndoKind = null,
+    app_choice: AppChoice = .{},
 };
 
 pub fn width(kind: Kind) i32 {
@@ -33,6 +67,7 @@ pub fn width(kind: Kind) i32 {
         .zoom => 320,
         .window_zoom => 72,
         .undo => 280,
+        .app_choice => 360,
         .power_profile, .keyboard_backlight => 212,
         .microphone, .caps_lock => 76,
     };
@@ -43,7 +78,7 @@ pub fn glides(kind: Kind) bool {
 pub fn height(kind: Kind) i32 {
     return switch (kind) {
         .window_zoom => 32,
-        .undo => 44,
+        .undo, .app_choice => 44,
         else => 60,
     };
 }
@@ -60,13 +95,17 @@ pub fn paint(renderer: *ui.paint.Renderer, state: State) void {
     const w: f32 = @floatFromInt(width(state.kind));
     const h: f32 = @floatFromInt(height(state.kind));
     const inset: f32 = switch (state.kind) {
-        .window_zoom, .undo => 0,
+        .window_zoom, .undo, .app_choice => 0,
         else => 4,
     };
     // Border uses the same premultiplied painter as the shell.
     renderer.fillRect(inset, inset, w - 2 * inset, h - 2 * inset, .{ .color = .{ palette.window_bg[0], palette.window_bg[1], palette.window_bg[2], palette.osd_opacity }, .radius = palette.osd_radius, .border_width = 1, .border_color = palette.osd_border });
     if (state.kind == .zoom) return paintCanvasZoom(renderer, state.level, palette);
     if (state.kind == .undo) return paintUndo(renderer, state.undo_change, w, h, palette);
+    if (state.kind == .app_choice) {
+        var buffer: [256]u8 = undefined;
+        return paintNotice(renderer, state.app_choice.label(&buffer), true, w, h, palette);
+    }
     if (state.kind == .window_zoom) {
         var buf: [16]u8 = undefined;
         const percent: u32 = @intFromFloat(@round(state.level * 100));
@@ -79,7 +118,7 @@ pub fn paint(renderer: *ui.paint.Renderer, state: State) void {
         .microphone => if (state.active) .mic_muted else .mic_outline,
         .brightness => .brightness,
         .keyboard_backlight => .keyboard,
-        .zoom, .window_zoom, .undo => unreachable,
+        .zoom, .window_zoom, .undo, .app_choice => unreachable,
         .caps_lock => .caps_lock,
         .power_profile => switch (state.profile) {
             .power_saver => .power_saver,
@@ -147,8 +186,13 @@ fn paintUndo(renderer: *ui.paint.Renderer, change: ?UndoKind, w: f32, h: f32, pa
         .focus => i18n.tr("Focus restored"),
         .workspace_layout => i18n.tr("Layout restored"),
     } else i18n.tr("Nothing to undo");
+    paintNotice(renderer, label, change != null, w, h, palette);
+}
+
+/// A centred line between corner brackets; dimmer brackets when nothing happened.
+fn paintNotice(renderer: *ui.paint.Renderer, label: []const u8, happened: bool, w: f32, h: f32, palette: ui.theme.Theme) void {
     var accent = palette.accent;
-    if (change == null) accent[3] *= 0.55;
+    if (!happened) accent[3] *= 0.55;
     const inset = 8;
     const reach = 8;
     const stroke = 1.5;
@@ -168,6 +212,14 @@ fn paintUndo(renderer: *ui.paint.Renderer, change: ?UndoKind, w: f32, h: f32, pa
         .family = .mono,
         .color = palette.window_fg,
     });
+}
+
+/// The longest start of `text` within `limit` bytes that ends on a character.
+fn utf8Prefix(text: []const u8, limit: usize) usize {
+    if (text.len <= limit) return text.len;
+    var length = limit;
+    while (length > 0 and text[length] & 0xc0 == 0x80) length -= 1;
+    return length;
 }
 
 fn paintSegments(renderer: *ui.paint.Renderer, bar_width: f32, filled: u32, count: u32, accent: [4]f32, track: [4]f32) void {

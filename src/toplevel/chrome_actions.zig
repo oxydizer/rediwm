@@ -17,8 +17,55 @@ pub fn controlAt(toplevel: *Toplevel, sx: f64, sy: f64) ?chrome.ControlKind {
     return null;
 }
 
+/// Whether (`sx`, `sy`) is on the app icon of a titlebar without tabs.
+pub fn iconAt(toplevel: *Toplevel, sx: f64, sy: f64) bool {
+    if (!toplevel.hasServerDecorations() or toplevel.hasTabStrip()) return false;
+    return chrome.iconRect(toplevel.controlInsets().left, toplevel.chromeMetrics()).contains(sx, sy);
+}
+
+/// Where a press opens the window menu, in frame coordinates: a left or
+/// right press on the app icon, or a right press on the leading button of
+/// published tabs (its left press belongs to the client, as its app menu).
+pub fn windowMenuAt(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) ?chrome.Rect {
+    if (!toplevel.hasServerDecorations() or sy >= @as(f64, @floatFromInt(toplevel.titlebarHeight()))) return null;
+    if (toplevel.hasTabStrip()) {
+        if (button != Input.btn_right or toplevel.tabAt(sx, sy) != .leading) return null;
+        var storage: [@import("ui").tab_strip.max_tabs]@import("../chrome_tabs.zig").Tab = undefined;
+        const strip = toplevel.tabStrip(&storage);
+        const layout = @import("../chrome_tabs.zig").geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
+        const leading = layout.leading orelse return null;
+        return .{
+            .x = @intFromFloat(@floor(leading.x)),
+            .y = @intFromFloat(@floor(leading.y)),
+            .w = @intFromFloat(@ceil(leading.w)),
+            .h = @intFromFloat(@ceil(leading.h)),
+        };
+    }
+    if (button != Input.btn_left and button != Input.btn_right) return null;
+    if (!toplevel.iconAt(sx, sy)) return null;
+    return chrome.iconRect(toplevel.controlInsets().left, toplevel.chromeMetrics());
+}
+
+/// Opens the window menu under `slot` (frame coordinates).
+pub fn openWindowMenu(toplevel: *Toplevel, slot: chrome.Rect) void {
+    const world = &toplevel.server.world;
+    const top_left = toplevel.frameWorld(@floatFromInt(slot.x), @floatFromInt(slot.y));
+    const bottom_right = toplevel.frameWorld(@floatFromInt(slot.x + slot.w), @floatFromInt(slot.y + slot.h));
+    const first = world.toLayout(top_left.x, top_left.y);
+    const last = world.toLayout(bottom_right.x, bottom_right.y);
+    const anchor: @import("wlroots").Box = .{
+        .x = @intFromFloat(@floor(first.x)),
+        .y = @intFromFloat(@floor(first.y)),
+        .width = @max(1, @as(i32, @intFromFloat(@ceil(last.x - first.x)))),
+        .height = @max(1, @as(i32, @intFromFloat(@ceil(last.y - first.y)))),
+    };
+    const output = @import("../Output.zig").atLayout(toplevel.server, first.x + 1, first.y + 1) orelse toplevel.currentOutput() orelse return;
+    toplevel.server.input.window_menu.openWindow(output, toplevel, anchor);
+}
+
 pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) void {
     if (!toplevel.hasServerDecorations() or sy >= @as(f64, @floatFromInt(toplevel.titlebarHeight()))) return;
+    if (toplevel.windowMenuAt(sx, sy, button)) |slot| return toplevel.openWindowMenu(slot);
 
     // Tabs the client published: it owns them, so a click is a request. (A
     // left press on a tab itself is tracked from the button handler, so it can

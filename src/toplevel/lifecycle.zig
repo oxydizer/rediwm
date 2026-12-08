@@ -518,6 +518,8 @@ pub fn handleIdentityChanged(toplevel: *Toplevel) void {
         autosave.mapped(toplevel);
         autosave.finishMapped(toplevel);
     };
+    // The app ID may have changed: look its saved floating choice up again.
+    toplevel.app_float_generation = 0;
     @import("../auto_tiling.zig").observe(toplevel);
     toplevel.syncChrome(true, nowMs()) catch |err| {
         log.err("handleIdentityChanged: could not update window title: {}", .{err});
