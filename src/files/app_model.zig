@@ -332,6 +332,7 @@ pub const ArchivePasswordState = struct {
 pub const Dialog = struct {
     buttons: @import("app_dialog_buttons.zig").Controls = .{},
     kind: DialogKind,
+    rename_is_folder: bool = false,
     edit: Editor = .{},
     title: []const u8,
     target_path: ?[]u8 = null,
