@@ -7,6 +7,9 @@ const shell_ui = @import("ui").cairo;
 const ui_field = @import("ui").widgets.field;
 const ui_theme = @import("ui").theme;
 const Editor = @import("editor.zig").Editor;
+const selection = @import("ui").text_selection;
+
+pub const Hit = struct { caret: usize, character: usize };
 const withAlpha = @import("app_draw.zig").withAlpha;
 const drawText = shell_ui.drawText;
 const measureText = shell_ui.measureText;
@@ -113,9 +116,15 @@ pub fn draw(cr: *c.cairo_t, edit: *Editor, rect: header.Rect, options: Paint) vo
 
 /// Positions the caret using the same pixel-scale advances as drawing.
 pub fn placeCaret(edit: *Editor, area: header.Rect, font_size: f64, scale: f64, x: f64, extend: bool, dragging: bool) void {
-    const surf = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1) orelse return;
+    const hit = hitAt(edit, area, font_size, scale, x, dragging) orelse return;
+    edit.move(hit.caret, extend);
+}
+
+/// Resolve insertion and character offsets from the same measured advances.
+pub fn hitAt(edit: *Editor, area: header.Rect, font_size: f64, scale: f64, x: f64, dragging: bool) ?Hit {
+    const surf = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1) orelse return null;
     defer c.cairo_surface_destroy(surf);
-    const cr = c.cairo_create(surf) orelse return;
+    const cr = c.cairo_create(surf) orelse return null;
     defer c.cairo_destroy(cr);
     // Measure at the buffer scale, as renderEditor does: hinting moves
     // advances per ppem.
@@ -127,9 +136,20 @@ pub fn placeCaret(edit: *Editor, area: header.Rect, font_size: f64, scale: f64, 
     while (offset < edit.text.items.len) {
         const next_offset = Editor.next(edit.text.items, offset);
         const pen = measureText(cr, edit.text.items[0..next_offset], font_size, false);
-        if (target < (previous + pen) / 2) break;
+        if (target < pen) return .{
+            .caret = if (target < (previous + pen) / 2) offset else next_offset,
+            .character = offset,
+        };
         previous = pen;
         offset = next_offset;
     }
-    edit.move(offset, extend);
+    return .{ .caret = offset, .character = offset };
+}
+
+/// Apply a shared click decision without changing the editor's storage model.
+pub fn press(edit: *Editor, area: header.Rect, font_size: f64, scale: f64, x: f64, mode: selection.Mode, count: u8, shift: bool) bool {
+    const hit = hitAt(edit, area, font_size, scale, x, false) orelse return false;
+    const decision = selection.decide(edit.text.items, mode, count, hit.caret, if (mode == .filename) hit.character else hit.caret, shift);
+    edit.applySelection(decision);
+    return decision.startsDrag();
 }
