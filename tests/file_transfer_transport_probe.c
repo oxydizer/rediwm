@@ -24,13 +24,13 @@ enum {
     EPOCH_OFFSET = 8, CLAIM_OFFSET = 24, GENERATION_OFFSET = 32,
     ARGUMENT_OFFSET = 40, ARGUMENT_SIZE = 8,
     MAX_DISPATCH = 16, PRESSURE_SEND_LIMIT = 512, FIXTURE_SNDBUF = 4096,
-    RESERVATION_LIMIT = 1, WAIT_MS = 500,
+    RESERVATION_LIMIT = 1, ORIGIN_LIMIT = 16, WAIT_MS = 500,
 };
 
 enum opcode {
     HELLO = 1, HELLO_ACK, PREPARE, READY, REFUSED, COMMIT, ABORT,
     RETIREMENT_REQUESTED, RETIRE_ORIGIN, ORIGIN_RETIRED, QUERY_RECEIPT,
-    RELEASE_RECEIPT, RECEIPT,
+    RELEASE_RECEIPT, RECEIPT, ASSOCIATE_BEGIN, ASSOCIATE_RETURN, ASSOCIATE_ACCEPT,
 };
 
 enum direction { FROM_COMPOSITOR, FROM_FILES };
@@ -78,12 +78,17 @@ static void encode(const struct record *record, uint8_t *bytes) {
         store_u64(bytes + ARGUMENT_OFFSET + i * ARGUMENT_SIZE, record->arguments[i]);
 }
 
+static bool window_id_valid(uint64_t window_id) {
+    return window_id != 0 && window_id <= UINT64_MAX >> 2;
+}
+
 static bool valid_fields(const struct record *record, enum direction direction) {
     const uint64_t arg0 = record->arguments[0];
     const uint64_t arg1 = record->arguments[1];
     const uint64_t arg2 = record->arguments[2];
-    const bool origin = record->claim == 0 && record->generation != 0 &&
-        arg0 != 0 && arg1 == 0 && arg2 == 0;
+    const bool control_generation = record->claim == 0 && record->generation != 0;
+    const bool origin = control_generation && arg0 != 0 && arg0 <= ORIGIN_LIMIT &&
+        window_id_valid(arg1) && arg2 == 0;
     const bool reservation = record->claim != 0 && record->generation != 0 &&
         arg0 < RESERVATION_LIMIT;
     switch (record->opcode) {
@@ -113,6 +118,15 @@ static bool valid_fields(const struct record *record, enum direction direction) 
     case RECEIPT:
         return direction == FROM_FILES && reservation && arg1 >= 1 && arg1 <= 3 &&
             (arg1 == 1 ? arg2 != 0 : arg2 == 0);
+    case ASSOCIATE_BEGIN:
+        return direction == FROM_FILES && control_generation &&
+            window_id_valid(arg0) && arg1 != 0 && arg2 == 0;
+    case ASSOCIATE_ACCEPT:
+        return direction == FROM_COMPOSITOR &&
+            control_generation && window_id_valid(arg0) && arg1 == 0 && arg2 == 0;
+    case ASSOCIATE_RETURN:
+        return direction == FROM_FILES && control_generation &&
+            (arg0 != 0 || arg1 != 0) && window_id_valid(arg2);
     default:
         return false;
     }
@@ -270,6 +284,62 @@ static void bootstrap_checks(void) {
     assert(close(pair[1]) == 0);
 }
 
+static void origin_association_checks(void) {
+    int pair[2];
+    open_pair(pair);
+    enum { COMPOSITOR_PEER, FILES_PEER };
+    const uint64_t window_id = 61, serial = 14;
+    struct record begin = message(ASSOCIATE_BEGIN, 0, serial);
+    begin.arguments[0] = window_id;
+    begin.arguments[1] = 9;
+    struct record proof = message(ASSOCIATE_RETURN, 0, serial);
+    proof.arguments[0] = UINT64_C(0x85ac8764d02db8d6);
+    proof.arguments[1] = UINT64_C(0xb187171901fdaf80);
+    proof.arguments[2] = window_id;
+    struct record accept = message(ASSOCIATE_ACCEPT, 0, serial);
+    accept.arguments[0] = window_id;
+    struct record retired = message(ORIGIN_RETIRED, 0, 4);
+    retired.arguments[0] = ORIGIN_LIMIT;
+    retired.arguments[1] = window_id;
+
+    const struct record records[] = { begin, proof, accept, retired };
+    for (size_t index = 0; index < sizeof records / sizeof *records; ++index) {
+        const struct record *outgoing = &records[index];
+        const bool from_compositor = outgoing->opcode == ASSOCIATE_ACCEPT;
+        const enum direction direction = from_compositor ? FROM_COMPOSITOR : FROM_FILES;
+        uint8_t bytes[FRAME_SIZE];
+        struct record received;
+        assert(emit(pair[from_compositor ? COMPOSITOR_PEER : FILES_PEER], outgoing) == ACCEPTED);
+        assert(receive_packet(pair[from_compositor ? FILES_PEER : COMPOSITOR_PEER], bytes) == PACKET);
+        assert(decode(bytes, sizeof bytes, direction, epoch, &received));
+        assert(received.opcode == outgoing->opcode && received.generation == outgoing->generation);
+        assert(memcmp(received.arguments, outgoing->arguments, sizeof received.arguments) == 0);
+        assert(!decode(bytes, sizeof bytes, from_compositor ? FROM_FILES : FROM_COMPOSITOR, epoch, &received));
+        bytes[EPOCH_OFFSET] ^= 1;
+        assert(!decode(bytes, sizeof bytes, direction, epoch, &received));
+    }
+
+    uint8_t bytes[FRAME_SIZE];
+    struct record received;
+    encode(&begin, bytes);
+    store_u64(bytes + ARGUMENT_OFFSET + ARGUMENT_SIZE, 0);
+    assert(!decode(bytes, sizeof bytes, FROM_FILES, epoch, &received));
+    encode(&retired, bytes);
+    bytes[ARGUMENT_OFFSET + 7] = ORIGIN_LIMIT + 1;
+    assert(!decode(bytes, sizeof bytes, FROM_FILES, epoch, &received));
+    encode(&retired, bytes);
+    store_u64(bytes + ARGUMENT_OFFSET + ARGUMENT_SIZE, UINT64_MAX);
+    assert(!decode(bytes, sizeof bytes, FROM_FILES, epoch, &received));
+    encode(&retired, bytes);
+    bytes[FRAME_SIZE - 1] = 1;
+    assert(!decode(bytes, sizeof bytes, FROM_FILES, epoch, &received));
+    encode(&proof, bytes);
+    memset(bytes + ARGUMENT_OFFSET, 0, 2 * ARGUMENT_SIZE);
+    assert(!decode(bytes, sizeof bytes, FROM_FILES, epoch, &received));
+    assert(close(pair[0]) == 0);
+    assert(close(pair[1]) == 0);
+}
+
 static void pressure_and_close_checks(void) {
     int pair[2];
     open_pair(pair);
@@ -383,6 +453,7 @@ static void run_native_checks(void) {
     alarm(5);
     codec_checks();
     bootstrap_checks();
+    origin_association_checks();
     pressure_and_close_checks();
     malformed_suffix_check(FRAME_SIZE - 1, INVALID_SIZE);
     malformed_suffix_check(FRAME_SIZE + 1, INVALID_SIZE);
@@ -427,6 +498,27 @@ int rediwm_transport_probe_receive(int fd, uint8_t *opcode, uint64_t *claim) {
 void rediwm_transport_probe_send_short(int fd) {
     const uint8_t payload[FRAME_SIZE - 1] = { 0 };
     assert(send(fd, payload, sizeof payload, send_flags()) == (ssize_t)sizeof payload);
+}
+
+int rediwm_transport_probe_send_origin_ack(int fd, uint64_t slot, uint64_t generation, uint64_t window_id) {
+    struct record ack = message(ORIGIN_RETIRED, 0, generation);
+    ack.arguments[0] = slot;
+    ack.arguments[1] = window_id;
+    return emit(fd, &ack);
+}
+
+int rediwm_transport_probe_receive_origin_ack(int fd, uint64_t *fields) {
+    uint8_t bytes[FRAME_SIZE];
+    const enum received result = receive_packet(fd, bytes);
+    if (result != PACKET)
+        return result;
+    struct record record;
+    if (!decode(bytes, sizeof bytes, FROM_FILES, epoch, &record) || record.opcode != ORIGIN_RETIRED)
+        return INVALID_SIZE;
+    fields[0] = record.arguments[0];
+    fields[1] = record.generation;
+    fields[2] = record.arguments[1];
+    return PACKET;
 }
 #else
 int main(void) {
