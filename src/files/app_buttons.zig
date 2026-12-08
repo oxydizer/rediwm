@@ -9,6 +9,14 @@ const nowMs = @import("app_draw.zig").nowMs;
 const openFolderTab = @import("app_pointer.zig").openFolderTab;
 
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
+    // Preserve a chooser click run only for another press in its live field.
+    if (pressed) {
+        const same_filename = button == 0x110 and self.dialog == null and self.menu == null and
+            self.chooser != null and self.chooser.?.mode != .folder and self.focus == .filename and
+            self.chooserRect(0).contains(self.mouse_x, self.mouse_y);
+        if (!same_filename) self.filename.interruptClicks();
+        self.text_dragging = false;
+    }
     if (@import("app_audio_playlist.zig").button(self, button, pressed)) return;
     if (button == 0x110 and !pressed and @import("app_audio_bar.zig").release(self)) return;
     if (self.terminalButton(button, pressed)) return;
