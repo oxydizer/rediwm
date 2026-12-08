@@ -385,9 +385,7 @@ msgstr "Anwendungsfarben werden angewendet…"
 msgid "Applying printer change; authorization may be required…"
 msgstr "Druckeränderung wird angewendet; eine Autorisierung kann erforderlich sein…"
 
-#: src/start_menu/menu_tree.zig
-msgid "Apps"
-msgstr "Apps"
+
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Apps and web pages"
@@ -665,9 +663,7 @@ msgstr "Unten links"
 msgid "Bottom right"
 msgstr "Unten rechts"
 
-#: src/files/git.zig
-msgid "Branch name cannot be empty"
-msgstr "Der Zweigname darf nicht leer sein"
+
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Brief placeholder while apps start"
@@ -865,9 +861,7 @@ msgstr "Leinwand und Fokus"
 msgid "Canvas pan speed"
 msgstr "Schwenkgeschwindigkeit der Leinwand"
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Classic and Canvas · RediWM preset"
-msgstr "Klassisch und Leinwand · RediWM-Vorgabe"
+
 
 #: src/session/lock_view.zig
 msgid "Caps Lock is on"
@@ -1525,9 +1519,7 @@ msgstr "Einige Konten fehlen möglicherweise."
 msgid "Automatic login may not show its real setting. Choosing a user rewrites the file."
 msgstr "Die automatische Anmeldung zeigt möglicherweise nicht ihre tatsächliche Einstellung. Die Auswahl eines Benutzers schreibt die Datei neu."
 
-#: src/files/properties.zig
-msgid "Could not read permissions"
-msgstr "Zugriffsrechte konnten nicht gelesen werden"
+
 
 #: src/files/worker.zig
 msgid "Could not read recent files"
@@ -1729,9 +1721,7 @@ msgstr "Benutzer erstellen"
 msgid "Created"
 msgstr "Erstellt"
 
-#: src/files/app_dialogs.zig
-msgid "Created and switched to {name}"
-msgstr "{name} erstellt und ausgewählt"
+
 
 #: src/images/app.zig
 msgid "Crop"
@@ -1959,9 +1949,7 @@ msgstr "Inaktive Fenster abdunkeln"
 msgid "Disable printer"
 msgstr "Drucker deaktivieren"
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Disable shortcut"
-msgstr "Tastenkürzel deaktivieren"
+
 
 #: src/control_center/sections/services.zig
 msgid "Disabled"
@@ -2191,9 +2179,7 @@ msgstr "Restzeit: {value} Sek."
 msgid "Edge glow"
 msgstr "Kantenleuchten"
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Edit shortcut"
-msgstr "Tastenkürzel bearbeiten"
+
 
 #: src/images/app_edit.zig
 msgid "Edits undone."
@@ -2519,9 +2505,7 @@ msgstr "Seite einpassen"
 msgid "Fit width"
 msgstr "Auf Breite einpassen"
 
-#: src/start_menu/menu_cards.zig
-msgid "Five applications already pinned"
-msgstr "Bereits fünf Anwendungen angeheftet"
+
 
 #: src/control_center/search_index.zig
 msgid "Fixed desktop icons"
@@ -3539,9 +3523,7 @@ msgstr "Neuer Zweig"
 msgid "New File"
 msgstr "Neue Datei"
 
-#: src/desktop/app_paint.zig
-msgid "New File — Enter creates"
-msgstr "Neue Datei — Eingabe erstellt"
+
 
 #: src/files/app_dialogs.zig
 msgid "New File.txt"
@@ -3551,9 +3533,7 @@ msgstr "Neue Datei.txt"
 msgid "New Folder"
 msgstr "Neuer Ordner"
 
-#: src/files/app_git_sidebar.zig
-msgid "New branch"
-msgstr "Neuer Zweig"
+
 
 #: src/control_center/sections/users.zig
 msgid "New password"
@@ -3831,9 +3811,7 @@ msgstr "Nicht unterstützt"
 msgid "Not supported by this display"
 msgstr "Von diesem Bildschirm nicht unterstützt"
 
-#: src/files/app_places.zig
-msgid "Nothing to add to Places"
-msgstr "Nichts zu Orten hinzuzufügen"
+
 
 #: src/notifications/toast.zig
 msgid "Notification"
@@ -4123,9 +4101,7 @@ msgstr "Passwort (für gespeichertes Passwort leer lassen)"
 msgid "Password Required"
 msgstr "Passwort erforderlich"
 
-#: src/files/archive.zig
-msgid "Password-protected archives are not supported yet"
-msgstr "Passwortgeschützte Archive werden noch nicht unterstützt"
+
 
 #: src/desktop/app_actions.zig
 msgid "Paste"
@@ -4175,9 +4151,7 @@ msgstr "Zugriffsrechte aktualisiert"
 msgid "Pictures"
 msgstr "Bilder"
 
-#: src/start_menu/menu_cards.zig
-msgid "Pin application"
-msgstr "Anwendung anheften"
+
 
 #: src/start_menu/menu_cards.zig
 msgid "Pinned & Recent"
@@ -4447,9 +4421,7 @@ msgstr "Projekte"
 msgid "Properties"
 msgstr "Eigenschaften"
 
-#: src/desktop/app_paint.zig
-msgid "Properties — Escape closes"
-msgstr "Eigenschaften — Escape schließt"
+
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Put the computer to sleep."
@@ -4507,9 +4479,7 @@ msgstr "Umbenennungsanfrage abgeschlossen. Prüfe die aktualisierten Warteschlan
 msgid "Queue: {name}"
 msgstr "Warteschlange: {name}"
 
-#: src/start_menu/menu_cards.zig
-msgid "Quick Launch"
-msgstr "Schnellstart"
+
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Quit"
@@ -4651,9 +4621,7 @@ msgstr "Diesen Drucker entfernen"
 msgid "Rename"
 msgstr "Umbenennen"
 
-#: src/desktop/app_paint.zig
-msgid "Rename — Enter saves, Escape cancels"
-msgstr "Umbenennen — Eingabe speichert, Escape bricht ab"
+
 
 #: src/files/app_dialogs.zig
 msgid "Renamed successfully"
@@ -5141,9 +5109,7 @@ msgstr "Wähle eine vorhandene Warteschlange oder füge den Drucker erneut hinzu
 msgid "Select an installed USB backend from discovery, or enter a network address. This changes the connection for the selected queue."
 msgstr "Wähle ein installiertes USB-Backend aus den gefundenen Geräten oder gib eine Netzwerkadresse ein. Dies ändert die Verbindung der ausgewählten Warteschlange."
 
-#: src/files/app_dialogs.zig
-msgid "Select one item to view its properties"
-msgstr "Wähle ein einzelnes Objekt, um seine Eigenschaften anzuzeigen"
+
 
 #: src/files/open_with.zig
 msgid "Selected files"
@@ -5493,9 +5459,7 @@ msgstr "Vorgeschlagene unterstützte Auflösung: {x} × {y} dpi"
 msgid "Sunday"
 msgstr "Sonntag"
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Super+Q opens Terminal; Super+M opens Power. Arrows focus; numbers switch workspaces."
-msgstr "Super+Q öffnet das Terminal; Super+M öffnet Energie. Pfeile fokussieren; Zahlen wechseln Arbeitsbereiche."
+
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Suspend"
@@ -5537,9 +5501,7 @@ msgstr "Die fokussierte Kachel nach rechts tauschen."
 msgid "Swap the focused tile up."
 msgstr "Die fokussierte Kachel nach oben tauschen."
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Switch between the last stacking and tiled modes."
-msgstr "Zwischen dem zuletzt verwendeten überlappenden Modus und dem letzten Kachelmodus wechseln."
+
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Switch to the next power profile."
@@ -5561,13 +5523,9 @@ msgstr "Zu Arbeitsbereich {n} wechseln."
 msgid "Switch workspace."
 msgstr "Arbeitsbereich wechseln."
 
-#: src/files/app_dialogs.zig
-msgid "Switched branch"
-msgstr "Zweig gewechselt"
 
-#: src/files/app_dialogs.zig
-msgid "Switched to {name}"
-msgstr "Zu {name} gewechselt"
+
+
 
 #: src/files/properties.zig
 msgid "Symbolic link"
@@ -6009,9 +5967,7 @@ msgstr "Dieser Drucker gehört zu einer CUPS-Klasse. Verwalte seine Klassenzugeh
 msgid "This range has no selectable queue setting in the current driver."
 msgstr "Für diesen Bereich bietet der aktuelle Treiber keine wählbare Warteschlangeneinstellung."
 
-#: src/files/git.zig
-msgid "This repository runs its own programs; switch branches in a terminal"
-msgstr "Dieses Repository führt eigene Programme aus; wechsle Zweige im Terminal"
+
 
 #: src/network/manager.zig
 msgid "This security type needs a network configuration tool."
@@ -6045,9 +6001,7 @@ msgstr "Nach oben einpassen"
 msgid "Tiling"
 msgstr "Kachelung"
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Tiling and Scrolling · Hyprland-style preset"
-msgstr "Kachelung und Scrollen · Hyprland-Vorgabe"
+
 
 #: src/control_center/sections/region.zig
 msgid "Time"
@@ -6197,13 +6151,9 @@ msgstr "Beidseitig, kurze Kante"
 msgid "Type"
 msgstr "Typ"
 
-#: src/desktop/app_paint.zig
-msgid "Type to search applications — Enter chooses"
-msgstr "Zum Suchen von Anwendungen tippen — Eingabe wählt aus"
 
-#: src/start_menu/menu_tree.zig
-msgid "Type to search…"
-msgstr "Zum Suchen tippen…"
+
+
 
 #: src/files/app_menu.zig
 msgid "Type: A to Z"
@@ -6277,13 +6227,9 @@ msgstr "Nicht verwaltet"
 msgid "Unpin"
 msgstr "Lösen"
 
-#: src/start_menu/menu_cards.zig
-msgid "Unpin an application first (five pins maximum)."
-msgstr "Löse zuerst eine Anwendung (höchstens fünf angeheftet)."
 
-#: src/start_menu/menu_cards.zig
-msgid "Unpin application"
-msgstr "Anwendung lösen"
+
+
 
 #: src/taskbar/window_menu.zig
 msgid "Unpin from dock"
@@ -7211,9 +7157,7 @@ msgid_plural "{count}{more} items"
 msgstr[0] "{count}{more} Objekt"
 msgstr[1] "{count}{more} Objekte"
 
-#: src/desktop/app_paint.zig
-msgid "{kind} · {bytes} bytes"
-msgstr "{kind} · {bytes} Bytes"
+
 
 #: src/delete_dialog.zig
 msgid "{kind} · {size} {unit}"
