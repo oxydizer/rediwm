@@ -163,3 +163,18 @@ A retained report is not proof of completed search reconciliation.
 Require actual projection evidence after retention and bounded recovery.
 Existing hub unit tests are not LS integration qualification. No production
 changes; adapter awaits LS contract.
+
+
+## Mutation hub integration acceptance supplement (2026-12-08)
+
+Source review: master mutation_hub.zig and mutation_dispatch_tests.zig; PR205 remains 95204909. Hub retention acknowledgment is not search reconciliation completion. Existing hub tests establish logical delivery controls, not production search behavior.
+
+- H01: distinguish precise-to-global degradation (32 precise slots, 4096 path bytes, 8 scopes) from total reservation exhaustion (64 slots). On ScopeCapacity no effect may begin without coverage. Record actual capacity and outcome; a synthetic burst alone is insufficient.
+- H02: retain two overlapping lifetimes independently. End and acknowledge one while the other remains active; do not publish a result as current when its observation intersects the outstanding scope.
+- H03: one consumer refuses an older report while accepting a later one. Check retained frontier and eventual reconciliation separately; older retry must not be discarded merely because its epoch is lower than a later report. No duplicate rows.
+- H04: a retained global dirty report must survive allocation failure, query retirement and subsequent precise reports until the affected current session is reconciled or explicitly retired. Check both windows and bounded convergence; no manual refresh.
+- H05: register/deregister requires hub-wide quiescence. Exercise window close with outstanding delivery and reopen; stable sink ownership must outlive callbacks, and one closed window must not prevent unrelated progress. Do not assume a consumer per window (hub limit eight).
+- H06: legacy completeDelivery and synchronizedEpoch are unavailable with registered consumers. Verify existing folder-size consumer and search consumer coexist without losing invalidation or blocking publication. Check shutdown drains all retained reports and publication leases.
+- H07: unverified namespace, unknown effect or malformed scope produces global dirty, not precise deletion. Verify actual filesystem snapshot after reconciliation; no inference of removal from invalidation alone.
+
+These are acceptance obligations, not executed tests. Adapt to the integrated API and actual producer/consumer ownership. Native candidate and delivery instrumentation are pending. Existing QA-M01..M06 remain required.
