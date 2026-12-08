@@ -68,6 +68,23 @@ pub const Player = struct {
         return @intFromFloat(value);
     }
 
+    /// Progress is presentation evidence, independent of seek capability.
+    pub fn advancing(self: *const Player, now_ms: i64) bool {
+        if (self.playback != .playing or self.position_sample_ms == null) return false;
+        const rate = self.rate orelse return false;
+        if (!std.math.isFinite(rate)) return false;
+        const position = self.estimatedPosition(now_ms) orelse return false;
+        return (rate > 0 and position < (self.duration_us orelse std.math.maxInt(i64))) or
+            (rate < 0 and position > 0);
+    }
+
+    pub fn progress(self: *const Player, now_ms: i64) ?f32 {
+        const duration = self.duration_us orelse return null;
+        if (duration <= 0) return null;
+        const position = self.estimatedPosition(now_ms) orelse return null;
+        return @floatCast(@as(f64, @floatFromInt(position)) / @as(f64, @floatFromInt(duration)));
+    }
+
     pub fn eligible(self: *const Player, action: selection.Action) bool {
         const player: selection.Player = .{
             .token = self.token,
@@ -252,6 +269,38 @@ test "preferred view follows selection, activity, removal and disconnect" {
     try std.testing.expect(view.player == null);
 }
 
+test "replacement owner invalidates presented selection while same-owner refresh retains token" {
+    var live: registry.Registry = .{};
+    const old = (try live.observe("org.mpris.MediaPlayer2.test", ":1.41")).?;
+    const original = live.find(old).?;
+    original.state.playback = .playing;
+    original.state.can_control = true;
+    try std.testing.expect(original.snapshot.metadata.title.set("Original"));
+
+    var view: View = .{};
+    view.refreshBest(&live);
+    try std.testing.expectEqual(old, view.player.?.token);
+    const same = (try live.observe("org.mpris.MediaPlayer2.test", ":1.41")).?;
+    try std.testing.expectEqual(old, same);
+    try std.testing.expect(live.find(old).?.snapshot.metadata.title.set("Updated"));
+    view.refreshBest(&live);
+    try std.testing.expectEqual(old, view.player.?.token);
+    try std.testing.expectEqualStrings("Updated", view.player.?.title.slice());
+
+    const replacement = (try live.observe("org.mpris.MediaPlayer2.test", ":1.42")).?;
+    try std.testing.expect(replacement != old);
+    view.refreshBest(&live);
+    try std.testing.expect(view.player == null);
+    const next = live.find(replacement).?;
+    next.state.playback = .playing;
+    next.state.can_control = true;
+    try std.testing.expect(next.snapshot.metadata.title.set("Replacement"));
+    view.refreshBest(&live);
+    try std.testing.expectEqual(replacement, view.player.?.token);
+    try std.testing.expectEqualStrings("Replacement", view.player.?.title.slice());
+    try std.testing.expect(live.find(old) == null);
+}
+
 test "seek gesture rejects replacement owner, track and duration" {
     var player: Player = .{ .token = 1, .can_control = true, .can_seek = true, .playback = .playing, .duration_us = 1000 };
     try std.testing.expect(player.track_id.set("/track/one"));
@@ -288,4 +337,93 @@ test "position estimate respects sample time rate pause and bounds" {
     try std.testing.expectEqual(@as(?i64, 2_000_000), player.estimatedPosition(3000));
     player.position_us = null;
     try std.testing.expectEqual(@as(?i64, null), player.estimatedPosition(3000));
+}
+
+/// Format nonnegative microseconds without allocation. Unknown or invalid
+/// values are distinct from a confirmed zero position.
+pub fn formatTime(buffer: []u8, value: ?i64) ![]const u8 {
+    const us = value orelse return "—";
+    if (us < 0) return "—";
+    const seconds = @divTrunc(us, 1_000_000);
+    const minutes = @divTrunc(seconds, 60);
+    const remainder: u8 = @intCast(@mod(seconds, 60));
+    const suffix: []const u8 = if (remainder < 10) "0" else "";
+    if (minutes >= 60) {
+        const minute_part: u8 = @intCast(@mod(minutes, 60));
+        return std.fmt.bufPrint(buffer, "{d}:{s}{d}:{s}{d}", .{
+            @divTrunc(minutes, 60),
+            if (minute_part < 10) @as([]const u8, "0") else "",
+            minute_part,
+            suffix,
+            remainder,
+        });
+    }
+    return std.fmt.bufPrint(buffer, "{d}:{s}{d}", .{ minutes, suffix, remainder });
+}
+
+test "time formatting distinguishes unknown zero and long durations" {
+    var buffer: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("—", try formatTime(&buffer, null));
+    try std.testing.expectEqualStrings("—", try formatTime(&buffer, -1));
+    try std.testing.expectEqualStrings("0:00", try formatTime(&buffer, 0));
+    try std.testing.expectEqualStrings("1:05", try formatTime(&buffer, 65_999_999));
+    try std.testing.expectEqualStrings("1:01:01", try formatTime(&buffer, 3_661_000_000));
+    try std.testing.expectEqualStrings("2562047788:00:54", try formatTime(&buffer, std.math.maxInt(i64)));
+}
+
+test "progress remains available without seek authorization" {
+    var player: Player = .{ .token = 1, .duration_us = 10_000_000, .position_us = 2_500_000 };
+    try std.testing.expectEqual(@as(?f32, 0.25), player.progress(0));
+    try std.testing.expect(SeekTarget.capture(&player) == null);
+    player.position_us = null;
+    try std.testing.expect(player.progress(0) == null);
+    player.position_us = 20_000_000;
+    try std.testing.expectEqual(@as(?f32, 1), player.progress(0));
+    player.duration_us = 0;
+    try std.testing.expect(player.progress(0) == null);
+    player.duration_us = null;
+    try std.testing.expect(player.progress(0) == null);
+}
+
+test "refresh eligibility follows playback and sample replacement" {
+    var player: Player = .{
+        .token = 1,
+        .position_us = 2_000_000,
+        .position_sample_ms = 1000,
+        .duration_us = 10_000_000,
+        .rate = 1,
+        .playback = .playing,
+    };
+    try std.testing.expect(player.advancing(2000));
+    try std.testing.expect(!player.advancing(9000));
+    player.playback = .paused;
+    try std.testing.expect(!player.advancing(2000));
+    player.playback = .playing;
+    player.position_us = 5_000_000;
+    player.position_sample_ms = 3000;
+    try std.testing.expectEqual(@as(?i64, 6_000_000), player.estimatedPosition(4000));
+    player.rate = std.math.nan(f64);
+    try std.testing.expect(!player.advancing(4000));
+    player.rate = std.math.inf(f64);
+    try std.testing.expect(!player.advancing(4000));
+    player.rate = 0;
+    try std.testing.expect(!player.advancing(4000));
+    player.rate = -1;
+    try std.testing.expect(player.advancing(4000));
+    try std.testing.expect(!player.advancing(8000));
+    player.position_sample_ms = null;
+    try std.testing.expect(!player.advancing(4000));
+}
+
+test "seek authorization rejects revoked capability and nonfinite input" {
+    var player: Player = .{ .token = 1, .can_control = true, .can_seek = true, .playback = .playing, .duration_us = 1000 };
+    try std.testing.expect(player.track_id.set("/track/one"));
+    const target = SeekTarget.capture(&player).?;
+    try std.testing.expect(target.position(&player, std.math.nan(f32)) == null);
+    try std.testing.expect(target.position(&player, std.math.inf(f32)) == null);
+    player.can_seek = false;
+    try std.testing.expect(target.position(&player, 0.5) == null);
+    player.can_seek = true;
+    player.can_control = false;
+    try std.testing.expect(target.position(&player, 0.5) == null);
 }
