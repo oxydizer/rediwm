@@ -171,9 +171,14 @@ def assert_popup_seek(ipc, reader):
     ipc.move_cursor(*first)
     ipc.pointer_button(button, True)
     ipc.key_press("Escape")
+    assert ipc.hit_test(*first)["target_type"] != "volume_popup", "Escape did not close popup"
+    # A repeated press on the tray before the original release must not
+    # reopen the popup or acquire a new gesture.
+    ipc.hover_widget("taskbar/tray/0")
+    ipc.pointer_button(button, True)
+    assert ipc.hit_test(*first)["target_type"] != "volume_popup", "owned press reopened popup"
     ipc.pointer_button(button, False)
     reader.expect(expected)
-    assert ipc.hit_test(*first)["target_type"] != "volume_popup", "Escape did not close popup"
 
     ipc.click_widget("taskbar/tray/0")
     first, second = seek_points(ipc)
