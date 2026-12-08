@@ -95,24 +95,25 @@ test "beam stays on the inward side of the emitter and within the mesh budget" {
     try expect(laser.beam(laser.aperture(trigger, .bottom), .{ .x = 0, .y = 0, .w = 10, .h = 10 }, look, 0) == null);
 }
 
-test "beam rays track the transformed corners" {
-    const ap = laser.aperture(trigger, .bottom);
-    const rect: laser.Rect = .{ .x = 30, .y = 400, .w = 300, .h = 200 };
-    const g = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 } }, 1).?;
-    // The first curtain's far row ends on the top-left and top-right corners.
-    const row = 2 * laser.curtain_rows;
-    const fx: f32 = @floatFromInt(g.x);
-    const fy: f32 = @floatFromInt(g.y);
-    const fw: f32 = @floatFromInt(g.width);
-    const fh: f32 = @floatFromInt(g.height);
-    try expectApprox(30 - laser.aa_margin, fx + g.mesh.vertices[row][0] * fw, 0.01);
-    try expectApprox(@as(f32, 400), fy + g.mesh.vertices[row][1] * fh, 0.01);
-    try expectApprox(330 + laser.aa_margin, fx + g.mesh.vertices[row + 1][0] * fw, 0.01);
-    try expectEqual(@as(f32, 1), g.mesh.vertices[row][3]);
+test "filaments move along the far edge into their nearest corner" {
+    inline for (.{ laser.Edge.bottom, .top, .left, .right }) |edge| {
+        const far = laser.farEdgePositions(edge);
+        const outline = laser.outlineTracePositions(edge, 0);
+        for (0..2) |i| {
+            // The perimeter wraps at one.
+            try expectApprox(@as(f32, 0), @mod(far[i] - outline[i], 1.0), 0.001);
+        }
+        for ([_]f32{ 0.125, 0.375, 0.625, 0.875 }) |u| {
+            const start = laser.filamentRimPosition(edge, u, 0);
+            const halfway = laser.filamentRimPosition(edge, u, 0.5);
+            const end = laser.filamentRimPosition(edge, u, 1);
+            const corner = if (u < 0.5) far[0] else far[1];
+            try expectApprox(std.math.lerp(far[0], far[1], u), start, 0.001);
+            try expectApprox(std.math.lerp(start, corner, 0.5), halfway, 0.001);
+            try expectApprox(corner, end, 0.001);
+        }
+    }
 }
-
-const usable: laser.Rect = .{ .x = 0, .y = 0, .w = 1920, .h = 1026 };
-const bounds: laser.Rect = .{ .x = 0, .y = 0, .w = 1920, .h = 1080 };
 
 test "preview presets fit the source aspect in their box" {
     const r = laser.previewRect(.balanced, 1600, 1000, trigger, .bottom, usable, bounds).?;
@@ -171,7 +172,7 @@ test "snap rounds edges and is never empty" {
 }
 
 test "side curtains show only when the aperture is beside the surface" {
-    const look: laser.Look = .{ .color = .{ 1, 1, 1 } };
+    const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .outline_progress = 0 };
     const ap = laser.aperture(trigger, .bottom);
     // Trigger under the surface: both sides are slivers behind it.
     const over = laser.beam(ap, .{ .x = 20, .y = 500, .w = 368, .h = 460 }, look, 1).?;
@@ -182,7 +183,7 @@ test "side curtains show only when the aperture is beside the surface" {
 
 test "a moved aperture changes the beam even when the surface stays" {
     const rect: laser.Rect = .{ .x = 20, .y = 500, .w = 368, .h = 460 };
-    const look: laser.Look = .{ .color = .{ 1, 1, 1 } };
+    const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .outline_progress = 0 };
     const before = laser.beam(laser.aperture(trigger, .bottom), rect, look, 1).?;
     var moved = trigger;
     moved.x += 1;
@@ -190,32 +191,34 @@ test "a moved aperture changes the beam even when the surface stays" {
     try expect(!std.meta.eql(before.mesh.vertices, after.mesh.vertices));
 }
 
-test "the rim follows rounded corners and the rays end on the arcs" {
-    const ap = laser.aperture(trigger, .bottom);
+test "rounded far-edge filaments remain on the perimeter and fit the mesh" {
     const rect: laser.Rect = .{ .x = 30, .y = 400, .w = 300, .h = 200 };
+    const corners = [4]laser.Point{
+        .{ rect.x, rect.y },
+        .{ rect.x + rect.w, rect.y },
+        .{ rect.x + rect.w, rect.y + rect.h },
+        .{ rect.x, rect.y + rect.h },
+    };
+    const inward = [4]laser.Point{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
     const radius: f32 = 12;
-    const g = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = radius }, 1).?;
-    try expect(g.mesh.count <= g.mesh.vertices.len);
-    const fx: f32 = @floatFromInt(g.x);
-    const fy: f32 = @floatFromInt(g.y);
-    const fw: f32 = @floatFromInt(g.width);
-    const fh: f32 = @floatFromInt(g.height);
-    // No vertex reaches the square corner region outside the rounded surface:
-    // every point near a corner is at least `radius` from the arc's centre.
-    const centre: laser.Point = .{ rect.x + radius, rect.y + radius };
-    for (g.mesh.vertices[0..g.mesh.count]) |v| {
-        const p: laser.Point = .{ fx + v[0] * fw, fy + v[1] * fh };
-        if (p[0] < rect.x + radius - 0.01 and p[1] < rect.y + radius - 0.01) {
-            const d = std.math.hypot(p[0] - centre[0], p[1] - centre[1]);
-            // Rim points sit on or outside the arc; curtain ends on it,
-            // give or take their antialiasing margin.
-            try expect(d >= radius - laser.aa_margin - 0.01);
+    inline for (.{ laser.Edge.bottom, .top, .left, .right }) |edge| {
+        const ap = laser.aperture(trigger, edge);
+        for ([_]f32{ 0.125, 0.375, 0.625, 0.875 }) |u| {
+            const s = laser.filamentRimPosition(edge, u, 0.5);
+            const point = laser.perimeterPoint(corners, inward, radius, s);
+            switch (edge) {
+                .bottom => try expect(point[1] <= rect.y + radius),
+                .top => try expect(point[1] >= rect.y + rect.h - radius),
+                .left => try expect(point[0] >= rect.x + rect.w - radius),
+                .right => try expect(point[0] <= rect.x + radius),
+            }
+        }
+        for ([_]f32{ 0, 0.1, 0.2, 0.34, 0.35, 0.8, 1 }) |phase| {
+            const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .radius = radius, .outline_progress = phase };
+            const g = laser.beam(ap, rect, look, 1).?;
+            try expect(g.mesh.count <= g.mesh.vertices.len);
         }
     }
-    // The far curtain's last row ends on the top-left arc's middle.
-    const row = 2 * laser.curtain_rows;
-    const tip = radius * (1 - std.math.sqrt1_2);
-    try expectApprox(rect.y + tip, fy + g.mesh.vertices[row][1] * fh, 0.05);
 }
 
 test "a scan-in reveal shows the part nearest the trigger at full size" {

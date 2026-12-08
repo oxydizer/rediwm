@@ -274,7 +274,8 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
             m.motion[2] = at - @floor(at);
         }
     }
-    // The original projection curtains contract onto the outline rays.
+    // The original curtain fades while its independent filaments travel
+    // along the rounded far edge toward their nearest corner.
     if (look.outline_progress < 0.35) {
         const t = std.math.clamp(look.outline_progress / 0.35, 0, 1);
         const collapse = t * t * (3 - 2 * t);
@@ -285,13 +286,11 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
         const axis = edgeDirection(ap);
         const center: Point = .{ rect.x + rect.w / 2, rect.y + rect.h / 2 };
         for (corners, 0..) |corner, i| {
-            const a = nearA(ap, corner);
-            feeds[i] = if (a) ap.a else ap.b;
-            const tip: Point = .{
+            feeds[i] = if (nearA(ap, corner)) ap.a else ap.b;
+            tips[i] = .{
                 corner[0] + inward[i][0] * tip_inset,
                 corner[1] + inward[i][1] * tip_inset,
             };
-            tips[i] = tip;
         }
         for (0..4) |i| {
             const j = (i + 1) % 4;
@@ -302,10 +301,26 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
             }
             strip(m, ap, feeds[i], tips[i], feeds[j], tips[j], curtain_rows, 0);
         }
+
+        // Separate geometry per filament: no shader-space squeezing.
+        // Fade the extras out as they join the two persistent corner rays.
+        const emerge = std.math.clamp(collapse * 5, 0, 1);
+        const merge = 1 - std.math.clamp((collapse - 0.8) / 0.2, 0, 1);
+        const opacity = 0.7 * emerge * merge;
+        if (opacity > 0) {
+            const filament_count = 8;
+            for (0..filament_count) |i| {
+                const u = @as(f32, @floatFromInt(i + 1)) /
+                    @as(f32, @floatFromInt(filament_count + 1));
+                const target = perimeterPoint(corners, inward, radius, filamentRimPosition(ap.edge, u, collapse));
+                outlineRay(m, ap, if (u < 0.5) ap.a else ap.b, target, opacity);
+            }
+        }
     }
     // Two independent rays retract along the rounded outline.
     if (look.outline_progress < 1) {
-        const traces = outlineTracePositions(ap.edge, look.outline_progress);
+        const retract = std.math.clamp((look.outline_progress - 0.35) / 0.65, 0, 1);
+        const traces = outlineTracePositions(ap.edge, retract);
         const t = std.math.clamp((look.outline_progress - 0.85) / 0.15, 0, 1);
         const opacity = 1 - t * t * (3 - 2 * t);
         outlineRay(m, ap, ap.a, perimeterPoint(corners, inward, radius, traces[0]), opacity);
@@ -331,6 +346,26 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
 
 /// Rows of a pass fan.
 pub const fan_rows = 3;
+
+/// The far edge in perimeter coordinates, ordered from aperture a to b.
+/// Values over one preserve the short path across the top edge.
+pub fn farEdgePositions(edge: Edge) [2]f32 {
+    return switch (edge) {
+        .bottom => .{ 1, 1.25 },
+        .top => .{ 0.75, 0.5 },
+        .left => .{ 0.25, 0.5 },
+        .right => .{ 1, 0.75 },
+    };
+}
+
+/// An individual filament tip moves along the far rim to its nearest corner.
+pub fn filamentRimPosition(edge: Edge, u: f32, collapse: f32) f32 {
+    const far = farEdgePositions(edge);
+    const along = std.math.clamp(u, 0, 1);
+    const from = std.math.lerp(far[0], far[1], along);
+    const corner = if (along < 0.5) far[0] else far[1];
+    return std.math.lerp(from, corner, std.math.clamp(collapse, 0, 1));
+}
 
 /// Perimeter positions ordered by aperture endpoint.
 pub fn outlineTracePositions(edge: Edge, progress: f32) [2]f32 {

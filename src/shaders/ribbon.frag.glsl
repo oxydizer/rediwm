@@ -126,7 +126,7 @@ void projection_beam() {
         } else {
             hot = clamp(rays + .8 * aperture + glint, 0., 1.);
             // Under a pass the cone dims, so the pass reads as the light.
-            a = (1. - .55 * strength) * (color.a * (.055 * falloff + .55 * rays + fine + .45 * aperture + .55 * glint + sheen) + .22 * haze) * coverage;
+            a = (1. - .55 * strength) * (color.a * (.055 * falloff + .55 * rays + fine + .45 * aperture + .55 * glint + sheen) + .22 * haze) * (1. - collapse) * coverage;
         }
     } else {
         float s = ribbon.x, t = clamp(ribbon.y - 2., 0., 1.);
