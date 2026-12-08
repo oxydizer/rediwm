@@ -267,7 +267,7 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
         return;
     }
 
-    if (self.activeEditor() != null and x >= dx + 16 and x < dx + dw - 16 and y >= dy + 42 and y < dy + 72) {
+    if (self.activeEditor() != null and self.editorRect().contains(x, y)) {
         @import("app_paint.zig").pressDialogEditor(self, x, y);
         self.invalidate();
     }
