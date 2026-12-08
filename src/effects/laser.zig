@@ -257,8 +257,6 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
     // square corner outside the surface.
     const radius = std.math.clamp(look.radius, 0, @min(rect.w, rect.h) / 2);
     const inward = [4]Point{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
-    // A continuous smoke field beneath the translucent surface.
-    if (look.haze > 0) surfaceHaze(m, ap, rect, radius);
     // Passes: a fan from the aperture to the scan line (w 4 + v) and one to
     // the trace dot (w 6 + v), between the curtains and the rim.
     m.motion = .{ -1, -1, -1, 0 };
@@ -403,6 +401,7 @@ const haze_corner_rows = 8;
 /// Cover the rounded surface with one continuous UV field.
 /// Attribute w = 8..9 identifies surface haze in the shader.
 fn surfaceHaze(m: *ribbon.Mesh, ap: Aperture, rect: Rect, radius: f32) void {
+    if (rect.w <= 0 or rect.h <= 0) return;
     for (0..2) |half| {
         for (0..haze_corner_rows + 1) |row| {
             const t = @as(f32, @floatFromInt(row)) / haze_corner_rows;
@@ -412,10 +411,34 @@ fn surfaceHaze(m: *ribbon.Mesh, ap: Aperture, rect: Rect, radius: f32) void {
                 rect.h - radius + radius * t;
             const inset = cornerInset(radius, if (half == 0) radius - y else y - (rect.h - radius));
             const v = 8 + y / rect.h;
-            push(m, ap, .{ rect.x + inset, rect.y + y }, .{ inset / rect.w, v });
-            push(m, ap, .{ rect.x + rect.w - inset, rect.y + y }, .{ 1 - inset / rect.w, v });
+            const left: Point = .{ rect.x + inset, rect.y + y };
+            const right: Point = .{ rect.x + rect.w - inset, rect.y + y };
+            if (half == 1 and row == 0 and m.count > 0) {
+                // Two degenerate triangles bridge the rounded top and bottom
+                // strips without drawing across the unmeshed middle.
+                push(m, ap, m.vertices[m.count - 1][0..2].*, m.vertices[m.count - 1][2..4].*);
+                push(m, ap, left, .{ inset / rect.w, v });
+            }
+            push(m, ap, left, .{ inset / rect.w, v });
+            push(m, ap, right, .{ 1 - inset / rect.w, v });
         }
     }
+}
+
+ 
+/// Smoke-only mesh, positioned above popup content; rays remain below.
+pub fn haze(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometry {
+    if (look.haze <= 0 or rect.w <= 0 or rect.h <= 0 or progress <= 0) return null;
+    var g: ribbon.Geometry = .{};
+    const m = &g.mesh;
+    m.edge = beam_mode;
+    m.color = .{ look.color[0], look.color[1], look.color[2], std.math.clamp(look.intensity, 0, 1) };
+    const core = coreColor(look.color);
+    m.core_color = .{ core[0], core[1], core[2], std.math.clamp(look.haze, 0, 1) };
+    m.fade = .{ std.math.clamp(progress, 0, 1) + @as(f32, if (look.sheen) 2 else 0), look.drift };
+    surfaceHaze(m, ap, rect, std.math.clamp(look.radius, 0, @min(rect.w, rect.h) / 2));
+    g.enclose();
+    return g;
 }
 
 /// One curtain or fan: `rows` rows from the feeds to the targets, each
