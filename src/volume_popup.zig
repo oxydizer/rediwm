@@ -769,6 +769,7 @@ const Tree = struct {
             button(popup, "media_play_pause", i18n.tr("Play"), .play, .{ .flex = 1 }, 0, mediaPlayPause),
             button(popup, "media_next", i18n.tr("Next"), .skip_next, .{ .flex = 1 }, 0, mediaNext),
         };
+        for (&self.media_buttons) |*control| control.kind.button.disabled_foreground = palette.window_dim;
         self.media_rows = .{
             divider(palette),
             .{
@@ -1062,7 +1063,7 @@ fn slider(popup: *Popup, name: []const u8, id: usize, on_change: *const fn (?*an
     };
 }
 
-// Keep the separator anchored to the row center. Each numeric field uses
+// Align the time fields to opposite edges. Each numeric field uses
 // the widest digit advance, with a shared font-metric baseline.
 // Return a UTF-8 boundary at or before the requested byte offset.
 fn titleBoundary(title: []const u8, offset: usize) usize {
