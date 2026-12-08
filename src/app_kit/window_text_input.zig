@@ -8,23 +8,26 @@ const wl = @import("wayland").client.wl;
 const zwp = @import("wayland").client.zwp;
 const a = std.heap.c_allocator;
 
-/// text-input-v3 done replies must match the latest client commit. Wrapping
-/// is intentional: the protocol serial is a uint, not a monotonic u64.
-fn acceptsDone(expected: u32, received: u32, enabled: bool) bool {
-    return enabled and received == expected;
+/// Accept text edits from the current enable epoch, including replies to
+/// earlier caret-state commits. Serial arithmetic wraps at u32.
+fn acceptsDone(first: u32, latest: u32, received: u32, enabled: bool) bool {
+    return enabled and received -% first <= latest -% first;
 }
 
 test "text-input-v3 done serial fences stale batches" {
     const testing = std.testing;
-    try testing.expect(acceptsDone(7, 7, true));
-    try testing.expect(!acceptsDone(8, 7, true));
-    try testing.expect(!acceptsDone(7, 7, false));
-    try testing.expect(acceptsDone(0, 0, true));
+    try testing.expect(acceptsDone(7, 7, 7, true));
+    try testing.expect(!acceptsDone(8, 9, 7, true));
+    try testing.expect(!acceptsDone(7, 7, 7, false));
+    try testing.expect(acceptsDone(0, 0, 0, true));
+    try testing.expect(acceptsDone(7, 9, 8, true));
+    try testing.expect(!acceptsDone(7, 9, 10, true));
+    try testing.expect(acceptsDone(std.math.maxInt(u32), 0, std.math.maxInt(u32), true));
     var wrapped: u32 = std.math.maxInt(u32);
     wrapped +%= 1;
     try testing.expectEqual(@as(u32, 0), wrapped);
-    try testing.expect(acceptsDone(wrapped, 0, true));
-    try testing.expect(!acceptsDone(wrapped, std.math.maxInt(u32), true));
+    try testing.expect(acceptsDone(wrapped, wrapped, 0, true));
+    try testing.expect(!acceptsDone(wrapped, wrapped, std.math.maxInt(u32), true));
 }
 
 /// Where an App wants composition now: its optional
@@ -78,6 +81,7 @@ pub fn TextInput(comptime App: type) type {
         enabled: bool = false,
         /// Serial of the latest text-input state commit sent by this client.
         serial: u32 = 0,
+        enable_serial: u32 = 0,
         /// The state the input method has, while enabled.
         sent: ?Sent = null,
         /// The batch being received, applied on `done`.
@@ -165,14 +169,14 @@ pub fn TextInput(comptime App: type) type {
                 .commit_string => |args| self.store(&self.commit, args.text),
                 // Nothing around the caret was advertised.
                 .delete_surrounding_text => {},
-                // Reject batches from older client state before delivery.
+                // Reject batches from previous enable epochs, not older caret updates.
                 .done => |args| self.apply(args.serial),
             }
         }
 
         fn apply(self: *Self, serial: u32) void {
             defer self.reset();
-            if (!acceptsDone(self.serial, serial, self.enabled)) return;
+            if (!acceptsDone(self.enable_serial, self.serial, serial, self.enabled)) return;
             const sent = self.sent orelse return;
             // The App moved on (another tab or field); sync starts over there.
             const now = self.app.composition() orelse return self.show(.{});
@@ -219,6 +223,7 @@ pub fn TextInput(comptime App: type) type {
                 // not reach it as a change.
                 self.disable(input);
                 input.enable();
+                self.enable_serial = self.serial +% 1;
             }
             self.enabled = true;
             self.sent = next;
@@ -246,7 +251,7 @@ test "adapter rejects delayed batches after target reentry" {
         }
     };
     var app: Fake = .{};
-    var adapter: TextInput(Fake) = .{ .app = &app, .enabled = true, .serial = 9 };
+    var adapter: TextInput(Fake) = .{ .app = &app, .enabled = true, .serial = 9, .enable_serial = 8 };
     defer adapter.deinit();
     adapter.sent = .{ .target = 1, .caret = .{ 0, 0, 1, 1 }, .purpose = .normal, .hint = .{} };
     adapter.store(&adapter.commit, "stale");
@@ -261,7 +266,7 @@ test "adapter rejects delayed batches after target reentry" {
     try std.testing.expect(adapter.cursor() == null);
     adapter.preedit_cursor = .{ 0, 3 };
     try std.testing.expectEqual(@as(?[2]usize, .{ 0, 3 }), adapter.cursor());
-    adapter.apply(9);
+    adapter.apply(8);
     try std.testing.expectEqual(@as(usize, 3), app.commits);
     try std.testing.expectEqual(@as(usize, 3), app.shown);
 }
