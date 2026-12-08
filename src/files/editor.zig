@@ -2,6 +2,7 @@
 //! fields (`multiline`, laid out by `ui.text_area`).
 const std = @import("std");
 const c = @import("c_gfx");
+const selection = @import("ui").text_selection;
 
 pub const Editor = struct {
     text: std.ArrayList(u8) = .empty,
@@ -37,6 +38,15 @@ pub const Editor = struct {
     /// dotfile or a name without an extension is all stem.
     pub fn stemLength(name: []const u8) usize {
         return @import("ui").text_selection.stemLength(name);
+    }
+    pub fn applySelection(self: *Editor, decision: selection.Decision) void {
+        switch (decision) {
+            .caret => |caret| self.move(caret.offset, caret.extend),
+            .select_range => |range| {
+                self.move(range.start, false);
+                self.move(range.end, true);
+            },
+        }
     }
     pub fn selectFilenameAt(self: *Editor, character: usize, whole_name: bool) void {
         const range = @import("ui").text_selection.rangeAt(self.text.items, character, whole_name);
@@ -167,4 +177,19 @@ test "stem selection keeps the extension" {
     try std.testing.expectEqual(@as(usize, 4), Editor.stemLength("name"));
     try std.testing.expectEqual(@as(usize, 0), Editor.stemLength(""));
     try std.testing.expectEqual(@as(usize, 4), Editor.stemLength(".tar"));
+}
+
+test "shared selection decisions preserve Files editor replacement and anchor" {
+    const a = std.testing.allocator;
+    var e: Editor = .{};
+    defer e.deinit(a);
+    try e.set(a, "été.tar.gz");
+    e.applySelection(selection.decide(e.text.items, .filename, 2, 5, 0, false));
+    try std.testing.expectEqualStrings("été", e.text.items[e.selection()[0]..e.selection()[1]]);
+    try e.insert(a, "雪");
+    try std.testing.expectEqualStrings("雪.tar.gz", e.text.items);
+    e.applySelection(selection.decide(e.text.items, .filename, 2, 5, 5, false));
+    try std.testing.expectEqualStrings("tar.gz", e.text.items[e.selection()[0]..e.selection()[1]]);
+    e.applySelection(selection.decide(e.text.items, .filename, 1, 0, 0, true));
+    try std.testing.expectEqualStrings("雪.", e.text.items[e.selection()[0]..e.selection()[1]]);
 }
