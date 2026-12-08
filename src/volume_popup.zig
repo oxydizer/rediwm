@@ -785,7 +785,7 @@ const Tree = struct {
                 .height = .{ .fixed = 34 },
             },
             label("", font + 1, palette.window_fg, 600, .{ .percent = 1 }, 24),
-            label("", font - 1, palette.window_dim, 400, .{ .percent = 1 }, 20),
+            label("", font - 1, palette.window_fg, 400, .{ .percent = 1 }, 20),
             row(&self.media_buttons, 34),
             slider(popup, "media_seek", 0, mediaSeekChanged),
             label("", font - 1, palette.window_dim, 400, .{ .percent = 1 }, 20),
@@ -806,14 +806,43 @@ const Tree = struct {
 
     fn syncMedia(self: *Tree, popup: *Popup) void {
         const player = if (popup.media_view.player) |*value| value else return;
-        const picker = &self.media_rows[1].kind.select;
-        picker.selected = null;
-        for (popup.media_choices[0..popup.media_choice_count], 0..) |*choice, index| {
-            self.media_labels[index] = choice.bytes[0..choice.len];
-            if (choice.token == player.token) picker.selected = index;
+        const player_row = &self.media_rows[1];
+        const palette = ui.theme.shellPalette();
+        if (popup.media_choice_count < 2) {
+            if (player_row.kind != .text) {
+                self.resetSeekInput(popup, player_row);
+                player_row.* = label("", palette.font_size, palette.window_fg, 600, .{ .percent = 1 }, 34);
+                player_row.name = "media_player";
+                player_row.parent = self.part(.media);
+            }
+            player_row.kind.text.content = if (player.identity.len != 0) player.identity.slice() else player.bus_name.slice();
+        } else {
+            if (player_row.kind != .select) {
+                self.resetSeekInput(popup, player_row);
+                player_row.* = .{
+                    .name = "media_player",
+                    .kind = .{ .select = .{
+                        .owner = popup,
+                        .id = 0,
+                        .labels = self.media_labels[0..0],
+                        .selected = null,
+                        .placeholder = i18n.tr("Now Playing"),
+                        .on_change = mediaPlayerChanged,
+                    } },
+                    .width = .{ .percent = 1 },
+                    .height = .{ .fixed = 34 },
+                    .parent = self.part(.media),
+                };
+            }
+            const picker = &player_row.kind.select;
+            picker.selected = null;
+            for (popup.media_choices[0..popup.media_choice_count], 0..) |*choice, index| {
+                self.media_labels[index] = choice.bytes[0..choice.len];
+                if (choice.token == player.token) picker.selected = index;
+            }
+            picker.labels = self.media_labels[0..popup.media_choice_count];
+            picker.disabled = false;
         }
-        picker.labels = self.media_labels[0..popup.media_choice_count];
-        picker.disabled = popup.media_choice_count < 2;
         self.media_rows[2].kind.text.content = if (player.title.len != 0)
             player.title.slice()
         else if (player.identity.len != 0)
