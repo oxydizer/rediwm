@@ -94,6 +94,12 @@ pub const Caret = struct {
         return text_mod.offsetAtX(value, .manrope, field.font_size, field.scale, pen) catch null;
     }
 
+    pub fn characterAt(self: Caret, value: []const u8, pointer_x: f32) ?usize {
+        const field = self.field orelse return null;
+        const pen = pointer_x - field.text_x + self.scroll;
+        return text_mod.characterAtX(value, .manrope, field.font_size, field.scale, pen) catch null;
+    }
+
     /// Restarts blinking for navigation or deletion.
     pub fn noteEdit(self: *Caret, now_ms: i64) void {
         self.last_edit_ms = now_ms;
