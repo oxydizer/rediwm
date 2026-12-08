@@ -461,6 +461,27 @@ pub fn editorRect(self: *App) header.Rect {
     return header.field(self.w);
 }
 
+pub fn dialogSelectionMode(self: *App) ?@import("ui").text_selection.Mode {
+    const dlg = self.dialog orelse return null;
+    return switch (dlg.kind) {
+        .rename => if (dlg.rename_is_folder) .whole_name else .filename,
+        .new_folder, .new_folder_from_selection => .whole_name,
+        .new_file, .create_archive => .filename,
+        else => null,
+    };
+}
+
+pub fn pressDialogEditor(self: *App, x: f64, y: f64) void {
+    const edit = self.activeEditor() orelse return;
+    const mode = dialogSelectionMode(self) orelse {
+        self.placeCaret(x, self.shift);
+        self.text_dragging = true;
+        return;
+    };
+    const count = edit.clickCount(@import("app_draw.zig").nowMs(), x, y, self.shift);
+    self.text_dragging = editor_field.press(edit, self.editorTextArea(), self.fieldFontSize(edit), @floatFromInt(self.scale), x, mode, count, self.shift);
+}
+
 pub fn placeCaret(self: *App, x: f64, extend: bool) void {
     const edit = self.activeEditor() orelse return;
     editor_field.placeCaret(edit, self.editorTextArea(), self.fieldFontSize(edit), @floatFromInt(self.scale), x, extend, self.text_dragging);
