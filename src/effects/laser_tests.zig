@@ -81,7 +81,13 @@ test "beam stays on the inward side of the emitter and within the mesh budget" {
         for ([_]f32{ 0.01, 0.3, 1 }) |p| {
             const g = laser.beam(ap, laser.rectAt(ap, final, laser.ease(p)), look, p) orelse return error.NoBeam;
             try expect(g.mesh.count <= g.mesh.vertices.len);
-            try expect(g.mesh.count >= 40);
+            const rim_vertices = 2 * (4 * (laser.rim_arc_steps + 1) + 1);
+            try expect(g.mesh.count >= rim_vertices);
+            var rim_count: usize = 0;
+            for (g.mesh.vertices[0..g.mesh.count]) |v| {
+                if (v[3] == 2 or v[3] == 3) rim_count += 1;
+            }
+            try expectEqual(@as(usize, rim_vertices), rim_count);
             try expectEqual(laser.beam_mode, g.mesh.edge);
             for (g.mesh.vertices[0..g.mesh.count]) |v| {
                 const world: laser.Point = .{
@@ -94,7 +100,6 @@ test "beam stays on the inward side of the emitter and within the mesh budget" {
     }
     try expect(laser.beam(laser.aperture(trigger, .bottom), .{ .x = 0, .y = 0, .w = 10, .h = 10 }, look, 0) == null);
 }
-
 
 test "smoke covers the full rounded surface without beam geometry" {
     const rect: laser.Rect = .{ .x = 30, .y = 400, .w = 300, .h = 200 };
@@ -226,7 +231,7 @@ test "rounded far-edge filaments remain on the perimeter and fit the mesh" {
     };
     const inward = [4]laser.Point{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
     const radius: f32 = 12;
-    inline for (.{ laser.Edge.bottom, .top, .left, .right }) |edge| {
+    inline for ([_]laser.Edge{ .bottom, .top, .left, .right }) |edge| {
         const ap = laser.aperture(trigger, edge);
         for ([_]f32{ 0.125, 0.375, 0.625, 0.875 }) |u| {
             const s = laser.filamentRimPosition(edge, u, 0.5);

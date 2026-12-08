@@ -9,7 +9,7 @@ const laser = @import("laser.zig");
 pub const Settings = struct {
     motion: types.ProjectionMotion = .periodic,
     style: types.ProjectionMotionStyle = .scan,
-    /// From one pass to the next; `always`: the length of one pass.
+    /// From one pass to the next; `always`: one full round trip.
     period_ms: u32 = 5000,
 
     pub fn from(config: CompositorConfig) Settings {
@@ -48,8 +48,8 @@ pub fn passAt(settings: Settings, since_open_ms: i64, edge: laser.Edge) laser.Pa
         .always => @mod(since_open_ms, period),
     };
     const progress: f32 = @as(f32, @floatFromInt(into)) / @as(f32, @floatFromInt(@max(1, length)));
-    // Fade in and out at the ends of each pass, quickly, so back-to-back
-    // passes never jump from the near edge back to the far one.
+    // Fade intermittent passes and traces. Continuous scan-only motion
+    // returns to its starting edge, so it needs no cycle-boundary fade.
     const strength = std.math.clamp(@sin(std.math.pi * progress) * 4, 0, 1);
     const scan = settings.style == .scan or settings.style == .both;
     const trace = settings.style == .trace or settings.style == .both;
@@ -77,7 +77,7 @@ test "passes: off, one after opening, now and then, back to back" {
     const periodic: Settings = .{ .period_ms = 5000 };
     try std.testing.expectEqual(@as(u32, 2500), passLength(periodic));
     const mid = passAt(periodic, 1250, edge);
-    try std.testing.expectApproxEqAbs(@as(f32, 0.5), mid.scan.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), mid.scan.?, 0.001);
     try std.testing.expectEqual(@as(f32, 1), mid.strength);
     try std.testing.expectEqual(@as(?f32, null), passAt(periodic, 3000, edge).scan);
     try std.testing.expect(passAt(periodic, 5000 + 1250, edge).scan != null);
@@ -85,10 +85,16 @@ test "passes: off, one after opening, now and then, back to back" {
     const once: Settings = .{ .motion = .open_close, .period_ms = 2000 };
     try std.testing.expect(passAt(once, 500, edge).scan != null);
     try std.testing.expectEqual(@as(?f32, null), passAt(once, 2000 + 500, edge).scan);
-    // Always: one pass per period, fading at the wrap.
+    // Always: one round trip per period, without fading.
     const always: Settings = .{ .motion = .always, .period_ms = 10000 };
-    try std.testing.expectApproxEqAbs(@as(f32, 0.75), passAt(always, 12500, edge).scan.?, 0.001);
-    try std.testing.expect(passAt(always, 10000, edge).strength < 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), passAt(always, 0, edge).scan.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), passAt(always, 2500, edge).scan.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), passAt(always, 5000, edge).scan.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), passAt(always, 7500, edge).scan.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), passAt(always, 10000, edge).scan.?, 0.001);
+    for ([_]i64{ 0, 2500, 5000, 7500, 9999, 10000 }) |ms| {
+        try std.testing.expectEqual(@as(f32, 1), passAt(always, ms, edge).strength);
+    }
 }
 
 test "styles: scan, trace from the far side's middle, both" {
