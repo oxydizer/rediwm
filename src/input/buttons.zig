@@ -57,8 +57,12 @@ pub fn processButton(
         if (idle.interceptWakeButton(button, state)) return;
         idle.notifyActivity(.pointer);
     }
-    if (state == .released and input.volume_buttons != 0 and @import("../volume_popup.zig").routeButton(input, button, state)) return;
     const map_bit: u32 = if (button >= 272 and button < 304) @as(u32, 1) << @as(u5, @intCast(button - 272)) else 0;
+    // Keep popup-owned buttons until release, even after popup closure.
+    if (input.volume_buttons & map_bit != 0) {
+        if (state == .pressed) return;
+        if (@import("../volume_popup.zig").routeButton(input, button, state)) return;
+    }
     if (state == .pressed) input.server.world.panorama.holdLook();
     if (state == .released and input.mini_map_buttons & map_bit != 0) {
         input.mini_map_buttons &= ~map_bit;
