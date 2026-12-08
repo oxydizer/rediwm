@@ -137,7 +137,7 @@ pub const Ime = struct {
             },
             .done => |args| {
                 defer self.clear();
-                if (self.invalid or args.serial != self.serial or !self.enabled) return;
+                if (self.invalid or args.serial != self.serial or !self.enabled or self.app.ime_reset_requested) return;
                 if (self.target == .terminal) self.applyTerminal();
                 if (self.target == .editor) self.applyEditor();
             },
@@ -214,6 +214,18 @@ pub const Ime = struct {
     }
     pub fn sync(self: *Ime, titlebar: i32) void {
         const input = self.input orelse return;
+        if (self.app.ime_reset_requested) {
+            self.app.ime_reset_requested = false;
+            if (self.enabled) {
+                input.disable();
+                input.commit();
+                self.serial +%= 1;
+            }
+            self.enabled = false;
+            self.method_change = false;
+            self.clear();
+            self.clearPreedit();
+        }
         // enable/disable belong to the surface obtained from enter.
         const target: Target = if (self.entered) self.currentTarget() else .none;
         if (target == .none) {
