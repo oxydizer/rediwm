@@ -264,18 +264,38 @@ test "adapter rejects delayed batches after target reentry" {
     try std.testing.expectEqual(@as(usize, 0), app.commits);
     try std.testing.expectEqual(@as(usize, 0), app.shown);
     try std.testing.expectEqual(@as(usize, 0), adapter.commit.items.len);
+    app.target = 2;
     app.generation = 1;
+    adapter.store(&adapter.commit, "wrong target");
+    adapter.store(&adapter.preedit, "wrong target");
+    adapter.apply(9);
+    try std.testing.expectEqual(@as(usize, 0), app.commits);
+    try std.testing.expectEqual(@as(usize, 0), app.shown);
+    app.target = 1;
+    app.generation = 2;
+    adapter.store(&adapter.preedit, "wrong generation");
     adapter.store(&adapter.commit, "wrong generation");
     adapter.apply(9);
     try std.testing.expectEqual(@as(usize, 0), app.commits);
-    adapter.sent.?.generation = 1;
+    try std.testing.expectEqual(@as(usize, 0), app.shown);
+    // Model the state after sync sends disable/commit and enable/commit,
+    // followed by another caret-state commit.
+    adapter.sent.?.generation = 2;
+    adapter.enable_serial = 11;
+    adapter.serial = 12;
+    adapter.store(&adapter.commit, "previous epoch");
+    adapter.store(&adapter.preedit, "previous epoch");
+    adapter.apply(9);
+    try std.testing.expectEqual(@as(usize, 0), app.commits);
+    try std.testing.expectEqual(@as(usize, 0), app.shown);
+    try std.testing.expectEqual(@as(usize, 0), adapter.preedit.items.len);
     adapter.store(&adapter.commit, "new");
     adapter.store(&adapter.preedit, "中");
     adapter.preedit_cursor = .{ 1, 3 };
     try std.testing.expect(adapter.cursor() == null);
     adapter.preedit_cursor = .{ 0, 3 };
     try std.testing.expectEqual(@as(?[2]usize, .{ 0, 3 }), adapter.cursor());
-    adapter.apply(8);
+    adapter.apply(11);
     try std.testing.expectEqual(@as(usize, 3), app.commits);
     try std.testing.expectEqual(@as(usize, 3), app.shown);
 }
