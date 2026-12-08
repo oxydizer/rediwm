@@ -15,6 +15,7 @@ pub const Mesh = extern struct {
     fade: [2]f32 = .{ 1, 1 },
     /// Laser projection passes (`laser.Pass`); unused by other modes.
     motion: [4]f32 = .{ -1, -1, -1, 0 },
+    collapse: f32 = 0,
 
     pub fn setColors(self: *Mesh, preset: Preset) void {
         self.color = preset.color orelse @import("ui").theme.shellPalette().accent;

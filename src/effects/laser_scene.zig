@@ -89,6 +89,7 @@ pub const Projector = struct {
     kind: Kind = .popup,
     aperture: ?laser.Aperture = null,
     motion: laser.Motion = .{},
+    outline_motion: laser.Motion = .{},
     beam: ?*sn.Buffer = null,
     /// The settled box last presented, and what is on screen now.
     final: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
@@ -119,6 +120,12 @@ pub const Projector = struct {
         server.laser.live.append(gpa, self) catch return false;
         self.* = .{ .output = output, .kind = kind, .aperture = laser.aperture(rectOf(trigger), edgeFor(server)), .opening = server.config.compositor.projection_opening };
         self.motion.retarget(now_ms, 1, laser.duration(server.config.compositor.projection_duration_ms));
+        const spawn_ms = laser.duration(server.config.compositor.projection_duration_ms);
+        self.outline_motion.retarget(
+            now_ms + @as(i64, spawn_ms) + 400,
+            1,
+            if (Hub.motionAllowed(server)) 1000 else 0,
+        );
         server.laser.wake(server, now_ms);
         return true;
     }
@@ -139,12 +146,14 @@ pub const Projector = struct {
         const output = self.output orelse return;
         self.opened_ms = null;
         self.motion.retarget(now_ms, 0, laser.duration(output.server.config.compositor.projection_duration_ms));
+        self.outline_motion.retarget(now_ms, 0, laser.duration(output.server.config.compositor.projection_duration_ms));
     }
 
     pub fn reopen(self: *Projector, now_ms: i64) void {
         const output = self.output orelse return;
         self.opened_ms = null;
         self.motion.retarget(now_ms, 1, laser.duration(output.server.config.compositor.projection_duration_ms));
+        self.outline_motion.retarget(now_ms, 1, if (Hub.motionAllowed(output.server)) 1000 else 0);
     }
 
     pub fn settled(self: *const Projector, now_ms: i64) bool {
@@ -185,8 +194,8 @@ pub const Projector = struct {
             pass.focus = easing;
             pass.focus_strength = self.focus;
         }
-        self.drawBeam(node, ap, rect, p, pass, reveal);
-        return !at_rest;
+        self.drawBeam(node, ap, rect, p, pass, reveal, self.outline_motion.time(now_ms));
+        return !at_rest or (self.motion.to == 1 and !self.outline_motion.settled(now_ms));
     }
 
     /// Ease the pointer focus towards whether the pointer rests on the
@@ -244,7 +253,7 @@ pub const Projector = struct {
         self.cropped = true;
     }
 
-    fn drawBeam(self: *Projector, node: *sn.Buffer, ap: laser.Aperture, rect: laser.Rect, p: f32, pass: laser.Pass, reveal: bool) void {
+    fn drawBeam(self: *Projector, node: *sn.Buffer, ap: laser.Aperture, rect: laser.Rect, p: f32, pass: laser.Pass, reveal: bool, outline_progress: f32) void {
         const output = self.output orelse return;
         const server = output.server;
         if (!server.ribbons_ready or p <= 0) return self.hideBeam();
@@ -256,6 +265,7 @@ pub const Projector = struct {
         else
             1;
         const look: laser.Look = .{
+            .outline_progress = outline_progress,
             .radius = cornerRadius(self.kind) * std.math.clamp(shrink, 0, 1),
             .color = beamColor(self.active),
             .intensity = std.math.clamp(config.projection_beam_intensity, 0.08, 1),

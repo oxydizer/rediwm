@@ -54,6 +54,33 @@ void projection_beam() {
     float sheen_on = step(2., fade.x);
     float p = clamp(fade.x - 2. * sheen_on, 0., 1.);
     float drift = fade.y;
+    // Outline-tracing rays: independent of surface smoke.
+    if (ribbon.y >= 9.5) {
+        float d = abs(ribbon.x);
+        float core = exp(-24. * d * d);
+        float glow = .25 * exp(-5. * d * d);
+        float opacity = clamp(color.a * (core + glow), 0., .85);
+        opacity *= clamp(ribbon.y - 10., 0., 1.);
+        opacity *= smoothstep(0., .2, p);
+        opacity *= 1. - smoothstep(.8, 1., d);
+        vec3 rgb = mix(color.rgb, bcolor.rgb, core * .65);
+        pass_color = vec4(rgb * opacity, opacity);
+        return;
+    }
+    if (ribbon.y >= 7.5) {
+        vec2 uv = vec2(ribbon.x, ribbon.y - 8.);
+        vec2 swirl = 2.5 * vec2(cos(drift), sin(drift));
+        vec2 field = uv * vec2(4.5, 3.5);
+        vec2 warp = vec2(
+            beam_fbm(field * .65 + swirl),
+            beam_fbm(field * .65 - swirl + vec2(5.2, 1.3))
+        );
+        float smoke = beam_fbm(field + 2.2 * warp + swirl);
+        float density = smoothstep(.25, .65, smoke);
+        float opacity = bcolor.a * density * smoothstep(0., .2, p);
+        pass_color = vec4(color.rgb * opacity, opacity);
+        return;
+    }
     float a;
     float hot;
     float strength = max(motion.w, 0.);
