@@ -476,9 +476,12 @@ pub fn click(self: *App, x: f64, y: f64) void {
     if (geo.close.contains(x, y) or geo.cancel.contains(x, y)) return self.closeDialog();
     if (geo.create.contains(x, y)) return confirm(self);
     if (geo.name.contains(x, y)) {
+        if (state.input_focus != .name) {
+            self.dialog.?.edit.interruptClicks();
+            self.dialog.?.edit.scroll = 0;
+        }
         state.input_focus = .name;
-        self.placeCaret(x, self.shift);
-        self.text_dragging = true;
+        @import("app_paint.zig").pressDialogEditor(self, x, y);
         self.invalidate();
         return;
     }
