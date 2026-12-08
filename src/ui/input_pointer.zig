@@ -185,14 +185,10 @@ fn pressInTextWithMods(self: *Dispatcher, widget: *Widget, x: f32, y: f32, mods:
     // the caret at the end is what clicking an unpainted field should do
     // anyway, and the next frame fills the metrics in.
     const offset = self.caret.offsetAt(value, x) orelse value.len;
-    switch (count) {
-        1 => {
-            text_input_widget.setCursor(widget, offset, mods.shift);
-            self.text_drag = widget;
-        },
-        2 => text_input_widget.selectWordAt(widget, offset),
-        else => text_input_widget.selectAll(widget),
-    }
+    // Stage 3.4 supplies a separate character hit for filename modes.
+    const decision = text_selection.decide(value, widget.kind.text_input.selection_mode, count, offset, offset, mods.shift);
+    text_input_widget.applySelection(widget, decision);
+    self.text_drag = if (decision.startsDrag()) widget else null;
 }
 
 pub fn pointerButtonUp(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {
