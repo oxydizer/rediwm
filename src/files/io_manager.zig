@@ -4777,3 +4777,31 @@ test "standing intent changes only after accepted individual conflict resolution
     try std.testing.expect(other.standing_folders == null and other.standing_others == null);
     try std.testing.expectEqual(@as(u64, 0), other.standing_revision);
 }
+
+
+test "standing candidate applies to a fresh independent operation in the same job" {
+    var manager = Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job_id = try manager.createJob(null);
+    const first = try manager.addTreeRoot(job_id, "first", .regular_file, .{}, null);
+    const second = try manager.addTreeRoot(job_id, "second", .regular_file, .{}, null);
+    const first_op = try manager.addEntryOperation(job_id, first, .copy_file);
+    const second_op = try manager.addEntryOperation(job_id, second, .copy_file);
+    try manager.queueJob(job_id);
+    const token = manager.dispatchNext().?;
+    try std.testing.expectEqual(first_op, token.operation_id);
+    const id = try manager.registerConflict(token, first, "/source/first", "/destination/first", .regular_file, .regular_file);
+    try std.testing.expect(manager.standingCandidate(id) == null);
+    try manager.acceptStandingConflict(id, .skip, null);
+    const next = manager.dispatchNext().?;
+    try std.testing.expectEqual(second_op, next.operation_id);
+    const fresh = try manager.registerConflict(next, second, "/source/second", "/destination/second", .regular_file, .regular_file);
+    try std.testing.expect(!manager.nextConflict().?.follows_answer);
+    const decision = manager.standingCandidate(fresh).?;
+    try std.testing.expectEqual(StandingAction.skip, decision.action);
+    try std.testing.expectEqual(id, decision.origin_conflict_id);
+    try std.testing.expectEqual(@as(u64, 1), decision.revision);
+    try std.testing.expect(manager.standingCandidate(id) == null);
+    try manager.cancelJob(job_id);
+    try std.testing.expect(manager.standingCandidate(fresh) == null);
+}
