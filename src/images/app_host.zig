@@ -49,6 +49,8 @@ pub fn frameDamage(self: *App) Region {
 }
 
 pub fn pointerLeave(self: *App) void {
+    self.filename.interruptClicks();
+    self.filename_drag = false;
     self.swipe.reset();
     self.handleMotion(-1, -1);
 }
