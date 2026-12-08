@@ -122,6 +122,7 @@ pub const App = struct {
     /// Input-method composition at the cursor (`ime.zig`), and the cell it
     /// was last painted from.
     preedit: std.ArrayList(u8) = .empty,
+    composition_generation: u64 = 0,
     preedit_caret: ?[2]usize = null,
     preedit_changed: bool = false,
     painted_preedit: ?[2]c_int = null,
@@ -214,6 +215,7 @@ pub const App = struct {
 
     /// Release the old PTY's pointer grab and focus before changing selection.
     pub fn leaveTab(self: *App) void {
+        self.composition_generation +%= 1;
         self.cancelDrag();
         self.drop_revision +%= 1;
         self.osc52.reset();
