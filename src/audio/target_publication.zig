@@ -41,13 +41,13 @@ pub fn Publication(comptime capacity: usize) type {
             return if (self.active) |active| std.meta.eql(active, ticket) else false;
         }
 
-        pub fn append(self: *Self, ticket: Ticket, item: identity.Identity) void {
+        pub fn append(self: *Self, ticket: Ticket, entry: identity.Identity) void {
             if (!self.owns(ticket) or self.failed) return;
-            if (item.epoch != self.epoch or self.scratch_len == capacity) {
+            if (entry.epoch != self.epoch or self.scratch_len == capacity) {
                 self.failed = true;
                 return;
             }
-            self.scratch[self.scratch_len] = item;
+            self.scratch[self.scratch_len] = entry;
             self.scratch_len += 1;
         }
 
