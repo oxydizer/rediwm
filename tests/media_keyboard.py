@@ -125,6 +125,68 @@ def assert_delivery(ipc, log, code, method):
     log.expect(log.commands.copy(), quiet=0.20)
 
 
+def seek_points(ipc):
+    # The headless fixture has one output at the layout origin. Confirm
+    # each candidate through the production hit test, not assumed row offsets.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        ipc.wait_for_frame(timeout_ms=1000)
+        for node in ipc.get_scene_tree()["nodes"]:
+            if node["role"] != "volume_popup" or not node["enabled"] or not node.get("box"):
+                continue
+            box = node["box"]
+            x = box["x"] + box["width"] // 2
+            for y in range(box["y"] + 4, box["y"] + box["height"], 8):
+                hit = ipc.hit_test(x, y)
+                if hit["target_type"] != "volume_popup" or hit.get("widget") != "media_seek":
+                    continue
+                points = []
+                for fraction in (0.3, 0.7):
+                    px = box["x"] + int(box["width"] * fraction)
+                    hit = ipc.hit_test(px, y)
+                    assert hit["target_type"] == "volume_popup" and hit.get("widget") == "media_seek", hit
+                    points.append((px, y))
+                return points
+    raise AssertionError("seek slider not found")
+
+
+def assert_popup_seek(ipc, reader):
+    button = 0x110
+    ipc.click_widget("taskbar/tray/0")
+    first, second = seek_points(ipc)
+    expected = reader.commands.copy()
+    ipc.move_cursor(*first)
+    ipc.pointer_button(button, True)
+    ipc.pointer_button(button, True)
+    ipc.move_cursor(*second)
+    ipc.key_press("Tab")
+    ipc.scroll(0, 1)
+    reader.expect(expected)
+    ipc.pointer_button(button, False)
+    assert reader.wait_count(len(expected) + 1), "seek release did not submit"
+    expected.append("SetPosition")
+    ipc.pointer_button(button, False)
+    reader.expect(expected)
+
+    ipc.move_cursor(*first)
+    ipc.pointer_button(button, True)
+    ipc.key_press("Escape")
+    ipc.pointer_button(button, False)
+    reader.expect(expected)
+    assert ipc.hit_test(*first)["target_type"] != "volume_popup", "Escape did not close popup"
+
+    ipc.click_widget("taskbar/tray/0")
+    first, second = seek_points(ipc)
+    ipc.move_cursor(*second)
+    ipc.pointer_button(button, True)
+    ipc.pointer_button(button, False)
+    assert reader.wait_count(len(expected) + 1), "fresh seek did not submit"
+    expected.append("SetPosition")
+    reader.expect(expected)
+    ipc.key_press("Escape")
+    print("PASS: popup seek ownership, cancellation and fresh gesture", flush=True)
+
+
 def main():
     if len(sys.argv) != 3:
         raise SystemExit("usage: media_keyboard.py /path/to/rediwm /path/to/media-bus-test")
@@ -192,6 +254,8 @@ def main():
             assert reader.wait_count(before + 2)
             reader.expect(reader.commands.copy())
             print("PASS: media ownership across desktop-mode transition", flush=True)
+
+            assert_popup_seek(ipc, reader)
 
             compositor.close()
             compositor = None
