@@ -4605,3 +4605,43 @@ test "persistent job records do not contain archive credentials" {
     try std.testing.expect(!@hasField(Record, "passphrase"));
     try std.testing.expect(!@hasField(Record, "password"));
 }
+
+test "directory move fallback retains Merge only until a new collision" {
+    for ([_]bool{ false, true }) |rename| {
+        var manager = io_manager.Manager.init(std.testing.allocator);
+        defer manager.deinit();
+        const job = try manager.createJob(null);
+        const root = try manager.addTreeRoot(job, "source", .directory, .{ .device_id = 1 }, null);
+        try manager.setRootSourcePath(job, root, "/source");
+        try manager.setDestinationDirectory(job, "/destination");
+        try manager.setDestinationDeviceId(job, 1);
+        const operation = try manager.addEntryOperation(job, root, .move_entry);
+        try manager.queueJob(job);
+        const first = manager.dispatchNext().?;
+        const id = try manager.registerConflict(first, root, "/source", "/destination/source", .directory, .directory);
+        try manager.mergeConflict(id);
+
+        const approved = manager.dispatchNext().?;
+        try std.testing.expectEqual(operation, approved.operation_id);
+        try std.testing.expect(approved.generation > first.generation);
+        try std.testing.expectEqual(io_manager.OperationKind.create_directory, manager.operationDetails(approved).?.kind);
+        try std.testing.expect(manager.operationDetails(approved).?.merge_existing_directory);
+        const fresh = try manager.registerConflict(approved, root, "/source", "/destination/source", .directory, .directory);
+        try std.testing.expect(fresh != id);
+        try std.testing.expect(!manager.operationDetails(approved).?.merge_existing_directory);
+        try std.testing.expectError(error.ConflictNotAtQueueHead, manager.mergeConflict(id));
+        if (rename) {
+            try manager.renameConflict(fresh, "/destination/source (1)");
+        } else {
+            try manager.resolveConflict(fresh);
+        }
+        const retry = manager.dispatchNext().?;
+        try std.testing.expectEqual(operation, retry.operation_id);
+        try std.testing.expect(!manager.operationDetails(retry).?.merge_existing_directory);
+        try std.testing.expect(!manager.operationDetails(retry).?.replace_existing_file);
+        try std.testing.expect(manager.completeWork(retry, .completed));
+        try manager.cancelJob(job);
+        try std.testing.expect(manager.dispatchNext() == null);
+        try std.testing.expect(manager.dispatchDiscovery() == null);
+    }
+}
