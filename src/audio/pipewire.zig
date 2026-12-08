@@ -150,6 +150,10 @@ pub const AudioManager = struct {
     sink_inputs_failed: bool = false,
     sink_inputs_scratch: std.ArrayList(SinkInputInfo) = .empty,
 
+    server_request: ?*pa.pa_operation = null,
+    server_dirty: bool = false,
+    subscription_request: ?*pa.pa_operation = null,
+    subscription_ready: bool = false,
     default_sink_name: [128]u8 = undefined,
     default_sink_name_len: usize = 0,
     default_source_name: [128]u8 = undefined,
@@ -207,7 +211,8 @@ pub const AudioManager = struct {
             pa.PA_SUBSCRIPTION_MASK_SOURCE | pa.PA_SUBSCRIPTION_MASK_SINK_INPUT |
             pa.PA_SUBSCRIPTION_MASK_SERVER;
         // Fire-and-forget: see the module doc comment on why this must not wait.
-        if (pa.pa_context_subscribe(self.context, mask, null, null)) |operation| pa.pa_operation_unref(operation);
+        self.subscription_ready = false;
+        self.subscription_request = pa.pa_context_subscribe(self.context, mask, subscriptionDone, self);
 
         self.refreshServerInfoLocked(false);
         self.refreshSinksLocked(false);
@@ -320,6 +325,18 @@ pub const AudioManager = struct {
 
     /// Frees every device list, partial (scratch) ones included.
     fn retireEnumerationsLocked(self: *AudioManager) void {
+        if (self.subscription_request) |op| {
+            pa.pa_operation_cancel(op);
+            pa.pa_operation_unref(op);
+            self.subscription_request = null;
+        }
+        self.subscription_ready = false;
+        if (self.server_request) |op| {
+            pa.pa_operation_cancel(op);
+            pa.pa_operation_unref(op);
+            self.server_request = null;
+        }
+        self.server_dirty = false;
         if (self.sinks_request) |op| {
             pa.pa_operation_cancel(op);
             pa.pa_operation_unref(op);
@@ -450,9 +467,13 @@ pub const AudioManager = struct {
     }
 
     fn refreshServerInfoLocked(self: *AudioManager, wait: bool) void {
-        const operation = pa.pa_context_get_server_info(self.context, serverInfoCallback, self) orelse return;
-        if (wait) while (pa.pa_operation_get_state(operation) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
-        pa.pa_operation_unref(operation);
+        if (self.server_request != null) {
+            self.server_dirty = true;
+        } else {
+            self.server_dirty = false;
+            self.server_request = pa.pa_context_get_server_info(self.context, serverInfoCallback, self);
+        }
+        if (wait) while (self.server_request != null) pa.pa_threaded_mainloop_wait(self.mainloop);
     }
 
     // ---- Master volume/mute: always the current default sink. ----
@@ -882,17 +903,40 @@ fn subscribeCallback(context: ?*pa.pa_context, event_type: pa.pa_subscription_ev
     self.wake();
 }
 
-fn serverInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_server_info, userdata: ?*anyopaque) callconv(.c) void {
-    _ = context;
+fn subscriptionDone(context: ?*pa.pa_context, success: c_int, userdata: ?*anyopaque) callconv(.c) void {
     const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
-    if (info) |i| {
-        const sink_name = std.mem.span(i.default_sink_name);
-        self.default_sink_name_len = @min(sink_name.len, self.default_sink_name.len);
-        @memcpy(self.default_sink_name[0..self.default_sink_name_len], sink_name[0..self.default_sink_name_len]);
+    if (context != self.context or self.subscription_request == null) return;
+    pa.pa_operation_unref(self.subscription_request.?);
+    self.subscription_request = null;
+    self.subscription_ready = success != 0;
+    if (self.subscription_ready) {
+        self.refreshServerInfoLocked(false);
+        self.refreshSinksLocked(false);
+        self.refreshSourcesLocked(false);
+        self.refreshSinkInputsLocked(false);
+    }
+    pa.pa_threaded_mainloop_signal(self.mainloop, 0);
+}
 
-        const source_name = std.mem.span(i.default_source_name);
-        self.default_source_name_len = @min(source_name.len, self.default_source_name.len);
+fn serverInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_server_info, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
+    if (context != self.context or self.server_request == null) return;
+    pa.pa_operation_unref(self.server_request.?);
+    self.server_request = null;
+    if (self.server_dirty) {
+        self.refreshServerInfoLocked(false);
+    } else if (info) |i| {
+        const sink_name = if (i.default_sink_name != null) std.mem.span(i.default_sink_name) else "";
+        const source_name = if (i.default_source_name != null) std.mem.span(i.default_source_name) else "";
+        self.default_sink_name_len = if (sink_name.len <= self.default_sink_name.len) sink_name.len else 0;
+        self.default_source_name_len = if (source_name.len <= self.default_source_name.len) source_name.len else 0;
+        @memcpy(self.default_sink_name[0..self.default_sink_name_len], sink_name[0..self.default_sink_name_len]);
         @memcpy(self.default_source_name[0..self.default_source_name_len], source_name[0..self.default_source_name_len]);
+        for (self.sinks.items) |*sink| sink.is_default = self.default_sink_name_len != 0 and std.mem.eql(u8, sink.name, self.defaultSinkNameSlice());
+        for (self.sources.items) |*source| source.is_default = self.default_source_name_len != 0 and std.mem.eql(u8, source.name, self.defaultSourceNameSlice());
+        self.syncFilterMuteLocked();
+        _ = self.generation.fetchAdd(1, .monotonic);
+        self.wake();
     }
     pa.pa_threaded_mainloop_signal(self.mainloop, 0);
 }
@@ -915,6 +959,7 @@ fn sinkInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol
         self.sinks.deinit(self.allocator);
         self.sinks = self.sinks_scratch;
         self.sinks_scratch = .empty;
+        for (self.sinks.items) |*item| item.is_default = self.default_sink_name_len != 0 and std.mem.eql(u8, item.name, self.defaultSinkNameSlice());
         self.syncFilterMuteLocked();
         _ = self.generation.fetchAdd(1, .monotonic);
         self.wake();
@@ -964,6 +1009,7 @@ fn sourceInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_source_info,
         self.sources.deinit(self.allocator);
         self.sources = self.sources_scratch;
         self.sources_scratch = .empty;
+        for (self.sources.items) |*item| item.is_default = self.default_source_name_len != 0 and std.mem.eql(u8, item.name, self.defaultSourceNameSlice());
         _ = self.generation.fetchAdd(1, .monotonic);
         self.wake();
         pa.pa_threaded_mainloop_signal(self.mainloop, 0);
