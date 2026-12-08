@@ -108,9 +108,10 @@ pub fn finishCoverage(self: *Coordinator, token: ?@import("mutation_hub.zig").Hu
         std.log.err("Files deletion coverage could not end: {s}", .{@errorName(err)});
         return;
     };
-    _ = hub.completeDelivery(held) catch |err| switch (err) {
-        error.RegisteredConsumers => return,
-        else => std.log.err("Files deletion coverage could not retire: {s}", .{@errorName(err)}),
+    _ = hub.completeDelivery(held) catch |err| {
+        if (err != error.RegisteredConsumers)
+            std.log.err("Files deletion coverage could not retire: {s}", .{@errorName(err)});
+        return;
     };
 }
 
