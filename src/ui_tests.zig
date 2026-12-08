@@ -1,7 +1,6 @@
 // Compositor integration/unit-test root. Shared modules have separate test
 // targets in build.zig; their roots cannot import compositor code.
 test {
-    _ = @import("app_kit").text_input;
     _ = @import("session/login_manager.zig");
     _ = @import("effects/ribbon.zig");
     _ = @import("effects/laser.zig");
