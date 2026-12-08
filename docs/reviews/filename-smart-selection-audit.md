@@ -75,3 +75,7 @@ At cdf4d520, source inspection found FS-S01: direct chooser name replacement byp
 ### Stage 4 geometry follow-up
 
 FS-S05: generic dialog pointer bounds were independently derived from Footer.panel while rendering used editorRect. Route field presses through editorRect.contains instead. FS-S06: archive name was always painted focused even when password controls owned focus; use actual name focus to match scroll reset on reentry. Both corrected, pending Debug and visual qualification. Rename card and archive field rectangle sources match rendering. IME preedit shifts visible suffix advances and hitAt currently measures committed text only; composition interaction remains an open audit item.
+
+### Stage 4 IME follow-up
+
+FS-S07 corrected: accepted preedit/commit/delete batches interrupt click history and drag. FS-S10 confirmed: activeEditor returned archive name even during password focus; restrict to name focus, without enabling IME for protected fields. FS-S11: Editor declarations interleaved with fields; reordered fields before methods. FS-S08/09 remain open: composition-aware pointer geometry and same-editor composition retirement. All changes require compilation and regression qualification.
