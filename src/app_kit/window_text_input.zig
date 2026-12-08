@@ -165,8 +165,7 @@ pub fn TextInput(comptime App: type) type {
                 .commit_string => |args| self.store(&self.commit, args.text),
                 // Nothing around the caret was advertised.
                 .delete_surrounding_text => {},
-                // A done answering an older commit still carries text the user
-                // composed: it is applied all the same (text-input-v3 `done`).
+                // Reject batches from older client state before delivery.
                 .done => |args| self.apply(args.serial),
             }
         }
@@ -229,4 +228,40 @@ pub fn TextInput(comptime App: type) type {
             self.serial +%= 1;
         }
     };
+}
+
+test "adapter rejects delayed batches after target reentry" {
+    const Fake = struct {
+        target: u64 = 1,
+        commits: usize = 0,
+        shown: usize = 0,
+        pub fn composition(self: *@This()) ?Composition {
+            return .{ .target = self.target, .caret = .{ .x = 0, .y = 0, .w = 1, .h = 1 } };
+        }
+        pub fn commitComposition(self: *@This(), bytes: []const u8) void {
+            self.commits += bytes.len;
+        }
+        pub fn setPreedit(self: *@This(), value: Preedit) void {
+            self.shown = value.text.len;
+        }
+    };
+    var app: Fake = .{};
+    var adapter: TextInput(Fake) = .{ .app = &app, .enabled = true, .serial = 9 };
+    defer adapter.deinit();
+    adapter.sent = .{ .target = 1, .caret = .{ 0, 0, 1, 1 }, .purpose = .normal, .hint = .{} };
+    adapter.store(&adapter.commit, "stale");
+    adapter.store(&adapter.preedit, "old");
+    adapter.apply(7);
+    try std.testing.expectEqual(@as(usize, 0), app.commits);
+    try std.testing.expectEqual(@as(usize, 0), app.shown);
+    try std.testing.expectEqual(@as(usize, 0), adapter.commit.items.len);
+    adapter.store(&adapter.commit, "new");
+    adapter.store(&adapter.preedit, "中");
+    adapter.preedit_cursor = .{ 1, 3 };
+    try std.testing.expect(adapter.cursor() == null);
+    adapter.preedit_cursor = .{ 0, 3 };
+    try std.testing.expectEqual(@as(?[2]usize, .{ 0, 3 }), adapter.cursor());
+    adapter.apply(9);
+    try std.testing.expectEqual(@as(usize, 3), app.commits);
+    try std.testing.expectEqual(@as(usize, 3), app.shown);
 }
