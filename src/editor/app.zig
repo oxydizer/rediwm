@@ -153,6 +153,7 @@ pub const App = struct {
     find_open: bool = false,
     replace_open: bool = false,
     search_focus: app_search.Control = .query,
+    search_dragging: bool = false,
     query: @import("../files/editor.zig").Editor = .{},
     replacement: @import("../files/editor.zig").Editor = .{},
     clipboard: std.ArrayList(u8) = .empty,
