@@ -1070,8 +1070,8 @@ fn paintMediaTime(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint
         paintTimeDigits(renderer, widget, style, right, edge - right_width, digit_width, colon_width);
     } else {
         style.content = right;
-        const width = @min(widget.computed_width / 2, renderer.textWidth(style) + 2);
-        renderer.drawText(edge - width, widget.computed_y, width, widget.computed_height, style);
+        const text_width = @min(widget.computed_width / 2, renderer.textWidth(style) + 2);
+        renderer.drawText(edge - text_width, widget.computed_y, text_width, widget.computed_height, style);
     }
 }
 
