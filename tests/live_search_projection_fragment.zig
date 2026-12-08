@@ -12,7 +12,7 @@ test "QA live search projection retains surviving selection across removal and r
         .allocator = allocator,
         .io = std.testing.io,
         .environ = undefined,
-        .theme_cfg = undefined,
+        .theme_cfg = .{ .theme_name = "", .base_dirs = &.{} },
         .worker = undefined,
         .history = .{ .allocator = allocator, .current = "/root" },
         .home_dir = "/root",
@@ -31,7 +31,7 @@ test "QA live search projection retains surviving selection across removal and r
     try app.search.text.appendSlice(allocator, "needle");
 
     const Feed = struct {
-        fn add(target: *App, retained: @TypeOf(lease), dir: []const u8, name: []const u8, inode: u64) !void {
+        fn add(target: *App, retained: @import("search_sessions.zig").SessionLease, dir: []const u8, name: []const u8, inode: u64) !void {
             var batch: @import("io_discovery.zig").SearchBatch = .{ .allocator = allocator };
             const path = try allocator.dupeSentinel(u8, dir, 0);
             errdefer allocator.free(path);
@@ -68,6 +68,12 @@ test "QA live search projection retains surviving selection across removal and r
         }
     };
 
+    const other_session = try service.createSession();
+    var other_lease = try service.begin(other_session);
+    defer other_lease.release();
+    try Feed.add(&app, other_lease, "/root", "needle-foreign.txt", 99);
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
+
     try Feed.add(&app, lease, "/root/alpha", "needle-one.txt", 1);
     try Feed.add(&app, lease, "/root/alphabet", "needle-two.txt", 2);
     try Feed.add(&app, lease, "/root", "needle-root.txt", 3);
@@ -94,4 +100,22 @@ test "QA live search projection retains surviving selection across removal and r
     for (app.items.items) |row| {
         try std.testing.expectEqual(std.mem.eql(u8, row.path, "/root/alphabet/needle-two.txt"), row.selected);
     }
+
+    // Simulate the application-side generation transition; the actual query
+    // dispatch and cancellation path requires a separate integration test.
+    var next = try service.begin(session);
+    defer next.release();
+    clearResults(&app);
+    app.recursive_generation = next.generation;
+    allocator.free(app.recursive_query.?);
+    app.recursive_query = null;
+    app.recursive_query = try allocator.dupe(u8, "other");
+    app.search.text.clearRetainingCapacity();
+    try app.search.text.appendSlice(allocator, "other");
+    try Feed.add(&app, lease, "/root", "other-stale.txt", 4);
+    try Feed.add(&app, next, "/root", "needle-nonmatch.txt", 5);
+    try Feed.add(&app, next, "/root", "other-current.txt", 6);
+    app.rebuildView();
+    try Feed.expectPaths(&app, &.{"/root/other-current.txt"});
+    try std.testing.expect(!app.items.items[0].selected);
 }
