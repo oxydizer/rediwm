@@ -80,7 +80,7 @@ pub fn Keyboard(comptime Client: type) type {
                 },
                 .leave => |ev| {
                     if (!self.configured or ev.surface != self.surface) return;
-                    if (@hasDecl(App, "invalidateComposition")) self.app.invalidateComposition();
+                    if (@hasDecl(@TypeOf(self.app.*), "invalidateComposition")) self.app.invalidateComposition();
                     self.app.focused = false;
                     self.cancelPrimaryPaste();
                     self.key_repeat.stop();
