@@ -391,6 +391,7 @@ pub const App = struct {
     /// caret of `preedit_editor` until the input method commits it.
     preedit: std.ArrayList(u8) = .empty,
     preedit_editor: ?*Editor = null,
+    ime_reset_requested: bool = false,
     text_paste_requested: bool = false,
     clipboard_text: std.ArrayList(u8) = .empty,
     clipboard_is_text: bool = false,
