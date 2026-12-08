@@ -398,34 +398,26 @@ fn outlineRay(m: *ribbon.Mesh, ap: Aperture, origin: Point, target: Point, opaci
 
 const haze_corner_rows = 8;
 
-/// Cover the rounded surface with one continuous UV field.
-/// Attribute w = 8..9 identifies surface haze in the shader.
+/// A single strip covers both rounded caps and the full-height middle.
+/// The UV coordinates remain fixed as the laser rays retract.
 fn surfaceHaze(m: *ribbon.Mesh, ap: Aperture, rect: Rect, radius: f32) void {
     if (rect.w <= 0 or rect.h <= 0) return;
-    for (0..2) |half| {
-        for (0..haze_corner_rows + 1) |row| {
-            const t = @as(f32, @floatFromInt(row)) / haze_corner_rows;
-            const y = if (half == 0)
-                radius * t
-            else
-                rect.h - radius + radius * t;
-            const inset = cornerInset(radius, if (half == 0) radius - y else y - (rect.h - radius));
-            const v = 8 + y / rect.h;
-            const left: Point = .{ rect.x + inset, rect.y + y };
-            const right: Point = .{ rect.x + rect.w - inset, rect.y + y };
-            if (half == 1 and row == 0 and m.count > 0) {
-                // Two degenerate triangles bridge the rounded top and bottom
-                // strips without drawing across the unmeshed middle.
-                push(m, ap, m.vertices[m.count - 1][0..2].*, m.vertices[m.count - 1][2..4].*);
-                push(m, ap, left, .{ inset / rect.w, v });
-            }
-            push(m, ap, left, .{ inset / rect.w, v });
-            push(m, ap, right, .{ 1 - inset / rect.w, v });
-        }
+    for (0..2 * (haze_corner_rows + 1)) |row| {
+        const y = if (row <= haze_corner_rows)
+            radius * @as(f32, @floatFromInt(row)) / haze_corner_rows
+        else if (row == haze_corner_rows + 1)
+            rect.h - radius
+        else
+            rect.h - radius + radius *
+                @as(f32, @floatFromInt(row - haze_corner_rows - 1)) / haze_corner_rows;
+        const into = @max(radius - y, y - (rect.h - radius));
+        const inset = cornerInset(radius, into);
+        const v = 8 + y / rect.h;
+        push(m, ap, .{ rect.x + inset, rect.y + y }, .{ inset / rect.w, v });
+        push(m, ap, .{ rect.x + rect.w - inset, rect.y + y }, .{ 1 - inset / rect.w, v });
     }
 }
 
- 
 /// Smoke-only mesh, positioned above popup content; rays remain below.
 pub fn haze(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometry {
     if (look.haze <= 0 or rect.w <= 0 or rect.h <= 0 or progress <= 0) return null;
