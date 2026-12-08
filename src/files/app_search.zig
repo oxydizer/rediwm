@@ -1253,9 +1253,12 @@ pub fn removalMatches(scope: []const u8, recursive: bool, path: []const u8) bool
 /// Stable single-pass compaction; no allocations or repeated orderedRemove.
 pub fn pruneConfirmedRemoval(self: *App, scope: []const u8, recursive: bool) usize {
     var kept: usize = 0;
+    var removed_before_cursor: usize = 0;
     const items = self.recursive_results.items;
-    for (items) |item| {
+    for (items, 0..) |item, position| {
         if (removalMatches(scope, recursive, item.path)) {
+            if (position < self.mutation_reconcile_cursor)
+                removed_before_cursor += 1;
             const indexed = self.recursive_result_index.fetchRemove(item.path);
             self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
             if (indexed == null) {
@@ -1274,6 +1277,7 @@ pub fn pruneConfirmedRemoval(self: *App, scope: []const u8, recursive: bool) usi
     }
     const removed = items.len - kept;
     self.recursive_results.items.len = kept;
+    self.mutation_reconcile_cursor -= @min(self.mutation_reconcile_cursor, removed_before_cursor);
     if (removed != 0) self.recursive_search_dirty = true;
     return removed;
 }
@@ -2579,4 +2583,26 @@ test "replacement names fit a full worker batch without allocation" {
         try std.testing.expect(names.contains(name));
     }
     try std.testing.expect(!names.contains("child-absent"));
+}
+
+test "mutation reconciliation retains an independent revision for each window" {
+    var first: App = undefined;
+    first.recursive_search_active = false;
+    first.mutation_reconcile_revision = 0;
+    first.mutation_reconcile_generation = 0;
+    first.mutation_reconcile_cursor = 0;
+    var second: App = undefined;
+    second.recursive_search_active = false;
+    second.mutation_reconcile_revision = 0;
+    second.mutation_reconcile_generation = 0;
+    second.mutation_reconcile_cursor = 0;
+
+    try std.testing.expect(!reconcileMutations(&first, 12));
+    try std.testing.expectEqual(@as(u64, 12), first.mutation_reconcile_revision);
+    try std.testing.expectEqual(@as(u64, 0), second.mutation_reconcile_revision);
+    try std.testing.expect(!reconcileMutations(&second, 12));
+    first.mutation_reconcile_cursor = 4;
+    try std.testing.expect(!reconcileMutations(&first, 14));
+    try std.testing.expectEqual(@as(usize, 0), first.mutation_reconcile_cursor);
+    try std.testing.expectEqual(@as(u64, 12), second.mutation_reconcile_revision);
 }
