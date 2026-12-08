@@ -131,3 +131,35 @@ comparison and six synthetic controls. These do not execute Files, generate
 real overflow, or exercise actual cancellation. External mutation support,
 symlinks, permission failures, and large-tree resource bounds remain separate
 capability cases. Integration adapter awaits LS delivery contract.
+
+
+## Shared hub integration controls
+
+Master source review: mutation_hub.zig, mutation_coverage.zig,
+mutation_dispatch_tests.zig. Existing hub capacity 64, precise capacity 32,
+consumer capacity 8, max scopes 8, path capacity 4096 bytes. Reconfirm at
+candidate revision. Existing tests cover independent frontiers, retry,
+multi-path ownership, reentry, close drain, membership and stale handles.
+
+- M03a: exhaust precise slots or report path budget; global_dirty must
+  reconcile every affected active search. Do not assume a precise scope.
+- M03b: exhaust all lifetime slots; ScopeCapacity is an admission failure,
+  not a delivered dirty report. Verify producer does not silently mutate
+  without coverage, and eventual recovery after retirement.
+- M03c: refuse sink retention; dispatch returns retry_needed. A later
+  accepted report cannot advance deliveredThrough across an older gap.
+  Observe actual consumer mailbox pressure separately from hub capacity.
+- M04: retain owned report paths before returning true; borrowed report
+  storage expires at callback return. Test delayed application after
+  subsequent dispatch and retirement.
+- M05: membership changes require quiescence. Test window close and slot
+  reuse while reports remain owed; distinguish hub consumer identity from
+  search session identity. Do not assume one registered sink per window.
+- M06: unverified namespace or unknown effect cannot establish lexical
+  independence; global dirty may revalidate unrelated roots but must not
+  change their correct result sets or surviving selection.
+
+A retained report is not proof of completed search reconciliation.
+Require actual projection evidence after retention and bounded recovery.
+Existing hub unit tests are not LS integration qualification. No production
+changes; adapter awaits LS contract.
