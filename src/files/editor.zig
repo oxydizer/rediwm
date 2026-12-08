@@ -2,7 +2,7 @@
 //! fields (`multiline`, laid out by `ui.text_area`).
 const std = @import("std");
 const c = @import("c_gfx");
-const selection = @import("ui").text_selection;
+const text_selection = @import("ui").text_selection;
 
 pub const Editor = struct {
     text: std.ArrayList(u8) = .empty,
@@ -11,7 +11,7 @@ pub const Editor = struct {
     select_all: bool = false,
     scroll: f64 = 0,
     text_revision: usize = 0,
-    clicks: selection.ClickRun = .{},
+    clicks: text_selection.ClickRun = .{},
 
     /// Line breaks may be typed and pasted (a commit message). Moving by
     /// line needs the layout, so the dialog handles Up/Down/Home/End.
@@ -24,11 +24,11 @@ pub const Editor = struct {
     }
 
     pub fn clickCount(self: *Editor, now: i64, x: f64, y: f64, shift: bool) u8 {
-        return self.clicks.press(now, x, y, shift, selection.multi_click_ms, selection.multi_click_slop);
+        return self.clicks.press(now, x, y, shift, text_selection.multi_click_ms, text_selection.multi_click_slop);
     }
 
     pub fn dragMotion(self: *Editor, x: f64, y: f64) void {
-        _ = self.clicks.dragMotion(x, y, selection.multi_click_slop);
+        _ = self.clicks.dragMotion(x, y, text_selection.multi_click_slop);
     }
 
     pub fn deinit(self: *Editor, a: std.mem.Allocator) void {
@@ -53,7 +53,7 @@ pub const Editor = struct {
     pub fn stemLength(name: []const u8) usize {
         return @import("ui").text_selection.stemLength(name);
     }
-    pub fn applySelection(self: *Editor, decision: selection.Decision) void {
+    pub fn applySelection(self: *Editor, decision: text_selection.Decision) void {
         switch (decision) {
             .caret => |caret| self.move(caret.offset, caret.extend),
             .select_range => |range| {
