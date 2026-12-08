@@ -32,6 +32,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const pa = @import("c_pulse");
+const target_identity = @import("target_identity.zig");
+const target_operation = @import("target_operation.zig");
 
 const log = std.log.scoped(.audio);
 const Bass = opaque {};
@@ -154,10 +156,37 @@ pub const AudioManager = struct {
     server_dirty: bool = false,
     subscription_request: ?*pa.pa_operation = null,
     subscription_ready: bool = false,
+    target_keys: target_operation.Allocator = .{},
+    target_capability: target_identity.Capability = .unqualified,
+    sinks_authoritative: bool = false,
+    sources_authoritative: bool = false,
+    sink_inputs_authoritative: bool = false,
     default_sink_name: [128]u8 = undefined,
     default_sink_name_len: usize = 0,
     default_source_name: [128]u8 = undefined,
     default_source_name_len: usize = 0,
+
+    /// Caller holds the PA lock. Capability stays unqualified until the
+    /// supported server contract is established independently.
+    pub fn resolveTargetLocked(self: *const AudioManager, expected: target_identity.Identity) ?target_identity.Identity {
+        if (!self.target_keys.active or !self.subscription_ready or
+            expected.epoch != self.target_keys.epoch or
+            !expected.valid(self.target_capability) or expected.monitor) return null;
+        const count: usize = switch (expected.category) {
+            .sink => if (self.sinks_authoritative) countIndex(self.sinks.items, expected.index) else 0,
+            .source => if (self.sources_authoritative) countIndex(self.sources.items, expected.index) else 0,
+            .stream => if (self.sink_inputs_authoritative) countIndex(self.sink_inputs.items, expected.index) else 0,
+        };
+        return if (count == 1) expected else null;
+    }
+
+    fn countIndex(items: anytype, index: u32) usize {
+        var count: usize = 0;
+        for (items) |item| {
+            if (item.index == index) count += 1;
+        }
+        return count;
+    }
 
     fn defaultSinkNameSlice(self: *const AudioManager) []const u8 {
         return self.default_sink_name[0..self.default_sink_name_len];
@@ -206,6 +235,7 @@ pub const AudioManager = struct {
 
     /// Runs on PA's thread for every connection that becomes ready.
     fn populateLocked(self: *AudioManager) void {
+        _ = self.target_keys.begin();
         pa.pa_context_set_subscribe_callback(self.context, subscribeCallback, self);
         const mask: pa.pa_subscription_mask_t = pa.PA_SUBSCRIPTION_MASK_SINK |
             pa.PA_SUBSCRIPTION_MASK_SOURCE | pa.PA_SUBSCRIPTION_MASK_SINK_INPUT |
@@ -325,6 +355,11 @@ pub const AudioManager = struct {
 
     /// Frees every device list, partial (scratch) ones included.
     fn retireEnumerationsLocked(self: *AudioManager) void {
+        self.target_keys.retire();
+        self.target_capability = .unqualified;
+        self.sinks_authoritative = false;
+        self.sources_authoritative = false;
+        self.sink_inputs_authoritative = false;
         if (self.subscription_request) |op| {
             pa.pa_operation_cancel(op);
             pa.pa_operation_unref(op);
@@ -434,6 +469,7 @@ pub const AudioManager = struct {
     }
 
     fn refreshSinksLocked(self: *AudioManager, wait: bool) void {
+        self.sinks_authoritative = false;
         if (self.sinks_request != null) {
             self.sinks_dirty = true;
         } else {
@@ -445,6 +481,7 @@ pub const AudioManager = struct {
     }
 
     fn refreshSourcesLocked(self: *AudioManager, wait: bool) void {
+        self.sources_authoritative = false;
         if (self.sources_request != null) {
             self.sources_dirty = true;
         } else {
@@ -456,6 +493,7 @@ pub const AudioManager = struct {
     }
 
     fn refreshSinkInputsLocked(self: *AudioManager, wait: bool) void {
+        self.sink_inputs_authoritative = false;
         if (self.sink_inputs_request != null) {
             self.sink_inputs_dirty = true;
         } else {
@@ -959,6 +997,7 @@ fn sinkInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol
         self.sinks.deinit(self.allocator);
         self.sinks = self.sinks_scratch;
         self.sinks_scratch = .empty;
+        self.sinks_authoritative = self.subscription_ready and self.target_keys.active;
         for (self.sinks.items) |*item| item.is_default = self.default_sink_name_len != 0 and std.mem.eql(u8, item.name, self.defaultSinkNameSlice());
         self.syncFilterMuteLocked();
         _ = self.generation.fetchAdd(1, .monotonic);
@@ -1009,6 +1048,7 @@ fn sourceInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_source_info,
         self.sources.deinit(self.allocator);
         self.sources = self.sources_scratch;
         self.sources_scratch = .empty;
+        self.sources_authoritative = self.subscription_ready and self.target_keys.active;
         for (self.sources.items) |*item| item.is_default = self.default_source_name_len != 0 and std.mem.eql(u8, item.name, self.defaultSourceNameSlice());
         _ = self.generation.fetchAdd(1, .monotonic);
         self.wake();
@@ -1058,6 +1098,7 @@ fn sinkInputInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_sink_inpu
         self.sink_inputs.deinit(self.allocator);
         self.sink_inputs = self.sink_inputs_scratch;
         self.sink_inputs_scratch = .empty;
+        self.sink_inputs_authoritative = self.subscription_ready and self.target_keys.active;
         _ = self.generation.fetchAdd(1, .monotonic);
         self.wake();
         pa.pa_threaded_mainloop_signal(self.mainloop, 0);
