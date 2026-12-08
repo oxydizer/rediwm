@@ -20,7 +20,7 @@ test "text-input-v3 done serial fences stale batches" {
     try testing.expect(!acceptsDone(8, 7, true));
     try testing.expect(!acceptsDone(7, 7, false));
     try testing.expect(acceptsDone(0, 0, true));
-    var wrapped = std.math.maxInt(u32);
+    var wrapped: u32 = std.math.maxInt(u32);
     wrapped +%= 1;
     try testing.expectEqual(@as(u32, 0), wrapped);
     try testing.expect(acceptsDone(wrapped, 0, true));
