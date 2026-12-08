@@ -51,6 +51,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         }
         return;
     }
+    if (self.search_dragging) @import("app_search.zig").dragSearch(self);
     if (self.old_dragging) {
         if (y < self.viewTop()) self.port().scrollBy(-18) else if (y > self.viewTop() + self.viewHeight()) self.port().scrollBy(18);
         @import("compare_view.zig").dragOld(self, x, y);
@@ -78,12 +79,18 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
 }
 
 pub fn handleButton(self: *App, code: u32, pressed: bool) void {
-    if (code != 0x110) return;
+    if (code != 0x110) {
+        if (pressed) @import("app_search.zig").interruptSearchClicks(self);
+        return;
+    }
     if (pressed) self.caret_activity +%= 1;
     if (!pressed) {
         self.cancelDrag();
         return;
     }
+    const search_control = if (self.find_open and !self.menu_open and self.close_tab == null) self.searchHit(self.px, self.py) else null;
+    if (search_control == null or search_control.? != self.search_focus) @import("app_search.zig").interruptSearchClicks(self);
+    self.search_dragging = false;
     const last_click = self.last_text_click;
     self.last_text_click = null;
     self.caret_snap = true;
@@ -123,7 +130,7 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
     } else if (@import("compare_view.zig").headerHit(self, self.px, self.py)) |control| {
         @import("compare_view.zig").act(self, control);
     } else if (self.find_open and self.py < self.viewTop()) {
-        if (self.searchHit(self.px, self.py)) |control| self.searchActivate(control);
+        if (self.searchHit(self.px, self.py)) |control| @import("app_search.zig").pressSearch(self, control);
     } else if (self.py < @as(f64, @floatFromInt(self.h)) - status_h) {
         if (self.px > @as(f64, @floatFromInt(self.w)) - scrollbar.gutter(theme.global.scrollbar_width)) {
             if (self.scrollbarGeometry()) |bar| {
@@ -199,6 +206,7 @@ pub fn keyRepeats(self: *App, sym: u32, utf8: []const u8) bool {
 }
 
 pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
+    @import("app_search.zig").interruptSearchClicks(self);
     self.caret_activity +%= 1;
     self.last_text_click = null;
     if (self.close_tab != null) {
