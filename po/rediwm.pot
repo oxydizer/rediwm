@@ -1224,6 +1224,14 @@ msgstr ""
 msgid "Canvas pan speed"
 msgstr ""
 
+#: src/osd_paint.zig
+msgid "Canvas pan undone"
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "Canvas zoom undone"
+msgstr ""
+
 #: src/control_center/sections/input_sources.zig
 msgid "Caps Lock"
 msgstr ""
@@ -2130,6 +2138,10 @@ msgstr ""
 msgid "Experimental"
 msgstr ""
 
+#: src/osd_paint.zig
+msgid "Focus restored"
+msgstr ""
+
 #: src/control_center/sections/display_rendering.zig
 msgid "Graphics & Rendering"
 msgstr ""
@@ -2158,6 +2170,10 @@ msgstr ""
 msgid "In use: Vulkan. WLR_RENDERER overrides the saved setting."
 msgstr ""
 
+#: src/osd_paint.zig
+msgid "Layout restored"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Minimum canvas zoom"
 msgstr ""
@@ -2168,6 +2184,10 @@ msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
 msgid "Not available on this system"
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "Nothing to undo"
 msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
@@ -2236,6 +2256,18 @@ msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
 msgid "Vulkan didn't start, so OpenGL ES 2.0 is in use."
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "Window move undone"
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "Window resize undone"
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "Window zoom undone"
 msgstr ""
 
 #: src/control_center/sections/users.zig

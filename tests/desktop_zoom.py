@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -510,6 +510,42 @@ def run():
 
                 action('close_window', {"id": win["id"]})
                 wait_for(lambda: not windows(), "window/mirror cleanup failed")
+
+                # Keyboard undo confirms a successful camera restore and an empty history.
+                def super_z():
+                    key(125, True)
+                    key(44, True)
+                    key(44, False)
+                    key(125, False)
+
+                def undo_label(name):
+                    frame = screenshot(name)
+                    width, height = frame.size
+                    scale = float(env["REDIWM_SCALE"])
+                    center = width // 2
+                    return frame.crop((center - round(118 * scale), height - round(150 * scale),
+                                       center + round(118 * scale), height - round(55 * scale)))
+
+                action("reset_camera")
+                wait_camera()
+                pointer(x, y)
+                time.sleep(1.5)
+                baseline = undo_label("undo-baseline")
+                action("set_zoom", {"percent": 70})
+                wait_camera()
+                assert camera()["zoom_percent"] == 70
+                super_z()
+                assert camera()["zoom_percent"] == 100
+                restored = undo_label("undo-restored")
+                super_z()
+                assert camera()["zoom_percent"] == 100
+                empty = undo_label("undo-empty")
+                assert ImageChops.difference(restored, empty).getbbox(), "empty undo reused the success label"
+                assert ImageChops.difference(restored, baseline).getbbox(), "successful undo feedback was missing"
+                assert ImageChops.difference(empty, baseline).getbbox(), "empty undo feedback was missing"
+                time.sleep(1.5)
+                assert ImageChops.difference(baseline, undo_label("undo-cleared")).getbbox() is None, "undo feedback did not clear"
+                print("Undo confirmations after a restore and with an empty history passed")
                 print("desktop/window zoom: levels, isolation, geometry, pixels, taskbar, configure stability, frames, input, Alt-wheel, subsurface, popup, pan, dragging, resizing, fullscreen swipe and edge-pan suppression, and cleanup passed")
         except Exception:
             print((tmp / "compositor.log").read_text()[-2500:])

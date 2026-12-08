@@ -2,8 +2,9 @@ const i18n = @import("i18n");
 const std = @import("std");
 const ui = @import("ui");
 const Profile = @import("power_profiles.zig").Profile;
+const UndoKind = @import("undo.zig").Kind;
 
-pub const Kind = enum { volume, microphone, brightness, keyboard_backlight, caps_lock, power_profile, zoom, window_zoom };
+pub const Kind = enum { volume, microphone, brightness, keyboard_backlight, caps_lock, power_profile, zoom, window_zoom, undo };
 const KeyboardLevel = struct {
     current: u32 = 0,
     maximum: u32 = 3,
@@ -23,6 +24,7 @@ pub const State = struct {
     profile: Profile = .balanced,
     keyboard: KeyboardLevel = .{},
     window_id: ?u64 = null,
+    undo_change: ?UndoKind = null,
 };
 
 pub fn width(kind: Kind) i32 {
@@ -30,6 +32,7 @@ pub fn width(kind: Kind) i32 {
         .volume, .brightness => 304,
         .zoom => 320,
         .window_zoom => 72,
+        .undo => 280,
         .power_profile, .keyboard_backlight => 212,
         .microphone, .caps_lock => 76,
     };
@@ -38,9 +41,14 @@ pub fn glides(kind: Kind) bool {
     return kind == .volume or kind == .brightness;
 }
 pub fn height(kind: Kind) i32 {
-    return if (kind == .window_zoom) 32 else 60;
+    return switch (kind) {
+        .window_zoom => 32,
+        .undo => 44,
+        else => 60,
+    };
 }
 const icon_size = 26;
+const canvas_label_size = 17;
 pub const slider_width = 182;
 const slider_height = 11;
 pub fn paint(renderer: *ui.paint.Renderer, state: State) void {
@@ -51,10 +59,14 @@ pub fn paint(renderer: *ui.paint.Renderer, state: State) void {
     const wide = glides(state.kind);
     const w: f32 = @floatFromInt(width(state.kind));
     const h: f32 = @floatFromInt(height(state.kind));
-    const inset: f32 = if (state.kind == .window_zoom) 0 else 4;
+    const inset: f32 = switch (state.kind) {
+        .window_zoom, .undo => 0,
+        else => 4,
+    };
     // Border uses the same premultiplied painter as the shell.
     renderer.fillRect(inset, inset, w - 2 * inset, h - 2 * inset, .{ .color = .{ palette.window_bg[0], palette.window_bg[1], palette.window_bg[2], palette.osd_opacity }, .radius = palette.osd_radius, .border_width = 1, .border_color = palette.osd_border });
     if (state.kind == .zoom) return paintCanvasZoom(renderer, state.level, palette);
+    if (state.kind == .undo) return paintUndo(renderer, state.undo_change, w, h, palette);
     if (state.kind == .window_zoom) {
         var buf: [16]u8 = undefined;
         const percent: u32 = @intFromFloat(@round(state.level * 100));
@@ -67,7 +79,7 @@ pub fn paint(renderer: *ui.paint.Renderer, state: State) void {
         .microphone => if (state.active) .mic_muted else .mic_outline,
         .brightness => .brightness,
         .keyboard_backlight => .keyboard,
-        .zoom, .window_zoom => unreachable,
+        .zoom, .window_zoom, .undo => unreachable,
         .caps_lock => .caps_lock,
         .power_profile => switch (state.profile) {
             .power_saver => .power_saver,
@@ -122,7 +134,40 @@ fn paintCanvasZoom(renderer: *ui.paint.Renderer, level: f32, palette: ui.theme.T
     var buf: [8]u8 = undefined;
     const percent: u32 = @intFromFloat(@round(level * 100));
     const label = std.fmt.bufPrint(&buf, "{d}%", .{percent}) catch unreachable;
-    renderer.drawTextCentered(244, 12, 65, 36, .{ .content = label, .font_size = 17, .weight = 600, .family = .mono, .color = palette.window_fg });
+    renderer.drawTextCentered(244, 12, 65, 36, .{ .content = label, .font_size = canvas_label_size, .weight = 600, .family = .mono, .color = palette.window_fg });
+}
+
+fn paintUndo(renderer: *ui.paint.Renderer, change: ?UndoKind, w: f32, h: f32, palette: ui.theme.Theme) void {
+    const label = if (change) |kind| switch (kind) {
+        .move => i18n.tr("Window move undone"),
+        .resize => i18n.tr("Window resize undone"),
+        .window_zoom => i18n.tr("Window zoom undone"),
+        .pan => i18n.tr("Canvas pan undone"),
+        .camera_zoom => i18n.tr("Canvas zoom undone"),
+        .focus => i18n.tr("Focus restored"),
+        .workspace_layout => i18n.tr("Layout restored"),
+    } else i18n.tr("Nothing to undo");
+    var accent = palette.accent;
+    if (change == null) accent[3] *= 0.55;
+    const inset = 8;
+    const reach = 8;
+    const stroke = 1.5;
+    for ([_]f32{ inset, w - inset - reach }) |x| {
+        renderer.fillRect(x, inset, reach, stroke, .{ .color = accent });
+        renderer.fillRect(x, h - inset - stroke, reach, stroke, .{ .color = accent });
+    }
+    for ([_]f32{ inset, w - inset - stroke }) |x| {
+        renderer.fillRect(x, inset + stroke, stroke, reach - stroke, .{ .color = accent });
+        renderer.fillRect(x, h - inset - reach, stroke, reach - stroke, .{ .color = accent });
+    }
+    const padding = inset + reach + 6;
+    renderer.drawTextCentered(padding, 0, w - 2 * padding, h, .{
+        .content = label,
+        .font_size = canvas_label_size,
+        .weight = 600,
+        .family = .mono,
+        .color = palette.window_fg,
+    });
 }
 
 fn paintSegments(renderer: *ui.paint.Renderer, bar_width: f32, filled: u32, count: u32, accent: [4]f32, track: [4]f32) void {

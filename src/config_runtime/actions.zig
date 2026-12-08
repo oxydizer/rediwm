@@ -5,6 +5,7 @@ const wlr = @import("wlroots");
 const Server = @import("../Server.zig");
 const Output = @import("../Output.zig");
 const Toplevel = @import("../Toplevel.zig");
+const undo = @import("../undo.zig");
 const keybinds = @import("config").keybinds;
 const app_scope = @import("../session/app_scope.zig");
 pub const Action = keybinds.Action;
@@ -103,7 +104,10 @@ pub fn executeAction(server: *Server, action: Action) void {
         .record_screen => @import("../capture/recording.zig").toggle(server),
         .save_layout => |name| saveLayout(server, name),
         .restore_layout => |name| restoreLayout(server, name),
-        .undo => executeUndo(server),
+        .undo => {
+            const restored = executeUndo(server);
+            @import("../osd.zig").show(server, .{ .kind = .undo, .undo_change = restored });
+        },
         .restore_shortcuts => _ = server.input.shortcuts_inhibit.revoke(),
     }
 }
@@ -616,7 +620,7 @@ fn matchSavedWindow(server: *Server, app_id: []const u8, used: *std.AutoHashMapU
     return null;
 }
 
-fn executeUndo(server: *Server) void {
+fn executeUndo(server: *Server) ?undo.Kind {
     if (server.input.tiling_grab != null) server.input.finishTilingGrab(true);
     const resizing = if (server.input.resize_session) |session| @as(?@import("../layout_undo.zig").Resize, .{
         .id = session.toplevel.id,
@@ -627,7 +631,7 @@ fn executeUndo(server: *Server) void {
     const now_ms = Server.undoNowMs();
     // Commit any in-flight gesture so a late event cannot clobber the restored state.
     if (server.undo.pending) |pending| {
-        const live: @import("../undo.zig").Live = switch (pending.kind) {
+        const live: undo.Live = switch (pending.kind) {
             .move, .resize, .window_zoom => if (pending.window) |w| blk: {
                 if (server.findToplevelById(w.id)) |toplevel| {
                     const geom = toplevel.clientGeometry();
@@ -661,7 +665,7 @@ fn executeUndo(server: *Server) void {
         server.undo.applying = applying;
     }
 
-    const change = server.undo.slot orelse return;
+    const change = server.undo.slot orelse return null;
     server.undo.slot = null;
     defer change.deinit();
 
@@ -671,10 +675,10 @@ fn executeUndo(server: *Server) void {
     defer server.undo.applying = false;
 
     if (change.snapshot) |snapshot| {
-        @import("../layout_undo.zig").apply(server, snapshot);
-        return;
+        return if (@import("../layout_undo.zig").apply(server, snapshot)) change.kind else null;
     }
 
+    var restored: ?undo.Kind = null;
     // 1. Camera
     if (change.camera) |cam| {
         server.world.panning = false;
@@ -693,6 +697,7 @@ fn executeUndo(server: *Server) void {
         server.world.camera.offset_x = cam.offset_x;
         server.world.camera.offset_y = cam.offset_y;
         server.world.applyCamera();
+        restored = change.kind;
     }
 
     // 2. Window
@@ -722,15 +727,20 @@ fn executeUndo(server: *Server) void {
                 if (win.layout == .maximized) toplevel.maximize_restore = win.maximize_restore;
                 if (server.world.panorama.output != null) server.world.focus(toplevel);
             }
+            restored = change.kind;
         }
     }
 
     // 3. Focus
     if (change.focus) |focus_id| {
         if (server.findToplevelById(focus_id)) |toplevel| {
+            const ipc = @import("../ipc/handlers.zig");
+            const previous = ipc.findFocusedToplevel(server);
             server.world.focus(toplevel);
+            if (restored == null and previous != ipc.findFocusedToplevel(server)) restored = .focus;
         }
     }
+    return restored;
 }
 
 const camera_mod = @import("../camera.zig");

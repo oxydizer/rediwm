@@ -23,7 +23,7 @@ fade_start: ?i64 = null,
 scale: f32 = 0,
 zoom_frame: @import("canvas_zoom_frame.zig") = .{},
 zoom_in_progress: bool = false,
-zoom_config_generation: u64 = 0,
+painted_config_generation: u64 = 0,
 const Osd = @This();
 /// Gap between the OSD and the bottom of the work area, or the top of a dock.
 const edge_gap = 20;
@@ -32,8 +32,13 @@ const window_gap = 8;
 const hold_ms = 1100;
 
 fn canvasZoomVisible(server: *Server) bool {
-    return !server.greeter_mode and server.locker == null and server.polkit_dialog == null and
-        server.world.workspaces.mode == .canvas and !server.world.overview.active() and server.world.panorama.output == null;
+    return server.world.workspaces.mode == .canvas and !server.world.overview.active() and server.world.panorama.output == null;
+}
+
+fn allowedInSession(server: *Server, kind: painter.Kind) bool {
+    if (kind != .zoom and kind != .undo) return true;
+    if (server.greeter_mode or server.locker != null or server.polkit_dialog != null) return false;
+    return kind != .zoom or canvasZoomVisible(server);
 }
 
 fn cameraMoving(server: *Server) bool {
@@ -46,6 +51,7 @@ pub fn show(server: *Server, state: State) void {
 }
 
 pub fn showOn(server: *Server, output: *Output, state: State) void {
+    if (state.kind == .undo and !allowedInSession(server, state.kind)) return;
     if (server.locker) |lock| if (lock.greeter == null and lock.client == null) {
         switch (state.kind) {
             .volume, .brightness => {
@@ -89,11 +95,11 @@ fn paintState(self: *Osd, output: *Output, state: State) !void {
     self.painted_state = state;
     self.painted_level = state.level;
     self.scale = output.wlr_output.scale;
-    if (state.kind == .zoom) self.zoom_config_generation = output.server.config_generation;
+    if (state.kind == .zoom or state.kind == .undo) self.painted_config_generation = output.server.config_generation;
 }
 
 fn present(self: *Osd, output: *Output, state: State, restart: bool) !void {
-    if (!output.isLogicallyEnabled() or output.idle_blanked or (state.kind == .zoom and !canvasZoomVisible(output.server))) {
+    if (!output.isLogicallyEnabled() or output.idle_blanked or !allowedInSession(output.server, state.kind)) {
         self.hide();
         return;
     }
@@ -142,7 +148,9 @@ fn present(self: *Osd, output: *Output, state: State, restart: bool) !void {
     if (glide) render_state.level = self.level_anim.value(now);
 
     // Pinch updates can outpace frames. Once visible, sample the camera in tick.
-    if (!live_zoom and (self.painted_state == null or !std.meta.eql(self.painted_state.?, render_state) or self.scale != output.wlr_output.scale)) {
+    if (!live_zoom and (self.painted_state == null or !std.meta.eql(self.painted_state.?, render_state) or self.scale != output.wlr_output.scale or
+        (state.kind == .undo and self.painted_config_generation != output.server.config_generation)))
+    {
         try self.paintState(output, render_state);
     }
     if (state.window_id) |id| {
@@ -220,7 +228,7 @@ fn positionWindow(self: *Osd, output: *Output, id: u64) bool {
 
 pub fn tick(self: *Osd, output: *Output, now: i64) bool {
     const state = self.state orelse return false;
-    if (state.kind == .zoom and !canvasZoomVisible(output.server)) {
+    if (!allowedInSession(output.server, state.kind)) {
         self.hide();
         return false;
     }
@@ -240,9 +248,9 @@ pub fn tick(self: *Osd, output: *Output, now: i64) bool {
     const level_stepped = glide and self.level_anim.sampleChanged(now, anim.rasterPixelQuantum(output.wlr_output.scale) / painter.slider_width);
     if (glide) render_state.level = self.level_anim.value(now);
     const appearance_changed = self.painted_state == null or self.painted_state.?.kind != render_state.kind or self.scale != output.wlr_output.scale;
+    if (state.kind == .zoom or state.kind == .undo) self.position(output);
     if (state.kind == .zoom) {
         render_state.level = @floatCast(@round(output.server.world.camera.zoom() * 100) / 100);
-        self.position(output);
         if (self.zoom_in_progress and !cameraMoving(output.server)) {
             self.zoom_in_progress = false;
             self.timer.?.timerUpdate(hold_ms) catch {
@@ -251,9 +259,9 @@ pub fn tick(self: *Osd, output: *Output, now: i64) bool {
             };
         }
     }
-    const zoom_changed = state.kind == .zoom and
-        (self.painted_level != render_state.level or self.zoom_config_generation != output.server.config_generation);
-    if (appearance_changed or zoom_changed or (level_stepped and (self.painted_state == null or !std.meta.eql(self.painted_state.?, render_state)))) {
+    const config_changed = (state.kind == .zoom or state.kind == .undo) and self.painted_config_generation != output.server.config_generation;
+    const zoom_changed = state.kind == .zoom and self.painted_level != render_state.level;
+    if (appearance_changed or config_changed or zoom_changed or (level_stepped and (self.painted_state == null or !std.meta.eql(self.painted_state.?, render_state)))) {
         self.paintState(output, render_state) catch return false;
         dirty = true;
     }
@@ -277,7 +285,7 @@ pub fn tick(self: *Osd, output: *Output, now: i64) bool {
 
 fn beginFade(output: *Output) c_int {
     if (output.osd.state) |state| {
-        if (state.kind == .zoom and (!anim.enabled() or anim.reducedMotion())) {
+        if ((state.kind == .zoom or state.kind == .undo) and (!anim.enabled() or anim.reducedMotion())) {
             output.osd.hide();
             return 0;
         }
@@ -339,6 +347,9 @@ test "OSD is noninteractive, stays above lock covers, rescales and releases its 
     server.overlay_tree = try fixture.nodes.tree.createSceneTree();
     server.lock_tree = try fixture.nodes.tree.createSceneTree();
     server.locker = null;
+    server.greeter_mode = false;
+    server.polkit_dialog = null;
+    server.config_generation = 0;
     const output = try backend.headlessAddOutput(1280, 720);
     var mode = wlr.Output.State.init();
     defer mode.finish();
@@ -356,7 +367,12 @@ test "OSD is noninteractive, stays above lock covers, rescales and releases its 
     try std.testing.expect(!node.point_accepts_input.?(node, &x, &y));
     // Only the OSD leaves the ordinary overlay tree while a lock exists.
     var lock: @import("session/lock.zig").Lock = undefined;
+    try out.osd.present(&out, .{ .kind = .undo, .undo_change = .move }, true);
+    try std.testing.expectEqual(@as(?@import("undo.zig").Kind, .move), out.osd.painted_state.?.undo_change);
     server.locker = &lock;
+    try std.testing.expect(!out.osd.tick(&out, 0));
+    try std.testing.expect(!node.node.enabled);
+    try std.testing.expect(node.node.parent == server.overlay_tree);
     try out.osd.present(&out, .{ .kind = .microphone, .active = true }, true);
     try std.testing.expect(node.node.parent == server.lock_tree);
     try std.testing.expectEqual(@as(i32, 76), node.dst_width);
