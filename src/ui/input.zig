@@ -486,11 +486,13 @@ pub const Dispatcher = struct {
     /// Drop every pointer into a widget tree. Safe after that tree has
     /// been freed — unlike `pointerMotion`, this does not dereference.
     pub fn reset(self: *Dispatcher) void {
+        self.caret.field = null;
         self.* = .{ .caret = self.caret, .type_select = self.type_select };
     }
 
     pub fn bindTree(self: *Dispatcher, root: *Widget) void {
         if (self.tree == root) return;
+        if (self.tree != null) self.caret.field = null;
         self.* = .{ .tree = root, .caret = self.caret, .type_select = self.type_select };
     }
 
