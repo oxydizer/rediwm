@@ -406,6 +406,7 @@ pub fn activeEditor(self: *App) ?*Editor {
 }
 
 pub fn editKey(self: *App, edit: *Editor, sym: u32, utf8: []const u8) void {
+    edit.interruptClicks();
     const revision = edit.text_revision;
     if (self.ctrl and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C or sym == c.XKB_KEY_x or sym == c.XKB_KEY_X)) {
         const sel = edit.selection();
