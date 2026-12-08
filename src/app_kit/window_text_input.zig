@@ -37,6 +37,7 @@ pub const Composition = struct {
     /// What the text goes to (a tab, a field). A new target starts over:
     /// the preedit is cleared and the input enabled again.
     target: u64,
+    generation: u64 = 0,
     /// The caret in content coordinates (logical pixels below the titlebar).
     /// The input method shows its candidates beside it.
     caret: Caret,
@@ -66,6 +67,7 @@ pub fn TextInput(comptime App: type) type {
         const Self = @This();
         const Sent = struct {
             target: u64,
+            generation: u64,
             /// Surface coordinates, as sent.
             caret: [4]i32,
             purpose: zwp.TextInputV3.ContentPurpose,
@@ -180,7 +182,7 @@ pub fn TextInput(comptime App: type) type {
             const sent = self.sent orelse return;
             // The App moved on (another tab or field); sync starts over there.
             const now = self.app.composition() orelse return self.show(.{});
-            if (now.target != sent.target) return self.show(.{});
+            if (now.target != sent.target or now.generation != sent.generation) return self.show(.{});
             if (self.invalid) return self.show(.{});
             if (self.commit.items.len > 0) self.app.commitComposition(self.commit.items);
             self.show(.{ .text = self.preedit.items, .cursor = self.cursor() });
@@ -206,11 +208,12 @@ pub fn TextInput(comptime App: type) type {
             const caret = composition.caret;
             const next: Sent = .{
                 .target = composition.target,
+                .generation = composition.generation,
                 .caret = .{ caret.x, caret.y + titlebar, @max(1, caret.w), @max(1, caret.h) },
                 .purpose = composition.purpose,
                 .hint = composition.hint,
             };
-            const same_target = if (self.sent) |sent| self.enabled and sent.target == next.target else false;
+            const same_target = if (self.sent) |sent| self.enabled and sent.target == next.target and sent.generation == next.generation else false;
             if (same_target) {
                 if (std.meta.eql(self.sent.?, next)) return;
                 // While composing, the candidates stay where they opened: a new
@@ -238,10 +241,11 @@ pub fn TextInput(comptime App: type) type {
 test "adapter rejects delayed batches after target reentry" {
     const Fake = struct {
         target: u64 = 1,
+        generation: u64 = 0,
         commits: usize = 0,
         shown: usize = 0,
         pub fn composition(self: *@This()) ?Composition {
-            return .{ .target = self.target, .caret = .{ .x = 0, .y = 0, .w = 1, .h = 1 } };
+            return .{ .target = self.target, .generation = self.generation, .caret = .{ .x = 0, .y = 0, .w = 1, .h = 1 } };
         }
         pub fn commitComposition(self: *@This(), bytes: []const u8) void {
             self.commits += bytes.len;
@@ -253,13 +257,18 @@ test "adapter rejects delayed batches after target reentry" {
     var app: Fake = .{};
     var adapter: TextInput(Fake) = .{ .app = &app, .enabled = true, .serial = 9, .enable_serial = 8 };
     defer adapter.deinit();
-    adapter.sent = .{ .target = 1, .caret = .{ 0, 0, 1, 1 }, .purpose = .normal, .hint = .{} };
+    adapter.sent = .{ .target = 1, .generation = 0, .caret = .{ 0, 0, 1, 1 }, .purpose = .normal, .hint = .{} };
     adapter.store(&adapter.commit, "stale");
     adapter.store(&adapter.preedit, "old");
     adapter.apply(7);
     try std.testing.expectEqual(@as(usize, 0), app.commits);
     try std.testing.expectEqual(@as(usize, 0), app.shown);
     try std.testing.expectEqual(@as(usize, 0), adapter.commit.items.len);
+    app.generation = 1;
+    adapter.store(&adapter.commit, "wrong generation");
+    adapter.apply(9);
+    try std.testing.expectEqual(@as(usize, 0), app.commits);
+    adapter.sent.?.generation = 1;
     adapter.store(&adapter.commit, "new");
     adapter.store(&adapter.preedit, "中");
     adapter.preedit_cursor = .{ 1, 3 };
