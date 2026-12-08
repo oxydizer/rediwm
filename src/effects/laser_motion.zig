@@ -53,11 +53,12 @@ pub fn passAt(settings: Settings, since_open_ms: i64, edge: laser.Edge) laser.Pa
     const strength = std.math.clamp(@sin(std.math.pi * progress) * 4, 0, 1);
     const scan = settings.style == .scan or settings.style == .both;
     const trace = settings.style == .trace or settings.style == .both;
+    const scan_depth = @abs(2 * progress - 1);
     return .{
-        // Away from the trigger, as the scan-in reveal runs.
-        .scan = if (scan) 1 - progress else null,
+        // Sweep away from the trigger and back.
+        .scan = if (scan) scan_depth else null,
         .trace = if (trace) @mod(laser.traceStart(edge) + progress, 1) else null,
-        .strength = strength,
+        .strength = if (settings.motion == .always and settings.style == .scan) 1 else strength,
     };
 }
 

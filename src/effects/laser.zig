@@ -267,6 +267,10 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
             const crossing = scanCrossings(rect, radius, ap.edge, std.math.clamp(depth, 0, 1));
             m.motion[0] = crossing[0];
             m.motion[1] = crossing[1];
+            if (look.outline_progress >= 1) {
+                const line = scanLine(rect, radius, ap.edge, std.math.clamp(depth, 0, 1));
+                strip(m, ap, ap.a, line[0], ap.b, line[1], curtain_rows, 4);
+            }
         }
         if (look.pass.trace) |at| {
             m.motion[2] = at - @floor(at);
@@ -420,7 +424,10 @@ fn surfaceHaze(m: *ribbon.Mesh, ap: Aperture, rect: Rect, radius: f32) void {
 
 /// Smoke-only mesh, positioned above popup content; rays remain below.
 pub fn haze(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometry {
-    if (look.haze <= 0 or rect.w <= 0 or rect.h <= 0 or progress <= 0) return null;
+    const scan_active = look.outline_progress >= 1 and
+        look.pass.scan != null and look.pass.strength > 0;
+    if (rect.w <= 0 or rect.h <= 0 or progress <= 0) return null;
+    if (look.haze <= 0 and !scan_active) return null;
     var g: ribbon.Geometry = .{};
     const m = &g.mesh;
     m.edge = beam_mode;
@@ -428,7 +435,12 @@ pub fn haze(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
     const core = coreColor(look.color);
     m.core_color = .{ core[0], core[1], core[2], std.math.clamp(look.haze, 0, 1) };
     m.fade = .{ std.math.clamp(progress, 0, 1) + @as(f32, if (look.sheen) 2 else 0), look.drift };
-    surfaceHaze(m, ap, rect, std.math.clamp(look.radius, 0, @min(rect.w, rect.h) / 2));
+    const radius = std.math.clamp(look.radius, 0, @min(rect.w, rect.h) / 2);
+    if (look.haze > 0) surfaceHaze(m, ap, rect, radius);
+    if (scan_active) {
+        const line = scanLine(rect, radius, ap.edge, std.math.clamp(look.pass.scan.?, 0, 1));
+        outlineRay(m, ap, line[0], line[1], std.math.clamp(look.pass.strength, 0, 1));
+    }
     g.enclose();
     return g;
 }
