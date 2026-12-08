@@ -192,6 +192,17 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     wallpaper_codec_check.step.dependOn(b.getInstallStep());
     b.step("test-wallpaper-codec", "Test the native wallpaper decoder against Pillow and hand-written PNGs").dependOn(&wallpaper_codec_check.step);
     // Dependency-module tests are not collected by the executable's test root.
+    const ime_adapter_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/app_kit/window_text_input.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    ime_adapter_tests.root_module.addImport("wayland", wayland);
+    ime_adapter_tests.root_module.linkSystemLibrary("wayland-client", .{});
+    const run_ime_adapter_tests = b.addRunArtifact(ime_adapter_tests);
+    test_step.dependOn(&run_ime_adapter_tests.step);
+    b.step("test-app-kit-ime", "Test shared IME batch delivery and cursor boundaries").dependOn(&run_ime_adapter_tests.step);
     const shared_ui_tests = b.addTest(.{ .root_module = ui_mod });
     const shared_config_tests = b.addTest(.{ .root_module = config_mod });
     const shared_dbus_tests = b.addTest(.{ .root_module = dbus_mod });
