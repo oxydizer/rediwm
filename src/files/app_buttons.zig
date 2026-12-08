@@ -16,6 +16,10 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
             self.chooser != null and self.chooser.?.mode != .folder and self.focus == .filename and
             self.chooserRect(0).contains(self.mouse_x, self.mouse_y);
         if (!same_filename) self.filename.interruptClicks();
+        const same_header = button == 0x110 and self.dialog == null and self.menu == null and
+            self.chooser == null and header.field(self.w).contains(self.mouse_x, self.mouse_y);
+        if (!same_header or self.focus != .search) self.search.interruptClicks();
+        if (!same_header or self.focus != .location_bar) self.location.interruptClicks();
         if (self.dialog) |*dlg| {
             const same_dialog_field = button == 0x110 and self.menu == null and
                 self.activeEditor() == &dlg.edit and
