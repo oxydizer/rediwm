@@ -144,6 +144,21 @@ pub const Hub = struct {
         }
         while (self.active_publications != 0 and !self.closed)
             _ = c.pthread_cond_wait(&self.cond, &self.mutex);
+        return self.reserveCoverageLocked(mutations);
+    }
+
+    /// Nonblocking with respect to publication leases. No mutation is admitted
+    /// on refusal; the caller may retry admission, not the filesystem effect.
+    pub fn tryBeginCoverage(self: *Hub, mutations: []const coverage.Mutation) !Token {
+        self.lock();
+        defer self.unlock();
+        if (self.closed) return error.Closed;
+        if (self.active_publications != 0 or self.waiting_producers != 0)
+            return error.PublicationBusy;
+        return self.reserveCoverageLocked(mutations);
+    }
+
+    fn reserveCoverageLocked(self: *Hub, mutations: []const coverage.Mutation) !Token {
         if (self.closed) return error.Closed;
         // Reserve epoch space for every outstanding end and this begin/end.
         if (self.epoch >= std.math.maxInt(u64) - capacity - 2) return error.EpochExhausted;
@@ -512,4 +527,21 @@ pub const Hub = struct {
 test {
     _ = @import("mutation_hub_tests.zig");
     _ = @import("mutation_dispatch_tests.zig");
+}
+
+test "nonblocking coverage admission refuses an active publication without changing epoch" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const baseline = hub.currentEpoch();
+    try std.testing.expect(hub.beginPublication(baseline, "/root"));
+    {
+        defer hub.endPublication();
+        try std.testing.expectError(error.PublicationBusy, hub.tryBeginCoverage(&.{}));
+        try std.testing.expectEqual(baseline, hub.currentEpoch());
+    }
+    const token = try hub.tryBeginCoverage(&.{});
+    try hub.end(token);
+    _ = try hub.completeDelivery(token);
 }
