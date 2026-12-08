@@ -175,6 +175,10 @@ pub const Ime = struct {
             edit.anchor = start;
             edit.cursor = end;
         }
+        if (self.has_preedit or self.has_commit or self.before > 0 or self.after > 0) {
+            edit.interruptClicks();
+            app.text_dragging = false;
+        }
         const insert = self.has_commit or self.before > 0 or self.after > 0 or
             (self.has_preedit and self.preedit_text.items.len > 0 and edit.cursor != edit.anchor);
         if (insert) {
