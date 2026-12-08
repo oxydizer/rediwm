@@ -62,6 +62,7 @@ pub fn deinit(server: *Server) void {
     }
     server.stopWallpaperLoad();
     server.forgetWallpaperSource();
+    @import("../session/login_hdr.zig").deinit(server);
     if (server.login_appearance_dir) |dir| @import("../main.zig").gpa.free(dir);
     server.login_appearance_dir = null;
     @import("../control_center/folder_picker.zig").cancel();

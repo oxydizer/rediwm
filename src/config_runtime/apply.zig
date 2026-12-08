@@ -53,7 +53,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     // Linear blending switches at once (output/hdr.zig), not with the next damage.
     if (!loader.outputsHdrEql(old.outputs, new.outputs)) {
         @import("../output/hdr.zig").syncAll(server);
-        server.saveLoginHdr();
+        server.queueLoginHdr();
     }
     if (!outputsColorEql(old.outputs, new.outputs) or !nightLightEql(old.night_light, new.night_light)) {
         server.night_light.reconfigure(new.night_light);

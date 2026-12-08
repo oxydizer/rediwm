@@ -162,16 +162,6 @@ pub fn saveLoginTheme(server: *Server) void {
     };
 }
 
-/// The greeter's copy of the HDR outputs, so it sends the signal the session
-/// will and logging in switches nothing.
-pub fn saveLoginHdr(server: *Server) void {
-    if (server.greeter_mode) return;
-    const dir = server.login_appearance_dir orelse return;
-    @import("../session/login_appearance.zig").saveHdr(@import("../main.zig").gpa, dir, server.config.outputs) catch |err| {
-        log.warn("could not save login HDR settings: {s}", .{@errorName(err)});
-    };
-}
-
 pub fn loadWallpaper(server: *Server, delay_ns: u64) void {
     const gpa = @import("../main.zig").gpa;
     const path = @import("../config_runtime/theme_pack.zig").wallpaperPath(server, gpa) catch |err| {

@@ -255,7 +255,7 @@ chrome, capture, or retained panel painting. General rules remain in
 * **Linear passes** (`scene_pass_linear.c`):
   an output with `[[outputs]] hdr = "on"` that `output/hdr.zig` lets blend in
   linear light (headless, nested, or a display that takes HDR10; in the
-  greeter, per the shown account's login snapshot) is drawn through the `LINEAR` twins of the shaped programs into a
+  greeter, per the shown account's login snapshot, `hdr_login.zig`) is drawn through the `LINEAR` twins of the shaped programs into a
   kept FP16 image (`rediwm_scene_output_set_linear`, set before every build by
   `Server.buildOutputState`). Each frame draws only `pending_commit_damage`
   into it and then `rediwm_scene_pass_encode`s the swapchain buffer's age
