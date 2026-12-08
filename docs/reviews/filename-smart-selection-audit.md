@@ -153,3 +153,7 @@ Owner reports all four commands passed at the requested checkpoint `2c2c5e61`: d
 ### Dedicated app-kit IME test qualification — 2026-12-08
 
 Owner ran `zig build test-app-kit-ime --summary all` at `8a341f93`: 5/5 build steps succeeded; 2/2 tests passed. Explicit build registration at `10cddb30` resolves previous dependency-module test discovery gap. This is Debug unit-level qualification only. The end-to-end Wayland IME test and adversarial delayed-event injection remain unverified; neither production readiness nor merge approval is implied.
+
+### Protocol correction (supersedes exact-equality proposal)
+
+At `6e70afbf`, the adapter accepts done serials within the current enable epoch, including older same-target caret updates. Exact latest-serial equality was too restrictive for text-input-v3. Previous enable epochs and future serials are rejected using wrapping arithmetic. The existing compositor method-side serial check is a separate boundary. A target A→B→A transition entirely between sync calls is not proven fenced by this change; explicit lifecycle generation and real protocol testing remain open. Previous qualification applies to the superseded implementation, not this revision.
