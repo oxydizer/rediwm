@@ -15,6 +15,12 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
             self.chooser != null and self.chooser.?.mode != .folder and self.focus == .filename and
             self.chooserRect(0).contains(self.mouse_x, self.mouse_y);
         if (!same_filename) self.filename.interruptClicks();
+        if (self.dialog) |*dlg| {
+            const same_dialog_field = button == 0x110 and self.menu == null and
+                @import("app_paint.zig").dialogSelectionMode(self) != null and
+                @import("app_paint.zig").editorRect(self).contains(self.mouse_x, self.mouse_y);
+            if (!same_dialog_field) dlg.edit.interruptClicks();
+        }
         self.text_dragging = false;
     }
     if (@import("app_audio_playlist.zig").button(self, button, pressed)) return;
@@ -223,8 +229,7 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
         } else if (card.cancel.contains(x, y)) {
             self.closeDialog();
         } else if (card.field.contains(x, y)) {
-            self.placeCaret(x, self.shift);
-            self.text_dragging = true;
+            @import("app_paint.zig").pressDialogEditor(self, x, y);
             self.invalidate();
         } else if (!card.panel.contains(x, y)) {
             self.closeDialog();
@@ -263,8 +268,7 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
     }
 
     if (self.activeEditor() != null and x >= dx + 16 and x < dx + dw - 16 and y >= dy + 42 and y < dy + 72) {
-        self.placeCaret(x, self.shift);
-        self.text_dragging = true;
+        @import("app_paint.zig").pressDialogEditor(self, x, y);
         self.invalidate();
     }
     // Click outside dialog box closes
