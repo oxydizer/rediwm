@@ -3213,6 +3213,21 @@ pub const Manager = struct {
 
     /// Skips the FIFO head and its dependent subtree. Any descendant
     /// conflicts made obsolete by dependency propagation are also removed.
+    /// Logical candidate only. The caller must establish fresh collision
+    /// evidence and effect authorization before consuming this intent.
+    pub fn standingCandidate(self: *Manager, conflict_id: ConflictId) ?StandingDecision {
+        const conflict = self.conflictHead(conflict_id) orelse return null;
+        if (conflict.follows_answer) return null;
+        const job = self.findJob(conflict.job_id) orelse return null;
+        if (job.cancel_requested or job.state.isTerminal()) return null;
+        const folders = conflict.source_kind == .directory and conflict.destination_kind == .directory;
+        const decision = (if (folders) job.standing_folders else job.standing_others) orelse return null;
+        if (decision.action == .merge and !folders) return null;
+        if (decision.revision == 0 or decision.revision > job.standing_revision or
+            decision.origin_conflict_id >= conflict.id) return null;
+        return decision;
+    }
+
     /// Accept the individual answer before recording interactive standing intent.
     /// No automatic consumption is enabled by this interface.
     pub fn acceptStandingConflict(
@@ -4753,7 +4768,10 @@ test "standing intent changes only after accepted individual conflict resolution
     try std.testing.expectEqual(@as(u64, 1), job.standing_revision);
     const retry = manager.dispatchNext().?;
     try std.testing.expect(!manager.operationDetails(retry).?.replace_existing_file);
-    try std.testing.expect(manager.completeWork(retry, .completed));
+    const repeated = try manager.registerConflict(retry, root, "/source/file", "/destination/new", .regular_file, .regular_file);
+    try std.testing.expect(manager.nextConflict().?.follows_answer);
+    try std.testing.expect(manager.standingCandidate(repeated) == null);
+    try manager.skipConflict(repeated);
     const other_id = try manager.createJob(null);
     const other = manager.findJob(other_id).?;
     try std.testing.expect(other.standing_folders == null and other.standing_others == null);
