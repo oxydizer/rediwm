@@ -213,9 +213,14 @@ pub const App = struct {
         return self.title orelse if (self.current()) |tab| tab.name() else "RediTerm";
     }
 
+    pub fn invalidateComposition(self: *App) void {
+        self.composition_generation +%= 1;
+        self.setPreedit(.{});
+    }
+
     /// Release the old PTY's pointer grab and focus before changing selection.
     pub fn leaveTab(self: *App) void {
-        self.composition_generation +%= 1;
+        self.invalidateComposition();
         self.cancelDrag();
         self.drop_revision +%= 1;
         self.osc52.reset();
