@@ -1532,10 +1532,6 @@ msgstr ""
 msgid "Check the usblp driver and the queue's device path; node names can change after reconnection."
 msgstr ""
 
-#: src/control_center/sections/desktop.zig
-msgid "Checked apps open floating. Super+V can override placement for a window. Dialogs and fixed-size windows float automatically."
-msgstr ""
-
 #: src/control_center/tree.zig
 msgid "Checking backlight…"
 msgstr ""
@@ -2680,10 +2676,6 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Could not save desktop mode."
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Could not save floating apps."
 msgstr ""
 
 #: src/control_center/sections/input.zig
@@ -4050,10 +4042,6 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Floating"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "Floating apps"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalogue.zig
@@ -6295,10 +6283,6 @@ msgstr ""
 
 #: src/video/player.zig
 msgid "Open a video before loading subtitles"
-msgstr ""
-
-#: src/control_center/sections/desktop.zig
-msgid "Open an app to add it here. Advanced title, backend and glob matches use [[window_rules]] floating in your config."
 msgstr ""
 
 #: src/pdf/app_keyboard.zig
@@ -10045,10 +10029,6 @@ msgstr ""
 msgid "Window switching zoom"
 msgstr ""
 
-#: src/control_center/search_index.zig
-msgid "Window tabs"
-msgstr ""
-
 #: src/start_menu/menu_list.zig
 msgid "Window · {app}"
 msgstr ""
@@ -10275,10 +10255,6 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "application shell console"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "applications titlebar grouping"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -10755,10 +10731,6 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "rounded windows"
-msgstr ""
-
-#: src/control_center/search_index.zig
-msgid "rules tiling windows"
 msgstr ""
 
 #: src/control_center/search_index.zig

@@ -86,7 +86,7 @@ pub fn open(self: *Switcher, server: *Server) !void {
     }
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |window| {
-        if (!window.isMapped() or window.tab_hidden or !@import("../workspaces.zig").visible(window)) continue;
+        if (!window.isMapped() or !@import("../workspaces.zig").visible(window)) continue;
         const index = self.cards.items.len;
         const group_index = try groupFor(self, server, window.appId(), index);
         const group = &self.circle.groups.items[group_index];
@@ -163,7 +163,7 @@ fn hubFade(appear: f64) f32 {
 }
 
 fn groupFor(self: *Switcher, server: *Server, raw: []const u8, index: usize) !usize {
-    const identity = @import("../window_tabs.zig").identity;
+    const identity = @import("../start_menu/applications.zig").appIdentity;
     const app = identity(raw);
     // Unidentified clients need independent slots, not one anonymous stack.
     if (app.len > 0) for (self.circle.groups.items, 0..) |group, i| {

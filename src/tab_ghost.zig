@@ -34,7 +34,7 @@ pub fn hide(self: *Self) void {
 }
 
 fn create(self: *Self, input: *Input, source: *Toplevel) void {
-    var storage: [@import("window_tabs.zig").max_tabs]@import("chrome_tabs.zig").Tab = undefined;
+    var storage: [@import("ui").tab_strip.max_tabs]@import("chrome_tabs.zig").Tab = undefined;
     const strip = source.tabStrip(&storage);
     const title = for (strip.tabs) |tab| {
         if (tab.id == source.tab_drag.id) break tab.title;

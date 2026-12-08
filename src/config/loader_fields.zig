@@ -135,7 +135,6 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .taskbar_auto_hide = .boolean,
     .taskbar_alignment = .enumeration,
     .icon_theme = .string,
-    .window_tab_apps = .json_string_list,
     .default_file_manager = .string,
     .default_terminal = .string,
     .focus_follows_mouse = .boolean,

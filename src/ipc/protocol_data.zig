@@ -102,8 +102,6 @@ pub const WindowData = struct {
     description: ?[]const u8 = null,
     content_type: ?[]const u8 = null,
     placeholder: ?bool = null,
-    tab_group: ?u64 = null,
-    tab_active: bool = true,
     /// The window this one is a dialog of.
     parent_id: ?u64 = null,
     /// A dialog that holds its owner's input (xdg-dialog-v1, _NET_WM_STATE_MODAL).
@@ -166,12 +164,6 @@ pub const WindowData = struct {
         if (self.is_modal) {
             try jws.objectField("is_modal");
             try jws.write(true);
-        }
-        if (self.tab_group) |group| {
-            try jws.objectField("tab_group");
-            try jws.write(group);
-            try jws.objectField("tab_active");
-            try jws.write(self.tab_active);
         }
         if (self.placeholder) |placeholder| {
             if (placeholder) {

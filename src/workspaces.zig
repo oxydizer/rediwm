@@ -526,7 +526,7 @@ fn transition(server: *Server, output: *Output, previous: u8, id: u8) void {
     while (tops.next()) |top| {
         if (!top.in_world or top.closing) continue;
         const shown = top.frame_tree.node.enabled;
-        if (zones.owner(top.workspace_id) == id and @import("window_tabs.zig").visible(top)) {
+        if (zones.owner(top.workspace_id) == id and @import("window_visibility.zig").visible(top)) {
             // A window moved along with the switch is already in place.
             if (!shown or top.switch_leaving) top.switchIn(dx, 0, fade);
         } else if (zones.owner(top.workspace_id) == previous and shown and !top.switch_leaving) {
@@ -594,7 +594,7 @@ fn transfer(self: *Self, top: *Top, id: u8, translate: bool, view: TransferView)
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |member| {
         const owner = root(member);
-        if (owner != leader and (leader.tab_group == 0 or owner.tab_group != leader.tab_group)) continue;
+        if (owner != leader) continue;
         member.workspace_id = id;
         // Joins beside the destination's focused window, as a new one would.
         member.auto_anchor = slot.focus;
@@ -622,17 +622,17 @@ pub fn focusFallback(server: *Server, workspace: ?u8) void {
     const applying = server.undo.applying;
     server.undo.applying = true;
     defer server.undo.applying = applying;
-    // `window_tabs.visible` also rules out a dialog hidden with its minimized
+    // `window_visibility.visible` also rules out a dialog hidden with its minimized
     // owner: focusing it would restore the owner.
     if (workspace) |id| if (id != 0) if (server.world.workspaces.slots[id - 1].focus) |remembered| {
-        if (server.findToplevelById(remembered)) |top| if (top.workspace_id == id and @import("window_tabs.zig").visible(top)) {
+        if (server.findToplevelById(remembered)) |top| if (top.workspace_id == id and @import("window_visibility.zig").visible(top)) {
             server.world.focus(top);
             return;
         };
     };
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |top| {
-        if (!@import("window_tabs.zig").visible(top)) continue;
+        if (!@import("window_visibility.zig").visible(top)) continue;
         if (workspace) |id| if (top.workspace_id != id) continue;
         server.world.focus(top);
         return;

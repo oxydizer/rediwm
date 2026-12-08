@@ -90,7 +90,6 @@ pub fn deinit(server: *Server) void {
     if (!server.greeter_mode) server.set_gamma.link.remove();
     while (server.pending_launches.pop()) |pending| pending.destroy();
     server.pending_launches.deinit(@import("../main.zig").gpa);
-    server.window_tabs.deinit();
     @import("../extra_protocols.zig").rediwm_protocols_destroy(server.extra_protocols);
     server.extra_protocols = null;
     if (server.fifo) |fifo| {

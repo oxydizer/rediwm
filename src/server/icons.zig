@@ -57,7 +57,7 @@ pub fn iconNameForAppId(snap: *applications.Snapshot, app_id: []const u8) []cons
     // this matches desktop-file IDs with or without the .desktop suffix.
     // Transmission advertises com.transmissionbt.transmission_<n>_<n>, while
     // its installed desktop entry and icon can be named transmission-gtk.
-    if (@import("../window_tabs.zig").entry(snap.entries, app_id)) |entry| {
+    if (applications.entryForAppId(snap.entries, app_id)) |entry| {
         return entry.icon orelse app_id;
     }
 

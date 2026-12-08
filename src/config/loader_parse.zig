@@ -100,6 +100,12 @@ const ParseState = struct {
                 return error.InvalidConfig;
             },
             .compositor => {
+                // Compositor window tabs were removed; older configs still
+                // carry their app list. It is ignored, not an error.
+                if (std.mem.eql(u8, key, "window_tab_apps")) {
+                    log.warn("{s}:{d}: window_tab_apps is no longer used and can be removed", .{ path, line_no });
+                    return;
+                }
                 applyCompositorKey(&cfg.compositor, cfg.arena.allocator(), key, value) catch |err| {
                     fail(path, line_no, "invalid compositor field '{s}': {s}", .{ key, @errorName(err) });
                     return error.InvalidConfig;

@@ -148,7 +148,6 @@ fn handleRequestMinimize(listener: *wl.Listener(void)) void {
 fn handleSetParent(listener: *wl.Listener(void)) void {
     const adapter: *Adapter = @fieldParentPtr("set_parent", listener);
     const top = adapter.window;
-    top.server.window_tabs.reconcile(top);
     top.syncForeign();
-    if (top.in_world) @import("window_tabs.zig").refreshVisibility(top.server);
+    if (top.in_world) @import("window_visibility.zig").refresh(top.server);
 }

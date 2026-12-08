@@ -26,7 +26,7 @@ pub fn keepWindowsReachable(world: *World) void {
     const input = &world.server.input;
     var iterator = world.toplevels.iterator(.forward);
     while (iterator.next()) |top| {
-        if (!top.in_world or top.backend_gone or top.closing or top.tab_hidden or top.layout() != .floating or top.isFullscreen()) continue;
+        if (!top.in_world or top.backend_gone or top.closing or top.layout() != .floating or top.isFullscreen()) continue;
         if (input.grabbed_toplevel == top or top.isResizing()) continue;
         const strip: f64 = 96;
         const width = @max(1, @as(f64, @floatFromInt(top.chrome_width)) * top.zoom_scale);

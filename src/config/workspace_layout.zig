@@ -13,6 +13,8 @@ pub const Canvas = struct {
 };
 pub const Reinsert = struct {
     anchor: u64,
+    /// Written by versions with compositor window tab groups: the anchor was a
+    /// group, which no window matches now.
     group: bool = false,
     axis: enum { horizontal, vertical } = .horizontal,
     ratio: f64 = 0.5,
@@ -26,8 +28,6 @@ pub const Window = struct {
     ordinal: usize = 0,
     workspace: u8,
     order: u64,
-    group: u64 = 0,
-    tab_active: bool = true,
     floating: bool = false,
     floating_override: ?bool = null,
     reinsert: ?Reinsert = null,
@@ -42,16 +42,18 @@ pub const Window = struct {
     minimized: bool = false,
     canvas: ?Canvas = null,
 };
-/// Preorder binary tree. A leaf stores a stable insertion or tab-group ID.
+/// Preorder binary tree. A leaf stores a window's stable insertion ID.
 pub const Node = struct {
     id: ?u64 = null,
+    /// Written by versions with compositor window tab groups: the leaf held a
+    /// group, which no window matches now.
     group: bool = false,
     axis: enum { horizontal, vertical } = .horizontal,
     ratio: f64 = 0.5,
 };
 /// A scrolling strip's column: its width as a fraction of the screen, and its
-/// members (stable insertion or tab-group IDs, as tree leaves) with their
-/// shares across it.
+/// members (stable insertion IDs, as tree leaves; `group` as in `Node`) with
+/// their shares across it.
 pub const ColumnMember = struct { id: u64, group: bool = false, weight: f64 = 1 };
 pub const Column = struct { width: f64 = 0.5, members: []const ColumnMember = &.{} };
 /// How a workspace arranges its windows.
@@ -124,7 +126,9 @@ pub const Saved = struct {
     windows: []const Window,
 };
 pub fn parse(a: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Saved) {
-    var parsed = try std.json.parseFromSlice(Saved, a, bytes, .{ .allocate = .alloc_always });
+    // Fields this version no longer writes (a window's tab group) are skipped,
+    // not a reason to lose the whole layout.
+    var parsed = try std.json.parseFromSlice(Saved, a, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     const saved = &parsed.value;
     if (saved.version != 2 and saved.version != 3 and saved.version != 4) return error.UnsupportedLayoutVersion;
@@ -235,6 +239,15 @@ test "workspace saves reject unsupported versions and malformed trees" {
     var valid = try parse(a, "{\"workspaces\":[{\"id\":2,\"nodes\":[{}, {\"id\":1}, {\"id\":2}]}],\"windows\":[]}");
     defer valid.deinit();
     try std.testing.expectEqual(@as(usize, 3), valid.value.workspaces[0].nodes.len);
+}
+
+test "workspace saves from versions with window tab groups still load" {
+    const a = std.testing.allocator;
+    const window = "{\"app_id\":\"tab-app\",\"workspace\":1,\"order\":3,\"group\":7,\"tab_active\":false,\"geometry\":{\"x\":0,\"y\":0,\"width\":10,\"height\":10}}";
+    var saved = try parse(a, "{\"workspaces\":[{\"id\":1,\"nodes\":[{\"id\":7,\"group\":true}]}],\"windows\":[" ++ window ++ "]}");
+    defer saved.deinit();
+    try std.testing.expectEqual(@as(u64, 3), saved.value.windows[0].order);
+    try std.testing.expect(saved.value.workspaces[0].nodes[0].group);
 }
 
 test "version 2 automatic maps to the mode's layout or floating" {

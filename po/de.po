@@ -989,10 +989,6 @@ msgstr "Prüfe Warteschlangenadresse und USB-Seriennummer; erneutes Anschließen
 msgid "Check the usblp driver and the queue's device path; node names can change after reconnection."
 msgstr "Prüfe den usblp-Treiber und den Gerätepfad der Warteschlange; Knotennamen können sich beim erneuten Anschließen ändern."
 
-#: src/control_center/sections/desktop.zig
-msgid "Checked apps open floating. Super+V can override placement for a window. Dialogs and fixed-size windows float automatically."
-msgstr "Markierte Anwendungen öffnen schwebend. Super+V ändert die Platzierung einzelner Fenster. Dialoge und Fenster mit fester Größe schweben automatisch."
-
 #: src/control_center/tree.zig
 msgid "Checking backlight…"
 msgstr "Hintergrundbeleuchtung wird geprüft…"
@@ -1560,10 +1556,6 @@ msgstr "Orte konnten nicht gespeichert werden"
 #: src/control_center/sections/desktop.zig
 msgid "Could not save desktop mode."
 msgstr "Schreibtischmodus konnte nicht gespeichert werden."
-
-#: src/control_center/sections/desktop.zig
-msgid "Could not save floating apps."
-msgstr "Schwebende Anwendungen konnten nicht gespeichert werden."
 
 #: src/control_center/sections/portals.zig
 msgid "Could not save portal preferences. Check your configuration directory."
@@ -2514,10 +2506,6 @@ msgstr "Gespiegelt um 90°"
 #: src/control_center/sections/desktop.zig
 msgid "Floating"
 msgstr "Schwebend"
-
-#: src/control_center/search_index.zig
-msgid "Floating apps"
-msgstr "Schwebende Anwendungen"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Focus Down"
@@ -3886,10 +3874,6 @@ msgstr "Öffnen mit…"
 #: src/control_center/sections/network.zig
 msgid "Open a browser to sign in"
 msgstr "Zur Anmeldung einen Browser öffnen"
-
-#: src/control_center/sections/desktop.zig
-msgid "Open an app to add it here. Advanced title, backend and glob matches use [[window_rules]] floating in your config."
-msgstr "Öffne eine Anwendung, um sie hier hinzuzufügen. Erweiterte Regeln für Titel, Backend und Platzhalter nutzen floating unter [[window_rules]] in deiner Konfiguration."
 
 #: src/pdf/app_keyboard.zig
 msgid "Open another PDF from Files in a new window."
@@ -6442,10 +6426,6 @@ msgstr "Fensterabstände"
 msgid "Window switching zoom"
 msgstr "Zoom beim Fensterwechsel"
 
-#: src/control_center/search_index.zig
-msgid "Window tabs"
-msgstr "Fenstertabs"
-
 #: src/control_center/sections/appearance.zig
 msgid "Windows"
 msgstr "Fenster"
@@ -6605,10 +6585,6 @@ msgstr "anwendung farben thema"
 #: src/control_center/search_index.zig
 msgid "application shell console"
 msgstr "anwendung shell konsole"
-
-#: src/control_center/search_index.zig
-msgid "applications titlebar grouping"
-msgstr "anwendungen titelleiste gruppierung"
 
 #: src/control_center/search_index.zig
 msgid "autologin boot"
@@ -6853,10 +6829,6 @@ msgstr "abgerundet"
 #: src/control_center/search_index.zig
 msgid "rounded windows"
 msgstr "abgerundete fenster"
-
-#: src/control_center/search_index.zig
-msgid "rules tiling windows"
-msgstr "regeln kachelung fenster"
 
 #: src/control_center/search_index.zig
 msgid "running apps indicator"

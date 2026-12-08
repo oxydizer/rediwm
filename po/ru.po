@@ -989,10 +989,6 @@ msgstr "Проверьте адрес очереди и серийный ном�
 msgid "Check the usblp driver and the queue's device path; node names can change after reconnection."
 msgstr "Проверьте драйвер usblp и путь устройства очереди; имена узлов могут меняться после повторного подключения."
 
-#: src/control_center/sections/desktop.zig
-msgid "Checked apps open floating. Super+V can override placement for a window. Dialogs and fixed-size windows float automatically."
-msgstr "Отмеченные приложения открываются свободно. Super+V меняет размещение отдельного окна. Диалоги и окна фиксированного размера всегда размещаются свободно."
-
 #: src/control_center/tree.zig
 msgid "Checking backlight…"
 msgstr "Проверка подсветки…"
@@ -1561,10 +1557,6 @@ msgstr "Не удалось сохранить «Места»"
 #: src/control_center/sections/desktop.zig
 msgid "Could not save desktop mode."
 msgstr "Не удалось сохранить режим рабочего стола."
-
-#: src/control_center/sections/desktop.zig
-msgid "Could not save floating apps."
-msgstr "Не удалось сохранить список свободно размещаемых приложений."
 
 #: src/control_center/sections/portals.zig
 msgid "Could not save portal preferences. Check your configuration directory."
@@ -2516,10 +2508,6 @@ msgstr "Отражено на 90°"
 #: src/control_center/sections/desktop.zig
 msgid "Floating"
 msgstr "Свободное размещение"
-
-#: src/control_center/search_index.zig
-msgid "Floating apps"
-msgstr "Свободно размещаемые приложения"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Focus Down"
@@ -3888,10 +3876,6 @@ msgstr "Открыть с помощью…"
 #: src/control_center/sections/network.zig
 msgid "Open a browser to sign in"
 msgstr "Откройте браузер для входа"
-
-#: src/control_center/sections/desktop.zig
-msgid "Open an app to add it here. Advanced title, backend and glob matches use [[window_rules]] floating in your config."
-msgstr "Откройте приложение, чтобы добавить его сюда. Расширенные правила по заголовку, модулю и шаблону задаются параметром floating в [[window_rules]]."
 
 #: src/pdf/app_keyboard.zig
 msgid "Open another PDF from Files in a new window."
@@ -6445,10 +6429,6 @@ msgstr "Расстояние между окнами"
 msgid "Window switching zoom"
 msgstr "Масштаб при переключении окон"
 
-#: src/control_center/search_index.zig
-msgid "Window tabs"
-msgstr "Вкладки окон"
-
 #: src/control_center/sections/appearance.zig
 msgid "Windows"
 msgstr "Окна"
@@ -6608,10 +6588,6 @@ msgstr "приложения цвета тема"
 #: src/control_center/search_index.zig
 msgid "application shell console"
 msgstr "приложение оболочка консоль"
-
-#: src/control_center/search_index.zig
-msgid "applications titlebar grouping"
-msgstr "приложения заголовок группировка"
 
 #: src/control_center/search_index.zig
 msgid "autologin boot"
@@ -6856,10 +6832,6 @@ msgstr "закругление"
 #: src/control_center/search_index.zig
 msgid "rounded windows"
 msgstr "закруглённые окна"
-
-#: src/control_center/search_index.zig
-msgid "rules tiling windows"
-msgstr "правила размещение окна"
 
 #: src/control_center/search_index.zig
 msgid "running apps indicator"

@@ -299,7 +299,7 @@ pub fn buildWindowWidgetTree(
     const origin = toplevel.frameWorld(0, 0);
     const ww = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(toplevel.chrome_width)) * toplevel.worldScale())));
     const wh = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(toplevel.chrome_height)) * toplevel.worldScale())));
-    const is_visible = @import("../window_tabs.zig").visible(toplevel) and toplevel.in_world;
+    const is_visible = @import("../window_visibility.zig").visible(toplevel) and toplevel.in_world;
     const is_focused = (findFocusedToplevel(server) == toplevel);
 
     // 0: Window root
@@ -369,7 +369,7 @@ pub fn buildWindowWidgetTree(
             .is_focused = is_focused,
         });
     }
-    var tab_storage: [@import("../window_tabs.zig").max_tabs]@import("../chrome_tabs.zig").Tab = undefined;
+    var tab_storage: [@import("ui").tab_strip.max_tabs]@import("../chrome_tabs.zig").Tab = undefined;
     const strip = toplevel.tabStrip(&tab_storage);
     if (strip.tabs.len > 0) {
         const geom = @import("../chrome_tabs.zig").geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
@@ -377,7 +377,7 @@ pub fn buildWindowWidgetTree(
             try appendTabWidget(toplevel, widgets, allocator, try std.fmt.allocPrint(allocator, "tab/{d}", .{tab.id}), tab.title, geom.tab(i), is_visible, tab.active, false);
             try appendTabWidget(toplevel, widgets, allocator, try std.fmt.allocPrint(allocator, "tab/{d}/close", .{tab.id}), "Close tab", geom.close(i), is_visible, false, false);
         }
-        try appendTabWidget(toplevel, widgets, allocator, "tab_new", "New tab", geom.plus, is_visible, false, strip.notice == .opening);
+        try appendTabWidget(toplevel, widgets, allocator, "tab_new", "New tab", geom.plus, is_visible, false, false);
         if (geom.previous) |rect| try appendTabWidget(toplevel, widgets, allocator, "tab_previous", "Previous tab", rect, is_visible, false, false);
         if (geom.next) |rect| try appendTabWidget(toplevel, widgets, allocator, "tab_next", "Next tab", rect, is_visible, false, false);
     }

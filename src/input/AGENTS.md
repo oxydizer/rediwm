@@ -80,7 +80,6 @@
   `delay_ms` on a tab a client published sends that tab's `select`, as a
   click does, so a drop can land in another tab's view. Deadline-only timer;
   it keeps the window by id and re-checks the drag and tab when it fires.
-  Window tabs (grouped windows) are not switched.
 * **Drag taskbar hover** (`drag_taskbar_hover.zig`): on a scrolling
   workspace, a pointer drag resting `delay_ms` on a taskbar chip scrolls the
   strip to that window (`scroll_tiling.reveal`). View only: no focus (the

@@ -31,7 +31,6 @@ pub const Section = struct {
     selected_workspace: u8 = 0,
     header_zone: ?u8 = null,
     picking_zone: ?u8 = null,
-    floating_choices: []const []const u8 = &.{},
 };
 
 fn text(value: []const u8, size: f32, dim: bool) W {
@@ -304,39 +303,9 @@ fn workspaceTree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocat
         try mapSelect(cc, a, try i18n.allocPrint(a, i18n.tr("Gap ({n} px)"), .{ .n = value }), "workspace_gap", &gap_labels, gap_index, false, gapChanged),
         text(i18n.tr("Applies to output edges and the space between automatic tiles."), 12, true),
     });
-    var choices: std.ArrayList([]const u8) = .empty;
-    for (cc.server.config.compositor.floating_apps) |app| try choices.append(a, try a.dupe(u8, app));
-    cc.server.window_tabs.loadKnown(cc.server);
-    var iterator = cc.server.world.toplevels.iterator(.forward);
-    while (iterator.next()) |top| _ = cc.server.window_tabs.remember(top.appId());
-    for (cc.server.window_tabs.known.items) |app| {
-        var found = false;
-        for (choices.items) |existing| if (std.mem.eql(u8, app, existing)) {
-            found = true;
-            break;
-        };
-        if (!found) try choices.append(a, try a.dupe(u8, app));
-    }
-    section.floating_choices = choices.items;
-    const list = ui.widgets.checkbox_list;
-    const items = try a.alloc(list.Item, choices.items.len);
-    for (choices.items, items, 0..) |app, *item, i| {
-        var checked = false;
-        for (cc.server.config.compositor.floating_apps) |enabled| if (std.mem.eql(u8, enabled, app)) {
-            checked = true;
-            break;
-        };
-        item.* = .{ .id = i, .name = try std.fmt.allocPrint(a, "floating_app:{s}", .{app}), .label = app, .checked = checked };
-    }
-    const rules = try card(a, &.{
-        panel.sectionTitle(i18n.tr("Floating apps")),
-        text(i18n.tr("Checked apps open floating. Super+V can override placement for a window. Dialogs and fixed-size windows float automatically."), 12, true),
-        try list.build(a, items, cc, floatingChanged, .{}),
-        text(i18n.tr("Open an app to add it here. Advanced title, backend and glob matches use [[window_rules]] floating in your config."), 12, true),
-    });
     if (cc.server.config.compositor.desktop_mode == .scrolling)
-        return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, try scrollingCard(cc, a), spacing, rules, text(section.message, 12, true) });
-    return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, spacing, rules, text(section.message, 12, true) });
+        return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, try scrollingCard(cc, a), spacing, text(section.message, 12, true) });
+    return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, spacing, text(section.message, 12, true) });
 }
 
 const column_widths = [_]f32{ 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0 };
@@ -396,23 +365,6 @@ fn gapChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     if (index >= gaps.len) return;
     @import("../../config_runtime/workspace_controls.zig").gap(cc.server, gaps[index], true) catch {
         cc.desktop.message = i18n.tr("Could not save window spacing.");
-        cc.refresh();
-    };
-}
-fn floatingChanged(owner: ?*anyopaque, index: usize, checked: bool) void {
-    const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    if (index >= cc.desktop.floating_choices.len) return;
-    const selected = cc.desktop.floating_choices[index];
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var apps: std.ArrayList([]const u8) = .empty;
-    for (cc.server.config.compositor.floating_apps) |app| if (!std.mem.eql(u8, selected, app)) {
-        apps.append(a, app) catch return;
-    };
-    if (checked) apps.append(a, selected) catch return;
-    @import("../../config_runtime/workspace_controls.zig").floatingApps(cc.server, apps.items, true) catch {
-        cc.desktop.message = i18n.tr("Could not save floating apps.");
         cc.refresh();
     };
 }

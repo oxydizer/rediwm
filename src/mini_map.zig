@@ -306,7 +306,7 @@ fn syncWindows(self: *Self, foreground: [4]f32, opacity: f32) !void {
     var count: usize = 0;
     var iterator = self.server.?.world.toplevels.iterator(.reverse);
     while (iterator.next()) |top| {
-        if (!top.in_world or top.tab_hidden or top.minimized or top.closing or top.backend_gone) continue;
+        if (!top.in_world or top.minimized or top.closing or top.backend_gone) continue;
         const origin = top.frameWorld(0, 0);
         const extent = top.frameWorld(@floatFromInt(top.chrome_width), @floatFromInt(top.chrome_height));
         const projected = self.map.project(.{ .x = origin.x, .y = origin.y, .w = extent.x - origin.x, .h = extent.y - origin.y });

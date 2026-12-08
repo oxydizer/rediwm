@@ -50,7 +50,7 @@ pub fn active(self: *const Self) bool {
 
 pub fn eligible(top: *Top) bool {
     return top.in_world and !top.backend_gone and !top.closing and
-        !top.tab_hidden and top.chrome_width > 0 and top.chrome_height > 0;
+        top.chrome_width > 0 and top.chrome_height > 0;
 }
 
 pub fn find(world: *World, id: ?u64) ?*Top {

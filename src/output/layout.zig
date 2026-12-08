@@ -49,7 +49,7 @@ pub fn hasFullscreenWindow(output: *Output) bool {
     var windows = output.server.world.toplevels.iterator(.forward);
     while (windows.next()) |window| {
         if (window.fullscreen and window.in_world and !window.closing and !window.backend_gone and
-            @import("../window_tabs.zig").visible(window) and window.currentOutput() == output) return true;
+            @import("../window_visibility.zig").visible(window) and window.currentOutput() == output) return true;
     }
     return false;
 }

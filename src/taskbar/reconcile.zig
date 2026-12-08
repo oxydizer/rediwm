@@ -65,7 +65,7 @@ pub fn updateIcon(server: *Server, held: *?icon_service.Entry, lookup: icon_serv
 // stable creation-order `id` instead — the on-screen chip order then only
 // changes when a window actually opens or closes.
 pub fn taskbarOrderLessThan(_: void, left: *Toplevel, right: *Toplevel) bool {
-    return (if (left.tab_group != 0) left.tab_group else left.id) < (if (right.tab_group != 0) right.tab_group else right.id);
+    return left.id < right.id;
 }
 
 /// Returns a window's position in the taskbar-owned order, if present.
@@ -129,7 +129,7 @@ fn stripOrderLessThan(order: StripOrder, left: *Toplevel, right: *Toplevel) bool
 pub fn lists(bar: *const Taskbar, toplevel: *Toplevel) bool {
     return @import("../workspaces.zig").visible(toplevel) and
         !(bar.server.world.workspaces.active and toplevel.currentOutput() != Output.fromWlr(bar.wlr_output)) and
-        !toplevel.tab_hidden and !(toplevel.live_rules.skip_taskbar orelse false);
+        !(toplevel.live_rules.skip_taskbar orelse false);
 }
 
 /// Puts windows in chip order, left to right: a scrolling workspace's strip

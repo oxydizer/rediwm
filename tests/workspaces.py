@@ -1163,11 +1163,7 @@ def persistence_controls():
  app_id = "rule-app"
  floating = true
 '''
-        apps = tmp / "data/applications"
-        apps.mkdir(parents=True)
-        (apps / "tab-persist.desktop").write_text('[Desktop Entry]\nType=Application\nName=Persisted tabs\n'
-            f'Exec=env REDIWM_TEST_DECORATION=server {tmp}/client --app-id tab-persist --title GroupNew\n')
-        config = config.replace('focus_zoom = "keep"', 'focus_zoom = "keep"\nwindow_tab_apps = ["tab-persist"]')
+        (tmp / "data/applications").mkdir(parents=True)
         outputs = int(os.getenv("REDIWM_TEST_OUTPUTS", "1"))
         if outputs > 1 and os.getenv("REDIWM_TEST_NEGATIVE") == "1":
             config += '\n[[outputs]]\nname = "HEADLESS-1"\nx = 0\ny = 0\n[[outputs]]\nname = "HEADLESS-2"\nx = -1280\ny = -120\n' 
@@ -1223,14 +1219,6 @@ def persistence_controls():
                         ipc.action("move_window_to", {"id": utility, "x": target_output["x"] + 220, "y": target_output["y"] + 160})
                         if outputs > 1: ipc.action("switch_workspace", {"workspace": 3})
                         ipc.action("switch_workspace", {"workspace": 1})
-                        group_first = launch("tab-persist", "GroupFirst")
-                        ipc.wait_for("catalog_published", timeout_ms=10000)
-                        ipc.focus_window(group_first)
-                        widget = next(w for w in ipc.get_widget_tree(f"window/{group_first}")["widgets"] if w["name"] == "tab_new")
-                        box = widget["global_box"]
-                        click_global(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
-                        group_new = wait_for(lambda: next((w for w in ipc.get_windows() if w["app_id"] == "tab-persist" and w["title"] == "GroupNew"), None), "new persisted tab")["id"]
-                        wait_for(lambda: window(group_first)["tab_group"] == window(group_new)["tab_group"], "persisted tab group")
                         ipc.action("tiling_action", {"id": ids["First"], "action": "toggle_split"})
                         ipc.action("tiling_action", {"id": ids["First"], "action": "resize_split_down"})
                         ipc.action("set_window_gap", {"gap": 12, "persist": True})
@@ -1250,7 +1238,7 @@ def persistence_controls():
                         chord("F10")
                         try: wait_for(lambda: all(frame(id) == expected[title] for title, id in ids.items()), "named split restore")
                         except AssertionError: raise AssertionError(("named split restore", expected, {title: frame(id) for title, id in ids.items()})) from None
-                        # Settings uses the same setters; toggle a per-app exception.
+                        # Settings shows the workspace controls, and lists no apps.
                         ipc.action("open_control_center")
                         settings = wait_for(lambda: next((w for w in ipc.get_windows() if w["app_id"] == "rediwm-settings"), None), "Settings map")["id"]
                         if outputs > 1: ipc.action("move_to_workspace", {"id": settings, "workspace": 3})
@@ -1264,14 +1252,7 @@ def persistence_controls():
                         tree = ipc.get_widget_tree("control_center")["widgets"]
                         assert any((w["path"] or "").endswith("/workspace_layout") for w in tree)
                         assert any((w["path"] or "").endswith("/workspace_gap") for w in tree)
-                        assert any("floating_app:utility*" in (w["path"] or "") for w in tree)
-                        from ui_driver import UIDriver
-                        ui = UIDriver(ipc)
-                        item = ui.scroll_into_view("floating_app:rule-app")
-                        ui.click(item)
-                        wait_for(lambda: '"rule-app"' in (runtime / "rediwm-config.toml").read_text().split("floating_apps =", 1)[1].splitlines()[0], "Settings floating app save")
-                        ui.click(ui.find("floating_app:rule-app", panel="control_center"))
-                        wait_for(lambda: '"rule-app"' not in (runtime / "rediwm-config.toml").read_text().split("floating_apps =", 1)[1].splitlines()[0], "Settings floating app removal")
+                        assert not any("floating_app:" in (w["path"] or "") or "duplicate-app" in (w["label"] or "") for w in tree)
                         ipc.action("close_panel", {"panel": "control_center"})
                         time.sleep(.3)
                         wait_for(lambda: all(frame(id) == expected[title] for title, id in ids.items()), "Settings closure restores tiles")
@@ -1291,11 +1272,6 @@ def persistence_controls():
                         assert saved_path.read_bytes() == original_snapshot, "autosave erased pending startup matches"
                         ids = {title: launch("duplicate-app", title) for title in ("Second", "First")}
                         utility = launch("utility-editor", "Utility")
-                        group_new = launch("tab-persist", "GroupNew")
-                        group_first = launch("tab-persist", "GroupFirst")
-                        wait_for(lambda: window(group_first)["tab_group"] == window(group_new)["tab_group"], "restart tab group")
-                        assert window(group_new)["tab_active"] and not window(group_first)["tab_active"]
-                        assert (ipc.get_focused_window() or {}).get("id") != group_first
                         wait_for(lambda: window(utility)["workspace_id"] == 2, "hidden saved membership")
                         assert (ipc.get_focused_window() or {}).get("id") != utility
                         wait_for(lambda: all(frame(id) == expected[title] for title, id in ids.items()), "restart exact split geometry")
@@ -1305,8 +1281,6 @@ def persistence_controls():
                         wait_for(lambda: window(rule)["placement"] == "automatic", "restored floating exception can retile")
                         ipc.action("undo")
                         wait_for(lambda: window(rule)["placement"] == "floating", "restored floating override undo")
-                        ipc.close_window(group_new)
-                        wait_for(lambda: window(group_first)["tab_active"], "saved tab fallback after active closes")
                         new = launch("duplicate-app", "Third")
                         assert window(new)["workspace_id"] == 1
                         ipc.action("move_to_workspace", {"id": ids["First"], "workspace": 3})

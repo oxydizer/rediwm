@@ -377,23 +377,20 @@ test "urgency event has stable window identity and boolean state" {
     try std.testing.expectEqualStrings("{\"WindowUrgencyChanged\":{\"seq\":9,\"id\":42,\"urgent\":true}}\n", list.items);
 }
 
-test "window tab metadata is explicit and omitted for ordinary windows" {
+test "window metadata is explicit and omitted for ordinary windows" {
     const a = std.testing.allocator;
     var window: protocol.WindowData = .{ .id = 4, .is_focused = false, .is_minimized = false, .is_maximized = false, .x = 0, .y = 0, .width = 400, .height = 300 };
     const ordinary = try std.json.Stringify.valueAlloc(a, window, .{});
     defer a.free(ordinary);
-    try std.testing.expect(std.mem.indexOf(u8, ordinary, "tab_group") == null);
+    try std.testing.expect(std.mem.indexOf(u8, ordinary, "\"tag\"") == null);
     window.tag = "settings";
     window.description = "Settings window";
     window.content_type = "video";
-    window.tab_group = 2;
-    window.tab_active = false;
-    const grouped = try std.json.Stringify.valueAlloc(a, window, .{});
-    defer a.free(grouped);
-    try std.testing.expect(std.mem.indexOf(u8, grouped, "\"tab_group\":2,\"tab_active\":false") != null);
-    try std.testing.expect(std.mem.indexOf(u8, grouped, "\"tag\":\"settings\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, grouped, "\"description\":\"Settings window\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, grouped, "\"content_type\":\"video\"") != null);
+    const tagged = try std.json.Stringify.valueAlloc(a, window, .{});
+    defer a.free(tagged);
+    try std.testing.expect(std.mem.indexOf(u8, tagged, "\"tag\":\"settings\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tagged, "\"description\":\"Settings window\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tagged, "\"content_type\":\"video\"") != null);
 }
 
 test "v1 rejects legacy envelopes names versions and ambiguous fields" {

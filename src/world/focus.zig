@@ -49,7 +49,7 @@ pub fn focusSurface(world: *World, requested: *Toplevel, requested_surface: ?*wl
         if (!@import("../workspaces.zig").visible(toplevel)) return;
     }
     world.workspaces.rememberFocus(toplevel);
-    world.server.window_tabs.focusMember(toplevel);
+    @import("../window_visibility.zig").restoreOwners(toplevel);
     var boosted = world.toplevels.iterator(.forward);
     while (boosted.next()) |previous| {
         if (previous != toplevel) previous.setZoomBoost(false);
@@ -197,7 +197,7 @@ pub fn cycleFocus(world: *World) void {
     if (world.toplevels.length() < 2) return;
     var iterator = world.toplevels.iterator(.reverse);
     const toplevel = while (iterator.next()) |candidate| {
-        if (!candidate.tab_hidden and @import("../workspaces.zig").visible(candidate)) break candidate;
+        if (@import("../workspaces.zig").visible(candidate)) break candidate;
     } else return;
     if (toplevel == world.toplevels.first()) return;
     if (toplevel.minimized) {
@@ -215,7 +215,7 @@ pub fn cycleFocusPrev(world: *World) void {
     const current = world.toplevels.first() orelse return;
     var iterator = world.toplevels.iterator(.forward);
     const toplevel = while (iterator.next()) |candidate| {
-        if (candidate != current and !candidate.tab_hidden and @import("../workspaces.zig").visible(candidate)) break candidate;
+        if (candidate != current and @import("../workspaces.zig").visible(candidate)) break candidate;
     } else return;
     current.link.remove();
     world.toplevels.append(current);

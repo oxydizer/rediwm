@@ -304,6 +304,7 @@ fn initServices(server: *Server) CompositorError!void {
         log.warn("init: could not create workspace autosave: {}", .{err});
         break :blk null;
     };
+    if (!greeter) removeWindowTabApps(server);
 
     server.power_policy.init(server);
     errdefer server.power_policy.deinit();
@@ -434,4 +435,17 @@ fn initProtocols(server: *Server) CompositorError!void {
         session.events.active.add(&server.session_active);
     }
     @import("../global_filter.zig").install(server);
+}
+
+/// Compositor window tabs, now removed, kept every app ID they saw in the
+/// state directory. Nothing reads that list any more.
+fn removeWindowTabApps(server: *Server) void {
+    const gpa = @import("../main.zig").gpa;
+    const dir = (@import("../window_sizes.zig").resolveStateDir(gpa, server.environ) catch return) orelse return;
+    defer gpa.free(dir);
+    inline for (.{ "window_tab_apps", "window_tab_apps.tmp" }) |name| {
+        const path = std.fmt.allocPrint(gpa, "{s}/" ++ name, .{dir}) catch return;
+        defer gpa.free(path);
+        std.Io.Dir.cwd().deleteFile(server.io, path) catch {};
+    }
 }
