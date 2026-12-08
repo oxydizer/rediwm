@@ -63,3 +63,21 @@ PipeWire manager.c at e193583e88c68889e9d4658688aa20e360c0ebf0 and bb453298ef0a2
 
 ## Stage 1 checkpoint: documented native identity contract
 Upstream https://docs.pipewire.org/group__pw__keys.html documents object.serial as a 64-bit number incremented for each created object, with lower 32 bits never SPA_ID_INVALID. https://docs.pipewire.org/page_native_protocol.html documents context registry generation and rejection of global lookup when client generation predates object allocation. These are distinct mechanisms; neither is RediWM snapshot generation. Proposed owned identity: connection epoch, category, verified serial, nonreserved protocol index, monitor classification, separate route evidence where applicable. Never assume serial persistence across restart or that a native registry generation protects Pulse wire requests. Native generation protection also does not authorize stale application-level selections after registry advancement. Qualification gates: verify exact supported server release mapping and removal semantics, prove same-connection address nonreuse, test restart and reserved indices, independently qualify physical routes and filter transitions. Unqualified capability fails closed for explicit operations; compatibility restrictions and fade fallback remain owner decisions. No production changes.
+
+## Stage 1 consolidated disposition
+PipeWire 1.6.11 pulse-server.c lines 2974–3094 confirm sink/source mutations resolve the current active card route at execution; lines 2808–2850 construct route index/device parameters with save=true. No expected route incarnation is carried by the Pulse command. Source: https://fossies.org/dox/pipewire-1.6.11/pulse-server_8c_source.html . A bound native device proxy alone does not establish route incarnation either. Logical node identity and physical route identity are separate contracts.
+
+### Owner decision gates
+1. Define displayed device as logical sink/source (including its current route), or require physical route stability. The latter is not established by existing Pulse protocol and requires separate implementation/qualification or restriction.
+2. Permit direct device mute when smart-filter route ownership cannot be verified, or require verified fade routing before enabling mute. Do not silently change fade behavior.
+3. Extend IPC with opaque epoch/incarnation tokens and admission outcomes; decide whether legacy index-only mutation is rejected or explicitly documented as current-index semantics (not strict displayed-target authorization).
+4. Unqualified backend/version: reject explicit mutations rather than claim strict integrity; decide compatibility policy before production changes.
+
+### Implementation sequence proposed
+A. Pure bounded identity, capability and operation-state model with deterministic tests; no behavior change.
+B. Epoch-bound single-flight publication, removal invalidation, complete successful snapshots, subscription readiness and operation retirement.
+C. Explicit/dynamic command separation, bounded queue and target-scoped completion, balance and fade ownership.
+D. All UI consumers and IPC; capture before dispatch, reconcile rejection, preserve independent media work.
+E. Adversarial fake-backend tests plus live Linux/FreeBSD capability probes and full qualification.
+
+Audit findings MX-01–17 are recorded across checkpoints. Branch-specific grep completeness, supported-version index nonreuse, native FreeBSD runtime behavior and strict route/filter guarantees remain unverified. Source audit disposition: implementation design is ready for owner review; Stage 1 qualification is not closed. No production changes authorized by this checkpoint.
