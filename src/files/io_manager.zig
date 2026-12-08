@@ -2933,6 +2933,13 @@ pub const Manager = struct {
         self.conflict_operation_ids.putAssumeCapacity(token.operation_id, {});
         self.next_conflict_id += 1;
 
+        // A newly registered collision is a new decision boundary.
+        // Do not carry an earlier Merge or Replace into a Rename or Retry
+        // of this conflict. Bounded yields without a new collision retain
+        // their existing operation policy.
+        operation.merge_existing_directory = false;
+        operation.replace_existing_file = false;
+
         if (operation.state == .running) {
             // The token was validated above and Manager state is main-thread
             // owned, so this transition cannot become stale between checks.
@@ -4480,4 +4487,37 @@ test "invalid conflict generation cannot authorize replacement and is retired" {
     try manager.replaceConflict(fresh);
     try std.testing.expect(operation.replace_existing_file);
     try std.testing.expectEqual(OperationState.pending, operation.state);
+}
+
+test "new collision retires previous replacement policy before rename or retry" {
+    for ([_]bool{ false, true }) |rename| {
+        var manager = Manager.init(std.testing.allocator);
+        defer manager.deinit();
+        const job_id = try manager.createJob(null);
+        const root = try manager.addTreeRoot(job_id, "file", .regular_file, .{}, null);
+        const operation_id = try manager.addEntryOperation(job_id, root, .copy_file);
+        try manager.queueJob(job_id);
+        const first = manager.dispatchNext().?;
+        const id = try manager.registerConflict(first, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+        try manager.replaceConflict(id);
+        const approved = manager.dispatchNext().?;
+        try std.testing.expect(manager.operationDetails(approved).?.replace_existing_file);
+        try std.testing.expect(manager.completeWork(approved, .yielded));
+        const resumed = manager.dispatchNext().?;
+        try std.testing.expect(manager.operationDetails(resumed).?.replace_existing_file);
+
+        const fresh = try manager.registerConflict(resumed, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+        try std.testing.expect(fresh != id);
+        try std.testing.expect(!manager.operationDetails(resumed).?.replace_existing_file);
+        if (rename) {
+            try manager.renameConflict(fresh, "/destination/file (1)");
+        } else {
+            try manager.resolveConflict(fresh);
+        }
+        const retry = manager.dispatchNext().?;
+        try std.testing.expectEqual(operation_id, retry.operation_id);
+        try std.testing.expect(!manager.operationDetails(retry).?.replace_existing_file);
+        try std.testing.expect(!manager.operationDetails(retry).?.merge_existing_directory);
+        try std.testing.expect(manager.completeWork(retry, .completed));
+    }
 }
