@@ -109,6 +109,7 @@ fn open(self: *App, kind: Kind, x: f64, y: f64) void {
     self.cancelDrag();
     self.pointer_hover = pointer_hover;
     self.repeat_tab = null;
+    self.invalidateComposition();
     self.menu.kind = kind;
     self.menu.x = x;
     self.menu.y = y;
