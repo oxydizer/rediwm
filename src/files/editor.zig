@@ -201,13 +201,13 @@ test "shared selection decisions preserve Files editor replacement and anchor" {
     var e: Editor = .{};
     defer e.deinit(a);
     try e.set(a, "été.tar.gz");
-    e.applySelection(selection.decide(e.text.items, .filename, 2, 5, 0, false));
+    e.applySelection(text_selection.decide(e.text.items, .filename, 2, 5, 0, false));
     try std.testing.expectEqualStrings("été", e.text.items[e.selection()[0]..e.selection()[1]]);
     try e.insert(a, "雪");
     try std.testing.expectEqualStrings("雪.tar.gz", e.text.items);
-    e.applySelection(selection.decide(e.text.items, .filename, 2, 5, 5, false));
+    e.applySelection(text_selection.decide(e.text.items, .filename, 2, 5, 5, false));
     try std.testing.expectEqualStrings("tar.gz", e.text.items[e.selection()[0]..e.selection()[1]]);
-    e.applySelection(selection.decide(e.text.items, .filename, 1, 0, 0, true));
+    e.applySelection(text_selection.decide(e.text.items, .filename, 1, 0, 0, true));
     try std.testing.expectEqualStrings("雪.", e.text.items[e.selection()[0]..e.selection()[1]]);
 }
 
