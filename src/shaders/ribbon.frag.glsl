@@ -81,11 +81,7 @@ void projection_beam() {
             beam_fbm(field * 1.7 - swirl * .6 + warp));
         // Smoke floats over the popup, without washing out text or icons.
         float opacity = bcolor.a * (.025 + .12 * density * wisps);
-        // Projection haze must not depend on the laser outline finishing.
-        // Use the opening fraction directly, independent of the optional
-        // sheen encoding and other beam-only phases.
-        float opening = fade.x >= 2. ? fade.x - 2. : fade.x;
-        opacity *= smoothstep(0., .2, clamp(opening, 0., 1.));
+        opacity *= smoothstep(0., .2, p);
         pass_color = vec4(color.rgb * opacity, opacity);
         return;
     }
