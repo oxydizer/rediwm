@@ -157,6 +157,12 @@ test "empty config keeps built-in zoom steps and default keybinds" {
     try std.testing.expectEqualStrings("default-terminal", action.spawn);
 }
 
+test "a config from before window tabs were removed still loads" {
+    var cfg = try parse(std.testing.allocator, "[compositor]\nwindow_tab_apps = [\"kitty\"]\nfocus_follows_mouse = true\n", "mem");
+    defer cfg.deinit();
+    try std.testing.expect(cfg.compositor.focus_follows_mouse);
+}
+
 test "System Monitor defaults preserve explicit canvas and workspace shortcut overrides" {
     const binding = try keybinds.parseKeybind("Ctrl+Alt+Delete");
     for ([_][]const u8{

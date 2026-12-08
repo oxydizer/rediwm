@@ -367,7 +367,7 @@ fn focusDirection(server: *Server, dir: Dir) void {
     var best_score: i64 = std.math.maxInt(i64);
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |toplevel| {
-        if (!@import("../workspaces.zig").visible(toplevel) or toplevel == focused or toplevel.minimized or toplevel.tab_hidden) continue;
+        if (!@import("../workspaces.zig").visible(toplevel) or toplevel == focused or toplevel.minimized) continue;
         const center = directionalCenter(toplevel);
         const tx = center.x;
         const ty = center.y;
@@ -455,7 +455,6 @@ fn writeLayout(server: *Server, path: []const u8, last_hash: ?*?u64) !void {
     defer buf.deinit(gpa);
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |toplevel| {
-        if (toplevel.tab_hidden) continue;
         const app_id = toplevel.appId();
         try buf.print(gpa, "[[window]]\napp_id = \"{s}\"\nx = {d}\ny = {d}\nwidth = {d}\nheight = {d}\nzoom_index = {d}\n\n", .{
             app_id, toplevel.x, toplevel.y, toplevel.chrome_width, toplevel.chrome_height, toplevel.zoom_index,
@@ -592,7 +591,7 @@ pub const FlatRestore = struct {
         defer server.undo.applying = applying;
         var iterator = server.world.toplevels.iterator(.reverse);
         while (iterator.next()) |top| {
-            if (top.tab_hidden or self.placed.contains(top.id)) continue;
+            if (self.placed.contains(top.id)) continue;
             const row = self.layout.claim(top.appId()) orelse continue;
             self.placed.put(self.arena.allocator(), top.id, {}) catch continue;
             // Claimed even when skipped, so a later attempt cannot move it. A
@@ -613,7 +612,7 @@ pub const FlatRestore = struct {
 fn matchSavedWindow(server: *Server, app_id: []const u8, used: *std.AutoHashMapUnmanaged(u64, void), a: std.mem.Allocator) ?*Toplevel {
     var iterator = server.world.toplevels.iterator(.reverse);
     while (iterator.next()) |top| {
-        if (top.tab_hidden or used.contains(top.id) or !std.mem.eql(u8, top.appId(), app_id)) continue;
+        if (used.contains(top.id) or !std.mem.eql(u8, top.appId(), app_id)) continue;
         used.put(a, top.id, {}) catch return null;
         return top;
     }

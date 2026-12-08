@@ -124,7 +124,7 @@ titlebar tabs, `protocol/rediwm-titlebar-tabs-v1.xml`), `Popup.zig`,
 `scroll_layout.zig` and `scroll_layout_geometry.zig` (strip geometry),
 `scroll_tiling.zig` (focus and placement),
 `scroll_motion.zig` (swipes, two-finger and drag-edge scrolling of a strip),
-`window_tabs.zig`,
+`window_visibility.zig` (whether a window or its owner is shown),
 `fifo.zig` (wp_fifo_v1 barriers, `docs/plans/fifo.md`).
 
 **Rendering** (read [rendering details](rendering.md) first): own scene nodes

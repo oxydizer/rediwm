@@ -247,7 +247,6 @@ fn manualHalfPeer(input: *Input, toplevel: *Toplevel, edges: resize.Edges) ?*Top
             candidate.workspace_id != toplevel.workspace_id or
             !candidate.in_world or
             candidate.minimized or
-            candidate.tab_hidden or
             candidate.closing or
             !candidate.isMapped() or
             !@import("../workspaces.zig").visible(candidate) or

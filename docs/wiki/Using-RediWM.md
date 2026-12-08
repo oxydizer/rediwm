@@ -227,21 +227,18 @@ directional focus and taskbar clicks do to the camera.
 Reveals ease over 320 ms. Animation speed and reduced motion apply. You can
 override the pan with `[animations.camera_reveal]`.
 
-## Window tabs
+## Title bar tabs
 
-Settings > Appearance > Window tabs lets you pick apps that get tabs, using
-RediWM chrome (XDG, KDE or X11 decorations). Open the app once and it shows up
-in the list.
+RediWM's own apps, such as Files and the Editor, show their tabs in the title
+bar. The app owns the tabs; RediWM only draws them. Windows of other apps are
+never grouped into tabs.
 
-- The **+** button opens another window as a tab in that frame. Normal
-  launches stay separate.
-- Each tab has its own close button. The outer close button closes the whole
-  group and respects app confirmation dialogs.
+- The **+** button asks the app for a new tab. Each tab has its own close
+  button, and a middle click on a tab also closes it.
 - Arrow buttons or scrolling over the strip switch tabs. Alt+scroll still
   zooms the window.
-- The app needs a desktop entry with a usable launch command. Launches that
-  only activate an existing window don't make a tab.
-- Saved in `[compositor] window_tab_apps`.
+- Drag a tab to reorder it, out of the window to open it in a window of its
+  own, or onto another window of the same app to move it there.
 
 ## Settings
 

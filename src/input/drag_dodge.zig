@@ -82,7 +82,7 @@ pub fn begin(self: *Self, drag: *wlr.Drag) void {
 pub fn motion(self: *Self) void {
     const toplevel = self.source orelse return;
     if (self.displaced) return;
-    if (!toplevel.in_world or toplevel.closing or toplevel.minimized or toplevel.tab_hidden) return;
+    if (!toplevel.in_world or toplevel.closing or toplevel.minimized) return;
     const input = self.input;
     const world = &input.server.world;
     const zoom = world.camera.zoom();
@@ -137,7 +137,7 @@ fn sourceWindow(input: *Input, drag: *wlr.Drag) ?*Toplevel {
         .chrome => |hit| hit.toplevel,
         else => return null,
     };
-    if (!toplevel.in_world or toplevel.closing or toplevel.minimized or toplevel.tab_hidden) return null;
+    if (!toplevel.in_world or toplevel.closing or toplevel.minimized) return null;
     if (toplevel.layout() != .floating or toplevel.isFullscreen() or toplevel.forcedGeometry() != null) return null;
     if ((toplevel.waylandClient() orelse return null) != drag.seat_client.client) return null;
     const app_id = switch (toplevel.backend) {
@@ -169,7 +169,7 @@ fn coversWindow(toplevel: *Toplevel, frame: Rect) bool {
         const data = scene_data.SceneData.fromNode(node) orelse continue;
         if (data.role != .toplevel) continue;
         const other = data.role.toplevel;
-        if (!other.in_world or other.tab_hidden or other.minimized or other.closing or other.backend_gone) continue;
+        if (!other.in_world or other.minimized or other.closing or other.backend_gone) continue;
         if (frameRect(other).intersects(frame)) return true;
     }
     return false;

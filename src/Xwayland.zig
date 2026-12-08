@@ -129,7 +129,7 @@ pub fn preferWorkspace(self: *Xwayland, id: u8) void {
         if (data.role != .toplevel) continue;
         const top = data.role.toplevel;
         if (top.backend != .xwayland or top.backend_gone or !top.in_world or top.closing) continue;
-        if ((id != 0 and pointerGroup(top) != id) or !@import("window_tabs.zig").visible(top)) continue;
+        if ((id != 0 and pointerGroup(top) != id) or !@import("window_visibility.zig").visible(top)) continue;
         top.backend.xwayland.xsurface.restack(null, .above);
     }
 }

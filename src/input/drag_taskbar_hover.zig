@@ -75,7 +75,7 @@ fn chipUnderDrag(self: *Self) ?*Toplevel {
         .chip => |toplevel| toplevel,
         else => return null,
     };
-    if (!toplevel.in_world or toplevel.closing or toplevel.minimized or toplevel.tab_hidden) return null;
+    if (!toplevel.in_world or toplevel.closing or toplevel.minimized) return null;
     if (!scroll_tiling.scrolling(input.server, toplevel.workspace_id)) return null;
     if (!workspaces.visible(toplevel)) return null;
     return toplevel;

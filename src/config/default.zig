@@ -171,8 +171,6 @@ pub const source =
     \\# deadlines are missed. The margin is the least safety time kept (ms).
     \\late_render = false
     \\late_render_margin_ms = 2.0
-    \\# Only windows launched with the chrome + join that window’s tabs.
-    \\window_tab_apps = []       # app IDs; Appearance provides a checkbox list
     \\# Desktop application IDs; empty keeps Files and $TERMINAL or RediTerm.
     \\default_file_manager = ""
     \\default_terminal = ""

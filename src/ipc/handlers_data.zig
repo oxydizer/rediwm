@@ -119,8 +119,6 @@ pub fn makeWindowData(server: *Server, toplevel: *Toplevel) protocol.WindowData 
         .is_focused = is_focused,
         .is_urgent = toplevel.needs_attention,
         .is_minimized = toplevel.minimized,
-        .tab_group = if (toplevel.tab_group != 0) toplevel.tab_group else null,
-        .tab_active = !toplevel.tab_hidden,
         .is_maximized = toplevel.isMaximized(),
         .workspace_order = toplevel.workspace_order,
         .placement = if (toplevel.fullscreen) "fullscreen" else if (toplevel.maximized) "maximized" else if (toplevel.tile != null) "manual" else if (toplevel.auto_target != null) "automatic" else "floating",

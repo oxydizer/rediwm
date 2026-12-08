@@ -44,7 +44,7 @@ pub fn syncXwaylandStack(toplevel: *Toplevel) void {
             if (data.role != .toplevel) continue;
             const other = data.role.toplevel;
             if (!other.in_world or other.minimized or other.backend_gone or other.backend != .xwayland or !@import("../workspaces.zig").visible(other)) continue;
-            if (preferred != 0 and !@import("../window_tabs.zig").visible(other)) continue;
+            if (preferred != 0 and !@import("../window_visibility.zig").visible(other)) continue;
             if (preferred != 0 and (@import("../Xwayland.zig").pointerGroup(other) == preferred) != local) {
                 if (!local and first_preferred == null) first_preferred = other.backend.xwayland.xsurface;
                 continue;

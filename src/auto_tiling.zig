@@ -10,14 +10,12 @@ const gpa = @import("main.zig").gpa;
 
 pub const State = struct {
     workspace: u8,
-    group: u64,
     constraints: @import("resize.zig").SizeConstraints,
     horizontal: i32,
     vertical: i32,
     excluded: bool,
     suspended: bool,
     cover: layout.Cover,
-    hidden: bool,
 };
 
 pub fn isFloating(top: *const Top) bool {
@@ -36,7 +34,6 @@ fn state(top: *Top) State {
     const constraints = top.sizeConstraints();
     return .{
         .workspace = top.workspace_id,
-        .group = top.tab_group,
         .constraints = constraints,
         .horizontal = 2 * top.borderWidth(),
         // Fullscreen/maximize decoration suppression must not alter the saved tile.
@@ -44,7 +41,6 @@ fn state(top: *Top) State {
         .excluded = isFloating(top) or top.tile != null or floatsBySize(top, constraints) or top.currentIdentity().dialog,
         .suspended = top.minimized or top.fullscreen or top.maximized,
         .cover = if (top.fullscreen) .fullscreen else if (top.maximized) .maximized else .none,
-        .hidden = top.tab_hidden,
     };
 }
 
@@ -87,48 +83,26 @@ fn floatsBySize(top: *const Top, constraints: @import("resize.zig").SizeConstrai
 pub fn observe(top: *Top) void {
     if (!top.in_world or !top.server.world.workspaces.active) return;
     const next = state(top);
-    if ((next.suspended or next.excluded or next.hidden) and top.server.input.tiling_grab != null and top.server.input.grabbed_toplevel == top)
+    if ((next.suspended or next.excluded) and top.server.input.tiling_grab != null and top.server.input.grabbed_toplevel == top)
         top.server.input.finishTilingGrab(false);
     if (top.auto_seen) |previous| if (std.meta.eql(next, previous)) return;
-    if (top.auto_seen) |previous| {
-        if (previous.group != next.group and previous.workspace == next.workspace and next.workspace != 0) {
-            const old: layout.Key = if (previous.group != 0) .{ .id = previous.group, .group = true } else .{ .id = top.workspace_order };
-            var shared = false;
-            var iterator = top.server.world.toplevels.iterator(.forward);
-            while (iterator.next()) |other| if (other != top and std.meta.eql(key(other), old)) {
-                shared = true;
-                break;
-            };
-            if (!shared) {
-                const manager = &top.server.world.workspaces.tiler;
-                manager.trees[next.workspace - 1].rename(old, key(top));
-                manager.strips[next.workspace - 1].rename(old, key(top));
-            }
-        }
-    }
     top.auto_seen = next;
     top.server.world.workspaces.tiler.schedule(top.server);
 }
 
 pub fn key(top: *Top) layout.Key {
-    return if (top.tab_group != 0) .{ .id = top.tab_group, .group = true } else .{ .id = top.workspace_order };
+    return .{ .id = top.workspace_order };
 }
 
-/// Manual placement opts the whole tab group out until explicitly rejoined.
+/// Manual placement opts the window out until explicitly rejoined.
 pub fn setFloating(top: *Top, floating: bool) void {
     if (!top.server.world.workspaces.active) return;
-    var iterator = top.server.world.toplevels.iterator(.forward);
-    while (iterator.next()) |member| {
-        if (member != top and (top.tab_group == 0 or member.tab_group != top.tab_group)) continue;
-        if (floating and member.auto_target != null and member.workspace_id != 0)
-            member.auto_reinsert = top.server.world.workspaces.tiler.trees[member.workspace_id - 1].placement(key(member));
-        member.auto_float = floating;
-        member.auto_float_override = floating;
-        if (floating) member.clearAutoTile(false);
-        observe(member);
-    }
+    if (floating and top.auto_target != null and top.workspace_id != 0)
+        top.auto_reinsert = top.server.world.workspaces.tiler.trees[top.workspace_id - 1].placement(key(top));
     top.auto_float = floating;
     top.auto_float_override = floating;
+    if (floating) top.clearAutoTile(false);
+    observe(top);
     top.server.world.workspaces.tiler.schedule(top.server);
 }
 
@@ -206,25 +180,20 @@ pub const Manager = struct {
             for (tops.items) |top| {
                 if (top.workspace_id != id) continue;
                 const tile_state = state(top);
-                const k = key(top);
-                const active = server.world.workspaces.tiles(id) and !tile_state.excluded and !tile_state.hidden and
+                const active = server.world.workspaces.tiles(id) and !tile_state.excluded and
                     (if (is_scrolling) !top.minimized else !tile_state.suspended);
                 const cover = if (is_scrolling and active) tile_state.cover else .none;
                 const member = layoutMember(top, tile_state, active, cover);
-                // A group occupies one leaf. Inactive tabs contribute constraints
-                // so selecting a tab cannot shuffle neighbouring tiles.
-                var found = false;
-                for (members.items) |*existing| {
-                    if (!std.meta.eql(existing.key, k)) continue;
-                    mergeMember(existing, member);
-                    found = true;
-                    break;
-                }
-                if (!found and !tile_state.excluded) try members.append(gpa, member);
+                // A launch placeholder hands its order to the window replacing
+                // it while both are mapped: they share one leaf.
+                const existing = for (members.items) |*candidate| {
+                    if (std.meta.eql(candidate.key, member.key)) break candidate;
+                } else null;
+                if (existing) |shared| mergeMember(shared, member) else if (!tile_state.excluded) try members.append(gpa, member);
             }
             for (members.items) |*member| {
-                // Conflicting limits in a tab group have no valid shared tile.
-                // Keep the group floating instead of violating a client's max.
+                // Conflicting size limits have no valid tile. Keep the window
+                // floating instead of violating the client's max.
                 if (member.cover == .none and ((member.max_width > 0 and member.min_width > member.max_width) or
                     (member.max_height > 0 and member.min_height > member.max_height))) member.active = false;
             }
@@ -236,9 +205,9 @@ pub const Manager = struct {
                 const tile_state = state(top);
                 // Used by the sync above, or moot for a window that floats.
                 top.auto_anchor = null;
-                if (is_scrolling and !tile_state.excluded and !top.minimized and !tile_state.hidden) {
+                if (is_scrolling and !tile_state.excluded and !top.minimized) {
                     if (!scrolling.placeWindow(top, animate)) top.clearAutoTile(true);
-                } else if (!tile_state.excluded and !tile_state.suspended and !tile_state.hidden) {
+                } else if (!tile_state.excluded and !tile_state.suspended) {
                     if (tree.rectangle(key(top))) |rect| {
                         top.setAutoTile(.{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height }, animate and @import("workspaces.zig").visible(top));
                     } else top.clearAutoTile(true);
@@ -300,7 +269,7 @@ pub fn execute(server: *Server, target: ?*Top, action: @import("config").keybind
     }
     manager.flushNow(server);
     const top = target orelse return;
-    if (!top.in_world or top.workspace_id == 0 or top.minimized or top.fullscreen or top.maximized or top.tab_hidden) return;
+    if (!top.in_world or top.workspace_id == 0 or top.minimized or top.fullscreen or top.maximized) return;
     if (!@import("workspaces.zig").visible(top)) return;
     var transaction = @import("layout_undo.zig").Transaction.begin(server, &.{top.workspace_id});
     defer transaction.finish();
@@ -394,7 +363,7 @@ pub fn dropAt(top: *Top, lx: f64, ly: f64) ?Drop {
     var distance: f64 = std.math.inf(f64);
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |candidate| {
-        if (candidate.workspace_id != id or candidate.tab_hidden or candidate.minimized or candidate.maximized or candidate.fullscreen or candidate.auto_target == null) continue;
+        if (candidate.workspace_id != id or candidate.minimized or candidate.maximized or candidate.fullscreen or candidate.auto_target == null) continue;
         if (std.meta.eql(key(candidate), key(top))) continue;
         const box = server.world.workspaces.tiler.trees[id - 1].rectangle(key(candidate)) orelse continue;
         const dx = @max(0, @max(@as(f64, @floatFromInt(box.x)) - x, x - @as(f64, @floatFromInt(box.x + box.width))));
@@ -448,7 +417,7 @@ pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
     // Refuse an insertion that would evict any of the target's current tiles.
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |other| {
-        if (other.workspace_id != drop.workspace or other.auto_target == null or other.minimized or other.fullscreen or other.maximized or other.tab_hidden) continue;
+        if (other.workspace_id != drop.workspace or other.auto_target == null or other.minimized or other.fullscreen or other.maximized) continue;
         if (copy.rectangle(key(other)) == null) return null;
     }
     keep = true;
@@ -458,7 +427,7 @@ pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
 /// Whether a manual snap should enter the strip instead of using screen geometry.
 pub fn snapsIntoStrip(top: *Top, workspace: u8) bool {
     return scrolling.scrolling(top.server, workspace) and top.layout() == .floating and
-        top.in_world and !top.minimized and !top.fullscreen and !top.tab_hidden and
+        top.in_world and !top.minimized and !top.fullscreen and
         top.parentWindow() == null and !top.currentIdentity().dialog and
         !(top.backend == .shell and top.backend.shell.welcome);
 }
@@ -467,14 +436,7 @@ pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile
     const server = top.server;
     const strip = &server.world.workspaces.tiler.strips[workspace - 1];
     if (strip.viewport.width <= 0 or strip.viewport.height <= 0) return null;
-    var member = layoutMember(top, state(top), true, .none);
-    if (top.tab_group != 0) {
-        var iterator = server.world.toplevels.iterator(.forward);
-        while (iterator.next()) |tab| {
-            if (tab != top and tab.tab_group == top.tab_group and tab.workspace_id == top.workspace_id)
-                mergeMember(&member, layoutMember(tab, state(tab), false, .none));
-        }
-    }
+    const member = layoutMember(top, state(top), true, .none);
     if ((member.max_width > 0 and member.min_width > member.max_width) or
         (member.max_height > 0 and member.min_height > member.max_height)) return null;
 

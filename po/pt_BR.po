@@ -986,10 +986,6 @@ msgstr "Verifique o endereço da fila e o número de série USB; reconectar pode
 msgid "Check the usblp driver and the queue's device path; node names can change after reconnection."
 msgstr "Verifique o driver usblp e o caminho do dispositivo da fila; os nomes dos nós podem mudar após reconectar."
 
-#: src/control_center/sections/desktop.zig
-msgid "Checked apps open floating. Super+V can override placement for a window. Dialogs and fixed-size windows float automatically."
-msgstr "Os aplicativos marcados abrem flutuando. Super+V pode alterar o posicionamento de uma janela. Diálogos e janelas de tamanho fixo flutuam automaticamente."
-
 #: src/control_center/tree.zig
 msgid "Checking backlight…"
 msgstr "Verificando iluminação…"
@@ -1557,10 +1553,6 @@ msgstr "Não foi possível salvar Locais"
 #: src/control_center/sections/desktop.zig
 msgid "Could not save desktop mode."
 msgstr "Não foi possível salvar o modo da área de trabalho."
-
-#: src/control_center/sections/desktop.zig
-msgid "Could not save floating apps."
-msgstr "Não foi possível salvar os aplicativos flutuantes."
 
 #: src/control_center/sections/portals.zig
 msgid "Could not save portal preferences. Check your configuration directory."
@@ -2511,10 +2503,6 @@ msgstr "Espelhado 90°"
 #: src/control_center/sections/desktop.zig
 msgid "Floating"
 msgstr "Flutuante"
-
-#: src/control_center/search_index.zig
-msgid "Floating apps"
-msgstr "Aplicativos flutuantes"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Focus Down"
@@ -3883,10 +3871,6 @@ msgstr "Abrir com…"
 #: src/control_center/sections/network.zig
 msgid "Open a browser to sign in"
 msgstr "Abra um navegador para entrar"
-
-#: src/control_center/sections/desktop.zig
-msgid "Open an app to add it here. Advanced title, backend and glob matches use [[window_rules]] floating in your config."
-msgstr "Abra um aplicativo para adicioná-lo aqui. Regras avançadas de título, plataforma e padrões usam floating em [[window_rules]] na configuração."
 
 #: src/pdf/app_keyboard.zig
 msgid "Open another PDF from Files in a new window."
@@ -6439,10 +6423,6 @@ msgstr "Espaçamento entre janelas"
 msgid "Window switching zoom"
 msgstr "Ampliação ao alternar janelas"
 
-#: src/control_center/search_index.zig
-msgid "Window tabs"
-msgstr "Abas de janela"
-
 #: src/control_center/sections/appearance.zig
 msgid "Windows"
 msgstr "Janelas"
@@ -6602,10 +6582,6 @@ msgstr "aplicativo cores tema"
 #: src/control_center/search_index.zig
 msgid "application shell console"
 msgstr "aplicativo shell console"
-
-#: src/control_center/search_index.zig
-msgid "applications titlebar grouping"
-msgstr "aplicativos título agrupamento"
 
 #: src/control_center/search_index.zig
 msgid "autologin boot"
@@ -6850,10 +6826,6 @@ msgstr "arredondado"
 #: src/control_center/search_index.zig
 msgid "rounded windows"
 msgstr "janelas arredondadas"
-
-#: src/control_center/search_index.zig
-msgid "rules tiling windows"
-msgstr "regras mosaico janelas"
 
 #: src/control_center/search_index.zig
 msgid "running apps indicator"

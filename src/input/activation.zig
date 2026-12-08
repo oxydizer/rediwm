@@ -49,9 +49,6 @@ fn requestActivate(listener: *wl.Listener(*wlr.XdgActivationV1.event.RequestActi
     const self: *Self = @fieldParentPtr("request_activate", listener);
     self.server.launch_feedback.endToken(std.mem.span(event.token.name()));
     if (self.server.locker != null or self.server.polkit_dialog != null) return;
-    if (Toplevel.fromSurface(self.server, event.surface)) |top| {
-        if (top.surface() == event.surface and self.server.window_tabs.activated(top, std.mem.span(event.token.name()))) return;
-    }
     if (event.token.data == @as(*anyopaque, @ptrCast(self))) {
         const top = Toplevel.fromSurface(self.server, event.surface) orelse return;
         // Activation targets a mapped toplevel, never a popup or subsurface.
