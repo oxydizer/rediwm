@@ -4617,3 +4617,44 @@ test "collision retirement precedes retry without a registered conflict" {
     try std.testing.expect(!manager.operationDetails(retry).?.merge_existing_directory);
     try std.testing.expect(manager.completeWork(retry, .completed));
 }
+
+
+test "conflict registration allocation failure leaves no partial receipt" {
+    // Fresh Manager per failure point: path copies, FIFO and index capacity.
+    var failures: usize = 0;
+    for (0..16) |offset| {
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+        var manager = Manager.init(failing.allocator());
+        defer manager.deinit();
+        const job = try manager.createJob(null);
+        const root = try manager.addTreeRoot(job, "file", .regular_file, .{}, null);
+        const operation = try manager.addEntryOperation(job, root, .copy_file);
+        try manager.queueJob(job);
+        const token = manager.dispatchNext().?;
+        const expected_id = manager.next_conflict_id;
+        failing.fail_index = failing.alloc_index + offset;
+        const id = manager.registerConflict(
+            token, root, "/source/file", "/destination/file", .regular_file, .regular_file,
+        ) catch |err| {
+            try std.testing.expectEqual(error.OutOfMemory, err);
+            failures += 1;
+            try std.testing.expect(manager.nextConflict() == null);
+            try std.testing.expect(!manager.conflict_operation_ids.contains(operation));
+            try std.testing.expectEqual(expected_id, manager.next_conflict_id);
+            try std.testing.expectEqual(OperationState.running, manager.operationState(job, operation).?);
+            failing.fail_index = std.math.maxInt(usize);
+            const recovered = try manager.registerConflict(
+                token, root, "/source/file", "/destination/file", .regular_file, .regular_file,
+            );
+            try std.testing.expectEqual(expected_id, recovered);
+            try manager.skipConflict(recovered);
+            try std.testing.expect(manager.nextConflict() == null);
+            continue;
+        };
+        failing.fail_index = std.math.maxInt(usize);
+        try std.testing.expectEqual(expected_id, id);
+        try manager.skipConflict(id);
+        break;
+    }
+    try std.testing.expect(failures >= 4);
+}
