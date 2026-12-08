@@ -341,7 +341,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
 
     app_draw.setSource(cr, tokens.fg);
     app_draw.drawText(cr, tr("Archive name"), geo.name.x, geo.name_label_y, size, false);
-    self.renderEditor(cr, &self.dialog.?.edit, geo.name, true, false);
+    self.renderEditor(cr, &self.dialog.?.edit, geo.name, state.input_focus == .name, false);
 
     app_draw.setSource(cr, tokens.fg);
     app_draw.drawText(cr, tr("Format"), geo.format.x, geo.format_label_y, size, false);
