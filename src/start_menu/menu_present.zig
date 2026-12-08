@@ -242,7 +242,9 @@ pub fn paintContent(menu: *StartMenu) void {
     ui.input.active_dispatcher = null;
     const elapsed_ns = panel_present.nowNs() -| started;
 
-    buf.publish(menu.buffer_node, scale, menu.background.damage);
+    const projecting = menu.projector.on() and
+        !menu.projector.settled(anim.nowMs());
+    buf.publish(menu.buffer_node, scale, if (projecting) null else menu.background.damage);
     menu.buffer_node.setDestSize(menu.panel_box.width, menu.panel_box.height);
     buf.base.drop();
     panel_present.addPaint(elapsed_ns);
