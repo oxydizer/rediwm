@@ -912,6 +912,10 @@ msgstr ""
 msgid "Avg {average} · Peak {peak}"
 msgstr ""
 
+#: src/control_center/sections/appearance_sections.zig
+msgid "BOTTOM"
+msgstr ""
+
 #: src/images/app.zig
 msgid "Back"
 msgstr ""
@@ -2534,6 +2538,14 @@ msgstr ""
 msgid "Stop recording"
 msgstr ""
 
+#: src/control_center/sections/appearance_sections.zig
+msgid "TOP"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Taskbar width"
+msgstr ""
+
 #: src/capture/recording.zig
 msgid "The screen recorder did not save a video."
 msgstr ""
@@ -2556,6 +2568,10 @@ msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
 msgid "Vulkan didn't start, so OpenGL ES 2.0 is in use."
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Window icons only"
 msgstr ""
 
 #: src/osd_paint.zig
@@ -10778,6 +10794,10 @@ msgid "shadows"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "side panel thickness"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "size"
 msgstr ""
 
@@ -10835,6 +10855,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "taskbar chip spacing"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "taskbar compact titles"
 msgstr ""
 
 #: src/control_center/search_index.zig

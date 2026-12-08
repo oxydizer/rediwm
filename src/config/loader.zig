@@ -222,6 +222,7 @@ pub const CompositorConfig = struct {
     dock_pinned_apps: []const []const u8 = &.{},
     taskbar_items: TaskbarItems = .{},
     taskbar_position: types.TaskbarPosition = .bottom,
+    taskbar_icons_only: bool = false,
     taskbar_auto_hide: bool = false,
     taskbar_alignment: types.TaskbarAlignment = .center,
     focus_follows_mouse: bool = false,

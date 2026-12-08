@@ -386,11 +386,42 @@ pub fn dockAreaBox(output: *Output) wlr.Box {
     if (output.taskbar) |bar| {
         // An auto-hiding bar floats over the strip: windows (and the dock) use the whole edge.
         if (!output.server.config.compositor.taskbar_auto_hide) {
-            if (output.server.config.compositor.taskbar_position == .top) box.y += bar.reserved;
-            box.height = @max(1, box.height - bar.reserved);
+            switch (output.server.config.compositor.taskbar_position) {
+                .left => box.x += bar.reserved,
+                .top => box.y += bar.reserved,
+                .right, .bottom => {},
+            }
+            if (output.server.config.compositor.taskbar_position.vertical()) {
+                box.width = @max(1, box.width - bar.reserved);
+            } else {
+                box.height = @max(1, box.height - bar.reserved);
+            }
         }
     }
     return box;
+}
+
+/// Side popups open past the bar's resting edge, including during auto-hide.
+pub fn taskbarPopupBounds(output: *Output) wlr.Box {
+    var bounds = output.dockAreaBox();
+    const bar = output.taskbar orelse return bounds;
+    if (!bar.position.vertical() or !output.server.config.compositor.taskbar_auto_hide) return bounds;
+    if (bar.position == .left) bounds.x += bar.reserved;
+    bounds.width = @max(1, bounds.width - bar.reserved);
+    return bounds;
+}
+
+/// Place a popup inward of a side taskbar, centered on its trigger.
+pub fn sideTaskbarPopup(output: *Output, trigger_y: i32, width: i32, height: i32, gap: i32) ?wlr.Box {
+    const position = output.server.config.compositor.taskbar_position;
+    if (!position.vertical()) return null;
+    const bounds = output.taskbarPopupBounds();
+    return .{
+        .x = if (position == .left) bounds.x + @min(gap, @max(0, bounds.width - width)) else @max(bounds.x, bounds.x + bounds.width - width - gap),
+        .y = std.math.clamp(trigger_y - @divTrunc(height, 2), bounds.y, @max(bounds.y, bounds.y + bounds.height - height)),
+        .width = width,
+        .height = height,
+    };
 }
 
 pub const shellUsableBox = output_layout.shellUsableBox;

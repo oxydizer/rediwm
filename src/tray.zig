@@ -86,6 +86,7 @@ pub const Tray = struct {
     rows: std.ArrayList(Row) = .empty,
     menu_node: ?*sn.Buffer = null,
     menu_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+    menu_anchor_y: i32 = 0,
     menu_bounds: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     menu_scale: f32 = 1,
     selected: ?usize = null,
@@ -236,7 +237,8 @@ pub const Tray = struct {
                 self.menu_item = item.id;
                 self.menu_scale = bar.wlr_output.scale;
                 self.menu_bounds = bar.box;
-                if (@import("Output.zig").fromWlr(bar.wlr_output)) |out| self.menu_bounds = out.dockAreaBox();
+                if (@import("Output.zig").fromWlr(bar.wlr_output)) |out| self.menu_bounds = out.taskbarPopupBounds();
+                self.menu_anchor_y = y;
                 self.menu_box.x = x;
                 self.menu_box.y = bar.box.y;
                 self.showLevel(0);
@@ -456,7 +458,14 @@ pub const Tray = struct {
         self.menu_box.width = width;
         self.menu_box.height = height;
         self.menu_box.x = std.math.clamp(self.menu_box.x, self.menu_bounds.x, self.menu_bounds.x + self.menu_bounds.width - width);
-        self.menu_box.y = if (self.server.config.compositor.taskbar_position == .top) self.menu_bounds.y else self.menu_bounds.y + self.menu_bounds.height - height;
+        switch (self.server.config.compositor.taskbar_position) {
+            .top => self.menu_box.y = self.menu_bounds.y,
+            .bottom => self.menu_box.y = self.menu_bounds.y + self.menu_bounds.height - height,
+            .left, .right => |edge| {
+                self.menu_box.x = if (edge == .left) self.menu_bounds.x else self.menu_bounds.x + self.menu_bounds.width - width;
+                self.menu_box.y = std.math.clamp(self.menu_anchor_y - @divTrunc(height, 2), self.menu_bounds.y, self.menu_bounds.y + self.menu_bounds.height - height);
+            },
+        }
         // The buffer is larger than the menu by the room its shadow needs.
         const buf = Buffer.create(width + 2 * shadow_margin, height + 2 * shadow_margin, self.menu_scale) catch return;
         defer buf.base.drop();

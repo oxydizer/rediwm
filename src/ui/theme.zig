@@ -191,6 +191,8 @@ pub const Theme = struct {
     clock_bold: bool = false,
     clock_italic: bool = false,
     taskbar_size: f32 = 44.0,
+    taskbar_width: f32 = 220.0,
+    taskbar_icon_width: f32 = 44.0,
     // A floating bar: distance from the output edge it sits on (logical px),
     // its length as a percentage of that edge (centred), and its corner
     // radius. The defaults are the flush, full-width, square bar. The strip

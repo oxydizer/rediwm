@@ -118,7 +118,7 @@ pub const Popup = struct {
 
     fn place(self: *Popup, now: i64) bool {
         if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now);
-        present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now), self.slideDistance());
+        present.applyTaskbarSlide(self.buffer_node, self.panel_box, self.slide.value(now), slide_distance, self.output.server.config.compositor.taskbar_position);
         return !self.slide.settled(now);
     }
 
@@ -133,10 +133,6 @@ pub const Popup = struct {
         if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
         const moving = self.place(now);
         return moving;
-    }
-
-    fn slideDistance(self: *Popup) f32 {
-        return if (self.output.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance;
     }
 
     /// The model changed: drop state that names jobs that are gone.
@@ -301,10 +297,12 @@ pub const Popup = struct {
     pub fn refresh(self: *Popup) void {
         const bar = self.output.taskbar orelse return;
         const anchor = bar.itemBox(.transfers) orelse return;
+        const side = bar.position.vertical();
         const found = self.client() orelse return;
         const model = &found.model;
         var output_box: wlr.Box = undefined;
         self.output.server.output_layout.getBox(self.output.wlr_output, &output_box);
+        if (side) output_box = self.output.taskbarPopupBounds();
         const room = @as(f32, @floatFromInt(@max(1, output_box.height - @import("../Taskbar.zig").barHeight() - 24)));
         self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, output_box.width - 24))) / width, room / 240));
         const live = model.liveJobs();
@@ -318,7 +316,8 @@ pub const Popup = struct {
         const w: i32 = @intFromFloat(@round(width * self.factor));
         const h: i32 = @intFromFloat(@round(self.height * self.factor));
         const left = std.math.clamp(anchor.x + @divTrunc(anchor.width - w, 2), output_box.x + 12, @max(output_box.x + 12, output_box.x + output_box.width - w - 12));
-        self.panel_box = .{ .x = left, .y = self.output.taskbarPopupY(h, 12), .width = w, .height = h };
+        self.panel_box = self.output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), w, h, 12) orelse
+            .{ .x = left, .y = self.output.taskbarPopupY(h, 12), .width = w, .height = h };
         const scale = self.output.wlr_output.scale;
         const buf = PanelBuffer.create(w, h, scale) catch return;
         defer buf.base.drop();
@@ -326,7 +325,7 @@ pub const Popup = struct {
         renderer.palette = tokens;
         const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
-        popup_style.background(&renderer, buf, width, self.height, popup_tail, tip, top, surface);
+        popup_style.background(&renderer, buf, width, self.height, if (side) 0 else popup_tail, tip, top, surface);
         self.hit_count = 0;
         const summary = model.summary();
         self.paintHeader(&renderer, summary);

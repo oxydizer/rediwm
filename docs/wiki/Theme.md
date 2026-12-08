@@ -366,7 +366,10 @@ upper left). Layouts cap some dimensions to fit; the scrollbar reserves room for
 its maximum width, and `slider_*` keys control slider geometry while sharing the
 scrollbar feedback.
 
-**Taskbar geometry.** `taskbar_height` aliases `taskbar_size`. The bar is flush,
+**Taskbar geometry.** `taskbar_height` aliases `taskbar_size`. A side taskbar uses
+`taskbar_width` (220 logical px by default), or `taskbar_icon_width` (44 logical
+px) in icons-only mode. Both accept 36–400 px. The length percentage runs
+along the chosen screen edge. The bar is flush,
 full-width and square by default. `taskbar_edge_gap` (0–64 px; Appearance's
 **Taskbar gap from edge**) floats it off its screen edge, `taskbar_length`
 shortens it (centred; never narrower than its items need, 420 px) and

@@ -32,6 +32,7 @@ const Preview = @This();
 pub const grace_ms: i32 = 90;
 /// Space between the panel's edge and the window inside it, logical px.
 const pad: f32 = 8;
+const title_height = 24;
 
 server: *Server,
 output: *Output,
@@ -50,7 +51,11 @@ closing: bool = false,
 timer: ?*wl.EventSource = null,
 painted: ?Painted = null,
 
-const Painted = struct { width: i32, height: i32, scale: f32, surface: popup_style.Surface };
+const Painted = struct { width: i32, height: i32, scale: f32, surface: popup_style.Surface, title_hash: ?u64 };
+
+fn showTitle(self: *const Preview) bool {
+    return if (self.output.taskbar) |bar| bar.icons_only else false;
+}
 
 fn noInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
     return false;
@@ -59,15 +64,13 @@ fn noInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
 /// The chip of `window` on `bar`, in layout px.
 pub fn chipBox(bar: *Taskbar, window: *const Toplevel) ?wlr.Box {
     const now_ms = Taskbar.nowMs();
-    const chip_h = Taskbar.chipSize();
     for (bar.chips.items) |*chip| {
         if (chip.toplevel != window) continue;
-        return .{
-            .x = bar.box.x + @as(i32, @intFromFloat(@round(chip.renderX(now_ms)))),
-            .y = bar.box.y + @divTrunc(bar.box.height - chip_h, 2),
-            .width = @max(1, @as(i32, @intFromFloat(@round(chip.width)))),
-            .height = chip_h,
-        };
+        if (!bar.chipVisible(chip, now_ms)) return null;
+        var area = bar.chipLocalBox(chip, now_ms);
+        area.x += bar.box.x;
+        area.y += bar.box.y;
+        return area;
     }
     return null;
 }
@@ -143,16 +146,20 @@ fn layout(self: *Preview, trigger: wlr.Box) bool {
     const rect = laser.previewRect(
         preset,
         self.content_size[0] + 2 * pad,
-        self.content_size[1] + 2 * pad,
+        self.content_size[1] + 2 * pad + (if (self.showTitle()) @as(f32, title_height) else 0),
         laser_scene.rectOf(trigger),
         laser_scene.edgeFor(self.server),
-        laser_scene.rectOf(output.usableBox()),
+        laser_scene.rectOf(if (self.server.config.compositor.taskbar_position.vertical()) output.taskbarPopupBounds() else output.usableBox()),
         laser_scene.rectOf(output.cached_box),
     ) orelse return false;
     var box = laser.snap(rect);
     // On the popups' base line, whatever the preset's gap.
-    if (laser_scene.edgeFor(self.server) == .bottom or laser_scene.edgeFor(self.server) == .top)
+    if (output.sideTaskbarPopup(trigger.y + @divTrunc(trigger.height, 2), box[2], box[3], laser.popup_base_gap)) |side| {
+        box[0] = side.x;
+        box[1] = side.y;
+    } else {
         box[1] = output.taskbarPopupY(box[3], laser.popup_base_gap);
+    }
     if (box[2] < 2 * @as(i32, @intFromFloat(pad)) + 8 or box[3] < 2 * @as(i32, @intFromFloat(pad)) + 8) return false;
     self.final = .{ .x = box[0], .y = box[1], .width = box[2], .height = box[3] };
     return true;
@@ -166,9 +173,16 @@ fn surface(self: *const Preview) popup_style.Surface {
     };
 }
 
-fn paintFrame(self: *Preview) void {
+fn paintFrame(self: *Preview, window: *Toplevel) void {
     const scale = self.output.wlr_output.scale;
-    const wanted: Painted = .{ .width = self.final.width, .height = self.final.height, .scale = scale, .surface = self.surface() };
+    const title = if (self.showTitle()) @import("classify.zig").chipTitle(window) else null;
+    const wanted: Painted = .{
+        .width = self.final.width,
+        .height = self.final.height,
+        .scale = scale,
+        .surface = self.surface(),
+        .title_hash = if (title) |label| std.hash.Wyhash.hash(0, label) else null,
+    };
     if (self.painted) |painted| if (std.meta.eql(painted, wanted)) return;
     const buf = PanelBuffer.create(self.final.width, self.final.height, scale) catch return;
     defer buf.base.drop();
@@ -176,6 +190,12 @@ fn paintFrame(self: *Preview) void {
     const w: f32 = @floatFromInt(self.final.width);
     const h: f32 = @floatFromInt(self.final.height);
     popup_style.background(&renderer, buf, w, h, 0, 0, false, wanted.surface);
+    if (title) |label| {
+        const inset: i32 = @intFromFloat(pad);
+        const rect: ui.text.Rect = .{ .x = inset, .y = inset, .w = @max(1, self.final.width - 2 * inset), .h = title_height };
+        const color = renderer.palette.?.window_fg;
+        ui.text.draw(buf.pixels, buf.width, buf.height, rect, label, .{ .r = color[0], .g = color[1], .b = color[2], .a = color[3] }, scale, .manrope, ui.theme.global.taskbar_title_size) catch {};
+    }
     self.frame.setBuffer(&buf.base);
     self.frame.setDestSize(self.final.width, self.final.height);
     self.painted = wanted;
@@ -189,7 +209,8 @@ fn placeContent(self: *Preview) void {
     const shrink = if (self.final.width > 0) @as(f32, @floatFromInt(shown[2])) / @as(f32, @floatFromInt(self.final.width)) else 1;
     const inset = pad * shrink;
     const inner_w = @as(f32, @floatFromInt(shown[2])) - 2 * inset;
-    const inner_h = @as(f32, @floatFromInt(shown[3])) - 2 * inset;
+    const title: i32 = if (self.showTitle()) @intFromFloat(@round(title_height * shrink)) else 0;
+    const inner_h = @as(f32, @floatFromInt(shown[3] - title)) - 2 * inset;
     if (!visible or inner_w < 1 or inner_h < 1 or stack.width <= 0 or stack.height <= 0) {
         for (stack.active()) |layer| layer.node.node.setEnabled(false);
         return;
@@ -198,7 +219,7 @@ fn placeContent(self: *Preview) void {
     const pw: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(stack.width)) * fit))));
     const ph: i32 = @max(1, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(stack.height)) * fit))));
     const x = shown[0] + @divTrunc(shown[2] - pw, 2);
-    const y = shown[1] + @divTrunc(shown[3] - ph, 2);
+    const y = shown[1] + @divTrunc(shown[3] + title - ph, 2);
     for (stack.active()) |layer| {
         const at = binding.placement(stack, layer, pw, ph) orelse {
             layer.node.node.setEnabled(false);
@@ -234,7 +255,7 @@ pub fn tick(output: *Output, now_ms: i64) bool {
         if (!self.closing) _ = self.layout(trigger);
     } else return self.destroyAnimating();
     self.projector.active = isFocused(server, window);
-    self.paintFrame();
+    self.paintFrame(window);
     popup_style.configureGlass(&self.glass_effect, server.glass_engine, self.frame, 1, self.surface());
     const moving = self.projector.present(self.frame, self.final, now_ms);
     self.placeContent();

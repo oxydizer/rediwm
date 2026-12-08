@@ -57,6 +57,7 @@ pub fn background(renderer: *ui.paint.Renderer, buf: *PanelBuffer, width: f32, h
         renderer.fillRect(1, 1, width - 2, height - 2, .{ .color = .{ 0, 0, 0, 0 }, .radius = @max(0, palette.popup_radius - 1), .border_width = 1, .border_color = .{ border[0], border[1], border[2], border[3] * 0.18 } });
         return;
     }
+    if (tail == 0) return;
     paintTail(buf, renderer.scale, height, tail, tip, popup_bg, border, false);
     if (top) buf.flipVertical();
 }

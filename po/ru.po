@@ -7889,3 +7889,27 @@ msgstr "Скорость прокрутки у края"
 
 msgid "Fast"
 msgstr "Быстро"
+
+#, fuzzy
+msgid "TOP"
+msgstr "ВЕРХ"
+
+#, fuzzy
+msgid "BOTTOM"
+msgstr "НИЗ"
+
+#, fuzzy
+msgid "Taskbar width"
+msgstr "Ширина панели задач"
+
+#, fuzzy
+msgid "Window icons only"
+msgstr "Только значки окон"
+
+#, fuzzy
+msgid "side panel thickness"
+msgstr "толщина боковой панели"
+
+#, fuzzy
+msgid "taskbar compact titles"
+msgstr "панель задач компактная заголовки"

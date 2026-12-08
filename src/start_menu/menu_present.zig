@@ -46,6 +46,15 @@ pub fn targetSize(menu: *StartMenu) size_mod.Size {
     menu.server.output_layout.getBox(menu.wlr_output, &output_box);
     const wanted = menu.wantedSize();
     const max_allowed_h = @min(wanted.height, @as(f32, @floatFromInt(output_box.height)) * 0.85);
+    if (menu.mode == .start and menu.server.config.compositor.taskbar_position.vertical()) {
+        if (Output.fromWlr(menu.wlr_output)) |output| {
+            const available = output.taskbarPopupBounds();
+            return .{
+                .width = @max(1, @min(wanted.width, @as(f32, @floatFromInt(available.width - 2 * popup_gap)))),
+                .height = @max(1, max_allowed_h),
+            };
+        }
+    }
     const max_allowed_w = @min(wanted.width, @as(f32, @floatFromInt(output_box.width)) - 40);
     return .{
         .width = if (menu.mode == .launcher) @max(1, max_allowed_w) else @max(320, max_allowed_w),
@@ -88,8 +97,17 @@ pub fn relayout(menu: *StartMenu) void {
         .width = @intFromFloat(target_width),
         .height = @intFromFloat(target_height),
     };
+    if (menu.mode == .start and menu.server.config.compositor.taskbar_position.vertical()) {
+        if (Output.fromWlr(menu.wlr_output)) |output| {
+            const anchor_y = if (output.taskbar) |bar| blk: {
+                const button = bar.startButtonBox();
+                break :blk button.y + @divTrunc(button.height, 2);
+            } else output_box.y;
+            menu.panel_box = output.sideTaskbarPopup(anchor_y, menu.panel_box.width, menu.panel_box.height, popup_gap) orelse menu.panel_box;
+        }
+    }
     // Projected, Start stands on the same base as the taskbar popups.
-    if (menu.mode == .start and @import("../effects/laser_scene.zig").enabled(menu.server, .start)) {
+    if (menu.mode == .start and !menu.server.config.compositor.taskbar_position.vertical() and @import("../effects/laser_scene.zig").enabled(menu.server, .start)) {
         if (Output.fromWlr(menu.wlr_output)) |output| menu.panel_box.y = output.taskbarPopupY(menu.panel_box.height, @import("../effects/laser.zig").popup_base_gap);
     }
     // Not projected, Start points at the start button with the popups' tail
@@ -264,9 +282,9 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
         const blur = @import("../effects/laser_scene.zig").blur(menu.server);
         glass.Effect.setSigma(menu.glass_effect, blur);
     } else {
-        const distance = if (menu.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance;
-        panel_present.applySlide(menu.buffer_node, menu.panel_box, progress, distance);
-        if (menu.chevron) |chevron| if (chevronWanted(menu)) panel_present.applySlide(chevron, menu.chevron_box, progress, distance);
+        const position = menu.server.config.compositor.taskbar_position;
+        panel_present.applyTaskbarSlide(menu.buffer_node, menu.panel_box, progress, slide_distance, position);
+        if (menu.chevron) |chevron| if (chevronWanted(menu)) panel_present.applyTaskbarSlide(chevron, menu.chevron_box, progress, slide_distance, position);
         glass.Effect.configure(menu.glass_effect, radius, progress);
         glass.Effect.setSigma(menu.glass_effect, 0);
     }
@@ -280,7 +298,7 @@ const popup_gap: i32 = 12;
 /// Start in start mode, not projected, on a theme whose popups keep their
 /// tail (glass popups have none).
 fn chevronWanted(menu: *const StartMenu) bool {
-    return menu.mode == .start and !menu.projector.on() and
+    return menu.mode == .start and !menu.server.config.compositor.taskbar_position.vertical() and !menu.projector.on() and
         !@import("../effects/laser_scene.zig").enabled(menu.server, .start) and
         !theme.global.popup_blur;
 }

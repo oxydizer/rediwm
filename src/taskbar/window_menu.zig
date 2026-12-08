@@ -130,7 +130,9 @@ pub const Menu = struct {
 
     pub fn open(self: *Menu, bar: *Taskbar, target: *Toplevel, x: i32) void {
         const output = Output.fromWlr(bar.wlr_output) orelse return;
-        self.openOn(output, bar, null, target, null, null, x, 0, &.{}, .none);
+        const anchor = @import("preview.zig").chipBox(bar, target);
+        const y = if (anchor) |box| box.y + @divTrunc(box.height, 2) else bar.box.y;
+        self.openOn(output, bar, null, target, null, null, x, y, &.{}, .none);
     }
 
     /// The window menu of a titlebar, under `anchor` (its app icon, in
@@ -149,7 +151,7 @@ pub const Menu = struct {
     pub fn openDesktopMode(self: *Menu, bar: *Taskbar) void {
         const output = Output.fromWlr(bar.wlr_output) orelse return;
         const box = bar.itemBox(.desktop_mode) orelse return;
-        self.openOn(output, bar, null, null, null, null, box.x + @divTrunc(box.width, 2), 0, &.{}, .desktop_mode);
+        self.openOn(output, bar, null, null, null, null, box.x + @divTrunc(box.width, 2), box.y + @divTrunc(box.height, 2), &.{}, .desktop_mode);
     }
 
     pub fn desktopModeChanged(self: *Menu) void {
@@ -164,7 +166,8 @@ pub const Menu = struct {
             self.close();
             return;
         }
-        self.openOn(output, bar, null, null, null, null, x + @divTrunc(Taskbar.trayHit(), 2), 0, &.{}, .{ .sources = sources.sources().len });
+        const anchor = bar.itemBox(.input_source) orelse return;
+        self.openOn(output, bar, null, null, null, null, x + @divTrunc(Taskbar.trayHit(), 2), anchor.y + @divTrunc(anchor.height, 2), &.{}, .{ .sources = sources.sources().len });
         self.anchor_x = x;
     }
 
@@ -208,7 +211,7 @@ pub const Menu = struct {
         if (input.open_battery) |other| other.output.closeBattery();
         if (input.open_calendar) |other| other.output.closeCalendar();
         if (server.tray) |tray| tray.closeMenu();
-        const bounds = output.dockAreaBox();
+        const bounds = if (bar != null and dock == null) output.taskbarPopupBounds() else output.dockAreaBox();
         self.node = server.overlay_tree.createSceneBuffer(null) catch return;
         if (ids.len > 0) self.window_ids = gpa.dupe(u64, ids) catch {
             self.close();
@@ -256,6 +259,7 @@ pub const Menu = struct {
             .width = width,
             .height = height,
         };
+        if (bar != null and dock == null) self.box = output.sideTaskbarPopup(pointer_y, width, height, 4) orelse self.box;
         if (bar) |taskbar| taskbar.pointerLeave();
         if (dock) |owner| owner.leave();
         input.hovered_taskbar = null;

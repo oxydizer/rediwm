@@ -186,14 +186,15 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `late_render` | `false` | start each frame of a stream (dragging, scrolling, animation) as late as the display allows so input made just before a refresh still reaches it: roughly one refresh period less latency for continuous input, none for a single event. Needs a display that reports presentation times (DRM); VRR, tearing and nested sessions keep the normal path, and repeated missed deadlines pause it for a while |
 | `late_render_margin_ms` | `2.0` | 0.5 to 8, the least safety time kept before the refresh; it grows by itself after a miss |
 | `default_file_manager`, `default_terminal` | `""` | Desktop IDs. When empty, RediWM uses Files and resolves the terminal from `$TERMINAL` or defaults to RediTerm. |
-| `taskbar_position` | `"bottom"` | `top` or `bottom` |
+| `taskbar_position` | `"bottom"` | `top`, `bottom`, `left` or `right` |
+| `taskbar_icons_only` | `false` | Window buttons show icons without titles |
 | `taskbar_auto_hide` | `false` | `true` hides the taskbar until the pointer reaches its edge, and frees its strip for windows; `false` reserves it |
 | `dock_position` | `"bottom"` | `top`, `bottom`, `left` or `right`; inside the usable area beside the taskbar |
 | `dock_auto_hide` | `false` | `true` hides the dock until the pointer reaches its edge, and frees its strip for windows; `false` reserves it |
 | `dock_opacity` | unset | 0.0 to 1.0, the dock background's alpha; unset keeps the theme's |
 | `dock_active_highlight` | `false` | `true` draws a rectangle behind the focused app's dock icon |
 | `dock_show_trash` | `true` | a Trash icon at the dock's far end that opens the trash in the default file manager |
-| `taskbar_items` | Start and window list left, tray/status items right, Power hidden | ordered `section:item` entries; prefix with `-` to hide an item |
+| `taskbar_items` | Start and window list left, tray/status items right, Power hidden | ordered `section:item` entries; prefix with `-` to hide an item. A side taskbar shows `left`, `center` and `right` as Top, Center and Bottom. |
 | `focus_follows_mouse` | `false` | |
 | `mini_map_enabled` | `true` | also the position bar of a scrolling strip |
 | `mini_map_position` | `"bottom_right"` | `bottom_left`, `bottom_center`, `bottom_right` |

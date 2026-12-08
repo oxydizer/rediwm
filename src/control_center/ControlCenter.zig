@@ -206,7 +206,11 @@ fn createWindow(server: *Server, wlr_output: *wlr.Output, welcome: bool) !*Contr
     server.output_layout.getBox(wlr_output, &box);
     if (box.width > 0 and box.height > 0) {
         // Leave room for the frame and the taskbar on small outputs.
-        width = @min(width, box.width - 48);
+        var width_available = box.width - 48;
+        if (server.config.compositor.taskbar_position.vertical()) {
+            if (@import("../Output.zig").fromWlr(wlr_output)) |output| width_available = @min(width_available, output.usableBox().width - 16);
+        }
+        width = @min(width, width_available);
         height = @min(height, box.height - 140);
     }
     width = @max(min_width, width);

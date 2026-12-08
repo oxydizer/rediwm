@@ -195,6 +195,8 @@ const source_entries = [_]SourceEntry{
     .{ .page = .appearance, .title = i18n.msg("Dim inactive windows"), .target = "inactive_dim", .keywords = i18n.msg("unfocused darkness") },
     .{ .page = .appearance, .title = i18n.msg("Snapped window gap"), .target = "@Snapped window gap", .heading = i18n.msg("Snapped window gap"), .keywords = i18n.msg("spacing tiled margin") },
     .{ .page = .appearance, .title = i18n.msg("Scrollbar width"), .target = "@Scrollbar width", .heading = i18n.msg("Scrollbar width"), .keywords = i18n.msg("thickness scrolling accessibility") },
+    .{ .page = .appearance, .title = i18n.msg("Taskbar width"), .target = "taskbar_width", .keywords = i18n.msg("side panel thickness") },
+    .{ .page = .appearance, .title = i18n.msg("Window icons only"), .target = "taskbar_icons_only", .keywords = i18n.msg("taskbar compact titles") },
     .{ .page = .appearance, .title = i18n.msg("Taskbar size"), .target = "@Taskbar size", .heading = i18n.msg("Taskbar size"), .keywords = i18n.msg("panel height") },
     .{ .page = .appearance, .title = i18n.msg("Window item width"), .target = "@Window item width", .heading = i18n.msg("Window item width"), .keywords = i18n.msg("taskbar chip size") },
     .{ .page = .appearance, .title = i18n.msg("Window item gap"), .target = "@Window item gap", .heading = i18n.msg("Window item gap"), .keywords = i18n.msg("taskbar chip spacing") },

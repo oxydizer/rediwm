@@ -122,7 +122,7 @@ pub const Popup = struct {
     }
     fn placePanel(self: *Popup, now: i64) bool {
         if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now);
-        present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now), if (self.output.server.config.compositor.taskbar_position == .top) -20 else 20);
+        present.applyTaskbarSlide(self.buffer_node, self.panel_box, self.slide.value(now), 20, self.output.server.config.compositor.taskbar_position);
         return !self.slide.settled(now);
     }
     pub fn destroy(self: *Popup) void {
@@ -552,6 +552,8 @@ pub const Popup = struct {
         const anchor = bar.itemBox(.wifi) orelse return;
         var output_box: wlr.Box = undefined;
         self.output.server.output_layout.getBox(self.output.wlr_output, &output_box);
+        const side = bar.position.vertical();
+        if (side) output_box = self.output.taskbarPopupBounds();
         self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, output_box.width - 24))) / width, @as(f32, @floatFromInt(@max(1, output_box.height - @import("../Taskbar.zig").barHeight() - 24))) / 200));
         const backend = self.manager();
         const enabled = if (backend) |found| found.available and found.enabled and found.hardware and found.device.len != 0 else false;
@@ -566,7 +568,8 @@ pub const Popup = struct {
         const w: i32 = @intFromFloat(@round(width * self.factor));
         const h: i32 = @intFromFloat(@round(self.height * self.factor));
         const left = std.math.clamp(anchor.x + @divTrunc(anchor.width - w, 2), output_box.x + 12, @max(output_box.x + 12, output_box.x + output_box.width - w - 12));
-        self.panel_box = .{ .x = left, .y = self.output.taskbarPopupY(h, 12), .width = w, .height = h };
+        self.panel_box = self.output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), w, h, 12) orelse
+            .{ .x = left, .y = self.output.taskbarPopupY(h, 12), .width = w, .height = h };
         const scale = self.output.wlr_output.scale;
         const buf = PanelBuffer.create(w, h, scale) catch return;
         defer buf.base.drop();
@@ -575,7 +578,7 @@ pub const Popup = struct {
         renderer.palette = palette;
         const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
-        popup_style.background(&renderer, buf, width, self.height, 12, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
+        popup_style.background(&renderer, buf, width, self.height, if (side) 0 else 12, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
         const card_t = popup_style.cardPalette(palette);
         self.hit_count = 0;
         label(&renderer, 24, 14, 180, 42, i18n.tr("Wi-Fi"), 23, palette.window_fg, true);

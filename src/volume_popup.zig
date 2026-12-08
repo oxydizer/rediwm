@@ -37,15 +37,17 @@ const Placement = struct {
     factor: f32,
     scale: f32,
     top: bool,
+    side: bool = false,
     logical_height: f32,
 
     fn get(output: *Output, expanded: bool) ?Placement {
         const bar = output.taskbar orelse return null;
         if (bar.fullscreen_hidden or bar.parked or output.idle_blanked or output.user_disabled) return null;
         const anchor = bar.itemBox(.volume) orelse return null;
-        const bounds = output.cached_box;
+        const side = bar.position.vertical();
+        const bounds = if (side) output.taskbarPopupBounds() else output.cached_box;
         const top = output.server.config.compositor.taskbar_position == .top;
-        const available_h = if (top) bounds.y + bounds.height - (anchor.y + anchor.height) else anchor.y - bounds.y;
+        const available_h = if (side) bounds.height else if (top) bounds.y + bounds.height - (anchor.y + anchor.height) else anchor.y - bounds.y;
         if (available_h <= gap + margin or bounds.width <= 2 * margin) return null;
         const logical_height = if (expanded) height + media_extra_height else height;
         const factor = @min(1, @min(asFloat(bounds.width - 2 * margin) / width, asFloat(available_h - gap - margin) / logical_height));
@@ -56,17 +58,15 @@ const Placement = struct {
         const inset_y = output.taskbarPopupY(panel_height, gap);
         const y = if (top) @max(inset_y, anchor.y + anchor.height + gap) else @min(inset_y, anchor.y - panel_height - gap);
         return .{
-            .box = .{ .x = left, .y = y, .width = panel_width, .height = panel_height },
+            .box = output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), panel_width, panel_height, gap) orelse
+                .{ .x = left, .y = y, .width = panel_width, .height = panel_height },
+            .side = side,
             .tip = std.math.clamp(asFloat(center - left) / factor, 24, width - 24),
             .factor = factor,
             .scale = output.wlr_output.scale,
             .top = top,
             .logical_height = logical_height,
         };
-    }
-
-    fn slideAway(self: Placement) f32 {
-        return if (self.top) -slide_distance else slide_distance;
     }
 };
 
@@ -296,11 +296,12 @@ pub const Popup = struct {
                 now_ms,
             );
         } else {
-            panel_present.applySlide(
+            panel_present.applyTaskbarSlide(
                 self.buffer_node,
                 self.placement.box,
                 self.slide.value(now_ms),
-                self.placement.slideAway(),
+                slide_distance,
+                self.output.server.config.compositor.taskbar_position,
             );
             moving = !self.slide.settled(now_ms);
         }
@@ -394,7 +395,7 @@ pub const Popup = struct {
         const placement = self.placement;
         const scale = placement.factor * placement.scale;
         const palette = ui.theme.shellPalette();
-        const tail = if (palette.popup_blur) 0 else caret_height;
+        const tail = if (placement.side or palette.popup_blur) 0 else caret_height;
         if (self.layout_dirty) {
             ui.measure.measureAtScale(&self.tree.root, width, placement.logical_height - tail, scale);
             ui.arrange.arrange(&self.tree.root, 0, if (placement.top) tail else 0, width, placement.logical_height - tail);
@@ -409,7 +410,7 @@ pub const Popup = struct {
             .scale = scale,
             .palette = palette,
         };
-        popup_style.background(&renderer, buffer, width, placement.logical_height, caret_height, placement.tip, placement.top, popup_style.surfaceFor(self.output.server, self.projector.on()));
+        popup_style.background(&renderer, buffer, width, placement.logical_height, if (placement.side) 0 else caret_height, placement.tip, placement.top, popup_style.surfaceFor(self.output.server, self.projector.on()));
         const previous_dispatcher = ui.input.active_dispatcher;
         ui.input.active_dispatcher = &self.dispatcher;
         defer ui.input.active_dispatcher = previous_dispatcher;

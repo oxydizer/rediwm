@@ -203,7 +203,7 @@ pub fn onWindowGapChanged(owner: ?*anyopaque, _: usize, value: f32) void {
 }
 
 pub fn onTaskbarPositionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
-    if (index > 1) return;
+    if (index >= 4) return;
     const self = section(owner);
     const server = self.cc.server;
     const position: @TypeOf(server.config.compositor.taskbar_position) = @fromBackingInt(@intCast(index));
@@ -215,6 +215,18 @@ pub fn onTaskbarPositionChanged(owner: ?*anyopaque, _: usize, index: usize) void
         return;
     };
     server.config.compositor.taskbar_position = position;
+    server.applyTaskbarPosition();
+}
+
+pub fn onTaskbarIconsChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    const self = section(owner);
+    const server = self.cc.server;
+    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "taskbar_icons_only", on) catch |err| {
+        std.log.warn("could not save taskbar window button style: {}", .{err});
+        self.cc.refresh();
+        return;
+    };
+    server.config.compositor.taskbar_icons_only = on;
     server.applyTaskbarPosition();
 }
 

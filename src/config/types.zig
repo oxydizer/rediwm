@@ -1,7 +1,16 @@
 const std = @import("std");
 pub const RenderingBackend = enum { auto, vulkan, gles2 };
 pub const PanModifier = enum { super, super_alt };
-pub const TaskbarPosition = enum { top, bottom };
+pub const TaskbarPosition = enum {
+    top,
+    bottom,
+    left,
+    right,
+
+    pub fn vertical(self: TaskbarPosition) bool {
+        return self == .left or self == .right;
+    }
+};
 pub const TaskbarAlignment = enum { left, center, right };
 pub const DockPosition = enum {
     top,

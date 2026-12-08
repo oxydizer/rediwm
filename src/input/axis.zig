@@ -252,7 +252,7 @@ pub fn processAxis(
         .taskbar => |hit| {
             if (orientation == .vertical_scroll) {
                 const delta_px = ui_scroll.axisDeltaPx(delta, delta_discrete);
-                if (!hit.bar.scrollVolume(hit.sx, hit.sy, delta_px, notch)) {
+                if (!hit.bar.scrollRows(hit.sy, delta_px) and !hit.bar.scrollVolume(hit.sx, hit.sy, delta_px, notch)) {
                     const steps = input.taskbar_focus_scroll.feed(
                         delta_discrete,
                         delta,

@@ -67,7 +67,12 @@ pub fn blur(server: *const Server) f32 {
 }
 
 pub fn edgeFor(server: *const Server) laser.Edge {
-    return if (server.config.compositor.taskbar_position == .top) .top else .bottom;
+    return switch (server.config.compositor.taskbar_position) {
+        .top => .top,
+        .bottom => .bottom,
+        .left => .left,
+        .right => .right,
+    };
 }
 
 pub fn rectOf(box: wlr.Box) laser.Rect {

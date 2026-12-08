@@ -109,6 +109,7 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
             animating = true;
         }
         if (chip.buffer_node) |node| {
+            if (bar.position.vertical()) continue;
             const left = @as(i32, @intFromFloat(@round(chip.renderX(now_ms)))) - Taskbar.chipRasterPad();
             node.node.setPosition(left, 0);
             // Slide the existing buffer. Once at rest, snap its raster to the

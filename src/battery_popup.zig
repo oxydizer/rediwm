@@ -61,7 +61,7 @@ pub const Popup = struct {
 
     fn place(self: *Popup, now_ms: i64) bool {
         if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now_ms);
-        panel_present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now_ms), if (self.output.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
+        panel_present.applyTaskbarSlide(self.buffer_node, self.panel_box, self.slide.value(now_ms), slide_distance, self.output.server.config.compositor.taskbar_position);
         return !self.slide.settled(now_ms);
     }
 
@@ -111,7 +111,9 @@ pub const Popup = struct {
         const anchor = bar.itemBox(.battery) orelse return;
         var box: wlr.Box = undefined;
         self.output.server.output_layout.getBox(self.output.wlr_output, &box);
-        const available_h = @max(1, box.height - @import("Taskbar.zig").reservedHeight() - 24);
+        const side = bar.position.vertical();
+        if (side) box = self.output.taskbarPopupBounds();
+        const available_h = @max(1, box.height - (if (side) @as(i32, 0) else @import("Taskbar.zig").reservedHeight()) - 24);
         self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, box.width - 24))) / 368, @as(f32, @floatFromInt(available_h)) / 536));
         const width: i32 = @max(1, @as(i32, @intFromFloat(@round(368 * self.factor))));
         const height: i32 = @max(1, @as(i32, @intFromFloat(@round(536 * self.factor))));
@@ -124,7 +126,7 @@ pub const Popup = struct {
         const palette = theme.shellPalette();
         renderer.palette = palette;
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
-        popup_style.background(&renderer, buf, 368, 536, 16, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
+        popup_style.background(&renderer, buf, 368, 536, if (side) 0 else 16, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
         const card_t = popup_style.cardPalette(palette);
         const state = bar.battery_state;
         var pct: [16]u8 = undefined;
@@ -180,7 +182,8 @@ pub const Popup = struct {
         paint.paint(&self.settings_button, &renderer);
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(width, height);
-        self.panel_box = .{ .x = left, .y = self.output.taskbarPopupY(height, 12), .width = width, .height = height };
+        self.panel_box = self.output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), width, height, 12) orelse
+            .{ .x = left, .y = self.output.taskbarPopupY(height, 12), .width = width, .height = height };
         if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, surface);
         _ = self.place(anim.nowMs());

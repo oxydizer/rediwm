@@ -7877,3 +7877,27 @@ msgstr "Scrollgeschwindigkeit am Rand"
 
 msgid "Fast"
 msgstr "Schnell"
+
+#, fuzzy
+msgid "TOP"
+msgstr "OBEN"
+
+#, fuzzy
+msgid "BOTTOM"
+msgstr "UNTEN"
+
+#, fuzzy
+msgid "Taskbar width"
+msgstr "Taskleistenbreite"
+
+#, fuzzy
+msgid "Window icons only"
+msgstr "Nur Fenstersymbole"
+
+#, fuzzy
+msgid "side panel thickness"
+msgstr "Seitenleiste Breite"
+
+#, fuzzy
+msgid "taskbar compact titles"
+msgstr "Taskleiste kompakt Titel"

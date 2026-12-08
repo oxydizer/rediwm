@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Taskbar sections, live settings, input, legacy config and persistence."""
 import os
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -327,5 +328,114 @@ def run():
             log.close()
 
 
+def check_side_taskbar():
+    scale = float(os.environ.get('REDIWM_TEST_SCALE', '1'))
+    config = ('[compositor]\nxwayland = false\ntaskbar_previews = false\ndock_enabled = false\ntaskbar_position = "left"\n'
+              'taskbar_items = ["left:start","left:windows","center:volume",'
+              '"-right:tray","-right:battery","-right:wifi","right:clock"]\n'
+              '[theme]\ntaskbar_width = 196\ntaskbar_length = 60\n'
+              '[animations]\nenabled = false\n')
+    with tempfile.TemporaryDirectory(prefix='rediwm-side-taskbar-') as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        env_extra = {'DBUS_SESSION_BUS_ADDRESS': '', 'XDG_CONFIG_HOME': str(tmp / 'config'),
+                     'XDG_DATA_HOME': str(tmp / 'data'), 'XDG_CACHE_HOME': str(tmp / 'cache')}
+        process, log = spawn_compositor(tmp, scale=scale, config_content=config, env_extra=env_extra)
+        cfg = tmp / 'rediwm-config.toml'
+        clients = []
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for('wallpaper_presented', timeout_ms=10000)
+                ui = UIDriver(ipc)
+                def taskbar():
+                    return ipc.get_shell_state()['taskbars'][0]
+
+                def center(box):
+                    return box['x'] + box['width'] // 2, box['y'] + box['height'] // 2
+
+                output = ipc.get_outputs()[0]
+                width, height = output['logical_width'], output['logical_height']
+                bar = taskbar()['box']
+                assert bar['x'] == 0 and bar['width'] == 196 and 0 < bar['height'] < height, bar
+                display = wait_for(lambda: next((path.name for path in tmp.glob('wayland-*')
+                                                 if not path.name.endswith('.lock')), None), 'display')
+                for index in range(10):
+                    clients.append(subprocess.Popen(
+                        [str(tmp / 'client'), '--app-id', f'taskbar.side.{index}'],
+                        env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
+                                 REDIWM_TEST_DECORATION='server', REDIWM_TEST_RESIZE='1'),
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                wait_for(lambda: len(ipc.get_windows()) == len(clients), 'windows listed')
+                row = wait_for(lambda: taskbar()['chips'], 'visible rows')
+                assert 1 < len(row) < len(clients), row
+                start = taskbar()['start_button_box']
+                assert start['y'] < row[0]['box']['y'], (start, row)
+                for chip in row:
+                    assert chip['box']['width'] == bar['width'] - 8, chip
+                    assert ipc.hit_test(*center(chip['box']))['target_type'] == 'taskbar', chip
+                assert all(before['box']['y'] < after['box']['y'] for before, after in zip(row, row[1:])), row
+                ipc.move_cursor(*center(row[0]['box']))
+                ipc.scroll(0, 120)
+                wait_for(lambda: taskbar()['chips'][0]['window_id'] != row[0]['window_id'], 'scrolled window rows')
+
+                ipc.click_at(*center(start))
+                menu = wait_for(lambda: ipc.get_shell_state()['start_menu'], 'start on left edge')['box']
+                assert menu['x'] >= bar['x'] + bar['width'], (menu, bar)
+                ipc.close_panel('start_menu')
+                ipc.action('open_appearance')
+                ipc.wait_for_panel_settled('control_center')
+                assert {'TOP', 'CENTER', 'BOTTOM'}.issubset({w['label'] for w in ui.widgets() if 'label' in w})
+                assert ui.scroll_into_view('taskbar_width')['value'] == 196
+                ui.click(ui.scroll_into_view('taskbar_position'), fraction=0.875)
+                right = wait_for(lambda: (b if (b := taskbar()['box'])['x'] == width - 196 else None), 'right edge')
+                ipc.wait_for_panel_settled('control_center')
+                ui.click(ui.scroll_into_view('taskbar_icons_only'))
+                compact = wait_for(lambda: (b if (b := taskbar()['box'])['width'] == 44 else None), 'icons-only width')
+                assert compact['x'] + compact['width'] == width
+                saved = tomllib.loads(cfg.read_text())
+                assert saved['compositor']['taskbar_position'] == 'right'
+                assert saved['compositor']['taskbar_icons_only']
+                assert saved['compositor']['taskbar_items'] == tomllib.loads(config)['compositor']['taskbar_items']
+                ui.click(ui.scroll_into_view('taskbar_width'), fraction=0.13)
+                resized = wait_for(lambda: (b if (b := taskbar()['box'])['width'] != 44 else None), 'adjusted compact width')
+                assert resized['x'] + resized['width'] == width
+                assert tomllib.loads(cfg.read_text())['theme']['taskbar_icon_width'] == resized['width']
+
+                ipc.close_panel('control_center')
+                ipc.click_at(*center(taskbar()['start_button_box']))
+                menu = wait_for(lambda: ipc.get_shell_state()['start_menu'], 'start on right edge')['box']
+                assert menu['x'] + menu['width'] <= resized['x'], (menu, resized)
+                ipc.close_panel('start_menu')
+                selected = taskbar()['chips'][-1]['window_id']
+                ipc.maximize(selected)
+                wait_for(lambda: next(w for w in ipc.get_windows() if w['id'] == selected)['is_maximized'], 'maximize from side bar')
+
+                def window_right():
+                    frame = ipc.get_window_debug(selected)['chrome_box']
+                    return frame['x'] + frame['width']
+
+                wait_for(lambda: window_right() == resized['x'], 'maximized window gives up the reserved side strip')
+                saved_config = cfg.read_text()
+                cfg.write_text(saved_config.replace('[compositor]', '[compositor]\ntaskbar_auto_hide = true', 1))
+                ipc.move_cursor(width // 2, height // 2)
+                ipc.reload_config()
+                wait_for(lambda: ipc.hit_test(*center(resized))['target_type'] != 'taskbar', 'side bar hidden')
+                ipc.move_cursor(width - 1, resized['y'] + resized['height'] // 2)
+                wait_for(lambda: ipc.hit_test(*center(resized))['target_type'] == 'taskbar', 'side bar revealed')
+                wait_for(lambda: window_right() == width, 'maximized window takes the freed side strip')
+
+                cfg.write_text(saved_config.replace('taskbar_position = "right"', 'taskbar_position = "bottom"'))
+                ipc.reload_config()
+                wait_for(lambda: taskbar()['box']['y'] > right['y'], 'horizontal position restored')
+            print(f'PASS: side taskbar geometry, section labels, scrolling, inward Start, Settings and maximize ({scale}x)')
+        finally:
+            for client in clients:
+                stop_process(client)
+            stop_process(process)
+            log.close()
+
+
 if __name__ == '__main__':
-    run()
+    if '--side-only' not in sys.argv:
+        run()
+    check_side_taskbar()

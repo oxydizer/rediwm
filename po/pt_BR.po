@@ -7874,3 +7874,27 @@ msgstr "Velocidade de rolagem nas bordas"
 
 msgid "Fast"
 msgstr "Rápida"
+
+#, fuzzy
+msgid "TOP"
+msgstr "SUPERIOR"
+
+#, fuzzy
+msgid "BOTTOM"
+msgstr "INFERIOR"
+
+#, fuzzy
+msgid "Taskbar width"
+msgstr "Largura da barra de tarefas"
+
+#, fuzzy
+msgid "Window icons only"
+msgstr "Apenas ícones de janela"
+
+#, fuzzy
+msgid "side panel thickness"
+msgstr "espessura painel lateral"
+
+#, fuzzy
+msgid "taskbar compact titles"
+msgstr "barra tarefas compacta títulos"

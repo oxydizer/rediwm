@@ -270,7 +270,8 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
             old.compositor.dock_auto_hide != new.compositor.dock_auto_hide or
             old.compositor.dock_position != new.compositor.dock_position or
             old.compositor.dock_height != new.compositor.dock_height);
-    if (old.compositor.taskbar_position != new.compositor.taskbar_position or dock_strip_moved) server.applyTaskbarPosition();
+    if (old.compositor.taskbar_position != new.compositor.taskbar_position or
+        old.compositor.taskbar_icons_only != new.compositor.taskbar_icons_only or dock_strip_moved) server.applyTaskbarPosition();
 
     // An auto-hiding taskbar floats over its strip: refit windows as it comes
     // or goes, and schedule a frame so a parked bar can reappear.

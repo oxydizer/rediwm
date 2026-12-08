@@ -82,11 +82,26 @@ const UnitHandler = appearance.UnitHandler;
 
 /// The Taskbar section: position, geometry, clock style and the item sections.
 pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme) Widget {
+    const compositor = &out.cc.server.config.compositor;
+    const vertical = compositor.taskbar_position.vertical();
+    const section_labels = if (vertical)
+        panel.translatedLabels(&.{ i18n.msg("Top"), i18n.msg("Center"), i18n.msg("Bottom") })
+    else
+        panel.translatedLabels(&.{ i18n.msg("Left"), i18n.msg("Center"), i18n.msg("Right") });
+    const section_headings: [3]i18n.Message = if (vertical)
+        .{ i18n.msg("TOP"), i18n.msg("CENTER"), i18n.msg("BOTTOM") }
+    else
+        .{ i18n.msg("LEFT"), i18n.msg("CENTER"), i18n.msg("RIGHT") };
     out.taskbar_position_children = .{
         labelWidget(i18n.tr("Taskbar position")),
-        .{ .name = "taskbar_position", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Top"), i18n.msg("Bottom") }), .selected = @intFromEnum(out.cc.server.config.compositor.taskbar_position), .owner = out, .on_change = &onTaskbarPositionChanged } }, .width = .{ .fixed = segmented_width } },
+        .{ .name = "taskbar_position", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Top"), i18n.msg("Bottom"), i18n.msg("Left"), i18n.msg("Right") }), .selected = @intFromEnum(out.cc.server.config.compositor.taskbar_position), .owner = out, .on_change = &onTaskbarPositionChanged } }, .width = .{ .fixed = segmented_width } },
     };
     const position_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.taskbar_position_children };
+    out.taskbar_icons_children = .{
+        labelWidget(i18n.tr("Window icons only")),
+        .{ .name = "taskbar_icons_only", .kind = .{ .toggle = .{ .on = compositor.taskbar_icons_only, .owner = out, .on_change = &appearance_chrome.onTaskbarIconsChanged } } },
+    };
+    const icons_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.taskbar_icons_children };
     out.taskbar_auto_hide_children = .{
         labelWidget(i18n.tr("Auto-hide taskbar")),
         .{ .name = "taskbar_auto_hide", .kind = .{ .toggle = .{ .on = out.cc.server.config.compositor.taskbar_auto_hide, .owner = out, .on_change = &appearance_chrome.onTaskbarAutoHideChanged } } },
@@ -94,11 +109,18 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
     const auto_hide_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.taskbar_auto_hide_children };
     out.taskbar_alignment_children = .{
         labelWidget(i18n.tr("Taskbar alignment")),
-        .{ .name = "taskbar_alignment", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Left"), i18n.msg("Center"), i18n.msg("Right") }), .selected = @intFromEnum(out.cc.server.config.compositor.taskbar_alignment), .owner = out, .on_change = &appearance_chrome.onTaskbarAlignmentChanged } }, .width = .{ .fixed = segmented_width } },
+        .{ .name = "taskbar_alignment", .kind = .{ .segmented = .{ .labels = section_labels, .selected = @intFromEnum(out.cc.server.config.compositor.taskbar_alignment), .owner = out, .on_change = &appearance_chrome.onTaskbarAlignmentChanged } }, .width = .{ .fixed = segmented_width } },
     };
     const alignment_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.taskbar_alignment_children };
     const taskbar_min: f32 = @floatFromInt(Taskbar.min_bar_height);
-    const taskbar_row = pxGroup(out, px_taskbar_size, i18n.tr("Taskbar size"), std.math.clamp(tokens.taskbar_size, taskbar_min, 84.0), taskbar_min, 84, 2, &PxHandler(px_taskbar_size, "taskbar_size", true).changed);
+    const width_index = appearance.px_taskbar_width;
+    const taskbar_row = if (!vertical)
+        pxGroup(out, px_taskbar_size, i18n.tr("Taskbar size"), std.math.clamp(tokens.taskbar_size, taskbar_min, 84.0), taskbar_min, 84, 2, &PxHandler(px_taskbar_size, "taskbar_size", true).changed)
+    else if (compositor.taskbar_icons_only)
+        pxGroup(out, width_index, i18n.tr("Taskbar width"), tokens.taskbar_icon_width, 36, 400, 2, &PxHandler(width_index, "taskbar_icon_width", true).changed)
+    else
+        pxGroup(out, width_index, i18n.tr("Taskbar width"), tokens.taskbar_width, 36, 400, 2, &PxHandler(width_index, "taskbar_width", true).changed);
+    if (vertical) out.px[width_index].group_children[1].name = "taskbar_width";
     // A floating bar: its gap from the edge, its length and its corners. At
     // 0 px, 100 % and 0 px it is the original flush, full-width, square bar.
     const edge_gap_row = pxGroup(out, px_taskbar_edge_gap, i18n.tr("Taskbar gap from edge"), std.math.clamp(tokens.taskbar_edge_gap, 0.0, 48.0), 0, 48, 2, &PxHandler(px_taskbar_edge_gap, "taskbar_edge_gap", true).changed);
@@ -129,12 +151,12 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
         out.item_controls[i] = .{
             .{ .kind = .{ .button = .{ .label = i18n.tr("Drag to move"), .icon = .drag_handle, .variant = .ghost, .owner = out, .id = i } }, .width = .{ .fixed = 28 }, .height = .{ .fixed = 28 } },
             .{ .kind = .{ .text = .{ .content = "", .font_size = theme.global.app_text_size, .weight = 600, .color = pal.fg } }, .width = .{ .flex = 1 } },
-            .{ .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Left"), i18n.msg("Center"), i18n.msg("Right") }), .selected = 0, .owner = out, .id = i, .on_change = &appearance_items.onItemSectionChanged } }, .width = .{ .fixed = appearance_items.item_section_width } },
+            .{ .kind = .{ .segmented = .{ .labels = section_labels, .selected = 0, .owner = out, .id = i, .on_change = &appearance_items.onItemSectionChanged } }, .width = .{ .fixed = appearance_items.item_section_width } },
             .{ .kind = .{ .toggle = .{ .on = false, .owner = out, .on_change = &ItemToggle(i).changed } } },
         };
         out.item_rows[i] = .{ .kind = .{ .rect = itemRowStyle(false) }, .direction = .row, .gap = 8, .@"align" = .center, .padding = .{ .top = 6, .right = 10, .bottom = 6, .left = 6 }, .children = &out.item_controls[i] };
     }
-    inline for (.{ i18n.msg("LEFT"), i18n.msg("CENTER"), i18n.msg("RIGHT") }, .{ "left", "center", "right" }, 0..) |label, name, zone| {
+    inline for (.{ "left", "center", "right" }, 0..) |name, zone| {
         out.items_placeholder_body[zone] = .{
             .{ .kind = .container, .width = .{ .flex = 1 } },
             // Slack: a fractional raster scale hints wider than the logical measure.
@@ -143,7 +165,7 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
         };
         out.items_placeholder[zone] = .{.{ .kind = .container, .height = .{ .fixed = item_row_height }, .@"align" = .center, .children = &out.items_placeholder_body[zone] }};
         out.items_section_children[zone] = .{
-            sectionLabel(label.get()),
+            sectionLabel(section_headings[zone].get()),
             .{ .name = "taskbar_zone_" ++ name, .kind = .{ .rect = itemZoneStyle(false) }, .direction = .column, .gap = 6, .padding = layout.Edges.all(6), .@"align" = .stretch },
         };
     }
@@ -160,8 +182,15 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
             i18n.tr("Warning: Screen capture is hidden. Recording and screen sharing can continue without a visible indicator or Stop sharing button. Hiding it is not recommended."), .font_size = theme.global.settings_description_size, .color = pal.dim } } },
     };
     const items_group: Widget = .{ .kind = .container, .direction = .column, .gap = 8, .@"align" = .stretch, .children = &out.items_children };
-    out.taskbar_section_children = .{ panel.sectionTitle(i18n.tr("Taskbar")), position_row, auto_hide_row, alignment_row, taskbar_row, edge_gap_row, length_row, radius_row, chip_width_row, chip_gap_row, start_gap_row, start_icon_row, clock_bold_row, clock_italic_row, items_group };
-    const taskbar_section: Widget = .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.taskbar_section_children };
+    out.taskbar_section_children = .{ panel.sectionTitle(i18n.tr("Taskbar")), position_row, auto_hide_row, alignment_row, taskbar_row, edge_gap_row, length_row, radius_row, icons_row, chip_width_row, chip_gap_row, start_gap_row, start_icon_row, clock_bold_row, clock_italic_row, items_group };
+    const show_chip_width = !vertical and !compositor.taskbar_icons_only;
+    var rows: []Widget = &out.taskbar_section_children;
+    if (!show_chip_width) {
+        const window_width_row = 9;
+        std.mem.copyForwards(Widget, rows[window_width_row .. rows.len - 1], rows[window_width_row + 1 ..]);
+        rows = rows[0 .. rows.len - 1];
+    }
+    const taskbar_section: Widget = .{ .kind = .container, .direction = .column, .gap = 12, .children = rows };
     return taskbar_section;
 }
 
