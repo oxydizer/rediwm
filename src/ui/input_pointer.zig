@@ -29,6 +29,11 @@ const text_selection = @import("text_selection.zig");
 const setThumbHover = input_mod.setThumbHover;
 const findScrollContainer = input_mod.findScrollContainer;
 
+fn ownsGeometry(self: *const Dispatcher, widget: *const Widget) bool {
+    const metrics = self.caret.field orelse return false;
+    return metrics.owner == null or metrics.owner == @as(*const anyopaque, widget);
+}
+
 pub fn pointerMotion(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {
     self.bindTree(root);
     _ = input_mod.updateInteractiveProximity(root, x, y, .{
@@ -41,6 +46,7 @@ pub fn pointerMotion(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {
         _ = self.text_clicks.dragMotion(x, y, text_selection.multi_click_slop);
         // Sweeping a selection: the pointer may be well outside the field
         // by now, and `offsetAtX` clamps to the ends, so no hit test.
+        if (!ownsGeometry(self, field)) return;
         const value = field.kind.text_input.value;
         if (self.caret.offsetAt(value, x)) |offset| {
             const before = field.kind.text_input;
@@ -184,7 +190,7 @@ fn pressInTextWithMods(self: *Dispatcher, widget: *Widget, x: f32, y: f32, mods:
     // Without a paint there is no geometry to hit test against; putting
     // the caret at the end is what clicking an unpainted field should do
     // anyway, and the next frame fills the metrics in.
-    const valid_geometry = if (self.caret.field) |metrics| metrics.owner == null or metrics.owner == @as(*const anyopaque, widget) else false;
+    const valid_geometry = ownsGeometry(self, widget);
     const offset = if (valid_geometry) self.caret.offsetAt(value, x) orelse value.len else value.len;
     const mode = widget.kind.text_input.selection_mode;
     const hit = if (valid_geometry and mode == .filename and count == 2) self.caret.characterAt(value, x) orelse offset else offset;
