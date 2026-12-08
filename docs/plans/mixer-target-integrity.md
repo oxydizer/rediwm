@@ -1,0 +1,37 @@
+# Mixer target integrity
+
+Status: Stage 1 open. No production implementation authorized before capability audit closure.
+
+## Contract
+Hardware keys resolve the dynamic default at execution; mixer gestures retain the displayed explicit target. No fallback to replacement objects. Backend state is authoritative. Admission is not confirmation. No borrowed backend pointers across asynchronous boundaries. Preserve balance, bass filtering, mute fades, ordering and continuous adjustment. Bounded resources; no new dependencies, polling or blocking server round trips. Linux and FreeBSD.
+
+## Stage 1: audit
+Inspect src/audio/pipewire.zig, src/volume_snapshot.zig, src/volume_popup.zig and all consumers, including IPC, settings and taskbar. Compare audit reference fix/media-popup-interactions@e6214e55.
+Initial master findings: queued set_volume, set_slider_volume and set_balance resolve @DEFAULT_SINK@; cached-default input and mute paths can diverge from displayed targets; stream commands use index; selectors use name; fade timer retains only index; balance cache uses index/name/map; queue overflow is silent; fade initiation reports success before mutation. Generation is a notification counter, not identity.
+Trace connection epochs, subscription ordering, overlapping list refreshes, callback retirement, deferred topology, rejection reconciliation and bass routing. Verify upstream PulseAudio and PipeWire identity and conditional mutation guarantees against actual supported versions. Mainloop locking is not server-side atomicity. A fresh query followed by index/name mutation is not a conditional mutation. Document residual races and restrictions; do not claim strict integrity where evidence is insufficient. Close audit before implementation.
+
+## Stage 2: identity
+Owned bounded target records: connection epoch, category, index, exact applicable name, verified incarnation evidence. Reject truncated identities. Local incarnation counters are not proof of server identity. Define invalidation, snapshot propagation, stale refresh rejection and bounded storage. Test removal, reuse and reconnect.
+
+## Stage 3: backend
+3.1 Explicit/dynamic targeting policies; classify every consumer.
+3.2 Admission validation and explicit submission results (stale, disconnected, unsupported, capacity).
+3.3 Bounded queue and callback ownership; fence old epochs and operation lifetimes.
+3.4 Explicit sink/source volume and balance; preserve channel behavior.
+3.5 Explicit stream volume and mute.
+3.6 Validated default selection.
+3.7 Target-bound delayed mute and bass reconciliation; revalidate before timer mutation.
+3.8 Completion, failure and cancellation; distinguish admission, dispatch, server response and authoritative observation.
+Validate at admission and each asynchronous execution boundary. Dynamic hardware actions resolve once at execution, then retain that target. Never retry against replacements. Preserve ordering. If strict server-side identity cannot be established, document restrictions and obtain owner decision before weakening the invariant.
+
+## Stage 4: UI
+Capture displayed target at gesture start; retain across updates. Detect invalidation independently of deferred rebuild. Cancel gesture, discard pending input, reconcile authoritative values and apply deferred topology. Validate selector choices. Completion independent of popup lifetime. Preserve continuous adjustment without per-update tree rebuild.
+
+## Stage 5: tests
+Deterministic fault injection for default switches during drag/queue/fade, removal, index/name reuse, reconnect, stale refresh callbacks, popup destruction, stale selector, queue exhaustion and failure reconciliation. Positive controls for authorized operations, continuous adjustment, hardware dynamic default and ordering. Live PipeWire verification; distinguish observed behavior from guaranteed behavior.
+
+## Stage 6: qualification
+Debug audio/compositor/full regression and production build; manual PipeWire verification; resource/latency and FreeBSD review; ReleaseSafe before PR. Record skips and unverified claims.
+
+## Integration and workflow
+Independent of fix/media-popup-interactions and fix/player-mpris-compliance; preserve their changes. Commit each increment with restartable checkpoint and test evidence. Report blockers, architectural decisions and test-ready checkpoints. No master merge without approval.
