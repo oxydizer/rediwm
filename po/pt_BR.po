@@ -221,14 +221,6 @@ msgstr "Adicionado a Locais"
 msgid "Added to applications. Keep the AppImage in its current location."
 msgstr "Adicionado aos aplicativos. Mantenha o AppImage no local atual."
 
-#: src/files/app_places.zig
-msgid "Added {value} items to Places"
-msgstr "{value} itens adicionados a Locais"
-
-#: src/files/app_places.zig
-msgid "Added {value} to Places"
-msgstr "{value} adicionado a Locais"
-
 #: src/files/app_opening.zig
 msgid "Adding to applications…"
 msgstr "Adicionando aos aplicativos…"
@@ -389,10 +381,6 @@ msgstr "Aplicando cores dos aplicativos…"
 #: src/printing/admin.zig
 msgid "Applying printer change; authorization may be required…"
 msgstr "Aplicando alteração da impressora; pode exigir autorização…"
-
-#: src/start_menu/menu_tree.zig
-msgid "Apps"
-msgstr "Aplicativos"
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Apps and web pages"
@@ -670,10 +658,6 @@ msgstr "Inferior, esquerda"
 msgid "Bottom right"
 msgstr "Inferior, direita"
 
-#: src/files/git.zig
-msgid "Branch name cannot be empty"
-msgstr "O nome do ramo não pode ficar vazio"
-
 #: src/control_center/sections/appearance_rows.zig
 msgid "Brief placeholder while apps start"
 msgstr "Indicador breve enquanto os aplicativos iniciam"
@@ -869,10 +853,6 @@ msgstr "Área de trabalho ampla e foco"
 #: src/control_center/search_index.zig
 msgid "Canvas pan speed"
 msgstr "Velocidade de deslocamento da área de trabalho ampla"
-
-#: src/control_center/sections/shortcuts.zig
-msgid "Classic and Canvas · RediWM preset"
-msgstr "Clássico e Área de trabalho ampla · Predefinição do RediWM"
 
 #: src/session/lock_view.zig
 msgid "Caps Lock is on"
@@ -1530,10 +1510,6 @@ msgstr "Algumas contas podem estar faltando."
 msgid "Automatic login may not show its real setting. Choosing a user rewrites the file."
 msgstr "O login automático pode não mostrar sua configuração real. Escolher um usuário reescreve o arquivo."
 
-#: src/files/properties.zig
-msgid "Could not read permissions"
-msgstr "Não foi possível ler as permissões"
-
 #: src/files/worker.zig
 msgid "Could not read recent files"
 msgstr "Não foi possível ler os arquivos recentes"
@@ -1733,10 +1709,6 @@ msgstr "Criar usuário"
 #: src/files/properties.zig
 msgid "Created"
 msgstr "Criado"
-
-#: src/files/app_dialogs.zig
-msgid "Created and switched to {name}"
-msgstr "Criado e alterado para {name}"
 
 #: src/images/app.zig
 msgid "Crop"
@@ -1963,10 +1935,6 @@ msgstr "Escurecer janelas inativas"
 #: src/control_center/sections/printers_details.zig
 msgid "Disable printer"
 msgstr "Desativar impressora"
-
-#: src/control_center/sections/shortcuts.zig
-msgid "Disable shortcut"
-msgstr "Desativar atalho"
 
 #: src/control_center/sections/services.zig
 msgid "Disabled"
@@ -2195,10 +2163,6 @@ msgstr "Tempo restante: {value}s"
 #: src/control_center/sections/appearance_rows.zig
 msgid "Edge glow"
 msgstr "Brilho das bordas"
-
-#: src/control_center/sections/shortcuts.zig
-msgid "Edit shortcut"
-msgstr "Editar atalho"
 
 #: src/images/app_edit.zig
 msgid "Edits undone."
@@ -2523,10 +2487,6 @@ msgstr "Ajustar página"
 #: src/pdf/app_paint.zig
 msgid "Fit width"
 msgstr "Ajustar largura"
-
-#: src/start_menu/menu_cards.zig
-msgid "Five applications already pinned"
-msgstr "Já existem cinco aplicativos fixados"
 
 #: src/control_center/search_index.zig
 msgid "Fixed desktop icons"
@@ -3544,10 +3504,6 @@ msgstr "Novo ramo"
 msgid "New File"
 msgstr "Novo arquivo"
 
-#: src/desktop/app_paint.zig
-msgid "New File — Enter creates"
-msgstr "Novo arquivo — Enter para criar"
-
 #: src/files/app_dialogs.zig
 msgid "New File.txt"
 msgstr "Novo arquivo.txt"
@@ -3555,10 +3511,6 @@ msgstr "Novo arquivo.txt"
 #: src/desktop/app_actions.zig
 msgid "New Folder"
 msgstr "Nova pasta"
-
-#: src/files/app_git_sidebar.zig
-msgid "New branch"
-msgstr "Novo ramo"
 
 #: src/control_center/sections/users.zig
 msgid "New password"
@@ -3835,10 +3787,6 @@ msgstr "Não suportado"
 #: src/control_center/sections/display.zig
 msgid "Not supported by this display"
 msgstr "Não compatível com esta tela"
-
-#: src/files/app_places.zig
-msgid "Nothing to add to Places"
-msgstr "Nada para adicionar a Locais"
 
 #: src/notifications/toast.zig
 msgid "Notification"
@@ -4128,10 +4076,6 @@ msgstr "Senha (em branco para usar a salva)"
 msgid "Password Required"
 msgstr "Senha necessária"
 
-#: src/files/archive.zig
-msgid "Password-protected archives are not supported yet"
-msgstr "Arquivos compactados protegidos por senha ainda não são suportados"
-
 #: src/desktop/app_actions.zig
 msgid "Paste"
 msgstr "Colar"
@@ -4179,10 +4123,6 @@ msgstr "Permissões atualizadas"
 #: src/files/app.zig
 msgid "Pictures"
 msgstr "Imagens"
-
-#: src/start_menu/menu_cards.zig
-msgid "Pin application"
-msgstr "Fixar aplicativo"
 
 #: src/start_menu/menu_cards.zig
 msgid "Pinned & Recent"
@@ -4452,10 +4392,6 @@ msgstr "Projetos"
 msgid "Properties"
 msgstr "Propriedades"
 
-#: src/desktop/app_paint.zig
-msgid "Properties — Escape closes"
-msgstr "Propriedades — Escape para fechar"
-
 #: src/control_center/sections/shortcuts.zig
 msgid "Put the computer to sleep."
 msgstr "Suspender o computador."
@@ -4511,10 +4447,6 @@ msgstr "Solicitação de renomeação concluída. Verifique as filas e opções 
 #: src/control_center/sections/printers_details.zig
 msgid "Queue: {name}"
 msgstr "Fila: {name}"
-
-#: src/start_menu/menu_cards.zig
-msgid "Quick Launch"
-msgstr "Início rápido"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Quit"
@@ -4655,10 +4587,6 @@ msgstr "Remover esta impressora"
 #: src/desktop/app_actions.zig
 msgid "Rename"
 msgstr "Renomear"
-
-#: src/desktop/app_paint.zig
-msgid "Rename — Enter saves, Escape cancels"
-msgstr "Renomear — Enter salva, Escape cancela"
 
 #: src/files/app_dialogs.zig
 msgid "Renamed successfully"
@@ -5146,10 +5074,6 @@ msgstr "Selecione uma fila existente ou adicione a impressora novamente."
 msgid "Select an installed USB backend from discovery, or enter a network address. This changes the connection for the selected queue."
 msgstr "Escolha uma conexão USB instalada entre as detectadas ou digite um endereço de rede. Isso altera a conexão da fila selecionada."
 
-#: src/files/app_dialogs.zig
-msgid "Select one item to view its properties"
-msgstr "Selecione um item para ver suas propriedades"
-
 #: src/files/open_with.zig
 msgid "Selected files"
 msgstr "Arquivos selecionados"
@@ -5499,10 +5423,6 @@ msgid "Sunday"
 msgstr "Domingo"
 
 #: src/control_center/sections/shortcuts.zig
-msgid "Super+Q opens Terminal; Super+M opens Power. Arrows focus; numbers switch workspaces."
-msgstr "Super+Q abre o terminal; Super+M abre Energia. As setas mudam o foco; os números mudam o espaço de trabalho."
-
-#: src/control_center/sections/shortcuts.zig
 msgid "Suspend"
 msgstr "Suspender"
 
@@ -5543,10 +5463,6 @@ msgid "Swap the focused tile up."
 msgstr "Trocar a janela em mosaico em foco para cima."
 
 #: src/control_center/sections/shortcuts.zig
-msgid "Switch between the last stacking and tiled modes."
-msgstr "Alternar entre os últimos modos de sobreposição e de mosaico usados."
-
-#: src/control_center/sections/shortcuts.zig
 msgid "Switch to the next power profile."
 msgstr "Alternar para o próximo perfil de energia."
 
@@ -5565,14 +5481,6 @@ msgstr "Alternar para o espaço de trabalho {n}."
 #: src/control_center/sections/shortcuts.zig
 msgid "Switch workspace."
 msgstr "Alternar espaço de trabalho."
-
-#: src/files/app_dialogs.zig
-msgid "Switched branch"
-msgstr "Ramo alterado"
-
-#: src/files/app_dialogs.zig
-msgid "Switched to {name}"
-msgstr "Alterado para {name}"
 
 #: src/files/properties.zig
 msgid "Symbolic link"
@@ -6014,10 +5922,6 @@ msgstr "Esta impressora pertence a uma classe CUPS. Gerencie sua participação 
 msgid "This range has no selectable queue setting in the current driver."
 msgstr "Este intervalo não tem uma configuração de fila selecionável no driver atual."
 
-#: src/files/git.zig
-msgid "This repository runs its own programs; switch branches in a terminal"
-msgstr "Este repositório executa seus próprios programas; troque de ramo em um terminal"
-
 #: src/network/manager.zig
 msgid "This security type needs a network configuration tool."
 msgstr "Este tipo de segurança precisa de uma ferramenta de configuração de rede."
@@ -6049,10 +5953,6 @@ msgstr "Ajustar acima"
 #: src/control_center/sections/desktop.zig
 msgid "Tiling"
 msgstr "Mosaico"
-
-#: src/control_center/sections/shortcuts.zig
-msgid "Tiling and Scrolling · Hyprland-style preset"
-msgstr "Mosaico e rolagem · Predefinição no estilo do Hyprland"
 
 #: src/control_center/sections/region.zig
 msgid "Time"
@@ -6202,14 +6102,6 @@ msgstr "Frente e verso, borda curta"
 msgid "Type"
 msgstr "Tipo"
 
-#: src/desktop/app_paint.zig
-msgid "Type to search applications — Enter chooses"
-msgstr "Digite para buscar aplicativos — Enter escolhe"
-
-#: src/start_menu/menu_tree.zig
-msgid "Type to search…"
-msgstr "Digite para buscar…"
-
 #: src/files/app_menu.zig
 msgid "Type: A to Z"
 msgstr "Tipo: de A a Z"
@@ -6281,14 +6173,6 @@ msgstr "Não gerenciado"
 #: src/files/app_model.zig
 msgid "Unpin"
 msgstr "Desafixar"
-
-#: src/start_menu/menu_cards.zig
-msgid "Unpin an application first (five pins maximum)."
-msgstr "Desafixe um aplicativo primeiro (máximo de cinco)."
-
-#: src/start_menu/menu_cards.zig
-msgid "Unpin application"
-msgstr "Desafixar aplicativo"
 
 #: src/taskbar/window_menu.zig
 msgid "Unpin from dock"
@@ -7215,10 +7099,6 @@ msgid "{count}{more} item"
 msgid_plural "{count}{more} items"
 msgstr[0] "{count}{more} item"
 msgstr[1] "{count}{more} itens"
-
-#: src/desktop/app_paint.zig
-msgid "{kind} · {bytes} bytes"
-msgstr "{kind} · {bytes} bytes"
 
 #: src/delete_dialog.zig
 msgid "{kind} · {size} {unit}"
