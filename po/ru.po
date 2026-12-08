@@ -224,14 +224,6 @@ msgstr "Добавлено в «Места»"
 msgid "Added to applications. Keep the AppImage in its current location."
 msgstr "Добавлено в приложения. Оставьте AppImage в текущем расположении."
 
-#: src/files/app_places.zig
-msgid "Added {value} items to Places"
-msgstr "В «Места» добавлено объектов: {value}"
-
-#: src/files/app_places.zig
-msgid "Added {value} to Places"
-msgstr "{value} добавлено в «Места»"
-
 #: src/files/app_opening.zig
 msgid "Adding to applications…"
 msgstr "Добавление в приложения…"
