@@ -4706,3 +4706,41 @@ test "conflict registration allocation failure leaves no partial receipt" {
     }
     try std.testing.expect(failures >= 4);
 }
+
+
+test "standing intent changes only after accepted individual conflict resolution" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var manager = Manager.init(failing.allocator());
+    defer manager.deinit();
+    const job_id = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job_id, "file", .regular_file, .{}, null);
+    _ = try manager.addEntryOperation(job_id, root, .copy_file);
+    try manager.queueJob(job_id);
+    const token = manager.dispatchNext().?;
+    const id = try manager.registerConflict(token, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+    const job = manager.findJob(job_id).?;
+    try std.testing.expectError(error.MergeRequiresDirectoryConflict, manager.acceptStandingConflict(id, .merge, null));
+    try std.testing.expectError(error.InvalidConflictDestinationPath, manager.acceptStandingConflict(id, .rename, "/other/file"));
+    failing.fail_index = failing.alloc_index;
+    try std.testing.expectError(error.OutOfMemory, manager.acceptStandingConflict(id, .rename, "/destination/new"));
+    failing.fail_index = std.math.maxInt(usize);
+    try std.testing.expectEqual(@as(u64, 0), job.standing_revision);
+    try std.testing.expect(job.standing_folders == null and job.standing_others == null);
+    try std.testing.expectEqual(id, manager.nextConflict().?.id);
+    try manager.acceptStandingConflict(id, .rename, "/destination/new");
+    try std.testing.expectEqual(@as(u64, 1), job.standing_revision);
+    const decision = job.standing_others.?;
+    try std.testing.expectEqual(StandingAction.rename, decision.action);
+    try std.testing.expectEqual(id, decision.origin_conflict_id);
+    try std.testing.expectEqual(decision, job.standing_folders.?);
+    try std.testing.expectError(error.ConflictNotAtQueueHead, manager.acceptStandingConflict(id, .skip, null));
+    try std.testing.expectEqual(decision, job.standing_others.?);
+    try std.testing.expectEqual(@as(u64, 1), job.standing_revision);
+    const retry = manager.dispatchNext().?;
+    try std.testing.expect(!manager.operationDetails(retry).?.replace_existing_file);
+    try std.testing.expect(manager.completeWork(retry, .completed));
+    const other_id = try manager.createJob(null);
+    const other = manager.findJob(other_id).?;
+    try std.testing.expect(other.standing_folders == null and other.standing_others == null);
+    try std.testing.expectEqual(@as(u64, 0), other.standing_revision);
+}
