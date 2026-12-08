@@ -224,14 +224,6 @@ msgstr "Zu Orten hinzugefügt"
 msgid "Added to applications. Keep the AppImage in its current location."
 msgstr "Zu Anwendungen hinzugefügt. Lass das AppImage an seinem aktuellen Speicherort."
 
-#: src/files/app_places.zig
-msgid "Added {value} items to Places"
-msgstr "{value} Objekte zu Orten hinzugefügt"
-
-#: src/files/app_places.zig
-msgid "Added {value} to Places"
-msgstr "{value} zu Orten hinzugefügt"
-
 #: src/files/app_opening.zig
 msgid "Adding to applications…"
 msgstr "Wird zu Anwendungen hinzugefügt…"
