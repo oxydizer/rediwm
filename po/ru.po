@@ -385,9 +385,7 @@ msgstr "Применение цветов приложений…"
 msgid "Applying printer change; authorization may be required…"
 msgstr "Применение изменения принтера; может потребоваться авторизация…"
 
-#: src/start_menu/menu_tree.zig
-msgid "Apps"
-msgstr "Приложения"
+
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Apps and web pages"
@@ -665,9 +663,7 @@ msgstr "Внизу слева"
 msgid "Bottom right"
 msgstr "Внизу справа"
 
-#: src/files/git.zig
-msgid "Branch name cannot be empty"
-msgstr "Имя ветки не может быть пустым"
+
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Brief placeholder while apps start"
@@ -865,9 +861,7 @@ msgstr "Холст и фокус"
 msgid "Canvas pan speed"
 msgstr "Скорость перемещения по холсту"
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Classic and Canvas · RediWM preset"
-msgstr "Классический режим и холст · Предустановка RediWM"
+
 
 #: src/session/lock_view.zig
 msgid "Caps Lock is on"
@@ -1526,9 +1520,7 @@ msgstr "Некоторые учётные записи могут отсутст
 msgid "Automatic login may not show its real setting. Choosing a user rewrites the file."
 msgstr "Автоматический вход может показывать не ту настройку, что действует на самом деле. Выбор пользователя перезапишет файл."
 
-#: src/files/properties.zig
-msgid "Could not read permissions"
-msgstr "Не удалось прочитать права доступа"
+
 
 #: src/files/worker.zig
 msgid "Could not read recent files"
@@ -1730,9 +1722,7 @@ msgstr "Создать пользователя"
 msgid "Created"
 msgstr "Создано"
 
-#: src/files/app_dialogs.zig
-msgid "Created and switched to {name}"
-msgstr "Создана и выбрана ветка {name}"
+
 
 #: src/images/app.zig
 msgid "Crop"
@@ -1961,9 +1951,7 @@ msgstr "Затемнять неактивные окна"
 msgid "Disable printer"
 msgstr "Отключить принтер"
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Disable shortcut"
-msgstr "Отключить сочетание"
+
 
 #: src/control_center/sections/services.zig
 msgid "Disabled"
@@ -2193,9 +2181,7 @@ msgstr "Осталось: {value} с"
 msgid "Edge glow"
 msgstr "Свечение края"
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Edit shortcut"
-msgstr "Изменить сочетание"
+
 
 #: src/images/app_edit.zig
 msgid "Edits undone."
@@ -2521,9 +2507,7 @@ msgstr "Вписать страницу"
 msgid "Fit width"
 msgstr "По ширине"
 
-#: src/start_menu/menu_cards.zig
-msgid "Five applications already pinned"
-msgstr "Уже закреплено пять приложений"
+
 
 #: src/control_center/search_index.zig
 msgid "Fixed desktop icons"
@@ -3541,9 +3525,7 @@ msgstr "Новая ветка"
 msgid "New File"
 msgstr "Новый файл"
 
-#: src/desktop/app_paint.zig
-msgid "New File — Enter creates"
-msgstr "Новый файл — Enter: создать"
+
 
 #: src/files/app_dialogs.zig
 msgid "New File.txt"
@@ -3553,9 +3535,7 @@ msgstr "Новый файл.txt"
 msgid "New Folder"
 msgstr "Новая папка"
 
-#: src/files/app_git_sidebar.zig
-msgid "New branch"
-msgstr "Новая ветка"
+
 
 #: src/control_center/sections/users.zig
 msgid "New password"
@@ -3833,9 +3813,7 @@ msgstr "Не поддерживается"
 msgid "Not supported by this display"
 msgstr "Не поддерживается этим дисплеем"
 
-#: src/files/app_places.zig
-msgid "Nothing to add to Places"
-msgstr "Нет объектов для добавления в «Места»"
+
 
 #: src/notifications/toast.zig
 msgid "Notification"
@@ -4125,9 +4103,7 @@ msgstr "Пароль (оставьте пустым для использова�
 msgid "Password Required"
 msgstr "Требуется пароль"
 
-#: src/files/archive.zig
-msgid "Password-protected archives are not supported yet"
-msgstr "Архивы, защищённые паролем, пока не поддерживаются"
+
 
 #: src/desktop/app_actions.zig
 msgid "Paste"
@@ -4177,9 +4153,7 @@ msgstr "Права доступа обновлены"
 msgid "Pictures"
 msgstr "Изображения"
 
-#: src/start_menu/menu_cards.zig
-msgid "Pin application"
-msgstr "Закрепить приложение"
+
 
 #: src/start_menu/menu_cards.zig
 msgid "Pinned & Recent"
@@ -4449,9 +4423,7 @@ msgstr "Проекты"
 msgid "Properties"
 msgstr "Свойства"
 
-#: src/desktop/app_paint.zig
-msgid "Properties — Escape closes"
-msgstr "Свойства — Escape: закрыть"
+
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Put the computer to sleep."
@@ -4509,9 +4481,7 @@ msgstr "Запрос переименования завершён. Провер
 msgid "Queue: {name}"
 msgstr "Очередь: {name}"
 
-#: src/start_menu/menu_cards.zig
-msgid "Quick Launch"
-msgstr "Быстрый запуск"
+
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Quit"
@@ -4653,9 +4623,7 @@ msgstr "Удалить этот принтер"
 msgid "Rename"
 msgstr "Переименовать"
 
-#: src/desktop/app_paint.zig
-msgid "Rename — Enter saves, Escape cancels"
-msgstr "Переименовать — Enter: сохранить, Escape: отмена"
+
 
 #: src/files/app_dialogs.zig
 msgid "Renamed successfully"
@@ -5144,9 +5112,7 @@ msgstr "Выберите существующую очередь или доба
 msgid "Select an installed USB backend from discovery, or enter a network address. This changes the connection for the selected queue."
 msgstr "Выберите установленный модуль USB из найденных устройств или введите сетевой адрес. Это изменит подключение выбранной очереди."
 
-#: src/files/app_dialogs.zig
-msgid "Select one item to view its properties"
-msgstr "Выберите один объект для просмотра свойств"
+
 
 #: src/files/open_with.zig
 msgid "Selected files"
@@ -5496,9 +5462,7 @@ msgstr "Рекомендуемое поддерживаемое разрешен
 msgid "Sunday"
 msgstr "Воскресенье"
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Super+Q opens Terminal; Super+M opens Power. Arrows focus; numbers switch workspaces."
-msgstr "Super+Q: терминал; Super+M: питание. Стрелки: выбор окна; цифры: рабочие пространства."
+
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Suspend"
@@ -5540,9 +5504,7 @@ msgstr "Поменять активное окно местами с окном 
 msgid "Swap the focused tile up."
 msgstr "Поменять активное окно местами с окном сверху."
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Switch between the last stacking and tiled modes."
-msgstr "Переключаться между последними использованными режимами перекрытия и мозаики."
+
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Switch to the next power profile."
@@ -5564,13 +5526,9 @@ msgstr "Перейти в рабочее пространство {n}."
 msgid "Switch workspace."
 msgstr "Переключить рабочее пространство."
 
-#: src/files/app_dialogs.zig
-msgid "Switched branch"
-msgstr "Ветка переключена"
 
-#: src/files/app_dialogs.zig
-msgid "Switched to {name}"
-msgstr "Выбрана ветка {name}"
+
+
 
 #: src/files/properties.zig
 msgid "Symbolic link"
@@ -6012,9 +5970,7 @@ msgstr "Этот принтер входит в класс CUPS. Изменит�
 msgid "This range has no selectable queue setting in the current driver."
 msgstr "Для этого диапазона текущий драйвер не предоставляет выбираемого параметра очереди."
 
-#: src/files/git.zig
-msgid "This repository runs its own programs; switch branches in a terminal"
-msgstr "Этот репозиторий запускает собственные программы; переключайте ветки в терминале"
+
 
 #: src/network/manager.zig
 msgid "This security type needs a network configuration tool."
@@ -6048,9 +6004,7 @@ msgstr "Закрепить вверху"
 msgid "Tiling"
 msgstr "Размещение окон"
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Tiling and Scrolling · Hyprland-style preset"
-msgstr "Размещение окон и прокрутка · Предустановка в стиле Hyprland"
+
 
 #: src/control_center/sections/region.zig
 msgid "Time"
@@ -6200,13 +6154,9 @@ msgstr "Двусторонняя, по короткому краю"
 msgid "Type"
 msgstr "Тип"
 
-#: src/desktop/app_paint.zig
-msgid "Type to search applications — Enter chooses"
-msgstr "Введите текст для поиска приложений — Enter: выбрать"
 
-#: src/start_menu/menu_tree.zig
-msgid "Type to search…"
-msgstr "Введите текст для поиска…"
+
+
 
 #: src/files/app_menu.zig
 msgid "Type: A to Z"
@@ -6280,13 +6230,9 @@ msgstr "Не управляется"
 msgid "Unpin"
 msgstr "Открепить"
 
-#: src/start_menu/menu_cards.zig
-msgid "Unpin an application first (five pins maximum)."
-msgstr "Сначала открепите приложение (не более пяти закреплений)."
 
-#: src/start_menu/menu_cards.zig
-msgid "Unpin application"
-msgstr "Открепить приложение"
+
+
 
 #: src/taskbar/window_menu.zig
 msgid "Unpin from dock"
@@ -7219,9 +7165,7 @@ msgstr[0] "{count}{more} объект"
 msgstr[1] "{count}{more} объекта"
 msgstr[2] "{count}{more} объектов"
 
-#: src/desktop/app_paint.zig
-msgid "{kind} · {bytes} bytes"
-msgstr "{kind} · {bytes} байт"
+
 
 #: src/delete_dialog.zig
 msgid "{kind} · {size} {unit}"
