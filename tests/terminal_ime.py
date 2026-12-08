@@ -170,6 +170,8 @@ def _check(ipc, tmp, work, launch, windows, method):
     wait_for(lambda: read("ime-tab-pid.txt"), "the new tab's shell did not start")
     ipc.type_text("printf %s ")
     settled()
+    # A reply to the previous method state must not reach the new shell.
+    method.send("stale")
     method.send("commit-text 标签")
     activations = method.count("activate")
     run(" > ime-tab.txt; exit")

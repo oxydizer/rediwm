@@ -24,6 +24,7 @@ pub const Prompt = struct {
         app.cancelDrag();
         @import("menus.zig").dismiss(app);
         app.repeat_tab = null;
+        app.invalidateComposition();
         self.target = target;
         self.buttons = .{
             self.actionButton(.cancel, tr("Cancel")),
