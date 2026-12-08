@@ -203,7 +203,9 @@ pub const Popup = struct {
             audio.defaultDevice(self.snapshot.outputs()) != audio.defaultDevice(next.outputs()) or
             audio.defaultDevice(self.snapshot.inputs()) != audio.defaultDevice(next.inputs());
         if (rebuild_tree and self.inputActive()) return;
-        if (rebuild_tree) self.rebuild(&next) else {
+        // The first audio snapshot can have the same topology as the empty
+        // initial snapshot. No widget fields exist until the first rebuild.
+        if (rebuild_tree or self.tree.root.children.len == 0) self.rebuild(&next) else {
             self.snapshot = next;
             self.tree.sync(self);
         }
