@@ -191,19 +191,36 @@ pub fn filenameRect(self: *const App) Rect {
 }
 
 pub fn placeCaret(self: *App, extend: bool) void {
+    const hit = filenameHit(self) orelse return;
+    self.filename.move(hit.caret, extend);
+}
+
+pub fn pressFilename(self: *App) void {
+    const hit = filenameHit(self) orelse return;
+    const count = self.filename.clickCount(@import("platform").clock.monotonicMs(), self.px, self.py, self.shift);
+    const decision = @import("ui").text_selection.decide(self.filename.text.items, .filename, count, hit.caret, hit.character, self.shift);
+    self.filename.applySelection(decision);
+    self.filename_drag = decision.startsDrag();
+}
+
+const FilenameHit = struct { caret: usize, character: usize };
+
+fn filenameHit(self: *App) ?FilenameHit {
     const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1);
     defer c.cairo_surface_destroy(surface);
-    const cr = c.cairo_create(surface) orelse return;
+    const cr = c.cairo_create(surface) orelse return null;
     defer c.cairo_destroy(cr);
     const target = self.px - self.filenameText().x + self.filename.scroll;
     const bytes = self.filename.text.items;
     var pos: usize = 0;
     while (pos < bytes.len) {
         const next = Editor.next(bytes, pos);
-        if (target < (measureText(cr, bytes[0..pos], shell_ui.textSize(), false) + measureText(cr, bytes[0..next], shell_ui.textSize(), false)) / 2) break;
+        const left = measureText(cr, bytes[0..pos], shell_ui.textSize(), false);
+        const right = measureText(cr, bytes[0..next], shell_ui.textSize(), false);
+        if (target < right) return .{ .caret = if (target < (left + right) / 2) pos else next, .character = pos };
         pos = next;
     }
-    self.filename.move(pos, extend);
+    return .{ .caret = pos, .character = pos };
 }
 
 /// Where the filename's text runs inside its field.
