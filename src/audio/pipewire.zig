@@ -261,14 +261,10 @@ pub const AudioManager = struct {
         // Before the lock is next released: a failure from now on must not
         // schedule (or run) a reconnect.
         self.shutting_down = true;
-        // A mute still fading out happens now: the fade dies with the filter.
-        if (self.mute_timer != null) {
-            self.cancelSinkMute();
-            if (pa.pa_context_set_sink_mute_by_index(self.context, self.pending_mute_sink, 1, signalDone, self)) |operation| {
-                while (pa.pa_operation_get_state(operation) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
-                pa.pa_operation_unref(operation);
-            }
-        }
+        // A pending fade belongs to its original sink incarnation. Shutdown
+        // cannot revalidate it, so discard the intent rather than mutating a
+        // potentially replaced index or waiting for the server indefinitely.
+        if (self.mute_timer != null) self.cancelSinkMute();
         // PA callbacks use the filter; drop it before freeing it.
         const bass = self.bass;
         self.bass = null;
@@ -771,11 +767,6 @@ fn muteTimerCallback(api: ?*pa.pa_mainloop_api, event: ?*pa.pa_time_event, time_
     if (pa.pa_context_set_sink_mute_by_index(self.context, self.pending_mute_sink, 1, null, null)) |operation| {
         pa.pa_operation_unref(operation);
     }
-}
-
-fn signalDone(_: ?*pa.pa_context, _: c_int, userdata: ?*anyopaque) callconv(.c) void {
-    const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
-    pa.pa_threaded_mainloop_signal(self.mainloop, 0);
 }
 
 fn actionSink(_: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol: c_int, userdata: ?*anyopaque) callconv(.c) void {
