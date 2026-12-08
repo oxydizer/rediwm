@@ -204,6 +204,11 @@ pub const App = struct {
     recursive_query: ?[]u8 = null,
     recursive_root: ?[]u8 = null,
     recursive_generation: u64 = 0,
+    /// Process mutation report seen by this window, and its bounded
+    /// validation cursor. A new search generation has its own baseline.
+    mutation_reconcile_revision: u64 = 0,
+    mutation_reconcile_generation: u64 = 0,
+    mutation_reconcile_cursor: usize = 0,
     recursive_search_active: bool = false,
     recursive_search_running: bool = false,
     recursive_search_dirty: bool = false,

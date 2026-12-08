@@ -11,6 +11,7 @@ const io_coordinator_mod = @import("io_coordinator.zig");
 const io_endpoint = @import("io_endpoint.zig");
 const io_torrent_bridge = @import("io_torrent_bridge.zig");
 const search_engine_mod = @import("search_engine.zig");
+const mutation_delivery_mod = @import("mutation_search_delivery.zig");
 const key_repeat = @import("ui").key_repeat;
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
@@ -312,17 +313,14 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     var coordinator_ready = false;
     errdefer if (!coordinator_ready) service.deinit();
 
-    // Process-owned coverage outlives accepted worker operations and every
-    // window. Consumers will register against this same hub.
-    var mutation_hub: @import("mutation_hub.zig").Hub = undefined;
-    try mutation_hub.init();
-    defer {
-        mutation_hub.close();
-        mutation_hub.deinit();
-    }
+    // The process owns the hub and the retained search notification stream.
+    // Both outlive the coordinator and every window.
+    var mutation_delivery: mutation_delivery_mod.Delivery = undefined;
+    try mutation_delivery.init();
+    defer mutation_delivery.deinit();
 
     var coordinator: io_coordinator_mod.Coordinator = undefined;
-    try coordinator.initWithMutationHub(a, init.io, &service, &mutation_hub);
+    try coordinator.initWithMutationHub(a, init.io, &service, &mutation_delivery.hub);
     coordinator_ready = true;
     defer {
         coordinator.deinit();
@@ -434,6 +432,18 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     // from the window before it goes.
     var chooser_window: ?*Client = null;
     outer: while (true) {
+        // The callback only retains an epoch; no search state is touched
+        // until the main thread schedules bounded validation per window.
+        mutation_delivery.dispatch() catch |err|
+            std.log.err("Files mutation delivery failed: {s}", .{@errorName(err)});
+        var reconciliation_pending = false;
+        for (windows.items) |window| {
+            if (!window.finished() and @import("app_search.zig").reconcileMutations(
+                &window.app,
+                mutation_delivery.revision,
+            )) reconciliation_pending = true;
+        }
+
         var index: usize = 0;
         var ended = false;
         while (index < windows.items.len) {
@@ -546,6 +556,8 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
             break;
         }
         if (opened) continue;
+
+        if (reconciliation_pending) continue;
 
         try pollWindows(
             display,

@@ -489,6 +489,52 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
     }
 }
 
+/// Schedule validation after process-owned mutation delivery. This cursor
+/// belongs to the window, not the producer or the shared search engine. Do
+/// not treat a deletion report as confirmed removal.
+pub fn reconcileMutations(self: *App, revision: u64) bool {
+    if (!self.recursive_search_active) {
+        self.mutation_reconcile_revision = revision;
+        self.mutation_reconcile_generation = 0;
+        self.mutation_reconcile_cursor = 0;
+        return false;
+    }
+
+    if (self.mutation_reconcile_generation != self.recursive_generation) {
+        self.mutation_reconcile_generation = self.recursive_generation;
+        if (self.mutation_reconcile_revision == revision) {
+            // The session began after the last retained notification.
+            self.mutation_reconcile_cursor = self.recursive_results.items.len;
+            return false;
+        }
+    }
+    if (self.mutation_reconcile_revision != revision) {
+        self.mutation_reconcile_revision = revision;
+        self.mutation_reconcile_cursor = 0;
+    }
+    if (revision == 0) {
+        self.mutation_reconcile_cursor = self.recursive_results.items.len;
+        return false;
+    }
+
+    const per_turn = 8;
+    var submitted: usize = 0;
+    while (self.mutation_reconcile_cursor < self.recursive_results.items.len and submitted < per_turn) {
+        const item = self.recursive_results.items[self.mutation_reconcile_cursor];
+        validateRecursiveResult(self, item.path) catch |err| {
+            if (err == error.ValidationQueueFull) return false;
+            // Do not silently declare reconciliation complete when the
+            // source observation cannot be validated.
+            self.recursive_search_failed = true;
+            self.mutation_reconcile_cursor += 1;
+            continue;
+        };
+        self.mutation_reconcile_cursor += 1;
+        submitted += 1;
+    }
+    return self.mutation_reconcile_cursor < self.recursive_results.items.len;
+}
+
 /// Queue bounded asynchronous validation for one indexed result.
 /// This performs no filesystem I/O and is intended for uncertain mutation scopes.
 pub fn validateRecursiveResult(self: *App, path: []const u8) !void {
