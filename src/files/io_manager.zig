@@ -14,6 +14,14 @@ pub const OperationId = u64;
 pub const WindowId = u64;
 pub const ConflictId = u64;
 
+/// Accepted interactive intent, not a filesystem effect grant.
+pub const StandingAction = enum { skip, merge, rename };
+pub const StandingDecision = struct {
+    action: StandingAction,
+    revision: u64,
+    origin_conflict_id: ConflictId,
+};
+
 pub const ConflictView = struct {
     id: ConflictId,
     job_id: JobId,
@@ -493,6 +501,9 @@ const Job = struct {
     archive_publication_failed: bool = false,
     pause_requested: bool = false,
     cancel_requested: bool = false,
+    standing_revision: u64 = 0,
+    standing_folders: ?StandingDecision = null,
+    standing_others: ?StandingDecision = null,
     destination_directory: ?[]u8 = null,
     destination_device_id: ?u64 = null,
     discovery_schedule: std.AutoHashMapUnmanaged(io_tree.EntryId, DiscoverySchedule) = .empty,
@@ -3196,6 +3207,43 @@ pub const Manager = struct {
 
     /// Skips the FIFO head and its dependent subtree. Any descendant
     /// conflicts made obsolete by dependency propagation are also removed.
+    /// Accept the individual answer before recording interactive standing intent.
+    /// No automatic consumption is enabled by this interface.
+    pub fn acceptStandingConflict(
+        self: *Manager,
+        conflict_id: ConflictId,
+        action: StandingAction,
+        destination_path: ?[]const u8,
+    ) !void {
+        const conflict = self.conflictHead(conflict_id) orelse return error.ConflictNotAtQueueHead;
+        const job = self.findJob(conflict.job_id) orelse return error.UnknownJob;
+        if (job.cancel_requested or job.state.isTerminal()) return error.InvalidJobState;
+        if ((action == .rename) != (destination_path != null)) return error.InvalidConflictDestinationPath;
+        const folders = conflict.source_kind == .directory and conflict.destination_kind == .directory;
+        if (action == .merge and !folders) return error.MergeRequiresDirectoryConflict;
+        if (job.standing_revision == std.math.maxInt(u64)) return error.StandingRevisionExhausted;
+        const decision: StandingDecision = .{
+            .action = action,
+            .revision = job.standing_revision + 1,
+            .origin_conflict_id = conflict_id,
+        };
+        switch (action) {
+            .skip => try self.skipConflict(conflict_id),
+            .merge => try self.mergeConflict(conflict_id),
+            .rename => try self.renameConflict(conflict_id, destination_path.?),
+        }
+        // The conflict has been consumed. Do not access its storage again.
+        if (job.cancel_requested or job.state.isTerminal()) return;
+        job.standing_revision = decision.revision;
+        if (folders) {
+            job.standing_folders = decision;
+            if (action != .merge and job.standing_others == null) job.standing_others = decision;
+        } else {
+            job.standing_others = decision;
+            if (job.standing_folders == null) job.standing_folders = decision;
+        }
+    }
+
     pub fn skipConflict(self: *Manager, conflict_id: ConflictId) !void {
         const conflict = self.conflictHead(conflict_id) orelse
             return error.ConflictNotAtQueueHead;
