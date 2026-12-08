@@ -185,8 +185,9 @@ fn pressInTextWithMods(self: *Dispatcher, widget: *Widget, x: f32, y: f32, mods:
     // the caret at the end is what clicking an unpainted field should do
     // anyway, and the next frame fills the metrics in.
     const offset = self.caret.offsetAt(value, x) orelse value.len;
-    // Stage 3.4 supplies a separate character hit for filename modes.
-    const decision = text_selection.decide(value, widget.kind.text_input.selection_mode, count, offset, offset, mods.shift);
+    const mode = widget.kind.text_input.selection_mode;
+    const hit = if (mode == .filename and count == 2) self.caret.characterAt(value, x) orelse offset else offset;
+    const decision = text_selection.decide(value, mode, count, offset, hit, mods.shift);
     text_input_widget.applySelection(widget, decision);
     self.text_drag = if (decision.startsDrag()) widget else null;
 }
