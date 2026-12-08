@@ -26,6 +26,13 @@ ext-session-lock) are in the root `AGENTS.md`.
   bounded regular files with matching ownership and no symlinks. Never load
   a user's config or discover packs in the greeter. Account changes reset
   the palette and wallpaper before loading the next snapshot.
+* The snapshot's `hdr` file (`saveHdr`, rewritten on startup and on any
+  `[[outputs]] hdr`/`sdr_white` change) lists the session's HDR connectors.
+  In the greeter, `Server.greeter_hdr` points into the shown account's
+  snapshot and decides over `greeter.toml` (`output/hdr.zig` `setting`), so
+  login keeps the signal. No file (an older session) or a bad one means
+  null: fall back to `greeter.toml`. Clear the pointer before freeing the
+  snapshot.
 
 * **Idle inhibitors** come from two places: idle-inhibit-v1 surfaces count
   only while visible (re-checked on map, move, minimize, camera and output

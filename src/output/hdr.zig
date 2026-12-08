@@ -36,14 +36,29 @@ fn fourcc(code: *const [4]u8) u32 {
 const format_sdr = fourcc("XR24"); // DRM_FORMAT_XRGB8888, wlroots' default
 const formats_10bit = [_]u32{ fourcc("XR30"), fourcc("XB30") }; // XRGB2101010, XBGR2101010
 
-/// The configured mode for this output; HDR is opt-in.
+const Setting = struct { mode: Mode = .off, sdr_white: f32 = output_config.sdr_white_default };
+
+/// HDR is opt-in. The greeter follows the shown account's desktop session
+/// when its login snapshot says (`login_appearance.saveHdr`), so the session
+/// starts on the signal the greeter already sends; otherwise its own config.
+fn setting(output: *Output) Setting {
+    if (output.server.greeter_hdr) |outputs| {
+        const name = std.mem.span(output.wlr_output.name);
+        for (outputs) |entry| if (std.mem.eql(u8, entry.name, name)) return .{ .mode = .on, .sdr_white = entry.sdr_white };
+        return .{};
+    }
+    const config = Output.configured(output.server, output.wlr_output) orelse return .{};
+    return .{ .mode = config.hdr, .sdr_white = config.sdr_white };
+}
+
+/// The configured mode for this output.
 pub fn mode(output: *Output) Mode {
-    return if (Output.configured(output.server, output.wlr_output)) |config| config.hdr else .off;
+    return setting(output).mode;
 }
 
 /// The configured SDR white level in nits.
 pub fn sdrWhite(output: *Output) f32 {
-    return if (Output.configured(output.server, output.wlr_output)) |config| config.sdr_white else output_config.sdr_white_default;
+    return setting(output).sdr_white;
 }
 
 /// The white level the signal uses: the setting, capped at the peak the
@@ -82,9 +97,9 @@ pub fn refused(output: *Output) bool {
 /// The output pass should blend this output in linear light: HDR is on, and
 /// the output either can take HDR10 or is headless or nested, where the linear
 /// pass, encoded back to sRGB, is how phase 2 is checked without a test hook.
-/// A DRM display that cannot take HDR stays as it was. Never the greeter.
+/// A DRM display that cannot take HDR stays as it was.
 pub fn linearWanted(output: *Output) bool {
-    if (output.server.greeter_mode or mode(output) != .on) return false;
+    if (mode(output) != .on) return false;
     return !output.wlr_output.isDrm() or supported(output);
 }
 

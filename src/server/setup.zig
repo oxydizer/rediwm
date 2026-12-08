@@ -168,6 +168,7 @@ fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
     if (!greeter and session != null) server.login_appearance_dir = @import("../session/login_appearance.zig").writableDirectory(@import("../main.zig").gpa);
     errdefer if (server.login_appearance_dir) |dir| @import("../main.zig").gpa.free(dir);
     server.saveLoginTheme();
+    server.saveLoginHdr();
 
     if (!greeter) {
         const app_theme = @import("config").app_theme;

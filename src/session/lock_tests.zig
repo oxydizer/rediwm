@@ -531,6 +531,7 @@ test "greeter appearance follows account selection and resets missing or broken 
     defer lock.clearAccountAppearance();
     var pixels = [_]u32{0xff123456};
     try login_appearance.saveWallpaper(a, path, .{ .width = 1, .height = 1, .pixels = &pixels, .has_alpha = false });
+    try login_appearance.saveHdr(a, path, &.{.{ .name = "DP-1", .hdr = .on, .sdr_white = 250 }});
     for (@import("ui").theme_presets.bundled) |preset| {
         var arena = std.heap.ArenaAllocator.init(a);
         defer arena.deinit();
@@ -542,10 +543,12 @@ test "greeter appearance follows account selection and resets missing or broken 
         for (tokens.lock_bg, ui.theme.global.lock_bg) |want, got| try std.testing.expectApproxEqAbs(want, got, 1.0 / 255.0);
         for (tokens.lock_fg, ui.theme.global.lock_fg) |want, got| try std.testing.expectApproxEqAbs(want, got, 1.0 / 255.0);
         try std.testing.expectEqualSlices(u32, &pixels, lock.greeter_wallpaper.?.pixels);
+        try std.testing.expectEqualStrings("DP-1", server.greeter_hdr.?[0].name);
         greeter.user = 1;
         lock.applyAccountAppearance(greeter.selectedUser().?.uid);
         try std.testing.expectEqual(lock.greeter_default_theme.lock_bg, ui.theme.global.lock_bg);
         try std.testing.expect(lock.greeter_wallpaper == null and lock.greeter_appearance == null);
+        try std.testing.expect(server.greeter_hdr == null);
     }
     const file = try std.fs.path.join(a, &.{ path, "theme.toml" });
     defer a.free(file);
