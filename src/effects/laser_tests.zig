@@ -115,6 +115,9 @@ test "filaments move along the far edge into their nearest corner" {
     }
 }
 
+const usable: laser.Rect = .{ .x = 0, .y = 0, .w = 1920, .h = 1026 };
+const bounds: laser.Rect = .{ .x = 0, .y = 0, .w = 1920, .h = 1080 };
+
 test "preview presets fit the source aspect in their box" {
     const r = laser.previewRect(.balanced, 1600, 1000, trigger, .bottom, usable, bounds).?;
     try expectApprox(@as(f32, 0.225 * 1920), r.w, 0.5);
