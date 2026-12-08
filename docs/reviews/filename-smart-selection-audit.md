@@ -95,3 +95,13 @@ At `cb2ec7cd39ef1332701e4aae05ddf23563e46e99`, owner ran `git pull --ff-only`, `
 ## Stage 5 inventory follow-up
 
 Recursive Git tree at `61ffd4aa` returned 2560 entries, not truncated. Session and Video chooser launch Files with `--chooser-stdin`; no separate selection adapter is needed. `src/screenshot/save.zig` is a PNG writing backend, not an editable field. `src/files/selection_name.zig` builds common-prefix naming suggestions, not pointer selections; retain it. Shared app-kit text-input lifecycle and remaining field coverage require further review. Tree enumeration alone does not prove absence of compatibility references; retain the compatibility API until reference verification.
+
+
+## Stage 5 follow-up: Save As and IME lifecycle
+
+- Text Editor `App.save(true)` and untitled-document Save route through `App.choose(true)`; the chooser is the Files `--chooser-stdin` service. The document save worker receives the selected path through `startSave`. No separate Text Editor filename field needs migration.
+- Files IME implementation is `src/files/ime.zig`, not the generic app-kit adapter. It binds composition to editor pointer, dialog kind, edit revision, cursor and anchor; validates UTF-8 and bounded payloads; rejects stale serials; and clears preedit on target loss, reset, or text-input leave.
+- Pointer presses during preedit are hit-tested against the painted prefix/preedit/suffix advances before preedit is retired. Existing test `composition hit testing follows painted prefix and suffix` checks scale 1 and 2.
+- Keyboard leave invalidates the edit revision, interrupts click/drag state, and resets Compose. Text-input leave separately disables the protocol object and clears preedit. These are two asynchronous protocol paths; retain explicit qualification for event ordering, focus loss during active composition, rapid re-entry, and stale `done` delivery.
+- The app-kit `window_text_input.zig` is a separate generic adapter. Do not assume Files' `ime.zig` tests qualify it. Its enter/leave, target changes, preedit cursor boundaries, disable/enable ordering, and delayed `done` behavior need independent caller and test inventory.
+- No production defect is established by this source review. The remaining gap is protocol-level and visual qualification, not an identified failing path. Do not change the IME protocol or compatibility exports without that evidence.
