@@ -230,11 +230,10 @@ pub fn deinit(cc: *panel.ControlCenter) void {
 }
 
 fn selectRow(cc: *panel.ControlCenter, a: std.mem.Allocator, title: []const u8, name: []const u8, labels: []const []const u8, selected: usize, disabled: bool, callback: *const fn (?*anyopaque, usize, usize) void) !W {
-    var row = W{ .name = name, .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .gap = 12, .children = try a.dupe(W, &.{
-        text(title, 13, false),
-        .{ .kind = .{ .select = .{ .labels = labels, .selected = selected, .disabled = disabled, .owner = cc, .on_change = callback } }, .width = .{ .fixed = 190 } },
-    }) };
-    row.width = .{ .percent = 1 };
+    var row = try panel.allocatedRow(a, title, .{
+        .kind = .{ .select = .{ .labels = labels, .selected = selected, .disabled = disabled, .owner = cc, .on_change = callback } },
+    });
+    row.name = name;
     return row;
 }
 

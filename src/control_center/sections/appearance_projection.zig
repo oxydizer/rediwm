@@ -25,13 +25,9 @@ pub const px_projection_drift = 25;
 pub const px_projection_duration = 26;
 pub const px_projection_blur = 27;
 
-const row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center };
-
 fn toggleRow(children: *[2]Widget, label: []const u8, name: []const u8, on: bool, out: *Section, on_change: *const fn (?*anyopaque, usize, bool) void) Widget {
     children.* = .{ labelWidget(label), .{ .name = name, .kind = .{ .toggle = .{ .on = on, .owner = out, .on_change = on_change } } } };
-    var widget: Widget = row;
-    widget.children = children;
-    return widget;
+    return panel.settingRow(children);
 }
 
 pub fn build(out: *Section) Widget {
@@ -40,10 +36,9 @@ pub fn build(out: *Section) Widget {
     out.projection_children[1] = toggleRow(&out.taskbar_previews_children, i18n.tr("Live window previews"), "taskbar_previews", config.taskbar_previews, out, &Toggle("taskbar_previews", "taskbar_previews_children").changed);
     out.preview_size_children = .{
         labelWidget(i18n.tr("Preview size")),
-        .{ .name = "preview_size", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Compact"), i18n.msg("Balanced"), i18n.msg("Detailed"), i18n.msg("Quarter") }), .selected = @backingInt(config.preview_size), .owner = out, .on_change = &onPreviewSizeChanged } }, .width = .{ .fixed = 300 } },
+        .{ .name = "preview_size", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Compact"), i18n.msg("Balanced"), i18n.msg("Detailed"), i18n.msg("Quarter") }), .selected = @backingInt(config.preview_size), .owner = out, .on_change = &onPreviewSizeChanged } } },
     };
-    out.projection_children[2] = row;
-    out.projection_children[2].children = &out.preview_size_children;
+    out.projection_children[2] = panel.settingRow(&out.preview_size_children);
     out.projection_children[3] = toggleRow(&out.popup_projection_children, i18n.tr("Project taskbar popups"), "popup_projection", config.popup_projection, out, &Toggle("popup_projection", "popup_projection_children").changed);
     out.projection_children[4] = toggleRow(&out.start_projection_children, i18n.tr("Project the start menu"), "start_projection", config.start_projection, out, &Toggle("start_projection", "start_projection_children").changed);
     out.projection_children[12] = segmentedRow(&out.projection_opening_children, i18n.tr("Opening"), "projection_opening", &.{ i18n.msg("Grow"), i18n.msg("Scan in") }, @backingInt(config.projection_opening), out, &EnumChoice("projection_opening", "projection_opening_children").changed);
@@ -57,13 +52,27 @@ pub fn build(out: *Section) Widget {
     out.projection_children[9] = unitGroup(out, px_projection_duration, i18n.tr("Projection time"), @floatFromInt(config.projection_duration_ms), 140, 360, 5, &Slider(px_projection_duration, "projection_duration_ms", 1, "ms").changed, "ms");
     out.projection_children[10] = unitGroup(out, px_projection_blur, i18n.tr("Backdrop blur"), config.projection_blur, 0, 32, 1, &Slider(px_projection_blur, "projection_blur", 1, "px").changed, "px");
     out.projection_children[11] = toggleRow(&out.projection_sheen_children, i18n.tr("Optical sheen"), "projection_sheen", config.projection_sheen, out, &Toggle("projection_sheen", "projection_sheen_children").changed);
-    for (out.projection_children[5..11], [_][]const u8{ "projection_surface_opacity", "projection_beam_intensity", "projection_haze", "projection_drift_speed", "projection_duration_ms", "projection_blur" }) |*group, name| {
-        group.children[1].name = name;
-    }
-    // Motion right after the switches, then the look.
-    const order = [_]usize{ 0, 1, 2, 3, 4, 12, 13, 14, 15, 5, 6, 7, 8, 9, 10, 11 };
-    for (order, 0..) |from, i| out.projection_ordered[i] = out.projection_children[from];
-    return .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.projection_ordered };
+    const slider_names = .{
+        .{ px_projection_opacity, "projection_surface_opacity" },
+        .{ px_projection_intensity, "projection_beam_intensity" },
+        .{ px_projection_haze, "projection_haze" },
+        .{ px_projection_drift, "projection_drift_speed" },
+        .{ px_projection_duration, "projection_duration_ms" },
+        .{ px_projection_blur, "projection_blur" },
+    };
+    inline for (slider_names) |entry| out.px[entry[0]].header_children[0].name = entry[1];
+    // Keep motion together before the surface and beam appearance controls.
+    for ([_]usize{ 12, 13, 14, 15, 5, 6, 7, 8, 9, 10, 11 }, &out.projection_details) |index, *detail|
+        detail.* = out.projection_children[index];
+    @memcpy(out.projection_main[0..5], out.projection_children[0..5]);
+    out.projection_main[5] = out.projection_advanced.advanced(out.cc, .projection_advanced, .{
+        .kind = .container,
+        .direction = .column,
+        .gap = panel.metrics.row_gap,
+        .width = .{ .percent = 1 },
+        .children = &out.projection_details,
+    });
+    return .{ .kind = .container, .direction = .column, .gap = panel.metrics.row_gap, .children = &out.projection_main };
 }
 
 const period_presets = [_]f32{ 2, 5, 10 };
@@ -81,11 +90,9 @@ fn periodIndex(seconds: f32) usize {
 fn segmentedRow(children: *[2]Widget, label: []const u8, name: []const u8, comptime labels: []const i18n.Message, selected: usize, out: *Section, on_change: *const fn (?*anyopaque, usize, usize) void) Widget {
     children.* = .{
         labelWidget(label),
-        .{ .name = name, .kind = .{ .segmented = .{ .labels = panel.translatedLabels(labels), .selected = selected, .owner = out, .on_change = on_change } }, .width = .{ .fixed = 300 } },
+        .{ .name = name, .kind = .{ .segmented = .{ .labels = panel.translatedLabels(labels), .selected = selected, .owner = out, .on_change = on_change } } },
     };
-    var widget: Widget = row;
-    widget.children = children;
-    return widget;
+    return panel.settingRow(children);
 }
 
 /// A segmented control over an enum `[compositor] key`, in declaration order.

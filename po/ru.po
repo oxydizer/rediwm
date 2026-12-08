@@ -317,10 +317,6 @@ msgstr "Анимации"
 msgid "Another power action is already in progress."
 msgstr "Уже выполняется другое действие с питанием."
 
-#: src/control_center/sections/appearance_rows.zig
-msgid "App colors"
-msgstr "Цвета приложений"
-
 #: src/control_center/sections/sound.zig
 msgid "App streams"
 msgstr "Звуковые потоки приложений"
@@ -913,10 +909,6 @@ msgstr "Изменить {old} на {name}?"
 msgid "Changes apply next time you sign in."
 msgstr "Изменения вступят в силу при следующем входе."
 
-#: src/control_center/sections/display.zig
-msgid "Changes are saved automatically. Scroll the lists for more modes."
-msgstr "Изменения сохраняются автоматически. Прокрутите списки, чтобы увидеть другие режимы."
-
 #: src/control_center/sections/users.zig
 msgid "Changes saved."
 msgstr "Изменения сохранены."
@@ -1154,7 +1146,7 @@ msgid "Collecting processes…"
 msgstr "Сбор сведений о процессах…"
 
 #: src/control_center/sections/display.zig
-msgid "Color temperature"
+msgid "Colour temperature"
 msgstr "Цветовая температура"
 
 #: src/printing/options.zig
@@ -1765,10 +1757,6 @@ msgstr "Перейти к предыдущему существующему ра
 msgid "Cycles"
 msgstr "Циклы"
 
-#: src/control_center/sections/display.zig
-msgid "DISPLAY"
-msgstr "ЭКРАН"
-
 #: src/control_center/sections/network.zig
 msgid "DNS servers"
 msgstr "DNS-серверы"
@@ -2317,10 +2305,6 @@ msgstr "Не удалось подключить Ethernet. Проверьте к
 msgid "Ethernet request failed. Check permissions and try again."
 msgstr "Запрос Ethernet не выполнен. Проверьте права доступа и попробуйте ещё раз."
 
-#: src/control_center/panel.zig
-msgid "Everyday controls, all in one place."
-msgstr "Все повседневные настройки в одном месте."
-
 #: src/control_center/sections/network.zig
 msgid "Excellent"
 msgstr "Отлично"
@@ -2740,10 +2724,6 @@ msgstr "Домашняя папка"
 #: src/control_center/sections/desktop.zig
 msgid "How long Super + arrow keys take to slide to the next desktop."
 msgstr "Длительность перехода к соседнему рабочему столу по Super + стрелка."
-
-#: src/control_center/sections/input.zig
-msgid "INPUT"
-msgstr "ВВОД"
 
 #: src/control_center/sections/printers_add.zig
 msgid "IPP Everywhere / AirPrint"
@@ -3188,10 +3168,6 @@ msgstr "Основной экран"
 #: src/control_center/sections/display.zig
 msgid "Make main display"
 msgstr "Сделать основным экраном"
-
-#: src/control_center/panel.zig
-msgid "Make your desktop your own."
-msgstr "Настройте рабочий стол по своему вкусу."
 
 #: src/control_center/panel.zig
 msgid "Make your mouse and keyboard feel right."
@@ -3980,10 +3956,6 @@ msgstr "Изображения PNG и SVG"
 #: src/control_center/sections/appearance_sections.zig
 msgid "Pack or system default"
 msgstr "По умолчанию из темы или системы"
-
-#: src/control_center/sections/appearance_sections.zig
-msgid "Packs include colours and artwork. Personal edits are saved as overrides."
-msgstr "Наборы содержат цвета и оформление. Личные изменения сохраняются отдельно."
 
 #: src/pdf/app_paint.zig
 msgid "Pages"
@@ -6382,15 +6354,11 @@ msgid "Window and panel transitions"
 msgstr "Переходы окон и панелей"
 
 #: src/control_center/sections/appearance_rows.zig
-msgid "Window chrome darkness"
+msgid "Titlebar darkness"
 msgstr "Затемнение оформления окна"
 
 #: src/control_center/sections/appearance_rows.zig
-msgid "Window chrome height"
-msgstr "Высота оформления окна"
-
-#: src/control_center/sections/appearance_rows.zig
-msgid "Window chrome opacity"
+msgid "Titlebar opacity"
 msgstr "Непрозрачность оформления окна"
 
 #: src/control_center/sections/appearance_rows.zig
@@ -6402,20 +6370,12 @@ msgid "Window control spacing"
 msgstr "Расстояние между кнопками окна"
 
 #: src/control_center/search_index.zig
-msgid "Window darkness"
-msgstr "Затемнение окна"
-
-#: src/control_center/search_index.zig
 msgid "Window item gap"
 msgstr "Расстояние между элементами окон"
 
 #: src/control_center/search_index.zig
 msgid "Window item width"
 msgstr "Ширина элемента окна"
-
-#: src/control_center/search_index.zig
-msgid "Window opacity"
-msgstr "Непрозрачность окна"
 
 #: src/control_center/search_index.zig
 msgid "Window shadow"
@@ -6628,10 +6588,6 @@ msgstr "классический перекрытие холст размеще�
 #: src/control_center/search_index.zig
 msgid "chooser portal"
 msgstr "выбор файлов портал"
-
-#: src/control_center/search_index.zig
-msgid "chrome tint"
-msgstr "оттенок оформления"
 
 #: src/control_center/search_index.zig
 msgid "clock battery tray notifications capture"
@@ -6952,10 +6908,6 @@ msgstr "сенсорная панель трекпад"
 #: src/control_center/search_index.zig
 msgid "transparency"
 msgstr "прозрачность"
-
-#: src/control_center/search_index.zig
-msgid "transparency chrome"
-msgstr "прозрачность оформление"
 
 #: src/control_center/search_index.zig
 msgid "transparency unfocused"

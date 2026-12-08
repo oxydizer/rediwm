@@ -7,7 +7,6 @@ const i18n = @import("i18n");
 const std = @import("std");
 
 const layout = @import("ui").layout;
-const ui_slider = @import("ui").widgets.slider;
 const panel = @import("../panel.zig");
 const Widget = layout.Widget;
 const Input = @import("../../Input.zig");
@@ -27,10 +26,8 @@ const pan_speed_labels = [_][]const u8{ "1x", "2x", "3x", "4x" };
 const pan_speed_segmented_width: f32 = 180;
 
 pub const Section = struct {
-    root: Widget = undefined,
-    top_children: [2]Widget = undefined,
+    cards: [3]Widget = undefined,
     row_storage: [7]Widget = undefined,
-    row_count: usize = 0,
     selector_children: [4]Widget = undefined,
     selector_header_children: [2]Widget = undefined,
     speed_group_children: [2]Widget = undefined,
@@ -61,13 +58,9 @@ fn dimLabel(content: []const u8) Widget {
     return .{ .kind = .{ .text = .{ .content = content, .font_size = 13, .color = panel.palette().dim } } };
 }
 
-fn fgLabel(content: []const u8) Widget {
-    return .{ .kind = .{ .text = .{ .content = content, .font_size = 13, .weight = 600, .color = panel.palette().fg } } };
-}
+const fgLabel = panel.settingLabel;
 
-fn row(children: []Widget) Widget {
-    return .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = children };
-}
+const row = panel.settingRow;
 
 fn refresh(section: *Section) void {
     if (section.input.server.input.open_control_center) |cc| cc.refresh();
@@ -269,25 +262,26 @@ fn buildSpeed(section: *Section, pointer: ?*Pointer, row_count: *usize) void {
     const value: f32 = if (speed) |number| @floatCast(number) else 0;
     const formatted = std.fmt.bufPrint(&section.speed_value_buf, "{d:.1}", .{value}) catch "?";
     section.speed_label_children = .{ fgLabel(i18n.tr("Pointer speed")), originLabel(section, pointer, "pointer_speed", speed != null) };
-    section.speed_header_children = .{
-        .{ .kind = .container, .direction = .column, .width = .{ .flex = 1 }, .gap = 4, .children = &section.speed_label_children },
-        if (speed != null) ui_slider.valuePill(formatted, 13, panel.palette().dim) else dimLabel(""),
+    const title: Widget = .{
+        .kind = .container,
+        .direction = .column,
+        .@"align" = .stretch,
+        .gap = panel.metrics.label_gap,
+        .children = &section.speed_label_children,
     };
-    section.speed_group_children[0] = row(&section.speed_header_children);
-    var count: usize = 1;
-    if (editable and speed != null) {
-        section.speed_group_children[1] = .{ .name = "pointer_speed", .kind = .{ .slider = .{
-            .value = value,
-            .min = -1,
-            .max = 1,
-            .step = default_speed_step,
-            .owner = section,
-            .id = @intCast(pointer.?.id),
-            .on_change = &onSpeedChanged,
-        } } };
-        count = 2;
-    } else section.speed_header_children[1].name = "pointer_speed";
-    layout.appendRow(&section.row_storage, row_count, .{ .kind = .container, .direction = .column, .gap = 8, .children = section.speed_group_children[0..count] });
+    const setting = if (editable and speed != null)
+        panel.sliderRowWithLabel(&section.speed_group_children, &section.speed_header_children, title, .{
+            .name = "pointer_speed",
+            .kind = .{ .slider = .{ .value = value, .min = -1, .max = 1, .step = default_speed_step, .owner = section, .id = @intCast(pointer.?.id), .on_change = &onSpeedChanged } },
+        }, formatted)
+    else fallback: {
+        section.speed_group_children = .{
+            title,
+            .{ .name = "pointer_speed", .kind = .{ .text = .{ .content = if (speed != null) formatted else "", .color = panel.palette().dim, .font_size = panel.metrics.control_size } } },
+        };
+        break :fallback row(&section.speed_group_children);
+    };
+    layout.appendRow(&section.row_storage, row_count, setting);
 }
 
 fn buildToggle(self: *Section, pointer: ?*Pointer, index: usize, comptime key: []const u8, label: []const u8, comptime getter: anytype, comptime setter: anytype) Widget {
@@ -478,7 +472,7 @@ pub fn build(out: *Section, input: *Input) void {
             .width = .{ .fixed = pan_speed_segmented_width },
         },
     };
-    const pan_speed_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.pan_speed_row_children };
+    const pan_speed_row = row(&out.pan_speed_row_children);
     layout.appendRow(&out.row_storage, &row_count, pan_speed_row);
 
     out.canvas_three_finger_pan_row_children = .{
@@ -494,23 +488,22 @@ pub fn build(out: *Section, input: *Input) void {
         fgLabel(i18n.tr("Repeat delay")),
         .{ .name = "repeat_delay", .kind = .{ .stepper = .{ .value = repeat.delay, .min = 100, .max = 2000, .step = default_delay_step, .unit = "ms", .owner = out, .on_change = &onRepeatDelayChanged } } },
     };
-    const delay_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.delay_row_children };
+    const delay_row = row(&out.delay_row_children);
     layout.appendRow(&out.row_storage, &row_count, delay_row);
 
     out.rate_row_children = .{
         fgLabel(i18n.tr("Repeat rate")),
         .{ .name = "repeat_rate", .kind = .{ .stepper = .{ .value = repeat.rate, .min = 1, .max = 100, .step = default_rate_step, .unit = "/s", .owner = out, .on_change = &onRepeatRateChanged } } },
     };
-    const rate_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.rate_row_children };
+    const rate_row = row(&out.rate_row_children);
     layout.appendRow(&out.row_storage, &row_count, rate_row);
 
-    out.row_count = row_count;
-    const pal = panel.palette();
-    out.top_children = .{
-        .{ .kind = .{ .text = .{ .content = i18n.tr("INPUT"), .font_size = 12, .weight = 700, .color = pal.dim } } },
-        .{ .name = "input", .kind = .container, .direction = .column, .gap = 12, .children = out.row_storage[0..row_count] },
+    out.cards = .{
+        panel.card(out.row_storage[0..3]),
+        panel.card(out.row_storage[3..5]),
+        panel.card(out.row_storage[5..row_count]),
     };
-    out.root = .{ .name = "input", .kind = .container, .direction = .column, .gap = 8, .children = &out.top_children };
+    for (&out.cards) |*card| card.name = "input";
 }
 
 fn onPanSpeedChanged(owner: ?*anyopaque, _: usize, index: usize) void {

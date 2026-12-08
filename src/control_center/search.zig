@@ -43,12 +43,12 @@ pub const State = struct {
         if (!state.initialized) {
             const value = gpa.dupe(u8, "") catch return;
             state.field = .{ .name = "settings_search", .kind = .{ .text_input = .{
-                .field = .{ .leading_icon = .search, .leading_icon_size = 20 },
+                .field = .{ .leading_icon = .search, .leading_icon_size = panel.metrics.sidebar_icon },
                 .placeholder = i18n.tr("Search settings…"),
                 .value = value,
                 .owner = cc,
                 .on_change = changed,
-            } }, .width = .{ .percent = 1 }, .height = .{ .fixed = 36 } };
+            } }, .width = .{ .percent = 1 }, .height = .{ .fixed = panel.metrics.control_height } };
             state.initialized = true;
         }
         state.field.kind.text_input.placeholder = i18n.tr("Search settings…");
@@ -60,7 +60,7 @@ pub const State = struct {
         state.field.@"align" = .center;
         state.field.padding.right = 3;
         state.field.children = if (has_query) (&state.clear_button)[0..1] else &.{};
-        state.toolbar = .{ .kind = .container, .width = .{ .percent = 1 }, .height = .{ .fixed = 36 }, .children = (&state.field)[0..1] };
+        state.toolbar = .{ .kind = .container, .width = .{ .percent = 1 }, .height = .{ .fixed = panel.metrics.control_height }, .children = (&state.field)[0..1] };
     }
 
     pub fn query(state: *const State) []const u8 {
@@ -170,6 +170,7 @@ pub fn clear(cc: *CC) void {
     search.destination = null;
     search.unavailable = false;
     search.request_focus = true;
+    cc.reveal_nav = true;
     cc.refresh();
 }
 
@@ -249,7 +250,7 @@ pub fn key(cc: *CC, k: ui.input.Key, shift: bool) bool {
     return false;
 }
 
-fn find(root: *W, target: []const u8, heading: []const u8) ?*W {
+pub fn find(root: *W, target: []const u8, heading: []const u8) ?*W {
     if (target.len == 0) return null;
     if (target[0] == '@') {
         if (root.kind == .text and std.mem.eql(u8, root.kind.text.content, heading)) return root;
@@ -258,6 +259,11 @@ fn find(root: *W, target: []const u8, heading: []const u8) ?*W {
     }
     for (root.children) |*child| if (find(child, target, heading)) |found| return found;
     return null;
+}
+
+pub fn matchesDestination(cc: *const CC, content: *W) bool {
+    const id = cc.search.destination orelse return false;
+    return find(content, index.entries[id].target, index.targetLabel(id)) != null;
 }
 
 /// Called after layout: reveal nested targets from the inside out, and paint
@@ -285,7 +291,15 @@ pub fn reveal(cc: *CC) void {
     if (target.parent) |parent| {
         if (parent.direction == .row or target.kind == .text) row = parent;
     }
-    if (row.computed_height > cc.body_children[1].computed_height and target.kind == .text) row = target;
+    var setting_parent = target.parent;
+    while (setting_parent) |parent| : (setting_parent = parent.parent) {
+        if (parent.kind == .scroll_container) break;
+        if (parent.setting_row) {
+            row = parent;
+            break;
+        }
+    }
+    if (row.computed_height > cc.body_children[1].computed_height) row = target;
     row.underlay = .{ .owner = cc, .paint = paintDestination };
     if (!search.reveal) return;
     search.reveal = false;

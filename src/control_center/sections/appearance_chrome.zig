@@ -185,8 +185,7 @@ pub fn onWindowGapChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     if (gap == server.config.compositor.windowGap()) return;
     server.config.compositor.window_gap = gap;
     const formatted = std.fmt.bufPrint(&self.px[px_window_gap].value_buf, "{d}px", .{gap}) catch "?";
-    self.px[px_window_gap].header_children[1].kind.text.content = formatted;
-    self.px[px_window_gap].header_children[1].markDirty();
+    self.px[px_window_gap].updateValue(formatted);
     // Windows already snapped follow the new gap.
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |toplevel| {

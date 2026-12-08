@@ -62,12 +62,7 @@ fn group(a: A, dir: ui.layout.Direction, items: []const W) !W {
     return .{ .kind = .container, .direction = dir, .gap = 10, .@"align" = if (dir == .row) .center else .stretch, .width = .{ .percent = 1 }, .children = try a.dupe(W, items) };
 }
 fn card(a: A, items: []const W) !W {
-    var w = try group(a, .column, items);
-    const palette = panel.palette();
-    w.kind = .{ .rect = .{ .color = palette.app_item, .radius = palette.settings_card_radius, .border_width = 1, .border_color = palette.app_item_border, .relief = palette.settings_card_relief } };
-    w.padding = ui.layout.Edges.all(14);
-    w.gap = 14;
-    return w;
+    return panel.card(try a.dupe(W, items));
 }
 fn button(cc: *panel.ControlCenter, name: []const u8, label: []const u8, id: usize, disabled: bool) W {
     return .{ .name = name, .kind = .{ .button = .{ .label = label, .owner = cc, .id = id, .on_click = clicked, .state = if (disabled) .disabled else .idle } }, .height = .{ .fixed = 34 } };
@@ -116,17 +111,15 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: A) !W {
     const enabled = if (chosen) |adapter| adapter.powered else false;
     const busy = if (maybe_manager) |manager| manager.busy else false;
     const scanning = if (maybe_manager) |manager| manager.scan_path.len > 0 else false;
-    var radio_label = try group(a, .column, &.{ text(i18n.tr("Bluetooth"), 24, false), text(i18n.tr("Connect and manage your Bluetooth devices."), 13, true) });
+    var radio_label = try group(a, .column, &.{ panel.pageTitle(i18n.tr("Bluetooth")), panel.description(i18n.tr("Connect and manage your Bluetooth devices.")) });
     radio_label.width = .{ .flex = 1 };
     radio_label.gap = 6;
     var pair = button(cc, "bluetooth_scan", if (scanning) i18n.tr("Stop Searching") else i18n.tr("Pair New Device"), 0, !enabled or busy);
     pair.kind.button.variant = .primary;
     pair.kind.button.leading_icon = if (scanning) .close else .plus;
     var controls = try group(a, .row, &.{ radio_label, toggle(cc, "bluetooth_enabled", 0, enabled, chosen == null or busy), pair });
-    if (cc.panel_box.width < 900) {
-        controls.direction = .column;
-        controls.@"align" = .stretch;
-    }
+    controls.stack_below = 540;
+    controls.@"align" = .stretch;
     var children: std.ArrayList(W) = .empty;
     try children.append(a, controls);
     if (maybe_manager) |manager| if (manager.adapter_count > 1) {
@@ -139,15 +132,8 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: A) !W {
         }
         try children.append(a, .{ .name = "bluetooth_adapter", .kind = .{ .select = .{ .labels = labels, .selected = selected, .owner = cc, .on_change = adapterChanged } }, .height = .{ .fixed = 34 }, .width = .{ .percent = 1 } });
     };
-    const stacked = cc.panel_box.width < 1000;
-    var devices = try deviceList(section, cc, a, enabled);
-    devices.width = if (stacked) .{ .percent = 1 } else .{ .flex = 1 };
-    var details = try deviceDetails(section, cc, a);
-    details.width = if (stacked) .{ .percent = 1 } else .{ .flex = 1.25 };
-    var columns = try group(a, if (stacked) .column else .row, &.{ devices, details });
-    columns.@"align" = .start;
-    columns.gap = 16;
-    try children.append(a, columns);
+    const cards = try a.dupe(W, &.{ try deviceList(section, cc, a, enabled), try deviceDetails(section, cc, a) });
+    try children.append(a, panel.pageGrid(cards));
     if (maybe_manager) |manager| if (manager.message.len > 0) try children.append(a, text(manager.message, 13, true));
     return group(a, .column, children.items);
 }
@@ -180,7 +166,7 @@ fn deviceList(section: *Section, cc: *panel.ControlCenter, a: A, enabled: bool) 
     var list = try group(a, .column, rows.items);
     list.name = "bluetooth_devices";
     list.kind = .{ .scroll_container = .{} };
-    list.height = .{ .fixed = if (cc.panel_box.width < 1000) 220 else @max(240, @as(f32, @floatFromInt(cc.panel_box.height)) - 270) };
+    list.height = .{ .fixed = if (panel.contentWidth(cc) < panel.metrics.grid_breakpoint) 220 else @max(240, @as(f32, @floatFromInt(cc.panel_box.height)) - 270) };
     list.padding.right = ui.widgets.scrollbar.gutter(ui.theme.global.scrollbar_width);
     list.gap = 4;
     try items.append(a, list);
@@ -191,19 +177,19 @@ fn deviceList(section: *Section, cc: *panel.ControlCenter, a: A, enabled: bool) 
     return result;
 }
 fn setting(cc: *panel.ControlCenter, a: A, title: []const u8, description: []const u8, name: []const u8, id: usize, on: bool, disabled: bool) !W {
-    var labels = try group(a, .column, &.{ text(title, 14, false), text(description, 12, true) });
-    labels.width = .{ .flex = 1 };
-    labels.gap = 4;
-    return group(a, .row, &.{ labels, toggle(cc, name, id, on, disabled) });
+    const labels = try a.create([2]W);
+    const row = try a.create([2]W);
+    row.* = .{ panel.rowText(labels, title, description), toggle(cc, name, id, on, disabled) };
+    return panel.settingRow(row);
 }
 fn deviceDetails(section: *Section, cc: *panel.ControlCenter, a: A) !W {
     const maybe_manager = cc.server.bluetooth;
     const device = if (maybe_manager) |manager| manager.find(section.selected) else null;
-    if (device == null) {
-        const available_width = @as(f32, @floatFromInt(cc.panel_box.width)) - panel.sidebarWidth(cc) - 100;
-        const description_width = if (cc.panel_box.width < 1000) available_width else (available_width - 16) * 1.25 / 2.25 - 32;
-        return card(a, &.{ icon(.bluetooth, 48), panel.sectionTitle(i18n.tr("Select a device")), try panel.paragraph(cc.toplevel.render_scale, a, i18n.tr("View its connection, battery and device settings."), description_width, 13, true) });
-    }
+    if (device == null) return card(a, &.{
+        icon(.bluetooth, 48),
+        panel.sectionTitle(i18n.tr("Select a device")),
+        panel.description(i18n.tr("View its connection, battery and device settings.")),
+    });
     const dev = device.?;
     const manager = maybe_manager.?;
     const adapter = manager.adapter(dev.adapter);

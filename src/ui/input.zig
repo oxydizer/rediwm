@@ -128,7 +128,8 @@ fn proximityTarget(
                 .h = look.track.h,
             };
         },
-        .text_input, .secret_input, .slider, .segmented, .swatch,
+        .slider => |data| if (data.disabled) return null,
+        .text_input, .secret_input, .segmented, .swatch,
         .stepper, .arrangement => {},
         else => return null,
     }
@@ -544,15 +545,11 @@ pub const Dispatcher = struct {
     pub fn setFocused(self: *Dispatcher, next: ?*Widget) void {
         if (self.focused == next) return;
         if (self.focused) |old| {
-            if (old.kind == .select) {
-                select_widget.close(old);
-                old.markPaintDirty();
-            }
+            if (old.kind == .select) select_widget.close(old);
+            old.markPaintDirty();
         }
         self.focused = next;
-        if (next) |w| if (w.kind == .select) {
-            w.markPaintDirty();
-        };
+        if (next) |w| w.markPaintDirty();
         self.caret.noteJump(anim.nowMs());
     }
 
@@ -572,7 +569,8 @@ pub fn isTabFocusable(widget: *const Widget) bool {
         .button => |data| data.state != .disabled,
         .row => |data| data.state != .disabled,
         .toggle => |data| !data.disabled,
-        .slider, .segmented, .swatch, .stepper, .text_input, .secret_input => true,
+        .slider => |data| !data.disabled,
+        .segmented, .swatch, .stepper, .text_input, .secret_input => true,
         .checkbox => |data| !data.disabled,
         .select => |data| !data.disabled,
         else => false,

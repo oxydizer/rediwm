@@ -207,6 +207,8 @@ pub const pill_pad_x: f32 = 8;
 pub const pill_pad_y: f32 = 2;
 
 pub const TextStyle = struct {
+    wrap: bool = false,
+    right_aligned: bool = false,
     sensitive: bool = false,
     content: []const u8,
     /// Case-insensitive query words highlighted behind this label.
@@ -243,6 +245,7 @@ pub const ImageData = struct {
 };
 
 pub const RowData = struct {
+    label: ?[]const u8 = null,
     radio: bool = false,
     /// Optional card styling; ordinary list rows retain their theme styling.
     background: ?RectStyle = null,
@@ -407,6 +410,7 @@ pub const SliderData = struct {
     min: f32,
     max: f32,
     step: f32 = 0,
+    disabled: bool = false,
     dragging: bool = false,
     /// The pointer is over the slider (`ui/input.zig` keeps it in step).
     hovered: bool = false,
@@ -531,6 +535,8 @@ pub const WidgetKind = union(enum) {
     container,
 };
 
+pub const Grid = @import("layout_grid.zig").Grid;
+
 pub const ProximityRect = struct {
     x: f32 = 0,
     y: f32 = 0,
@@ -558,6 +564,12 @@ pub const Widget = struct {
     padding: Edges = Edges.all(0),
     margin: Edges = Edges.all(0),
     gap: f32 = 0,
+    /// Lay out children in up to two independent columns, in tree order.
+    grid_breakpoint: ?f32 = null,
+    grid_span: bool = false,
+    /// A two-child label/control row that stacks when its inline space is tight.
+    setting_row: bool = false,
+    stack_below: ?f32 = null,
     direction: Direction = .row,
     // `align` is a Zig keyword, hence the `@""` escape; every access below
     // needs the same escape (`widget.@"align"`).

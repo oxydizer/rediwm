@@ -379,8 +379,8 @@ def run(scale):
                         assert selector['role'] == 'select'
                         assert selector['box']['y'] < test_box['y'], 'printer dropdown stays above details'
                         assert not any((w.get('name') or '').startswith('printers_queue_') for w in ui.widgets()), 'no printer sidebar remains'
-                        assert abs(selector['box']['x'] + 14 - test_box['x']) < 1, 'details use the full width below the dropdown'
-                        if width < 760:
+                        assert abs(selector['box']['x'] + 16 - test_box['x']) < 1, 'details use the full width below the dropdown'
+                        if selector['box']['width'] - 32 < 420:
                             assert default_box['y'] >= test_box['y'] + test_box['height'], 'narrow actions stack'
                         else:
                             assert abs(default_box['y'] - test_box['y']) < 1, 'wide actions share a row'

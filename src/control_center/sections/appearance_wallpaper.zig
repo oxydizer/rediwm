@@ -163,17 +163,15 @@ pub fn buildWallpaper(out: *Section, arena: std.mem.Allocator) void {
     else
         i18n.allocPrint(arena, i18n.tr("Add your own images to {folder}"), .{ .folder = tildePath(arena, dir) }) catch i18n.tr("Add your own images");
     out.wallpaper_footer_children = .{
-        .{ .kind = .{ .text = .{ .content = hint, .font_size = theme.global.settings_description_size, .color = pal.dim } }, .width = .{ .flex = 1 } },
+        panel.description(hint),
         .{
             .name = "wallpaper_folder",
             .kind = .{ .button = .{ .label = i18n.tr("Choose folder"), .owner = out, .on_click = &onChooseWallpaperFolder, .state = if (folder_picker.running()) .disabled else .idle } },
             .width = .auto,
-            .min_width = 124,
-            .height = .{ .fixed = 30 },
         },
     };
-    out.wallpaper_children[0] = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.wallpaper_row_children };
-    out.wallpaper_children[2] = .{ .kind = .container, .direction = .row, .gap = 8, .@"align" = .center, .children = &out.wallpaper_footer_children };
+    out.wallpaper_children[0] = panel.settingRow(&out.wallpaper_row_children);
+    out.wallpaper_children[2] = panel.settingRow(&out.wallpaper_footer_children);
 }
 
 /// One scrolling row: each image with a tick box inside it, ticked for the

@@ -317,10 +317,6 @@ msgstr "Animations"
 msgid "Another power action is already in progress."
 msgstr "Une autre action d'alimentation est déjà en cours."
 
-#: src/control_center/sections/appearance_rows.zig
-msgid "App colors"
-msgstr "Couleurs des applications"
-
 #: src/control_center/sections/sound.zig
 msgid "App streams"
 msgstr "Flux des applications"
@@ -913,10 +909,6 @@ msgstr "Remplacer {old} par {name} ?"
 msgid "Changes apply next time you sign in."
 msgstr "Les modifications prendront effet à la prochaine connexion."
 
-#: src/control_center/sections/display.zig
-msgid "Changes are saved automatically. Scroll the lists for more modes."
-msgstr "Les modifications sont enregistrées automatiquement. Faites défiler les listes pour voir d'autres modes."
-
 #: src/control_center/sections/users.zig
 msgid "Changes saved."
 msgstr "Modifications enregistrées."
@@ -1154,7 +1146,7 @@ msgid "Collecting processes…"
 msgstr "Collecte des processus…"
 
 #: src/control_center/sections/display.zig
-msgid "Color temperature"
+msgid "Colour temperature"
 msgstr "Température des couleurs"
 
 #: src/printing/options.zig
@@ -1763,10 +1755,6 @@ msgstr "Passer à l'espace de travail existant précédent."
 msgid "Cycles"
 msgstr "Cycles"
 
-#: src/control_center/sections/display.zig
-msgid "DISPLAY"
-msgstr "ÉCRAN"
-
 #: src/control_center/sections/network.zig
 msgid "DNS servers"
 msgstr "Serveurs DNS"
@@ -2315,10 +2303,6 @@ msgstr "Impossible de connecter Ethernet. Vérifiez le câble et les paramètres
 msgid "Ethernet request failed. Check permissions and try again."
 msgstr "Échec de la requête Ethernet. Vérifiez les permissions et réessayez."
 
-#: src/control_center/panel.zig
-msgid "Everyday controls, all in one place."
-msgstr "Tous les réglages du quotidien au même endroit."
-
 #: src/control_center/sections/network.zig
 msgid "Excellent"
 msgstr "Excellent"
@@ -2738,10 +2722,6 @@ msgstr "Dossier personnel"
 #: src/control_center/sections/desktop.zig
 msgid "How long Super + arrow keys take to slide to the next desktop."
 msgstr "Durée du passage au bureau suivant avec Super et les touches fléchées."
-
-#: src/control_center/sections/input.zig
-msgid "INPUT"
-msgstr "SAISIE"
 
 #: src/control_center/sections/printers_add.zig
 msgid "IPP Everywhere / AirPrint"
@@ -3186,10 +3166,6 @@ msgstr "Écran principal"
 #: src/control_center/sections/display.zig
 msgid "Make main display"
 msgstr "Définir comme écran principal"
-
-#: src/control_center/panel.zig
-msgid "Make your desktop your own."
-msgstr "Personnalisez votre bureau."
 
 #: src/control_center/panel.zig
 msgid "Make your mouse and keyboard feel right."
@@ -3978,10 +3954,6 @@ msgstr "Images PNG et SVG"
 #: src/control_center/sections/appearance_sections.zig
 msgid "Pack or system default"
 msgstr "Valeur par défaut du thème ou du système"
-
-#: src/control_center/sections/appearance_sections.zig
-msgid "Packs include colours and artwork. Personal edits are saved as overrides."
-msgstr "Les paquets contiennent des couleurs et des illustrations. Les modifications personnelles sont enregistrées séparément."
 
 #: src/pdf/app_paint.zig
 msgid "Pages"
@@ -6379,15 +6351,11 @@ msgid "Window and panel transitions"
 msgstr "Transitions des fenêtres et panneaux"
 
 #: src/control_center/sections/appearance_rows.zig
-msgid "Window chrome darkness"
+msgid "Titlebar darkness"
 msgstr "Assombrissement des décorations de fenêtre"
 
 #: src/control_center/sections/appearance_rows.zig
-msgid "Window chrome height"
-msgstr "Hauteur des décorations de fenêtre"
-
-#: src/control_center/sections/appearance_rows.zig
-msgid "Window chrome opacity"
+msgid "Titlebar opacity"
 msgstr "Opacité des décorations de fenêtre"
 
 #: src/control_center/sections/appearance_rows.zig
@@ -6399,20 +6367,12 @@ msgid "Window control spacing"
 msgstr "Distance entre les commandes de fenêtre"
 
 #: src/control_center/search_index.zig
-msgid "Window darkness"
-msgstr "Assombrissement des fenêtres"
-
-#: src/control_center/search_index.zig
 msgid "Window item gap"
 msgstr "Espacement des éléments de fenêtre"
 
 #: src/control_center/search_index.zig
 msgid "Window item width"
 msgstr "Largeur des éléments de fenêtre"
-
-#: src/control_center/search_index.zig
-msgid "Window opacity"
-msgstr "Opacité des fenêtres"
 
 #: src/control_center/search_index.zig
 msgid "Window shadow"
@@ -6625,10 +6585,6 @@ msgstr "classique superposition canevas mosaïque défilement espaces de travail
 #: src/control_center/search_index.zig
 msgid "chooser portal"
 msgstr "sélecteur portail"
-
-#: src/control_center/search_index.zig
-msgid "chrome tint"
-msgstr "teinte décorations"
 
 #: src/control_center/search_index.zig
 msgid "clock battery tray notifications capture"
@@ -6949,10 +6905,6 @@ msgstr "pavé tactile trackpad"
 #: src/control_center/search_index.zig
 msgid "transparency"
 msgstr "transparence"
-
-#: src/control_center/search_index.zig
-msgid "transparency chrome"
-msgstr "transparence décorations"
 
 #: src/control_center/search_index.zig
 msgid "transparency unfocused"

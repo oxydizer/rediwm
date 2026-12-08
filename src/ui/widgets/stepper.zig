@@ -8,7 +8,7 @@ const Widget = layout.Widget;
 
 const button_width: f32 = 28;
 
-fn changeBy(widget: *Widget, delta: f32) void {
+pub fn changeBy(widget: *Widget, delta: f32) void {
     switch (widget.kind) {
         .stepper => |*data| {
             const value = std.math.clamp(data.value + delta, data.min, data.max);

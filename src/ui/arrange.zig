@@ -25,7 +25,15 @@ pub fn arrange(widget: *Widget, origin_x: f32, origin_y: f32, given_width: f32, 
     const inner_w = @max(0, widget.computed_width - pad.left - pad.right);
     const inner_h = @max(0, widget.computed_height - pad.top - pad.bottom);
 
-    if (std.meta.activeTag(widget.kind) == .scroll_container) {
+    if (widget.grid_breakpoint) |breakpoint| {
+        var grid = layout.Grid.init(inner_w, widget.gap, breakpoint);
+        for (widget.children) |*child| {
+            const slot = grid.slot(child.grid_span);
+            const child_height = child.computed_height;
+            arrange(child, inner_x + slot.x, inner_y + slot.y, slot.width, child_height);
+            grid.advance(slot, child_height);
+        }
+    } else if (std.meta.activeTag(widget.kind) == .scroll_container) {
         arrangeScrollChildren(widget, inner_x, inner_y, inner_w, inner_h);
     } else {
         arrangeFlexChildren(widget, inner_x, inner_y, inner_w, inner_h);

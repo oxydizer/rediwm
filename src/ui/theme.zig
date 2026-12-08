@@ -20,6 +20,39 @@ const log = std.log.scoped(.theme);
 // blows comptime's default 1000-backwards-branch quota, so these defaults —
 // sourced from interface3d/styles.css — are spelled as plain
 // comptime-cheap division instead of `parseColor(...) catch unreachable`.
+/// Native Settings metrics in logical pixels. The existing Theme fields for
+/// card radius, section titles, descriptions and slider sizes remain overrides.
+pub const settings = struct {
+    pub const page_size: f32 = 24;
+    pub const label_size: f32 = 14;
+    pub const label_weight = 500;
+    pub const heading_weight = 600;
+    pub const control_size: f32 = 13;
+    pub const control_height: f32 = 32;
+    pub const select_width: f32 = 184;
+    pub const segmented_width: f32 = 210;
+    pub const numeric_width: f32 = 112;
+    pub const slider_width: f32 = 216;
+    pub const disclosure_width: f32 = 230;
+    pub const switch_width: f32 = 40;
+    pub const preview_breakpoint: f32 = 740;
+    pub const slider_value_width: f32 = 58;
+    pub const label_min_width: f32 = 126;
+    pub const label_gap: f32 = 3;
+    pub const row_gap: f32 = 8;
+    pub const card_padding: f32 = 16;
+    pub const card_gap: f32 = 16;
+    pub const content_padding: f32 = 20;
+    pub const grid_breakpoint: f32 = 960;
+    pub const sidebar_size: f32 = 14;
+    pub const sidebar_heading_size: f32 = 11;
+    pub const sidebar_icon: f32 = 20;
+    pub const sidebar_row: f32 = 38;
+    pub const sidebar_padding: f32 = 8;
+    pub const sidebar_gap: f32 = 10;
+    pub const sidebar_narrow_breakpoint = 660;
+};
+
 pub const Theme = struct {
     font: []const u8 = "Manrope",
     font_rendering: FontRendering = .balanced,
@@ -452,9 +485,9 @@ pub const Theme = struct {
     pdf_search_shadow: [4]f32 = .{ 0, 0, 0, 0.4 },
     pdf_dialog_backdrop: [4]f32 = .{ 0, 0, 0, 0.6 },
     dialog_backdrop: [4]f32 = .{ 0, 0, 0, 0.18 },
-    settings_radius: f32 = 8,
+    settings_radius: f32 = 6,
     settings_sidebar_radius: f32 = 10,
-    settings_card_radius: f32 = 9,
+    settings_card_radius: f32 = 8,
     /// Settings section titles and explanatory text; row labels use app_text_size.
     settings_title_size: f32 = 17,
     settings_description_size: f32 = 12,
@@ -466,9 +499,9 @@ pub const Theme = struct {
     toggle_radius: f32 = 5,
     toggle_thumb_radius: f32 = 4,
     slider_track_height: f32 = 5.5,
-    slider_settings_track_height: f32 = 11,
+    slider_settings_track_height: f32 = 5,
     slider_thumb_size: f32 = 12,
-    slider_settings_thumb_height: f32 = 20,
+    slider_settings_thumb_height: f32 = 14,
     slider_thumb_radius: f32 = 4,
     slider_track_grow: f32 = 0.25,
     slider_track_tint_alpha: f32 = 0.45,

@@ -116,6 +116,8 @@ pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void 
     const target = findInteractive(result.widget);
     if (target) |w| {
         if (std.meta.activeTag(w.kind) == .slider) {
+            if (w.kind.slider.disabled) return;
+            self.setFocused(w);
             self.slider_drag = w;
             slider_widget.beginDrag(w, x);
             return;

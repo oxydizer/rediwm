@@ -141,7 +141,7 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: Allocator) !W {
     const wifi_state: []const u8 = if (!available) i18n.tr("Unavailable") else if (!network_manager.?.hardware) i18n.tr("Hardware blocked") else if (!network_manager.?.enabled) i18n.tr("Turned off") else if (network_manager.?.device.len == 0) i18n.tr("No adapter") else if (connected_wifi != null) i18n.tr("Connected") else i18n.tr("Not connected");
     const eth_detail = if (eth) |wired| if (wired.connected() and wired.link.v4.address.len != 0) try std.fmt.allocPrint(a, "{s} · {s}", .{ try details.speed(a, wired.*), details.bareAddress(wired.link.v4.address.slice()) }) else try a.dupe(u8, wired.name.slice()) else i18n.tr("No wired adapter");
     const wifi_detail = if (connected_wifi) |net| try std.fmt.allocPrint(a, "{s} · {s}", .{ network.networkName(net), if (net.strength >= 80) @as([]const u8, i18n.tr("Excellent")) else if (net.strength >= 55) i18n.tr("Good") else i18n.tr("Weak") }) else i18n.tr("Wireless connections");
-    const overview_width = @as(f32, @floatFromInt(cc.panel_box.width)) - panel.sidebarWidth(cc) - 100;
+    const overview_width = panel.contentWidth(cc) - 2 * panel.metrics.card_padding;
     var description_width: f32 = 0;
     for ([_][]const u8{ internet_detail, eth_detail, wifi_detail }) |value| description_width = @max(description_width, ui.measure.textNaturalAtScale(value, .sans, 400, 12, cc.toplevel.render_scale).w);
     const stacked = overview_width < 3 * (@min(description_width, 260) + 74);
@@ -158,23 +158,28 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: Allocator) !W {
     for (overview.children) |*child| {
         if (child.kind == .container and stacked) child.width = .{ .percent = 1 };
     }
-    var ethernet = try ethernetCard(section, cc, a, eth);
-    var wifi = try wifiCard(section, cc, a);
-    ethernet.width = if (stacked) .{ .percent = 1 } else .{ .flex = 1 };
-    wifi.width = ethernet.width;
-    var columns = try group(a, if (stacked) .column else .row, &.{ ethernet, wifi });
-    columns.@"align" = .start;
-    columns.gap = 16;
+    overview.grid_span = true;
     var page: std.ArrayList(W) = .empty;
     try page.append(a, overview);
-    if (try airplaneRow(cc, a)) |row| try page.append(a, row);
-    if (network_manager) |manager| if (try accessRow(cc, a, manager)) |row| try page.append(a, row);
-    try page.append(a, columns);
-    try page.append(a, try wrapped(cc, a, try firewall.overview(cc, a)));
-    if (try editor.build(cc, a)) |edit_card| try page.append(a, edit_card);
+    if (try airplaneRow(cc, a)) |row| try page.append(a, spanning(row));
+    if (network_manager) |manager| if (try accessRow(cc, a, manager)) |row| try page.append(a, spanning(row));
+    try page.append(a, try ethernetCard(section, cc, a, eth));
+    try page.append(a, try wifiCard(section, cc, a));
+    try page.append(a, spanning(try wrapped(cc, a, try firewall.overview(cc, a))));
+    if (try editor.build(cc, a)) |edit_card| try page.append(a, spanning(edit_card));
     try page.append(a, try vpn_card.build(cc, a));
     try page.append(a, try proxy_card.build(cc, a));
-    return group(a, .column, page.items);
+    var grid = panel.pageGrid(page.items);
+    // Ethernet status and the Wi-Fi network list are used together. Their
+    // controls fit at a smaller width than a general Settings card.
+    grid.grid_breakpoint = 740;
+    return grid;
+}
+
+fn spanning(widget: W) W {
+    var result = widget;
+    result.grid_span = true;
+    return result;
 }
 
 /// Wraps the firewall's long lines to the page width.

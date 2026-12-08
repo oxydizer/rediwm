@@ -8,6 +8,10 @@ zig build test
 python3 tests/<name>.py
 ```
 
+Run `python3 tests/settings_layout.py` for Settings card reflow, independent
+sidebar scrolling, search in collapsed sections, editable slider values and
+keyboard input at scales 1 and 1.5.
+
 Run `python3 tests/recording.py` to verify the recorder's picker, fractional-scale
 crop, per-recording stop and lock behavior. It uses FFmpeg and ffprobe to
 inspect the MP4s produced by a private headless session.
