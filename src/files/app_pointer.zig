@@ -330,6 +330,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     self.damageItemProximity(old_x, old_y, x, y);
     if (self.selection_band != null) self.updateSelectionBand();
     if (self.text_dragging) {
+        if (self.activeEditor()) |edit| edit.dragMotion(x, y);
         self.placeCaret(x, true);
         self.edit_revision += 1;
         self.invalidate();
