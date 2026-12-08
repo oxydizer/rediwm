@@ -114,6 +114,8 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     file_transfer_module.addImport("platform", ctx.platform_mod);
     file_transfer_module.linkSystemLibrary("wayland-server", .{});
     file_transfer_module.linkSystemLibrary("wayland-client", .{});
+    file_transfer_module.addCSourceFile(.{ .file = b.path("tests/file_transfer_association_wayland.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    file_transfer_module.addCSourceFile(.{ .file = b.path("tests/file_transfer_transport_probe.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DREDIWM_TRANSPORT_COMPOSED_TEST" } });
     const run_file_transfer = b.addRunArtifact(b.addTest(.{ .root_module = file_transfer_module }));
     b.step("test-file-transfer", "Test private Wayland transfer authority and endpoint lifecycle").dependOn(&run_file_transfer.step);
     test_step.dependOn(&run_file_transfer.step);

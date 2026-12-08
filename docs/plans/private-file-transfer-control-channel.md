@@ -195,6 +195,8 @@ The admission model checks the proposed single ready reservation and the indepen
 
 The [origin contract tests](../../tests/file_transfer_origin_contract_tests.zig) exercise one-shot association using injected challenge bytes and trusted synthetic client identities. They also pass acknowledgment frames over an unnamed socketpair into the modeled origin table. They cover exact tuple checks, UI closure, ordered retirement, missing acknowledgments, generation reuse and epoch teardown. Production challenge issuance, real Files association and descriptor custody are outside this fixture.
 
+The [native association fixture](../../src/input/file_transfer_roundtrip_tests.zig) uses real managed Wayland receiver registration and a test-only Wayland carrier for OS-generated challenge bytes. The service mock uses the inherited-pair model with a real unnamed socketpair and the same fixed record codec. It verifies that an unprovisioned client sees neither private interface even with a managed client present. The singleton decision is modeled. No installed protocol, launcher or Files service is changed. Run the native fixture with `zig build -Doptimize=Debug test-file-transfer`.
+
 The [lifecycle probe](../../tests/file_transfer_transport_lifecycle.c) independently exercises epoch issuance and exec descriptor confinement, including failed spawn. Linux passed these isolated checks. FreeBSD, the production reactor and launcher, and actual service receipt and evidence custody remain unverified. [Wayland server event-loop API](https://wayland.freedesktop.org/docs/html/apc.html)
 
 ```sh

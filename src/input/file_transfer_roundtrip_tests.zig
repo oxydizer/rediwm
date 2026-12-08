@@ -23,6 +23,7 @@ const State = struct {
     seat: ?*cw.Seat = null,
     data_manager: ?*cw.DataDeviceManager = null,
     transfer_name: ?u32 = null,
+    association_name: ?u32 = null,
 
     fn globals(registry: *cw.Registry, event: cw.Registry.Event, self: *State) void {
         if (event != .global) return;
@@ -36,6 +37,8 @@ const State = struct {
             self.data_manager = registry.bind(global.name, cw.DataDeviceManager, 3) catch null;
         } else if (std.mem.eql(u8, interface, transfer.interface_name)) {
             self.transfer_name = global.name;
+        } else if (std.mem.eql(u8, interface, "rediwm_test_association_v1")) {
+            self.association_name = global.name;
         }
     }
 };
@@ -166,7 +169,7 @@ const Fixture = struct {
     }
 
     fn filter(client: *const sw.Client, global: *const sw.Global, manager: *transfer.Manager) bool {
-        return global != manager.global or manager.visible(client);
+        return (global != manager.global and rediwm_association_global(global) == 0) or manager.visible(client);
     }
 
     fn startDrag(listener: *sw.Listener(*wlr.Seat.event.RequestStartDrag), request: *wlr.Seat.event.RequestStartDrag) void {
@@ -531,4 +534,243 @@ test "native endpoint disconnect retires its frozen grant and invalidates stale 
     registry.setListener(*State, State.globals, &state);
     try roundtrip(fixture.server, client);
     try std.testing.expect(state.transfer_name != null);
+}
+
+const AssociationWire = opaque {};
+const Present = *const fn (*Association, *sw.Resource, u32, *sw.Resource, *sw.Resource) callconv(.c) void;
+const ChallengeListener = extern struct {
+    receive: *const fn (*Association, *cw.Proxy, *const cw.Array) callconv(.c) void,
+};
+extern "c" fn rediwm_association_create(*sw.Server, *sw.Client, *Association, Present) ?*AssociationWire;
+extern "c" fn rediwm_association_destroy(*AssociationWire) void;
+extern "c" fn rediwm_association_global(*const sw.Global) c_int;
+extern "c" fn rediwm_association_send(*sw.Resource, *const [16]u8) void;
+extern "c" fn rediwm_association_bind(*cw.Registry, u32, *const ChallengeListener, *Association) ?*cw.Proxy;
+extern "c" fn rediwm_association_present(*cw.Proxy, u32, *cw.Surface, *cw.DataDevice) void;
+extern "c" fn rediwm_association_proxy_destroy(*cw.Proxy) void;
+extern "c" fn rediwm_transport_probe_open(*[2]c_int) void;
+extern "c" fn rediwm_transport_probe_send_association(c_int, c_int, u64, *const [3]u64) c_int;
+extern "c" fn rediwm_transport_probe_receive_association(c_int, c_int, c_int, *[4]u64) c_int;
+
+// The holder of the second socketpair endpoint is the synthetic Files service.
+// The carrier forwards no descriptors and has no role in production admission.
+const Association = struct {
+    fixture: *Fixture,
+    wire_fixture: *AssociationWire,
+    proxy: *cw.Proxy,
+    sockets: [2]c_int,
+    nonce: [16]u8,
+    observed: ?[16]u8 = null,
+    intent: ?Intent = null,
+    accepted: ?u64 = null,
+    highest_serial: u64 = 0,
+    route_live: bool = false,
+    route_destroy: sw.Listener(*sw.Resource) = .init(routeDestroyed),
+    const Intent = struct { serial: u64, receiver: u32, issued: bool = false };
+    const window_id = 91;
+    const begin_op = 14;
+    const return_op = 15;
+    const accept_op = 16;
+    const listener: ChallengeListener = .{ .receive = receiveChallenge };
+
+    fn init(self: *Association, fixture: *Fixture, mode: enum { managed, ordinary_singleton }) !void {
+        if (mode == .ordinary_singleton) return error.OrdinarySingleton;
+        const endpoint = fixture.manager.endpoint orelse return error.NoManagedEndpoint;
+        var nonce: [16]u8 = undefined;
+        try @import("platform").login_io.random(&nonce);
+        if (std.mem.allEqual(u8, &nonce, 0)) return error.NoChallenge;
+        const fixture_wire = rediwm_association_create(fixture.server, endpoint, self, present) orelse return error.NoCarrier;
+        errdefer rediwm_association_destroy(fixture_wire);
+        const registry = try fixture.client.getRegistry();
+        defer registry.destroy();
+        var state: State = .{};
+        registry.setListener(*State, State.globals, &state);
+        try fixture.pump();
+        const proxy = rediwm_association_bind(registry, state.association_name orelse return error.NoAssociationGlobal, &listener, self) orelse return error.NoAssociationBinding;
+        errdefer rediwm_association_proxy_destroy(proxy);
+        var sockets: [2]c_int = undefined;
+        rediwm_transport_probe_open(&sockets);
+        self.* = .{ .fixture = fixture, .wire_fixture = fixture_wire, .proxy = proxy, .sockets = sockets, .nonce = nonce };
+    }
+
+    fn deinit(self: *Association) void {
+        if (self.route_live) self.route_destroy.link.remove();
+        rediwm_association_proxy_destroy(self.proxy);
+        rediwm_association_destroy(self.wire_fixture);
+        for (self.sockets) |fd| _ = c.close(fd);
+    }
+
+    fn begin(self: *Association) !void {
+        const receiver_id = self.fixture.receiver.getId();
+        try std.testing.expectEqual(@as(c_int, 0), rediwm_transport_probe_send_association(self.sockets[1], begin_op, 1, &.{ window_id, receiver_id, 0 }));
+        var fields: [4]u64 = undefined;
+        try std.testing.expectEqual(@as(c_int, 0), rediwm_transport_probe_receive_association(self.sockets[0], 1, begin_op, &fields));
+        if (fields[0] <= self.highest_serial or fields[1] != window_id or fields[2] != receiver_id or self.fixture.manager.endpoint == null)
+            return error.InvalidIntent;
+        self.highest_serial = fields[0];
+        self.intent = .{ .serial = fields[0], .receiver = receiver_id };
+    }
+
+    fn present(self: *Association, resource: *sw.Resource, receiver_id: u32, surface: *sw.Resource, device: *sw.Resource) callconv(.c) void {
+        const intent = self.intent orelse return;
+        if (intent.issued or receiver_id != intent.receiver or self.fixture.manager.endpoint_generation != self.fixture.generation) return;
+        const endpoint = self.fixture.manager.endpoint orelse return;
+        if (resource.getClient() != endpoint) return;
+        for (self.fixture.manager.routes) |slot| {
+            const route = slot orelse continue;
+            if (endpoint.getObject(receiver_id) != @as(*sw.Resource, @ptrCast(route.resource))) continue;
+            if (surface != @as(*sw.Resource, @ptrCast(route.surface)) or device != @as(*sw.Resource, @ptrCast(route.device))) continue;
+            @as(*sw.Resource, @ptrCast(route.resource)).addDestroyListener(&self.route_destroy);
+            self.route_live = true;
+            self.intent.?.issued = true;
+            rediwm_association_send(resource, &self.nonce);
+            return;
+        }
+    }
+
+    fn receiveChallenge(self: *Association, _: *cw.Proxy, array: *const cw.Array) callconv(.c) void {
+        if (array.size != 16) return;
+        const bytes: *const [16]u8 = @ptrCast(array.data);
+        self.observed = bytes.*;
+    }
+
+    fn routeDestroyed(listener_ptr: *sw.Listener(*sw.Resource), _: *sw.Resource) void {
+        const self: *Association = @fieldParentPtr("route_destroy", listener_ptr);
+        listener_ptr.link.remove();
+        self.route_live = false;
+        self.intent = null;
+        self.accepted = null;
+    }
+
+    fn request(self: *Association, surface: *cw.Surface, device: *cw.DataDevice) !void {
+        rediwm_association_present(self.proxy, self.fixture.receiver.getId(), surface, device);
+        try self.fixture.pump();
+    }
+
+    fn prove(self: *Association, nonce: [16]u8) !bool {
+        const args = [3]u64{ std.mem.readInt(u64, nonce[0..8], .big), std.mem.readInt(u64, nonce[8..16], .big), window_id };
+        try std.testing.expectEqual(@as(c_int, 0), rediwm_transport_probe_send_association(self.sockets[1], return_op, 1, &args));
+        var fields: [4]u64 = undefined;
+        try std.testing.expectEqual(@as(c_int, 0), rediwm_transport_probe_receive_association(self.sockets[0], 1, return_op, &fields));
+        const intent = self.intent orelse return false;
+        if (!self.route_live or !intent.issued or self.fixture.manager.endpoint == null or fields[0] != intent.serial or fields[3] != window_id or
+            fields[1] != std.mem.readInt(u64, self.nonce[0..8], .big) or fields[2] != std.mem.readInt(u64, self.nonce[8..16], .big)) return false;
+        self.intent = null;
+        try std.testing.expectEqual(@as(c_int, 0), rediwm_transport_probe_send_association(self.sockets[0], accept_op, intent.serial, &.{ window_id, 0, 0 }));
+        self.accepted = intent.serial;
+        return true;
+    }
+
+    fn takeAccept(self: *Association) enum { none, stale, applied } {
+        var fields: [4]u64 = undefined;
+        if (rediwm_transport_probe_receive_association(self.sockets[1], 0, accept_op, &fields) != 0) return .none;
+        const expected = self.accepted orelse return .stale;
+        if (!self.route_live or fields[0] != expected or fields[1] != window_id) return .stale;
+        self.accepted = null;
+        return .applied;
+    }
+};
+
+test "native private association delivers OS entropy only for the exact receiver and accepts once" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var association: Association = undefined;
+    try association.init(&fixture, .managed);
+    defer association.deinit();
+    try association.begin();
+    const sibling = try fixture.protocol.getReceiver(fixture.origin, fixture.source_device);
+    defer sibling.destroy();
+    rediwm_association_present(association.proxy, sibling.getId(), fixture.origin, fixture.source_device);
+    try fixture.pump();
+    try association.request(fixture.origin, fixture.receiving_device);
+    try association.request(fixture.destination, fixture.source_device);
+    try std.testing.expect(association.observed == null);
+    try association.request(fixture.destination, fixture.receiving_device);
+    const nonce = association.observed orelse return error.NoChallengeEvent;
+    try std.testing.expectEqual(association.nonce, nonce);
+    var wrong = nonce;
+    wrong[0] ^= 1;
+    try std.testing.expect(!try association.prove(wrong));
+    try std.testing.expect(try association.prove(nonce));
+    try std.testing.expectEqual(.applied, association.takeAccept());
+    try std.testing.expect(!try association.prove(nonce));
+    try std.testing.expectEqual(.none, association.takeAccept());
+}
+
+test "native association loses authority on surface or device destruction and suppresses queued acceptance" {
+    const Case = enum { surface, device, device_after_proof };
+    for (std.enums.values(Case)) |kind| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        var association: Association = undefined;
+        try association.init(&fixture, .managed);
+        defer association.deinit();
+        try association.begin();
+        try association.request(fixture.destination, fixture.receiving_device);
+        const nonce = association.observed orelse return error.NoChallengeEvent;
+        if (kind == .device_after_proof) try std.testing.expect(try association.prove(nonce));
+        switch (kind) {
+            .surface => fixture.destination.destroy(),
+            .device, .device_after_proof => fixture.receiving_device.release(),
+        }
+        try fixture.pump();
+        try std.testing.expect(!association.route_live);
+        try std.testing.expect(!try association.prove(nonce));
+        if (kind == .device_after_proof) {
+            try std.testing.expectEqual(.stale, association.takeAccept());
+        } else {
+            try std.testing.expectEqual(.none, association.takeAccept());
+        }
+    }
+}
+
+test "native association revokes on endpoint close and refuses unavailable provisioning" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var association: Association = undefined;
+    try std.testing.expectError(error.EndpointBusy, fixture.manager.openEndpoint());
+    try association.init(&fixture, .managed);
+    defer association.deinit();
+    try association.begin();
+    try association.request(fixture.destination, fixture.receiving_device);
+    const nonce = association.observed orelse return error.NoChallengeEvent;
+    try std.testing.expectEqual(@as(c_int, 0), c.shutdown(fixture.client.getFd(), c.SHUT_RDWR));
+    const deadline = nowMs() + timeout_ms;
+    while (fixture.manager.endpoint != null and nowMs() < deadline)
+        try fixture.server.getEventLoop().dispatch(25);
+    try std.testing.expect(!association.route_live and fixture.manager.endpoint == null);
+    try std.testing.expect(!try association.prove(nonce));
+    try std.testing.expectEqual(.none, association.takeAccept());
+    var unavailable: Association = undefined;
+    try std.testing.expectError(error.NoManagedEndpoint, unavailable.init(&fixture, .managed));
+}
+
+test "native ordinary Files singleton stays outside private association provisioning" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var sockets: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.socketpair(c.AF_UNIX, c.SOCK_STREAM | c.SOCK_CLOEXEC, 0, &sockets));
+    _ = sw.Client.create(fixture.server, sockets[0]) orelse {
+        _ = c.close(sockets[0]);
+        _ = c.close(sockets[1]);
+        return error.ClientCreateFailed;
+    };
+    const ordinary = try cw.Display.connectToFd(sockets[1]);
+    defer ordinary.disconnect();
+    var refused: Association = undefined;
+    try std.testing.expectError(error.OrdinarySingleton, refused.init(&fixture, .ordinary_singleton));
+    var association: Association = undefined;
+    try association.init(&fixture, .managed);
+    defer association.deinit();
+    const registry = try ordinary.getRegistry();
+    defer registry.destroy();
+    var state: State = .{};
+    registry.setListener(*State, State.globals, &state);
+    try roundtrip(fixture.server, ordinary);
+    try std.testing.expect(state.transfer_name == null and state.association_name == null);
+    try std.testing.expect(fixture.manager.grant == null);
 }

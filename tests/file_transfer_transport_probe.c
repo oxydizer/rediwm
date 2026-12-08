@@ -520,6 +520,28 @@ int rediwm_transport_probe_receive_origin_ack(int fd, uint64_t *fields) {
     fields[2] = record.arguments[1];
     return PACKET;
 }
+
+int rediwm_transport_probe_send_association(int fd, int opcode, uint64_t serial, const uint64_t *arguments) {
+    assert(opcode >= ASSOCIATE_BEGIN && opcode <= ASSOCIATE_ACCEPT);
+    struct record record = message((uint8_t)opcode, 0, serial);
+    memcpy(record.arguments, arguments, sizeof record.arguments);
+    return emit(fd, &record);
+}
+
+int rediwm_transport_probe_receive_association(int fd, int from_files, int opcode, uint64_t *fields) {
+    uint8_t bytes[FRAME_SIZE];
+    const enum received result = receive_packet(fd, bytes);
+    if (result != PACKET)
+        return result;
+    assert(opcode >= ASSOCIATE_BEGIN && opcode <= ASSOCIATE_ACCEPT);
+    struct record record;
+    if (!decode(bytes, sizeof bytes, from_files ? FROM_FILES : FROM_COMPOSITOR, epoch, &record) ||
+        record.opcode != opcode)
+        return INVALID_SIZE;
+    fields[0] = record.generation;
+    memcpy(fields + 1, record.arguments, sizeof record.arguments);
+    return PACKET;
+}
 #else
 int main(void) {
     run_native_checks();
