@@ -305,6 +305,7 @@ pub fn openRenameDialog(self: *App) void {
     const target_path = self.allocator.dupe(u8, item.path) catch return;
     var dlg = Dialog{
         .kind = .rename,
+        .rename_is_folder = item.is_dir,
         .title = tr("Rename"),
         .target_path = target_path,
     };
@@ -314,8 +315,7 @@ pub fn openRenameDialog(self: *App) void {
     };
     // Select the stem, so typing keeps the extension; folders and dotfiles
     // select the whole name.
-    const dot = std.mem.lastIndexOfScalar(u8, item.name, '.') orelse item.name.len;
-    const end = if (!item.is_dir and dot > 0) dot else item.name.len;
+    const end = if (item.is_dir) item.name.len else @import("editor.zig").Editor.stemLength(item.name);
     dlg.edit.cursor = end;
     dlg.edit.anchor = 0;
     self.dialog = dlg;
