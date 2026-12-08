@@ -87,3 +87,7 @@ FS-S13: pointer leave retired drag but retained filename click history; keyboard
 ## Stage 4 Files Debug qualification — 2026-12-08
 
 At `04dd4407a77184f3486b63ac7b47ae5d694d24d5`, owner ran `git diff --check origin/master...HEAD`, `zig build test-files --summary all`, `zig build test --summary all`, and `zig build` in `rediwm-filename-smart-selection`; exit 0 throughout. Files: 1009 passed, 6 skipped; shared UI: 330 passed; compositor: 748 passed, 2 skipped; config: 157 passed; full test build: 105/105 steps succeeded. Debug compilation failures from the `selection` import collision and stale test references were resolved at `3d859dec` and `04dd4407`. Automated Files checkpoint accepted. Live IME, actual pointer interactions and further native host migration remain unqualified.
+
+## Stage 4 combined Debug qualification — 2026-12-08
+
+At `cb2ec7cd39ef1332701e4aae05ddf23563e46e99`, owner ran `git pull --ff-only`, `git diff --check origin/master...HEAD`, `zig build test --summary all`, and `zig build`; all succeeded, overall exit 0. The suite reported 105/105 steps succeeded; Files 1009 passed and 6 skipped; shared UI 330 passed; compositor 748 passed and 2 skipped; config 157 passed; an additional 83-test suite passed. The Images pointer-leave regression was included. This qualifies combined Debug compilation and automated coverage for Files, Desktop and Images. Manual click geometry, drag-and-drop replacement, clipboard interactions, external focus and live IME are not yet qualified. ReleaseSafe remains deferred until PR.
