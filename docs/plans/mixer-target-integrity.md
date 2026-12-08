@@ -1,6 +1,6 @@
 # Mixer target integrity
 
-Status: Stage 1 open. No production implementation authorized before capability audit closure.
+Status: Stage 2B in progress. Owner accepted all four policies on 2026-12-08; runtime qualification remains mandatory before explicit command migration. Debug compositor build passed at f0365407; the shutdown hardening commit remains unqualified.
 
 ## Contract
 Hardware keys resolve the dynamic default at execution; mixer gestures retain the displayed explicit target. No fallback to replacement objects. Backend state is authoritative. Admission is not confirmation. No borrowed backend pointers across asynchronous boundaries. Preserve balance, bass filtering, mute fades, ordering and continuous adjustment. Bounded resources; no new dependencies, polling or blocking server round trips. Linux and FreeBSD.
@@ -84,3 +84,11 @@ Audit findings MX-01–17 are recorded across checkpoints. Branch-specific grep 
 
 ## Owner decision — 2026-12-08
 Owner explicitly accepted all four recommended policies at checkpoint ba747d77: logical sink/source identity including current physical route; direct device mute without fade when filter route ownership is unverified; replace legacy index-only IPC with identity-bearing commands; reject explicit mutations on unqualified backends. Stage 1 source-design review accepted; runtime capability qualification remains mandatory before enabling explicit mutations. Proceed with implementation sequence A–E, beginning with pure bounded identity and operation-state model. No master merge authorized. Preserve independent media work.
+
+## Stage 2B Debug qualification and shutdown correction (2026-12-08)
+
+User-verified Debug results at f0365407: `zig test src/audio/target_identity.zig` 4/4, `zig test src/audio/target_operation.zig` 10/10, `zig test src/audio/target_publication.zig` 7/7, and `zig build rediwm` passed. Five translation catalogs contained 28 stale entries each; obsolete catalog entries were removed against `po/rediwm.pot` with zero remaining stale msgids. This translation cleanup is a branch-local build unblock, not mixer behavior.
+
+Shutdown integrity correction: do not send a final sink mute using `pending_mute_sink` while tearing down a pending fade. The sink may have been replaced; the action cannot be safely revalidated. Cancel unpublished fade intent and do not block on an unbounded Pulse operation. The normal active-session mute path still needs target-bound routing and completion hardening (MX-16), so the shutdown correction does not close delayed-mute integrity.
+
+Current qualification gate: rerun Debug compositor and model tests after the shutdown change; audit callback-ref retirement and cancellation against the supported libpulse implementation, then verify event-driven behavior on live PipeWire. Explicit commands remain unavailable under the unqualified backend capability.
