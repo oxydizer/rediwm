@@ -557,6 +557,9 @@ pub const chip_slot_px: f32 = 32;
 
 // toplevel/chrome_actions.zig
 pub const controlAt = toplevel_chrome_actions.controlAt;
+pub const iconAt = toplevel_chrome_actions.iconAt;
+pub const windowMenuAt = toplevel_chrome_actions.windowMenuAt;
+pub const openWindowMenu = toplevel_chrome_actions.openWindowMenu;
 pub const handleChromeClick = toplevel_chrome_actions.handleChromeClick;
 pub const minimize = toplevel_chrome_actions.minimize;
 pub const restore = toplevel_chrome_actions.restore;
