@@ -1030,3 +1030,19 @@ test "drag keyboard and shift interrupt text click sequences" {
     d.pointerButtonDown(&root, 190, 10);
     try std.testing.expect(field.kind.text_input.selection() == null);
 }
+
+test "filename adapter selects explicit hit ranges and preserves anchor" {
+    const selection = @import("text_selection.zig");
+    const widget = @import("widgets/text_input.zig");
+    const Ignore = struct { fn call(_: ?*anyopaque, _: usize, _: []const u8) void {} };
+    var value = "report.final.pdf".*;
+    var field = Widget{ .kind = .{ .text_input = .{ .placeholder = "", .value = &value, .on_change = &Ignore.call, .selection_mode = .filename } } };
+    widget.applySelection(&field, selection.decide(&value, .filename, 2, 13, 12, false));
+    try std.testing.expectEqualStrings(".", field.kind.text_input.selectedText());
+    widget.applySelection(&field, selection.decide(&value, .filename, 2, 14, 13, false));
+    try std.testing.expectEqualStrings("pdf", field.kind.text_input.selectedText());
+    widget.applySelection(&field, selection.decide(&value, .filename, 1, 0, 0, true));
+    try std.testing.expectEqualStrings("report.final.", field.kind.text_input.selectedText());
+    widget.applySelection(&field, selection.decide(&value, .filename, 3, 0, 0, false));
+    try std.testing.expectEqualStrings(&value, field.kind.text_input.selectedText());
+}
