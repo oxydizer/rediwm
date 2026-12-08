@@ -269,6 +269,38 @@ test "preferred view follows selection, activity, removal and disconnect" {
     try std.testing.expect(view.player == null);
 }
 
+test "replacement owner invalidates presented selection while same-owner refresh retains token" {
+    var live: registry.Registry = .{};
+    const old = (try live.observe("org.mpris.MediaPlayer2.test", ":1.41")).?;
+    const original = live.find(old).?;
+    original.state.playback = .playing;
+    original.state.can_control = true;
+    try std.testing.expect(original.snapshot.metadata.title.set("Original"));
+
+    var view: View = .{};
+    view.refreshBest(&live);
+    try std.testing.expectEqual(old, view.player.?.token);
+    const same = (try live.observe("org.mpris.MediaPlayer2.test", ":1.41")).?;
+    try std.testing.expectEqual(old, same);
+    try std.testing.expect(live.find(old).?.snapshot.metadata.title.set("Updated"));
+    view.refreshBest(&live);
+    try std.testing.expectEqual(old, view.player.?.token);
+    try std.testing.expectEqualStrings("Updated", view.player.?.title.slice());
+
+    const replacement = (try live.observe("org.mpris.MediaPlayer2.test", ":1.42")).?;
+    try std.testing.expect(replacement != old);
+    view.refreshBest(&live);
+    try std.testing.expect(view.player == null);
+    const next = live.find(replacement).?;
+    next.state.playback = .playing;
+    next.state.can_control = true;
+    try std.testing.expect(next.snapshot.metadata.title.set("Replacement"));
+    view.refreshBest(&live);
+    try std.testing.expectEqual(replacement, view.player.?.token);
+    try std.testing.expectEqualStrings("Replacement", view.player.?.title.slice());
+    try std.testing.expect(live.find(old) == null);
+}
+
 test "seek gesture rejects replacement owner, track and duration" {
     var player: Player = .{ .token = 1, .can_control = true, .can_seek = true, .playback = .playing, .duration_us = 1000 };
     try std.testing.expect(player.track_id.set("/track/one"));
