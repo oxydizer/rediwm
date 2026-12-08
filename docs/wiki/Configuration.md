@@ -421,6 +421,34 @@ rediwm-msg match-window-rules --app-id foo       # dry run
 `tag` comes from the client (xdg-toplevel-tag), so it's metadata, not trusted
 identity.
 
+## Floating windows
+
+In Tiling and Scrolling, a window floats when, in this order (the first
+that applies wins):
+
+1. you floated or tiled that window (Super+V or **Float**/**Tile** in its
+   window menu);
+2. it is a dialog or a fixed-size window;
+3. a `[[window_rules]]` rule sets `floating`;
+4. you chose **Always float this app** or **Always tile this app** for its
+   app (window menu, or `always_float_app` / `always_tile_app`);
+5. its app ID matches a glob in `[compositor] floating_apps`.
+
+```toml
+[compositor]
+floating_apps = ["pavucontrol", "*.Calculator"]
+
+[keybinds]
+"Super+Shift+v" = "always_float_app"   # the default
+"Super+Alt+v" = "forget_app_floating"
+```
+
+Saved app choices are not a list of names. Each app ID is stored as
+HMAC-SHA256 under a random key of yours, in `$XDG_STATE_HOME/rediwm/app_float`
+next to the key in `app_key` (both 0600). Settings never lists them.
+**Forget choice for this app** in a window's menu removes one; deleting
+`app_key` forgets them all.
+
 ## `[ipc]`
 
 ```toml

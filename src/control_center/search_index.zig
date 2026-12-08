@@ -166,6 +166,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .desktop, .title = i18n.msg("Fixed desktop icons"), .target = "desktop_icons_fixed", .keywords = i18n.msg("keep icons in place") },
     .{ .page = .desktop, .title = i18n.msg("Workspace layout"), .target = "@Workspace layout", .heading = i18n.msg("Workspace layout"), .keywords = i18n.msg("tiling master stack") },
     .{ .page = .desktop, .title = i18n.msg("Window spacing"), .target = "@Window spacing", .heading = i18n.msg("Window spacing"), .keywords = i18n.msg("gaps tiling") },
+    .{ .page = .desktop, .title = i18n.msg("Floating windows"), .target = "@Floating windows", .heading = i18n.msg("Floating windows"), .keywords = i18n.msg("floating tiling windows") },
     .{ .page = .bluetooth, .title = i18n.msg("Bluetooth devices"), .target = "@Bluetooth", .heading = i18n.msg("Bluetooth"), .keywords = i18n.msg("wireless pairing paired headphones mouse keyboard") },
     .{ .page = .region, .title = i18n.msg("Application language"), .target = "language", .keywords = i18n.msg("locale translation") },
     .{ .page = .region, .title = i18n.msg("Regional formats"), .target = "formats", .keywords = i18n.msg("locale numbers currency dates") },

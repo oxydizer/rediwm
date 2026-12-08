@@ -11480,3 +11480,71 @@ msgstr ""
 #: src/control_center/search_index.zig
 msgid "touchpad trackpad swipe gesture"
 msgstr ""
+
+#: src/control_center/sections/shortcut_catalogue.zig
+msgid "Always Float This App"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalogue.zig
+msgid "Always Tile This App"
+msgstr ""
+
+#: src/taskbar/window_menu.zig
+msgid "Always float this app"
+msgstr ""
+
+#: src/taskbar/window_menu.zig
+msgid "Always tile this app"
+msgstr ""
+
+#: src/taskbar/window_menu.zig
+msgid "Float"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Floating windows"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalogue.zig
+msgid "Forget App Floating Choice"
+msgstr ""
+
+#: src/taskbar/window_menu.zig
+msgid "Forget choice for this app"
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalogue.zig
+msgid "Open the focused window's app floating from now on."
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalogue.zig
+msgid "Open the focused window's app tiled from now on."
+msgstr ""
+
+#: src/control_center/sections/shortcut_catalogue.zig
+msgid "Remove the floating choice saved for the focused window's app."
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "Saved choice removed"
+msgstr ""
+
+#: src/taskbar/window_menu.zig
+msgid "Tile"
+msgstr ""
+
+#: src/control_center/sections/desktop.zig
+msgid "Use the window menu or Super+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "floating tiling windows"
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "{app} will open floating"
+msgstr ""
+
+#: src/osd_paint.zig
+msgid "{app} will open tiled"
+msgstr ""
