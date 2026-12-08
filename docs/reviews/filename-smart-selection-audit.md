@@ -149,3 +149,7 @@ Recursive Git tree at `61ffd4aa` returned 2560 entries, not truncated. Session a
 ### App-kit IME Debug qualification
 
 Owner reports all four commands passed at the requested checkpoint `2c2c5e61`: diff check, full Debug test build (105/105 steps, 455/455 reported tests), and production build. Files 1009 passed/6 skipped; UI 330 passed; compositor 748 passed/2 skipped. D-Bus and MPRIS stderr warnings did not fail the overall build. Adversarial delayed-done delivery and explicit adapter test discovery remain to be verified. No ReleaseSafe or landing authorization claimed.
+
+### Dedicated app-kit IME test qualification — 2026-12-08
+
+Owner ran `zig build test-app-kit-ime --summary all` at `8a341f93`: 5/5 build steps succeeded; 2/2 tests passed. Explicit build registration at `10cddb30` resolves previous dependency-module test discovery gap. This is Debug unit-level qualification only. The end-to-end Wayland IME test and adversarial delayed-event injection remain unverified; neither production readiness nor merge approval is implied.
