@@ -147,9 +147,8 @@ fn damageContentProximity(
         }
     }
 
-    if (self.hbar()) |bar| {
-        const track = bar.track;
-        self.pointer_damage.addProximity(track, ox, oy, nx, ny);
+    for (std.meta.tags(scrollbar.Axis)) |axis| {
+        if (self.scrollbarGeometry(axis)) |bar| self.pointer_damage.addProximity(bar.track, ox, oy, nx, ny);
     }
 }
 
@@ -190,23 +189,19 @@ pub fn handleMotion(self: *App, px: f64, py: f64) void {
     if (toolbarProximityChanged(self, old_x, old_y, px, py)) self.toolbar_dirty = true;
     damageContentProximity(self, old_x, old_y, px, py);
 
-    if (self.hbar_drag.active) {
-        if (self.hbar()) |bar| self.scroll_x = self.hbar_drag.offsetAt(bar, @floatCast(px), @floatCast(py));
-        self.dirty = true;
-        return;
+    for (std.meta.tags(scrollbar.Axis)) |axis| {
+        const drag = &self.scrollbars.getPtr(axis).drag;
+        if (!drag.active) continue;
+        if (self.scrollbarGeometry(axis)) |bar| {
+            self.seekScrollbar(axis, drag.offsetAt(bar, @floatCast(px), @floatCast(py)));
+            return;
+        }
+        drag.end();
     }
 
     if (self.dragging_canvas) {
-        const doc_layout = self.doc_layout orelse return;
-        const canvas = self.canvasRect();
-        const dy = py - self.drag_start_y;
-        const max_scroll = @max(0.0, doc_layout.total_height - canvas.h);
-        self.scroll_y = std.math.clamp(self.drag_start_scroll_y - dy, 0.0, max_scroll);
         self.scroll_x = std.math.clamp(self.drag_start_scroll_x - (px - self.drag_start_x), 0.0, self.maxScrollX());
-        self.anchor = layout.anchorFromScroll(doc_layout.pages, self.scroll_y, canvas.h);
-        self.current_page = self.anchor.page_index;
-        self.updateTitle();
-        self.dirty = true;
+        self.setVerticalScroll(self.drag_start_scroll_y - (py - self.drag_start_y));
         return;
     }
 
@@ -313,6 +308,21 @@ pub fn handleMotion(self: *App, px: f64, py: f64) void {
     }
 }
 
+fn pressScrollbar(self: *App) bool {
+    const x: f32 = @floatCast(self.px);
+    const y: f32 = @floatCast(self.py);
+    for (std.meta.tags(scrollbar.Axis)) |axis| {
+        const bar = self.scrollbarGeometry(axis) orelse continue;
+        const offset: f32 = @floatCast(self.scrollbarOffset(axis));
+        switch (scrollbar.press(bar, x, y, offset) orelse continue) {
+            .grab => self.scrollbars.getPtr(axis).drag.begin(bar, x, y, offset),
+            .page => |target| self.seekScrollbar(axis, target),
+        }
+        return true;
+    }
+    return false;
+}
+
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     if (button == 0x110) { // Left click
         if (pressed) {
@@ -336,20 +346,11 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
                 return;
             }
 
+            if (pressScrollbar(self)) return;
+
             // Canvas click
             const canvas = self.canvasRect();
             if (canvas.contains(self.px, self.py) and self.doc_layout != null) {
-                if (self.hbar()) |bar| {
-                    const scroll_x: f32 = @floatCast(self.scroll_x);
-                    if (scrollbar.press(bar, @floatCast(self.px), @floatCast(self.py), scroll_x)) |action| {
-                        switch (action) {
-                            .grab => self.hbar_drag.begin(bar, @floatCast(self.px), @floatCast(self.py), scroll_x),
-                            .page => |offset| self.scroll_x = offset,
-                        }
-                        self.dirty = true;
-                        return;
-                    }
-                }
                 // Check if clicked a hyperlink!
                 if (self.hover_link) |lnk| {
                     switch (lnk.target) {
@@ -401,10 +402,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         } else {
             // Button release
             self.dragging_canvas = false;
-            if (self.hbar_drag.active) {
-                self.hbar_drag.end();
-                self.dirty = true;
-            }
+            for (&self.scrollbars.values) |*bar| bar.drag.end();
             if (self.selection_dragging) {
                 self.selection_dragging = false;
                 self.updateSelection();
@@ -532,7 +530,7 @@ pub fn handleDialogClick(self: *App) void {
 
 pub fn cancelDrag(self: *App) void {
     self.dragging_canvas = false;
-    self.hbar_drag.end();
+    for (&self.scrollbars.values) |*bar| bar.drag.end();
     self.selection_dragging = false;
 }
 

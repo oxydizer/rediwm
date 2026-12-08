@@ -11,9 +11,6 @@ const button = @import("button.zig");
 const Rect = button.Rect;
 const ring = @import("progress_ring.zig");
 
-/// What the strip says about a "+" that is still being served.
-pub const Notice = enum { none, opening, failed };
-
 pub const Attention = enum { none, neutral, success, failure };
 
 pub const Tab = struct {
@@ -40,7 +37,6 @@ pub const Strip = struct {
     controls: bool = true,
     first: usize = 0,
     hover: u64 = 0,
-    notice: Notice = .none,
     /// A button before the first tab: the application's icon, opening its menu.
     leading: bool = false,
     /// A reorder in progress; the painter follows it (`Drag.rect`).
@@ -161,7 +157,6 @@ fn hashImpl(strip: Strip, include_titles: bool) u64 {
     var h = std.hash.Wyhash.init(0);
     h.update(std.mem.asBytes(&strip.first));
     h.update(std.mem.asBytes(&strip.hover));
-    h.update(std.mem.asBytes(&strip.notice));
     h.update(std.mem.asBytes(&strip.leading));
     h.update(std.mem.asBytes(&strip.controls));
     // Only a drag that has begun changes what is painted.

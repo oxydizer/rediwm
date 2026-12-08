@@ -173,19 +173,6 @@ fn save(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime section
     try writeChecked(allocator, io, path, result, original);
 }
 
-pub fn saveCanvas(allocator: std.mem.Allocator, io: Io, path: []const u8, columns: u32, rows: u32) !void {
-    if (path.len == 0) return error.NoConfigPath;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
-    defer allocator.free(original);
-    var old = try loader.parse(allocator, original, path);
-    defer old.deinit();
-    const horizontal = try patch(allocator, original, "compositor", "canvas_columns", columns);
-    defer allocator.free(horizontal);
-    const result = try patch(allocator, horizontal, "compositor", "canvas_rows", rows);
-    defer allocator.free(result);
-    try writeValidated(allocator, io, path, result);
-}
-
 /// The keyboard layout lists (`input_sources.zig`) in one write, so a reload
 /// never sees a layout list paired with the previous variants.
 pub fn saveInputSources(allocator: std.mem.Allocator, io: Io, path: []const u8, layout: []const u8, variant: []const u8, labels: []const u8) !void {
@@ -446,21 +433,21 @@ fn serializeStrings(a: std.mem.Allocator, values: []const []const u8) ![]u8 {
     return out.toOwnedSlice(a);
 }
 
-test "window tab app list saves escaped identities and preserves unrelated settings" {
+test "app list saves escaped identities and preserves unrelated settings" {
     const a = std.testing.allocator;
     const apps: []const []const u8 = &.{ "kitty", "app\\path", "app\"name" };
-    const updated = try patch(a, "# keep\n[compositor]\nfocus_follows_mouse = true\n", "compositor", "window_tab_apps", apps);
+    const updated = try patch(a, "# keep\n[compositor]\nfocus_follows_mouse = true\n", "compositor", "floating_apps", apps);
     defer a.free(updated);
     var cfg = try loader.parse(a, updated, "test");
     defer cfg.deinit();
     try std.testing.expect(cfg.compositor.focus_follows_mouse);
-    try std.testing.expectEqual(@as(usize, 3), cfg.compositor.window_tab_apps.len);
-    for (apps, cfg.compositor.window_tab_apps) |want, got| try std.testing.expectEqualStrings(want, got);
-    const cleared = try patch(a, updated, "compositor", "window_tab_apps", @as([]const []const u8, &.{}));
+    try std.testing.expectEqual(@as(usize, 3), cfg.compositor.floating_apps.len);
+    for (apps, cfg.compositor.floating_apps) |want, got| try std.testing.expectEqualStrings(want, got);
+    const cleared = try patch(a, updated, "compositor", "floating_apps", @as([]const []const u8, &.{}));
     defer a.free(cleared);
     var empty = try loader.parse(a, cleared, "test");
     defer empty.deinit();
-    try std.testing.expectEqual(@as(usize, 0), empty.compositor.window_tab_apps.len);
+    try std.testing.expectEqual(@as(usize, 0), empty.compositor.floating_apps.len);
 }
 
 test "region preferences preserve unrelated settings and reject invalid weekdays" {

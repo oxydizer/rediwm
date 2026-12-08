@@ -162,7 +162,7 @@ fn collect(server: *Server, output: *Output, windows: *std.ArrayList(*Toplevel))
     };
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |window| {
-        if (!window.isMapped() or window.tab_hidden or !@import("../workspaces.zig").visible(window)) continue;
+        if (!window.isMapped() or !@import("../workspaces.zig").visible(window)) continue;
         try windows.append(gpa, window);
     }
     return 0;

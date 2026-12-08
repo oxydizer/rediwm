@@ -23,6 +23,67 @@ ARROWS = {"left": 105, "right": 106, "up": 103, "down": 108}
 GAP = 8
 
 
+def workspace_chrome(ipc, tmp, window_id):
+    from ui_driver import UIDriver
+
+    def debug():
+        return ipc.get_window_debug(window_id)
+
+    def borderless():
+        state = debug()
+        return (state["titlebar_height"] == state["frame_border"] == state["footer_height"] == 0
+                and state["client_box"] == state["chrome_box"])
+
+    ipc.action("set_desktop_mode", {"mode": "tiling", "persist": False})
+    ipc.action("open_control_center")
+    settings = wait_for(lambda: next((w["id"] for w in ipc.get_windows() if w["app_id"] == "rediwm-settings"), None),
+                        "Settings did not map")
+    ipc.action("maximize_window", {"id": settings})
+    ui = UIDriver(ipc)
+    ipc.wait_for("window_geometry_settled", window_id=settings)
+    ipc.wait_for_panel_settled("control_center")
+    ui.click(next(widget for widget in ui.widgets() if widget["label"] == "Desktop"))
+
+    def chrome_checkbox():
+        ipc.wait_for("window_geometry_settled", window_id=settings)
+        ipc.wait_for_panel_settled("control_center")
+        return ui.scroll_into_view("workspace_window_chrome")
+
+    checkbox = chrome_checkbox()
+    assert checkbox["checked"], "workspace chrome must default to on"
+    ipc.wait_for("window_geometry_settled", window_id=window_id)
+    original = debug()
+    assert original["titlebar_height"] > 0 and original["frame_border"] > 0
+    ui.click(checkbox)
+    wait_for(borderless, "turning off chrome did not let the tile fill its frame")
+    assert debug()["chrome_box"] == original["chrome_box"], "hiding chrome changed the tile bounds"
+    config = tmp / "rediwm-config.toml"
+    assert "workspace_window_chrome = false" in config.read_text()
+
+    ipc.action("set_desktop_mode", {"mode": "scrolling", "persist": False})
+    wait_for(borderless, "scrolling did not retain borderless windows")
+    checkbox = chrome_checkbox()
+    assert not checkbox["checked"], "scrolling must share the saved setting"
+    ui.click(checkbox)
+    wait_for(lambda: debug()["titlebar_height"] == original["titlebar_height"],
+             "turning chrome back on did not restore the titlebar")
+    assert "workspace_window_chrome = true" in config.read_text()
+
+    config.write_text(config.read_text().replace("workspace_window_chrome = true", "workspace_window_chrome = false"))
+    ipc.reload_config()
+    wait_for(borderless, "configuration reload did not hide chrome")
+    ipc.action("set_desktop_mode", {"mode": "canvas", "persist": False})
+    wait_for(lambda: debug()["titlebar_height"] == original["titlebar_height"],
+             "canvas did not restore its chrome")
+
+    def canvas_settings():
+        names = {widget["name"] for widget in ui.widgets()}
+        return "mini_map_enabled" in names and "workspace_window_chrome" not in names
+
+    wait_for(canvas_settings, "Settings did not switch back to the Canvas controls")
+    print("PASS: workspace chrome toggles, persistence, reload and Canvas restoration", flush=True)
+
+
 def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-snapping-") as directory:
         tmp = Path(directory)
@@ -244,6 +305,7 @@ window_gap = {GAP}
                     "undo of a keyboard maximize did not restore the window",
                 )
                 print("PASS: undo reverses a keyboard maximize", flush=True)
+                workspace_chrome(ipc, tmp, win_id)
         finally:
             if client is not None:
                 client.terminate()

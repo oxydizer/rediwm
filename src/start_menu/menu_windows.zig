@@ -13,7 +13,7 @@ const Toplevel = @import("../Toplevel.zig");
 const auto_tiling = @import("../auto_tiling.zig");
 const workspaces_mod = @import("../workspaces.zig");
 const zones = @import("../hybrid_zones.zig");
-const window_tabs = @import("../window_tabs.zig");
+const applications = @import("applications.zig");
 const placeholder_match = @import("../placeholder_match.zig");
 const view = @import("menu_view_windows.zig");
 const StartMenu = @import("StartMenu.zig");
@@ -47,12 +47,12 @@ pub const Drill = struct {
 /// Whether a window counts as one of an app's open windows (the tiles'
 /// status lines use the same rule).
 pub fn listed(top: *Toplevel) bool {
-    return top.in_world and !top.closing and !top.backend_gone and !top.tab_hidden and
+    return top.in_world and !top.closing and !top.backend_gone and
         !(top.live_rules.skip_taskbar orelse false);
 }
 
 pub fn belongs(top: *Toplevel, desktop_id: []const u8, wm_class: ?[]const u8) bool {
-    const app = window_tabs.identity(top.appId());
+    const app = applications.appIdentity(top.appId());
     return app.len > 0 and placeholder_match.matchesAppId(app, wm_class, desktop_id);
 }
 

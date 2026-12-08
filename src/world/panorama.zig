@@ -534,14 +534,14 @@ pub fn activate(server: *Server, pane: Pane) void {
         server.undo.applying = true;
         defer server.undo.applying = applying;
         if (self.stacking_focus[id - 1]) |focused| {
-            if (server.findToplevelById(focused)) |top| if (membership(top) == .center and @import("../window_tabs.zig").visible(top)) {
+            if (server.findToplevelById(focused)) |top| if (membership(top) == .center and @import("../window_visibility.zig").visible(top)) {
                 server.world.focus(top);
                 return;
             };
         }
         var tops = server.world.toplevels.iterator(.forward);
         while (tops.next()) |top| {
-            if (membership(top) != .center or !@import("../window_tabs.zig").visible(top)) continue;
+            if (membership(top) != .center or !@import("../window_visibility.zig").visible(top)) continue;
             server.world.focus(top);
             return;
         }
@@ -752,14 +752,7 @@ pub fn stackingWorkspace(top: *const Top) ?u8 {
 }
 
 pub fn setStackingWorkspace(top: *Top, id: u8) void {
-    const leader = root(top);
-    leader.panorama_workspace = id;
-    if (leader.tab_group != 0) {
-        var tops = top.server.world.toplevels.iterator(.forward);
-        while (tops.next()) |member| if (member.tab_group == leader.tab_group) {
-            member.panorama_workspace = id;
-        };
-    }
+    root(top).panorama_workspace = id;
 }
 
 fn root(top: *const Top) *Top {

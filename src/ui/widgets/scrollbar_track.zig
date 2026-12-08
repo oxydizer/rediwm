@@ -4,14 +4,32 @@ const paint_mod = @import("../paint.zig");
 const sdf = @import("../sdf.zig");
 const Color = @import("../text.zig").Color;
 
+/// Antialiased coverage of the scrollbar track's repeating bands. Both
+/// coordinates are in logical pixels, measured across and along the track.
+pub const Stripes = struct {
+    period: f32,
+    half_width: f32,
+    slope: f32,
+    scale: f32,
+    normal: f32,
+
+    pub fn init(period: f32, width: f32, slope: f32, scale: f32) ?Stripes {
+        if (period <= 0 or width <= 0) return null;
+        return .{ .period = period, .half_width = @min(width, period) / 2, .slope = slope, .scale = scale, .normal = @sqrt(1 + slope * slope) };
+    }
+
+    pub inline fn coverage(self: Stripes, across: f32, along: f32) f32 {
+        const band = @abs(phase(across * self.slope + along, self.period) - self.period / 2);
+        return sdf.coverage((band - self.half_width) * self.scale / self.normal);
+    }
+};
+
 pub fn paint(renderer: *paint_mod.Renderer, look: scrollbar.Look) void {
     const box = look.track;
     renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = look.track_fill, .radius = look.track_radius });
-    if (look.track_stripe[3] <= 0 or look.stripe_period <= 0 or look.stripe_width <= 0) return;
-    const period = look.stripe_period;
-    const half_width = @min(look.stripe_width, period) / 2;
-    const normal = @sqrt(1 + look.stripe_slope * look.stripe_slope);
+    if (look.track_stripe[3] <= 0) return;
     const scale = renderer.scale;
+    const stripes = Stripes.init(look.stripe_period, look.stripe_width, look.stripe_slope, scale) orelse return;
     var left = box.x;
     var top = box.y;
     var right = box.x + box.w;
@@ -43,7 +61,7 @@ pub fn paint(renderer: *paint_mod.Renderer, look: scrollbar.Look) void {
             const x = (@as(f32, @floatFromInt(px)) + 0.5) / scale - box.x;
             const along = if (look.axis == .vertical) y else x;
             const across = if (look.axis == .vertical) x else y;
-            const stripe = sdf.coverage((@abs(phase(across * look.stripe_slope + along, period) - period / 2) - half_width) * scale / normal);
+            const stripe = stripes.coverage(across, along);
             if (stripe <= 0) continue;
             const side_x = @abs(x - box.w / 2) - box.w / 2;
             const inside = side_x <= -clear and side_y <= -clear and !(side_x > -radius and side_y > -radius);

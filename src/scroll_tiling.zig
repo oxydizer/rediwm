@@ -294,7 +294,7 @@ pub fn jumpTo(top: *Top) void {
 pub fn place(server: *Server, id: u8, animate: bool) void {
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |top| {
-        if (top.workspace_id == id and isMember(top) and !top.tab_hidden) _ = placeWindow(top, animate);
+        if (top.workspace_id == id and isMember(top)) _ = placeWindow(top, animate);
     }
 }
 
@@ -537,17 +537,13 @@ pub fn stepColumns(server: *Server, id: u8, steps: i32) void {
     server.world.focus(top);
 }
 
-/// The window shown for strip key `key`: the member, or a tab group's
-/// selected tab.
+/// The window for strip key `key`.
 pub fn windowFor(server: *Server, id: u8, key: scroll.Key) ?*Top {
-    var fallback: ?*Top = null;
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |top| {
-        if (top.workspace_id != id or !std.meta.eql(tiling.key(top), key)) continue;
-        if (!top.tab_hidden) return top;
-        fallback = top;
+        if (top.workspace_id == id and std.meta.eql(tiling.key(top), key)) return top;
     }
-    return fallback;
+    return null;
 }
 
 /// The tiling actions on a scrolling workspace. False for actions that only
@@ -576,7 +572,7 @@ pub fn execute(server: *Server, top: *Top, action: keybinds.TilingAction) !bool 
             var buffer: [@import("config").loader.max_column_widths]f64 = undefined;
             strip.cycleWidth(key, presets(server, &buffer));
         },
-        .toggle_split, .toggle_floating, .toggle_workspace_tiling => return false,
+        .toggle_split, .toggle_floating, .toggle_workspace_tiling, .always_float_app, .always_tile_app, .forget_app_floating => return false,
     }
     return true;
 }

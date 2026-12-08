@@ -83,7 +83,7 @@ pub fn prefer(current: ?*Toplevel, top: *Toplevel, focused: ?*Toplevel) bool {
 
 pub fn showsWindow(self: *const Self, top: *Toplevel) bool {
     const output = self.output.?;
-    return top.in_world and !top.closing and !top.backend_gone and !top.tab_hidden and
+    return top.in_world and !top.closing and !top.backend_gone and
         @import("../workspaces.zig").visible(top) and !(top.live_rules.skip_taskbar orelse false) and
         (!output.server.world.workspaces.active or top.currentOutput() == output);
 }
@@ -108,7 +108,7 @@ pub fn openWindowPicker(self: *Self, index: usize) bool {
         else if (self.shortcuts[index]) |shortcut|
             self.pinFor(top) == null and matches[@intFromEnum(shortcut)].matches(top)
         else
-            std.mem.eql(u8, @import("../window_tabs.zig").identity(top.appId()), @import("../window_tabs.zig").identity(target.appId()));
+            std.mem.eql(u8, apps.appIdentity(top.appId()), apps.appIdentity(target.appId()));
         if (same) ids.append(gpa, top.id) catch return false;
     }
     if (ids.items.len < 2) return false;
@@ -149,7 +149,7 @@ pub const AppMatch = struct {
     }
 
     fn matches(self: AppMatch, top: *Toplevel) bool {
-        return @import("../placeholder_match.zig").matchesAppId(@import("../window_tabs.zig").identity(top.appId()), self.wm_class, self.id);
+        return @import("../placeholder_match.zig").matchesAppId(apps.appIdentity(top.appId()), self.wm_class, self.id);
     }
 };
 
@@ -215,7 +215,7 @@ pub fn rebuild(self: *Self, capacity: usize, area: wlr.Box) !void {
             continue :windows;
         }
         try tops.append(gpa, top);
-        const app_id = @import("../window_tabs.zig").identity(top.appId());
+        const app_id = apps.appIdentity(top.appId());
         if (app_id.len > 0) {
             const entry = try app_counts.getOrPut(app_id);
             if (!entry.found_existing) entry.value_ptr.* = 0;
@@ -261,7 +261,7 @@ pub fn rebuild(self: *Self, capacity: usize, area: wlr.Box) !void {
     }
     for (tops.items[self.offset .. self.offset + window_count]) |top| {
         self.setButton(index, null, top.id);
-        self.window_counts[index] = app_counts.get(@import("../window_tabs.zig").identity(top.appId())) orelse 1;
+        self.window_counts[index] = app_counts.get(apps.appIdentity(top.appId())) orelse 1;
         index += 1;
     }
     if (self.shortcutShown(.settings)) {

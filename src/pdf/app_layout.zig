@@ -9,6 +9,8 @@ const ZoomMode = @import("app.zig").ZoomMode;
 const rasterTiled = @import("app.zig").rasterTiled;
 const tile_px = @import("app.zig").tile_px;
 const TileSpan = @import("app.zig").TileSpan;
+const ui = @import("ui");
+const scrollbar = ui.widgets.scrollbar;
 const page_margin = App.page_margin;
 
 pub fn recomputeLayout(self: *App) !void {
@@ -48,7 +50,7 @@ pub fn relayout(self: *App) void {
     if (self.doc_layout) |doc_layout| {
         const cv_h = self.canvasRect().h;
         const anchored = layout.scrollToAnchor(doc_layout.pages, self.anchor, cv_h);
-        self.scroll_y = @min(anchored, @max(0.0, doc_layout.total_height - cv_h));
+        self.scroll_y = @min(anchored, self.maxScrollY());
     }
     self.dirty = true;
 }
@@ -102,7 +104,7 @@ pub fn tileSpan(self: *const App, canvas: Rect, page_layout: layout.PageLayout) 
 pub fn updateEffectiveZoom(self: *App) void {
     // Nothing to fit before the document opens (first configure, password prompt).
     if (self.page_sizes.items.len == 0) return;
-    const canvas = self.canvasRect();
+    const canvas = fitViewport(self);
     var max_w: f64 = 0;
     for (self.page_sizes.items) |page_size| {
         const rsz = layout.rotatedPageSize(page_size, self.rotation);
@@ -138,7 +140,7 @@ pub fn sidebarRect(self: *const App) Rect {
     return .{ .x = 0, .y = 44.0, .w = self.sidebar_w, .h = @max(0, @as(f64, @floatFromInt(self.h)) - 44.0) };
 }
 
-pub fn canvasRect(self: *const App) Rect {
+pub fn canvasArea(self: *const App) Rect {
     const sb_w = if (self.sidebar_open) self.sidebar_w else 0.0;
     return .{
         .x = sb_w,
@@ -148,6 +150,20 @@ pub fn canvasRect(self: *const App) Rect {
     };
 }
 
+/// Keep the right gutter in the fit calculation even when the thumb is
+/// hidden, so fitting and resize never feed back into scrollbar visibility.
+fn fitViewport(self: *const App) Rect {
+    var canvas = self.canvasArea();
+    if (self.page_sizes.items.len != 0) canvas.w = @max(0, canvas.w - scrollbar.gutter(ui.theme.global.scrollbar_width));
+    return canvas;
+}
+
+pub fn canvasRect(self: *const App) Rect {
+    var canvas = fitViewport(self);
+    if (self.contentWidth() > canvas.w) canvas.h = @max(0, canvas.h - scrollbar.gutter(ui.theme.global.scrollbar_width));
+    return canvas;
+}
+
 pub fn contentWidth(self: *const App) f64 {
     const doc_layout = self.doc_layout orelse return 0;
     return doc_layout.max_width + page_margin * 2.0;
@@ -155,6 +171,11 @@ pub fn contentWidth(self: *const App) f64 {
 
 pub fn maxScrollX(self: *const App) f64 {
     return @max(0.0, self.contentWidth() - self.canvasRect().w);
+}
+
+pub fn maxScrollY(self: *const App) f64 {
+    const doc_layout = self.doc_layout orelse return 0;
+    return @max(0, doc_layout.total_height - self.canvasRect().h);
 }
 
 /// Left edge of a page in window coordinates. Pages centre while they fit;

@@ -84,10 +84,6 @@ pub fn handleSurfaceCommit(toplevel: *Toplevel) void {
         autosave.finishMapped(toplevel);
     };
     @import("../auto_tiling.zig").observe(toplevel);
-    toplevel.server.window_tabs.reconcile(toplevel);
-    if (toplevel.tab_hidden) {
-        if (@import("../window_tabs.zig").active(toplevel.server, toplevel.tab_group)) |active_tab| active_tab.syncChrome(false, nowMs()) catch {};
-    }
     if (toplevel.isMapped()) {
         toplevel.syncForeign();
         if (toplevel.server.ipc) |ipc| {
@@ -108,7 +104,7 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     };
 
     toplevel.resolveInitialRules();
-    if (toplevel.open_rules.focus orelse true) toplevel.server.window_tabs.focusMember(toplevel);
+    if (toplevel.open_rules.focus orelse true) @import("../window_visibility.zig").restoreOwners(toplevel);
     const launch_origin = if (toplevel.backend != .placeholder and toplevel.backend != .shell) toplevel.server.launch_feedback.windowMapped(toplevel) else null;
 
     if (toplevel.open_rules.depth) |depth| {
@@ -262,11 +258,9 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     } else {
         toplevel.beginOpenAnimation(launch_origin);
     }
-    toplevel.server.window_tabs.mapped(toplevel);
-    toplevel.server.window_tabs.mappedToken(toplevel);
     if (toplevel.server.layout_autosave) |autosave| autosave.finishMapped(toplevel);
     toplevel.syncChrome(false, nowMs()) catch {};
-    toplevel.frame_tree.node.setEnabled(@import("../window_tabs.zig").visible(toplevel));
+    toplevel.frame_tree.node.setEnabled(@import("../window_visibility.zig").visible(toplevel));
     // A newly focused app must not open behind the camera's current depth.
     if (want_focus and toplevel.server.config.compositor.focus_zoom == .camera) {
         if (target_out) |output| toplevel.server.world.navigateTo(toplevel, output);
@@ -308,16 +302,13 @@ pub fn handleUnmapped(toplevel: *Toplevel) void {
     defer toplevel.server.undo.applying = undo_applying;
     const was_focused = toplevel.server.world.toplevels.first() == toplevel;
     const was_activated = toplevel.activated;
-    const was_tab = toplevel.tab_group != 0;
     @import("../auto_tiling.zig").unmapped(toplevel);
-    @import("../window_tabs.zig").rememberUnmap(toplevel);
-    toplevel.server.window_tabs.remove(toplevel, false);
     toplevel.auto_target = null;
     toplevel.in_world = false;
     toplevel.needs_attention = false;
     toplevel.detachInput();
     toplevel.finishSwitch();
-    const keep_scene = if (was_tab or !@import("../workspaces.zig").visible(toplevel)) false else toplevel.beginCloseAnimation();
+    const keep_scene = if (!@import("../workspaces.zig").visible(toplevel)) false else toplevel.beginCloseAnimation();
     if (!keep_scene) {
         toplevel.clearChromeCache();
         toplevel.frame_tree.node.setEnabled(false);
@@ -527,11 +518,9 @@ pub fn handleIdentityChanged(toplevel: *Toplevel) void {
         autosave.mapped(toplevel);
         autosave.finishMapped(toplevel);
     };
+    // The app ID may have changed: look its saved floating choice up again.
+    toplevel.app_float_generation = 0;
     @import("../auto_tiling.zig").observe(toplevel);
-    toplevel.server.window_tabs.reconcile(toplevel);
-    if (toplevel.tab_hidden) {
-        if (@import("../window_tabs.zig").active(toplevel.server, toplevel.tab_group)) |active_tab| active_tab.syncChrome(false, nowMs()) catch {};
-    }
     toplevel.syncChrome(true, nowMs()) catch |err| {
         log.err("handleIdentityChanged: could not update window title: {}", .{err});
     };

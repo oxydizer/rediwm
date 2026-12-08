@@ -300,6 +300,8 @@ pub const Theme = struct {
 
     // Component-level relief styles. Flat defaults preserve existing rendering
     // for controls that did not previously request relief.
+    /// Directional highlight and shadow inside secondary buttons without relief.
+    button_edge_shading: bool = true,
     button_relief: Relief = .flat,
     button_pressed_relief: Relief = .flat,
     field_relief: Relief = .flat,

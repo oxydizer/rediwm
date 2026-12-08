@@ -65,6 +65,7 @@ pub const input_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(InputConfig)
     .accel_p2 = .accel_point,
     .accel_max_speed = .{ .float = .{ .min = 0.0, .max = 10_000.0, .exclusive_min = true } },
     .pan_speed = .{ .float = .{ .min = 1.0, .max = 4.0 } },
+    .canvas_three_finger_pan = .boolean,
     .pan_modifier = .enumeration,
     .middle_button_pan = .boolean,
     .wheel_acceleration = .{ .float = .{ .min = 0.0, .max = 4.0 } },
@@ -111,6 +112,7 @@ pub const region_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(RegionConfi
 
 pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(CompositorConfig), FieldRule, null) = .{
     .desktop_mode = .enumeration,
+    .workspace_window_chrome = .boolean,
     .panorama_angle = .{ .uint = .{ .min = 0, .max = 100 } },
     .panorama_width = .{ .uint = .{ .min = 12, .max = 30 } },
     .panorama_peripheral_height = .{ .uint = .{ .min = 0, .max = 100 } },
@@ -133,7 +135,6 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .taskbar_auto_hide = .boolean,
     .taskbar_alignment = .enumeration,
     .icon_theme = .string,
-    .window_tab_apps = .json_string_list,
     .default_file_manager = .string,
     .default_terminal = .string,
     .focus_follows_mouse = .boolean,
@@ -149,6 +150,8 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .zoom_steps = .zoom_steps,
     .zoom_step_count = .derived,
     .zoom_percents = .derived,
+    .canvas_scroll_grid = .boolean,
+    .canvas_edge_scroll_speed = .enumeration,
     .camera_zoom_min = .{ .float = .{ .min = 0, .max = 8, .exclusive_min = true } },
     .camera_zoom_max = .{ .float = .{ .min = 0, .max = 8, .exclusive_min = true } },
     .focus_zoom = .enumeration,

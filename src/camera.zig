@@ -19,11 +19,50 @@ pub const RevealDelta = struct {
     dy: i32,
 };
 
-/// Accumulated fractional camera offset (not yet rounded to the scene tree).
+/// Default window zoom steps.
 pub const default_zoom_levels = [_]u8{ 100, 85, 70, 55 };
 /// Live zoom table. Defaults to `default_zoom_levels`; config hot-reload may
 /// point this at a longer or shorter slice owned by the current Config arena.
 pub var zoom_levels: []const u8 = &default_zoom_levels;
+/// Window zoom steps remain independent. The desktop always includes both
+/// endpoints even when the window table omits them.
+pub const DesktopSteps = struct {
+    values: [@import("config").loader.max_zoom_steps + 2]u8 = undefined,
+    len: usize = 0,
+
+    pub fn init(steps: []const u8, floor: u8) DesktopSteps {
+        var table: DesktopSteps = .{};
+        table.values[0] = 100;
+        table.len = 1;
+        for (steps) |step| {
+            if (step <= floor or step >= 100 or std.mem.indexOfScalar(u8, table.items(), step) != null) continue;
+            table.values[table.len] = step;
+            table.len += 1;
+        }
+        std.mem.sort(u8, table.values[0..table.len], {}, std.sort.desc(u8));
+        if (floor < 100) {
+            table.values[table.len] = floor;
+            table.len += 1;
+        }
+        return table;
+    }
+
+    pub fn items(self: *const DesktopSteps) []const u8 {
+        return self.values[0..self.len];
+    }
+};
+
+pub var desktop_steps = DesktopSteps.init(&default_zoom_levels, 60);
+
+pub fn configureZoom(config: @import("config").loader.CompositorConfig) void {
+    zoom_levels = config.zoom_percents;
+    desktop_steps = DesktopSteps.init(zoom_levels, config.minimumZoomPercent());
+}
+
+pub fn clampZoom(value: f64) f64 {
+    return std.math.clamp(value, zoomAtIndex(desktop_steps.len - 1), 1);
+}
+
 pub const Vec = struct { x: f64, y: f64 };
 
 pub const FocusZoom = @import("config").types.FocusZoom;
@@ -36,11 +75,10 @@ pub fn boostedScale(window: f64, desktop: f64, mix: f64) f64 {
 
 /// Camera zoom never magnifies beyond 100%, even with custom window steps.
 pub fn zoomPercentAtIndex(index: usize) u8 {
-    if (zoom_levels.len == 0) return 100;
-    return @min(100, zoom_levels[@min(index, zoom_levels.len - 1)]);
+    return desktop_steps.values[@min(index, desktop_steps.len - 1)];
 }
 
-/// Discrete camera zoom as a scale factor. Empty tables are treated as 1×.
+/// Discrete desktop zoom as a scale factor.
 pub fn zoomAtIndex(index: usize) f64 {
     return @as(f64, @floatFromInt(zoomPercentAtIndex(index))) / 100;
 }
@@ -48,11 +86,10 @@ pub fn zoomAtIndex(index: usize) f64 {
 /// Closest discrete zoom table entry to a continuous scale. Ties keep the
 /// earlier (typically larger) step so a pinch that lands halfway snaps out.
 pub fn nearestIndex(value: f64) usize {
-    if (zoom_levels.len == 0) return 0;
     var best: usize = 0;
     var best_d: f64 = std.math.inf(f64);
-    for (zoom_levels, 0..) |pct, i| {
-        const step = @as(f64, @floatFromInt(@min(pct, 100))) / 100;
+    for (desktop_steps.items(), 0..) |pct, i| {
+        const step = @as(f64, @floatFromInt(pct)) / 100;
         const distance = @abs(value - step);
         if (distance < best_d) {
             best = i;
@@ -102,13 +139,10 @@ pub const Camera = struct {
     zoom_index: usize = 0,
     /// Continuous visual zoom. Defaults to 1× so `Camera{}` matches index 0.
     zoom_value: f64 = 1,
-    /// Only explicit camera focus permits magnification. Keep the old limit
-    /// during the transition back to ordinary desktop zoom.
-    zoom_limit: f64 = 1,
     focus_zoom: ?f64 = null,
 
     pub fn targetZoom(self: Camera) f64 {
-        return self.focus_zoom orelse zoomAtIndex(self.zoom_index);
+        return clampZoom(self.focus_zoom orelse zoomAtIndex(self.zoom_index));
     }
 
     pub fn targetPercent(self: Camera) u16 {
@@ -116,7 +150,7 @@ pub const Camera = struct {
     }
 
     pub fn zoom(self: Camera) f64 {
-        return if (self.zoom_value > 0) @min(self.zoom_value, self.zoom_limit) else self.targetZoom();
+        return if (self.zoom_value > 0) clampZoom(self.zoom_value) else self.targetZoom();
     }
     pub fn toLayout(self: Camera, bounds: Bounds, x: f64, y: f64) Vec {
         return .{ .x = bounds.origin_x + self.zoom() * (x - bounds.origin_x - self.offset_x), .y = bounds.origin_y + self.zoom() * (y - bounds.origin_y - self.offset_y) };
@@ -127,13 +161,12 @@ pub const Camera = struct {
     pub fn setZoom(self: *Camera, bounds: Bounds, index: usize, anchor: Vec) void {
         const point = self.toWorld(bounds, anchor.x, anchor.y);
         self.focus_zoom = null;
-        self.zoom_limit = 1;
-        self.zoom_index = @min(index, zoom_levels.len -| 1);
+        self.zoom_index = @min(index, desktop_steps.len - 1);
         self.placeZoom(bounds, zoomAtIndex(self.zoom_index), point, anchor);
     }
     /// Keep `world_point` under `anchor` at `zoom`, then clamp.
     pub fn placeZoom(self: *Camera, bounds: Bounds, zoom_scale: f64, world_point: Vec, anchor: Vec) void {
-        const scale = if (zoom_scale > 1e-6) @min(zoom_scale, self.zoom_limit) else 1;
+        const scale = if (zoom_scale > 1e-6) clampZoom(zoom_scale) else 1;
         self.zoom_value = scale;
         self.offset_x = world_point.x - bounds.origin_x - (anchor.x - bounds.origin_x) / scale;
         self.offset_y = world_point.y - bounds.origin_y - (anchor.y - bounds.origin_y) / scale;
@@ -146,17 +179,28 @@ pub const Camera = struct {
     }
 };
 
-/// Reveal a mostly hidden window in the work area. Large frames keep their
+pub const RevealPolicy = enum { mostly_visible, fully_visible, center };
+
+/// Reveal a window in the work area. Large frames keep their
 /// title and left edge reachable; ordinary frames are centered, like the
 /// prototype. A small visible sliver is not enough to skip navigation.
-pub fn focusOffset(cam: Camera, bounds: Bounds, origin: Vec, size: Vec, usable: Vec, area: Vec, force: bool) ?Vec {
+pub fn focusOffset(cam: Camera, bounds: Bounds, origin: Vec, size: Vec, usable: Vec, area: Vec, policy: RevealPolicy) ?Vec {
     if (size.x <= 0 or size.y <= 0 or area.x <= 0 or area.y <= 0) return null;
     const corner = cam.toLayout(bounds, origin.x, origin.y);
     const w = size.x * cam.zoom();
     const h = size.y * cam.zoom();
     const overlap_x = @max(0, @min(corner.x + w, usable.x + area.x) - @max(corner.x, usable.x));
     const overlap_y = @max(0, @min(corner.y + h, usable.y + area.y) - @max(corner.y, usable.y));
-    if (!force and overlap_x * overlap_y >= 0.35 * @min(w * h, area.x * area.y)) return null;
+    switch (policy) {
+        .mostly_visible => if (overlap_x * overlap_y >= 0.35 * @min(w * h, area.x * area.y)) return null,
+        .fully_visible => {
+            // Projection rounds frame edges. Ignore subpixel clipping.
+            const fits_x = if (w <= area.x) overlap_x >= w - 0.5 else @abs(corner.x - usable.x) <= 0.5;
+            const fits_y = if (h <= area.y) overlap_y >= h - 0.5 else @abs(corner.y - usable.y) <= 0.5;
+            if (fits_x and fits_y) return null;
+        },
+        .center => {},
+    }
     const x = usable.x + @max(0, (area.x - w) / 2);
     const y = usable.y + @max(0, (area.y - h) / 2);
     var result = cam;
@@ -235,21 +279,6 @@ pub fn computeBounds(
     };
 }
 
-/// Camera offset along one axis for keyboard desktop switching. The grid holds
-/// `count` desktops of `size` (the layout extent) centred on the original
-/// layout. Starts from the desktop nearest the viewport centre at `offset`, so a
-/// drag-panned camera snaps back onto the grid, then moves `step` desktops and
-/// stops at the edge. At `zoom` < 1 the chosen desktop is centred.
-pub fn desktopOffset(offset: f64, size: f64, count: u32, zoom: f64, step: i32) f64 {
-    if (size <= 0) return offset;
-    const scale = if (zoom > 1e-6) zoom else 1;
-    const last: f64 = @floatFromInt(@max(count, 1) - 1);
-    const first = -size * last / 2 - size * (1 / scale - 1) / 2;
-    const current = std.math.clamp(@round((offset - first) / size), 0, last);
-    const next = std.math.clamp(current + @as(f64, @floatFromInt(step)), 0, last);
-    return first + next * size;
-}
-
 test {
     _ = @import("camera_tests.zig");
 }
@@ -259,43 +288,6 @@ pub fn computeGridBounds(x: i32, y: i32, width: i32, height: i32, columns: u32, 
     var bounds = computeBounds(x, y, width, height, @floatFromInt(columns));
     bounds.max_y = bounds.height * @as(f64, @floatFromInt(rows -| 1)) / 2;
     return bounds;
-}
-
-/// A frame whose top-left strip this deep is within reach may hang past the
-/// right or bottom of the grid: its title bar and a grab area stay reachable.
-pub const reachable_strip: i32 = 96;
-
-/// Grow `bounds.max_*` so a frame at (wx, wy, w, h) stays reachable by panning
-/// the camera across `usable`. Its top and left edges (title and left border)
-/// must be reachable. Past the right or bottom, a frame only grows the bounds
-/// once its `reachable_strip` has left them, so nudging a window off a one-row
-/// canvas does not add a second row. No-op when the usable viewport is empty.
-pub fn expandToFrame(
-    bounds: *Bounds,
-    wx: i32,
-    wy: i32,
-    w: i32,
-    h: i32,
-    usable_x: i32,
-    usable_y: i32,
-    usable_w: i32,
-    usable_h: i32,
-) void {
-    if (usable_w <= 0 or usable_h <= 0) return;
-
-    const ox1 = wx - usable_x;
-    const ox2 = if (@as(f64, @floatFromInt(wx + @min(w, reachable_strip) - (usable_x + usable_w))) <= bounds.max_x) 0 else wx + w - (usable_x + usable_w);
-    const oy1 = wy - usable_y;
-    const oy2 = if (@as(f64, @floatFromInt(wy + @min(h, reachable_strip) - (usable_y + usable_h))) <= bounds.max_y) 0 else wy + h - (usable_y + usable_h);
-
-    // Only edges outside the viewport need more pan range. Taking absolute
-    // distances also counts the empty space beside an already visible window,
-    // expanding even a single-screen canvas when its settings are reapplied.
-    const needed_max_x: f64 = @floatFromInt(@max(0, -ox1, ox2));
-    const needed_max_y: f64 = @floatFromInt(@max(0, -oy1, oy2));
-
-    if (needed_max_x > bounds.max_x) bounds.max_x = needed_max_x;
-    if (needed_max_y > bounds.max_y) bounds.max_y = needed_max_y;
 }
 
 /// Returned by applyMotion — carries both the f64 delta that was actually

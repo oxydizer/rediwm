@@ -47,6 +47,7 @@ pub const source =
     \\"Super+0" = "workspace 10"
     \\"Super+Shift+0" = "move_to_workspace 10"
     \\"Super+v" = "toggle_floating"
+    \\"Super+Shift+v" = "always_float_app"
     \\"Super+j" = "toggle_split"
     \\"Super+Shift+space" = "toggle_workspace_tiling"
     \\"Super+Shift+Left" = "swap_left"

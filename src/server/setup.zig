@@ -111,7 +111,7 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     };
     @import("ui").wheel.accel = config_loader.wheelAccel(loaded.input);
     @import("ui").anim.applySettings(loaded.animations);
-    @import("../camera.zig").zoom_levels = loaded.compositor.zoom_percents;
+    @import("../camera.zig").configureZoom(loaded.compositor);
     startup.markConfigReady(@intCast(loaded.autostart.len));
 
     server.* = .{
@@ -168,6 +168,7 @@ fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
     if (!greeter and session != null) server.login_appearance_dir = @import("../session/login_appearance.zig").writableDirectory(@import("../main.zig").gpa);
     errdefer if (server.login_appearance_dir) |dir| @import("../main.zig").gpa.free(dir);
     server.saveLoginTheme();
+    @import("../session/login_hdr.zig").start(server);
 
     if (!greeter) {
         const app_theme = @import("config").app_theme;
@@ -303,6 +304,7 @@ fn initServices(server: *Server) CompositorError!void {
         log.warn("init: could not create workspace autosave: {}", .{err});
         break :blk null;
     };
+    if (!greeter) removeWindowTabApps(server);
 
     server.power_policy.init(server);
     errdefer server.power_policy.deinit();
@@ -433,4 +435,17 @@ fn initProtocols(server: *Server) CompositorError!void {
         session.events.active.add(&server.session_active);
     }
     @import("../global_filter.zig").install(server);
+}
+
+/// Compositor window tabs, now removed, kept every app ID they saw in the
+/// state directory. Nothing reads that list any more.
+fn removeWindowTabApps(server: *Server) void {
+    const gpa = @import("../main.zig").gpa;
+    const dir = (@import("../window_sizes.zig").resolveStateDir(gpa, server.environ) catch return) orelse return;
+    defer gpa.free(dir);
+    inline for (.{ "window_tab_apps", "window_tab_apps.tmp" }) |name| {
+        const path = std.fmt.allocPrint(gpa, "{s}/" ++ name, .{dir}) catch return;
+        defer gpa.free(path);
+        std.Io.Dir.cwd().deleteFile(server.io, path) catch {};
+    }
 }

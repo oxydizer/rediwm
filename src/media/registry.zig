@@ -36,6 +36,7 @@ pub const Entry = struct {
     identity_retry: @import("recovery.zig").Backoff = .{},
     snapshot_retry: @import("recovery.zig").Backoff = .{},
     snapshot: snapshots.Snapshot = .{},
+    position_sample_ms: ?i64 = null,
 
     pub fn destination(self: *const Entry) []const u8 {
         return self.owner.slice();

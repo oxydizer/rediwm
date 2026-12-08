@@ -18,7 +18,7 @@ pub fn hasServerDecorations(toplevel: *const Toplevel) bool {
 }
 
 pub fn hasWindowedDecorations(toplevel: *const Toplevel) bool {
-    if (toplevel.backend_gone) return false;
+    if (toplevel.backend_gone or !windowChromeEnabled(toplevel)) return false;
     return switch (toplevel.backend) {
         .xdg => blk: {
             // KDE defines using both protocols as undefined; prefer XDG
@@ -31,6 +31,12 @@ pub fn hasWindowedDecorations(toplevel: *const Toplevel) bool {
         .xwayland => |*adapter| adapter.serverDecorations(),
         .placeholder, .shell => true,
     };
+}
+
+/// A borderless workspace changes frame geometry without renegotiating
+/// client-side decorations, which could put another titlebar in the window.
+fn windowChromeEnabled(toplevel: *const Toplevel) bool {
+    return toplevel.server.config.compositor.workspace_window_chrome or !toplevel.server.world.workspaces.active;
 }
 
 pub fn chromeDensity(toplevel: *const Toplevel) f32 {
@@ -54,7 +60,8 @@ pub fn borderWidth(toplevel: *const Toplevel) i32 {
 }
 
 pub fn hasWorkspaceFocusBorder(toplevel: *const Toplevel) bool {
-    return toplevel.server.world.workspaces.active and toplevel.activated and !toplevel.isFullscreen();
+    return toplevel.server.world.workspaces.active and toplevel.server.config.compositor.workspace_window_chrome and
+        toplevel.activated and !toplevel.isFullscreen();
 }
 
 pub fn borderColor(toplevel: *const Toplevel) col.Premul {

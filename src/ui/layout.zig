@@ -130,6 +130,9 @@ pub const IconId = enum {
     skip_previous,
     skip_next,
     stop,
+    /// Repeat (MPRIS LoopStatus): a loop of two arrows, and with a 1 inside.
+    repeat,
+    repeat_one,
     captions,
     view_grid,
     view_list,

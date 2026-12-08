@@ -7,8 +7,7 @@
 //! The drop then lands in the tab's view like any other drop there.
 //!
 //! The tab under the drag lights up as under any pointer (`motion.zig`), so it
-//! is clear which tab will open. Window tabs (separate windows grouped by the
-//! compositor) are not switched: only tabs a client published.
+//! is clear which tab will open.
 const wl = @import("wayland").server.wl;
 const Input = @import("../Input.zig");
 const Toplevel = @import("../Toplevel.zig");

@@ -5,20 +5,22 @@ const Toplevel = @import("../Toplevel.zig");
 const geometry = @import("../geometry.zig");
 const nowMs = Toplevel.nowMs;
 
-/// Whether the window has a strip: it is in a compositor tab group, or its
-/// client has published tabs (rediwm_titlebar_tabs_v1).
+const chrome_tabs = @import("../chrome_tabs.zig");
+const max_tabs = @import("ui").tab_strip.max_tabs;
+
+/// Whether the window has a strip: its client has published tabs
+/// (rediwm_titlebar_tabs_v1).
 pub fn hasTabStrip(toplevel: *const Toplevel) bool {
-    if (toplevel.titlebar_tabs) |published| if (published.active()) return true;
-    return toplevel.tab_group != 0;
+    const published = toplevel.titlebar_tabs orelse return false;
+    return published.active();
 }
 
 /// `storage` may be null for a window without a strip, which has no tabs.
-pub fn tabStrip(toplevel: *Toplevel, storage: ?*[@import("../window_tabs.zig").max_tabs]@import("../chrome_tabs.zig").Tab) @import("../chrome_tabs.zig").Strip {
+pub fn tabStrip(toplevel: *Toplevel, storage: ?*[max_tabs]chrome_tabs.Tab) chrome_tabs.Strip {
     const metrics = toplevel.chromeMetrics();
-    var strip: @import("../chrome_tabs.zig").Strip = .{
+    var strip: chrome_tabs.Strip = .{
         .first = toplevel.tab_first,
         .hover = toplevel.tab_hover,
-        .notice = toplevel.tab_notice,
         .drag = toplevel.tab_drag,
         .drop_index = toplevel.tab_drop,
     };
@@ -27,55 +29,36 @@ pub fn tabStrip(toplevel: *Toplevel, storage: ?*[@import("../window_tabs.zig").m
         return strip;
     };
     const selected = fillTabs(toplevel, tabs, &strip);
-    const geom = @import("../chrome_tabs.zig").geometry(toplevel.chrome_width - toplevel.controlInsets().right, metrics.density, strip);
+    const geom = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, metrics.density, strip);
     if (selected < strip.first) strip.first = selected;
     if (selected >= strip.first + geom.count) strip.first = selected + 1 -| geom.count;
     toplevel.tab_first = strip.first;
     return strip;
 }
 
-/// The strip's tabs into `storage`; returns the index of the selected tab: the
-/// group member `toplevel` itself, or what the client published as selected.
-fn fillTabs(toplevel: *Toplevel, storage: *[@import("../window_tabs.zig").max_tabs]@import("../chrome_tabs.zig").Tab, strip: *@import("../chrome_tabs.zig").Strip) usize {
+/// The strip's tabs into `storage`; returns the index of the tab the client
+/// published as selected.
+fn fillTabs(toplevel: *Toplevel, storage: *[max_tabs]chrome_tabs.Tab, strip: *chrome_tabs.Strip) usize {
     if (toplevel.titlebar_tabs) |published| if (published.active()) return published.fill(storage, strip);
-    var members_storage: [@import("../window_tabs.zig").max_tabs]*Toplevel = undefined;
-    const members = @import("../window_tabs.zig").members(toplevel, &members_storage);
-    var selected: usize = 0;
-    for (members, 0..) |member, i| {
-        storage[i] = .{ .id = member.id, .title = member.title(), .active = member == toplevel, .attention = member.needs_attention };
-        if (member == toplevel) selected = i;
-    }
-    strip.tabs = storage[0..members.len];
-    return selected;
+    strip.tabs = storage[0..0];
+    return 0;
 }
 
-pub fn tabAt(toplevel: *Toplevel, x: f64, y: f64) @import("../chrome_tabs.zig").Hit {
+pub fn tabAt(toplevel: *Toplevel, x: f64, y: f64) chrome_tabs.Hit {
     if (!toplevel.hasServerDecorations() or !toplevel.hasTabStrip()) return .none;
-    var storage: [@import("../window_tabs.zig").max_tabs]@import("../chrome_tabs.zig").Tab = undefined;
-    return @import("../chrome_tabs.zig").hit(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), toplevel.tabStrip(&storage), x, y);
+    var storage: [max_tabs]chrome_tabs.Tab = undefined;
+    return chrome_tabs.hit(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), toplevel.tabStrip(&storage), x, y);
 }
 
 pub fn hoverTab(toplevel: *Toplevel, x: f64, y: f64) void {
-    const next = @import("../chrome_tabs.zig").key(toplevel.tabAt(x, y));
+    const next = chrome_tabs.key(toplevel.tabAt(x, y));
     if (next == toplevel.tab_hover) return;
     toplevel.tab_hover = next;
     toplevel.syncChrome(false, nowMs()) catch {};
 }
 
 pub fn stepTab(toplevel: *Toplevel, forward: bool) void {
-    if (toplevel.titlebar_tabs) |published| if (published.active()) {
-        published.step(forward);
-        return;
-    };
-    var storage: [@import("../window_tabs.zig").max_tabs]*Toplevel = undefined;
-    const members = @import("../window_tabs.zig").members(toplevel, &storage);
-    if (members.len < 2) return;
-    for (members, 0..) |member, i| {
-        if (member != toplevel) continue;
-        const next = if (forward) (i + 1) % members.len else (i + members.len - 1) % members.len;
-        toplevel.server.world.focus(members[next]);
-        return;
-    }
+    if (toplevel.titlebar_tabs) |published| if (published.active()) published.step(forward);
 }
 
 /// A left press on a tab of a published strip. Whether it is a click or a
@@ -83,14 +66,13 @@ pub fn stepTab(toplevel: *Toplevel, forward: bool) void {
 /// `tabRelease` does. `lx` is the pointer's x in the frame's coordinates.
 /// False when the press is not on such a tab, and nothing is tracked.
 pub fn tabPress(toplevel: *Toplevel, sx: f64, sy: f64, lx: f64) bool {
-    const chrome_tabs = @import("../chrome_tabs.zig");
     const published = toplevel.titlebar_tabs orelse return false;
     if (!published.active()) return false;
     const id = switch (toplevel.tabAt(sx, sy)) {
         .tab => |id| id,
         else => return false,
     };
-    var storage: [@import("../window_tabs.zig").max_tabs]chrome_tabs.Tab = undefined;
+    var storage: [max_tabs]chrome_tabs.Tab = undefined;
     const strip = toplevel.tabStrip(&storage);
     const layout = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
     return toplevel.tab_drag.press(strip, layout, id, @floatCast(lx));
@@ -125,11 +107,10 @@ pub fn tabMotion(toplevel: *Toplevel, lx: f64, ly: f64) bool {
 /// commits the result; until then the strip shows the old order.
 pub fn tabRelease(toplevel: *Toplevel) void {
     if (!toplevel.tab_drag.pressed()) return;
-    const chrome_tabs = @import("../chrome_tabs.zig");
     const id = toplevel.tab_drag.id;
     const dragged = toplevel.tab_drag.dragging();
     if (toplevel.titlebar_tabs) |published| if (published.active() and published.has(id)) {
-        var storage: [@import("../window_tabs.zig").max_tabs]chrome_tabs.Tab = undefined;
+        var storage: [max_tabs]chrome_tabs.Tab = undefined;
         const strip = toplevel.tabStrip(&storage);
         const layout = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
         if (toplevel.tab_drag.release(layout)) |move| {
@@ -143,9 +124,8 @@ pub fn tabRelease(toplevel: *Toplevel) void {
 /// The leading button was pressed: tell the client where it is, in its
 /// surface's coordinates, so a menu can open under it.
 pub fn activateLeading(toplevel: *Toplevel) void {
-    const chrome_tabs = @import("../chrome_tabs.zig");
     const published = toplevel.titlebar_tabs orelse return;
-    var storage: [@import("../window_tabs.zig").max_tabs]chrome_tabs.Tab = undefined;
+    var storage: [max_tabs]chrome_tabs.Tab = undefined;
     const strip = toplevel.tabStrip(&storage);
     const layout = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
     const leading = layout.leading orelse return;
@@ -158,10 +138,9 @@ pub const DropTarget = struct { toplevel: *Toplevel, index: usize };
 /// Where a tab dropped at `sx` (frame coordinates) would go in this window's
 /// strip; null when it has none.
 pub fn tabDropIndex(toplevel: *Toplevel, sx: f64) ?usize {
-    const chrome_tabs = @import("../chrome_tabs.zig");
     const published = toplevel.titlebar_tabs orelse return null;
     if (!published.active()) return null;
-    var storage: [@import("../window_tabs.zig").max_tabs]chrome_tabs.Tab = undefined;
+    var storage: [max_tabs]chrome_tabs.Tab = undefined;
     const strip = toplevel.tabStrip(&storage);
     const layout = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
     return @import("ui").widgets.title_tabs.dropIndex(layout, @floatCast(sx));

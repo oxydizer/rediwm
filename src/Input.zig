@@ -164,9 +164,8 @@ cursor_theme_len: usize = 0,
 cursor_theme_size: u32 = 0,
 cursor_source: enum { default, theme, surface, hidden } = .default,
 cursor_name: ?[*:0]const u8 = "default",
-/// No image until native input is enumerated (`holdCursor`): an arrow that
-/// cannot move yet is not shown. The image state above is still tracked.
-cursor_held: bool = false,
+cursor_holds: std.EnumSet(input_cursor.Hold) = .{},
+client_cursor: input_cursor.ClientCursor = .{},
 cursor_serial: CursorSerial = .{},
 keyboards: wl.list.Head(Keyboard, .link) = undefined,
 start_key: ?struct { keyboard: *Keyboard, code: u32 } = null,
@@ -457,8 +456,9 @@ pub const applyCursorThemeImpl = input_cursor.applyCursorThemeImpl;
 pub const refreshOutputScales = input_cursor.refreshOutputScales;
 pub const setDefaultCursor = input_cursor.setDefaultCursor;
 pub const showXcursor = input_cursor.showXcursor;
-pub const holdCursor = input_cursor.holdCursor;
-pub const releaseCursor = input_cursor.releaseCursor;
+pub const setCursorHeld = input_cursor.setCursorHeld;
+pub const cursorImageHidden = input_cursor.cursorImageHidden;
+pub const setClientCursor = input_cursor.setClientCursor;
 pub const refreshBusyCursor = input_cursor.refreshBusyCursor;
 pub const setShellCursor = input_cursor.setShellCursor;
 pub const setNamedCursor = input_cursor.setNamedCursor;
@@ -509,6 +509,7 @@ pub fn deinit(input: *Input) void {
     // the rest of the protocol objects until Server.deinit destroys it).
     input.cursor_mgr.destroy();
     cursor_theme.deinit(gpa);
+    input.client_cursor.clear();
     input.cursor.destroy();
     input.seat.destroy();
 }
@@ -677,7 +678,6 @@ pub const cursorHoldEnd = input_gestures.cursorHoldEnd;
 pub const canZoom = input_gestures.canZoom;
 pub const clientSurfaceHit = input_gestures.clientSurfaceHit;
 pub const compositorOwnsPinch = input_gestures.compositorOwnsPinch;
-pub const compositorOwnsSwipe = input_gestures.compositorOwnsSwipe;
 pub const handlePinchBegin = input_gestures.handlePinchBegin;
 pub const handlePinchUpdate = input_gestures.handlePinchUpdate;
 pub const handlePinchEnd = input_gestures.handlePinchEnd;

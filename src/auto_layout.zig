@@ -4,7 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 pub const Box = struct { x: i32, y: i32, width: i32, height: i32 };
-pub const Key = struct { id: u64, group: bool = false };
+pub const Key = struct { id: u64 };
 pub const Cover = enum { none, maximized, fullscreen };
 pub const Member = struct {
     key: Key,
@@ -530,8 +530,8 @@ test "directional controls, reinsertion and cancellation preserve surviving memb
     try saved.sync(testing.allocator, members[1..], screen, 8);
     try testing.expect(!saved.contains(members[0].key));
     try testing.expectEqual(before.height, saved.rectangle(members[2].key).?.height);
-    saved.rename(members[2].key, .{ .id = 42, .group = true });
-    try testing.expect(saved.contains(.{ .id = 42, .group = true }));
+    saved.rename(members[2].key, .{ .id = 42 });
+    try testing.expect(saved.contains(.{ .id = 42 }));
 }
 
 test "snapshot allocation failures leave a live layout intact" {

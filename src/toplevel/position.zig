@@ -171,7 +171,6 @@ pub fn commitPosition(toplevel: *Toplevel, x: i32, y: i32, update_scene: bool) v
     toplevel.y = y;
     if (update_scene) toplevel.applyVisualTransform(nowMs());
     if (moved) toplevel.server.scheduleFrames();
-    toplevel.server.world.ensureToplevelInBounds(toplevel);
     if (moved) {
         if (toplevel.in_world and toplevel.auto_target == null) {
             if (toplevel.server.layout_autosave) |autosave| autosave.changed();

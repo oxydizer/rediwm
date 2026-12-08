@@ -99,7 +99,7 @@ pub fn applyVisualTransform(toplevel: *Toplevel, now_ms: i64) void {
     const x = visualX(toplevel, now_ms) + animOffset(toplevel.dodge_x, now_ms) + animOffset(toplevel.switch_x, now_ms) - lift.x;
     const y = visualY(toplevel, now_ms) + animOffset(toplevel.dodge_y, now_ms) + animOffset(toplevel.switch_y, now_ms) - lift.y;
     if (toplevel.in_world and !toplevel.closing) {
-        const shown = toplevel.switch_leaving or @import("../window_tabs.zig").visible(toplevel);
+        const shown = toplevel.switch_leaving or @import("../window_visibility.zig").visible(toplevel);
         toplevel.frame_tree.node.setEnabled(toplevel.server.world.overview.contains(toplevel.id) or
             (shown and !@import("../scroll_tiling.zig").culled(toplevel, x, y) and (pane != .none or toplevel.cameraFocusOpacity() > 0)));
     }

@@ -93,7 +93,8 @@ pub const source =
     \\accel_p1              = [0.0, 0.0]
     \\accel_p2              = [0.15, 1.0]
     \\accel_max_speed       = 10.0     # counts/ms at which curve reaches 1.0
-    \\pan_speed         = 2.0      # 1.0-4.0, camera pan distance multiplier (modifier-drag / middle-drag)
+    \\pan_speed         = 2.0      # 1.0-4.0, pan distance multiplier for drags and swipes
+    \\canvas_three_finger_pan = true # pan the Canvas with a three-finger touchpad swipe
     \\pan_modifier      = "super_alt" # super_alt | super: hold to pan by moving the pointer;
     \\                              # Super+Alt+wheel always zooms the whole desktop
     \\middle_button_pan = true      # middle-mouse-button drag pans the canvas; false leaves modifier-drag
@@ -146,6 +147,7 @@ pub const source =
     \\# Override workspace shortcuts in [keybinds.workspace]. Super+Shift+W
     \\# (toggle_desktop_mode) switches between the last stacking and tiled modes.
     \\desktop_mode = "canvas"     # classic | canvas | tiling | scrolling
+    \\workspace_window_chrome = true # show RediWM window chrome in Tiling and Scrolling
     \\panorama_angle = 65         # 0 flat to 100 pronounced
     \\panorama_width = 22         # percent of output width for each side pane
     \\panorama_peripheral_height = 40 # outer side edges: 0 as tall as the center, 100 full perspective
@@ -169,8 +171,6 @@ pub const source =
     \\# deadlines are missed. The margin is the least safety time kept (ms).
     \\late_render = false
     \\late_render_margin_ms = 2.0
-    \\# Only windows launched with the chrome + join that window’s tabs.
-    \\window_tab_apps = []       # app IDs; Appearance provides a checkbox list
     \\# Desktop application IDs; empty keeps Files and $TERMINAL or RediTerm.
     \\default_file_manager = ""
     \\default_terminal = ""
@@ -194,16 +194,15 @@ pub const source =
     \\# one keyboard layout or input method; a plain or - entry always shows or hides it.
     \\# Hiding capture (-right:capture) removes the recording/sharing indicator; not recommended.
     \\focus_follows_mouse   = false
-    \\canvas_columns        = 3      # screens wide (1-10)
-    \\canvas_rows           = 3      # screens tall (1-10)
     \\mini_map_enabled     = true
     \\mini_map_position    = "bottom_right" # bottom_left, bottom_center, bottom_right
     \\mini_map_hide_ms     = 1500  # idle delay before hiding, 500-10000 ms
     \\desktop_icons_fixed   = true   # keep desktop icons fixed on screen
     \\desktop_switch_ms     = 220    # Super+arrow desktop slide, 100-3000 ms
     \\zoom_steps            = [1.0, 0.85, 0.70, 0.55, 0.40]
-    \\camera_zoom_min       = 0.25
-    \\camera_zoom_max       = 1.0
+    \\camera_zoom_min       = 0.60   # whole canvas fits at this zoom
+    \\canvas_edge_scroll_speed = "normal" # slow, normal or fast
+    \\canvas_scroll_grid = true
     \\focus_zoom            = "boost" # Window switching: keep, boost, or camera
     \\# Default tile gap: 0 px in canvas, 8 px in workspaces. Uncomment to override.
     \\# window_gap          = 8      # px around and between tiled windows

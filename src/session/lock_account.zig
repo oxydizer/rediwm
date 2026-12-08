@@ -39,6 +39,7 @@ pub fn applyAccountAppearance(self: *Lock, uid: ?u32) void {
         self.greeter_appearance = login_appearance.load(gpa, self.greeter_appearance_root, id) catch null;
     };
     if (self.greeter_appearance) |*saved| {
+        self.server.greeter_hdr = saved.hdr;
         ui.theme.global = saved.tokens;
         if (saved.wallpaper) |image| {
             self.greeter_wallpaper = ImageBuffer.createFromDecoded(image) catch null;
@@ -47,9 +48,13 @@ pub fn applyAccountAppearance(self: *Lock, uid: ?u32) void {
     }
     text.setFontPreferences(ui.theme.global.font, ui.theme.global.mono_font, ui.theme.global.font_rendering);
     self.themeChanged();
+    // Switches the signal with the next frame; before the first one, the
+    // first modeset already carries it.
+    @import("../output/hdr.zig").syncAll(self.server);
 }
 
 pub fn clearAccountAppearance(self: *Lock) void {
+    self.server.greeter_hdr = null; // Points into greeter_appearance.
     ui.theme.global = self.greeter_default_theme;
     text.setFontPreferences(ui.theme.global.font, ui.theme.global.mono_font, ui.theme.global.font_rendering);
     if (self.greeter_wallpaper) |image| image.base.drop();

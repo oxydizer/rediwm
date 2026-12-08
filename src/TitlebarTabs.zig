@@ -12,14 +12,14 @@ const Server = @import("Server.zig");
 const Toplevel = @import("Toplevel.zig");
 const chrome_tabs = @import("chrome_tabs.zig");
 const scene_data = @import("scene_data.zig");
-const window_tabs = @import("window_tabs.zig");
 const gpa = @import("main.zig").gpa;
 
 const TitlebarTabs = @This();
 const Resource = rediwm.TitlebarTabsV1;
 const ManagerResource = rediwm.TitlebarTabsManagerV1;
 
-pub const max_tabs = window_tabs.max_tabs;
+/// Most tabs a strip holds; the toolkit strip draws at most this many.
+pub const max_tabs = @import("ui").tab_strip.max_tabs;
 /// Longest title kept, in bytes.
 pub const max_title = 256;
 pub const flag_modified: u32 = 1;
@@ -162,7 +162,7 @@ pub fn has(self: *const TitlebarTabs, id: u64) bool {
 
 /// The committed tabs into `storage` and `strip`; returns the index of the
 /// selected tab (0 when none is).
-pub fn fill(self: *const TitlebarTabs, storage: *[window_tabs.max_tabs]chrome_tabs.Tab, strip: *chrome_tabs.Strip) usize {
+pub fn fill(self: *const TitlebarTabs, storage: *[max_tabs]chrome_tabs.Tab, strip: *chrome_tabs.Strip) usize {
     var current: usize = 0;
     for (self.items.items, 0..) |item, i| {
         const is_selected = item.id == self.selected;

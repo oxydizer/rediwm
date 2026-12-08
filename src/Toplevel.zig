@@ -173,13 +173,7 @@ panorama_assigned: bool = false,
 workspace_order: u64 = 0,
 workspace_generation: u64 = 0,
 canvas_state: ?@import("workspaces.zig").CanvasWindow = null,
-// Hidden tabs stay mapped; this is independent of client minimization.
-tab_group: u64 = 0,
-tab_identity: []const u8 = "",
-tab_pending_group: u64 = 0,
-tab_hidden: bool = false,
-tab_restore: ?RestoreGeometry = null,
-tab_notice: @import("window_tabs.zig").Notice = .none,
+/// First tab shown when a published strip overflows.
 tab_first: usize = 0,
 tab_hover: u64 = 0,
 /// A press on a published tab: a click until the pointer travels, then a reorder.
@@ -313,13 +307,15 @@ auto_target: ?RestoreGeometry = null,
 auto_restore: ?RestoreGeometry = null,
 auto_float: bool = false,
 auto_float_override: ?bool = null,
+/// The choice saved for this window's app (`app_float.zig`), valid while
+/// `app_float_generation` matches `app_float.generation` (0: not looked up).
+app_float: ?bool = null,
+app_float_generation: u32 = 0,
 auto_seen: ?@import("auto_tiling.zig").State = null,
 auto_reinsert: ?@import("auto_layout.zig").Placement = null,
 /// The window that had focus on this one's workspace when it joined it: a new
 /// tile splits that window's tile. Cleared once the window is in the tree.
 auto_anchor: ?u64 = null,
-tab_resume_group: u64 = 0,
-tab_resume_restore: ?RestoreGeometry = null,
 // Manual half/quarter tile and the floating geometry to return to.
 tile: ?tiling.Tile = null,
 tile_target: ?RestoreGeometry = null,
@@ -561,6 +557,9 @@ pub const chip_slot_px: f32 = 32;
 
 // toplevel/chrome_actions.zig
 pub const controlAt = toplevel_chrome_actions.controlAt;
+pub const iconAt = toplevel_chrome_actions.iconAt;
+pub const windowMenuAt = toplevel_chrome_actions.windowMenuAt;
+pub const openWindowMenu = toplevel_chrome_actions.openWindowMenu;
 pub const handleChromeClick = toplevel_chrome_actions.handleChromeClick;
 pub const minimize = toplevel_chrome_actions.minimize;
 pub const restore = toplevel_chrome_actions.restore;

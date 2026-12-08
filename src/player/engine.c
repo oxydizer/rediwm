@@ -9,7 +9,11 @@
 
 struct rp_engine {
     ma_context context;
-    ma_decoder decoder;
+    /* Two slots: a new track is decoded into the spare one before the
+     * current one is released, so a file that cannot be read never stops
+     * what is playing. `decoder` points at the slot in use. */
+    ma_decoder slots[2];
+    ma_decoder *decoder;
     ma_device device;
     int have_context, have_track;
     /* Written by the main thread, read by the audio thread, or the reverse. */
@@ -29,14 +33,14 @@ static void data_callback(ma_device *device, void *out, const void *in, ma_uint3
     rp_engine *e = device->pUserData;
     long long seek = atomic_exchange(&e->seek_to, -1);
     if (seek >= 0) {
-        ma_decoder_seek_to_pcm_frame(&e->decoder, (ma_uint64)seek);
+        ma_decoder_seek_to_pcm_frame(e->decoder, (ma_uint64)seek);
         atomic_store(&e->cursor, seek);
     }
     ma_uint64 read = 0;
-    ma_decoder_read_pcm_frames(&e->decoder, out, frames, &read);
+    ma_decoder_read_pcm_frames(e->decoder, out, frames, &read);
     atomic_fetch_add(&e->cursor, (long long)read);
     if (read < frames) {
-        size_t size = ma_get_bytes_per_frame(ma_format_f32, e->decoder.outputChannels);
+        size_t size = ma_get_bytes_per_frame(ma_format_f32, e->decoder->outputChannels);
         memset((char *)out + read * size, 0, (frames - read) * size);
         if (!atomic_exchange(&e->ended, 1) && e->ended_fn) e->ended_fn(e->user);
     }
@@ -48,6 +52,7 @@ rp_engine *rp_engine_new(rp_ended_fn ended, void *user) {
     e->ended_fn = ended;
     e->user = user;
     e->volume = 1.0;
+    e->decoder = &e->slots[0];
     atomic_init(&e->seek_to, -1);
     /* Real backends only: miniaudio's default order ends in a null device
      * that would "play" into silence. PipeWire is served by its Pulse layer. */
@@ -73,7 +78,7 @@ rp_engine *rp_engine_new(rp_ended_fn ended, void *user) {
 void rp_engine_close(rp_engine *e) {
     if (!e->have_track) return;
     ma_device_uninit(&e->device); /* stops it first, so the callback is gone */
-    ma_decoder_uninit(&e->decoder);
+    ma_decoder_uninit(e->decoder);
     e->have_track = 0;
     atomic_store(&e->running, 0);
 }
@@ -85,14 +90,16 @@ void rp_engine_free(rp_engine *e) {
     free(e);
 }
 
-int rp_engine_open(rp_engine *e, const char *path) {
-    rp_engine_close(e);
+int rp_engine_open(rp_engine *e, const char *path, int start) {
+    ma_decoder *spare = e->decoder == &e->slots[0] ? &e->slots[1] : &e->slots[0];
     ma_decoder_config decoding = ma_decoder_config_init(ma_format_f32, 0, 0);
-    if (ma_decoder_init_file(path, &decoding, &e->decoder) != MA_SUCCESS) return -1;
+    if (ma_decoder_init_file(path, &decoding, spare) != MA_SUCCESS) return -1;
+    rp_engine_close(e);
+    e->decoder = spare;
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
     config.playback.format = ma_format_f32;
-    config.playback.channels = e->decoder.outputChannels;
-    config.sampleRate = e->decoder.outputSampleRate;
+    config.playback.channels = e->decoder->outputChannels;
+    config.sampleRate = e->decoder->outputSampleRate;
     config.dataCallback = data_callback;
     config.pUserData = e;
     /* Long periods keep the wakeups down; nothing here is interactive. */
@@ -100,17 +107,18 @@ int rp_engine_open(rp_engine *e, const char *path) {
     config.periods = 3;
     config.pulse.pStreamNamePlayback = "Audio Player";
     if (ma_device_init(&e->context, &config, &e->device) != MA_SUCCESS) {
-        ma_decoder_uninit(&e->decoder);
+        ma_decoder_uninit(e->decoder);
         return -2;
     }
     e->have_track = 1;
-    e->rate = e->decoder.outputSampleRate;
+    e->rate = e->decoder->outputSampleRate;
     ma_uint64 length = 0;
-    e->length_frames = ma_decoder_get_length_in_pcm_frames(&e->decoder, &length) == MA_SUCCESS ? length : 0;
+    e->length_frames = ma_decoder_get_length_in_pcm_frames(e->decoder, &length) == MA_SUCCESS ? length : 0;
     atomic_store(&e->ended, 0);
     atomic_store(&e->cursor, 0);
     atomic_store(&e->seek_to, -1);
     ma_device_set_master_volume(&e->device, (float)e->volume);
+    if (!start) return 0;
     return rp_engine_resume(e) == 0 ? 0 : -2;
 }
 
@@ -119,7 +127,7 @@ int rp_engine_resume(rp_engine *e) {
     if (atomic_load(&e->running)) return 0;
     if (atomic_load(&e->ended)) {
         /* Replaying a finished track starts it over. */
-        ma_decoder_seek_to_pcm_frame(&e->decoder, 0);
+        ma_decoder_seek_to_pcm_frame(e->decoder, 0);
         atomic_store(&e->cursor, 0);
         atomic_store(&e->ended, 0);
     }
@@ -158,9 +166,10 @@ void rp_engine_seek_us(rp_engine *e, int64_t position) {
     if (atomic_load(&e->running)) {
         atomic_store(&e->cursor, frame); /* position reads see it at once */
         atomic_store(&e->seek_to, frame); /* applied by the next callback */
+        atomic_store(&e->ended, 0);       /* after the seek: an ended track plays on */
     } else {
         /* The device is stopped, so nothing else touches the decoder. */
-        ma_decoder_seek_to_pcm_frame(&e->decoder, (ma_uint64)frame);
+        ma_decoder_seek_to_pcm_frame(e->decoder, (ma_uint64)frame);
         atomic_store(&e->cursor, frame);
         atomic_store(&e->ended, 0);
     }
