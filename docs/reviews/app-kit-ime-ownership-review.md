@@ -28,3 +28,7 @@ The v3 `done(serial)` contract says that edits received with an old serial must 
 ## Gate
 
 No release build or merge has been requested. Debug and existing live integration are qualified. A PR can be prepared after ownership/epoch interleaving is either directly exercised or documented as a specific residual risk for review.
+
+## Live stale-reply regression
+
+Owner qualified `fd087cc4`: diff check and headless terminal integration exited zero. The new-tab test submits a stale input-method reply followed by a valid commit and verifies exact destination bytes. This exercises compositor rejection, not direct injection of delayed text-input-v3 events into the client. Adapter-level ownership tests remain the evidence for client-side rejection. Direct live client-event injection remains a residual verification limitation. ReleaseSafe qualification pending.
