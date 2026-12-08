@@ -165,3 +165,7 @@ Owner ran `git pull --ff-only && git diff --check origin/master...HEAD && zig bu
 ### Live IME qualification — 2026-12-08
 
 Owner ran `REDIWM_TEST_RENDERER=gles2 REDIWM_TEST_BIN="$PWD/zig-out/bin" python3 tests/terminal.py` at `8b2604d9` (production binaries built at `11cdd6d8`). Exit 0. Preedit rendering, PTY commit delivery, focus reactivation and per-tab reactivation passed. Full terminal integration passed; zsh unavailable. Delayed client-side events across ownership generations remain unqualified.
+
+### Adversarial adapter qualification
+
+Owner qualified `694ac0b1`: diff check passed, `zig build test-app-kit-ime --summary all` passed 5/5 steps and 2/2 tests. Expanded adapter regression models target A→B→A, previous enable epoch rejection, batch cleanup and valid delayed replies within the current epoch. Live delayed-event injection remains unverified. No production changes since the full Debug and live integration qualification.
