@@ -336,11 +336,7 @@ fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
             self.location.interruptClicks();
         }
         self.focus = next_focus;
-        const edit = self.activeEditor() orelse return true;
-        const field = @import("app_paint.zig").editorTextArea();
-        const hit = @import("editor_field.zig").hitAt(edit, field, self.fieldFontSize(edit), @floatFromInt(self.scale), x, false) orelse return true;
-        const count = edit.clickCount(nowMs(), x, y, self.shift);
-        self.text_dragging = @import("editor_field.zig").applyHit(edit, hit, .standard, count, self.shift);
+        @import("app_paint.zig").pressDialogEditor(self, x, y);
         self.invalidate();
         return true;
     }
