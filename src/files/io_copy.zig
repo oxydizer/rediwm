@@ -55,9 +55,10 @@ const Continuation = struct {
 };
 
 const continuation_size = 36;
-/// The input's last byte: bit 0 replacement, bit 1 deferred sync.
+/// The input's last byte: replacement, deferred sync, require actual copy.
 const flag_replacement: u8 = 1;
 const flag_deferred_sync: u8 = 2;
+const flag_require_copy: u8 = 4;
 const replacement_marker_header_size = 13;
 
 /// The read/write fallback's buffer: one per worker thread, reused by every
@@ -128,6 +129,20 @@ pub fn makeDeferredInput(
     const input = try makeInput(allocator, source_path, destination_path, token);
     const bytes = input.bytes.?;
     bytes[bytes.len - 1] |= flag_deferred_sync;
+    return input;
+}
+
+/// A copy that authorizes source detachment must not use metadata equivalence.
+pub fn makeDestructiveInput(
+    allocator: Allocator,
+    source_path: []const u8,
+    destination_path: []const u8,
+    token: executor.WorkToken,
+) !executor.OwnedPayload {
+    // Source detachment must not depend on a later job-wide sync.
+    const input = try makeInput(allocator, source_path, destination_path, token);
+    const bytes = input.bytes.?;
+    bytes[bytes.len - 1] |= flag_require_copy;
     return input;
 }
 
@@ -202,6 +217,7 @@ fn paths(input: *const executor.OwnedPayload) !struct {
     staging_name: ?[*:0]const u8,
     replacement: bool,
     deferred_sync: bool,
+    require_copy: bool,
 } {
     const bytes = input.slice();
     const separator = std.mem.indexOfScalar(u8, bytes, 0) orelse return error.InvalidInput;
@@ -223,7 +239,7 @@ fn paths(input: *const executor.OwnedPayload) !struct {
         const name_end = std.mem.indexOfScalar(u8, staging_bytes, 0) orelse
             return error.InvalidInput;
         if (name_end == 0 or name_end + 2 != staging_bytes.len or
-            staging_bytes[name_end + 1] > (flag_replacement | flag_deferred_sync))
+            staging_bytes[name_end + 1] > (flag_replacement | flag_deferred_sync | flag_require_copy))
             return error.InvalidInput;
         const name = staging_bytes[0..name_end];
         if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null) {
@@ -249,7 +265,8 @@ fn paths(input: *const executor.OwnedPayload) !struct {
         .destination_name = @ptrCast(name.ptr),
         .staging_name = staging_name,
         .replacement = replacement,
-        .deferred_sync = !replacement and flags & flag_deferred_sync != 0,
+        .deferred_sync = !replacement and flags & flag_require_copy == 0 and flags & flag_deferred_sync != 0,
+        .require_copy = flags & flag_require_copy != 0,
     };
 }
 
@@ -755,7 +772,8 @@ fn executeUnit(
         // same file again is done, anything else is asked about now rather
         // than after a whole copy has been made only to be refused.
         if (!operation_paths.replacement) {
-            switch (existing_mod.check(parent_fd, operation_paths.destination_name, stat)) {
+            const existing = existing_mod.check(parent_fd, operation_paths.destination_name, stat);
+            switch (if (operation_paths.require_copy and existing == .same) .other else existing) {
                 .none => {},
                 .same => {
                     _ = c.close(source_fd);
@@ -1206,4 +1224,34 @@ pub fn complete(
         var owned = payload;
         owned.deinit();
     }
+}
+
+test "destructive copy input requires actual copy and per-file synchronization" {
+    const allocator = std.testing.allocator;
+    const token: executor.WorkToken = .{ .job_id = 1, .operation_id = 2, .generation = 3 };
+    var destructive = try makeDestructiveInput(allocator, "/source/file", "/destination/file", token);
+    defer destructive.deinit();
+    const destructive_paths = try paths(&destructive);
+    try std.testing.expect(destructive_paths.require_copy);
+    try std.testing.expect(!destructive_paths.deferred_sync);
+    try std.testing.expect(!destructive_paths.replacement);
+
+    // Even a contradictory input must not defer a destructive copy's sync.
+    const destructive_bytes = destructive.bytes.?;
+    destructive_bytes[destructive_bytes.len - 1] |= flag_deferred_sync;
+    const contradictory_paths = try paths(&destructive);
+    try std.testing.expect(contradictory_paths.require_copy);
+    try std.testing.expect(!contradictory_paths.deferred_sync);
+
+    var ordinary = try makeDeferredInput(allocator, "/source/file", "/destination/file", token);
+    defer ordinary.deinit();
+    const ordinary_paths = try paths(&ordinary);
+    try std.testing.expect(!ordinary_paths.require_copy);
+    try std.testing.expect(ordinary_paths.deferred_sync);
+
+    var replacement = try makeReplacementInput(allocator, "/source/file", "/destination/file", token);
+    defer replacement.deinit();
+    const replacement_paths = try paths(&replacement);
+    try std.testing.expect(replacement_paths.replacement);
+    try std.testing.expect(!replacement_paths.deferred_sync);
 }

@@ -159,6 +159,39 @@ pub fn build(b: *std.Build) void {
     dbus_mod.addImport("wayland", wayland);
     dbus_mod.addImport("platform", platform_mod);
     dbus_mod.linkSystemLibrary("wayland-server", .{});
+    // Compile and run the nonblocking D-Bus authentication driver tests.
+    // Separate from media tests: media itself still uses synchronous startup.
+    const dbus_auth_tests_module = b.createModule(.{ .root_source_file = b.path("src/dbus/opener.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    dbus_auth_tests_module.addImport("wayland", wayland);
+    dbus_auth_tests_module.addImport("platform", platform_mod);
+    dbus_auth_tests_module.linkSystemLibrary("wayland-server", .{});
+    const dbus_auth_tests = b.addTest(.{ .root_module = dbus_auth_tests_module });
+    const run_dbus_auth_tests = b.addRunArtifact(dbus_auth_tests);
+    b.step("test-dbus-auth", "Run nonblocking D-Bus authentication and connection opener tests").dependOn(&run_dbus_auth_tests.step);
+    const media_tests_module = b.createModule(.{ .root_source_file = b.path("src/media_tests.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    media_tests_module.addImport("dbus", dbus_mod);
+    media_tests_module.addImport("wayland", wayland);
+    media_tests_module.addImport("platform", platform_mod);
+    media_tests_module.linkSystemLibrary("wayland-server", .{});
+    const media_tests = b.addTest(.{ .root_module = media_tests_module });
+    const run_media_tests = b.addRunArtifact(media_tests);
+    b.step("test-media", "Run media selection, registry and MPRIS protocol tests").dependOn(&run_media_tests.step);
+    const media_bus_module = b.createModule(.{ .root_source_file = b.path("src/media_bus_test.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    media_bus_module.addImport("dbus", dbus_mod);
+    media_bus_module.addImport("wayland", wayland);
+    const media_bus_test = b.addExecutable(.{ .name = "media-bus-test", .root_module = media_bus_module });
+    const run_media_bus = b.addSystemCommand(&.{ "dbus-run-session", "--" });
+    run_media_bus.addArtifactArg(media_bus_test);
+    b.step("test-media-bus", "Qualify media discovery on a private D-Bus session").dependOn(&run_media_bus.step);
+    const run_media_restart = b.addSystemCommand(&.{"python3"});
+    run_media_restart.addFileArg(b.path("tests/media_bus_restart.py"));
+    run_media_restart.addArtifactArg(media_bus_test);
+    b.step("test-media-restart", "Qualify media lifecycle across a private daemon restart").dependOn(&run_media_restart.step);
+
+    const media_mod = b.createModule(.{ .root_source_file = b.path("src/media_module.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    media_mod.addImport("dbus", dbus_mod);
+    media_mod.addImport("wayland", wayland);
+    media_mod.addImport("platform", platform_mod);
     const config_mod = b.createModule(.{ .root_source_file = b.path("src/config/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
     config_mod.addImport("ui", ui_mod);
     config_mod.addImport("i18n", i18n_mod);
@@ -212,6 +245,7 @@ pub fn build(b: *std.Build) void {
         .use_lld = use_llvm,
     });
     compositor.root_module.addImport("protocol", protocol_mod);
+    compositor.root_module.addImport("media", media_mod);
     compositor.root_module.addImport("wayland", wayland);
     compositor.root_module.addImport("xkbcommon", xkbcommon);
     compositor.root_module.addImport("wlroots", wlroots);
@@ -268,6 +302,13 @@ pub fn build(b: *std.Build) void {
     b.step("rediwm", "Build the compositor").dependOn(&compositor.step);
 
     b.installArtifact(compositor);
+    // Real compositor input path + private native MPRIS fixture.
+    const run_media_input = b.addSystemCommand(&.{"python3"});
+    run_media_input.addFileArg(b.path("tests/media_keyboard.py"));
+    run_media_input.addArtifactArg(compositor);
+    run_media_input.addArtifactArg(media_bus_test);
+    b.step("test-media-input", "Qualify headless native media keys and MPRIS delivery").dependOn(&run_media_input.step);
+
 
     const msg_cli = b.addExecutable(.{
         .name = "rediwm-msg",
@@ -357,11 +398,13 @@ pub fn build(b: *std.Build) void {
     const session_supervisor = session.session_supervisor;
 
     const zig_tests = tests.addZig(ctx, session);
+    zig_tests.test_step.dependOn(&run_media_tests.step);
     video_build.addTests(ctx, zig_tests.test_step, video.executable);
     @import("build/keys.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
     @import("build/firewall.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
     @import("build/printing.zig").add(ctx);
     const ui_tests_module = zig_tests.ui_tests_module;
+    ui_tests_module.addImport("media", media_mod);
     const ipc_tests_module = zig_tests.ipc_tests_module;
     const files_tests = zig_tests.files_tests;
     const images_tests = zig_tests.images_tests;
