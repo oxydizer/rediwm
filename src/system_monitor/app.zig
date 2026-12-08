@@ -375,6 +375,8 @@ pub const App = struct {
         }
         if (sym == c.XKB_KEY_Escape) {
             if (self.toolbar[0].kind.text_input.value.len > 0) {
+                self.dispatcher.text_clicks.reset();
+                self.dispatcher.text_drag = null;
                 ui.widgets.text_input.selectAll(&self.toolbar[0]);
                 ui.widgets.text_input.insertText(a, &self.toolbar[0], "") catch {};
             }
