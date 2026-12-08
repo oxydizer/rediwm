@@ -30,11 +30,14 @@ def git(root, *args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("revision")
+    parser.add_argument("--case", choices=["projection", "cancel"], default="projection")
     parser.add_argument("--optimize", choices=["Debug", "ReleaseSafe"], default="Debug")
     args = parser.parse_args()
     root = Path(git(FRAGMENT.parent, "rev-parse", "--show-toplevel"))
     revision = git(root, "rev-parse", "--verify", args.revision + "^{commit}")
-    fragment = FRAGMENT.read_bytes()
+    name = NAME if args.case == "projection" else "QA LS cancellation preserves worker retirement and unrelated conflict"
+    module = "app_search" if args.case == "projection" else "io_manager"
+    fragment = (FRAGMENT if args.case == "projection" else FRAGMENT.with_name("live_search_cancel_fragment.zig")).read_bytes()
     print("revision:", revision, flush=True)
     print("fragment sha256:", hashlib.sha256(fragment).hexdigest(), flush=True)
     print("optimize:", args.optimize, flush=True)
@@ -46,14 +49,14 @@ def main():
             source = build.read_text()
             if source.count(ANCHOR) != 1:
                 raise RuntimeError("unsupported Files test build layout")
-            build.write_text(source.replace(ANCHOR, STEP + ANCHOR))
+            build.write_text(source.replace(ANCHOR, STEP.replace(NAME, name) + ANCHOR))
             tests_root = checkout / "src/files_tests.zig"
             imports = tests_root.read_text()
             if imports.count(TEST_ROOT_ANCHOR) != 1:
                 raise RuntimeError("unsupported Files test root layout")
-            tests_root.write_text(imports.replace(TEST_ROOT_ANCHOR, TEST_ROOT_INSERT, 1))
-            target = checkout / "src/files/app_search.zig"
-            if NAME in target.read_text():
+            tests_root.write_text(imports.replace(TEST_ROOT_ANCHOR, TEST_ROOT_INSERT.replace("app_search", module), 1))
+            target = checkout / f"src/files/{module}.zig"
+            if name in target.read_text():
                 raise RuntimeError("candidate already contains QA test")
             with target.open("ab") as output:
                 output.write(b"\n" + fragment)
@@ -66,12 +69,12 @@ def main():
             if result.returncode:
                 print("NOT QUALIFIED: build or test failed")
                 return 1
-            matches = re.findall(r"^.*test\." + re.escape(NAME) + r"\.\.\.OK\s*$",
+            matches = re.findall(r"^.*test\." + re.escape(name) + r"\.\.\.OK\s*$",
                                  result.stdout, re.MULTILINE)
             if len(matches) != 1:
                 print(f"INCONCLUSIVE: expected exactly one passing named test; observed {len(matches)}")
                 return 2
-            print("PASS: projection lifecycle")
+            print("PASS: " + args.case)
             return 0
         finally:
             git(root, "worktree", "remove", "--force", str(checkout))
