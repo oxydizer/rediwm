@@ -59,7 +59,7 @@ pub fn propertiesChangedSnapshot(message: wire.Message, current: Player, snapsho
     const next = &decoded.player;
 
     var invalidated = try body.array(4);
-    var needs_refresh = false;
+    var needs_refresh = decoded.needs_refresh;
     while (invalidated.offset < invalidated.bytes.len) {
         const key = try invalidated.string();
         if (std.mem.eql(u8, key, "PlaybackStatus")) next.playback = .unknown else if (std.mem.eql(u8, key, "CanControl")) next.can_control = false else if (std.mem.eql(u8, key, "CanPlay")) next.can_play = false else if (std.mem.eql(u8, key, "CanPause")) next.can_pause = false else if (std.mem.eql(u8, key, "CanGoNext")) next.can_next = false else if (std.mem.eql(u8, key, "CanGoPrevious")) next.can_previous = false else if (std.mem.eql(u8, key, "Metadata")) {
@@ -139,8 +139,10 @@ fn decodeProperties(body: *wire.Reader, current: Player, snapshot: snapshots.Sna
     }
     try values.done();
     if (!position_observed and metadata_observed and
-        (decoded.snapshot.metadata.track_id.len == 0 or !std.meta.eql(snapshot.metadata.track_id, decoded.snapshot.metadata.track_id)))
+        (decoded.snapshot.metadata.track_id.len == 0 or !std.meta.eql(snapshot.metadata.track_id, decoded.snapshot.metadata.track_id))) {
         decoded.snapshot.position_us = null;
+        decoded.needs_refresh = true;
+    }
     return decoded;
 }
 
@@ -345,6 +347,7 @@ test "metadata replacement resets position and preserves unrelated capability" {
     try std.testing.expect(update.observed);
     try std.testing.expect(update.snapshot.can_seek);
     try std.testing.expect(update.snapshot.position_us == null);
+    try std.testing.expect(update.needs_refresh);
     try std.testing.expectEqualStrings("", update.snapshot.metadata.album.slice());
     try std.testing.expectEqualStrings("new title", update.snapshot.metadata.title.slice());
     try std.testing.expectEqualStrings("one, two", update.snapshot.metadata.artist.slice());

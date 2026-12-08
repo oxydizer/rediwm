@@ -22,6 +22,7 @@ const Fixture = struct {
     expected_method: ?[]const u8 = null,
     ready: bool = false,
     status: []const u8 = "Playing",
+    track: []const u8 = "/fixture/track",
     hold: bool = false,
     calls: usize = 0,
     deferred: ?C.Deferred = null,
@@ -63,7 +64,7 @@ const Fixture = struct {
         try conn.reply(request, "", &body);
     }
 
-    fn values(body: *wire.Writer, status: []const u8, interactive: bool) !void {
+    fn values(body: *wire.Writer, status: []const u8, interactive: bool, track: []const u8) !void {
         const props = try body.beginArray(8);
         try body.alignTo(8);
         try body.string("PlaybackStatus");
@@ -86,7 +87,7 @@ const Fixture = struct {
         try body.alignTo(8);
         try body.string("mpris:trackid");
         try body.variant("o");
-        try body.objectPath("/fixture/track");
+        try body.objectPath(track);
         if (interactive) {
             try body.alignTo(8);
             try body.string("mpris:length");
@@ -138,7 +139,7 @@ const Fixture = struct {
         }
         var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
         defer body.deinit();
-        try values(&body, self.status, self.report_commands);
+        try values(&body, self.status, self.report_commands, self.track);
         try conn.reply(request, "a{sv}", &body);
     }
 
@@ -150,7 +151,7 @@ const Fixture = struct {
         }
         var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
         defer body.deinit();
-        try values(&body, status, self.report_commands);
+        try values(&body, status, self.report_commands, self.track);
         try conn.replyDeferred(reply, "a{sv}", &body);
     }
 
@@ -158,9 +159,30 @@ const Fixture = struct {
         var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
         defer body.deinit();
         try body.string(player_iface);
-        try values(&body, self.status, self.report_commands);
+        try values(&body, self.status, self.report_commands, self.track);
         const invalid = try body.beginArray(4);
         if (invalidate) try body.string("CanPause");
+        try body.endArray(invalid);
+        try conn.signal(player_path, properties, "PropertiesChanged", "sa{sv}as", &body);
+    }
+
+    fn emitTrack(self: *Fixture, conn: *C, track: []const u8) !void {
+        self.track = track;
+        var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
+        defer body.deinit();
+        try body.string(player_iface);
+        const props = try body.beginArray(8);
+        try body.alignTo(8);
+        try body.string("Metadata");
+        try body.variant("a{sv}");
+        const metadata = try body.beginArray(8);
+        try body.alignTo(8);
+        try body.string("mpris:trackid");
+        try body.variant("o");
+        try body.objectPath(track);
+        try body.endArray(metadata);
+        try body.endArray(props);
+        const invalid = try body.beginArray(4);
         try body.endArray(invalid);
         try conn.signal(player_path, properties, "PropertiesChanged", "sa{sv}as", &body);
     }
@@ -553,6 +575,23 @@ pub fn main(init: std.process.Init) !void {
     if (client.playerRegistry().entries[0].snapshot.position_us != 500) return error.SeekSignalMissing;
     try waitSnapshots(loop, client, 1);
     if (!std.mem.eql(u8, client.playerRegistry().entries[0].identity.slice(), "Fixture player")) return error.MissingIdentity;
+    // Metadata-only transitions must recover position without a status change.
+    for ([_][]const u8{ "/fixture/next", "/fixture/track" }) |track| {
+        const calls_before = fixture.calls;
+        try fixture.emitTrack(first, track);
+        for (0..100) |_| {
+            const entry = &client.playerRegistry().entries[0];
+            if (std.mem.eql(u8, entry.snapshot.metadata.track_id.slice(), track) and
+                entry.snapshot.position_us == 100 and fixture.calls > calls_before) break;
+            try loop.dispatch(50);
+        }
+        const entry = &client.playerRegistry().entries[0];
+        if (!std.mem.eql(u8, entry.snapshot.metadata.track_id.slice(), track) or
+            entry.snapshot.position_us != 100 or entry.state.playback != .playing or
+            entry.state.token != old_token or fixture.calls != calls_before + 1)
+            return error.TrackPositionRefreshMissing;
+    }
+    std.debug.print("PASS: metadata-only track changes recover position while playing\n", .{});
     try testCommands(loop, client, &fixture, old_token);
     try testTransportRecovery(loop, client, first, &fixture, old_token);
     fixture.status = "Paused";
