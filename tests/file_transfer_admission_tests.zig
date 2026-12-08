@@ -113,7 +113,12 @@ test "queue pressure rejects preparation and abort releases the reserved capacit
 test "receipt capacity is independent of job and retired evidence capacity" {
     var fixture: Fixture = undefined;
     try fixture.init();
-    for (1..mock.receipt_capacity + 1) |sequence| {
+    var aborted = try fixture.prepare(1);
+    aborted.reject(&fixture.channel);
+    fixture.drain();
+    try std.testing.expectEqual(mock.Receipt.rejected, fixture.service.receipt(key(1), fixture.binding()));
+
+    for (2..mock.receipt_capacity + 1) |sequence| {
         var decision = try fixture.prepare(sequence);
         try std.testing.expect(decision.commit(&fixture.channel, good_time, .normal));
         fixture.drain();
@@ -122,15 +127,88 @@ test "receipt capacity is independent of job and retired evidence capacity" {
     const blocked = mock.receipt_capacity + 1;
     try fixture.service.stage(source(blocked));
     try std.testing.expectError(error.ReceiptCapacity, fixture.service.prepare(key(blocked), fixture.binding(), source(blocked), destination(blocked)));
-    try std.testing.expect(fixture.service.retireStaged(source(blocked)));
     try std.testing.expect(fixture.service.retireReceipt(key(1)));
+    try std.testing.expectError(error.Replay, fixture.service.prepare(key(blocked), fixture.binding(), source(blocked), destination(blocked)));
+    try std.testing.expect(fixture.service.retireStaged(source(blocked)));
     try std.testing.expectEqual(mock.Receipt.unknown, fixture.service.receipt(key(1), fixture.binding()));
 
     var replacement = try fixture.prepare(blocked + 1);
     replacement.reject(&fixture.channel);
     fixture.drain();
     try std.testing.expectEqual(mock.Receipt.rejected, fixture.service.receipt(key(blocked + 1), fixture.binding()));
-    try expectPublications(&fixture, mock.receipt_capacity);
+    try expectPublications(&fixture, mock.receipt_capacity - 1);
+}
+
+test "soft watchdog boundary preserves queued commit regardless of callback order" {
+    for ([_]bool{ false, true }) |timer_first| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        var committed = try fixture.prepare(1);
+        _ = try fixture.prepare(2);
+        const timer = try fixture.channel.armWatchdog(epoch, deadline, deadline + 10);
+        try std.testing.expect(committed.commit(&fixture.channel, good_time, .normal));
+
+        if (timer_first) {
+            fixture.channel.watchdogExpired(&fixture.service, timer, deadline);
+            try expectPublications(&fixture, 0);
+            try std.testing.expectEqual(mock.Receipt.pending, fixture.service.receipt(key(1), fixture.binding()));
+            try std.testing.expectError(error.DeadEpoch, fixture.service.stage(source(3)));
+        }
+        fixture.channel.drainAt(&fixture.service, 1, deadline);
+        fixture.channel.watchdogExpired(&fixture.service, timer, deadline + 10);
+        try expectPublications(&fixture, 1);
+        try std.testing.expectEqual(@as(usize, 1), fixture.audit.unpublished_releases);
+        try std.testing.expect(fixture.service.retireJob(key(1)));
+        try std.testing.expect(!fixture.service.retireJob(key(2)));
+    }
+}
+
+test "hard watchdog boundary retires unread leases and preserves a published job" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    var first = try fixture.prepare(1);
+    var unread = try fixture.prepare(2);
+    try fixture.service.stage(source(3));
+    const hard = deadline + 10;
+    const timer = try fixture.channel.armWatchdog(epoch, deadline, hard);
+    try std.testing.expect(first.commit(&fixture.channel, good_time, .normal));
+    try std.testing.expect(unread.commit(&fixture.channel, good_time, .normal));
+
+    fixture.channel.drainAt(&fixture.service, 1, hard - 1);
+    try std.testing.expectEqual(mock.Receipt{ .admitted = 1 }, fixture.service.receipt(key(1), fixture.binding()));
+    try std.testing.expectEqual(mock.Receipt.pending, fixture.service.receipt(key(2), fixture.binding()));
+    fixture.channel.drainAt(&fixture.service, budget, hard);
+    fixture.channel.watchdogExpired(&fixture.service, timer, hard + 1);
+    fixture.drain();
+
+    try expectPublications(&fixture, 1);
+    try std.testing.expectEqual(mock.Receipt.unknown, fixture.service.receipt(key(2), fixture.binding()));
+    try std.testing.expectEqual(@as(usize, 2), fixture.audit.unpublished_releases);
+    try std.testing.expectEqual(@as(usize, 0), fixture.audit.job_releases);
+    try std.testing.expect(fixture.service.retireJob(key(1)));
+    try std.testing.expect(!fixture.service.retireJob(key(2)));
+    try std.testing.expect(!unread.commit(&fixture.channel, good_time, .normal));
+}
+
+test "watchdog callbacks require the current epoch and timer generation" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    const old = try fixture.channel.armWatchdog(epoch - 1, deadline, deadline + 10);
+    fixture.channel = .{};
+    const first = try fixture.channel.armWatchdog(epoch, deadline, deadline + 10);
+    try std.testing.expectEqual(old.generation, first.generation);
+    fixture.channel.watchdogExpired(&fixture.service, old, deadline + 10);
+    try std.testing.expect(!fixture.channel.closed);
+
+    const active = try fixture.channel.armWatchdog(epoch, deadline, deadline + 10);
+    fixture.channel.watchdogExpired(&fixture.service, first, deadline + 10);
+    fixture.channel.watchdogExpired(&fixture.service, active, deadline - 1);
+    try std.testing.expect(!fixture.channel.closed);
+
+    _ = try fixture.prepare(1);
+    fixture.channel.watchdogExpired(&fixture.service, active, deadline + 10);
+    try std.testing.expect(fixture.channel.closed);
+    try std.testing.expectEqual(@as(usize, 1), fixture.audit.unpublished_releases);
 }
 
 test "staged evidence is bounded and one-shot even after retirement" {
@@ -282,6 +360,7 @@ test "origin retirement is ordered with the decision and blocks generation reuse
         try std.testing.expectEqual(commit_first, fixture.service.retireJob(key(1)));
         fixture.origin = try fixture.service.openOrigin(0);
         try std.testing.expect(old_origin.generation != fixture.origin.generation);
+        try std.testing.expectEqual(mock.Receipt.unknown, fixture.service.receipt(key(1), old_binding));
         try std.testing.expectEqual(mock.Receipt.unknown, fixture.service.receipt(key(1), fixture.binding()));
 
         var fresh = try fixture.prepare(3);

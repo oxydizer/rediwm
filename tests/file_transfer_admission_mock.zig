@@ -42,6 +42,7 @@ pub const Service = struct {
     source_high_water: u64 = 0,
     alive: bool = true,
     accepting: bool = true,
+    preparing: bool = true,
     entries: [receipt_capacity]?Entry = @splat(null),
     queue: [queue_capacity]Queue = @splat(.empty),
     evidence: [evidence_capacity]?Evidence = @splat(null),
@@ -53,7 +54,7 @@ pub const Service = struct {
     }
 
     pub fn openOrigin(self: *Service, slot: usize) !Origin {
-        if (!self.alive or !self.accepting or slot >= self.origins.len) return error.InvalidOrigin;
+        if (!self.alive or !self.accepting or !self.preparing or slot >= self.origins.len) return error.InvalidOrigin;
         const state = &self.origins[slot];
         if (state.active) return error.OriginBusy;
         state.generation = std.math.add(u64, state.generation, 1) catch return error.GenerationExhausted;
@@ -76,7 +77,7 @@ pub const Service = struct {
     }
 
     pub fn stage(self: *Service, source: u64) !void {
-        if (!self.alive or !self.accepting) return error.DeadEpoch;
+        if (!self.alive or !self.accepting or !self.preparing) return error.DeadEpoch;
         if (source <= self.source_high_water) return error.StaleEvidence;
         for (&self.evidence) |*slot| {
             if (slot.* != null) continue;
@@ -105,7 +106,7 @@ pub const Service = struct {
     /// slot, staged evidence record and a route that cannot be independently
     /// retired while the compositor's decision is outstanding.
     pub fn prepare(self: *Service, key: Key, binding: Binding, source: u64, destination: u64) !void {
-        if (!self.alive or !self.accepting or key.epoch != self.epoch) return error.DeadEpoch;
+        if (!self.alive or !self.accepting or !self.preparing or key.epoch != self.epoch) return error.DeadEpoch;
         if (key.sequence <= self.sequence) return error.Replay;
         self.sequence = key.sequence;
         const origin = self.findOrigin(binding.origin) orelse return error.InvalidOrigin;
@@ -274,12 +275,44 @@ pub const Frame = union(enum) {
 
 pub const SendMode = enum { normal, ambiguous_lost, ambiguous_delivered };
 pub const Send = enum { accepted, backpressure, ambiguous };
+pub const WatchdogTicket = struct { epoch: u64, generation: u64 };
+
+const Watchdog = struct {
+    ticket: WatchdogTicket,
+    soft: u64,
+    hard: u64,
+};
 
 pub const Channel = struct {
     frames: [channel_capacity]Frame = undefined,
     head: usize = 0,
     count: usize = 0,
     closed: bool = false,
+    watchdog_generation: u64 = 0,
+    watchdog: ?Watchdog = null,
+
+    pub fn armWatchdog(self: *Channel, epoch: u64, soft: u64, hard: u64) !WatchdogTicket {
+        if (self.closed or soft >= hard) return error.InvalidWatchdog;
+        const generation = try std.math.add(u64, self.watchdog_generation, 1);
+        const ticket: WatchdogTicket = .{ .epoch = epoch, .generation = generation };
+        self.watchdog_generation = generation;
+        self.watchdog = .{ .ticket = ticket, .soft = soft, .hard = hard };
+        return ticket;
+    }
+
+    /// The model closes the producer and fences new preparations together.
+    /// Receivers continue draining previously queued records during grace.
+    pub fn watchdogExpired(self: *Channel, service: *Service, ticket: WatchdogTicket, sample: u64) void {
+        const watchdog = self.watchdog orelse return;
+        if (ticket.epoch != service.epoch or !std.meta.eql(ticket, watchdog.ticket) or sample < watchdog.soft) return;
+        self.close();
+        service.preparing = false;
+        if (sample < watchdog.hard) return;
+
+        self.count = 0;
+        self.watchdog = null;
+        service.closeEpoch();
+    }
 
     fn enqueue(self: *Channel, frame: Frame) void {
         std.debug.assert(self.count < self.frames.len);
@@ -307,6 +340,11 @@ pub const Channel = struct {
         self.closed = true;
     }
 
+    pub fn drainAt(self: *Channel, service: *Service, budget: usize, sample: u64) void {
+        if (self.watchdog) |timer| self.watchdogExpired(service, timer.ticket, sample);
+        self.drain(service, budget);
+    }
+
     /// A bounded turn drains an ordered prefix even if hangup is also ready.
     /// Malformation stops at that record. Its suffix never reaches the service.
     pub fn drain(self: *Channel, service: *Service, budget: usize) void {
@@ -322,7 +360,10 @@ pub const Channel = struct {
             }
             service.process(frame);
         }
-        if (self.closed and self.count == 0) service.closeEpoch();
+        if (self.closed and self.count == 0) {
+            self.watchdog = null;
+            service.closeEpoch();
+        }
     }
 };
 
