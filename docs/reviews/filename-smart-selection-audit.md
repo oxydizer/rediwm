@@ -105,3 +105,34 @@ Recursive Git tree at `61ffd4aa` returned 2560 entries, not truncated. Session a
 - Keyboard leave invalidates the edit revision, interrupts click/drag state, and resets Compose. Text-input leave separately disables the protocol object and clears preedit. These are two asynchronous protocol paths; retain explicit qualification for event ordering, focus loss during active composition, rapid re-entry, and stale `done` delivery.
 - The app-kit `window_text_input.zig` is a separate generic adapter. Do not assume Files' `ime.zig` tests qualify it. Its enter/leave, target changes, preedit cursor boundaries, disable/enable ordering, and delayed `done` behavior need independent caller and test inventory.
 - No production defect is established by this source review. The remaining gap is protocol-level and visual qualification, not an identified failing path. Do not change the IME protocol or compatibility exports without that evidence.
+
+## Stage 5 app-kit IME consumer audit — 2026-12-08
+
+### Consumer inventory
+
+- Repository search for composition, commitComposition, and setPreedit identifies one production consumer: src/rediterm/app.zig exports the three declarations implemented in src/rediterm/ime.zig. src/app_kit/window.zig conditionally instantiates the adapter for Apps with composition.
+- RediTerm uses the selected terminal tab ID as Composition.target, terminal content purpose, and a cell-sized cursor rectangle. It suppresses composition while unfocused, closing, menu-open, find-open, without an input tab/session, or when the PTY is no longer running.
+- commitComposition sends printable commits as typed input and control-containing commits as bracketed paste. It clears terminal selection and cancels selection drag before delivery. setPreedit updates the preedit buffer/caret and marks the frame dirty.
+- sessions.selectTab calls leaveTab before changing the selected tab. The next host-loop text_input.sync queries composition and resets the old target. Window keyboard leave sets app.focused = false; the same sync path disables the protocol object. Pointer leave is not keyboard-focus loss and correctly does not itself disable composition.
+- The app-kit host syncs text input once per window-loop iteration, deinitializes its protocol objects with the client, and filters enter/leave by its own surface. Its setup occurs after the registry roundtrip and before the surface is committed.
+
+### Finding AK-IME-01 — missing client-side done-serial fence
+
+- src/files/ime.zig increments a local serial when it commits text-input state and rejects done batches whose serial does not match that latest committed state.
+- src/app_kit/window_text_input.zig currently ignores the serial carried by TextInputV3.Event.done. It accepts a batch when the adapter is enabled and the App's current target ID matches the last sent target.
+- Target comparison protects ordinary tab changes, but it is not a substitute for the protocol state serial. A delayed batch from an older committed state must not be accepted merely because the same target becomes current again before delivery. The adapter should mirror the Files serial fence, with wrap-safe serial handling consistent with the protocol's uint serial semantics.
+- Status: confirmed implementation asymmetry; adversarial reproduction not yet run. Treat as a required hardening item, not as a demonstrated user-visible exploit. Do not claim that compositor-side input-method-v2 serial checks replace this client-side check: those checks fence method replies against compositor state, while this check fences the client event batch against the client's latest committed text-input state.
+
+### Required qualification
+
+1. Add deterministic adapter tests for done with the current serial, an older serial after a newer commit, serial wrap, disable/re-enable, and a target that changes away and back to the same ID.
+2. Extend tests/terminal_ime.py with an adversarial delayed-reply case. Assert that no stale bytes reach either PTY and that the new target can still compose and commit normally.
+3. Retain the existing real protocol checks for preedit rendering, commit routing, focus loss/re-entry, tab changes, caret geometry, and empty-preedit cleanup. The existing test does not cover stale serial delivery.
+4. Verify invalid preedit cursor byte offsets against UTF-8 boundaries; the adapter currently suppresses an invalid cursor range but keeps the preedit text, which is an acceptable fallback if confirmed by rendering tests.
+
+### Other reviewed paths
+
+- composition() checks focus and current UI ownership; the host asks it again before applying a completed batch. This is a useful second fence, but it does not replace serial validation.
+- The host deliberately holds the candidate rectangle steady while a preedit is visible. This avoids invalidating an active IME transaction when the terminal cursor moves during composition.
+- No other app-kit consumer was found by repository-wide code search. This is a bounded source-search result, not proof that external downstream apps do not consume the public app-kit API.
+- No production code was changed in this audit increment.
