@@ -87,9 +87,13 @@ pub fn chooserClick(self: *App, x: f64, y: f64, button: u32) bool {
         if (self.overwrite_pending) self.overwrite_pending = false else self.chooser_done = true;
     } else if (self.chooserRect(0).contains(x, y) and self.chooser.?.mode != .folder) {
         self.overwrite_pending = false;
+        if (self.focus != .filename) {
+            self.filename.interruptClicks();
+            self.filename.scroll = 0;
+        }
         self.focus = .filename;
-        self.placeCaret(x, self.shift);
-        self.text_dragging = true;
+        const count = self.filename.clickCount(@import("app_draw.zig").nowMs(), x, y, self.shift);
+        self.text_dragging = @import("editor_field.zig").press(&self.filename, @import("app_paint.zig").editorTextArea(self), self.fieldFontSize(&self.filename), @floatFromInt(self.scale), x, .filename, count, self.shift);
     } else if (self.chooserRect(3).contains(x, y)) {
         self.focus = .chooser_filter;
         if (self.chooser.?.filters.len > 0) {
