@@ -2734,6 +2734,18 @@ pub const Manager = struct {
         self.recomputeJobState(job);
     }
 
+    pub fn retireCollisionPolicy(self: *Manager, token: WorkToken) !void {
+        const job = self.findJob(token.job_id) orelse return error.UnknownJob;
+        const operation = findOperation(job, token.operation_id) orelse return error.UnknownOperation;
+        if (job.cancel_requested or job.state.isTerminal() or
+            operation.state != .waiting or operation.generation != token.generation)
+            return error.StaleWorkToken;
+        if (self.conflict_operation_ids.contains(token.operation_id))
+            return error.ConflictAlreadyRegistered;
+        operation.merge_existing_directory = false;
+        operation.replace_existing_file = false;
+    }
+
     pub fn resolveWaiting(self: *Manager, job_id: JobId, operation_id: OperationId) !void {
         const job = self.findJob(job_id) orelse return error.UnknownJob;
         const operation = findOperation(job, operation_id) orelse return error.UnknownOperation;
@@ -4582,4 +4594,26 @@ test "cancelled in-flight work cannot register a new conflict" {
     try std.testing.expectEqual(OperationState.cancelled, manager.operationState(job, operation).?);
     try std.testing.expectEqual(JobState.cancelled, manager.jobState(job).?);
     try std.testing.expect(manager.dispatchNext() == null);
+}
+
+test "collision retirement precedes retry without a registered conflict" {
+    var manager = Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "file", .regular_file, .{}, null);
+    const operation = try manager.addEntryOperation(job, root, .copy_file);
+    try manager.queueJob(job);
+    const first = manager.dispatchNext().?;
+    const id = try manager.registerConflict(first, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+    try manager.replaceConflict(id);
+    const approved = manager.dispatchNext().?;
+    try std.testing.expect(manager.operationDetails(approved).?.replace_existing_file);
+    try std.testing.expect(manager.completeWork(approved, .waiting));
+    try std.testing.expectError(error.StaleWorkToken, manager.retireCollisionPolicy(first));
+    try manager.retireCollisionPolicy(approved);
+    try manager.resolveWaiting(job, operation);
+    const retry = manager.dispatchNext().?;
+    try std.testing.expect(!manager.operationDetails(retry).?.replace_existing_file);
+    try std.testing.expect(!manager.operationDetails(retry).?.merge_existing_directory);
+    try std.testing.expect(manager.completeWork(retry, .completed));
 }
