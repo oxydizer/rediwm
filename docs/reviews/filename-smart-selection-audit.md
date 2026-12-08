@@ -157,3 +157,7 @@ Owner ran `zig build test-app-kit-ime --summary all` at `8a341f93`: 5/5 build st
 ### Protocol correction (supersedes exact-equality proposal)
 
 At `6e70afbf`, the adapter accepts done serials within the current enable epoch, including older same-target caret updates. Exact latest-serial equality was too restrictive for text-input-v3. Previous enable epochs and future serials are rejected using wrapping arithmetic. The existing compositor method-side serial check is a separate boundary. A target A→B→A transition entirely between sync calls is not proven fenced by this change; explicit lifecycle generation and real protocol testing remain open. Previous qualification applies to the superseded implementation, not this revision.
+
+### Debug qualification — 2026-12-08
+
+Owner ran `git pull --ff-only && git diff --check origin/master...HEAD && zig build test --summary all && zig build` at `11cdd6d8`; exit 0. Full suite reported 107/107 successful steps; Files 1009 passed, 6 skipped; shared UI 330 passed; compositor 748 passed, 2 skipped; app group 25 passed. Production Debug build passed. This is compile/unit qualification only, not live Wayland IME event or out-of-order response qualification. Exact-serial fence was superseded by enable-epoch fence. The focus-loss hook compile error was corrected at `11cdd6d8`.
