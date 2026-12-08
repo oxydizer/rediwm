@@ -80,6 +80,7 @@ pub const Caret = struct {
     field: ?FieldMetrics = null,
 
     pub const FieldMetrics = struct {
+        owner: ?*const anyopaque = null,
         /// Absolute x of the text's origin, before scrolling.
         text_x: f32,
         font_size: f32,
