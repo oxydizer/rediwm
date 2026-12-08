@@ -663,6 +663,16 @@ pub const Coordinator = struct {
         // Any window may resolve any conflict (architecture §4).
         _ = window_id;
 
+        if (request.apply_all) {
+            const action: @import("io_manager.zig").StandingAction = switch (request.action) {
+                .skip => .skip,
+                .merge => .merge,
+                .rename => .rename,
+                else => return error.InvalidConflictResolutionPayload,
+            };
+            return manager.acceptStandingConflict(request.conflict_id, action, request.destination_path);
+        }
+
         switch (request.action) {
             .retry => try manager.resolveConflict(request.conflict_id),
             .replace => try manager.replaceConflict(request.conflict_id),
