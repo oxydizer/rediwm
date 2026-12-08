@@ -72,3 +72,55 @@ test "identity rejects replacement epoch category and monitor alias" {
     try std.testing.expect(!id.matches(other, .serial_index));
     try std.testing.expect(!id.matches(id, .unqualified));
 }
+
+pub const LiveEvidence = struct {
+    epoch: u64,
+    capability: Capability = .unqualified,
+    complete: bool = false,
+    objects: []const Identity,
+
+    // Borrowed evidence is used only during this synchronous check.
+    // The returned identity is owned by value.
+    pub fn resolveExplicit(self: LiveEvidence, expected: Identity) ?Identity {
+        if (!self.complete or expected.epoch != self.epoch or
+            !expected.valid(self.capability)) return null;
+        var found: ?Identity = null;
+        for (self.objects) |live| {
+            if (live.category != expected.category or live.index != expected.index) continue;
+            if (found != null or !expected.matches(live, self.capability)) return null;
+            found = live;
+        }
+        return found;
+    }
+};
+
+test "explicit resolution rejects absent incomplete and ambiguous evidence" {
+    const id: Identity = .{ .epoch = 1, .category = .sink, .serial = 42, .index = 42 };
+    const objects = [_]Identity{id};
+    var evidence: LiveEvidence = .{ .epoch = 1, .capability = .serial_index, .complete = true, .objects = &objects };
+    try std.testing.expectEqual(id, evidence.resolveExplicit(id).?);
+    evidence.complete = false;
+    try std.testing.expect(evidence.resolveExplicit(id) == null);
+    evidence.complete = true;
+    evidence.objects = &.{};
+    try std.testing.expect(evidence.resolveExplicit(id) == null);
+    const duplicate = [_]Identity{ id, id };
+    evidence.objects = &duplicate;
+    try std.testing.expect(evidence.resolveExplicit(id) == null);
+    evidence.objects = &objects;
+    evidence.epoch = 2;
+    try std.testing.expect(evidence.resolveExplicit(id) == null);
+}
+
+test "explicit resolution never substitutes a new default or replacement" {
+    const id: Identity = .{ .epoch = 1, .category = .source, .serial = 42, .index = 42 };
+    var replacement = id;
+    replacement.monitor = true;
+    var other = id;
+    other.index = 43;
+    other.serial = 43;
+    const objects = [_]Identity{ replacement, other };
+    const evidence: LiveEvidence = .{ .epoch = 1, .capability = .serial_index, .complete = true, .objects = &objects };
+    try std.testing.expect(evidence.resolveExplicit(id) == null);
+    try std.testing.expectEqual(other, evidence.resolveExplicit(other).?);
+}
