@@ -92,3 +92,10 @@ User-verified Debug results at f0365407: `zig test src/audio/target_identity.zig
 Shutdown integrity correction: do not send a final sink mute using `pending_mute_sink` while tearing down a pending fade. The sink may have been replaced; the action cannot be safely revalidated. Cancel unpublished fade intent and do not block on an unbounded Pulse operation. The normal active-session mute path still needs target-bound routing and completion hardening (MX-16), so the shutdown correction does not close delayed-mute integrity.
 
 Current qualification gate: rerun Debug compositor and model tests after the shutdown change; audit callback-ref retirement and cancellation against the supported libpulse implementation, then verify event-driven behavior on live PipeWire. Explicit commands remain unavailable under the unqualified backend capability.
+
+
+## Stage 2B callback fencing increment (2026-12-08)
+
+Audit found that list callbacks already reject a callback whose context is not the current `self.context`, but the serialized hardware-action query/completion callbacks did not. A late callback from a retired Pulse context could therefore refresh the replacement context and advance its action queue after connection loss had cleared the old action. Added active-context checks to `actionSink` and `actionSource`; `actionDone` now rejects non-null callbacks from retired contexts. Its null-context calls remain reserved for local completion paths (e.g. failed submission and a locally accepted fade intent).
+
+Commit: `9e7307451e5e9553b4ca868a47816db6de61460d`. Not yet Debug-qualified. This fences stale-context callbacks; it does not yet provide per-operation sequence ownership within one context, callback retirement proof for cancellation, or target-bound active-session mute/fade behavior. Those remain open. Next gate: inspect the exact diff, run Debug compositor/model tests, and add deterministic coverage for stale-context callback rejection before treating this increment as complete.
