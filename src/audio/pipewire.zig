@@ -137,8 +137,17 @@ pub const AudioManager = struct {
     sinks: std.ArrayList(SinkInfo) = .empty,
     sources: std.ArrayList(SourceInfo) = .empty,
     sink_inputs: std.ArrayList(SinkInputInfo) = .empty,
+    sinks_request: ?*pa.pa_operation = null,
+    sinks_dirty: bool = false,
+    sinks_failed: bool = false,
     sinks_scratch: std.ArrayList(SinkInfo) = .empty,
+    sources_request: ?*pa.pa_operation = null,
+    sources_dirty: bool = false,
+    sources_failed: bool = false,
     sources_scratch: std.ArrayList(SourceInfo) = .empty,
+    sink_inputs_request: ?*pa.pa_operation = null,
+    sink_inputs_dirty: bool = false,
+    sink_inputs_failed: bool = false,
     sink_inputs_scratch: std.ArrayList(SinkInputInfo) = .empty,
 
     default_sink_name: [128]u8 = undefined,
@@ -238,6 +247,7 @@ pub const AudioManager = struct {
             if (api.*.time_free) |free_fn| free_fn(timer);
             self.reconnect_timer = null;
         }
+        self.retireEnumerationsLocked();
         pa.pa_context_disconnect(self.context);
         pa.pa_threaded_mainloop_unlock(self.mainloop);
         pa.pa_threaded_mainloop_stop(self.mainloop);
@@ -309,6 +319,31 @@ pub const AudioManager = struct {
     }
 
     /// Frees every device list, partial (scratch) ones included.
+    fn retireEnumerationsLocked(self: *AudioManager) void {
+        if (self.sinks_request) |op| {
+            pa.pa_operation_cancel(op);
+            pa.pa_operation_unref(op);
+            self.sinks_request = null;
+        }
+        self.sinks_dirty = false;
+        self.sinks_failed = false;
+        if (self.sources_request) |op| {
+            pa.pa_operation_cancel(op);
+            pa.pa_operation_unref(op);
+            self.sources_request = null;
+        }
+        self.sources_dirty = false;
+        self.sources_failed = false;
+        if (self.sink_inputs_request) |op| {
+            pa.pa_operation_cancel(op);
+            pa.pa_operation_unref(op);
+            self.sink_inputs_request = null;
+        }
+        self.sink_inputs_dirty = false;
+        self.sink_inputs_failed = false;
+        pa.pa_threaded_mainloop_signal(self.mainloop, 0);
+    }
+
     fn clearDevicesLocked(self: *AudioManager) void {
         freeSinks(self.allocator, self.sinks.items);
         self.sinks.clearRetainingCapacity();
@@ -341,6 +376,7 @@ pub const AudioManager = struct {
             self.cancelSinkMute();
             _ = rediwm_bass_set_mute(self.bass, false);
         }
+        self.retireEnumerationsLocked();
         self.clearDevicesLocked();
         _ = self.generation.fetchAdd(1, .monotonic);
         self.wake();
@@ -381,21 +417,36 @@ pub const AudioManager = struct {
     }
 
     fn refreshSinksLocked(self: *AudioManager, wait: bool) void {
-        const operation = pa.pa_context_get_sink_info_list(self.context, sinkInfoCallback, self) orelse return;
-        if (wait) while (pa.pa_operation_get_state(operation) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
-        pa.pa_operation_unref(operation);
+        if (self.sinks_request != null) {
+            self.sinks_dirty = true;
+        } else {
+            self.sinks_failed = false;
+            self.sinks_dirty = false;
+            self.sinks_request = pa.pa_context_get_sink_info_list(self.context, sinkInfoCallback, self);
+        }
+        if (wait) while (self.sinks_request != null) pa.pa_threaded_mainloop_wait(self.mainloop);
     }
 
     fn refreshSourcesLocked(self: *AudioManager, wait: bool) void {
-        const operation = pa.pa_context_get_source_info_list(self.context, sourceInfoCallback, self) orelse return;
-        if (wait) while (pa.pa_operation_get_state(operation) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
-        pa.pa_operation_unref(operation);
+        if (self.sources_request != null) {
+            self.sources_dirty = true;
+        } else {
+            self.sources_failed = false;
+            self.sources_dirty = false;
+            self.sources_request = pa.pa_context_get_source_info_list(self.context, sourceInfoCallback, self);
+        }
+        if (wait) while (self.sources_request != null) pa.pa_threaded_mainloop_wait(self.mainloop);
     }
 
     fn refreshSinkInputsLocked(self: *AudioManager, wait: bool) void {
-        const operation = pa.pa_context_get_sink_input_info_list(self.context, sinkInputInfoCallback, self) orelse return;
-        if (wait) while (pa.pa_operation_get_state(operation) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
-        pa.pa_operation_unref(operation);
+        if (self.sink_inputs_request != null) {
+            self.sink_inputs_dirty = true;
+        } else {
+            self.sink_inputs_failed = false;
+            self.sink_inputs_dirty = false;
+            self.sink_inputs_request = pa.pa_context_get_sink_input_info_list(self.context, sinkInputInfoCallback, self);
+        }
+        if (wait) while (self.sink_inputs_request != null) pa.pa_threaded_mainloop_wait(self.mainloop);
     }
 
     fn refreshServerInfoLocked(self: *AudioManager, wait: bool) void {
@@ -847,9 +898,19 @@ fn serverInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_server_info,
 }
 
 fn sinkInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol: c_int, userdata: ?*anyopaque) callconv(.c) void {
-    _ = context;
     const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
+    if (context != self.context or self.sinks_request == null) return;
     if (eol != 0) {
+        pa.pa_operation_unref(self.sinks_request.?);
+        self.sinks_request = null;
+        const retry = self.sinks_dirty;
+        if (eol < 0 or self.sinks_failed or retry) {
+            freeSinks(self.allocator, self.sinks_scratch.items);
+            self.sinks_scratch.clearRetainingCapacity();
+            if (retry) self.refreshSinksLocked(false);
+            pa.pa_threaded_mainloop_signal(self.mainloop, 0);
+            return;
+        }
         freeSinks(self.allocator, self.sinks.items);
         self.sinks.deinit(self.allocator);
         self.sinks = self.sinks_scratch;
@@ -860,9 +921,10 @@ fn sinkInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol
         pa.pa_threaded_mainloop_signal(self.mainloop, 0);
         return;
     }
-    const i = info orelse return;
-    const name = self.allocator.dupe(u8, std.mem.span(i.name)) catch return;
+    const i = info orelse { self.sinks_failed = true; return; };
+    const name = self.allocator.dupe(u8, std.mem.span(i.name)) catch { self.sinks_failed = true; return; };
     const description = self.allocator.dupe(u8, std.mem.span(i.description)) catch {
+        self.sinks_failed = true;
         self.allocator.free(name);
         return;
     };
@@ -878,15 +940,26 @@ fn sinkInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol
         .is_default = std.mem.eql(u8, std.mem.span(i.name), self.defaultSinkNameSlice()),
         .channels = i.volume.channels,
     }) catch {
+        self.sinks_failed = true;
         self.allocator.free(name);
         self.allocator.free(description);
     };
 }
 
 fn sourceInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_source_info, eol: c_int, userdata: ?*anyopaque) callconv(.c) void {
-    _ = context;
     const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
+    if (context != self.context or self.sources_request == null) return;
     if (eol != 0) {
+        pa.pa_operation_unref(self.sources_request.?);
+        self.sources_request = null;
+        const retry = self.sources_dirty;
+        if (eol < 0 or self.sources_failed or retry) {
+            freeSources(self.allocator, self.sources_scratch.items);
+            self.sources_scratch.clearRetainingCapacity();
+            if (retry) self.refreshSourcesLocked(false);
+            pa.pa_threaded_mainloop_signal(self.mainloop, 0);
+            return;
+        }
         freeSources(self.allocator, self.sources.items);
         self.sources.deinit(self.allocator);
         self.sources = self.sources_scratch;
@@ -896,12 +969,13 @@ fn sourceInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_source_info,
         pa.pa_threaded_mainloop_signal(self.mainloop, 0);
         return;
     }
-    const i = info orelse return;
+    const i = info orelse { self.sources_failed = true; return; };
     // Skip monitor sources (every sink implicitly has one) — they aren't
     // real microphones and would otherwise double every entry.
     if (i.monitor_of_sink != pa.PA_INVALID_INDEX) return;
-    const name = self.allocator.dupe(u8, std.mem.span(i.name)) catch return;
+    const name = self.allocator.dupe(u8, std.mem.span(i.name)) catch { self.sources_failed = true; return; };
     const description = self.allocator.dupe(u8, std.mem.span(i.description)) catch {
+        self.sources_failed = true;
         self.allocator.free(name);
         return;
     };
@@ -914,15 +988,26 @@ fn sourceInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_source_info,
         .is_default = std.mem.eql(u8, std.mem.span(i.name), self.defaultSourceNameSlice()),
         .channels = i.volume.channels,
     }) catch {
+        self.sources_failed = true;
         self.allocator.free(name);
         self.allocator.free(description);
     };
 }
 
 fn sinkInputInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_sink_input_info, eol: c_int, userdata: ?*anyopaque) callconv(.c) void {
-    _ = context;
     const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
+    if (context != self.context or self.sink_inputs_request == null) return;
     if (eol != 0) {
+        pa.pa_operation_unref(self.sink_inputs_request.?);
+        self.sink_inputs_request = null;
+        const retry = self.sink_inputs_dirty;
+        if (eol < 0 or self.sink_inputs_failed or retry) {
+            freeSinkInputs(self.allocator, self.sink_inputs_scratch.items);
+            self.sink_inputs_scratch.clearRetainingCapacity();
+            if (retry) self.refreshSinkInputsLocked(false);
+            pa.pa_threaded_mainloop_signal(self.mainloop, 0);
+            return;
+        }
         freeSinkInputs(self.allocator, self.sink_inputs.items);
         self.sink_inputs.deinit(self.allocator);
         self.sink_inputs = self.sink_inputs_scratch;
@@ -932,7 +1017,7 @@ fn sinkInputInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_sink_inpu
         pa.pa_threaded_mainloop_signal(self.mainloop, 0);
         return;
     }
-    const i = info orelse return;
+    const i = info orelse { self.sink_inputs_failed = true; return; };
     const proplist_name = if (i.proplist) |proplist| pa.pa_proplist_gets(proplist, "application.name") else null;
     const proplist_id = if (i.proplist) |proplist| pa.pa_proplist_gets(proplist, "application.id") else null;
     const proplist_pid = if (i.proplist) |proplist| pa.pa_proplist_gets(proplist, "application.process.id") else null;
@@ -940,8 +1025,9 @@ fn sinkInputInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_sink_inpu
     if (proplist_id) |id| if (std.mem.eql(u8, std.mem.span(id), "rediwm.bass")) return;
 
     const display_name = proplist_name orelse i.name;
-    const name = self.allocator.dupe(u8, std.mem.span(display_name)) catch return;
+    const name = self.allocator.dupe(u8, std.mem.span(display_name)) catch { self.sink_inputs_failed = true; return; };
     const app_id = self.allocator.dupe(u8, if (proplist_id) |value| std.mem.span(value) else "") catch {
+        self.sink_inputs_failed = true;
         self.allocator.free(name);
         return;
     };
@@ -957,6 +1043,7 @@ fn sinkInputInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_sink_inpu
         .sink_index = i.sink,
         .channels = i.volume.channels,
     }) catch {
+        self.sink_inputs_failed = true;
         self.allocator.free(name);
         self.allocator.free(app_id);
     };
