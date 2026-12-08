@@ -312,8 +312,17 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     var coordinator_ready = false;
     errdefer if (!coordinator_ready) service.deinit();
 
+    // Process-owned coverage outlives accepted worker operations and every
+    // window. Consumers will register against this same hub.
+    var mutation_hub: @import("mutation_hub.zig").Hub = undefined;
+    try mutation_hub.init();
+    defer {
+        mutation_hub.close();
+        mutation_hub.deinit();
+    }
+
     var coordinator: io_coordinator_mod.Coordinator = undefined;
-    try coordinator.init(a, init.io, &service);
+    try coordinator.initWithMutationHub(a, init.io, &service, &mutation_hub);
     coordinator_ready = true;
     defer {
         coordinator.deinit();

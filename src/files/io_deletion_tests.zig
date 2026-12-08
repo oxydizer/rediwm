@@ -12,6 +12,8 @@ const Fixture = struct {
     temp_buffer: [256]u8 = undefined,
     temp: []const u8 = "",
     service: io_service.Service = .{},
+    hub: @import("mutation_hub.zig").Hub = undefined,
+    hub_ready: bool = false,
     coordinator: io_coordinator.Coordinator = undefined,
     window: io_service.Handle = undefined,
     view: support.View = undefined,
@@ -24,8 +26,22 @@ const Fixture = struct {
         self.view = support.View.init(self.window, &self.service);
     }
 
+    fn startWithHub(self: *Fixture) !void {
+        self.temp = try support.makeTempDir(&self.temp_buffer);
+        try self.service.init();
+        try self.hub.init();
+        self.hub_ready = true;
+        try self.coordinator.initWithMutationHub(allocator, std.testing.io, &self.service, &self.hub);
+        self.window = try self.service.registerWindow();
+        self.view = support.View.init(self.window, &self.service);
+    }
+
     fn stop(self: *Fixture) void {
         self.coordinator.deinit();
+        if (self.hub_ready) {
+            self.hub.close();
+            self.hub.deinit();
+        }
         self.window.close();
         self.service.deinit();
         ops.deleteRecursive(allocator, self.temp) catch {};
@@ -145,4 +161,23 @@ test "a missing program is reported as missing" {
     var control: io_deletion.Control = .{};
     const outcome = io_deletion.runChild(std.testing.io, &.{"rediwm-no-such-program"}, &control);
     try std.testing.expectEqual(io_deletion.ChildOutcome.missing, outcome);
+}
+
+
+test "deletion coverage ends after the worker and releases its hub slot" {
+    var f: Fixture = .{};
+    try f.startWithHub();
+    defer f.stop();
+
+    const file = try f.path("covered.txt");
+    defer allocator.free(file);
+    try support.writeFile(file, "covered");
+
+    const epoch = f.hub.currentEpoch();
+    try f.submit(.delete, &.{file}, null);
+    const record = try f.finished();
+    try std.testing.expectEqual(io_service.JobState.completed, record.state);
+    try std.testing.expect(!support.pathExists(file));
+    try std.testing.expectEqual(epoch + 2, f.hub.currentEpoch());
+    try std.testing.expectEqual(f.hub.currentEpoch(), f.hub.synchronizedEpoch().?);
 }
