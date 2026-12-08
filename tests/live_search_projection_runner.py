@@ -9,6 +9,8 @@ import tempfile
 FRAGMENT = Path(__file__).with_name("live_search_projection_fragment.zig")
 NAME = "QA live search projection retains surviving selection across removal and replay"
 ANCHOR = '    const run_files_tests = b.addSystemCommand(&.{"env"});'
+TEST_ROOT_ANCHOR = 'test {\n    _ = @import("files/thumb_decode.zig");'
+TEST_ROOT_INSERT = 'test {\n    _ = @import("files/app_search.zig");\n    _ = @import("files/thumb_decode.zig");'
 STEP = """
     const qa_projection = b.addTest(.{
         .root_module = files_tests.root_module,
@@ -45,6 +47,11 @@ def main():
             if source.count(ANCHOR) != 1:
                 raise RuntimeError("unsupported Files test build layout")
             build.write_text(source.replace(ANCHOR, STEP + ANCHOR))
+            tests_root = checkout / "src/files_tests.zig"
+            imports = tests_root.read_text()
+            if imports.count(TEST_ROOT_ANCHOR) != 1:
+                raise RuntimeError("unsupported Files test root layout")
+            tests_root.write_text(imports.replace(TEST_ROOT_ANCHOR, TEST_ROOT_INSERT, 1))
             target = checkout / "src/files/app_search.zig"
             if NAME in target.read_text():
                 raise RuntimeError("candidate already contains QA test")
@@ -62,7 +69,7 @@ def main():
             matches = re.findall(r"^.*test\." + re.escape(NAME) + r"\.\.\.OK\s*$",
                                  result.stdout, re.MULTILINE)
             if len(matches) != 1:
-                print("INCONCLUSIVE: expected exactly one passing named test")
+                print(f"INCONCLUSIVE: expected exactly one passing named test; observed {len(matches)}")
                 return 2
             print("PASS: projection lifecycle")
             return 0
