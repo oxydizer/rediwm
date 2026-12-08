@@ -27,7 +27,7 @@ const width: f32 = 388;
 // Fixed controls (257) + twelve 5-unit root gaps (60) + vertical padding (24).
 // The application scroll viewport and optional media section are added below.
 const base_height: f32 = 341;
-const media_extra_height: f32 = 200;
+const media_extra_height: f32 = 224;
 const stream_row_height: f32 = 52;
 const stream_gap: f32 = 3;
 const visible_stream_limit = 3;
@@ -43,8 +43,8 @@ test "popup height includes fixed rows, padding and bounded application viewport
     try expectEqual(@as(f32, 393), logicalHeight(1, false, false));
     try expectEqual(@as(f32, 503), logicalHeight(3, false, false));
     try expectEqual(@as(f32, 503), logicalHeight(4, false, false));
-    try expectEqual(@as(f32, 593), logicalHeight(1, true, false));
-    try expectEqual(@as(f32, 605), logicalHeight(1, true, true));
+    try expectEqual(@as(f32, 617), logicalHeight(1, true, false));
+    try expectEqual(@as(f32, 629), logicalHeight(1, true, true));
 }
 
 const caret_height: f32 = 12;
@@ -784,7 +784,7 @@ const Tree = struct {
                 .width = .{ .percent = 1 },
                 .height = .{ .fixed = 34 },
             },
-            label("", font + 1, palette.window_fg, 600, .{ .percent = 1 }, 24),
+            .{ .kind = .container, .width = .{ .percent = 1 }, .height = .{ .fixed = 48 }, .underlay = .{ .owner = popup, .paint = paintMediaTitle } },
             label("", font - 1, palette.window_fg, 400, .{ .percent = 1 }, 20),
             row(&self.media_buttons, 34),
             slider(popup, "media_seek", 0, mediaSeekChanged),
@@ -798,7 +798,7 @@ const Tree = struct {
             .direction = .column,
             .gap = 5,
             .width = .{ .percent = 1 },
-            .height = .{ .fixed = 195 },
+            .height = .{ .fixed = media_extra_height - 5 },
             .children = &self.media_rows,
         };
         self.syncMedia(popup);
@@ -843,12 +843,6 @@ const Tree = struct {
             picker.labels = self.media_labels[0..popup.media_choice_count];
             picker.disabled = false;
         }
-        self.media_rows[2].kind.text.content = if (player.title.len != 0)
-            player.title.slice()
-        else if (player.identity.len != 0)
-            player.identity.slice()
-        else
-            player.bus_name.slice();
         self.media_rows[3].kind.text.content = if (player.artist.len != 0)
             player.artist.slice()
         else
@@ -1070,6 +1064,53 @@ fn slider(popup: *Popup, name: []const u8, id: usize, on_change: *const fn (?*an
 
 // Keep the separator anchored to the row center. Each numeric field uses
 // the widest digit advance, with a shared font-metric baseline.
+// Return a UTF-8 boundary at or before the requested byte offset.
+fn titleBoundary(title: []const u8, offset: usize) usize {
+    var end = @min(offset, title.len);
+    while (end > 0 and end < title.len and title[end] & 0xc0 == 0x80) end -= 1;
+    return end;
+}
+
+test "media title split preserves UTF-8 boundaries" {
+    try std.testing.expectEqual(@as(usize, 1), titleBoundary("aé中", 2));
+    try std.testing.expectEqual(@as(usize, 3), titleBoundary("aé中", 5));
+    try std.testing.expectEqual(@as(usize, 6), titleBoundary("aé中", 6));
+}
+
+fn paintMediaTitle(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
+    const popup = fromOwner(owner);
+    const player = if (popup.media_view.player) |*value| value else return;
+    const title = if (player.title.len != 0) player.title.slice() else if (player.identity.len != 0) player.identity.slice() else player.bus_name.slice();
+    const palette = renderer.palette.?;
+    var style: ui.layout.TextStyle = .{ .content = title, .font_size = palette.font_size + 1, .color = palette.window_fg, .weight = 600 };
+    const line_height = widget.computed_height / 2;
+    if (renderer.textWidth(style) <= widget.computed_width) {
+        renderer.drawText(widget.computed_x, widget.computed_y, widget.computed_width, line_height, style);
+        return;
+    }
+    // Binary search the bounded metadata buffer, measuring shaped prefixes.
+    var low: usize = 0;
+    var high: usize = title.len;
+    while (low < high) {
+        const mid = low + (high - low + 1) / 2;
+        style.content = title[0..titleBoundary(title, mid)];
+        if (renderer.textWidth(style) <= widget.computed_width) low = mid else high = mid - 1;
+    }
+    var split = titleBoundary(title, low);
+    if (split == 0) {
+        style.content = title;
+        renderer.drawText(widget.computed_x, widget.computed_y, widget.computed_width, line_height, style);
+        return;
+    }
+    if (std.mem.lastIndexOfScalar(u8, title[0..split], ' ')) |space| {
+        if (space > split / 2) split = space;
+    }
+    style.content = title[0..split];
+    renderer.drawText(widget.computed_x, widget.computed_y, widget.computed_width, line_height, style);
+    style.content = std.mem.trimStart(u8, title[split..], " ");
+    renderer.drawText(widget.computed_x, widget.computed_y + line_height, widget.computed_width, line_height, style);
+}
+
 fn paintMediaTime(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
     const popup = fromOwner(owner);
     const display = popup.tree.media_time[0..popup.tree.media_time_len];
