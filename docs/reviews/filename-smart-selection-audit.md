@@ -145,3 +145,7 @@ Recursive Git tree at `61ffd4aa` returned 2560 entries, not truncated. Session a
 - Added an isolated deterministic test for current serial acceptance, stale serial rejection, disabled-state rejection, and uint32 wrap behavior. The away-and-back-to-the-same-target case is fenced by the same serial comparison: target equality cannot make an older serial current again.
 - This is an implementation checkpoint only. Debug compilation and the real RediTerm IME test have not yet been run. The source-level unit test does not replace an adversarial end-to-end delayed-done test; that remains desirable if the protocol fixture can inject such a batch without bypassing the compositor's own input-method serial fence.
 - Remaining qualification: run the app-kit/RediTerm test roots and full Debug build; run tests/terminal_ime.py for preedit drawing, PTY commit routing, focus re-entry and tab switching; inspect UTF-8 preedit cursor handling. Do not claim Stage 5 IME qualification until those runs pass.
+
+### App-kit IME Debug qualification
+
+Owner reports all four commands passed at the requested checkpoint `2c2c5e61`: diff check, full Debug test build (105/105 steps, 455/455 reported tests), and production build. Files 1009 passed/6 skipped; UI 330 passed; compositor 748 passed/2 skipped. D-Bus and MPRIS stderr warnings did not fail the overall build. Adversarial delayed-done delivery and explicit adapter test discovery remain to be verified. No ReleaseSafe or landing authorization claimed.
