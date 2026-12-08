@@ -18,3 +18,6 @@ pub const i18n = @import("i18n");
 pub const c = @import("c_gfx");
 pub const wayland = @import("wayland");
 pub const memory = @import("memory");
+
+// Explicit test discovery for the shared composition adapter.
+pub const text_input = @import("window_text_input.zig");
