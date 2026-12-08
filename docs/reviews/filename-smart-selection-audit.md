@@ -83,3 +83,7 @@ FS-S07 corrected: accepted preedit/commit/delete batches interrupt click history
 FS-S08/09 implementation: filename presses map visible preedit before clearing it; explicit reset request fences done events until sync disables/commits and re-enables the current target. FS-S12: left release could return through other handlers before retiring text drag; clear at routing entry. Qualification pending, including proportional suffix geometry, actual IME protocol and window focus.
 
 FS-S13: pointer leave retired drag but retained filename click history; keyboard leave retained both. Reset chooser and dialog click histories on both surface leave paths, retire drag and advance edit revision on keyboard leave. Debug qualification pending.
+
+## Stage 4 Files Debug qualification — 2026-12-08
+
+At `04dd4407a77184f3486b63ac7b47ae5d694d24d5`, owner ran `git diff --check origin/master...HEAD`, `zig build test-files --summary all`, `zig build test --summary all`, and `zig build` in `rediwm-filename-smart-selection`; exit 0 throughout. Files: 1009 passed, 6 skipped; shared UI: 330 passed; compositor: 748 passed, 2 skipped; config: 157 passed; full test build: 105/105 steps succeeded. Debug compilation failures from the `selection` import collision and stale test references were resolved at `3d859dec` and `04dd4407`. Automated Files checkpoint accepted. Live IME, actual pointer interactions and further native host migration remain unqualified.
