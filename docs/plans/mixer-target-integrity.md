@@ -81,3 +81,6 @@ D. All UI consumers and IPC; capture before dispatch, reconcile rejection, prese
 E. Adversarial fake-backend tests plus live Linux/FreeBSD capability probes and full qualification.
 
 Audit findings MX-01–17 are recorded across checkpoints. Branch-specific grep completeness, supported-version index nonreuse, native FreeBSD runtime behavior and strict route/filter guarantees remain unverified. Source audit disposition: implementation design is ready for owner review; Stage 1 qualification is not closed. No production changes authorized by this checkpoint.
+
+## Owner decision — 2026-12-08
+Owner explicitly accepted all four recommended policies at checkpoint ba747d77: logical sink/source identity including current physical route; direct device mute without fade when filter route ownership is unverified; replace legacy index-only IPC with identity-bearing commands; reject explicit mutations on unqualified backends. Stage 1 source-design review accepted; runtime capability qualification remains mandatory before enabling explicit mutations. Proceed with implementation sequence A–E, beginning with pure bounded identity and operation-state model. No master merge authorized. Preserve independent media work.
