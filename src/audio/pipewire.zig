@@ -747,8 +747,12 @@ fn bassChanged(userdata: ?*anyopaque) callconv(.c) void {
     self.wake();
 }
 
-fn actionDone(_: ?*pa.pa_context, success: c_int, userdata: ?*anyopaque) callconv(.c) void {
+fn actionDone(context: ?*pa.pa_context, success: c_int, userdata: ?*anyopaque) callconv(.c) void {
     const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
+    // A completion from a retired connection must not refresh the new
+    // context or advance its action queue. Null is reserved for local
+    // completion paths that did not submit a libpulse operation.
+    if (context != null and context != self.context) return;
     if (success == 0) log.warn("audio device rejected volume/mute action", .{});
     // Refresh even on failure: the OSD always follows actual server state.
     if (self.action_current != null and self.action_current.? == .mic_mute) self.refreshSourcesLocked(false) else self.refreshSinksLocked(false);
@@ -769,8 +773,9 @@ fn muteTimerCallback(api: ?*pa.pa_mainloop_api, event: ?*pa.pa_time_event, time_
     }
 }
 
-fn actionSink(_: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol: c_int, userdata: ?*anyopaque) callconv(.c) void {
+fn actionSink(context: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol: c_int, userdata: ?*anyopaque) callconv(.c) void {
     const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
+    if (context != self.context) return;
     if (eol != 0) {
         if (eol < 0) actionDone(null, 0, userdata);
         return;
@@ -843,12 +848,13 @@ fn actionSink(_: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol: c_int, use
     if (pending) |operation| pa.pa_operation_unref(operation) else actionDone(null, 0, userdata);
 }
 
-fn actionSource(_: ?*pa.pa_context, info: ?*const pa.pa_source_info, eol: c_int, userdata: ?*anyopaque) callconv(.c) void {
+fn actionSource(context: ?*pa.pa_context, info: ?*const pa.pa_source_info, eol: c_int, userdata: ?*anyopaque) callconv(.c) void {
+    const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
+    if (context != self.context) return;
     if (eol != 0) {
         if (eol < 0) actionDone(null, 0, userdata);
         return;
     }
-    const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
     const source = info orelse return;
     if (pa.pa_context_set_source_mute_by_index(self.context, source.index, if (source.mute == 0) 1 else 0, actionDone, self)) |operation| pa.pa_operation_unref(operation) else actionDone(null, 0, userdata);
 }
