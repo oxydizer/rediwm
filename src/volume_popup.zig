@@ -1046,7 +1046,7 @@ fn paintMediaTime(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint
     const display = popup.tree.media_time[0..popup.tree.media_time_len];
     const split = std.mem.indexOf(u8, display, " / ") orelse return;
     const palette = renderer.palette.?;
-    var style: ui.layout.TextStyle = .{ .content = "", .font_size = palette.font_size - 1, .color = palette.window_dim, .weight = 400 };
+    var style: ui.layout.TextStyle = .{ .content = "", .font_size = palette.font_size, .color = palette.window_fg, .weight = 400 };
     var digit_width: f32 = 0;
     for ("0123456789", 0..) |_, index| {
         style.content = "0123456789"[index..][0..1];
@@ -1054,30 +1054,24 @@ fn paintMediaTime(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint
     }
     style.content = ":";
     const colon_width = renderer.textWidth(style);
-    style.content = "/";
-    const separator_width = renderer.textWidth(style);
-    const center = widget.computed_x + widget.computed_width / 2;
-    const timer_gap: f32 = 5;
-    renderer.drawText(center - separator_width / 2, widget.computed_y, separator_width + 2, widget.computed_height, style);
     const left = display[0..split];
     const right = display[split + 3 ..];
-    const edge = center - separator_width / 2 - timer_gap;
-    var left_width: f32 = 0;
-    for (left) |ch| {
-        if (ch == ':') left_width += colon_width else if (ch >= '0' and ch <= '9') left_width += digit_width;
-    }
+    const start = widget.computed_x;
+    const edge = start + widget.computed_width;
     if (std.mem.eql(u8, left, "—")) {
         style.content = left;
-        renderer.drawText(edge - renderer.textWidth(style), widget.computed_y, renderer.textWidth(style) + 2, widget.computed_height, style);
+        renderer.drawText(start, widget.computed_y, renderer.textWidth(style) + 2, widget.computed_height, style);
     } else {
-        paintTimeDigits(renderer, widget, style, left, edge - left_width, digit_width, colon_width);
+        paintTimeDigits(renderer, widget, style, left, start, digit_width, colon_width);
     }
-    const start = center + separator_width / 2 + timer_gap;
     if (right.len > 0 and right[0] >= '0' and right[0] <= '9') {
-        paintTimeDigits(renderer, widget, style, right, start, digit_width, colon_width);
+        var right_width: f32 = 0;
+        for (right) |ch| right_width += if (ch == ':') colon_width else digit_width;
+        paintTimeDigits(renderer, widget, style, right, edge - right_width, digit_width, colon_width);
     } else {
         style.content = right;
-        renderer.drawText(start, widget.computed_y, @max(0, widget.computed_x + widget.computed_width - start), widget.computed_height, style);
+        const width = @min(widget.computed_width / 2, renderer.textWidth(style) + 2);
+        renderer.drawText(edge - width, widget.computed_y, width, widget.computed_height, style);
     }
 }
 
