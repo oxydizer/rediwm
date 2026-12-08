@@ -71,3 +71,7 @@ Owner reported exit 0 at 2c25e432: 105/105 build steps succeeded, shared UI 330 
 ### Stage 4 Files lifecycle audit
 
 At cdf4d520, source inspection found FS-S01: direct chooser name replacement bypasses click reset; FS-S02: chooser Tab navigation bypasses editor key handling; FS-S03: archive name/password keyboard transitions bypass editor key handling; FS-S04: keyboard routing can leave text drag armed. Corrected by resetting chooser history on setChooserName and resetting chooser/dialog history and drag before handleKey routing. Password storage and editing are unchanged. Qualification remains pending. Verify actual dialog geometry, pointer consumption/release, IME and window focus lifecycle, and native field interaction tests before accepting Stage 4. Files ordinary fields and other native applications remain to migrate.
+
+### Stage 4 geometry follow-up
+
+FS-S05: generic dialog pointer bounds were independently derived from Footer.panel while rendering used editorRect. Route field presses through editorRect.contains instead. FS-S06: archive name was always painted focused even when password controls owned focus; use actual name focus to match scroll reset on reentry. Both corrected, pending Debug and visual qualification. Rename card and archive field rectangle sources match rendering. IME preedit shifts visible suffix advances and hitAt currently measures committed text only; composition interaction remains an open audit item.
