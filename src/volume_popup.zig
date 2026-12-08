@@ -24,8 +24,17 @@ const widgets = ui.widgets;
 const anim = ui.anim;
 
 const width: f32 = 388;
-const height: f32 = 460;
-const media_extra_height: f32 = 203;
+const base_height: f32 = 317;
+const media_extra_height: f32 = 200;
+const stream_row_height: f32 = 52;
+const stream_gap: f32 = 3;
+const visible_stream_limit = 3;
+
+fn logicalHeight(stream_count: usize, expanded: bool, caret: bool) f32 {
+    const count: f32 = @floatFromInt(@min(stream_count, visible_stream_limit));
+    const apps_height = if (count == 0) 40 else count * stream_row_height + (count - 1) * stream_gap;
+    return base_height + apps_height + (if (expanded) media_extra_height else 0) + (if (caret) caret_height else 0);
+}
 const caret_height: f32 = 12;
 const gap: i32 = 8;
 const margin: i32 = 12;
@@ -39,7 +48,7 @@ const Placement = struct {
     top: bool,
     logical_height: f32,
 
-    fn get(output: *Output, expanded: bool) ?Placement {
+    fn get(output: *Output, expanded: bool, stream_count: usize) ?Placement {
         const bar = output.taskbar orelse return null;
         if (bar.fullscreen_hidden or bar.parked or output.idle_blanked or output.user_disabled) return null;
         const anchor = bar.itemBox(.volume) orelse return null;
@@ -47,7 +56,7 @@ const Placement = struct {
         const top = output.server.config.compositor.taskbar_position == .top;
         const available_h = if (top) bounds.y + bounds.height - (anchor.y + anchor.height) else anchor.y - bounds.y;
         if (available_h <= gap + margin or bounds.width <= 2 * margin) return null;
-        const logical_height = if (expanded) height + media_extra_height else height;
+        const logical_height = logicalHeight(stream_count, expanded, !ui.theme.shellPalette().popup_blur);
         const factor = @min(1, @min(asFloat(bounds.width - 2 * margin) / width, asFloat(available_h - gap - margin) / logical_height));
         const panel_width: i32 = @intFromFloat(@max(1, @floor(width * factor)));
         const panel_height: i32 = @intFromFloat(@max(1, @floor(logical_height * factor)));
@@ -113,7 +122,7 @@ pub const Popup = struct {
         if (trigger(output)) |trigger_box| _ = self.projector.begin(output, .popup, trigger_box, anim.nowMs());
         self.syncAudio();
         self.syncMedia();
-        self.placement = Placement.get(output, self.media_view.player != null) orelse placement;
+        self.placement = Placement.get(output, self.media_view.player != null, self.snapshot.applications().len) orelse placement;
         if (self.tree.root.children.len == 0) self.rebuild(null);
         return self;
     }
@@ -264,7 +273,8 @@ pub const Popup = struct {
             self.dirty = true;
         }
         self.syncMedia();
-        const placement = Placement.get(self.output, self.media_view.player != null) orelse {
+        self.syncAudio();
+        const placement = Placement.get(self.output, self.media_view.player != null, self.snapshot.applications().len) orelse {
             self.close();
             return false;
         };
@@ -273,7 +283,6 @@ pub const Popup = struct {
             self.layout_dirty = true;
             self.dirty = true;
         }
-        self.syncAudio();
         self.syncMediaTimer(self.updateMediaProgress());
         const revision = ui.layout.paint_revision;
         const feedback = widgets.scroll_container.stepBars(&self.tree.root, now_ms);
@@ -560,7 +569,7 @@ pub fn toggle(output: *Output) void {
         other.close();
         if (same) return;
     }
-    const placement = Placement.get(output, false) orelse return;
+    const placement = Placement.get(output, false, 0) orelse return;
     input.window_menu.close();
     if (input.open_wifi) |popup| popup.output.closeWifi();
     if (input.open_transfers) |popup| popup.output.closeTransfers();
@@ -655,11 +664,9 @@ const Part = enum {
     middle_rule,
     apps_label,
     apps,
+    media,
     footer_rule,
     footer,
-    // Optional media section, last so the original mixer tree stays unchanged
-    // when there are no eligible media players.
-    media,
 };
 
 const Tree = struct {
@@ -717,7 +724,7 @@ const Tree = struct {
             .direction = .column,
             .width = .{ .percent = 1 },
             .height = .{ .flex = 1 },
-            .gap = 3,
+            .gap = stream_gap,
             .children = if (streams.len == 0) &self.empty else self.stream_rows[0..streams.len],
         };
         self.footer = .{
@@ -726,7 +733,11 @@ const Tree = struct {
         };
         self.part(.footer).* = row(&self.footer, 34);
         const has_media = popup.media_view.player != null;
-        if (has_media) self.buildMedia(popup, palette);
+        if (has_media) self.buildMedia(popup, palette) else {
+            // Compact the optional slot out of the contiguous root children.
+            self.part(.media).* = self.part(.footer_rule).*;
+            self.part(.footer_rule).* = self.part(.footer).*;
+        }
         self.root = .{
             .kind = .container,
             .direction = .column,
@@ -898,7 +909,7 @@ const Tree = struct {
                 .children = &self.stream_controls[index],
             },
         };
-        self.stream_rows[index] = row(&self.stream_children[index], 52);
+        self.stream_rows[index] = row(&self.stream_children[index], stream_row_height);
     }
 
     fn sync(self: *Tree, popup: *Popup) void {
