@@ -55,3 +55,48 @@ search engine, scheduler, session, worker, validation and projection suites.
 Performance and resource limits require separate measured evidence.
 Existing shared filesystem and conflict-policy dependencies are not waived.
 A11 remains separate from this matrix. No merge authorization.
+
+
+## Independent qualification evidence (2026-12-08)
+
+- Python oracle: 8/8 PASS; validates fixture, complete expected sets, duplicate/missing/wrong-path/independent-root/selection rejection. Does not observe Files.
+- Candidate b6f4fd4b6a5ac812f7f14030f375fa325f677354: injected projection lifecycle, 37/37 Zig test steps PASS, named test PASS. Fragment sha256 60440b69382f1b367e6a0efc3d7f4f75c07d8271bd0cee6ea0a67c6670bf5327. Synthetic worker batches, not filesystem events.
+- Candidate 5488242951a7146480dd0b0efe7e0aa374d383eb: injected independent two-worker cancellation and unrelated-job conflict test, 20/20 Zig steps PASS, named test PASS. Fragment sha256 8f78deb79ffa5db27310caa79c79ffd508d665778ac93776a4865c74b16e6b02. Logical Manager only, no worker filesystem side effects.
+- Later PR205 revision 6ae2500321e95290414585b1de474125e6804eef includes changes to io_manager.zig and io_operation_executor.zig; no retest or final qualification claimed.
+
+## Unqualified mutation delivery boundary
+
+Source review of PR205 revision 6ae25003 identifies bounded result and
+validation wake/dispatch in src/files/main.zig pollWindows, but no observed
+event or syscall notifier that converts ordinary completed filesystem
+mutations into a per-search validation/reopen request.
+
+- main.zig service wake calls window.app.serviceUpdated(); this only marks
+  service.dirty (app_service.zig), and stepService consumes job records, transfer,
+  archive, deletion and ghost updates.
+- main.zig search/validation wake callbacks consume results already queued in
+  search_engine.zig. They do not originate new mutation scopes.
+- app_search.zig offers validateRecursivePath, validateRecursiveResult and
+  acceptValidationResult; acceptance can prune or reopen. No consumer-driven
+  call from serviceUpdated or stepService was found.
+- search_engine.zig has explicit reopenDirectory, invalidateSubtree and
+  validation APIs, but the reviewed call sites do not establish automatic
+  observation of external filesystem changes.
+- app_ghosts.zig watches transfer views in the current folder; this is not
+  evidence of recursive-search mutation delivery.
+
+This is a *source-level coverage gap*, not proof of broken running behavior.
+The standalone engine's tests can prove explicit reopen and validation, but
+cannot establish live automatic delivery. LS must identify a real producer,
+the bounds/loss semantics, and the exact dispatch path before QA can credit
+automatic LS-Q02..Q08 and LS-Q12 convergence. If notification is intentionally
+unsupported, label this capability separately; do not imply convergence by
+a timeout, requery, or restart.
+
+Next independent end-to-end test should record (1) both window session IDs,
+(2) a confirmed job mutation or external changed entry, (3) publication into
+the search's generation-bound event/validation queue, (4) the resulting exact
+projected path set and selected row. A test-only observer or reproducible
+headless UI harness is acceptable; never add a production-only debug pathway
+to establish evidence. Include event overflow/loss outcome, not just
+successful steady-state delivery.
