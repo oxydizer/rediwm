@@ -23,6 +23,7 @@ pub const StandingDecision = struct {
 };
 
 pub const ConflictView = struct {
+    follows_answer: bool = false,
     id: ConflictId,
     job_id: JobId,
     operation_id: OperationId,
@@ -35,6 +36,7 @@ pub const ConflictView = struct {
 };
 
 const Conflict = struct {
+    follows_answer: bool = false,
     id: ConflictId,
     job_id: JobId,
     operation_id: OperationId,
@@ -47,6 +49,7 @@ const Conflict = struct {
 
     fn view(self: *const Conflict) ConflictView {
         return .{
+            .follows_answer = self.follows_answer,
             .id = self.id,
             .job_id = self.job_id,
             .operation_id = self.operation_id,
@@ -320,6 +323,8 @@ const Operation = struct {
     discovery_gate: bool = false,
     population_accounted: bool = false,
     destination_override: ?[]u8 = null,
+    // Monotonic for this operation, including yields and collision retirement.
+    conflict_answered: bool = false,
     archive_request: ?OwnedArchiveOperationRequest = null,
     archive_create_request: ?archive_create.Request = null,
     finalization_queued: bool = false,
@@ -2944,6 +2949,7 @@ pub const Manager = struct {
 
         const id = self.next_conflict_id;
         self.conflicts.appendAssumeCapacity(.{
+            .follows_answer = operation.conflict_answered,
             .id = id,
             .job_id = token.job_id,
             .operation_id = token.operation_id,
@@ -3339,8 +3345,16 @@ pub const Manager = struct {
     }
 
     fn consumeConflictHead(self: *Manager) void {
-        const operation_id = self.conflicts.items[self.conflict_head].operation_id;
-        std.debug.assert(self.conflict_operation_ids.remove(operation_id));
+        const conflict = &self.conflicts.items[self.conflict_head];
+        const operation_id = conflict.operation_id;
+        if (self.findJob(conflict.job_id)) |job| {
+            if (findOperation(job, operation_id)) |operation| {
+                if (operation.generation == conflict.generation)
+                    operation.conflict_answered = true;
+            }
+        }
+        const removed = self.conflict_operation_ids.remove(operation_id);
+        std.debug.assert(removed);
         self.conflicts.items[self.conflict_head].deinit(self.allocator);
         self.conflict_head += 1;
         if (self.conflict_head >= self.conflicts.items.len) {
@@ -4581,6 +4595,7 @@ test "new collision retires previous replacement policy before rename or retry" 
 
         const fresh = try manager.registerConflict(resumed, root, "/source/file", "/destination/file", .regular_file, .regular_file);
         try std.testing.expect(fresh != id);
+        try std.testing.expect(manager.nextConflict().?.follows_answer);
         try std.testing.expect(!manager.operationDetails(resumed).?.replace_existing_file);
         if (rename) {
             try manager.renameConflict(fresh, "/destination/file (1)");
