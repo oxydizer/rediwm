@@ -35,3 +35,8 @@ Debug audio/compositor/full regression and production build; manual PipeWire ver
 
 ## Integration and workflow
 Independent of fix/media-popup-interactions and fix/player-mpris-compliance; preserve their changes. Commit each increment with restartable checkpoint and test evidence. Report blockers, architectural decisions and test-ready checkpoints. No master merge without approval.
+
+## Stage 1 checkpoint: server mutation boundaries
+PipeWire Pulse command handlers resolve device index/name and then derive the current card, active port and device route. The wire command contains no expected route identity. Logical node integrity and physical route integrity are separate guarantees. Stream commands likewise carry an index, not a conditional incarnation token. Default selection is a separate name-preference operation, not a node mutation. Prior audit leads (serial-derived indices, overflow behavior, reserved zero index, monitor aliases) require pinned-version verification before becoming supported capability claims.
+Evidence: https://fossies.org/dox/pipewire-1.6.11/pulse-server_8c_source.html (do_set_volume, do_set_mute, do_set_stream_volume, do_set_stream_mute); https://chromium.googlesource.com/external/gitlab.freedesktop.org/pipewire/pipewire/+/43684bdba3fc41148dfb4d48b06664220feb286d/src/modules/module-protocol-pulse/pulse-server.c (route parameter dispatch).
+Remaining: consumer tracing, callback/list lifecycle, supported-version index/proxy guarantees, route semantics and default preference policy. No production changes. Stage 1 remains open.
