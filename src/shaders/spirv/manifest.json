@@ -1,5 +1,5 @@
 {
-  "compiler": "Glslang Version: 11:15.1.0",
+  "compiler": "Glslang Version: 11:16.6.0",
   "stages": {
     "blur.frag.spv": [
       "78ac4d9defe9bed4c975625ff05143e52410b44bbc671e3d6daa337b242a9921",
