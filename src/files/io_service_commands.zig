@@ -168,6 +168,7 @@ pub const ConflictResolutionRequest = struct {
     conflict_id: u64,
     action: ConflictAction,
     destination_path: ?[]u8 = null,
+    apply_all: bool = false,
 
     fn deinit(
         self: *ConflictResolutionRequest,
@@ -481,6 +482,18 @@ pub const OwnedPayload = struct {
         action: ConflictAction,
         destination_path: ?[]const u8,
     ) !*OwnedPayload {
+        return createConflictResolutionWithPolicy(allocator, conflict_id, action, destination_path, false);
+    }
+
+    pub fn createConflictResolutionWithPolicy(
+        allocator: std.mem.Allocator,
+        conflict_id: u64,
+        action: ConflictAction,
+        destination_path: ?[]const u8,
+        apply_all: bool,
+    ) !*OwnedPayload {
+        if (apply_all and action != .skip and action != .merge and action != .rename)
+            return error.InvalidConflictResolutionPayload;
         if ((action == .rename) != (destination_path != null))
             return error.InvalidConflictResolutionPayload;
 
@@ -499,6 +512,7 @@ pub const OwnedPayload = struct {
                 .conflict_id = conflict_id,
                 .action = action,
                 .destination_path = owned_path,
+                .apply_all = apply_all,
             } },
         };
         return payload;
@@ -576,4 +590,22 @@ test "protected deletion payload owns evidence through allocation failures" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, testAuthorizedDeletionAllocation, .{});
     try std.testing.expectError(error.StaleTransferSource, OwnedPayload.createAuthorizedDeletion(std.testing.allocator, .delete, &.{"a"}, null, &.{}));
     try std.testing.expectError(error.StaleTransferSource, OwnedPayload.createAuthorizedDeletion(std.testing.allocator, .empty_trash, &.{}, null, &.{}));
+}
+
+test "conflict resolution policy intent is explicit and restricted" {
+    const allocator = std.testing.allocator;
+    const individual = try OwnedPayload.createConflictResolution(allocator, 1, .merge, null);
+    defer individual.deinit();
+    try std.testing.expect(!individual.data.conflict_resolution.apply_all);
+    for ([_]ConflictAction{ .skip, .merge, .rename }) |action| {
+        const payload = try OwnedPayload.createConflictResolutionWithPolicy(
+            allocator, 1, action, if (action == .rename) "/destination/new" else null, true,
+        );
+        defer payload.deinit();
+        try std.testing.expect(payload.data.conflict_resolution.apply_all);
+    }
+    for ([_]ConflictAction{ .retry, .replace, .cancel }) |action| {
+        try std.testing.expectError(error.InvalidConflictResolutionPayload,
+            OwnedPayload.createConflictResolutionWithPolicy(allocator, 1, action, null, true));
+    }
 }
