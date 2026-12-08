@@ -572,7 +572,7 @@ pub fn execute(server: *Server, top: *Top, action: keybinds.TilingAction) !bool 
             var buffer: [@import("config").loader.max_column_widths]f64 = undefined;
             strip.cycleWidth(key, presets(server, &buffer));
         },
-        .toggle_split, .toggle_floating, .toggle_workspace_tiling => return false,
+        .toggle_split, .toggle_floating, .toggle_workspace_tiling, .always_float_app, .always_tile_app, .forget_app_floating => return false,
     }
     return true;
 }

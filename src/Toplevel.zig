@@ -307,6 +307,10 @@ auto_target: ?RestoreGeometry = null,
 auto_restore: ?RestoreGeometry = null,
 auto_float: bool = false,
 auto_float_override: ?bool = null,
+/// The choice saved for this window's app (`app_float.zig`), valid while
+/// `app_float_generation` matches `app_float.generation` (0: not looked up).
+app_float: ?bool = null,
+app_float_generation: u32 = 0,
 auto_seen: ?@import("auto_tiling.zig").State = null,
 auto_reinsert: ?@import("auto_layout.zig").Placement = null,
 /// The window that had focus on this one's workspace when it joined it: a new
