@@ -24,7 +24,9 @@ const widgets = ui.widgets;
 const anim = ui.anim;
 
 const width: f32 = 388;
-const base_height: f32 = 317;
+// Fixed controls (257) + twelve 5-unit root gaps (60) + vertical padding (24).
+// The application scroll viewport and optional media section are added below.
+const base_height: f32 = 341;
 const media_extra_height: f32 = 200;
 const stream_row_height: f32 = 52;
 const stream_gap: f32 = 3;
@@ -35,6 +37,16 @@ fn logicalHeight(stream_count: usize, expanded: bool, caret: bool) f32 {
     const apps_height = if (count == 0) 40 else count * stream_row_height + (count - 1) * stream_gap;
     return base_height + apps_height + (if (expanded) media_extra_height else 0) + (if (caret) caret_height else 0);
 }
+test "popup height includes fixed rows, padding and bounded application viewport" {
+    const expectEqual = std.testing.expectEqual;
+    try expectEqual(@as(f32, 381), logicalHeight(0, false, false));
+    try expectEqual(@as(f32, 393), logicalHeight(1, false, false));
+    try expectEqual(@as(f32, 503), logicalHeight(3, false, false));
+    try expectEqual(@as(f32, 503), logicalHeight(4, false, false));
+    try expectEqual(@as(f32, 593), logicalHeight(1, true, false));
+    try expectEqual(@as(f32, 605), logicalHeight(1, true, true));
+}
+
 const caret_height: f32 = 12;
 const gap: i32 = 8;
 const margin: i32 = 12;
