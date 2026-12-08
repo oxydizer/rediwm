@@ -91,3 +91,73 @@ test "rejection before dispatch is terminal" {
     try std.testing.expect(op.transition(op.key, .rejected));
     try std.testing.expect(!op.transition(op.key, .dispatched));
 }
+
+pub const Allocator = struct {
+    epoch: u64 = 0,
+    sequence: u64 = 0,
+    active: bool = false,
+
+    pub fn begin(self: *Allocator) bool {
+        if (self.active or self.epoch == std.math.maxInt(u64)) return false;
+        self.epoch += 1;
+        self.sequence = 0;
+        self.active = true;
+        return true;
+    }
+
+    pub fn retire(self: *Allocator) void {
+        self.active = false;
+    }
+
+    pub fn allocate(self: *Allocator) ?Key {
+        if (!self.active or self.sequence == std.math.maxInt(u64)) return null;
+        self.sequence += 1;
+        return .{ .epoch = self.epoch, .sequence = self.sequence };
+    }
+
+    pub fn admits(self: Allocator, target: identity.Target, capability: identity.Capability) bool {
+        if (!self.active) return false;
+        return switch (target) {
+            .dynamic_default => true,
+            .explicit => |id| id.epoch == self.epoch and id.valid(capability),
+        };
+    }
+};
+
+test "allocator never reuses keys across retirement" {
+    var allocator: Allocator = .{};
+    try std.testing.expect(allocator.allocate() == null);
+    try std.testing.expect(allocator.begin());
+    const first = allocator.allocate().?;
+    try std.testing.expect(!allocator.begin());
+    allocator.retire();
+    try std.testing.expect(allocator.allocate() == null);
+    try std.testing.expect(allocator.begin());
+    const second = allocator.allocate().?;
+    try std.testing.expect(first.epoch != second.epoch);
+    try std.testing.expectEqual(first.sequence, second.sequence);
+}
+
+test "allocator exhaustion fails closed" {
+    var allocator: Allocator = .{ .epoch = 1, .sequence = std.math.maxInt(u64), .active = true };
+    try std.testing.expect(allocator.allocate() == null);
+    allocator.retire();
+    allocator.epoch = std.math.maxInt(u64);
+    try std.testing.expect(!allocator.begin());
+    try std.testing.expect(allocator.allocate() == null);
+}
+
+test "admission requires active epoch and qualified explicit identity" {
+    var allocator: Allocator = .{};
+    try std.testing.expect(allocator.begin());
+    const target: identity.Target = .{ .explicit = .{
+        .epoch = allocator.epoch, .category = .sink, .serial = 42, .index = 42,
+    } };
+    try std.testing.expect(allocator.admits(target, .serial_index));
+    try std.testing.expect(!allocator.admits(target, .unqualified));
+    try std.testing.expect(allocator.admits(.{ .dynamic_default = .sink }, .unqualified));
+    allocator.retire();
+    try std.testing.expect(!allocator.admits(target, .serial_index));
+    try std.testing.expect(allocator.begin());
+    try std.testing.expect(!allocator.admits(target, .serial_index));
+}
