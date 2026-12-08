@@ -91,3 +91,7 @@ At `04dd4407a77184f3486b63ac7b47ae5d694d24d5`, owner ran `git diff --check origi
 ## Stage 4 combined Debug qualification — 2026-12-08
 
 At `cb2ec7cd39ef1332701e4aae05ddf23563e46e99`, owner ran `git pull --ff-only`, `git diff --check origin/master...HEAD`, `zig build test --summary all`, and `zig build`; all succeeded, overall exit 0. The suite reported 105/105 steps succeeded; Files 1009 passed and 6 skipped; shared UI 330 passed; compositor 748 passed and 2 skipped; config 157 passed; an additional 83-test suite passed. The Images pointer-leave regression was included. This qualifies combined Debug compilation and automated coverage for Files, Desktop and Images. Manual click geometry, drag-and-drop replacement, clipboard interactions, external focus and live IME are not yet qualified. ReleaseSafe remains deferred until PR.
+
+## Stage 5 inventory follow-up
+
+Recursive Git tree at `61ffd4aa` returned 2560 entries, not truncated. Session and Video chooser launch Files with `--chooser-stdin`; no separate selection adapter is needed. `src/screenshot/save.zig` is a PNG writing backend, not an editable field. `src/files/selection_name.zig` builds common-prefix naming suggestions, not pointer selections; retain it. Shared app-kit text-input lifecycle and remaining field coverage require further review. Tree enumeration alone does not prove absence of compatibility references; retain the compatibility API until reference verification.
