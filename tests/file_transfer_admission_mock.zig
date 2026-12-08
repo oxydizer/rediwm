@@ -13,6 +13,9 @@ pub const receipt_capacity = 3;
 pub const evidence_capacity = 4;
 pub const channel_capacity = 3;
 pub const origin_capacity = 2;
+pub const dispatch_budget = 16;
+pub const control_timeout_ms = 2000;
+pub const closing_drain_ms = 500;
 
 pub const Audit = struct {
     publications: usize = 0,
@@ -188,7 +191,7 @@ pub const Service = struct {
         state.delivery_open = false;
     }
 
-    fn process(self: *Service, frame: Frame) void {
+    pub fn process(self: *Service, frame: Frame) void {
         if (!self.alive or !self.accepting) return;
         switch (frame) {
             .commit => |key| if (self.find(key)) |entry| {
@@ -242,7 +245,11 @@ pub const Service = struct {
         return false;
     }
 
-    fn closeEpoch(self: *Service) void {
+    pub fn beginDrain(self: *Service) void {
+        self.preparing = false;
+    }
+
+    pub fn closeEpoch(self: *Service) void {
         if (!self.alive or !self.accepting) return;
         for (&self.entries) |*slot| {
             if (slot.*) |*entry| self.abort(entry);
@@ -277,10 +284,34 @@ pub const SendMode = enum { normal, ambiguous_lost, ambiguous_delivered };
 pub const Send = enum { accepted, backpressure, ambiguous };
 pub const WatchdogTicket = struct { epoch: u64, generation: u64 };
 
-const Watchdog = struct {
-    ticket: WatchdogTicket,
-    soft: u64,
-    hard: u64,
+pub const Watchdog = struct {
+    generation: u64 = 0,
+    active: ?struct { ticket: WatchdogTicket, soft: u64, hard: u64 } = null,
+
+    pub const Phase = enum { open, draining, expired };
+
+    pub fn arm(self: *Watchdog, epoch: u64, soft: u64, hard: u64) !WatchdogTicket {
+        if (soft >= hard) return error.InvalidWatchdog;
+        const generation = try std.math.add(u64, self.generation, 1);
+        const ticket: WatchdogTicket = .{ .epoch = epoch, .generation = generation };
+        self.generation = generation;
+        self.active = .{ .ticket = ticket, .soft = soft, .hard = hard };
+        return ticket;
+    }
+
+    pub fn phase(self: *const Watchdog, epoch: u64, ticket: WatchdogTicket, sample: u64) Phase {
+        const active = self.active orelse return .open;
+        if (ticket.epoch != epoch or !std.meta.eql(ticket, active.ticket) or sample < active.soft) return .open;
+        return if (sample < active.hard) .draining else .expired;
+    }
+
+    pub fn current(self: *const Watchdog) ?WatchdogTicket {
+        return if (self.active) |active| active.ticket else null;
+    }
+
+    pub fn disarm(self: *Watchdog) void {
+        self.active = null;
+    }
 };
 
 pub const Channel = struct {
@@ -288,29 +319,24 @@ pub const Channel = struct {
     head: usize = 0,
     count: usize = 0,
     closed: bool = false,
-    watchdog_generation: u64 = 0,
-    watchdog: ?Watchdog = null,
+    watchdog: Watchdog = .{},
 
     pub fn armWatchdog(self: *Channel, epoch: u64, soft: u64, hard: u64) !WatchdogTicket {
-        if (self.closed or soft >= hard) return error.InvalidWatchdog;
-        const generation = try std.math.add(u64, self.watchdog_generation, 1);
-        const ticket: WatchdogTicket = .{ .epoch = epoch, .generation = generation };
-        self.watchdog_generation = generation;
-        self.watchdog = .{ .ticket = ticket, .soft = soft, .hard = hard };
-        return ticket;
+        if (self.closed) return error.InvalidWatchdog;
+        return self.watchdog.arm(epoch, soft, hard);
     }
 
     /// The model closes the producer and fences new preparations together.
     /// Receivers continue draining previously queued records during grace.
     pub fn watchdogExpired(self: *Channel, service: *Service, ticket: WatchdogTicket, sample: u64) void {
-        const watchdog = self.watchdog orelse return;
-        if (ticket.epoch != service.epoch or !std.meta.eql(ticket, watchdog.ticket) or sample < watchdog.soft) return;
+        const phase = self.watchdog.phase(service.epoch, ticket, sample);
+        if (phase == .open) return;
         self.close();
-        service.preparing = false;
-        if (sample < watchdog.hard) return;
+        service.beginDrain();
+        if (phase == .draining) return;
 
         self.count = 0;
-        self.watchdog = null;
+        self.watchdog.disarm();
         service.closeEpoch();
     }
 
@@ -341,7 +367,7 @@ pub const Channel = struct {
     }
 
     pub fn drainAt(self: *Channel, service: *Service, budget: usize, sample: u64) void {
-        if (self.watchdog) |timer| self.watchdogExpired(service, timer.ticket, sample);
+        if (self.watchdog.current()) |ticket| self.watchdogExpired(service, ticket, sample);
         self.drain(service, budget);
     }
 
@@ -361,7 +387,7 @@ pub const Channel = struct {
             service.process(frame);
         }
         if (self.closed and self.count == 0) {
-            self.watchdog = null;
+            self.watchdog.disarm();
             service.closeEpoch();
         }
     }

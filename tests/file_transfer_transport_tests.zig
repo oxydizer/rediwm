@@ -1,4 +1,4 @@
-//! Test-only composition of the native packet probe and mock admission service.
+//! Test-only composition of native packets, Wayland dispatch and mock admission.
 const std = @import("std");
 const mock = @import("file_transfer_admission_mock.zig");
 
@@ -9,11 +9,28 @@ extern "c" fn rediwm_transport_probe_receive(fd: c_int, opcode: *u8, claim: *u64
 extern "c" fn rediwm_transport_probe_send_short(fd: c_int) void;
 
 const epoch = 17;
-const deadline = 50;
-const dispatch_budget = 16;
+const deadline = mock.control_timeout_ms;
+const hard_cutoff = deadline + mock.closing_drain_ms;
+const dispatch_budget = mock.dispatch_budget;
 const pressure_limit = 512;
 const commit_opcode = 6;
 const abort_opcode = 7;
+const wait_ms = 500;
+const readable = 0x01;
+const hangup = 0x04;
+
+const Loop = opaque {};
+const Source = opaque {};
+extern "c" fn wl_event_loop_create() ?*Loop;
+extern "c" fn wl_event_loop_destroy(*Loop) void;
+extern "c" fn wl_event_loop_get_fd(*Loop) c_int;
+extern "c" fn wl_event_loop_dispatch(*Loop, c_int) c_int;
+extern "c" fn wl_event_loop_add_fd(*Loop, c_int, u32, *const fn (c_int, u32, ?*anyopaque) callconv(.c) c_int, ?*anyopaque) ?*Source;
+extern "c" fn wl_event_loop_add_timer(*Loop, *const fn (?*anyopaque) callconv(.c) c_int, ?*anyopaque) ?*Source;
+extern "c" fn wl_event_source_timer_update(*Source, c_int) c_int;
+extern "c" fn wl_event_source_remove(*Source) c_int;
+
+const Receive = union(enum) { frame: mock.Frame, blocked, eof, failed };
 
 const NativeSend = struct {
     fd: c_int,
@@ -44,7 +61,6 @@ const NativeSend = struct {
 const Fixture = struct {
     audit: mock.Audit,
     service: mock.Service,
-    ingress: mock.Channel,
     native: NativeSend,
     receive_fd: c_int,
     binding: mock.Binding,
@@ -62,12 +78,17 @@ const Fixture = struct {
         rediwm_transport_probe_open(&sockets);
         self.native = .{ .fd = sockets[0] };
         self.receive_fd = sockets[1];
-        self.ingress = .{};
     }
 
     fn deinit(self: *Fixture) void {
         self.native.close();
+        self.closeReceiver();
+    }
+
+    fn closeReceiver(self: *Fixture) void {
+        if (self.receive_fd < 0) return;
         _ = std.c.close(self.receive_fd);
+        self.receive_fd = -1;
     }
 
     fn prepare(self: *Fixture, sequence: u64) !mock.Decision {
@@ -77,24 +98,27 @@ const Fixture = struct {
         return .{ .key = key, .deadline = deadline };
     }
 
-    /// The real receiver classifies each packet before the synthetic service
-    /// sees it. The service models admission only after a verified commit.
+    fn receive(self: *Fixture) Receive {
+        var opcode: u8 = undefined;
+        var claim: u64 = undefined;
+        return switch (rediwm_transport_probe_receive(self.receive_fd, &opcode, &claim)) {
+            0 => blk: {
+                const key: mock.Key = .{ .epoch = epoch, .sequence = claim };
+                break :blk .{ .frame = if (opcode == commit_opcode) .{ .commit = key } else .{ .abort = key } };
+            },
+            1 => .blocked,
+            2 => .eof,
+            else => .failed,
+        };
+    }
+
     fn drainTick(self: *Fixture) bool {
         for (0..dispatch_budget) |_| {
-            var opcode: u8 = undefined;
-            var claim: u64 = undefined;
-            switch (rediwm_transport_probe_receive(self.receive_fd, &opcode, &claim)) {
-                0 => {
-                    const key: mock.Key = .{ .epoch = epoch, .sequence = claim };
-                    const frame: mock.Frame = if (opcode == commit_opcode) .{ .commit = key } else .{ .abort = key };
-                    const accepted = self.ingress.send(frame, .normal);
-                    std.debug.assert(accepted == .accepted);
-                    self.ingress.drain(&self.service, 1);
-                },
-                1 => return false,
-                else => {
-                    self.ingress.close();
-                    self.ingress.drain(&self.service, 1);
+            switch (self.receive()) {
+                .frame => |frame| self.service.process(frame),
+                .blocked => return false,
+                .eof, .failed => {
+                    self.service.closeEpoch();
                     return true;
                 },
             }
@@ -107,6 +131,123 @@ const Fixture = struct {
             if (self.drainTick()) return;
         }
         return error.MissingEndOfChannel;
+    }
+};
+
+const Reactor = struct {
+    fixture: *Fixture,
+    loop: *Loop,
+    watch: ?*Source = null,
+    watchdog: mock.Watchdog = .{},
+    sample: u64 = 0,
+    advance_after_validation: ?u64 = null,
+    outcome: enum { open, eof, failed, cutoff } = .open,
+    records: usize = 0,
+    reads: usize = 0,
+    blocked: usize = 0,
+    saw_read_and_hangup: bool = false,
+    callbacks: usize = 0,
+    first_read: usize = 0,
+
+    fn init(self: *Reactor, fixture: *Fixture) !void {
+        const loop = wl_event_loop_create() orelse return error.CreateLoop;
+        errdefer wl_event_loop_destroy(loop);
+        self.* = .{ .fixture = fixture, .loop = loop };
+        self.watch = wl_event_loop_add_fd(loop, fixture.receive_fd, readable, onRead, self) orelse return error.AddWatch;
+    }
+
+    fn deinit(self: *Reactor) void {
+        self.retire(.failed);
+        wl_event_loop_destroy(self.loop);
+    }
+
+    fn dispatch(self: *Reactor, timeout: c_int) !void {
+        try std.testing.expectEqual(@as(c_int, 0), wl_event_loop_dispatch(self.loop, timeout));
+    }
+
+    fn retire(self: *Reactor, outcome: @FieldType(Reactor, "outcome")) void {
+        const watch = self.watch orelse return;
+        self.watch = null;
+        self.watchdog.disarm();
+        self.outcome = outcome;
+        const removed = wl_event_source_remove(watch);
+        std.debug.assert(removed == 0);
+        self.fixture.closeReceiver();
+        self.fixture.service.closeEpoch();
+    }
+
+    fn applyDeadline(self: *Reactor, ticket: mock.WatchdogTicket) void {
+        switch (self.watchdog.phase(self.fixture.service.epoch, ticket, self.sample)) {
+            .open => {},
+            .draining => self.fixture.service.beginDrain(),
+            .expired => self.retire(.cutoff),
+        }
+    }
+
+    fn onRead(_: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Reactor = @ptrCast(@alignCast(data.?));
+        self.callbacks += 1;
+        self.reads += 1;
+        if (self.first_read == 0) self.first_read = self.callbacks;
+        self.saw_read_and_hangup = self.saw_read_and_hangup or
+            (mask & (readable | hangup)) == (readable | hangup);
+        for (0..dispatch_budget) |_| {
+            if (self.watchdog.current()) |ticket| self.applyDeadline(ticket);
+            if (self.watch == null) break;
+            switch (self.fixture.receive()) {
+                .frame => |frame| {
+                    if (self.advance_after_validation) |sample| {
+                        self.sample = sample;
+                        self.advance_after_validation = null;
+                    }
+                    self.fixture.service.process(frame);
+                    self.records += 1;
+                },
+                .blocked => {
+                    self.blocked += 1;
+                    break;
+                },
+                .eof => self.retire(.eof),
+                .failed => self.retire(.failed),
+            }
+        }
+        return 0;
+    }
+};
+
+const Timer = struct {
+    reactor: *Reactor,
+    ticket: mock.WatchdogTicket,
+    source: *Source,
+    fired_at: usize = 0,
+
+    fn init(self: *Timer, reactor: *Reactor, ticket: mock.WatchdogTicket) !void {
+        self.* = .{ .reactor = reactor, .ticket = ticket, .source = undefined };
+        self.source = wl_event_loop_add_timer(reactor.loop, onTimer, self) orelse return error.AddTimer;
+    }
+
+    fn deinit(self: *Timer) void {
+        const removed = wl_event_source_remove(self.source);
+        std.debug.assert(removed == 0);
+    }
+
+    fn schedule(self: *Timer) !void {
+        // Real Wayland timer readiness with an injected arbitration clock.
+        try std.testing.expectEqual(@as(c_int, 0), wl_event_source_timer_update(self.source, 1));
+    }
+
+    fn waitReady(self: *Timer) !void {
+        // With the socket still empty only the timer can make the loop ready.
+        var fds = [_]std.c.pollfd{.{ .fd = wl_event_loop_get_fd(self.reactor.loop), .events = std.c.POLL.IN, .revents = 0 }};
+        try std.testing.expectEqual(@as(c_int, 1), std.c.poll(&fds, fds.len, wait_ms));
+    }
+
+    fn onTimer(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Timer = @ptrCast(@alignCast(data.?));
+        self.reactor.callbacks += 1;
+        self.fired_at = self.reactor.callbacks;
+        self.reactor.applyDeadline(self.ticket);
+        return 0;
     }
 };
 
@@ -181,4 +322,150 @@ test "native full channel aborts a ready claim without writing a partial commit"
     try std.testing.expectEqual(@as(usize, 0), fixture.audit.publications);
     try std.testing.expectEqual(@as(usize, 1), fixture.audit.unpublished_releases);
     try std.testing.expectEqual(mock.Receipt.unknown, fixture.service.receipt(decision.key, fixture.binding));
+}
+
+test "Wayland soft watchdog drains a queued commit and hangup in either callback order" {
+    for ([_]bool{ false, true }) |timer_first| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        var committed = try fixture.prepare(1);
+        _ = try fixture.prepare(2);
+        var reactor: Reactor = undefined;
+        try reactor.init(&fixture);
+        defer reactor.deinit();
+        const ticket = try reactor.watchdog.arm(epoch, deadline, hard_cutoff);
+        var timer: Timer = undefined;
+        try timer.init(&reactor, ticket);
+        defer timer.deinit();
+
+        reactor.sample = deadline;
+        if (timer_first) {
+            try timer.schedule();
+            try timer.waitReady();
+        }
+        try std.testing.expect(committed.commit(&fixture.native, deadline - 1, .normal));
+        fixture.native.close();
+        try reactor.dispatch(wait_ms);
+        if (!timer_first) {
+            try timer.schedule();
+            try reactor.dispatch(wait_ms);
+        }
+        try std.testing.expect(timer.fired_at != 0 and reactor.first_read != 0);
+        try std.testing.expectEqual(timer_first, timer.fired_at < reactor.first_read);
+        try std.testing.expect(reactor.saw_read_and_hangup);
+        try std.testing.expectEqual(.eof, reactor.outcome);
+        try std.testing.expectEqual(@as(usize, 1), fixture.audit.publications);
+        try std.testing.expectEqual(@as(usize, 1), fixture.audit.unpublished_releases);
+        try std.testing.expect(fixture.service.retireJob(committed.key));
+    }
+}
+
+test "Wayland stale timer cannot cut off a replacement watchdog generation" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var reactor: Reactor = undefined;
+    try reactor.init(&fixture);
+    defer reactor.deinit();
+    const old = try reactor.watchdog.arm(epoch, deadline, hard_cutoff);
+    var stale_timer: Timer = undefined;
+    try stale_timer.init(&reactor, old);
+    defer stale_timer.deinit();
+    try stale_timer.schedule();
+
+    const renewed_soft = hard_cutoff + mock.control_timeout_ms;
+    const renewed_hard = renewed_soft + mock.closing_drain_ms;
+    const replacement = try reactor.watchdog.arm(epoch, renewed_soft, renewed_hard);
+    reactor.sample = hard_cutoff;
+    try reactor.dispatch(wait_ms);
+    try std.testing.expect(stale_timer.fired_at != 0);
+    try std.testing.expectEqual(.open, reactor.outcome);
+
+    var hard_timer: Timer = undefined;
+    try hard_timer.init(&reactor, replacement);
+    defer hard_timer.deinit();
+    try hard_timer.schedule();
+    try hard_timer.waitReady();
+    var queued = try fixture.prepare(1);
+    queued.deadline = renewed_soft;
+    try std.testing.expect(queued.commit(&fixture.native, renewed_soft - 1, .normal));
+    try std.testing.expectEqual(replacement, reactor.watchdog.current().?);
+    reactor.sample = renewed_hard;
+    try reactor.dispatch(wait_ms);
+    try std.testing.expectEqual(.cutoff, reactor.outcome);
+    try std.testing.expect(hard_timer.fired_at != 0);
+    try std.testing.expectEqual(@as(usize, 0), reactor.records);
+    try std.testing.expectEqual(@as(usize, 0), fixture.audit.publications);
+    try std.testing.expectEqual(@as(usize, 1), fixture.audit.unpublished_releases);
+    try std.testing.expectEqual(mock.Receipt.unknown, fixture.service.receipt(queued.key, fixture.binding));
+    try std.testing.expect(!queued.commit(&fixture.native, renewed_soft - 1, .normal));
+}
+
+test "Wayland publishes a validated record even when the clock reaches hard cutoff" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var first = try fixture.prepare(1);
+    var unread = try fixture.prepare(2);
+    try fixture.service.stage(103);
+    var reactor: Reactor = undefined;
+    try reactor.init(&fixture);
+    defer reactor.deinit();
+    _ = try reactor.watchdog.arm(epoch, deadline, hard_cutoff);
+    reactor.sample = hard_cutoff - 1;
+    reactor.advance_after_validation = hard_cutoff;
+    try std.testing.expect(first.commit(&fixture.native, deadline - 1, .normal));
+    try std.testing.expect(unread.commit(&fixture.native, deadline - 1, .normal));
+    try reactor.dispatch(wait_ms);
+
+    try std.testing.expectEqual(.cutoff, reactor.outcome);
+    try std.testing.expectEqual(@as(usize, 1), reactor.records);
+    try std.testing.expectEqual(@as(usize, 1), fixture.audit.publications);
+    try std.testing.expectEqual(@as(usize, 2), fixture.audit.unpublished_releases);
+    try std.testing.expectEqual(@as(usize, 0), fixture.audit.job_releases);
+    try std.testing.expectEqual(mock.Receipt.unknown, fixture.service.receipt(unread.key, fixture.binding));
+    try std.testing.expect(!unread.commit(&fixture.native, deadline - 1, .normal));
+    try std.testing.expect(!fixture.service.retireJob(unread.key));
+    try std.testing.expect(fixture.service.retireJob(first.key));
+    try std.testing.expectEqual(@as(u64, 101), fixture.audit.last.?.source);
+    try std.testing.expectEqual(@as(u64, 201), fixture.audit.last.?.destination);
+}
+
+test "Wayland bounded drain stays armed at EAGAIN and discards malformed suffix" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const buffer: c_int = 65536;
+    try std.testing.expectEqual(@as(c_int, 0), std.c.setsockopt(fixture.native.fd, std.c.SOL.SOCKET, std.c.SO.SNDBUF, &buffer, @sizeOf(c_int)));
+    var first = try fixture.prepare(1);
+    var unread = try fixture.prepare(2);
+    var reactor: Reactor = undefined;
+    try reactor.init(&fixture);
+    defer reactor.deinit();
+    _ = try reactor.watchdog.arm(epoch, deadline, hard_cutoff);
+    try std.testing.expect(first.commit(&fixture.native, deadline - 1, .normal));
+    for (3..3 + dispatch_budget) |sequence| {
+        try std.testing.expectEqual(mock.Send.accepted, fixture.native.send(.{ .abort = .{ .epoch = epoch, .sequence = sequence } }, .normal));
+    }
+    reactor.sample = deadline;
+    try reactor.dispatch(wait_ms);
+    try std.testing.expectEqual(@as(usize, 1), reactor.reads);
+    try std.testing.expectEqual(@as(usize, dispatch_budget), reactor.records);
+    try reactor.dispatch(wait_ms);
+    try std.testing.expectEqual(@as(usize, dispatch_budget + 1), reactor.records);
+    try std.testing.expectEqual(@as(usize, 1), reactor.blocked);
+    try reactor.dispatch(0);
+    try std.testing.expectEqual(@as(usize, 2), reactor.reads);
+
+    rediwm_transport_probe_send_short(fixture.native.fd);
+    try std.testing.expect(unread.commit(&fixture.native, deadline - 1, .normal));
+    fixture.native.close();
+    try reactor.dispatch(wait_ms);
+    try std.testing.expectEqual(.failed, reactor.outcome);
+    try std.testing.expectEqual(@as(usize, dispatch_budget + 1), reactor.records);
+    try std.testing.expectEqual(@as(usize, 1), fixture.audit.publications);
+    try std.testing.expectEqual(@as(usize, 1), fixture.audit.unpublished_releases);
+    try std.testing.expect(fixture.service.retireJob(first.key));
+    try std.testing.expect(!fixture.service.retireJob(unread.key));
 }
