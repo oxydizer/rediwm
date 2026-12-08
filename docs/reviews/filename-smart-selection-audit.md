@@ -79,3 +79,5 @@ FS-S05: generic dialog pointer bounds were independently derived from Footer.pan
 ### Stage 4 IME follow-up
 
 FS-S07 corrected: accepted preedit/commit/delete batches interrupt click history and drag. FS-S10 confirmed: activeEditor returned archive name even during password focus; restrict to name focus, without enabling IME for protected fields. FS-S11: Editor declarations interleaved with fields; reordered fields before methods. FS-S08/09 remain open: composition-aware pointer geometry and same-editor composition retirement. All changes require compilation and regression qualification.
+
+FS-S08/09 implementation: filename presses map visible preedit before clearing it; explicit reset request fences done events until sync disables/commits and re-enables the current target. FS-S12: left release could return through other handlers before retiring text drag; clear at routing entry. Qualification pending, including proportional suffix geometry, actual IME protocol and window focus.
