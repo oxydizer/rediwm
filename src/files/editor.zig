@@ -13,6 +13,12 @@ pub const Editor = struct {
     text_revision: usize = 0,
     clicks: selection.ClickRun = .{},
 
+    /// Line breaks may be typed and pasted (a commit message). Moving by
+    /// line needs the layout, so the dialog handles Up/Down/Home/End.
+    multiline: bool = false,
+    /// Longest text accepted, in bytes.
+    limit: usize = 16382,
+
     pub fn interruptClicks(self: *Editor) void {
         self.clicks.reset();
     }
@@ -24,12 +30,6 @@ pub const Editor = struct {
     pub fn dragMotion(self: *Editor, x: f64, y: f64) void {
         _ = self.clicks.dragMotion(x, y, selection.multi_click_slop);
     }
-
-    /// Line breaks may be typed and pasted (a commit message). Moving by
-    /// line needs the layout, so the dialog handles Up/Down/Home/End.
-    multiline: bool = false,
-    /// Longest text accepted, in bytes.
-    limit: usize = 16382,
 
     pub fn deinit(self: *Editor, a: std.mem.Allocator) void {
         self.text.deinit(a);
