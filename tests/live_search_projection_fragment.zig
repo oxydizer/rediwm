@@ -32,6 +32,7 @@ test "QA live search projection retains surviving selection across removal and r
 
     const Feed = struct {
         fn add(target: *App, retained: @import("search_sessions.zig").SessionLease, dir: []const u8, name: []const u8, inode: u64) !void {
+            const allocator = target.allocator;
             var batch: @import("io_discovery.zig").SearchBatch = .{ .allocator = allocator };
             const path = try allocator.dupeSentinel(u8, dir, 0);
             errdefer allocator.free(path);
