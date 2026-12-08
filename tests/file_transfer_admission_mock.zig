@@ -9,10 +9,11 @@ pub const Publication = struct { key: Key, job: u64, source: u64, destination: u
 pub const Receipt = union(enum) { pending, admitted: u64, rejected, unknown };
 
 pub const queue_capacity = 2;
-pub const receipt_capacity = 3;
+pub const ready_capacity = 1;
+pub const receipt_capacity = 16;
 pub const evidence_capacity = 4;
 pub const channel_capacity = 3;
-pub const origin_capacity = 2;
+pub const origin_capacity = 16;
 pub const dispatch_budget = 16;
 pub const control_timeout_ms = 2000;
 pub const closing_drain_ms = 500;
@@ -46,6 +47,7 @@ pub const Service = struct {
     alive: bool = true,
     accepting: bool = true,
     preparing: bool = true,
+    ready_limit: usize = ready_capacity,
     entries: [receipt_capacity]?Entry = @splat(null),
     queue: [queue_capacity]Queue = @splat(.empty),
     evidence: [evidence_capacity]?Evidence = @splat(null),
@@ -126,6 +128,12 @@ pub const Service = struct {
         const queue = for (self.queue, 0..) |slot, index| {
             if (slot == .empty) break index;
         } else return error.QueueCapacity;
+        var ready_count: usize = 0;
+        for (self.entries) |maybe_entry| {
+            const existing = maybe_entry orelse continue;
+            if (existing.state == .ready) ready_count += 1;
+        }
+        if (ready_count >= self.ready_limit) return error.ReadyCapacity;
         const job = std.math.add(u64, self.next_job, 1) catch return error.JobIdExhausted;
 
         self.next_job = job;

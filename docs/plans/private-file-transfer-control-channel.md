@@ -150,14 +150,17 @@ A rejected preparation consumes its request sequence once the service has accept
 
 The [Debug tests](../../tests/file_transfer_admission_tests.zig) run with `zig test -ODebug tests/file_transfer_admission_tests.zig`. They inject complete records, backpressure, malformed records, ambiguous sends and process death with deterministic ordering. The watchdog tests advance a synthetic clock across bounded turns. The receipt tests fill storage with both admitted and aborted outcomes after retiring job evidence. This fixture models ordering, without qualifying the native watchdog integration, FS recovery durability or actual evidence ownership. LS still needs to identify the logical origin retirement events. FS-0042 and FS-0043 supply the custody ordering that the real service handoff must preserve.
 
-The [native probe](../../tests/file_transfer_transport_probe.c) checks packet framing, actual would-block behavior, EOF ordering, ancillary discard and peer exit. The [composed tests](../../tests/file_transfer_transport_tests.zig) use the same decoder on a real socket and Wayland event loop. The timer and read callbacks share the admission model's watchdog ticket and cutoff rules. Real callback delivery uses an injected clock with the proposed 2-second control interval and 500-millisecond closing grace. Dispatch is capped at 16 packets. Job, receipt and evidence accounting use the same small synthetic pools as the admission model. Those pools allow multiple ready leases for stress cases and do not set the proposed v1 admission limits.
+The [native probe](../../tests/file_transfer_transport_probe.c) checks packet framing, actual would-block behavior, EOF ordering, ancillary discard and peer exit. The [composed tests](../../tests/file_transfer_transport_tests.zig) use the same decoder on a real socket and Wayland event loop. Timer and read callbacks share the admission model's watchdog ticket and cutoff rules. The injected clock exercises exact logical boundaries. The monotonic cases use the platform clock and real timer scheduling with an accelerated soft interval and the proposed 500-millisecond grace. They exercise simultaneous timer, socket readiness and hangup, delayed soft service and delayed dispatch past hard cutoff, peer exit, and timer and descriptor retirement. Dispatch is capped at 16 packets.
+
+The admission model checks the proposed single ready reservation and the independent 16-receipt and 16-origin limits. It exercises the origin budget with synthetic service handles and an ordered retirement before reuse. Some stress cases explicitly allow two ready leases to check cleanup across several outstanding claims.
 
 The [lifecycle probe](../../tests/file_transfer_transport_lifecycle.c) independently exercises epoch issuance and exec descriptor confinement, including failed spawn. Linux passed these isolated checks. FreeBSD, the production reactor and launcher, and actual service receipt and evidence custody remain unverified. [Wayland server event-loop API](https://wayland.freedesktop.org/docs/html/apc.html)
 
 ```sh
-zig test -ODebug -lc -lwayland-server tests/file_transfer_transport_tests.zig \
+zig test -ODebug -lc -lwayland-server \
   -cflags -std=c11 -Wall -Wextra -Werror -DREDIWM_TRANSPORT_COMPOSED_TEST -- \
-  tests/file_transfer_transport_probe.c
+  tests/file_transfer_transport_probe.c --dep transfer_clock \
+  -Mroot=tests/file_transfer_transport_tests.zig -Mtransfer_clock=src/platform/clock.zig
 
 cc -std=c11 -Wall -Wextra -Werror -O0 -g \
   tests/file_transfer_transport_lifecycle.c $(pkg-config --cflags --libs wayland-server) \

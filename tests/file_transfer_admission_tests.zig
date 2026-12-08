@@ -15,6 +15,7 @@ const Fixture = struct {
     fn init(self: *Fixture) !void {
         self.audit = .{};
         self.service = mock.Service.init(epoch, &self.audit);
+        self.service.ready_limit = mock.queue_capacity;
         self.channel = .{};
         self.origin = try self.service.openOrigin(0);
     }
@@ -113,6 +114,7 @@ test "queue pressure rejects preparation and abort releases the reserved capacit
 test "receipt capacity is independent of job and retired evidence capacity" {
     var fixture: Fixture = undefined;
     try fixture.init();
+    fixture.service.ready_limit = mock.ready_capacity;
     var aborted = try fixture.prepare(1);
     aborted.reject(&fixture.channel);
     fixture.drain();
@@ -137,6 +139,70 @@ test "receipt capacity is independent of job and retired evidence capacity" {
     fixture.drain();
     try std.testing.expectEqual(mock.Receipt.rejected, fixture.service.receipt(key(blocked + 1), fixture.binding()));
     try expectPublications(&fixture, mock.receipt_capacity - 1);
+}
+
+test "ready capacity recovers while terminal receipts and a published job remain" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    fixture.service.ready_limit = mock.ready_capacity;
+    var first = try fixture.prepare(1);
+    try fixture.service.stage(source(2));
+    try std.testing.expectError(error.ReadyCapacity, fixture.service.prepare(key(2), fixture.binding(), source(2), destination(2)));
+    try std.testing.expectEqual(mock.Receipt.unknown, fixture.service.receipt(key(2), fixture.binding()));
+
+    first.reject(&fixture.channel);
+    fixture.drain();
+    try std.testing.expectEqual(mock.Receipt.rejected, fixture.service.receipt(key(1), fixture.binding()));
+    try std.testing.expectError(error.Replay, fixture.service.prepare(key(2), fixture.binding(), source(2), destination(2)));
+    try std.testing.expect(fixture.service.retireStaged(source(2)));
+    var published = try fixture.prepare(3);
+    try std.testing.expect(published.commit(&fixture.channel, good_time, .normal));
+    fixture.drain();
+
+    var next = try fixture.prepare(4);
+    try std.testing.expectEqual(mock.Receipt.pending, fixture.service.receipt(key(4), fixture.binding()));
+    try std.testing.expectEqual(mock.Receipt.rejected, fixture.service.receipt(key(1), fixture.binding()));
+    try std.testing.expectEqual(mock.Receipt{ .admitted = 2 }, fixture.service.receipt(key(3), fixture.binding()));
+    next.reject(&fixture.channel);
+    fixture.drain();
+    try expectPublications(&fixture, 1);
+    try std.testing.expect(fixture.service.retireJob(key(3)));
+}
+
+test "origin capacity stays charged across UI close until ordered retirement" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    fixture.service.ready_limit = mock.ready_capacity;
+    const original = fixture.binding();
+    for (1..mock.origin_capacity) |slot| {
+        const sibling = try fixture.service.openOrigin(slot);
+        try std.testing.expectEqual(slot, sibling.slot);
+        try std.testing.expectError(error.OriginBusy, fixture.service.openOrigin(slot));
+    }
+    try std.testing.expectError(error.InvalidOrigin, fixture.service.openOrigin(mock.origin_capacity));
+    _ = try fixture.prepare(1);
+    fixture.service.closeUi(original.origin);
+    try std.testing.expectError(error.OriginBusy, fixture.service.openOrigin(original.origin.slot));
+    try std.testing.expectEqual(mock.Send.accepted, fixture.channel.send(.{ .retire_origin = .{
+        .epoch = epoch,
+        .origin = original.origin,
+    } }, .normal));
+    try std.testing.expectError(error.OriginBusy, fixture.service.openOrigin(original.origin.slot));
+    fixture.drain();
+    try std.testing.expectEqual(@as(usize, 1), fixture.audit.unpublished_releases);
+
+    fixture.origin = try fixture.service.openOrigin(original.origin.slot);
+    try std.testing.expect(fixture.origin.generation > original.origin.generation);
+    try std.testing.expectEqual(mock.Receipt.unknown, fixture.service.receipt(key(1), original));
+    try std.testing.expectEqual(mock.Receipt.unknown, fixture.service.receipt(key(1), fixture.binding()));
+    try fixture.service.stage(source(2));
+    try std.testing.expectError(error.InvalidOrigin, fixture.service.prepare(key(2), original, source(2), destination(2)));
+    try std.testing.expect(fixture.service.retireStaged(source(2)));
+    var replacement = try fixture.prepare(3);
+    try std.testing.expect(replacement.commit(&fixture.channel, good_time, .normal));
+    fixture.drain();
+    try expectPublications(&fixture, 1);
+    try std.testing.expect(fixture.service.retireJob(key(3)));
 }
 
 test "soft watchdog boundary preserves queued commit regardless of callback order" {
