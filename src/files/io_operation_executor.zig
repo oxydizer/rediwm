@@ -1411,6 +1411,9 @@ fn isCollisionResult(result: ?io_executor.OwnedPayload) bool {
 
 fn registerCollision(context: *Context, token: io_manager.WorkToken) !void {
     const manager = context.manager;
+    // A new collision retires prior approval even if the occupant has
+    // disappeared before this completion is processed.
+    try manager.retireCollisionPolicy(token);
     const details = manager.operationDetails(token) orelse
         return error.StaleOperation;
     const tree = manager.treeIndex(token.job_id) orelse return error.UnknownJob;
