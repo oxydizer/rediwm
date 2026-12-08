@@ -41,6 +41,8 @@ pub fn configureChooser(self: *App, options: chooser_mod.Options) !void {
 }
 
 pub fn setChooserName(self: *App, name: []const u8) void {
+    self.filename.interruptClicks();
+    self.text_dragging = false;
     self.filename.text.clearRetainingCapacity();
     self.filename.text.appendSlice(self.allocator, name) catch {};
     self.filename.cursor = self.filename.text.items.len;
