@@ -319,7 +319,7 @@ fn applyScaleHints(xwayland: *Xwayland) void {
     const xcb_atom_resource_manager: u32 = 23;
     const xcb_atom_string: u32 = 31;
 
-    _ = xcb_change_property(
+    const cookie = xcb_change_property_checked(
         conn,
         xcb_prop_mode_replace,
         screen.*.root,
@@ -329,7 +329,17 @@ fn applyScaleHints(xwayland: *Xwayland) void {
         @intCast(prop_str.len),
         prop_str.ptr,
     );
-    _ = xcb_flush(conn);
+    // Wait for Xwayland to apply the property before closing this connection.
+    // A flush can leave the request unread when Xwayland sees the disconnect.
+    if (xcb_request_check(conn, cookie)) |err| {
+        std.c.free(err);
+        log.warn("could not publish X11 RESOURCE_MANAGER", .{});
+        return;
+    }
+    if (xcb_connection_has_error(conn) != 0) {
+        log.warn("Xwayland connection closed while publishing X11 RESOURCE_MANAGER", .{});
+        return;
+    }
     log.info("published X11 RESOURCE_MANAGER (Xft.dpi={d}, Xcursor.size=24)", .{dpi});
 }
 
@@ -382,7 +392,7 @@ extern fn xcb_connection_has_error(c: *xcb_connection_t) c_int;
 extern fn xcb_disconnect(c: *xcb_connection_t) void;
 extern fn xcb_get_setup(c: *xcb_connection_t) *const xcb_setup_t;
 extern fn xcb_setup_roots_iterator(R: *const xcb_setup_t) xcb_screen_iterator_t;
-extern fn xcb_change_property(
+extern fn xcb_change_property_checked(
     c: *xcb_connection_t,
     mode: u8,
     window: u32,
@@ -391,8 +401,7 @@ extern fn xcb_change_property(
     format: u8,
     data_len: u32,
     data: ?*const anyopaque,
-) extern struct { sequence: c_uint };
-extern fn xcb_flush(c: *xcb_connection_t) c_int;
+) xcb_void_cookie_t;
 
 pub fn globalVisible(xwayland: *const Xwayland, client: *const wl.Client, global: *const wl.Global) ?bool {
     const owner = if (xwayland.wlr_xwayland.server) |xw_server| xw_server.client else null;
