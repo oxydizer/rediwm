@@ -100,3 +100,34 @@ projected path set and selected row. A test-only observer or reproducible
 headless UI harness is acceptable; never add a production-only debug pathway
 to establish evidence. Include event overflow/loss outcome, not just
 successful steady-state delivery.
+
+
+## Mutation delivery acceptance (LS-0036)
+
+Automatic delivery is confirmed pending. The following controls supplement
+LS-Q01..Q12. Use private regular-file fixtures; observe actual committed
+effects independently of service reports. Snapshot only after operations
+quiesce. Do not use the snapshot to drive production reconciliation.
+
+| ID | Required production observation |
+| --- | --- |
+| QA-M01 | Ordinary create/delete/rename/copy/move; include move between A and B, both endpoints converge |
+| QA-M02 | Partial completion and cancellation with confirmed effects; reflect only actual effects, including zero-effect control |
+| QA-M03 | Establish real queue capacity and observed overflow; recover all affected sessions without manual requery; unrelated session remains correct |
+| QA-M04 | Duplicate and delayed delivery; no duplicate rows or resurrection of removed paths after convergence |
+| QA-M05 | Query generation transition and window retirement with pending work; old results cannot enter new query or reused slot |
+| QA-M06 | Surviving selection remains selected, removed selection disappears, unrelated window unchanged |
+
+For each case record exact revision, query/session/generation, operation
+outcome, actual fixture changes, delivery/overflow evidence, projected paths,
+selection and bounded convergence. Require evidence that the intended race,
+partial effect or overflow occurred; otherwise INCONCLUSIVE. A final snapshot
+alone cannot prove absence of transient stale publication. Observe intermediate
+generation transitions for M04/M05. Use the actual configured capacity, not
+the synthetic oracle's 64-file fixture, for overflow qualification.
+
+tests/live_search_mutation_oracle.py supplies independent quiescent fixture
+comparison and six synthetic controls. These do not execute Files, generate
+real overflow, or exercise actual cancellation. External mutation support,
+symlinks, permission failures, and large-tree resource bounds remain separate
+capability cases. Integration adapter awaits LS delivery contract.
