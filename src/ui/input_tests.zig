@@ -1046,3 +1046,22 @@ test "filename adapter selects explicit hit ranges and preserves anchor" {
     widget.applySelection(&field, selection.decide(&value, .filename, 3, 0, 0, false));
     try std.testing.expectEqualStrings(&value, field.kind.text_input.selectedText());
 }
+
+test "filename separator hit is independent of caret midpoint and scale" {
+    const text = @import("text.zig");
+    const selection = @import("text_selection.zig");
+    const value = "report.pdf";
+    for ([_]f32{ 1, 1.5, 2 }) |scale| {
+        const left = try text.measureWidthF("report", .manrope, 13, scale);
+        const right = try text.measureWidthF("report.", .manrope, 13, scale);
+        try std.testing.expect(right > left);
+        for ([_]f32{ 0.25, 0.75 }) |fraction| {
+            const x = left + (right - left) * fraction;
+            const hit = try text.characterAtX(value, .manrope, 13, scale, x);
+            const caret = try text.offsetAtX(value, .manrope, 13, scale, x);
+            try std.testing.expectEqual(@as(usize, 6), hit);
+            const range = selection.decide(value, .filename, 2, caret, hit, false).select_range;
+            try std.testing.expectEqualStrings(".", value[range.start..range.end]);
+        }
+    }
+}
