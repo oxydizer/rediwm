@@ -15,6 +15,7 @@ const Encode = @import("../scene_output.zig").Encode;
 const output_config = @import("config").output_config;
 const policy = @import("hdr_policy.zig");
 const edid_hdr = @import("edid_hdr.zig");
+const hdr_login = @import("hdr_login.zig");
 const night_color = @import("../night_light/color.zig");
 const log = std.log.scoped(.output);
 
@@ -28,6 +29,9 @@ pub const State = struct {
     /// The EDID's HDR static metadata, read the first time the signal is wanted.
     edid: ?edid_hdr.Static = null,
     edid_read: bool = false,
+    /// What the last successful commit on a lit output carried, for the
+    /// login snapshot (`hdr_login.observe`).
+    evidence: ?hdr_login.Observed = null,
 };
 
 fn fourcc(code: *const [4]u8) u32 {
@@ -36,14 +40,50 @@ fn fourcc(code: *const [4]u8) u32 {
 const format_sdr = fourcc("XR24"); // DRM_FORMAT_XRGB8888, wlroots' default
 const formats_10bit = [_]u32{ fourcc("XR30"), fourcc("XB30") }; // XRGB2101010, XBGR2101010
 
-/// The configured mode for this output; HDR is opt-in.
+/// HDR is opt-in. With a shown account's published list, the greeter sends
+/// the signal only where that account's session committed it on the same
+/// monitor in the same mode (`hdr_login.greeterSetting`); otherwise it
+/// follows its own config.
+fn setting(output: *Output) hdr_login.Setting {
+    if (output.server.greeter_hdr) |published| return hdr_login.greeterSetting(published, facts(output));
+    const config = Output.configured(output.server, output.wlr_output) orelse return .{};
+    return .{ .mode = config.hdr, .sdr_white = config.sdr_white };
+}
+
+fn facts(output: *Output) hdr_login.Facts {
+    const out = output.wlr_output;
+    return .{ .name = std.mem.span(out.name), .identity = identity(out), .width = out.width, .height = out.height, .refresh_mhz = out.refresh };
+}
+
+fn identity(out: *wlr.Output) u64 {
+    const span = struct {
+        fn of(text: ?[*:0]u8) []const u8 {
+            return if (text) |value| std.mem.span(value) else "";
+        }
+    }.of;
+    return hdr_login.identity(span(out.make), span(out.model), span(out.serial));
+}
+
+/// After a successful commit in a desktop session: what the output now
+/// carries is the evidence the greeter may follow. Blanked or client-off
+/// outputs are not evidence.
+fn record(output: *Output) void {
+    const server = output.server;
+    if (server.greeter_mode or server.login_appearance_dir == null) return;
+    const now = facts(output);
+    const lit = output.isAvailable() and !output.power_off;
+    const seen: hdr_login.Observed = .{ .on = active(output), .identity = now.identity, .width = now.width, .height = now.height, .refresh_mhz = now.refresh_mhz };
+    if (hdr_login.observe(&output.hdr.evidence, lit, seen)) server.queueLoginHdr();
+}
+
+/// The configured mode for this output.
 pub fn mode(output: *Output) Mode {
-    return if (Output.configured(output.server, output.wlr_output)) |config| config.hdr else .off;
+    return setting(output).mode;
 }
 
 /// The configured SDR white level in nits.
 pub fn sdrWhite(output: *Output) f32 {
-    return if (Output.configured(output.server, output.wlr_output)) |config| config.sdr_white else output_config.sdr_white_default;
+    return setting(output).sdr_white;
 }
 
 /// The white level the signal uses: the setting, capped at the peak the
@@ -82,9 +122,9 @@ pub fn refused(output: *Output) bool {
 /// The output pass should blend this output in linear light: HDR is on, and
 /// the output either can take HDR10 or is headless or nested, where the linear
 /// pass, encoded back to sRGB, is how phase 2 is checked without a test hook.
-/// A DRM display that cannot take HDR stays as it was. Never the greeter.
+/// A DRM display that cannot take HDR stays as it was.
 pub fn linearWanted(output: *Output) bool {
-    if (output.server.greeter_mode or mode(output) != .on) return false;
+    if (mode(output) != .on) return false;
     return !output.wlr_output.isDrm() or supported(output);
 }
 
@@ -170,6 +210,7 @@ fn imageDescription(output: *Output) wlr.Output.ImageDescription {
 /// A frame state was committed, or failed to. Only one that carries the
 /// switch `prepare` put on it counts; the next `prepare` decides again.
 pub fn committed(output: *Output, state: *const wlr.Output.State, success: bool) void {
+    if (success) record(output);
     const asked = output.hdr.policy.pending orelse return;
     if (!state.committed.image_description) return;
     policy.committed(&output.hdr.policy, success, active(output));

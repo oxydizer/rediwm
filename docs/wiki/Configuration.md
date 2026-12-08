@@ -309,6 +309,17 @@ light. `rediwm-msg outputs` shows `hdr`, `hdr_supported`, `hdr_linear`,
 `hdr_active` (the signal is on), `hdr_refused` and `sdr_white`. Settings
 offers the switch only on displays that take HDR10.
 
+The rediwm-dm login screen sends HDR10 where the account it shows last had
+it: on the same connector, monitor and display mode on which that account's
+desktop session actually committed the signal (an output the driver refused
+HDR on is not included). The desktop then starts on the signal the login
+screen already sends instead of switching it. The login screen still picks
+its display mode from `greeter.toml`, though: when that mode differs from the
+desktop's, it stays SDR and logging in changes the mode as before. For a
+transition without a modeset, give `greeter.toml` the desktop's resolution
+and refresh rate. Accounts whose session hasn't saved this yet use
+`greeter.toml`'s own `hdr` setting.
+
 ## Power and battery
 
 Settings → Power & Battery (Power without a system battery) saves source-specific
