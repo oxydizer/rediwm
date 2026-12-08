@@ -161,3 +161,7 @@ At `6e70afbf`, the adapter accepts done serials within the current enable epoch,
 ### Debug qualification — 2026-12-08
 
 Owner ran `git pull --ff-only && git diff --check origin/master...HEAD && zig build test --summary all && zig build` at `11cdd6d8`; exit 0. Full suite reported 107/107 successful steps; Files 1009 passed, 6 skipped; shared UI 330 passed; compositor 748 passed, 2 skipped; app group 25 passed. Production Debug build passed. This is compile/unit qualification only, not live Wayland IME event or out-of-order response qualification. Exact-serial fence was superseded by enable-epoch fence. The focus-loss hook compile error was corrected at `11cdd6d8`.
+
+### Live IME qualification — 2026-12-08
+
+Owner ran `REDIWM_TEST_RENDERER=gles2 REDIWM_TEST_BIN="$PWD/zig-out/bin" python3 tests/terminal.py` at `8b2604d9` (production binaries built at `11cdd6d8`). Exit 0. Preedit rendering, PTY commit delivery, focus reactivation and per-tab reactivation passed. Full terminal integration passed; zsh unavailable. Delayed client-side events across ownership generations remain unqualified.
