@@ -95,22 +95,6 @@ test "beam stays on the inward side of the emitter and within the mesh budget" {
     try expect(laser.beam(laser.aperture(trigger, .bottom), .{ .x = 0, .y = 0, .w = 10, .h = 10 }, look, 0) == null);
 }
 
-
-test "smoke covers the full rounded surface without beam geometry" {
-    const rect: laser.Rect = .{ .x = 30, .y = 400, .w = 300, .h = 200 };
-    const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .radius = 12 };
-    const ap = laser.aperture(trigger, .bottom);
-    const smoke = laser.haze(ap, rect, look, 1).?;
-    try expect(smoke.mesh.count < smoke.mesh.vertices.len);
-    // Mesh uses only haze UVs (w 8..9), never rim or laser coordinates.
-    for (smoke.mesh.vertices[0..smoke.mesh.count]) |v| {
-        try expect(v[3] >= 8 and v[3] <= 9);
-    }
-    // Both rounded caps and the middle of the surface must be covered.
-    try expect(smoke.mesh.count >= 36);
-    try expect(laser.haze(ap, rect, .{ .color = .{ 1, 1, 1 }, .haze = 0 }, 1) == null);
-}
-
 test "filaments move along the far edge into their nearest corner" {
     inline for (.{ laser.Edge.bottom, .top, .left, .right }) |edge| {
         const far = laser.farEdgePositions(edge);

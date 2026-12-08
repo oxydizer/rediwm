@@ -91,8 +91,6 @@ pub const Projector = struct {
     motion: laser.Motion = .{},
     outline_motion: laser.Motion = .{},
     beam: ?*sn.Buffer = null,
-    /// Overlaid smoke does not alter popup input or ray placement.
-    haze_node: ?*sn.Buffer = null,
     /// The settled box last presented, and what is on screen now.
     final: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     shown: [4]i32 = .{ 0, 0, 0, 0 },
@@ -278,7 +276,6 @@ pub const Projector = struct {
         };
         if (self.drawn) |drawn| if (std.meta.eql(drawn.aperture, ap) and drawn.rect.eql(rect) and drawn.progress == p and std.meta.eql(drawn.look, look)) {
             if (self.beam) |beam| beam.node.placeBelow(&node.node);
-            if (self.haze_node) |haze_node| haze_node.node.placeAbove(&node.node);
             return;
         };
         const g = laser.beam(ap, rect, look, p) orelse return self.hideBeam();
@@ -293,21 +290,11 @@ pub const Projector = struct {
         // beam that started below it would stay in a kept blur.
         beam.node.placeBelow(&node.node);
         mesh_scene.present(beam, &g);
-        if (laser.haze(ap, rect, look, p)) |smoke| {
-            const haze_node = self.haze_node orelse created: {
-                const created = mesh_scene.create(parent) orelse return;
-                self.haze_node = created;
-                break :created created;
-            };
-            haze_node.node.placeAbove(&node.node);
-            mesh_scene.present(haze_node, &smoke);
-        } else if (self.haze_node) |haze_node| haze_node.node.setEnabled(false);
         self.drawn = .{ .aperture = ap, .rect = rect, .progress = p, .look = look };
     }
 
     fn hideBeam(self: *Projector) void {
         if (self.beam) |beam| beam.node.setEnabled(false);
-        if (self.haze_node) |haze_node| haze_node.node.setEnabled(false);
         self.drawn = null;
     }
 
@@ -335,7 +322,6 @@ pub const Projector = struct {
     /// Drop the beam and stop projecting; the surface is the caller's.
     pub fn release(self: *Projector) void {
         if (self.beam) |beam| beam.node.destroy();
-        if (self.haze_node) |haze_node| haze_node.node.destroy();
         if (self.output) |output| output.server.laser.forget(self);
         self.* = .{};
     }
@@ -494,8 +480,6 @@ pub fn releaseAll(server: *Server) void {
     for (hub.live.items) |projector| {
         if (projector.beam) |beam| beam.node.destroy();
         projector.beam = null;
-        if (projector.haze_node) |haze_node| haze_node.node.destroy();
-        projector.haze_node = null;
         projector.drawn = null;
     }
 }
@@ -515,8 +499,6 @@ pub fn outputGone(output: *Output) void {
     for (hub.live.items) |projector| if (projector.output == output) {
         if (projector.beam) |beam| beam.node.destroy();
         projector.beam = null;
-        if (projector.haze_node) |haze_node| haze_node.node.destroy();
-        projector.haze_node = null;
         projector.drawn = null;
     };
 }

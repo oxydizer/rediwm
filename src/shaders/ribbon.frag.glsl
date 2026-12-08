@@ -76,12 +76,8 @@ void projection_beam() {
             beam_fbm(field * .65 - swirl + vec2(5.2, 1.3))
         );
         float smoke = beam_fbm(field + 2.2 * warp + swirl);
-        float density = smoothstep(.22, .65, smoke);
-        float wisps = smoothstep(.18, .7,
-            beam_fbm(field * 1.7 - swirl * .6 + warp));
-        // Smoke floats over the popup, without washing out text or icons.
-        float opacity = bcolor.a * (.025 + .12 * density * wisps);
-        opacity *= smoothstep(0., .2, p);
+        float density = smoothstep(.25, .65, smoke);
+        float opacity = bcolor.a * density * smoothstep(0., .2, p);
         pass_color = vec4(color.rgb * opacity, opacity);
         return;
     }
