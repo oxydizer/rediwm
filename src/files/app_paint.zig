@@ -478,8 +478,21 @@ pub fn pressDialogEditor(self: *App, x: f64, y: f64) void {
         self.text_dragging = true;
         return;
     };
+    pressNameEditor(self, edit, x, y, mode);
+}
+
+pub fn pressNameEditor(self: *App, edit: *Editor, x: f64, y: f64, mode: @import("ui").text_selection.Mode) void {
+    const composing = self.preedit_editor == edit;
+    const preedit = if (composing) self.preedit.items else "";
+    const hit = editor_field.hitAtWithPreedit(edit, self.editorTextArea(), self.fieldFontSize(edit), @floatFromInt(self.scale), x, false, preedit) orelse return;
+    if (composing) {
+        edit.interruptClicks();
+        self.preedit.clearRetainingCapacity();
+        self.preedit_editor = null;
+        self.edit_revision +%= 1;
+    }
     const count = edit.clickCount(@import("app_draw.zig").nowMs(), x, y, self.shift);
-    self.text_dragging = editor_field.press(edit, self.editorTextArea(), self.fieldFontSize(edit), @floatFromInt(self.scale), x, mode, count, self.shift);
+    self.text_dragging = editor_field.applyHit(edit, hit, mode, count, self.shift);
 }
 
 pub fn placeCaret(self: *App, x: f64, extend: bool) void {
