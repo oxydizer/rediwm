@@ -45,7 +45,10 @@ const Fixture = struct {
             if (try reader.int(i64) != -25) return error.WrongOffset;
         } else if (std.mem.eql(u8, method, "SetPosition")) {
             if (!std.mem.eql(u8, try reader.objectPath(), "/fixture/track")) return error.WrongTrack;
-            if (try reader.int(i64) != 250) return error.WrongPosition;
+            const position = try reader.int(i64);
+            if (self.report_commands) {
+                if (position < 0 or position > 10_000_000) return error.WrongPosition;
+            } else if (position != 250) return error.WrongPosition;
         }
         try reader.done();
         self.command_count += 1;
@@ -60,7 +63,7 @@ const Fixture = struct {
         try conn.reply(request, "", &body);
     }
 
-    fn values(body: *wire.Writer, status: []const u8) !void {
+    fn values(body: *wire.Writer, status: []const u8, interactive: bool) !void {
         const props = try body.beginArray(8);
         try body.alignTo(8);
         try body.string("PlaybackStatus");
@@ -84,6 +87,12 @@ const Fixture = struct {
         try body.string("mpris:trackid");
         try body.variant("o");
         try body.objectPath("/fixture/track");
+        if (interactive) {
+            try body.alignTo(8);
+            try body.string("mpris:length");
+            try body.variant("x");
+            try body.int(i64, 10_000_000);
+        }
         try body.endArray(metadata);
         try body.alignTo(8);
         try body.string("Position");
@@ -129,7 +138,7 @@ const Fixture = struct {
         }
         var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
         defer body.deinit();
-        try values(&body, self.status);
+        try values(&body, self.status, self.report_commands);
         try conn.reply(request, "a{sv}", &body);
     }
 
@@ -141,7 +150,7 @@ const Fixture = struct {
         }
         var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
         defer body.deinit();
-        try values(&body, status);
+        try values(&body, status, self.report_commands);
         try conn.replyDeferred(reply, "a{sv}", &body);
     }
 
@@ -149,7 +158,7 @@ const Fixture = struct {
         var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
         defer body.deinit();
         try body.string(player_iface);
-        try values(&body, self.status);
+        try values(&body, self.status, self.report_commands);
         const invalid = try body.beginArray(4);
         if (invalidate) try body.string("CanPause");
         try body.endArray(invalid);
