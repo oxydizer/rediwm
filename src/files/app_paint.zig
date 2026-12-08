@@ -489,6 +489,7 @@ pub fn pressNameEditor(self: *App, edit: *Editor, x: f64, y: f64, mode: @import(
         edit.interruptClicks();
         self.preedit.clearRetainingCapacity();
         self.preedit_editor = null;
+        self.ime_reset_requested = true;
         self.edit_revision +%= 1;
     }
     const count = edit.clickCount(@import("app_draw.zig").nowMs(), x, y, self.shift);
