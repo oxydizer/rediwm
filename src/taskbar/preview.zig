@@ -90,6 +90,10 @@ pub fn hoverChanged(bar: *Taskbar, target: Taskbar.Target) void {
 
 fn show(bar: *Taskbar, window: *Toplevel) void {
     const server = bar.server;
+    if (server.input.open_start_menu != null) {
+        closeAll(server);
+        return;
+    }
     const output = Output.fromWlr(bar.wlr_output) orelse return;
     if (!laser_scene.enabled(server, .preview) or !usable(bar) or server.locker != null or server.switcher.active()) return;
     if (server.taskbar_preview) |self| {
@@ -214,6 +218,8 @@ pub fn tick(output: *Output, now_ms: i64) bool {
     if (self.output != output) return false;
     const server = self.server;
     const bar = output.taskbar orelse return self.destroyAnimating();
+    if (server.input.open_start_menu != null)
+        return self.destroyAnimating();
     const window = server.findToplevelById(self.window_id) orelse return self.destroyAnimating();
     if (!usable(bar) or server.locker != null or !output.isAvailable() or server.switcher.active() or !laser_scene.enabled(server, .preview))
         return self.destroyAnimating();
