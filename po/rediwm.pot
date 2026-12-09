@@ -1324,7 +1324,7 @@ msgstr ""
 msgid "Camera Zoom Reset"
 msgstr ""
 
-#: src/control_center/sections/bluetooth.zig
+#: src/control_center/sections/appearance_rows.zig
 msgid "Cancel"
 msgstr ""
 
@@ -3054,6 +3054,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Device node"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Dialog buttons"
 msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
@@ -6132,7 +6136,7 @@ msgstr ""
 msgid "Number"
 msgstr ""
 
-#: src/files/app_paint.zig
+#: src/control_center/sections/appearance_rows.zig
 msgid "OK"
 msgstr ""
 
@@ -10434,6 +10438,10 @@ msgid "browser brave chrome firefox falkon gtk qt colours theme sync"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "button order cancel ok left right confirmation"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "buttons close maximize minimize"
 msgstr ""
 
@@ -11323,6 +11331,10 @@ msgstr[1] ""
 
 #: src/transfers/popup_rows.zig
 msgid "{done} of {total} items"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "{first}, {second}"
 msgstr ""
 
 #: src/system_monitor/app_footer.zig
