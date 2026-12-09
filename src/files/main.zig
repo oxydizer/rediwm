@@ -557,8 +557,6 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         }
         if (opened) continue;
 
-        if (reconciliation_pending) continue;
-
         try pollWindows(
             display,
             windows,
@@ -568,6 +566,7 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
             thumbs.service,
             &search_engine,
             if (windows.items.len == 0) grace_until else 0,
+            reconciliation_pending,
         );
     }
 
@@ -618,6 +617,7 @@ fn pollWindows(
     search_engine: *search_engine_mod.Engine,
     /// Wake by then (monotonic ms) even if nothing happens; 0 for none.
     wake_at_ms: i64,
+    reconciliation_pending: bool,
 ) !void {
     while (!display.prepareRead()) {
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
@@ -633,7 +633,7 @@ fn pollWindows(
     const process_wakes = 6;
     var fds: [1 + max_windows * Client.poll_slots + process_wakes]c.struct_pollfd = undefined;
     fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
-    var timeout: c_int = -1;
+    var timeout: c_int = if (reconciliation_pending) 0 else -1;
     for (windows.items, 0..) |window, i| {
         window.pollFill(fds[1 + i * Client.poll_slots ..][0..Client.poll_slots]);
         const wait = window.pollTimeout();
