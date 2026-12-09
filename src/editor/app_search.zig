@@ -19,6 +19,7 @@ pub const Control = enum { query, next, toggle, close, replacement, replace, rep
 const order = [_]Control{ .query, .replacement, .next, .replace, .replace_all, .toggle, .close };
 
 pub fn openSearch(self: *App, replace: bool) void {
+    @import("app_paste.zig").invalidate(self);
     self.cancelDrag();
     interruptSearchClicks(self);
     self.find_open = true;
@@ -258,6 +259,7 @@ pub fn dragSearch(self: *App) void {
 }
 
 pub fn searchActivate(self: *App, control: Control) void {
+    @import("app_paste.zig").invalidate(self);
     if ((control == .replace or control == .replace_all) and (self.query.text.items.len == 0 or self.document().locked)) return;
     switch (control) {
         .query, .replacement => self.search_focus = control,
@@ -299,7 +301,7 @@ pub fn searchKey(self: *App, sym: u32, utf8: []const u8) void {
         });
     } else if (self.searchEditor()) |editor| {
         if (self.ctrl and (sym == c.XKB_KEY_v or sym == c.XKB_KEY_V)) {
-            self.paste_requested = true;
+            @import("app_paste.zig").request(self);
         } else if (self.ctrl and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C or sym == c.XKB_KEY_x or sym == c.XKB_KEY_X)) {
             const sel = editor.selection();
             if (sel[0] == sel[1]) return;
