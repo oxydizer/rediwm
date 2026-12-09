@@ -610,7 +610,7 @@ pub fn validateRecursivePath(self: *App, path: []const u8) !void {
     };
     try self.validation_obligations.reserve(self.allocator, obligation);
     const attempt_id = try engine.admitDirectoryPathAtMutationRevision(self.search_session_id, path, self.mutation_reconcile_revision);
-    _ = self.validation_obligations.markSubmitted(obligation);
+    _ = self.validation_obligations.markSubmittedAttempt(obligation, attempt_id);
 }
 
 /// Applies an asynchronous namespace validation only if the indexed
