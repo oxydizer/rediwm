@@ -234,20 +234,7 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
         return;
     }
     if (footer.hit(x, y)) |action| {
-        switch (dlg.kind) {
-            .quit_jobs => @import("app_quit.zig").choose(self, switch (action) {
-                .keep => .keep,
-                .stop => .stop,
-                else => .cancel,
-            }),
-            .conflict => self.resolveConflictDialog(switch (action) {
-                .skip => .skip,
-                .merge => .merge,
-                .rename => .rename,
-                else => .cancel,
-            }),
-            else => if (action == .confirm) self.confirmDialog() else self.closeDialog(),
-        }
+        @import("app_dialog_buttons.zig").activate(self, action);
         return;
     }
 

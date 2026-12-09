@@ -677,3 +677,41 @@ test "inline rename feedback clears departed targets" {
     try std.testing.expectEqual(.idle, app.dialog.?.buttons.footer[1].state.pointer);
     try std.testing.expectEqual(@as(usize, 0), app.hoverKey());
 }
+
+test "small dialog footers take keyboard focus in displayed order" {
+    var app = try testApp();
+    defer app.deinit();
+    const buttons = @import("app_dialog_buttons.zig");
+    const saved_order = dialog_footer.preferred;
+    defer dialog_footer.preferred = saved_order;
+    for ([_]dialog_footer.Order{ .trailing, .leading }) |order| {
+        dialog_footer.preferred = order;
+        // A text dialog: field, then the buttons as shown, then the field.
+        app.dialog = .{ .kind = .new_folder, .title = "New folder" };
+        const first: buttons.FooterAction = if (order == .trailing) .cancel else .confirm;
+        const second: buttons.FooterAction = if (order == .trailing) .confirm else .cancel;
+        app.handleKey(c.XKB_KEY_Tab, "");
+        try std.testing.expectEqual(@as(?buttons.FooterAction, first), app.dialog.?.buttons.focus);
+        app.handleKey(c.XKB_KEY_Tab, "");
+        try std.testing.expectEqual(@as(?buttons.FooterAction, second), app.dialog.?.buttons.focus);
+        app.handleKey(c.XKB_KEY_Tab, "");
+        try std.testing.expectEqual(@as(?buttons.FooterAction, null), app.dialog.?.buttons.focus);
+        app.handleKey(c.XKB_KEY_ISO_Left_Tab, "");
+        try std.testing.expectEqual(@as(?buttons.FooterAction, second), app.dialog.?.buttons.focus);
+        _ = buttons.step(&app, 1000);
+        try std.testing.expect(app.dialog.?.buttons.footer[if (second == .confirm) 0 else 1].state.focused);
+        // Space on a focused Cancel closes without confirming.
+        app.dialog.?.buttons.focus = .cancel;
+        app.handleKey(c.XKB_KEY_space, " ");
+        try std.testing.expect(app.dialog == null);
+    }
+    // Closing a terminal has no Enter default; a focused button still acts.
+    dialog_footer.preferred = .trailing;
+    app.dialog = .{ .kind = .terminal_close, .title = "Close terminal?" };
+    app.handleKey(c.XKB_KEY_Return, "");
+    try std.testing.expect(app.dialog != null and app.dialog.?.kind == .terminal_close);
+    app.handleKey(c.XKB_KEY_Tab, "");
+    try std.testing.expectEqual(@as(?buttons.FooterAction, .cancel), app.dialog.?.buttons.focus);
+    app.handleKey(c.XKB_KEY_Return, "");
+    try std.testing.expect(app.dialog == null);
+}

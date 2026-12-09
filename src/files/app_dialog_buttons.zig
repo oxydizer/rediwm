@@ -5,6 +5,7 @@ const header = @import("header.zig");
 const interaction = ui.button_interaction;
 const Dialog = @import("app_model.zig").Dialog;
 const dialog_footer = ui.widgets.dialog_footer;
+const c = @import("c_gfx");
 
 /// What a small dialog's footer button does, whatever its position.
 pub const FooterAction = enum { confirm, cancel, keep, stop, skip, merge, rename };
@@ -17,6 +18,9 @@ pub const Controls = struct {
     /// The order the footer is painted and hit tested with; pinned at the
     /// frame (`step`), so a press lands on what was painted.
     order: ?dialog_footer.Order = null,
+    /// A footer button with keyboard focus (Tab). Null leaves the keys with
+    /// the dialog's field, or with the dialog's own shortcuts.
+    focus: ?FooterAction = null,
     close: interaction.Control = .{},
     format: interaction.Control = .{},
     compression: interaction.Control = .{},
@@ -107,10 +111,72 @@ pub const Footer = struct {
         return self.layout.hit(x, y);
     }
 
+    pub fn declaredAction(self: Footer, index: usize) ?FooterAction {
+        for (self.layout.displayed()) |slot| if (slot.declared == index) return slot.action.id;
+        return null;
+    }
+
     fn rectOf(r: ui.cairo.Rect) header.Rect {
         return .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h };
     }
 };
+
+/// Runs a small dialog's footer action, from a click or the keyboard.
+pub fn activate(self: *App, action: FooterAction) void {
+    const kind = (self.dialog orelse return).kind;
+    switch (kind) {
+        .quit_jobs => @import("app_quit.zig").choose(self, switch (action) {
+            .keep => .keep,
+            .stop => .stop,
+            else => .cancel,
+        }),
+        .conflict => self.resolveConflictDialog(switch (action) {
+            .skip => .skip,
+            .merge => .merge,
+            .rename => .rename,
+            else => .cancel,
+        }),
+        else => if (action == .confirm) self.confirmDialog() else self.closeDialog(),
+    }
+}
+
+/// Footer keys for the small dialogs: Tab walks the buttons as shown (a text
+/// field is a stop between the last and the first), Enter or Space runs a
+/// focused button. True when the key was used. Closing a terminal has no
+/// Enter default: it ends the shell's jobs.
+pub fn footerKey(self: *App, sym: u32) bool {
+    const dlg = if (self.dialog) |*open| open else return false;
+    // The rename card keeps its own ✓ / ✕ beside the field.
+    if (dlg.kind == .rename) return false;
+    const has_field = switch (dlg.kind) {
+        .conflict, .quit_jobs, .terminal_close, .git_switch => false,
+        else => true,
+    };
+    const enter = sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter;
+    if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
+        const backward = sym == c.XKB_KEY_ISO_Left_Tab or self.shift;
+        const footer = Footer.init(self);
+        const shown = footer.layout.displayed();
+        if (shown.len == 0) return true;
+        const edge = if (backward) shown[0].action.id else shown[shown.len - 1].action.id;
+        dlg.buttons.focus = if (has_field and dlg.buttons.focus != null and dlg.buttons.focus.? == edge) null else footer.layout.next(dlg.buttons.focus, backward);
+        self.invalidate();
+        return true;
+    }
+    if (dlg.buttons.focus) |action| {
+        if (enter or sym == c.XKB_KEY_space) {
+            activate(self, action);
+            return true;
+        }
+        // Typing goes back to the field.
+        if (has_field) {
+            dlg.buttons.focus = null;
+            self.invalidate();
+        }
+    }
+    if (enter and dlg.kind == .terminal_close) return true;
+    return false;
+}
 
 fn stepForm(self: *App, dlg: *Dialog, now: i64) interaction.Frame {
     const viewport: ui.cairo.Rect = .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) };
@@ -153,7 +219,8 @@ fn stepForm(self: *App, dlg: *Dialog, now: i64) interaction.Frame {
         else => {
             const footer = Footer.init(self);
             for (&buttons.footer, 0..) |*control, index| {
-                frame.update(control, if (footer.declaredBox(index)) |rect| rect.ui() else null, .secondary, .{});
+                const action = footer.declaredAction(index);
+                frame.update(control, if (footer.declaredBox(index)) |rect| rect.ui() else null, .secondary, .{ .focused = action != null and action == buttons.focus });
             }
         },
     }
