@@ -198,6 +198,7 @@ fn pressFieldAt(self: *App, now: i64) void {
     const area = @import("app_paint.zig").fieldTextArea(self);
     const count = edit.clickCount(now, self.px, self.py, self.shift);
     self.field_dragging = field_adapter.press(edit, area, shell_ui.textSize(), @floatFromInt(@max(1, self.scale)), self.px, .standard, count, self.shift);
+    if (self.focus == .page_number) self.toolbar_dirty = true;
     self.dirty = true;
 }
 
@@ -206,6 +207,7 @@ fn dragField(self: *App, px: f64, py: f64) bool {
         const edit = if (self.focus == .search) &self.search_editor else &self.editor;
         edit.dragMotion(px, py);
         field_adapter.placeCaret(edit, @import("app_paint.zig").fieldTextArea(self), shell_ui.textSize(), @floatFromInt(@max(1, self.scale)), px, true, true);
+        if (self.focus == .page_number) self.toolbar_dirty = true;
         self.dirty = true;
         return true;
     }
@@ -363,7 +365,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
             self.cancelDrag();
             const same_field = self.dialog == .none and switch (self.focus) {
                 .page_number => (Rect{ .x = 126, .y = 8, .w = 48, .h = 28 }).contains(self.px, self.py),
-                .search => self.search_open and self.searchBarRect().contains(self.px, self.py) and self.px < self.searchBarRect().x + self.searchBarRect().w - 110,
+                .search => self.search_open and self.searchBarRect().contains(self.px, self.py) and self.px < self.searchBarRect().x + self.searchBarRect().w - 100,
                 else => false,
             };
             if (!same_field) self.interruptFieldClicks();
@@ -543,7 +545,7 @@ pub fn handleSearchBarClick(self: *App) void {
         if (self.search_matches.items.len > 0) {
             self.scrollToMatch(if (self.search_match_idx == 0) self.search_matches.items.len - 1 else self.search_match_idx - 1);
         }
-    } else if (self.px < search_bar.x + search_bar.w - 110) {
+    } else if (self.px < search_bar.x + search_bar.w - 100) {
         if (self.focus != .search) self.search_editor.scroll = 0;
         self.focus = .search;
         pressField(self);
@@ -671,6 +673,7 @@ test "PDF Find click cycle and shift selection at both buffer scales" {
         app.dialog = .none;
         app.search_open = true;
         app.sidebar_open = false;
+    app.doc_layout = null;
         app.w = 1000;
         app.h = 700;
         app.scale = scale;
@@ -714,6 +717,7 @@ test "PDF Find drag retains field ownership and does not change page editor" {
     app.dialog = .none;
     app.search_open = true;
     app.sidebar_open = false;
+    app.doc_layout = null;
     app.w = 1000;
     app.h = 700;
     app.scale = 2;
