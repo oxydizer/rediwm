@@ -1,23 +1,43 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+pub const Search = struct {
+    query: []const u8,
+    scope: @import("search_scope.zig").Scope,
+    field_focused: bool,
+};
+
 pub const View = struct {
     scroll: i32 = 0,
     selected: std.ArrayList([]const u8) = .empty,
     focus: ?[]const u8 = null,
     anchor: ?[]const u8 = null,
+    search: ?Search = null,
 
     pub fn deinit(self: *View, a: Allocator) void {
         for (self.selected.items) |path| a.free(path);
         self.selected.deinit(a);
         if (self.focus) |path| a.free(path);
         if (self.anchor) |path| a.free(path);
+        if (self.search) |search| a.free(search.query);
         self.* = .{};
     }
 };
 
 pub const History = struct {
-    const Entry = struct { path: []const u8, archive_len: usize, torrent: bool, view: View };
+    pub const max_entries = 128;
+
+    const Entry = struct {
+        path: []const u8,
+        archive_len: usize,
+        torrent: bool,
+        view: View,
+
+        fn deinit(self: *Entry, allocator: Allocator) void {
+            allocator.free(self.path);
+            self.view.deinit(allocator);
+        }
+    };
     allocator: Allocator,
     current: []const u8,
     /// Prefix of current naming the archive; zero means a real directory.
@@ -32,10 +52,7 @@ pub const History = struct {
         return .{ .allocator = allocator, .current = try allocator.dupe(u8, initial_path) };
     }
     fn clear(self: *History, stack: *std.ArrayList(Entry)) void {
-        for (stack.items) |*entry| {
-            self.allocator.free(entry.path);
-            entry.view.deinit(self.allocator);
-        }
+        for (stack.items) |*entry| entry.deinit(self.allocator);
         stack.clearRetainingCapacity();
     }
     pub fn deinit(self: *History) void {
@@ -69,10 +86,15 @@ pub const History = struct {
         return self.navigateTo(path, path.len, true);
     }
     fn navigateTo(self: *History, new_path: []const u8, archive_len: usize, torrent: bool) !void {
-        if (std.mem.eql(u8, self.current, new_path) and self.archive_len == archive_len and self.torrent == torrent) return;
+        if (std.mem.eql(u8, self.current, new_path) and self.archive_len == archive_len and
+            self.torrent == torrent and self.view.search == null) return;
         const owned = try self.allocator.dupe(u8, new_path);
         errdefer self.allocator.free(owned);
         try self.back_stack.append(self.allocator, .{ .path = self.current, .archive_len = self.archive_len, .torrent = self.torrent, .view = self.view });
+        if (self.back_stack.items.len > max_entries) {
+            var oldest = self.back_stack.orderedRemove(0);
+            oldest.deinit(self.allocator);
+        }
         self.clear(&self.forward_stack);
         self.current = owned;
         self.archive_len = archive_len;
@@ -106,3 +128,56 @@ pub const History = struct {
         return self.current;
     }
 };
+
+test "search and directory history can share a path" {
+    const allocator = std.testing.allocator;
+    var history = try History.init(allocator, "/root");
+    defer history.deinit();
+    history.view.search = .{ .query = try allocator.dupe(u8, "needle"), .scope = .recursive, .field_focused = false };
+    history.view.focus = try allocator.dupe(u8, "/root/nested/needle");
+    history.view.scroll = 64;
+    try history.navigate("/root");
+
+    for (0..3) |_| {
+        try std.testing.expectEqualStrings("/root", (try history.back()).?);
+        try std.testing.expectEqualStrings("needle", history.view.search.?.query);
+        try std.testing.expectEqual(.recursive, history.view.search.?.scope);
+        try std.testing.expectEqualStrings("/root/nested/needle", history.view.focus.?);
+        try std.testing.expectEqual(64, history.view.scroll);
+        try std.testing.expectEqualStrings("/root", (try history.forward()).?);
+        try std.testing.expect(history.view.search == null);
+    }
+}
+
+test "history evicts old searches and frees truncated forward entries" {
+    const allocator = std.testing.allocator;
+    var history = try History.init(allocator, "/root");
+    defer history.deinit();
+    for (0..History.max_entries + 4) |_| {
+        history.view.search = .{ .query = try allocator.dupe(u8, "needle"), .scope = .current_folder, .field_focused = false };
+        try history.navigate("/root");
+    }
+    try std.testing.expectEqual(History.max_entries, history.back_stack.items.len);
+    for (0..History.max_entries) |_| {
+        _ = try history.back();
+        try std.testing.expect(history.view.search != null);
+    }
+    try std.testing.expect(!history.canBack());
+    try history.navigate("/other");
+    try std.testing.expect(!history.canForward());
+}
+
+test "failed navigation keeps the current search and forward entry" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    const allocator = failing.allocator();
+    var history = try History.init(allocator, "/root");
+    defer history.deinit();
+    history.view.search = .{ .query = try allocator.dupe(u8, "needle"), .scope = .recursive, .field_focused = true };
+    try history.navigate("/other");
+    _ = try history.back();
+    failing.fail_index = failing.alloc_index;
+    try std.testing.expectError(error.OutOfMemory, history.navigate("/new"));
+    try std.testing.expectEqualStrings("/root", history.current);
+    try std.testing.expectEqualStrings("needle", history.view.search.?.query);
+    try std.testing.expect(history.canForward());
+}

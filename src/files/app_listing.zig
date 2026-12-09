@@ -6,6 +6,7 @@ const ui_profile = @import("ui_profile.zig");
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const App = @import("app.zig").App;
+const app_search = @import("app_search.zig");
 const anim = @import("ui").anim;
 const c = @import("c_gfx");
 const worker_mod = @import("worker.zig");
@@ -30,7 +31,7 @@ const formatPermissions = @import("app_draw.zig").formatPermissions;
 
 pub fn navigate(self: *App, new_path: []const u8) void {
     if (!self.recentAvailable() and recent.isLocation(new_path)) return;
-    self.rememberView();
+    app_search.captureView(self) catch return;
     self.history.navigate(new_path) catch return;
     self.applyHistoryNav(self.history.current);
 }
@@ -118,28 +119,30 @@ pub fn cancelInitialSelection(self: *App) void {
 }
 
 pub fn back(self: *App) void {
-    self.rememberView();
+    if (!self.history.canBack()) return;
+    app_search.captureView(self) catch return;
     if (self.history.back() catch null) |path| {
         self.applyHistoryNav(path);
     }
 }
 
 pub fn forward(self: *App) void {
-    self.rememberView();
+    if (!self.history.canForward()) return;
+    app_search.captureView(self) catch return;
     if (self.history.forward() catch null) |path| {
         self.applyHistoryNav(path);
     }
 }
 
 pub fn up(self: *App) void {
-    self.rememberView();
+    app_search.captureView(self) catch return;
     if (self.history.up() catch null) |path| {
         self.applyHistoryNav(path);
     }
 }
 
 pub fn home(self: *App) void {
-    self.rememberView();
+    app_search.captureView(self) catch return;
     if (self.history.home(self.home_dir) catch null) |path| {
         self.applyHistoryNav(path);
     }
@@ -174,6 +177,7 @@ pub fn listingAllocator(self: *const App) std.mem.Allocator {
 
 pub fn applyHistoryNav(self: *App, path: []const u8) void {
     cancelInitialSelection(self);
+    app_search.reset(self);
     // Keep browsing virtually while the target remains inside the original
     // missing directory. This also makes Back/Forward work for nested ghosts.
     var transfer_browse = false;
@@ -212,9 +216,7 @@ pub fn applyHistoryNav(self: *App, path: []const u8) void {
     self.text_dragging = false;
     self.updateTitle();
     self.menu = null;
-    self.search.text.clearRetainingCapacity();
-    self.search.cursor = 0;
-    self.search_visible = false;
+    app_search.restoreField(self);
     // Drop the previous rows before starting a scan that may take a while.
     self.items.deinit(self.listingAllocator());
     self.items = .empty;
@@ -249,6 +251,7 @@ pub fn applyHistoryNav(self: *App, path: []const u8) void {
         if (self.restore_view) self.restoreView();
     } else {
         self.active_request_id = self.worker.navigateLocation(path, self.show_hidden, self.history.archive_len);
+        self.syncRecursiveSearch();
     }
     self.invalidate();
 }
@@ -429,7 +432,7 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
     self.revalidateFolderSizes();
     self.rebuildView();
     self.transfer_rows_dirty = false;
-    if (self.restore_view) {
+    if (self.restore_view and !self.recursive_search_active) {
         if (self.menu == .file) self.dismissMenu();
         self.restoreView();
     }
@@ -770,6 +773,10 @@ pub fn rebuildView(self: *App) void {
     if (self.recursive_search_active) {
         const projected = self.recursive_results.items.len;
         self.recursive_next_projection_count = @max(32, projected * 2);
+        if (self.restore_view) {
+            self.restoreView();
+            if (self.restore_view) self.requestMoreRecursiveSearch();
+        }
     }
     self.invalidate();
 }

@@ -120,6 +120,7 @@ pub fn runHeader(self: *App, action: header.Action) void {
                 self.focus = .search;
                 self.search.select_all = true;
             } else {
+                self.restored_search_scope = null;
                 self.search.text.clearRetainingCapacity();
                 self.search.cursor = 0;
                 self.rebuildView();
@@ -748,6 +749,7 @@ pub fn runMenu(self: *App, row: usize) void {
         },
         .search_scope => {
             if (self.search_scope) |store| {
+                self.restored_search_scope = null;
                 if (row == 0) {
                     store.set(.current_folder);
                 } else if (row == 1) {
@@ -859,8 +861,8 @@ pub fn renderMenu(self: *App, cr: *c.cairo_t) void {
                 .init_repository => false,
             }) or
             (self.menu == .search_scope and self.search_scope != null and
-                ((i == 0 and self.search_scope.?.get() == .current_folder) or
-                    (i == 1 and self.search_scope.?.get() == .recursive))) or
+                ((i == 0 and @import("app_search.zig").effectiveScope(self) == .current_folder) or
+                    (i == 1 and @import("app_search.zig").effectiveScope(self) == .recursive))) or
             (self.menu == .filter and ((i == 0 and self.folders_only) or (i == 1 and self.show_hidden) or (i == 2 and self.changed_only) or (i == 3 and self.full_paths)));
         context_menu.row(cr, .{ .x = row.x, .y = row.y, .w = row.w, .h = row.h }, .{
             .label = label,
