@@ -599,3 +599,65 @@ test "RediTerm Find retains release ownership after selection interruption" {
     try std.testing.expect(!app.find_primary_down);
     try std.testing.expect(!app.primary_copy_requested);
 }
+
+test "RediTerm delayed Find paste replaces selection exactly once" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha beta");
+    app.find_query.anchor = 0;
+    app.find_query.cursor = 5;
+    app.find_query.select_all = false;
+    requestPaste(&app);
+    app.paste_requested = false;
+    app.pasteText("gamma");
+    try std.testing.expectEqualStrings("gamma beta", app.find_query.text.items);
+    app.pasteText("duplicate");
+    try std.testing.expectEqualStrings("gamma beta", app.find_query.text.items);
+    try std.testing.expect(app.paste_tab == null);
+}
+
+test "RediTerm delayed Find paste cannot survive dismissal and reopen" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha");
+    requestPaste(&app);
+    app.paste_requested = false;
+    close(&app);
+    app.find_open = true;
+    app.pasteText("stale");
+    try std.testing.expectEqualStrings("alpha", app.find_query.text.items);
+    try std.testing.expect(!app.find_paste);
+    try std.testing.expect(app.paste_tab == null);
+}
+
+test "RediTerm delayed Find paste rejects changed revision or selection" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha");
+    requestPaste(&app);
+    app.paste_requested = false;
+    app.find_query.anchor = 0;
+    app.find_query.cursor = 2;
+    app.find_query.select_all = false;
+    app.pasteText("stale");
+    try std.testing.expectEqualStrings("alpha", app.find_query.text.items);
+    requestPaste(&app);
+    app.paste_requested = false;
+    try app.find_query.insert(gpa, "b");
+    app.pasteText("stale");
+    try std.testing.expectEqualStrings("bpha", app.find_query.text.items);
+}
+
+test "RediTerm canceled Find paste retains rejection routing" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha");
+    requestPaste(&app);
+    app.paste_requested = false;
+    interrupt(&app);
+    try std.testing.expect(app.find_paste);
+    try std.testing.expect(app.find_paste_owner == null);
+    app.pasteText("stale");
+    try std.testing.expectEqualStrings("alpha", app.find_query.text.items);
+    try std.testing.expect(app.paste_tab == null);
+}
