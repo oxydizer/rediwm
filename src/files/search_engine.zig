@@ -55,6 +55,8 @@ pub const Engine = struct {
     validation_pool: validation.Pool,
     pending_validations: std.ArrayListUnmanaged(validation.Task) = .empty,
     active_validations: std.ArrayListUnmanaged(ActiveValidation) = .empty,
+    retired_validations: [validation_capacity + max_pending_validations]validation.Result = undefined,
+    retired_validation_count: usize = 0,
     validation_inflight: usize = 0,
     validation_inflight_by_session: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     session_validation_work: std.AutoHashMapUnmanaged(u64, usize) = .empty,
@@ -110,6 +112,7 @@ pub const Engine = struct {
         self.pending_continuations.deinit(self.allocator);
         for (self.pending_validations.items) |*task| task.deinit(self.allocator);
         self.pending_validations.deinit(self.allocator);
+        for (self.retired_validations[0..self.retired_validation_count]) |*result| result.deinit();
         for (self.active_validations.items) |active| self.allocator.free(active.path);
         self.active_validations.deinit(self.allocator);
 
@@ -396,9 +399,12 @@ pub const Engine = struct {
         for (self.pending_validations.items) |task| {
             if (task.lease.id == session_id) pending_for_session += 1;
         }
+        for (self.retired_validations[0..self.retired_validation_count]) |result| {
+            if (result.lease.id == session_id) pending_for_session += 1;
+        }
         if (inflight + pending_for_session >= max_session_validation_inflight)
             return error.ValidationQueueFull;
-        if (self.validation_inflight + self.pending_validations.items.len >=
+        if (self.validation_inflight + self.pending_validations.items.len + self.retired_validation_count >=
             validation_capacity + max_pending_validations)
             return error.ValidationQueueFull;
 
@@ -533,6 +539,15 @@ pub const Engine = struct {
         const limit = @min(max_results, validation_capacity);
         var processed: usize = 0;
         while (processed < limit) {
+            if (self.retired_validation_count != 0) {
+                const retired = self.retired_validations[0];
+                self.retired_validation_count -= 1;
+                std.mem.copyForwards(validation.Result, self.retired_validations[0..self.retired_validation_count], self.retired_validations[1..][0..self.retired_validation_count]);
+                self.removeActiveValidation(retired.lease.id, retired.lease.generation, retired.path, retired.parent_revision, retired.target_revision, retired.expected, retired.expected_parent, retired.mutation_revision);
+                processed += 1;
+                callback(context, retired);
+                continue;
+            }
             var result = self.validation_pool.tryPopResult() orelse break;
             self.validation_inflight -= 1;
             self.removeActiveValidation(
@@ -580,22 +595,23 @@ pub const Engine = struct {
         return self.validation_pool.drainWake();
     }
 
+    pub fn hasPendingValidationRetirements(self: *const Engine) bool {
+        return self.retired_validation_count != 0;
+    }
+
+    fn retirePendingValidation(self: *Engine, index: usize, cancelled: bool) void {
+        const task = self.pending_validations.orderedRemove(index);
+        std.debug.assert(self.retired_validation_count < self.retired_validations.len);
+        self.retired_validations[self.retired_validation_count] = validation.retirePending(task, if (cancelled) .cancelled else .superseded);
+        self.retired_validation_count += 1;
+    }
+
     fn pumpValidations(self: *Engine) void {
         var index: usize = 0;
         while (index < self.pending_validations.items.len) {
             const task = self.pending_validations.items[index];
-            const path = task.path orelse {
-                var invalid = self.pending_validations.orderedRemove(index);
-                self.removeActiveValidation(invalid.lease.id, invalid.lease.generation, invalid.path orelse "", invalid.parent_revision, invalid.target_revision, invalid.expected, invalid.expected_parent, invalid.mutation_revision);
-                invalid.deinit(self.allocator);
-                continue;
-            };
-            const parent_path = task.parent_path orelse {
-                var invalid = self.pending_validations.orderedRemove(index);
-                self.removeActiveValidation(invalid.lease.id, invalid.lease.generation, path, invalid.parent_revision, invalid.target_revision, invalid.expected, invalid.expected_parent, invalid.mutation_revision);
-                invalid.deinit(self.allocator);
-                continue;
-            };
+            const path = task.path orelse unreachable;
+            const parent_path = task.parent_path orelse unreachable;
             if (!self.sessions.accepts(task.lease) or
                 !self.scheduler.acceptsRevision(
                     task.lease.id,
@@ -609,9 +625,7 @@ pub const Engine = struct {
                     task.target_revision.?,
                 )))
             {
-                var stale = self.pending_validations.orderedRemove(index);
-                self.removeActiveValidation(stale.lease.id, stale.lease.generation, stale.path orelse "", stale.parent_revision, stale.target_revision, stale.expected, stale.expected_parent, stale.mutation_revision);
-                stale.deinit(self.allocator);
+                self.retirePendingValidation(index, task.lease.isCancelled());
                 continue;
             }
             if (!self.validation_pool.trySubmit(task)) {
@@ -674,9 +688,7 @@ pub const Engine = struct {
         var index: usize = 0;
         while (index < self.pending_validations.items.len) {
             if (self.pending_validations.items[index].lease.id == session_id) {
-                var stale = self.pending_validations.orderedRemove(index);
-                self.removeActiveValidation(stale.lease.id, stale.lease.generation, stale.path orelse "", stale.parent_revision, stale.target_revision, stale.expected, stale.expected_parent, stale.mutation_revision);
-                stale.deinit(self.allocator);
+                self.retirePendingValidation(index, true);
             } else {
                 index += 1;
             }
@@ -714,9 +726,7 @@ pub const Engine = struct {
                 continue;
             };
             if (task.lease.id == session_id and pathWithin(root, path)) {
-                var stale = self.pending_validations.orderedRemove(index);
-                self.removeActiveValidation(stale.lease.id, stale.lease.generation, path, stale.parent_revision, stale.target_revision, stale.expected, stale.expected_parent, stale.mutation_revision);
-                stale.deinit(self.allocator);
+                self.retirePendingValidation(index, task.lease.isCancelled());
             } else {
                 index += 1;
             }
@@ -989,6 +999,7 @@ pub const Engine = struct {
             self.pending_continuations.items.len == 0 and
             self.pool.isIdle() and
             self.validation_inflight == 0 and
+            self.retired_validation_count == 0 and
             self.pending_validations.items.len == 0 and
             self.active_validations.items.len == 0 and
             self.validation_pool.isIdle();
