@@ -536,7 +536,11 @@ fn paintActiveField(self: *App, cr: *c.api.cairo_t, edit: *@import("../files/edi
         c.api.cairo_fill(cr);
     }
     shell_ui.setSource(cr, ui_theme.global.window_fg);
-    shell_ui.drawText(cr, txt, x, baseline, size, false);
+    if (txt.len == 0 and self.focus == .search) {
+        const fg = ui_theme.global.window_fg;
+        shell_ui.setSource(cr, .{ fg[0], fg[1], fg[2], fg[3] * 0.5 });
+        shell_ui.drawText(cr, tr("Find in document..."), x, baseline, size, false);
+    } else shell_ui.drawText(cr, txt, x, baseline, size, false);
     shell_ui.setSource(cr, palette.caretColor());
     c.api.cairo_rectangle(cr, x + pen, top, palette.caret_width, h);
     c.api.cairo_fill(cr);
@@ -576,7 +580,7 @@ pub fn renderSearchBar(self: *App, cr: *c.api.cairo_t) void {
     c.api.cairo_save(cr);
     c.api.cairo_rectangle(cr, search_bar.x + 10.0, search_bar.y, search_bar.w - 110.0, search_bar.h);
     c.api.cairo_clip(cr);
-    if (self.focus == .search and qtxt.len > 0) paintActiveField(self, cr, &self.search_editor, search_bar.y + 22.0) else
+    if (self.focus == .search) paintActiveField(self, cr, &self.search_editor, search_bar.y + 22.0) else
         shell_ui.drawText(cr, display_txt, search_bar.x + 10.0, search_bar.y + 22.0, shell_ui.textSize(), false);
     c.api.cairo_restore(cr);
 
