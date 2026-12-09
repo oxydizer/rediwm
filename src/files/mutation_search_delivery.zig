@@ -7,6 +7,8 @@ const Hub = @import("mutation_hub.zig").Hub;
 pub const Delivery = struct {
     hub: Hub = undefined,
     consumer: Hub.Consumer = undefined,
+    /// Hub epoch at registration; no observation may claim an earlier one.
+    registration_baseline: u64 = 0,
     /// Latest mutation end epoch retained by the consumer.
     revision: u64 = 0,
 
@@ -23,6 +25,16 @@ pub const Delivery = struct {
             .retain = retain,
         });
         self.consumer = registered.consumer;
+        self.registration_baseline = registered.baseline;
+    }
+
+    /// Publication gate for windows; valid while this delivery is alive.
+    pub fn gate(self: *Delivery) @import("search_publication.zig").Gate {
+        return .{
+            .hub = &self.hub,
+            .consumer = self.consumer,
+            .registration_baseline = self.registration_baseline,
+        };
     }
 
     fn retain(raw: *anyopaque, report: Hub.Report) bool {
