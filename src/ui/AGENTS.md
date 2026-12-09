@@ -123,6 +123,17 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   controls can glow without animated relief. Popup menu entries retain their
   menu highlight. Files toolbar relief follows distance and taskbar chips
   use their existing hover curve.
+* **Dialog footers** (`widgets/dialog_footer.zig`): every confirmation footer
+  declares its actions once by the host's own id and a semantic `Role`
+  (`primary`, `secondary`, `cancel`, `dismiss`; `destructive` is separate) and
+  takes its geometry from `Footer(Id).layout(actions, dialog_footer.preferred,
+  …)`. Paint, hit testing, `button_interaction.Control` slots (indexed by
+  `Slot.declared`), Tab order (`Layout.next`), damage and projection read those
+  slots; nothing dispatches by visual index. Enter is the declared default
+  (`enterAction`), Escape the cancel/dismiss role (`escapeAction`); neither
+  follows position. A press held across events is a `Press`, which refuses a
+  release after the order changed. Hosts that act on press hit test the order
+  they last painted. Plan: `docs/plans/dialog-button-order.md`.
 * **Pointer effects in Cairo app clients repaint only what they change.**
   `cairo.drawProximityGlow` returns before allocating a layer when the glow is
   off, unlit, or outside the context's clip, and sizes its layer to the visible

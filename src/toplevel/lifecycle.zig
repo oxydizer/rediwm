@@ -183,7 +183,10 @@ pub fn handleMapped(toplevel: *Toplevel) void {
         (if (autosave.workspace_restore) |*restore| restore.takesMapFocus(toplevel) else true)
     else
         true;
-    const want_focus = restore_focus and (if (inherited_placeholder != null) ph_had_focus else (toplevel.open_rules.focus orelse !mapsBehindGame(toplevel))) and @import("../workspaces.zig").visible(toplevel);
+    // Rules are asked again for focus only: a PiP window may be named after
+    // its first commit, when open-time rules were fixed.
+    const rule_focus = window_rules.mapFocus(toplevel.open_rules.focus, toplevel.server.config.window_rules, toplevel.currentIdentity());
+    const want_focus = restore_focus and (if (inherited_placeholder != null) ph_had_focus else (rule_focus orelse !mapsBehindGame(toplevel))) and @import("../workspaces.zig").visible(toplevel);
     if (want_focus) {
         toplevel.needs_attention = false;
         toplevel.server.world.toplevels.prepend(toplevel);
@@ -194,7 +197,9 @@ pub fn handleMapped(toplevel: *Toplevel) void {
         defer toplevel.server.undo.applying = undo_applying;
         toplevel.server.world.focus(toplevel);
     } else {
-        toplevel.needs_attention = true;
+        const stacking = @import("../window_stacking.zig");
+        // An Always on Top window in view is seen without asking for it.
+        toplevel.needs_attention = !(stacking.pinned(toplevel) and @import("../workspaces.zig").visible(toplevel));
         if (toplevel.server.world.toplevels.first()) |current_focused| {
             current_focused.link.insert(&toplevel.link);
             toplevel.frame_tree.node.placeBelow(&current_focused.frame_tree.node);
@@ -202,6 +207,8 @@ pub fn handleMapped(toplevel: *Toplevel) void {
         } else {
             toplevel.server.world.toplevels.prepend(toplevel);
         }
+        // Below the focused window, unless Always on Top: then above it.
+        stacking.reconcile(toplevel.server);
         toplevel.in_world = true;
         toplevel.server.world.workspaces.mapped(toplevel);
         toplevel.setActivated(false);
@@ -293,6 +300,7 @@ fn mapsBehindGame(toplevel: *Toplevel) bool {
 
 pub fn handleUnmapped(toplevel: *Toplevel) void {
     if (toplevel.closing) return;
+    @import("../taskbar/preview.zig").invalidateTarget(toplevel.server, null, toplevel.id);
     toplevel.finishZoomAnimation();
     toplevel.finishMoveAnimation();
     toplevel.server.switcher.cancel();
@@ -490,6 +498,8 @@ pub fn handleModalChanged(toplevel: *Toplevel) void {
 
 pub fn handleIdentityChanged(toplevel: *Toplevel) void {
     const prev_rules = toplevel.live_rules;
+    const stacking = @import("../window_stacking.zig");
+    const was_on_top = stacking.alwaysOnTop(toplevel);
     const new_id = toplevel.currentIdentity();
 
     if (toplevel.rules_resolved) {
@@ -513,6 +523,8 @@ pub fn handleIdentityChanged(toplevel: *Toplevel) void {
         if (toplevel.kde_decoration) |decoration| decoration.applyMode(false);
         toplevel.syncChrome(true, nowMs()) catch {};
     }
+    // A PiP window named after it mapped turns Always on Top here.
+    stacking.rulesChanged(toplevel, was_on_top);
 
     if (toplevel.in_world) if (toplevel.server.layout_autosave) |autosave| {
         autosave.mapped(toplevel);

@@ -269,6 +269,7 @@ pub const RowData = struct {
 /// They may rebuild widgets after resetting their host's dispatcher. Destruction
 /// of the host itself must be deferred until its input entry point returns.
 pub const ButtonData = struct {
+    disabled_foreground: ?[4]f32 = null,
     variant: @import("widgets/button.zig").Variant = .secondary,
     size: @import("widgets/button.zig").Size = .md,
     label: []const u8 = "",
@@ -309,6 +310,7 @@ pub const CheckboxData = struct {
 };
 
 pub const TextInputData = struct {
+    selection_mode: @import("text_selection.zig").Mode = .standard,
     owner: ?*anyopaque = null,
     id: usize = 0,
     /// Size, leading icon and trailing accessory (`widgets/field.zig`).

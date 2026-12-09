@@ -19,7 +19,9 @@ pub const Control = enum { query, next, toggle, close, replacement, replace, rep
 const order = [_]Control{ .query, .replacement, .next, .replace, .replace_all, .toggle, .close };
 
 pub fn openSearch(self: *App, replace: bool) void {
+    @import("app_paste.zig").invalidate(self);
     self.cancelDrag();
+    interruptSearchClicks(self);
     self.find_open = true;
     self.replace_open = replace;
     self.search_focus = .query;
@@ -222,7 +224,42 @@ fn replaceAll(self: *App) void {
     self.message(i18n.fmt(&buf, tr("Matches replaced: {count}"), .{ .count = count }) catch "");
 }
 
+pub fn interruptSearchClicks(self: *App) void {
+    self.query.interruptClicks();
+    self.replacement.interruptClicks();
+    self.search_dragging = false;
+}
+
+pub fn pressSearch(self: *App, control: Control) void {
+    if (control != .query and control != .replacement) {
+        interruptSearchClicks(self);
+        searchActivate(self, control);
+        return;
+    }
+    if (self.search_focus != control) interruptSearchClicks(self);
+    searchActivate(self, control);
+    const edit = self.searchEditor() orelse return;
+    const box = textBox(self.editorLayout(), control);
+    const adapter = @import("../files/editor_field.zig");
+    const area: @import("../files/header.zig").Rect = .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h };
+    const count = edit.clickCount(@import("ui").key_repeat.nowMs(), self.px, self.py, self.shift);
+    self.search_dragging = adapter.press(edit, area, ui.textSize(), @floatFromInt(@max(self.scale, 1)), self.px, .standard, count, self.shift);
+}
+
+pub fn dragSearch(self: *App) void {
+    const edit = self.searchEditor() orelse {
+        self.search_dragging = false;
+        return;
+    };
+    const box = textBox(self.editorLayout(), self.search_focus);
+    edit.dragMotion(self.px, self.py);
+    @import("../files/editor_field.zig").placeCaret(edit, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, ui.textSize(), @floatFromInt(@max(self.scale, 1)), self.px, true, true);
+    self.caret_snap = true;
+    self.dirty = true;
+}
+
 pub fn searchActivate(self: *App, control: Control) void {
+    @import("app_paste.zig").invalidate(self);
     if ((control == .replace or control == .replace_all) and (self.query.text.items.len == 0 or self.document().locked)) return;
     switch (control) {
         .query, .replacement => self.search_focus = control,
@@ -264,7 +301,7 @@ pub fn searchKey(self: *App, sym: u32, utf8: []const u8) void {
         });
     } else if (self.searchEditor()) |editor| {
         if (self.ctrl and (sym == c.XKB_KEY_v or sym == c.XKB_KEY_V)) {
-            self.paste_requested = true;
+            @import("app_paste.zig").request(self);
         } else if (self.ctrl and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C or sym == c.XKB_KEY_x or sym == c.XKB_KEY_X)) {
             const sel = editor.selection();
             if (sel[0] == sel[1]) return;

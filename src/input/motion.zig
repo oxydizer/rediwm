@@ -415,6 +415,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             return;
         }
     }
+    if (input.pointer_constraints.holdsFocus()) return;
     const hit = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
     input.server.world.panorama.pointerHover(switch (hit) {
         .none, .surface, .chrome, .control_center, .xwayland_unmanaged => true,
@@ -454,7 +455,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             input.setDefaultCursor();
             input.seat.pointerClearFocus();
             // After the taskbar's leave: the preview keeps itself open.
-            preview.pointerOver();
+            if (input.server.taskbar_preview == preview) preview.pointerOver();
         },
         .mini_map => {
             input.hovered_resize_edges = null;

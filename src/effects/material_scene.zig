@@ -13,6 +13,7 @@ const std = @import("std");
 const wlr = @import("wlroots");
 const ui = @import("ui");
 const sn = @import("../node.zig");
+const projection = @import("../projection.zig");
 const Server = @import("../Server.zig");
 const Output = @import("../Output.zig");
 const gpa = @import("../main.zig").gpa;
@@ -34,6 +35,11 @@ pub fn current(server: *const Server) ?popup_material.Look {
     return popup_material.resolve(server.config.compositor, available(server), laser_scene.Hub.motionAllowed(server));
 }
 
+pub fn frosted(server: *const Server) ?popup_material.Look {
+    if (!available(server)) return null;
+    return popup_material.look(.{ .enabled = true, .preset = .frosted, .intensity = 1, .animated = false }, false);
+}
+
 /// How the surface behind which a material draws is shown.
 pub const Surface = struct {
     /// Its settled box: corners shrink with it while it grows.
@@ -41,9 +47,10 @@ pub const Surface = struct {
     /// Its corner radius, logical px, when settled.
     radius: f32,
     /// A scan-in reveal shows the corners unscaled.
-    full_corners: bool = false,
+    reveal: ?wlr.Box = null,
     /// The theme fill it replaces, straight RGB(A).
     fill: [4]f32,
+    forced_frosted: bool = false,
 };
 
 pub const Material = struct {
@@ -70,7 +77,7 @@ pub const Material = struct {
             server.laser.materials.append(gpa, self) catch {};
             self.listed = true;
         }
-        self.look = current(server);
+        self.look = if (surface.forced_frosted) frosted(server) else current(server);
         const look = self.look orelse return self.hide();
         const w: f32 = @floatFromInt(node.dst_width);
         const h: f32 = @floatFromInt(node.dst_height);
@@ -78,7 +85,7 @@ pub const Material = struct {
         const rect: laser.Rect = .{ .x = @floatFromInt(node.node.x), .y = @floatFromInt(node.node.y), .w = w, .h = h };
         const final_w: f32 = @floatFromInt(surface.final.width);
         const final_h: f32 = @floatFromInt(surface.final.height);
-        const shrink = if (surface.full_corners or final_w <= 0 or final_h <= 0) 1 else std.math.clamp(@min(w / final_w, h / final_h), 0, 1);
+        const shrink = if (surface.reveal != null or final_w <= 0 or final_h <= 0) 1 else std.math.clamp(@min(w / final_w, h / final_h), 0, 1);
         const accent = ui.theme.shellPalette().accent;
         const drawn: Drawn = .{
             .rect = rect,
@@ -91,6 +98,7 @@ pub const Material = struct {
             .opacity = node.opacity,
         };
         if (self.node) |existing| if (self.drawn) |last| if (std.meta.eql(last, drawn)) {
+            if (!applyReveal(existing, node, surface.reveal)) return self.hide();
             existing.node.placeBelow(&node.node);
             return;
         };
@@ -102,6 +110,7 @@ pub const Material = struct {
             break :created created;
         };
         mesh_scene.present(mesh, &g);
+        if (!applyReveal(mesh, node, surface.reveal)) return self.hide();
         // Right below the controls: above the beam the projector placed
         // there this frame, and above the glass, so drifting smoke never
         // re-blurs the backdrop.
@@ -111,9 +120,19 @@ pub const Material = struct {
 
     /// Follow `node` with the surface of the last sync (a retired popup
     /// running back into its trigger).
-    pub fn follow(self: *Material, node: *sn.Buffer) void {
+    fn applyReveal(mesh: *sn.Buffer, node: *sn.Buffer, reveal: ?wlr.Box) bool {
+        const clip: ?wlr.Box = if (reveal) |r| .{
+            .x = node.node.x + r.x - mesh.node.x,
+            .y = node.node.y + r.y - mesh.node.y,
+            .width = r.width, .height = r.height,
+        } else null;
+        return projection.setRevealClip(&mesh.node, clip);
+    }
+
+    pub fn follow(self: *Material, node: *sn.Buffer, reveal: ?wlr.Box) void {
         const output = self.output orelse return;
-        const surface = self.surface orelse return;
+        var surface = self.surface orelse return;
+        surface.reveal = reveal;
         self.sync(output, node, surface);
     }
 

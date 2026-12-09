@@ -142,6 +142,8 @@ struct leaf {
   struct rediwm_shadow shadow;
   // The box present() last showed the leaf in, for its damage events.
   struct rediwm_snap shown;
+  bool shown_has_reveal;
+  struct rediwm_edges shown_reveal;
   struct rediwm_content shown_content;
   bool has_shown;
   uint64_t shown_home;
@@ -193,6 +195,8 @@ struct tree_props {
   bool has_zoom, has_scale, has_clip, unclipped, has_shadow, inert, has_dim;
   uint64_t home_output;
   struct wlr_box viewport;
+  bool has_reveal;
+  struct wlr_box reveal;
   struct rediwm_xform view;
   unsigned pane;
   double zoom, scale;

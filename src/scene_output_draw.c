@@ -272,6 +272,20 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
         const struct wlr_box bounds = device_box(e->item.viewport, v);
         pixman_region32_intersect_rect(&clip, &clip, bounds.x, bounds.y, bounds.width, bounds.height);
     }
+    // Apply after device_region: its conservative expansion must not expose
+    // concealed pixels. Both ordinary drawing and backdrop capture use this
+    // scissor, while dst and the source rectangle retain their full geometry.
+    if (e->item.has_reveal) {
+        const struct rediwm_snap reveal = rediwm_edges_snap(e->item.reveal);
+        if (reveal.width <= 0 || reveal.height <= 0) {
+            pixman_region32_clear(&clip);
+        } else {
+            const struct wlr_box bounds = device_box(
+                (struct wlr_box){reveal.x, reveal.y, reveal.width, reveal.height}, v);
+            pixman_region32_intersect_rect(&clip, &clip,
+                bounds.x, bounds.y, bounds.width, bounds.height);
+        }
+    }
     pixman_region32_intersect(&clip, &clip, damage);
     bool ok = true;
     if (e->item.kind == REDIWM_ITEM_EFFECT) {

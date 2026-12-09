@@ -136,6 +136,8 @@ pub fn processButton(
         return;
     }
     if (state == .pressed and @import("../volume_popup.zig").routeButton(input, button, state)) return;
+    if (state == .pressed and input.hovered_taskbar != null)
+        @import("../taskbar/preview.zig").closeAll(input.server);
     if (input.window_menu.node != null) {
         if (state == .pressed) {
             input.tray_buttons |= screenshot_bit;
@@ -579,12 +581,12 @@ pub fn processClientButton(
                 const edges = resize.selectEdgesFromQuadrant(local.x, local.y, 0, 0, toplevel.chrome_width, toplevel.chrome_height);
                 input.startResize(toplevel, edges.toWlr(), device, button);
             } else if (button == btn_left) {
-                control_center.pointerButtonDown(res.cc, res.sx, res.sy);
+                control_center.pointerButtonDown(res.cc, res.sx, res.sy, @import("targets.zig").isShiftHeld(input));
             }
             return;
         },
         .start_menu => |res| {
-            res.menu.pointerButtonDown(res.sx, res.sy);
+            res.menu.pointerButtonDown(res.sx, res.sy, @import("targets.zig").isShiftHeld(input));
             if (button == btn_left) if (res.menu.pressedApp()) |app| input.dock_drag.arm(input, app.id, app.icon, res.menu.wlr_output.scale);
             return;
         },

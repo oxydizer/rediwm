@@ -33,6 +33,7 @@ pub fn viewHeight(self: *App) f64 {
 }
 
 pub fn cancelDrag(self: *App) void {
+    self.search_dragging = false;
     self.dragging = false;
     self.drag_word = null;
     self.old_dragging = false;

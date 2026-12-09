@@ -111,6 +111,8 @@ pub const FocusZoom = enum { keep, boost, camera };
 /// one wider than the screen, or always centre it.
 pub const ScrollCenter = enum { never, on_overflow, always };
 pub const SwitcherStyle = enum { linear, circular, cover_flow };
+/// Where a dialog's primary action sits (`ui/widgets/dialog_footer.zig`).
+pub const DialogButtonOrder = @import("ui").widgets.dialog_footer.Order;
 
 /// Taskbar window preview size (`effects/laser.zig` `presetSpec`).
 pub const PreviewSize = enum { compact, balanced, detailed, quarter_max };

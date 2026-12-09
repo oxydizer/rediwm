@@ -42,6 +42,8 @@ const c = @import("c_gfx");
 const linux = std.os.linux;
 
 test {
+    _ = @import("files/editor.zig");
+    _ = @import("files/editor_field.zig");
     _ = @import("files/thumb_decode.zig");
     _ = @import("files/search_scope.zig");
     _ = @import("files/search_sessions.zig");

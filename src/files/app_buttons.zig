@@ -9,6 +9,31 @@ const nowMs = @import("app_draw.zig").nowMs;
 const openFolderTab = @import("app_pointer.zig").openFolderTab;
 
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
+    if (!pressed and button == 0x110) self.text_dragging = false;
+    // Preserve a chooser click run only for another press in its live field.
+    if (pressed) {
+        const same_filename = button == 0x110 and self.dialog == null and self.menu == null and
+            self.chooser != null and self.chooser.?.mode != .folder and self.focus == .filename and
+            self.chooserRect(0).contains(self.mouse_x, self.mouse_y);
+        if (!same_filename) self.filename.interruptClicks();
+        const same_header = button == 0x110 and self.dialog == null and self.menu == null and
+            self.chooser == null and header.field(self.w).contains(self.mouse_x, self.mouse_y);
+        if (!same_header or self.focus != .search) self.search.interruptClicks();
+        if (!same_header or self.focus != .location_bar) self.location.interruptClicks();
+        if (self.dialog) |*dlg| {
+            const same_dialog_field = button == 0x110 and self.menu == null and
+                self.activeEditor() == &dlg.edit and
+                @import("app_paint.zig").editorRect(self).contains(self.mouse_x, self.mouse_y);
+            if (!same_dialog_field) dlg.edit.interruptClicks();
+            if (dlg.applications) |*picker| {
+                const same_search_field = button == 0x110 and self.menu == null and
+                    self.activeEditor() == &picker.search_edit and
+                    picker.searchRect(self.w, self.h).contains(self.mouse_x, self.mouse_y);
+                if (!same_search_field) picker.search_edit.interruptClicks();
+            }
+        }
+        self.text_dragging = false;
+    }
     if (@import("app_audio_playlist.zig").button(self, button, pressed)) return;
     if (button == 0x110 and !pressed and @import("app_audio_bar.zig").release(self)) return;
     if (self.terminalButton(button, pressed)) return;
@@ -187,8 +212,7 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
         if (picker.searchRect(self.w, self.h).contains(x, y)) {
             if (picker.focus != .search) picker.search_edit.scroll = 0;
             picker.focus = .search;
-            self.placeCaret(x, self.shift);
-            self.text_dragging = true;
+            @import("app_paint.zig").pressDialogEditor(self, x, y);
             self.invalidate();
         } else self.openWithAction(picker.click(self.w, self.h, x, y));
         return;
@@ -215,8 +239,7 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
         } else if (card.cancel.contains(x, y)) {
             self.closeDialog();
         } else if (card.field.contains(x, y)) {
-            self.placeCaret(x, self.shift);
-            self.text_dragging = true;
+            @import("app_paint.zig").pressDialogEditor(self, x, y);
             self.invalidate();
         } else if (!card.panel.contains(x, y)) {
             self.closeDialog();
@@ -233,19 +256,8 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
         self.toggleApplyAll();
         return;
     }
-    if (footer.hit(x, y)) |index| {
-        switch (dlg.kind) {
-            .quit_jobs => {
-                const choices = [_]@import("app_quit.zig").Choice{ .keep, .stop, .cancel };
-                @import("app_quit.zig").choose(self, choices[index]);
-            },
-            .conflict => {
-                const Action = @import("app_dialogs.zig").ConflictAction;
-                const actions: []const Action = if (footer.count == 4) &.{ .skip, .merge, .rename, .cancel } else &.{ .skip, .rename, .cancel };
-                self.resolveConflictDialog(actions[index]);
-            },
-            else => if (index == 0) self.confirmDialog() else self.closeDialog(),
-        }
+    if (footer.hit(x, y)) |action| {
+        @import("app_dialog_buttons.zig").activate(self, action);
         return;
     }
 
@@ -254,9 +266,8 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
         return;
     }
 
-    if (self.activeEditor() != null and x >= dx + 16 and x < dx + dw - 16 and y >= dy + 42 and y < dy + 72) {
-        self.placeCaret(x, self.shift);
-        self.text_dragging = true;
+    if (self.activeEditor() != null and self.editorRect().contains(x, y)) {
+        @import("app_paint.zig").pressDialogEditor(self, x, y);
         self.invalidate();
     }
     // Click outside dialog box closes
@@ -312,9 +323,13 @@ fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
                 return true;
             }
         }
-        self.focus = if (self.search_visible) .search else .location_bar;
-        self.placeCaret(x, self.shift);
-        self.text_dragging = true;
+        const next_focus: @TypeOf(self.focus) = if (self.search_visible) .search else .location_bar;
+        if (self.focus != next_focus) {
+            self.search.interruptClicks();
+            self.location.interruptClicks();
+        }
+        self.focus = next_focus;
+        @import("app_paint.zig").pressDialogEditor(self, x, y);
         self.invalidate();
         return true;
     }

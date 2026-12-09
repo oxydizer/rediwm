@@ -101,6 +101,16 @@ pub fn sync(self: *Self) void {
     }
 }
 
+/// Whether an active lock keeps pointer focus on its surface. A locked
+/// pointer gets no motion, so only refreshes (`processCursorMotion(0)`) hit
+/// test again; one after a window was raised under the hidden cursor (an
+/// Always on Top picture-in-picture over a game) must not take the pointer
+/// from the game and release its lock. Confinement follows real motion.
+pub fn holdsFocus(self: *const Self) bool {
+    const constraint = self.active orelse return false;
+    return constraint.type == .locked;
+}
+
 fn candidate(self: *Self) ?*wlr.PointerConstraintV1 {
     const input = self.input;
     if (!input.motionReachesClient()) return null;

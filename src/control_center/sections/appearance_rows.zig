@@ -43,6 +43,7 @@ const segmented_width = appearance.segmented_width;
 /// Three styles, the longest "Cover flow", need more than the usual control's
 /// third of 180 px each, in English and the translations alike.
 const switcher_style_width: f32 = 300;
+const dialog_button_order_width: f32 = 260;
 const font_values = appearance.font_values;
 const font_labels = appearance.font_labels;
 const radius_labels = appearance.radius_labels;
@@ -234,6 +235,24 @@ pub fn buildBehaviorRows(out: *Section, pal: theme.Theme) Widget {
             .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Linear"), i18n.msg("Circular"), i18n.msg("Cover flow") }), .selected = @backingInt(out.cc.server.config.compositor.switcher_style), .owner = out, .on_change = &appearance_chrome.onSwitcherStyleChanged } },
             .width = .{ .fixed = switcher_style_width },
         },
+    };
+
+    // A visual example rather than "leading"/"trailing": the two orders
+    // spelled with the dialog buttons' own translated labels.
+    for ([2][2][]const u8{ .{ i18n.tr("Cancel"), i18n.tr("OK") }, .{ i18n.tr("OK"), i18n.tr("Cancel") } }, &out.dialog_button_order_labels, &out.dialog_button_order_label_buf) |pair, *label, *buf| {
+        label.* = i18n.fmt(buf, i18n.tr("{first}, {second}"), .{ .first = pair[0], .second = pair[1] }) catch pair[0];
+    }
+    out.dialog_button_order_children = .{
+        labelWidget(i18n.tr("Dialog buttons")),
+        .{
+            .name = "dialog_button_order",
+            .kind = .{ .segmented = .{ .labels = &out.dialog_button_order_labels, .selected = @backingInt(out.cc.server.config.compositor.dialog_button_order), .owner = out, .on_change = &appearance_chrome.onDialogButtonOrderChanged } },
+            .width = .{ .fixed = dialog_button_order_width },
+        },
+    };
+    out.dialog_button_order_group = .{
+        panel.settingRow(&out.dialog_button_order_children),
+        .{ .kind = .{ .text = .{ .content = i18n.tr("Qt apps that RediWM colors and some GTK 3 dialogs follow this too. GTK 4 apps always show Cancel, OK."), .font_size = theme.global.settings_description_size, .color = pal.dim } } },
     };
 
     out.drag_feedback_children = .{

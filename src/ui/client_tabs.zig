@@ -4,7 +4,9 @@
 //! once the wl_surface exists, `publish` whenever the tabs change, and
 //! `deinit` on shutdown. The strip only exists under server-side decorations,
 //! so an app keeps drawing its own tabs when `available()` is false or the
-//! titlebar is its own.
+//! titlebar is its own. From version 5 the strip also reports the window's
+//! Always on Top state (`always_on_top`) for the app's menu to show, and
+//! `setAlwaysOnTop` asks to change it; the compositor owns the state.
 const std = @import("std");
 const wl = @import("wayland").client.wl;
 const rediwm = @import("wayland").client.rediwm;
@@ -106,10 +108,13 @@ handler: ?Handler = null,
 last: ?u64 = null,
 /// Whether Ctrl+Tab and Ctrl+Shift+Tab are reserved for this window.
 cycle_reserved: bool = false,
+/// The window's Always on Top state as the compositor last reported it; null
+/// until it does (older compositors never do), when the app shows no row.
+always_on_top: ?bool = null,
 
 pub fn bind(self: *Self, registry: *wl.Registry, name: u32, interface: []const u8, version: u32) void {
     if (std.mem.eql(u8, interface, "rediwm_titlebar_tabs_manager_v1") and self.manager == null) {
-        self.manager = registry.bind(name, rediwm.TitlebarTabsManagerV1, @min(version, 4)) catch null;
+        self.manager = registry.bind(name, rediwm.TitlebarTabsManagerV1, @min(version, 5)) catch null;
     }
 }
 
@@ -131,6 +136,15 @@ pub fn attach(self: *Self, surface: *wl.Surface, handler: Handler) void {
     self.cycle_reserved = false;
     if (handler.cycle_shortcut) self.reserveCycleShortcut(true);
     self.last = null;
+    self.always_on_top = null;
+}
+
+/// Asks the compositor to keep the window above others, or to stop. The
+/// state shown changes when the compositor answers (`always_on_top`).
+pub fn setAlwaysOnTop(self: *Self, enabled: bool) void {
+    const strip = self.strip orelse return;
+    if (strip.getVersion() < 5) return;
+    strip.setAlwaysOnTop(@intFromBool(enabled));
 }
 
 /// Reserves Ctrl+Tab and Ctrl+Shift+Tab for this window, or gives them back
@@ -178,6 +192,10 @@ pub fn deinit(self: *Self) void {
 }
 
 fn event(_: *rediwm.TitlebarTabsV1, ev: rediwm.TitlebarTabsV1.Event, self: *Self) void {
+    if (ev == .always_on_top) {
+        self.always_on_top = ev.always_on_top.enabled != 0;
+        return;
+    }
     const h = self.handler orelse return;
     switch (ev) {
         .select => |action| h.select(h.ctx, action.id),
@@ -187,6 +205,7 @@ fn event(_: *rediwm.TitlebarTabsV1, ev: rediwm.TitlebarTabsV1.Event, self: *Self
         .leading_activated => |action| h.leading(h.ctx, action.x, action.y, action.width, action.height),
         .tear_off => |action| if (h.tear_off) |callback| callback(h.ctx, action.id, action.x, action.y),
         .drop_on => |action| if (h.drop_on) |callback| callback(h.ctx, action.id, action.target, action.index),
+        .always_on_top => {},
     }
 }
 

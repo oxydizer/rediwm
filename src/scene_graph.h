@@ -428,6 +428,9 @@ struct rediwm_item {
   // The composed scale of the leaf's transform; also the blur and filter scale.
   double scale;
   struct rediwm_edges edges;
+  // Independent layout-space reveal bounds; empty is distinct from absent.
+  bool has_reveal;
+  struct rediwm_edges reveal;
   struct rediwm_content content;
   // The shape clipping this item with the rest of its tree, or NULL. Owned by the
   // leaf the item belongs to: valid for the callback, until the next resolve.

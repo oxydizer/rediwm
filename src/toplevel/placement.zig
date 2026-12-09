@@ -156,6 +156,7 @@ pub fn resolveInitialRules(toplevel: *Toplevel) void {
     toplevel.open_rules = window_rules.OpenRules.fromResolved(resolved);
     toplevel.live_rules = window_rules.LiveRules.fromResolved(resolved);
     toplevel.matched_rules = resolved.matched_rules;
+    @import("../window_stacking.zig").publish(toplevel);
 }
 
 pub fn pickInitialPlacement(

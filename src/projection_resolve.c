@@ -194,6 +194,8 @@ static void resolve_leaf(struct rediwm_projection *p, struct group *g, struct re
   } else if (item->clip) {
     item->clip = NULL;
   }
+  const struct tree_props *target_reveal = NULL;
+  int reveal_dx = 0, reveal_dy = 0;
   if (node->type == REDIWM_NODE_RECT) {
     struct rediwm_rect *r = rediwm_rect_from_node(node);
     item->kind = REDIWM_ITEM_RECT;
@@ -215,6 +217,12 @@ static void resolve_leaf(struct rediwm_projection *p, struct group *g, struct re
       if (own && rediwm_glass_effect_info(node, &info)) {
         effect_geometry(own, &info, &ex, &ey, &item->width, &item->height, &item->enabled);
         item->blur_region = info.region;
+        target_reveal = info.target->node.props;
+        if (info.region) {
+          const pixman_box32_t *bounds = pixman_region32_extents(&info.region->local);
+          reveal_dx = -bounds->x1;
+          reveal_dy = -bounds->y1;
+        }
         if (info.region) {
           opacity = w->surface_opacity * info.target->opacity * info.target->alpha_multiplier;
           resolve_effect_region(info.region, rediwm_xform_rect(w->t, x + ex, y + ey, item->width, item->height), w->t.scale);
@@ -254,6 +262,28 @@ static void resolve_leaf(struct rediwm_projection *p, struct group *g, struct re
     item->shadow = NULL;
   }
   item->edges = rediwm_xform_rect(w->t, x, y, item->width, item->height);
+  const struct tree_props *props = node->props;
+  item->has_reveal = props && props->has_reveal;
+  if (item->has_reveal) {
+    const struct wlr_box *box = &props->reveal;
+    item->reveal = rediwm_xform_rect(w->t, x + box->x, y + box->y, box->width, box->height);
+  }
+  // Glass must not compensate for foreground pixels that are concealed.
+  // Keep the full effect geometry and intersect only its reveal.
+  if (target_reveal && target_reveal->has_reveal) {
+    const struct wlr_box *b = &target_reveal->reveal;
+    const struct rediwm_edges cut = rediwm_xform_rect(w->t,
+        x + reveal_dx + b->x, y + reveal_dy + b->y, b->width, b->height);
+    if (item->has_reveal) {
+      item->reveal.x1 = fmax(item->reveal.x1, cut.x1);
+      item->reveal.y1 = fmax(item->reveal.y1, cut.y1);
+      item->reveal.x2 = fmin(item->reveal.x2, cut.x2);
+      item->reveal.y2 = fmin(item->reveal.y2, cut.y2);
+    } else {
+      item->has_reveal = true;
+      item->reveal = cut;
+    }
+  }
 }
 static void resolve_own(struct rediwm_projection *p, struct group *g, struct rediwm_node *node,
                         const struct walk *parent) {

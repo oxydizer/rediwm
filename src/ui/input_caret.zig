@@ -80,6 +80,7 @@ pub const Caret = struct {
     field: ?FieldMetrics = null,
 
     pub const FieldMetrics = struct {
+        owner: ?*const anyopaque = null,
         /// Absolute x of the text's origin, before scrolling.
         text_x: f32,
         font_size: f32,
@@ -92,6 +93,12 @@ pub const Caret = struct {
         const field = self.field orelse return null;
         const pen = pointer_x - field.text_x + self.scroll;
         return text_mod.offsetAtX(value, .manrope, field.font_size, field.scale, pen) catch null;
+    }
+
+    pub fn characterAt(self: Caret, value: []const u8, pointer_x: f32) ?usize {
+        const field = self.field orelse return null;
+        const pen = pointer_x - field.text_x + self.scroll;
+        return text_mod.characterAtX(value, .manrope, field.font_size, field.scale, pen) catch null;
     }
 
     /// Restarts blinking for navigation or deletion.

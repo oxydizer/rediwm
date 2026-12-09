@@ -536,21 +536,19 @@ pub const Dispatcher = struct {
     type_select: TypeSelect = .{},
     /// Text input the pointer is currently sweeping a selection across.
     text_drag: ?*Widget = null,
-    /// Multi-click run: a second press close enough in time and space to the
-    /// last selects a word, a third the whole value.
-    click_count: u8 = 0,
-    last_click_ms: i64 = 0,
-    last_click_x: f32 = 0,
-    last_click_y: f32 = 0,
+    /// Click history belongs to the currently focused field in this tree.
+    text_clicks: @import("text_selection.zig").ClickRun = .{},
 
     /// Drop every pointer into a widget tree. Safe after that tree has
     /// been freed — unlike `pointerMotion`, this does not dereference.
     pub fn reset(self: *Dispatcher) void {
+        self.caret.field = null;
         self.* = .{ .caret = self.caret, .type_select = self.type_select };
     }
 
     pub fn bindTree(self: *Dispatcher, root: *Widget) void {
         if (self.tree == root) return;
+        if (self.tree != null) self.caret.field = null;
         self.* = .{ .tree = root, .caret = self.caret, .type_select = self.type_select };
     }
 
@@ -560,6 +558,8 @@ pub const Dispatcher = struct {
     /// `root`'s to clear.
     pub fn pointerLeave(self: *Dispatcher, root: *Widget) void {
         if (self.tree != root) return;
+        self.text_clicks.reset();
+        self.text_drag = null;
         _ = self.surface.pointerLeave();
         clearInteractiveProximity(root);
         if (self.thumb_hover) |prev| setThumbHover(prev, false);
@@ -599,6 +599,8 @@ pub const Dispatcher = struct {
 
     pub fn setFocused(self: *Dispatcher, next: ?*Widget) void {
         if (self.focused == next) return;
+        self.text_clicks.reset();
+        self.text_drag = null;
         if (self.focused) |old| {
             if (old.kind == .select) select_widget.close(old);
             old.markPaintDirty();
@@ -610,6 +612,7 @@ pub const Dispatcher = struct {
 
     pub const pointerMotion = input_pointer.pointerMotion;
     pub const pointerButtonDown = input_pointer.pointerButtonDown;
+    pub const pointerButtonDownWithMods = input_pointer.pointerButtonDownWithMods;
     pub const pressInText = input_pointer.pressInText;
     pub const pointerButtonUp = input_pointer.pointerButtonUp;
     pub const scrollWheel = input_pointer.scrollWheel;

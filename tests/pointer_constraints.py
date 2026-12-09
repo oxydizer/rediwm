@@ -33,7 +33,8 @@ def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-pointer-constraints-") as directory:
         tmp = Path(directory)
         compile_client(tmp)
-        compositor, log = start_compositor(tmp, '[compositor]\nxwayland = false\n[keybinds]\n"F9" = "set_depth 2"\n"F8" = "set_depth 0"\n')
+        compositor, log = start_compositor(tmp, '[compositor]\nxwayland = false\n[keybinds]\n"F9" = "set_depth 2"\n"F8" = "set_depth 0"\n'
+                                          '[[window_rules]]\napp_id = "rediwm.pip"\nalways_on_top = true\nfocus = false\n')
         clients = []
         sock = reader = None
         try:
@@ -217,11 +218,55 @@ def run():
             action('wait_for_frame', {})
             print("PASS: confinement clamps motion to its region at 100% and 70% window zoom")
 
+            # An Always on Top window (a picture-in-picture) opening and moving
+            # under the hidden, locked cursor must not take the pointer, the
+            # keyboard or the lock; a pointer refresh (window zoom settling)
+            # must not either. The usual escapes keep working.
+            def input_state(): return req({'version': 1, 'command': 'get_input_state'})["InputState"]
+            ox, oy = origin()
+            move(ox + 20, oy + 20)
+            locked, unlocked = game.count("locked\n"), game.count("unlocked\n")
+            game.send("lock persistent")
+            game.expect_count("locked\n", locked + 1)
+            held = cursor()
+            game_id = window("rediwm.game")["id"]
+            pip = Peer("rediwm.pip")
+            pip_id = window("rediwm.pip")["id"]
+            assert window("rediwm.pip").get("is_always_on_top") is True, window("rediwm.pip")
+            action('move_window_to', {"id": pip_id, "x": round(held[0]) - 40, "y": round(held[1]) - 40})
+            time.sleep(.6)
+            action('wait_for_frame', {})
+            hit = req({"version": 1, "command": 'hit_test', "params": {"x": round(held[0]), "y": round(held[1])}})["HitTest"]
+            assert hit.get("window_id") == pip_id, ("the PiP is not on top under the cursor", hit)
+            action('set_window_zoom', {"id": pip_id, "percent": 85})  # settles with a pointer refresh
+            time.sleep(.6)
+            action('wait_for_frame', {})
+            state = input_state()
+            assert state["keyboard_focused_window_id"] == game_id, state
+            assert state["pointer_focused_window_id"] == game_id, state
+            game.send("sync")
+            assert game.count("unlocked\n") == unlocked, "the PiP released the game's lock"
+            nudge(9, 4)
+            game.expect_count("relative 9.000 4.000 9.000 4.000\n", 1)
+            assert cursor() == held, (cursor(), held)
+            # Shell escape still frees the cursor; the client can still unlock.
+            action('open_start_menu')
+            nudge(3, 3)
+            game.expect_count("unlocked\n", unlocked + 1)
+            action('close_panel', {"panel": "start_menu"})
+            time.sleep(.6)
+            game.send("unlock")
+            pip.process.terminate(); pip.process.wait(timeout=5)
+            wait_for(lambda: window("rediwm.pip") is None, "PiP window did not go away")
+            focus("rediwm.game")
+            print("PASS: an Always on Top window under a locked cursor keeps focus, lock and relative motion with the game")
+
             # A client dying while locked must release the cursor.
             ox, oy = origin()
             move(ox + 20, oy + 20)
+            locked = game.count("locked\n")
             game.send("lock persistent")
-            game.expect_count("locked\n", 5)
+            game.expect_count("locked\n", locked + 1)
             game.process.kill(); game.process.wait(timeout=5)
             wait_for(lambda: window("rediwm.game") is None, "game window did not go away")
             before = cursor()

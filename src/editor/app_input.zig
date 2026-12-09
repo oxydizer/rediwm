@@ -11,7 +11,6 @@ const a = std.heap.c_allocator;
 const app_mod = @import("app.zig");
 const App = app_mod.App;
 const status_h = app_mod.status_h;
-const labels = app_mod.labels;
 const recent = @import("app_recent.zig");
 
 /// The byte offset nearest a point given relative to the text origin.
@@ -51,6 +50,11 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         }
         return;
     }
+    if (self.search_dragging) {
+        @import("app_paste.zig").invalidate(self);
+        @import("app_search.zig").dragSearch(self);
+        return;
+    }
     if (self.old_dragging) {
         if (y < self.viewTop()) self.port().scrollBy(-18) else if (y > self.viewTop() + self.viewHeight()) self.port().scrollBy(18);
         @import("compare_view.zig").dragOld(self, x, y);
@@ -78,25 +82,34 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
 }
 
 pub fn handleButton(self: *App, code: u32, pressed: bool) void {
-    if (code != 0x110) return;
+    if (pressed) @import("app_paste.zig").invalidate(self);
+    if (code != 0x110) {
+        if (pressed) @import("app_search.zig").interruptSearchClicks(self);
+        return;
+    }
     if (pressed) self.caret_activity +%= 1;
     if (!pressed) {
         self.cancelDrag();
         return;
     }
+    const search_control = if (self.find_open and !self.menu_open and self.close_tab == null) self.searchHit(self.px, self.py) else null;
+    if (search_control == null or search_control.? != self.search_focus) @import("app_search.zig").interruptSearchClicks(self);
+    self.cancelDrag();
     const last_click = self.last_text_click;
     self.last_text_click = null;
     self.caret_snap = true;
     if (self.close_tab != null) {
-        const x = (@as(f64, @floatFromInt(self.w)) - 420) / 2;
-        const y = (@as(f64, @floatFromInt(self.h)) - 170) / 2;
-        if (self.py >= y + 112 and self.py <= y + 150 and self.operation == null) {
-            if (self.px >= x + 20 and self.px < x + 135) {
-                self.close_tab = null;
-                self.close_all = false;
-            } else if (self.px >= x + 145 and self.px < x + 270) self.finishClose() else if (self.px >= x + 280 and self.px < x + 400) self.save(false);
+        if (self.operation == null) if (self.closeFooter().hit(self.px, self.py)) |action| {
+            switch (action) {
+                .cancel => {
+                    self.close_tab = null;
+                    self.close_all = false;
+                },
+                .discard => self.finishClose(),
+                .save => self.save(false),
+            }
             self.dirty = true;
-        }
+        };
         return;
     }
     if (self.menu_open) {
@@ -113,7 +126,7 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
             return;
         }
         self.dismissMenu();
-        if (row) |i| self.act(@enumFromInt(i));
+        if (row) |i| self.act(@import("app_paint.zig").menuAction(i));
         return;
     }
     if (self.py < 0) return;
@@ -123,7 +136,7 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
     } else if (@import("compare_view.zig").headerHit(self, self.px, self.py)) |control| {
         @import("compare_view.zig").act(self, control);
     } else if (self.find_open and self.py < self.viewTop()) {
-        if (self.searchHit(self.px, self.py)) |control| self.searchActivate(control);
+        if (self.searchHit(self.px, self.py)) |control| @import("app_search.zig").pressSearch(self, control);
     } else if (self.py < @as(f64, @floatFromInt(self.h)) - status_h) {
         if (self.px > @as(f64, @floatFromInt(self.w)) - scrollbar.gutter(theme.global.scrollbar_width)) {
             if (self.scrollbarGeometry()) |bar| {
@@ -167,6 +180,14 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
 }
 
 pub fn pasteText(self: *App, bytes: []const u8) void {
+    if (!@import("app_paste.zig").consume(self)) return;
+    insertText(self, bytes);
+}
+
+// IME delivery has its own authorization; it is not a clipboard response.
+pub fn insertText(self: *App, bytes: []const u8) void {
+    @import("app_paste.zig").invalidate(self);
+    @import("app_search.zig").interruptSearchClicks(self);
     self.caret_activity +%= 1;
     if (self.close_tab != null or self.menu_open) return;
     if (self.find_open) {
@@ -199,6 +220,8 @@ pub fn keyRepeats(self: *App, sym: u32, utf8: []const u8) bool {
 }
 
 pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
+    @import("app_paste.zig").invalidate(self);
+    @import("app_search.zig").interruptSearchClicks(self);
     self.caret_activity +%= 1;
     self.last_text_click = null;
     if (self.close_tab != null) {
@@ -209,7 +232,9 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
         }
         if (self.operation == null) {
             if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab or sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right) {
-                self.close_choice = (self.close_choice + @as(usize, if (self.shift or sym == c.XKB_KEY_Left) 2 else 1)) % 3;
+                // Focus moves through the buttons as they are shown.
+                const backward = self.shift or sym == c.XKB_KEY_Left or sym == c.XKB_KEY_ISO_Left_Tab;
+                if (self.closeFooter().next(@as(@import("app_controls.zig").CloseAction, @enumFromInt(self.close_choice)), backward)) |action| self.close_choice = @intFromEnum(action);
                 self.dirty = true;
             }
             if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_space) switch (self.close_choice) {
@@ -252,10 +277,10 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
         // Moving by keyboard never opens the submenu; Right/Left/Enter on its row does.
         switch (sym) {
             c.XKB_KEY_Escape => self.dismissMenu(),
-            c.XKB_KEY_Down => self.menu_selected = if (self.menu_selected) |i| (i + 1) % labels.len else 0,
-            c.XKB_KEY_Up => self.menu_selected = if (self.menu_selected) |i| (i + labels.len - 1) % labels.len else labels.len - 1,
+            c.XKB_KEY_Down => self.menu_selected = if (self.menu_selected) |i| (i + 1) % self.menuCount() else 0,
+            c.XKB_KEY_Up => self.menu_selected = if (self.menu_selected) |i| (i + self.menuCount() - 1) % self.menuCount() else self.menuCount() - 1,
             c.XKB_KEY_Home => self.menu_selected = 0,
-            c.XKB_KEY_End => self.menu_selected = labels.len - 1,
+            c.XKB_KEY_End => self.menu_selected = self.menuCount() - 1,
             c.XKB_KEY_Return, c.XKB_KEY_KP_Enter, c.XKB_KEY_space, c.XKB_KEY_Right, c.XKB_KEY_Left => if (self.menu_selected) |i| {
                 if (i == app_mod.recent_row) {
                     if (self.recentEnabled()) {
@@ -264,7 +289,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
                     }
                 } else if (sym != c.XKB_KEY_Right and sym != c.XKB_KEY_Left) {
                     self.dismissMenu();
-                    self.act(@enumFromInt(i));
+                    self.act(@import("app_paint.zig").menuAction(i));
                 }
             },
             else => {},

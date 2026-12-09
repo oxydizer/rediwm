@@ -99,6 +99,9 @@ pub fn typeSelectAt(self: *App, utf8: []const u8, now_ms: i64) bool {
 }
 
 pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
+    self.filename.interruptClicks();
+    if (self.dialog) |*dlg| dlg.edit.interruptClicks();
+    self.text_dragging = false;
     if (@import("app_audio_playlist.zig").key(self, sym)) return;
     self.cancelWheel();
     if (sym == c.XKB_KEY_Escape and self.selection_band != null) {
@@ -157,6 +160,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
         return;
     }
     if (self.ctrl and (sym == c.XKB_KEY_l or sym == c.XKB_KEY_L)) {
+        self.restored_search_scope = null;
         self.search_visible = false;
         self.search.text.clearRetainingCapacity();
         self.search.cursor = 0;
@@ -392,7 +396,8 @@ pub fn handleLocationKey(self: *App, sym: u32, utf8: []const u8) void {
 
 pub fn activeEditor(self: *App) ?*Editor {
     if (self.dialog) |*dlg| return switch (dlg.kind) {
-        .new_folder, .new_folder_from_selection, .new_file, .new_branch, .rename, .bookmark_label, .torrent_source, .torrent_destination, .create_archive => &dlg.edit,
+        .new_folder, .new_folder_from_selection, .new_file, .new_branch, .rename, .bookmark_label, .torrent_source, .torrent_destination => &dlg.edit,
+        .create_archive => if (dlg.archive_create.?.input_focus == .name) &dlg.edit else null,
         .open_with => if (dlg.applications.?.focus == .search and self.h >= open_with.minimumContentHeight()) &dlg.applications.?.search_edit else null,
         .git_commit => if (dlg.git_commit.?.busy) null else &dlg.git_commit.?.message,
         else => null,
@@ -406,6 +411,7 @@ pub fn activeEditor(self: *App) ?*Editor {
 }
 
 pub fn editKey(self: *App, edit: *Editor, sym: u32, utf8: []const u8) void {
+    edit.interruptClicks();
     const revision = edit.text_revision;
     if (self.ctrl and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C or sym == c.XKB_KEY_x or sym == c.XKB_KEY_X)) {
         const sel = edit.selection();
@@ -471,6 +477,7 @@ pub fn hasSelection(self: *App) bool {
 
 pub fn handleSearchKey(self: *App, sym: u32, utf8: []const u8) void {
     if (sym == c.XKB_KEY_Escape) {
+        self.restored_search_scope = null;
         self.search.text.clearRetainingCapacity();
         self.search.cursor = 0;
         self.search_visible = false;

@@ -2,6 +2,7 @@
 //! fields (`multiline`, laid out by `ui.text_area`).
 const std = @import("std");
 const c = @import("c_gfx");
+const text_selection = @import("ui").text_selection;
 
 pub const Editor = struct {
     text: std.ArrayList(u8) = .empty,
@@ -10,11 +11,25 @@ pub const Editor = struct {
     select_all: bool = false,
     scroll: f64 = 0,
     text_revision: usize = 0,
+    clicks: text_selection.ClickRun = .{},
+
     /// Line breaks may be typed and pasted (a commit message). Moving by
     /// line needs the layout, so the dialog handles Up/Down/Home/End.
     multiline: bool = false,
     /// Longest text accepted, in bytes.
     limit: usize = 16382,
+
+    pub fn interruptClicks(self: *Editor) void {
+        self.clicks.reset();
+    }
+
+    pub fn clickCount(self: *Editor, now: i64, x: f64, y: f64, shift: bool) u8 {
+        return self.clicks.press(now, x, y, shift, text_selection.multi_click_ms, text_selection.multi_click_slop);
+    }
+
+    pub fn dragMotion(self: *Editor, x: f64, y: f64) void {
+        _ = self.clicks.dragMotion(x, y, text_selection.multi_click_slop);
+    }
 
     pub fn deinit(self: *Editor, a: std.mem.Allocator) void {
         self.text.deinit(a);
@@ -36,9 +51,22 @@ pub const Editor = struct {
     /// typing over the selection renames the file and keeps its type. A
     /// dotfile or a name without an extension is all stem.
     pub fn stemLength(name: []const u8) usize {
-        var end = name.len - std.fs.path.extension(name).len;
-        if (end > 4 and std.ascii.eqlIgnoreCase(name[end - 4 .. end], ".tar")) end -= 4;
-        return end;
+        return @import("ui").text_selection.stemLength(name);
+    }
+    pub fn applySelection(self: *Editor, decision: text_selection.Decision) void {
+        switch (decision) {
+            .caret => |caret| self.move(caret.offset, caret.extend),
+            .select_range => |range| {
+                self.move(range.start, false);
+                self.move(range.end, true);
+            },
+        }
+    }
+    pub fn selectFilenameAt(self: *Editor, character: usize, whole_name: bool) void {
+        const range = @import("ui").text_selection.rangeAt(self.text.items, character, whole_name);
+        self.select_all = false;
+        self.anchor = range[0];
+        self.cursor = range[1];
     }
     /// Selects the stem of the text.
     pub fn selectStem(self: *Editor) void {
@@ -47,6 +75,7 @@ pub const Editor = struct {
         self.cursor = stemLength(self.text.items);
     }
     pub fn set(self: *Editor, a: std.mem.Allocator, value: []const u8) !void {
+        self.interruptClicks();
         try self.text.ensureTotalCapacity(a, value.len);
         if (!std.mem.eql(u8, self.text.items, value)) self.text_revision +%= 1;
         self.text.clearRetainingCapacity();
@@ -87,6 +116,7 @@ pub const Editor = struct {
         if (!extend) self.anchor = self.cursor;
     }
     pub fn insert(self: *Editor, a: std.mem.Allocator, bytes: []const u8) !void {
+        self.interruptClicks();
         const refused: []const u8 = if (self.multiline) "\x00\r" else "\x00\r\n";
         if (!std.unicode.utf8ValidateSlice(bytes) or std.mem.indexOfAny(u8, bytes, refused) != null) return error.InvalidText;
         self.normalize();
@@ -102,6 +132,7 @@ pub const Editor = struct {
         self.anchor = self.cursor;
     }
     pub fn key(self: *Editor, a: std.mem.Allocator, sym: u32, utf8: []const u8, ctrl: bool, shift: bool, alt: bool) void {
+        self.interruptClicks();
         self.normalize();
         if (ctrl and (sym == c.XKB_KEY_a or sym == c.XKB_KEY_A)) {
             self.anchor = 0;
@@ -163,4 +194,39 @@ test "stem selection keeps the extension" {
     try std.testing.expectEqual(@as(usize, 4), Editor.stemLength("name"));
     try std.testing.expectEqual(@as(usize, 0), Editor.stemLength(""));
     try std.testing.expectEqual(@as(usize, 4), Editor.stemLength(".tar"));
+}
+
+test "shared selection decisions preserve Files editor replacement and anchor" {
+    const a = std.testing.allocator;
+    var e: Editor = .{};
+    defer e.deinit(a);
+    try e.set(a, "été.tar.gz");
+    e.applySelection(text_selection.decide(e.text.items, .filename, 2, 5, 0, false));
+    try std.testing.expectEqualStrings("été", e.text.items[e.selection()[0]..e.selection()[1]]);
+    try e.insert(a, "雪");
+    try std.testing.expectEqualStrings("雪.tar.gz", e.text.items);
+    e.applySelection(text_selection.decide(e.text.items, .filename, 2, 5, 5, false));
+    try std.testing.expectEqualStrings("tar.gz", e.text.items[e.selection()[0]..e.selection()[1]]);
+    e.applySelection(text_selection.decide(e.text.items, .filename, 1, 0, 0, true));
+    try std.testing.expectEqualStrings("雪.", e.text.items[e.selection()[0]..e.selection()[1]]);
+}
+
+test "Files editor click history is local and interrupted by edits" {
+    const a = std.testing.allocator;
+    var first: Editor = .{};
+    defer first.deinit(a);
+    var second: Editor = .{};
+    defer second.deinit(a);
+    try first.set(a, "report.pdf");
+    try std.testing.expectEqual(@as(u8, 1), first.clickCount(100, 10, 10, false));
+    try std.testing.expectEqual(@as(u8, 1), second.clickCount(110, 10, 10, false));
+    try std.testing.expectEqual(@as(u8, 2), first.clickCount(120, 10, 10, false));
+    first.dragMotion(30, 10);
+    try std.testing.expectEqual(@as(u8, 1), first.clickCount(130, 10, 10, false));
+    first.key(a, c.XKB_KEY_End, "", false, false, false);
+    try std.testing.expectEqual(@as(u8, 1), first.clickCount(140, 10, 10, false));
+    try first.insert(a, "x");
+    try std.testing.expectEqual(@as(u8, 1), first.clickCount(150, 10, 10, false));
+    try first.set(a, "other.pdf");
+    try std.testing.expectEqual(@as(u8, 1), first.clickCount(160, 10, 10, false));
 }

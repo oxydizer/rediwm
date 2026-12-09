@@ -328,7 +328,7 @@ pub fn overDraggable(cc: *ControlCenter, sx: f64, sy: f64) bool {
     return cc.page == .appearance and appearance_section.itemHandle(&cc.appearance, @floatCast(sx), @floatCast(sy)) != null;
 }
 
-pub fn pointerButtonDown(cc: *ControlCenter, sx: f64, sy: f64) void {
+pub fn pointerButtonDown(cc: *ControlCenter, sx: f64, sy: f64, shift: bool) void {
     const previous_focus = ui.input.current.focused;
     if (@import("number.zig").focused(previous_focus)) |editor| {
         if (!editor.field.contains(@floatCast(sx), @floatCast(sy))) editor.update();
@@ -336,7 +336,7 @@ pub fn pointerButtonDown(cc: *ControlCenter, sx: f64, sy: f64) void {
     if (!cc.is_welcome and sx >= cc.body_children[1].computed_x) settings_search.dismiss(cc);
     cc.pointer_down = true;
     if (cc.page == .appearance and appearance_section.beginItemDrag(&cc.appearance, @floatCast(sx), @floatCast(sy))) return;
-    ui.input.pointerButtonDown(&cc.root, @floatCast(sx), @floatCast(sy));
+    ui.input.current.pointerButtonDownWithMods(&cc.root, @floatCast(sx), @floatCast(sy), .{ .shift = shift });
     if (cc.page == .shortcuts and previous_focus != ui.input.current.focused) {
         _ = cc.shortcuts.commitInline(cc, previous_focus);
     }
@@ -440,4 +440,21 @@ pub fn filesAudioPlayerChanged(owner: ?*anyopaque, _: usize, on: bool) void {
         return;
     };
     cc.server.config.compositor.files_audio_player = on;
+}
+
+/// A form button and what it means, for `footerButtons`.
+pub const FooterEntry = struct { widget: Widget, role: ui.widgets.dialog_footer.Role };
+
+/// A settings form's buttons in the user's dialog button order (Cancel · OK
+/// or OK · Cancel), decided by role, not position. Fills `out` and returns
+/// the used part for the caller's row helper, which copies it. A page
+/// rebuild after a preference change resets the dispatcher; buttons keep
+/// their names, so focus and hover follow them.
+pub fn footerButtons(entries: []const FooterEntry, out: []Widget) []Widget {
+    const Footer = ui.widgets.dialog_footer.Footer(u8);
+    var actions: [ui.widgets.dialog_footer.max_actions]Footer.Action = undefined;
+    for (entries, 0..) |entry, i| actions[i] = .{ .id = @intCast(i), .role = entry.role };
+    const seq = Footer.sequence(actions[0..entries.len], ui.widgets.dialog_footer.preferred);
+    for (seq.slice(), 0..) |index, i| out[i] = entries[index].widget;
+    return out[0..seq.len];
 }

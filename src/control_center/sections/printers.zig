@@ -336,15 +336,16 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: A) !W {
                 @memset(self.password.storage, 0);
             }
             const username = try cups.user(a);
+            var auth_buttons: [2]W = undefined;
             try content.append(a, try card(a, &.{
                 text(i18n.tr("Authorize printer administration"), false),
                 text(i18n.tr("Enter an account permitted to administer the local CUPS server."), true),
                 try entry(self, cc, a, .auth_user, i18n.tr("Username"), username),
                 .{ .name = "printers_auth_password", .kind = .{ .secret_input = .{ .placeholder = i18n.tr("Password"), .input = &self.password } }, .width = .{ .percent = 1 }, .height = .{ .fixed = 36 } },
-                try actionRow(a, cc, &.{
-                    button(cc, "printers_auth_submit", i18n.tr("Authenticate"), 0, false, authenticateClicked),
-                    button(cc, "printers_auth_cancel", i18n.tr("Cancel"), 0, false, cancelAuthenticationClicked),
-                }),
+                try actionRow(a, cc, panel.footerButtons(&.{
+                    .{ .widget = button(cc, "printers_auth_submit", i18n.tr("Authenticate"), 0, false, authenticateClicked), .role = .primary },
+                    .{ .widget = button(cc, "printers_auth_cancel", i18n.tr("Cancel"), 0, false, cancelAuthenticationClicked), .role = .cancel },
+                }, &auth_buttons)),
             }));
         }
     } else try content.append(a, text(i18n.tr("Printer setup requires the local default CUPS server."), true));

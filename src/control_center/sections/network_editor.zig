@@ -205,7 +205,9 @@ pub fn build(cc: *panel.ControlCenter, a: Allocator) !?W {
     const cancel = action(cc, "edit_cancel", i18n.tr("Cancel"), 0, cancelClicked, false);
     var spacer: W = .{ .kind = .container, .width = .{ .flex = 1 } };
     spacer.height = .{ .fixed = 1 };
-    try items.append(a, try group(a, .row, &.{ forget, spacer, cancel, save }));
+    var ordered: [2]W = undefined;
+    const pair = panel.footerButtons(&.{ .{ .widget = save, .role = .primary }, .{ .widget = cancel, .role = .cancel } }, &ordered);
+    try items.append(a, try group(a, .row, &.{ forget, spacer, pair[0], pair[1] }));
     var result = try card(a, items.items);
     result.name = "edit_card";
     return result;

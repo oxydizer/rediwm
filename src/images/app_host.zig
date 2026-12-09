@@ -48,7 +48,13 @@ pub fn frameDamage(self: *App) Region {
     return damage;
 }
 
+pub fn keyboardLeave(self: *App) void {
+    self.filename.interruptClicks();
+    self.filename_drag = false;
+}
+
 pub fn pointerLeave(self: *App) void {
+    keyboardLeave(self);
     self.swipe.reset();
     self.handleMotion(-1, -1);
 }

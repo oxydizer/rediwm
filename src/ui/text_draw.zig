@@ -138,6 +138,21 @@ pub fn offsetAtX(utf8: []const u8, font: Font, size_px: f32, scale: f32, target_
     return utf8.len;
 }
 
+/// Character cluster under the pointer, rather than the nearest insertion boundary.
+/// Uses the same left-to-right shaping and logical scale as offsetAtX.
+pub fn characterAtX(utf8: []const u8, font: Font, size_px: f32, scale: f32, target_px: f32) !usize {
+    if (utf8.len == 0 or target_px <= 0) return 0;
+    _ = try setSize(font, size_px, scale);
+    const run = try shapedRun(font, size26(size_px, scale), utf8);
+    const target = target_px * 64.0 * scale;
+    var pen: f32 = 0;
+    for (run.glyphs) |glyph| {
+        pen += @as(f32, @floatFromInt(glyph.x_advance));
+        if (target < pen) return @min(glyph.cluster, utf8.len);
+    }
+    return utf8.len;
+}
+
 /// Logical-pixel vertical extent of a face at a size, both positive and
 /// measured from the baseline. `draw` centers `ascent + descent` in its box,
 /// so anything that has to line up with drawn text vertically — a caret, a

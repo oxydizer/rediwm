@@ -229,6 +229,7 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
             self.edit = .none;
             return;
         };
+        if (kind == .file) self.rename_editor.field.kind.text_input.selection_mode = .filename;
         const preferred = self.newFileCell();
         self.menu_cell = @import("app_transfer.zig").nearestFree(self, preferred, null) orelse preferred;
         self.invalidate();

@@ -20,6 +20,8 @@ pub const State = struct {
     exported_dark: ?bool = null,
     gtk_slot: ?u1 = null,
     qt_styles: worker.QtStyles = .{},
+    /// The dialog button order must be written once the running job ends.
+    dialog_pending: bool = false,
 
     pub fn deinit(self: *State) void {
         if (self.source) |source| source.remove();
@@ -56,17 +58,35 @@ pub fn sync(server: *Server) void {
     start(server, .follow) catch |err| fail(server, err);
 }
 
-pub fn start(server: *Server, action: worker.Action) !void {
-    if (server.greeter_mode) return error.GreeterMode;
+/// Writes `dialog_button_order` for Qt and GTK 3 apps
+/// (`config.app_dialog_order`) on the same serialized worker, so it never
+/// races a colour export over qt5ct/qt6ct.conf.
+pub fn syncDialogOrder(server: *Server) void {
+    if (server.greeter_mode) return;
+    const state = &server.app_colors;
+    if (state.job != null) {
+        state.dialog_pending = true;
+        return;
+    }
+    launch(server, .dialog_order) catch |err| std.log.warn("dialog button order export failed: {}", .{err});
+}
+
+fn launch(server: *Server, action: worker.Action) !void {
     const state = &server.app_colors;
     if (state.job != null) return error.AppColorsBusy;
-    const job = try worker.Job.create(server.io, server.environ, action, app.Palette.fromTheme(theme.global), server.config.compositor.dark_mode, .{ state.qt_styles.qt5, state.qt_styles.qt6 });
+    const job = try worker.Job.create(server.io, server.environ, action, app.Palette.fromTheme(theme.global), server.config.compositor.dark_mode, .{ state.qt_styles.qt5, state.qt_styles.qt6 }, server.config.compositor.dialog_button_order);
     errdefer job.deinit();
     const source = try server.wl_server.getEventLoop().addFd(*Server, job.fd, .{ .readable = true }, ready, server);
     errdefer source.remove();
     try job.start();
     state.job = job;
     state.source = source;
+}
+
+pub fn start(server: *Server, action: worker.Action) !void {
+    if (server.greeter_mode) return error.GreeterMode;
+    const state = &server.app_colors;
+    try launch(server, action);
     state.action = action;
     state.failure = null;
     state.result = null;
@@ -93,6 +113,18 @@ fn ready(_: c_int, _: wl.EventMask, server: *Server) c_int {
     state.job = null;
     job.join();
     defer job.deinit();
+    // Any job wrote the dialog order it was created with.
+    const order_written = job.dialog_order == server.config.compositor.dialog_button_order;
+    if (job.action == .dialog_order) {
+        if (job.result) |_| {} else |err| std.log.warn("dialog button order export failed: {}", .{err});
+        const pending = state.pending;
+        state.pending = false;
+        const dialog = state.dialog_pending and !order_written;
+        state.dialog_pending = false;
+        if (pending) sync(server);
+        if (dialog) syncDialogOrder(server);
+        return 0;
+    }
     if (job.result) |result| {
         state.result = result;
         if (result.qt_error == null and (result.support.qt5 or result.support.qt6)) server.qt_app_colors = true;
@@ -109,7 +141,10 @@ fn ready(_: c_int, _: wl.EventMask, server: *Server) c_int {
     } else |err| fail(server, err);
     const pending = state.pending;
     state.pending = false;
+    const dialog = state.dialog_pending and !order_written;
+    state.dialog_pending = false;
     if (pending) sync(server);
+    if (dialog) syncDialogOrder(server);
     refresh(server);
     return 0;
 }
