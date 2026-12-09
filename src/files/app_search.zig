@@ -2610,6 +2610,36 @@ test "mutation reconciliation retains an independent revision for each window" {
     try std.testing.expectEqual(@as(usize, 0), first.mutation_reconcile_cursor);
     try std.testing.expectEqual(@as(u64, 12), second.mutation_reconcile_revision);
 
+    // A worker can append a row after a mutation report was retained and
+    // the previous result count was already reconciled. The appended position
+    // becomes pending without replaying the filesystem operation.
+    var appended: App = undefined;
+    appended.mutation_reconcile_revision = 21;
+    appended.mutation_reconcile_generation = 8;
+    appended.recursive_generation = 8;
+    appended.mutation_reconcile_cursor = 4;
+    appended.recursive_result_bytes = 0;
+    appended.recursive_results = .empty;
+    appended.recursive_result_index = .empty;
+    appended.allocator = std.testing.allocator;
+    const new_entry: @import("io_discovery.zig").SearchEntry = .{
+        .name = "needle.txt",
+        .kind = .other,
+        .metadata = .{ .device_id = 1, .inode_id = 7 },
+    };
+    const name = try std.testing.allocator.dupe(u8, new_entry.name);
+    const label = try std.testing.allocator.dupe(u8, new_entry.name);
+    const path = try std.testing.allocator.dupeZ(u8, "/root/needle.txt");
+    try admitResult(
+        &appended, new_entry, 1, 7, 1, 2, 0, 0, 0, 0, false, 1,
+        name, label, path,
+    );
+    try std.testing.expectEqual(@as(usize, 0), appended.mutation_reconcile_cursor);
+    try std.testing.expectEqual(@as(usize, 1), appended.recursive_results.items.len);
+    try std.testing.expect(resultIndexConsistent(&appended));
+    clearResults(&appended);
+    appended.recursive_results.deinit(std.testing.allocator);
+
     // A new generation must not inherit the previous generation's cursor.
     // The same retained revision can still need validating when results arrive.
     var third: App = undefined;
