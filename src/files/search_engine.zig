@@ -37,6 +37,7 @@ pub const ResultCallback = *const fn (?*anyopaque, worker.Result) void;
 pub const ValidationCallback = *const fn (?*anyopaque, validation.Result) void;
 
 const ActiveValidation = struct {
+    attempt_id: u64,
     mutation_revision: u64,
     session_id: u64,
     generation: u64,
@@ -55,6 +56,7 @@ pub const Engine = struct {
     validation_pool: validation.Pool,
     pending_validations: std.ArrayListUnmanaged(validation.Task) = .empty,
     active_validations: std.ArrayListUnmanaged(ActiveValidation) = .empty,
+    next_validation_attempt_id: u64 = 1,
     retired_validations: [validation_capacity + max_pending_validations]validation.Result = undefined,
     retired_validation_count: usize = 0,
     prefer_retired_validation: bool = true,
@@ -377,7 +379,7 @@ pub const Engine = struct {
         parent_revision: u64,
         target_revision: ?u64,
     ) !void {
-        return self.validatePathAtMutationRevision(session_id, path, expected, expected_is_directory, expected_parent, parent_ctime_sec, parent_ctime_nsec, parent_revision, target_revision, 0);
+        _ = try self.admitValidationPathAtMutationRevision(session_id, path, expected, expected_is_directory, expected_parent, parent_ctime_sec, parent_ctime_nsec, parent_revision, target_revision, 0);
     }
 
     pub fn validatePathAtMutationRevision(
@@ -393,9 +395,28 @@ pub const Engine = struct {
         target_revision: ?u64,
         mutation_revision: u64,
     ) !void {
+        _ = try self.admitValidationPathAtMutationRevision(session_id, path, expected, expected_is_directory, expected_parent, parent_ctime_sec, parent_ctime_nsec, parent_revision, target_revision, mutation_revision);
+    }
+
+    /// Return the exact admitted attempt, including for deduplicated submissions.
+    /// Zero is never issued; exhaustion cannot wrap to an earlier attempt.
+    pub fn admitValidationPathAtMutationRevision(
+        self: *Engine,
+        session_id: u64,
+        path: []const u8,
+        expected: validation.Identity,
+        expected_is_directory: bool,
+        expected_parent: validation.Identity,
+        parent_ctime_sec: i64,
+        parent_ctime_nsec: i64,
+        parent_revision: u64,
+        target_revision: ?u64,
+        mutation_revision: u64,
+    ) !u64 {
         const lease = self.leases.get(session_id) orelse return error.UnknownSession;
         if (!self.sessions.accepts(lease)) return error.CancelledSession;
-        if (self.hasActiveValidation(session_id, lease.generation, path, parent_revision, target_revision, expected, expected_parent, mutation_revision)) return;
+        if (self.findActiveValidation(session_id, lease.generation, path, parent_revision, target_revision, expected, expected_parent, mutation_revision)) |active| return active.attempt_id;
+        if (self.next_validation_attempt_id == 0) return error.ValidationAttemptIdExhausted;
         const work = self.session_validation_work.get(session_id) orelse return error.UnknownSession;
         if (work >= max_session_validations) return error.ValidationWorkLimit;
         const inflight = self.validation_inflight_by_session.get(session_id) orelse return error.UnknownSession;
@@ -424,11 +445,13 @@ pub const Engine = struct {
             target_revision,
         );
         task.mutation_revision = mutation_revision;
+        task.attempt_id = self.next_validation_attempt_id;
         const active_path = self.allocator.dupe(u8, path) catch {
             task.deinit(self.allocator);
             return error.OutOfMemory;
         };
         self.active_validations.append(self.allocator, .{
+            .attempt_id = task.attempt_id,
             .session_id = session_id,
             .generation = lease.generation,
             .mutation_revision = mutation_revision,
@@ -455,7 +478,7 @@ pub const Engine = struct {
             target_revision.?,
         ))) {
             task.deinit(self.allocator);
-            self.removeActiveValidation(session_id, lease.generation, path, parent_revision, target_revision, expected, expected_parent, mutation_revision);
+            self.removeActiveValidation(task.attempt_id);
             return error.SupersededValidation;
         }
 
@@ -464,12 +487,15 @@ pub const Engine = struct {
         } else {
             self.pending_validations.append(self.allocator, task) catch {
                 task.deinit(self.allocator);
-                self.removeActiveValidation(session_id, lease.generation, path, parent_revision, target_revision, expected, expected_parent, mutation_revision);
+                self.removeActiveValidation(task.attempt_id);
                 return error.OutOfMemory;
             };
         }
         self.session_validation_work.getPtr(session_id).?.* += 1;
+        const admitted_id = task.attempt_id;
+        self.next_validation_attempt_id = if (admitted_id == std.math.maxInt(u64)) 0 else admitted_id + 1;
         self.pumpValidations();
+        return admitted_id;
     }
 
     /// Validate a traversed directory even when its own name did not match
@@ -549,7 +575,7 @@ pub const Engine = struct {
                 const retired = self.retired_validations[0];
                 self.retired_validation_count -= 1;
                 std.mem.copyForwards(validation.Result, self.retired_validations[0..self.retired_validation_count], self.retired_validations[1..][0..self.retired_validation_count]);
-                self.removeActiveValidation(retired.lease.id, retired.lease.generation, retired.path, retired.parent_revision, retired.target_revision, retired.expected, retired.expected_parent, retired.mutation_revision);
+                self.removeActiveValidation(retired.attempt_id);
                 processed += 1;
                 callback(context, retired);
                 continue;
@@ -557,16 +583,7 @@ pub const Engine = struct {
             var result = worker_result orelse break;
             self.prefer_retired_validation = true;
             self.validation_inflight -= 1;
-            self.removeActiveValidation(
-                result.lease.id,
-                result.lease.generation,
-                result.path,
-                result.parent_revision,
-                result.target_revision,
-                result.expected,
-                result.expected_parent,
-                result.mutation_revision,
-            );
+            self.removeActiveValidation(result.attempt_id);
             if (self.validation_inflight_by_session.getPtr(result.lease.id)) |count| {
                 std.debug.assert(count.* > 0);
                 count.* -= 1;
@@ -649,7 +666,7 @@ pub const Engine = struct {
         if (self.validation_inflight_by_session.getPtr(session_id)) |count| count.* += 1;
     }
 
-    fn hasActiveValidation(
+    fn findActiveValidation(
         self: *const Engine,
         session_id: u64,
         generation: u64,
@@ -659,36 +676,26 @@ pub const Engine = struct {
         expected: validation.Identity,
         expected_parent: validation.Identity,
         mutation_revision: u64,
-    ) bool {
+    ) ?ActiveValidation {
         for (self.active_validations.items) |active| {
             if (active.session_id == session_id and active.generation == generation and
-                active.mutation_revision == mutation_revision and active.parent_revision == parent_revision and active.target_revision == target_revision and active.expected.eql(expected) and
+                active.mutation_revision == mutation_revision and active.parent_revision == parent_revision and
+                active.target_revision == target_revision and active.expected.eql(expected) and
                 active.expected_parent.eql(expected_parent) and std.mem.eql(u8, active.path, path))
-                return true;
+                return active;
         }
-        return false;
+        return null;
     }
 
-    fn removeActiveValidation(
-        self: *Engine,
-        session_id: u64,
-        generation: u64,
-        path: []const u8,
-        parent_revision: u64,
-        target_revision: ?u64,
-        expected: validation.Identity,
-        expected_parent: validation.Identity,
-        mutation_revision: u64,
-    ) void {
+    fn removeActiveValidation(self: *Engine, attempt_id: u64) void {
+        std.debug.assert(attempt_id != 0);
         for (self.active_validations.items, 0..) |active, index| {
-            if (active.session_id != session_id or active.generation != generation or
-                active.mutation_revision != mutation_revision or active.parent_revision != parent_revision or active.target_revision != target_revision or !active.expected.eql(expected) or
-                !active.expected_parent.eql(expected_parent) or !std.mem.eql(u8, active.path, path))
-                continue;
+            if (active.attempt_id != attempt_id) continue;
             self.allocator.free(active.path);
             _ = self.active_validations.orderedRemove(index);
             return;
         }
+        @panic("validation completion has no matching active attempt");
     }
 
     fn discardPendingValidations(self: *Engine, session_id: u64) void {
@@ -1980,12 +1987,16 @@ fn queuePendingValidationForTest(engine: *Engine, session_id: u64, revision: u64
     var task = try validation.Task.init(lease, "/pending", identity, identity, false, 3, 4, 1, null);
     errdefer task.deinit(allocator);
     task.mutation_revision = revision;
+    if (engine.next_validation_attempt_id == 0) return error.ValidationAttemptIdExhausted;
+    task.attempt_id = engine.next_validation_attempt_id;
+    engine.next_validation_attempt_id = if (task.attempt_id == std.math.maxInt(u64)) 0 else task.attempt_id + 1;
     const path = try allocator.dupe(u8, "/pending");
     errdefer allocator.free(path);
     try engine.pending_validations.ensureUnusedCapacity(allocator, 1);
     try engine.active_validations.ensureUnusedCapacity(allocator, 1);
     engine.pending_validations.appendAssumeCapacity(task);
     engine.active_validations.appendAssumeCapacity(.{
+        .attempt_id = task.attempt_id,
         .session_id = session_id,
         .generation = lease.generation,
         .mutation_revision = revision,
