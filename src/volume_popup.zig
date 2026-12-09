@@ -431,7 +431,7 @@ pub const Popup = struct {
         const scale = placement.factor * placement.scale;
         const palette = ui.theme.shellPalette();
         const tail = if (palette.popup_blur) 0 else caret_height;
-        if (self.layout_dirty) {
+        if (self.layout_dirty and !self.inputActive()) {
             ui.measure.measureAtScale(&self.tree.root, width, placement.logical_height - tail, scale);
             ui.arrange.arrange(&self.tree.root, 0, if (placement.top) tail else 0, width, placement.logical_height - tail);
             self.layout_dirty = false;
@@ -511,8 +511,10 @@ pub const Popup = struct {
             }
             self.seek_target = null;
             self.seek_fraction = null;
-            self.syncMedia();
-            self.tree.syncMedia(self);
+            if (!self.inputActive()) {
+                self.syncMedia();
+                self.tree.syncMedia(self);
+            }
         }
         self.requestPaint();
         self.applySettings();
