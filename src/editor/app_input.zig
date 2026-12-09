@@ -51,7 +51,10 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         }
         return;
     }
-    if (self.search_dragging) @import("app_search.zig").dragSearch(self);
+    if (self.search_dragging) {
+        @import("app_search.zig").dragSearch(self);
+        return;
+    }
     if (self.old_dragging) {
         if (y < self.viewTop()) self.port().scrollBy(-18) else if (y > self.viewTop() + self.viewHeight()) self.port().scrollBy(18);
         @import("compare_view.zig").dragOld(self, x, y);
@@ -90,7 +93,7 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
     }
     const search_control = if (self.find_open and !self.menu_open and self.close_tab == null) self.searchHit(self.px, self.py) else null;
     if (search_control == null or search_control.? != self.search_focus) @import("app_search.zig").interruptSearchClicks(self);
-    self.search_dragging = false;
+    self.cancelDrag();
     const last_click = self.last_text_click;
     self.last_text_click = null;
     self.caret_snap = true;
