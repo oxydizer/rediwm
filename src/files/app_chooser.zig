@@ -41,6 +41,8 @@ pub fn configureChooser(self: *App, options: chooser_mod.Options) !void {
 }
 
 pub fn setChooserName(self: *App, name: []const u8) void {
+    self.filename.interruptClicks();
+    self.text_dragging = false;
     self.filename.text.clearRetainingCapacity();
     self.filename.text.appendSlice(self.allocator, name) catch {};
     self.filename.cursor = self.filename.text.items.len;
@@ -92,9 +94,12 @@ pub fn chooserClick(self: *App, x: f64, y: f64, button: u32) bool {
         if (self.overwrite_pending) self.overwrite_pending = false else self.chooser_done = true;
     } else if (self.chooserRect(0).contains(x, y) and self.chooser.?.mode != .folder) {
         self.overwrite_pending = false;
+        if (self.focus != .filename) {
+            self.filename.interruptClicks();
+            self.filename.scroll = 0;
+        }
         self.focus = .filename;
-        self.placeCaret(x, self.shift);
-        self.text_dragging = true;
+        @import("app_paint.zig").pressNameEditor(self, &self.filename, x, y, .filename);
     } else if (self.chooserRect(3).contains(x, y)) {
         self.focus = .chooser_filter;
         if (self.chooser.?.filters.len > 0) {

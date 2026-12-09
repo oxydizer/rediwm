@@ -204,11 +204,13 @@ pub const App = struct {
     find_open: bool = false,
     replace_open: bool = false,
     search_focus: app_search.Control = .query,
+    search_dragging: bool = false,
     query: @import("../files/editor.zig").Editor = .{},
     replacement: @import("../files/editor.zig").Editor = .{},
     clipboard: std.ArrayList(u8) = .empty,
     clipboard_revision: usize = 0,
     paste_requested: bool = false,
+    paste_owner: ?@import("app_paste.zig").Owner = null,
     preedit: std.ArrayList(u8) = .empty,
     layouts: view.Layouts = .{},
     rows: std.ArrayList(view.Row) = .empty,
@@ -279,6 +281,7 @@ pub const App = struct {
         self.changed();
     }
     pub fn changed(self: *App) void {
+        @import("app_paste.zig").validate(self);
         self.dirty = true;
         if (self.tabs.items.len == 0) return;
         const tab = self.current();
@@ -365,6 +368,11 @@ pub const App = struct {
     pub const menusAnimating = app_paint.menusAnimating;
     pub const viewHeight = app_view.viewHeight;
     pub const cancelDrag = app_view.cancelDrag;
+    pub const pointerLeave = app_search.interruptSearchClicks;
+    pub fn keyboardLeave(self: *App) void {
+        app_search.interruptSearchClicks(self);
+        @import("app_paste.zig").invalidate(self);
+    }
     pub const cursorName = app_view.cursorName;
     pub const textOriginX = app_view.textOriginX;
     pub const scrollbarGeometry = app_view.scrollbarGeometry;

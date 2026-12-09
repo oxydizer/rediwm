@@ -377,7 +377,7 @@ pub const App = struct {
                     self.dispatcher.focus(&self.root, null);
                 }
             }
-            self.dispatcher.pointerButtonDown(self.tree(), self.px, self.py);
+            self.dispatcher.pointerButtonDownWithMods(self.tree(), self.px, self.py, .{ .shift = self.shift });
         }
         self.dirty = true;
     }
@@ -414,6 +414,8 @@ pub const App = struct {
         }
         if (sym == c.XKB_KEY_Escape) {
             if (self.toolbar[0].kind.text_input.value.len > 0) {
+                self.dispatcher.text_clicks.reset();
+                self.dispatcher.text_drag = null;
                 ui.widgets.text_input.selectAll(&self.toolbar[0]);
                 ui.widgets.text_input.insertText(a, &self.toolbar[0], "") catch {};
             }
@@ -463,7 +465,7 @@ pub const App = struct {
             self.clampScroll();
         } else if (!self.ctrl and !self.alt and text.len > 0) {
             self.dispatcher.focus(&self.root, &self.toolbar[0]);
-            ui.widgets.text_input.insertText(a, &self.toolbar[0], text) catch {};
+            _ = self.dispatcher.keyEvent(a, .{ .char = text }, .{}) catch return;
         }
     }
     fn activateFocused(self: *App) void {

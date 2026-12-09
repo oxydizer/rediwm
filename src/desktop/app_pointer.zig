@@ -138,7 +138,10 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
         if (hover) |i| self.damageIcon(i);
     }
     if (self.renameGeometry()) |geo| {
-        if (self.rename_editor.selecting) self.rename_editor.point(geo, x, true);
+        if (self.rename_editor.selecting) {
+            _ = self.rename_editor.clicks.dragMotion(x, y, @import("ui").text_selection.multi_click_slop);
+            self.rename_editor.point(geo, x, true);
+        }
         _ = stepPromptButtons(self, nowMs());
         if (moved and self.rename_editor.selecting) self.damageRect(damage_mod.expand(geo.panel, 2));
         return;
@@ -176,6 +179,7 @@ pub fn leave(self: *App) void {
         const hit = picker.hit(self.geometry.w, self.geometry.h - self.geometry.bottom, self.x, self.y);
         if (hit == .row) if (self.promptRect()) |rect| self.damageRect(rect);
     }
+    self.rename_editor.interrupt();
     self.pointer_present = false;
     _ = stepPromptButtons(self, nowMs());
     self.deletion.placement.grab = null;
@@ -287,18 +291,22 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     }
     if (self.edit == .trash and button_code == 272 and self.deletion.pointerButton(self.geometry.w, self.geometry.h - self.geometry.bottom, self.x, self.y, pressed)) return;
     if (self.renameGeometry()) |geo| {
-        if (button_code != 272) return;
+        if (button_code != 272) {
+            if (pressed) self.rename_editor.interrupt();
+            return;
+        }
         if (!pressed) {
             self.rename_editor.selecting = false;
             return;
         }
+        if (!geo.field.contains(self.x, self.y)) self.rename_editor.interrupt();
         if (geo.confirm.contains(self.x, self.y)) {
             self.finishEdit();
         } else if (geo.cancel.contains(self.x, self.y)) {
             self.edit = .none;
         } else if (geo.field.contains(self.x, self.y)) {
-            self.rename_editor.point(geo, self.x, self.shift);
-            self.rename_editor.selecting = true;
+            self.rename_editor.press(geo, self.x, self.y, nowMs(), self.shift);
+            self.damageRect(damage_mod.expand(geo.panel, 2));
         } else if (!geo.panel.contains(self.x, self.y)) {
             self.edit = .none;
         }

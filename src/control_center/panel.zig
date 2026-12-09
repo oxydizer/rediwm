@@ -328,7 +328,7 @@ pub fn overDraggable(cc: *ControlCenter, sx: f64, sy: f64) bool {
     return cc.page == .appearance and appearance_section.itemHandle(&cc.appearance, @floatCast(sx), @floatCast(sy)) != null;
 }
 
-pub fn pointerButtonDown(cc: *ControlCenter, sx: f64, sy: f64) void {
+pub fn pointerButtonDown(cc: *ControlCenter, sx: f64, sy: f64, shift: bool) void {
     const previous_focus = ui.input.current.focused;
     if (@import("number.zig").focused(previous_focus)) |editor| {
         if (!editor.field.contains(@floatCast(sx), @floatCast(sy))) editor.update();
@@ -336,7 +336,7 @@ pub fn pointerButtonDown(cc: *ControlCenter, sx: f64, sy: f64) void {
     if (!cc.is_welcome and sx >= cc.body_children[1].computed_x) settings_search.dismiss(cc);
     cc.pointer_down = true;
     if (cc.page == .appearance and appearance_section.beginItemDrag(&cc.appearance, @floatCast(sx), @floatCast(sy))) return;
-    ui.input.pointerButtonDown(&cc.root, @floatCast(sx), @floatCast(sy));
+    ui.input.current.pointerButtonDownWithMods(&cc.root, @floatCast(sx), @floatCast(sy), .{ .shift = shift });
     if (cc.page == .shortcuts and previous_focus != ui.input.current.focused) {
         _ = cc.shortcuts.commitInline(cc, previous_focus);
     }

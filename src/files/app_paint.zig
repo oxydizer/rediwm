@@ -461,6 +461,39 @@ pub fn editorRect(self: *App) header.Rect {
     return header.field(self.w);
 }
 
+pub fn dialogSelectionMode(self: *App) ?@import("ui").text_selection.Mode {
+    const dlg = self.dialog orelse return null;
+    return switch (dlg.kind) {
+        .rename => if (dlg.rename_is_folder) .whole_name else .filename,
+        .new_folder, .new_folder_from_selection => .whole_name,
+        .new_file, .create_archive => .filename,
+        else => null,
+    };
+}
+
+pub fn pressDialogEditor(self: *App, x: f64, y: f64) void {
+    const edit = self.activeEditor() orelse return;
+    // Ordinary single-line fields share word, all and drag selection with
+    // filename and folder fields. Commit-message geometry remains separate.
+    const mode = dialogSelectionMode(self) orelse .standard;
+    pressNameEditor(self, edit, x, y, mode);
+}
+
+pub fn pressNameEditor(self: *App, edit: *Editor, x: f64, y: f64, mode: @import("ui").text_selection.Mode) void {
+    const composing = self.preedit_editor == edit;
+    const preedit = if (composing) self.preedit.items else "";
+    const hit = editor_field.hitAtWithPreedit(edit, self.editorTextArea(), self.fieldFontSize(edit), @floatFromInt(self.scale), x, false, preedit) orelse return;
+    if (composing) {
+        edit.interruptClicks();
+        self.preedit.clearRetainingCapacity();
+        self.preedit_editor = null;
+        self.ime_reset_requested = true;
+        self.edit_revision +%= 1;
+    }
+    const count = edit.clickCount(@import("app_draw.zig").nowMs(), x, y, self.shift);
+    self.text_dragging = editor_field.applyHit(edit, hit, mode, count, self.shift);
+}
+
 pub fn placeCaret(self: *App, x: f64, extend: bool) void {
     const edit = self.activeEditor() orelse return;
     editor_field.placeCaret(edit, self.editorTextArea(), self.fieldFontSize(edit), @floatFromInt(self.scale), x, extend, self.text_dragging);

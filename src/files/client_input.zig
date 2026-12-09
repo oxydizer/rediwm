@@ -27,6 +27,8 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
             self.left_button_held = false;
             self.cancelPendingArchiveDrag();
             self.finger_navigation.reset();
+            self.app.filename.interruptClicks();
+            if (self.app.dialog) |*dlg| dlg.edit.interruptClicks();
             self.app.text_dragging = false;
             self.app.cancelDrag();
             self.app.handleMotion(-1, -1);
@@ -234,6 +236,10 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
         .leave => |ev| {
             if (ev.surface != self.surface) return;
             self.focused = false;
+            self.app.filename.interruptClicks();
+            if (self.app.dialog) |*dlg| dlg.edit.interruptClicks();
+            self.app.text_dragging = false;
+            self.app.edit_revision +%= 1;
             self.app.terminal.window_focused = false;
             self.app.terminal.selection_drag.cancel();
             self.primary.cancelPaste();

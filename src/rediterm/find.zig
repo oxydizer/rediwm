@@ -9,6 +9,7 @@ const field = ui.widgets.field;
 const button = ui.widgets.button;
 const c = @import("c_gfx");
 const Editor = @import("../files/editor.zig").Editor;
+const adapter = @import("../files/editor_field.zig");
 const search = @import("../files/terminal/search.zig");
 const tc = @import("../files/terminal/model.zig").c;
 const App = @import("app.zig").App;
@@ -103,6 +104,7 @@ pub fn open(self: *App) void {
 }
 
 pub fn close(self: *App) void {
+    interrupt(self);
     if (!self.find_open) return;
     self.find_open = false;
     self.find_span = null;
@@ -210,6 +212,7 @@ fn cutQuery(self: *App) void {
 }
 
 pub fn pasteQuery(self: *App, bytes: []const u8) void {
+    interrupt(self);
     var buf: [16382]u8 = undefined;
     var count: usize = 0;
     for (bytes) |byte| {
@@ -250,9 +253,7 @@ pub fn onKey(self: *App, sym: u32, text: []const u8) void {
             return;
         },
         .paste => {
-            self.find_paste = true;
-            self.paste_tab = null;
-            self.paste_requested = true;
+            requestPaste(self);
             return;
         },
         .page_up => return scrollPage(self, true),
@@ -317,11 +318,77 @@ pub fn over(self: *const App) bool {
     return contains(bar.bounds, at.x, at.y);
 }
 
-/// A press that starts on the bar. Releases are left to the grid so a
-/// selection drag can finish. Any button is consumed; only the primary acts.
+pub const PasteOwner = struct {
+    revision: usize,
+    selection: [2]usize,
+};
+
+fn pasteOwner(self: *App) PasteOwner {
+    return .{ .revision = self.find_query.text_revision, .selection = self.find_query.selection() };
+}
+
+pub fn requestPaste(self: *App) void {
+    self.find_paste = true;
+    self.find_paste_owner = pasteOwner(self);
+    self.paste_tab = null;
+    self.paste_requested = true;
+}
+
+pub fn consumePaste(self: *App) bool {
+    const owner = self.find_paste_owner orelse return false;
+    self.find_paste_owner = null;
+    return self.find_open and std.meta.eql(owner, pasteOwner(self));
+}
+
+pub fn interrupt(self: *App) void {
+    self.find_paste_owner = null;
+    self.find_query.interruptClicks();
+    self.find_dragging = false;
+}
+
+fn queryArea(bar: Panel) @import("../files/header.zig").Rect {
+    const area = field.arrange(bar.query, .{ .size = .md, .leading_icon = .search }, theme.global).text;
+    return .{ .x = area.x, .y = area.y, .w = area.w, .h = area.h };
+}
+
+pub fn overQuery(self: *const App) bool {
+    const bar = panel(self) orelse return false;
+    const at = pointer(self);
+    return contains(bar.query, at.x, at.y);
+}
+
+pub fn drag(self: *App) bool {
+    if (!self.find_dragging) return false;
+    const bar = panel(self) orelse {
+        interrupt(self);
+        return true;
+    };
+    self.find_query.dragMotion(self.mouse_x, self.mouse_y);
+    adapter.placeCaret(&self.find_query, queryArea(bar), shell.textSize(), @floatFromInt(@max(1, self.scale)), self.mouse_x, true, true);
+    damageBar(self);
+    return true;
+}
+
+/// Consume presses on the bar without forwarding them to the terminal.
 pub fn press(self: *App, button_code: u32) bool {
+    return pressAt(self, button_code, ui.key_repeat.nowMs());
+}
+
+fn pressAt(self: *App, button_code: u32, now: i64) bool {
+    const bar = panel(self) orelse return false;
     if (!over(self)) return false;
-    if (button_code != 0x110) return true;
+    if (button_code != 0x110) {
+        interrupt(self);
+        return true;
+    }
+    self.find_primary_down = true;
+    if (overQuery(self)) {
+        const count = self.find_query.clickCount(now, self.mouse_x, self.mouse_y, self.shift);
+        self.find_dragging = adapter.press(&self.find_query, queryArea(bar), shell.textSize(), @floatFromInt(@max(1, self.scale)), self.mouse_x, .standard, count, self.shift);
+        damageBar(self);
+        return true;
+    }
+    interrupt(self);
     const hit = buttonAt(self) orelse return true;
     switch (hit) {
         .prev => if (self.find_total != 0) step(self, true),
@@ -427,4 +494,188 @@ fn paintQuery(renderer: *ui.paint.Renderer, arranged: field.Layout, edit: *Edito
     if (caret_x >= area.x and caret_x < area.x + area.w) {
         renderer.fillRect(caret_x, top, palette.caret_width, ink_h, .{ .color = palette.caretColor() });
     }
+}
+
+fn testApp(scale: i32) App {
+    return .{
+        .directory = "/",
+        .io = undefined,
+        .environ = undefined,
+        .paste_preference = undefined,
+        .busy_preference = undefined,
+        .find_open = true,
+        .scale = scale,
+    };
+}
+
+test "RediTerm Find click cycle and replacement at both buffer scales" {
+    for ([_]i32{ 1, 2 }) |scale| {
+        var app = testApp(scale);
+        defer app.find_query.deinit(gpa);
+        try app.find_query.set(gpa, "alpha beta");
+        const bar = panel(&app).?;
+        const area = queryArea(bar);
+        app.mouse_x = area.x;
+        app.mouse_y = area.y + area.h / 2;
+        const expected = [_][2]usize{ .{ 0, 0 }, .{ 0, 5 }, .{ 0, 10 }, .{ 0, 0 } };
+        for (expected, 0..) |range, index| {
+            try std.testing.expect(pressAt(&app, 0x110, 100 + @as(i64, @intCast(index)) * 20));
+            try std.testing.expectEqual(range, app.find_query.selection());
+            @import("input.zig").handleButton(&app, 0x110, false);
+            try std.testing.expect(!app.find_dragging);
+            try std.testing.expect(!app.find_primary_down);
+        }
+        app.shift = true;
+        app.mouse_x = area.x + area.w - 1;
+        try std.testing.expect(pressAt(&app, 0x110, 200));
+        try std.testing.expectEqual([2]usize{ 0, 10 }, app.find_query.selection());
+        pasteQuery(&app, "replacement");
+        try std.testing.expectEqualStrings("replacement", app.find_query.text.items);
+        try std.testing.expect(app.find_stale);
+        try std.testing.expect(!app.find_dragging);
+    }
+}
+
+test "RediTerm Find drag remains owned outside the bar" {
+    var app = testApp(2);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha beta");
+    const bar = panel(&app).?;
+    const area = queryArea(bar);
+    app.mouse_x = area.x;
+    app.mouse_y = area.y + area.h / 2;
+    try std.testing.expect(pressAt(&app, 0x110, 100));
+    try std.testing.expect(app.find_dragging);
+    app.mouse_x = bar.bounds.x + bar.bounds.w + 20;
+    app.mouse_y = bar.bounds.y + bar.bounds.h + 20;
+    try std.testing.expect(drag(&app));
+    try std.testing.expectEqual([2]usize{ 0, 10 }, app.find_query.selection());
+    try std.testing.expect(!app.selection_drag.active);
+    try std.testing.expect(!app.scrollbar_drag.active);
+    try std.testing.expectEqual(@as(u8, 0), app.mouse_buttons);
+    @import("input.zig").handleButton(&app, 0x110, false);
+    try std.testing.expect(!drag(&app));
+    app.mouse_x = area.x;
+    app.mouse_y = area.y + area.h / 2;
+    try std.testing.expect(pressAt(&app, 0x110, 120));
+    try std.testing.expectEqual([2]usize{ 0, 0 }, app.find_query.selection());
+}
+
+test "RediTerm Find dismissal and interruption retire click history" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha beta");
+    const area = queryArea(panel(&app).?);
+    app.mouse_x = area.x;
+    app.mouse_y = area.y + area.h / 2;
+    try std.testing.expect(pressAt(&app, 0x110, 100));
+    interrupt(&app);
+    try std.testing.expect(!app.find_dragging);
+    try std.testing.expect(pressAt(&app, 0x110, 120));
+    try std.testing.expectEqual([2]usize{ 0, 0 }, app.find_query.selection());
+    close(&app);
+    try std.testing.expect(!app.find_dragging);
+    try std.testing.expect(!pressAt(&app, 0x110, 140));
+    app.find_open = true;
+    try std.testing.expect(pressAt(&app, 0x110, 160));
+    try std.testing.expectEqual([2]usize{ 0, 0 }, app.find_query.selection());
+}
+
+test "RediTerm Find retains release ownership after selection interruption" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha beta");
+    const area = queryArea(panel(&app).?);
+    app.mouse_x = area.x;
+    app.mouse_y = area.y + area.h / 2;
+    try std.testing.expect(pressAt(&app, 0x110, 100));
+    @import("input.zig").handleButton(&app, 0x110, false);
+    try std.testing.expect(pressAt(&app, 0x110, 120));
+    try std.testing.expect(!app.find_dragging);
+    try std.testing.expect(app.find_primary_down);
+    close(&app);
+    try std.testing.expect(app.find_primary_down);
+    @import("input.zig").handleButton(&app, 0x110, false);
+    try std.testing.expect(!app.find_primary_down);
+    try std.testing.expect(!app.primary_copy_requested);
+}
+
+test "RediTerm delayed Find paste replaces selection exactly once" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha beta");
+    app.find_query.anchor = 0;
+    app.find_query.cursor = 5;
+    app.find_query.select_all = false;
+    requestPaste(&app);
+    app.paste_requested = false;
+    app.pasteText("gamma");
+    try std.testing.expectEqualStrings("gamma beta", app.find_query.text.items);
+    app.pasteText("duplicate");
+    try std.testing.expectEqualStrings("gamma beta", app.find_query.text.items);
+    try std.testing.expect(app.paste_tab == null);
+}
+
+test "RediTerm delayed Find paste cannot survive dismissal and reopen" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha");
+    requestPaste(&app);
+    app.paste_requested = false;
+    close(&app);
+    app.find_open = true;
+    app.pasteText("stale");
+    try std.testing.expectEqualStrings("alpha", app.find_query.text.items);
+    try std.testing.expect(!app.find_paste);
+    try std.testing.expect(app.paste_tab == null);
+}
+
+test "RediTerm delayed Find paste rejects changed revision or selection" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha");
+    requestPaste(&app);
+    app.paste_requested = false;
+    app.find_query.anchor = 0;
+    app.find_query.cursor = 2;
+    app.find_query.select_all = false;
+    app.pasteText("stale");
+    try std.testing.expectEqualStrings("alpha", app.find_query.text.items);
+    requestPaste(&app);
+    app.paste_requested = false;
+    try app.find_query.insert(gpa, "b");
+    app.pasteText("stale");
+    try std.testing.expectEqualStrings("bpha", app.find_query.text.items);
+}
+
+test "RediTerm canceled Find paste retains rejection routing" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha");
+    requestPaste(&app);
+    app.paste_requested = false;
+    interrupt(&app);
+    try std.testing.expect(app.find_paste);
+    try std.testing.expect(app.find_paste_owner == null);
+    app.pasteText("stale");
+    try std.testing.expectEqualStrings("alpha", app.find_query.text.items);
+    try std.testing.expect(app.paste_tab == null);
+}
+
+test "RediTerm keyboard leave rejects delayed Find and terminal paste targets" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha");
+    requestPaste(&app);
+    app.paste_requested = false;
+    app.keyboardLeave();
+    try std.testing.expect(app.find_paste);
+    app.focused = true;
+    app.pasteText("stale");
+    try std.testing.expectEqualStrings("alpha", app.find_query.text.items);
+    app.paste_tab = 7;
+    app.primary_paste_tab = 7;
+    app.keyboardLeave();
+    try std.testing.expect(app.paste_tab == null);
+    try std.testing.expect(app.primary_paste_tab == null);
 }

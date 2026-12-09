@@ -214,6 +214,7 @@ pub const App = struct {
     pub const repaintPending = app_host.repaintPending;
     pub const frameDamage = app_host.frameDamage;
     pub const pointerLeave = app_host.pointerLeave;
+    pub const keyboardLeave = app_host.keyboardLeave;
     pub const handleAxisSource = app_host.handleAxisSource;
     pub const handleAxis = app_host.handleAxis;
     pub const handleAxisStop = app_host.handleAxisStop;
@@ -413,4 +414,32 @@ test "image delete dialog shares keyboard navigation and cancel preserves the im
     try std.testing.expectEqual(Dialog.none, app.dialog);
     try std.testing.expectEqual(@as(usize, 0), app.deletion.paths.items.len);
     try std.testing.expect(app.operation == null and !app.closed);
+}
+
+test "save filename pointer leave interrupts click history and drag" {
+    const paths = [_][:0]const u8{"image.png"};
+    var app: App = .{ .paths = &paths, .selected = 0, .loader = undefined, .thumbnail_loader = undefined };
+    defer app.filename.deinit(std.heap.c_allocator);
+    try app.filename.set(std.heap.c_allocator, "image.png");
+    app.dialog = .save;
+    try std.testing.expectEqual(@as(u8, 1), app.filename.clickCount(1000, 20, 20, false));
+    app.filename_drag = true;
+    app.pointerLeave();
+    try std.testing.expect(!app.filename_drag);
+    try std.testing.expectEqual(@as(u8, 1), app.filename.clickCount(1010, 20, 20, false));
+}
+
+test "save filename keyboard leave resets click history but release preserves it" {
+    const paths = [_][:0]const u8{"image.png"};
+    var app: App = .{ .paths = &paths, .selected = 0, .loader = undefined, .thumbnail_loader = undefined };
+    defer app.filename.deinit(std.heap.c_allocator);
+    try app.filename.set(std.heap.c_allocator, "image.png");
+    app.dialog = .save;
+    try std.testing.expectEqual(@as(u8, 1), app.filename.clickCount(1000, 20, 20, false));
+    app.filename_drag = true;
+    app.handleButton(0x110, false);
+    try std.testing.expect(!app.filename_drag);
+    try std.testing.expectEqual(@as(u8, 2), app.filename.clickCount(1010, 20, 20, false));
+    app.keyboardLeave();
+    try std.testing.expectEqual(@as(u8, 1), app.filename.clickCount(1020, 20, 20, false));
 }

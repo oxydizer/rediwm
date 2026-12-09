@@ -199,6 +199,7 @@ pub const App = struct {
     dialog: Dialog = .none,
     focus: Focus = .none,
     editor: Editor = .{},
+    field_dragging: bool = false,
     error_message: ?[]const u8 = null,
 
     // Secure password input over mlocked storage
@@ -391,6 +392,7 @@ pub const App = struct {
 
     // app_pointer.zig
     pub const cancelDrag = app_pointer.cancelDrag;
+    pub const interruptFieldClicks = app_pointer.interruptFieldClicks;
     pub const cursorName = app_pointer.cursorName;
 
     // app_paint.zig

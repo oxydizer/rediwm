@@ -10,6 +10,7 @@ const a = std.heap.c_allocator;
 /// Keyboard focus moved elsewhere. `refocusing` means a click already
 /// asked for it back, so open menus and edits survive the late leave.
 pub fn keyboardLeft(self: *App, refocusing: bool) void {
+    self.rename_editor.interrupt();
     self.ctrl = false;
     self.shift = false;
     if (!refocusing) {

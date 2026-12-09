@@ -154,6 +154,7 @@ pub fn sync(self: *App) void {
                 if (self.current().path != null or self.current().doc.text.items.len > 0 or self.current().doc.modified()) self.newTab() catch return;
                 const tab = self.current();
                 const path = a.dupeSentinel(u8, job.path, 0) catch return;
+                @import("app_paste.zig").invalidate(self);
                 tab.doc.deinit();
                 tab.doc = job.document.?;
                 job.document = null;

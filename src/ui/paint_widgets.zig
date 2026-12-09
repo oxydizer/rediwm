@@ -248,7 +248,7 @@ pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Ren
     // Record what pointer hit testing will need: it has no palette and no
     // renderer, so this is the only place the two can agree on where the text
     // actually starts and at what size it was shaped.
-    caret.field = .{ .text_x = inner_x, .font_size = font_size, .scale = scale };
+    caret.field = .{ .owner = widget, .text_x = inner_x, .font_size = font_size, .scale = scale };
 
     if (!caret.visible(now)) return;
     const caret_y = ink_y + caret.y.value(now);

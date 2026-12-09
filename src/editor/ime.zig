@@ -98,6 +98,7 @@ pub const Ime = struct {
                 defer self.clear();
                 self.waiting_for_done = args.serial != self.serial;
                 if (!self.enabled or self.app.closed or self.app.tabId() != self.tab or self.app.editRevision() != self.revision or self.app.document().cursor != self.cursor or self.app.document().anchor != self.anchor) return;
+                if (self.has_commit or self.before > 0 or self.after > 0 or self.has_preedit) @import("app_paste.zig").invalidate(self.app);
                 self.app.preedit.clearRetainingCapacity();
                 self.app.dirty = true;
                 self.method_change = true;
@@ -111,7 +112,7 @@ pub const Ime = struct {
                     doc.anchor = start;
                     doc.cursor = end;
                 }
-                if (self.has_commit or self.before > 0 or self.after > 0 or (self.has_preedit and self.preedit.items.len > 0 and doc.cursor != doc.anchor)) self.app.pasteText(self.commit.items);
+                if (self.has_commit or self.before > 0 or self.after > 0 or (self.has_preedit and self.preedit.items.len > 0 and doc.cursor != doc.anchor)) @import("app_input.zig").insertText(self.app, self.commit.items);
                 if (self.has_preedit) {
                     self.app.preedit.clearRetainingCapacity();
                     self.app.preedit.appendSlice(a, self.preedit.items) catch {};

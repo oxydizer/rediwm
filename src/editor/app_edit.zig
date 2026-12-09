@@ -46,7 +46,7 @@ pub fn editKey(self: *App, sym: u32, utf8: []const u8) void {
             return;
         },
         c.XKB_KEY_v, c.XKB_KEY_V => {
-            self.paste_requested = true;
+            @import("app_paste.zig").request(self);
             return;
         },
         c.XKB_KEY_z, c.XKB_KEY_Z, c.XKB_KEY_y, c.XKB_KEY_Y => {

@@ -25,10 +25,14 @@ const findInteractive = input_mod.findInteractive;
 const isInteractiveButtonOrRow = input_mod.isInteractiveButtonOrRow;
 const setButtonOrRowState = input_mod.setButtonOrRowState;
 const fireRowClick = input_mod.fireRowClick;
-const multi_click_ms = input_mod.multi_click_ms;
-const multi_click_slop = input_mod.multi_click_slop;
+const text_selection = @import("text_selection.zig");
 const setThumbHover = input_mod.setThumbHover;
 const findScrollContainer = input_mod.findScrollContainer;
+
+fn ownsGeometry(self: *const Dispatcher, widget: *const Widget) bool {
+    const metrics = self.caret.field orelse return false;
+    return metrics.owner == @as(*const anyopaque, widget);
+}
 
 pub fn pointerMotion(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {
     self.bindTree(root);
@@ -39,8 +43,10 @@ pub fn pointerMotion(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {
         .h = root.computed_height,
     });
     if (self.text_drag) |field| {
+        _ = self.text_clicks.dragMotion(x, y, text_selection.multi_click_slop);
         // Sweeping a selection: the pointer may be well outside the field
         // by now, and `offsetAtX` clamps to the ends, so no hit test.
+        if (!ownsGeometry(self, field)) return;
         const value = field.kind.text_input.value;
         if (self.caret.offsetAt(value, x)) |offset| {
             const before = field.kind.text_input;
@@ -92,9 +98,14 @@ pub fn pointerMotion(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {
 }
 
 pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {
+    pointerButtonDownWithMods(self, root, x, y, .{});
+}
+
+pub fn pointerButtonDownWithMods(self: *Dispatcher, root: *Widget, x: f32, y: f32, mods: input_mod.Mods) void {
     self.bindTree(root);
     if (openSelect(root)) |w| {
         if (!w.contains(x, y) and select_widget.optionAt(w, x, y) == null) {
+            self.text_clicks.reset();
             select_widget.close(w);
             self.pressed = null;
             return;
@@ -105,15 +116,20 @@ pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void 
     if (result.scroll_ancestor) |scroll| {
         switch (scroll_widget.pressBar(scroll, x, y)) {
             .grabbed => {
+                self.text_clicks.reset();
                 self.scroll_drag = scroll;
                 return;
             },
-            .paged => return,
+            .paged => {
+                self.text_clicks.reset();
+                return;
+            },
             .none => {},
         }
     }
 
     const target = findInteractive(result.widget);
+    if (target == null or target.?.kind != .text_input) self.text_clicks.reset();
     if (target) |w| {
         if (std.meta.activeTag(w.kind) == .slider) {
             if (w.kind.slider.disabled) return;
@@ -148,7 +164,7 @@ pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void 
         },
         .text_input => {
             self.setFocused(widget);
-            self.pressInText(widget, x, y);
+            pressInTextWithMods(self, widget, x, y, mods);
         },
         .secret_input => {
             self.setFocused(widget);
@@ -164,29 +180,25 @@ pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void 
 /// Places the caret, or selects a word or the whole value on a double or
 /// triple click, and arms a drag-select.
 pub fn pressInText(self: *Dispatcher, widget: *Widget, x: f32, y: f32) void {
+    pressInTextWithMods(self, widget, x, y, .{});
+}
+
+fn pressInTextWithMods(self: *Dispatcher, widget: *Widget, x: f32, y: f32, mods: input_mod.Mods) void {
     const now = anim.nowMs();
-    const repeat = now - self.last_click_ms <= multi_click_ms and
-        @abs(x - self.last_click_x) <= multi_click_slop and
-        @abs(y - self.last_click_y) <= multi_click_slop;
-    self.click_count = if (repeat) self.click_count +| 1 else 1;
-    self.last_click_ms = now;
-    self.last_click_x = x;
-    self.last_click_y = y;
+    const count = self.text_clicks.press(now, x, y, mods.shift, text_selection.multi_click_ms, text_selection.multi_click_slop);
     self.caret.noteJump(now);
 
     const value = widget.kind.text_input.value;
     // Without a paint there is no geometry to hit test against; putting
     // the caret at the end is what clicking an unpainted field should do
     // anyway, and the next frame fills the metrics in.
-    const offset = self.caret.offsetAt(value, x) orelse value.len;
-    switch (self.click_count) {
-        1 => {
-            text_input_widget.setCursor(widget, offset, false);
-            self.text_drag = widget;
-        },
-        2 => text_input_widget.selectWordAt(widget, offset),
-        else => text_input_widget.selectAll(widget),
-    }
+    const valid_geometry = ownsGeometry(self, widget);
+    const offset = if (valid_geometry) self.caret.offsetAt(value, x) orelse value.len else value.len;
+    const mode = widget.kind.text_input.selection_mode;
+    const hit = if (valid_geometry and mode == .filename and count == 2) self.caret.characterAt(value, x) orelse offset else offset;
+    const decision = text_selection.decide(value, mode, count, offset, hit, mods.shift);
+    text_input_widget.applySelection(widget, decision);
+    self.text_drag = if (decision.startsDrag()) widget else null;
 }
 
 pub fn pointerButtonUp(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {

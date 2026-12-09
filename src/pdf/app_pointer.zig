@@ -180,6 +180,40 @@ fn damageOutlineRow(self: *App, index: usize) void {
     self.pointer_damage.add(.around(sidebar.x + 4, y, sidebar.w - 8, 28));
 }
 
+const field_adapter = @import("../files/editor_field.zig");
+const shell_ui = @import("ui").cairo;
+
+pub fn interruptFieldClicks(self: *App) void {
+    self.editor.interruptClicks();
+    self.search_editor.interruptClicks();
+    self.field_dragging = false;
+}
+
+fn pressField(self: *App) void {
+    pressFieldAt(self, @import("ui").key_repeat.nowMs());
+}
+
+fn pressFieldAt(self: *App, now: i64) void {
+    const edit = if (self.focus == .search) &self.search_editor else &self.editor;
+    const area = @import("app_paint.zig").fieldTextArea(self);
+    const count = edit.clickCount(now, self.px, self.py, self.shift);
+    self.field_dragging = field_adapter.press(edit, area, shell_ui.textSize(), @floatFromInt(@max(1, self.scale)), self.px, .standard, count, self.shift);
+    if (self.focus == .page_number) self.toolbar_dirty = true;
+    self.dirty = true;
+}
+
+fn dragField(self: *App, px: f64, py: f64) bool {
+    if (self.field_dragging and self.dialog == .none and (self.focus == .page_number or (self.focus == .search and self.search_open))) {
+        const edit = if (self.focus == .search) &self.search_editor else &self.editor;
+        edit.dragMotion(px, py);
+        field_adapter.placeCaret(edit, @import("app_paint.zig").fieldTextArea(self), shell_ui.textSize(), @floatFromInt(@max(1, self.scale)), px, true, true);
+        if (self.focus == .page_number) self.toolbar_dirty = true;
+        self.dirty = true;
+        return true;
+    }
+    return false;
+}
+
 pub fn handleMotion(self: *App, px: f64, py: f64) void {
     const old_x = self.px;
     const old_y = self.py;
@@ -188,6 +222,7 @@ pub fn handleMotion(self: *App, px: f64, py: f64) void {
 
     if (toolbarProximityChanged(self, old_x, old_y, px, py)) self.toolbar_dirty = true;
     damageContentProximity(self, old_x, old_y, px, py);
+    if (dragField(self, px, py)) return;
 
     for (std.meta.tags(scrollbar.Axis)) |axis| {
         const drag = &self.scrollbars.getPtr(axis).drag;
@@ -324,8 +359,16 @@ fn pressScrollbar(self: *App) bool {
 }
 
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
+    if (button != 0x110 and pressed) self.interruptFieldClicks();
     if (button == 0x110) { // Left click
         if (pressed) {
+            self.cancelDrag();
+            const same_field = self.dialog == .none and switch (self.focus) {
+                .page_number => (Rect{ .x = 126, .y = 8, .w = 48, .h = 28 }).contains(self.px, self.py),
+                .search => self.search_open and self.searchBarRect().contains(self.px, self.py) and self.px < self.searchBarRect().x + self.searchBarRect().w - 100,
+                else => false,
+            };
+            if (!same_field) self.interruptFieldClicks();
             if (self.dialog != .none) {
                 self.handleDialogClick();
                 return;
@@ -401,6 +444,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
             }
         } else {
             // Button release
+            self.field_dragging = false;
             self.dragging_canvas = false;
             for (&self.scrollbars.values) |*bar| bar.drag.end();
             if (self.selection_dragging) {
@@ -434,14 +478,15 @@ pub fn updateSelection(self: *App) void {
 }
 
 pub fn handleToolbarClick(self: *App) void {
-    // Page number editor field click: x=124..204
-    if (self.px >= 124.0 and self.px <= 204.0 and self.py >= 6.0 and self.py <= 38.0) {
+    if ((Rect{ .x = 126, .y = 8, .w = 48, .h = 28 }).contains(self.px, self.py)) {
+        if (self.focus != .page_number) {
+            var buf: [16]u8 = undefined;
+            const str = std.fmt.bufPrint(&buf, "{d}", .{self.current_page + 1}) catch "";
+            self.editor.set(a, str) catch return;
+            self.editor.scroll = 0;
+        }
         self.focus = .page_number;
-        self.editor.text.clearRetainingCapacity();
-        var buf: [16]u8 = undefined;
-        const str = std.fmt.bufPrint(&buf, "{d}", .{self.current_page + 1}) catch "";
-        self.editor.insert(a, str) catch {};
-        self.dirty = true;
+        pressField(self);
         return;
     }
 
@@ -500,9 +545,10 @@ pub fn handleSearchBarClick(self: *App) void {
         if (self.search_matches.items.len > 0) {
             self.scrollToMatch(if (self.search_match_idx == 0) self.search_matches.items.len - 1 else self.search_match_idx - 1);
         }
-    } else {
+    } else if (self.px < search_bar.x + search_bar.w - 100) {
+        if (self.focus != .search) self.search_editor.scroll = 0;
         self.focus = .search;
-        self.dirty = true;
+        pressField(self);
     }
 }
 
@@ -551,6 +597,7 @@ pub fn handleDialogClick(self: *App) void {
 }
 
 pub fn cancelDrag(self: *App) void {
+    self.field_dragging = false;
     self.dragging_canvas = false;
     for (&self.scrollbars.values) |*bar| bar.drag.end();
     self.selection_dragging = false;
@@ -590,4 +637,129 @@ pub fn cursorName(self: *const App) [*:0]const u8 {
     if (self.hover_text or self.selection_dragging) return "text";
     if (self.focus != .none) return "text";
     return "default";
+}
+
+test "PDF page field preserves edits and click run across release" {
+    var app: App = undefined;
+    app.editor = .{};
+    app.search_editor = .{};
+    defer app.editor.deinit(a);
+    defer app.search_editor.deinit(a);
+    app.focus = .page_number;
+    app.dialog = .none;
+    app.scale = 1;
+    app.shift = false;
+    app.px = 130;
+    app.py = 20;
+    app.field_dragging = false;
+    app.dragging_canvas = false;
+    app.selection_dragging = false;
+    app.scrollbars = .initFill(.{});
+    app.current_page = 0;
+    try app.editor.set(a, "123");
+    pressFieldAt(&app, 100);
+    try std.testing.expectEqual(@as(usize, 0), app.editor.cursor);
+    try std.testing.expect(app.field_dragging);
+    handleButton(&app, 0x110, false);
+    try std.testing.expect(!app.field_dragging);
+    pressFieldAt(&app, 120);
+    try std.testing.expectEqual([2]usize{ 0, 3 }, app.editor.selection());
+    try std.testing.expect(!app.field_dragging);
+    handleToolbarClick(&app);
+    try std.testing.expectEqualStrings("123", app.editor.text.items);
+}
+
+test "PDF field interruption resets both click runs and retires drag" {
+    var app: App = undefined;
+    app.editor = .{};
+    app.search_editor = .{};
+    defer app.editor.deinit(a);
+    defer app.search_editor.deinit(a);
+    app.field_dragging = true;
+    try std.testing.expectEqual(@as(u8, 1), app.editor.clickCount(100, 10, 10, false));
+    try std.testing.expectEqual(@as(u8, 1), app.search_editor.clickCount(100, 10, 10, false));
+    interruptFieldClicks(&app);
+    try std.testing.expect(!app.field_dragging);
+    try std.testing.expectEqual(@as(u8, 1), app.editor.clickCount(120, 10, 10, false));
+    try std.testing.expectEqual(@as(u8, 1), app.search_editor.clickCount(120, 10, 10, false));
+}
+
+test "PDF Find click cycle and shift selection at both buffer scales" {
+    for ([_]i32{ 1, 2 }) |scale| {
+        var app: App = undefined;
+        app.editor = .{};
+        app.search_editor = .{};
+        defer app.editor.deinit(a);
+        defer app.search_editor.deinit(a);
+        app.focus = .search;
+        app.dialog = .none;
+        app.search_open = true;
+        app.sidebar_open = false;
+    app.doc_layout = null;
+        app.w = 1000;
+        app.h = 700;
+        app.scale = scale;
+        app.shift = false;
+        app.field_dragging = false;
+        app.dragging_canvas = false;
+        app.selection_dragging = false;
+        app.scrollbars = .initFill(.{});
+        try app.search_editor.set(a, "alpha beta");
+        const area = @import("app_paint.zig").fieldTextArea(&app);
+        app.px = area.x;
+        app.py = area.y + area.h / 2;
+        pressFieldAt(&app, 100);
+        try std.testing.expectEqual([2]usize{ 0, 0 }, app.search_editor.selection());
+        handleButton(&app, 0x110, false);
+        pressFieldAt(&app, 120);
+        try std.testing.expectEqual([2]usize{ 0, 5 }, app.search_editor.selection());
+        handleButton(&app, 0x110, false);
+        pressFieldAt(&app, 140);
+        try std.testing.expectEqual([2]usize{ 0, 10 }, app.search_editor.selection());
+        handleButton(&app, 0x110, false);
+        pressFieldAt(&app, 160);
+        try std.testing.expectEqual([2]usize{ 0, 0 }, app.search_editor.selection());
+        handleButton(&app, 0x110, false);
+        app.shift = true;
+        app.px = area.x + area.w;
+        pressFieldAt(&app, 180);
+        try std.testing.expectEqual([2]usize{ 0, 10 }, app.search_editor.selection());
+        try app.search_editor.insert(a, "replacement");
+        try std.testing.expectEqualStrings("replacement", app.search_editor.text.items);
+    }
+}
+
+test "PDF Find drag retains field ownership and does not change page editor" {
+    var app: App = undefined;
+    app.editor = .{};
+    app.search_editor = .{};
+    defer app.editor.deinit(a);
+    defer app.search_editor.deinit(a);
+    app.focus = .search;
+    app.dialog = .none;
+    app.search_open = true;
+    app.sidebar_open = false;
+    app.doc_layout = null;
+    app.w = 1000;
+    app.h = 700;
+    app.scale = 2;
+    app.shift = false;
+    app.field_dragging = false;
+    app.dragging_canvas = false;
+    app.selection_dragging = false;
+    app.scrollbars = .initFill(.{});
+    try app.editor.set(a, "42");
+    try app.search_editor.set(a, "alpha beta");
+    const area = @import("app_paint.zig").fieldTextArea(&app);
+    app.px = area.x;
+    app.py = area.y + area.h / 2;
+    pressFieldAt(&app, 100);
+    try std.testing.expect(dragField(&app, area.x + area.w + 20, area.y + area.h + 20));
+    try std.testing.expectEqual([2]usize{ 0, 10 }, app.search_editor.selection());
+    try std.testing.expectEqualStrings("42", app.editor.text.items);
+    try std.testing.expect(!app.dragging_canvas);
+    try std.testing.expect(!app.selection_dragging);
+    handleButton(&app, 0x110, false);
+    try std.testing.expect(!dragField(&app, area.x, area.y));
+    try std.testing.expectEqual(@as(u8, 1), app.search_editor.clickCount(120, app.px, app.py, false));
 }

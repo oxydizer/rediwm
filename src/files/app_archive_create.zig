@@ -341,7 +341,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
 
     app_draw.setSource(cr, tokens.fg);
     app_draw.drawText(cr, tr("Archive name"), geo.name.x, geo.name_label_y, size, false);
-    self.renderEditor(cr, &self.dialog.?.edit, geo.name, true, false);
+    self.renderEditor(cr, &self.dialog.?.edit, geo.name, state.input_focus == .name, false);
 
     app_draw.setSource(cr, tokens.fg);
     app_draw.drawText(cr, tr("Format"), geo.format.x, geo.format_label_y, size, false);
@@ -476,9 +476,12 @@ pub fn click(self: *App, x: f64, y: f64) void {
     if (geo.close.contains(x, y) or geo.cancel.contains(x, y)) return self.closeDialog();
     if (geo.create.contains(x, y)) return confirm(self);
     if (geo.name.contains(x, y)) {
+        if (state.input_focus != .name) {
+            self.dialog.?.edit.interruptClicks();
+            self.dialog.?.edit.scroll = 0;
+        }
         state.input_focus = .name;
-        self.placeCaret(x, self.shift);
-        self.text_dragging = true;
+        @import("app_paint.zig").pressDialogEditor(self, x, y);
         self.invalidate();
         return;
     }

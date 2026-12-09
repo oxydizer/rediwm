@@ -82,6 +82,7 @@ pub fn Keyboard(comptime Client: type) type {
                     if (!self.configured or ev.surface != self.surface) return;
                     if (@hasDecl(@TypeOf(self.app.*), "invalidateComposition")) self.app.invalidateComposition();
                     self.app.focused = false;
+                    if (@hasDecl(@TypeOf(self.app.*), "keyboardLeave")) self.app.keyboardLeave();
                     self.cancelPrimaryPaste();
                     self.key_repeat.stop();
                     self.compose.reset();

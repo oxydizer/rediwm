@@ -30,6 +30,7 @@ pub const Geometry = struct {
     }
 };
 
+const selection = @import("ui").text_selection;
 const interaction = @import("ui").button_interaction;
 
 pub const Editor = struct {
@@ -38,6 +39,7 @@ pub const Editor = struct {
     scroll: f64 = 0,
     raster_scale: f32 = 1,
     selecting: bool = false,
+    clicks: selection.ClickRun = .{},
 
     fn changed(_: ?*anyopaque, _: usize, _: []const u8) void {}
     pub fn deinit(self: *Editor) void {
@@ -47,8 +49,8 @@ pub const Editor = struct {
     pub fn begin(self: *Editor, name: []const u8, whole_name: bool) !void {
         const owned = try a.dupe(u8, name);
         self.deinit();
-        const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse name.len;
-        const end = if (!whole_name and dot > 0) dot else name.len;
+        const end = if (whole_name) name.len else @import("ui").text_selection.stemLength(name);
+        self.field.kind.text_input.selection_mode = if (whole_name) .whole_name else .filename;
         self.field.kind.text_input.value = owned;
         self.field.kind.text_input.cursor_pos = end;
         self.field.kind.text_input.selection_anchor = 0;
@@ -57,6 +59,7 @@ pub const Editor = struct {
         return self.field.kind.text_input.value;
     }
     pub fn key(self: *Editor, sym: u32, utf8: []const u8, ctrl: bool, shift: bool) void {
+        self.interrupt();
         switch (sym) {
             c.XKB_KEY_Left => input.moveCursorLeft(&self.field, shift),
             c.XKB_KEY_Right => input.moveCursorRight(&self.field, shift),
@@ -74,6 +77,22 @@ pub const Editor = struct {
                 }
             },
         }
+    }
+    pub fn interrupt(self: *Editor) void {
+        self.clicks.reset();
+        self.selecting = false;
+    }
+    pub fn press(self: *Editor, geometry: Geometry, x: f64, y: f64, now: i64, shift: bool) void {
+        const target: f32 = @floatCast(x - (textArea(geometry).x - self.scroll));
+        const pos = text.offsetAtX(self.value(), .manrope, font_size, self.raster_scale, target) catch return;
+        const count = self.clicks.press(now, x, y, shift, selection.multi_click_ms, selection.multi_click_slop);
+        const mode = self.field.kind.text_input.selection_mode;
+        const hit = if (mode == .filename and count == 2)
+            text.characterAtX(self.value(), .manrope, font_size, self.raster_scale, target) catch pos
+        else pos;
+        const decision = selection.decide(self.value(), mode, count, pos, hit, shift);
+        input.applySelection(&self.field, decision);
+        self.selecting = decision.startsDrag();
     }
     pub fn point(self: *Editor, geometry: Geometry, x: f64, extend: bool) void {
         const target = x - (textArea(geometry).x - self.scroll);
@@ -166,7 +185,7 @@ test "rename selects a file stem, but whole dotfiles and folder names" {
         .{ .name = "Project Brief.pdf", .folder = false, .selected = "Project Brief" },
         .{ .name = ".config", .folder = false, .selected = ".config" },
         .{ .name = "Folder.name", .folder = true, .selected = "Folder.name" },
-        .{ .name = "archive.tar.gz", .folder = false, .selected = "archive.tar" },
+        .{ .name = "archive.tar.gz", .folder = false, .selected = "archive" },
     }) |case| {
         try editor.begin(case.name, case.folder);
         try std.testing.expectEqualStrings(case.selected, editor.field.kind.text_input.selectedText());

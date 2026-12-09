@@ -310,6 +310,7 @@ pub const CheckboxData = struct {
 };
 
 pub const TextInputData = struct {
+    selection_mode: @import("text_selection.zig").Mode = .standard,
     owner: ?*anyopaque = null,
     id: usize = 0,
     /// Size, leading icon and trailing accessory (`widgets/field.zig`).

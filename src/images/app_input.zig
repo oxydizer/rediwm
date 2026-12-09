@@ -195,6 +195,8 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
 }
 
 pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
+    self.filename.interruptClicks();
+    self.filename_drag = false;
     if (self.closed or self.operation != null) return;
     if (self.dialog == .trash) {
         self.deleteAction(self.deletion.key(sym));
@@ -269,6 +271,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         return;
     }
     if (self.filename_drag) {
+        self.filename.dragMotion(x, y);
         self.px = x;
         self.py = y;
         self.placeCaret(true);
@@ -288,9 +291,14 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
 }
 
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
+    if (pressed) {
+        if (button != 0x110 or self.dialog != .save or !self.filenameRect().contains(self.px, self.py)) self.filename.interruptClicks();
+        self.filename_drag = false;
+    }
     if (self.closed or button != 0x110) return;
     if (self.dialog == .trash and self.deletion.pointerButton(self.w, self.h, self.px, self.py, pressed)) return;
     if (!pressed) {
+        self.filename_drag = false;
         self.cancelDrag();
         return;
     }
@@ -310,8 +318,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
             .discard => self.finishPending(),
             .save_as => if (self.dialog == .discard) self.openSave() else self.confirmDialog(),
         } else if (self.dialog == .save and self.filenameRect().contains(self.px, self.py)) {
-            self.placeCaret(self.shift);
-            self.filename_drag = true;
+            @import("app_dialogs.zig").pressFilename(self);
         }
         self.dirty = true;
         return;

@@ -98,6 +98,9 @@ pub const App = struct {
     /// Keyboard link hints (Ctrl+Shift+O, `hints.zig`).
     hints: hints.State = .{},
     find_query: Editor = .{},
+    find_dragging: bool = false,
+    /// A primary press consumed by Find owns its release even after interruption.
+    find_primary_down: bool = false,
     find_span: ?search.Span = null,
     find_index: u32 = 0,
     find_total: u32 = 0,
@@ -108,6 +111,7 @@ pub const App = struct {
     /// A clipboard paste requested for the query, including one that arrives
     /// after the bar has closed (that one is dropped, not typed into the PTY).
     find_paste: bool = false,
+    find_paste_owner: ?@import("find.zig").PasteOwner = null,
     reported_focus: bool = false,
     caret: ui.input.Caret = .{},
     caret_origin: ?CaretOrigin = null,
@@ -218,6 +222,15 @@ pub const App = struct {
         self.setPreedit(.{});
     }
 
+    /// Retire input requests without changing the routing of an in-flight Find reply.
+    pub fn keyboardLeave(self: *App) void {
+        @import("find.zig").interrupt(self);
+        self.paste_tab = null;
+        self.paste_requested = false;
+        self.primary_paste_tab = null;
+        self.primary_paste_requested = false;
+    }
+
     /// Release the old PTY's pointer grab and focus before changing selection.
     pub fn leaveTab(self: *App) void {
         self.invalidateComposition();
@@ -228,10 +241,7 @@ pub const App = struct {
             if (self.current()) |tab| if (tab.session) |session| tc.ft_focus(session, false);
             self.reported_focus = false;
         }
-        self.paste_tab = null;
-        self.paste_requested = false;
-        self.primary_paste_requested = false;
-        self.primary_paste_tab = null;
+        self.keyboardLeave();
         self.repeat_tab = null;
     }
 
@@ -482,6 +492,7 @@ pub const App = struct {
         const tab = self.inputTab() orelse return;
         if (!tc.ft_running(tab.session orelse return)) return;
         self.find_paste = false;
+        self.find_paste_owner = null;
         self.paste_tab = tab.id;
         self.paste_requested = true;
     }
@@ -503,7 +514,7 @@ pub const App = struct {
         if (self.find_paste) {
             self.find_paste = false;
             self.paste_tab = null;
-            if (self.find_open) @import("find.zig").pasteQuery(self, bytes);
+            if (@import("find.zig").consumePaste(self)) @import("find.zig").pasteQuery(self, bytes);
             return;
         }
         const target = self.paste_tab;
