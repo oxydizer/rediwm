@@ -3,7 +3,9 @@
 //! with or without the laser projection. Every control saves one
 //! `[compositor]` key and applies at once: an open surface's material reads
 //! it every frame, and surfaces painted afterwards leave out their fill. Off,
-//! the chosen preset is kept and the other controls are disabled.
+//! popups are solid, the chosen preset is kept and the other controls are
+//! disabled, the projection's haze and drift sliders with them: smoke is a
+//! popup background effect.
 const std = @import("std");
 const i18n = @import("i18n");
 const ui = @import("ui");
@@ -67,6 +69,7 @@ fn syncDependents(self: *Section, on: bool) void {
     self.px[px_popup_material_intensity].group_children[1].markDirty();
     self.material_animated_children[1].kind.toggle.disabled = !on;
     self.material_animated_children[1].markDirty();
+    @import("appearance_projection.zig").syncSmokeControls(self, on);
 }
 
 fn onEnabledChanged(owner: ?*anyopaque, _: usize, on: bool) void {

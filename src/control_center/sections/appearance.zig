@@ -642,8 +642,8 @@ pub const groups = [_]struct { title: ?i18n.Message, rows: []const Row }{
     .{ .title = i18n.msg("Effects"), .rows = &.{ .effect_window_move, .effect_window_resize, .effect_window_minimize } },
     .{ .title = null, .rows = &.{.dock} },
     .{ .title = null, .rows = &.{.taskbar} },
-    .{ .title = null, .rows = &.{.projection} },
     .{ .title = null, .rows = &.{.popup_material} },
+    .{ .title = null, .rows = &.{.projection} },
     .{ .title = null, .rows = &.{.start_menu} },
 };
 
