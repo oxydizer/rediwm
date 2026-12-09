@@ -52,6 +52,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         return;
     }
     if (self.search_dragging) {
+        @import("app_paste.zig").invalidate(self);
         @import("app_search.zig").dragSearch(self);
         return;
     }
@@ -82,6 +83,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
 }
 
 pub fn handleButton(self: *App, code: u32, pressed: bool) void {
+    if (pressed) @import("app_paste.zig").invalidate(self);
     if (code != 0x110) {
         if (pressed) @import("app_search.zig").interruptSearchClicks(self);
         return;
@@ -177,6 +179,7 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
 }
 
 pub fn pasteText(self: *App, bytes: []const u8) void {
+    if (!@import("app_paste.zig").consume(self)) return;
     @import("app_search.zig").interruptSearchClicks(self);
     self.caret_activity +%= 1;
     if (self.close_tab != null or self.menu_open) return;
@@ -210,6 +213,7 @@ pub fn keyRepeats(self: *App, sym: u32, utf8: []const u8) bool {
 }
 
 pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
+    @import("app_paste.zig").invalidate(self);
     @import("app_search.zig").interruptSearchClicks(self);
     self.caret_activity +%= 1;
     self.last_text_click = null;
