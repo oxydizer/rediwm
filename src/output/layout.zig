@@ -255,6 +255,7 @@ pub fn applyConfig(output: *Output) void {
     const want_enabled = (if (saved) |config| config.enabled else true) and !lidHides(output);
     if (!want_enabled) {
         if (!output.user_disabled) evacuateWindows(output);
+        @import("../taskbar/preview.zig").invalidateTarget(output.server, output.id, null);
         if (out.enabled) {
             var disable = wlr.Output.State.init();
             defer disable.finish();

@@ -136,10 +136,9 @@ pub fn relayout(bar: *Taskbar, output_box: wlr.Box) void {
     bar.refreshStartLogo();
     const placed = bar.placement(output_box);
     const position = bar.server.config.compositor.taskbar_position;
-    if (bar.position != position) {
-        if (bar.server.taskbar_preview) |preview| {
-            if (preview.output.wlr_output == bar.wlr_output) preview.destroy();
-        }
+    if (bar.position != position or !std.meta.eql(bar.box, placed.box)) {
+        if (Output.fromWlr(bar.wlr_output)) |output|
+            @import("preview.zig").invalidateTarget(bar.server, output.id, null);
     }
     if (bar.position.vertical() != position.vertical()) {
         bar.window_scroll = 0;

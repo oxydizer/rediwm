@@ -105,7 +105,10 @@ pub fn step(self: *Self, server: *Server, reverse: bool, trigger: Trigger) void 
             self.cancel();
             return;
         };
-        if (self.active()) takePointer(server);
+        if (self.active()) {
+            @import("taskbar/preview.zig").closeAll(server);
+            takePointer(server);
+        }
     }
     if (self.cards.items.len == 0) return;
     if (self.cover.enabled) {
