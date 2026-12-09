@@ -502,6 +502,8 @@ pub const Dispatcher = struct {
     /// `root`'s to clear.
     pub fn pointerLeave(self: *Dispatcher, root: *Widget) void {
         if (self.tree != root) return;
+        self.text_clicks.reset();
+        self.text_drag = null;
         _ = self.surface.pointerLeave();
         clearInteractiveProximity(root);
         if (self.thumb_hover) |prev| setThumbHover(prev, false);
