@@ -207,6 +207,8 @@ pub const pill_pad_x: f32 = 8;
 pub const pill_pad_y: f32 = 2;
 
 pub const TextStyle = struct {
+    wrap: bool = false,
+    right_aligned: bool = false,
     sensitive: bool = false,
     content: []const u8,
     /// Case-insensitive query words highlighted behind this label.
@@ -243,6 +245,7 @@ pub const ImageData = struct {
 };
 
 pub const RowData = struct {
+    label: ?[]const u8 = null,
     radio: bool = false,
     /// Optional card styling; ordinary list rows retain their theme styling.
     background: ?RectStyle = null,
@@ -266,6 +269,7 @@ pub const RowData = struct {
 /// They may rebuild widgets after resetting their host's dispatcher. Destruction
 /// of the host itself must be deferred until its input entry point returns.
 pub const ButtonData = struct {
+    disabled_foreground: ?[4]f32 = null,
     variant: @import("widgets/button.zig").Variant = .secondary,
     size: @import("widgets/button.zig").Size = .md,
     label: []const u8 = "",
@@ -421,6 +425,8 @@ pub const SliderData = struct {
     /// The value `stepBars` last saw; NaN until its first look, so a freshly
     /// built slider doesn't read as changed.
     observed: f32 = std.math.nan(f32),
+    /// Shown dimmed; takes no pointer, keyboard focus or proximity glow.
+    disabled: bool = false,
     on_change: *const fn (?*anyopaque, usize, f32) void,
 };
 
@@ -482,6 +488,8 @@ pub const SelectData = struct {
     open: bool = false,
     highlighted: usize = 0,
     first_visible: usize = 0,
+    /// Moving highlight. Sampled by `select.stepHighlight`; a rebuild snaps it.
+    glide: @import("menu_glide.zig").Glide = .{},
 };
 
 /// One screen in an `.arrangement`, as a box in layout coordinates.
@@ -532,6 +540,8 @@ pub const WidgetKind = union(enum) {
     container,
 };
 
+pub const Grid = @import("layout_grid.zig").Grid;
+
 pub const ProximityRect = struct {
     x: f32 = 0,
     y: f32 = 0,
@@ -559,6 +569,12 @@ pub const Widget = struct {
     padding: Edges = Edges.all(0),
     margin: Edges = Edges.all(0),
     gap: f32 = 0,
+    /// Lay out children in up to two independent columns, in tree order.
+    grid_breakpoint: ?f32 = null,
+    grid_span: bool = false,
+    /// A two-child label/control row that stacks when its inline space is tight.
+    setting_row: bool = false,
+    stack_below: ?f32 = null,
     direction: Direction = .row,
     // `align` is a Zig keyword, hence the `@""` escape; every access below
     // needs the same escape (`widget.@"align"`).

@@ -29,6 +29,8 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
     const was_parked = bar.parked;
     const revealing = reveal.syncReveal(bar, now_ms);
     if (bar.parked != was_parked) {
+        if (bar.parked) if (@import("../Output.zig").fromWlr(bar.wlr_output)) |output|
+            @import("preview.zig").invalidateTarget(bar.server, output.id, null);
         bar.server.updateTaskbarFullscreenVisibility();
     }
     if (bar.parked) {
@@ -109,6 +111,7 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
             animating = true;
         }
         if (chip.buffer_node) |node| {
+            if (bar.position.vertical()) continue;
             const left = @as(i32, @intFromFloat(@round(chip.renderX(now_ms)))) - Taskbar.chipRasterPad();
             node.node.setPosition(left, 0);
             // Slide the existing buffer. Once at rest, snap its raster to the

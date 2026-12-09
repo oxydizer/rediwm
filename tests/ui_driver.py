@@ -36,7 +36,21 @@ class UIDriver:
             widget = next(w for w in tree if w["name"] == name)
             if widget["visible"] and not widget["clipped"]:
                 return widget
-            viewport = next(w for w in tree if w["role"] == "scroll_container")
+            ancestors = []
+            ancestor = widget["parent_index"]
+            while ancestor is not None:
+                parent = tree[ancestor]
+                if parent["role"] == "scroll_container":
+                    ancestors.append(parent)
+                ancestor = parent["parent_index"]
+            if not ancestors:
+                raise AssertionError(f"{name} has no scroll viewport")
+            # Reveal a nested list in the outer viewport before scrolling it.
+            bounds = widget["box"]
+            viewport = next((parent for parent in reversed(ancestors)
+                             if bounds["y"] < parent["box"]["y"]
+                             or bounds["y"] + bounds["height"] > parent["box"]["y"] + parent["box"]["height"]),
+                            ancestors[0])
             below = widget["box"]["y"] > viewport["box"]["y"]
             distance = abs(widget["box"]["y"] - viewport["box"]["y"])
             if last_distance is not None:
@@ -54,6 +68,15 @@ class UIDriver:
             self.ipc.scroll(0, step if below else -step)
             time.sleep(.3)
         raise AssertionError(f"could not scroll {name} into view")
+
+    def open_disclosure(self, name: str) -> None:
+        """Open a Settings disclosure if its body is still collapsed."""
+        self.wait_settled("control_center")
+        tree = self.widgets()
+        header = next(w for w in tree if w["name"] == name and w["role"] == "button")
+        if sum(w["parent_index"] == header["parent_index"] for w in tree) == 1:
+            self.click(self.scroll_into_view(name))
+            self.wait_settled("control_center")
 
     def find(
         self,
@@ -171,6 +194,12 @@ class UIDriver:
 
         try:
             path = self.resolve_path(target, panel=panel)
+            # Settings navigation keeps its own scrollbar. Other controls
+            # still use explicit scroll_into_view where the test needs it.
+            if path.startswith("control_center/settings_sidebar/nav/"):
+                item = self.find(path, panel="control_center")
+                if item["clipped"]:
+                    self.scroll_into_view(item["name"])
             return self.ipc.click_widget(path=path, at=at_coord, button=button)
         except Exception:
             if isinstance(target, dict):

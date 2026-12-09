@@ -51,6 +51,8 @@ pub const Menu = struct {
         always_float_app,
         always_tile_app,
         forget_app,
+        /// Checked while the window is Always on Top (`window_stacking.zig`).
+        always_on_top,
         close,
         force_close,
         remove,
@@ -64,6 +66,7 @@ pub const Menu = struct {
                 .always_float_app => i18n.tr("Always float this app"),
                 .always_tile_app => i18n.tr("Always tile this app"),
                 .forget_app => i18n.tr("Forget choice for this app"),
+                .always_on_top => i18n.tr("Always on Top"),
                 .close => i18n.tr("Close"),
                 .force_close => i18n.tr("Force Close"),
                 .remove => i18n.tr("Remove from dock"),
@@ -95,6 +98,7 @@ pub const Menu = struct {
             return;
         }
         if (self.target) |top| self.addFloatingRows(top);
+        if (self.target) |top| if (top.backend != .placeholder and !top.server.greeter_mode) self.add(.always_on_top);
         if (self.target != null) {
             self.add(.close);
             self.add(.force_close);
@@ -130,7 +134,9 @@ pub const Menu = struct {
 
     pub fn open(self: *Menu, bar: *Taskbar, target: *Toplevel, x: i32) void {
         const output = Output.fromWlr(bar.wlr_output) orelse return;
-        self.openOn(output, bar, null, target, null, null, x, 0, &.{}, .none);
+        const anchor = @import("preview.zig").chipBox(bar, target);
+        const y = if (anchor) |box| box.y + @divTrunc(box.height, 2) else bar.box.y;
+        self.openOn(output, bar, null, target, null, null, x, y, &.{}, .none);
     }
 
     /// The window menu of a titlebar, under `anchor` (its app icon, in
@@ -149,7 +155,7 @@ pub const Menu = struct {
     pub fn openDesktopMode(self: *Menu, bar: *Taskbar) void {
         const output = Output.fromWlr(bar.wlr_output) orelse return;
         const box = bar.itemBox(.desktop_mode) orelse return;
-        self.openOn(output, bar, null, null, null, null, box.x + @divTrunc(box.width, 2), 0, &.{}, .desktop_mode);
+        self.openOn(output, bar, null, null, null, null, box.x + @divTrunc(box.width, 2), box.y + @divTrunc(box.height, 2), &.{}, .desktop_mode);
     }
 
     pub fn desktopModeChanged(self: *Menu) void {
@@ -164,7 +170,8 @@ pub const Menu = struct {
             self.close();
             return;
         }
-        self.openOn(output, bar, null, null, null, null, x + @divTrunc(Taskbar.trayHit(), 2), 0, &.{}, .{ .sources = sources.sources().len });
+        const anchor = bar.itemBox(.input_source) orelse return;
+        self.openOn(output, bar, null, null, null, null, x + @divTrunc(Taskbar.trayHit(), 2), anchor.y + @divTrunc(anchor.height, 2), &.{}, .{ .sources = sources.sources().len });
         self.anchor_x = x;
     }
 
@@ -200,6 +207,7 @@ pub const Menu = struct {
         self.close();
         self.tray_menu = tray_menu;
         const server = output.server;
+        @import("preview.zig").closeAll(server);
         const input = &server.input;
         if (input.open_start_menu) |other| if (Output.fromWlr(other.wlr_output)) |out| out.closeStartMenu();
         if (input.open_power_menu) |other| if (Output.fromWlr(other.wlr_output)) |out| out.closePowerMenu();
@@ -208,7 +216,7 @@ pub const Menu = struct {
         if (input.open_battery) |other| other.output.closeBattery();
         if (input.open_calendar) |other| other.output.closeCalendar();
         if (server.tray) |tray| tray.closeMenu();
-        const bounds = output.dockAreaBox();
+        const bounds = if (bar != null and dock == null) output.taskbarPopupBounds() else output.dockAreaBox();
         self.node = server.overlay_tree.createSceneBuffer(null) catch return;
         if (ids.len > 0) self.window_ids = gpa.dupe(u64, ids) catch {
             self.close();
@@ -256,6 +264,7 @@ pub const Menu = struct {
             .width = width,
             .height = height,
         };
+        if (bar != null and dock == null) self.box = output.sideTaskbarPopup(pointer_y, width, height, 4) orelse self.box;
         if (bar) |taskbar| taskbar.pointerLeave();
         if (dock) |owner| owner.leave();
         input.hovered_taskbar = null;
@@ -423,6 +432,7 @@ pub const Menu = struct {
             .always_float_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .always_float),
             .always_tile_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .always_tile),
             .forget_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .forget),
+            .always_on_top => if (target) |window| @import("../window_stacking.zig").toggle(window),
             .close => if (target) |window| window.sendClose(),
             .force_close => if (target) |window| window.forceClose(),
             .remove => if (dock) |owner| if (shortcut) |entry| owner.removeShortcut(entry),
@@ -445,17 +455,22 @@ pub const Menu = struct {
         renderer.fillRect(0, 0, width, @floatFromInt(self.box.height), .{ .color = if (picker) palette.start_menu_bg else palette.window_bg, .radius = 12, .border_width = 1, .border_color = palette.border });
         if (self.tray_menu == .sources) self.paintSources(&renderer) else if (self.window_ids.len > 0) self.paintWindows(&renderer) else for (self.actions(), 0..) |action, i| {
             const y: f32 = @floatFromInt(self.rowY(i));
-            const checked = action == .desktop_mode and action.desktop_mode == output.server.world.workspaces.mode;
+            const checked = switch (action) {
+                .desktop_mode => |mode| mode == output.server.world.workspaces.mode,
+                .always_on_top => if (self.target) |window| @import("../window_stacking.zig").alwaysOnTop(window) else false,
+                else => false,
+            };
             if (i > 0 and self.tray_menu == .none) renderer.fillRect(12, y - 4, @max(0, width - 24), 1, .{ .color = palette.border_soft });
             const row: ui.layout.Widget = .{
-                .kind = .{ .row = .{ .state = if (self.selected == i) .hover else .idle, .selected = checked } },
+                // A chosen mode reads as the selected row; a toggle only shows its check.
+                .kind = .{ .row = .{ .state = if (self.selected == i) .hover else .idle, .selected = checked and action == .desktop_mode } },
                 .computed_x = padding,
                 .computed_y = y,
                 .computed_width = @max(0, width - 2 * padding),
                 .computed_height = row_height,
             };
             ui.paint.paint(&row, &renderer);
-            const label_insets: f32 = if (action == .desktop_mode) 58 else 36;
+            const label_insets: f32 = if (action == .desktop_mode or action == .always_on_top) 58 else 36;
             renderer.drawText(18, y, @max(0, width - label_insets), row_height, .{ .content = action.label(), .font_size = palette.font_size, .color = if (action == .force_close) palette.danger else palette.window_fg });
             if (checked) renderer.drawIcon(width - 34, y + 8, 16, 16, .{ .id = .checkmark, .color = palette.accent });
         }

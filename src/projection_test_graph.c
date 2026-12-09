@@ -59,6 +59,59 @@ static void test_clean_sync(struct rediwm_scene_outputs *scene) {
   rig_destroy(&rig);
   wlr_buffer_drop(buffer);
 }
+// Reveal changes visibility metadata, never the texture mapping.
+static void test_reveal_property(struct rediwm_scene_outputs *scene) {
+  struct rig rig = rig_create(scene);
+  struct rediwm_projection *p = rediwm_projection_create(rig.own, rig.world, scene);
+  assert(p);
+  struct rediwm_tree *frame = rediwm_tree_create(rig.world);
+  struct wlr_buffer *buffer = buffer_create();
+  struct rediwm_buffer *node = rediwm_buffer_create(frame, buffer);
+  assert(frame && node);
+  rediwm_node_set_position(&frame->node, 20, 30);
+  rediwm_node_set_position(&node->node, 4, 6);
+  rediwm_buffer_set_dest_size(node, 100, 60);
+  rediwm_buffer_set_source_box(node, &(struct wlr_fbox){10, 12, 180, 96});
+  assert(!node->node.props);
+  assert(rediwm_projection_set_reveal_clip(&node->node, NULL));
+  assert(!node->node.props);
+  rediwm_projection_sync(p, 1.25, 0, 0, 0, 0);
+  struct leaf *l = leaf_of(p, &node->node);
+  assert(l && !l->item.has_reveal);
+  const struct rediwm_item before = l->item;
+  const struct wlr_box reveal = {3, 17, 97, 43};
+  assert(!rediwm_projection_set_reveal_clip(&frame->node, &reveal));
+  assert(!rediwm_projection_set_reveal_clip(&node->node, &(struct wlr_box){0, 0, -1, 4}));
+  assert(!node->node.props && !p->any_dirty);
+  assert(rediwm_projection_set_reveal_clip(&node->node, &reveal));
+  rediwm_projection_sync(p, 1.25, 0, 0, 0, 0);
+  assert(l->item.has_reveal);
+  assert(near(l->item.reveal.x1, 33.75) && near(l->item.reveal.y1, 66.25));
+  assert(near(l->item.reveal.x2, 155) && near(l->item.reveal.y2, 120));
+  assert(l->item.edges.x1 == before.edges.x1 && l->item.edges.y1 == before.edges.y1);
+  assert(l->item.edges.x2 == before.edges.x2 && l->item.edges.y2 == before.edges.y2);
+  assert(rediwm_content_equal(&l->item.content, &before.content));
+  assert(rediwm_projection_set_reveal_clip(&node->node, &reveal));
+  assert(!p->any_dirty);
+  assert(!rediwm_projection_set_reveal_clip(&node->node, &(struct wlr_box){0, 0, 4, -1}));
+  assert(!p->any_dirty && l->item.has_reveal);
+  assert(rediwm_projection_set_reveal_clip(&node->node, &(struct wlr_box){0, 60, 100, 0}));
+  rediwm_projection_sync(p, 1.25, 0, 0, 0, 0);
+  assert(l->item.has_reveal && l->item.reveal.y1 == l->item.reveal.y2);
+  assert(rediwm_projection_set_reveal_clip(&node->node, NULL));
+  rediwm_projection_sync(p, 1.25, 0, 0, 0, 0);
+  assert(!l->item.has_reveal);
+  assert(rediwm_projection_set_reveal_clip(&node->node, NULL));
+  assert(!p->any_dirty);
+  assert(rediwm_projection_set_reveal_clip(&node->node, &reveal));
+  rediwm_node_destroy(&node->node);
+  rediwm_projection_sync(p, 1.25, 0, 0, 0, 0);
+  assert(wl_list_empty(&p->leaves));
+  rediwm_projection_destroy(p);
+  rig_destroy(&rig);
+  wlr_buffer_drop(buffer);
+}
+
 static void test_graph(struct rediwm_scene_outputs *scene) {
   struct rig rig = rig_create(scene);
   struct rediwm_tree *source = rig.world;

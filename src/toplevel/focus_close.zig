@@ -12,9 +12,12 @@ const nowMs = Toplevel.nowMs;
 /// resolves pointer events against its own root window stack even when our
 /// scene hit test already selected the right surface.
 pub fn raise(toplevel: *Toplevel) void {
-    // A scrolling workspace keeps its floating windows above the strip.
-    if (@import("../scroll_tiling.zig").raiseFloor(toplevel)) |floating|
-        toplevel.frame_tree.node.placeBelow(&floating.frame_tree.node)
+    // A scrolling workspace keeps its floating windows above the strip, and
+    // Always on Top windows stay above every other window.
+    const stacking = @import("../window_stacking.zig");
+    const scrolling_floor = if (@import("../scroll_tiling.zig").raiseFloor(toplevel)) |floating| &floating.frame_tree.node else null;
+    if (stacking.lower(scrolling_floor, stacking.floor(toplevel))) |floor|
+        toplevel.frame_tree.node.placeBelow(floor)
     else
         toplevel.frame_tree.node.raiseToTop();
     toplevel.syncXwaylandStack();

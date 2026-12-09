@@ -132,6 +132,8 @@ pub fn pointerButtonDownWithMods(self: *Dispatcher, root: *Widget, x: f32, y: f3
     if (target == null or target.?.kind != .text_input) self.text_clicks.reset();
     if (target) |w| {
         if (std.meta.activeTag(w.kind) == .slider) {
+            if (w.kind.slider.disabled) return;
+            self.setFocused(w);
             self.slider_drag = w;
             slider_widget.beginDrag(w, x);
             return;
@@ -313,7 +315,7 @@ pub fn setHovered(self: *Dispatcher, next: ?*Widget) void {
     self.hovered = next;
     if (next) |w| {
         if (w.kind == .select) w.markPaintDirty();
-        if (w.kind == .slider) slider_widget.setHovered(w, true);
+        if (w.kind == .slider and !w.kind.slider.disabled) slider_widget.setHovered(w, true);
         if (isInteractiveButtonOrRow(w) and w != self.pressed) setButtonOrRowState(w, .hover);
     }
 }

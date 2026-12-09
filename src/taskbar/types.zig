@@ -50,6 +50,7 @@ pub const MeasuredWidth = struct {
 
 pub const ChipState = struct {
     toplevel: *Toplevel,
+    window_id: u64 = 0, // Still valid when reconciliation discards a dead window's chip.
     buffer_node: ?*sn.Buffer = null,
     dirty: bool = true,
     kind: AppKind = .other,
@@ -116,6 +117,8 @@ pub const ChipMemo = struct {
     kind: AppKind,
     icon: ?u64,
     title_hash: u64,
+    icons_only: bool = false,
+    visible: bool = true,
     scale: f32,
     bar_height: i32,
     chip_size: i32,
@@ -139,6 +142,8 @@ pub const ChipMemo = struct {
             .icon = if (chip.icon) |icon| icon.id else null,
             // Covers the monogram too: both fall back from title to app_id.
             .title_hash = std.hash.Wyhash.hash(0, chipTitle(chip.toplevel)),
+            .icons_only = bar.icons_only,
+            .visible = bar.chipVisible(chip, now_ms),
             .scale = bar.wlr_output.scale,
             .bar_height = bar.box.height,
             .chip_size = chipSize(),
@@ -335,13 +340,15 @@ pub const ChipPaint = struct {
     bar_height: i32,
     palette: ui_theme.Theme,
     sample: chip_button.Sample,
+    icons_only: bool = false,
 
     pub fn init(bar: *Taskbar, now_ms: i64, chip: *const ChipState) ChipPaint {
         const press_strength = std.math.clamp((1 - chip.press.value(now_ms)) / (1 - press_scale), 0, 1);
         return .{
             .chip = chip,
-            .x = chip.renderX(now_ms),
-            .bar_height = bar.box.height,
+            .x = if (bar.position.vertical()) @floatFromInt(bar.chipLocalBox(chip, now_ms).x) else chip.renderX(now_ms),
+            .bar_height = bar.partHeight(),
+            .icons_only = bar.icons_only,
             .palette = chip_button.palette(),
             .sample = .{
                 .active = chip.toplevel == bar.server.world.toplevels.first(),
@@ -351,6 +358,11 @@ pub const ChipPaint = struct {
                 .proximity = chip.proximity,
             },
         };
+    }
+
+    pub fn tileX(paint: *const ChipPaint) f32 {
+        const inset = if (paint.icons_only) (paint.chip.width - @as(f32, @floatFromInt(tileSize()))) / 2 else @as(f32, @floatFromInt(chipPad()));
+        return paint.x + inset;
     }
 
     /// The chip's button box in the logical coordinates of a raster whose

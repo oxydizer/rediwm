@@ -84,6 +84,7 @@ pub const App = struct {
     menu: bool = false,
     menu_selected: usize = 0,
     menu_layout: Menu = .{},
+    menu_glide: @import("ui").menu_glide.Glide = .{},
     menu_icon: ?usize = null,
     menu_cell: grid.Cell = .{},
     menu_x: i32 = 0,
@@ -474,6 +475,7 @@ pub const App = struct {
             }
             i += 1;
         }
+        active = app_paint.stepMenu(self, now) or active;
         self.last_tick_active = active;
         return active;
     }

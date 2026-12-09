@@ -186,14 +186,15 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `late_render` | `false` | start each frame of a stream (dragging, scrolling, animation) as late as the display allows so input made just before a refresh still reaches it: roughly one refresh period less latency for continuous input, none for a single event. Needs a display that reports presentation times (DRM); VRR, tearing and nested sessions keep the normal path, and repeated missed deadlines pause it for a while |
 | `late_render_margin_ms` | `2.0` | 0.5 to 8, the least safety time kept before the refresh; it grows by itself after a miss |
 | `default_file_manager`, `default_terminal` | `""` | Desktop IDs. When empty, RediWM uses Files and resolves the terminal from `$TERMINAL` or defaults to RediTerm. |
-| `taskbar_position` | `"bottom"` | `top` or `bottom` |
+| `taskbar_position` | `"bottom"` | `top`, `bottom`, `left` or `right` |
+| `taskbar_icons_only` | `false` | Window buttons show icons without titles |
 | `taskbar_auto_hide` | `false` | `true` hides the taskbar until the pointer reaches its edge, and frees its strip for windows; `false` reserves it |
 | `dock_position` | `"bottom"` | `top`, `bottom`, `left` or `right`; inside the usable area beside the taskbar |
 | `dock_auto_hide` | `false` | `true` hides the dock until the pointer reaches its edge, and frees its strip for windows; `false` reserves it |
 | `dock_opacity` | unset | 0.0 to 1.0, the dock background's alpha; unset keeps the theme's |
 | `dock_active_highlight` | `false` | `true` draws a rectangle behind the focused app's dock icon |
 | `dock_show_trash` | `true` | a Trash icon at the dock's far end that opens the trash in the default file manager |
-| `taskbar_items` | Start and window list left, tray/status items right, Power hidden | ordered `section:item` entries; prefix with `-` to hide an item |
+| `taskbar_items` | Start and window list left, tray/status items right, Power hidden | ordered `section:item` entries; prefix with `-` to hide an item. A side taskbar shows `left`, `center` and `right` as Top, Center and Bottom. |
 | `focus_follows_mouse` | `false` | |
 | `mini_map_enabled` | `true` | also the position bar of a scrolling strip |
 | `mini_map_position` | `"bottom_right"` | `bottom_left`, `bottom_center`, `bottom_right` |
@@ -216,6 +217,7 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `drag_scale` | `1.002` | drag lift multiplier, `1.000`–`1.100`; adjustable in Appearance |
 | `files_single_click_open` | `true` | Files opens files and folders with one click on their icon in list or icons view |
 | `files_audio_player` | `true` | Files shows a play button on MP3, FLAC and WAV files and plays them in the background player (`rediwm-player`); a default application chosen in Open With takes precedence |
+| `dialog_button_order` | `"trailing"` | Order of dialog buttons in the compositor and RediWM apps: `trailing` puts the main action last (Cancel, OK), `leading` puts it first (OK, Cancel). Escape, Enter and what each button does never change. Qt apps follow it while RediWM colors them (qt5ct/qt6ct `buttonbox_layout`); with `leading`, GTK 3 dialogs that support it swap after the app restarts (`gtk-alternative-button-order`); GTK 4 apps always use `trailing` |
 | `switcher_style` | `"linear"` | `linear` keeps the horizontal Alt+Tab strip; `circular` arranges app previews around a circle and stacks windows from the same app; `cover_flow` shows windows as turned cards in a row, in taskbar order on a scrolling desktop |
 | `switcher_opacity`, `inactive_opacity` | `1.0` | |
 | `taskbar_previews` | `true` | Hovering a taskbar window shows a live preview projected from its chip; click it to focus or restore the window |
@@ -409,7 +411,19 @@ focus = false
 - **Matchers:** `app_id`, `title`, `tag`, `x11_class`, `x11_instance`,
   `backend`, `dialog`, and `exclude_*` versions.
 - **Properties:** `output`, `x`, `y`, `center`, `width`, `height`, `maximized`,
-  `fullscreen`, `focus`, `depth`, `opacity`, `decorations`, `skip_taskbar`.
+  `fullscreen`, `focus`, `depth`, `opacity`, `decorations`, `skip_taskbar`,
+  `floating`, `always_on_top`.
+
+`always_on_top = true` keeps a window above all other windows, fullscreen
+ones included. **Always on Top** in a window's menu sets it for that window
+until it closes, over any rule and across config reloads; a window opened
+again follows the rules. Built-in rules make Firefox picture-in-picture
+windows (Firefox, its Flatpak, Floorp; the app ID together with the English
+title `Picture-in-Picture`, hyphenated) Always on Top, floating and unfocused
+on open; a rule of yours that matches them wins, and a localized Firefox
+title is not matched. Chromium-based browsers title theirs
+`Picture in picture` (spaces) and give it no app ID on Wayland, so they need
+a title rule such as `title = "Picture in picture"`.
 
 To debug a rule, ask the compositor:
 

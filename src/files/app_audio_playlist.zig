@@ -68,7 +68,43 @@ pub fn toggle(self: *App) void {
         if (current(self)) |i| self.audio_bar.playlist_selected = i;
         reveal(self);
     }
+    // Opening fades in on the playing track. Closing forgets the highlight
+    // unless a file menu is still using it.
+    if (self.audio_bar.playlist_open or self.menu == null) self.menu_glide.reset();
     self.invalidate();
+}
+
+pub fn isOpen(self: *App) bool {
+    return active(self);
+}
+
+pub fn selectedRow(self: *App) ?usize {
+    if (!active(self) or count(self) == 0) return null;
+    return self.audio_bar.playlist_selected;
+}
+
+pub fn damageArea(self: *App) @import("header.zig").Rect {
+    const bounds = box(self);
+    return .{ .x = bounds.x - 8, .y = bounds.y - 8, .w = bounds.w + 16, .h = bounds.h + 16 };
+}
+
+/// The highlight at fractional queue index `pos`, clipped to the visible rows.
+pub fn highlightBox(self: *App, pos: f32) ?@import("header.zig").Rect {
+    if (!active(self) or count(self) == 0) return null;
+    const popup = box(self);
+    const gutter: f64 = if (count(self) > rows(self)) scrollbar.gutter(self.scrollbar_width) else 0;
+    const local = pos - @as(f32, @floatFromInt(self.audio_bar.playlist_first));
+    var y = popup.y + heading + @as(f64, local) * row_height;
+    var h: f64 = row_height;
+    const top = popup.y + heading;
+    const bottom = top + @as(f64, @floatFromInt(rows(self))) * row_height;
+    if (y < top) {
+        h -= top - y;
+        y = top;
+    }
+    if (y + h > bottom) h = bottom - y;
+    if (h < 1) return null;
+    return .{ .x = popup.x + 6, .y = y, .w = popup.w - 12 - gutter, .h = h };
 }
 
 /// The playing track's place in the snapshot, if it is there.
@@ -195,6 +231,13 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
     const origin = if (list != null and list.?.count() > 0) std.fs.path.dirname(list.?.path(0)) orelse "" else "";
     draw.drawEllipsis(cr, origin, popup.x + 12, popup.y + 36, popup.w - 24, ui.cairo.statusSize(), false);
     const gutter: f64 = if (count(self) > rows(self)) scrollbar.gutter(self.scrollbar_width) else 0;
+    if (self.menu_glide.frame.alpha > 0) if (highlightBox(self, self.menu_glide.frame.pos)) |hl| {
+        c.cairo_save(cr);
+        c.cairo_rectangle(cr, popup.x + 6, popup.y + heading, popup.w - 12 - gutter, @as(f64, @floatFromInt(rows(self) * row_height)));
+        c.cairo_clip(cr);
+        menu.highlight(cr, .{ .x = hl.x, .y = hl.y, .w = hl.w, .h = hl.h }, self.menu_glide.frame.alpha, true);
+        c.cairo_restore(cr);
+    };
     for (0..rows(self)) |row| {
         const index = self.audio_bar.playlist_first + row;
         if (index >= count(self)) break;
@@ -203,7 +246,7 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
         c.cairo_save(cr);
         c.cairo_rectangle(cr, row_box.x, row_box.y, row_box.w, row_box.h);
         c.cairo_clip(cr);
-        menu.row(cr, row_box, .{ .label = "", .icon = if (self.audio_state.isTrack(path)) .music else .play, .selected = index == self.audio_bar.playlist_selected }, true);
+        menu.row(cr, row_box, .{ .label = "", .icon = if (self.audio_state.isTrack(path)) .music else .play, .selected = false }, true);
         draw.setSource(cr, ui.theme.global.window_fg);
         draw.drawEllipsis(cr, std.fs.path.basename(path), row_box.x + 36, row_box.y + 21, row_box.w - 44, ui.cairo.textSize(), false);
         c.cairo_restore(cr);

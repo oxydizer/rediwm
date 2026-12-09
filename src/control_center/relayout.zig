@@ -15,7 +15,7 @@ const welcome_section = @import("welcome.zig");
 const settings_search = @import("search.zig");
 const Page = @import("search_index.zig").Page;
 const panel = @import("panel.zig");
-const sidebarWidth = panel.sidebarWidth;
+const sidebar = @import("sidebar.zig");
 const ControlCenter = @import("ControlCenter.zig");
 
 pub fn applyOutputPatch(cc: *ControlCenter, output: *@import("../Output.zig"), patch: @import("config").output_config.Patch) void {
@@ -139,7 +139,10 @@ pub fn rebuildTree(cc: *ControlCenter) void {
         break :blk if (row < cc.sidebar_children[1].children.len) cc.nav_rows[row].kind.row.id else null;
     } else null;
     const same_page = cc.built_page == cc.page;
-    const saved_scroll: ?layout.ScrollState = if (same_page and (cc.page == .bluetooth or cc.page == .shortcuts) and !cc.search.empty() and !cc.search.built_empty) cc.body_children[1].kind.scroll_container else null;
+    const saved_nav = if (cc.built_page != null and !cc.is_welcome) cc.sidebar_children[1].kind.scroll_container else null;
+    const saved_scroll = if (same_page and cc.body_children[1].kind == .scroll_container and !cc.search.empty() and !cc.search.built_empty and !cc.search.reset_scroll) cc.body_children[1].kind.scroll_container else null;
+    var focus_name: [96]u8 = undefined;
+    const focused_name = if (same_page and !cc.search.request_focus) retainedFocusName(ui.input.current.focused, &focus_name) else null;
     var saved: ui.widgets.slider.Saved = .{};
     var knobs: ui.widgets.toggle.Saved = .{};
     var menu: ui.widgets.select.Saved = .{};
@@ -149,6 +152,7 @@ pub fn rebuildTree(cc: *ControlCenter) void {
         if (!cc.search.request_focus) ui.widgets.select.capture(&cc.root, &menu, ui.input.current.focused);
     }
     cc.buildTree();
+    if (saved_nav) |state| cc.sidebar_children[1].kind.scroll_container = state;
     if (hovered_nav) |id| {
         if (cc.navIndex(@fromBackingInt(@intCast(id)))) |row| {
             cc.nav_hover.setTarget(anim.nowMs(), .{ .col = 0, .row = @intCast(row) });
@@ -156,12 +160,28 @@ pub fn rebuildTree(cc: *ControlCenter) void {
             ui.input.adoptHover(&cc.root, &cc.nav_rows[row]);
         } else cc.nav_hover.setTarget(anim.nowMs(), null);
     }
-    if (saved_scroll) |state| cc.body_children[1].kind.scroll_container = state;
+    if (saved_scroll) |state| if (cc.body_children[1].kind == .scroll_container) {
+        cc.body_children[1].kind.scroll_container = state;
+    };
     if (same_page) {
         if (ui.widgets.slider.restore(&cc.root, &saved)) |hovered| ui.input.adoptHover(&cc.root, hovered);
         ui.widgets.toggle.restore(&cc.root, &knobs);
-        if (ui.widgets.select.restore(&cc.root, &menu)) |widget| ui.input.current.focus(&cc.root, widget);
+        if (ui.widgets.select.restore(&cc.root, &menu)) |widget| {
+            ui.input.current.focus(&cc.root, widget);
+        } else if (focused_name) |name| {
+            if (ui.input.current.focused == null) if (settings_search.find(&cc.root, name, "")) |widget|
+                ui.input.current.focus(&cc.root, widget);
+        }
     }
+}
+
+fn retainedFocusName(focused: ?*layout.Widget, buffer: []u8) ?[]const u8 {
+    const widget = focused orelse return null;
+    const name = widget.name orelse return null;
+    if (widget.kind != .slider and widget.kind != .select and widget.kind != .toggle and widget.kind != .button and @import("number.zig").focused(widget) == null) return null;
+    if (name.len > buffer.len) return null;
+    @memcpy(buffer[0..name.len], name);
+    return buffer[0..name.len];
 }
 
 pub fn relayout(cc: *ControlCenter) void {
@@ -205,6 +225,10 @@ pub fn layoutContent(cc: *ControlCenter) void {
         if (cc.page == .printers) cc.printers.restoreFocus(cc);
         if (cc.page == .keys) cc.key_settings.restoreFocus(cc);
     }
+    if (!cc.is_welcome and cc.reveal_nav) {
+        cc.reveal_nav = false;
+        if (cc.navIndex(cc.page)) |index| ui.widgets.scroll_container.ensureVisibleChild(&cc.sidebar_children[1], &cc.nav_rows[index]);
+    }
     settings_search.reveal(cc);
     cc.dirty = true;
 }
@@ -214,14 +238,11 @@ pub fn layoutContent(cc: *ControlCenter) void {
 pub fn resizeNeedsTree(cc: *const ControlCenter) bool {
     if (cc.is_welcome) return (cc.root.computed_width < 680) != (cc.panel_box.width < 680) or (cc.root.computed_height < 740) != welcome_section.compact(cc);
     const old = cc.root.computed_width;
-    if ((old < 660) != (cc.panel_box.width < 660)) return true;
+    if ((old < panel.metrics.sidebar_narrow_breakpoint) != sidebar.compact(cc)) return true;
     const width: f32 = @floatFromInt(cc.panel_box.width);
-    const nav_height_limit: f32 = if (width < 660 and cc.search.expanded) 486 else 440;
-    if ((cc.root.computed_height < nav_height_limit) != (@as(f32, @floatFromInt(cc.panel_box.height)) < nav_height_limit)) return true;
     const thresholds: []const f32 = switch (cc.page) {
         .shortcuts => &.{660},
         .desktop => &.{760},
-        .bluetooth => &.{ 900, 1000 },
         .network => &.{1000},
         .printers => &.{ 660, 760 },
         .region => &.{900},
@@ -238,21 +259,12 @@ pub fn resizeLayout(cc: *ControlCenter) void {
         cc.root.height = .{ .fixed = @floatFromInt(cc.panel_box.height) };
         return;
     }
-    const narrow = cc.panel_box.width < 660;
-    const nav_count = cc.sidebar_children[1].children.len;
-    const gap: f32 = if (cc.panel_box.height < 550) 2 else 5;
-    const height = @min(52, @max(24, (@as(f32, @floatFromInt(cc.panel_box.height)) - 92 - (if (narrow and cc.search.expanded) @as(f32, 46) else 0) - gap * @as(f32, @floatFromInt(nav_count -| 1))) / @as(f32, @floatFromInt(@max(1, nav_count)))));
-    cc.body_children[0].width = .{ .fixed = sidebarWidth(cc) };
-    cc.sidebar_children[1].gap = gap;
-    for (cc.nav_rows[0..nav_count], 0..) |*row, i| {
-        row.height = .{ .fixed = height };
-        row.children = cc.nav_children[i][0..if (narrow) @as(usize, 1) else 2];
-    }
+    @import("tree.zig").resizeViewport(cc);
     if (cc.page == .network) if (cc.network.list) |list| {
         list.height = .{ .fixed = @max(220, @as(f32, @floatFromInt(cc.panel_box.height)) - 345) };
     };
     if (cc.page == .bluetooth) if (cc.bluetooth.list) |list| {
-        list.height = .{ .fixed = if (cc.panel_box.width < 1000) 220 else @max(240, @as(f32, @floatFromInt(cc.panel_box.height)) - 270) };
+        list.height = .{ .fixed = if (panel.contentWidth(cc) < panel.metrics.grid_breakpoint) 220 else @max(240, @as(f32, @floatFromInt(cc.panel_box.height)) - 270) };
     };
     cc.root.width = .{ .fixed = @floatFromInt(cc.panel_box.width) };
     cc.root.height = .{ .fixed = @floatFromInt(cc.panel_box.height) };
@@ -262,7 +274,7 @@ pub fn resizeLayout(cc: *ControlCenter) void {
 pub fn navIndex(cc: *const ControlCenter, page: Page) ?usize {
     if (cc.is_welcome) return null;
     for (cc.sidebar_children[1].children, 0..) |row, i| {
-        if (row.kind.row.id == @backingInt(page)) return i;
+        if (row.kind == .row and row.kind.row.id == @backingInt(page)) return i;
     }
     return null;
 }

@@ -112,6 +112,29 @@ pub const Row = struct {
     disabled: bool = false,
 };
 
+/// The row fill `row` paints when `selected`. `alpha` scales it, so a glide
+/// can draw one fill under the labels instead of inside each row.
+pub fn highlight(cr_any: *anyopaque, box: Rect, alpha: f32, context: bool) void {
+    if (alpha <= 0 or box.w <= 0 or box.h <= 0) return;
+    const cr: *c.cairo_t = @ptrCast(cr_any);
+    rounded(cr, box, if (context) 7 else 4);
+    var color = if (context) theme.global.app_item_hover else theme.global.app_nav_selected;
+    color[3] *= alpha;
+    ui.setSource(cr, color);
+    c.cairo_fill(cr);
+}
+
+/// A fill sitting `fraction` of the way from `low` to `high`.
+pub fn glideBox(low: Rect, high: Rect, fraction: f32) Rect {
+    const t: f64 = fraction;
+    return .{
+        .x = low.x + (high.x - low.x) * t,
+        .y = low.y + (high.y - low.y) * t,
+        .w = low.w + (high.w - low.w) * t,
+        .h = low.h + (high.h - low.h) * t,
+    };
+}
+
 pub fn row(cr_any: *anyopaque, box: Rect, opts: Row, context: bool) void {
     const cr: *c.cairo_t = @ptrCast(cr_any);
     // Desktop menus use app surfaces without resolving the compositor's theme forApp.
@@ -125,11 +148,8 @@ pub fn row(cr_any: *anyopaque, box: Rect, opts: Row, context: bool) void {
     }
     var foreground = foreground_color;
     if (opts.disabled) foreground[3] *= 0.4;
-    if (opts.selected and !opts.disabled) {
-        rounded(cr, box, if (context) 7 else 4);
-        ui.setSource(cr, if (context) theme.global.app_item_hover else theme.global.app_nav_selected);
-        c.cairo_fill(cr);
-    }
+    // A caller that glides draws this once, under the rows, and passes selected false.
+    if (opts.selected and !opts.disabled) highlight(cr, box, 1, context);
     if (opts.icon) |id| {
         const size: f32 = if (context) 16 else 14;
         if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x + (if (context) @as(f64, 10) else 4)), .y = @floatCast(box.y + (box.h - size) / 2), .w = size, .h = size })) |layer_value| {

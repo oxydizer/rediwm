@@ -12,6 +12,7 @@ pub const min_width: i32 = 420;
 
 pub const Spec = struct {
     height: i32,
+    min_length: i32 = min_width,
     /// Logical px between the bar and the output edge it sits on.
     edge_gap: i32 = 0,
     /// Percent of the output's width.
@@ -27,10 +28,14 @@ pub const Placement = struct {
     reserved: i32,
 };
 
+pub fn transpose(box: wlr.Box) wlr.Box {
+    return .{ .x = box.y, .y = box.x, .width = box.height, .height = box.width };
+}
+
 pub fn place(output: wlr.Box, spec: Spec) Placement {
     const percent = std.math.clamp(spec.length, 20, 100);
     const wanted: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(output.width)) * percent / 100));
-    const width = std.math.clamp(wanted, @min(output.width, min_width), output.width);
+    const width = std.math.clamp(wanted, @min(output.width, spec.min_length), output.width);
     const gap = std.math.clamp(spec.edge_gap, 0, @max(0, output.height - spec.height));
     return .{
         .box = .{
@@ -75,6 +80,7 @@ pub const Look = struct {
     outline: f32,
     flush: bool,
     top: bool,
+    side: ?@import("config").types.TaskbarPosition = null,
 };
 
 /// One pixel of the bar's background at logical `px`, `py` of its raster.
@@ -82,7 +88,11 @@ pub const Look = struct {
 /// composited over the fill, never replacing it: both are translucent.
 pub fn background(comptime C: type, look: Look, px: f32, py: f32, scale: f32, fill: C, outline: C) C {
     if (look.flush) {
-        const edge = if (look.top) py >= look.height - look.outline else py < look.outline;
+        const edge = if (look.side) |side| switch (side) {
+            .left => px >= look.width - look.outline,
+            .right => px < look.outline,
+            else => unreachable,
+        } else if (look.top) py >= look.height - look.outline else py < look.outline;
         return if (edge) outline.over(fill) else fill;
     }
     const covered = coverage(sdf.sdRoundedBox(px, py, 0, 0, look.width, look.height, look.radius), scale);

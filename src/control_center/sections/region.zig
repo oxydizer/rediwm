@@ -201,20 +201,12 @@ fn text(value: []const u8, size: f32, dim: bool) W {
     return .{ .kind = .{ .text = .{ .content = value, .font_size = size, .weight = if (dim) 400 else 600, .color = if (dim) palette.dim else palette.fg } } };
 }
 
-fn paragraph(scale: f32, a: std.mem.Allocator, value: []const u8, width: f32) !W {
-    return panel.paragraph(scale, a, value, width - 28, 12, true);
-}
-
 fn container(a: std.mem.Allocator, direction: ui.layout.Direction, items: []const W) !W {
     return .{ .kind = .container, .direction = direction, .gap = 12, .@"align" = .stretch, .width = .{ .flex = 1 }, .children = try a.dupe(W, items) };
 }
 
 fn card(a: std.mem.Allocator, items: []const W) !W {
-    var result = try container(a, .column, items);
-    const palette = panel.palette();
-    result.kind = .{ .rect = .{ .color = palette.settings_card_bg, .radius = palette.settings_card_radius, .border_width = 1, .border_color = palette.border_soft, .relief = palette.settings_card_relief } };
-    result.padding = ui.layout.Edges.all(16);
-    return result;
+    return panel.quietCard(try a.dupe(W, items));
 }
 
 fn info(a: std.mem.Allocator, name: []const u8, value: []const u8) !W {
@@ -284,16 +276,15 @@ fn previews(a: std.mem.Allocator, prefs: config.loader.RegionConfig) !W {
     const number_len = c.snprintf(&number, number.len, "%'.2f", @as(f64, 1234.56));
     _ = c.uselocale(previous);
     const currency_len = c.strfmon_l(&currency, currency.len, locale, "%n", @as(f64, 1234.56));
-    return container(a, .column, &.{
-        try container(a, .row, &.{
+    var grid = panel.pageGrid(try a.dupe(W, &.{
         try info(a, tr("Date"), try a.dupe(u8, std.mem.sliceTo(&date, 0))),
         try info(a, tr("Time"), try a.dupe(u8, std.mem.trim(u8, std.mem.sliceTo(&time, 0), " "))),
-        }),
-        try container(a, .row, &.{
         try info(a, tr("Number"), if (number_len > 0 and number_len < number.len) try a.dupe(u8, std.mem.sliceTo(&number, 0)) else tr("Unavailable")),
         try info(a, tr("Currency"), if (std.mem.span(c.nl_langinfo_l(currency_item, locale)).len == 0) tr("Not specified") else if (currency_len > 0) try a.dupe(u8, std.mem.trim(u8, std.mem.sliceTo(&currency, 0), " ")) else tr("Unavailable")),
-        }),
-    });
+    }));
+    grid.gap = panel.metrics.row_gap;
+    grid.grid_breakpoint = 320;
+    return grid;
 }
 
 pub fn build(section: *Section, cc: *panel.ControlCenter) void {
@@ -305,9 +296,7 @@ pub fn build(section: *Section, cc: *panel.ControlCenter) void {
 
 fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, keyboard_sources: W) !W {
     const prefs = cc.server.config.region;
-    const content_width = @as(f32, @floatFromInt(cc.panel_box.width)) - panel.sidebarWidth(cc) - 100;
-    const paragraph_width = content_width;
-    var language = try card(a, &.{
+    const language = try card(a, &.{
         panel.sectionTitle(tr("Language")),
         text(tr("Application language"), 13, false),
         try choice(section, cc, a, "language", 1, section.locales.items, localeName(cc, "LC_MESSAGES"), nlItem("_NL_IDENTIFICATION_LANGUAGE")),
@@ -316,7 +305,7 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, keybo
     var keyboard = keyboard_sources;
     keyboard.name = "keyboard";
 
-    var region = try card(a, &.{
+    const region = try card(a, &.{
         panel.sectionTitle(tr("Region")),
         text(tr("Regional formats"), 13, false),
         try choice(section, cc, a, "formats", 2, section.locales.items, localeName(cc, "LC_TIME"), nlItem("_NL_ADDRESS_COUNTRY_NAME")),
@@ -324,47 +313,32 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, keybo
         text(tr("Formats Preview"), 12, true),
         try previews(a, prefs),
     });
-    var toggle = try container(a, .row, &.{
-        text(tr("Use 24-hour time"), 13, false),
+    const toggle = try panel.allocatedRow(a, tr("Use 24-hour time"),
         .{ .name = "clock_24h", .kind = .{ .toggle = .{ .on = prefs.clock_24h, .style = .settings, .owner = cc, .on_change = clockChanged } } },
-    });
-    toggle.justify = .space_between;
-    toggle.@"align" = .center;
-    var seconds_toggle = try container(a, .row, &.{
-        text(tr("Show seconds"), 13, false),
+    );
+    const seconds_toggle = try panel.allocatedRow(a, tr("Show seconds"),
         .{ .name = "clock_show_seconds", .kind = .{ .toggle = .{ .on = prefs.clock_show_seconds, .style = .settings, .owner = cc, .on_change = secondsChanged } } },
-    });
-    seconds_toggle.justify = .space_between;
-    seconds_toggle.@"align" = .center;
-    var day_toggle = try container(a, .row, &.{
-        text(tr("Show day"), 13, false),
+    );
+    const day_toggle = try panel.allocatedRow(a, tr("Show day"),
         .{ .name = "clock_show_day", .kind = .{ .toggle = .{ .on = prefs.clock_show_day, .style = .settings, .owner = cc, .on_change = dayChanged } } },
-    });
-    day_toggle.justify = .space_between;
-    day_toggle.@"align" = .center;
-    var timing = try card(a, &.{
+    );
+    const timing = try card(a, &.{
         panel.sectionTitle(tr("Time & Date")),
         text(tr("Time zone"), 13, false),
         try choice(section, cc, a, "timezone", 0, section.zones.items, try timezone(a, cc), null),
         toggle,
-        try paragraph(cc.toplevel.render_scale, a, tr("Taskbar, calendar, lock screen and new apps."), paragraph_width),
+        panel.description(tr("Taskbar, calendar, lock screen and new apps.")),
         seconds_toggle,
         day_toggle,
-        try paragraph(cc.toplevel.render_scale, a, tr("Taskbar clock. The date uses your regional format."), paragraph_width),
+        panel.description(tr("Taskbar clock. The date uses your regional format.")),
         text(tr("First day of the week"), 13, false),
         .{ .name = "first_day_of_week", .kind = .{ .select = .{ .labels = panel.translatedLabels(&days), .selected = @intFromEnum(prefs.first_day_of_week), .owner = cc, .on_change = firstDayChanged } }, .width = .{ .percent = 1 } },
-        try paragraph(cc.toplevel.render_scale, a, tr("Changes the taskbar calendar."), paragraph_width),
+        panel.description(tr("Changes the taskbar calendar.")),
     });
-    language.width = .{ .flex = 1 };
-    keyboard.width = .{ .flex = 1 };
-    timing.width = .{ .flex = 1 };
-    region.width = .{ .flex = 1 };
-
-    var body = try container(a, .column, &.{ language, keyboard, timing, region });
-    body.width = .{ .percent = 1 };
+    const body = panel.pageGrid(try a.dupe(W, &.{ language, keyboard, timing, region }));
     var root = try container(a, .column, &.{
-        try paragraph(cc.toplevel.render_scale, a, tr("Saved for your user’s RediWM session only; system defaults are unchanged."), paragraph_width),
-        try paragraph(cc.toplevel.render_scale, a, try localeHint(a, cc), content_width),
+        panel.description(tr("Saved for your user’s RediWM session only; system defaults are unchanged.")),
+        panel.description(try localeHint(a, cc)),
         body,
         text(section.message, 12, true),
     });

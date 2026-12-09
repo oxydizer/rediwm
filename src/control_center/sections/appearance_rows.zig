@@ -43,6 +43,7 @@ const segmented_width = appearance.segmented_width;
 /// Three styles, the longest "Cover flow", need more than the usual control's
 /// third of 180 px each, in English and the translations alike.
 const switcher_style_width: f32 = 300;
+const dialog_button_order_width: f32 = 260;
 const font_values = appearance.font_values;
 const font_labels = appearance.font_labels;
 const radius_labels = appearance.radius_labels;
@@ -137,16 +138,15 @@ pub fn buildColorRows(out: *Section, arena: std.mem.Allocator, pal: theme.Theme)
         .{ .name = "apply_gtk_colors", .kind = .{ .button = .{ .label = i18n.tr("Apply GTK colors"), .owner = out, .id = 0, .on_click = &onApplyAppColors, .state = if (busy) .disabled else .idle } }, .width = .{ .flex = 1 }, .height = .{ .fixed = 32 } },
         .{ .name = "apply_qt_colors", .kind = .{ .button = .{ .label = i18n.tr("Apply Qt colors"), .owner = out, .id = 1, .on_click = &onApplyAppColors, .state = if (busy) .disabled else .idle } }, .width = .{ .flex = 1 }, .height = .{ .fixed = 32 } },
     };
-    const label = labelWidget(i18n.tr("App colors"));
-    const follow_row: Widget = .{ .kind = .container, .direction = .row, .@"align" = .center, .children = &out.follow_colors_children };
+    const follow_row = panel.settingRow(&out.follow_colors_children);
     const note = appColorsNote(out, arena, pal.dim);
     // Following keeps both toolkits current; a manual GTK snapshot would pin
     // newly started apps to its colors, so the buttons exist only when off.
     out.app_colors_children = if (following)
-        .{ label, follow_row, note, undefined }
+        .{ follow_row, note, undefined, undefined }
     else
-        .{ label, follow_row, .{ .kind = .container, .direction = .row, .gap = 8, .children = &out.app_colors_buttons }, note };
-    out.app_colors_len = if (following) 3 else 4;
+        .{ follow_row, .{ .kind = .container, .direction = .row, .gap = panel.metrics.row_gap, .children = &out.app_colors_buttons }, note, undefined };
+    out.app_colors_len = if (following) 2 else 3;
     const dark_mode = out.cc.server.config.compositor.dark_mode;
     out.dark_label_children = .{
         .{ .kind = .{ .text = .{ .content = i18n.tr("Dark mode"), .font_size = theme.global.app_text_size, .weight = 600, .color = pal.fg } } },
@@ -161,7 +161,7 @@ pub fn buildColorRows(out: *Section, arena: std.mem.Allocator, pal: theme.Theme)
 }
 
 /// Launch splash, file-drag dodge, inactive dimming, animations, focus zoom and drag feedback.
-pub fn buildBehaviorRows(out: *Section, pal: theme.Theme) void {
+pub fn buildBehaviorRows(out: *Section, pal: theme.Theme) Widget {
     const splash_on = out.cc.server.config.compositor.placeholder_delay_ms > 0;
     out.splash_label_children = .{
         .{ .kind = .{ .text = .{ .content = i18n.tr("Show launch splash"), .font_size = theme.global.app_text_size, .weight = 600, .color = pal.fg } } },
@@ -237,24 +237,41 @@ pub fn buildBehaviorRows(out: *Section, pal: theme.Theme) void {
         },
     };
 
+    // A visual example rather than "leading"/"trailing": the two orders
+    // spelled with the dialog buttons' own translated labels.
+    for ([2][2][]const u8{ .{ i18n.tr("Cancel"), i18n.tr("OK") }, .{ i18n.tr("OK"), i18n.tr("Cancel") } }, &out.dialog_button_order_labels, &out.dialog_button_order_label_buf) |pair, *label, *buf| {
+        label.* = i18n.fmt(buf, i18n.tr("{first}, {second}"), .{ .first = pair[0], .second = pair[1] }) catch pair[0];
+    }
+    out.dialog_button_order_children = .{
+        labelWidget(i18n.tr("Dialog buttons")),
+        .{
+            .name = "dialog_button_order",
+            .kind = .{ .segmented = .{ .labels = &out.dialog_button_order_labels, .selected = @backingInt(out.cc.server.config.compositor.dialog_button_order), .owner = out, .on_change = &appearance_chrome.onDialogButtonOrderChanged } },
+            .width = .{ .fixed = dialog_button_order_width },
+        },
+    };
+    out.dialog_button_order_group = .{
+        panel.settingRow(&out.dialog_button_order_children),
+        .{ .kind = .{ .text = .{ .content = i18n.tr("Qt apps that RediWM colors and some GTK 3 dialogs follow this too. GTK 4 apps always show Cancel, OK."), .font_size = theme.global.settings_description_size, .color = pal.dim } } },
+    };
+
     out.drag_feedback_children = .{
         labelWidget(i18n.tr("Drag feedback")),
         .{ .name = "drag_feedback", .kind = .{ .toggle = .{ .on = out.cc.server.config.compositor.drag_feedback, .owner = out, .on_change = &onDragFeedbackChanged } } },
     };
     const drag_scale = out.cc.server.config.compositor.drag_scale;
     const drag_formatted = std.fmt.bufPrint(&out.drag_scale_value_buf, "{d:.3}×", .{drag_scale}) catch "?";
-    out.drag_scale_header_children = .{ labelWidget(i18n.tr("Drag lift scale")), pillWidget(drag_formatted) };
-    out.drag_scale_children = .{
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .children = &out.drag_scale_header_children },
-        .{ .name = "drag_scale", .kind = .{ .slider = .{
+    return panel.sliderRow(&out.drag_scale_children, &out.drag_scale_header_children, i18n.tr("Drag lift scale"), .{
+        .name = "drag_scale",
+        .kind = .{ .slider = .{
             .value = drag_scale,
             .min = loader.drag_scale_min,
             .max = loader.drag_scale_max,
             .step = 0.001,
             .owner = out,
             .on_change = &onDragScaleChanged,
-        } } },
-    };
+        } },
+    }, drag_formatted);
 }
 
 /// Optional flame effects: three independent toggles, off by default. They
@@ -389,11 +406,9 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Them
 }
 
 /// Window chrome height, control gap, opacity and darkness.
-pub fn buildChromeRow(out: *Section, tokens: theme.Theme) Widget {
+pub fn buildChromeRow(out: *Section, tokens: theme.Theme) void {
     const opacity_val = std.math.clamp(tokens.window_bg[3], 0.0, 1.0);
     const opacity_formatted = std.fmt.bufPrint(&out.opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(opacity_val * 100.0)))}) catch "?";
-    out.opacity_header_children = .{ labelWidget(i18n.tr("Window chrome opacity")), pillWidget(opacity_formatted) };
-    const opacity_header: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .children = &out.opacity_header_children };
     const opacity_slider: Widget = .{
         .name = "chrome_opacity",
         .kind = .{ .slider = .{
@@ -405,13 +420,10 @@ pub fn buildChromeRow(out: *Section, tokens: theme.Theme) Widget {
             .on_change = &onChromeOpacityChanged,
         } },
     };
-    out.opacity_group_children = .{ opacity_header, opacity_slider };
-    const opacity_row: Widget = .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.opacity_group_children };
+    const opacity_row = panel.sliderRow(&out.opacity_group_children, &out.opacity_header_children, i18n.tr("Titlebar opacity"), opacity_slider, opacity_formatted);
 
     const darkness_val = theme.chromeDarkness(tokens.window_bg);
     const darkness_formatted = std.fmt.bufPrint(&out.darkness_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(darkness_val * 100.0)))}) catch "?";
-    out.darkness_header_children = .{ labelWidget(i18n.tr("Window chrome darkness")), pillWidget(darkness_formatted) };
-    const darkness_header: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .children = &out.darkness_header_children };
     const darkness_slider: Widget = .{
         .name = "chrome_darkness",
         .kind = .{ .slider = .{
@@ -423,23 +435,18 @@ pub fn buildChromeRow(out: *Section, tokens: theme.Theme) Widget {
             .on_change = &onChromeDarknessChanged,
         } },
     };
-    out.darkness_group_children = .{ darkness_header, darkness_slider };
-    const darkness_row: Widget = .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.darkness_group_children };
-    const chrome_height_row = pxGroup(out, px_chrome_height, i18n.tr("Window chrome height"), tokens.chrome_height, 28, 84, 1, &PxHandler(px_chrome_height, "chrome_height", false).changed);
-    out.px[px_chrome_height].group_children[1].name = "chrome_height";
+    const darkness_row = panel.sliderRow(&out.darkness_group_children, &out.darkness_header_children, i18n.tr("Titlebar darkness"), darkness_slider, darkness_formatted);
+    const chrome_height_row = pxGroup(out, px_chrome_height, i18n.tr("Titlebar height"), tokens.chrome_height, 28, 84, 1, &PxHandler(px_chrome_height, "chrome_height", false).changed);
+    out.px[px_chrome_height].header_children[0].name = "chrome_height";
     const chrome_gap_row = pxGroup(out, px_chrome_control_gap, i18n.tr("Window control gap"), tokens.chrome_control_gap, 0, 24, 1, &PxHandler(px_chrome_control_gap, "chrome_control_gap", false).changed);
-    out.px[px_chrome_control_gap].group_children[1].name = "chrome_control_gap";
+    out.px[px_chrome_control_gap].header_children[0].name = "chrome_control_gap";
     out.chrome_group_children = .{ chrome_height_row, chrome_gap_row, opacity_row, darkness_row };
-    const chrome_row: Widget = .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.chrome_group_children };
-    return chrome_row;
 }
 
 /// The inactive window opacity slider.
 pub fn inactiveOpacityRow(out: *Section) Widget {
     const inactive_val = std.math.clamp(out.cc.server.config.compositor.inactive_opacity, 0.0, 1.0);
     const inactive_formatted = std.fmt.bufPrint(&out.inactive_opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(inactive_val * 100.0)))}) catch "?";
-    out.inactive_opacity_header_children = .{ labelWidget(i18n.tr("Inactive window opacity")), pillWidget(inactive_formatted) };
-    const inactive_opacity_header: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .children = &out.inactive_opacity_header_children };
     const inactive_opacity_slider: Widget = .{
         .name = "inactive_opacity",
         .kind = .{ .slider = .{
@@ -451,9 +458,7 @@ pub fn inactiveOpacityRow(out: *Section) Widget {
             .on_change = &onInactiveOpacityChanged,
         } },
     };
-    out.inactive_opacity_group_children = .{ inactive_opacity_header, inactive_opacity_slider };
-    const inactive_opacity_row: Widget = .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.inactive_opacity_group_children };
-    return inactive_opacity_row;
+    return panel.sliderRow(&out.inactive_opacity_group_children, &out.inactive_opacity_header_children, i18n.tr("Inactive window opacity"), inactive_opacity_slider, inactive_formatted);
 }
 
 /// The terminal opacity slider for new windows.
@@ -461,8 +466,6 @@ pub fn terminalOpacityRow(out: *Section) Widget {
     // Unset means a terminal keeps its own alpha; the slider then shows opaque.
     const terminal_val = std.math.clamp(out.cc.server.config.compositor.terminal_opacity orelse 1.0, 0.0, 1.0);
     const terminal_formatted = std.fmt.bufPrint(&out.terminal_opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(terminal_val * 100.0)))}) catch "?";
-    out.terminal_opacity_header_children = .{ labelWidget(i18n.tr("Terminal opacity (new windows)")), pillWidget(terminal_formatted) };
-    const terminal_opacity_header: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .children = &out.terminal_opacity_header_children };
     const terminal_opacity_slider: Widget = .{
         .name = "terminal_opacity",
         .kind = .{ .slider = .{
@@ -474,7 +477,5 @@ pub fn terminalOpacityRow(out: *Section) Widget {
             .on_change = &onTerminalOpacityChanged,
         } },
     };
-    out.terminal_opacity_group_children = .{ terminal_opacity_header, terminal_opacity_slider };
-    const terminal_opacity_row: Widget = .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.terminal_opacity_group_children };
-    return terminal_opacity_row;
+    return panel.sliderRow(&out.terminal_opacity_group_children, &out.terminal_opacity_header_children, i18n.tr("Terminal opacity (new windows)"), terminal_opacity_slider, terminal_formatted);
 }

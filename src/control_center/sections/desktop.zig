@@ -43,10 +43,7 @@ fn container(a: std.mem.Allocator, direction: ui.layout.Direction, items: []cons
 }
 
 fn card(a: std.mem.Allocator, items: []const W) !W {
-    var w = try container(a, .column, items);
-    w.kind = .{ .rect = .{ .color = panel.palette().settings_card_bg, .radius = panel.palette().settings_card_radius, .border_width = 1, .border_color = panel.palette().border_soft, .relief = panel.palette().settings_card_relief } };
-    w.padding = ui.layout.Edges.all(14);
-    return w;
+    return panel.quietCard(try a.dupe(W, items));
 }
 
 pub fn build(section: *Section, cc: *panel.ControlCenter) void {
@@ -86,9 +83,9 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     if (cfg.desktop_mode.tiled()) return workspaceTree(self, cc, a, mode_card, panorama_card, zone_card);
     if (cfg.desktop_mode == .classic) {
         const items = [_]W{ mode_card, panorama_card, zone_card, text(self.message, 12, true) };
-        var root = try container(a, .column, items[0..if (self.message.len == 0) 3 else 4]);
-        root.width = .{ .percent = 1 };
-        return root;
+        const children = try a.dupe(W, items[0..if (self.message.len == 0) 3 else 4]);
+        if (children.len == 4) children[3].grid_span = true;
+        return panel.pageGrid(children);
     }
     const controls = try card(a, &.{
         panel.sectionTitle(i18n.tr("Minimum canvas zoom")),
@@ -143,8 +140,10 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
         text(self.message, 12, true),
     });
     if (self.message.len == 0) root.children = root.children[0 .. root.children.len - 1];
-    root.width = .{ .percent = 1 };
-    return root;
+    for (root.children) |*item| if (item.kind == .text) {
+        item.grid_span = true;
+    };
+    return panel.pageGrid(root.children);
 }
 
 fn zoneCard(cc: *panel.ControlCenter, a: std.mem.Allocator, id: u8) !W {
@@ -164,13 +163,10 @@ fn zoneArrangement(raw: ?*anyopaque, id: usize, choice: usize) void {
     @import("../../hybrid_zones.zig").setArrangement(cc.server, @intCast(id), choice);
 }
 fn mapSelect(cc: *panel.ControlCenter, a: std.mem.Allocator, label: []const u8, name: []const u8, labels: []const []const u8, selected: usize, disabled: bool, callback: *const fn (?*anyopaque, usize, usize) void) !W {
-    var row = try container(a, .row, &.{
-        text(label, 13, false),
-        .{ .name = name, .kind = .{ .select = .{ .labels = labels, .selected = selected, .disabled = disabled, .owner = cc, .on_change = callback } }, .width = .{ .fixed = 180 } },
+    return panel.allocatedRow(a, label, .{
+        .name = name,
+        .kind = .{ .select = .{ .labels = labels, .selected = selected, .disabled = disabled, .owner = cc, .on_change = callback } },
     });
-    row.justify = .space_between;
-    row.@"align" = .center;
-    return row;
 }
 
 fn saveMap(owner: ?*anyopaque, comptime key: []const u8, value: @FieldType(@import("config").loader.CompositorConfig, key)) void {

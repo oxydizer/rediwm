@@ -262,9 +262,10 @@ def run(scale, gold=False, top=False):
                 settle()
                 # An open network sends no security settings; auto-join is editable.
                 close();open_menu();click(100,70+2*64+25)
-                ipc.key(42,True);ipc.key_down_up(15);ipc.key(42,False)
+                # Default order: auto-join, Cancel, Join; focus starts on Join.
+                ipc.key(42,True);ipc.key_down_up(15);ipc.key_down_up(15);ipc.key(42,False)
                 ipc.key_down_up(57) # disable auto-join
-                ipc.key_down_up(15);ipc.key_down_up(28)
+                ipc.key_down_up(15);ipc.key_down_up(15);ipc.key_down_up(28)
                 assert read_line(fake)=={'join':'Cafe_WiFi','hidden':False,'auto':False,'security':'open'}
                 settle()
                 # Off/on is confirmed by the service, and closes the form.

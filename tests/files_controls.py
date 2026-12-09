@@ -192,6 +192,82 @@ def run():
                     action('focus_window', {"id": win["id"]})
                     time.sleep(.2)
 
+                if "--containing-folder-only" in sys.argv:
+                    def containing_folder(expected_title):
+                        click(250, 130, 273)
+                        key(108)
+                        key(28)
+                        title(expected_title)
+                        assert [window["id"] for window in windows()] == [win["id"]]
+
+                    # Current-folder results must have separate directory and
+                    # search entries even though both use Home as their path.
+                    search("zeta-file")
+                    containing_folder("Home")
+                    key(28)
+                    opened("zeta-file.txt")
+                    key(105, alt=True)
+                    key(102)  # Home selects the first row of the restored search.
+                    key(28)
+                    opened("zeta-file.txt")
+                    key(106, alt=True)
+                    key(28)
+                    opened("zeta-file.txt")
+
+                    search("Archive")
+                    containing_folder("Home")
+                    key(28)
+                    title("Archive")
+                    key(105, alt=True)
+                    title("Home")
+
+                    # Recursive results with equal basenames take the full
+                    # path. The first result is hidden by a .hidden file.
+                    target = home / "Documents" / "needle.txt"
+                    target.write_text("target")
+                    (target.parent / ".hidden").write_text(target.name + "\n")
+                    (home / "Downloads" / target.name).write_text("decoy")
+                    click(910, 20)  # Search scope chevron
+                    key(108)
+                    key(28)
+                    search(target.name)
+                    containing_folder("Documents")
+                    key(28)
+                    opened("Documents/needle.txt")
+
+                    # Change the shared scope in the destination. Back should
+                    # still run the saved recursive search and restore focus.
+                    click(910, 20)
+                    key(28)
+                    key(105, alt=True)
+                    title("Home")
+                    key(28)
+                    opened("Documents/needle.txt")
+                    key(106, alt=True)
+                    title("Documents")
+                    key(28)
+                    opened("Documents/needle.txt")
+
+                    target.unlink()
+                    key(105, alt=True)
+                    title("Home")
+                    key(28)
+                    assert not marker.exists(), "Back selected the other file with the same basename"
+                    key(102)
+                    key(28)
+                    opened("Downloads/needle.txt")
+                    key(106, alt=True)
+                    title("Documents")
+                    key(28)
+                    assert not marker.exists(), "Forward selected an unrelated item"
+                    (target.parent / ".hidden").unlink()
+                    target.parent.rmdir()
+                    key(105, alt=True)
+                    key(106, alt=True)
+                    title("Documents")
+                    print("Files search action, containing folder selection, and Back/Forward passed.")
+                    return
+
                 if "--recent-history-only" in sys.argv:
                     # Keep this integration test independent of unrelated
                     # sidebar/window controls further down in this script.
@@ -536,7 +612,9 @@ def run():
 
                 # A right-click targets the clicked item, including rename.
                 click(250, 130, 273)
-                click(320, 287)  # Rename, after Open's separator and three edit rows.
+                for _ in range(5):  # Open, containing folder, cut, copy, paste, Rename
+                    key(108)
+                key(28)
                 text("Archive renamed")
                 key(28)
                 wait_for(lambda: (home / "Archive renamed").is_dir(), "context rename failed")

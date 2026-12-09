@@ -66,6 +66,7 @@ void rediwm_scene_pass_add_ribbon(struct wlr_render_pass *base, struct wlr_box b
     }
     uniform_2fv(g, g->loc.fade, 1, mesh->fade);
     uniform_4f(g, g->loc.motion, mesh->motion[0], mesh->motion[1], mesh->motion[2], mesh->motion[3]);
+    uniform_1f(g, g->loc.collapse, mesh->collapse);
     uniform_4f(g, g->loc.color, mesh->color[0], mesh->color[1], mesh->color[2], mesh->color[3] * opacity);
     uniform_4f(g, g->loc.bcolor, mesh->core_color[0], mesh->core_color[1], mesh->core_color[2], mesh->core_color[3] * opacity);
     float vertices[REDIWM_RIBBON_VERTICES][4];

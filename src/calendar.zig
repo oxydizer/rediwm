@@ -17,6 +17,7 @@ const Anim = anim.Anim;
 const glass = @import("glass.zig");
 const popup_style = @import("popup_style.zig");
 const laser_scene = @import("effects/laser_scene.zig");
+const material_scene = @import("effects/material_scene.zig");
 const Taskbar = @import("Taskbar.zig");
 const slide_distance: f32 = 20;
 
@@ -31,6 +32,8 @@ pub const Calendar = struct {
     slide: Anim = .{},
     panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     projector: laser_scene.Projector = .{},
+    /// The background material behind the controls (`effects/popup_material.zig`).
+    material: material_scene.Material = .{},
 
     pub fn create(output: *Output) !*Calendar {
         const self = try gpa.create(Calendar);
@@ -63,16 +66,23 @@ pub const Calendar = struct {
     }
 
     fn place(self: *Calendar, now_ms: i64) bool {
+        const moving = self.placeBuffer(now_ms);
+        popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.panel_box, &self.projector);
+        return moving;
+    }
+
+    fn placeBuffer(self: *Calendar, now_ms: i64) bool {
         if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now_ms);
-        panel_present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now_ms), if (self.output.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
+        panel_present.applyTaskbarSlide(self.buffer_node, self.panel_box, self.slide.value(now_ms), slide_distance, self.output.server.config.compositor.taskbar_position);
         return !self.slide.settled(now_ms);
     }
 
     pub fn destroy(self: *Calendar) void {
         if (self.output.server.input.open_calendar == self) self.output.server.input.open_calendar = null;
         // A projected calendar runs back into the clock after it is gone.
-        if (!self.projector.retire(self.buffer_node, self.glass_effect, anim.nowMs())) {
+        if (!self.projector.retire(self.buffer_node, self.glass_effect, &self.material, anim.nowMs())) {
             self.projector.release();
+            self.material.release();
             self.buffer_node.node.destroy();
         }
         gpa.destroy(self);
@@ -110,8 +120,10 @@ pub const Calendar = struct {
         const days = daysInMonth(self.year, self.month);
         const rows = @max(5, @divTrunc(first + days + 6, 7));
         const body_height: f32 = @floatFromInt(204 + rows * 38);
-        const full_height = body_height + 16;
-        const available_h = @max(1, box.height - @import("Taskbar.zig").reservedHeight() - 24);
+        const side = self.output.server.config.compositor.taskbar_position.vertical();
+        if (side) box = self.output.taskbarPopupBounds();
+        const full_height = body_height + (if (side) @as(f32, 0) else 16);
+        const available_h = @max(1, box.height - (if (side) @as(i32, 0) else @import("Taskbar.zig").reservedHeight()) - 24);
         self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, box.width - 24))) / 368, @as(f32, @floatFromInt(available_h)) / full_height));
         const width: i32 = @intFromFloat(@round(368 * self.factor));
         const height: i32 = @intFromFloat(@round(full_height * self.factor));
@@ -136,8 +148,8 @@ pub const Calendar = struct {
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
         const popup_surface = surface.projected or tokens.popup_bg != null or tokens.popup_blur;
         renderer.palette = tokens;
-        if (popup_surface) {
-            popup_style.background(&renderer, buf, 368, full_height, 16, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
+        if (popup_surface or side) {
+            popup_style.background(&renderer, buf, 368, full_height, if (side) 0 else 16, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
             tokens.text_secondary = tokens.window_fg;
             tokens.faint = tokens.window_dim;
         } else {
@@ -193,7 +205,9 @@ pub const Calendar = struct {
         }
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(@max(1, width), @max(1, height));
-        self.panel_box = .{ .x = left, .y = self.output.taskbarPopupY(height, 12), .width = @max(1, width), .height = @max(1, height) };
+        const trigger_y = if (clock) |anchor| anchor.y + @divTrunc(anchor.height, 2) else box.y + box.height;
+        self.panel_box = self.output.sideTaskbarPopup(trigger_y, @max(1, width), @max(1, height), 12) orelse
+            .{ .x = left, .y = self.output.taskbarPopupY(height, 12), .width = @max(1, width), .height = @max(1, height) };
         if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, surface);
         _ = self.place(anim.nowMs());

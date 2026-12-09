@@ -316,6 +316,9 @@ def systemd_services(scale):
                 def reads(): return [r for r in records() if r['method'].startswith('Property:')]
                 unloaded_path = '/org/freedesktop/systemd1/unit/unloaded'
                 def scroll_service_into_view(name):
+                    nav_item = ui.find(name)
+                    if (nav_item.get("path") or "").startswith("control_center/settings_sidebar/nav/"):
+                        return ui.scroll_into_view(nav_item["name"])
                     for _ in range(40):
                         widget = ui.find(name)
                         if widget['visible'] and not widget['clipped']:

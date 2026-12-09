@@ -9,7 +9,7 @@ const laser = @import("laser.zig");
 pub const Settings = struct {
     motion: types.ProjectionMotion = .periodic,
     style: types.ProjectionMotionStyle = .scan,
-    /// From one pass to the next; `always`: the length of one pass.
+    /// From one pass to the next; `always`: one full round trip.
     period_ms: u32 = 5000,
 
     pub fn from(config: CompositorConfig) Settings {
@@ -48,17 +48,28 @@ pub fn passAt(settings: Settings, since_open_ms: i64, edge: laser.Edge) laser.Pa
         .always => @mod(since_open_ms, period),
     };
     const progress: f32 = @as(f32, @floatFromInt(into)) / @as(f32, @floatFromInt(@max(1, length)));
-    // Fade in and out at the ends of each pass, quickly, so back-to-back
-    // passes never jump from the near edge back to the far one.
+    // Fade intermittent passes and traces. Continuous scan-only motion
+    // returns to its starting edge, so it needs no cycle-boundary fade.
     const strength = std.math.clamp(@sin(std.math.pi * progress) * 4, 0, 1);
     const scan = settings.style == .scan or settings.style == .both;
     const trace = settings.style == .trace or settings.style == .both;
+    const scan_depth = @abs(2 * progress - 1);
     return .{
-        // Away from the trigger, as the scan-in reveal runs.
-        .scan = if (scan) 1 - progress else null,
+        // Sweep away from the trigger and back.
+        .scan = if (scan) scan_depth else null,
         .trace = if (trace) @mod(laser.traceStart(edge) + progress, 1) else null,
-        .strength = strength,
+        .strength = if (settings.motion == .always and settings.style == .scan) 1 else strength,
     };
+}
+
+/// When the surface came to rest open: its opening and its outline tracing
+/// have both finished; passes are timed from here. Null while either still
+/// runs or the surface heads closed. The later of the two end times, never
+/// after `now_ms`, so the result does not depend on when a frame lands.
+pub fn restingSince(surface: laser.Motion, outline: laser.Motion, now_ms: i64) ?i64 {
+    if (surface.to != 1 or outline.to != 1) return null;
+    if (!surface.settled(now_ms) or !outline.settled(now_ms)) return null;
+    return @min(now_ms, @max(surface.endMs(), outline.endMs()));
 }
 
 /// The bright edge of a scan-in reveal: a scan line on the far edge of what
@@ -76,7 +87,7 @@ test "passes: off, one after opening, now and then, back to back" {
     const periodic: Settings = .{ .period_ms = 5000 };
     try std.testing.expectEqual(@as(u32, 2500), passLength(periodic));
     const mid = passAt(periodic, 1250, edge);
-    try std.testing.expectApproxEqAbs(@as(f32, 0.5), mid.scan.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), mid.scan.?, 0.001);
     try std.testing.expectEqual(@as(f32, 1), mid.strength);
     try std.testing.expectEqual(@as(?f32, null), passAt(periodic, 3000, edge).scan);
     try std.testing.expect(passAt(periodic, 5000 + 1250, edge).scan != null);
@@ -84,10 +95,16 @@ test "passes: off, one after opening, now and then, back to back" {
     const once: Settings = .{ .motion = .open_close, .period_ms = 2000 };
     try std.testing.expect(passAt(once, 500, edge).scan != null);
     try std.testing.expectEqual(@as(?f32, null), passAt(once, 2000 + 500, edge).scan);
-    // Always: one pass per period, fading at the wrap.
+    // Always: one round trip per period, without fading.
     const always: Settings = .{ .motion = .always, .period_ms = 10000 };
-    try std.testing.expectApproxEqAbs(@as(f32, 0.75), passAt(always, 12500, edge).scan.?, 0.001);
-    try std.testing.expect(passAt(always, 10000, edge).strength < 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), passAt(always, 0, edge).scan.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), passAt(always, 2500, edge).scan.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), passAt(always, 5000, edge).scan.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), passAt(always, 7500, edge).scan.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), passAt(always, 10000, edge).scan.?, 0.001);
+    for ([_]i64{ 0, 2500, 5000, 7500, 9999, 10000 }) |ms| {
+        try std.testing.expectEqual(@as(f32, 1), passAt(always, ms, edge).strength);
+    }
 }
 
 test "styles: scan, trace from the far side's middle, both" {
@@ -111,4 +128,67 @@ test "the reveal's edge fades out as the surface settles" {
     try std.testing.expectEqual(@as(f32, 1), revealPass(0).strength);
     try std.testing.expectEqual(@as(f32, 0), revealPass(1).strength);
     try std.testing.expectEqual(@as(?f32, 0), revealPass(0.5).scan);
+}
+
+test "passes wait for the opening and the outline tracing, whichever ends later" {
+    // Opening 0 to 200 ms; the outline traces from 600 to 1600 ms.
+    var surface: laser.Motion = .{};
+    surface.retarget(0, 1, 200);
+    var outline: laser.Motion = .{};
+    outline.retarget(600, 1, 1000);
+    try std.testing.expectEqual(@as(?i64, null), restingSince(surface, outline, 100));
+    try std.testing.expectEqual(@as(?i64, null), restingSince(surface, outline, 300));
+    try std.testing.expectEqual(@as(?i64, null), restingSince(surface, outline, 1599));
+    // The same answer however late the frame lands.
+    try std.testing.expectEqual(@as(?i64, 1600), restingSince(surface, outline, 1600));
+    try std.testing.expectEqual(@as(?i64, 1600), restingSince(surface, outline, 2417));
+    // A slow opening that outlasts the outline sets the time instead.
+    var slow: laser.Motion = .{};
+    slow.retarget(0, 1, 2000);
+    try std.testing.expectEqual(@as(?i64, 2000), restingSince(slow, outline, 3000));
+}
+
+test "a short one-time scan runs in full after the outline finishes" {
+    const once: Settings = .{ .motion = .open_close, .period_ms = 1800 };
+    const length = passLength(once);
+    try std.testing.expectEqual(@as(u32, 900), length);
+    var surface: laser.Motion = .{};
+    surface.retarget(0, 1, 225);
+    var outline: laser.Motion = .{};
+    outline.retarget(625, 1, 1000);
+    // Timed from the opening alone, the pass would be over before the
+    // outline finished tracing.
+    const outline_done: i64 = 1625;
+    try std.testing.expect(outline_done - surface.endMs() > length);
+    const since = restingSince(surface, outline, outline_done).?;
+    const pass = passAt(once, outline_done + length / 2 - since, .bottom);
+    try std.testing.expectEqual(@as(f32, 1), pass.strength);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), pass.scan.?, 0.001);
+    try std.testing.expectEqual(@as(?f32, null), passAt(once, outline_done + length - since, .bottom).scan);
+}
+
+test "closing and reopening start the timing over" {
+    var surface: laser.Motion = .{};
+    surface.retarget(0, 1, 200);
+    var outline: laser.Motion = .{};
+    outline.retarget(600, 1, 1000);
+    try std.testing.expect(restingSince(surface, outline, 2000) != null);
+    surface.retarget(2000, 0, 200);
+    outline.retarget(2000, 0, 200);
+    try std.testing.expectEqual(@as(?i64, null), restingSince(surface, outline, 2100));
+    try std.testing.expectEqual(@as(?i64, null), restingSince(surface, outline, 5000));
+    // Reopened halfway through closing: both run back up from there.
+    surface.retarget(2100, 1, 200);
+    outline.retarget(2100, 1, 1000);
+    try std.testing.expectEqual(@as(?i64, null), restingSince(surface, outline, 2200));
+    try std.testing.expectEqual(@as(?i64, 2600), restingSince(surface, outline, 2600));
+}
+
+test "reduced motion rests at once" {
+    // Zero durations jump, even when the outline was due to start later.
+    var surface: laser.Motion = .{};
+    surface.retarget(0, 1, 0);
+    var outline: laser.Motion = .{};
+    outline.retarget(400, 1, 0);
+    try std.testing.expectEqual(@as(?i64, 0), restingSince(surface, outline, 0));
 }

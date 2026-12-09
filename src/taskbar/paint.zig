@@ -58,64 +58,61 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
         renderPart(bar, now_ms, .background, 0, 0, bar.box.width + bar.bleed.x, taskbar_height + bar.bleed.y, bar.buffer_node, null);
         bar.background_dirty = false;
     }
-    bar.start_node.node.setEnabled(bar.itemShown(.start));
-    if (bar.itemShown(.start) and bar.start_dirty) {
-        renderPart(bar, now_ms, .start, bar.startX() - 2, 0, buttonSize() + 4, taskbar_height, bar.start_node, null);
-        bar.start_dirty = false;
+    _ = renderItem(bar, now_ms, .start, .start, 2, bar.start_node, &bar.start_dirty);
+    for (&bar.tray_dirty, 0..) |*dirty, i| {
+        if (renderItem(bar, now_ms, trayItem(i), .{ .tray = i }, 2, bar.tray_nodes[i], dirty) and
+            i == @intFromEnum(TrayKind.volume) and (causes & paint_audio) != 0) stats.recordTaskbarAudioPaint();
     }
-    const positions = bar.trayPositions();
-    for (positions, 0..) |x, i| {
-        bar.tray_nodes[i].node.setEnabled(bar.itemShown(trayItem(i)));
-        if (!bar.itemShown(trayItem(i)) or !bar.tray_dirty[i]) continue;
-        const left: i32 = @as(i32, @intFromFloat(@floor(x))) - 2;
-        renderPart(bar, now_ms, .{ .tray = i }, left, 0, trayHit() + 4, taskbar_height, bar.tray_nodes[i], null);
-        if (i == @intFromEnum(TrayKind.volume) and (causes & paint_audio) != 0) stats.recordTaskbarAudioPaint();
-        bar.tray_dirty[i] = false;
-    }
-    bar.clock_node.node.setEnabled(bar.itemShown(.clock));
-    if (bar.itemShown(.clock) and bar.clock_dirty) {
-        const left: i32 = @intFromFloat(@floor(bar.clockX()));
-        renderPart(bar, now_ms, .clock, left, 0, @intFromFloat(@ceil(clockColumnWidth(bar))), taskbar_height, bar.clock_node, null);
-        bar.clock_dirty = false;
-    }
-    if (bar.itemShown(.battery)) {
-        const left: i32 = @intFromFloat(@floor(bar.batteryX()));
-        // Keep the node aligned with the configured item order.
-        bar.battery_node.node.setPosition(left, 0);
-        if (bar.battery_dirty) {
-            renderPart(bar, now_ms, .battery, left, 0, battery_width, taskbar_height, bar.battery_node, null);
-            bar.battery_dirty = false;
-        }
-        bar.battery_node.node.setEnabled(true);
-    } else bar.battery_node.node.setEnabled(false);
-    if (bar.capturing()) {
-        if (bar.capture_dirty) {
-            const x = bar.captureX();
-            const left: i32 = @as(i32, @intFromFloat(@floor(x))) - 2;
-            renderPart(bar, now_ms, .capture, left, 0, bar.captureWidth() + 4, taskbar_height, bar.capture_node, null);
-            bar.capture_node.node.setEnabled(true);
-            bar.capture_dirty = false;
-        }
-    } else {
-        bar.capture_node.node.setEnabled(false);
-        bar.capture_dirty = false;
-    }
+    _ = renderItem(bar, now_ms, .clock, .clock, 0, bar.clock_node, &bar.clock_dirty);
+    _ = renderItem(bar, now_ms, .battery, .battery, 0, bar.battery_node, &bar.battery_dirty);
+    _ = renderItem(bar, now_ms, .capture, .capture, 2, bar.capture_node, &bar.capture_dirty);
     const pad = chipRasterPad();
     for (bar.chips.items) |*chip| if (chip.dirty) {
-        const left: i32 = @as(i32, @intFromFloat(@round(chip.renderX(now_ms)))) - pad;
+        const area = bar.chipLocalBox(chip, now_ms);
+        const left = area.x - pad;
+        const height = bar.partHeight();
+        const top = area.y - @divTrunc(height - chipSize(), 2);
         const width: i32 = @as(i32, @intFromFloat(@ceil(chip.width))) + 2 * pad;
         const memo = ChipMemo.capture(bar, chip, now_ms);
         if (chip.buffer_node) |node| {
             const key = ChipRasterKey.capture(bar, now_ms, chip, left, width);
-            if (!repaintChipTitle(bar, now_ms, chip, memo, key, taskbar_height, node))
-                renderPart(bar, now_ms, .{ .chip = chip }, left, 0, width, taskbar_height, node, &chip.raster);
-            chip.raster_key = key;
+            const visible = bar.chipVisible(chip, now_ms);
+            node.node.setEnabled(visible);
+            if (visible) {
+                if (bar.position.vertical() or !repaintChipTitle(bar, now_ms, chip, memo, key, height, node))
+                    renderPart(bar, now_ms, .{ .chip = chip }, left, top, width, height, node, &chip.raster);
+                chip.raster_key = key;
+            } else {
+                chip.releaseRasters();
+                chip.raster_key = null;
+                node.setBuffer(null);
+            }
         }
         chip.painted = memo;
         chip.dirty = false;
     };
     if ((causes & paint_hover) != 0) stats.recordTaskbarHoverPaint();
     if ((causes & paint_press) != 0) stats.recordTaskbarPressPaint();
+}
+
+fn renderItem(bar: *Taskbar, now_ms: i64, item: @import("config").taskbar_items.Item, part: Part, pad: i32, node: *sn.Buffer, dirty: *bool) bool {
+    const area = bar.itemLocalBox(item) orelse {
+        node.node.setEnabled(false);
+        return false;
+    };
+    node.node.setEnabled(true);
+    if (!dirty.*) return false;
+    const left = if (bar.position.vertical()) area.x else switch (part) {
+        .start => bar.startX(),
+        .tray => |index| @as(i32, @intFromFloat(@floor(bar.trayPositions()[index]))),
+        .clock => @as(i32, @intFromFloat(@floor(bar.clockX()))),
+        .battery => @as(i32, @intFromFloat(@floor(bar.batteryX()))),
+        .capture => @as(i32, @intFromFloat(@floor(bar.captureX()))),
+        else => unreachable,
+    };
+    renderPart(bar, now_ms, part, left - pad, area.y, area.width + 2 * pad, area.height, node, null);
+    dirty.* = false;
+    return true;
 }
 
 /// `retain`, when given, keeps a reference to the new raster there (replacing
@@ -133,6 +130,9 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
         return;
     };
     const stride: usize = @intCast(buf.width);
+    const vertical = bar.position.vertical();
+    const band_y = if (vertical) 0 else origin_y;
+    const band_h = if (vertical) logical_height else bar.box.height;
     // Animation easing and theme resolution are constant across this raster.
     // In particular, renderX solves a Bezier curve during FLIP: doing that
     // for every device pixel stalls the input loop on fractional-scale bars.
@@ -153,7 +153,7 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
     };
     // Layout measures the clock text. Never repeat it for each raster pixel.
     const part_x: f32 = switch (part) {
-        .tray => |i| bar.trayPositions()[i],
+        .tray => |i| if (vertical) @floatFromInt(@divTrunc(bar.box.width - trayHit(), 2)) else bar.trayPositions()[i],
         .capture => bar.captureX(),
         .battery => @floor(bar.batteryX()),
         else => 0,
@@ -169,14 +169,14 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
     if (polygon) |poly| {
         // The raster reaches no further than the bar's own box.
         shape.paintPolygon(Color, .{ .pixels = buf.pixels, .stride = stride, .width = @intCast(buf.width), .height = @intCast(buf.height), .scale = scale }, poly, ui_theme.global.taskbar_outline_width, Color.bar_fill(), Color.outline());
-    } else if (chip_paint) |*paint| paintChip(paint, buf.pixels, buf.width, buf.height, origin_x, origin_y, scale) else for (0..@intCast(buf.height)) |dy| {
-        const py = @as(f32, @floatFromInt(origin_y)) + (@as(f32, @floatFromInt(dy)) + 0.5) / scale;
+    } else if (chip_paint) |*paint| paintChip(paint, buf.pixels, buf.width, buf.height, origin_x, band_y, scale) else for (0..@intCast(buf.height)) |dy| {
+        const py = @as(f32, @floatFromInt(band_y)) + (@as(f32, @floatFromInt(dy)) + 0.5) / scale;
         for (0..stride) |dx| {
             const px = @as(f32, @floatFromInt(origin_x)) + (@as(f32, @floatFromInt(dx)) + 0.5) / scale;
             buf.pixels[dy * stride + dx] = if (part == .battery)
-                paintBatteryPixel(bar, px - part_x, py, scale, battery_progress).argb()
+                paintBatteryBand(bar, px - @as(f32, @floatFromInt(origin_x)), py, scale, battery_progress, logical_width, band_h).argb()
             else
-                paintPartPixel(bar, sampled_start, hover, press, part_x, part_width, part, px, py, scale).argb();
+                paintPartPixel(bar, sampled_start, hover, press, part_x, part_width, part, band_h, px, py, scale).argb();
         }
     }
     if (part == .tray) {
@@ -192,19 +192,19 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
             if ((kind == .wifi or kind == .wired) and bar.blink_dim) danger.a *= 0.25;
             break :blk danger;
         } else Color.lerp(Color.tray_icon(), Color.tray_icon_hover(), hover);
-        const tray_x = bar.trayPositions()[i] - @as(f32, @floatFromInt(origin_x));
+        const tray_x = part_x - @as(f32, @floatFromInt(origin_x));
         const hit: f32 = @floatFromInt(trayHit());
         if (kind == .transfers) {
             var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
             const size = 24 * press;
             const icon: [4]f32 = .{ color.r, color.g, color.b, color.a };
-            @import("../transfers/icon.zig").paint(&renderer, bar.server, tray_x + hit / 2 - size / 2, @as(f32, @floatFromInt(bar.box.height)) / 2 - size / 2 - @as(f32, @floatFromInt(origin_y)), size, icon);
+            @import("../transfers/icon.zig").paint(&renderer, bar.server, tray_x + hit / 2 - size / 2, @as(f32, @floatFromInt(band_h)) / 2 - size / 2 - @as(f32, @floatFromInt(band_y)), size, icon);
         } else if (kind == .input_source) {
-            paintSourceLabel(bar, buf, tray_x, @as(f32, @floatFromInt(@divTrunc(bar.box.height - trayHit(), 2) - origin_y)), hit, press, color, scale);
+            paintSourceLabel(bar, buf, tray_x, @as(f32, @floatFromInt(@divTrunc(band_h - trayHit(), 2) - band_y)), hit, press, color, scale);
         } else {
             const size = 20 * press;
             var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
-            renderer.drawIcon(tray_x + hit / 2 - size / 2, @as(f32, @floatFromInt(bar.box.height)) / 2 - size / 2 - @as(f32, @floatFromInt(origin_y)), size, size, .{ .id = switch (kind) {
+            renderer.drawIcon(tray_x + hit / 2 - size / 2, @as(f32, @floatFromInt(band_h)) / 2 - size / 2 - @as(f32, @floatFromInt(band_y)), size, size, .{ .id = switch (kind) {
                 .wifi => .wifi,
                 .wired => .ethernet,
                 .volume => @import("ui").layout.volumeIcon(bar.audio_volume, bar.audio_muted),
@@ -219,7 +219,7 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
             }, .color = .{ color.r, color.g, color.b, color.a } });
         }
     }
-    drawPartText(bar, now_ms, part, buf, origin_x, origin_y);
+    drawPartText(bar, now_ms, part, buf, origin_x, band_y, band_h);
     node.node.setPosition(origin_x, origin_y);
     node.setBuffer(&buf.base);
     node.setDestSize(logical_width, logical_height);
@@ -287,22 +287,23 @@ pub fn sampleIcon(icon: icon_service.Entry, x: f32, y: f32, logical: f32) Color 
     return .{ .r = sum[0] / 255.0 / alpha, .g = sum[1] / 255.0 / alpha, .b = sum[2] / 255.0 / alpha, .a = alpha };
 }
 
-pub fn paintPartPixel(bar: *Taskbar, sampled_start: start_button.Paint, hover: f32, press: f32, part_x: f32, part_width: f32, part: Part, px: f32, py: f32, scale: f32) Color {
+pub fn paintPartPixel(bar: *Taskbar, sampled_start: start_button.Paint, hover: f32, press: f32, part_x: f32, part_width: f32, part: Part, band_h: i32, px: f32, py: f32, scale: f32) Color {
     switch (part) {
         .background => return shape.background(Color, .{
             .width = @floatFromInt(bar.box.width),
             .height = @floatFromInt(bar.box.height),
-            .radius = barRadius(),
+            .radius = shape.effectiveRadius(barRadius(), @min(bar.box.width, bar.box.height)),
             .outline = ui_theme.global.taskbar_outline_width,
             .flush = bar.flush,
-            .top = bar.server.config.compositor.taskbar_position == .top,
+            .top = bar.position == .top,
+            .side = if (bar.position.vertical()) bar.position else null,
         }, px, py, scale, Color.bar_fill(), Color.outline()),
         .start => {
             const btn_size = buttonSize();
             var color = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
-            if (start_button.paintPixel(sampled_start, px, py, bar.box.height, scale, bar.startX(), btn_size)) |sample| color = (Color{ .r = sample.r, .g = sample.g, .b = sample.b, .a = sample.a }).over(color);
+            if (start_button.paintPixel(sampled_start, px, py, band_h, scale, bar.startX(), btn_size)) |sample| color = (Color{ .r = sample.r, .g = sample.g, .b = sample.b, .a = sample.a }).over(color);
             if (bar.start_logo) |icon| {
-                const mapped = start_button.mapPoint(sampled_start, px, py, bar.box.height, bar.startX(), btn_size);
+                const mapped = start_button.mapPoint(sampled_start, px, py, band_h, bar.startX(), btn_size);
                 const pad: f32 = @floatFromInt(@divTrunc(btn_size - startIconSize(), 2));
                 const logical: f32 = @floatFromInt(startIconSize());
                 const ix = mapped.x - (mapped.box_x + pad);
@@ -320,16 +321,22 @@ pub fn paintPartPixel(bar: *Taskbar, sampled_start: start_button.Paint, hover: f
         .battery => unreachable, // Animation sampled once per raster.
         .clock => return .{ .r = 0, .g = 0, .b = 0, .a = 0 },
         .chip => unreachable, // Prepared once by renderPart.
-        .tray => return paintTrayPixel(bar, hover, press, part_x, px, py, scale),
-        .capture => return paintCapturePixel(bar, hover, press, part_x, part_width, px, py, scale),
+        .tray => return paintTrayPixel(band_h, hover, press, part_x, px, py, scale),
+        .capture => return paintCapturePixel(band_h, hover, press, part_x, part_width, px, py, scale),
     }
 }
 
 // The badge artwork is `ui.widgets.battery`'s; this only places it in the bar.
 // `x` is measured from the badge's left edge, `py` from the bar's top.
 pub fn paintBatteryPixel(bar: *Taskbar, x: f32, py: f32, scale: f32, progress: f32) Color {
+    return paintBatteryBand(bar, x, py, scale, progress, battery_width, bar.box.height);
+}
+
+fn paintBatteryBand(bar: *Taskbar, x: f32, py: f32, scale: f32, progress: f32, width: i32, height: i32) Color {
+    const fit = @min(1, @as(f32, @floatFromInt(width)) / battery_width);
     const trh: f32 = @floatFromInt(trayHit());
-    const sample = battery_badge.sample(x, py - @as(f32, @floatFromInt(bar.box.height - trayHit())) / 2, scale, .{
+    const badge_top = (@as(f32, @floatFromInt(height)) - trh * fit) / 2;
+    const sample = battery_badge.sample(x / fit, (py - badge_top) / fit, scale * fit, .{
         .percent = bar.battery_state.percent orelse 0,
         .plugged = bar.battery_state.plugged,
         .shimmer = progress,
@@ -338,8 +345,8 @@ pub fn paintBatteryPixel(bar: *Taskbar, x: f32, py: f32, scale: f32, progress: f
     return .{ .r = sample.r, .g = sample.g, .b = sample.b, .a = sample.a };
 }
 
-pub fn paintCapturePixel(bar: *Taskbar, hover: f32, press: f32, tray_x: f32, tray_width: f32, px: f32, py: f32, scale: f32) Color {
-    const tray_y: f32 = @floatFromInt(@divTrunc(bar.box.height - trayHit(), 2));
+pub fn paintCapturePixel(band_h: i32, hover: f32, press: f32, tray_x: f32, tray_width: f32, px: f32, py: f32, scale: f32) Color {
+    const tray_y: f32 = @floatFromInt(@divTrunc(band_h - trayHit(), 2));
     const bcx = tray_x + tray_width / 2;
     const bcy = tray_y + @as(f32, @floatFromInt(trayHit())) / 2;
     const lx = (px - bcx) / press + bcx;
@@ -364,7 +371,7 @@ pub fn paintChip(paint: *const ChipPaint, pixels: []u32, width: i32, height: i32
     const ox: f32 = @floatFromInt(origin_x);
     const oy: f32 = @floatFromInt(origin_y);
     const chip_y: f32 = @floatFromInt(@divTrunc(paint.bar_height - chipSize(), 2));
-    const tile_x = paint.x + @as(f32, @floatFromInt(chipPad()));
+    const tile_x = paint.tileX();
     const tile_y = chip_y + @as(f32, @floatFromInt(chipPad()));
     const tile: f32 = @floatFromInt(tileSize());
     const x0: usize = @intFromFloat(std.math.clamp(@floor((tile_x - 1 - ox) * scale), 0, @as(f32, @floatFromInt(width))));
@@ -387,7 +394,7 @@ pub fn paintChip(paint: *const ChipPaint, pixels: []u32, width: i32, height: i32
 fn tileOver(paint: *const ChipPaint, px: f32, py: f32, scale: f32, under: u32) ?Color {
     const chip = paint.chip;
     const chip_y: f32 = @floatFromInt(@divTrunc(paint.bar_height - chipSize(), 2));
-    const tile_x = paint.x + @as(f32, @floatFromInt(chipPad()));
+    const tile_x = paint.tileX();
     const tile_y = chip_y + @as(f32, @floatFromInt(chipPad()));
     const tile: f32 = @floatFromInt(tileSize());
     const tile_cov = edgeCoverage(chrome.sdRoundedBox(px, py, tile_x, tile_y, tile, tile, tile_radius), scale);
@@ -413,8 +420,8 @@ fn tileOver(paint: *const ChipPaint, px: f32, py: f32, scale: f32, under: u32) ?
     return color;
 }
 
-pub fn paintTrayPixel(bar: *Taskbar, hover: f32, press: f32, tray_x: f32, px: f32, py: f32, scale: f32) Color {
-    const tray_y: f32 = @floatFromInt(@divTrunc(bar.box.height - trayHit(), 2));
+pub fn paintTrayPixel(band_h: i32, hover: f32, press: f32, tray_x: f32, px: f32, py: f32, scale: f32) Color {
+    const tray_y: f32 = @floatFromInt(@divTrunc(band_h - trayHit(), 2));
     const bcx = tray_x + @as(f32, @floatFromInt(trayHit())) / 2;
     const bcy = tray_y + @as(f32, @floatFromInt(trayHit())) / 2;
     const lx = (px - bcx) / press + bcx;

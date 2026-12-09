@@ -94,6 +94,12 @@ pub fn setTreeClip(target: *node.Node, spec: ?ClipSpec) bool {
     if (spec) |value| return rediwm_projection_set_tree_clip(target, &value);
     return rediwm_projection_set_tree_clip(target, null);
 }
+extern fn rediwm_projection_set_reveal_clip(target: *node.Node, box: ?*const wlr.Box) bool;
+/// Independent leaf-local reveal bounds. Null removes the restriction.
+pub fn setRevealClip(target: *node.Node, box: ?wlr.Box) bool {
+    if (box) |value| return rediwm_projection_set_reveal_clip(target, &value);
+    return rediwm_projection_set_reveal_clip(target, null);
+}
 /// The analytic drop shadow of a window's shape (see scene_graph.h): every leaf
 /// under the tree draws it in the owned pass. `width`, `height` and `radii` are
 /// the shape it is kept out of, in source units at the tree's origin; `color` is

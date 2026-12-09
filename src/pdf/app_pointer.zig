@@ -97,8 +97,8 @@ fn damageContentProximity(
         const dx = (@as(f64, @floatFromInt(self.w)) - dw) / 2.0;
         const dy = (@as(f64, @floatFromInt(self.h)) - dh) / 2.0;
         if (self.dialog == .password) self.pointer_damage.addProximity(Rect{ .x = dx + 24, .y = dy + 80, .w = dw - 48, .h = 44 }, ox, oy, nx, ny);
-        self.pointer_damage.addProximity(Rect{ .x = dx + dw - 180, .y = dy + dh - 46, .w = 80, .h = 32 }, ox, oy, nx, ny);
-        self.pointer_damage.addProximity(Rect{ .x = dx + dw - 90, .y = dy + dh - 46, .w = 70, .h = 32 }, ox, oy, nx, ny);
+        const placed = dialogFooter(self);
+        for (placed.displayed()) |slot| self.pointer_damage.addProximity(dialogButtonRect(slot.rect), ox, oy, nx, ny);
         return;
     }
 
@@ -552,26 +552,48 @@ pub fn handleSearchBarClick(self: *App) void {
     }
 }
 
-pub fn handleDialogClick(self: *App) void {
+const dialog_footer = @import("ui").widgets.dialog_footer;
+/// What a PDF dialog button does.
+pub const DialogAction = enum { cancel, unlock, close };
+pub const DialogFooter = dialog_footer.Footer(DialogAction);
+
+/// The 440 × 190 dialog card, centred.
+pub fn dialogCard(self: *const App) Rect {
     const dw: f64 = 440;
     const dh: f64 = 190;
-    const dx = (@as(f64, @floatFromInt(self.w)) - dw) / 2.0;
-    const dy = (@as(f64, @floatFromInt(self.h)) - dh) / 2.0;
+    return .{ .x = (@as(f64, @floatFromInt(self.w)) - dw) / 2.0, .y = (@as(f64, @floatFromInt(self.h)) - dh) / 2.0, .w = dw, .h = dh };
+}
 
-    // Cancel button: x = dx + dw - 180..dx + dw - 100
-    if (self.px >= dx + dw - 180.0 and self.px <= dx + dw - 100.0 and self.py >= dy + dh - 46.0 and self.py <= dy + dh - 14.0) {
-        self.dialog = .none;
-        self.focus = .none;
-        self.password_input.clear();
-        self.dirty = true;
-        return;
-    }
+/// The dialog's buttons, right-aligned in the user's order: Cancel and
+/// Unlock for a password, a single Close for information. Painting, glow
+/// damage and clicks read this layout.
+pub fn dialogFooter(self: *const App) DialogFooter.Layout {
+    const card = dialogCard(self);
+    const actions: []const DialogFooter.Action = if (self.dialog == .password) &.{
+        .{ .id = .unlock, .role = .primary, .width = 70 },
+        .{ .id = .cancel, .role = .cancel, .width = 80 },
+    } else &.{
+        .{ .id = .close, .role = .dismiss, .width = 80 },
+    };
+    const area: @import("ui").cairo.Rect = .{ .x = @floatCast(card.x + 20), .y = @floatCast(card.y + card.h - 46), .w = @floatCast(card.w - 40), .h = 32 };
+    return DialogFooter.layout(actions, dialog_footer.preferred, area, .{ .gap = 10, .height = 32, .min_width = 0 });
+}
 
-    // Action button: x = dx + dw - 90..dx + dw - 20
-    if (self.px >= dx + dw - 90.0 and self.px <= dx + dw - 20.0 and self.py >= dy + dh - 46.0 and self.py <= dy + dh - 14.0) {
-        if (self.dialog == .password) self.submitPassword() else self.dialog = .none;
-        self.dirty = true;
+pub fn dialogButtonRect(rect: @import("ui").cairo.Rect) Rect {
+    return .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h };
+}
+
+pub fn handleDialogClick(self: *App) void {
+    const action = dialogFooter(self).hit(self.px, self.py) orelse return;
+    switch (action) {
+        .cancel, .close => {
+            self.dialog = .none;
+            self.focus = .none;
+            self.password_input.clear();
+        },
+        .unlock => self.submitPassword(),
     }
+    self.dirty = true;
 }
 
 pub fn cancelDrag(self: *App) void {

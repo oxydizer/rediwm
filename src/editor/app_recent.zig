@@ -193,13 +193,17 @@ fn homeRelative(buffer: []u8, home: ?[]const u8, dir: []const u8) []const u8 {
 pub fn paint(self: *App, cr: *c.cairo_t) void {
     const bounds = box(self);
     menu.frame(cr, bounds, true);
+    if (self.sub_glide.frame.alpha > 0 and rowCount(self) > 0) {
+        const span = @import("ui").menu_glide.ends(rowCount(self), self.sub_glide.frame.pos);
+        menu.highlight(cr, menu.glideBox(rowBox(self, span.index), rowBox(self, span.next), span.fraction), self.sub_glide.frame.alpha, true);
+    }
     const foreground = theme.global.app_fg orelse theme.global.window_fg;
     const text_size = ui.textSize();
     const metrics = ui.fontMetrics(cr, text_size);
     var scratch: [std.fs.max_path_bytes]u8 = undefined;
     for (self.recent.items, 0..) |path, i| {
         const row = rowBox(self, i);
-        menu.row(cr, row, .{ .label = "", .icon = .edit, .selected = self.sub_selected == i }, true);
+        menu.row(cr, row, .{ .label = "", .icon = .edit, .selected = false }, true);
         const base = std.fs.path.basename(path);
         const name = if (std.unicode.utf8ValidateSlice(base)) base else tr("Text file");
         const baseline = row.y + (row.h + metrics.ascent - metrics.descent) / 2;
@@ -223,7 +227,7 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
     menu.row(cr, rowBox(self, self.recent.items.len), .{
         .label = tr("Clear Recent"),
         .icon = .close,
-        .selected = self.sub_selected == self.recent.items.len,
+        .selected = false,
         .separator = true,
     }, true);
 }

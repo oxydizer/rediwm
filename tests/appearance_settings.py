@@ -71,12 +71,12 @@ def test_appearance_settings():
 
                 # A field formerly omitted by themeEql must repaint the UI
                 # even when no window_bg/font/accent value changed.
-                config_path.write_text(config_path.read_text() + 'shell_on_accent = "#12ab34"\ncontrol_thumb = "#12ab34"\nsettings_radius = 6\napp_text_size = 15\napp_bg = "#123456"\n')
+                config_path.write_text(config_path.read_text() + 'shell_on_accent = "#12ab34"\ncontrol_thumb = "#12ab34"\nsettings_radius = 7\napp_text_size = 15\napp_bg = "#123456"\n')
                 ipc.reload_config()
                 ipc.wait_for_frame()
                 tokens = ipc.action("get_theme")["tokens"]
                 assert abs(tokens["control_thumb"][1] - 171 / 255) < 0.001
-                assert tokens["settings_radius"] == 6
+                assert tokens["settings_radius"] == 7
                 assert tokens["app_text_size"] == 15
                 ipc.move_cursor(2, 2)
                 ipc.wait_for_panel_settled("control_center")
@@ -162,11 +162,11 @@ def test_appearance_settings():
                     ipc.wait_for_panel_settled("control_center")
 
                 # Untouched, the menu is sized to the output (start_menu/size.zig):
-                # 560x600 from about 1706x1066 logical pixels up, the same share
+                # 432x570 from about 1706x1066 logical pixels up, the same share
                 # of the screen below that, never under 400x360.
                 output = ipc.get_outputs()[0]
-                auto_w = round(min(560, max(400, 560 * output["logical_width"] / 1706)))
-                auto_h = round(min(600, max(360, 600 * output["logical_height"] / 1066)))
+                auto_w = round(min(432, max(400, 432 * output["logical_width"] / 1706)))
+                auto_h = round(min(570, max(360, 570 * output["logical_height"] / 1066)))
                 assert ui.scroll_into_view("start_menu_width")["value"] == auto_w
                 assert ui.scroll_into_view("start_menu_height")["value"] == auto_h
                 assert ui.scroll_into_view("start_menu_size_auto")["is_disabled"]
@@ -181,7 +181,7 @@ def test_appearance_settings():
                     return box["width"], box["height"]
 
                 assert start_menu_box() == (auto_w, auto_h)
-                for fraction, width, height in ((0, 400, 360), (1, 900, 900)):
+                for fraction, width, height in ((1, 900, 900), (0, 400, 360)):
                     menu_slider("start_menu_width", fraction)
                     menu_slider("start_menu_height", fraction)
                     saved = read_config()["theme"]
@@ -223,10 +223,11 @@ def test_appearance_settings():
                     ipc.wait_for_panel_settled("control_center")
                     assert ui.scroll_into_view("switcher_style").get("selected_index") == index
 
-                # --- 1. Window chrome opacity slider ---
+                # --- 1. Titlebar opacity slider ---
+                ui.open_disclosure("window_chrome")
                 chrome_slider = ui.scroll_into_view("chrome_opacity")
                 assert chrome_slider is not None
-                assert any(w.get("label") == "Window chrome opacity" for w in widgets())
+                assert any(w.get("label") == "Titlebar opacity" for w in widgets())
                 assert any(w.get("label") == "98%" for w in widgets())
                 assert abs(parse_alpha(read_config()["theme"]["window_bg"]) - 0.98) < 0.02
 
@@ -238,7 +239,7 @@ def test_appearance_settings():
                 saved_theme = read_config()["theme"]
                 assert saved_theme["control_thumb"].startswith("rgba(18,171,52,")
                 assert saved_theme["shell_on_accent"].startswith("rgba(18,171,52,")
-                assert saved_theme["settings_radius"] == 6
+                assert saved_theme["settings_radius"] == 7
                 assert saved_theme["app_text_size"] == 15
                 assert any(w.get("label") == f"{round(alpha_50 * 100)}%" for w in widgets())
 
@@ -355,6 +356,7 @@ def test_appearance_settings():
 
                 # --- 4. Animation speed segmented control ---
                 # Options: 0.5× (idx 0), 1.0× (idx 1), 1.5× (idx 2), 2.0× (idx 3)
+                ui.open_disclosure("animation")
                 speed_seg = ui.scroll_into_view("anim_speed")
                 assert speed_seg is not None
                 assert speed_seg.get("selected_index") == 1  # 1.0× default
@@ -363,6 +365,7 @@ def test_appearance_settings():
                 click_widget(speed_seg, fraction=0.625)
                 time.sleep(0.2)
                 assert abs(read_config()["animations"]["speed"] - 1.5) < 0.01
+                ui.open_disclosure("animation")
                 speed_seg = ui.scroll_into_view("anim_speed")
                 assert speed_seg.get("selected_index") == 2
 
@@ -370,6 +373,7 @@ def test_appearance_settings():
                 click_widget(speed_seg, fraction=0.125)
                 time.sleep(0.2)
                 assert abs(read_config()["animations"]["speed"] - 0.5) < 0.01
+                ui.open_disclosure("animation")
                 speed_seg = ui.scroll_into_view("anim_speed")
                 assert speed_seg.get("selected_index") == 0
 
@@ -403,6 +407,7 @@ def test_appearance_settings():
                 # Verify speed is still 0.5x
                 assert ui.scroll_into_view("focus_zoom").get("selected_index") == 1
                 assert ui.scroll_into_view("switcher_style").get("selected_index") == 1
+                ui.open_disclosure("animation")
                 speed_seg = ui.scroll_into_view("anim_speed")
                 assert speed_seg.get("selected_index") == 0
 
@@ -411,6 +416,7 @@ def test_appearance_settings():
                 assert motion_seg.get("selected_index") == 2
 
                 # Verify inactive opacity is still 100%
+                ui.open_disclosure("window_chrome")
                 _ = ui.scroll_into_view("inactive_opacity")
                 assert any(w.get("label") == "100%" for w in widgets())
 
@@ -435,6 +441,7 @@ def test_appearance_settings():
                 actual_config = read_config()
                 assert actual_config == expected_config, (actual_config, expected_config)
                 assert ipc.action("get_theme")["tokens"]["window_bg"] == previous_tokens["window_bg"]
+                ui.open_disclosure("theme_actions")
                 click_widget(ui.scroll_into_view("theme_reset"))
                 ipc.wait_for_panel_settled("control_center")
                 tokens = ipc.action("get_theme")["tokens"]
@@ -466,6 +473,7 @@ def test_appearance_settings():
                     assert all(abs(a - b) < 0.001 for a, b in zip(
                         tokens[name], [14 / 255, 165 / 255, 160 / 255, alpha])), (name, tokens[name])
                 assert abs(tokens["selection_alpha"] - 0.22) < 0.001
+                ui.open_disclosure("window_chrome")
                 assert abs(ui.scroll_into_view("chrome_opacity")["value"] - 0.75) < 0.01
                 ipc.move_cursor(2, 2)
                 ipc.wait_for_frame()
@@ -579,6 +587,7 @@ def test_appearance_settings():
                 tokens = ipc.action("get_theme")["tokens"]
                 assert all(abs(a - b) < 0.001 for a, b in zip(
                     tokens["window_bg"], [7.6 / 255, 9 / 255, 11 / 255, 0.80]))
+                ui.open_disclosure("window_chrome")
                 assert abs(ui.scroll_into_view("chrome_opacity")["value"] - 0.80) < 0.01
                 assert abs(ui.scroll_into_view("chrome_darkness")["value"] - 0.80) < 0.01
 
@@ -650,11 +659,13 @@ def test_gold_settings_palette():
                     if reload:
                         ipc.reload_config()
                     ui.scroll_into_view("theme")
+                    ui.scroll_into_view("general")
                     image = capture()
                     contains_color(image, ui.find("Theme", role="text"), (57, 51, 46))
                     contains_color(image, ui.find("theme", role="select"), (57, 51, 46))
                     contains_color(image, ui.find("general", role="row"), (241, 231, 219))
                     contains_color(image, ui.find("appearance", role="row"), (116, 92, 72))
+                    ui.open_disclosure("app_integration")
                     ui.scroll_into_view("apply_gtk_colors")
                     image = capture()
                     contains_color(image, ui.find("apply_gtk_colors"), (57, 51, 46))

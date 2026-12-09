@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Appearance > Window chrome darkness: the slider shades the chrome tint
+"""Appearance > Titlebar darkness: the slider shades the chrome tint
 toward black without touching its opacity, updates live, persists to
 [theme] window_bg, and is what an opaque titlebar actually shows."""
 from pathlib import Path
@@ -51,7 +51,9 @@ def run():
                     time.sleep(0.2)
 
                 def slider(name):
-                    return UIDriver(ipc).scroll_into_view(name)
+                    ui = UIDriver(ipc)
+                    ui.open_disclosure("window_chrome")
+                    return ui.scroll_into_view(name)
 
                 def click_at_fraction(name, fraction):
                     target = slider(name)
@@ -74,7 +76,7 @@ def run():
                 # Both sliders live in the chrome card; darkness starts at 0% on the stock tint.
                 assert slider("chrome_opacity") is not None, "opacity slider missing"
                 assert slider("chrome_darkness") is not None, "darkness slider missing"
-                assert has_label("Window chrome darkness"), "darkness label missing"
+                assert has_label("Titlebar darkness"), "darkness label missing"
                 assert has_label("0%"), "initial 0% darkness not shown"
                 assert has_label("91%"), "initial 91% opacity not shown"
 

@@ -230,11 +230,10 @@ pub fn deinit(cc: *panel.ControlCenter) void {
 }
 
 fn selectRow(cc: *panel.ControlCenter, a: std.mem.Allocator, title: []const u8, name: []const u8, labels: []const []const u8, selected: usize, disabled: bool, callback: *const fn (?*anyopaque, usize, usize) void) !W {
-    var row = W{ .name = name, .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .gap = 12, .children = try a.dupe(W, &.{
-        text(title, 13, false),
-        .{ .kind = .{ .select = .{ .labels = labels, .selected = selected, .disabled = disabled, .owner = cc, .on_change = callback } }, .width = .{ .fixed = 190 } },
-    }) };
-    row.width = .{ .percent = 1 };
+    var row = try panel.allocatedRow(a, title, .{
+        .kind = .{ .select = .{ .labels = labels, .selected = selected, .disabled = disabled, .owner = cc, .on_change = callback } },
+    });
+    row.name = name;
     return row;
 }
 
@@ -277,9 +276,11 @@ fn secretInputRowFocus(a: std.mem.Allocator, title: []const u8, input: *secret_i
 }
 
 fn formButtons(a: std.mem.Allocator, cc: *panel.ControlCenter, left_label: []const u8, left_id: usize, left_callback: *const fn (?*anyopaque, usize) void, right_label: []const u8, right_id: usize, right_callback: *const fn (?*anyopaque, usize) void) !W {
-    const buttons = try a.alloc(W, 2);
-    buttons[0] = actionButton(cc, left_label, left_id, left_callback, cc.users.auth != null);
-    buttons[1] = actionButton(cc, right_label, right_id, right_callback, cc.users.auth != null);
+    var ordered: [2]W = undefined;
+    const buttons = try a.dupe(W, panel.footerButtons(&.{
+        .{ .widget = actionButton(cc, left_label, left_id, left_callback, cc.users.auth != null), .role = .cancel },
+        .{ .widget = actionButton(cc, right_label, right_id, right_callback, cc.users.auth != null), .role = .primary },
+    }, &ordered));
     return .{ .kind = .container, .direction = .row, .justify = .end, .@"align" = .center, .gap = 10, .width = .{ .percent = 1 }, .children = buttons };
 }
 

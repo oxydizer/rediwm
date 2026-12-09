@@ -413,6 +413,7 @@ pub fn overview(cc: *panel.ControlCenter, a: Allocator) !W {
         try buttons.append(a, manage);
     }
     var row = try group(a, .row, buttons.items);
+    row.stack_below = 336;
     row.@"align" = .center;
     try items.append(a, row);
     var result = try card(a, items.items);

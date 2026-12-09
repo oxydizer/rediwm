@@ -321,7 +321,9 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             input.setNamedCursor("grabbing");
             // Taskbar coordinates are in layout space. The drag remains
             // associated with its original bar even after leaving its bounds.
-            _ = session.bar.dragMove(session.window_id, input.cursor.x - @as(f64, @floatFromInt(session.bar.box.x)));
+            const bar = session.bar;
+            const axis = if (bar.position.vertical()) input.cursor.y - @as(f64, @floatFromInt(bar.box.y)) else input.cursor.x - @as(f64, @floatFromInt(bar.box.x));
+            _ = bar.dragMove(session.window_id, axis);
         }
         return;
     }
@@ -413,6 +415,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             return;
         }
     }
+    if (input.pointer_constraints.holdsFocus()) return;
     const hit = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
     input.server.world.panorama.pointerHover(switch (hit) {
         .none, .surface, .chrome, .control_center, .xwayland_unmanaged => true,
@@ -452,7 +455,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             input.setDefaultCursor();
             input.seat.pointerClearFocus();
             // After the taskbar's leave: the preview keeps itself open.
-            preview.pointerOver();
+            if (input.server.taskbar_preview == preview) preview.pointerOver();
         },
         .mini_map => {
             input.hovered_resize_edges = null;

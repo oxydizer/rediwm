@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Appearance > Window chrome opacity: slider controls titlebar opacity,
+"""Appearance > Titlebar opacity: slider controls titlebar opacity,
 updates live, and persists to [theme] window_bg."""
 from pathlib import Path
 import tempfile
@@ -50,7 +50,9 @@ def run(external_theme: bool):
                     click(next(w for w in widgets() if w["label"] == "Appearance"))
 
                 def opacity_slider():
-                    return UIDriver(ipc).scroll_into_view("chrome_opacity")
+                    ui = UIDriver(ipc)
+                    ui.open_disclosure("window_chrome")
+                    return ui.scroll_into_view("chrome_opacity")
 
                 def saved_window_bg():
                     raw = tomllib.loads(theme_path.read_text())["theme"]["window_bg"]
@@ -61,7 +63,7 @@ def run(external_theme: bool):
                 # Verify label and initial 98%
                 slider = opacity_slider()
                 assert slider is not None, "chrome_opacity slider not found"
-                assert any(w.get("label") == "Window chrome opacity" for w in widgets()), "Label not found"
+                assert any(w.get("label") == "Titlebar opacity" for w in widgets()), "Label not found"
                 assert any(w.get("label") == "98%" for w in widgets()), "Initial 98% not found"
                 assert abs(saved_window_bg() - 0.98) < 0.02
 

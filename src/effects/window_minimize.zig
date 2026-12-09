@@ -104,9 +104,9 @@ fn create(top: *Top, preset: ribbon.Preset) !void {
 
 fn destination(top: *Top, output: *Output) ribbon.Point {
     if (output.taskbar) |bar| {
-        for (bar.chips.items) |chip| if (chip.toplevel == top) return .{
-            .x = @as(f32, @floatFromInt(bar.box.x)) + chip.renderX(anim.nowMs()) + chip.width / 2,
-            .y = @floatFromInt(bar.box.y + @divTrunc(bar.box.height, 2)),
+        if (@import("../taskbar/preview.zig").chipBox(bar, top)) |chip| return .{
+            .x = @as(f32, @floatFromInt(chip.x)) + @as(f32, @floatFromInt(chip.width)) / 2,
+            .y = @as(f32, @floatFromInt(chip.y)) + @as(f32, @floatFromInt(chip.height)) / 2,
         };
     }
     const dock = &output.dock;

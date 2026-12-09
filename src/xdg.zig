@@ -150,4 +150,6 @@ fn handleSetParent(listener: *wl.Listener(void)) void {
     const top = adapter.window;
     top.syncForeign();
     if (top.in_world) @import("window_visibility.zig").refresh(top.server);
+    // A dialog stacks with its owner's Always on Top class.
+    if (top.in_world) @import("window_stacking.zig").reconcile(top.server);
 }

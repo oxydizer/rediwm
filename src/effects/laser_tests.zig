@@ -81,7 +81,13 @@ test "beam stays on the inward side of the emitter and within the mesh budget" {
         for ([_]f32{ 0.01, 0.3, 1 }) |p| {
             const g = laser.beam(ap, laser.rectAt(ap, final, laser.ease(p)), look, p) orelse return error.NoBeam;
             try expect(g.mesh.count <= g.mesh.vertices.len);
-            try expect(g.mesh.count >= 40);
+            const rim_vertices = 2 * (4 * (laser.rim_arc_steps + 1) + 1);
+            try expect(g.mesh.count >= rim_vertices);
+            var rim_count: usize = 0;
+            for (g.mesh.vertices[0..g.mesh.count]) |v| {
+                if (v[3] == 2 or v[3] == 3) rim_count += 1;
+            }
+            try expectEqual(@as(usize, rim_vertices), rim_count);
             try expectEqual(laser.beam_mode, g.mesh.edge);
             for (g.mesh.vertices[0..g.mesh.count]) |v| {
                 const world: laser.Point = .{
@@ -95,20 +101,24 @@ test "beam stays on the inward side of the emitter and within the mesh budget" {
     try expect(laser.beam(laser.aperture(trigger, .bottom), .{ .x = 0, .y = 0, .w = 10, .h = 10 }, look, 0) == null);
 }
 
-test "beam rays track the transformed corners" {
-    const ap = laser.aperture(trigger, .bottom);
-    const rect: laser.Rect = .{ .x = 30, .y = 400, .w = 300, .h = 200 };
-    const g = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 } }, 1).?;
-    // The first curtain's far row ends on the top-left and top-right corners.
-    const row = 2 * laser.curtain_rows;
-    const fx: f32 = @floatFromInt(g.x);
-    const fy: f32 = @floatFromInt(g.y);
-    const fw: f32 = @floatFromInt(g.width);
-    const fh: f32 = @floatFromInt(g.height);
-    try expectApprox(30 - laser.aa_margin, fx + g.mesh.vertices[row][0] * fw, 0.01);
-    try expectApprox(@as(f32, 400), fy + g.mesh.vertices[row][1] * fh, 0.01);
-    try expectApprox(330 + laser.aa_margin, fx + g.mesh.vertices[row + 1][0] * fw, 0.01);
-    try expectEqual(@as(f32, 1), g.mesh.vertices[row][3]);
+test "filaments move along the far edge into their nearest corner" {
+    inline for (.{ laser.Edge.bottom, .top, .left, .right }) |edge| {
+        const far = laser.farEdgePositions(edge);
+        const outline = laser.outlineTracePositions(edge, 0);
+        for (0..2) |i| {
+            // The perimeter wraps at one.
+            try expectApprox(@as(f32, 0), @mod(far[i] - outline[i], 1.0), 0.001);
+        }
+        for ([_]f32{ 0.125, 0.375, 0.625, 0.875 }) |u| {
+            const start = laser.filamentRimPosition(edge, u, 0);
+            const halfway = laser.filamentRimPosition(edge, u, 0.5);
+            const end = laser.filamentRimPosition(edge, u, 1);
+            const corner = if (u < 0.5) far[0] else far[1];
+            try expectApprox(std.math.lerp(far[0], far[1], u), start, 0.001);
+            try expectApprox(std.math.lerp(start, corner, 0.5), halfway, 0.001);
+            try expectApprox(corner, end, 0.001);
+        }
+    }
 }
 
 const usable: laser.Rect = .{ .x = 0, .y = 0, .w = 1920, .h = 1026 };
@@ -171,7 +181,7 @@ test "snap rounds edges and is never empty" {
 }
 
 test "side curtains show only when the aperture is beside the surface" {
-    const look: laser.Look = .{ .color = .{ 1, 1, 1 } };
+    const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .outline_progress = 0 };
     const ap = laser.aperture(trigger, .bottom);
     // Trigger under the surface: both sides are slivers behind it.
     const over = laser.beam(ap, .{ .x = 20, .y = 500, .w = 368, .h = 460 }, look, 1).?;
@@ -182,7 +192,7 @@ test "side curtains show only when the aperture is beside the surface" {
 
 test "a moved aperture changes the beam even when the surface stays" {
     const rect: laser.Rect = .{ .x = 20, .y = 500, .w = 368, .h = 460 };
-    const look: laser.Look = .{ .color = .{ 1, 1, 1 } };
+    const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .outline_progress = 0 };
     const before = laser.beam(laser.aperture(trigger, .bottom), rect, look, 1).?;
     var moved = trigger;
     moved.x += 1;
@@ -190,32 +200,34 @@ test "a moved aperture changes the beam even when the surface stays" {
     try expect(!std.meta.eql(before.mesh.vertices, after.mesh.vertices));
 }
 
-test "the rim follows rounded corners and the rays end on the arcs" {
-    const ap = laser.aperture(trigger, .bottom);
+test "rounded far-edge filaments remain on the perimeter and fit the mesh" {
     const rect: laser.Rect = .{ .x = 30, .y = 400, .w = 300, .h = 200 };
+    const corners = [4]laser.Point{
+        .{ rect.x, rect.y },
+        .{ rect.x + rect.w, rect.y },
+        .{ rect.x + rect.w, rect.y + rect.h },
+        .{ rect.x, rect.y + rect.h },
+    };
+    const inward = [4]laser.Point{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
     const radius: f32 = 12;
-    const g = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = radius }, 1).?;
-    try expect(g.mesh.count <= g.mesh.vertices.len);
-    const fx: f32 = @floatFromInt(g.x);
-    const fy: f32 = @floatFromInt(g.y);
-    const fw: f32 = @floatFromInt(g.width);
-    const fh: f32 = @floatFromInt(g.height);
-    // No vertex reaches the square corner region outside the rounded surface:
-    // every point near a corner is at least `radius` from the arc's centre.
-    const centre: laser.Point = .{ rect.x + radius, rect.y + radius };
-    for (g.mesh.vertices[0..g.mesh.count]) |v| {
-        const p: laser.Point = .{ fx + v[0] * fw, fy + v[1] * fh };
-        if (p[0] < rect.x + radius - 0.01 and p[1] < rect.y + radius - 0.01) {
-            const d = std.math.hypot(p[0] - centre[0], p[1] - centre[1]);
-            // Rim points sit on or outside the arc; curtain ends on it,
-            // give or take their antialiasing margin.
-            try expect(d >= radius - laser.aa_margin - 0.01);
+    inline for ([_]laser.Edge{ .bottom, .top, .left, .right }) |edge| {
+        const ap = laser.aperture(trigger, edge);
+        for ([_]f32{ 0.125, 0.375, 0.625, 0.875 }) |u| {
+            const s = laser.filamentRimPosition(edge, u, 0.5);
+            const point = laser.perimeterPoint(corners, inward, radius, s);
+            switch (edge) {
+                .bottom => try expect(point[1] <= rect.y + radius),
+                .top => try expect(point[1] >= rect.y + rect.h - radius),
+                .left => try expect(point[0] >= rect.x + rect.w - radius),
+                .right => try expect(point[0] <= rect.x + radius),
+            }
+        }
+        for ([_]f32{ 0, 0.1, 0.2, 0.34, 0.35, 0.8, 1 }) |phase| {
+            const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .radius = radius, .outline_progress = phase };
+            const g = laser.beam(ap, rect, look, 1).?;
+            try expect(g.mesh.count <= g.mesh.vertices.len);
         }
     }
-    // The far curtain's last row ends on the top-left arc's middle.
-    const row = 2 * laser.curtain_rows;
-    const tip = radius * (1 - std.math.sqrt1_2);
-    try expectApprox(rect.y + tip, fy + g.mesh.vertices[row][1] * fh, 0.05);
 }
 
 test "a scan-in reveal shows the part nearest the trigger at full size" {
@@ -244,9 +256,8 @@ test "passes: the scan line keeps inside the rounded sides, fans stay in budget"
     const crossing = laser.scanCrossings(rect, 12, .bottom, 0.5);
     try expect(crossing[0] > 0.75 and crossing[0] < 1);
     try expect(crossing[1] > 0.25 and crossing[1] < 0.5);
-    const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .radius = 12, .pass = .{ .scan = 0.4, .trace = 0.6, .strength = 1, .focus = .{ 300, 600 }, .focus_strength = 1 } };
-    // Every fan at once still leaves room for the whole rim (a full mesh
-    // drops what comes last).
+    const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .radius = 12, .pass = .{ .scan = 0.4, .trace = 0.6, .strength = 1 } };
+    // Every fan at once still leaves room for the whole rim.
     inline for (.{ laser.Edge.bottom, laser.Edge.left }) |edge| {
         const ap = laser.aperture(trigger, edge);
         const beside: laser.Rect = if (edge == .left) .{ .x = 200, .y = 900, .w = 300, .h = 200 } else .{ .x = -400, .y = 500, .w = 368, .h = 460 };
@@ -278,4 +289,214 @@ test "the trace dot runs on the rim's inner edge" {
     const again = laser.perimeterPoint(corners, inward, 10, 1.2);
     try expectApprox(once[0], again[0], 0.01);
     try expectApprox(once[1], again[1], 0.01);
+}
+
+// ---- Geometry regression coverage -----------------------------------------
+
+const all_edges = [_]laser.Edge{ .bottom, .top, .left, .right };
+
+/// A surface on the inward side of `edge`'s trigger, beside it when `beside`.
+fn surfaceFor(edge: laser.Edge, beside: bool) laser.Rect {
+    return switch (edge) {
+        .bottom => if (beside) .{ .x = -400, .y = 500, .w = 368, .h = 460 } else .{ .x = 20, .y = 500, .w = 368, .h = 460 },
+        .top => if (beside) .{ .x = -400, .y = 1120, .w = 368, .h = 200 } else .{ .x = 20, .y = 1120, .w = 368, .h = 200 },
+        .left => if (beside) .{ .x = 200, .y = 1200, .w = 300, .h = 200 } else .{ .x = 200, .y = 900, .w = 300, .h = 200 },
+        .right => if (beside) .{ .x = -300, .y = 1200, .w = 300, .h = 200 } else .{ .x = -300, .y = 900, .w = 300, .h = 200 },
+    };
+}
+
+fn worldPoint(g: anytype, v: [4]f32) laser.Point {
+    return .{
+        @as(f32, @floatFromInt(g.x)) + v[0] * @as(f32, @floatFromInt(g.width)),
+        @as(f32, @floatFromInt(g.y)) + v[1] * @as(f32, @floatFromInt(g.height)),
+    };
+}
+
+fn countIn(g: anytype, lo: f32, hi: f32) usize {
+    var n: usize = 0;
+    for (g.mesh.vertices[0..g.mesh.count]) |v| {
+        if (v[3] >= lo and v[3] <= hi) n += 1;
+    }
+    return n;
+}
+
+test "curtains end on the transformed corners while the outline has not started" {
+    const ap = laser.aperture(trigger, .bottom);
+    const rect: laser.Rect = .{ .x = 30, .y = 400, .w = 300, .h = 200 };
+    const g = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .outline_progress = 0 }, 1).?;
+    // The first curtain's far row ends on the top-left and top-right corners.
+    const row = 2 * laser.curtain_rows;
+    const far_left = worldPoint(g, g.mesh.vertices[row]);
+    const far_right = worldPoint(g, g.mesh.vertices[row + 1]);
+    try expectApprox(30 - laser.aa_margin, far_left[0], 0.01);
+    try expectApprox(@as(f32, 400), far_left[1], 0.01);
+    try expectApprox(330 + laser.aa_margin, far_right[0], 0.01);
+    try expectEqual(@as(f32, 1), g.mesh.vertices[row][3]);
+    // Its first row starts on the aperture's two ends.
+    try expectApprox(ap.a[1], worldPoint(g, g.mesh.vertices[0])[1], 0.01);
+    try expectEqual(@as(f32, 0), g.mesh.vertices[0][3]);
+}
+
+test "the rim follows rounded corners and curtains end on the arcs" {
+    const ap = laser.aperture(trigger, .bottom);
+    const rect: laser.Rect = .{ .x = 30, .y = 400, .w = 300, .h = 200 };
+    const radius: f32 = 12;
+    const g = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = radius, .outline_progress = 0 }, 1).?;
+    // No curtain or rim vertex reaches the square corner outside the rounded
+    // surface (outline rays are 3 px wide lines centred on the arc).
+    const centre: laser.Point = .{ rect.x + radius, rect.y + radius };
+    for (g.mesh.vertices[0..g.mesh.count]) |v| {
+        if (v[3] > 3.5) continue;
+        const p = worldPoint(g, v);
+        if (p[0] < rect.x + radius - 0.01 and p[1] < rect.y + radius - 0.01) {
+            const d = std.math.hypot(p[0] - centre[0], p[1] - centre[1]);
+            try expect(d >= radius - laser.aa_margin - 0.01);
+        }
+    }
+    // The far curtain's last row ends on the top-left arc's middle.
+    const row = 2 * laser.curtain_rows;
+    const tip = radius * (1 - std.math.sqrt1_2);
+    try expectApprox(rect.y + tip, worldPoint(g, g.mesh.vertices[row])[1], 0.05);
+}
+
+test "every edge, opening fraction, outline phase and pass stays clipped and in budget" {
+    var most: u32 = 0;
+    const passes = [_]laser.Pass{
+        .{},
+        .{ .scan = 0.4, .strength = 1 },
+        .{ .trace = 0.6, .strength = 1 },
+        .{ .scan = 0.1, .trace = 0.95, .strength = 1 },
+        .{ .scan = 0.4, .trace = 0.6, .strength = 0 },
+    };
+    for (all_edges) |edge| {
+        const ap = laser.aperture(trigger, edge);
+        for ([_]bool{ false, true }) |beside| {
+            const final = surfaceFor(edge, beside);
+            for ([_]f32{ 0.01, 0.25, 0.5, 0.75, 1 }) |p| {
+                const rect = laser.rectAt(ap, final, laser.ease(p));
+                for ([_]f32{ 0, 0.1, 0.2, 0.34, 0.35, 0.5, 0.85, 0.95, 1 }) |outline| {
+                    for ([_]f32{ 0, 12 }) |radius| for (passes) |pass| {
+                        const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .radius = radius, .outline_progress = outline, .pass = pass };
+                        const g = laser.beam(ap, rect, look, p).?;
+                        try expect(g.mesh.count <= laser.max_beam_vertices);
+                        most = @max(most, g.mesh.count);
+                        for (g.mesh.vertices[0..g.mesh.count]) |v| try expect(ap.depth(worldPoint(g, v)) >= -0.01);
+                        // Collapse: curtains while the outline starts, none after.
+                        if (outline >= 0.35) try expectEqual(@as(usize, 0), countIn(g, 0, 1));
+                        // Retraction: outline rays until the outline completes.
+                        if (outline >= 1) try expectEqual(@as(usize, 0), countIn(g, 9.5, 11));
+                        if (outline > 0.35 and outline < 0.85) try expect(countIn(g, 9.5, 11) > 0);
+                    };
+                }
+            }
+        }
+    }
+    try expect(most < laser.max_beam_vertices);
+}
+
+test "a surface clipped by the emitting line keeps every vertex inward" {
+    // Half the surface lies behind the emitter: clipping folds it onto the line.
+    for (all_edges) |edge| {
+        const ap = laser.aperture(trigger, edge);
+        const across: laser.Rect = .{ .x = ap.a[0] - 50, .y = ap.a[1] - 50, .w = 100, .h = 100 };
+        for ([_]f32{ 0, 0.5, 1 }) |outline| {
+            const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .radius = 8, .outline_progress = outline, .pass = .{ .scan = 0.5, .trace = 0.3, .strength = 1 } };
+            const g = laser.beam(ap, across, look, 1).?;
+            for (g.mesh.vertices[0..g.mesh.count]) |v| try expect(ap.depth(worldPoint(g, v)) >= -0.01);
+            if (laser.scanOverlay(ap, across, look, 1)) |line| {
+                for (line.mesh.vertices[0..line.mesh.count]) |v| try expect(ap.depth(worldPoint(line, v)) >= -0.01);
+            } else try expect(outline < 1);
+        }
+    }
+}
+
+test "the scan overlay carries the scan line alone, whatever the haze" {
+    const rect: laser.Rect = .{ .x = 30, .y = 400, .w = 300, .h = 200 };
+    const ap = laser.aperture(trigger, .bottom);
+    const scan: laser.Pass = .{ .scan = 0.5, .strength = 1 };
+    // Scan only, and scan with haze: the same line, never smoke (w 8-9) or
+    // a material (w 12-13); the smoke is the popup's material now.
+    for ([_]f32{ 0, 1 }) |haze| {
+        const line = laser.scanOverlay(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = 12, .haze = haze, .pass = scan }, 1).?;
+        try expectEqual(@as(u32, 4), line.mesh.count);
+        try expectEqual(@as(usize, 4), countIn(line, 9.5, 11));
+        // On the scan line, between the rounded sides.
+        const ends = laser.scanLine(rect, 12, .bottom, 0.5);
+        for (line.mesh.vertices[0..line.mesh.count]) |v| try expectApprox(ends[0][1], worldPoint(line, v)[1], 3.01);
+    }
+    // Haze alone draws nothing over the controls.
+    try expect(laser.scanOverlay(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = 12 }, 1) == null);
+    try expect(laser.scanOverlay(ap, rect, .{ .color = .{ 1, 1, 1 }, .pass = .{ .scan = 0.5, .strength = 0 } }, 1) == null);
+    // The scan line waits for the outline; the beam's fan does too.
+    try expect(laser.scanOverlay(ap, rect, .{ .color = .{ 1, 1, 1 }, .outline_progress = 0.5, .pass = scan }, 1) == null);
+    const tracing = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .outline_progress = 0.5, .pass = scan }, 1).?;
+    try expectEqual(@as(usize, 0), countIn(tracing, 4, 5));
+    const at_rest = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .pass = scan }, 1).?;
+    try expect(countIn(at_rest, 4, 5) >= 2 * (laser.curtain_rows + 1));
+}
+
+test "the trace fan runs from the aperture to the dot, apart from the outline rays" {
+    const inward = [4]laser.Point{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
+    const radius: f32 = 12;
+    const fan_rows = 2 * (laser.fan_rows + 1);
+    for (all_edges) |edge| {
+        const ap = laser.aperture(trigger, edge);
+        const final = surfaceFor(edge, false);
+        const local_corners = [4]laser.Point{
+            .{ final.x, final.y },
+            .{ final.x + final.w, final.y },
+            .{ final.x + final.w, final.y + final.h },
+            .{ final.x, final.y + final.h },
+        };
+        // Trace alone, and both trace and scan.
+        for ([_]bool{ false, true }) |both| {
+            const at = laser.traceStart(edge) + 0.3;
+            const pass: laser.Pass = .{ .trace = at, .scan = if (both) 0.6 else null, .strength = 1 };
+            const g = laser.beam(ap, final, .{ .color = .{ 1, 1, 1 }, .radius = radius, .pass = pass }, 1).?;
+            // Present: its own fan (w 6 + v), no outline rays.
+            // (Degenerate joins may repeat a row's vertex.)
+            try expect(countIn(g, 6, 7) >= fan_rows and countIn(g, 6, 7) <= fan_rows + 2);
+            try expectEqual(@as(usize, 0), countIn(g, 9.5, 11));
+            if (both) try expect(countIn(g, 4, 5) > 0);
+            try expect(g.mesh.count <= laser.max_beam_vertices);
+            // Converges on the dot: the far row (w 7) straddles it.
+            var tips: [2]laser.Point = undefined;
+            var found: usize = 0;
+            for (g.mesh.vertices[0..g.mesh.count]) |v| if (v[3] == 7 and found < 2) {
+                tips[found] = worldPoint(g, v);
+                found += 1;
+            };
+            try expectEqual(@as(usize, 2), found);
+            const dot_at = laser.perimeterPoint(local_corners, inward, radius, at);
+            try expectApprox(dot_at[0], (tips[0][0] + tips[1][0]) / 2, 0.05);
+            try expectApprox(dot_at[1], (tips[0][1] + tips[1][1]) / 2, 0.05);
+            try expectApprox(at - @floor(at), g.mesh.motion[2], 0.0001);
+        }
+        // Absent: no trace, no strength, or the outline still tracing.
+        const none = laser.beam(ap, final, .{ .color = .{ 1, 1, 1 }, .pass = .{ .scan = 0.5, .strength = 1 } }, 1).?;
+        try expectEqual(@as(usize, 0), countIn(none, 6, 7));
+        const faded = laser.beam(ap, final, .{ .color = .{ 1, 1, 1 }, .pass = .{ .trace = 0.2, .strength = 0 } }, 1).?;
+        try expectEqual(@as(usize, 0), countIn(faded, 6, 7));
+        const tracing = laser.beam(ap, final, .{ .color = .{ 1, 1, 1 }, .outline_progress = 0.6, .pass = .{ .trace = 0.2, .strength = 1 } }, 1).?;
+        try expectEqual(@as(usize, 0), countIn(tracing, 6, 7));
+    }
+}
+
+test "disabled emitter beams retain rim motion and surface scan" {
+    for (all_edges) |edge| {
+        const ap = laser.aperture(trigger, edge);
+        const rect = surfaceFor(edge, false);
+        for ([_]f32{ 0, 0.2, 0.5, 1 }) |phase| {
+            const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .beams = false, .outline_progress = phase, .radius = 12, .haze = 0, .pass = .{ .scan = 0.5, .trace = 0.6, .strength = 1 } };
+            const g = laser.beam(ap, rect, look, 1).?;
+            try expectEqual(@as(u32, 2 * (4 * (laser.rim_arc_steps + 1) + 1)), g.mesh.count);
+            for (g.mesh.vertices[0..g.mesh.count]) |v| try expect(v[3] == 2 or v[3] == 3);
+            try expectApprox(@as(f32, 0.6), g.mesh.motion[2], 0.001);
+            try expectEqual(@as(f32, 1), g.mesh.motion[3]);
+            if (phase == 1) {
+                const line = laser.scanOverlay(ap, rect, look, 1).?;
+                try expect(countIn(line, 9.5, 11) > 0);
+            }
+        }
+    }
 }

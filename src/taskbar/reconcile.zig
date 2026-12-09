@@ -155,6 +155,8 @@ pub fn sortWindows(bar: *const Taskbar, items: []*Toplevel, by_chip_order: bool)
 
 fn discardChip(bar: *Taskbar, chip: *ChipState) void {
     if (bar.hover_target == .chip and bar.hover_target.chip == chip.toplevel) bar.hover_target = .none;
+    if (Output.fromWlr(bar.wlr_output)) |output|
+        @import("preview.zig").invalidateTarget(bar.server, output.id, chip.window_id);
     if (chip.buffer_node) |node| node.node.destroy();
     chip.releaseRasters();
     if (chip.icon) |entry| bar.server.iconRelease(entry.id);
@@ -250,14 +252,19 @@ fn reconcileAlloc(bar: *Taskbar, now_ms: i64, allocator: std.mem.Allocator) bool
         changed = true;
     }
     const chip_w = sharedChipWidth(bar, visible.items.len);
-    var x: f32 = bar.item_layout.x[@backingInt(taskbar_items.Item.windows)] orelse 0;
+    const vertical = bar.position.vertical();
+    const geometry_layout = @import("layout.zig");
+    if (vertical) bar.window_scroll = @min(bar.window_scroll, visible.items.len -| geometry_layout.windowCapacity(bar));
+    const pitch: f32 = if (vertical) @floatFromInt(geometry_layout.rowPitch()) else chip_w + @as(f32, @floatFromInt(chipGap()));
+    var position = (bar.item_layout.x[@backingInt(taskbar_items.Item.windows)] orelse 0) -
+        @as(f32, @floatFromInt(bar.window_scroll)) * pitch;
     for (visible.items) |toplevel| {
-        const new_target = x;
+        const new_target = position;
         var state: ChipState = found: {
             for (bar.chips.items, 0..) |chip, i| {
-                if (chip.toplevel == toplevel) break :found bar.chips.orderedRemove(i);
+                if (chip.window_id == toplevel.id) break :found bar.chips.orderedRemove(i);
             }
-            break :found .{ .toplevel = toplevel, .target_x = new_target };
+            break :found .{ .toplevel = toplevel, .window_id = toplevel.id, .target_x = new_target };
         };
         if (state.buffer_node == null) {
             const node = bar.tree.createSceneBuffer(null) catch |err| {
@@ -282,7 +289,10 @@ fn reconcileAlloc(bar: *Taskbar, now_ms: i64, allocator: std.mem.Allocator) bool
         // space or number of open windows changes `chip_w` itself.
         state.width = chip_w;
         const delta = old_render - new_target;
-        if (@abs(delta) >= 0.5) {
+        if (vertical) {
+            // Scroll full rows so controls in adjacent sections never overlap.
+            state.flip.cancel(0);
+        } else if (@abs(delta) >= 0.5) {
             // FLIP: the chip already occupies `delta` px away from its new
             // slot; ease that offset back to zero instead of jumping.
             state.flip = .initCurve(delta, 0, now_ms, anim.curveFor(.taskbar_flip));
@@ -295,7 +305,7 @@ fn reconcileAlloc(bar: *Taskbar, now_ms: i64, allocator: std.mem.Allocator) bool
         }
         if (state.dirty) changed = true;
         next.appendAssumeCapacity(state);
-        x += state.width + @as(f32, @floatFromInt(chipGap()));
+        position += pitch;
     }
     // Whatever is left belongs to windows that closed or left the taskbar.
     if (bar.chips.items.len > 0) changed = true;

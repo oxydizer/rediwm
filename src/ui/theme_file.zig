@@ -196,6 +196,9 @@ pub fn applyKey(allocator: Allocator, values: *Theme, name_in: []const u8, value
             if (comptime std.mem.eql(u8, name, "window_title_plate_slant")) {
                 if (number > 1) return error.InvalidSize;
             }
+            if (comptime std.mem.eql(u8, name, "taskbar_width") or std.mem.eql(u8, name, "taskbar_icon_width")) {
+                if (number < 36 or number > 400) return error.InvalidSize;
+            }
             if (comptime std.mem.eql(u8, name, "taskbar_length")) {
                 if (number < 20 or number > 100) return error.InvalidSize;
             }

@@ -18,8 +18,9 @@ extern fn rediwm_polkit_secret_new() ?*anyopaque;
 extern fn rediwm_polkit_secret_free(*anyopaque) void;
 const Focus = enum { input, cancel, unlock, action };
 const field_box: ui.widgets.field.Rect = .{ .x = 28, .y = 284, .w = 504, .h = 56 };
-const cancel_box: ui.widgets.field.Rect = .{ .x = 28, .y = 408, .w = 244, .h = 52 };
-const unlock_box: ui.widgets.field.Rect = .{ .x = 288, .y = 408, .w = 244, .h = 52 };
+const FooterAction = enum { cancel, unlock };
+const Footer = ui.widgets.dialog_footer.Footer(FooterAction);
+const footer_area: ui.widgets.field.Rect = .{ .x = 28, .y = 408, .w = 504, .h = 52 };
 
 pub const Dialog = struct {
     server: *Server,
@@ -44,7 +45,8 @@ pub const Dialog = struct {
     message_pending: bool = false,
     status_error: bool = false,
     focus: Focus = .input,
-    pressed: ?Focus = null,
+    /// A held Cancel or Authenticate; dropped if the button order changes.
+    press: Footer.Press = .{},
     panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     fit: f32 = 1,
 
@@ -61,6 +63,7 @@ pub const Dialog = struct {
             return;
         };
         server.polkit_dialog = dialog;
+        @import("../taskbar/preview.zig").closeAll(server);
         server.input.start_key = null;
         if (server.xwayland) |xwayland| xwayland.pointer_queue.reset(xwayland);
         @import("../extra_protocols.zig").rediwm_protocols_revoke(server.extra_protocols);
@@ -209,7 +212,9 @@ pub const Dialog = struct {
         self.caret_edit_ms = anim.nowMs();
         if (sym == xkb.Keysym.Escape) return self.cancel();
         if (sym == xkb.Keysym.Tab or sym == xkb.Keysym.ISO_Left_Tab) {
-            self.focus = @enumFromInt((@as(usize, @intFromEnum(self.focus)) + (if (mods.shift or sym == xkb.Keysym.ISO_Left_Tab) @as(usize, 3) else 1)) % 4);
+            const order = self.focusOrder();
+            const current = std.mem.indexOfScalar(Focus, &order, self.focus) orelse 0;
+            self.focus = order[(current + (if (mods.shift or sym == xkb.Keysym.ISO_Left_Tab) @as(usize, 3) else 1)) % 4];
         } else if (self.focus == .action and mods.ctrl and sym == xkb.Keysym.c) {
             @import("../clipboard.zig").copyText(self.server, self.action);
         } else if (sym == xkb.Keysym.Return or sym == xkb.Keysym.KP_Enter or (sym == xkb.Keysym.space and self.focus != .input)) {
@@ -232,32 +237,68 @@ pub const Dialog = struct {
         }
         self.paint();
     }
+    /// Cancel and Authenticate, in the user's order. Authenticate is the
+    /// declared Enter action from the field; it cannot run while waiting.
+    fn footer(self: *const Dialog) Footer.Layout {
+        const actions = [_]Footer.Action{
+            .{ .id = .cancel, .role = .cancel },
+            .{ .id = .unlock, .role = .primary, .enabled = !self.waiting },
+        };
+        return Footer.layout(&actions, ui.widgets.dialog_footer.preferred, footer_area, .{ .arrangement = .fill, .gap = 16, .height = footer_area.h });
+    }
+
+    fn focusOf(action: FooterAction) Focus {
+        return switch (action) {
+            .cancel => .cancel,
+            .unlock => .unlock,
+        };
+    }
+
+    /// Tab order: the field, the buttons as displayed, then the action id.
+    fn focusOrder(self: *const Dialog) [4]Focus {
+        const placed = self.footer();
+        var order: [4]Focus = .{ .input, .cancel, .unlock, .action };
+        for (placed.displayed(), 1..) |slot, i| order[i] = focusOf(slot.action.id);
+        return order;
+    }
+
+    /// The preference changed while the dialog is open: a held button is
+    /// released without acting, focus stays on the same control.
+    pub fn footerOrderChanged(self: *Dialog) void {
+        self.press.cancel();
+        self.paint();
+    }
+
     fn hit(self: *Dialog, lx: f64, ly: f64) ?Focus {
         const x = (lx - @as(f64, @floatFromInt(self.panel_box.x))) / self.fit;
         const y = (ly - @as(f64, @floatFromInt(self.panel_box.y))) / self.fit;
         if (x < 28 or x > 532) return null;
         if (y >= 126 and y <= 154) return .action;
         if (y >= field_box.y and y <= field_box.y + field_box.h) return .input;
-        if (y >= cancel_box.y and y <= cancel_box.y + cancel_box.h) {
-            if (x <= cancel_box.x + cancel_box.w) return .cancel;
-            if (x >= unlock_box.x) return .unlock;
-        }
+        if (self.footer().slotAt(x, y)) |slot| return focusOf(slot.action.id);
         return null;
     }
+    /// Panel-local, unscaled coordinates of a layout-space point.
+    fn local(self: *const Dialog, lx: f64, ly: f64) struct { x: f64, y: f64 } {
+        return .{
+            .x = (lx - @as(f64, @floatFromInt(self.panel_box.x))) / self.fit,
+            .y = (ly - @as(f64, @floatFromInt(self.panel_box.y))) / self.fit,
+        };
+    }
     pub fn button(self: *Dialog, down: bool, lx: f64, ly: f64) void {
-        const hit_focus = self.hit(lx, ly);
+        const point = self.local(lx, ly);
+        const placed = self.footer();
         if (down) {
-            self.pressed = hit_focus;
-            if (hit_focus) |target| self.focus = target;
+            if (self.hit(lx, ly)) |target| self.focus = target;
+            _ = self.press.begin(&placed, point.x, point.y);
             self.paint();
         } else {
-            const pressed = self.pressed;
-            self.pressed = null;
-            if (pressed != null and pressed == hit_focus) switch (pressed.?) {
+            const was_pressed = self.press.active();
+            if (self.press.release(&placed, point.x, point.y)) |action| switch (action) {
                 .cancel => return self.cancel(),
                 .unlock => return self.submit(),
-                else => {},
             };
+            if (was_pressed) self.paint();
         }
     }
     fn label(renderer: *ui.paint.Renderer, value: []const u8, x: f32, y: f32, w: f32, h: f32, size: f32, color: [4]f32) void {
@@ -301,14 +342,17 @@ pub const Dialog = struct {
         const attempt = i18n.fmt(&attempt_text, i18n.tr("Attempt {attempt} of 3"), .{ .attempt = self.attempt }) catch "";
         label(&renderer, attempt, 28, 379, 504, 20, 11, palette.dim);
         const buttons = ui.widgets.button;
-        buttons.paint(&renderer, cancel_box, .{ .size = .lg, .label = if (self.ended) i18n.tr("Close") else i18n.tr("Cancel") }, .{
-            .pointer = if (self.pressed == .cancel) .press else .idle,
-            .focused = self.focus == .cancel,
-        });
-        buttons.paint(&renderer, unlock_box, .{ .variant = .primary, .size = .lg, .label = i18n.tr("Authenticate") }, .{
-            .pointer = if (self.waiting) .disabled else if (self.pressed == .unlock) .press else .idle,
-            .focused = self.focus == .unlock,
-        });
+        const placed = self.footer();
+        for (placed.displayed()) |slot| {
+            const id = slot.action.id;
+            buttons.paint(&renderer, slot.rect, switch (id) {
+                .cancel => .{ .size = .lg, .label = if (self.ended) i18n.tr("Close") else i18n.tr("Cancel") },
+                .unlock => .{ .variant = .primary, .size = .lg, .label = i18n.tr("Authenticate") },
+            }, .{
+                .pointer = if (!slot.action.enabled) .disabled else if (self.press.id == id) .press else .idle,
+                .focused = self.focus == focusOf(id),
+            });
+        }
         buf.publish(self.node, scale, null);
         self.node.setDestSize(self.panel_box.width, self.panel_box.height);
         buf.base.drop();

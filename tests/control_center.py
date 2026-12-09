@@ -150,12 +150,12 @@ print(f'fixture,backlight,{value},{value}%,100')
                     assert named('settings_search')['text_length'] == 0
                     assert len(categories()) >= 12
                     search('volume')
-                    assert categories() == ['audio', 'shortcuts']
+                    assert categories() == ['appearance', 'shortcuts', 'audio'], categories()
                     assert ipc.get_shell_state()['control_center']['category'] == 'audio'
-                    ipc.key_press('Down')
+                    ipc.key_press('Up')
                     ui.wait_settled('control_center')
                     assert ipc.get_shell_state()['control_center']['category'] == 'shortcuts'
-                    ipc.key_press('Up')
+                    ipc.key_press('Down')
                     ui.wait_settled('control_center')
                     assert ipc.get_shell_state()['control_center']['category'] == 'audio'
                     click('shortcuts')
@@ -176,7 +176,7 @@ print(f'fixture,backlight,{value},{value}%,100')
                     assert ipc.get_shell_state()['control_center']['category'] == 'appearance'
                     target = next(w for w in widgets() if w['role'] == 'text' and w['label'] == 'Scrollbar width')
                     assert target['visible'] and not target['clipped']
-                    assert next(w['scroll_offset'] for w in widgets() if w['role'] == 'scroll_container') > 0
+                    assert named('settings_content')['scroll_offset'] > 0
                     capture('search-scrolled')
                     field_box = named('settings_search')['global_box']
                     clear_box = named('settings_search_clear')['global_box']
@@ -188,7 +188,7 @@ print(f'fixture,backlight,{value},{value}%,100')
                     assert named('settings_search')['text_length'] == 0
                     assert ipc.get_shell_state()['control_center']['category'] == 'appearance'
                     assert len(categories()) >= 12
-                    scroll_before = next(w['scroll_offset'] for w in widgets() if w['role'] == 'scroll_container')
+                    scroll_before = named('settings_content')['scroll_offset']
                     click('settings_search')
                     ipc.type_text('#nosuchsetting')
                     ui.wait_settled('control_center')
@@ -197,7 +197,7 @@ print(f'fixture,backlight,{value},{value}%,100')
                     ipc.key_press('Escape')
                     ui.wait_settled('control_center')
                     assert named('settings_search')['text_length'] == 0
-                    scroll_after = next(w['scroll_offset'] for w in widgets() if w['role'] == 'scroll_container')
+                    scroll_after = named('settings_content')['scroll_offset']
                     assert scroll_before == scroll_after, (scroll_before, scroll_after)
                     page('General')
                     ui.wait_settled('control_center')
@@ -235,7 +235,7 @@ print(f'fixture,backlight,{value},{value}%,100')
                     ui.wait_settled('control_center')
                     assert named('nav')['role'] == 'scroll_container'
                     assert named('settings_search')['text_length'] == 6
-                    assert categories() == ['audio', 'shortcuts']
+                    assert categories() == ['appearance', 'shortcuts', 'audio'], categories()
                     assert ui.scroll_into_view('shortcuts')['visible']
                     ipc.action('set_window_size', {'id': window['id'], 'width': 600, 'height': box['height']})
                     ipc.wait_for('window_geometry_settled', window_id=window['id'])
@@ -354,6 +354,7 @@ print(f'fixture,backlight,{value},{value}%,100')
                     # Nor HDR: the HDR card says so, with no switch.
                     assert any(w["label"] == "HDR" for w in widgets())
                     assert not any(w.get("name") in ("hdr", "sdr_white") for w in widgets())
+                    ui.open_disclosure("display_advanced")
                     assert ui.scroll_into_view("renderer_auto")["checked"]
                     radio = ui.scroll_into_view("renderer_gles2")
                     assert radio["role"] == "radio" and not radio["checked"]

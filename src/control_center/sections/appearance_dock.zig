@@ -126,8 +126,8 @@ pub fn onDockHeightChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     if (height == server.config.compositor.dock_height) return;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "dock_height", height) catch |err| {
         std.log.warn("could not save dock height: {}", .{err});
-        self.px[px_dock_height].group_children[1].kind.slider.value = @floatFromInt(server.config.compositor.dock_height);
-        self.px[px_dock_height].group_children[1].markDirty();
+        self.px[px_dock_height].header_children[0].kind.slider.value = @floatFromInt(server.config.compositor.dock_height);
+        self.px[px_dock_height].header_children[0].markDirty();
         return;
     };
     const reserved = dock_mod.reserves(&server.config.compositor);
@@ -154,8 +154,8 @@ pub fn onDockHoverZoomChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     if (zoom == server.config.compositor.dock_hover_zoom) return;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "dock_hover_zoom", zoom) catch |err| {
         std.log.warn("could not save dock hover zoom: {}", .{err});
-        self.px[px_dock_hover_zoom].group_children[1].kind.slider.value = server.config.compositor.dock_hover_zoom;
-        self.px[px_dock_hover_zoom].group_children[1].markDirty();
+        self.px[px_dock_hover_zoom].header_children[0].kind.slider.value = server.config.compositor.dock_hover_zoom;
+        self.px[px_dock_hover_zoom].header_children[0].markDirty();
         return;
     };
     server.config.compositor.dock_hover_zoom = zoom;

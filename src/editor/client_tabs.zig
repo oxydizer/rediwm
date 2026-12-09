@@ -74,10 +74,27 @@ pub fn leading(self: *Client, x: f64) void {
     self.app.openMenuAt(x);
 }
 
+/// The menu's Always on Top row shows what the compositor last reported and
+/// sends what the user chose; the compositor owns the state.
+fn syncAlwaysOnTop(self: *Client) void {
+    const app = &self.app;
+    if (app.window_on_top_request) |want| {
+        app.window_on_top_request = null;
+        self.tabs.setAlwaysOnTop(want);
+    }
+    const reported = self.tabs.always_on_top;
+    if (app.window_on_top == reported) return;
+    // A row appearing or going would shift an open menu: close it instead.
+    if (app.menu_open and (app.window_on_top == null) != (reported == null)) app.dismissMenu();
+    app.window_on_top = reported;
+    app.dirty = true;
+}
+
 /// Shows the strip in the titlebar or takes it back, and keeps it current.
 /// Cheap to call often: an unchanged strip sends nothing.
 pub fn sync(self: *Client) void {
     const app = &self.app;
+    syncAlwaysOnTop(self);
     const want = self.tabs.strip != null and self.decoration_mode == .server_side and
         !self.fullscreen and app.tabs.items.len > 0 and app.tabs.items.len <= max_tabs;
     if (app.strip_in_titlebar != want) {

@@ -2,6 +2,7 @@
 pub const effects = @import("effects.zig");
 pub const animations = @import("animations.zig");
 pub const app_theme = @import("app_theme.zig");
+pub const app_dialog_order = @import("app_dialog_order.zig");
 pub const default = @import("default.zig");
 pub const input_device = @import("input_device.zig");
 pub const input_sources = @import("input_sources.zig");

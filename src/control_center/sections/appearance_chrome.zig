@@ -185,8 +185,7 @@ pub fn onWindowGapChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     if (gap == server.config.compositor.windowGap()) return;
     server.config.compositor.window_gap = gap;
     const formatted = std.fmt.bufPrint(&self.px[px_window_gap].value_buf, "{d}px", .{gap}) catch "?";
-    self.px[px_window_gap].header_children[1].kind.text.content = formatted;
-    self.px[px_window_gap].header_children[1].markDirty();
+    self.px[px_window_gap].updateValue(formatted);
     // Windows already snapped follow the new gap.
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |toplevel| {
@@ -203,7 +202,7 @@ pub fn onWindowGapChanged(owner: ?*anyopaque, _: usize, value: f32) void {
 }
 
 pub fn onTaskbarPositionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
-    if (index > 1) return;
+    if (index >= 4) return;
     const self = section(owner);
     const server = self.cc.server;
     const position: @TypeOf(server.config.compositor.taskbar_position) = @fromBackingInt(@intCast(index));
@@ -215,6 +214,18 @@ pub fn onTaskbarPositionChanged(owner: ?*anyopaque, _: usize, index: usize) void
         return;
     };
     server.config.compositor.taskbar_position = position;
+    server.applyTaskbarPosition();
+}
+
+pub fn onTaskbarIconsChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    const self = section(owner);
+    const server = self.cc.server;
+    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "taskbar_icons_only", on) catch |err| {
+        std.log.warn("could not save taskbar window button style: {}", .{err});
+        self.cc.refresh();
+        return;
+    };
+    server.config.compositor.taskbar_icons_only = on;
     server.applyTaskbarPosition();
 }
 
@@ -278,6 +289,25 @@ pub fn onSwitcherStyleChanged(owner: ?*anyopaque, _: usize, index: usize) void {
         return;
     };
     server.config.compositor.switcher_style = style;
+}
+
+/// Takes effect at once: compositor dialogs through `applyDialogButtonOrder`,
+/// app clients when they see the saved file.
+pub fn onDialogButtonOrderChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    const self = section(owner);
+    const server = self.cc.server;
+    const Order = @TypeOf(server.config.compositor.dialog_button_order);
+    if (index >= std.meta.fieldNames(Order).len) return;
+    const order: Order = @fromBackingInt(@intCast(index));
+    if (order == server.config.compositor.dialog_button_order) return;
+    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "dialog_button_order", order) catch |err| {
+        std.log.warn("could not save dialog button order: {}", .{err});
+        self.dialog_button_order_children[1].kind.segmented.selected = @backingInt(server.config.compositor.dialog_button_order);
+        self.dialog_button_order_children[1].markDirty();
+        return;
+    };
+    server.config.compositor.dialog_button_order = order;
+    @import("../../config_runtime/apply.zig").applyDialogButtonOrder(server);
 }
 
 pub fn onDragFeedbackChanged(owner: ?*anyopaque, _: usize, on: bool) void {

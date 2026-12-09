@@ -31,13 +31,8 @@ pub fn tick(cc: *ControlCenter, now_ms: i64) bool {
     const rebuild = cc.refresh_pending and !cc.pointer_down;
     if ((cc.layout_pending or scale_changed or rebuild) and cc.panel_box.width > 0 and cc.panel_box.height > 0) {
         cc.layout_pending = false;
-        const body = if (!cc.search.reset_scroll and cc.search.empty() == cc.search.built_empty and cc.body_children[1].kind == .scroll_container) cc.body_children[1].kind.scroll_container else null;
         if (rebuild or cc.resizeNeedsTree()) cc.rebuildTree();
         cc.resizeLayout();
-        // Keep a wheel glide going across the rebuild.
-        if (cc.body_children[1].kind == .scroll_container) {
-            if (body) |state| cc.body_children[1].kind.scroll_container = state;
-        }
         cc.layoutContent();
     }
     if (cc.scroll_gliding) {
@@ -76,7 +71,7 @@ pub fn stepNavHighlights(cc: *ControlCenter, now_ms: i64) bool {
     if (cc.is_welcome) return false;
     const list = &cc.sidebar_children[1];
     if (list.children.len == 0) return false;
-    const pitch = @max(1, list.children[0].computed_height + list.gap);
+    const pitch = panel.metrics.sidebar_row;
     const quantum = anim.rasterPixelQuantum(cc.toplevel.render_scale) / pitch;
     const pos = cc.nav_selection.value(now_ms);
     const selected = if (cc.nav_selection.settled(now_ms)) pos else @round(pos / quantum) * quantum;
@@ -123,6 +118,7 @@ pub fn paintNavHighlights(owner: ?*anyopaque, list: *const Widget, renderer: *ui
             .border_color = scaleAlpha(colors.border_soft, alpha),
         });
     }
+    if (cc.navIndex(cc.page) == null) return;
     const box = navRowBox(list, cc.nav_selected_row);
     ui.widgets.highlight.paint(renderer, box, .{
         .color = colors.sidebarSelected(),

@@ -52,6 +52,8 @@ pub const source =
     \\scrollbar_width = 8.0      # every scrollbar, 4–24 logical px
     \\selection_alpha = 0.35       # highlight opacity when it follows the accent
     \\taskbar_size = 44.0         # taskbar height in pixels (36.0 to 84.0)
+    \\# taskbar_width = 220.0      # side taskbar width in logical pixels (36–400)
+    \\# taskbar_icon_width = 44.0  # side width in icons-only mode (36–400)
     \\# taskbar_edge_gap = 0       # floating taskbar: px between it and the screen edge (0–64)
     \\# taskbar_length   = 100     # percent of the screen edge it spans (20–100)
     \\# taskbar_radius   = 0       # corner radius in px; a pill at half the taskbar size
@@ -185,7 +187,8 @@ pub const source =
     \\dock_hidden_shortcuts = [] # applications, files, terminal, settings
     \\dock_pinned_apps = [] # desktop entry IDs pinned by dragging them from the start menu
     \\# Taskbar sections, ordered within each section; prefix with - to hide an item.
-    \\taskbar_position = "bottom" # top or bottom
+    \\taskbar_position = "bottom" # top, bottom, left or right
+    \\# taskbar_icons_only = false # hide titles from window buttons
     \\taskbar_auto_hide = false # show the taskbar only when the pointer reaches its edge; false reserves its space
     \\taskbar_alignment = "center" # left, center or right; visible below 100% length
     \\taskbar_items = ["left:start", "left:windows", "right:capture", "right:tray", "~right:transfers", "right:battery", "~right:wifi", "~right:wired", "-right:desktop_mode", "~right:input_source", "right:volume", "right:clock", "-right:power"]
@@ -214,6 +217,7 @@ pub const source =
     \\files_audio_player    = true # Files: play audio files in the built-in player, with a play button on each row
     \\files_folders_first   = true # Files: folders before files, unless changed for a folder in Files
     \\files_auto_folder_sizes = false # Files: calculate sizes for visible folders on local drives
+    \\dialog_button_order   = "trailing" # dialogs: "trailing" puts the main action last (Cancel, OK), "leading" first (OK, Cancel)
     \\switcher_style        = "linear" # linear, circular or cover_flow; circular stacks windows from the same app, cover_flow follows the taskbar in scrolling mode
     \\switcher_opacity      = 1.0   # 0.0-1.0, background only; previews stay opaque
     \\switcher_circle_bg    = false # circular style only: paint a disc behind it, using window chrome's opacity/darkness
@@ -222,9 +226,10 @@ pub const source =
     \\start_projection      = true  # the start menu grows out of the start button the same way
     \\preview_size          = "balanced" # compact, balanced, detailed or quarter_max
     \\projection_surface_opacity = 0.82 # 0.55-0.92, background of a projected surface; text stays opaque
+    \\projection_beams      = true  # emitter rays; surface scan and outline remain when false
     \\projection_beam_intensity  = 1.0  # 0.08-1.0
-    \\projection_haze       = 1.0   # 0.0-1.0, smoke in the beam
-    \\projection_drift_speed = 0.75 # 0.2-2.0, how fast the smoke drifts
+    \\projection_haze       = 1.0   # 0.0-1.0, smoke in the beam; only while popup_material_enabled
+    \\projection_drift_speed = 0.75 # 0.2-2.0, how fast the smoke drifts (beam and popup smoke)
     \\projection_duration_ms = 225  # 140-360, opening time; reduced motion skips it
     \\projection_sheen      = true  # a slow optical sheen across the beam and rim
     \\projection_blur       = 18    # 0-32 logical px backdrop blur behind a projected surface
@@ -232,6 +237,11 @@ pub const source =
     \\projection_motion     = "periodic" # off, open_close (one pass after opening), periodic or always
     \\projection_motion_style = "scan" # scan (a line across the surface), trace (a dot around its outline) or both
     \\projection_motion_period = 5   # 1-20 seconds from one pass to the next; always: the length of one pass
+    \\projection_widget_focus = true # the beam also projects the control under the pointer on a projected surface
+    \\popup_material_enabled = false # shader backgrounds behind the Start menu and taskbar popups' controls
+    \\popup_material        = "smoke" # smoke, frosted (translucent glass over the blurred backdrop) or clear (no background)
+    \\popup_material_intensity = 0.65 # 0.0-1.0
+    \\popup_material_animated = true # let the material drift; reduced motion keeps it still
     \\inactive_opacity      = 1.0   # 0.0-1.0, 1.0 = no change
     \\# terminal_opacity   = 0.9   # 0.0-1.0 terminal background (RediTerm, Foot, kitty, Alacritty, Ghostty, WezTerm); new windows only. Unset keeps their own
     \\inactive_dim          = true  # windows that are not the focus lose a little brightness and colour
@@ -414,11 +424,14 @@ pub const source =
     \\# width = 900
     \\# height = 700
     \\#
+    \\# Firefox picture-in-picture windows are Always on Top, floating and
+    \\# unfocused on open by a built-in rule; a rule here that matches them wins.
+    \\# Chromium-based browsers need one of their own:
+    \\#
     \\# [[window_rules]]
-    \\# app_id = ["firefox", "chromium"]
-    \\# title = "*Picture-in-Picture*"
-    \\# opacity = 0.9
-    \\# skip_taskbar = true
+    \\# title = "Picture in picture"
+    \\# always_on_top = true
+    \\# floating = true
     \\# focus = false
     \\
     \\# ───────────────────────────────────────────────

@@ -121,13 +121,9 @@ pub fn buildTaskbarWidgetTree(
 
     // 3: Chips (taskbar/window/<id>)
     const focused_tl = findFocusedToplevel(server);
-    // Same geometry as Taskbar.hitTest: animated x, themed chip height.
     const now_ms = Taskbar.nowMs();
-    const ch = Taskbar.chipSize();
-    for (bar.chips.items) |chip| {
-        const cx = @as(i32, @intFromFloat(@round(chip.renderX(now_ms))));
-        const cy = @divTrunc(bar.box.height - ch, 2);
-        const cw = @as(i32, @intFromFloat(chip.width));
+    for (bar.chips.items) |*chip| {
+        const area = bar.chipLocalBox(chip, now_ms);
 
         const path_str = try std.fmt.allocPrint(allocator, "taskbar/window/{d}", .{chip.toplevel.id});
         const name_str = try std.fmt.allocPrint(allocator, "window/{d}", .{chip.toplevel.id});
@@ -142,9 +138,9 @@ pub fn buildTaskbarWidgetTree(
             .path = path_str,
             .semantic_id = sem_str,
             .label = title_str,
-            .box = .{ .x = cx, .y = cy, .width = cw, .height = ch },
-            .global_box = .{ .x = bar.box.x + cx, .y = bar.box.y + cy, .width = cw, .height = ch },
-            .visible = true,
+            .box = .{ .x = area.x, .y = area.y, .width = area.width, .height = area.height },
+            .global_box = .{ .x = bar.box.x + area.x, .y = bar.box.y + area.y, .width = area.width, .height = area.height },
+            .visible = bar.chipVisible(chip, now_ms),
             .is_disabled = false,
             .is_focused = (focused_tl == chip.toplevel),
         });

@@ -55,6 +55,11 @@ pub fn setChooserName(self: *App, name: []const u8) void {
 pub fn chooserRect(self: *App, index: usize) header.Rect {
     const width: f64 = @floatFromInt(self.w);
     const top: f64 = @floatFromInt(self.h - self.footerHeight());
+    // Accept (1) and Cancel (2) share the right end, in the user's order.
+    if (index == 1 or index == 2) {
+        const pair = @import("app_dialog_buttons.zig").cancelAndPrimary(width - 210, width - 16, top + @as(f64, if (self.w >= 800) 24 else 60), 36, 92, 92, 10, @import("ui").widgets.dialog_footer.preferred);
+        return if (index == 1) pair.primary else pair.cancel;
+    }
     if (self.w >= 800) return switch (index) {
         0 => .{ .x = 96, .y = top + 24, .w = width - 508, .h = 36 },
         1 => .{ .x = width - 108, .y = top + 24, .w = 92, .h = 36 },
@@ -130,8 +135,10 @@ pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
         @memcpy(order_buf[0..base.len], &base);
         const choices = self.chooser.?.choices.len;
         @memset(order_buf[4 .. 4 + choices], .chooser_choice);
-        order_buf[4 + choices] = .chooser_cancel;
-        order_buf[5 + choices] = .chooser_accept;
+        // The two buttons in the order they are shown.
+        const cancel_first = @import("ui").widgets.dialog_footer.preferred == .trailing;
+        order_buf[4 + choices] = if (cancel_first) .chooser_cancel else .chooser_accept;
+        order_buf[5 + choices] = if (cancel_first) .chooser_accept else .chooser_cancel;
         const order = order_buf[0 .. 6 + choices];
         var index: usize = 0;
         for (order, 0..) |focus, i| if (focus == self.focus) {

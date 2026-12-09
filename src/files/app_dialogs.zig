@@ -534,6 +534,7 @@ pub fn handleDialogKey(self: *App, sym: u32, utf8: []const u8) void {
         @import("archive_password_dialog.zig").handleKey(self, sym, utf8);
         return;
     }
+    if (@import("app_dialog_buttons.zig").footerKey(self, sym)) return;
     if (dlg.kind == .quit_jobs) {
         if (sym == c.XKB_KEY_Escape) @import("app_quit.zig").choose(self, .cancel);
         if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) @import("app_quit.zig").choose(self, .keep);

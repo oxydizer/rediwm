@@ -18,14 +18,36 @@ const popup_style = @import("popup_style.zig");
 const audio = @import("volume_snapshot.zig");
 const media_presentation = @import("media").presentation;
 const laser_scene = @import("effects/laser_scene.zig");
+const material_scene = @import("effects/material_scene.zig");
 const Widget = ui.layout.Widget;
 const Theme = ui.theme.Theme;
 const widgets = ui.widgets;
 const anim = ui.anim;
 
 const width: f32 = 388;
-const height: f32 = 460;
-const media_extra_height: f32 = 203;
+// Fixed controls (257) + twelve 5-unit root gaps (60) + vertical padding (24).
+// The application scroll viewport and optional media section are added below.
+const base_height: f32 = 341;
+const media_extra_height: f32 = 224;
+const stream_row_height: f32 = 52;
+const stream_gap: f32 = 3;
+const visible_stream_limit = 3;
+
+fn logicalHeight(stream_count: usize, expanded: bool, caret: bool) f32 {
+    const count: f32 = @floatFromInt(@min(stream_count, visible_stream_limit));
+    const apps_height = if (count == 0) 40 else count * stream_row_height + (count - 1) * stream_gap;
+    return base_height + apps_height + (if (expanded) media_extra_height else 0) + (if (caret) caret_height else 0);
+}
+test "popup height includes fixed rows, padding and bounded application viewport" {
+    const expectEqual = std.testing.expectEqual;
+    try expectEqual(@as(f32, 381), logicalHeight(0, false, false));
+    try expectEqual(@as(f32, 393), logicalHeight(1, false, false));
+    try expectEqual(@as(f32, 503), logicalHeight(3, false, false));
+    try expectEqual(@as(f32, 503), logicalHeight(4, false, false));
+    try expectEqual(@as(f32, 617), logicalHeight(1, true, false));
+    try expectEqual(@as(f32, 629), logicalHeight(1, true, true));
+}
+
 const caret_height: f32 = 12;
 const gap: i32 = 8;
 const margin: i32 = 12;
@@ -37,17 +59,19 @@ const Placement = struct {
     factor: f32,
     scale: f32,
     top: bool,
+    side: bool = false,
     logical_height: f32,
 
-    fn get(output: *Output, expanded: bool) ?Placement {
+    fn get(output: *Output, expanded: bool, stream_count: usize) ?Placement {
         const bar = output.taskbar orelse return null;
         if (bar.fullscreen_hidden or bar.parked or output.idle_blanked or output.user_disabled) return null;
         const anchor = bar.itemBox(.volume) orelse return null;
-        const bounds = output.cached_box;
+        const side = bar.position.vertical();
+        const bounds = if (side) output.taskbarPopupBounds() else output.cached_box;
         const top = output.server.config.compositor.taskbar_position == .top;
-        const available_h = if (top) bounds.y + bounds.height - (anchor.y + anchor.height) else anchor.y - bounds.y;
+        const available_h = if (side) bounds.height else if (top) bounds.y + bounds.height - (anchor.y + anchor.height) else anchor.y - bounds.y;
         if (available_h <= gap + margin or bounds.width <= 2 * margin) return null;
-        const logical_height = if (expanded) height + media_extra_height else height;
+        const logical_height = logicalHeight(stream_count, expanded, !side and !ui.theme.shellPalette().popup_blur);
         const factor = @min(1, @min(asFloat(bounds.width - 2 * margin) / width, asFloat(available_h - gap - margin) / logical_height));
         const panel_width: i32 = @intFromFloat(@max(1, @floor(width * factor)));
         const panel_height: i32 = @intFromFloat(@max(1, @floor(logical_height * factor)));
@@ -56,7 +80,9 @@ const Placement = struct {
         const inset_y = output.taskbarPopupY(panel_height, gap);
         const y = if (top) @max(inset_y, anchor.y + anchor.height + gap) else @min(inset_y, anchor.y - panel_height - gap);
         return .{
-            .box = .{ .x = left, .y = y, .width = panel_width, .height = panel_height },
+            .box = output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), panel_width, panel_height, gap) orelse
+                .{ .x = left, .y = y, .width = panel_width, .height = panel_height },
+            .side = side,
             .tip = std.math.clamp(asFloat(center - left) / factor, 24, width - 24),
             .factor = factor,
             .scale = output.wlr_output.scale,
@@ -65,9 +91,6 @@ const Placement = struct {
         };
     }
 
-    fn slideAway(self: Placement) f32 {
-        return if (self.top) -slide_distance else slide_distance;
-    }
 };
 
 fn asFloat(value: i32) f32 {
@@ -98,8 +121,11 @@ pub const Popup = struct {
     layout_dirty: bool = true,
     settings_pending: bool = false,
     pointer_down: bool = false,
+    opening_presented: bool = false,
     theme_rebuild_pending: bool = false,
     projector: laser_scene.Projector = .{},
+    /// The background material behind the controls (`effects/popup_material.zig`).
+    material: material_scene.Material = .{},
 
     fn create(output: *Output, placement: Placement) !*Popup {
         const self = try gpa.create(Popup);
@@ -113,7 +139,7 @@ pub const Popup = struct {
         if (trigger(output)) |trigger_box| _ = self.projector.begin(output, .popup, trigger_box, anim.nowMs());
         self.syncAudio();
         self.syncMedia();
-        self.placement = Placement.get(output, self.media_view.player != null) orelse placement;
+        self.placement = Placement.get(output, self.media_view.player != null, self.snapshot.applications().len) orelse placement;
         if (self.tree.root.children.len == 0) self.rebuild(null);
         return self;
     }
@@ -135,8 +161,9 @@ pub const Popup = struct {
         self.dispatcher.reset();
         output.volume_popup = null;
         output.server.input.open_volume = null;
-        if (!self.projector.retire(self.buffer_node, self.effect, anim.nowMs())) {
+        if (!self.projector.retire(self.buffer_node, self.effect, &self.material, anim.nowMs())) {
             self.projector.release();
+            self.material.release();
             glass.Effect.detach(self.effect);
             self.buffer_node.node.destroy();
         }
@@ -156,6 +183,10 @@ pub const Popup = struct {
             self.rebuild(null);
         }
         self.requestPaint();
+    }
+
+    fn inputReady(self: *const Popup) bool {
+        return self.opening_presented;
     }
 
     fn inputActive(self: *Popup) bool {
@@ -202,7 +233,9 @@ pub const Popup = struct {
         const rebuild_tree = !self.snapshot.sameTopology(&next) or
             audio.defaultDevice(self.snapshot.outputs()) != audio.defaultDevice(next.outputs()) or
             audio.defaultDevice(self.snapshot.inputs()) != audio.defaultDevice(next.inputs());
-        if (rebuild_tree and self.inputActive()) return;
+        // Retain the displayed device mapping and intrinsic geometry until
+        // the gesture ends. The next refresh consumes the latest snapshot.
+        if (self.inputActive()) return;
         // The first audio snapshot can have the same topology as the empty
         // initial snapshot. No widget fields exist until the first rebuild.
         if (rebuild_tree or self.tree.root.children.len == 0) self.rebuild(&next) else {
@@ -226,11 +259,15 @@ pub const Popup = struct {
         self.media_progress_refresh = true;
         const client = if (server.media_lifecycle) |lifecycle| lifecycle.active() else null;
         const registry = if (client) |active| active.playerRegistry() else null;
+        const previous_choice_count = self.media_choice_count;
+        var choices_changed = false;
         self.media_choice_count = 0;
         if (registry) |live| {
             for (live.entries[0..live.count]) |*entry| {
                 if (!entry.state.can_control or entry.state.playback == .unknown) continue;
                 const choice = &self.media_choices[self.media_choice_count];
+                if (self.media_choice_count >= previous_choice_count or choice.token != entry.state.token)
+                    choices_changed = true;
                 choice.* = .{ .token = entry.state.token };
                 const name = if (entry.identity.len != 0) entry.identity.slice() else entry.busName();
                 @memcpy(choice.bytes[0..name.len], name);
@@ -241,6 +278,15 @@ pub const Popup = struct {
         self.media_view.refreshBest(registry);
         const current = if (self.media_view.player) |*player| player.token else null;
         if (self.tree.root.children.len != 0) {
+            // Identical labels do not establish identical player identities.
+            // Invalidate selector focus before capture can restore it against
+            // a different ordered token mapping.
+            if (choices_changed or previous_choice_count != self.media_choice_count or previous != current) {
+                if (self.dispatcher.focused == &self.tree.media_rows[1]) {
+                    self.dispatcher.setFocused(null);
+                    self.dispatcher.type_select = .{};
+                }
+            }
             if (previous != current) {
                 // Focus on a transport control belongs to the old player.
                 if (self.dispatcher.focused) |focused| {
@@ -264,16 +310,16 @@ pub const Popup = struct {
             self.dirty = true;
         }
         self.syncMedia();
-        const placement = Placement.get(self.output, self.media_view.player != null) orelse {
+        self.syncAudio();
+        const placement = Placement.get(self.output, self.media_view.player != null, self.snapshot.applications().len) orelse {
             self.close();
             return false;
         };
-        if (!std.meta.eql(placement, self.placement)) {
+        if (!self.inputActive() and !std.meta.eql(placement, self.placement)) {
             self.placement = placement;
             self.layout_dirty = true;
             self.dirty = true;
         }
-        self.syncAudio();
         self.syncMediaTimer(self.updateMediaProgress());
         const revision = ui.layout.paint_revision;
         const feedback = widgets.scroll_container.stepBars(&self.tree.root, now_ms);
@@ -296,14 +342,17 @@ pub const Popup = struct {
                 now_ms,
             );
         } else {
-            panel_present.applySlide(
+            panel_present.applyTaskbarSlide(
                 self.buffer_node,
                 self.placement.box,
                 self.slide.value(now_ms),
-                self.placement.slideAway(),
+                slide_distance,
+                self.output.server.config.compositor.taskbar_position,
             );
             moving = !self.slide.settled(now_ms);
         }
+        popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.placement.box, &self.projector);
+        self.opening_presented = !moving;
         return !anim.clockOverridden() and
             (moving or feedback.pending());
     }
@@ -394,8 +443,8 @@ pub const Popup = struct {
         const placement = self.placement;
         const scale = placement.factor * placement.scale;
         const palette = ui.theme.shellPalette();
-        const tail = if (palette.popup_blur) 0 else caret_height;
-        if (self.layout_dirty) {
+        const tail = if (placement.side or palette.popup_blur) 0 else caret_height;
+        if (self.layout_dirty and !self.inputActive()) {
             ui.measure.measureAtScale(&self.tree.root, width, placement.logical_height - tail, scale);
             ui.arrange.arrange(&self.tree.root, 0, if (placement.top) tail else 0, width, placement.logical_height - tail);
             self.layout_dirty = false;
@@ -409,7 +458,7 @@ pub const Popup = struct {
             .scale = scale,
             .palette = palette,
         };
-        popup_style.background(&renderer, buffer, width, placement.logical_height, caret_height, placement.tip, placement.top, popup_style.surfaceFor(self.output.server, self.projector.on()));
+        popup_style.background(&renderer, buffer, width, placement.logical_height, if (placement.side) 0 else caret_height, placement.tip, placement.top, popup_style.surfaceFor(self.output.server, self.projector.on()));
         const previous_dispatcher = ui.input.active_dispatcher;
         ui.input.active_dispatcher = &self.dispatcher;
         defer ui.input.active_dispatcher = previous_dispatcher;
@@ -444,6 +493,7 @@ pub const Popup = struct {
     fn mouseButton(self: *Popup, sx: f64, sy: f64, pressed: bool) void {
         // Ignore duplicate presses and releases not owned by this popup.
         if (pressed == self.pointer_down) return;
+        if (pressed and !self.inputReady()) return;
         if (pressed) {
             self.pointer_down = true;
             self.syncMediaTimer(false);
@@ -475,14 +525,17 @@ pub const Popup = struct {
             }
             self.seek_target = null;
             self.seek_fraction = null;
-            self.syncMedia();
-            self.tree.syncMedia(self);
+            if (!self.inputActive()) {
+                self.syncMedia();
+                self.tree.syncMedia(self);
+            }
         }
         self.requestPaint();
         self.applySettings();
     }
 
     pub fn key(self: *Popup, sym: xkb.Keysym, shift: bool) void {
+        if (sym != xkb.Keysym.Escape and !self.inputReady()) return;
         const key_event: ui.input.Key = switch (sym) {
             xkb.Keysym.Escape => {
                 if (self.closeDropdown()) return;
@@ -535,7 +588,7 @@ pub const Popup = struct {
 
     pub fn scroll(self: *Popup, sx: f64, sy: f64, delta: f64, discrete: i32, shift: bool) void {
         const amount = widgets.scroll_container.axisDeltaPx(delta, discrete);
-        if (amount == 0 or self.pointer_down) return;
+        if (amount == 0 or self.pointer_down or !self.inputReady()) return;
         const x = self.coordinate(sx);
         const y = self.coordinate(sy);
         if ((discrete != 0 or shift) and ui.input.openSelect(&self.tree.root) == null) {
@@ -560,7 +613,7 @@ pub fn toggle(output: *Output) void {
         other.close();
         if (same) return;
     }
-    const placement = Placement.get(output, false) orelse return;
+    const placement = Placement.get(output, false, 0) orelse return;
     input.window_menu.close();
     if (input.open_wifi) |popup| popup.output.closeWifi();
     if (input.open_transfers) |popup| popup.output.closeTransfers();
@@ -640,6 +693,122 @@ const MediaChoice = struct {
     len: usize = 0,
 };
 
+// Clear interaction state before replacing a widget's tagged union.
+fn resetRoleInput(dispatcher: *ui.input.Dispatcher, root: *Widget, widget: *Widget) void {
+    const focused = dispatcher.focused;
+    dispatcher.setHovered(null);
+    if (focused == widget) dispatcher.setFocused(null);
+    dispatcher.reset();
+    dispatcher.bindTree(root);
+    if (focused != widget) dispatcher.setFocused(focused);
+}
+
+test "media role replacement discards selector focus and open state" {
+    var children = [_]Widget{
+        .{ .kind = .{ .select = .{
+            .labels = &.{"First", "Second"},
+            .selected = 0,
+        } } },
+        .{ .kind = .{ .select = .{
+            .labels = &.{"Other"},
+            .selected = 0,
+        } } },
+    };
+    var root: Widget = .{ .kind = .container, .children = &children };
+    root.linkParents();
+    const selector = &children[0];
+    const other = &children[1];
+    var dispatcher: ui.input.Dispatcher = .{};
+    dispatcher.focus(&root, selector);
+    dispatcher.setHovered(selector);
+    selector.kind.select.open = true;
+    resetRoleInput(&dispatcher, &root, selector);
+    try std.testing.expect(dispatcher.focused == null);
+    try std.testing.expect(dispatcher.hovered == null);
+    try std.testing.expect(!selector.kind.select.open);
+    try std.testing.expect(selector.parent == &root);
+
+    selector.kind = .container;
+    dispatcher.focus(&root, other);
+    resetRoleInput(&dispatcher, &root, selector);
+    try std.testing.expect(dispatcher.focused == other);
+    selector.kind = .{ .select = .{
+        .labels = &.{"First", "Second"},
+        .selected = 0,
+    } };
+    try std.testing.expect(!selector.kind.select.open);
+    try std.testing.expect(selector.parent == &root);
+    try std.testing.expect(dispatcher.focused == other);
+}
+
+test "media tree follows player count and token selection" {
+    const popup = try std.testing.allocator.create(Popup);
+    defer std.testing.allocator.destroy(popup);
+    // Tree construction with an empty audio snapshot needs no live output.
+    popup.* = .{ .output = undefined, .buffer_node = undefined, .placement = undefined };
+    popup.rebuild(null);
+    const tree = &popup.tree;
+    const full_count = tree.parts.len;
+    try std.testing.expectEqual(full_count - 1, tree.root.children.len);
+
+    popup.media_view.player = .{ .token = 11 };
+    popup.media_choice_count = 1;
+    popup.media_choices[0] = .{ .token = 11 };
+    popup.rebuild(null);
+    try std.testing.expectEqual(full_count, tree.root.children.len);
+    const selector = &tree.media_rows[1];
+    try std.testing.expect(selector.kind == .text);
+    try std.testing.expect(selector.parent == tree.part(.media));
+
+    popup.media_choice_count = 2;
+    popup.media_choices[1] = .{ .token = 22 };
+    tree.syncMedia(popup);
+    try std.testing.expect(selector.kind == .select);
+    try std.testing.expectEqual(@as(?usize, 0), selector.kind.select.selected);
+    // Both display labels are empty: selection must use the token.
+    std.mem.swap(MediaChoice, &popup.media_choices[0], &popup.media_choices[1]);
+    tree.syncMedia(popup);
+    try std.testing.expectEqual(@as(?usize, 1), selector.kind.select.selected);
+
+    popup.dispatcher.focus(&tree.root, selector);
+    popup.media_choice_count = 1;
+    popup.media_choices[0] = .{ .token = 11 };
+    tree.syncMedia(popup);
+    try std.testing.expect(selector.kind == .text);
+    try std.testing.expect(popup.dispatcher.focused == null);
+    try std.testing.expect(selector.parent == tree.part(.media));
+
+    popup.media_view.player = null;
+    popup.media_choice_count = 0;
+    popup.rebuild(null);
+    try std.testing.expectEqual(full_count - 1, tree.root.children.len);
+    try std.testing.expect(popup.dispatcher.focused == null);
+    try std.testing.expect(tree.footer[0].parent == tree.part(.footer_rule));
+}
+
+test "popup input waits for presented opening and tracks active gestures" {
+    const popup = try std.testing.allocator.create(Popup);
+    defer std.testing.allocator.destroy(popup);
+    popup.* = .{ .output = undefined, .buffer_node = undefined, .placement = undefined };
+    try std.testing.expect(!popup.inputReady());
+    popup.opening_presented = true;
+    try std.testing.expect(popup.inputReady());
+    try std.testing.expect(!popup.inputActive());
+    popup.pointer_down = true;
+    try std.testing.expect(popup.inputActive());
+    popup.pointer_down = false;
+    var children = [_]Widget{.{ .kind = .{ .select = .{
+        .labels = &.{"First", "Second"},
+        .selected = 0,
+        .open = true,
+    } } }};
+    popup.tree.root.children = &children;
+    popup.tree.root.linkParents();
+    try std.testing.expect(popup.inputActive());
+    children[0].kind.select.open = false;
+    try std.testing.expect(!popup.inputActive());
+}
+
 const output_id = 0;
 const input_id = 1;
 
@@ -655,11 +824,9 @@ const Part = enum {
     middle_rule,
     apps_label,
     apps,
+    media,
     footer_rule,
     footer,
-    // Optional media section, last so the original mixer tree stays unchanged
-    // when there are no eligible media players.
-    media,
 };
 
 const Tree = struct {
@@ -717,7 +884,7 @@ const Tree = struct {
             .direction = .column,
             .width = .{ .percent = 1 },
             .height = .{ .flex = 1 },
-            .gap = 3,
+            .gap = stream_gap,
             .children = if (streams.len == 0) &self.empty else self.stream_rows[0..streams.len],
         };
         self.footer = .{
@@ -726,7 +893,11 @@ const Tree = struct {
         };
         self.part(.footer).* = row(&self.footer, 34);
         const has_media = popup.media_view.player != null;
-        if (has_media) self.buildMedia(popup, palette);
+        if (has_media) self.buildMedia(popup, palette) else {
+            // Compact the optional slot out of the contiguous root children.
+            self.part(.media).* = self.part(.footer_rule).*;
+            self.part(.footer_rule).* = self.part(.footer).*;
+        }
         self.root = .{
             .kind = .container,
             .direction = .column,
@@ -746,6 +917,7 @@ const Tree = struct {
             button(popup, "media_play_pause", i18n.tr("Play"), .play, .{ .flex = 1 }, 0, mediaPlayPause),
             button(popup, "media_next", i18n.tr("Next"), .skip_next, .{ .flex = 1 }, 0, mediaNext),
         };
+        for (&self.media_buttons) |*control| control.kind.button.disabled_foreground = palette.window_dim;
         self.media_rows = .{
             divider(palette),
             .{
@@ -761,8 +933,8 @@ const Tree = struct {
                 .width = .{ .percent = 1 },
                 .height = .{ .fixed = 34 },
             },
-            label("", font + 1, palette.window_fg, 600, .{ .percent = 1 }, 24),
-            label("", font - 1, palette.window_dim, 400, .{ .percent = 1 }, 20),
+            .{ .kind = .container, .width = .{ .percent = 1 }, .height = .{ .fixed = 48 }, .underlay = .{ .owner = popup, .paint = paintMediaTitle } },
+            label("", font - 1, palette.window_fg, 400, .{ .percent = 1 }, 20),
             row(&self.media_buttons, 34),
             slider(popup, "media_seek", 0, mediaSeekChanged),
             label("", font - 1, palette.window_dim, 400, .{ .percent = 1 }, 20),
@@ -775,7 +947,7 @@ const Tree = struct {
             .direction = .column,
             .gap = 5,
             .width = .{ .percent = 1 },
-            .height = .{ .fixed = 195 },
+            .height = .{ .fixed = media_extra_height - 5 },
             .children = &self.media_rows,
         };
         self.syncMedia(popup);
@@ -783,20 +955,43 @@ const Tree = struct {
 
     fn syncMedia(self: *Tree, popup: *Popup) void {
         const player = if (popup.media_view.player) |*value| value else return;
-        const picker = &self.media_rows[1].kind.select;
-        picker.selected = null;
-        for (popup.media_choices[0..popup.media_choice_count], 0..) |*choice, index| {
-            self.media_labels[index] = choice.bytes[0..choice.len];
-            if (choice.token == player.token) picker.selected = index;
+        const player_row = &self.media_rows[1];
+        const palette = ui.theme.shellPalette();
+        if (popup.media_choice_count < 2) {
+            if (player_row.kind != .text) {
+                self.resetWidgetInput(popup, player_row);
+                player_row.* = label("", palette.font_size, palette.window_fg, 600, .{ .percent = 1 }, 34);
+                player_row.name = "media_player";
+                player_row.parent = self.part(.media);
+            }
+            player_row.kind.text.content = if (player.identity.len != 0) player.identity.slice() else player.bus_name.slice();
+        } else {
+            if (player_row.kind != .select) {
+                self.resetWidgetInput(popup, player_row);
+                player_row.* = .{
+                    .name = "media_player",
+                    .kind = .{ .select = .{
+                        .owner = popup,
+                        .id = 0,
+                        .labels = self.media_labels[0..0],
+                        .selected = null,
+                        .placeholder = i18n.tr("Now Playing"),
+                        .on_change = mediaPlayerChanged,
+                    } },
+                    .width = .{ .percent = 1 },
+                    .height = .{ .fixed = 34 },
+                    .parent = self.part(.media),
+                };
+            }
+            const picker = &player_row.kind.select;
+            picker.selected = null;
+            for (popup.media_choices[0..popup.media_choice_count], 0..) |*choice, index| {
+                self.media_labels[index] = choice.bytes[0..choice.len];
+                if (choice.token == player.token) picker.selected = index;
+            }
+            picker.labels = self.media_labels[0..popup.media_choice_count];
+            picker.disabled = false;
         }
-        picker.labels = self.media_labels[0..popup.media_choice_count];
-        picker.disabled = popup.media_choice_count < 2;
-        self.media_rows[2].kind.text.content = if (player.title.len != 0)
-            player.title.slice()
-        else if (player.identity.len != 0)
-            player.identity.slice()
-        else
-            player.bus_name.slice();
         self.media_rows[3].kind.text.content = if (player.artist.len != 0)
             player.artist.slice()
         else
@@ -813,14 +1008,14 @@ const Tree = struct {
             if (enabled and seek.kind != .slider) {
                 // A widget changes role in place, but cached dispatcher state
                 // may still treat it as noninteractive. Drop that state first.
-                self.resetSeekInput(popup, seek);
+                self.resetWidgetInput(popup, seek);
                 seek.* = slider(popup, "media_seek", 0, mediaSeekChanged);
                 seek.width = .{ .percent = 1 };
                 seek.parent = self.part(.media);
             } else if (!enabled and seek.kind == .slider) {
                 // Never keep keyboard focus or hover/drag state on a widget
                 // that is about to become read-only.
-                self.resetSeekInput(popup, seek);
+                self.resetWidgetInput(popup, seek);
                 seek.* = .{
                     .name = "media_progress",
                     .kind = .container,
@@ -835,11 +1030,8 @@ const Tree = struct {
         popup.layout_dirty = true;
     }
 
-    fn resetSeekInput(self: *Tree, popup: *Popup, seek: *Widget) void {
-        const focused = popup.dispatcher.focused;
-        popup.dispatcher.reset();
-        popup.dispatcher.bindTree(&self.root);
-        if (focused != seek) popup.dispatcher.setFocused(focused);
+    fn resetWidgetInput(self: *Tree, popup: *Popup, widget: *Widget) void {
+        resetRoleInput(&popup.dispatcher, &self.root, widget);
     }
 
     fn buildDevice(self: *Tree, popup: *Popup, select_part: Part, level_part: Part, id: usize, devices: []const audio.Device, palette: Theme) void {
@@ -898,7 +1090,7 @@ const Tree = struct {
                 .children = &self.stream_controls[index],
             },
         };
-        self.stream_rows[index] = row(&self.stream_children[index], 52);
+        self.stream_rows[index] = row(&self.stream_children[index], stream_row_height);
     }
 
     fn sync(self: *Tree, popup: *Popup) void {
@@ -1016,14 +1208,61 @@ fn slider(popup: *Popup, name: []const u8, id: usize, on_change: *const fn (?*an
     };
 }
 
-// Keep the separator anchored to the row center. Each numeric field uses
+// Align the time fields to opposite edges. Each numeric field uses
 // the widest digit advance, with a shared font-metric baseline.
+// Return a UTF-8 boundary at or before the requested byte offset.
+fn titleBoundary(title: []const u8, offset: usize) usize {
+    var end = @min(offset, title.len);
+    while (end > 0 and end < title.len and title[end] & 0xc0 == 0x80) end -= 1;
+    return end;
+}
+
+test "media title split preserves UTF-8 boundaries" {
+    try std.testing.expectEqual(@as(usize, 1), titleBoundary("aé中", 2));
+    try std.testing.expectEqual(@as(usize, 3), titleBoundary("aé中", 5));
+    try std.testing.expectEqual(@as(usize, 6), titleBoundary("aé中", 6));
+}
+
+fn paintMediaTitle(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
+    const popup = fromOwner(owner);
+    const player = if (popup.media_view.player) |*value| value else return;
+    const title = if (player.title.len != 0) player.title.slice() else if (player.identity.len != 0) player.identity.slice() else player.bus_name.slice();
+    const palette = renderer.palette.?;
+    var style: ui.layout.TextStyle = .{ .content = title, .font_size = palette.font_size + 1, .color = palette.window_fg, .weight = 600 };
+    const line_height = widget.computed_height / 2;
+    if (renderer.textWidth(style) <= widget.computed_width) {
+        renderer.drawText(widget.computed_x, widget.computed_y, widget.computed_width, line_height, style);
+        return;
+    }
+    // Binary search the bounded metadata buffer, measuring shaped prefixes.
+    var low: usize = 0;
+    var high: usize = title.len;
+    while (low < high) {
+        const mid = low + (high - low + 1) / 2;
+        style.content = title[0..titleBoundary(title, mid)];
+        if (renderer.textWidth(style) <= widget.computed_width) low = mid else high = mid - 1;
+    }
+    var split = titleBoundary(title, low);
+    if (split == 0) {
+        style.content = title;
+        renderer.drawText(widget.computed_x, widget.computed_y, widget.computed_width, line_height, style);
+        return;
+    }
+    if (std.mem.lastIndexOfScalar(u8, title[0..split], ' ')) |space| {
+        if (space > split / 2) split = space;
+    }
+    style.content = title[0..split];
+    renderer.drawText(widget.computed_x, widget.computed_y, widget.computed_width, line_height, style);
+    style.content = std.mem.trimStart(u8, title[split..], " ");
+    renderer.drawText(widget.computed_x, widget.computed_y + line_height, widget.computed_width, line_height, style);
+}
+
 fn paintMediaTime(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
     const popup = fromOwner(owner);
     const display = popup.tree.media_time[0..popup.tree.media_time_len];
     const split = std.mem.indexOf(u8, display, " / ") orelse return;
     const palette = renderer.palette.?;
-    var style: ui.layout.TextStyle = .{ .content = "", .font_size = palette.font_size - 1, .color = palette.window_dim, .weight = 400 };
+    var style: ui.layout.TextStyle = .{ .content = "", .font_size = palette.font_size, .color = palette.window_fg, .weight = 400 };
     var digit_width: f32 = 0;
     for ("0123456789", 0..) |_, index| {
         style.content = "0123456789"[index..][0..1];
@@ -1031,30 +1270,24 @@ fn paintMediaTime(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint
     }
     style.content = ":";
     const colon_width = renderer.textWidth(style);
-    style.content = "/";
-    const separator_width = renderer.textWidth(style);
-    const center = widget.computed_x + widget.computed_width / 2;
-    const timer_gap: f32 = 5;
-    renderer.drawText(center - separator_width / 2, widget.computed_y, separator_width + 2, widget.computed_height, style);
     const left = display[0..split];
     const right = display[split + 3 ..];
-    const edge = center - separator_width / 2 - timer_gap;
-    var left_width: f32 = 0;
-    for (left) |ch| {
-        if (ch == ':') left_width += colon_width else if (ch >= '0' and ch <= '9') left_width += digit_width;
-    }
+    const start = widget.computed_x;
+    const edge = start + widget.computed_width;
     if (std.mem.eql(u8, left, "—")) {
         style.content = left;
-        renderer.drawText(edge - renderer.textWidth(style), widget.computed_y, renderer.textWidth(style) + 2, widget.computed_height, style);
+        renderer.drawText(start, widget.computed_y, renderer.textWidth(style) + 2, widget.computed_height, style);
     } else {
-        paintTimeDigits(renderer, widget, style, left, edge - left_width, digit_width, colon_width);
+        paintTimeDigits(renderer, widget, style, left, start, digit_width, colon_width);
     }
-    const start = center + separator_width / 2 + timer_gap;
     if (right.len > 0 and right[0] >= '0' and right[0] <= '9') {
-        paintTimeDigits(renderer, widget, style, right, start, digit_width, colon_width);
+        var right_width: f32 = 0;
+        for (right) |ch| right_width += if (ch == ':') colon_width else digit_width;
+        paintTimeDigits(renderer, widget, style, right, edge - right_width, digit_width, colon_width);
     } else {
         style.content = right;
-        renderer.drawText(start, widget.computed_y, @max(0, widget.computed_x + widget.computed_width - start), widget.computed_height, style);
+        const text_width = @min(widget.computed_width / 2, renderer.textWidth(style) + 2);
+        renderer.drawText(edge - text_width, widget.computed_y, text_width, widget.computed_height, style);
     }
 }
 

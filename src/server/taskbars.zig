@@ -106,8 +106,50 @@ pub fn applyTaskbarPosition(server: *Server) void {
                 toplevel.finishMoveAnimation();
                 toplevel.setPosition(@intFromFloat(@round(target.x)), @intFromFloat(@round(target.y)));
             }
+        } else if (server.config.compositor.taskbar_position.vertical() and !server.config.compositor.taskbar_auto_hide) {
+            keepFloatingBesideTaskbar(toplevel, output);
         }
     }
+}
+
+/// Keep a floating window's edge controls reachable when its side reserved
+/// strip moves. Settings can fit itself to the new space so the control that
+/// made the change stays accessible on small outputs.
+fn keepFloatingBesideTaskbar(toplevel: *@import("../Toplevel.zig"), output: *Output) void {
+    const bar = output.taskbar orelse return;
+    const world = &toplevel.server.world;
+    const bounds = output.cached_box;
+    const usable = output.usableBox();
+    const position = world.toLayout(@floatFromInt(toplevel.x), @floatFromInt(toplevel.y));
+    const output_left: f64 = @floatFromInt(bounds.x);
+    const output_right: f64 = @floatFromInt(bounds.x + bounds.width);
+    if (position.x < output_left or position.x >= output_right) return;
+
+    const frame = toplevel.frameWorld(@floatFromInt(toplevel.chrome_width), 0);
+    const right = world.toLayout(frame.x, frame.y).x;
+    const left_limit: f64 = @floatFromInt(usable.x);
+    const right_limit: f64 = @floatFromInt(usable.x + usable.width);
+    if (if (bar.position == .left) position.x >= left_limit else right <= right_limit) return;
+
+    var width = right - position.x;
+    if (width > @as(f64, @floatFromInt(usable.width)) and toplevel.backend == .shell) {
+        if (toplevel.backend.shell.control_center) |cc| {
+            const geometry = toplevel.clientGeometry();
+            const scale = width / @as(f64, @floatFromInt(@max(1, toplevel.chrome_width)));
+            if (scale > 0) {
+                const chrome = toplevel.chrome_width - geometry.width;
+                const target = @max(cc.minimumWidth(), @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.width)) / scale))) - chrome);
+                if (target < geometry.width) {
+                    _ = toplevel.requestSize(target, geometry.height);
+                    width = @as(f64, @floatFromInt(target + chrome)) * scale;
+                }
+            }
+        }
+    }
+    const x = if (bar.position == .left) left_limit else right_limit - width;
+    const target = world.toWorld(x, position.y);
+    toplevel.finishMoveAnimation();
+    toplevel.setPosition(@intFromFloat(@round(target.x)), @intFromFloat(@round(target.y)));
 }
 
 // Hides the taskbar strip on whichever output currently hosts the focused
@@ -132,7 +174,10 @@ pub fn updateTaskbarFullscreenVisibility(server: *Server) void {
     while (iterator.next()) |output| {
         const bar = output.taskbar orelse continue;
         // Remembered for the per-frame tick, which also enables the tree.
-        bar.fullscreen_hidden = fullscreen_output == output and server.world.panorama.output != output;
+        const hidden = fullscreen_output == output and server.world.panorama.output != output;
+        if (hidden and !bar.fullscreen_hidden)
+            @import("../taskbar/preview.zig").invalidateTarget(server, output.id, null);
+        bar.fullscreen_hidden = hidden;
         bar.tree.node.setEnabled(!bar.fullscreen_hidden and !bar.parked);
     }
 }

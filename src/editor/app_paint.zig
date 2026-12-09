@@ -12,6 +12,7 @@ const button = @import("ui").widgets.button;
 const field = @import("ui").widgets.field;
 const dialog = @import("ui").widgets.dialog;
 const menu = @import("ui").context_menu;
+const menu_glide = @import("ui").menu_glide;
 const pango = @import("pango.zig");
 const caret_mod = @import("caret.zig");
 const caret_geometry = @import("caret_geometry.zig");
@@ -22,7 +23,7 @@ const lines = @import("lines.zig");
 const app_mod = @import("app.zig");
 const App = app_mod.App;
 const status_h = app_mod.status_h;
-const labels = app_mod.labels;
+const menu_rows = app_mod.menu_rows;
 const recent_row = app_mod.recent_row;
 const Tab = app_mod.Tab;
 const fill = app_mod.fill;
@@ -141,6 +142,8 @@ pub fn dismissMenu(self: *App) void {
     self.menu_open = false;
     self.sub_open = false;
     self.sub_selected = null;
+    self.menu_glide.reset();
+    self.sub_glide.reset();
     self.dirty = true;
 }
 
@@ -152,8 +155,35 @@ pub fn toggleMenu(self: *App, anchor: f64) void {
     self.menu_selected = null;
     self.sub_open = false;
     self.sub_selected = null;
+    self.menu_glide.reset();
+    self.sub_glide.reset();
     if (self.menu_open) self.refreshRecent();
     self.dirty = true;
+}
+
+pub fn stepMenus(self: *App, now: i64) void {
+    if (!self.menu_open) {
+        self.menu_glide.reset();
+        self.sub_glide.reset();
+        return;
+    }
+    const scale: f32 = @floatFromInt(@max(self.scale, 1));
+    const pitch: f32 = menu.row_height;
+    const main_target: ?usize = if (self.menu_selected) |index| blk: {
+        if (index >= self.menuCount() or (index == recent_row and !self.recentEnabled())) break :blk null;
+        break :blk index;
+    } else null;
+    var changed = self.menu_glide.follow(now, main_target, pitch, scale);
+    if (self.sub_open) {
+        const recent = @import("app_recent.zig");
+        const sub_target: ?usize = if (self.sub_selected) |index| (if (index < recent.rowCount(self)) index else null) else null;
+        changed = self.sub_glide.follow(now, sub_target, pitch, scale) or changed;
+    } else self.sub_glide.reset();
+    if (changed) self.dirty = true;
+}
+
+pub fn menusAnimating(self: *const App, now: i64) bool {
+    return self.menu_glide.animating(now) or self.sub_glide.animating(now);
 }
 
 /// Opens the menu with its left edge at `left`, under the leading button of the
@@ -162,8 +192,42 @@ pub fn openMenuAt(self: *App, left: f64) void {
     self.toggleMenu(left + menu.width);
 }
 
+/// How many rows of `menu_rows` the menu shows: those needing the window's
+/// state only while the compositor reports it (they come last).
+pub fn menuCount(self: *const App) usize {
+    var count: usize = 0;
+    for (menu_rows) |row| {
+        if (row.needs_window_state and self.window_on_top == null) break;
+        count += 1;
+    }
+    return count;
+}
+
+/// The action of shown row `i`.
+pub fn menuAction(i: usize) app_mod.Action {
+    return menu_rows[i].action;
+}
+
+/// Separators above row `row`, its own included.
+fn separatorsBefore(row: usize) usize {
+    var count: usize = 0;
+    for (menu_rows[0 .. row + 1]) |entry| count += @intFromBool(entry.separator);
+    return count;
+}
+
+/// Whether a `check` row's setting is on.
+fn menuChecked(self: *const App, action: app_mod.Action) bool {
+    return switch (action) {
+        .wrap => self.wrap,
+        .line_numbers => self.line_numbers,
+        .always_on_top => self.window_on_top orelse false,
+        else => false,
+    };
+}
+
 pub fn menuBox(self: *const App) menu.Rect {
-    const height = labels.len * menu.row_height + 2 * menu.padding + 2 * menu.separator_space;
+    const count = self.menuCount();
+    const height: f64 = @floatFromInt(count * menu.row_height + 2 * menu.padding + separatorsBefore(count - 1) * menu.separator_space);
     return .{
         .x = std.math.clamp(self.menu_anchor - menu.width, 6, @max(6, @as(f64, @floatFromInt(self.w)) - menu.width - 6)),
         .y = @min(if (self.strip_in_titlebar) @as(f64, 6) else self.topInset() + 4, @max(6, @as(f64, @floatFromInt(self.h)) - height - 6)),
@@ -174,26 +238,34 @@ pub fn menuBox(self: *const App) menu.Rect {
 
 pub fn menuRow(self: *const App, i: usize) menu.Rect {
     const box = self.menuBox();
-    const separators: usize = @as(usize, if (i >= 4) 1 else 0) + @as(usize, if (i >= 6) 1 else 0);
+    const separators = separatorsBefore(i);
     return .{ .x = box.x + menu.padding, .y = box.y + @as(f64, @floatFromInt(menu.padding + i * menu.row_height + separators * menu.separator_space)), .w = box.w - 2 * menu.padding, .h = menu.row_height };
 }
 
+fn paintIndexed(self: *const App, cr: *c.cairo_t, count: usize, frame: menu_glide.Frame, comptime rowAt: fn (*const App, usize) menu.Rect) void {
+    if (frame.alpha <= 0 or count == 0) return;
+    const span = menu_glide.ends(count, frame.pos);
+    menu.highlight(cr, menu.glideBox(rowAt(self, span.index), rowAt(self, span.next), span.fraction), frame.alpha, true);
+}
+
 pub fn menuHit(self: *const App, x: f64, y: f64) ?usize {
-    for (0..labels.len) |i| if (self.menuRow(i).contains(x, y)) return i;
+    for (0..self.menuCount()) |i| if (self.menuRow(i).contains(x, y)) return i;
     return null;
 }
 
 pub fn paintMenu(self: *App, cr: *c.cairo_t) void {
     menu.frame(cr, self.menuBox(), true);
-    const IconId = @import("ui").layout.IconId;
-    const icons = [_]?IconId{ .plus, .plus, .open, .clock, .save, .save, .search, .search, if (self.wrap) .checkmark else null, if (self.line_numbers) .checkmark else null };
-    const hints = [_]?[]const u8{ "CTRL+N", "CTRL+SHIFT+N", "CTRL+O", null, "CTRL+S", "CTRL+SHIFT+S", "CTRL+F", "CTRL+H", null, null };
-    for (labels, 0..) |label, i| menu.row(cr, self.menuRow(i), .{
-        .label = label.get(),
-        .hint = hints[i],
-        .icon = icons[i],
-        .selected = self.menu_selected == i,
-        .separator = i == 4 or i == 6,
+    paintIndexed(self, cr, self.menuCount(), self.menu_glide.frame, menuRow);
+    for (menu_rows[0..self.menuCount()], 0..) |entry, i| menu.row(cr, self.menuRow(i), .{
+        .label = entry.label.get(),
+        .hint = entry.hint,
+        .icon = switch (entry.icon) {
+            .none => null,
+            .fixed => |id| id,
+            .check => if (menuChecked(self, entry.action)) .checkmark else null,
+        },
+        .selected = false,
+        .separator = entry.separator,
         .disabled = i == recent_row and !self.recentEnabled(),
     }, true);
     // The chevron says the row opens a submenu.
@@ -416,7 +488,10 @@ pub fn paintClose(self: *App, cr: *c.cairo_t) void {
     ui.setSource(cr, theme.global.window_fg);
     ui.drawText(cr, tr("Save changes before closing?"), x + 20, y + 36, ui.textSize(), true);
     ui.drawText(cr, tr("Your unsaved changes will be lost if you discard them."), x + 20, y + 72, ui.textSize(), false);
-    self.paintButton(cr, .{ .x = x + 20, .y = y + 112, .w = 115, .h = 38 }, tr("Cancel"), self.close_choice == 0);
-    self.paintButton(cr, .{ .x = x + 145, .y = y + 112, .w = 125, .h = 38 }, tr("Discard"), self.close_choice == 1);
-    self.paintButton(cr, .{ .x = x + 280, .y = y + 112, .w = 120, .h = 38 }, tr("Save"), self.close_choice == 2);
+    const placed = self.closeFooter();
+    for (placed.displayed()) |slot| self.paintButton(cr, slot.rect, switch (slot.action.id) {
+        .cancel => tr("Cancel"),
+        .discard => tr("Discard"),
+        .save => tr("Save"),
+    }, self.close_choice == @intFromEnum(slot.action.id));
 }

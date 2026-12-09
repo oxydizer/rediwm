@@ -68,6 +68,7 @@ greeter_commit_seq: ?u32 = null,
 greeter_presented: bool = false,
 greeter_unveiled: bool = true,
 server: *Server,
+id: usize = 0, // Live outputs are assigned a nonzero ID in create.
 wlr_output: *wlr.Output,
 canvas_grid: @import("world/canvas_grid.zig") = .{},
 wallpaper: ?*sn.Buffer = null,
@@ -269,8 +270,11 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !void {
     const output = try gpa.create(Output);
     errdefer gpa.destroy(output); // listeners are attached last, so this cannot double-free with handleDestroy
 
+    const id = server.next_output_id;
+    server.next_output_id = try std.math.add(usize, id, 1);
     output.* = .{
         .server = server,
+        .id = id,
         .wlr_output = wlr_output,
         .lock_view = try @import("session/lock.zig").View.create(server.lock_tree),
     };
@@ -386,11 +390,42 @@ pub fn dockAreaBox(output: *Output) wlr.Box {
     if (output.taskbar) |bar| {
         // An auto-hiding bar floats over the strip: windows (and the dock) use the whole edge.
         if (!output.server.config.compositor.taskbar_auto_hide) {
-            if (output.server.config.compositor.taskbar_position == .top) box.y += bar.reserved;
-            box.height = @max(1, box.height - bar.reserved);
+            switch (output.server.config.compositor.taskbar_position) {
+                .left => box.x += bar.reserved,
+                .top => box.y += bar.reserved,
+                .right, .bottom => {},
+            }
+            if (output.server.config.compositor.taskbar_position.vertical()) {
+                box.width = @max(1, box.width - bar.reserved);
+            } else {
+                box.height = @max(1, box.height - bar.reserved);
+            }
         }
     }
     return box;
+}
+
+/// Side popups open past the bar's resting edge, including during auto-hide.
+pub fn taskbarPopupBounds(output: *Output) wlr.Box {
+    var bounds = output.dockAreaBox();
+    const bar = output.taskbar orelse return bounds;
+    if (!bar.position.vertical() or !output.server.config.compositor.taskbar_auto_hide) return bounds;
+    if (bar.position == .left) bounds.x += bar.reserved;
+    bounds.width = @max(1, bounds.width - bar.reserved);
+    return bounds;
+}
+
+/// Place a popup inward of a side taskbar, centered on its trigger.
+pub fn sideTaskbarPopup(output: *Output, trigger_y: i32, width: i32, height: i32, gap: i32) ?wlr.Box {
+    const position = output.server.config.compositor.taskbar_position;
+    if (!position.vertical()) return null;
+    const bounds = output.taskbarPopupBounds();
+    return .{
+        .x = if (position == .left) bounds.x + @min(gap, @max(0, bounds.width - width)) else @max(bounds.x, bounds.x + bounds.width - width - gap),
+        .y = std.math.clamp(trigger_y - @divTrunc(height, 2), bounds.y, @max(bounds.y, bounds.y + bounds.height - height)),
+        .width = width,
+        .height = height,
+    };
 }
 
 pub const shellUsableBox = output_layout.shellUsableBox;
@@ -415,6 +450,7 @@ pub fn setIdleBlanked(output: *Output, requested: bool) bool {
     var state = wlr.Output.State.init();
     defer state.finish();
     if (blanked) {
+        @import("taskbar/preview.zig").invalidateTarget(output.server, output.id, null);
         if (output.volume_popup) |popup| popup.close();
         if (output.lock_commit_pending) {
             // A dark output shows nothing to hide from a lock client.
@@ -566,6 +602,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     // Remove the layout entry now so remaining automatic positions have
     // settled before we cache their boxes and rebuild output-local UI.
     server.output_layout.remove(output.wlr_output);
+    @import("taskbar/preview.zig").invalidateTarget(server, output.id, null);
     {
         // Automatic outputs right of it close the gap, windows and all.
         var carry = auto_place.Carry.begin(server);
@@ -613,7 +650,6 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     output_wallpaper.stopFog(output);
     if (output.wallpaper) |node| node.node.destroy();
     output.dock.deinit();
-    if (output.server.taskbar_preview) |preview| if (preview.output == output) preview.destroy();
     if (output.taskbar) |bar| {
         // Destruction and subsequent shell-window closes can synchronously
         // refresh taskbars while this output is still in the server list.

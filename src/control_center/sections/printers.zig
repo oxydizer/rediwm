@@ -151,11 +151,7 @@ pub fn group(a: A, items: []const W) !W {
     return .{ .kind = .container, .direction = .column, .gap = 10, .width = .{ .percent = 1 }, .children = try a.dupe(W, items) };
 }
 pub fn card(a: A, items: []const W) !W {
-    var result = try group(a, items);
-    const palette = panel.palette();
-    result.kind = .{ .rect = .{ .color = palette.app_item, .radius = palette.settings_card_radius, .border_width = 1, .border_color = palette.app_item_border, .relief = palette.settings_card_relief } };
-    result.padding = ui.layout.Edges.all(14);
-    return result;
+    return panel.card(try a.dupe(W, items));
 }
 pub fn button(cc: *panel.ControlCenter, name: []const u8, label: []const u8, id: usize, disabled: bool, callback: *const fn (?*anyopaque, usize) void) W {
     return .{ .name = name, .kind = .{ .button = .{ .label = label, .owner = cc, .id = id, .on_click = callback, .state = if (disabled) .disabled else .idle } }, .height = .{ .fixed = 34 } };
@@ -175,13 +171,11 @@ fn disclosureClicked(raw: ?*anyopaque, id: usize) void {
     cc.printers.expanded[id] = !cc.printers.expanded[id];
     cc.refresh();
 }
-pub fn actionRow(a: A, cc: *panel.ControlCenter, items: []const W) !W {
+pub fn actionRow(a: A, _: *panel.ControlCenter, items: []const W) !W {
     var result = try group(a, items);
-    if (cc.panel_box.width >= 760) {
-        result.direction = .row;
-        result.@"align" = .center;
-        for (result.children) |*child| child.width = .{ .flex = 1 };
-    }
+    result.stack_below = 420;
+    result.@"align" = .stretch;
+    for (result.children) |*child| child.width = .{ .flex = 1 };
     return result;
 }
 fn changed(raw: *anyopaque) void {
@@ -342,15 +336,16 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: A) !W {
                 @memset(self.password.storage, 0);
             }
             const username = try cups.user(a);
+            var auth_buttons: [2]W = undefined;
             try content.append(a, try card(a, &.{
                 text(i18n.tr("Authorize printer administration"), false),
                 text(i18n.tr("Enter an account permitted to administer the local CUPS server."), true),
                 try entry(self, cc, a, .auth_user, i18n.tr("Username"), username),
                 .{ .name = "printers_auth_password", .kind = .{ .secret_input = .{ .placeholder = i18n.tr("Password"), .input = &self.password } }, .width = .{ .percent = 1 }, .height = .{ .fixed = 36 } },
-                try actionRow(a, cc, &.{
-                    button(cc, "printers_auth_submit", i18n.tr("Authenticate"), 0, false, authenticateClicked),
-                    button(cc, "printers_auth_cancel", i18n.tr("Cancel"), 0, false, cancelAuthenticationClicked),
-                }),
+                try actionRow(a, cc, panel.footerButtons(&.{
+                    .{ .widget = button(cc, "printers_auth_submit", i18n.tr("Authenticate"), 0, false, authenticateClicked), .role = .primary },
+                    .{ .widget = button(cc, "printers_auth_cancel", i18n.tr("Cancel"), 0, false, cancelAuthenticationClicked), .role = .cancel },
+                }, &auth_buttons)),
             }));
         }
     } else try content.append(a, text(i18n.tr("Printer setup requires the local default CUPS server."), true));

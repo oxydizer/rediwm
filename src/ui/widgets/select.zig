@@ -75,6 +75,8 @@ pub fn restore(root: *Widget, saved: *const Saved) ?*Widget {
             data.open = true;
             data.highlighted = saved.highlighted;
             data.first_visible = @min(saved.first_visible, data.labels.len - 1);
+            // A rebuild must not replay the fade or leave the row unlit.
+            data.glide.snap(data.highlighted);
             root.markPaintDirty();
             return root;
         }
@@ -123,6 +125,7 @@ pub fn open(w: *Widget) void {
 pub fn close(w: *Widget) void {
     if (!w.kind.select.open) return;
     w.kind.select.open = false;
+    w.kind.select.glide.reset();
     w.markPaintDirty();
 }
 pub fn highlight(w: *Widget, index: usize) void {
@@ -141,6 +144,48 @@ fn reveal(w: *Widget) void {
     if (select.highlighted >= select.first_visible + count) select.first_visible = select.highlighted + 1 - count;
     select.first_visible = @min(select.first_visible, select.labels.len -| count);
 }
+pub const Step = struct { changed: bool = false, active: bool = false };
+
+/// Samples the highlight. Closed menus reset it: the popup is gone, so it
+/// does not fade. `stepBars` calls this for every select.
+pub fn stepHighlight(w: *Widget, now: i64) Step {
+    const data = &w.kind.select;
+    if (!data.open or data.labels.len == 0) {
+        if (data.glide.frame.alpha > 0 or data.glide.target != null) {
+            data.glide.reset();
+            return .{ .changed = true };
+        }
+        return .{};
+    }
+    var root = w;
+    while (root.parent) |parent| root = parent;
+    const changed = data.glide.follow(now, data.highlighted, rowHeight(), root.measured_scale);
+    return .{ .changed = changed, .active = data.glide.animating(now) };
+}
+
+pub const Highlight = struct { x: f32, y: f32, w: f32, h: f32, alpha: f32 };
+
+/// The accent wash for the current glide sample, clipped to the popup's
+/// rows. Null when nothing would be drawn.
+pub fn highlightRect(w: *const Widget) ?Highlight {
+    const data = w.kind.select;
+    if (!data.open or data.glide.frame.alpha <= 0 or data.labels.len == 0) return null;
+    const bounds = popupBounds(w);
+    const row_h = rowHeight();
+    const local = data.glide.frame.pos - @as(f32, @floatFromInt(data.first_visible));
+    var y = bounds.y + padding + local * row_h;
+    var h = row_h;
+    const top = bounds.y + padding;
+    const bottom = bounds.y + bounds.h - padding;
+    if (y < top) {
+        h -= top - y;
+        y = top;
+    }
+    if (y + h > bottom) h = bottom - y;
+    if (h < 1 or bounds.w <= 8) return null;
+    return .{ .x = bounds.x + 4, .y = y, .w = bounds.w - 8, .h = h, .alpha = data.glide.frame.alpha };
+}
+
 pub fn commit(w: *Widget, index: usize) void {
     const select = &w.kind.select;
     if (select.disabled or index >= select.labels.len or std.mem.indexOfScalar(usize, select.disabled_options, index) != null) return;
@@ -208,6 +253,8 @@ test "an open dropdown survives destruction of its old page and commits its high
     rebuilt.linkParents();
     const restored = restore(&rebuilt, &saved).?;
     try std.testing.expect(restored.kind.select.open);
+    try std.testing.expectEqual(@as(f32, 1), restored.kind.select.glide.frame.alpha);
+    try std.testing.expectEqual(@as(f32, 1), restored.kind.select.glide.frame.pos);
     try std.testing.expectEqual(@as(?usize, 2), restored.kind.select.selected);
     try std.testing.expectEqual(@as(usize, 1), restored.kind.select.first_visible);
     var dispatcher: input.Dispatcher = .{};
@@ -216,6 +263,7 @@ test "an open dropdown survives destruction of its old page and commits its high
     try std.testing.expectEqual(@as(?usize, 1), fixture.selected);
     try std.testing.expectEqual(@as(usize, 1), fixture.calls);
     try std.testing.expect(!restored.kind.select.open);
+    try std.testing.expectEqual(@as(f32, 0), restored.kind.select.glide.frame.alpha);
 }
 
 test "a refreshed dropdown keeps authoritative values and refuses incompatible saved menus" {

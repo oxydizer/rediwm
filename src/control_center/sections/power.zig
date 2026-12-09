@@ -32,25 +32,15 @@ pub fn build(section: *Section, cc: *panel.ControlCenter) void {
     section.root = tree(section, cc, section.arena.allocator()) catch panel.outOfMemory();
 }
 
-fn group(a: std.mem.Allocator, children: []const W) !W {
-    return .{ .kind = .container, .direction = .column, .gap = 14, .width = .{ .percent = 1 }, .children = try a.dupe(W, children) };
-}
-
 fn card(a: std.mem.Allocator, children: []const W) !W {
-    const owned = try a.dupe(W, children);
-    var w = panel.card(owned);
-    w.gap = 14;
-    return w;
-}
-
-fn row(cc: *panel.ControlCenter, a: std.mem.Allocator, title: []const u8, control: W) !W {
-    var label = panel.label(title, panel.palette().settings_description_size, false);
-    label.width = .{ .flex = 1 };
-    return .{ .kind = .container, .direction = if (cc.panel_box.width < 760) .column else .row, .gap = 8, .@"align" = .center, .justify = .space_between, .width = .{ .percent = 1 }, .children = try a.dupe(W, &.{ label, control }) };
+    return panel.card(try a.dupe(W, children));
 }
 
 fn select(cc: *panel.ControlCenter, name: []const u8, field: Field, labels: []const []const u8, selected: usize) W {
-    return .{ .name = name, .kind = .{ .select = .{ .labels = labels, .selected = selected, .owner = cc, .id = @backingInt(field), .on_change = changed } }, .width = .{ .fixed = 220 }, .height = .{ .fixed = 36 } };
+    return .{
+        .name = name,
+        .kind = .{ .select = .{ .labels = labels, .selected = selected, .owner = cc, .id = @backingInt(field), .on_change = changed } },
+    };
 }
 
 fn number(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, field: Field, name: []const u8, title: []const u8, value: u32, seconds: bool) !W {
@@ -81,7 +71,7 @@ fn number(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, fie
             try std.fmt.allocPrint(a, "{d}%", .{entry});
     }
     section.values[@backingInt(field)] = values.items;
-    return row(cc, a, title, select(cc, name, field, labels, selected.?));
+    return panel.allocatedRow(a, title, select(cc, name, field, labels, selected.?));
 }
 
 fn profileCard(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
@@ -97,7 +87,7 @@ fn profileCard(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
     mode_select.kind.select.disabled_options = disabled.items;
     var rows: std.ArrayList(W) = .empty;
     try rows.append(a, panel.sectionTitle(if (!cc.server.power_policy.state.present) i18n.tr("Power settings") else if (section.source == .on_battery) i18n.tr("On battery") else i18n.tr("Plugged in")));
-    try rows.append(a, try row(cc, a, i18n.tr("Power mode"), mode_select));
+    try rows.append(a, try panel.allocatedRow(a, i18n.tr("Power mode"), mode_select));
     try rows.append(a, try number(section, cc, a, .brightness, "power_brightness", i18n.tr("Set brightness"), profile.brightness, false));
     const keyboard = cc.server.keyboard_brightness.level;
     if (keyboard != null or profile.keyboard_brightness != null) {
@@ -116,14 +106,14 @@ fn profileCard(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator
         const labels = try a.alloc([]const u8, values.items.len);
         for (values.items, labels) |value, *label| label.* = if (value == 101) i18n.tr("Leave unchanged") else if (value == 0) i18n.tr("Off") else try std.fmt.allocPrint(a, "{d}%", .{value});
         section.values[@backingInt(Field.keyboard)] = values.items;
-        try rows.append(a, try row(cc, a, i18n.tr("Keyboard backlight"), select(cc, "power_keyboard", .keyboard, labels, selected.?)));
+        try rows.append(a, try panel.allocatedRow(a, i18n.tr("Keyboard backlight"), select(cc, "power_keyboard", .keyboard, labels, selected.?)));
     }
-    try rows.append(a, try panel.paragraph(cc.toplevel.render_scale, a, i18n.tr("Brightness and power mode apply on login and when the power source changes. Manual changes last until the next source change."), @max(180, @as(f32, @floatFromInt(cc.panel_box.width)) - panel.sidebarWidth(cc) - 140), 12, true));
+    try rows.append(a, panel.description(i18n.tr("Brightness and power mode apply on login and when the power source changes. Manual changes last until the next source change.")));
     try rows.append(a, try number(section, cc, a, .dim, "power_dim", i18n.tr("Dim screen after"), profile.dim_after_seconds, true));
     if (profile.dim_after_seconds > 0) try rows.append(a, try number(section, cc, a, .dim_brightness, "power_dim_brightness", i18n.tr("Dim brightness"), profile.dim_brightness, false));
     try rows.append(a, try number(section, cc, a, .blank, "power_blank", i18n.tr("Turn off screen after"), idle.blank_after_seconds, true));
     try rows.append(a, try number(section, cc, a, .sleep, "power_sleep", i18n.tr("Sleep after"), idle.suspend_after_seconds, true));
-    if (cc.server.input.lid.present()) try rows.append(a, try row(cc, a, i18n.tr("When the lid closes"), select(cc, "lid_close", .lid, panel.translatedLabels(&.{ i18n.msg("Turn off built-in screen"), i18n.msg("Lock"), i18n.msg("Sleep"), i18n.msg("Power off"), i18n.msg("Do nothing") }), @backingInt(profile.lid_close orelse cc.server.config.compositor.lid_close))));
+    if (cc.server.input.lid.present()) try rows.append(a, try panel.allocatedRow(a, i18n.tr("When the lid closes"), select(cc, "lid_close", .lid, panel.translatedLabels(&.{ i18n.msg("Turn off built-in screen"), i18n.msg("Lock"), i18n.msg("Sleep"), i18n.msg("Power off"), i18n.msg("Do nothing") }), @backingInt(profile.lid_close orelse cc.server.config.compositor.lid_close))));
     return card(a, rows.items);
 }
 
@@ -131,8 +121,8 @@ fn commonCard(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator)
     const cfg = cc.server.config.power;
     var rows: std.ArrayList(W) = .empty;
     try rows.append(a, panel.sectionTitle(if (cc.server.power_policy.state.present) i18n.tr("Sleep and battery") else i18n.tr("Sleep")));
-    try rows.append(a, try row(cc, a, i18n.tr("Lock before sleep"), .{ .name = "lock_on_suspend", .kind = .{ .toggle = .{ .on = cfg.lock_on_suspend orelse cc.server.config.compositor.lock_on_suspend, .owner = cc, .id = @backingInt(Field.lock), .on_change = toggled } } }));
-    if (cc.server.input.lid.present()) try rows.append(a, try row(cc, a, i18n.tr("Lid closed with external display"), select(cc, "power_docked", .docked, panel.translatedLabels(&.{ i18n.msg("Follow lid action"), i18n.msg("Keep working") }), @backingInt(cfg.docked))));
+    try rows.append(a, try panel.allocatedRow(a, i18n.tr("Lock before sleep"), .{ .name = "lock_on_suspend", .kind = .{ .toggle = .{ .on = cfg.lock_on_suspend orelse cc.server.config.compositor.lock_on_suspend, .owner = cc, .id = @backingInt(Field.lock), .on_change = toggled } } }));
+    if (cc.server.input.lid.present()) try rows.append(a, try panel.allocatedRow(a, i18n.tr("Lid closed with external display"), select(cc, "power_docked", .docked, panel.translatedLabels(&.{ i18n.msg("Follow lid action"), i18n.msg("Keep working") }), @backingInt(cfg.docked))));
     if (cc.server.power_policy.state.present) {
         const charge = cc.server.power_policy.charge_limit;
         if (charge.supported) {
@@ -145,7 +135,7 @@ fn commonCard(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator)
         try rows.append(a, try number(section, cc, a, .warning, "power_warning", i18n.tr("Warn when battery reaches"), cfg.low_battery_percent, false));
         try rows.append(a, try number(section, cc, a, .saver, "power_saver", i18n.tr("Enable Power Saver below"), cfg.power_saver_percent, false));
         try rows.append(a, try number(section, cc, a, .critical, "power_critical", i18n.tr("Critical battery level"), cfg.critical_percent, false));
-        if (cfg.critical_percent > 0) try rows.append(a, try row(cc, a, i18n.tr("At critical battery level"), select(cc, "power_critical_action", .critical_action, panel.translatedLabels(&.{ i18n.msg("Notify only"), i18n.msg("Sleep"), i18n.msg("Power off") }), @backingInt(cfg.critical_action))));
+        if (cfg.critical_percent > 0) try rows.append(a, try panel.allocatedRow(a, i18n.tr("At critical battery level"), select(cc, "power_critical_action", .critical_action, panel.translatedLabels(&.{ i18n.msg("Notify only"), i18n.msg("Sleep"), i18n.msg("Power off") }), @backingInt(cfg.critical_action))));
     }
     return card(a, rows.items);
 }
@@ -167,9 +157,10 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     if (!cc.server.power_policy.enabled()) try rows.append(a, panel.label(i18n.tr("Automatic power actions are inactive in this session."), 13, true));
     if (section.message.len > 0) try rows.append(a, panel.label(section.message, 13, true));
     if (cc.server.power_policy.message.len > 0) try rows.append(a, panel.label(cc.server.power_policy.message, 13, true));
+    for (rows.items) |*item| item.grid_span = true;
     try rows.append(a, try profileCard(section, cc, a));
     try rows.append(a, try commonCard(section, cc, a));
-    return group(a, rows.items);
+    return panel.pageGrid(rows.items);
 }
 
 fn changed(owner: ?*anyopaque, id: usize, selected: usize) void {

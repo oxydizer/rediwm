@@ -80,6 +80,7 @@ def run(scale, external_theme=False):
                 def open_appearance():
                     ipc.action('open_appearance')
                     ipc.wait_for_panel_settled("control_center")
+                    ui.open_disclosure("window_chrome")
 
                 def slider(name, fraction):
                     widget = ui.scroll_into_view(name)
