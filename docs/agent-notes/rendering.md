@@ -378,6 +378,16 @@ chrome, capture, or retained panel painting. General rules remain in
   the opening and the outline tracing have finished
   (`laser_motion.restingSince`). The scan line is the projection's only
   foreground effect: its own node above the surface (`laser.scanOverlay`).
+* **Widget projection** (`effects/laser_focus.zig`): on a settled projected
+  surface the laser lights the control under the pointer. The host passes
+  `ui.input.projectionTarget` (the interaction surface's eligible target by
+  value: id, visible clipped bounds, corner radius; never a widget pointer)
+  to `Projector.focusWidget` on pointer events and every frame, null during
+  a press or drag; the projector ignores it while opening, closing or
+  tracing. Beams (corner rays, filaments, faint curtains) go on a node below
+  the surface (`Projector.restack` after the material), the outline on one
+  above. They move meshes only. Start is the first host; a popup with a
+  widget tree needs only the same two calls.
 * **Popup background materials** (`effects/popup_material.zig` presets and
   mesh, `effects/material_scene.zig` the per-surface `Material`). A material
   is a ribbon mesh (mode 5, w = 12+v) on its own node directly below the

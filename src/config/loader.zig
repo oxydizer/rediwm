@@ -308,6 +308,9 @@ pub const CompositorConfig = struct {
     projection_motion_style: types.ProjectionMotionStyle = .scan,
     /// Seconds from one pass to the next (always: the length of one pass).
     projection_motion_period: f32 = 5,
+    /// The laser also projects the control under the pointer on a settled,
+    /// projected surface. Needs the projection; materials do not.
+    projection_widget_focus: bool = true,
     /// Popup background materials (`effects/popup_material.zig`): shader
     /// backgrounds behind the Start menu and taskbar popups' controls, with
     /// or without the laser projection. Off keeps the theme's background.

@@ -15,6 +15,7 @@ const onRowClick = StartMenu.onRowClick;
 
 pub fn tick(menu: *StartMenu, now_ms: i64) bool {
     @import("menu_windows.zig").refreshIfChanged(menu);
+    @import("menu_pointer.zig").syncFocus(menu, now_ms);
     // Before the caret check: this is what promotes `.opening` to `.open`
     // once the slide settles, and the caret only blinks while open.
     menu.applyPresentation(now_ms);

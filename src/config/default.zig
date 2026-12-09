@@ -233,6 +233,7 @@ pub const source =
     \\projection_motion     = "periodic" # off, open_close (one pass after opening), periodic or always
     \\projection_motion_style = "scan" # scan (a line across the surface), trace (a dot around its outline) or both
     \\projection_motion_period = 5   # 1-20 seconds from one pass to the next; always: the length of one pass
+    \\projection_widget_focus = true # the beam also projects the control under the pointer on a projected surface
     \\popup_material_enabled = false # shader backgrounds behind the Start menu and taskbar popups' controls
     \\popup_material        = "smoke" # smoke, frosted (translucent glass over the blurred backdrop) or clear (no background)
     \\popup_material_intensity = 0.65 # 0.0-1.0
