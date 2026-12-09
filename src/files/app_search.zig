@@ -521,8 +521,8 @@ pub fn reconcileMutations(self: *App, revision: u64) bool {
         const item = self.recursive_results.items[self.mutation_reconcile_cursor];
         validateRecursiveResult(self, item.path) catch |err| {
             if (err == error.ValidationQueueFull) return true;
-            // Do not silently declare reconciliation complete when the
-            // source observation cannot be validated.
+            // Work limits and transient failures cannot safely retire a
+            // pending invalidation. Preserve explicit incomplete status.
             self.recursive_search_failed = true;
             self.mutation_reconcile_cursor += 1;
             continue;
