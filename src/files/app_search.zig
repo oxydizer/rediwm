@@ -575,7 +575,7 @@ pub fn validateRecursiveResult(self: *App, path: []const u8) !void {
         .kind = .indexed,
     };
     try self.validation_obligations.reserve(self.allocator, obligation);
-    try engine.validatePathAtMutationRevision(
+    const attempt_id = try engine.admitValidationPathAtMutationRevision(
         self.search_session_id,
         item.path,
         expected,
@@ -587,7 +587,7 @@ pub fn validateRecursiveResult(self: *App, path: []const u8) !void {
         target_revision,
         self.mutation_reconcile_revision,
     );
-    _ = self.validation_obligations.markSubmitted(obligation);
+    _ = self.validation_obligations.markSubmittedAttempt(obligation, attempt_id);
 }
 
 /// Queue validation for a visible result or a traversed directory whose
@@ -609,7 +609,7 @@ pub fn validateRecursivePath(self: *App, path: []const u8) !void {
         .kind = .traversed_directory,
     };
     try self.validation_obligations.reserve(self.allocator, obligation);
-    try engine.validateDirectoryPathAtMutationRevision(self.search_session_id, path, self.mutation_reconcile_revision);
+    const attempt_id = try engine.admitDirectoryPathAtMutationRevision(self.search_session_id, path, self.mutation_reconcile_revision);
     _ = self.validation_obligations.markSubmitted(obligation);
 }
 
