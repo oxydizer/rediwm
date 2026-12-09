@@ -660,7 +660,7 @@ fn pollWindows(
     fds[validation_slot] = .{ .fd = search_engine.validationWakeFd(), .events = c.POLLIN, .revents = 0 };
     const thumbs_slot = service_slot + 5;
     fds[thumbs_slot] = .{ .fd = if (thumbs) |shared| shared.wakeFd() else -1, .events = c.POLLIN, .revents = 0 };
-    const result = c.poll(&fds, @intCast(service_slot + process_wakes), if (search_engine.hasPendingValidationRetirements()) 0 else timeout);
+    const result = c.poll(&fds, @intCast(service_slot + process_wakes), if (search_engine.hasRetainedValidationObservations()) 0 else timeout);
     if (result > 0 and (fds[0].revents & c.POLLIN != 0)) {
         if (display.readEvents() != .SUCCESS) return error.DisplayFailed;
     } else {
@@ -688,7 +688,7 @@ fn pollWindows(
             }
         }
     }
-    if (fds[validation_slot].revents & c.POLLIN != 0 or search_engine.hasPendingValidationRetirements()) {
+    if (fds[validation_slot].revents & c.POLLIN != 0 or search_engine.hasRetainedValidationObservations()) {
         _ = search_engine.drainValidationWake();
         _ = search_engine.drainValidationResults(
             search_engine_mod.validation_capacity,

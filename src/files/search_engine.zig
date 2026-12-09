@@ -7,6 +7,7 @@ const sessions = @import("search_sessions.zig");
 const scheduler_mod = @import("search_scheduler.zig");
 const worker = @import("search_worker.zig");
 const validation = @import("search_validation.zig");
+const observations_mod = @import("search_validation_observations.zig");
 const Allocator = std.mem.Allocator;
 const c_api = @import("c_gfx");
 
@@ -36,16 +37,49 @@ pub const max_session_validation_inflight = 8;
 pub const ResultCallback = *const fn (?*anyopaque, worker.Result) void;
 pub const ValidationCallback = *const fn (?*anyopaque, validation.Result) void;
 
-const ActiveValidation = struct {
-    attempt_id: u64,
-    mutation_revision: u64,
+/// Every admitted attempt is pending, worker-owned or a retained observation;
+/// the three never overlap and together never exceed this budget.
+pub const max_validation_attempts = validation_capacity + max_pending_validations;
+pub const ObservationStore = observations_mod.Store(max_validation_attempts);
+
+/// Everything an admission promises the worker will compare against.
+/// Deduplication must preserve all of it: identities compare field by field
+/// (ctime included even when birth time is valid), plus the target type and
+/// the explicit parent change time.
+pub const ValidationEvidence = struct {
     session_id: u64,
     generation: u64,
+    mutation_revision: u64,
     parent_revision: u64,
     target_revision: ?u64,
     expected: validation.Identity,
     expected_parent: validation.Identity,
-    path: []u8,
+    expected_is_directory: bool,
+    parent_ctime_sec: i64,
+    parent_ctime_nsec: i64,
+    path: []const u8,
+
+    pub fn matches(self: ValidationEvidence, other: ValidationEvidence) bool {
+        return self.session_id == other.session_id and
+            self.generation == other.generation and
+            self.mutation_revision == other.mutation_revision and
+            self.parent_revision == other.parent_revision and
+            self.target_revision == other.target_revision and
+            std.meta.eql(self.expected, other.expected) and
+            std.meta.eql(self.expected_parent, other.expected_parent) and
+            self.expected_is_directory == other.expected_is_directory and
+            self.parent_ctime_sec == other.parent_ctime_sec and
+            self.parent_ctime_nsec == other.parent_ctime_nsec and
+            std.mem.eql(u8, self.path, other.path);
+    }
+};
+
+/// Worker accounting only: a record exists while its attempt is pending or
+/// worker-owned, and is removed when the completion moves to the
+/// observation store. `evidence.path` is owned by the engine.
+const ActiveValidation = struct {
+    attempt_id: u64,
+    evidence: ValidationEvidence,
 };
 
 pub const Engine = struct {
@@ -57,9 +91,8 @@ pub const Engine = struct {
     pending_validations: std.ArrayListUnmanaged(validation.Task) = .empty,
     active_validations: std.ArrayListUnmanaged(ActiveValidation) = .empty,
     next_validation_attempt_id: u64 = 1,
-    retired_validations: [validation_capacity + max_pending_validations]validation.Result = undefined,
-    retired_validation_count: usize = 0,
-    prefer_retired_validation: bool = true,
+    /// Completed and retired-pending results, independently owned.
+    validation_observations: ObservationStore = .{},
     validation_inflight: usize = 0,
     validation_inflight_by_session: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     session_validation_work: std.AutoHashMapUnmanaged(u64, usize) = .empty,
@@ -113,13 +146,14 @@ pub const Engine = struct {
         }
         for (self.pending_continuations.items) |*task| task.deinit(self.allocator);
         self.pending_continuations.deinit(self.allocator);
-        // Every admitted attempt is pending, retired, or owned by the pool.
+        // Every active record is pending or owned by the pool; retained
+        // observations hold no active record.
         std.debug.assert(self.active_validations.items.len ==
-            self.pending_validations.items.len + self.retired_validation_count + self.validation_inflight);
+            self.pending_validations.items.len + self.validation_inflight);
         for (self.pending_validations.items) |*task| task.deinit(self.allocator);
         self.pending_validations.deinit(self.allocator);
-        for (self.retired_validations[0..self.retired_validation_count]) |*result| result.deinit();
-        for (self.active_validations.items) |active| self.allocator.free(active.path);
+        self.validation_observations.deinit();
+        for (self.active_validations.items) |active| self.allocator.free(active.evidence.path);
         self.active_validations.deinit(self.allocator);
 
         // Outstanding workers retain their own cancellation leases.
@@ -213,6 +247,7 @@ pub const Engine = struct {
 
         _ = self.session_paused_started_ns.fetchRemove(session_id);
         self.discardPendingValidations(session_id);
+        _ = self.validation_observations.retireBeforeGeneration(session_id, lease.generation);
         try self.scheduler.begin(lease);
         try self.session_scanned_entries.put(self.allocator, session_id, 0);
         try self.session_validation_work.put(self.allocator, session_id, 0);
@@ -250,6 +285,10 @@ pub const Engine = struct {
         self.sessions.cancel(session_id);
         self.scheduler.cancel(session_id);
         self.discardPendingValidations(session_id);
+        // Cancellation retires every observation of the session, including
+        // the pending attempts just retired above. Window-owned obligations
+        // are cancelled by the window itself; nothing here resolves them.
+        _ = self.validation_observations.retireSession(session_id);
 
         if (self.pending_directory) |*directory| {
             if (directory.session_id == session_id) {
@@ -415,22 +454,34 @@ pub const Engine = struct {
     ) !u64 {
         const lease = self.leases.get(session_id) orelse return error.UnknownSession;
         if (!self.sessions.accepts(lease)) return error.CancelledSession;
-        if (self.findActiveValidation(session_id, lease.generation, path, parent_revision, target_revision, expected, expected_parent, mutation_revision)) |active| return active.attempt_id;
+        const evidence: ValidationEvidence = .{
+            .session_id = session_id,
+            .generation = lease.generation,
+            .mutation_revision = mutation_revision,
+            .parent_revision = parent_revision,
+            .target_revision = target_revision,
+            .expected = expected,
+            .expected_parent = expected_parent,
+            .expected_is_directory = expected_is_directory,
+            .parent_ctime_sec = parent_ctime_sec,
+            .parent_ctime_nsec = parent_ctime_nsec,
+            .path = path,
+        };
+        if (self.findActiveValidation(evidence)) |active| return active.attempt_id;
         if (self.next_validation_attempt_id == 0) return error.ValidationAttemptIdExhausted;
         const work = self.session_validation_work.get(session_id) orelse return error.UnknownSession;
         if (work >= max_session_validations) return error.ValidationWorkLimit;
         const inflight = self.validation_inflight_by_session.get(session_id) orelse return error.UnknownSession;
-        var pending_for_session: usize = 0;
+        // Retained observations stay charged until consumed or retired, so a
+        // completion can always be retained and saturation refuses admission
+        // (the caller's obligation stays reserved) instead of losing work.
+        var outstanding_for_session = inflight + self.validation_observations.countForSession(session_id);
         for (self.pending_validations.items) |task| {
-            if (task.lease.id == session_id) pending_for_session += 1;
+            if (task.lease.id == session_id) outstanding_for_session += 1;
         }
-        for (self.retired_validations[0..self.retired_validation_count]) |result| {
-            if (result.lease.id == session_id) pending_for_session += 1;
-        }
-        if (inflight + pending_for_session >= max_session_validation_inflight)
+        if (outstanding_for_session >= max_session_validation_inflight)
             return error.ValidationQueueFull;
-        if (self.validation_inflight + self.pending_validations.items.len + self.retired_validation_count >=
-            validation_capacity + max_pending_validations)
+        if (self.validationAttemptsOutstanding() >= max_validation_attempts)
             return error.ValidationQueueFull;
 
         var task = try validation.Task.init(
@@ -450,16 +501,11 @@ pub const Engine = struct {
             task.deinit(self.allocator);
             return error.OutOfMemory;
         };
+        var active_evidence = evidence;
+        active_evidence.path = active_path;
         self.active_validations.append(self.allocator, .{
             .attempt_id = task.attempt_id,
-            .session_id = session_id,
-            .generation = lease.generation,
-            .mutation_revision = mutation_revision,
-            .parent_revision = parent_revision,
-            .target_revision = target_revision,
-            .expected = expected,
-            .expected_parent = expected_parent,
-            .path = active_path,
+            .evidence = active_evidence,
         }) catch {
             self.allocator.free(active_path);
             task.deinit(self.allocator);
@@ -562,54 +608,50 @@ pub const Engine = struct {
         );
     }
 
-    /// Collects validation outcomes and rejects work whose parent traversal
-    /// revision or session generation has since been superseded.
+    /// Moves every ready worker completion into the observation store.
+    /// Worker accounting (in-flight counts, active record) ends here; the
+    /// observation itself stays owned until it is consumed or retired.
+    /// Collection is not bounded by the delivery budget: the wake was already
+    /// consumed, so a completion left in the pool would have no notification.
+    pub fn collectValidationCompletions(self: *Engine) usize {
+        var collected: usize = 0;
+        while (collected < validation_capacity) {
+            const result = self.validation_pool.tryPopResult() orelse break;
+            self.validation_inflight -= 1;
+            if (self.validation_inflight_by_session.getPtr(result.lease.id)) |count| {
+                std.debug.assert(count.* > 0);
+                count.* -= 1;
+            }
+            self.removeActiveValidation(result.attempt_id);
+            self.retainValidationObservation(result);
+            collected += 1;
+        }
+        return collected;
+    }
+
+    /// Delivers at most `max_results` retained observations, transferring
+    /// ownership of each to `callback` exactly once, round-robin by session.
+    /// Delivery re-checks session, generation and traversal revisions, so an
+    /// observation that became stale while retained reaches the window as
+    /// cancelled or superseded. Delivery grants no publication authority.
     pub fn drainValidationResults(
         self: *Engine,
         max_results: usize,
         context: ?*anyopaque,
         callback: ValidationCallback,
     ) usize {
+        if (self.collectValidationCompletions() != 0) self.pumpValidations();
         const limit = @min(max_results, validation_capacity);
         var processed: usize = 0;
         while (processed < limit) {
-            const worker_result = if (self.prefer_retired_validation and self.retired_validation_count != 0) null else self.validation_pool.tryPopResult();
-            if (worker_result == null and self.retired_validation_count != 0) {
-                self.prefer_retired_validation = false;
-                const retired = self.retired_validations[0];
-                self.retired_validation_count -= 1;
-                std.mem.copyForwards(validation.Result, self.retired_validations[0..self.retired_validation_count], self.retired_validations[1..][0..self.retired_validation_count]);
-                self.removeActiveValidation(retired.attempt_id);
-                processed += 1;
-                callback(context, retired);
-                continue;
-            }
-            var result = worker_result orelse break;
-            self.prefer_retired_validation = true;
-            self.validation_inflight -= 1;
-            self.removeActiveValidation(result.attempt_id);
-            if (self.validation_inflight_by_session.getPtr(result.lease.id)) |count| {
-                std.debug.assert(count.* > 0);
-                count.* -= 1;
-            }
-            if (!self.sessions.accepts(result.lease) or
-                !self.scheduler.acceptsRevision(
-                    result.lease.id,
-                    result.lease.generation,
-                    result.parent_path,
-                    result.parent_revision,
-                ) or (result.target_revision != null and !self.scheduler.acceptsRevision(
-                    result.lease.id,
-                    result.lease.generation,
-                    result.path,
-                    result.target_revision.?,
-                )))
-            {
-                result.outcome = if (result.lease.isCancelled()) .cancelled else .superseded;
-            }
+            var result = self.validation_observations.takeFair() orelse break;
+            const stale = switch (result.outcome) {
+                .cancelled, .superseded => false,
+                else => !self.acceptsValidationEvidence(result),
+            };
+            if (stale) result.outcome = if (result.lease.isCancelled()) .cancelled else .superseded;
             processed += 1;
             callback(context, result);
-            self.pumpValidations();
         }
         self.pumpValidations();
         return processed;
@@ -623,15 +665,42 @@ pub const Engine = struct {
         return self.validation_pool.drainWake();
     }
 
-    pub fn hasPendingValidationRetirements(self: *const Engine) bool {
-        return self.retired_validation_count != 0;
+    /// True while retained observations await delivery; the event loop polls
+    /// without blocking until they are drained.
+    pub fn hasRetainedValidationObservations(self: *const Engine) bool {
+        return self.validation_observations.count != 0;
+    }
+
+    fn validationAttemptsOutstanding(self: *const Engine) usize {
+        return self.validation_inflight + self.pending_validations.items.len + self.validation_observations.count;
+    }
+
+    fn acceptsValidationEvidence(self: *Engine, result: validation.Result) bool {
+        return self.sessions.accepts(result.lease) and
+            self.scheduler.acceptsRevision(
+                result.lease.id,
+                result.lease.generation,
+                result.parent_path,
+                result.parent_revision,
+            ) and (result.target_revision == null or self.scheduler.acceptsRevision(
+            result.lease.id,
+            result.lease.generation,
+            result.path,
+            result.target_revision.?,
+        ));
+    }
+
+    /// Admission charged this attempt against `max_validation_attempts`, so a
+    /// slot exists. Failure is an accounting violation, not saturation.
+    fn retainValidationObservation(self: *Engine, result: validation.Result) void {
+        self.validation_observations.retain(result) catch
+            @panic("validation observation retained beyond its admitted budget");
     }
 
     fn retirePendingValidation(self: *Engine, index: usize, cancelled: bool) void {
         const task = self.pending_validations.orderedRemove(index);
-        std.debug.assert(self.retired_validation_count < self.retired_validations.len);
-        self.retired_validations[self.retired_validation_count] = validation.retirePending(task, if (cancelled) .cancelled else .superseded);
-        self.retired_validation_count += 1;
+        self.removeActiveValidation(task.attempt_id);
+        self.retainValidationObservation(validation.retirePending(task, if (cancelled) .cancelled else .superseded));
     }
 
     fn pumpValidations(self: *Engine) void {
@@ -670,36 +739,27 @@ pub const Engine = struct {
         if (self.validation_inflight_by_session.getPtr(session_id)) |count| count.* += 1;
     }
 
-    fn findActiveValidation(
-        self: *const Engine,
-        session_id: u64,
-        generation: u64,
-        path: []const u8,
-        parent_revision: u64,
-        target_revision: ?u64,
-        expected: validation.Identity,
-        expected_parent: validation.Identity,
-        mutation_revision: u64,
-    ) ?ActiveValidation {
+    fn findActiveValidation(self: *const Engine, evidence: ValidationEvidence) ?ActiveValidation {
         for (self.active_validations.items) |active| {
-            if (active.session_id == session_id and active.generation == generation and
-                active.mutation_revision == mutation_revision and active.parent_revision == parent_revision and
-                active.target_revision == target_revision and active.expected.eql(expected) and
-                active.expected_parent.eql(expected_parent) and std.mem.eql(u8, active.path, path))
-                return active;
+            if (active.evidence.matches(evidence)) return active;
         }
         return null;
     }
 
+    /// Callers are the two places an attempt leaves worker accounting
+    /// (completion collection, pending retirement) and admission rollback.
+    /// Each removes a record it knows exists, so a miss is an internal
+    /// accounting violation. Stale observations never reach this function:
+    /// they are judged at delivery, after their record is already gone.
     fn removeActiveValidation(self: *Engine, attempt_id: u64) void {
         std.debug.assert(attempt_id != 0);
         for (self.active_validations.items, 0..) |active, index| {
             if (active.attempt_id != attempt_id) continue;
-            self.allocator.free(active.path);
+            self.allocator.free(active.evidence.path);
             _ = self.active_validations.orderedRemove(index);
             return;
         }
-        @panic("validation completion has no matching active attempt");
+        @panic("validation accounting has no active record for this attempt");
     }
 
     fn discardPendingValidations(self: *Engine, session_id: u64) void {
@@ -1017,7 +1077,7 @@ pub const Engine = struct {
             self.pending_continuations.items.len == 0 and
             self.pool.isIdle() and
             self.validation_inflight == 0 and
-            self.retired_validation_count == 0 and
+            self.validation_observations.count == 0 and
             self.pending_validations.items.len == 0 and
             self.active_validations.items.len == 0 and
             self.validation_pool.isIdle();
@@ -1043,7 +1103,8 @@ pub const Engine = struct {
             !hasPendingContinuation(self, session_id) and
             (self.validation_inflight_by_session.get(session_id) orelse 0) == 0 and
             !hasPendingValidation(self, session_id) and
-            !hasActiveValidationForSession(self, session_id);
+            !hasActiveValidationForSession(self, session_id) and
+            !self.validation_observations.hasSession(session_id);
     }
 
     fn markSubmitted(self: *Engine, session_id: u64) void {
@@ -1068,7 +1129,7 @@ fn hasPendingContinuation(self: *const Engine, session_id: u64) bool {
 
 fn hasActiveValidationForSession(self: *const Engine, session_id: u64) bool {
     for (self.active_validations.items) |active| {
-        if (active.session_id == session_id) return true;
+        if (active.evidence.session_id == session_id) return true;
     }
     return false;
 }
@@ -1105,6 +1166,7 @@ fn collectRecoveryTestResult(raw: ?*anyopaque, result: worker.Result) void {
 }
 
 const ValidationTestContext = struct {
+    last_attempt: u64 = 0,
     results: usize = 0,
     superseded: usize = 0,
     cancelled: usize = 0,
@@ -1114,6 +1176,7 @@ const ValidationTestContext = struct {
 
 fn collectValidationTestResult(raw: ?*anyopaque, result: validation.Result) void {
     const context: *ValidationTestContext = @ptrCast(@alignCast(raw.?));
+    context.last_attempt = result.attempt_id;
     context.results += 1;
     switch (result.outcome) {
         .superseded => context.superseded += 1,
@@ -1808,12 +1871,15 @@ test "validation workers reject results after the parent traversal revision chan
     try std.testing.expectEqual(@as(usize, 2), engine.session_validation_work.get(session_id).?);
     // Exercise exact retirement independently of worker completion order.
     const original = engine.active_validations.items[0];
-    const active_path = try allocator.dupe(u8, original.path);
+    const active_path = try allocator.dupe(u8, original.evidence.path);
     var restored = original;
-    restored.path = active_path;
+    restored.evidence.path = active_path;
     engine.removeActiveValidation(original.attempt_id);
-    try std.testing.expect(!engine.hasActiveValidation(session_id, lease.generation, file_path, parent_revision, null, expected, parent, 0));
-    try std.testing.expect(engine.hasActiveValidation(session_id, lease.generation, file_path, parent_revision, null, expected, parent, 42));
+    var evidence = original.evidence;
+    evidence.path = file_path;
+    try std.testing.expect(engine.findActiveValidation(evidence) == null);
+    evidence.mutation_revision = 42;
+    try std.testing.expect(engine.findActiveValidation(evidence) != null);
     // Restore the record for the actual worker completion below.
     engine.active_validations.appendAssumeCapacity(restored);
     for (2..max_session_validation_inflight) |offset| {
@@ -2027,6 +2093,7 @@ test "validation attempt IDs deduplicate and never wrap" {
     try std.testing.expectEqual(@as(usize, 0), engine.active_validations.items.len);
 }
 
+
 test "late attempt retirement cannot remove newer identical evidence" {
     const allocator = std.testing.allocator;
     const root = try createTestTree(allocator);
@@ -2040,16 +2107,20 @@ test "late attempt retirement cannot remove newer identical evidence" {
     try queuePendingValidationForTest(&engine, session_id, 5);
     const old_id = engine.active_validations.items[0].attempt_id;
     engine.discardPendingValidations(session_id);
+    // Retirement ends worker accounting at once; the observation stays owned.
+    try std.testing.expectEqual(@as(usize, 0), engine.active_validations.items.len);
+    try std.testing.expect(engine.validation_observations.containsAttempt(old_id));
     try queuePendingValidationForTest(&engine, session_id, 5);
-    const new_id = engine.active_validations.items[1].attempt_id;
+    const new_id = engine.active_validations.items[0].attempt_id;
     try std.testing.expect(old_id != new_id);
     var outcomes: ValidationTestContext = .{};
     try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(1, @ptrCast(&outcomes), collectValidationTestResult));
-    try std.testing.expectEqual(@as(usize, 1), engine.active_validations.items.len);
-    try std.testing.expectEqual(new_id, engine.active_validations.items[0].attempt_id);
-    engine.discardPendingValidations(session_id);
-    _ = engine.drainValidationResults(1, @ptrCast(&outcomes), collectValidationTestResult);
+    try std.testing.expectEqual(old_id, outcomes.last_attempt);
+    try std.testing.expect(engine.validation_observations.containsAttempt(new_id));
+    try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(1, @ptrCast(&outcomes), collectValidationTestResult));
+    try std.testing.expectEqual(new_id, outcomes.last_attempt);
     try std.testing.expectEqual(@as(usize, 0), engine.active_validations.items.len);
+    try std.testing.expectEqual(@as(usize, 0), engine.validation_observations.count);
 }
 
 test "pending validation retirement retains evidence and drains within budget" {
@@ -2064,11 +2135,11 @@ test "pending validation retirement retains evidence and drains within budget" {
     try drainUntilIdle(&engine, &traversal);
     for (0..3) |revision| try queuePendingValidationForTest(&engine, session_id, revision);
     engine.discardPendingValidations(session_id);
-    try std.testing.expectEqual(@as(usize, 3), engine.retired_validation_count);
+    try std.testing.expectEqual(@as(usize, 3), engine.validation_observations.count);
     try std.testing.expect(!engine.sessionIsIdle(session_id));
     var context: ValidationTestContext = .{};
     try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(1, @ptrCast(&context), collectValidationTestResult));
-    try std.testing.expectEqual(@as(usize, 2), engine.retired_validation_count);
+    try std.testing.expectEqual(@as(usize, 2), engine.validation_observations.count);
     try std.testing.expectEqual(@as(usize, 1), context.cancelled);
     try std.testing.expectEqual(@as(usize, 2), engine.drainValidationResults(2, @ptrCast(&context), collectValidationTestResult));
     try std.testing.expectEqual(@as(usize, 3), context.cancelled);
@@ -2093,39 +2164,54 @@ fn queuePendingValidationForTest(engine: *Engine, session_id: u64, revision: u64
     engine.pending_validations.appendAssumeCapacity(task);
     engine.active_validations.appendAssumeCapacity(.{
         .attempt_id = task.attempt_id,
-        .session_id = session_id,
-        .generation = lease.generation,
-        .mutation_revision = revision,
-        .parent_revision = 1,
-        .target_revision = null,
-        .expected = identity,
-        .expected_parent = identity,
-        .path = path,
+        .evidence = .{
+            .session_id = session_id,
+            .generation = lease.generation,
+            .mutation_revision = revision,
+            .parent_revision = 1,
+            .target_revision = null,
+            .expected = identity,
+            .expected_parent = identity,
+            .expected_is_directory = false,
+            .parent_ctime_sec = 3,
+            .parent_ctime_nsec = 4,
+            .path = path,
+        },
     });
 }
 
-test "retirement capacity remains charged until delivery and shutdown releases remaining records" {
-    const allocator = std.testing.allocator;
-    const root = try createTestTree(allocator);
-    defer destroyTestTree(allocator, root);
-    var engine = try Engine.init(allocator);
-    defer engine.deinit();
+fn startedTestSession(engine: *Engine, root: []const u8) !u64 {
     const session_id = try engine.createSession();
     _ = try engine.start(session_id, root);
+    // Other sessions may hold retained observations, so wait for this one.
     var traversal: TestContext = .{};
-    try drainUntilIdle(&engine, &traversal);
-    for (0..max_session_validation_inflight) |revision| try queuePendingValidationForTest(&engine, session_id, revision);
-    engine.discardPendingValidations(session_id);
-    const identity: validation.Identity = .{ .device = 1, .inode = 2, .ctime_sec = 3, .ctime_nsec = 4 };
-    try std.testing.expectError(error.ValidationQueueFull, engine.validatePathAtMutationRevision(session_id, "/pending", identity, false, identity, 3, 4, 1, null, 100));
-    var context: ValidationTestContext = .{};
-    try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(1, @ptrCast(&context), collectValidationTestResult));
-    try std.testing.expectEqual(@as(usize, max_session_validation_inflight - 1), engine.retired_validation_count);
-    try queuePendingValidationForTest(&engine, session_id, 100);
-    // Leave both pending and retired ownership for process shutdown.
+    const started = monotonicNs();
+    while (!engine.sessionIsIdle(session_id)) {
+        _ = engine.drainResults(max_results_per_drain, @ptrCast(&traversal), collectTestResult);
+        try engine.pump();
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.SearchTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+    return session_id;
 }
 
-test "validation drain alternates ready worker results and pending retirements" {
+/// Collects without delivering (budget zero) until `expected` completions
+/// are retained or the deadline passes.
+fn collectUntilRetained(engine: *Engine, expected: usize) !void {
+    var ignored: ValidationTestContext = .{};
+    const started = monotonicNs();
+    while (engine.validation_observations.count < expected) {
+        _ = engine.drainValidationResults(0, @ptrCast(&ignored), collectValidationTestResult);
+        if (engine.validation_observations.count >= expected) break;
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.ValidationTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+    try std.testing.expectEqual(@as(usize, 0), ignored.results);
+}
+
+test "observation budget stays charged until delivery and shutdown releases every owner" {
     const allocator = std.testing.allocator;
     const root = try createTestTree(allocator);
     defer destroyTestTree(allocator, root);
@@ -2133,25 +2219,229 @@ test "validation drain alternates ready worker results and pending retirements" 
     defer allocator.free(nested);
     var engine = try Engine.init(allocator);
     defer engine.deinit();
-    const session_id = try engine.createSession();
-    _ = try engine.start(session_id, root);
-    var traversal: TestContext = .{};
-    try drainUntilIdle(&engine, &traversal);
-    try engine.validateDirectoryPath(session_id, nested);
+    const session_id = try startedTestSession(&engine, root);
+    for (0..max_session_validation_inflight) |revision| try queuePendingValidationForTest(&engine, session_id, revision);
+    engine.discardPendingValidations(session_id);
+    const identity: validation.Identity = .{ .device = 1, .inode = 2, .ctime_sec = 3, .ctime_nsec = 4 };
+    try std.testing.expectError(error.ValidationQueueFull, engine.validatePathAtMutationRevision(session_id, "/pending", identity, false, identity, 3, 4, 1, null, 100));
+    var context: ValidationTestContext = .{};
+    try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(1, @ptrCast(&context), collectValidationTestResult));
+    try std.testing.expectEqual(@as(usize, max_session_validation_inflight - 1), engine.validation_observations.count);
+    try queuePendingValidationForTest(&engine, session_id, 100);
+    // A second session leaves a worker-owned attempt for shutdown as well.
+    const other_id = try startedTestSession(&engine, root);
+    try engine.validateDirectoryPath(other_id, nested);
+    // Leave pending, worker-owned and retained ownership for engine.deinit;
+    // the testing allocator reports any leaked active-record path.
+}
+
+test "worker completion remains an independently owned observation after accounting ends" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    const nested = try std.fmt.allocPrintSentinel(allocator, "{s}/nested", .{root}, 0);
+    defer allocator.free(nested);
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try startedTestSession(&engine, root);
+    const attempt_id = try engine.admitDirectoryPathAtMutationRevision(session_id, nested, 0);
+
+    try collectUntilRetained(&engine, 1);
+    try std.testing.expectEqual(@as(usize, 0), engine.validation_inflight);
+    try std.testing.expectEqual(@as(usize, 0), engine.validation_inflight_by_session.get(session_id).?);
+    try std.testing.expectEqual(@as(usize, 0), engine.active_validations.items.len);
+    try std.testing.expect(engine.validation_observations.containsAttempt(attempt_id));
+    try std.testing.expect(engine.hasRetainedValidationObservations());
+    try std.testing.expect(!engine.sessionIsIdle(session_id));
+    try std.testing.expect(!engine.isIdle());
+
+    var context: ValidationTestContext = .{};
+    try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(validation_capacity, @ptrCast(&context), collectValidationTestResult));
+    try std.testing.expectEqual(attempt_id, context.last_attempt);
+    try std.testing.expectEqual(@as(usize, 1), context.present);
+    try std.testing.expectEqual(@as(usize, 0), engine.drainValidationResults(validation_capacity, @ptrCast(&context), collectValidationTestResult));
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expect(engine.sessionIsIdle(session_id));
+}
+
+test "bounded delivery collects every ready completion so a consumed wake cannot strand one" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    const nested = try std.fmt.allocPrintSentinel(allocator, "{s}/nested", .{root}, 0);
+    defer allocator.free(nested);
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try startedTestSession(&engine, root);
+    _ = try engine.admitDirectoryPathAtMutationRevision(session_id, nested, 1);
+    _ = try engine.admitDirectoryPathAtMutationRevision(session_id, nested, 2);
+    var woken: u64 = 0;
     const started = monotonicNs();
-    while (true) {
-        if (engine.validation_pool.drainWake() != 0) break;
+    while (woken < 2) {
+        woken += engine.drainValidationWake();
+        if (woken >= 2) break;
         if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.ValidationTimedOut;
         var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
         _ = c_api.nanosleep(&delay, null);
     }
-    for (0..3) |revision| try queuePendingValidationForTest(&engine, session_id, revision);
-    engine.discardPendingValidations(session_id);
+    // Both wakes are consumed. A one-result budget must still take both
+    // completions out of the pool, leaving the remainder visibly retained.
     var context: ValidationTestContext = .{};
     try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(1, @ptrCast(&context), collectValidationTestResult));
-    try std.testing.expectEqual(@as(usize, 1), context.cancelled);
-    try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(1, @ptrCast(&context), collectValidationTestResult));
     try std.testing.expectEqual(@as(usize, 0), engine.validation_inflight);
-    try std.testing.expectEqual(@as(usize, 2), engine.retired_validation_count);
-    // Shutdown also owns the undelivered retirements.
+    try std.testing.expectEqual(@as(usize, 1), engine.validation_observations.count);
+    try std.testing.expect(engine.hasRetainedValidationObservations());
+    try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(1, @ptrCast(&context), collectValidationTestResult));
+    try std.testing.expect(!engine.hasRetainedValidationObservations());
+}
+
+test "generation replacement retires old observations without touching the new generation" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try startedTestSession(&engine, root);
+    for (0..3) |revision| try queuePendingValidationForTest(&engine, session_id, revision);
+    engine.discardPendingValidations(session_id);
+    try std.testing.expectEqual(@as(usize, 3), engine.validation_observations.count);
+
+    const generation = try engine.start(session_id, root);
+    try std.testing.expectEqual(@as(usize, 0), engine.validation_observations.count);
+    var traversal: TestContext = .{};
+    try drainUntilIdle(&engine, &traversal);
+    try queuePendingValidationForTest(&engine, session_id, 0);
+    const current_id = engine.active_validations.items[0].attempt_id;
+    engine.discardPendingValidations(session_id);
+    // Replacing again at the same generation boundary keeps current work.
+    try std.testing.expectEqual(@as(usize, 0), engine.validation_observations.retireBeforeGeneration(session_id, generation));
+    var context: ValidationTestContext = .{};
+    try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(1, @ptrCast(&context), collectValidationTestResult));
+    try std.testing.expectEqual(current_id, context.last_attempt);
+}
+
+test "session cancellation retires all of its observations and no other session's" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const cancelled_id = try startedTestSession(&engine, root);
+    const surviving_id = try startedTestSession(&engine, root);
+    for (0..4) |revision| try queuePendingValidationForTest(&engine, cancelled_id, revision);
+    engine.discardPendingValidations(cancelled_id);
+    try queuePendingValidationForTest(&engine, surviving_id, 0);
+    const surviving_attempt = engine.active_validations.items[0].attempt_id;
+    engine.discardPendingValidations(surviving_id);
+    // A pending attempt of the cancelled session also retires, not leaks.
+    try queuePendingValidationForTest(&engine, cancelled_id, 9);
+
+    engine.cancel(cancelled_id);
+    try std.testing.expect(!engine.validation_observations.hasSession(cancelled_id));
+    try std.testing.expectEqual(@as(usize, 1), engine.validation_observations.count);
+    try std.testing.expectEqual(@as(usize, 0), engine.active_validations.items.len);
+    var context: ValidationTestContext = .{};
+    try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(validation_capacity, @ptrCast(&context), collectValidationTestResult));
+    try std.testing.expectEqual(surviving_attempt, context.last_attempt);
+}
+
+test "global observation saturation refuses admission, keeps obligations and delivers fairly" {
+    const obligations_mod = @import("search_validation_obligations.zig");
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_count = max_validation_attempts / max_session_validation_inflight;
+    var ids: [session_count]u64 = undefined;
+    for (&ids) |*id| {
+        id.* = try startedTestSession(&engine, root);
+        for (0..max_session_validation_inflight) |revision| try queuePendingValidationForTest(&engine, id.*, revision);
+        engine.discardPendingValidations(id.*);
+    }
+    try std.testing.expect(engine.validation_observations.isFull());
+
+    // A fresh session is under its own limit, so only the global budget refuses.
+    const late_id = try startedTestSession(&engine, root);
+    var obligations: obligations_mod.Store = .{};
+    defer obligations.deinit(allocator);
+    const key: obligations_mod.Key = .{
+        .session_id = late_id, .generation = engine.leases.get(late_id).?.generation,
+        .mutation_revision = 1, .parent_revision = 1, .path = "/pending", .kind = .indexed,
+    };
+    try obligations.reserve(allocator, key);
+    const identity: validation.Identity = .{ .device = 1, .inode = 2, .ctime_sec = 3, .ctime_nsec = 4 };
+    try std.testing.expectError(error.ValidationQueueFull, engine.validatePathAtMutationRevision(late_id, "/pending", identity, false, identity, 3, 4, 1, null, 1));
+    try std.testing.expect(obligations.nextReserved(late_id, key.generation) != null);
+
+    // One delivery round gives every saturated session exactly one turn.
+    var served: [session_count]usize = @splat(0);
+    const Collector = struct {
+        ids: []const u64,
+        served: []usize,
+        fn collect(raw: ?*anyopaque, result: validation.Result) void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            for (self.ids, 0..) |id, index| {
+                if (id == result.lease.id) self.served[index] += 1;
+            }
+            var owned = result;
+            owned.deinit();
+        }
+    };
+    var collector: Collector = .{ .ids = &ids, .served = &served };
+    try std.testing.expectEqual(session_count, engine.drainValidationResults(session_count, @ptrCast(&collector), Collector.collect));
+    for (served) |count| try std.testing.expectEqual(@as(usize, 1), count);
+    try std.testing.expect(!engine.validation_observations.isFull());
+    // Freed budget admits the retained obligation's work (here retired at once
+    // because the fixture path is untraversed); the obligation is still owned.
+    try queuePendingValidationForTest(&engine, late_id, 1);
+    try std.testing.expectEqual(@as(usize, 1), obligations.count);
+}
+
+test "admission deduplicates only on complete evidence" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try startedTestSession(&engine, root);
+    const lease = engine.leases.get(session_id).?;
+    const root_identity = lease.rootIdentity() orelse return error.RootIdentityUnavailable;
+    const root_time = lease.rootChangeTime() orelse [2]i64{ 0, 0 };
+    const parent: validation.Identity = .{
+        .device = root_identity.device, .inode = root_identity.inode,
+        .ctime_sec = root_time[0], .ctime_nsec = root_time[1],
+        .birthtime_sec = 7, .birthtime_nsec = 8, .birthtime_valid = true,
+    };
+    const parent_revision = engine.scheduler.revisionForPath(lease, root) orelse return error.UnknownParentDirectory;
+    const path = try std.fmt.allocPrint(allocator, "{s}/unseen", .{root});
+    defer allocator.free(path);
+    // Birth time is valid, so Identity.eql ignores ctime; dedup must not.
+    const identity: validation.Identity = .{
+        .device = 1, .inode = 2, .ctime_sec = 3, .ctime_nsec = 4,
+        .birthtime_sec = 5, .birthtime_nsec = 6, .birthtime_valid = true,
+    };
+    var changed_ctime = identity;
+    changed_ctime.ctime_sec += 1;
+    try std.testing.expect(identity.eql(changed_ctime));
+
+    const base = try engine.admitValidationPathAtMutationRevision(session_id, path, identity, false, parent, parent.ctime_sec, parent.ctime_nsec, parent_revision, null, 1);
+    try std.testing.expectEqual(base, try engine.admitValidationPathAtMutationRevision(session_id, path, identity, false, parent, parent.ctime_sec, parent.ctime_nsec, parent_revision, null, 1));
+    const by_ctime = try engine.admitValidationPathAtMutationRevision(session_id, path, changed_ctime, false, parent, parent.ctime_sec, parent.ctime_nsec, parent_revision, null, 1);
+    const by_type = try engine.admitValidationPathAtMutationRevision(session_id, path, identity, true, parent, parent.ctime_sec, parent.ctime_nsec, parent_revision, null, 1);
+    const by_parent_time = try engine.admitValidationPathAtMutationRevision(session_id, path, identity, false, parent, parent.ctime_sec, parent.ctime_nsec + 1, parent_revision, null, 1);
+    const attempts = [_]u64{ base, by_ctime, by_type, by_parent_time };
+    for (attempts, 0..) |attempt, i| {
+        for (attempts[i + 1 ..]) |other| try std.testing.expect(attempt != other);
+    }
+    var context: ValidationTestContext = .{};
+    const started = monotonicNs();
+    while (context.results < attempts.len) {
+        _ = engine.drainValidationResults(validation_capacity, @ptrCast(&context), collectValidationTestResult);
+        if (context.results >= attempts.len) break;
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.ValidationTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+    try std.testing.expectEqual(@as(usize, 0), engine.active_validations.items.len);
 }
