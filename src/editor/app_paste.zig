@@ -74,8 +74,9 @@ test "delayed query delivery survives unchanged state and is consumed once" {
     const std = @import("std");
     var app: App = undefined;
     var tab: @import("app.zig").Tab = .{ .id = 1 };
-    var tabs = [_]*@import("app.zig").Tab{&tab};
-    app.tabs = .{ .items = &tabs, .capacity = tabs.len };
+    app.tabs = .empty;
+    defer app.tabs.deinit(std.testing.allocator);
+    try app.tabs.append(std.testing.allocator, &tab);
     app.selected = 0;
     app.close_tab = null;
     app.menu_open = false;
