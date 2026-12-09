@@ -119,6 +119,7 @@ pub const Popup = struct {
     layout_dirty: bool = true,
     settings_pending: bool = false,
     pointer_down: bool = false,
+    opening_presented: bool = false,
     theme_rebuild_pending: bool = false,
     projector: laser_scene.Projector = .{},
 
@@ -180,8 +181,7 @@ pub const Popup = struct {
     }
 
     fn inputReady(self: *const Popup) bool {
-        const now = anim.nowMs();
-        return if (self.projector.on()) self.projector.settled(now) else self.slide.settled(now);
+        return self.opening_presented;
     }
 
     fn inputActive(self: *Popup) bool {
@@ -345,6 +345,7 @@ pub const Popup = struct {
             );
             moving = !self.slide.settled(now_ms);
         }
+        self.opening_presented = !moving;
         return !anim.clockOverridden() and
             (moving or feedback.pending());
     }
@@ -776,6 +777,29 @@ test "media tree follows player count and token selection" {
     try std.testing.expectEqual(full_count - 1, tree.root.children.len);
     try std.testing.expect(popup.dispatcher.focused == null);
     try std.testing.expect(tree.footer[0].parent == tree.part(.footer_rule));
+}
+
+test "popup input waits for presented opening and tracks active gestures" {
+    const popup = try std.testing.allocator.create(Popup);
+    defer std.testing.allocator.destroy(popup);
+    popup.* = .{ .output = undefined, .buffer_node = undefined, .placement = undefined };
+    try std.testing.expect(!popup.inputReady());
+    popup.opening_presented = true;
+    try std.testing.expect(popup.inputReady());
+    try std.testing.expect(!popup.inputActive());
+    popup.pointer_down = true;
+    try std.testing.expect(popup.inputActive());
+    popup.pointer_down = false;
+    var children = [_]Widget{.{ .kind = .{ .select = .{
+        .labels = &.{"First", "Second"},
+        .selected = 0,
+        .open = true,
+    } } }};
+    popup.tree.root.children = &children;
+    popup.tree.root.linkParents();
+    try std.testing.expect(popup.inputActive());
+    children[0].kind.select.open = false;
+    try std.testing.expect(!popup.inputActive());
 }
 
 const output_id = 0;
