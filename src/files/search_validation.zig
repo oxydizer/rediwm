@@ -79,6 +79,7 @@ pub const Task = struct {
     parent_revision: u64,
     target_revision: ?u64,
     mutation_revision: u64 = 0,
+    attempt_id: u64 = 0,
 
     pub fn init(
         lease: sessions.SessionLease,
@@ -133,6 +134,7 @@ pub fn retirePending(task: Task, outcome: enum { cancelled, superseded }) Result
         .parent_revision = task.parent_revision,
         .target_revision = task.target_revision,
         .mutation_revision = task.mutation_revision,
+        .attempt_id = task.attempt_id,
         .expected = task.expected,
         .expected_parent = task.expected_parent,
         .expected_is_directory = task.expected_is_directory,
@@ -150,6 +152,7 @@ pub const Result = struct {
     parent_revision: u64,
     target_revision: ?u64,
     mutation_revision: u64 = 0,
+    attempt_id: u64 = 0,
     expected: Identity,
     expected_parent: Identity,
     expected_is_directory: bool,
@@ -308,6 +311,7 @@ fn validate(input: Task) Result {
         .parent_revision = task.parent_revision,
         .target_revision = task.target_revision,
         .mutation_revision = task.mutation_revision,
+        .attempt_id = task.attempt_id,
         .expected = task.expected,
         .expected_parent = task.expected_parent,
         .expected_is_directory = task.expected_is_directory,
