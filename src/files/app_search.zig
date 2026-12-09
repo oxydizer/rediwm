@@ -2619,11 +2619,13 @@ test "mutation reconciliation retains an independent revision for each window" {
     appended.recursive_generation = 8;
     appended.mutation_reconcile_cursor = 4;
     appended.recursive_result_bytes = 0;
+    appended.recursive_result_reserved_slots = 0;
     appended.recursive_results = .empty;
     appended.recursive_result_index = .empty;
     appended.allocator = std.testing.allocator;
+    var entry_name = "needle.txt".*;
     const new_entry: @import("io_discovery.zig").SearchEntry = .{
-        .name = "needle.txt",
+        .name = &entry_name,
         .kind = .other,
         .metadata = .{ .device_id = 1, .inode_id = 7 },
     };
