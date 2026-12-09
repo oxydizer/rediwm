@@ -16,7 +16,18 @@ const Slot = struct {
     borrowed: bool = false,
     admitted: bool = false,
 };
+pub const Disposition = enum { not_admitted, no_effect, known_effect, partial_effect, unknown_effect };
+pub const RecoveryKey = struct { epoch: u64, slot: usize, generation: u64 };
+const Recovery = struct {
+    generation: u64 = 0,
+    state: enum { free, reserved, unresolved } = .free,
+    ticket: ?Registry.Borrow = null,
+    dependencies: [2]Key = undefined,
+    disposition: Disposition = .not_admitted,
+};
 pub const Registry = struct {
+    recovery: [2]Recovery = @splat(.{}),
+    recovery_used: usize = 0,
     epoch: u64,
     slots: [4]Slot = @splat(.{}),
     serial: u64 = 0,
@@ -136,13 +147,58 @@ pub const Registry = struct {
     pub fn admit(self: *Registry, ticket: Borrow) !void {
         const slot = try self.lookupBorrow(ticket);
         if (self.stopped or slot.state != .job or slot.admitted) return error.Invalid;
-        slot.admitted = true;
+        var dependencies: [2]Key = undefined;
+        var count: usize = 0;
+        for (self.slots, 0..) |candidate, i| {
+            if (candidate.state != .job or candidate.owner == null or !sameOwner(candidate.owner.?, slot.owner.?)) continue;
+            dependencies[@intFromEnum(candidate.role)] = .{ .epoch = self.epoch, .slot = i, .generation = candidate.generation };
+            count += 1;
+        }
+        if (count != 2) return error.Invalid;
+        for (&self.recovery) |*record| {
+            if (record.state != .free or record.generation == std.math.maxInt(u64)) continue;
+            record.* = .{ .generation = record.generation + 1, .state = .reserved, .ticket = ticket, .dependencies = dependencies };
+            self.recovery_used += 1;
+            slot.admitted = true;
+            return;
+        }
+        return error.Capacity;
     }
 
-    pub fn returnBorrow(self: *Registry, ticket: Borrow) !void {
+    fn clearRecovery(self: *Registry, record: *Recovery) void {
+        record.* = .{ .generation = record.generation };
+        self.recovery_used -= 1;
+    }
+
+    pub fn resolveRecovery(self: *Registry, key: RecoveryKey, ticket: Borrow, evidence: enum { confirmed_no_effect, confirmed_effect_reconciled }) !void {
+        _ = evidence; // Synthetic qualified evidence; no native authority.
+        if (key.epoch != self.epoch or key.slot >= self.recovery.len) return error.Stale;
+        const record = &self.recovery[key.slot];
+        if (record.state != .unresolved or record.generation != key.generation or !std.meta.eql(record.ticket.?, ticket)) return error.Stale;
+        self.clearRecovery(record);
+    }
+
+    pub fn returnBorrow(self: *Registry, ticket: Borrow, disposition: Disposition) !?RecoveryKey {
         const slot = try self.lookupBorrow(ticket);
+        if (slot.admitted == (disposition == .not_admitted)) return error.Invalid;
+        var result: ?RecoveryKey = null;
+        if (slot.admitted) {
+            for (&self.recovery, 0..) |*record, i| {
+                if (record.state != .reserved or !std.meta.eql(record.ticket.?, ticket)) continue;
+                if (disposition == .no_effect) {
+                    self.clearRecovery(record);
+                } else {
+                    // Retain known effects too until explicit reconciliation.
+                    record.state = .unresolved;
+                    record.disposition = disposition;
+                    result = .{ .epoch = self.epoch, .slot = i, .generation = record.generation };
+                }
+                break;
+            } else return error.Invalid;
+        }
         slot.borrowed = false;
         slot.admitted = false;
+        return result;
     }
 
     pub fn retire(self: *Registry, key: Key) !void {
@@ -158,6 +214,12 @@ pub const Registry = struct {
     pub fn release(self: *Registry, key: Key) !void {
         const slot = try self.lookup(key);
         if (slot.state != .retiring or slot.borrowed) return error.Invalid;
+        for (self.recovery) |record| {
+            if (record.state == .free) continue;
+            for (record.dependencies) |dependency| {
+                if (std.meta.eql(dependency, key)) return error.Invalid;
+            }
+        }
         self.freeSlot(slot);
     }
 };
@@ -189,13 +251,14 @@ test "retirement waits for exact return" {
     try r.retire(keys[0]);
     try std.testing.expectError(error.Invalid, r.release(keys[0]));
     try r.retire(keys[1]);
+    try std.testing.expectError(error.Invalid, r.release(keys[1]));
+    _ = try r.returnBorrow(ticket, .no_effect);
     try r.release(keys[1]);
-    try r.returnBorrow(ticket);
-    try std.testing.expectError(error.Stale, r.returnBorrow(ticket));
+    try std.testing.expectError(error.Stale, r.returnBorrow(ticket, .no_effect));
     try r.release(keys[0]);
     const next = try r.reserve();
     try std.testing.expect(next[0].generation != keys[0].generation);
-    try std.testing.expectError(error.Stale, r.returnBorrow(ticket));
+    try std.testing.expectError(error.Stale, r.returnBorrow(ticket, .no_effect));
 }
 
 test "partial acquisition and generation exhaustion" {
@@ -222,6 +285,24 @@ fn checkConservation(r: *const Registry) !void {
             try std.testing.expect(!slot.admitted or slot.borrowed);
         }
     }
+    var recovery_count: usize = 0;
+    for (r.recovery) |record| {
+        if (record.state == .free) continue;
+        recovery_count += 1;
+        try std.testing.expect(record.ticket != null);
+        for (record.dependencies, 0..) |key, role| {
+            try std.testing.expect(key.epoch == r.epoch and key.slot < r.slots.len);
+            const slot = r.slots[key.slot];
+            try std.testing.expect(slot.state != .free and slot.generation == key.generation);
+            try std.testing.expectEqual(role, @as(usize, @intFromEnum(slot.role)));
+        }
+        if (record.state == .reserved) {
+            const ticket = record.ticket.?;
+            const slot = r.slots[ticket.lease.slot];
+            try std.testing.expect(slot.borrowed and slot.admitted and slot.borrow_generation == ticket.generation);
+        }
+    }
+    try std.testing.expectEqual(recovery_count, r.recovery_used);
     try std.testing.expectEqual(count, r.used.leases);
     try std.testing.expectEqual(count, r.used.returns);
     try std.testing.expectEqual(count, r.used.evidence);
@@ -250,12 +331,12 @@ test "concurrent owners retain independent retirement at saturation" {
     try std.testing.expectError(error.Invalid, r.release(a[0]));
     const other = try r.borrow(b[0]);
     try r.admit(other);
-    try r.returnBorrow(other);
+    _ = try r.returnBorrow(other, .no_effect);
     try r.retireOwner(try r.ownerOf(b[0]));
     try r.release(b[0]);
     try r.release(b[1]);
     try checkConservation(&r);
-    try r.returnBorrow(ticket);
+    _ = try r.returnBorrow(ticket, .no_effect);
     try r.release(a[0]);
     try r.release(a[1]);
     try checkConservation(&r);
@@ -273,4 +354,45 @@ test "each budget refusal leaves reservation unchanged" {
         try std.testing.expectEqual(@as(u64, 0), r.serial);
         try checkConservation(&r);
     }
+}
+
+test "unknown effects retain both leases and independent recovery obligations" {
+    var r: Registry = .{ .epoch = 9 };
+    const a = try r.reserve();
+    const b = try r.reserve();
+    for ([_][2]Key{ a, b }) |keys| {
+        try r.acquire(keys[0], .source, 10);
+        try r.acquire(keys[1], .destination, 11);
+        try r.seal(keys);
+        try r.publish(keys);
+    }
+    const first = try r.borrow(a[0]);
+    try r.admit(first);
+    try std.testing.expectError(error.Invalid, r.returnBorrow(first, .not_admitted));
+    const second = try r.borrow(a[1]);
+    try r.admit(second);
+    const other = try r.borrow(b[0]);
+    try std.testing.expectError(error.Capacity, r.admit(other));
+    try checkConservation(&r);
+    try r.retireOwner(try r.ownerOf(a[0]));
+    const x = (try r.returnBorrow(first, .unknown_effect)).?;
+    const y = (try r.returnBorrow(second, .partial_effect)).?;
+    try std.testing.expectError(error.Stale, r.returnBorrow(first, .unknown_effect));
+    try std.testing.expectError(error.Invalid, r.release(a[0]));
+    try std.testing.expectError(error.Invalid, r.release(a[1]));
+    try std.testing.expectError(error.Stale, r.resolveRecovery(x, second, .confirmed_effect_reconciled));
+    try r.resolveRecovery(x, first, .confirmed_effect_reconciled);
+    try std.testing.expectError(error.Stale, r.resolveRecovery(x, first, .confirmed_effect_reconciled));
+    try std.testing.expectError(error.Invalid, r.release(a[0]));
+    try r.admit(other);
+    _ = try r.returnBorrow(other, .no_effect);
+    try r.retireOwner(try r.ownerOf(b[0]));
+    try r.release(b[0]);
+    try r.release(b[1]);
+    try checkConservation(&r);
+    try r.resolveRecovery(y, second, .confirmed_effect_reconciled);
+    try r.release(a[0]);
+    try r.release(a[1]);
+    try checkConservation(&r);
+    try std.testing.expectEqual(@as(usize, 0), r.recovery_used);
 }
