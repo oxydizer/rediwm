@@ -1956,6 +1956,107 @@ test "directory validation rejects results after the target directory revision c
     try std.testing.expect(engine.sessionIsIdle(session_id));
 }
 
+test "validation attempt IDs deduplicate and never wrap" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+    var traversal: TestContext = .{};
+    try drainUntilIdle(&engine, &traversal);
+
+    const lease = engine.leases.get(session_id).?;
+    const identity: validation.Identity = .{ .device = 1, .inode = 2, .ctime_sec = 3, .ctime_nsec = 4 };
+    // Use a non-directory path with the root as parent. A valid admission
+    // remains owned until its worker result or pending retirement is delivered.
+    const root_identity = lease.rootIdentity() orelse return error.RootIdentityUnavailable;
+    const root_time = lease.rootChangeTime() orelse [2]i64{ 0, 0 };
+    const expected_parent: validation.Identity = .{
+        .device = root_identity.device, .inode = root_identity.inode,
+        .ctime_sec = root_time[0], .ctime_nsec = root_time[1],
+        .birthtime_sec = root_identity.birthtime_sec,
+        .birthtime_nsec = root_identity.birthtime_nsec,
+        .birthtime_valid = root_identity.birthtime_valid,
+    };
+    const parent_revision = engine.scheduler.revisionForPath(lease, root) orelse return error.UnknownParentDirectory;
+    const path = try std.fmt.allocPrint(allocator, "{s}/unseen", .{root});
+    defer allocator.free(path);
+    const first = try engine.admitValidationPathAtMutationRevision(
+        session_id, path, identity, false, expected_parent,
+        expected_parent.ctime_sec, expected_parent.ctime_nsec,
+        parent_revision, null, 11,
+    );
+    try std.testing.expectEqual(@as(u64, 1), first);
+    try std.testing.expectEqual(first, try engine.admitValidationPathAtMutationRevision(
+        session_id, path, identity, false, expected_parent,
+        expected_parent.ctime_sec, expected_parent.ctime_nsec,
+        parent_revision, null, 11,
+    ));
+    const second = try engine.admitValidationPathAtMutationRevision(
+        session_id, path, identity, false, expected_parent,
+        expected_parent.ctime_sec, expected_parent.ctime_nsec,
+        parent_revision, null, 12,
+    );
+    try std.testing.expect(second > first);
+    try std.testing.expectEqual(@as(usize, 2), engine.active_validations.items.len);
+
+    engine.next_validation_attempt_id = std.math.maxInt(u64);
+    const last = try engine.admitValidationPathAtMutationRevision(
+        session_id, path, identity, false, expected_parent,
+        expected_parent.ctime_sec, expected_parent.ctime_nsec,
+        parent_revision, null, 13,
+    );
+    try std.testing.expectEqual(std.math.maxInt(u64), last);
+    try std.testing.expectEqual(@as(u64, 0), engine.next_validation_attempt_id);
+    try std.testing.expectEqual(last, try engine.admitValidationPathAtMutationRevision(
+        session_id, path, identity, false, expected_parent,
+        expected_parent.ctime_sec, expected_parent.ctime_nsec,
+        parent_revision, null, 13,
+    ));
+    try std.testing.expectError(error.ValidationAttemptIdExhausted,
+        engine.admitValidationPathAtMutationRevision(
+            session_id, path, identity, false, expected_parent,
+            expected_parent.ctime_sec, expected_parent.ctime_nsec,
+            parent_revision, null, 14,
+        ));
+    var outcomes: ValidationTestContext = .{};
+    const started = monotonicNs();
+    while (outcomes.results != 3) {
+        _ = engine.drainValidationResults(validation_capacity, @ptrCast(&outcomes), collectValidationTestResult);
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.ValidationTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+    try std.testing.expectEqual(@as(usize, 0), engine.active_validations.items.len);
+}
+
+test "late attempt retirement cannot remove newer identical evidence" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+    var traversal: TestContext = .{};
+    try drainUntilIdle(&engine, &traversal);
+    try queuePendingValidationForTest(&engine, session_id, 5);
+    const old_id = engine.active_validations.items[0].attempt_id;
+    engine.discardPendingValidations(session_id);
+    try queuePendingValidationForTest(&engine, session_id, 5);
+    const new_id = engine.active_validations.items[1].attempt_id;
+    try std.testing.expect(old_id != new_id);
+    var outcomes: ValidationTestContext = .{};
+    try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(1, @ptrCast(&outcomes), collectValidationTestResult));
+    try std.testing.expectEqual(@as(usize, 1), engine.active_validations.items.len);
+    try std.testing.expectEqual(new_id, engine.active_validations.items[0].attempt_id);
+    engine.discardPendingValidations(session_id);
+    _ = engine.drainValidationResults(1, @ptrCast(&outcomes), collectValidationTestResult);
+    try std.testing.expectEqual(@as(usize, 0), engine.active_validations.items.len);
+}
+
 test "pending validation retirement retains evidence and drains within budget" {
     const allocator = std.testing.allocator;
     const root = try createTestTree(allocator);
