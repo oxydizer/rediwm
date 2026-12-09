@@ -743,12 +743,24 @@ pub const Popup = struct {
             checkbox.paint(renderer, check_box, i18n.tr("Auto-join this network"), .{ .checked = self.autojoin, .focused = self.focus == .autojoin, .disabled = !self.canUse() });
             y += 32;
         }
-        const join_box: Rect = .{ .x = 202, .y = y, .w = 96, .h = 34 };
-        const hover_join = self.addHit(join_box, .join, 0);
-        button.paint(renderer, join_box, .{ .variant = .primary, .label = i18n.tr("Join") }, .{ .focused = self.focus == .join, .pointer = if (!self.canUse()) .disabled else if (hover_join) .hover else .idle });
-        const cancel_box: Rect = .{ .x = 306, .y = y, .w = 86, .h = 34 };
-        const hover_cancel = self.addHit(cancel_box, .cancel, 0);
-        button.paint(renderer, cancel_box, .{ .label = i18n.tr("Cancel") }, .{ .focused = self.focus == .cancel, .pointer = if (hover_cancel) .hover else .idle });
+        // Join and Cancel in the user's order. Hits are recorded as painted,
+        // so clicks and Tab follow the order on screen.
+        const JoinFooter = @import("ui").widgets.dialog_footer.Footer(enum { join, cancel });
+        const actions = [_]JoinFooter.Action{
+            .{ .id = .join, .role = .primary, .width = 96, .enabled = self.canUse() },
+            .{ .id = .cancel, .role = .cancel, .width = 86 },
+        };
+        const placed = JoinFooter.layout(&actions, @import("ui").widgets.dialog_footer.preferred, .{ .x = 28, .y = y, .w = 364, .h = 34 }, .{ .height = 34, .min_width = 0 });
+        for (placed.displayed()) |slot| switch (slot.action.id) {
+            .join => {
+                const hover_join = self.addHit(slot.rect, .join, 0);
+                button.paint(renderer, slot.rect, .{ .variant = .primary, .label = i18n.tr("Join") }, .{ .focused = self.focus == .join, .pointer = if (!self.canUse()) .disabled else if (hover_join) .hover else .idle });
+            },
+            .cancel => {
+                const hover_cancel = self.addHit(slot.rect, .cancel, 0);
+                button.paint(renderer, slot.rect, .{ .label = i18n.tr("Cancel") }, .{ .focused = self.focus == .cancel, .pointer = if (hover_cancel) .hover else .idle });
+            },
+        };
     }
     fn paintInput(self: *Popup, renderer: *paint.Renderer, y: f32, focus: Focus) void {
         const box: Rect = .{ .x = 28, .y = y, .w = 364, .h = 40 };

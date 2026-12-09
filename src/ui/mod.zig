@@ -26,6 +26,7 @@ pub const widgets = struct {
     pub const field = @import("widgets/field.zig");
     pub const avatar = @import("widgets/avatar.zig");
     pub const dialog = @import("widgets/dialog.zig");
+    pub const dialog_footer = @import("widgets/dialog_footer.zig");
     pub const secret_input = @import("widgets/secret_input.zig");
     pub const text_input = @import("widgets/text_input.zig");
     pub const scroll_container = @import("widgets/scroll_container.zig");

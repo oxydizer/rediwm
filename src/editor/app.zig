@@ -260,6 +260,7 @@ pub const App = struct {
     pub const paintButton = app_paint.paintButton;
     pub const paintIcon = app_controls.paintIcon;
     pub const hoverTarget = app_controls.hoverTarget;
+    pub const closeFooter = app_controls.closeFooter;
     pub const stripTabs = app_controls.stripTabs;
     pub const stripMotion = app_controls.stripMotion;
     pub const stripAction = app_controls.stripAction;

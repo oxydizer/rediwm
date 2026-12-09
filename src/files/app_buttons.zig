@@ -233,19 +233,8 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
         self.toggleApplyAll();
         return;
     }
-    if (footer.hit(x, y)) |index| {
-        switch (dlg.kind) {
-            .quit_jobs => {
-                const choices = [_]@import("app_quit.zig").Choice{ .keep, .stop, .cancel };
-                @import("app_quit.zig").choose(self, choices[index]);
-            },
-            .conflict => {
-                const Action = @import("app_dialogs.zig").ConflictAction;
-                const actions: []const Action = if (footer.count == 4) &.{ .skip, .merge, .rename, .cancel } else &.{ .skip, .rename, .cancel };
-                self.resolveConflictDialog(actions[index]);
-            },
-            else => if (index == 0) self.confirmDialog() else self.closeDialog(),
-        }
+    if (footer.hit(x, y)) |action| {
+        @import("app_dialog_buttons.zig").activate(self, action);
         return;
     }
 

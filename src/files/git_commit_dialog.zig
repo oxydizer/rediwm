@@ -151,6 +151,7 @@ pub fn geometry(w: i32, h: i32, file_count: usize, placement: ui_dialog.Placemen
     const field_y = list_y + list_h + 52;
     const buttons_y = y + panel_h - pad - 30;
     const field_h = @max(48, buttons_y - 34 - field_y);
+    const buttons = @import("app_dialog_buttons.zig").cancelAndPrimary(x + pad, x + panel_w - pad, buttons_y, 30, 92, 96, 8, @import("ui").widgets.dialog_footer.preferred);
     return .{
         .panel = .{ .x = x, .y = y, .w = panel_w, .h = panel_h },
         .centered = sized.panel,
@@ -165,8 +166,8 @@ pub fn geometry(w: i32, h: i32, file_count: usize, placement: ui_dialog.Placemen
         .label_y = list_y + list_h + 36,
         .field = .{ .x = x + pad, .y = field_y, .w = panel_w - 2 * pad, .h = field_h },
         .note_y = field_y + field_h + 20,
-        .cancel = .{ .x = x + panel_w - pad - 196, .y = buttons_y, .w = 92, .h = 30 },
-        .commit = .{ .x = x + panel_w - pad - 96, .y = buttons_y, .w = 96, .h = 30 },
+        .cancel = buttons.cancel,
+        .commit = buttons.primary,
     };
 }
 

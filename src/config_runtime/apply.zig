@@ -30,6 +30,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     if (old.compositor.window_gap != new.compositor.window_gap or old.compositor.scroll_center != new.compositor.scroll_center or
         old.compositor.scroll_column_width != new.compositor.scroll_column_width) server.world.workspaces.tiler.schedule(server);
     if (!std.meta.eql(old.region, new.region)) applyRegion(server);
+    if (old.compositor.dialog_button_order != new.compositor.dialog_button_order) applyDialogButtonOrder(server);
     if (!std.mem.eql(u8, old.compositor.default_file_manager, new.compositor.default_file_manager) or
         !std.mem.eql(u8, old.compositor.default_terminal, new.compositor.default_terminal))
     {
@@ -394,6 +395,25 @@ fn logKeybindDiff(old: Config, new: Config) void {
             log.debug("keybind removed: {s}", .{keybinds.describeAction(bind.action, &buf)});
         }
     }
+}
+
+/// Called by both Settings and config reload. Open compositor dialogs drop any
+/// held button press and lay their footers out again; app clients follow the
+/// saved file through `app_kit.settings`.
+pub fn applyDialogButtonOrder(server: *Server) void {
+    if (server.greeter_mode) return;
+    const footer = @import("ui").widgets.dialog_footer;
+    if (footer.preferred == server.config.compositor.dialog_button_order) return;
+    footer.preferred = server.config.compositor.dialog_button_order;
+    if (server.polkit_dialog) |dialog| dialog.footerOrderChanged();
+    if (server.desktop) |desktop| {
+        desktop.app.invalidate();
+        desktop.schedule();
+    }
+    var outputs = server.outputs.iterator(.forward);
+    while (outputs.next()) |output| if (output.wifi_popup) |popup| popup.refresh();
+    if (server.input.open_control_center) |cc| cc.refresh();
+    @import("app_colors.zig").syncDialogOrder(server);
 }
 
 /// Called by both Settings and config reload; no new clock timers.

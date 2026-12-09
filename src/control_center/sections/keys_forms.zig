@@ -79,10 +79,11 @@ pub fn build(self: *keys_page.Section, cc: *panel.ControlCenter, a: std.mem.Allo
         try widgets.append(a, try secret(&self.confirm, "keys_confirm_passphrase", i18n.tr("Confirm passphrase")));
         try widgets.append(a, keys_page.text(i18n.tr("An empty passphrase leaves the private key unencrypted."), true));
     }
-    try widgets.append(a, try keys_page.actions(a, &.{
-        keys_page.button(cc, "keys_submit", if (self.form == .generate) i18n.tr("Generate key") else if (self.form == .trash) i18n.tr("Move to Trash") else i18n.tr("Save"), 0, keys_page.busy(self), submit),
-        keys_page.button(cc, "keys_cancel", i18n.tr("Cancel"), 0, false, cancel),
-    }));
+    var ordered: [2]@import("ui").layout.Widget = undefined;
+    try widgets.append(a, try keys_page.actions(a, panel.footerButtons(&.{
+        .{ .widget = keys_page.button(cc, "keys_submit", if (self.form == .generate) i18n.tr("Generate key") else if (self.form == .trash) i18n.tr("Move to Trash") else i18n.tr("Save"), 0, keys_page.busy(self), submit), .role = .primary },
+        .{ .widget = keys_page.button(cc, "keys_cancel", i18n.tr("Cancel"), 0, false, cancel), .role = .cancel },
+    }, &ordered)));
     return keys_page.card(a, widgets.items);
 }
 fn submit(raw: ?*anyopaque, _: usize) void {

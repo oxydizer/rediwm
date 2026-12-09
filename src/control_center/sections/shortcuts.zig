@@ -733,10 +733,11 @@ fn resetBar(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, e
     var widgets: std.ArrayList(W) = .empty;
     if (section.confirm_reset) {
         try widgets.append(a, text(i18n.tr("Restore factory bindings for built-in actions in this desktop mode. Custom commands are kept."), true));
-        try widgets.append(a, .{ .kind = .container, .gap = 8, .children = try children(a, &.{
-            button(cc, 0, i18n.tr("Reset built-in shortcuts"), null, confirmReset),
-            button(cc, 0, i18n.tr("Cancel"), null, cancelClicked),
-        }) });
+        var ordered: [2]W = undefined;
+        try widgets.append(a, .{ .kind = .container, .gap = 8, .children = try children(a, panel.footerButtons(&.{
+            .{ .widget = button(cc, 0, i18n.tr("Reset built-in shortcuts"), null, confirmReset), .role = .primary },
+            .{ .widget = button(cc, 0, i18n.tr("Cancel"), null, cancelClicked), .role = .cancel },
+        }, &ordered)) });
     } else {
         var reset = button(cc, 0, i18n.tr("Reset All Shortcuts"), null, requestReset);
         if (!enabled) reset.kind.button.state = .disabled;

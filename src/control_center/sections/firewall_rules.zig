@@ -231,7 +231,8 @@ pub fn formCard(cc: *panel.ControlCenter, a: Allocator, status: *const model.Sta
     var cancel = action(cc, "firewall_form_cancel", i18n.tr("Cancel"), @backingInt(firewall.Id.add_cancel), firewall.clicked, false);
     cancel.kind.button.variant = .secondary;
     cancel.width = .auto;
-    try items.append(a, try group(a, .row, &.{ add, cancel }));
+    var ordered: [2]W = undefined;
+    try items.append(a, try group(a, .row, panel.footerButtons(&.{ .{ .widget = add, .role = .primary }, .{ .widget = cancel, .role = .cancel } }, &ordered)));
     var result = try card(a, items.items);
     result.name = "firewall_form";
     return result;

@@ -291,6 +291,25 @@ pub fn onSwitcherStyleChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     server.config.compositor.switcher_style = style;
 }
 
+/// Takes effect at once: compositor dialogs through `applyDialogButtonOrder`,
+/// app clients when they see the saved file.
+pub fn onDialogButtonOrderChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    const self = section(owner);
+    const server = self.cc.server;
+    const Order = @TypeOf(server.config.compositor.dialog_button_order);
+    if (index >= std.meta.fieldNames(Order).len) return;
+    const order: Order = @fromBackingInt(@intCast(index));
+    if (order == server.config.compositor.dialog_button_order) return;
+    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "dialog_button_order", order) catch |err| {
+        std.log.warn("could not save dialog button order: {}", .{err});
+        self.dialog_button_order_children[1].kind.segmented.selected = @backingInt(server.config.compositor.dialog_button_order);
+        self.dialog_button_order_children[1].markDirty();
+        return;
+    };
+    server.config.compositor.dialog_button_order = order;
+    @import("../../config_runtime/apply.zig").applyDialogButtonOrder(server);
+}
+
 pub fn onDragFeedbackChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const server = section(owner).cc.server;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "drag_feedback", on) catch |err| {

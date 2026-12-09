@@ -366,7 +366,8 @@ fn form(section: *Section, cc: *panel.ControlCenter, a: Allocator) !W {
     if (net.saved.len == 0) try items.append(a, .{ .name = "wifi_autojoin", .kind = .{ .checkbox = .{ .label = i18n.tr("Connect automatically"), .checked = section.autojoin, .owner = cc, .on_change = autojoinChanged } }, .width = .{ .percent = 1 } });
     var join = action(cc, "wifi_join", i18n.tr("Connect"), 0, joinClicked, cc.server.network.?.busy);
     join.kind.button.variant = .primary;
-    var buttons = try group(a, .row, &.{ action(cc, "wifi_cancel", i18n.tr("Cancel"), 0, cancelClicked, false), join });
+    var ordered: [2]W = undefined;
+    var buttons = try group(a, .row, panel.footerButtons(&.{ .{ .widget = action(cc, "wifi_cancel", i18n.tr("Cancel"), 0, cancelClicked, false), .role = .cancel }, .{ .widget = join, .role = .primary } }, &ordered));
     buttons.justify = .end;
     try items.append(a, buttons);
     var result = try group(a, .column, items.items);

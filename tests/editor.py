@@ -217,7 +217,9 @@ def run():
                 key(17, ctrl=True)
                 box = ipc.get_window_debug(editor()["id"])["client_box"]
                 header = 46 if csd else 0
-                click(editor(), (box["width"]-420)/2+200, (box["height"]-header-170)/2+130+header)
+                # Default (trailing) order: Discard · Cancel · Save, each 120 px
+                # from x+20 with 10 px gaps; Discard is the leftmost.
+                click(editor(), (box["width"]-420)/2+80, (box["height"]-header-170)/2+130+header)
                 title("beta.txt")
                 print("existing Save As dialog, close cancellation, discard and external-change protection", flush=True)
 
@@ -439,7 +441,9 @@ def run():
                 key(17, ctrl=True)
                 box = ipc.get_window_debug(editor()["id"])["client_box"]
                 header = 46 if csd else 0
-                click(editor(), (box["width"]-420)/2+200, (box["height"]-header-170)/2+130+header)
+                # Default (trailing) order: Discard · Cancel · Save, each 120 px
+                # from x+20 with 10 px gaps; Discard is the leftmost.
+                click(editor(), (box["width"]-420)/2+80, (box["height"]-header-170)/2+130+header)
                 gone(proc)
                 assert kept() == [] and not list(drafts.glob("*.txt")), "discarded draft is removed"
                 proc = start("rediwm-editor")
