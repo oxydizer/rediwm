@@ -300,3 +300,12 @@ Ubuntu archive sources into a private prefix): Debug `zig build` passes;
 `zig build test` passes except `dirsize: an unreadable folder`, which fails
 only as root (passes unprivileged). Headless integration tests cannot run
 there: wlroots needs a DRM render node and the sandbox has none.
+
+Owner qualification so far (2026-12-09): `zig build`, `zig build test` and
+`zig build test-files` (1012 passed, 6 skipped) pass; `tests/polkit_dialog.py`
+passes, including real clicks in leading order; visual check in both orders
+passes. `tests/editor.py` passes under SSD and with
+`REDIWM_EDITOR_FORCE_CSD=1` (with the stale-step and close-crash fixes from
+#226, now on master). Still to run: `tests/wifi_popup.py`,
+the Settings tests, `zig build test-file-chooser`, ReleaseSafe, and real Qt
+and GTK 3 apps in both orders.
