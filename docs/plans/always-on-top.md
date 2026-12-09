@@ -80,7 +80,11 @@ Built-in rules, before user rules (any user rule overrides them):
 * X11: class `firefox*` or `floorp`, instance `Toolkit`, title
   `Picture-in-Picture`.
 
-The title is late on Wayland, so map re-checks the built-ins' `focus`.
+The title is late on Wayland, so map asks all rules again for `focus` only
+(`window_rules.mapFocus`): the first-commit value if there is one, else
+built-ins then user rules for the identity at map, user rules winning. Other
+open-time properties keep their first-commit values. A PiP window renamed
+only after it mapped (and took focus) is not undone: see AOT-05 below.
 Chromium-family PiP is not recognized: on Wayland it has no app ID, and only
 the title is known on X11. README gives a user rule. Localized Firefox titles
 are not matched.
@@ -95,8 +99,39 @@ lock. Real motion and confinement are unchanged.
 
 ## Qualification
 
-Sandbox: `zig ast-check` and unit tests where they build. Owner's machine:
-`zig build`, `zig build test`, `tests/taskbar_peek.py`,
-`tests/window_rules.py`, `tests/scrolling.py`, `tests/overview.py`, and the
-manual checks in the PR (real Firefox PiP on Wayland and X11, a fullscreen
-game with mouse-look, scanout log before, during and after PiP).
+Sandbox: `zig ast-check` and the list-model and rule unit tests, run alone
+with Zig 0.17.1. Owner's machine: everything else.
+
+Passed on the owner's machine at `7ecbfb2d`: Debug build and unit tests,
+i18n, `tests/taskbar_peek.py` (stacking and unpin), `tests/overview.py`,
+`tests/pointer_constraints.py`, `tests/direct_scanout.py`, 13 selected
+`tests/scrolling.py` cases. Known failures on master too: scrolling
+`mode_memory`; a workspace assertion in `tests/wlr_protocols.py`. Xwayland
+runtime qualification is tracked separately (oxydizer/rediwm#234) and is not
+a gate for this PR.
+
+Regressions added after the independent audit (AOT-03 to AOT-08):
+
+* unit: `chooseAnchor` eligibility (`window_stacking.zig`), `mapFocus`
+  precedence (`config/window_rules.zig`);
+* `tests/pointer_constraints.py`: an Always on Top window opening, moving
+  and zooming under a locked cursor keeps keyboard and pointer focus and the
+  lock with the game, relative motion flows, shell escape and unlock work;
+* `tests/always_on_top_protocol.py`: titlebar tabs v5 requests from the
+  focused window, refused background requests, compositor-side changes,
+  the answer to an unchanged request, version 4 clients.
+
+Still manual: Files and Editor menus; native Firefox PiP over a fullscreen
+application, game focus, pointer lock and relative motion with PiP; direct
+scan-out suspended and recovered on hardware.
+
+### AOT-05: PiP named after it mapped
+
+Characterize with native Wayland Firefox before changing anything. With
+`WAYLAND_DEBUG=1 firefox 2> ff.log` and the compositor at debug log level,
+open a PiP over a focused window and record the order of
+`xdg_toplevel.set_title("Picture-in-Picture")`, the first `wl_surface.commit`
+with a buffer (map), and the compositor's focus change for the new window
+(`rediwm-msg windows`, `is_focused`). If the title comes before the map, the
+current `mapFocus` path covers it. If it comes after, the PiP takes focus on
+map; propose a correction then, with that event log.
