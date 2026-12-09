@@ -90,13 +90,17 @@ def run():
                         ipc.action('pointer_button', {"button": 272, "pressed": pressed})
                     time.sleep(.15)
 
-                def menu_action(row):
-                    win = editor()
-                    box = ipc.get_window_debug(win["id"])["client_box"]
-                    # CSD hosts the menu in its header; SSD uses the tab bar.
-                    click(win, box["width"] - (132 if csd else 18), 23)
-                    separators = int(row >= 3) + int(row >= 5)
-                    click(win, box["width"] - 200, (52 if csd else 44) + 6 + row * 32 + separators * 7 + 16)
+                # The application menu's rows, as in src/editor/app.zig `labels`.
+                menu_rows = ["New", "New Window", "Open", "Open Recent", "Save", "Save As", "Find", "Replace", "Word Wrap", "Line Numbers"]
+
+                def menu_action(name):
+                    # F10 opens the menu wherever its button is: the editor's
+                    # own header under CSD, the compositor's titlebar under SSD
+                    # (titlebar tabs). Down from no selection reaches row 0.
+                    key(68)
+                    for _ in range(menu_rows.index(name) + 1):
+                        key(108)
+                    key(28)
 
                 def window_control(offset):
                     win = editor()
@@ -135,7 +139,7 @@ def run():
                 title("alpha.txt")
                 key(21, ctrl=True)  # redo x
                 title("* alpha.txt")
-                menu_action(3)  # Save through the application menu.
+                menu_action("Save")  # Save through the application menu.
                 wait_for(lambda: first.read_bytes() == b"\xef\xbb\xbfhello\r\nworld\r\nx", "save bytes and BOM/CRLF")
                 title("alpha.txt")
                 print("Space opens text; typing, undo/redo and lossless save", flush=True)
@@ -178,7 +182,7 @@ def run():
                 title("beta.txt")
                 key(30, ctrl=True)
                 key(46, ctrl=True)
-                menu_action(0)  # New through the application menu
+                menu_action("New")  # New through the application menu
                 key(47, ctrl=True)
                 title("* Untitled")
                 print("one window, tabs, focus handoff, duplicate open and clipboard", flush=True)
@@ -265,7 +269,7 @@ def run():
                 key(31, ctrl=True)
                 wait_for(lambda: second.read_text() == "catfish catfish cafe catfish", "replace-all redo")
                 key(1)
-                menu_action(6)  # Replace is also discoverable in the menu
+                menu_action("Replace")  # Replace is also discoverable in the menu
                 ipc.type_text("catfish")
                 key(15)
                 key(14)  # Empty replacement deletes every match
