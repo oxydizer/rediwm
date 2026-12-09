@@ -95,6 +95,7 @@ pub fn sync(self: *App) void {
             if (self.search_engine) |engine| {
                 if (self.search_session_id != 0) engine.cancel(self.search_session_id);
             }
+            self.validation_obligations.cancelSession(self.allocator, self.search_session_id);
             clearResults(self);
             clearIdentity(self);
             self.recursive_search_active = false;
@@ -134,6 +135,7 @@ pub fn sync(self: *App) void {
     // state. If either allocation fails, the old query must not continue
     // publishing results for text that is no longer in the search field.
     engine.cancel(self.search_session_id);
+    self.validation_obligations.cancelSession(self.allocator, self.search_session_id);
     clearResults(self);
     clearIdentity(self);
     self.recursive_search_active = false;
@@ -936,6 +938,7 @@ fn restartRecursiveRoot(self: *App) void {
         return;
     };
 
+    self.validation_obligations.cancelSession(self.allocator, self.search_session_id);
     clearResults(self);
     self.recursive_search_running = false;
     self.recursive_search_paused = false;
@@ -969,6 +972,7 @@ fn restartRecursiveRoot(self: *App) void {
 /// all old results and traversal while preserving the user's query and path.
 fn markRecursiveRootUnavailable(self: *App) void {
     if (self.search_engine) |engine| engine.cancel(self.search_session_id);
+    self.validation_obligations.cancelSession(self.allocator, self.search_session_id);
     clearResults(self);
     self.recursive_search_running = false;
     self.recursive_search_paused = false;
