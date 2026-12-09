@@ -145,7 +145,7 @@ pub const Look = struct {
 };
 
 /// The beams onto a control, drawn behind the controls: four fine rays from
-/// the aperture's ends to its corners (each from the nearer end), fainter
+/// the aperture's midpoint to its corners, fainter
 /// filaments converging on its perimeter and extremely faint curtains. No
 /// fill: nothing covers the control itself. Null when nothing shows.
 pub fn beam(ap: laser.Aperture, look: Look) ?ribbon.Geometry {
@@ -159,16 +159,17 @@ pub fn beam(ap: laser.Aperture, look: Look) ?ribbon.Geometry {
     m.collapse = 1 - curtain_light * strength;
     const corners = laser.cornersOf(rect);
     const radius = std.math.clamp(look.shown.radius, 0, @min(rect.w, rect.h) / 2);
-    laser.curtains(m, ap, rect, corners, laser.inward_dirs, radius);
+    const origin: laser.Point = .{ (ap.a[0] + ap.b[0]) / 2, (ap.a[1] + ap.b[1]) / 2 };
+    laser.curtains(m, ap, rect, corners, laser.inward_dirs, radius, origin);
     for (corners, laser.inward_dirs) |corner, inward| {
         const tip = laser.cornerTip(corner, inward, radius);
-        laser.ray(m, ap, if (laser.nearA(ap, corner)) ap.a else ap.b, tip, ray_opacity * strength, ray_width);
+        laser.ray(m, ap, origin, tip, ray_opacity * strength, ray_width);
     }
     for (0..filament_count) |i| {
         // Around the perimeter, between the corners.
         const s = (@as(f32, @floatFromInt(i)) + 0.5) / filament_count;
         const target = laser.perimeterPoint(corners, laser.inward_dirs, radius, s);
-        laser.ray(m, ap, if (laser.nearA(ap, target)) ap.a else ap.b, target, filament_opacity * strength, ray_width);
+        laser.ray(m, ap, origin, target, filament_opacity * strength, ray_width);
     }
     g.enclose();
     return g;

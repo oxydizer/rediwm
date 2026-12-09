@@ -91,7 +91,7 @@ const look_at: focus.Look = .{
     .color = .{ 1, 0.5, 0.2 },
 };
 
-test "four fine rays from the aperture's ends to the control's rounded corners" {
+test "four fine rays from the aperture midpoint to the control rounded corners" {
     inline for (.{ laser.Edge.bottom, .top, .left, .right }) |edge| {
         const ap = laser.aperture(trigger, edge);
         const g = focus.beam(ap, look_at).?;
@@ -174,4 +174,34 @@ test "faint at low strength, in budget with the largest controls" {
     wide.shown.rect = .{ .x = -400, .y = 0, .w = 1200, .h = 900 };
     wide.shown.radius = 400;
     try expect(focus.beam(ap, wide).?.mesh.count < 256);
+}
+
+test "hover rays and filaments share the aperture midpoint across positions" {
+    inline for (.{ laser.Edge.bottom, .top, .left, .right }) |edge| {
+        const ap = laser.aperture(trigger, edge);
+        const axis: usize = if (edge == .bottom or edge == .top) 0 else 1;
+        const midpoint = (ap.a[axis] + ap.b[axis]) / 2;
+        for ([_]f32{ -160, -60, 80 }) |offset| {
+            var look = look_at;
+            look.shown.rect = switch (edge) {
+                .bottom => .{ .x = midpoint + offset, .y = trigger.y - 180, .w = 120, .h = 32 },
+                .top => .{ .x = midpoint + offset, .y = trigger.y + trigger.h + 180, .w = 120, .h = 32 },
+                .left => .{ .x = trigger.x + trigger.w + 180, .y = midpoint + offset, .w = 32, .h = 120 },
+                .right => .{ .x = trigger.x - 180, .y = midpoint + offset, .w = 32, .h = 120 },
+            };
+            const g = focus.beam(ap, look).?;
+            var origins: usize = 0;
+            const vertices = g.mesh.vertices[0..g.mesh.count];
+            for (0..vertices.len - 3) |i| {
+                const v = vertices[i];
+                if (v[3] < 10 or v[2] != -1 or vertices[i + 1][2] != 1 or vertices[i + 2][2] != -1 or vertices[i + 3][2] != 1) continue;
+                const first = worldPoint(g, v);
+                const second = worldPoint(g, vertices[i + 1]);
+                if (ap.depth(first) > focus.ray_width + 0.01 or ap.depth(second) > focus.ray_width + 0.01) continue;
+                try expectApprox(midpoint, (first[axis] + second[axis]) / 2, 0.01);
+                origins += 1;
+            }
+            try expectEqual(@as(usize, 4 + focus.filament_count), origins);
+        }
+    }
 }
