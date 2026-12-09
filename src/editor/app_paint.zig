@@ -207,7 +207,7 @@ const always_on_top_row = @intFromEnum(app_mod.Action.always_on_top);
 
 pub fn menuBox(self: *const App) menu.Rect {
     const count = self.menuCount();
-    const height = count * menu.row_height + 2 * menu.padding + separatorsBefore(count - 1) * menu.separator_space;
+    const height: f64 = @floatFromInt(count * menu.row_height + 2 * menu.padding + separatorsBefore(count - 1) * menu.separator_space);
     return .{
         .x = std.math.clamp(self.menu_anchor - menu.width, 6, @max(6, @as(f64, @floatFromInt(self.w)) - menu.width - 6)),
         .y = @min(if (self.strip_in_titlebar) @as(f64, 6) else self.topInset() + 4, @max(6, @as(f64, @floatFromInt(self.h)) - height - 6)),
