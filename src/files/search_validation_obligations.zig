@@ -162,10 +162,11 @@ test "rejected observation retains an independently owned validation obligation"
     try store.reserve(allocator, first);
     try store.reserve(allocator, first);
     try std.testing.expectEqual(@as(usize, 1), store.count);
+    const submitted = store.nextReserved(1, 2).?;
     path[6] = 'z';
-    try std.testing.expectEqualStrings("/root/a", store.nextReserved(1, 2).?.path);
-    try std.testing.expect(store.markSubmitted(first));
-    try std.testing.expect(store.retry(first));
+    try std.testing.expectEqualStrings("/root/a", submitted.path);
+    try std.testing.expect(store.markSubmitted(submitted));
+    try std.testing.expect(store.retry(submitted));
     try std.testing.expectEqual(State.reserved, store.entries[0].?.state);
     store.supersedeRevision(1, 2, 11);
     try std.testing.expect(!store.resolve(allocator, first));
