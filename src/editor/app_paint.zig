@@ -23,7 +23,7 @@ const lines = @import("lines.zig");
 const app_mod = @import("app.zig");
 const App = app_mod.App;
 const status_h = app_mod.status_h;
-const labels = app_mod.labels;
+const menu_rows = app_mod.menu_rows;
 const recent_row = app_mod.recent_row;
 const Tab = app_mod.Tab;
 const fill = app_mod.fill;
@@ -192,18 +192,38 @@ pub fn openMenuAt(self: *App, left: f64) void {
     self.toggleMenu(left + menu.width);
 }
 
-/// How many rows the menu shows: Always on Top only while the compositor
-/// reports it.
+/// How many rows of `menu_rows` the menu shows: those needing the window's
+/// state only while the compositor reports it (they come last).
 pub fn menuCount(self: *const App) usize {
-    return if (self.window_on_top == null) labels.len - 1 else labels.len;
+    var count: usize = 0;
+    for (menu_rows) |row| {
+        if (row.needs_window_state and self.window_on_top == null) break;
+        count += 1;
+    }
+    return count;
 }
 
-/// Separators above `row`: before Save, Find and Always on Top.
+/// The action of shown row `i`.
+pub fn menuAction(i: usize) app_mod.Action {
+    return menu_rows[i].action;
+}
+
+/// Separators above row `row`, its own included.
 fn separatorsBefore(row: usize) usize {
-    return @as(usize, if (row >= 4) 1 else 0) + @as(usize, if (row >= 6) 1 else 0) + @as(usize, if (row >= always_on_top_row) 1 else 0);
+    var count: usize = 0;
+    for (menu_rows[0 .. row + 1]) |entry| count += @intFromBool(entry.separator);
+    return count;
 }
 
-const always_on_top_row = @intFromEnum(app_mod.Action.always_on_top);
+/// Whether a `check` row's setting is on.
+fn menuChecked(self: *const App, action: app_mod.Action) bool {
+    return switch (action) {
+        .wrap => self.wrap,
+        .line_numbers => self.line_numbers,
+        .always_on_top => self.window_on_top orelse false,
+        else => false,
+    };
+}
 
 pub fn menuBox(self: *const App) menu.Rect {
     const count = self.menuCount();
@@ -236,15 +256,16 @@ pub fn menuHit(self: *const App, x: f64, y: f64) ?usize {
 pub fn paintMenu(self: *App, cr: *c.cairo_t) void {
     menu.frame(cr, self.menuBox(), true);
     paintIndexed(self, cr, self.menuCount(), self.menu_glide.frame, menuRow);
-    const IconId = @import("ui").layout.IconId;
-    const icons = [_]?IconId{ .plus, .plus, .open, .clock, .save, .save, .search, .search, if (self.wrap) .checkmark else null, if (self.line_numbers) .checkmark else null, if (self.window_on_top orelse false) .checkmark else null };
-    const hints = [_]?[]const u8{ "CTRL+N", "CTRL+SHIFT+N", "CTRL+O", null, "CTRL+S", "CTRL+SHIFT+S", "CTRL+F", "CTRL+H", null, null, null };
-    for (labels[0..self.menuCount()], 0..) |label, i| menu.row(cr, self.menuRow(i), .{
-        .label = label.get(),
-        .hint = hints[i],
-        .icon = icons[i],
+    for (menu_rows[0..self.menuCount()], 0..) |entry, i| menu.row(cr, self.menuRow(i), .{
+        .label = entry.label.get(),
+        .hint = entry.hint,
+        .icon = switch (entry.icon) {
+            .none => null,
+            .fixed => |id| id,
+            .check => if (menuChecked(self, entry.action)) .checkmark else null,
+        },
         .selected = false,
-        .separator = i == 4 or i == 6 or i == always_on_top_row,
+        .separator = entry.separator,
         .disabled = i == recent_row and !self.recentEnabled(),
     }, true);
     // The chevron says the row opens a submenu.

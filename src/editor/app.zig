@@ -38,12 +38,51 @@ const Status = struct {
 };
 /// Stand-in for the position of a cursor too far from the view to measure.
 pub const far: c_int = 1_000_000 * 1024;
-/// Rows of the menu, in order. `always_on_top` is last: it shows only while
-/// the compositor reports the window's state (`App.menuCount`).
 pub const Action = enum { new, new_window, open, open_recent, save, save_as, find, replace, wrap, line_numbers, always_on_top };
-pub const labels = [_]i18n.Message{ i18n.msg("New"), i18n.msg("New Window"), i18n.msg("Open"), i18n.msg("Open Recent"), i18n.msg("Save"), i18n.msg("Save As"), i18n.msg("Find"), i18n.msg("Replace"), i18n.msg("Word Wrap"), i18n.msg("Line Numbers"), i18n.msg("Always on Top") };
+/// One menu row. `menu_rows` is the only description of the menu: painting,
+/// hit testing, its height and dispatch all read it.
+pub const MenuRow = struct {
+    action: Action,
+    label: i18n.Message,
+    /// Faint shortcut text on the right.
+    hint: ?[]const u8 = null,
+    /// `check` rows show a checkmark while their setting is on (`menuChecked`).
+    icon: union(enum) { none, fixed: @import("ui").layout.IconId, check } = .none,
+    /// A separator above the row.
+    separator: bool = false,
+    /// Shown only while the compositor reports the window's state.
+    needs_window_state: bool = false,
+};
+pub const menu_rows = [_]MenuRow{
+    .{ .action = .new, .label = i18n.msg("New"), .hint = "CTRL+N", .icon = .{ .fixed = .plus } },
+    .{ .action = .new_window, .label = i18n.msg("New Window"), .hint = "CTRL+SHIFT+N", .icon = .{ .fixed = .plus } },
+    .{ .action = .open, .label = i18n.msg("Open"), .hint = "CTRL+O", .icon = .{ .fixed = .open } },
+    .{ .action = .open_recent, .label = i18n.msg("Open Recent"), .icon = .{ .fixed = .clock } },
+    .{ .action = .save, .label = i18n.msg("Save"), .hint = "CTRL+S", .icon = .{ .fixed = .save }, .separator = true },
+    .{ .action = .save_as, .label = i18n.msg("Save As"), .hint = "CTRL+SHIFT+S", .icon = .{ .fixed = .save } },
+    .{ .action = .find, .label = i18n.msg("Find"), .hint = "CTRL+F", .icon = .{ .fixed = .search }, .separator = true },
+    .{ .action = .replace, .label = i18n.msg("Replace"), .hint = "CTRL+H", .icon = .{ .fixed = .search } },
+    .{ .action = .wrap, .label = i18n.msg("Word Wrap"), .icon = .check },
+    .{ .action = .line_numbers, .label = i18n.msg("Line Numbers"), .icon = .check },
+    .{ .action = .always_on_top, .label = i18n.msg("Always on Top"), .icon = .check, .separator = true, .needs_window_state = true },
+};
+comptime {
+    // Rows that can be hidden come last, so a shown row's index is its index
+    // here; every action has exactly one row.
+    var hiding = false;
+    var seen = std.EnumSet(Action).initEmpty();
+    for (menu_rows) |row| {
+        if (row.needs_window_state) hiding = true else if (hiding) @compileError("a menu row that can hide must be last");
+        if (seen.contains(row.action)) @compileError("menu action listed twice");
+        seen.insert(row.action);
+    }
+    if (seen.count() != std.enums.values(Action).len) @compileError("menu action without a row");
+}
 /// The menu row whose submenu lists the recent files.
-pub const recent_row = @intFromEnum(Action.open_recent);
+pub const recent_row = blk: {
+    for (menu_rows, 0..) |row, i| if (row.action == .open_recent) break :blk i;
+    unreachable;
+};
 pub const Tab = struct {
     id: usize,
     doc: Document = .{},

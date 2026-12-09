@@ -121,6 +121,19 @@ Regressions added after the independent audit (AOT-03 to AOT-08):
   focused window, refused background requests, compositor-side changes,
   the answer to an unchanged request, version 4 clients.
 
+Final review hardening (PR #235):
+
+* the Editor menu is one row table (`editor/app.zig` `menu_rows`) read by
+  painting, hit testing, height and dispatch; `editor/menu_tests.zig`
+  checks they agree with and without the Always on Top row;
+* stacking unit tests: interleaved partition (pinned A, ordinary B, pinned
+  C, ordinary D become B, D, A, C), idempotence, and the no-anchor fallback
+  keeping the rule;
+* `tests/scrolling.py always-on-top` (`tests/scrolling_always_on_top.py`):
+  a pinned floating window over the strip through focus changes, maximize
+  and fullscreen, then unpinned from the menu it is an ordinary floating
+  window again (above the strip, under a focused fullscreen window).
+
 Still manual: Files and Editor menus; native Firefox PiP over a fullscreen
 application, game focus, pointer lock and relative motion with PiP; direct
 scan-out suspended and recovered on hardware.

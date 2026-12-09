@@ -376,19 +376,30 @@ test "ordinary windows above a pinned one move below the lowest pinned one, in o
     try expectPartition(&.{ desktop, on_top, ordinary }, &.{ 0, 2, 1 }, 1);
     // Several of each keep their own order; non-windows stay where they are.
     try expectPartition(&.{ desktop, on_top, ordinary, on_top, ordinary, desktop }, &.{ 0, 2, 4, 1, 3, 5 }, 2);
+    // Interleaved, bottom to top: pinned A, ordinary B, pinned C, ordinary D
+    // become B, D, A, C.
+    try expectPartition(&.{ on_top, ordinary, on_top, ordinary }, &.{ 1, 3, 0, 2 }, 2);
     // A window that stops being pinned stays on top of the ordinary ones.
     try expectPartition(&.{ ordinary, on_top, ordinary, on_top }, &.{ 0, 2, 1, 3 }, 1);
 }
 
 /// Runs `sinkBelow` then `partition` (as `restack` does) on items 0..n in
 /// order; `classes` are after the change, `movers` the demoted ones.
-fn expectDemotion(classes: []const ?bool, movers: []const bool, anchor: usize, expected: []const usize) !void {
+/// A null anchor is `demote`'s fallback: no move, only the reconcile.
+fn expectDemotion(classes: []const ?bool, movers: []const bool, anchor: ?usize, expected: []const usize) !void {
     var list: TestList = .{ .classes = classes, .movers = movers, .order = .empty };
     defer list.order.deinit(std.testing.allocator);
     for (0..classes.len) |i| try list.order.append(std.testing.allocator, i);
-    _ = sinkBelow(&list, anchor);
+    if (anchor) |item| _ = sinkBelow(&list, item);
     _ = partition(&list);
     try std.testing.expectEqualSlices(usize, expected, list.order.items);
+    // The result keeps the rule: no ordinary window above a pinned one, and
+    // reconciling again changes nothing.
+    var seen_pinned = false;
+    for (list.order.items) |item| if (classes[item]) |is_pinned| {
+        if (is_pinned) seen_pinned = true else try std.testing.expect(!seen_pinned);
+    };
+    try std.testing.expectEqual(@as(usize, 0), partition(&list));
 }
 
 test "a window that stops being pinned goes under the active ordinary window" {
@@ -410,6 +421,10 @@ test "a window that stops being pinned goes under the active ordinary window" {
     try expectDemotion(&.{ ordinary, ordinary, ordinary }, &.{ false, false, true }, 0, &.{ 2, 0, 1 });
     // Nothing above the anchor moves down past what was under it.
     try expectDemotion(&.{ ordinary, ordinary, ordinary }, &.{ true, false, false }, 1, &.{ 0, 1, 2 });
+    // No eligible anchor (another scene parent, workspace, ...): the window
+    // stays on top of the ordinary windows, under the pinned ones.
+    try expectDemotion(&.{ desktop, ordinary, ordinary, on_top }, &.{ false, false, true, false }, null, &.{ 0, 1, 2, 3 });
+    try expectDemotion(&.{ ordinary, on_top, ordinary, on_top }, &.{ false, false, true, false }, null, &.{ 0, 2, 1, 3 });
 }
 
 test "the demotion anchor: the active window or the owner its modal dialog holds, both eligible" {

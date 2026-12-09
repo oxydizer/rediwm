@@ -329,7 +329,7 @@ To select a renderer, go to **Settings → Displays → Graphics & Rendering**. 
 
 Window rules match using glob patterns. For each property, the last matching rule wins.
 
-Firefox's picture-in-picture windows (also Floorp and Firefox's Flatpak, Wayland or X11) float, stay **Always on Top** and open without taking focus, so a video can play over a fullscreen game. Any rule of yours that matches them wins. Chromium-based browsers give their PiP window no app ID on Wayland, so they need a rule of your own; check the window first with `rediwm-msg windows`:
+Firefox's picture-in-picture windows (also Floorp and Firefox's Flatpak, Wayland or X11) float, stay **Always on Top** and open without taking focus, so a video can play over a fullscreen game. The built-in rule matches Firefox's English title `Picture-in-Picture` (hyphenated, capital P) together with its app ID; a localized Firefox is not matched. Any rule of yours that matches the window wins. Chromium-based browsers title theirs `Picture in picture` (spaces, small p) and give it no app ID on Wayland, so they need a rule of your own, matched on the title alone; check the window first with `rediwm-msg windows`:
 
 ```toml
 [[window_rules]]
@@ -339,7 +339,7 @@ floating = true
 focus = false
 ```
 
-Any window can be kept on top from its window menu (taskbar button, dock or titlebar icon), and rediwm apps offer it in their own menu.
+Any window can be kept on top from its window menu (taskbar button, dock or titlebar icon), and rediwm apps offer it in their own menu. That choice lasts until the window closes and wins over the rules, also after a config reload; a newly opened window follows the rules again.
 
 **Matchers:** `app_id`, `title`, `x11_class`, `x11_instance`, `backend`, `dialog` and `exclude_*`.
 

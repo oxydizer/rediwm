@@ -114,7 +114,7 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
             return;
         }
         self.dismissMenu();
-        if (row) |i| self.act(@enumFromInt(i));
+        if (row) |i| self.act(@import("app_paint.zig").menuAction(i));
         return;
     }
     if (self.py < 0) return;
@@ -267,7 +267,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
                     }
                 } else if (sym != c.XKB_KEY_Right and sym != c.XKB_KEY_Left) {
                     self.dismissMenu();
-                    self.act(@enumFromInt(i));
+                    self.act(@import("app_paint.zig").menuAction(i));
                 }
             },
             else => {},
