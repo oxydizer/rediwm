@@ -327,6 +327,7 @@ int main(void) {
   test_ribbon_output(scene, out);
   test_damage_events(scene);
   test_reveal_damage(scene, out);
+  test_reveal_collection(scene, out);
   test_dim(scene);
   test_graph_damage(scene, out);
   test_feedback(scene, backend, out, output);

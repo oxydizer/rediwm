@@ -19,6 +19,70 @@ static void expect_collected(struct rediwm_projection *p, struct rediwm_scene_ou
   wl_array_release(&renderer.entries);
 }
 
+
+static void test_reveal_collection(struct rediwm_scene_outputs *scene, struct rediwm_scene_output *out) {
+  struct rig rig = rig_create(scene);
+  struct rediwm_projection *p = rediwm_projection_create(rig.own, rig.world, scene);
+  struct wlr_buffer *pixels = buffer_create();
+  struct rediwm_buffer *under = rediwm_buffer_create(rig.world, pixels);
+  struct rediwm_buffer *front = rediwm_buffer_create(rig.world, pixels);
+  assert(p && under && front);
+  rediwm_node_set_position(&under->node, 40, 30);
+  rediwm_node_set_position(&front->node, 40, 30);
+  rediwm_buffer_set_dest_size(under, 100, 60);
+  rediwm_buffer_set_dest_size(front, 100, 60);
+  front->buffer_is_opaque = true;
+  const struct wlr_box reveals[] = {{0, 0, 37, 60}, {63, 0, 37, 60},
+      {0, 0, 100, 23}, {0, 37, 100, 23}, {0, 0, 0, 60}};
+  const double scales[] = {1, 1.25, 1.5, 2};
+  for (size_t z = 0; z < sizeof(scales)/sizeof(scales[0]); z++) {
+    for (int translucent = 0; translucent < 2; translucent++) {
+      rediwm_buffer_set_opacity(front, translucent ? .5f : 1.f);
+      for (size_t i = 0; i < sizeof(reveals)/sizeof(reveals[0]); i++) {
+        assert(rediwm_projection_set_reveal_clip(&front->node, &reveals[i]));
+        rediwm_projection_sync(p, scales[z], 0, 0, 0, 0);
+        struct leaf *l = leaf_of(p, &front->node);
+        const struct rediwm_snap full = rediwm_edges_snap(l->item.edges);
+        const struct rediwm_snap cut = rediwm_edges_snap(l->item.reveal);
+        struct rediwm_output_renderer renderer = {.projection = p};
+        wl_array_init(&renderer.entries);
+        struct output_view view = {.logical = {0, 0, 640, 480}, .scale = scales[z]};
+        pixman_region32_t covered, expected, whole, remaining;
+        pixman_region32_init(&covered);
+        pixman_region32_init_rect(&expected, cut.x, cut.y, cut.width, cut.height);
+        pixman_region32_init_rect(&whole, full.x, full.y, full.width, full.height);
+        pixman_region32_init(&remaining);
+        assert(scene_output_collect_frame(&renderer, out, &view, &covered));
+        const bool empty = cut.width == 0 || cut.height == 0;
+        assert(renderer.entries.size == (empty ? 1 : 2) * sizeof(struct entry));
+        struct entry *entries = renderer.entries.data;
+        if (!empty) {
+          assert(entries[0].transport == &front->node);
+          assert(entries[0].box.x == full.x && entries[0].box.y == full.y &&
+                 entries[0].box.width == full.width && entries[0].box.height == full.height);
+          assert(pixman_region32_equal(&entries[0].visible, &expected));
+          if (translucent) assert(!pixman_region32_not_empty(&entries[0].opaque));
+          else assert(pixman_region32_equal(&entries[0].opaque, &expected));
+        }
+        struct entry *back = &entries[empty ? 0 : 1];
+        assert(back->transport == &under->node);
+        if (translucent) pixman_region32_copy(&remaining, &whole);
+        else pixman_region32_subtract(&remaining, &whole, &expected);
+        assert(pixman_region32_equal(&back->visible, &remaining));
+        pixman_region32_fini(&remaining);
+        pixman_region32_fini(&whole);
+        pixman_region32_fini(&expected);
+        pixman_region32_fini(&covered);
+        scene_output_clear_entries(&renderer);
+        wl_array_release(&renderer.entries);
+      }
+    }
+  }
+  rediwm_projection_destroy(p);
+  rig_destroy(&rig);
+  wlr_buffer_drop(pixels);
+}
+
 static void test_home_output(struct rediwm_scene_outputs *scene, struct wlr_backend *backend,
                              struct rediwm_scene_output *east) {
   // The seam at zero covers fractional pointer coordinates on a negative-origin output.
