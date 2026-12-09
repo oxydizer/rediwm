@@ -153,7 +153,11 @@ static struct rediwm_snap present_leaf(struct leaf *l) {
     paints = paints && item->content.color[3] > 0;
   } else if (item->kind == REDIWM_ITEM_RIBBON) {
     paints = paints && item->content.opacity > 0 && item->ribbon->count >= 4;
-  } else if (item->kind == REDIWM_ITEM_EFFECT && item->blur_region) {
+  } else if (item->kind == REDIWM_ITEM_EFFECT &&
+             (item->blur_region || item->has_reveal || l->shown_has_reveal || l->has_shown)) {
+    // Once an effect participates in reveal damage, retain its presentation
+    // history through clip removal, disable and retirement. Its foreground
+    // need not paint any pixels for the backdrop itself to change.
     paints = paints && item->content.opacity > 0;
   } else if (item->kind == REDIWM_ITEM_EFFECT || item->kind == REDIWM_ITEM_SHADOW) {
     paints = false;
