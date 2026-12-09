@@ -36,7 +36,7 @@ def run(binary, scale):
 
                 def reopen(config):
                     if ipc.get_shell_state()["start_menu"] is not None:
-                        ipc.open_start_menu()
+                        ipc.close_panel("start_menu")
                         ipc.wait_for("menu_closed", timeout_ms=5000)
                     config_path.write_text(config)
                     ipc.reload_config()
