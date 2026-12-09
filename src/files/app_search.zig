@@ -2631,7 +2631,7 @@ test "mutation reconciliation retains an independent revision for each window" {
     };
     const name = try std.testing.allocator.dupe(u8, new_entry.name);
     const label = try std.testing.allocator.dupe(u8, new_entry.name);
-    const path = try std.testing.allocator.dupeZ(u8, "/root/needle.txt");
+    const path = try std.testing.allocator.dupeSentinel(u8, "/root/needle.txt", 0);
     try admitResult(
         &appended, new_entry, 1, 7, 1, 2, 0, 0, 0, 0, false, 1,
         name, label, path,
