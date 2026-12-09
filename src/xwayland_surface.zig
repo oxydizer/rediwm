@@ -113,12 +113,18 @@ pub fn attachSurface(self: *Adapter) void {
     if (!self.scene_attached) {
         self.window.attachXwaylandScene(surface) catch |err| {
             log.err("could not attach X11 scene tree: {}", .{err});
+            if (self.window.server.xwayland) |xwayland| xwayland.input_fence.kick(xwayland);
             return;
         };
         self.scene_attached = true;
         self.window.scene_tree.events.destroy.add(&self.scene_destroy);
     }
+    // xwm maps from the commit listener it adds at association. The Wayland
+    // commit often runs first, so that listener misses the buffer and the
+    // window never enters the toplevel list. Map the committed surface now.
+    if (!surface.mapped and surface.hasBuffer()) surface.map();
     if (surface.mapped and !self.window.in_world) self.window.handleMapped();
+    if (self.window.server.xwayland) |xwayland| xwayland.input_fence.kick(xwayland);
 }
 
 pub fn detachSurface(self: *Adapter) void {

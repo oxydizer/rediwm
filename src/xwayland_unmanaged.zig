@@ -77,10 +77,14 @@ fn attachSurface(self: *Unmanaged) void {
     if (self.scene_tree == null) {
         self.scene_tree = self.tree.createSceneSubsurfaceTree(surface) catch |err| {
             log.err("unmanaged X11 scene: {}", .{err});
+            if (self.server.xwayland) |xwayland| xwayland.input_fence.kick(xwayland);
             return;
         };
         self.scene_tree.?.node.events.destroy.add(&self.scene_destroy);
     }
+    // Association's property reads can queue another window's X events while
+    // this dispatch is on the Wayland socket. Wake the X handler.
+    if (self.server.xwayland) |xwayland| xwayland.input_fence.kick(xwayland);
 }
 
 fn detachSurface(self: *Unmanaged) void {
