@@ -25,7 +25,7 @@ pub const Entry = union(enum) {
 };
 
 /// Open windows and commands a search lists after the apps.
-const max_windows = 8;
+pub const max_windows = 8;
 const max_commands = 5;
 
 pub fn commandMode(menu: *const StartMenu) bool {
@@ -37,6 +37,23 @@ pub fn twoColumns(menu: *const StartMenu) bool {
     return menu.mode == .launcher and menu.model.query.items.len == 0;
 }
 
+/// The window rows a search shows, in the same order as the list.
+pub fn matchingWindows(menu: *const StartMenu, matches: *[max_windows]*Toplevel) []const *Toplevel {
+    const words = std.mem.trim(u8, menu.model.query.items, " \t");
+    if (words.len == 0 or commandMode(menu)) return matches[0..0];
+
+    var iterator = menu.server.world.toplevels.iterator(.forward);
+    var count: usize = 0;
+    while (count < matches.len) {
+        const top = iterator.next() orelse break;
+        if (!menu_windows.listed(top)) continue;
+        if (!commands.matches(top.title(), words) and !commands.matches(top.appId(), words)) continue;
+        matches[count] = top;
+        count += 1;
+    }
+    return matches[0..count];
+}
+
 /// Builds the list's entries and their rows, keeps the entries and each
 /// row's icon (a result index) in the tree arena, and clamps the selection.
 pub fn items(menu: *StartMenu, a: std.mem.Allocator, windows: *const menu_start.Windows) []view.Item {
@@ -46,17 +63,10 @@ pub fn items(menu: *StartMenu, a: std.mem.Allocator, windows: *const menu_start.
         for (commands.matching(menu.server, a, words, 200)) |action| entries.append(a, .{ .command = action }) catch break;
     } else {
         for (0..menu.model.results.len) |index| entries.append(a, .{ .app = index }) catch break;
+        var matches: [max_windows]*Toplevel = undefined;
+        for (matchingWindows(menu, &matches)) |top| entries.append(a, .{ .window = top.id }) catch break;
         const words = std.mem.trim(u8, query, " \t");
         if (words.len > 0) {
-            var iterator = menu.server.world.toplevels.iterator(.forward);
-            var found: usize = 0;
-            while (iterator.next()) |top| {
-                if (found == max_windows) break;
-                if (!menu_windows.listed(top)) continue;
-                if (!commands.matches(top.title(), words) and !commands.matches(top.appId(), words)) continue;
-                entries.append(a, .{ .window = top.id }) catch break;
-                found += 1;
-            }
             for (commands.matching(menu.server, a, words, max_commands)) |action| entries.append(a, .{ .command = action }) catch break;
         }
     }

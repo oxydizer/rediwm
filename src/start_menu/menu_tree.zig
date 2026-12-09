@@ -6,6 +6,7 @@ const ui = @import("ui");
 const Widget = ui.layout.Widget;
 const StartMenu = @import("StartMenu.zig");
 const menu_start = @import("menu_start.zig");
+const menu_windows = @import("menu_windows.zig");
 
 pub fn refreshCatalog(menu: *StartMenu) void {
     const snap = menu.server.start_menu_catalog.retainSnapshot();
@@ -42,6 +43,8 @@ pub fn buildTree(menu: *StartMenu) void {
     menu.syncSelectionGlide();
     menu_start.build(menu);
     finish(menu);
+    menu.windows_signature = menu_windows.signature(menu);
+    menu.windows_dirty = false;
 }
 
 /// Focus, parents and, once the panel has a size, layout.
