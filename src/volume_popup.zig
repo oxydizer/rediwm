@@ -247,11 +247,15 @@ pub const Popup = struct {
         self.media_progress_refresh = true;
         const client = if (server.media_lifecycle) |lifecycle| lifecycle.active() else null;
         const registry = if (client) |active| active.playerRegistry() else null;
+        const previous_choice_count = self.media_choice_count;
+        var choices_changed = false;
         self.media_choice_count = 0;
         if (registry) |live| {
             for (live.entries[0..live.count]) |*entry| {
                 if (!entry.state.can_control or entry.state.playback == .unknown) continue;
                 const choice = &self.media_choices[self.media_choice_count];
+                if (self.media_choice_count >= previous_choice_count or choice.token != entry.state.token)
+                    choices_changed = true;
                 choice.* = .{ .token = entry.state.token };
                 const name = if (entry.identity.len != 0) entry.identity.slice() else entry.busName();
                 @memcpy(choice.bytes[0..name.len], name);
@@ -262,6 +266,15 @@ pub const Popup = struct {
         self.media_view.refreshBest(registry);
         const current = if (self.media_view.player) |*player| player.token else null;
         if (self.tree.root.children.len != 0) {
+            // Identical labels do not establish identical player identities.
+            // Invalidate selector focus before capture can restore it against
+            // a different ordered token mapping.
+            if (choices_changed or previous_choice_count != self.media_choice_count or previous != current) {
+                if (self.dispatcher.focused == &self.tree.media_rows[1]) {
+                    self.dispatcher.setFocused(null);
+                    self.dispatcher.type_select = .{};
+                }
+            }
             if (previous != current) {
                 // Focus on a transport control belongs to the old player.
                 if (self.dispatcher.focused) |focused| {
