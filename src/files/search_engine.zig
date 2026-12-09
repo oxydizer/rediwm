@@ -505,6 +505,10 @@ pub const Engine = struct {
     }
 
     pub fn validateDirectoryPathAtMutationRevision(self: *Engine, session_id: u64, path: []const u8, mutation_revision: u64) !void {
+        _ = try self.admitDirectoryPathAtMutationRevision(session_id, path, mutation_revision);
+    }
+
+    pub fn admitDirectoryPathAtMutationRevision(self: *Engine, session_id: u64, path: []const u8, mutation_revision: u64) !u64 {
         const lease = self.leases.get(session_id) orelse return error.UnknownSession;
         const root_path = lease.rootPath() orelse return error.MissingSearchRoot;
         if (std.mem.eql(u8, root_path, path)) return error.RootValidationNotSupported;
@@ -536,7 +540,7 @@ pub const Engine = struct {
         };
         const parent_revision = self.scheduler.revisionForPath(lease, parent_path) orelse return error.UnknownParentDirectory;
         const target_revision = self.scheduler.revisionForPath(lease, path) orelse return error.UnknownDirectoryRevision;
-        try self.validatePathAtMutationRevision(
+        return self.admitValidationPathAtMutationRevision(
             session_id,
             path,
             .{
