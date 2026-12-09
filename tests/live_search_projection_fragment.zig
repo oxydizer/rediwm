@@ -101,6 +101,29 @@ test "QA live search projection retains surviving selection across removal and r
         try std.testing.expectEqual(std.mem.eql(u8, row.path, "/root/alphabet/needle-two.txt"), row.selected);
     }
 
+    // Independent cursor control: remove before, at and after the next
+    // pending position. No validation worker is needed for compaction.
+    try Feed.add(&app, lease, "/root", "needle-extra.txt", 7);
+    try Feed.add(&app, lease, "/root", "needle-last.txt", 8);
+    try std.testing.expectEqual(@as(usize, 5), app.recursive_results.items.len);
+    app.mutation_reconcile_cursor = 2;
+    const after = try allocator.dupe(u8, app.recursive_results.items[4].path);
+    defer allocator.free(after);
+    try std.testing.expectEqual(@as(usize, 1), pruneConfirmedRemoval(&app, after, false));
+    try std.testing.expectEqual(@as(usize, 2), app.mutation_reconcile_cursor);
+    const at = try allocator.dupe(u8, app.recursive_results.items[2].path);
+    defer allocator.free(at);
+    try std.testing.expectEqual(@as(usize, 1), pruneConfirmedRemoval(&app, at, false));
+    try std.testing.expectEqual(@as(usize, 2), app.mutation_reconcile_cursor);
+    const pending = try allocator.dupe(u8, app.recursive_results.items[2].path);
+    defer allocator.free(pending);
+    const before = try allocator.dupe(u8, app.recursive_results.items[0].path);
+    defer allocator.free(before);
+    try std.testing.expectEqual(@as(usize, 1), pruneConfirmedRemoval(&app, before, false));
+    try std.testing.expectEqual(@as(usize, 1), app.mutation_reconcile_cursor);
+    try std.testing.expectEqualStrings(pending, app.recursive_results.items[1].path);
+    try std.testing.expect(resultIndexConsistent(&app));
+
     // Simulate the application-side generation transition; the actual query
     // dispatch and cancellation path requires a separate integration test.
     var next = try service.begin(session);
