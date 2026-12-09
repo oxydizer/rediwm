@@ -311,6 +311,7 @@ pub const App = struct {
     pub const openMenuAt = app_paint.openMenuAt;
     pub const viewHeight = app_view.viewHeight;
     pub const cancelDrag = app_view.cancelDrag;
+    pub const pointerLeave = app_search.interruptSearchClicks;
     pub const cursorName = app_view.cursorName;
     pub const textOriginX = app_view.textOriginX;
     pub const scrollbarGeometry = app_view.scrollbarGeometry;
