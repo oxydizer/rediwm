@@ -274,7 +274,6 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
     if (@import("../Output.zig").fromWlr(menu.wlr_output)) |output| menu.material.sync(output, menu.buffer_node, .{
         .final = menu.panel_box,
         .radius = theme.global.start_menu_radius,
-        .projected = menu.projector.on(),
         .full_corners = menu.projector.cropped,
         .fill = theme.global.start_menu_bg,
     });
@@ -283,7 +282,7 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
 
 /// The backdrop blur the menu's background material asks for, 0 for none.
 fn materialBlur(menu: *const StartMenu) f32 {
-    const look = @import("../effects/material_scene.zig").current(menu.server, menu.projector.on()) orelse return 0;
+    const look = @import("../effects/material_scene.zig").current(menu.server) orelse return 0;
     return look.blur;
 }
 
@@ -298,7 +297,7 @@ fn chevronWanted(menu: *const StartMenu) bool {
         !@import("../effects/laser_scene.zig").enabled(menu.server, .start) and
         !theme.global.popup_blur and
         // No filled tail under a panel whose fill a material replaces.
-        @import("../effects/material_scene.zig").current(menu.server, false) == null;
+        @import("../effects/material_scene.zig").current(menu.server) == null;
 }
 
 /// Paint and place the chevron under the panel, its tip over the start

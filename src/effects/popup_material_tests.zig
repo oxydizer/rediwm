@@ -44,40 +44,33 @@ test "configuration: off keeps the theme, on works with or without projection" {
     try expect(!settings.enabled and settings.animated);
     try expectEqual(material.Preset.smoke, settings.preset);
     try expectEqual(@as(f32, 0.65), settings.intensity);
-    try expect(material.resolve(config, false, true, true) == null);
+    try expect(material.resolve(config, true, true) == null);
     config.popup_material_enabled = true;
     config.popup_material = .frosted;
     config.popup_material_intensity = 2;
-    for ([_]bool{ false, true }) |projected| {
-        const look = material.resolve(config, projected, true, true).?;
-        try expectEqual(material.Preset.frosted, look.preset);
-        try expectEqual(material.look(.{ .preset = .frosted, .intensity = 1 }, true), look);
-    }
+    const look = material.resolve(config, true, true).?;
+    try expectEqual(material.Preset.frosted, look.preset);
+    try expectEqual(material.look(.{ .preset = .frosted, .intensity = 1 }, true), look);
     // No ribbon program: every popup falls back to its own background.
-    try expect(material.resolve(config, true, false, true) == null);
+    try expect(material.resolve(config, false, true) == null);
     // Turned off, the chosen preset stays in the configuration.
     config.popup_material_enabled = false;
-    try expect(material.resolve(config, false, true, true) == null);
+    try expect(material.resolve(config, true, true) == null);
     try expectEqual(@import("config").types.PopupMaterial.frosted, config.popup_material);
 }
 
-test "legacy projection_haze: a projected popup keeps its fill and smoke while materials are off" {
+test "smoke only with popup background effects: off, popups are solid and the beam clear" {
     var config: CompositorConfig = .{};
-    config.projection_surface_opacity = 0.7;
     config.projection_haze = 0.5;
-    const look = material.resolve(config, true, true, true).?;
-    try expectEqual(material.Preset.smoke, look.preset);
-    try expectEqual(@as(f32, 0.7), look.tint);
-    try expectApprox(material.legacy_smoke * 0.5, look.smoke, 0.0001);
-    try expect(look.moving and look.blur == 0);
-    // No haze: the projection's plain surface.
-    config.projection_haze = 0;
-    try expect(material.resolve(config, true, true, true) == null);
-    // Materials on: the material replaces it, and haze stays in the beam.
-    config.projection_haze = 1;
+    // Off: no material over any popup, projected or not, and no beam smoke.
+    try expect(material.resolve(config, true, true) == null);
+    try expectEqual(@as(f32, 0), material.beamHaze(config));
+    // On: the material, and projection_haze is smoke in the beam.
     config.popup_material_enabled = true;
-    config.popup_material = .clear;
-    try expect(!material.resolve(config, true, true, true).?.drawn());
+    try expectEqual(material.Preset.smoke, material.resolve(config, true, true).?.preset);
+    try expectEqual(@as(f32, 0.5), material.beamHaze(config));
+    config.projection_haze = 3;
+    try expectEqual(@as(f32, 1), material.beamHaze(config));
 }
 
 test "the material covers the rounded surface as one strip behind the controls" {

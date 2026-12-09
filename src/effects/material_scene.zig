@@ -29,9 +29,9 @@ pub fn available(server: *const Server) bool {
 
 /// The material a popup shows now, or null for its theme's own background.
 /// Painting (`popup_style.zig`) and the scene read the same answer.
-pub fn current(server: *const Server, projected: bool) ?popup_material.Look {
+pub fn current(server: *const Server) ?popup_material.Look {
     if (server.greeter_mode) return null;
-    return popup_material.resolve(server.config.compositor, projected, available(server), laser_scene.Hub.motionAllowed(server));
+    return popup_material.resolve(server.config.compositor, available(server), laser_scene.Hub.motionAllowed(server));
 }
 
 /// How the surface behind which a material draws is shown.
@@ -40,8 +40,6 @@ pub const Surface = struct {
     final: wlr.Box,
     /// Its corner radius, logical px, when settled.
     radius: f32,
-    /// Projected by the laser (`laser_scene.Projector.on`).
-    projected: bool = false,
     /// A scan-in reveal shows the corners unscaled.
     full_corners: bool = false,
     /// The theme fill it replaces, straight RGB(A).
@@ -72,7 +70,7 @@ pub const Material = struct {
             server.laser.materials.append(gpa, self) catch {};
             self.listed = true;
         }
-        self.look = current(server, surface.projected);
+        self.look = current(server);
         const look = self.look orelse return self.hide();
         const w: f32 = @floatFromInt(node.dst_width);
         const h: f32 = @floatFromInt(node.dst_height);

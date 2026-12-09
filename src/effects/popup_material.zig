@@ -37,9 +37,6 @@ pub const registry = std.EnumArray(Preset, Spec).init(.{
     .clear = .{},
 });
 
-/// Smoke density of the legacy projected surface at `projection_haze` 1.
-pub const legacy_smoke: f32 = 0.4;
-
 /// The ribbon mesh's rows for a material: w 12 + v.
 pub const mesh_offset: f32 = 12;
 /// Rows across each rounded end of the background strip.
@@ -92,31 +89,24 @@ pub fn look(settings: Settings, motion_allowed: bool) Look {
     };
 }
 
-/// The material a popup shows, or null for its theme's own background.
-///
-/// With materials off, a projected popup keeps the laser projection's
-/// surface: its one background opacity and, with `projection_haze` above
-/// zero, the smoke that used to be overlaid on it. That legacy smoke is now
-/// drawn here, behind the controls, by the smoke preset over a fill at the
-/// projection's opacity, so smoke is never drawn twice and never covers a
-/// control. With materials on, `projection_haze` is smoke in the beam only.
+/// The material a popup shows, or null for its own solid background (the
+/// theme's, or the projection's one opacity on a projected surface). Smoke
+/// exists only as a material: with popup background effects off there is
+/// none, over a popup or in the beam (`beamHaze`).
 ///
 /// `available`: the ribbon program is running; without it every popup falls
 /// back to its conventional background.
-pub fn resolve(config: CompositorConfig, projected: bool, available: bool, motion_allowed: bool) ?Look {
-    if (!available) return null;
-    if (config.popup_material_enabled) return look(.from(config), motion_allowed);
-    if (!projected) return null;
-    const haze = std.math.clamp(config.projection_haze, 0, 1);
-    if (haze <= 0) return null;
-    return .{
-        .preset = .smoke,
-        .tint = std.math.clamp(config.projection_surface_opacity, 0.55, 0.92),
-        // About as strong over the fill as it was overlaid on top of it.
-        .smoke = legacy_smoke * haze,
-        .blur = 0,
-        .moving = motion_allowed,
-    };
+pub fn resolve(config: CompositorConfig, available: bool, motion_allowed: bool) ?Look {
+    if (!available or !config.popup_material_enabled) return null;
+    return look(.from(config), motion_allowed);
+}
+
+/// The smoke density in the laser's beam: `projection_haze`, only while
+/// popup background effects are on (the Control Center disables the haze
+/// and drift controls otherwise).
+pub fn beamHaze(config: CompositorConfig) f32 {
+    if (!config.popup_material_enabled) return 0;
+    return std.math.clamp(config.projection_haze, 0, 1);
 }
 
 /// The material's mesh over `rect` (layout px) with corners of `radius`:

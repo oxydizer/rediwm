@@ -387,10 +387,10 @@ chrome, capture, or retained panel painting. General rules remain in
   `rootAlpha` leave the root fill out wherever `material_scene.current` is
   non-null; widgets keep their own backgrounds. It moves only its mesh: the
   hub's drift timer runs while a material drifts, never with reduced motion
-  or `popup_material_animated` off. With materials off, a projected popup's
-  `projection_haze` smoke is drawn by the smoke preset over a fill at the
-  projection's opacity (never overlaid on controls); with them on,
-  `projection_haze` is smoke in the beam only. A retiring popup hands its
+  or `popup_material_animated` off. Smoke exists only with materials on:
+  off, every popup is solid (the theme's fill, or the projection's opacity)
+  and `popup_material.beamHaze` gives the beam none either, so the haze and
+  drift controls are disabled. A retiring popup hands its
   material to the hub with its node (`Material.take`). Without the ribbon
   program every popup keeps its theme background. A new preset is one
   `popup_material.registry` entry and its `types.PopupMaterial` name.

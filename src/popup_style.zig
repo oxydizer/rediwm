@@ -28,7 +28,7 @@ pub const Surface = struct {
 pub fn surfaceFor(server: *const Server, on: bool) Surface {
     const laser_scene = @import("effects/laser_scene.zig");
     var surface: Surface = if (on) .{ .projected = true, .alpha = laser_scene.popupSurfaceAlpha(server) orelse 1, .blur = laser_scene.blur(server) } else .{};
-    if (material_scene.current(server, on)) |look| {
+    if (material_scene.current(server)) |look| {
         surface.material = true;
         surface.blur = @max(surface.blur, look.blur);
     }
@@ -50,7 +50,6 @@ pub fn syncMaterial(material: *material_scene.Material, output: *Output, node: *
     material.sync(output, node, .{
         .final = final,
         .radius = tokens.popup_radius,
-        .projected = projector.on(),
         .full_corners = projector.cropped,
         .fill = tokens.popup_bg orelse tokens.window_bg,
     });
