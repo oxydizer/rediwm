@@ -213,7 +213,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
             if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab or sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right) {
                 // Focus moves through the buttons as they are shown.
                 const backward = self.shift or sym == c.XKB_KEY_Left or sym == c.XKB_KEY_ISO_Left_Tab;
-                if (self.closeFooter().next(@enumFromInt(self.close_choice), backward)) |action| self.close_choice = @intFromEnum(action);
+                if (self.closeFooter().next(@as(@import("app_controls.zig").CloseAction, @enumFromInt(self.close_choice)), backward)) |action| self.close_choice = @intFromEnum(action);
                 self.dirty = true;
             }
             if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_space) switch (self.close_choice) {
