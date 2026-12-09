@@ -1090,6 +1090,7 @@ pub fn finish(self: *App) void {
 }
 
 pub fn deinit(self: *App) void {
+    self.validation_obligations.deinit(self.allocator);
     if (self.search_engine) |engine| {
         if (self.search_session_id != 0) engine.closeSession(self.search_session_id);
     }
