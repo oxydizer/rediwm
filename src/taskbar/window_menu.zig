@@ -459,7 +459,10 @@ pub const Menu = struct {
         const palette = if (picker) ui.theme.shellPalette() else ui.theme.global;
         renderer.palette = palette;
         const width: f32 = @floatFromInt(self.box.width);
-        const surface = popup_style.surfaceFor(output.server, false);
+        const surface: popup_style.Surface = if (material_scene.frosted(output.server)) |look|
+            .{ .material = true, .blur = look.blur }
+        else
+            .{ .projected = true, .alpha = 1 };
         renderer.palette = ui.theme.global;
         popup_style.background(&renderer, buf, width, @floatFromInt(self.box.height), 0, 0, false, surface);
         renderer.palette = palette;
@@ -492,6 +495,7 @@ pub const Menu = struct {
         popup_style.configureGlass(&self.glass_effect, output.server.glass_engine, node, 1, surface);
         const tokens = ui.theme.global;
         self.material.sync(output, node, .{
+            .forced_frosted = true,
             .final = self.box,
             .radius = tokens.popup_radius,
             .fill = tokens.popup_bg orelse tokens.window_bg,
