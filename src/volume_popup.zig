@@ -661,6 +661,36 @@ const MediaChoice = struct {
     len: usize = 0,
 };
 
+// Clear interaction state before replacing a widget's tagged union.
+fn resetRoleInput(dispatcher: *ui.input.Dispatcher, root: *Widget, widget: *Widget) void {
+    const focused = dispatcher.focused;
+    dispatcher.setHovered(null);
+    if (focused == widget) dispatcher.setFocused(null);
+    dispatcher.reset();
+    dispatcher.bindTree(root);
+    if (focused != widget) dispatcher.setFocused(focused);
+}
+
+test "media role replacement discards selector focus and open state" {
+    var selector: Widget = .{ .kind = .{ .select = .{
+        .labels = &.{"First", "Second"},
+        .selected = 0,
+        .open = true,
+    } } };
+    var root: Widget = .{ .kind = .container };
+    var dispatcher: ui.input.Dispatcher = .{};
+    dispatcher.bindTree(&root);
+    dispatcher.focused = &selector;
+    dispatcher.hovered = &selector;
+    resetRoleInput(&dispatcher, &root, &selector);
+    try std.testing.expect(dispatcher.focused == null);
+    try std.testing.expect(dispatcher.hovered == null);
+    try std.testing.expect(!selector.kind.select.open);
+    selector.kind = .container;
+    resetRoleInput(&dispatcher, &root, &selector);
+    try std.testing.expect(dispatcher.focused == null);
+}
+
 const output_id = 0;
 const input_id = 1;
 
@@ -883,13 +913,7 @@ const Tree = struct {
     }
 
     fn resetWidgetInput(self: *Tree, popup: *Popup, widget: *Widget) void {
-        const focused = popup.dispatcher.focused;
-        // Clear widget-owned hover feedback before dropping dispatcher pointers.
-        popup.dispatcher.setHovered(null);
-        if (focused == widget) popup.dispatcher.setFocused(null);
-        popup.dispatcher.reset();
-        popup.dispatcher.bindTree(&self.root);
-        if (focused != widget) popup.dispatcher.setFocused(focused);
+        resetRoleInput(&popup.dispatcher, &self.root, widget);
     }
 
     fn buildDevice(self: *Tree, popup: *Popup, select_part: Part, level_part: Part, id: usize, devices: []const audio.Device, palette: Theme) void {
