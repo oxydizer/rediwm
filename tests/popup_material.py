@@ -86,6 +86,9 @@ def run(binary, scale):
 
                 # Reduced motion holds it still.
                 reopen(material(True, animated=True, reduced=True))
+                # Reloading animation settings schedules a final frame and can
+                # leave an already queued frame. Measure the settled idle state.
+                time.sleep(0.25)
                 frames, paints = idle()
                 assert frames <= 1 and paints == 0, f"reduced motion still drifted: {frames} frames"
 
