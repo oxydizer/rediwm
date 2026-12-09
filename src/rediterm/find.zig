@@ -479,6 +479,8 @@ fn testApp(scale: i32) App {
         .directory = "/",
         .io = undefined,
         .environ = undefined,
+        .paste_preference = undefined,
+        .busy_preference = undefined,
         .find_open = true,
         .scale = scale,
     };
