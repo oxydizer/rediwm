@@ -262,8 +262,13 @@ def run():
                 key(44, ctrl=True)  # Undo while the replacement field has focus
                 key(31, ctrl=True)
                 wait_for(lambda: second.read_text() == "cat cat cafe cat", "replace-one undo")
-                box = ipc.get_window_debug(editor()["id"])["client_box"]
-                click(editor(), box["width"] - 76, header + 99)  # Replace All
+                if csd:
+                    box = ipc.get_window_debug(editor()["id"])["client_box"]
+                    click(editor(), box["width"] - 76, header + 99)  # Replace All
+                else:
+                    # Under server-side decorations the window has no tab strip of its own, so
+                    # the search bar sits higher; Ctrl+Enter in the replacement field is Replace All.
+                    key(28, ctrl=True)
                 key(31, ctrl=True)
                 wait_for(lambda: second.read_text() == "catfish catfish cafe catfish", "replace all without rescanning replacements")
                 key(44, ctrl=True)
