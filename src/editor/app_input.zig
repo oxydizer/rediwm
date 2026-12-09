@@ -174,6 +174,7 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
 }
 
 pub fn pasteText(self: *App, bytes: []const u8) void {
+    @import("app_search.zig").interruptSearchClicks(self);
     self.caret_activity +%= 1;
     if (self.close_tab != null or self.menu_open) return;
     if (self.find_open) {
