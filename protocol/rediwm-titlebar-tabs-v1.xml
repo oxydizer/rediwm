@@ -11,7 +11,7 @@
     Private to rediwm and its bundled applications.
   </description>
 
-  <interface name="rediwm_titlebar_tabs_manager_v1" version="4">
+  <interface name="rediwm_titlebar_tabs_manager_v1" version="5">
     <description summary="titlebar tabs factory"/>
 
     <request name="destroy" type="destructor">
@@ -36,7 +36,7 @@
     </enum>
   </interface>
 
-  <interface name="rediwm_titlebar_tabs_v1" version="4">
+  <interface name="rediwm_titlebar_tabs_v1" version="5">
     <description summary="a toplevel's titlebar tab strip">
       State is double-buffered: add_tab, set_selected and the like build a
       pending strip that replaces the shown one on commit. The pending state
@@ -200,5 +200,24 @@
       </description>
       <arg name="enabled" type="uint" summary="0 disabled, nonzero enabled"/>
     </request>
+    <request name="set_always_on_top" since="5">
+      <description summary="ask to keep the window above other windows">
+        Asks the compositor to change the Always on Top state of the window
+        this strip belongs to, as the window menu does. Typically sent from
+        the application's menu. The compositor applies it at once and
+        answers with always_on_top, or ignores it, for instance while the
+        window does not have keyboard focus or the session is locked.
+      </description>
+      <arg name="enabled" type="uint" summary="0 off, nonzero on"/>
+    </request>
+    <event name="always_on_top" since="5">
+      <description summary="the window's Always on Top state">
+        The compositor's current Always on Top state for the window this
+        strip belongs to, whoever changed it. Sent once the strip belongs to
+        a window and whenever the state changes. The application only shows
+        it, for instance as a checked menu row.
+      </description>
+      <arg name="enabled" type="uint" summary="0 off, 1 on"/>
+    </event>
   </interface>
 </protocol>

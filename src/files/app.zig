@@ -108,6 +108,11 @@ pub const App = struct {
     /// window (owned), and the tab to tear off into one of its own.
     new_window: ?[]u8 = null,
     tear_tab: ?usize = null,
+    /// The window's Always on Top state as the compositor reports it through
+    /// the titlebar strip, for the application menu; null: no such row.
+    window_on_top: ?bool = null,
+    /// The menu asked to change it; `client_tabs.sync` sends the request.
+    window_on_top_request: ?bool = null,
     torrents: @import("torrents.zig").Client = .{},
     children: platform.child.Set = .{},
     chooser: ?chooser_mod.Options = null,

@@ -127,10 +127,12 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     while (iterator.next()) |toplevel| {
         if (!toplevel.rules_resolved) continue;
         const prev_rules = toplevel.live_rules;
+        const was_on_top = @import("../window_stacking.zig").alwaysOnTop(toplevel);
         const resolved = window_rules.resolve(new.window_rules, toplevel.currentIdentity());
         toplevel.live_rules = window_rules.LiveRules.fromResolved(resolved);
         toplevel.matched_rules = resolved.matched_rules;
         @import("../auto_tiling.zig").observe(toplevel);
+        @import("../window_stacking.zig").rulesChanged(toplevel, was_on_top);
 
         if (toplevel.live_rules.decorations != prev_rules.decorations) {
             if (toplevel.decoration) |decoration| decoration.applyMode();

@@ -281,6 +281,9 @@ pub fn act(self: *App, action: Action) void {
             self.savePreferences();
             self.port().clamp();
         },
+        .always_on_top => if (self.window_on_top) |on_top| {
+            self.window_on_top_request = !on_top;
+        },
     }
     self.dirty = true;
 }

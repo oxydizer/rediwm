@@ -139,6 +139,7 @@ pub fn makeWindowData(server: *Server, toplevel: *Toplevel) protocol.WindowData 
         .placeholder = if (toplevel.backend == .placeholder) true else null,
         .parent_id = if (toplevel.owner()) |owner| owner.id else null,
         .is_modal = toplevel.isModal(),
+        .is_always_on_top = @import("../window_stacking.zig").alwaysOnTop(toplevel),
     };
 }
 

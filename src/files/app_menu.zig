@@ -19,7 +19,9 @@ const Sort = @import("app_model.zig").Sort;
 const nowMs = @import("app_draw.zig").nowMs;
 const placePinnable = App.placePinnable;
 
-const AppAction = enum { new_tab, new_window, select_all, invert_selection, show_hidden, folders_first, auto_sizes, terminal };
+/// Rows of the application menu, in order. `always_on_top` is last: it shows
+/// only while the compositor reports the window's state.
+const AppAction = enum { new_tab, new_window, select_all, invert_selection, show_hidden, folders_first, auto_sizes, terminal, always_on_top };
 
 /// Rows of the New menu. New Branch appears inside a repository.
 const NewAction = enum { folder, file, torrent, branch };
@@ -178,7 +180,8 @@ pub fn menuSeparatorBefore(self: *App, row: usize) bool {
         .sort => row == 2 or row == 4 or row == 6 or row == sort_options.len,
         .new => newActions(self)[row] == .branch,
         .details => detailsActions(self)[row] == .init_repository,
-        .app => row == @backingInt(AppAction.select_all) or row == @backingInt(AppAction.show_hidden) or row == @backingInt(AppAction.terminal),
+        .app => row == @backingInt(AppAction.select_all) or row == @backingInt(AppAction.show_hidden) or row == @backingInt(AppAction.terminal) or
+            row == @backingInt(AppAction.always_on_top),
         else => false,
     };
 }
@@ -583,15 +586,19 @@ pub fn menuLabels(self: *App) []const []const u8 {
             .normal => &.{ i18n.msg("New Folder"), i18n.msg("New File"), i18n.msg("Paste"), i18n.msg("Refresh") },
         },
         .chooser_filter => return if (self.chooser != null) self.chooser_filter_labels.items else &.{},
-        .app => &.{
-            i18n.msg("New Tab"),
-            i18n.msg("New Window"),
-            i18n.msg("Select All"),
-            i18n.msg("Invert Selection"),
-            i18n.msg("Show hidden files"),
-            i18n.msg("Folders first"),
-            i18n.msg("Automatic folder sizes"),
-            i18n.msg("Terminal"),
+        .app => blk: {
+            const rows: []const i18n.Message = &.{
+                i18n.msg("New Tab"),
+                i18n.msg("New Window"),
+                i18n.msg("Select All"),
+                i18n.msg("Invert Selection"),
+                i18n.msg("Show hidden files"),
+                i18n.msg("Folders first"),
+                i18n.msg("Automatic folder sizes"),
+                i18n.msg("Terminal"),
+                i18n.msg("Always on Top"),
+            };
+            break :blk if (self.window_on_top == null) rows[0 .. rows.len - 1] else rows;
         },
     };
     for (messages, 0..) |message, i| self.menu_label_text[i] = message.get();
@@ -743,6 +750,9 @@ pub fn runMenu(self: *App, row: usize) void {
             },
             .auto_sizes => self.toggleAutoFolderSizes(),
             .terminal => self.terminalToggle(),
+            .always_on_top => if (self.window_on_top) |on_top| {
+                self.window_on_top_request = !on_top;
+            },
         },
         .chooser_filter => {
             if (row < self.chooser.?.filters.len) self.chooser.?.filter_index = row;
@@ -869,6 +879,7 @@ pub fn renderMenu(self: *App, cr: *c.cairo_t) void {
                 .show_hidden => self.show_hidden,
                 .folders_first => self.folders_first,
                 .auto_sizes => self.auto_folder_sizes,
+                .always_on_top => self.window_on_top orelse false,
                 else => false,
             }) or
             (self.menu == .details and self.list_view and switch (detailsActions(self)[i]) {

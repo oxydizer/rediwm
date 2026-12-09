@@ -106,6 +106,8 @@ pub const WindowData = struct {
     parent_id: ?u64 = null,
     /// A dialog that holds its owner's input (xdg-dialog-v1, _NET_WM_STATE_MODAL).
     is_modal: bool = false,
+    /// Kept above other windows (`window_stacking.alwaysOnTop`).
+    is_always_on_top: bool = false,
 
     pub fn jsonStringify(self: WindowData, jws: anytype) !void {
         try jws.beginObject();
@@ -163,6 +165,10 @@ pub const WindowData = struct {
         }
         if (self.is_modal) {
             try jws.objectField("is_modal");
+            try jws.write(true);
+        }
+        if (self.is_always_on_top) {
+            try jws.objectField("is_always_on_top");
             try jws.write(true);
         }
         if (self.placeholder) |placeholder| {
@@ -466,6 +472,7 @@ pub const OpenRulesData = struct {
 
 pub const LiveRulesData = struct {
     floating: ?bool = null,
+    always_on_top: ?bool = null,
     opacity: ?f32 = null,
     effective_opacity: ?f32 = null,
     decorations: ?[]const u8 = null,

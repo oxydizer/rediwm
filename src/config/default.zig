@@ -424,11 +424,14 @@ pub const source =
     \\# width = 900
     \\# height = 700
     \\#
+    \\# Firefox picture-in-picture windows are Always on Top, floating and
+    \\# unfocused on open by a built-in rule; a rule here that matches them wins.
+    \\# Chromium-based browsers need one of their own:
+    \\#
     \\# [[window_rules]]
-    \\# app_id = ["firefox", "chromium"]
-    \\# title = "*Picture-in-Picture*"
-    \\# opacity = 0.9
-    \\# skip_taskbar = true
+    \\# title = "Picture in picture"
+    \\# always_on_top = true
+    \\# floating = true
     \\# focus = false
     \\
     \\# ───────────────────────────────────────────────

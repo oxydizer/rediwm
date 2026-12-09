@@ -209,6 +209,8 @@ fn finish(self: *Self, world: *World, accepted: bool) void {
     const chosen = if (accepted) self.activate else null;
     const boosted = self.boosted;
     hover_mod.restack(self, world);
+    // The restored order predates any state change made meanwhile.
+    @import("../window_stacking.zig").reconcile(world.server);
     self.clear();
     world.snapCamera();
     if (find(world, chosen)) |top| {

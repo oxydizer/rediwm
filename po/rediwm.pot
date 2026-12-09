@@ -504,6 +504,10 @@ msgstr ""
 msgid "Always float this app"
 msgstr ""
 
+#: src/editor/app.zig
+msgid "Always on Top"
+msgstr ""
+
 #: src/taskbar/window_menu.zig
 msgid "Always tile this app"
 msgstr ""
