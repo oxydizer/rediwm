@@ -308,6 +308,13 @@ pub const CompositorConfig = struct {
     projection_motion_style: types.ProjectionMotionStyle = .scan,
     /// Seconds from one pass to the next (always: the length of one pass).
     projection_motion_period: f32 = 5,
+    /// Popup background materials (`effects/popup_material.zig`): shader
+    /// backgrounds behind the Start menu and taskbar popups' controls, with
+    /// or without the laser projection. Off keeps the theme's background.
+    popup_material_enabled: bool = false,
+    popup_material: types.PopupMaterial = .smoke,
+    popup_material_intensity: f32 = 0.65,
+    popup_material_animated: bool = true,
     border_radius: u32 = 10,
     renderer: types.RenderingBackend = .auto,
     allow_tearing: bool = false,
