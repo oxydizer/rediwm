@@ -31,9 +31,8 @@ emphasis, its destructive look, the Enter default or the Escape action.
 * **The policy lives in `ui/widgets/dialog_footer.zig`**, a model with no
   state, beside `dialog.zig` (which stays chrome only: frame, titlebar, header,
   inset). `dialog.zig` paints; the footer model orders and lays out. It imports
-  nothing beyond `std` and the shared rectangle type, so it never reads
-  configuration, compositor state or performs an action
-  (`zig test src/ui/widgets/dialog_footer.zig` runs it alone).
+  nothing beyond `std` and the shared rectangle type (`paint.ClipRect`), so it
+  never reads configuration, compositor state or performs an action.
 * **The process's current preference is `dialog_footer.preferred`**, set the
   way `value_format.time_format` already is: by `server/setup.zig` at startup
   and `config_runtime/apply.zig` on reload in the compositor, and by
