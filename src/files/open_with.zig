@@ -37,6 +37,21 @@ pub fn minimumContentHeight() i32 {
         @as(i32, @intFromFloat(vertical_margin + compact_list_top + row_height + compact_divider_inset)));
 }
 
+const dialog_footer = @import("ui").widgets.dialog_footer;
+const OpenFooter = dialog_footer.Footer(enum { cancel, open });
+
+fn footerActions(shortcut: bool) [2]OpenFooter.Action {
+    return .{
+        .{ .id = .open, .role = .primary, .width = if (shortcut) 124 else 84 },
+        .{ .id = .cancel, .role = .cancel, .width = 80 },
+    };
+}
+
+/// Cancel and Open (or Add Shortcut), right-aligned in the user's order.
+fn footer(width: f32, y: f32, h: f32, shortcut: bool) OpenFooter.Layout {
+    return OpenFooter.layout(&footerActions(shortcut), dialog_footer.preferred, .{ .x = 16, .y = y, .w = width, .h = h }, .{ .height = h, .min_width = 0 });
+}
+
 pub const Geometry = struct {
     box: Rect,
     search: Rect,
@@ -80,14 +95,15 @@ pub const Geometry = struct {
         const small: f32 = if (compact) 26 else 30;
         const button_y = height - @as(f32, if (tight) 36 else if (compact) 42 else 58);
         const button_h: f32 = if (compact) 32 else 34;
+        const buttons = footer(@max(0, width - 32), button_y, button_h, shortcut);
         return .{
             .box = box,
             .search = if (shortcut) .{ .x = 0, .y = 0, .w = 0, .h = 0 } else .{ .x = 16, .y = search_y, .w = width - 32, .h = 28 },
             .list = .{ .x = 16, .y = list_y, .w = width - 32, .h = @as(f32, @floatFromInt(rows)) * row_height },
             .more = .{ .x = 16, .y = more_y, .w = width - 32, .h = small },
             .remember = .{ .x = 16, .y = height - @as(f32, if (tight) 64 else if (compact) 72 else 102), .w = width - 32, .h = small },
-            .cancel = .{ .x = width - @as(f32, if (shortcut) 228 else 188), .y = button_y, .w = 80, .h = button_h },
-            .open = .{ .x = width - @as(f32, if (shortcut) 140 else 100), .y = button_y, .w = if (shortcut) 124 else 84, .h = button_h },
+            .cancel = buttons.rect(.cancel) orelse .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+            .open = buttons.rect(.open) orelse .{ .x = 0, .y = 0, .w = 0, .h = 0 },
             .close = frame.closeBox(width),
             .divider = divider,
             .rows = rows,
@@ -319,7 +335,10 @@ pub const State = struct {
             else => .none,
         };
         if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
-            const focuses: []const Focus = if (self.shortcut_catalog != null) &.{ .list, .cancel, .open } else &.{ .search, .list, .more, .remember, .cancel, .open };
+            // The buttons come last, as they are shown.
+            const cancel_first = OpenFooter.sequence(&footerActions(self.shortcut_catalog != null), dialog_footer.preferred).slice()[0] == 1;
+            const buttons: [2]Focus = if (cancel_first) .{ .cancel, .open } else .{ .open, .cancel };
+            const focuses: []const Focus = if (self.shortcut_catalog != null) &.{ .list, buttons[0], buttons[1] } else &.{ .search, .list, .more, .remember, buttons[0], buttons[1] };
             const index = std.mem.indexOfScalar(Focus, focuses, self.focus) orelse 0;
             self.focus = focuses[(index + (if (shift or sym == c.XKB_KEY_ISO_Left_Tab) focuses.len - 1 else @as(usize, 1))) % focuses.len];
         } else if (sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Down or sym == c.XKB_KEY_Home or sym == c.XKB_KEY_End or sym == c.XKB_KEY_Page_Up or sym == c.XKB_KEY_Page_Down) {

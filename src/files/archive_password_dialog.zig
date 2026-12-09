@@ -16,8 +16,6 @@ const c = @import("c_gfx");
 const State = @import("app_model.zig").ArchivePasswordState;
 const dialog_footer = ui.widgets.dialog_footer;
 const footerOrder = @import("app_dialog_buttons.zig").footerOrder;
-const FooterAction = enum { cancel, submit };
-const Footer = dialog_footer.Footer(FooterAction);
 pub const Geometry = struct {
     panel: header.Rect,
     centered: header.Rect,
@@ -50,12 +48,7 @@ pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement, order: dialog_fo
     const pad: f64 = 20;
     const close = ui_dialog.closeBox(@floatCast(panel.w));
     const buttons_y = panel.y + panel.h - 48;
-    const actions = [_]Footer.Action{
-        .{ .id = .submit, .role = .primary, .width = 96 },
-        .{ .id = .cancel, .role = .cancel, .width = 92 },
-    };
-    const area: shell_ui.Rect = .{ .x = @floatCast(panel.x + pad), .y = @floatCast(buttons_y), .w = @floatCast(@max(0, panel.w - 2 * pad)), .h = 30 };
-    const buttons = Footer.layout(&actions, order, area, .{ .height = 30, .min_width = 0 });
+    const buttons = @import("app_dialog_buttons.zig").cancelAndPrimary(panel.x + pad, panel.x + panel.w - pad, buttons_y, 30, 92, 96, 8, order);
     return .{
         .panel = panel,
         .centered = centered,
@@ -64,14 +57,9 @@ pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement, order: dialog_fo
         .field_label_y = top + 55,
         .field = .{ .x = panel.x + pad, .y = top + 64, .w = panel.w - 2 * pad, .h = 36 },
         .note_y = top + 119,
-        .cancel = rectOf(buttons.rect(.cancel)),
-        .submit = rectOf(buttons.rect(.submit)),
+        .cancel = buttons.cancel,
+        .submit = buttons.primary,
     };
-}
-
-fn rectOf(rect: ?shell_ui.Rect) header.Rect {
-    const r = rect orelse return .{ .x = 0, .y = 0, .w = 0, .h = 0 };
-    return .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h };
 }
 
 pub fn pointerButton(self: *App, x: f64, y: f64, pressed: bool) bool {

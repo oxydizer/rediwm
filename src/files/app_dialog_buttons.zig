@@ -33,6 +33,25 @@ pub const Controls = struct {
     }
 };
 
+const PairFooter = dialog_footer.Footer(enum { cancel, primary });
+pub const Pair = struct { cancel: header.Rect, primary: header.Rect };
+
+/// Cancel and one primary action on a row ending at `right`, in `order`:
+/// the form dialogs' footers (commit, create archive, archive password).
+pub fn cancelAndPrimary(left: f64, right: f64, y: f64, h: f64, cancel_w: f64, primary_w: f64, gap: f64, order: dialog_footer.Order) Pair {
+    const actions = [_]PairFooter.Action{
+        .{ .id = .primary, .role = .primary, .width = @floatCast(primary_w) },
+        .{ .id = .cancel, .role = .cancel, .width = @floatCast(cancel_w) },
+    };
+    const area: ui.cairo.Rect = .{ .x = @floatCast(left), .y = @floatCast(y), .w = @floatCast(@max(0, right - left)), .h = @floatCast(h) };
+    const placed = PairFooter.layout(&actions, order, area, .{ .gap = @floatCast(gap), .height = @floatCast(h), .min_width = 0 });
+    const zero: header.Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 };
+    return .{
+        .cancel = if (placed.rect(.cancel)) |r| Footer.rectOf(r) else zero,
+        .primary = if (placed.rect(.primary)) |r| Footer.rectOf(r) else zero,
+    };
+}
+
 /// The order a dialog's footer is painted and hit tested with.
 pub fn footerOrder(dlg: *const Dialog) dialog_footer.Order {
     return dlg.buttons.order orelse dialog_footer.preferred;
@@ -116,7 +135,7 @@ pub const Footer = struct {
         return null;
     }
 
-    fn rectOf(r: ui.cairo.Rect) header.Rect {
+    pub fn rectOf(r: ui.cairo.Rect) header.Rect {
         return .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h };
     }
 };
