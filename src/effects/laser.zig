@@ -274,6 +274,12 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
             }
         }
         if (look.pass.trace) |at| {
+            // Aperture to the dot on the perimeter: its own fan, not one of
+            // the opening's outline rays.
+            if (look.outline_progress >= 1) {
+                const dot_at = perimeterPoint(corners, inward, radius, at);
+                strip(m, ap, ap.a, dot_at, ap.b, dot_at, fan_rows, 6);
+            }
             m.motion[2] = at - @floor(at);
         }
     }
