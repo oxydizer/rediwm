@@ -412,6 +412,63 @@ test "a disabled slider takes no drag, hover or keyboard focus" {
     try std.testing.expect(Changes.count > 0);
 }
 
+fn placed(widget: Widget, x: f32, y: f32, w: f32, h: f32) Widget {
+    var out = widget;
+    out.computed_x = x;
+    out.computed_y = y;
+    out.computed_width = w;
+    out.computed_height = h;
+    return out;
+}
+
+test "projection targets the eligible control by value, not the deepest hit" {
+    const palette = theme.Theme{};
+    var label = [_]Widget{placed(.{ .kind = .{ .text = .{ .content = "Go", .font_size = 12, .color = .{ 1, 1, 1, 1 } } } }, 20, 10, 20, 12)};
+    var kids = [_]Widget{
+        placed(.{ .kind = .{ .button = .{ .label = "Go", .radius = 7 } }, .children = &label }, 10, 5, 60, 24),
+        placed(.{ .kind = .{ .button = .{ .label = "Off", .state = .disabled } } }, 80, 5, 60, 24),
+        placed(.{ .kind = .{ .text = .{ .content = "passive", .font_size = 12, .color = .{ 1, 1, 1, 1 } } } }, 150, 5, 40, 24),
+    };
+    var root = placed(.{ .kind = .container, .children = &kids }, 0, 0, 200, 40);
+    root.linkParents();
+    // On the label inside the button: the button, its bounds and corners.
+    const hit = input_src.projectionTarget(&root, 25, 15, palette).?;
+    try std.testing.expectEqual(@as(u64, @intCast(@intFromPtr(&root.children[0]))), hit.id);
+    try std.testing.expectEqual(@as(f32, 10), hit.x);
+    try std.testing.expectEqual(@as(f32, 60), hit.w);
+    try std.testing.expectEqual(@as(f32, 7), hit.radius);
+    // The same control from elsewhere on it: the same identity.
+    try std.testing.expectEqual(hit.id, input_src.projectionTarget(&root, 65, 25, palette).?.id);
+    // Disabled, passive and empty space: nothing.
+    try std.testing.expect(input_src.projectionTarget(&root, 100, 15, palette) == null);
+    try std.testing.expect(input_src.projectionTarget(&root, 160, 15, palette) == null);
+    try std.testing.expect(input_src.projectionTarget(&root, 5, 35, palette) == null);
+}
+
+test "projection targets are cut to their scroll clip and rows keep their corners" {
+    const palette = theme.Theme{};
+    var rows = [_]Widget{
+        placed(.{ .kind = .{ .row = .{ .on_click = null, .background = .{ .color = .{ 0, 0, 0, 0 }, .radius = 5 } } } }, 0, -10, 100, 30),
+        placed(.{ .kind = .{ .row = .{} } }, 0, 20, 100, 30),
+    };
+    var scroll = placed(.{ .kind = .{ .scroll_container = .{ .content_size = 200 } }, .direction = .column, .children = &rows }, 0, 0, 100, 40);
+    var kids = [_]Widget{scroll};
+    var root = placed(.{ .kind = .container, .children = &kids }, 0, 0, 100, 40);
+    root.linkParents();
+    _ = &scroll;
+    // Half scrolled out: only the visible part, the radius capped to it.
+    const top = input_src.projectionTarget(&root, 50, 5, palette).?;
+    try std.testing.expectEqual(@as(f32, 0), top.y);
+    try std.testing.expectEqual(@as(f32, 20), top.h);
+    try std.testing.expectEqual(@as(f32, 5), top.radius);
+    const second = input_src.projectionTarget(&root, 50, 30, palette).?;
+    try std.testing.expectEqual(@as(f32, 20), second.y);
+    try std.testing.expectEqual(@as(f32, 20), second.h);
+    try std.testing.expect(second.id != top.id);
+    // Below the viewport the row is not hit at all.
+    try std.testing.expect(input_src.projectionTarget(&root, 50, 45, palette) == null);
+}
+
 test "scrollWheel routes through the nearest scroll ancestor" {
     var row = Widget{ .kind = .container, .width = .{ .fixed = 50 }, .height = .{ .fixed = 200 } };
     row.computed_width = 50;

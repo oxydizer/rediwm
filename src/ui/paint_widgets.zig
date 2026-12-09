@@ -88,17 +88,8 @@ fn paintProximitySample(widget: *const Widget, renderer: *Renderer) void {
         .h = sample.rect.h,
     };
     const palette = renderer.palette orelse theme.global;
-    const radius: f32 = switch (widget.kind) {
-        .row => |data| if (data.background) |style| style.radius else palette.radius,
-        .checkbox => palette.checkbox_radius,
-        .text_input => |data| field_widget.metrics(data.field.size, palette).radius,
-        .secret_input => |data| field_widget.metrics(data.field.size, palette).radius,
-        .toggle => |data| if (data.style == .settings) palette.toggle_radius else box.h / 2,
-        .slider => box.h / 2,
-        .select, .segmented, .stepper, .arrangement => palette.radius,
-        .swatch => palette.swatch_radius,
-        else => return,
-    };
+    if (widget.kind == .button) return;
+    const radius = ui_input.controlRadius(widget, palette, box.h) orelse return;
 
     button_widget.paintProximityGlowAt(
         renderer, box, radius, sample.distance, sample.x, sample.y,
