@@ -360,6 +360,7 @@ fn pressAt(self: *App, button_code: u32, now: i64) bool {
         interrupt(self);
         return true;
     }
+    self.find_primary_down = true;
     if (overQuery(self)) {
         const count = self.find_query.clickCount(now, self.mouse_x, self.mouse_y, self.shift);
         self.find_dragging = adapter.press(&self.find_query, queryArea(bar), shell.textSize(), @floatFromInt(@max(1, self.scale)), self.mouse_x, .standard, count, self.shift);
@@ -501,6 +502,7 @@ test "RediTerm Find click cycle and replacement at both buffer scales" {
             try std.testing.expectEqual(range, app.find_query.selection());
             @import("input.zig").handleButton(&app, 0x110, false);
             try std.testing.expect(!app.find_dragging);
+            try std.testing.expect(!app.find_primary_down);
         }
         app.shift = true;
         app.mouse_x = area.x + area.w - 1;
@@ -556,4 +558,23 @@ test "RediTerm Find dismissal and interruption retire click history" {
     app.find_open = true;
     try std.testing.expect(pressAt(&app, 0x110, 160));
     try std.testing.expectEqual([2]usize{ 0, 0 }, app.find_query.selection());
+}
+
+test "RediTerm Find retains release ownership after selection interruption" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha beta");
+    const area = queryArea(panel(&app).?);
+    app.mouse_x = area.x;
+    app.mouse_y = area.y + area.h / 2;
+    try std.testing.expect(pressAt(&app, 0x110, 100));
+    @import("input.zig").handleButton(&app, 0x110, false);
+    try std.testing.expect(pressAt(&app, 0x110, 120));
+    try std.testing.expect(!app.find_dragging);
+    try std.testing.expect(app.find_primary_down);
+    close(&app);
+    try std.testing.expect(app.find_primary_down);
+    @import("input.zig").handleButton(&app, 0x110, false);
+    try std.testing.expect(!app.find_primary_down);
+    try std.testing.expect(!app.primary_copy_requested);
 }
