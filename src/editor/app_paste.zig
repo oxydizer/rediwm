@@ -10,9 +10,11 @@ pub const Target = union(enum) {
 pub const Owner = struct {
     target: Target,
     activity: usize,
+    revision: usize = 0,
+    selection: [2]usize = .{ 0, 0 },
 
     pub fn matches(self: Owner, other: Owner) bool {
-        if (self.activity != other.activity) return false;
+        if (self.activity != other.activity or self.revision != other.revision or !@import("std").meta.eql(self.selection, other.selection)) return false;
         return switch (self.target) {
             .document => |id| switch (other.target) {
                 .document => |other_id| id == other_id,
@@ -31,7 +33,9 @@ pub fn current(self: *App) ?Owner {
         .replacement => if (self.replace_open) .replacement else return null,
         else => return null,
     } else .{ .document = self.current().id };
-    return .{ .target = target, .activity = self.caret_activity };
+    if (self.searchEditor()) |edit| return .{ .target = target, .activity = self.caret_activity, .revision = edit.text_revision, .selection = edit.selection() };
+    const doc = self.document();
+    return .{ .target = target, .activity = self.caret_activity, .revision = doc.revision, .selection = doc.selection() };
 }
 
 pub fn request(self: *App) void {
@@ -41,6 +45,12 @@ pub fn request(self: *App) void {
 
 pub fn invalidate(self: *App) void {
     self.paste_owner = null;
+}
+
+pub fn validate(self: *App) void {
+    const owner = self.paste_owner orelse return;
+    const now = current(self) orelse return invalidate(self);
+    if (!owner.matches(now)) invalidate(self);
 }
 
 pub fn consume(self: *App) bool {
