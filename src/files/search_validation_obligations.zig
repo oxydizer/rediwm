@@ -79,12 +79,52 @@ pub const Store = struct {
         return self.markSubmittedAttempt(key, 0);
     }
 
+    /// Binds the obligation to the attempt that will observe it. Attempt IDs
+    /// are monotonic, so a newer admission rebinds an obligation still bound
+    /// to an older attempt: the older completion can then neither resolve nor
+    /// retry it, and the obligation is never left tied to a retired worker.
+    /// An older or unassigned (zero) attempt never displaces a newer binding.
     pub fn markSubmittedAttempt(self: *Store, key: Key, attempt_id: u64) bool {
         const entry = self.find(key) orelse return false;
-        if (entry.state == .submitted and entry.attempt_id != attempt_id) return false;
+        if (entry.state == .submitted and attempt_id < entry.attempt_id) return false;
         entry.state = .submitted;
         entry.attempt_id = attempt_id;
         return true;
+    }
+
+    /// Resolves every obligation bound to this exact attempt. Deduplicated
+    /// admission can bind one attempt to both an indexed and a traversed
+    /// obligation for the same path. Returns how many were resolved.
+    pub fn resolveAttemptId(self: *Store, allocator: std.mem.Allocator, attempt_id: u64) usize {
+        if (attempt_id == 0) return 0;
+        var resolved: usize = 0;
+        var i: usize = 0;
+        while (i < self.count) {
+            const entry = self.entries[i].?;
+            if (entry.state == .submitted and entry.attempt_id == attempt_id) {
+                self.retireAt(allocator, i);
+                resolved += 1;
+            } else {
+                i += 1;
+            }
+        }
+        return resolved;
+    }
+
+    /// A rejected or unpublishable observation returns every obligation bound
+    /// to its attempt to `reserved`; none is removed. Late attempts match
+    /// nothing because supersession and rebinding already cleared them.
+    pub fn retryAttemptId(self: *Store, attempt_id: u64) usize {
+        if (attempt_id == 0) return 0;
+        var retried: usize = 0;
+        for (self.entries[0..self.count]) |*slot| {
+            const entry = &(slot.*.?);
+            if (entry.state != .submitted or entry.attempt_id != attempt_id) continue;
+            entry.state = .reserved;
+            entry.attempt_id = 0;
+            retried += 1;
+        }
+        return retried;
     }
 
     pub fn matchesSubmittedAttempt(self: *Store, key: Key, attempt_id: u64) bool {
@@ -271,4 +311,50 @@ test "attempt matching rejects late completion after identical resubmission" {
     try std.testing.expect(!store.resolveAttempt(allocator, key, 31));
     try std.testing.expect(store.resolveAttempt(allocator, key, 32));
     try std.testing.expectEqual(@as(usize, 0), store.count);
+}
+
+test "newer admission rebinds an obligation and late completions cannot touch it" {
+    const allocator = std.testing.allocator;
+    var store: Store = .{};
+    defer store.deinit(allocator);
+    const key: Key = .{
+        .session_id = 4, .generation = 1, .mutation_revision = 2,
+        .parent_revision = 3, .path = "/root/rebound", .kind = .indexed,
+    };
+    try store.reserve(allocator, key);
+    try std.testing.expect(store.markSubmittedAttempt(key, 40));
+    try std.testing.expect(store.markSubmittedAttempt(key, 41));
+    try std.testing.expect(!store.markSubmittedAttempt(key, 40));
+    try std.testing.expect(!store.markSubmittedAttempt(key, 0));
+    try std.testing.expectEqual(@as(usize, 0), store.retryAttemptId(40));
+    try std.testing.expectEqual(@as(usize, 0), store.resolveAttemptId(allocator, 40));
+    try std.testing.expectEqual(@as(usize, 1), store.count);
+    try std.testing.expectEqual(@as(usize, 1), store.resolveAttemptId(allocator, 41));
+    try std.testing.expectEqual(@as(usize, 0), store.count);
+}
+
+test "rejected publication keeps every obligation bound to the attempt outstanding" {
+    const allocator = std.testing.allocator;
+    var store: Store = .{};
+    defer store.deinit(allocator);
+    const indexed: Key = .{
+        .session_id = 5, .generation = 1, .mutation_revision = 2,
+        .parent_revision = 3, .target_revision = 4, .path = "/root/dir", .kind = .indexed,
+    };
+    var traversed = indexed;
+    traversed.kind = .traversed_directory;
+    try store.reserve(allocator, indexed);
+    try store.reserve(allocator, traversed);
+    // Deduplicated admission returned one attempt for both obligations.
+    try std.testing.expect(store.markSubmittedAttempt(indexed, 9));
+    try std.testing.expect(store.markSubmittedAttempt(traversed, 9));
+    try std.testing.expectEqual(@as(usize, 2), store.retryAttemptId(9));
+    try std.testing.expectEqual(@as(usize, 2), store.count);
+    try std.testing.expect(store.nextReserved(5, 1) != null);
+    try std.testing.expect(!store.matchesSubmittedAttempt(indexed, 9));
+    try std.testing.expectEqual(@as(usize, 0), store.resolveAttemptId(allocator, 9));
+    try std.testing.expect(store.markSubmittedAttempt(indexed, 10));
+    try std.testing.expect(store.markSubmittedAttempt(traversed, 10));
+    try std.testing.expectEqual(@as(usize, 2), store.resolveAttemptId(allocator, 10));
+    try std.testing.expectEqual(@as(usize, 0), store.path_bytes);
 }
