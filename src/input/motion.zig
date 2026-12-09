@@ -321,7 +321,9 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             input.setNamedCursor("grabbing");
             // Taskbar coordinates are in layout space. The drag remains
             // associated with its original bar even after leaving its bounds.
-            _ = session.bar.dragMove(session.window_id, input.cursor.x - @as(f64, @floatFromInt(session.bar.box.x)));
+            const bar = session.bar;
+            const axis = if (bar.position.vertical()) input.cursor.y - @as(f64, @floatFromInt(bar.box.y)) else input.cursor.x - @as(f64, @floatFromInt(bar.box.x));
+            _ = bar.dragMove(session.window_id, axis);
         }
         return;
     }

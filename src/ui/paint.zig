@@ -686,15 +686,32 @@ pub fn paint(widget: *const Widget, renderer: *Renderer) void {
     paintOverlays(widget, renderer);
 }
 
+fn paintLabel(widget: *const Widget, style: TextStyle, renderer: *Renderer) void {
+    if (style.pill) return paintPill(widget, style, renderer);
+    const x = widget.computed_x;
+    const y = widget.computed_y;
+    const width = widget.computed_width;
+    if (style.wrap) {
+        var lines = @import("measure.zig").TextLines.init(style, width, renderer.scale);
+        var top = y;
+        while (top + lines.line_height <= y + widget.computed_height + 0.01) : (top += lines.line_height) {
+            const line = lines.next() orelse break;
+            var line_style = style;
+            line_style.content = line;
+            renderer.drawText(x, top, width, lines.line_height, line_style);
+        }
+    } else {
+        const inset = if (style.right_aligned) @max(0, width - renderer.textWidth(style)) else 0;
+        renderer.drawText(x + inset, y, width - inset, widget.computed_height, style);
+    }
+}
+
 pub fn paintTree(widget: *const Widget, renderer: *Renderer) void {
     var recurse_children = true;
     switch (widget.kind) {
         .container => {},
         .rect => |style| renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, style),
-        .text => |style| if (style.pill)
-            paintPill(widget, style, renderer)
-        else
-            renderer.drawText(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, style),
+        .text => |style| paintLabel(widget, style, renderer),
         .icon => |style| renderer.drawIcon(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, style),
         .image => |data| paintImage(widget, data, renderer),
         .battery => |spec| @import("widgets/battery.zig").paint(renderer, widget.computed_x, widget.computed_y, spec),
@@ -729,7 +746,14 @@ pub fn paintTree(widget: *const Widget, renderer: *Renderer) void {
     }
     paint_widgets.paintInteractiveProximity(widget, renderer);
     if (recurse_children) {
-        for (widget.children) |*child| paintTree(child, renderer);
+        const clip = if (widget.grid_breakpoint != null) renderer.effectiveClip() else null;
+        for (widget.children) |*child| {
+            if (clip) |bounds| {
+                if (child.computed_x + child.computed_width <= bounds.x or child.computed_x >= bounds.x + bounds.w or
+                    child.computed_y + child.computed_height <= bounds.y or child.computed_y >= bounds.y + bounds.h) continue;
+            }
+            paintTree(child, renderer);
+        }
     }
 }
 

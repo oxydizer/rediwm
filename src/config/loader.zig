@@ -222,6 +222,7 @@ pub const CompositorConfig = struct {
     dock_pinned_apps: []const []const u8 = &.{},
     taskbar_items: TaskbarItems = .{},
     taskbar_position: types.TaskbarPosition = .bottom,
+    taskbar_icons_only: bool = false,
     taskbar_auto_hide: bool = false,
     taskbar_alignment: types.TaskbarAlignment = .center,
     focus_follows_mouse: bool = false,
@@ -272,6 +273,10 @@ pub const CompositorConfig = struct {
     files_folders_first: bool = true,
     /// Files measures visible folders on supported local drives.
     files_auto_folder_sizes: bool = false,
+    /// Dialog footers: the primary action last (Cancel · OK) or first
+    /// (OK · Cancel), for compositor and app dialogs alike. An interaction
+    /// preference, not a theme property.
+    dialog_button_order: types.DialogButtonOrder = .trailing,
     inactive_opacity: f32 = 1.0,
     /// Background alpha handed to Foot, kitty, Alacritty, Ghostty and WezTerm at launch (`config/terminal_theme.zig`).
     /// Unset keeps the `alpha` of the user's own Foot configuration.
@@ -295,6 +300,7 @@ pub const CompositorConfig = struct {
     preview_size: types.PreviewSize = .balanced,
     /// Background opacity of a projected surface; its text stays opaque.
     projection_surface_opacity: f32 = 0.82,
+    projection_beams: bool = true,
     projection_beam_intensity: f32 = 1.0,
     projection_haze: f32 = 1.0,
     projection_drift_speed: f32 = 0.75,
@@ -307,6 +313,16 @@ pub const CompositorConfig = struct {
     projection_motion_style: types.ProjectionMotionStyle = .scan,
     /// Seconds from one pass to the next (always: the length of one pass).
     projection_motion_period: f32 = 5,
+    /// The laser also projects the control under the pointer on a settled,
+    /// projected surface. Needs the projection; materials do not.
+    projection_widget_focus: bool = true,
+    /// Popup background materials (`effects/popup_material.zig`): shader
+    /// backgrounds behind the Start menu and taskbar popups' controls, with
+    /// or without the laser projection. Off keeps the theme's background.
+    popup_material_enabled: bool = false,
+    popup_material: types.PopupMaterial = .smoke,
+    popup_material_intensity: f32 = 0.65,
+    popup_material_animated: bool = true,
     border_radius: u32 = 10,
     renderer: types.RenderingBackend = .auto,
     allow_tearing: bool = false,

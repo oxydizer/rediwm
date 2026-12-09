@@ -178,11 +178,30 @@ pub fn dialogRect(self: *const App) Rect {
     return .{ .x = (@as(f64, @floatFromInt(self.w)) - w) / 2, .y = (@as(f64, @floatFromInt(self.h)) - h) / 2, .w = w, .h = h };
 }
 
-pub fn dialogButton(self: *const App, index: usize) Rect {
+const dialog_footer = @import("ui").widgets.dialog_footer;
+/// What a save or unsaved-edits dialog button does.
+pub const DialogAction = enum { cancel, discard, save_as };
+pub const DialogFooter = dialog_footer.Footer(DialogAction);
+
+/// The dialog's buttons in the user's order, one row across the card. The
+/// order is pinned when the dialog paints (`dialog_order`), so a click hits
+/// what is on screen.
+pub fn dialogFooter(self: *const App) DialogFooter.Layout {
     const box = self.dialogRect();
-    const count: f64 = if (self.dialog == .discard) 3 else 2;
-    const w = (box.w - 40 - (count - 1) * 8) / count;
-    return .{ .x = box.x + 20 + @as(f64, @floatFromInt(index)) * (w + 8), .y = box.y + box.h - 52, .w = w, .h = 32 };
+    const actions: []const DialogFooter.Action = if (self.dialog == .discard) &.{
+        .{ .id = .save_as, .role = .primary },
+        .{ .id = .discard, .role = .secondary, .destructive = true },
+        .{ .id = .cancel, .role = .cancel },
+    } else &.{
+        .{ .id = .save_as, .role = .primary },
+        .{ .id = .cancel, .role = .cancel },
+    };
+    const area: shell_ui.Rect = .{ .x = @floatCast(box.x + 20), .y = @floatCast(box.y + box.h - 52), .w = @floatCast(@max(0, box.w - 40)), .h = 32 };
+    return DialogFooter.layout(actions, self.dialog_order orelse dialog_footer.preferred, area, .{ .arrangement = .fill, .gap = 8, .height = 32 });
+}
+
+pub fn dialogButtonRect(rect: shell_ui.Rect) Rect {
+    return .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h };
 }
 
 pub fn filenameRect(self: *const App) Rect {
@@ -234,10 +253,15 @@ pub fn drawDialog(self: *App, cr: *c.cairo_t) void {
             const field = self.filenameRect();
             _ = ui_field.paintFrame(renderer, .{ .x = @floatCast(field.x - box.x), .y = @floatCast(field.y - box.y), .w = @floatCast(field.w), .h = @floatCast(field.h) }, .{}, .{ .focused = true });
         }
-        const count: usize = if (self.dialog == .discard) 3 else 2;
-        for (0..count) |i| {
-            const button = self.dialogButton(i);
-            const label = if (i == 0) tr("Cancel") else if (self.dialog == .save or i == 2) tr("Save as…") else if (self.dialog == .trash) tr("Move to Trash") else tr("Discard");
+        self.dialog_order = dialog_footer.preferred;
+        const placed = self.dialogFooter();
+        for (placed.displayed()) |slot| {
+            const button = dialogButtonRect(slot.rect);
+            const label = switch (slot.action.id) {
+                .cancel => tr("Cancel"),
+                .save_as => tr("Save as…"),
+                .discard => tr("Discard"),
+            };
             const proximity = ui_button.sampleProximity(
                 .{ .x = @floatCast(button.x), .y = @floatCast(button.y), .w = @floatCast(button.w), .h = @floatCast(button.h) },
                 @floatCast(self.px),
@@ -245,7 +269,7 @@ pub fn drawDialog(self: *App, cr: *c.cairo_t) void {
                 .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) },
             );
             ui_button.paint(renderer, .{ .x = @floatCast(button.x - box.x), .y = @floatCast(button.y - box.y), .w = @floatCast(button.w), .h = @floatCast(button.h) }, .{
-                .variant = if (i == 0) .secondary else .primary,
+                .variant = if (slot.action.id == .cancel) .secondary else .primary,
                 .label = label,
             }, .{
                 .pointer = if (button.contains(self.px, self.py)) .hover else .idle,

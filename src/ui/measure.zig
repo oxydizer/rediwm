@@ -50,7 +50,37 @@ pub fn measureAtScale(widget: *Widget, available_width: f32, available_height: f
     const inner_available_w = @max(0, (resolved_width orelse available_width) - pad.left - pad.right);
     const inner_available_h = @max(0, (resolved_height orelse available_height) - pad.top - pad.bottom);
 
-    for (widget.children) |*child| measureAtScale(child, inner_available_w, inner_available_h, scale);
+    if (widget.grid_breakpoint) |breakpoint| {
+        var grid = layout.Grid.init(inner_available_w, widget.gap, breakpoint);
+        for (widget.children) |*child| {
+            const slot = grid.slot(child.grid_span);
+            measureAtScale(child, slot.width, inner_available_h, scale);
+            grid.advance(slot, child.computed_height);
+        }
+        widget.computed_width = finalize(inner_available_w + pad.left + pad.right, widget.min_width, widget.max_width);
+        widget.computed_height = finalize(resolved_height orelse grid.height() + pad.top + pad.bottom, widget.min_height, widget.max_height);
+        return;
+    }
+    if (widget.stack_below) |minimum| widget.direction = if (inner_available_w < minimum) .column else .row;
+    if (widget.setting_row and widget.children.len == 2) {
+        const label = &widget.children[0];
+        const control = &widget.children[1];
+        // The preferred width stays on `width`. Ordinary resizes keep these
+        // widgets, so a narrow row only caps `max_width` and a wider row lifts it.
+        limitFixedWidth(control, inner_available_w);
+        measureAtScale(control, inner_available_w, inner_available_h, scale);
+        const control_width = @min(control.computed_width, inner_available_w);
+        const label_width = @max(0, inner_available_w - control_width - widget.gap);
+        const desired_label_width = if (label.kind == .text) blk: {
+            const style = label.kind.text;
+            break :blk @min(theme.settings.label_min_width, textNaturalAtScale(style.content, style.family, style.weight, style.font_size, scale).w);
+        } else theme.settings.label_min_width;
+        widget.direction = if (label_width < desired_label_width) .column else .row;
+        widget.@"align" = if (widget.direction == .row) .center else .stretch;
+        measureAtScale(label, if (widget.direction == .row) label_width else inner_available_w, inner_available_h, scale);
+    } else {
+        for (widget.children) |*child| measureAtScale(child, inner_available_w, inner_available_h, scale);
+    }
 
     if (is_scroll) {
         var total: f32 = 0;
@@ -103,6 +133,19 @@ fn crossMax(widget: *const Widget, dir: Direction) f32 {
     return max_v;
 }
 
+fn limitFixedWidth(control: *Widget, available: f32) void {
+    if (available <= 0) return;
+    const preferred = switch (control.width) {
+        .fixed => |pixels| pixels,
+        else => return,
+    };
+    if (preferred > available) {
+        control.max_width = available;
+    } else if (control.max_width) |limit| {
+        if (limit < preferred) control.max_width = null;
+    }
+}
+
 fn resolveAxis(constraint: SizeConstraint, available: f32) ?f32 {
     return switch (constraint) {
         .fixed => |pixels| pixels,
@@ -121,10 +164,70 @@ fn finalize(value: f32, min: ?f32, max: ?f32) f32 {
 fn measureLeaf(widget: *Widget, available_width: f32, available_height: f32) void {
     const natural = naturalSize(widget, widget.measured_scale);
     widget.computed_width = finalize(resolveAxis(widget.width, available_width) orelse natural.w, widget.min_width, widget.max_width);
-    widget.computed_height = finalize(resolveAxis(widget.height, available_height) orelse natural.h, widget.min_height, widget.max_height);
+    const wrapped_height = if (widget.kind == .text and widget.kind.text.wrap) blk: {
+        const style = widget.kind.text;
+        var lines = TextLines.init(style, @min(widget.computed_width, available_width), widget.measured_scale);
+        var height: f32 = 0;
+        while (lines.next()) |_| height += lines.line_height;
+        widget.computed_width = @min(widget.computed_width, available_width);
+        break :blk height;
+    } else natural.h;
+    widget.computed_height = finalize(resolveAxis(widget.height, available_height) orelse wrapped_height, widget.min_height, widget.max_height);
 }
 
 const Natural = struct { w: f32, h: f32 };
+
+/// Measure and paint use the same UTF-8 line breaks at the output's scale.
+pub const TextLines = struct {
+    remaining: []const u8,
+    width: f32,
+    font: text_mod.Font,
+    size: f32,
+    scale: f32,
+    line_height: f32,
+
+    pub fn init(style: layout.TextStyle, width: f32, scale: f32) TextLines {
+        return .{
+            .remaining = style.content,
+            .width = width,
+            .font = fontFor(style.family, style.weight),
+            .size = style.font_size,
+            .scale = scale,
+            .line_height = textNaturalAtScale("Mg", style.family, style.weight, style.font_size, scale).h,
+        };
+    }
+
+    pub fn next(lines: *TextLines) ?[]const u8 {
+        const remaining = lines.remaining;
+        if (remaining.len == 0 or lines.width <= 0) return null;
+        const end_of_line = std.mem.indexOfScalar(u8, remaining, '\n') orelse remaining.len;
+        const line = remaining[0..end_of_line];
+        var end = line.len;
+        if (!lines.fits(line)) {
+            end = 0;
+            var words = std.mem.tokenizeScalar(u8, line, ' ');
+            while (words.next() != null) {
+                const word_end = words.index;
+                if (!lines.fits(line[0..word_end])) break;
+                end = word_end;
+            }
+            if (end == 0) {
+                while (end < line.len) {
+                    const next_end = @min(line.len, end + (std.unicode.utf8ByteSequenceLength(line[end]) catch 1));
+                    if (end != 0 and !lines.fits(line[0..next_end])) break;
+                    end = next_end;
+                }
+            }
+        }
+        const consumed = if (end == end_of_line and end < remaining.len) end + 1 else end;
+        lines.remaining = std.mem.trimStart(u8, remaining[consumed..], " ");
+        return line[0..end];
+    }
+
+    fn fits(lines: TextLines, line: []const u8) bool {
+        return (text_mod.measureWidthF(line, lines.font, lines.size, lines.scale) catch 0) <= lines.width;
+    }
+};
 
 fn naturalSize(widget: *const Widget, scale: f32) Natural {
     return switch (widget.kind) {

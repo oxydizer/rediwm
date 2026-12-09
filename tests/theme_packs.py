@@ -35,6 +35,7 @@ def reset_theme(ipc):
     ipc.action("open_appearance")
     ipc.wait_for_panel_settled("control_center")
     ui = UIDriver(ipc)
+    ui.open_disclosure("theme_actions")
     ui.click(ui.scroll_into_view("theme_reset"))
     ipc.action("close_panel", {"panel": "control_center"})
 
@@ -397,19 +398,20 @@ def run():
                     wait_for(lambda: (ipc.query("get_wallpaper")["displayed_path"] or "").endswith("/wallpaper-gold.png"), "switch lost wallpaper override")
                 ipc.action("open_appearance")
                 ui = UIDriver(ipc)
+                ui.open_disclosure("theme_actions")
                 ui.wait_present("theme_reset")
                 ipc.wait_for_panel_settled("control_center")
                 ipc.move_cursor(2, 2)
-                nav = next(w for w in ipc.get_widget_tree("control_center")["widgets"] if w.get("name") == "network" and w.get("role") == "row")
+                nav = ui.scroll_into_view("network")
                 panel = ipc.get_shell_state()["control_center"]["box"]
                 box = nav["box"]
                 glyph_shot = tmp / "glyph.png"
                 ipc.screenshot(str(glyph_shot))
-                x = round(panel["x"] + box["x"] + 16)
-                y = round(panel["y"] + box["y"] + (box["height"] - 22) / 2)
-                glyph = Image.open(glyph_shot).convert("RGB").crop((x, y, x+22, y+22))
+                x = round(panel["x"] + box["x"] + 10)
+                y = round(panel["y"] + box["y"] + (box["height"] - 20) / 2)
+                glyph = Image.open(glyph_shot).convert("RGB").crop((x, y, x+20, y+20))
                 fg = tuple(round(c*255) for c in ipc.action("get_theme")["tokens"]["window_fg"][:3])
-                assert sum(color == fg for color in glyph.getdata()) > 350, "shell glyph override missing"
+                assert sum(color == fg for color in glyph.getdata()) > 275, "shell glyph override missing"
                 ui.click("theme_reset")
                 reset_config = tomllib.loads(config_file.read_text())
                 assert reset_config["theme"] == {"base": "test-pack"}
@@ -429,6 +431,7 @@ def run():
                 ipc.action("set_accent_color", {"color": "#112233"})
                 before_remove = tomllib.loads(config_file.read_text())
                 ipc.action("open_appearance")
+                ui.open_disclosure("theme_actions")
                 ui.click(ui.scroll_into_view("theme_remove"))
                 wait_for(lambda: all(p["id"] != "test-pack" for p in ipc.query("theme.list")["packs"]), "active pack was not removed")
                 assert ipc.query("theme.list")["active"] == "rediwm-dark"

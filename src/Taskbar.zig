@@ -142,9 +142,12 @@ battery_dirty: bool = true,
 battery_shimmer: battery_highlight.Highlight = .{},
 node_data: scene_data.SceneData = undefined,
 timer: *wl.EventSource,
+position: @import("config").types.TaskbarPosition = .bottom,
+icons_only: bool = false,
+window_scroll: usize = 0,
+window_scroll_delta: f32 = 0,
 box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = default_bar_height },
-// The strip it claims from the output edge, as last laid out: `box.height`
-// plus the gap. Beside a short bar the strip stays whole.
+// The strip it claims from the output edge, including the gap. Beside a short bar the strip stays whole.
 reserved: i32 = default_bar_height,
 // The original look: edge to edge, on the output's edge, square.
 flush: bool = true,
@@ -568,6 +571,12 @@ pub const capturing = taskbar_layout.capturing;
 pub const captureWidth = taskbar_layout.captureWidth;
 pub const captureLabelWidth = taskbar_layout.captureLabelWidth;
 pub const captureX = taskbar_layout.captureX;
+pub const itemLocalBox = taskbar_layout.itemLocalBox;
+pub const chipLocalBox = taskbar_layout.chipLocalBox;
+pub const chipVisible = taskbar_layout.chipVisible;
+pub const partHeight = taskbar_layout.partHeight;
+pub const scrollRows = taskbar_layout.scrollRows;
+pub const appTrayColumns = taskbar_app_tray.appTrayColumns;
 pub const captureIndicatorBox = taskbar_layout.captureIndicatorBox;
 pub const sharedChipWidth = taskbar_layout.sharedChipWidth;
 

@@ -137,7 +137,7 @@ pub fn repaintChipTitle(bar: *Taskbar, now_ms: i64, chip: *ChipState, memo: Chip
     }
     @memcpy(buf.pixels, previous.pixels);
     const chip_x: i32 = @intFromFloat(@round(chip.renderX(now_ms)));
-    if (chipTitleRect(chip_x, bar.box.height, chip.width, key.left, 0)) |rect| {
+    if (!bar.icons_only) if (chipTitleRect(chip_x, bar.box.height, chip.width, key.left, 0)) |rect| {
         var background_memo = memo;
         background_memo.title_hash = 0;
         const columns = titleColumns(rect, buf.width, scale);
@@ -147,7 +147,7 @@ pub fn repaintChipTitle(bar: *Taskbar, now_ms: i64, chip: *ChipState, memo: Chip
         };
         copyTitleBackground(buf.pixels, buf.width, buf.height, columns, background.pixels);
         drawChipTitle(buf.pixels, buf.width, buf.height, rect, chipTitle(chip.toplevel), chipTitleColor(bar, chip), scale);
-    }
+    };
     node.node.setPosition(key.left, 0);
     node.setBuffer(&buf.base);
     node.setDestSize(key.width, bar_h);
@@ -162,7 +162,7 @@ pub fn drawCenteredText(pixels: []u32, width: i32, height: i32, rect: text.Rect,
     try text.drawOpts(pixels, width, height, label, color, scale, font, size, .{ .rect = rect, .center_ink = true });
 }
 
-pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox: i32, oy: i32) void {
+pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox: i32, oy: i32, band_h: i32) void {
     const scale = bar.wlr_output.scale;
     const local = struct {
         fn box(x: i32, y: i32, w: i32, h: i32, origin_x: i32, origin_y: i32) text.Rect {
@@ -173,16 +173,22 @@ pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
         .start => if (bar.start_logo == null) {
             const btn_size = buttonSize();
             const w = text.measureWidth("R", .mono_bold, start_button.glyph_size_px, scale) catch 0;
-            drawCenteredText(buf.pixels, buf.width, buf.height, local(bar.startX() + @divTrunc(btn_size - w, 2), @intFromFloat(@round(start_button.top(bar.box.height, btn_size))), btn_size, btn_size, ox, oy), "R", textColor(Color.fromRgba(ui_theme.taskbar(.start_button_logo_color) orelse .{ 1, 1, 1, 1 })), scale, .mono_bold, start_button.glyph_size_px) catch {};
+            drawCenteredText(buf.pixels, buf.width, buf.height, local(bar.startX() + @divTrunc(btn_size - w, 2), @intFromFloat(@round(start_button.top(band_h, btn_size))), btn_size, btn_size, ox, oy), "R", textColor(Color.fromRgba(ui_theme.taskbar(.start_button_logo_color) orelse .{ 1, 1, 1, 1 })), scale, .mono_bold, start_button.glyph_size_px) catch {};
         },
         .clock => {
             const time = std.mem.trimStart(u8, std.mem.sliceTo(&bar.clock_time, 0), " ");
+            if (bar.position.vertical() and bar.clockColumnWidth() > @as(f32, @floatFromInt(bar.box.width))) {
+                const measured = text.measureWidth(time, clockFont(), clock_time_size, scale) catch return;
+                const ratio = @min(1, @as(f32, @floatFromInt(@max(1, bar.box.width - 4))) / @as(f32, @floatFromInt(@max(1, measured))));
+                drawCenteredText(buf.pixels, buf.width, buf.height, local(2, 0, @max(1, bar.box.width - 4), band_h, ox, oy), time, Color.clock_time(), scale, clockFont(), clock_time_size * ratio) catch {};
+                return;
+            }
             const date = std.mem.sliceTo(&bar.clock_date, 0);
             const date_width = text.measureWidth(date, clockFont(), clock_date_size, scale) catch 0;
             const left: i32 = @intFromFloat(@round(bar.clockX()));
-            const width: i32 = @intFromFloat(bar.clockColumnWidth());
+            const width: i32 = if (bar.position.vertical()) bar.box.width else @intFromFloat(bar.clockColumnWidth());
             const clock_h: i32 = if (date.len == 0) 20 else 37;
-            const time_y = @divTrunc(bar.box.height - clock_h, 2);
+            const time_y = @divTrunc(band_h - clock_h, 2);
             const date_y = time_y + 21;
             if (bar.clockLine(time)) |line| {
                 // Every piece shares the baseline the digits would centre on.
@@ -206,15 +212,15 @@ pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
             }) catch {};
         },
         .chip => |chip| {
-            const cx: i32 = @intFromFloat(@round(chip.renderX(now_ms)));
-            const cy = @divTrunc(bar.box.height - chipSize(), 2);
+            const cx = bar.chipLocalBox(chip, now_ms).x;
+            const cy = @divTrunc(band_h - chipSize(), 2);
             if (chip.icon == null and (chip.kind == .terminal or chip.kind == .other)) {
                 var storage: [4]u8 = undefined;
                 const label: []const u8 = if (chip.kind == .terminal) ">_" else monogramOf(chip.toplevel, &storage);
                 const w = text.measureWidth(label, .manrope, 14 * icon_scale, scale) catch 0;
-                if (w > 0) drawCenteredText(buf.pixels, buf.width, buf.height, local(cx + chipPad() + @divTrunc(tileSize() - w, 2), cy + chipPad(), tileSize(), tileSize(), ox, oy), label, textColor(Color.glyph), scale, .manrope, 14 * icon_scale) catch {};
+                if (w > 0) drawCenteredText(buf.pixels, buf.width, buf.height, local(cx + (if (bar.icons_only) @divTrunc(@as(i32, @intFromFloat(@round(chip.width))) - tileSize(), 2) else chipPad()) + @divTrunc(tileSize() - w, 2), cy + chipPad(), tileSize(), tileSize(), ox, oy), label, textColor(Color.glyph), scale, .manrope, 14 * icon_scale) catch {};
             }
-            if (chipTitleRect(cx, bar.box.height, chip.width, ox, oy)) |rect| drawChipTitle(buf.pixels, buf.width, buf.height, rect, chipTitle(chip.toplevel), chipTitleColor(bar, chip), scale);
+            if (!bar.icons_only) if (chipTitleRect(cx, band_h, chip.width, ox, oy)) |rect| drawChipTitle(buf.pixels, buf.width, buf.height, rect, chipTitle(chip.toplevel), chipTitleColor(bar, chip), scale);
         },
         .tray => {},
         .capture => {
@@ -228,11 +234,17 @@ pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
             else
                 capture_label;
             const label_w = text.measureWidth(label, .manrope, 12, scale) catch 0;
+            if (bar.position.vertical() and label_w > capture_width - 4) {
+                const size: f32 = @floatFromInt(@min(10, capture_width));
+                var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
+                renderer.fillRect(@as(f32, @floatFromInt(capture_x - ox)) + (@as(f32, @floatFromInt(capture_width)) - size) / 2, (@as(f32, @floatFromInt(band_h)) - size) / 2, size, size, .{ .color = .{ 1, 1, 1, 1 }, .radius = 1 });
+                return;
+            }
             drawCenteredText(
                 buf.pixels,
                 buf.width,
                 buf.height,
-                local(capture_x + @divTrunc(capture_width - label_w, 2), @divTrunc(bar.box.height - trayHit(), 2), capture_width, trayHit(), ox, oy),
+                local(capture_x + @divTrunc(capture_width - label_w, 2), @divTrunc(band_h - trayHit(), 2), capture_width, trayHit(), ox, oy),
                 label,
                 .{ .r = 1, .g = 1, .b = 1, .a = 1 },
                 scale,
@@ -243,7 +255,7 @@ pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
         .battery => {
             var label_buf: [8]u8 = undefined;
             const label = std.fmt.bufPrint(&label_buf, "{d}%", .{bar.battery_state.percent orelse 0}) catch unreachable;
-            drawCenteredText(buf.pixels, buf.width, buf.height, .{ .x = @intFromFloat(battery_badge.label_x), .y = @divTrunc(bar.box.height - trayHit(), 2), .w = @intFromFloat(battery_badge.label_w), .h = trayHit() }, label, Color.clock_time(), scale, .manrope, battery_badge.label_size) catch {};
+            drawCenteredText(buf.pixels, buf.width, buf.height, .{ .x = @intFromFloat(battery_badge.label_x), .y = @divTrunc(band_h - trayHit(), 2), .w = @intFromFloat(battery_badge.label_w), .h = trayHit() }, label, Color.clock_time(), scale, .manrope, battery_badge.label_size) catch {};
         },
         .background => {},
     }

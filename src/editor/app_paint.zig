@@ -12,6 +12,7 @@ const button = @import("ui").widgets.button;
 const field = @import("ui").widgets.field;
 const dialog = @import("ui").widgets.dialog;
 const menu = @import("ui").context_menu;
+const menu_glide = @import("ui").menu_glide;
 const pango = @import("pango.zig");
 const caret_mod = @import("caret.zig");
 const caret_geometry = @import("caret_geometry.zig");
@@ -141,6 +142,8 @@ pub fn dismissMenu(self: *App) void {
     self.menu_open = false;
     self.sub_open = false;
     self.sub_selected = null;
+    self.menu_glide.reset();
+    self.sub_glide.reset();
     self.dirty = true;
 }
 
@@ -152,8 +155,35 @@ pub fn toggleMenu(self: *App, anchor: f64) void {
     self.menu_selected = null;
     self.sub_open = false;
     self.sub_selected = null;
+    self.menu_glide.reset();
+    self.sub_glide.reset();
     if (self.menu_open) self.refreshRecent();
     self.dirty = true;
+}
+
+pub fn stepMenus(self: *App, now: i64) void {
+    if (!self.menu_open) {
+        self.menu_glide.reset();
+        self.sub_glide.reset();
+        return;
+    }
+    const scale: f32 = @floatFromInt(@max(self.scale, 1));
+    const pitch: f32 = menu.row_height;
+    const main_target: ?usize = if (self.menu_selected) |index| blk: {
+        if (index >= labels.len or (index == recent_row and !self.recentEnabled())) break :blk null;
+        break :blk index;
+    } else null;
+    var changed = self.menu_glide.follow(now, main_target, pitch, scale);
+    if (self.sub_open) {
+        const recent = @import("app_recent.zig");
+        const sub_target: ?usize = if (self.sub_selected) |index| (if (index < recent.rowCount(self)) index else null) else null;
+        changed = self.sub_glide.follow(now, sub_target, pitch, scale) or changed;
+    } else self.sub_glide.reset();
+    if (changed) self.dirty = true;
+}
+
+pub fn menusAnimating(self: *const App, now: i64) bool {
+    return self.menu_glide.animating(now) or self.sub_glide.animating(now);
 }
 
 /// Opens the menu with its left edge at `left`, under the leading button of the
@@ -178,6 +208,12 @@ pub fn menuRow(self: *const App, i: usize) menu.Rect {
     return .{ .x = box.x + menu.padding, .y = box.y + @as(f64, @floatFromInt(menu.padding + i * menu.row_height + separators * menu.separator_space)), .w = box.w - 2 * menu.padding, .h = menu.row_height };
 }
 
+fn paintIndexed(self: *const App, cr: *c.cairo_t, count: usize, frame: menu_glide.Frame, comptime rowAt: fn (*const App, usize) menu.Rect) void {
+    if (frame.alpha <= 0 or count == 0) return;
+    const span = menu_glide.ends(count, frame.pos);
+    menu.highlight(cr, menu.glideBox(rowAt(self, span.index), rowAt(self, span.next), span.fraction), frame.alpha, true);
+}
+
 pub fn menuHit(self: *const App, x: f64, y: f64) ?usize {
     for (0..labels.len) |i| if (self.menuRow(i).contains(x, y)) return i;
     return null;
@@ -185,6 +221,7 @@ pub fn menuHit(self: *const App, x: f64, y: f64) ?usize {
 
 pub fn paintMenu(self: *App, cr: *c.cairo_t) void {
     menu.frame(cr, self.menuBox(), true);
+    paintIndexed(self, cr, labels.len, self.menu_glide.frame, menuRow);
     const IconId = @import("ui").layout.IconId;
     const icons = [_]?IconId{ .plus, .plus, .open, .clock, .save, .save, .search, .search, if (self.wrap) .checkmark else null, if (self.line_numbers) .checkmark else null };
     const hints = [_]?[]const u8{ "CTRL+N", "CTRL+SHIFT+N", "CTRL+O", null, "CTRL+S", "CTRL+SHIFT+S", "CTRL+F", "CTRL+H", null, null };
@@ -192,7 +229,7 @@ pub fn paintMenu(self: *App, cr: *c.cairo_t) void {
         .label = label.get(),
         .hint = hints[i],
         .icon = icons[i],
-        .selected = self.menu_selected == i,
+        .selected = false,
         .separator = i == 4 or i == 6,
         .disabled = i == recent_row and !self.recentEnabled(),
     }, true);
@@ -416,7 +453,10 @@ pub fn paintClose(self: *App, cr: *c.cairo_t) void {
     ui.setSource(cr, theme.global.window_fg);
     ui.drawText(cr, tr("Save changes before closing?"), x + 20, y + 36, ui.textSize(), true);
     ui.drawText(cr, tr("Your unsaved changes will be lost if you discard them."), x + 20, y + 72, ui.textSize(), false);
-    self.paintButton(cr, .{ .x = x + 20, .y = y + 112, .w = 115, .h = 38 }, tr("Cancel"), self.close_choice == 0);
-    self.paintButton(cr, .{ .x = x + 145, .y = y + 112, .w = 125, .h = 38 }, tr("Discard"), self.close_choice == 1);
-    self.paintButton(cr, .{ .x = x + 280, .y = y + 112, .w = 120, .h = 38 }, tr("Save"), self.close_choice == 2);
+    const placed = self.closeFooter();
+    for (placed.displayed()) |slot| self.paintButton(cr, slot.rect, switch (slot.action.id) {
+        .cancel => tr("Cancel"),
+        .discard => tr("Discard"),
+        .save => tr("Save"),
+    }, self.close_choice == @intFromEnum(slot.action.id));
 }

@@ -6,7 +6,9 @@ const config = @import("config").app_theme;
 const c = std.posix.system;
 const a = std.heap.c_allocator;
 
-pub const Action = enum { gtk, qt, follow };
+/// `dialog_order` only writes the dialog button order for other toolkits
+/// (`config.app_dialog_order`); every other job writes it too, after colours.
+pub const Action = enum { gtk, qt, follow, dialog_order };
 pub const Result = struct {
     support: config.QtSupport = .{ .qt5 = false, .qt6 = false },
     gtk_slot: ?u1 = null,
@@ -58,15 +60,16 @@ pub const Job = struct {
     /// The light/dark preference, which picks the Chromium colours.
     dark: bool,
     styles: [2]bool,
+    dialog_order: @import("ui").widgets.dialog_footer.Order,
     fd: c_int,
     thread: ?std.Thread = null,
     result: anyerror!Result = error.NotFinished,
 
-    pub fn create(io: std.Io, env: std.process.Environ, action: Action, palette: config.Palette, dark: bool, styles: [2]bool) !*Job {
+    pub fn create(io: std.Io, env: std.process.Environ, action: Action, palette: config.Palette, dark: bool, styles: [2]bool, dialog_order: @import("ui").widgets.dialog_footer.Order) !*Job {
         const self = try a.create(Job);
         errdefer a.destroy(self);
         const fd = platform.wake.create() orelse return error.EventFdFailed;
-        self.* = .{ .io = io, .env = env, .action = action, .palette = palette, .dark = dark, .styles = styles, .fd = fd };
+        self.* = .{ .io = io, .env = env, .action = action, .palette = palette, .dark = dark, .styles = styles, .dialog_order = dialog_order, .fd = fd };
         return self;
     }
 
@@ -94,6 +97,18 @@ pub const Job = struct {
     fn apply(self: *Job) !Result {
         const home = try config.configHome(a, self.env);
         defer a.free(home);
+        const order = @import("config").app_dialog_order;
+        if (self.action == .dialog_order) {
+            try order.apply(a, self.io, home, self.dialog_order);
+            return .{};
+        }
+        const result = try self.applyColors(home);
+        // After the colours: Qt following may only now have been enabled.
+        order.apply(a, self.io, home, self.dialog_order) catch |err| std.log.warn("dialog button order export failed: {}", .{err});
+        return result;
+    }
+
+    fn applyColors(self: *Job, home: []const u8) !Result {
         var support = config.QtSupport{ .qt5 = false, .qt6 = false };
         if (self.action != .gtk) {
             const qt5 = try config.executable(a, self.io, self.env, "qt5ct");

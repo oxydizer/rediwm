@@ -24,6 +24,7 @@ fn describe(w: *ui.layout.Widget, node: *protocol.WidgetNodeData, allocator: std
             node.label = text.content;
         },
         .row => |row| {
+            node.label = row.label;
             node.semantic_id = try std.fmt.allocPrint(allocator, "row_{d}", .{row.id});
             node.is_focused = if (row.radio) ui.input.isFocused(w) else row.selected;
             node.is_disabled = row.state == .disabled;
@@ -44,6 +45,8 @@ fn describe(w: *ui.layout.Widget, node: *protocol.WidgetNodeData, allocator: std
             node.on = toggle.on;
         },
         .slider => |slider| {
+            node.is_disabled = slider.disabled;
+            node.is_focused = ui.input.isFocused(w);
             node.value = slider.value;
             node.min = slider.min;
             node.max = slider.max;

@@ -44,6 +44,7 @@ pub fn selectSearchPage(cc: *ControlCenter, page: Page) void {
         cc.bluetooth.clearPin();
     }
     if (cc.page != page) if (cc.navIndex(page)) |row| cc.nav_selection.retargetTo(anim.nowMs(), @floatFromInt(row), anim.curveFor(.start_glide));
+    cc.reveal_nav = true;
     cc.page = page;
     if (page == .power) cc.server.keyboard_brightness.query(cc.server);
     if (page == .bluetooth and !cc.server.greeter_mode) {
@@ -88,6 +89,7 @@ pub fn showingPage(cc: *const ControlCenter, page: Page) bool {
 }
 
 pub fn focusSearch(cc: *ControlCenter) void {
+    if (@import("number.zig").focused(ui.input.current.focused)) |editor| editor.update();
     settings_search.focus(cc);
 }
 
@@ -133,155 +135,72 @@ pub fn selectKey(cc: *ControlCenter, key: ui.input.Key, shift: bool) bool {
         cc.requestWidgetRepaint();
         return true;
     }
+    if (@import("number.zig").focused(ui.input.current.focused)) |editor| {
+        if (@import("number.zig").key(editor, key)) {
+            cc.requestWidgetRepaint();
+            return true;
+        }
+    }
     if (settings_search.key(cc, key, shift)) return true;
-    if (cc.page != .input and cc.page != .displays and cc.page != .appearance and cc.page != .desktop and cc.page != .general and cc.page != .users and cc.page != .services and cc.page != .printers and cc.page != .network and cc.page != .bluetooth and cc.page != .region and cc.page != .power and cc.page != .keys and cc.page != .shortcuts) return false;
     const dispatcher = &ui.input.current;
-    if (cc.page == .appearance) {
-        if (appearance_section.itemKey(&cc.appearance, key)) return true;
-        if (key == .tab) {
-            _ = dispatcher.focusNext(&cc.root, shift);
-            cc.requestWidgetRepaint();
-            return true;
-        }
-        if (dispatcher.focused) |widget| {
-            if (widget.kind == .checkbox and (key == .enter or (key == .char and std.mem.eql(u8, key.char, " ")))) {
-                @import("ui").widgets.checkbox.toggle(widget);
-                cc.requestWidgetRepaint();
-                return true;
-            }
-        }
+    const focused = dispatcher.focused;
+    const select_open = if (focused) |widget| widget.kind == .select and widget.kind.select.open else false;
+    if (cc.page == .appearance and appearance_section.itemKey(&cc.appearance, key)) return true;
+    if (cc.page == .shortcuts and key == .enter and cc.shortcuts.commitInline(cc, focused)) return true;
+    if (cc.page == .keys and key == .escape and cc.key_settings.form != .none) {
+        @import("sections/keys.zig").cancel(cc, 0);
+        return true;
     }
-    if (cc.is_welcome or cc.page == .desktop or cc.page == .input or cc.page == .users or cc.page == .services or cc.page == .printers or cc.page == .network or cc.page == .bluetooth or cc.page == .region or cc.page == .power or cc.page == .keys or cc.page == .shortcuts) {
-        const focused = dispatcher.focused;
-        if (cc.page == .shortcuts and key == .enter) {
-            if (cc.shortcuts.commitInline(cc, focused)) return true;
-        }
-        if (cc.page == .keys and key == .escape and cc.key_settings.form != .none) {
-            @import("sections/keys.zig").cancel(cc, 0);
-            return true;
-        }
-        if (cc.page == .bluetooth and bluetooth_section.key(cc, key)) return true;
-        if (cc.page == .network and (focused == null or focused.?.kind != .select or !focused.?.kind.select.open)) {
-            if (network_section.key(cc, key)) return true;
-        }
-        if (key == .tab) {
-            if (focused) |widget| {
-                if (widget.kind == .select and widget.kind.select.open) {
-                    _ = dispatcher.keyEvent(gpa, key, .{ .shift = shift }) catch return true;
-                }
-            }
-            if (cc.page == .shortcuts) {
-                _ = cc.shortcuts.commitInline(cc, focused);
-            }
-            _ = dispatcher.focusNext(&cc.root, shift);
-            cc.requestWidgetRepaint();
-            return true;
-        }
-        if (cc.page == .users and key == .escape and cc.users.form != .none) {
-            if (focused) |widget| {
-                if (widget.kind == .select and widget.kind.select.open) {
-                    _ = dispatcher.keyEvent(gpa, key, .{ .shift = shift }) catch return true;
-                    cc.requestWidgetRepaint();
-                    return true;
-                }
-            }
-            if (users_section.escapeForm(cc)) return true;
-        }
-        if (focused) |widget| {
-            const activate = key == .enter or (key == .char and std.mem.eql(u8, key.char, " "));
-            if (activate and widget.kind == .button) {
-                const button = widget.kind.button;
-                if (button.state == .disabled) return true;
-                if (button.on_click) |callback| callback(button.owner, button.id);
-                if (cc.page == .shortcuts) cc.applyPending();
-                cc.requestWidgetRepaint();
-                return true;
-            }
-            if (activate and widget.kind == .row) {
-                const row = widget.kind.row;
-                if (row.state != .disabled) if (row.on_click) |callback| callback(row.owner, row.id);
-                cc.applyPending();
-                cc.requestWidgetRepaint();
-                return true;
-            }
-            if (activate and widget.kind == .checkbox) {
-                if (widget.kind.checkbox.disabled) return true;
-                widget.kind.checkbox.checked = !widget.kind.checkbox.checked;
-                const data = widget.kind.checkbox;
-                widget.markDirty();
-                data.on_change(data.owner, data.id, data.checked);
-                cc.requestWidgetRepaint();
-                return true;
-            }
-            if (activate and widget.kind == .toggle) {
-                ui.widgets.toggle.toggle(widget);
-                cc.requestWidgetRepaint();
-                return true;
-            }
-            if (widget.kind == .text_input or widget.kind == .secret_input) {
-                _ = dispatcher.keyEvent(gpa, key, .{ .shift = shift }) catch return true;
-                cc.requestWidgetRepaint();
-                return true;
-            }
-            if (widget.kind == .select and widget.kind.select.open) {
-                _ = dispatcher.keyEvent(gpa, key, .{ .shift = shift }) catch return true;
-                cc.applyPending();
-                cc.requestWidgetRepaint();
-                return true;
-            }
-        }
-        if (focused) |widget| {
-            if (widget.kind != .select) return false;
-        } else return false;
-    }
-    if (cc.page == .displays) {
-        if (dispatcher.focused) |focused| {
-            if (focused.kind == .row and focused.kind.row.radio) {
-                const list = &cc.display.rendering.list;
-                const next = switch (key) {
-                    .up, .left => list.adjacent(focused, false),
-                    .down, .right => list.adjacent(focused, true),
-                    .enter => focused,
-                    .char => |chars| if (std.mem.eql(u8, chars, " ")) focused else null,
-                    else => null,
-                };
-                if (next) |row| {
-                    dispatcher.focus(&cc.root, row);
-                    ui.input.fireRowClick(row);
-                    cc.requestWidgetRepaint();
-                    return true;
-                }
-            }
-        }
-    }
-    if (key == .tab and cc.page == .displays) {
-        var index: usize = if (shift) 0 else 5;
-        if (dispatcher.focused) |focused| if (focused.kind == .row and focused.kind.row.radio) {
-            index = 5;
-        };
-        for (0..5) |i| {
-            if (dispatcher.focused == &cc.display.row_children[i][1]) index = i;
-        }
-        for (0..6) |_| {
-            index = if (shift) (index + 5) % 6 else (index + 1) % 6;
-            if (index == 5) {
-                dispatcher.focus(&cc.root, cc.display.rendering.list.tabStop());
-                break;
-            }
-            const next = &cc.display.row_children[index][1];
-            if (next.kind == .select and !next.kind.select.disabled) {
-                dispatcher.focus(&cc.root, next);
-                break;
-            }
-        }
+    if (cc.page == .bluetooth and bluetooth_section.key(cc, key)) return true;
+    if (cc.page == .network and !select_open and network_section.key(cc, key)) return true;
+    if (cc.page == .users and key == .escape and !select_open and users_section.escapeForm(cc)) return true;
+    if (key == .tab) {
+        if (cc.page == .shortcuts) _ = cc.shortcuts.commitInline(cc, focused);
+        _ = dispatcher.focusNext(&cc.root, shift);
         cc.requestWidgetRepaint();
         return true;
     }
-    const focused = dispatcher.focused orelse return false;
-    if (focused.kind != .select) return false;
-    if (key == .escape and !focused.kind.select.open) return false;
+    const widget = focused orelse return false;
+    if (cc.page == .displays and widget.kind == .row and widget.kind.row.radio) {
+        const list = &cc.display.rendering.list;
+        const next = switch (key) {
+            .up, .left => list.adjacent(widget, false),
+            .down, .right => list.adjacent(widget, true),
+            else => null,
+        };
+        if (next) |row| {
+            dispatcher.focus(&cc.root, row);
+            ui.input.fireRowClick(row);
+            cc.requestWidgetRepaint();
+            return true;
+        }
+    }
+    const activate = key == .enter or (key == .char and std.mem.eql(u8, key.char, " "));
+    if (activate and activateControl(widget)) {
+        cc.applyPending();
+        cc.requestWidgetRepaint();
+        return true;
+    }
+    switch (widget.kind) {
+        .select => if (key == .escape and !select_open) return false,
+        .text_input, .secret_input, .slider, .segmented, .stepper => {},
+        else => return false,
+    }
     _ = dispatcher.keyEvent(gpa, key, .{ .shift = shift }) catch return true;
     cc.applyPending();
     cc.requestWidgetRepaint();
+    return true;
+}
+
+fn activateControl(widget: *ui.layout.Widget) bool {
+    switch (widget.kind) {
+        .button => |button| {
+            if (button.state != .disabled) if (button.on_click) |callback| callback(button.owner, button.id);
+        },
+        .row => ui.input.fireRowClick(widget),
+        .checkbox => ui.widgets.checkbox.toggle(widget),
+        .toggle => ui.widgets.toggle.toggle(widget),
+        else => return false,
+    }
     return true;
 }

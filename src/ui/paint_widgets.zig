@@ -73,6 +73,7 @@ fn paintProximitySample(widget: *const Widget, renderer: *Renderer) void {
         .checkbox => |data| data.disabled,
         .toggle => |data| data.disabled,
         .select => |data| data.disabled,
+        .slider => |data| data.disabled,
         else => false,
     };
     if (disabled) return;
@@ -87,17 +88,8 @@ fn paintProximitySample(widget: *const Widget, renderer: *Renderer) void {
         .h = sample.rect.h,
     };
     const palette = renderer.palette orelse theme.global;
-    const radius: f32 = switch (widget.kind) {
-        .row => |data| if (data.background) |style| style.radius else palette.radius,
-        .checkbox => palette.checkbox_radius,
-        .text_input => |data| field_widget.metrics(data.field.size, palette).radius,
-        .secret_input => |data| field_widget.metrics(data.field.size, palette).radius,
-        .toggle => |data| if (data.style == .settings) palette.toggle_radius else box.h / 2,
-        .slider => box.h / 2,
-        .select, .segmented, .stepper, .arrangement => palette.radius,
-        .swatch => palette.swatch_radius,
-        else => return,
-    };
+    if (widget.kind == .button) return;
+    const radius = ui_input.controlRadius(widget, palette, box.h) orelse return;
 
     button_widget.paintProximityGlowAt(
         renderer, box, radius, sample.distance, sample.x, sample.y,
@@ -269,11 +261,13 @@ pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Ren
 }
 
 pub fn paintToggle(widget: *const Widget, data: ToggleData, renderer: *Renderer) void {
-    @import("widgets/toggle.zig").paint(renderer, .{
+    const toggle = @import("widgets/toggle.zig");
+    const height = if (data.style == .settings) @min(toggle.height, widget.computed_height) else widget.computed_height;
+    toggle.paint(renderer, .{
         .x = widget.computed_x,
-        .y = widget.computed_y,
+        .y = widget.computed_y + (widget.computed_height - height) / 2,
         .w = widget.computed_width,
-        .h = widget.computed_height,
+        .h = height,
     }, .{
         .on = data.on,
         .position = if (std.math.isNan(data.shown)) null else data.shown,
@@ -285,14 +279,35 @@ pub fn paintToggle(widget: *const Widget, data: ToggleData, renderer: *Renderer)
 
 /// Shared slider styling and feedback, using the surface's theme palette.
 pub fn paintSlider(widget: *const Widget, data: SliderData, renderer: *Renderer) void {
+    if (data.disabled) {
+        // Flat and faded, without its hover or drag feedback, as a disabled
+        // toggle is: the same painters over a dimmed palette.
+        const saved = renderer.palette;
+        defer renderer.palette = saved;
+        renderer.palette = disabledSliderPalette(saved orelse theme.global);
+        var settled = data;
+        settled.disabled = false;
+        settled.feel = .{};
+        return paintSlider(widget, settled, renderer);
+    }
     const palette = renderer.palette orelse theme.global;
+    if (data.disabled) {
+        const h = @min(5, widget.computed_height);
+        renderer.fillRect(widget.computed_x, widget.computed_y + (widget.computed_height - h) / 2, widget.computed_width, h, .{
+            .color = palette.slider_track, .radius = h / 2,
+        });
+        return;
+    }
+    if (ui_input.isFocused(widget)) renderer.fillRect(widget.computed_x, widget.computed_y + 2, widget.computed_width, widget.computed_height - 4, .{
+        .color = .{ 0, 0, 0, 0 }, .radius = palette.radius, .border_width = 1, .border_color = palette.accent,
+    });
     if (palette.slider_shaded) return @import("widgets/slider.zig").paintShaded(widget, data, renderer);
     const w = widget.computed_width;
     const cy = widget.computed_y + widget.computed_height / 2;
     const settings = data.style == .settings;
     const track_h = (if (settings) palette.slider_settings_track_height else palette.slider_track_height) * (1 + palette.slider_track_grow * data.feel.wide);
-    const thumb_w: f32 = palette.slider_thumb_size;
     const thumb_h: f32 = if (settings) palette.slider_settings_thumb_height else palette.slider_thumb_size;
+    const thumb_w = if (settings) @min(@min(w, thumb_h), palette.slider_thumb_size) else palette.slider_thumb_size;
     const track_y = cy - track_h / 2;
 
     // The scrollbar's feedback: `accent` is 1 under the pointer or a drag and a
@@ -307,8 +322,21 @@ pub fn paintSlider(widget: *const Widget, data: SliderData, renderer: *Renderer)
     const fill_color: [4]f32 = .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.accent[3] * (fill_rest + (1 - fill_rest) * tint) };
     if (fill_w > 0) renderer.fillRect(widget.computed_x, track_y, fill_w, track_h, .{ .color = fill_color, .radius = track_h / 2 });
 
-    const thumb_x = widget.computed_x + fill_w - thumb_w / 2;
-    renderer.fillRect(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, .{ .relief = palette.slider_thumb_relief, .color = palette.control_thumb, .radius = if (settings) palette.slider_thumb_radius else palette.slider_thumb_size / 2 });
+    const thumb_offset = fill_w - thumb_w / 2;
+    const thumb_x = widget.computed_x + if (settings) std.math.clamp(thumb_offset, 0, @max(0, w - thumb_w)) else thumb_offset;
+    renderer.fillRect(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, .{ .relief = palette.slider_thumb_relief, .color = palette.control_thumb, .radius = if (settings) @min(palette.slider_thumb_radius, thumb_h / 2) else palette.slider_thumb_size / 2 });
+}
+
+fn disabledSliderPalette(palette: theme.Theme) theme.Theme {
+    const fade: f32 = 0.45;
+    var dimmed = palette;
+    dimmed.accent[3] *= fade;
+    dimmed.slider_track[3] *= fade;
+    dimmed.control_thumb[3] *= fade;
+    if (dimmed.slider_highlight) |*highlight| highlight[3] *= fade;
+    dimmed.slider_track_relief = .flat;
+    dimmed.slider_thumb_relief = .flat;
+    return dimmed;
 }
 
 /// A slider's value readout: the text centred in a rounded label that fades
@@ -350,7 +378,7 @@ pub fn paintSegmented(widget: *const Widget, data: SegmentedData, renderer: *Ren
         .color = palette.surface,
         .radius = palette.radius,
         .border_width = 1,
-        .border_color = palette.border,
+        .border_color = if (ui_input.isFocused(widget)) palette.accent else palette.border,
         .relief = palette.segmented_relief,
     });
     if (data.labels.len == 0) return;
@@ -410,7 +438,7 @@ pub fn paintStepper(widget: *const Widget, data: StepperData, renderer: *Rendere
         .color = palette.surface,
         .radius = palette.radius,
         .border_width = 1,
-        .border_color = palette.border,
+        .border_color = if (ui_input.isFocused(widget)) palette.accent else palette.border,
         .relief = palette.stepper_relief,
     });
     renderer.drawIcon(widget.computed_x, widget.computed_y, stepper_button_width, widget.computed_height, .{ .id = .minimize, .color = palette.fg });
@@ -516,9 +544,9 @@ pub fn paintOverlays(widget: *const Widget, r: *Renderer) void {
         const row_h = select.rowHeight();
         const visible = select.visibleCount(widget);
         const end = @min(menu.labels.len, menu.first_visible + visible);
+        if (select.highlightRect(widget)) |hl| r.fillRect(hl.x, hl.y, hl.w, hl.h, .{ .color = .{ palette.accent[0], palette.accent[1], palette.accent[2], 0.18 * hl.alpha }, .radius = @max(0, palette.radius - 3) });
         for (menu.first_visible..end) |i| {
             const y = b.y + select.padding + @as(f32, @floatFromInt(i - menu.first_visible)) * row_h;
-            if (i == menu.highlighted) r.fillRect(b.x + 4, y, b.w - 8, row_h, .{ .color = .{ palette.accent[0], palette.accent[1], palette.accent[2], 0.18 }, .radius = @max(0, palette.radius - 3) });
             const disabled = std.mem.indexOfScalar(usize, menu.disabled_options, i) != null;
             const icon_width: f32 = if (i < menu.icons.len) 24 else 0;
             if (icon_width > 0) r.drawIcon(b.x + 12, y + (row_h - 16) / 2, 16, 16, .{ .id = menu.icons[i], .color = if (disabled) palette.faint else palette.dim });

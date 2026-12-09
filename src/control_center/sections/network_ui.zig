@@ -17,12 +17,7 @@ pub fn group(a: Allocator, direction: ui.layout.Direction, items: []const W) !W 
     return .{ .kind = .container, .direction = direction, .gap = 10, .@"align" = if (direction == .row) .center else .stretch, .width = .{ .percent = 1 }, .children = try a.dupe(W, items) };
 }
 pub fn card(a: Allocator, items: []const W) !W {
-    var w = try group(a, .column, items);
-    const palette = panel.palette();
-    w.kind = .{ .rect = .{ .color = palette.app_item, .radius = 9, .border_width = 1, .border_color = palette.app_item_border, .relief = palette.settings_card_relief } };
-    w.padding = ui.layout.Edges.all(16);
-    w.gap = 14;
-    return w;
+    return panel.card(try a.dupe(W, items));
 }
 pub fn divider(vertical: bool) W {
     return .{ .kind = .{ .rect = .{ .color = panel.palette().border_soft } }, .width = if (vertical) .{ .fixed = 1 } else .{ .percent = 1 }, .height = if (vertical) .{ .fixed = 58 } else .{ .fixed = 1 } };

@@ -24,6 +24,7 @@ pub fn composition(self: *App) ?window.Composition {
     const y = grid.y + @as(f64, @floatFromInt(row)) * grid.cell_h;
     return .{
         .target = tab.id,
+        .generation = self.composition_generation,
         .caret = .{
             .x = @intFromFloat(@floor(x)),
             .y = @intFromFloat(@floor(y)),

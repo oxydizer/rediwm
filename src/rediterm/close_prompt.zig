@@ -9,6 +9,13 @@ const sessions = @import("sessions.zig");
 pub const Target = union(enum) { window, tab: u32 };
 const Widget = ui.layout.Widget;
 const Action = enum(usize) { cancel, close };
+const dialog_footer = ui.widgets.dialog_footer;
+const Footer = dialog_footer.Footer(Action);
+/// Close (primary, destructive) and Cancel; built in the user's order.
+const footer_actions = [_]Footer.Action{
+    .{ .id = .close, .role = .primary, .destructive = true },
+    .{ .id = .cancel, .role = .cancel },
+};
 const frame = ui.widgets.dialog;
 const button = ui.widgets.button;
 const shell = ui.cairo;
@@ -19,20 +26,48 @@ pub const Prompt = struct {
     buttons: [2]Widget = undefined,
     input: ui.input.Dispatcher = .{},
     answer: ?Action = null,
+    /// The order `buttons` were built in.
+    order: dialog_footer.Order = .trailing,
 
     pub fn show(self: *Prompt, app: *App, target: Target) void {
         app.cancelDrag();
         @import("menus.zig").dismiss(app);
         app.repeat_tab = null;
+        app.invalidateComposition();
         self.target = target;
-        self.buttons = .{
-            self.actionButton(.cancel, tr("Cancel")),
-            self.actionButton(.close, closeLabel(target)),
-        };
+        self.arrangeButtons(target);
+        self.input.focus(&self.root, self.buttonFor(.cancel));
+        repaint(app);
+    }
+
+    /// Builds the buttons in the user's order; their ids say what they do.
+    fn arrangeButtons(self: *Prompt, target: Target) void {
+        self.order = dialog_footer.preferred;
+        const seq = Footer.sequence(&footer_actions, self.order);
+        for (seq.slice(), &self.buttons) |index, *widget| {
+            const action = footer_actions[index].id;
+            widget.* = self.actionButton(action, switch (action) {
+                .cancel => tr("Cancel"),
+                .close => closeLabel(target),
+            });
+        }
         self.root.children = &self.buttons;
         self.root.linkParents();
-        self.input.focus(&self.root, &self.buttons[0]);
-        repaint(app);
+    }
+
+    fn buttonFor(self: *Prompt, action: Action) *Widget {
+        for (&self.buttons) |*widget| if (widget.kind.button.id == @backingInt(action)) return widget;
+        return &self.buttons[0];
+    }
+
+    /// The preference changed while the prompt is open: rebuild in the new
+    /// order, drop a held press and keep focus on the same action.
+    fn followOrder(self: *Prompt, target: Target) void {
+        if (self.order == dialog_footer.preferred) return;
+        const focused: Action = if (self.input.focused) |widget| @fromBackingInt(@intCast(widget.kind.button.id)) else .cancel;
+        self.arrangeButtons(target);
+        self.input.reset();
+        self.input.focus(&self.root, self.buttonFor(focused));
     }
 
     pub fn dismiss(self: *Prompt, app: *App) void {
@@ -89,7 +124,7 @@ pub const Prompt = struct {
         const y: f32 = @floatCast(app.mouse_y - box.y);
         if (pressed) {
             self.input.pointerButtonDown(&self.root, x, y);
-            self.input.focus(&self.root, self.input.pressed orelse &self.buttons[0]);
+            self.input.focus(&self.root, self.input.pressed orelse self.buttonFor(.cancel));
         } else self.input.pointerButtonUp(&self.root, x, y);
         self.applyAnswer(app);
         repaint(app);
@@ -110,6 +145,7 @@ pub const Prompt = struct {
 
     pub fn render(self: *Prompt, app: *App, cr: *c.cairo_t) void {
         const target = self.target orelse return;
+        self.followOrder(target);
         const box = self.arrange(app);
         shell.setSource(cr, frame.backdropColor());
         c.cairo_paint(cr);
@@ -117,8 +153,8 @@ pub const Prompt = struct {
         defer layer.finish();
         frame.paintFrame(&layer.renderer, layer.local());
         paintWarning(&layer.renderer, box.w - 32);
-        self.buttons[0].kind.button.label = tr("Cancel");
-        self.buttons[1].kind.button.label = closeLabel(target);
+        self.buttonFor(.cancel).kind.button.label = tr("Cancel");
+        self.buttonFor(.close).kind.button.label = closeLabel(target);
         const previous = ui.input.active_dispatcher;
         defer ui.input.active_dispatcher = previous;
         ui.input.active_dispatcher = &self.input;

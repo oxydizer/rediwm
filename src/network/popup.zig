@@ -2,6 +2,7 @@ const i18n = @import("i18n");
 const std = @import("std");
 const popup_style = @import("../popup_style.zig");
 const laser_scene = @import("../effects/laser_scene.zig");
+const material_scene = @import("../effects/material_scene.zig");
 const glass = @import("../glass.zig");
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
@@ -58,6 +59,8 @@ pub const Popup = struct {
     node_data: scene.SceneData = undefined,
     glass_effect: ?*glass.Effect = null,
     projector: laser_scene.Projector = .{},
+    /// The background material behind the controls (`effects/popup_material.zig`).
+    material: material_scene.Material = .{},
     caret: Caret,
     factor: f32 = 1,
     height: f32 = 400,
@@ -121,8 +124,14 @@ pub const Popup = struct {
         return laser_scene.trayTrigger(bar.itemBox(.wifi) orelse return null, @import("../Taskbar.zig").trayHit());
     }
     fn placePanel(self: *Popup, now: i64) bool {
+        const moving = self.placeBuffer(now);
+        popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.panel_box, &self.projector);
+        return moving;
+    }
+
+    fn placeBuffer(self: *Popup, now: i64) bool {
         if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now);
-        present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now), if (self.output.server.config.compositor.taskbar_position == .top) -20 else 20);
+        present.applyTaskbarSlide(self.buffer_node, self.panel_box, self.slide.value(now), 20, self.output.server.config.compositor.taskbar_position);
         return !self.slide.settled(now);
     }
     pub fn destroy(self: *Popup) void {
@@ -132,8 +141,9 @@ pub const Popup = struct {
         secure.free(self.password.storage);
         self.caret.destroy();
         self.sonar_node.node.destroy();
-        if (!self.projector.retire(self.buffer_node, self.glass_effect, anim.nowMs())) {
+        if (!self.projector.retire(self.buffer_node, self.glass_effect, &self.material, anim.nowMs())) {
             self.projector.release();
+            self.material.release();
             self.buffer_node.node.destroy();
         }
         gpa.destroy(self);
@@ -552,6 +562,8 @@ pub const Popup = struct {
         const anchor = bar.itemBox(.wifi) orelse return;
         var output_box: wlr.Box = undefined;
         self.output.server.output_layout.getBox(self.output.wlr_output, &output_box);
+        const side = bar.position.vertical();
+        if (side) output_box = self.output.taskbarPopupBounds();
         self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, output_box.width - 24))) / width, @as(f32, @floatFromInt(@max(1, output_box.height - @import("../Taskbar.zig").barHeight() - 24))) / 200));
         const backend = self.manager();
         const enabled = if (backend) |found| found.available and found.enabled and found.hardware and found.device.len != 0 else false;
@@ -566,7 +578,8 @@ pub const Popup = struct {
         const w: i32 = @intFromFloat(@round(width * self.factor));
         const h: i32 = @intFromFloat(@round(self.height * self.factor));
         const left = std.math.clamp(anchor.x + @divTrunc(anchor.width - w, 2), output_box.x + 12, @max(output_box.x + 12, output_box.x + output_box.width - w - 12));
-        self.panel_box = .{ .x = left, .y = self.output.taskbarPopupY(h, 12), .width = w, .height = h };
+        self.panel_box = self.output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), w, h, 12) orelse
+            .{ .x = left, .y = self.output.taskbarPopupY(h, 12), .width = w, .height = h };
         const scale = self.output.wlr_output.scale;
         const buf = PanelBuffer.create(w, h, scale) catch return;
         defer buf.base.drop();
@@ -575,7 +588,7 @@ pub const Popup = struct {
         renderer.palette = palette;
         const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
         const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
-        popup_style.background(&renderer, buf, width, self.height, 12, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
+        popup_style.background(&renderer, buf, width, self.height, if (side) 0 else 12, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
         const card_t = popup_style.cardPalette(palette);
         self.hit_count = 0;
         label(&renderer, 24, 14, 180, 42, i18n.tr("Wi-Fi"), 23, palette.window_fg, true);
@@ -730,12 +743,24 @@ pub const Popup = struct {
             checkbox.paint(renderer, check_box, i18n.tr("Auto-join this network"), .{ .checked = self.autojoin, .focused = self.focus == .autojoin, .disabled = !self.canUse() });
             y += 32;
         }
-        const join_box: Rect = .{ .x = 202, .y = y, .w = 96, .h = 34 };
-        const hover_join = self.addHit(join_box, .join, 0);
-        button.paint(renderer, join_box, .{ .variant = .primary, .label = i18n.tr("Join") }, .{ .focused = self.focus == .join, .pointer = if (!self.canUse()) .disabled else if (hover_join) .hover else .idle });
-        const cancel_box: Rect = .{ .x = 306, .y = y, .w = 86, .h = 34 };
-        const hover_cancel = self.addHit(cancel_box, .cancel, 0);
-        button.paint(renderer, cancel_box, .{ .label = i18n.tr("Cancel") }, .{ .focused = self.focus == .cancel, .pointer = if (hover_cancel) .hover else .idle });
+        // Join and Cancel in the user's order. Hits are recorded as painted,
+        // so clicks and Tab follow the order on screen.
+        const JoinFooter = @import("ui").widgets.dialog_footer.Footer(enum { join, cancel });
+        const actions = [_]JoinFooter.Action{
+            .{ .id = .join, .role = .primary, .width = 96, .enabled = self.canUse() },
+            .{ .id = .cancel, .role = .cancel, .width = 86 },
+        };
+        const placed = JoinFooter.layout(&actions, @import("ui").widgets.dialog_footer.preferred, .{ .x = 28, .y = y, .w = 364, .h = 34 }, .{ .height = 34, .min_width = 0 });
+        for (placed.displayed()) |slot| switch (slot.action.id) {
+            .join => {
+                const hover_join = self.addHit(slot.rect, .join, 0);
+                button.paint(renderer, slot.rect, .{ .variant = .primary, .label = i18n.tr("Join") }, .{ .focused = self.focus == .join, .pointer = if (!self.canUse()) .disabled else if (hover_join) .hover else .idle });
+            },
+            .cancel => {
+                const hover_cancel = self.addHit(slot.rect, .cancel, 0);
+                button.paint(renderer, slot.rect, .{ .label = i18n.tr("Cancel") }, .{ .focused = self.focus == .cancel, .pointer = if (hover_cancel) .hover else .idle });
+            },
+        };
     }
     fn paintInput(self: *Popup, renderer: *paint.Renderer, y: f32, focus: Focus) void {
         const box: Rect = .{ .x = 28, .y = y, .w = 364, .h = 40 };

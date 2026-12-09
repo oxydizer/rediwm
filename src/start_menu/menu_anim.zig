@@ -15,6 +15,7 @@ const onRowClick = StartMenu.onRowClick;
 
 pub fn tick(menu: *StartMenu, now_ms: i64) bool {
     @import("menu_windows.zig").refreshIfChanged(menu);
+    @import("menu_pointer.zig").syncFocus(menu, now_ms);
     // Before the caret check: this is what promotes `.opening` to `.open`
     // once the slide settles, and the caret only blinks while open.
     menu.applyPresentation(now_ms);
@@ -48,6 +49,9 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
     if (menu.stepHighlights(now_ms)) menu.dirty = true;
     if (menu.dirty) {
         menu.paintContent();
+        // Painting publishes the buffer at its natural size.
+        // Restore the projected geometry before rendering this frame.
+        if (menu.projector.on()) menu.applyPresentation(now_ms);
         // A blink phase flip or caret glide repaints without touching any
         // curve, so `sampleChanged` never sees it.
         anim.observeNoteChanged();

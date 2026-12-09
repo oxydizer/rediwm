@@ -217,6 +217,19 @@ test "switcher style defaults to linear and accepts only supported layouts" {
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&defaults.compositor, std.testing.allocator, "switcher_style", "\"unknown\""));
 }
 
+test "dialog button order defaults to trailing and accepts only its two values" {
+    var defaults = try parse(std.testing.allocator, "", "mem");
+    defer defaults.deinit();
+    try std.testing.expectEqual(types.DialogButtonOrder.trailing, defaults.compositor.dialog_button_order);
+    inline for (.{ "trailing", "leading" }) |order| {
+        var cfg = try parse(std.testing.allocator, "[compositor]\ndialog_button_order = \"" ++ order ++ "\"\n", "mem");
+        defer cfg.deinit();
+        try std.testing.expectEqualStrings(order, @tagName(cfg.compositor.dialog_button_order));
+    }
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&defaults.compositor, std.testing.allocator, "dialog_button_order", "\"left\""));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&defaults.compositor, std.testing.allocator, "dialog_button_order", "true"));
+}
+
 test "idle field rules preserve optional enabled and strict unknown keys" {
     const a = std.testing.allocator;
     var idle = IdleConfig{};
@@ -385,6 +398,10 @@ test "laser projection settings default on and keep to their ranges" {
     try std.testing.expectEqual(types.ProjectionMotion.periodic, c.projection_motion);
     try std.testing.expectEqual(types.ProjectionMotionStyle.scan, c.projection_motion_style);
     try std.testing.expectEqual(@as(f32, 5), c.projection_motion_period);
+    try std.testing.expect(!c.popup_material_enabled and c.popup_material_animated);
+    try std.testing.expect(c.projection_widget_focus);
+    try std.testing.expectEqual(types.PopupMaterial.smoke, c.popup_material);
+    try std.testing.expectEqual(@as(f32, 0.65), c.popup_material_intensity);
     var cfg = try parse(std.testing.allocator,
         \\[compositor]
         \\taskbar_previews = false
@@ -414,4 +431,23 @@ test "laser projection settings default on and keep to their ranges" {
     try applyCompositorKey(&bad, a, "projection_motion_period", "10");
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_motion_period", "30"));
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_motion", "\"sometimes\""));
+    try applyCompositorKey(&bad, a, "popup_material_enabled", "true");
+    try applyCompositorKey(&bad, a, "popup_material", "\"frosted\"");
+    try applyCompositorKey(&bad, a, "popup_material_intensity", "0.3");
+    try applyCompositorKey(&bad, a, "popup_material_animated", "false");
+    try std.testing.expect(bad.popup_material_enabled and !bad.popup_material_animated);
+    try std.testing.expectEqual(types.PopupMaterial.frosted, bad.popup_material);
+    try std.testing.expectEqual(@as(f32, 0.3), bad.popup_material_intensity);
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "popup_material", "\"plasma\""));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "popup_material_intensity", "1.5"));
+}
+
+test "projection beams default on and can be disabled independently" {
+    var config: CompositorConfig = .{};
+    try std.testing.expect(config.projection_beams);
+    try applyCompositorKey(&config, std.testing.allocator, "projection_beams", "false");
+    try std.testing.expect(!config.projection_beams);
+    try std.testing.expect(config.popup_projection and config.start_projection);
+    try applyCompositorKey(&config, std.testing.allocator, "projection_beams", "true");
+    try std.testing.expect(config.projection_beams);
 }

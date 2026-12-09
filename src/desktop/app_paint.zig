@@ -12,6 +12,7 @@ const Damage = damage_mod.Damage;
 const rename = @import("rename.zig");
 const deletion = @import("../delete_dialog.zig");
 const context_menu = @import("ui").context_menu;
+const menu_glide = @import("ui").menu_glide;
 const Menu = @import("menu.zig").Menu;
 const iconPattern = @import("app_draw.zig").iconPattern;
 const nowMs = @import("app_draw.zig").nowMs;
@@ -305,6 +306,29 @@ pub fn overlayRect(self: *App) ?grid.Rect {
     return if (rect) |bounds| damage_mod.expand(bounds, 8) else null;
 }
 
+fn rowBox(row: *const @import("ui").layout.Widget) context_menu.Rect {
+    return .{
+        .x = row.computed_x,
+        .y = row.computed_y,
+        .w = row.computed_width,
+        .h = row.computed_height,
+    };
+}
+
+/// Samples the context-menu highlight. Closing the menu resets it.
+pub fn stepMenu(self: *App, now: i64) bool {
+    if (!self.menu or self.menu_layout.count == 0) {
+        self.menu_glide.reset();
+        return false;
+    }
+    const target: ?usize = if (self.menu_selected < self.menu_layout.count) self.menu_selected else null;
+    if (self.menu_glide.follow(now, target, context_menu.row_height, @max(self.picker_scale, 1))) {
+        const h = Menu.height(self.menu_layout.count, self.menu_icon != null);
+        self.damageRect(.{ .x = self.menu_x - 8, .y = self.menu_y - 8, .w = context_menu.width + 16, .h = h + 16 });
+    }
+    return self.menu_glide.animating(now);
+}
+
 pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
     if (self.renameGeometry()) |placed| {
         // Rasterize the complete overlay independently of the repair clip,
@@ -330,13 +354,20 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
             .w = context_menu.width,
             .h = @floatFromInt(Menu.height(labels.len, self.menu_icon != null)),
         }, true);
+        const count = @min(labels.len, self.menu_layout.count);
+        if (self.menu_glide.frame.alpha > 0 and count > 0) {
+            const span = menu_glide.ends(count, self.menu_glide.frame.pos);
+            const low = rowBox(&self.menu_layout.rows[span.index]);
+            const high = rowBox(&self.menu_layout.rows[span.next]);
+            context_menu.highlight(cr, context_menu.glideBox(low, high, span.fraction), self.menu_glide.frame.alpha, true);
+        }
         for (labels, 0..) |text_label, i| {
             const row = self.menu_layout.rows[i];
             context_menu.row(cr, .{ .x = row.computed_x, .y = row.computed_y, .w = row.computed_width, .h = row.computed_height }, .{
                 .label = text_label,
                 .icon = self.menuIcon(i),
                 .hint = self.menuHint(i),
-                .selected = i == self.menu_selected,
+                .selected = false,
                 .separator = Menu.separatorBefore(self.menu_icon != null, i),
             }, true);
         }

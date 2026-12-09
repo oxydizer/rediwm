@@ -34,8 +34,8 @@ def run(scale='1', renderer='gles2'):
         os.mkfifo(fifo)
         authority = fixture.Authority()
         os.environ.pop('REDIWM_POLKIT_HELPER_SOCKET', None)
-        def config(enabled):
-            return f'[polkit]\nenable = {str(enabled).lower()}\nhelper_socket = "{tmp / 'helper'}"\n'
+        def config(enabled, order='trailing'):
+            return f'[compositor]\ndialog_button_order = "{order}"\n[polkit]\nenable = {str(enabled).lower()}\nhelper_socket = "{tmp / 'helper'}"\n'
         proc, log = spawn_compositor(tmp, scale=scale, renderer=renderer, config_content=config(False), env_extra={
             'LD_PRELOAD': str(hook), 'REDIWM_TEST_POLKIT_INPUT': str(fifo),
             'DBUS_SYSTEM_BUS_ADDRESS': os.environ['DBUS_SESSION_BUS_ADDRESS'],
@@ -210,6 +210,29 @@ def run(scale='1', renderer='gles2'):
                     if scenario == 'failure':
                         panel('failed'); key(1)
                     panel(None)
+
+                # Leading order: Authenticate sits where Cancel was. A real
+                # pointer click there must authenticate, and the old
+                # Authenticate position must cancel, so dispatch follows the
+                # action, not the slot.
+                (tmp / 'rediwm-config.toml').write_text(config(True, 'leading'))
+                time.sleep(.3)
+                for target, expected in ((410, fixture.AUTH + '.Error.Cancelled'), (150, None)):
+                    peer, start = begin('multiple' if expected is None else 'hold')
+                    box = panel('prompt')['box']
+                    if expected is None:
+                        response()
+                    click(box['x'] + box['width'] * target / 560, box['y'] + box['height'] * 430 / 480)
+                    if expected is None:
+                        # 'multiple' asks twice; the second answer goes through Enter.
+                        time.sleep(.1)
+                        panel('prompt')
+                        response(); key(28)
+                    error = fixture.wait_event('UIDone', start)['error']
+                    assert error == expected, ('leading order', target, error)
+                    peer.finish()
+                    panel(None)
+                (tmp / 'rediwm-config.toml').write_text(config(True))
                 assert proc.poll() is None
                 print(f'PASS: native polkit dialog, secret editing, modal synthetic rejection, echo-on, success/failure/cancel at {scale} ({renderer})')
         except Exception:

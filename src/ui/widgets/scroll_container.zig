@@ -233,10 +233,10 @@ pub const BarStep = struct {
 };
 
 /// Advances the scrollbar feedback of every container under `root` and repaints
-/// each whose drawn thumb changed. Sliders share the feedback (`slider.stepFeedback`)
-/// and switches slide their knob (`toggle.step`), so hosts drive all with this
-/// one call. Edge-triggered on what is painted, so an idle container, slider or
-/// switch costs nothing.
+/// each whose drawn thumb changed. Sliders share the feedback (`slider.stepFeedback`),
+/// switches slide their knob (`toggle.step`) and dropdowns glide their highlight
+/// (`select.stepHighlight`), so hosts drive all with this one call. Edge-triggered
+/// on what is painted, so an idle container, slider, switch or menu costs nothing.
 pub fn stepBars(root: *Widget, now_ms: i64) BarStep {
     var result: BarStep = .{};
     switch (root.kind) {
@@ -260,6 +260,17 @@ pub fn stepBars(root: *Widget, now_ms: i64) BarStep {
             result.deadline = step.deadline;
         },
         .toggle => result.active = toggle.step(root, now_ms),
+        .select => {
+            const step = @import("select.zig").stepHighlight(root, now_ms);
+            if (step.changed) {
+                root.markPaintDirty();
+                anim.observeNoteChanged();
+            }
+            if (step.active) {
+                result.active = true;
+                anim.observeNoteActive(now_ms, now_ms);
+            }
+        },
         .button => |*data| {
             const step = @import("../button_interaction.zig").stepElevation(&data.hover_elevation, now_ms, data.variant, .{
                 .pointer = data.state,
@@ -360,6 +371,46 @@ test "secondary button hover elevation settles, skips flat relief and respects r
     try std.testing.expect(!step.pending());
     try std.testing.expect(!button.kind.button.hover_elevation.active());
     try std.testing.expectEqual(@as(f32, 0), button.kind.button.hover_elevation.value(6020));
+}
+
+test "an open dropdown keeps frames while its highlight glides" {
+    const saved = anim.currentSettings();
+    defer anim.applySettings(saved);
+    anim.applySettings(.{ .reduced_motion = .off });
+
+    var choice = Widget{
+        .computed_x = 8,
+        .computed_y = 8,
+        .computed_width = 120,
+        .computed_height = 32,
+        .kind = .{ .select = .{ .labels = &.{ "a", "b", "c" } } },
+    };
+    var root = Widget{
+        .computed_width = 200,
+        .computed_height = 400,
+        .kind = .container,
+        .children = (&choice)[0..1],
+    };
+    root.linkParents();
+    const select = @import("select.zig");
+    select.open(&choice);
+    try std.testing.expect(stepBars(&root, 1000).pending());
+    try std.testing.expectEqual(@as(f32, 0), choice.kind.select.glide.frame.alpha);
+    _ = stepBars(&root, 3000);
+    try std.testing.expectEqual(@as(f32, 1), choice.kind.select.glide.frame.alpha);
+    try std.testing.expectEqual(@as(f32, 0), choice.kind.select.glide.frame.pos);
+    try std.testing.expect(!stepBars(&root, 3010).pending());
+    select.highlight(&choice, 2);
+    try std.testing.expect(stepBars(&root, 3000).pending());
+    try std.testing.expect(stepBars(&root, 3060).pending());
+    const pos = choice.kind.select.glide.frame.pos;
+    try std.testing.expect(pos > 0 and pos < 2);
+
+    anim.applySettings(.{ .enabled = false, .reduced_motion = .off });
+    select.highlight(&choice, 0);
+    try std.testing.expect(!stepBars(&root, 4000).pending());
+    try std.testing.expectEqual(@as(f32, 0), choice.kind.select.glide.frame.pos);
+    try std.testing.expectEqual(@as(f32, 1), choice.kind.select.glide.frame.alpha);
 }
 
 pub fn ensureVisible(widget: *Widget, target_start: f32, target_extent: f32) void {

@@ -147,6 +147,17 @@ fn snap(value: f32, min: f32, max: f32, step: f32) f32 {
     return std.math.clamp(min + steps * step, min, max);
 }
 
+/// Commit the same snapped, constrained value for keyboard and numeric entry.
+pub fn setValue(widget: *Widget, value: f32) void {
+    const data = &widget.kind.slider;
+    if (data.disabled or !std.math.isFinite(value)) return;
+    const next = snap(value, data.min, data.max, data.step);
+    if (next == data.value) return;
+    data.value = next;
+    widget.markDirty();
+    data.on_change(data.owner, data.id, next);
+}
+
 pub fn beginDrag(widget: *Widget, pointer_x: f32) void {
     switch (widget.kind) {
         .slider => |*data| {
@@ -319,19 +330,11 @@ pub fn stepFeedback(widget: *Widget, now_ms: i64) Step {
 }
 
 pub fn setFromPointer(widget: *Widget, pointer_x: f32) void {
-    switch (widget.kind) {
-        .slider => |*data| {
-            const w = widget.computed_width;
-            const fraction = if (w > 0) std.math.clamp((pointer_x - widget.computed_x) / w, 0, 1) else 0;
-            const raw = data.min + fraction * (data.max - data.min);
-            const value = snap(raw, data.min, data.max, data.step);
-            if (value == data.value) return;
-            data.value = value;
-            widget.markDirty();
-            data.on_change(data.owner, data.id, value);
-        },
-        else => {},
-    }
+    if (widget.kind != .slider) return;
+    const data = widget.kind.slider;
+    const w = widget.computed_width;
+    const fraction = if (w > 0) std.math.clamp((pointer_x - widget.computed_x) / w, 0, 1) else 0;
+    setValue(widget, data.min + fraction * (data.max - data.min));
 }
 
 test "setFromPointer maps position across the widget's own width" {

@@ -14,6 +14,8 @@ const app_draw = @import("app_draw.zig");
 const c = @import("c_gfx");
 
 const State = @import("app_model.zig").ArchivePasswordState;
+const dialog_footer = ui.widgets.dialog_footer;
+const footerOrder = @import("app_dialog_buttons.zig").footerOrder;
 pub const Geometry = struct {
     panel: header.Rect,
     centered: header.Rect,
@@ -38,7 +40,7 @@ pub fn centeredPanel(w: i32, h: i32) header.Rect {
     return .{ .x = @round((window_width - width) / 2), .y = @round((window_height - height) / 2), .w = width, .h = height };
 }
 
-pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement) Geometry {
+pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement, order: dialog_footer.Order) Geometry {
     const centered = centeredPanel(w, h);
     const placed = placement.box(centered.ui(), w, h);
     const panel = header.Rect{ .x = placed.x, .y = placed.y, .w = placed.w, .h = placed.h };
@@ -46,6 +48,7 @@ pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement) Geometry {
     const pad: f64 = 20;
     const close = ui_dialog.closeBox(@floatCast(panel.w));
     const buttons_y = panel.y + panel.h - 48;
+    const buttons = @import("app_dialog_buttons.zig").cancelAndPrimary(panel.x + pad, panel.x + panel.w - pad, buttons_y, 30, 92, 96, 8, order);
     return .{
         .panel = panel,
         .centered = centered,
@@ -54,8 +57,8 @@ pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement) Geometry {
         .field_label_y = top + 55,
         .field = .{ .x = panel.x + pad, .y = top + 64, .w = panel.w - 2 * pad, .h = 36 },
         .note_y = top + 119,
-        .cancel = .{ .x = panel.x + panel.w - pad - 196, .y = buttons_y, .w = 92, .h = 30 },
-        .submit = .{ .x = panel.x + panel.w - pad - 96, .y = buttons_y, .w = 96, .h = 30 },
+        .cancel = buttons.cancel,
+        .submit = buttons.primary,
     };
 }
 
@@ -90,7 +93,7 @@ pub fn open(self: *App, archive_tag: u64, wrong_password: bool) void {
 pub fn render(self: *App, cr: *c.cairo_t) void {
     const dlg = if (self.dialog) |*active_dialog| active_dialog else return;
     const state = dlg.archive_password orelse return;
-    const geo = geometry(self.w, self.h, state.placement);
+    const geo = geometry(self.w, self.h, state.placement, footerOrder(dlg));
     const palette = ui_theme.shellPalette();
     const size = shell_ui.textSize();
 
@@ -185,7 +188,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
 pub fn click(self: *App, x: f64, y: f64) void {
     const dlg = self.dialog orelse return;
     const state = if (dlg.kind == .archive_password) &self.dialog.?.archive_password.? else return;
-    const geo = geometry(self.w, self.h, state.placement);
+    const geo = geometry(self.w, self.h, state.placement, footerOrder(&dlg));
     if (geo.close.contains(x, y) or geo.cancel.contains(x, y)) {
         cancel(self);
         return;

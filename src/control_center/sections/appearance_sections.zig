@@ -82,11 +82,26 @@ const UnitHandler = appearance.UnitHandler;
 
 /// The Taskbar section: position, geometry, clock style and the item sections.
 pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme) Widget {
+    const compositor = &out.cc.server.config.compositor;
+    const vertical = compositor.taskbar_position.vertical();
+    const section_labels = if (vertical)
+        panel.translatedLabels(&.{ i18n.msg("Top"), i18n.msg("Center"), i18n.msg("Bottom") })
+    else
+        panel.translatedLabels(&.{ i18n.msg("Left"), i18n.msg("Center"), i18n.msg("Right") });
+    const section_headings: [3]i18n.Message = if (vertical)
+        .{ i18n.msg("TOP"), i18n.msg("CENTER"), i18n.msg("BOTTOM") }
+    else
+        .{ i18n.msg("LEFT"), i18n.msg("CENTER"), i18n.msg("RIGHT") };
     out.taskbar_position_children = .{
         labelWidget(i18n.tr("Taskbar position")),
-        .{ .name = "taskbar_position", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Top"), i18n.msg("Bottom") }), .selected = @intFromEnum(out.cc.server.config.compositor.taskbar_position), .owner = out, .on_change = &onTaskbarPositionChanged } }, .width = .{ .fixed = segmented_width } },
+        .{ .name = "taskbar_position", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Top"), i18n.msg("Bottom"), i18n.msg("Left"), i18n.msg("Right") }), .selected = @backingInt(out.cc.server.config.compositor.taskbar_position), .owner = out, .on_change = &onTaskbarPositionChanged } }, .width = .{ .fixed = segmented_width } },
     };
     const position_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.taskbar_position_children };
+    out.taskbar_icons_children = .{
+        labelWidget(i18n.tr("Window icons only")),
+        .{ .name = "taskbar_icons_only", .kind = .{ .toggle = .{ .on = compositor.taskbar_icons_only, .owner = out, .on_change = &appearance_chrome.onTaskbarIconsChanged } } },
+    };
+    const icons_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.taskbar_icons_children };
     out.taskbar_auto_hide_children = .{
         labelWidget(i18n.tr("Auto-hide taskbar")),
         .{ .name = "taskbar_auto_hide", .kind = .{ .toggle = .{ .on = out.cc.server.config.compositor.taskbar_auto_hide, .owner = out, .on_change = &appearance_chrome.onTaskbarAutoHideChanged } } },
@@ -94,19 +109,26 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
     const auto_hide_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.taskbar_auto_hide_children };
     out.taskbar_alignment_children = .{
         labelWidget(i18n.tr("Taskbar alignment")),
-        .{ .name = "taskbar_alignment", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Left"), i18n.msg("Center"), i18n.msg("Right") }), .selected = @intFromEnum(out.cc.server.config.compositor.taskbar_alignment), .owner = out, .on_change = &appearance_chrome.onTaskbarAlignmentChanged } }, .width = .{ .fixed = segmented_width } },
+        .{ .name = "taskbar_alignment", .kind = .{ .segmented = .{ .labels = section_labels, .selected = @backingInt(out.cc.server.config.compositor.taskbar_alignment), .owner = out, .on_change = &appearance_chrome.onTaskbarAlignmentChanged } }, .width = .{ .fixed = segmented_width } },
     };
     const alignment_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.taskbar_alignment_children };
     const taskbar_min: f32 = @floatFromInt(Taskbar.min_bar_height);
-    const taskbar_row = pxGroup(out, px_taskbar_size, i18n.tr("Taskbar size"), std.math.clamp(tokens.taskbar_size, taskbar_min, 84.0), taskbar_min, 84, 2, &PxHandler(px_taskbar_size, "taskbar_size", true).changed);
+    const width_index = appearance.px_taskbar_width;
+    const taskbar_row = if (!vertical)
+        pxGroup(out, px_taskbar_size, i18n.tr("Taskbar size"), std.math.clamp(tokens.taskbar_size, taskbar_min, 84.0), taskbar_min, 84, 2, &PxHandler(px_taskbar_size, "taskbar_size", true).changed)
+    else if (compositor.taskbar_icons_only)
+        pxGroup(out, width_index, i18n.tr("Taskbar width"), tokens.taskbar_icon_width, 36, 400, 2, &PxHandler(width_index, "taskbar_icon_width", true).changed)
+    else
+        pxGroup(out, width_index, i18n.tr("Taskbar width"), tokens.taskbar_width, 36, 400, 2, &PxHandler(width_index, "taskbar_width", true).changed);
+    if (vertical) out.px[width_index].header_children[0].name = "taskbar_width";
     // A floating bar: its gap from the edge, its length and its corners. At
     // 0 px, 100 % and 0 px it is the original flush, full-width, square bar.
     const edge_gap_row = pxGroup(out, px_taskbar_edge_gap, i18n.tr("Taskbar gap from edge"), std.math.clamp(tokens.taskbar_edge_gap, 0.0, 48.0), 0, 48, 2, &PxHandler(px_taskbar_edge_gap, "taskbar_edge_gap", true).changed);
-    out.px[px_taskbar_edge_gap].group_children[1].name = "taskbar_edge_gap";
+    out.px[px_taskbar_edge_gap].header_children[0].name = "taskbar_edge_gap";
     const length_row = unitGroup(out, px_taskbar_length, i18n.tr("Taskbar length"), std.math.clamp(tokens.taskbar_length, 30.0, 100.0), 30, 100, 2, &UnitHandler(px_taskbar_length, "taskbar_length", true, "%").changed, "%");
-    out.px[px_taskbar_length].group_children[1].name = "taskbar_length";
+    out.px[px_taskbar_length].header_children[0].name = "taskbar_length";
     const radius_row = pxGroup(out, px_taskbar_radius, i18n.tr("Taskbar corner radius"), std.math.clamp(tokens.taskbar_radius, 0.0, 42.0), 0, 42, 1, &PxHandler(px_taskbar_radius, "taskbar_radius", true).changed);
-    out.px[px_taskbar_radius].group_children[1].name = "taskbar_radius";
+    out.px[px_taskbar_radius].header_children[0].name = "taskbar_radius";
     // Also sets each pill's top/bottom margin within the bar (capped) —
     // see Taskbar.chipVerticalMargin — so this one slider spaces chips on
     // every side at once instead of only widening the horizontal gap.
@@ -129,12 +151,12 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
         out.item_controls[i] = .{
             .{ .kind = .{ .button = .{ .label = i18n.tr("Drag to move"), .icon = .drag_handle, .variant = .ghost, .owner = out, .id = i } }, .width = .{ .fixed = 28 }, .height = .{ .fixed = 28 } },
             .{ .kind = .{ .text = .{ .content = "", .font_size = theme.global.app_text_size, .weight = 600, .color = pal.fg } }, .width = .{ .flex = 1 } },
-            .{ .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Left"), i18n.msg("Center"), i18n.msg("Right") }), .selected = 0, .owner = out, .id = i, .on_change = &appearance_items.onItemSectionChanged } }, .width = .{ .fixed = appearance_items.item_section_width } },
+            .{ .kind = .{ .segmented = .{ .labels = section_labels, .selected = 0, .owner = out, .id = i, .on_change = &appearance_items.onItemSectionChanged } }, .width = .{ .fixed = appearance_items.item_section_width } },
             .{ .kind = .{ .toggle = .{ .on = false, .owner = out, .on_change = &ItemToggle(i).changed } } },
         };
         out.item_rows[i] = .{ .kind = .{ .rect = itemRowStyle(false) }, .direction = .row, .gap = 8, .@"align" = .center, .padding = .{ .top = 6, .right = 10, .bottom = 6, .left = 6 }, .children = &out.item_controls[i] };
     }
-    inline for (.{ i18n.msg("LEFT"), i18n.msg("CENTER"), i18n.msg("RIGHT") }, .{ "left", "center", "right" }, 0..) |label, name, zone| {
+    inline for (.{ "left", "center", "right" }, 0..) |name, zone| {
         out.items_placeholder_body[zone] = .{
             .{ .kind = .container, .width = .{ .flex = 1 } },
             // Slack: a fractional raster scale hints wider than the logical measure.
@@ -143,7 +165,7 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
         };
         out.items_placeholder[zone] = .{.{ .kind = .container, .height = .{ .fixed = item_row_height }, .@"align" = .center, .children = &out.items_placeholder_body[zone] }};
         out.items_section_children[zone] = .{
-            sectionLabel(label.get()),
+            sectionLabel(section_headings[zone].get()),
             .{ .name = "taskbar_zone_" ++ name, .kind = .{ .rect = itemZoneStyle(false) }, .direction = .column, .gap = 6, .padding = layout.Edges.all(6), .@"align" = .stretch },
         };
     }
@@ -160,8 +182,15 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
             i18n.tr("Warning: Screen capture is hidden. Recording and screen sharing can continue without a visible indicator or Stop sharing button. Hiding it is not recommended."), .font_size = theme.global.settings_description_size, .color = pal.dim } } },
     };
     const items_group: Widget = .{ .kind = .container, .direction = .column, .gap = 8, .@"align" = .stretch, .children = &out.items_children };
-    out.taskbar_section_children = .{ panel.sectionTitle(i18n.tr("Taskbar")), position_row, auto_hide_row, alignment_row, taskbar_row, edge_gap_row, length_row, radius_row, chip_width_row, chip_gap_row, start_gap_row, start_icon_row, clock_bold_row, clock_italic_row, items_group };
-    const taskbar_section: Widget = .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.taskbar_section_children };
+    out.taskbar_section_children = .{ panel.sectionTitle(i18n.tr("Taskbar")), position_row, auto_hide_row, alignment_row, taskbar_row, edge_gap_row, length_row, radius_row, icons_row, chip_width_row, chip_gap_row, start_gap_row, start_icon_row, clock_bold_row, clock_italic_row, items_group };
+    const show_chip_width = !vertical and !compositor.taskbar_icons_only;
+    var rows: []Widget = &out.taskbar_section_children;
+    if (!show_chip_width) {
+        const window_width_row = 9;
+        std.mem.copyForwards(Widget, rows[window_width_row .. rows.len - 1], rows[window_width_row + 1 ..]);
+        rows = rows[0 .. rows.len - 1];
+    }
+    const taskbar_section: Widget = .{ .kind = .container, .direction = .column, .gap = 12, .children = rows };
     return taskbar_section;
 }
 
@@ -172,9 +201,9 @@ pub fn buildStartMenuSection(out: *Section, arena: std.mem.Allocator, tokens: th
     const menu_now = menu_size.wanted(tokens, @floatFromInt(output_box.width), @floatFromInt(output_box.height));
     const menu_pinned = tokens.start_menu_width > 0 or tokens.start_menu_max_height > 0;
     const menu_width_row = pxGroup(out, px_menu_width, i18n.tr("Menu width"), std.math.clamp(menu_now.width, menu_width_min, menu_width_max), menu_width_min, menu_width_max, 10, &PxHandler(px_menu_width, "start_menu_width", false).changed);
-    out.px[px_menu_width].group_children[1].name = "start_menu_width";
+    out.px[px_menu_width].header_children[0].name = "start_menu_width";
     const menu_height_row = pxGroup(out, px_menu_height, i18n.tr("Menu height"), std.math.clamp(menu_now.height, menu_height_min, menu_height_max), menu_height_min, menu_height_max, 10, &PxHandler(px_menu_height, "start_menu_max_height", false).changed);
-    out.px[px_menu_height].group_children[1].name = "start_menu_height";
+    out.px[px_menu_height].header_children[0].name = "start_menu_height";
     const menu_left_row = pxGroup(out, px_menu_left, i18n.tr("Menu left padding"), std.math.clamp(tokens.start_menu_left_pad, 0.0, 40.0), 0, 40, 2, &PxHandler(px_menu_left, "start_menu_left_pad", false).changed);
     const menu_bottom_row = pxGroup(out, px_menu_bottom, i18n.tr("Menu bottom padding"), std.math.clamp(tokens.start_menu_bottom_pad, 0.0, 40.0), 0, 40, 2, &PxHandler(px_menu_bottom, "start_menu_bottom_pad", false).changed);
     const icon_left_row = pxGroup(out, px_icon_left, i18n.tr("Icon left padding"), std.math.clamp(tokens.start_menu_icon_left_pad, 0.0, 32.0), 0, 32, 2, &PxHandler(px_icon_left, "start_menu_icon_left_pad", false).changed);
@@ -201,7 +230,7 @@ pub fn buildStartMenuSection(out: *Section, arena: std.mem.Allocator, tokens: th
     }};
     out.start_logo_info = .{
         .{ .name = "start_logo_file", .kind = .{ .text = .{ .content = logo_note, .font_size = theme.global.settings_description_size, .color = pal.dim } } },
-        .{ .kind = .container, .direction = .row, .gap = 8, .children = &out.start_logo_buttons },
+        .{ .kind = .container, .direction = .row, .stack_below = 300, .gap = panel.metrics.row_gap, .children = &out.start_logo_buttons },
     };
     out.start_logo_body = .{
         .{
@@ -217,7 +246,7 @@ pub fn buildStartMenuSection(out: *Section, arena: std.mem.Allocator, tokens: th
     };
     out.start_logo_children = .{
         labelWidget(i18n.tr("Start button logo")),
-        .{ .kind = .container, .direction = .row, .gap = 12, .@"align" = .center, .children = &out.start_logo_body },
+        .{ .kind = .container, .direction = .row, .stack_below = 380, .gap = panel.metrics.row_gap, .@"align" = .center, .children = &out.start_logo_body },
     };
     const logo_row: Widget = .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.start_logo_children };
     out.start_size_children = .{
@@ -231,7 +260,7 @@ pub fn buildStartMenuSection(out: *Section, arena: std.mem.Allocator, tokens: th
 }
 
 /// The theme pack actions and preview, and the icon theme picker; returns the pack controls.
-pub fn buildThemePackRows(out: *Section, arena: std.mem.Allocator, server: *Server, pal: theme.Theme, matched_index: ?usize) []Widget {
+pub fn buildThemePackRows(out: *Section, arena: std.mem.Allocator, server: *Server, matched_index: ?usize) Widget {
     out.theme_actions = .{
         .{ .name = "theme_reset", .kind = .{ .button = .{ .label = i18n.tr("Reset to theme"), .owner = out, .on_click = &onResetTheme } }, .height = .{ .fixed = 32 } },
         .{ .name = "theme_install", .kind = .{ .button = .{ .label = i18n.tr("Install theme…"), .owner = out, .on_click = &onInstallTheme } }, .height = .{ .fixed = 32 } },
@@ -254,12 +283,16 @@ pub fn buildThemePackRows(out: *Section, arena: std.mem.Allocator, server: *Serv
             } else |_| {}
         }
     }
-    const pack_controls = arena.dupe(Widget, &.{
-        .{ .kind = .container, .direction = .row, .gap = 8, .children = out.theme_actions[0..4] },
-        .{ .kind = .{ .text = .{ .content = if (out.theme_message.len > 0) out.theme_message else i18n.tr("Packs include colours and artwork. Personal edits are saved as overrides."), .font_size = theme.global.app_status_size, .color = pal.dim } } },
-        .{ .kind = .container, .children = if (out.theme_pending_path != null) out.theme_actions[4..5] else &.{} },
-        pack_preview,
-    }) catch @constCast(&[_]Widget{});
+    const actions = out.theme_management.build(out.cc, .theme_actions, i18n.tr("Manage theme"), .{
+        .kind = .container,
+        .direction = .column,
+        .gap = panel.metrics.row_gap,
+        .children = out.theme_actions[0..if (out.theme_pending_path != null) @as(usize, 5) else 4],
+    });
+    var controls: std.ArrayList(Widget) = .empty;
+    controls.append(arena, actions) catch return actions;
+    if (out.theme_message.len > 0) controls.append(arena, panel.description(out.theme_message)) catch {};
+    if (pack_preview.kind == .image) controls.append(arena, pack_preview) catch {};
     const icon_themes = @import("../../icon_theme.zig").listNames(arena, server.io, server.icon_theme_cfg) catch &.{};
     out.icon_theme_names = icon_themes;
     const icon_labels = arena.dupe([]const u8, icon_themes) catch @constCast(icon_themes);
@@ -272,7 +305,7 @@ pub fn buildThemePackRows(out: *Section, arena: std.mem.Allocator, server: *Serv
         labelWidget(i18n.tr("Icon theme")),
         .{ .name = "icon_theme", .kind = .{ .select = .{ .labels = icon_labels, .selected = icon_selected, .placeholder = i18n.tr("Pack or system default"), .owner = out, .on_change = &onIconThemePicked } }, .width = .{ .fixed = segmented_width } },
     };
-    return pack_controls;
+    return .{ .kind = .container, .direction = .column, .gap = panel.metrics.row_gap, .children = controls.items };
 }
 
 /// The Dock section rows.
@@ -283,24 +316,24 @@ pub fn buildDockRows(out: *Section, server: *Server) void {
     };
     out.dock_position_children = .{
         labelWidget(i18n.tr("Dock position")),
-        .{ .name = "dock_position", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Top"), i18n.msg("Bottom"), i18n.msg("Left"), i18n.msg("Right") }), .selected = @intFromEnum(server.config.compositor.dock_position), .owner = out, .on_change = &onDockPositionChanged } }, .width = .{ .fixed = segmented_width } },
+        .{ .name = "dock_position", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Top"), i18n.msg("Bottom"), i18n.msg("Left"), i18n.msg("Right") }), .selected = @backingInt(server.config.compositor.dock_position), .owner = out, .on_change = &onDockPositionChanged } }, .width = .{ .fixed = segmented_width } },
     };
     out.dock_auto_hide_children = .{
         labelWidget(i18n.tr("Auto-hide dock")),
         .{ .name = "dock_auto_hide", .kind = .{ .toggle = .{ .on = server.config.compositor.dock_auto_hide, .owner = out, .on_change = &onDockAutoHideChanged } } },
     };
     const dock_height_row = pxGroup(out, px_dock_height, i18n.tr("Dock size"), @floatFromInt(server.config.compositor.dock_height), @floatFromInt(loader.dock_height_min), @floatFromInt(loader.dock_height_max), 2, &onDockHeightChanged);
-    out.px[px_dock_height].group_children[1].name = "dock_height";
+    out.px[px_dock_height].header_children[0].name = "dock_height";
     const dock_zoom_row = pxGroup(out, px_dock_hover_zoom, i18n.tr("Dock hover zoom (1.00× disables)"), server.config.compositor.dock_hover_zoom, 1, loader.dock_hover_zoom_max, 0.05, &onDockHoverZoomChanged);
-    out.px[px_dock_hover_zoom].group_children[1].name = "dock_hover_zoom";
+    out.px[px_dock_hover_zoom].header_children[0].name = "dock_hover_zoom";
     updateDockZoomLabel(out);
     // The slider shows the opacity the dock is drawn with, whether the theme or
     // `dock_opacity` set it; the radius, whether it is the dock's own or the windows'.
     const dock_pal = theme.shellPalette();
     const dock_opacity_row = unitGroup(out, px_dock_opacity, i18n.tr("Dock opacity"), @round(dock_mod.background(&server.config.compositor, dock_pal)[3] * 100), 0, 100, 1, &onDockOpacityChanged, "%");
-    out.px[px_dock_opacity].group_children[1].name = "dock_opacity";
+    out.px[px_dock_opacity].header_children[0].name = "dock_opacity";
     const dock_radius_row = pxGroup(out, px_dock_radius, i18n.tr("Dock corner radius"), std.math.clamp(dock_mod.cornerRadius(dock_pal), dock_radius_min, dock_radius_max), dock_radius_min, dock_radius_max, 1, &PxHandler(px_dock_radius, "dock_radius", false).changed);
-    out.px[px_dock_radius].group_children[1].name = "dock_radius";
+    out.px[px_dock_radius].header_children[0].name = "dock_radius";
     out.dock_active_children = .{
         labelWidget(i18n.tr("Highlight active app")),
         .{ .name = "dock_active_highlight", .kind = .{ .toggle = .{ .on = server.config.compositor.dock_active_highlight, .owner = out, .on_change = &onDockActiveHighlightChanged } } },

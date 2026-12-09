@@ -90,13 +90,17 @@ def run():
                         ipc.action('pointer_button', {"button": 272, "pressed": pressed})
                     time.sleep(.15)
 
-                def menu_action(row):
-                    win = editor()
-                    box = ipc.get_window_debug(win["id"])["client_box"]
-                    # CSD hosts the menu in its header; SSD uses the tab bar.
-                    click(win, box["width"] - (132 if csd else 18), 23)
-                    separators = int(row >= 3) + int(row >= 5)
-                    click(win, box["width"] - 200, (52 if csd else 44) + 6 + row * 32 + separators * 7 + 16)
+                # The application menu's rows, as in src/editor/app.zig `labels`.
+                menu_rows = ["New", "New Window", "Open", "Open Recent", "Save", "Save As", "Find", "Replace", "Word Wrap", "Line Numbers"]
+
+                def menu_action(name):
+                    # F10 opens the menu wherever its button is: the editor's
+                    # own header under CSD, the compositor's titlebar under SSD
+                    # (titlebar tabs). Down from no selection reaches row 0.
+                    key(68)
+                    for _ in range(menu_rows.index(name) + 1):
+                        key(108)
+                    key(28)
 
                 def window_control(offset):
                     win = editor()
@@ -135,7 +139,7 @@ def run():
                 title("alpha.txt")
                 key(21, ctrl=True)  # redo x
                 title("* alpha.txt")
-                menu_action(3)  # Save through the application menu.
+                menu_action("Save")  # Save through the application menu.
                 wait_for(lambda: first.read_bytes() == b"\xef\xbb\xbfhello\r\nworld\r\nx", "save bytes and BOM/CRLF")
                 title("alpha.txt")
                 print("Space opens text; typing, undo/redo and lossless save", flush=True)
@@ -146,12 +150,13 @@ def run():
                 # Open Recent lists the newest text file first (the one just saved), then the
                 # seeded one; the missing file and the picture are left out.
                 def recent_entry(index):
-                    win = editor()
-                    box = ipc.get_window_debug(win["id"])["client_box"]
-                    click(win, box["width"] - (132 if csd else 18), 23)
-                    y = (52 if csd else 44) + 6 + 2 * 32 + 16
-                    click(win, box["width"] - 200, y)  # the row opens its submenu beside the menu
-                    click(win, box["width"] - 460, y + index * 32)
+                    key(68)  # F10
+                    for _ in range(menu_rows.index("Open Recent") + 1):
+                        key(108)  # Down
+                    key(106)  # Right opens the submenu on its first row
+                    for _ in range(index):
+                        key(108)
+                    key(28)  # Enter
                 recent_entry(1)
                 win = title("gamma.txt")
                 assert "(2/2)" in win["title"], win
@@ -161,6 +166,9 @@ def run():
                 print("Open Recent lists text files that exist and opens one", flush=True)
 
                 ipc.focus_window(files["id"])
+                # Saving replaced alpha.txt with a new file, and Files keeps a selection
+                # only on the same directory entry, so start again from the first file.
+                key(102)  # Home: alpha.txt
                 key(106)  # next file in grid
                 key(57)
                 win = title("beta.txt")
@@ -178,7 +186,7 @@ def run():
                 title("beta.txt")
                 key(30, ctrl=True)
                 key(46, ctrl=True)
-                menu_action(0)  # New through the application menu
+                menu_action("New")  # New through the application menu
                 key(47, ctrl=True)
                 title("* Untitled")
                 print("one window, tabs, focus handoff, duplicate open and clipboard", flush=True)
@@ -209,7 +217,9 @@ def run():
                 key(17, ctrl=True)
                 box = ipc.get_window_debug(editor()["id"])["client_box"]
                 header = 46 if csd else 0
-                click(editor(), (box["width"]-420)/2+200, (box["height"]-header-170)/2+130+header)
+                # Default (trailing) order: Discard · Cancel · Save, each 120 px
+                # from x+20 with 10 px gaps; Discard is the leftmost.
+                click(editor(), (box["width"]-420)/2+80, (box["height"]-header-170)/2+130+header)
                 title("beta.txt")
                 print("existing Save As dialog, close cancellation, discard and external-change protection", flush=True)
 
@@ -254,8 +264,7 @@ def run():
                 key(44, ctrl=True)  # Undo while the replacement field has focus
                 key(31, ctrl=True)
                 wait_for(lambda: second.read_text() == "cat cat cafe cat", "replace-one undo")
-                box = ipc.get_window_debug(editor()["id"])["client_box"]
-                click(editor(), box["width"] - 76, header + 99)  # Replace All
+                key(28, ctrl=True)  # Ctrl+Enter in the replacement field is Replace All
                 key(31, ctrl=True)
                 wait_for(lambda: second.read_text() == "catfish catfish cafe catfish", "replace all without rescanning replacements")
                 key(44, ctrl=True)
@@ -265,7 +274,7 @@ def run():
                 key(31, ctrl=True)
                 wait_for(lambda: second.read_text() == "catfish catfish cafe catfish", "replace-all redo")
                 key(1)
-                menu_action(6)  # Replace is also discoverable in the menu
+                menu_action("Replace")  # Replace is also discoverable in the menu
                 ipc.type_text("catfish")
                 key(15)
                 key(14)  # Empty replacement deletes every match
@@ -432,7 +441,9 @@ def run():
                 key(17, ctrl=True)
                 box = ipc.get_window_debug(editor()["id"])["client_box"]
                 header = 46 if csd else 0
-                click(editor(), (box["width"]-420)/2+200, (box["height"]-header-170)/2+130+header)
+                # Default (trailing) order: Discard · Cancel · Save, each 120 px
+                # from x+20 with 10 px gaps; Discard is the leftmost.
+                click(editor(), (box["width"]-420)/2+80, (box["height"]-header-170)/2+130+header)
                 gone(proc)
                 assert kept() == [] and not list(drafts.glob("*.txt")), "discarded draft is removed"
                 proc = start("rediwm-editor")
@@ -449,26 +460,35 @@ def run():
                 for _ in range(11):
                     key(49, ctrl=True)
                 assert "(12/12)" in title("Untitled")["title"]
-                box = ipc.get_window_debug(editor()["id"])["client_box"]
-                header = 46 if csd else 0
-                strip = box["width"] - (40 if csd else 80)
-                assert strip / 12 < 112 < 12 * 112 - strip + 1, strip
-                # Away from the close buttons, which sit at the right of each tab.
-                click(editor(), strip - 60, header + 18)
-                assert "(12/12)" in title("Untitled")["title"], "the newest tab is scrolled into view"
-                reached = []
-                for dy in (2000, -2000):
-                    ipc.move_cursor(round(box["x"] + 300), round(box["y"] + header + 18))
-                    ipc.scroll(0, dy)
-                    time.sleep(.2)
+                # Under server-side decorations the tabs are in the compositor's titlebar
+                # (tests/terminal_tabs.py covers that strip); only the in-content strip is tested here.
+                if csd:
+                    box = ipc.get_window_debug(editor()["id"])["client_box"]
+                    header = 46 if csd else 0
+                    strip = box["width"] - (40 if csd else 80)
+                    assert strip / 12 < 112 < 12 * 112 - strip + 1, strip
+                    # Away from the close buttons, which sit at the right of each tab.
+                    click(editor(), strip - 60, header + 18)
+                    assert "(12/12)" in title("Untitled")["title"], "the newest tab is scrolled into view"
+                    # A wheel turn over the strip selects the neighbouring tab and stops at the ends.
+                    def wheel(dy):
+                        ipc.move_cursor(round(box["x"] + 300), round(box["y"] + header + 18))
+                        ipc.scroll(0, dy)
+                        time.sleep(.2)
+                        return int(editor()["title"].rsplit("(", 1)[1].split("/")[0])
+                    assert wheel(15) == 12, "the wheel stops at the last tab"
+                    assert wheel(-15) == 11 and wheel(-15) == 10, "the wheel selects the previous tab"
+                    assert wheel(15) == 11, "the wheel selects the next tab"
+                    for _ in range(12):
+                        wheel(-15)
+                    assert wheel(-15) == 1, "the wheel stops at the first tab"
+                    # The selected first tab is scrolled into view at the strip's start.
                     click(editor(), 60, header + 18)
-                    reached.append(int(editor()["title"].rsplit("(", 1)[1].split("/")[0]))
-                far = int((60 + 12 * 112 - strip) // 112) + 1
-                assert sorted(reached) == [1, far], ("the wheel scrolls the strip to both ends", reached, far)
+                    assert "(1/12)" in editor()["title"], editor()["title"]
                 for _ in range(12):
                     key(17, ctrl=True)
                 gone(proc)
-                print("tabs share the strip, shrink to a minimum and scroll", flush=True)
+                print("tabs share the strip, shrink to a minimum and step with the wheel", flush=True)
 
                 # Beyond the old 16 MiB limit, and past the size where a save is
                 # copied: opening must not lay the whole text out, End must reach
@@ -502,7 +522,10 @@ def run():
                 ipc.wait_for("window_geometry_settled", window_id=win["id"])
                 ipc.wait_for_frame()
                 time.sleep(.15)
-                header = 46 if csd else 0
+                # The text starts below the Editor's own tab strip; under server-side
+                # decorations that strip is in the compositor's titlebar, so the text sits
+                # one titlebar higher than these offsets assume.
+                header = 46 if csd else -ipc.get_window_debug(win["id"])["titlebar_height"]
 
                 def save_input():
                     key(31, ctrl=True)

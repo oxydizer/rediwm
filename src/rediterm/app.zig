@@ -122,6 +122,7 @@ pub const App = struct {
     /// Input-method composition at the cursor (`ime.zig`), and the cell it
     /// was last painted from.
     preedit: std.ArrayList(u8) = .empty,
+    composition_generation: u64 = 0,
     preedit_caret: ?[2]usize = null,
     preedit_changed: bool = false,
     painted_preedit: ?[2]c_int = null,
@@ -212,8 +213,14 @@ pub const App = struct {
         return self.title orelse if (self.current()) |tab| tab.name() else "RediTerm";
     }
 
+    pub fn invalidateComposition(self: *App) void {
+        self.composition_generation +%= 1;
+        self.setPreedit(.{});
+    }
+
     /// Release the old PTY's pointer grab and focus before changing selection.
     pub fn leaveTab(self: *App) void {
+        self.invalidateComposition();
         self.cancelDrag();
         self.drop_revision +%= 1;
         self.osc52.reset();
@@ -572,6 +579,11 @@ pub const App = struct {
     /// changed selection; the frame repaints only those. Lays out first, so a
     /// new grid size is in it.
     pub fn frameDamage(self: *App) Region {
+        // Before the copy below, and after the caret overwrites `animating`.
+        const menu_live = menus.step(self);
+        defer if (menu_live) {
+            self.animating = true;
+        };
         self.layout();
         hints.check(self);
         var region = self.damage;

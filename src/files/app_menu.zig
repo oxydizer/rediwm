@@ -197,6 +197,17 @@ pub fn menuHeight(self: *App) f64 {
         2 * self.menuPadding() + self.menuSeparatorSpace());
 }
 
+/// The highlight's box at fractional row `pos`, separator gaps included.
+pub fn menuGlideRect(self: *App, pos: f32) ?header.Rect {
+    const count = self.menuLabels().len;
+    if (self.menu == null or count == 0) return null;
+    const span = @import("ui").menu_glide.ends(count, pos);
+    const low = self.menuRowRect(span.index);
+    const high = self.menuRowRect(span.next);
+    const box = context_menu.glideBox(.{ .x = low.x, .y = low.y, .w = low.w, .h = low.h }, .{ .x = high.x, .y = high.y, .w = high.w, .h = high.h }, span.fraction);
+    return .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h };
+}
+
 // Painting and hit testing share the row geometry, including separator gaps.
 pub fn menuRowRect(self: *App, row: usize) header.Rect {
     const row_height = self.menuRowHeight();
@@ -599,6 +610,8 @@ pub fn openMenu(self: *App, kind: MenuKind, x: f64, y: f64) void {
     self.menu_y = std.math.clamp(y, 4, @max(4, @as(f64, @floatFromInt(self.h)) - height - 4));
     self.menu_selected = 0;
     self.last_click_index = null;
+    // A new menu fades in on its first row instead of gliding from the last one.
+    self.menu_glide.reset();
     self.invalidate();
 }
 
@@ -608,6 +621,7 @@ pub fn dismissMenu(self: *App) void {
     self.menu_selected = 0;
     self.opened_file_action_count = null;
     self.opened_place_action_count = null;
+    self.menu_glide.reset();
     // A full repaint covers the old bounds even when the rows have vanished.
     self.invalidate();
 }
@@ -827,6 +841,9 @@ pub fn renderMenu(self: *App, cr: *c.cairo_t) void {
     const width = self.menuWidth();
     const height = self.menuHeight();
     context_menu.frame(cr, .{ .x = self.menu_x, .y = self.menu_y, .w = width, .h = height }, context);
+    if (self.menu_glide.frame.alpha > 0) if (menuGlideRect(self, self.menu_glide.frame.pos)) |box| {
+        context_menu.highlight(cr, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, self.menu_glide.frame.alpha, context);
+    };
     for (labels, 0..) |label, i| {
         const row = self.menuRowRect(i);
         const checked = (self.menu == .sort and i < sort_options.len and sort_options[i] == self.effectiveSort()) or
@@ -849,7 +866,7 @@ pub fn renderMenu(self: *App, cr: *c.cairo_t) void {
             .label = label,
             .icon = self.menuIcon(i) orelse if (checked) @as(?IconId, .checkmark) else null,
             .hint = if (context or self.menu == .app) self.menuHint(i) else null,
-            .selected = self.menu_selected == i,
+            .selected = false,
             .separator = self.menuSeparatorBefore(i),
             .disabled = self.menuDisabled(i),
         }, context);

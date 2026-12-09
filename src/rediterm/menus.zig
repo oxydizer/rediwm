@@ -8,6 +8,7 @@ const controls = @import("controls.zig");
 const links = @import("../files/terminal/links.zig");
 const tc = @import("../files/terminal/model.zig").c;
 const menu = ui.context_menu;
+const menu_glide = ui.menu_glide;
 const Rect = menu.Rect;
 
 const Kind = enum { titlebar, terminal };
@@ -21,8 +22,10 @@ pub const Menu = struct {
     x: f64 = 0,
     y: f64 = 0,
     selected: ?Item = null,
+    glide: menu_glide.Glide = .{},
     options_open: bool = false,
     option_selected: ?Item = null,
+    option_glide: menu_glide.Glide = .{},
     link: [links.buffer_size]u8 = undefined,
     link_len: usize = 0,
 
@@ -109,10 +112,13 @@ fn open(self: *App, kind: Kind, x: f64, y: f64) void {
     self.cancelDrag();
     self.pointer_hover = pointer_hover;
     self.repeat_tab = null;
+    self.invalidateComposition();
     self.menu.kind = kind;
     self.menu.x = x;
     self.menu.y = y;
     self.menu.selected = null;
+    self.menu.glide.reset();
+    self.menu.option_glide.reset();
     damage(self, kind);
     self.damageStrip();
 }
@@ -139,6 +145,8 @@ pub fn dismiss(self: *App) void {
     self.menu.link_len = 0;
     self.menu.options_open = false;
     self.menu.option_selected = null;
+    self.menu.glide.reset();
+    self.menu.option_glide.reset();
     self.damageStrip();
 }
 
@@ -280,19 +288,67 @@ pub fn press(self: *App, primary: bool) bool {
     return true;
 }
 
+/// Samples both panels. Call before the frame copies `App.damage`. Returns
+/// whether another frame is needed. Closing resets the glides in `dismiss`.
+pub fn step(self: *App) bool {
+    const now = ui.key_repeat.nowMs();
+    const kind = self.menu.kind orelse {
+        self.menu.glide.reset();
+        self.menu.option_glide.reset();
+        return false;
+    };
+    const main = mainPanel(self, kind);
+    const options = optionsPanel(self, main);
+    const scale: f32 = @floatFromInt(@max(self.scale, 1));
+    var live = false;
+    if (self.menu.options_open and options.compact) {
+        self.menu.glide.reset();
+    } else {
+        const target = rowTarget(self, main.items, if (self.menu.options_open) .options else self.menu.selected);
+        if (self.menu.glide.follow(now, target, rowPitch(main.box, main.items.len), scale)) damageBox(self, main.box);
+        live = self.menu.glide.animating(now);
+    }
+    if (self.menu.options_open) {
+        const pitch = rowPitch(options.panel.box, options.panel.items.len);
+        if (self.menu.option_glide.follow(now, rowTarget(self, options.panel.items, self.menu.option_selected), pitch, scale))
+            damageBox(self, options.panel.box);
+        live = live or self.menu.option_glide.animating(now);
+    } else self.menu.option_glide.reset();
+    return live;
+}
+
+fn rowTarget(self: *App, items: []const Item, item: ?Item) ?usize {
+    const wanted = item orelse return null;
+    for (items, 0..) |candidate, index| {
+        if (candidate == wanted) return if (disabled(self, candidate)) null else index;
+    }
+    return null;
+}
+
+fn rowPitch(box: Rect, count: usize) f32 {
+    if (count == 0) return 1;
+    return @floatCast((box.h - 2 * @as(f64, menu.padding)) / @as(f64, @floatFromInt(count)));
+}
+
 pub fn render(self: *App, cr: *c.cairo_t) void {
     const kind = self.menu.kind orelse return;
     const main = mainPanel(self, kind);
-    if (!self.menu.options_open) return paintPanel(self, cr, main, self.menu.selected);
+    if (!self.menu.options_open) return paintPanel(self, cr, main, &self.menu.glide);
     const options = optionsPanel(self, main);
-    if (!options.compact) paintPanel(self, cr, main, .options);
-    paintPanel(self, cr, options.panel, self.menu.option_selected);
+    if (!options.compact) paintPanel(self, cr, main, &self.menu.glide);
+    paintPanel(self, cr, options.panel, &self.menu.option_glide);
 }
 
-fn paintPanel(self: *App, cr: *c.cairo_t, panel: Panel, selected: ?Item) void {
+fn paintPanel(self: *App, cr: *c.cairo_t, panel: Panel, glide: *const menu_glide.Glide) void {
     const rect = damageRect(panel.box);
     if (!ui.cairo.clipTouches(cr, .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) })) return;
     menu.frame(cr, panel.box, true);
+    if (glide.frame.alpha > 0 and panel.items.len > 0) {
+        const span = menu_glide.ends(panel.items.len, glide.frame.pos);
+        const low = rowFor(panel.box, panel.items.len, span.index);
+        const high = rowFor(panel.box, panel.items.len, span.next);
+        menu.highlight(cr, menu.glideBox(low, high, span.fraction), glide.frame.alpha, true);
+    }
     for (panel.items, 0..) |item, i| {
         var row: menu.Row = switch (item) {
             .new_window => .{ .label = tr("New Window"), .hint = "CTRL+N", .icon = .plus },
@@ -307,7 +363,7 @@ fn paintPanel(self: *App, cr: *c.cairo_t, panel: Panel, selected: ?Item) void {
             .paste => .{ .label = tr("Paste"), .hint = if (self.paste_preference.on) "CTRL+V" else "CTRL+SHIFT+V", .icon = .paste },
             .copy_link => .{ .label = tr("Copy link"), .icon = .globe },
         };
-        row.selected = selected == item;
+        row.selected = false;
         row.disabled = disabled(self, item);
         menu.row(cr, rowFor(panel.box, panel.items.len, i), row, true);
     }

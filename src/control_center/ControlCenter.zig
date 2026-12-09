@@ -44,7 +44,6 @@ const panel = @import("panel.zig");
 const default_width = panel.default_width;
 const default_height = panel.default_height;
 const page_labels = panel.page_labels;
-const sidebarWidth = panel.sidebarWidth;
 const page_names = panel.page_names;
 const page_descriptions = panel.page_descriptions;
 const page_icons = panel.page_icons;
@@ -61,7 +60,7 @@ const brightnessChanged = panel.brightnessChanged;
 const filesSingleClickChanged = panel.filesSingleClickChanged;
 const filesFoldersFirstChanged = panel.filesFoldersFirstChanged;
 const filesAudioPlayerChanged = panel.filesAudioPlayerChanged;
-const page_intro_capacity = 3;
+const page_intro_capacity = 2;
 const general_card_count = 10;
 const display_card_count = 9;
 const ControlCenter = @This();
@@ -90,6 +89,7 @@ bars: ui.widgets.scroll_container.BarStep = .{},
 nav_selection: anim.Anim = .{},
 nav_selected_row: f32 = 0,
 nav_hover: ui.hover_glide.Glide = .{},
+reveal_nav: bool = true,
 background: panel_paint.Background = .{},
 /// Fires `idle_release_ms` after the last paint (`releaseIdlePixels`).
 idle_timer: ?*wl.EventSource = null,
@@ -118,7 +118,10 @@ root_children: [2]Widget = undefined,
 body_children: [2]Widget = undefined,
 search: settings_search.State = .{},
 sidebar_children: [2]Widget = undefined,
-nav_rows: [page_names.len]Widget = undefined,
+nav_rows: [@import("sidebar.zig").capacity]Widget = undefined,
+page_grid: Widget = undefined,
+page_intro: [2]Widget = undefined,
+disclosed: std.EnumSet(@import("disclosure.zig").Id) = .empty,
 nav_children: [page_names.len][2]Widget = undefined,
 // A heading, a description and an unavailable-search-result hint can
 // precede any page. General and Displays assemble individual cards in tree.zig.
@@ -129,6 +132,8 @@ content_children: [page_intro_capacity + @max(
     @typeInfo(@FieldType(shortcut_section.Section, "groups")).array.len,
 )]Widget = undefined,
 content_count: usize = 0,
+general_rows: [2]Widget = undefined,
+general_file_section: [5]Widget = undefined,
 general_volume: [2]Widget = undefined,
 general_output: [2]Widget = undefined,
 general_output_text: [2]Widget = undefined,
@@ -206,7 +211,11 @@ fn createWindow(server: *Server, wlr_output: *wlr.Output, welcome: bool) !*Contr
     server.output_layout.getBox(wlr_output, &box);
     if (box.width > 0 and box.height > 0) {
         // Leave room for the frame and the taskbar on small outputs.
-        width = @min(width, box.width - 48);
+        var width_available = box.width - 48;
+        if (server.config.compositor.taskbar_position.vertical()) {
+            if (@import("../Output.zig").fromWlr(wlr_output)) |output| width_available = @min(width_available, output.usableBox().width - 16);
+        }
+        width = @min(width, width_available);
         height = @min(height, box.height - 140);
     }
     width = @max(min_width, width);
@@ -274,6 +283,7 @@ pub fn destroy(cc: *ControlCenter) void {
     if (cc.systemd_client) |client| client.detachSettings();
     cc.welcome.deinit();
     cc.search.deinit();
+    for (&cc.appearance.px) |*control| control.editor.deinit();
     cc.input.arena.deinit();
     cc.input_sources.deinit();
     cc.services.deinit();

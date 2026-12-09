@@ -622,33 +622,15 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
 
     if (dlg.kind == .terminal_close) {
         drawEllipsis(cr, tr("Closing ends this shell and its running jobs."), dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
-        self.renderButton(cr, footer.box(0), tr("Close"), 1);
-        self.renderButton(cr, footer.box(1), tr("Cancel"), 2);
     } else if (dlg.kind == .git_switch) {
         drawEllipsis(cr, @import("app_git.zig").switchMessage(self, &buf), dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
-        self.renderButton(cr, footer.box(0), tr("Switch"), 1);
-        self.renderButton(cr, footer.box(1), tr("Cancel"), 2);
     } else if (dlg.kind == .quit_jobs) {
         drawEllipsis(cr, @import("app_quit.zig").message(self, &buf), dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
-        self.renderButton(cr, footer.box(0), tr("Keep running"), 1);
-        self.renderButton(cr, footer.box(1), tr("Stop them"), 2);
-        self.renderButton(cr, footer.box(2), tr("Cancel"), 3);
     } else if (dlg.kind == .conflict) {
         const conflict_str = dlg.conflict_name orelse "";
         const conflict_msg = i18n.fmt(&buf, tr("File '{value}' already exists in destination."), .{ .value = conflict_str }) catch tr("Conflict");
         setSource(cr, palette.fg);
         drawEllipsis(cr, conflict_msg, dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
-
-        if (self.managerConflictCanMerge()) {
-            self.renderConflictButton(cr, footer.box(0), tr("Skip"), 'S', 1);
-            self.renderConflictButton(cr, footer.box(1), tr("Merge"), 'M', 2);
-            self.renderConflictButton(cr, footer.box(2), tr("Rename"), 'R', 3);
-            self.renderConflictButton(cr, footer.box(3), tr("Cancel"), 'C', 4);
-        } else {
-            self.renderConflictButton(cr, footer.box(0), tr("Skip"), 'S', 1);
-            self.renderConflictButton(cr, footer.box(1), tr("Rename"), 'R', 2);
-            self.renderConflictButton(cr, footer.box(2), tr("Cancel"), 'C', 3);
-        }
         if (dlg.service_conflict) {
             const apply_rect = self.applyAllRect();
             if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(apply_rect.x), .y = @floatCast(apply_rect.y), .w = @floatCast(apply_rect.w), .h = @floatCast(apply_rect.h) })) |begun| {
@@ -665,8 +647,25 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
 
         setSource(cr, palette.fg);
         if (dw >= 420) drawText(cr, tr("Enter confirms · Esc cancels"), dx + 16, dy + 102, shell_ui.textSize(), false);
-
-        self.renderButton(cr, footer.box(0), if (dlg.kind == .new_folder_from_selection) tr("Create") else tr("OK"), 1);
-        self.renderButton(cr, footer.box(1), tr("Cancel"), 2);
+    }
+    // One pass over the footer as laid out; `declared` names the control
+    // whose feedback each button shows.
+    for (footer.layout.displayed()) |slot| {
+        const rect: header.Rect = .{ .x = slot.rect.x, .y = slot.rect.y, .w = slot.rect.w, .h = slot.rect.h };
+        const control = @as(usize, slot.declared) + 1;
+        switch (slot.action.id) {
+            .skip => self.renderConflictButton(cr, rect, tr("Skip"), 'S', control),
+            .merge => self.renderConflictButton(cr, rect, tr("Merge"), 'M', control),
+            .rename => self.renderConflictButton(cr, rect, tr("Rename"), 'R', control),
+            .cancel => if (dlg.kind == .conflict) self.renderConflictButton(cr, rect, tr("Cancel"), 'C', control) else self.renderButton(cr, rect, tr("Cancel"), control),
+            .keep => self.renderButton(cr, rect, tr("Keep running"), control),
+            .stop => self.renderButton(cr, rect, tr("Stop them"), control),
+            .confirm => self.renderButton(cr, rect, switch (dlg.kind) {
+                .terminal_close => tr("Close"),
+                .git_switch => tr("Switch"),
+                .new_folder_from_selection => tr("Create"),
+                else => tr("OK"),
+            }, control),
+        }
     }
 }

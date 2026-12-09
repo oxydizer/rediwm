@@ -318,7 +318,7 @@ test "pack metadata, future tokens and unsafe paths" {
         const bytes = try std.fmt.allocPrint(a, "[layout]\n{s}\n", .{line});
         try std.testing.expectError(error.InvalidLayout, parse(a, bytes, "test", ""));
     }
-    for ([_][]const u8{ "dock_height = 47", "dock_height = 97", "dock_hover_zoom = 0.99", "dock_hover_zoom = 1.51", "dock_hover_zoom = nan", "dock_enabled = 1", "dock_position = \"center\"", "taskbar_position = \"left\"", "xwayland = true" }) |line| {
+    for ([_][]const u8{ "dock_height = 47", "dock_height = 97", "dock_hover_zoom = 0.99", "dock_hover_zoom = 1.51", "dock_hover_zoom = nan", "dock_enabled = 1", "dock_position = \"center\"", "taskbar_position = \"center\"", "xwayland = true" }) |line| {
         const bytes = try std.fmt.allocPrint(a, "[layout]\n{s}\n", .{line});
         try std.testing.expectError(error.InvalidLayout, parse(a, bytes, "test", ""));
     }

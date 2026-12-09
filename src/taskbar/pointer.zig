@@ -1,6 +1,9 @@
 //! Taskbar pointer: hit testing, hover, press and wheel.
 
 const std = @import("std");
+const wlr = @import("wlroots");
+const taskbar_items = @import("config").taskbar_items;
+const tray_count = Taskbar.tray_count;
 const Taskbar = @import("../Taskbar.zig");
 const Toplevel = @import("../Toplevel.zig");
 const anim = @import("ui").anim;
@@ -139,13 +142,17 @@ pub fn dragMove(bar: *Taskbar, dragged_id: u64, x: f64) bool {
         slots.append(gpa, .{
             .id = chip.toplevel.id,
             .x = chip.renderX(now_ms),
-            .width = chip.width,
+            .width = if (bar.position.vertical()) @floatFromInt(Taskbar.chipSize()) else chip.width,
         }) catch return false;
     }
 
     const order = if (strip_drag) strip_order.items else bar.chip_order.items;
     const from = Taskbar.chipOrderIndex(order, dragged_id) orelse return false;
-    const target = insertionTarget(slots.items, dragged_id, x) orelse return false;
+    const pointer_axis = if (bar.position.vertical()) blk: {
+        const area = bar.itemLocalBox(.windows) orelse return false;
+        break :blk std.math.clamp(x, @as(f64, @floatFromInt(area.y)), @as(f64, @floatFromInt(area.y + area.height - 1)));
+    } else x;
+    const target = insertionTarget(slots.items, dragged_id, pointer_axis) orelse return false;
     const neighbor_index = Taskbar.chipOrderIndex(order, target.neighbor_id) orelse return false;
     const insertion_index = neighbor_index + @intFromBool(!target.before);
     const to = if (from < insertion_index) insertion_index - 1 else insertion_index;
@@ -158,6 +165,7 @@ pub fn dragMove(bar: *Taskbar, dragged_id: u64, x: f64) bool {
 }
 
 pub fn hitTest(bar: *Taskbar, sx: f64, sy: f64) Target {
+    if (bar.position.vertical()) return hitVertical(bar, sx, sy);
     const height = bar.box.height;
     if (sy < 0 or sy >= @as(f64, @floatFromInt(height))) return .none;
     if (bar.itemShown(.clock) and sx >= bar.clockX() and sx < bar.clockX() + bar.clockColumnWidth()) return .clock;
@@ -180,6 +188,33 @@ pub fn hitTest(bar: *Taskbar, sx: f64, sy: f64) Target {
             if (!bar.itemShown(trayItem(i))) continue;
             if (sx >= tx and sx < tx + @as(f64, @floatFromInt(trayHit()))) return .{ .tray = i };
         }
+    }
+    return .none;
+}
+
+fn inBox(area: wlr.Box, sx: f64, sy: f64) bool {
+    return sx >= @as(f64, @floatFromInt(area.x)) and sx < @as(f64, @floatFromInt(area.x + area.width)) and
+        sy >= @as(f64, @floatFromInt(area.y)) and sy < @as(f64, @floatFromInt(area.y + area.height));
+}
+
+fn hitVertical(bar: *Taskbar, sx: f64, sy: f64) Target {
+    for ([_]taskbar_items.Item{ .clock, .battery, .start, .capture }) |item| {
+        const area = bar.itemLocalBox(item) orelse continue;
+        if (!inBox(area, sx, sy)) continue;
+        return switch (item) {
+            .clock => .clock,
+            .battery => .battery,
+            .start => .start_button,
+            .capture => .capture_indicator,
+            else => unreachable,
+        };
+    }
+    for (0..tray_count) |index| {
+        if (bar.itemLocalBox(trayItem(index))) |area| if (inBox(area, sx, sy)) return .{ .tray = index };
+    }
+    const now_ms = nowMs();
+    for (bar.chips.items) |*chip| {
+        if (bar.chipVisible(chip, now_ms) and inBox(bar.chipLocalBox(chip, now_ms), sx, sy)) return .{ .chip = chip.toplevel };
     }
     return .none;
 }
@@ -219,16 +254,16 @@ pub fn pointerMotion(bar: *Taskbar, sx: f64, sy: f64) void {
 pub fn syncProximity(bar: *Taskbar, now_ms: i64) bool {
     const tokens = @import("ui").theme.global;
     const scale = bar.wlr_output.scale;
-    const chip_y: f32 = @floatFromInt(@divTrunc(bar.box.height - Taskbar.chipSize(), 2));
     const bar_box: ButtonRect = .{ .x = 0, .y = 0, .w = @floatFromInt(bar.box.width), .h = @floatFromInt(bar.box.height) };
     var changed = false;
     for (bar.chips.items) |*chip| {
-        const sample: chip_button.Proximity = if (bar.pointer) |pointer| chip_button.sampleProximity(.{
-            .x = chip.renderX(now_ms),
-            .y = chip_y,
+        const area = bar.chipLocalBox(chip, now_ms);
+        const sample: chip_button.Proximity = if (bar.pointer != null and bar.chipVisible(chip, now_ms)) chip_button.sampleProximity(.{
+            .x = if (bar.position.vertical()) @floatFromInt(area.x) else chip.renderX(now_ms),
+            .y = @floatFromInt(area.y),
             .w = chip.width,
             .h = @floatFromInt(Taskbar.chipSize()),
-        }, bar_box, pointer[0], pointer[1], scale, tokens) else .none;
+        }, bar_box, bar.pointer.?[0], bar.pointer.?[1], scale, tokens) else .none;
         if (std.meta.eql(sample, chip.proximity)) continue;
         chip.proximity = sample;
         chip.dirty = true;

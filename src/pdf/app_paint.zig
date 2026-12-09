@@ -613,9 +613,16 @@ pub fn renderDialog(self: *App, cr: *c.api.cairo_t) void {
         );
     }
 
-    self.renderButtonText(cr, dx + dw - 180, dy + dh - 46, 80, 32, tr("Cancel"), null);
-    const btn_label = if (self.dialog == .password) tr("Unlock") else tr("OK");
-    self.renderButtonText(cr, dx + dw - 90, dy + dh - 46, 70, 32, btn_label, null);
+    const footer = @import("app_pointer.zig");
+    const placed = footer.dialogFooter(self);
+    for (placed.displayed()) |slot| {
+        const r = footer.dialogButtonRect(slot.rect);
+        self.renderButtonText(cr, r.x, r.y, r.w, r.h, switch (slot.action.id) {
+            .cancel => tr("Cancel"),
+            .unlock => tr("Unlock"),
+            .close => tr("Close"),
+        }, null);
+    }
 }
 
 pub fn renderButtonText(self: *App, cr: *c.api.cairo_t, x: f64, y: f64, w: f64, h: f64, label: []const u8, action: ?Action) void {

@@ -100,15 +100,17 @@ pub fn handleStateRequest(
                 if (out.taskbar) |taskbar| {
                     var chips = std.ArrayList(protocol.TaskbarChipData).empty;
                     const focused_tl = findFocusedToplevel(server);
-                    for (taskbar.chips.items) |chip| {
+                    for (taskbar.chips.items) |*chip| {
+                        if (!taskbar.chipVisible(chip, now)) continue;
+                        const box = taskbar.chipLocalBox(chip, now);
                         try chips.append(allocator, .{
                             .window_id = chip.toplevel.id,
                             .title = chip.toplevel.title(),
                             .box = .{
-                                .x = taskbar.box.x + @as(i32, @intFromFloat(@round(chip.renderX(now)))),
-                                .y = taskbar.box.y + @divTrunc(taskbar.box.height - 42, 2),
-                                .width = @as(i32, @intFromFloat(chip.width)),
-                                .height = 42,
+                                .x = taskbar.box.x + box.x,
+                                .y = taskbar.box.y + box.y,
+                                .width = box.width,
+                                .height = box.height,
                             },
                             .is_active = (focused_tl == chip.toplevel),
                             .is_urgent = chip.toplevel.needs_attention,

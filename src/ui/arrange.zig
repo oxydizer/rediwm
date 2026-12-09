@@ -25,7 +25,15 @@ pub fn arrange(widget: *Widget, origin_x: f32, origin_y: f32, given_width: f32, 
     const inner_w = @max(0, widget.computed_width - pad.left - pad.right);
     const inner_h = @max(0, widget.computed_height - pad.top - pad.bottom);
 
-    if (std.meta.activeTag(widget.kind) == .scroll_container) {
+    if (widget.grid_breakpoint) |breakpoint| {
+        var grid = layout.Grid.init(inner_w, widget.gap, breakpoint);
+        for (widget.children) |*child| {
+            const slot = grid.slot(child.grid_span);
+            const child_height = child.computed_height;
+            arrange(child, inner_x + slot.x, inner_y + slot.y, slot.width, child_height);
+            grid.advance(slot, child_height);
+        }
+    } else if (std.meta.activeTag(widget.kind) == .scroll_container) {
         arrangeScrollChildren(widget, inner_x, inner_y, inner_w, inner_h);
     } else {
         arrangeFlexChildren(widget, inner_x, inner_y, inner_w, inner_h);
@@ -52,9 +60,14 @@ fn clamp(value: f32, min: ?f32, max: ?f32) f32 {
     return result;
 }
 
+fn bounded(child: *const Widget, dir: Direction, size: f32) f32 {
+    const limit = if (dir == .row) child.max_width else child.max_height;
+    return if (limit) |high| @min(size, @max(high, 0)) else size;
+}
+
 fn mainContribution(child: *const Widget, dir: Direction, main_size: f32) f32 {
     return switch (child.axisConstraint(dir)) {
-        .fixed => |pixels| pixels,
+        .fixed => |pixels| bounded(child, dir, pixels),
         .percent => |percent| percent * main_size,
         .auto => child.axisMeasured(dir),
         .flex => 0,
@@ -70,7 +83,7 @@ fn flexWeight(child: *const Widget, dir: Direction) f32 {
 
 fn finalMainSize(child: *const Widget, dir: Direction, main_size: f32, flex_unit: f32) f32 {
     return switch (child.axisConstraint(dir)) {
-        .fixed => |pixels| pixels,
+        .fixed => |pixels| bounded(child, dir, pixels),
         .percent => |percent| percent * main_size,
         .auto => child.axisMeasured(dir),
         .flex => |w| w * flex_unit,
@@ -81,7 +94,7 @@ fn crossSize(child: *const Widget, dir: Direction, align_mode: Align, cross_size
     const cross_dir = Widget.crossOf(dir);
     const constraint = child.axisConstraint(cross_dir);
     return switch (constraint) {
-        .fixed => |pixels| pixels,
+        .fixed => |pixels| bounded(child, cross_dir, pixels),
         .percent => |percent| percent * cross_size,
         .auto, .flex => if (align_mode == .stretch) cross_size else child.axisMeasured(cross_dir),
     };
@@ -280,4 +293,43 @@ test "acceptance: taskbar-shaped tree lays out correctly and dumps" {
     try std.testing.expect(std.mem.indexOf(u8, dumped, "rect [0,0 42x42]") != null);
     try std.testing.expect(std.mem.indexOf(u8, dumped, "container [50,0 622x64]") != null);
     try std.testing.expect(std.mem.indexOf(u8, dumped, "rect [680,0 120x42]") != null);
+}
+
+test "a setting row caps a wide control, then restores its preferred width" {
+    const value = Widget{ .kind = .container, .width = .{ .fixed = 58 }, .height = .{ .fixed = 32 } };
+    const track = Widget{ .kind = .container, .width = .{ .flex = 1 }, .height = .{ .fixed = 32 } };
+    var controls = [_]Widget{ track, value };
+    const cluster = Widget{
+        .kind = .container,
+        .direction = .row,
+        .@"align" = .center,
+        .gap = 8,
+        .width = .{ .fixed = 281 },
+        .children = &controls,
+    };
+    const label = Widget{ .kind = .container, .width = .{ .flex = 1 }, .height = .{ .fixed = 20 } };
+    var children = [_]Widget{ label, cluster };
+    var row = Widget{
+        .kind = .container,
+        .setting_row = true,
+        .direction = .row,
+        .justify = .space_between,
+        .@"align" = .center,
+        .gap = 8,
+        .children = &children,
+    };
+    row.linkParents();
+
+    measure(&row, 240, 120);
+    arrange(&row, 0, 0, 240, row.computed_height);
+    const narrow = &row.children[1];
+    const readout = &narrow.children[1];
+    try std.testing.expect(narrow.computed_width <= 240);
+    try std.testing.expect(narrow.computed_x + narrow.computed_width <= 240.5);
+    try std.testing.expect(readout.computed_x + readout.computed_width <= narrow.computed_x + narrow.computed_width + 0.5);
+
+    measure(&row, 640, 120);
+    arrange(&row, 0, 0, 640, row.computed_height);
+    try std.testing.expect(row.children[1].max_width == null);
+    try std.testing.expectApproxEqAbs(@as(f32, 281), row.children[1].computed_width, 0.5);
 }

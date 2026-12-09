@@ -56,11 +56,16 @@ pub fn syncReveal(bar: *Self, now_ms: i64) bool {
 /// given here, or the blurred backdrop would stay solid until the bar parks.
 pub fn applyReveal(bar: *Self, now_ms: i64) void {
     const progress = std.math.clamp(bar.reveal.value(now_ms), 0, 1);
-    const x = bar.box.x;
+    var x = bar.box.x;
     var y = bar.box.y;
     if (progress < 1 and !anim.reducedMotion()) {
         const away: i32 = @intFromFloat(@round((1 - progress) * slide_distance));
-        if (bar.server.config.compositor.taskbar_position == .top) y -= away else y += away;
+        switch (bar.position) {
+            .top => y -= away,
+            .bottom => y += away,
+            .left => x -= away,
+            .right => x += away,
+        }
     }
     bar.tree.node.setPosition(x, y);
     bar.buffer_node.setOpacity(progress);
@@ -82,10 +87,12 @@ pub fn nearPointer(bar: *const Self, output: *Output, x: f64, y: f64) bool {
     const px: i32 = @intFromFloat(@floor(x));
     const py: i32 = @intFromFloat(@floor(y));
     if (px < full.x or py < full.y or px >= full.x + full.width or py >= full.y + full.height) return false;
-    const at_edge = if (compositor.taskbar_position == .top)
-        py < full.y + edge_band
-    else
-        py >= full.y + full.height - edge_band;
+    const at_edge = switch (bar.position) {
+        .top => py < full.y + edge_band,
+        .bottom => py >= full.y + full.height - edge_band,
+        .left => px < full.x + edge_band,
+        .right => px >= full.x + full.width - edge_band,
+    };
     if (at_edge) return true;
     // Only a bar that is out can be pointed at: where it would be is windows.
     if (!bar.shown) return false;

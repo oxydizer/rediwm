@@ -11,6 +11,8 @@ const Taskbar = @import("Taskbar.zig");
 const Buffer = @import("panel_buffer.zig").PanelBuffer;
 const text = @import("ui").text;
 const context_menu = @import("ui").context_menu;
+const menu_glide = @import("ui").menu_glide;
+const anim = @import("ui").anim;
 const cairo = @import("ui").cairo;
 const c = @import("c_gfx");
 const gpa = @import("main.zig").gpa;
@@ -86,8 +88,12 @@ pub const Tray = struct {
     rows: std.ArrayList(Row) = .empty,
     menu_node: ?*sn.Buffer = null,
     menu_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+    menu_anchor_y: i32 = 0,
     menu_bounds: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     menu_scale: f32 = 1,
+    /// Output whose frame samples the highlight. Others leave it alone.
+    menu_wlr: ?*wlr.Output = null,
+    menu_glide: menu_glide.Glide = .{},
     selected: ?usize = null,
     row_offset: usize = 0,
     /// The rows on screen, as last drawn; clicks are matched against these.
@@ -235,8 +241,10 @@ pub const Tray = struct {
                 self.closeMenu();
                 self.menu_item = item.id;
                 self.menu_scale = bar.wlr_output.scale;
+                self.menu_wlr = bar.wlr_output;
                 self.menu_bounds = bar.box;
-                if (@import("Output.zig").fromWlr(bar.wlr_output)) |out| self.menu_bounds = out.dockAreaBox();
+                if (@import("Output.zig").fromWlr(bar.wlr_output)) |out| self.menu_bounds = out.taskbarPopupBounds();
+                self.menu_anchor_y = y;
                 self.menu_box.x = x;
                 self.menu_box.y = bar.box.y;
                 self.showLevel(0);
@@ -273,6 +281,8 @@ pub const Tray = struct {
         self.menu_again = false;
         if (self.menu_node) |node| node.node.destroy();
         self.menu_node = null;
+        self.menu_wlr = null;
+        self.menu_glide.reset();
         self.clearRows();
         self.parents.clearRetainingCapacity();
         self.selected = null;
@@ -291,6 +301,7 @@ pub const Tray = struct {
         self.menu_again = false;
         self.row_offset = 0;
         self.selected = null;
+        self.menu_glide.reset();
         self.clearRows();
         if (self.menu_node) |node| {
             node.node.destroy();
@@ -351,6 +362,26 @@ pub const Tray = struct {
     pub fn menuContains(self: *const Tray, x: f64, y: f64) bool {
         const box = self.menu_box;
         return self.menu_node != null and x >= @as(f64, @floatFromInt(box.x)) and y >= @as(f64, @floatFromInt(box.y)) and x < @as(f64, @floatFromInt(box.x + box.width)) and y < @as(f64, @floatFromInt(box.y + box.height));
+    }
+
+    /// Samples the highlight on the output that owns the menu. A scroll that
+    /// clears the row fades it; closing the menu resets it instead.
+    pub fn tickMenu(self: *Tray, output: *wlr.Output, now_ms: i64) bool {
+        if (self.menu_node == null or self.menu_wlr != output) {
+            if (self.menu_node == null) self.menu_glide.reset();
+            return false;
+        }
+        const row: ?usize = if (self.selected) |index| blk: {
+            if (index >= self.rows.items.len or !self.rows.items[index].enabled) break :blk null;
+            break :blk index;
+        } else null;
+        if (self.menu_glide.follow(now_ms, row, context_menu.row_height, self.menu_scale)) {
+            anim.observeNoteChanged();
+            self.paintMenu();
+        }
+        if (!self.menu_glide.animating(now_ms)) return false;
+        anim.observeNoteActive(now_ms, now_ms);
+        return true;
     }
 
     pub fn menuMotion(self: *Tray, x: f64, y: f64) void {
@@ -456,7 +487,14 @@ pub const Tray = struct {
         self.menu_box.width = width;
         self.menu_box.height = height;
         self.menu_box.x = std.math.clamp(self.menu_box.x, self.menu_bounds.x, self.menu_bounds.x + self.menu_bounds.width - width);
-        self.menu_box.y = if (self.server.config.compositor.taskbar_position == .top) self.menu_bounds.y else self.menu_bounds.y + self.menu_bounds.height - height;
+        switch (self.server.config.compositor.taskbar_position) {
+            .top => self.menu_box.y = self.menu_bounds.y,
+            .bottom => self.menu_box.y = self.menu_bounds.y + self.menu_bounds.height - height,
+            .left, .right => |edge| {
+                self.menu_box.x = if (edge == .left) self.menu_bounds.x else self.menu_bounds.x + self.menu_bounds.width - width;
+                self.menu_box.y = std.math.clamp(self.menu_anchor_y - @divTrunc(height, 2), self.menu_bounds.y, self.menu_bounds.y + self.menu_bounds.height - height);
+            },
+        }
         // The buffer is larger than the menu by the room its shadow needs.
         const buf = Buffer.create(width + 2 * shadow_margin, height + 2 * shadow_margin, self.menu_scale) catch return;
         defer buf.base.drop();
@@ -466,6 +504,17 @@ pub const Tray = struct {
         defer c.cairo_destroy(cr);
         c.cairo_scale(cr, self.menu_scale, self.menu_scale);
         context_menu.frame(cr, .{ .x = shadow_margin, .y = shadow_margin, .w = @floatFromInt(width), .h = @floatFromInt(height) }, true);
+        const local = self.menu_glide.frame.pos - @as(f32, @floatFromInt(page.first));
+        if (self.menu_glide.frame.alpha > 0 and page.len > 0 and local >= 0 and local <= @as(f32, @floatFromInt(page.len - 1))) {
+            const span = menu_glide.ends(page.len, local);
+            var low = page.rowBox(span.index, width);
+            var high = page.rowBox(span.next, width);
+            low.x += shadow_margin;
+            low.y += shadow_margin;
+            high.x += shadow_margin;
+            high.y += shadow_margin;
+            context_menu.highlight(cr, context_menu.glideBox(low, high, span.fraction), self.menu_glide.frame.alpha, true);
+        }
         for (self.rows.items[page.first..page.end()], 0..) |row, i| {
             var box = page.rowBox(i, width);
             box.x += shadow_margin;
@@ -474,7 +523,7 @@ pub const Tray = struct {
                 .label = row.label,
                 .icon = if (row.checked) .checkmark else if (row.id == -1) .chevron_left else null,
                 .submenu = row.submenu,
-                .selected = self.selected == page.first + i,
+                .selected = false,
                 .separator = page.slots[i].separator,
                 .disabled = !row.enabled,
             }, true);
