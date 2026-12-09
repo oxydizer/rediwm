@@ -180,6 +180,12 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
 
 pub fn pasteText(self: *App, bytes: []const u8) void {
     if (!@import("app_paste.zig").consume(self)) return;
+    insertText(self, bytes);
+}
+
+// IME delivery has its own authorization; it is not a clipboard response.
+pub fn insertText(self: *App, bytes: []const u8) void {
+    @import("app_paste.zig").invalidate(self);
     @import("app_search.zig").interruptSearchClicks(self);
     self.caret_activity +%= 1;
     if (self.close_tab != null or self.menu_open) return;
