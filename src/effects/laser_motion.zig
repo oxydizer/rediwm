@@ -62,6 +62,16 @@ pub fn passAt(settings: Settings, since_open_ms: i64, edge: laser.Edge) laser.Pa
     };
 }
 
+/// When the surface came to rest open: its opening and its outline tracing
+/// have both finished; passes are timed from here. Null while either still
+/// runs or the surface heads closed. The later of the two end times, never
+/// after `now_ms`, so the result does not depend on when a frame lands.
+pub fn restingSince(surface: laser.Motion, outline: laser.Motion, now_ms: i64) ?i64 {
+    if (surface.to != 1 or outline.to != 1) return null;
+    if (!surface.settled(now_ms) or !outline.settled(now_ms)) return null;
+    return @min(now_ms, @max(surface.endMs(), outline.endMs()));
+}
+
 /// The bright edge of a scan-in reveal: a scan line on the far edge of what
 /// shows so far, strong while it moves and gone when the surface settles.
 pub fn revealPass(progress: f32) laser.Pass {
@@ -118,4 +128,67 @@ test "the reveal's edge fades out as the surface settles" {
     try std.testing.expectEqual(@as(f32, 1), revealPass(0).strength);
     try std.testing.expectEqual(@as(f32, 0), revealPass(1).strength);
     try std.testing.expectEqual(@as(?f32, 0), revealPass(0.5).scan);
+}
+
+test "passes wait for the opening and the outline tracing, whichever ends later" {
+    // Opening 0 to 200 ms; the outline traces from 600 to 1600 ms.
+    var surface: laser.Motion = .{};
+    surface.retarget(0, 1, 200);
+    var outline: laser.Motion = .{};
+    outline.retarget(600, 1, 1000);
+    try std.testing.expectEqual(@as(?i64, null), restingSince(surface, outline, 100));
+    try std.testing.expectEqual(@as(?i64, null), restingSince(surface, outline, 300));
+    try std.testing.expectEqual(@as(?i64, null), restingSince(surface, outline, 1599));
+    // The same answer however late the frame lands.
+    try std.testing.expectEqual(@as(?i64, 1600), restingSince(surface, outline, 1600));
+    try std.testing.expectEqual(@as(?i64, 1600), restingSince(surface, outline, 2417));
+    // A slow opening that outlasts the outline sets the time instead.
+    var slow: laser.Motion = .{};
+    slow.retarget(0, 1, 2000);
+    try std.testing.expectEqual(@as(?i64, 2000), restingSince(slow, outline, 3000));
+}
+
+test "a short one-time scan runs in full after the outline finishes" {
+    const once: Settings = .{ .motion = .open_close, .period_ms = 1800 };
+    const length = passLength(once);
+    try std.testing.expectEqual(@as(u32, 900), length);
+    var surface: laser.Motion = .{};
+    surface.retarget(0, 1, 225);
+    var outline: laser.Motion = .{};
+    outline.retarget(625, 1, 1000);
+    // Timed from the opening alone, the pass would be over before the
+    // outline finished tracing.
+    const outline_done: i64 = 1625;
+    try std.testing.expect(outline_done - surface.endMs() > length);
+    const since = restingSince(surface, outline, outline_done).?;
+    const pass = passAt(once, outline_done + length / 2 - since, .bottom);
+    try std.testing.expectEqual(@as(f32, 1), pass.strength);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), pass.scan.?, 0.001);
+    try std.testing.expectEqual(@as(?f32, null), passAt(once, outline_done + length - since, .bottom).scan);
+}
+
+test "closing and reopening start the timing over" {
+    var surface: laser.Motion = .{};
+    surface.retarget(0, 1, 200);
+    var outline: laser.Motion = .{};
+    outline.retarget(600, 1, 1000);
+    try std.testing.expect(restingSince(surface, outline, 2000) != null);
+    surface.retarget(2000, 0, 200);
+    outline.retarget(2000, 0, 200);
+    try std.testing.expectEqual(@as(?i64, null), restingSince(surface, outline, 2100));
+    try std.testing.expectEqual(@as(?i64, null), restingSince(surface, outline, 5000));
+    // Reopened halfway through closing: both run back up from there.
+    surface.retarget(2100, 1, 200);
+    outline.retarget(2100, 1, 1000);
+    try std.testing.expectEqual(@as(?i64, null), restingSince(surface, outline, 2200));
+    try std.testing.expectEqual(@as(?i64, 2600), restingSince(surface, outline, 2600));
+}
+
+test "reduced motion rests at once" {
+    // Zero durations jump, even when the outline was due to start later.
+    var surface: laser.Motion = .{};
+    surface.retarget(0, 1, 0);
+    var outline: laser.Motion = .{};
+    outline.retarget(400, 1, 0);
+    try std.testing.expectEqual(@as(?i64, 0), restingSince(surface, outline, 0));
 }

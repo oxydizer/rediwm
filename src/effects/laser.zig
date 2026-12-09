@@ -174,6 +174,12 @@ pub const Motion = struct {
         return self.time(now_ms) == self.to;
     }
 
+    /// When it reaches its target (its start, for a jump).
+    pub fn endMs(self: Motion) i64 {
+        const span: f32 = @abs(self.to - self.from) * @as(f32, @floatFromInt(self.duration_ms));
+        return self.start_ms + @as(i64, @intFromFloat(@ceil(span)));
+    }
+
     /// Head for `target` (0 closed, 1 open) from where it is now. A zero
     /// duration (reduced motion, animations off) jumps there.
     pub fn retarget(self: *Motion, now_ms: i64, target: f32, duration_ms: u32) void {

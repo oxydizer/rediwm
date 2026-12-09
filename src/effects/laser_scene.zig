@@ -100,7 +100,8 @@ pub const Projector = struct {
     active: bool = true,
     /// How it appears, fixed when it starts opening.
     opening: @import("config").types.ProjectionOpening = .grow,
-    /// When it last finished opening; passes are timed from here.
+    /// When it last finished opening and tracing its outline; passes are
+    /// timed from here (`laser_motion.restingSince`).
     opened_ms: ?i64 = null,
     /// The node shows part of its buffer (a scan-in reveal in progress).
     cropped: bool = false,
@@ -183,9 +184,11 @@ pub const Projector = struct {
         if (node.opacity != opacity) node.setOpacity(opacity);
         node.node.setEnabled(p > 0);
         const at_rest = self.motion.settled(now_ms);
-        if (at_rest and self.motion.to == 1) {
-            if (self.opened_ms == null) self.opened_ms = now_ms;
-        } else self.opened_ms = null;
+        // Kept once set: a jump to a future outline start reads as now.
+        self.opened_ms = if (laser_motion.restingSince(self.motion, self.outline_motion, now_ms)) |since|
+            self.opened_ms orelse since
+        else
+            null;
         const pass = self.passAt(ap.edge, p, at_rest, now_ms);
         self.drawBeam(node, ap, rect, p, pass, reveal, self.outline_motion.time(now_ms));
         return !at_rest or (self.motion.to == 1 and !self.outline_motion.settled(now_ms));
