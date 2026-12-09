@@ -50,7 +50,37 @@ float beam_fbm(vec2 p) {
     }
     return sum;
 }
+// A popup's background material (`popup_material.zig`, w 12 + v): a fill
+// in the theme's popup colour (color, alpha the tint) under procedural smoke
+// (bcolor, alpha its density), faded with the popup by fade.x; fade.y drifts.
+void popup_material() {
+    vec2 uv = vec2(ribbon.x, ribbon.y - 12.);
+    float tint = clamp(color.a, 0., 1.);
+    float amount = clamp(bcolor.a, 0., 1.);
+    float smoke_a = 0.;
+    if (amount > 0.) {
+        vec2 swirl = 2.5 * vec2(cos(fade.y), sin(fade.y));
+        vec2 field = uv * vec2(4.5, 3.5);
+        vec2 warp = vec2(
+            beam_fbm(field * .65 + swirl),
+            beam_fbm(field * .65 - swirl + vec2(5.2, 1.3))
+        );
+        float smoke = beam_fbm(field + 2.2 * warp + swirl);
+        float density = smoothstep(.22, .65, smoke);
+        float wisps = smoothstep(.18, .7, beam_fbm(field * 1.7 - swirl * .6 + warp));
+        smoke_a = amount * (.05 + .35 * density * wisps);
+    }
+    // Smoke over the fill, premultiplied.
+    float a = smoke_a + tint * (1. - smoke_a);
+    vec3 rgb = bcolor.rgb * smoke_a + color.rgb * tint * (1. - smoke_a);
+    float f = clamp(fade.x, 0., 1.);
+    pass_color = vec4(rgb * f, a * f);
+}
 void projection_beam() {
+    if (ribbon.y >= 11.5) {
+        popup_material();
+        return;
+    }
     float sheen_on = step(2., fade.x);
     float p = clamp(fade.x - 2. * sheen_on, 0., 1.);
     float drift = fade.y;
@@ -65,28 +95,6 @@ void projection_beam() {
         opacity *= 1. - smoothstep(.8, 1., d);
         vec3 rgb = mix(color.rgb, bcolor.rgb, core * .65);
         pass_color = vec4(rgb * opacity, opacity);
-        return;
-    }
-    if (ribbon.y >= 7.5) {
-        vec2 uv = vec2(ribbon.x, ribbon.y - 8.);
-        vec2 swirl = 2.5 * vec2(cos(drift), sin(drift));
-        vec2 field = uv * vec2(4.5, 3.5);
-        vec2 warp = vec2(
-            beam_fbm(field * .65 + swirl),
-            beam_fbm(field * .65 - swirl + vec2(5.2, 1.3))
-        );
-        float smoke = beam_fbm(field + 2.2 * warp + swirl);
-        float density = smoothstep(.22, .65, smoke);
-        float wisps = smoothstep(.18, .7,
-            beam_fbm(field * 1.7 - swirl * .6 + warp));
-        // Smoke floats over the popup, without washing out text or icons.
-        float opacity = bcolor.a * (.025 + .12 * density * wisps);
-        // Projection haze must not depend on the laser outline finishing.
-        // Use the opening fraction directly, independent of the optional
-        // sheen encoding and other beam-only phases.
-        float opening = fade.x >= 2. ? fade.x - 2. : fade.x;
-        opacity *= smoothstep(0., .2, clamp(opening, 0., 1.));
-        pass_color = vec4(color.rgb * opacity, opacity);
         return;
     }
     float a;

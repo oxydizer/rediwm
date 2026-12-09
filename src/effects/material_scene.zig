@@ -1,0 +1,156 @@
+//! Scene side of popup background materials (`popup_material.zig`): one
+//! `Material` per popup surface, a ribbon node right below the surface's own
+//! buffer node in the same tree. That puts it above the backdrop blur and the
+//! laser beam and below the controls, so it never covers a widget. It follows
+//! wherever the popup places its buffer this frame (grown, revealed, slid or
+//! fading) and takes no input.
+//!
+//! It moves without repainting the popup: only its mesh changes. The laser
+//! hub (`laser_scene.Hub`) paces its drift together with the beams' and stops
+//! the timer once nothing visible moves (static, hidden, disabled, reduced
+//! motion).
+const std = @import("std");
+const wlr = @import("wlroots");
+const ui = @import("ui");
+const sn = @import("../node.zig");
+const Server = @import("../Server.zig");
+const Output = @import("../Output.zig");
+const gpa = @import("../main.zig").gpa;
+const laser = @import("laser.zig");
+const laser_scene = @import("laser_scene.zig");
+const popup_material = @import("popup_material.zig");
+const mesh_scene = @import("ribbon_scene.zig");
+
+/// Whether the ribbon program can draw materials (else popups keep their
+/// conventional background).
+pub fn available(server: *const Server) bool {
+    return server.ribbons_ready and !server.greeter_mode;
+}
+
+/// The material a popup shows now, or null for its theme's own background.
+/// Painting (`popup_style.zig`) and the scene read the same answer.
+pub fn current(server: *const Server, projected: bool) ?popup_material.Look {
+    if (server.greeter_mode) return null;
+    return popup_material.resolve(server.config.compositor, projected, available(server), laser_scene.Hub.motionAllowed(server));
+}
+
+/// How the surface behind which a material draws is shown.
+pub const Surface = struct {
+    /// Its settled box: corners shrink with it while it grows.
+    final: wlr.Box,
+    /// Its corner radius, logical px, when settled.
+    radius: f32,
+    /// Projected by the laser (`laser_scene.Projector.on`).
+    projected: bool = false,
+    /// A scan-in reveal shows the corners unscaled.
+    full_corners: bool = false,
+    /// The theme fill it replaces, straight RGB(A).
+    fill: [4]f32,
+};
+
+pub const Material = struct {
+    output: ?*Output = null,
+    node: ?*sn.Buffer = null,
+    /// The look and surface of its last sync: the hub reads `look.moving`,
+    /// a retired surface follows `surface`.
+    look: ?popup_material.Look = null,
+    surface: ?Surface = null,
+    drawn: ?Drawn = null,
+    /// In the hub's list (at this address).
+    listed: bool = false,
+
+    const Drawn = struct { rect: laser.Rect, radius: f32, look: popup_material.Look, fill: [4]f32, smoke: [3]f32, drift: f32, opacity: f32 };
+
+    /// Draw behind `node` as it is placed now; call after placing it every
+    /// frame it shows.
+    pub fn sync(self: *Material, output: *Output, node: *sn.Buffer, surface: Surface) void {
+        const server = output.server;
+        if (self.output != null and self.output != output) self.dropNode();
+        self.output = output;
+        self.surface = surface;
+        if (!self.listed) {
+            server.laser.materials.append(gpa, self) catch {};
+            self.listed = true;
+        }
+        self.look = current(server, surface.projected);
+        const look = self.look orelse return self.hide();
+        const w: f32 = @floatFromInt(node.dst_width);
+        const h: f32 = @floatFromInt(node.dst_height);
+        if (!look.drawn() or !node.node.enabled or node.opacity <= 0 or w <= 0 or h <= 0) return self.hide();
+        const rect: laser.Rect = .{ .x = @floatFromInt(node.node.x), .y = @floatFromInt(node.node.y), .w = w, .h = h };
+        const final_w: f32 = @floatFromInt(surface.final.width);
+        const final_h: f32 = @floatFromInt(surface.final.height);
+        const shrink = if (surface.full_corners or final_w <= 0 or final_h <= 0) 1 else std.math.clamp(@min(w / final_w, h / final_h), 0, 1);
+        const accent = ui.theme.shellPalette().accent;
+        const drawn: Drawn = .{
+            .rect = rect,
+            .radius = surface.radius * shrink,
+            .look = look,
+            .fill = surface.fill,
+            .smoke = laser.coreColor(.{ accent[0], accent[1], accent[2] }),
+            // Still smoke keeps one shape rather than freezing mid-drift.
+            .drift = if (look.moving) server.laser.drift else 0,
+            .opacity = node.opacity,
+        };
+        if (self.node) |existing| if (self.drawn) |last| if (std.meta.eql(last, drawn)) {
+            existing.node.placeBelow(&node.node);
+            return;
+        };
+        const g = popup_material.geometry(drawn.rect, drawn.radius, look, drawn.fill[0..3].*, drawn.smoke, drawn.drift, drawn.opacity) orelse return self.hide();
+        const parent = node.node.parent orelse return;
+        const mesh = self.node orelse created: {
+            const created = mesh_scene.create(parent) orelse return;
+            self.node = created;
+            break :created created;
+        };
+        mesh_scene.present(mesh, &g);
+        // Right below the controls: above the beam the projector placed
+        // there this frame, and above the glass, so drifting smoke never
+        // re-blurs the backdrop.
+        mesh.node.placeBelow(&node.node);
+        self.drawn = drawn;
+    }
+
+    /// Follow `node` with the surface of the last sync (a retired popup
+    /// running back into its trigger).
+    pub fn follow(self: *Material, node: *sn.Buffer) void {
+        const output = self.output orelse return;
+        const surface = self.surface orelse return;
+        self.sync(output, node, surface);
+    }
+
+    pub fn hide(self: *Material) void {
+        if (self.node) |mesh| mesh.node.setEnabled(false);
+        self.drawn = null;
+    }
+
+    /// Whether it shows smoke that drifts (the hub keeps time for it).
+    pub fn moving(self: *const Material) bool {
+        const look = self.look orelse return false;
+        return look.moving and self.drawn != null and self.node != null;
+    }
+
+    /// Drop the node, keeping the material: it draws again on its next sync
+    /// if it can (the ribbon program went away, the output is going).
+    pub fn dropNode(self: *Material) void {
+        if (self.node) |mesh| mesh.node.destroy();
+        self.node = null;
+        self.drawn = null;
+    }
+
+    /// Move it to a new owner (a retired surface): the returned copy lists
+    /// itself again at its own address on its next sync.
+    pub fn take(self: *Material) Material {
+        if (self.output) |output| output.server.laser.forgetMaterial(self);
+        var moved = self.*;
+        moved.listed = false;
+        self.* = .{};
+        return moved;
+    }
+
+    pub fn release(self: *Material) void {
+        self.dropNode();
+        if (self.output) |output| output.server.laser.forgetMaterial(self);
+        self.* = .{};
+    }
+};

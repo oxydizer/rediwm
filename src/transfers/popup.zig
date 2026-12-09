@@ -10,6 +10,7 @@ const i18n = @import("i18n");
 const std = @import("std");
 const popup_style = @import("../popup_style.zig");
 const laser_scene = @import("../effects/laser_scene.zig");
+const material_scene = @import("../effects/material_scene.zig");
 const glass = @import("../glass.zig");
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
@@ -75,6 +76,8 @@ pub const Popup = struct {
     content_height: f32 = 0,
     list_top: f32 = header,
     projector: laser_scene.Projector = .{},
+    /// The background material behind the controls (`effects/popup_material.zig`).
+    material: material_scene.Material = .{},
 
     pub fn create(output: *Output) !*Popup {
         const self = try gpa.create(Popup);
@@ -109,14 +112,21 @@ pub const Popup = struct {
 
     pub fn destroy(self: *Popup) void {
         if (self.output.server.input.open_transfers == self) self.output.server.input.open_transfers = null;
-        if (!self.projector.retire(self.buffer_node, self.glass_effect, anim.nowMs())) {
+        if (!self.projector.retire(self.buffer_node, self.glass_effect, &self.material, anim.nowMs())) {
             self.projector.release();
+            self.material.release();
             self.buffer_node.node.destroy();
         }
         gpa.destroy(self);
     }
 
     fn place(self: *Popup, now: i64) bool {
+        const moving = self.placeBuffer(now);
+        popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.panel_box, &self.projector);
+        return moving;
+    }
+
+    fn placeBuffer(self: *Popup, now: i64) bool {
         if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now);
         present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now), self.slideDistance());
         return !self.slide.settled(now);

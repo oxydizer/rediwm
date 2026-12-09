@@ -429,34 +429,15 @@ fn outlineRay(m: *ribbon.Mesh, ap: Aperture, origin: Point, target: Point, opaci
     push(m, ap, .{ target[0] + nx, target[1] + ny }, .{ 1, 10 + opacity });
 }
 
-const haze_corner_rows = 8;
-
-/// A single strip covers both rounded caps and the full-height middle.
-/// The UV coordinates remain fixed as the laser rays retract.
-fn surfaceHaze(m: *ribbon.Mesh, ap: Aperture, rect: Rect, radius: f32) void {
-    if (rect.w <= 0 or rect.h <= 0) return;
-    for (0..2 * (haze_corner_rows + 1)) |row| {
-        const y = if (row <= haze_corner_rows)
-            radius * @as(f32, @floatFromInt(row)) / haze_corner_rows
-        else if (row == haze_corner_rows + 1)
-            rect.h - radius
-        else
-            rect.h - radius + radius *
-                @as(f32, @floatFromInt(row - haze_corner_rows - 1)) / haze_corner_rows;
-        const into = @max(radius - y, y - (rect.h - radius));
-        const inset = cornerInset(radius, into);
-        const v = 8 + y / rect.h;
-        push(m, ap, .{ rect.x + inset, rect.y + y }, .{ inset / rect.w, v });
-        push(m, ap, .{ rect.x + rect.w - inset, rect.y + y }, .{ 1 - inset / rect.w, v });
-    }
-}
-
-/// Smoke-only mesh, positioned above popup content; rays remain below.
-pub fn haze(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometry {
-    const scan_active = look.outline_progress >= 1 and
-        look.pass.scan != null and look.pass.strength > 0;
+/// The scan line drawn over the surface, above its controls (the laser's
+/// foreground effect): null without a scan, or before the outline has
+/// finished. The smoke is the popup's background material now
+/// (`popup_material.zig`), behind the controls.
+pub fn scanOverlay(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometry {
     if (rect.w <= 0 or rect.h <= 0 or progress <= 0) return null;
-    if (look.haze <= 0 and !scan_active) return null;
+    const depth = look.pass.scan orelse return null;
+    const strength = std.math.clamp(look.pass.strength, 0, 1);
+    if (look.outline_progress < 1 or strength <= 0) return null;
     var g: ribbon.Geometry = .{};
     const m = &g.mesh;
     m.edge = beam_mode;
@@ -465,11 +446,8 @@ pub fn haze(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
     m.core_color = .{ core[0], core[1], core[2], std.math.clamp(look.haze, 0, 1) };
     m.fade = .{ std.math.clamp(progress, 0, 1) + @as(f32, if (look.sheen) 2 else 0), look.drift };
     const radius = std.math.clamp(look.radius, 0, @min(rect.w, rect.h) / 2);
-    if (look.haze > 0) surfaceHaze(m, ap, rect, radius);
-    if (scan_active) {
-        const line = scanLine(rect, radius, ap.edge, std.math.clamp(look.pass.scan.?, 0, 1));
-        outlineRay(m, ap, line[0], line[1], std.math.clamp(look.pass.strength, 0, 1));
-    }
+    const line = scanLine(rect, radius, ap.edge, std.math.clamp(depth, 0, 1));
+    outlineRay(m, ap, line[0], line[1], strength);
     g.enclose();
     return g;
 }
@@ -558,7 +536,7 @@ pub fn traceStart(edge: Edge) f32 {
 
 /// How far the rounded corner cuts into a line `along` from a corner's side,
 /// for a corner of `radius`.
-fn cornerInset(radius: f32, depth_into_corner: f32) f32 {
+pub fn cornerInset(radius: f32, depth_into_corner: f32) f32 {
     if (depth_into_corner <= 0 or radius <= 0) return 0;
     const dy = @min(depth_into_corner, radius);
     return radius - @sqrt(@max(0, radius * radius - dy * dy));
@@ -739,4 +717,5 @@ fn clampSpan(start: f32, len: f32, lo: f32, size: f32) f32 {
 test {
     _ = @import("laser_tests.zig");
     _ = @import("laser_motion.zig");
+    _ = @import("popup_material.zig");
 }
