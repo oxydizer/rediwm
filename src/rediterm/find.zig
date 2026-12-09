@@ -350,6 +350,10 @@ pub fn drag(self: *App) bool {
 
 /// Consume presses on the bar without forwarding them to the terminal.
 pub fn press(self: *App, button_code: u32) bool {
+    return pressAt(self, button_code, ui.key_repeat.nowMs());
+}
+
+fn pressAt(self: *App, button_code: u32, now: i64) bool {
     const bar = panel(self) orelse return false;
     if (!over(self)) return false;
     if (button_code != 0x110) {
@@ -357,7 +361,7 @@ pub fn press(self: *App, button_code: u32) bool {
         return true;
     }
     if (overQuery(self)) {
-        const count = self.find_query.clickCount(ui.key_repeat.nowMs(), self.mouse_x, self.mouse_y, self.shift);
+        const count = self.find_query.clickCount(now, self.mouse_x, self.mouse_y, self.shift);
         self.find_dragging = adapter.press(&self.find_query, queryArea(bar), shell.textSize(), @floatFromInt(@max(1, self.scale)), self.mouse_x, .standard, count, self.shift);
         damageBar(self);
         return true;
@@ -468,4 +472,86 @@ fn paintQuery(renderer: *ui.paint.Renderer, arranged: field.Layout, edit: *Edito
     if (caret_x >= area.x and caret_x < area.x + area.w) {
         renderer.fillRect(caret_x, top, palette.caret_width, ink_h, .{ .color = palette.caretColor() });
     }
+}
+
+fn testApp(scale: i32) App {
+    return .{
+        .directory = "/",
+        .io = undefined,
+        .environ = undefined,
+        .find_open = true,
+        .scale = scale,
+    };
+}
+
+test "RediTerm Find click cycle and replacement at both buffer scales" {
+    for ([_]i32{ 1, 2 }) |scale| {
+        var app = testApp(scale);
+        defer app.find_query.deinit(gpa);
+        try app.find_query.set(gpa, "alpha beta");
+        const bar = panel(&app).?;
+        const area = queryArea(bar);
+        app.mouse_x = area.x;
+        app.mouse_y = area.y + area.h / 2;
+        const expected = [_][2]usize{ .{ 0, 0 }, .{ 0, 5 }, .{ 0, 10 }, .{ 0, 0 } };
+        for (expected, 0..) |range, index| {
+            try std.testing.expect(pressAt(&app, 0x110, 100 + @as(i64, @intCast(index)) * 20));
+            try std.testing.expectEqual(range, app.find_query.selection());
+            @import("input.zig").handleButton(&app, 0x110, false);
+            try std.testing.expect(!app.find_dragging);
+        }
+        app.shift = true;
+        app.mouse_x = area.x + area.w - 1;
+        try std.testing.expect(pressAt(&app, 0x110, 200));
+        try std.testing.expectEqual([2]usize{ 0, 10 }, app.find_query.selection());
+        pasteQuery(&app, "replacement");
+        try std.testing.expectEqualStrings("replacement", app.find_query.text.items);
+        try std.testing.expect(app.find_stale);
+        try std.testing.expect(!app.find_dragging);
+    }
+}
+
+test "RediTerm Find drag remains owned outside the bar" {
+    var app = testApp(2);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha beta");
+    const bar = panel(&app).?;
+    const area = queryArea(bar);
+    app.mouse_x = area.x;
+    app.mouse_y = area.y + area.h / 2;
+    try std.testing.expect(pressAt(&app, 0x110, 100));
+    try std.testing.expect(app.find_dragging);
+    app.mouse_x = bar.bounds.x + bar.bounds.w + 20;
+    app.mouse_y = bar.bounds.y + bar.bounds.h + 20;
+    try std.testing.expect(drag(&app));
+    try std.testing.expectEqual([2]usize{ 0, 10 }, app.find_query.selection());
+    try std.testing.expect(!app.selection_drag.active);
+    try std.testing.expect(!app.scrollbar_drag.active);
+    try std.testing.expectEqual(@as(u8, 0), app.mouse_buttons);
+    @import("input.zig").handleButton(&app, 0x110, false);
+    try std.testing.expect(!drag(&app));
+    app.mouse_x = area.x;
+    app.mouse_y = area.y + area.h / 2;
+    try std.testing.expect(pressAt(&app, 0x110, 120));
+    try std.testing.expectEqual([2]usize{ 0, 0 }, app.find_query.selection());
+}
+
+test "RediTerm Find dismissal and interruption retire click history" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha beta");
+    const area = queryArea(panel(&app).?);
+    app.mouse_x = area.x;
+    app.mouse_y = area.y + area.h / 2;
+    try std.testing.expect(pressAt(&app, 0x110, 100));
+    interrupt(&app);
+    try std.testing.expect(!app.find_dragging);
+    try std.testing.expect(pressAt(&app, 0x110, 120));
+    try std.testing.expectEqual([2]usize{ 0, 0 }, app.find_query.selection());
+    close(&app);
+    try std.testing.expect(!app.find_dragging);
+    try std.testing.expect(!pressAt(&app, 0x110, 140));
+    app.find_open = true;
+    try std.testing.expect(pressAt(&app, 0x110, 160));
+    try std.testing.expectEqual([2]usize{ 0, 0 }, app.find_query.selection());
 }
