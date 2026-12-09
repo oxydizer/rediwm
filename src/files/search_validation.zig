@@ -536,9 +536,12 @@ test "validation distinguishes present entries from verified absence" {
         1,
         null,
     );
+    try std.testing.expectEqual(@as(u64, 0), present_task.mutation_revision);
+    present_task.mutation_revision = 42;
     var present_result = validate(present_task);
     present_task = undefined;
     defer present_result.deinit();
+    try std.testing.expectEqual(@as(u64, 42), present_result.mutation_revision);
     try std.testing.expect(present_result.outcome == .present);
 
     if (c.unlink(file_path) != 0) return error.FileUnlinkFailed;
