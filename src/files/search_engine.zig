@@ -465,6 +465,10 @@ pub const Engine = struct {
     /// Validate a traversed directory even when its own name did not match
     /// the query and therefore has no visible result-index entry.
     pub fn validateDirectoryPath(self: *Engine, session_id: u64, path: []const u8) !void {
+        return self.validateDirectoryPathAtMutationRevision(session_id, path, 0);
+    }
+
+    pub fn validateDirectoryPathAtMutationRevision(self: *Engine, session_id: u64, path: []const u8, mutation_revision: u64) !void {
         const lease = self.leases.get(session_id) orelse return error.UnknownSession;
         const root_path = lease.rootPath() orelse return error.MissingSearchRoot;
         if (std.mem.eql(u8, root_path, path)) return error.RootValidationNotSupported;
@@ -496,7 +500,7 @@ pub const Engine = struct {
         };
         const parent_revision = self.scheduler.revisionForPath(lease, parent_path) orelse return error.UnknownParentDirectory;
         const target_revision = self.scheduler.revisionForPath(lease, path) orelse return error.UnknownDirectoryRevision;
-        try self.validatePath(
+        try self.validatePathAtMutationRevision(
             session_id,
             path,
             .{
@@ -514,6 +518,7 @@ pub const Engine = struct {
             parent.ctime_nsec,
             parent_revision,
             target_revision,
+            mutation_revision,
         );
     }
 
