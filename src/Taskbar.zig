@@ -450,6 +450,19 @@ pub fn applyDesktopMode(bar: *Taskbar) void {
     bar.wlr_output.scheduleFrame();
 }
 
+pub fn displayMode(bar: *const Taskbar) enum { classic, canvas, floating, tiling, scrolling } {
+    const manager = &bar.server.world.workspaces;
+    if (!manager.active) return if (manager.mode == .classic) .classic else .canvas;
+    if (Output.fromWlr(bar.wlr_output)) |output| {
+        if (output.isProxy() and output.workspace_id != 0) return switch (manager.layoutOf(output.workspace_id)) {
+            .floating => .floating,
+            .split => .tiling,
+            .scrolling => .scrolling,
+        };
+    }
+    return if (manager.mode == .scrolling) .scrolling else .tiling;
+}
+
 pub const blink_half_ms = 500;
 
 /// Arm the blink timer while offline, disarm it otherwise.

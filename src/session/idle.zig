@@ -261,9 +261,9 @@ pub const IdleManager = struct {
         if (self.isBlanked()) return;
         if (self.state == .suspend_pending) self.suspend_from_blanked = true else self.state = .blanked;
         if (self.server) |server| {
-            var iterator = server.outputs.iterator(.forward);
-            while (iterator.next()) |output| {
-                _ = output.setIdleBlanked(true);
+            var it = server.outputs.iterator(.forward);
+            while (it.next()) |output| {
+                _ = output.head.setIdleBlanked(true);
             }
         }
         log.info("displays blanked by idle policy", .{});
@@ -279,9 +279,9 @@ pub const IdleManager = struct {
         self.suspend_from_blanked = false;
         if (was_blanked) {
             if (self.server) |server| {
-                var iterator = server.outputs.iterator(.forward);
-                while (iterator.next()) |output| {
-                    if (!output.power_off) _ = output.setIdleBlanked(false);
+                var it = server.outputs.iterator(.forward);
+                while (it.next()) |output| {
+                    if (!output.head.power_off) _ = output.head.setIdleBlanked(false);
                 }
             }
             log.info("displays restored from idle", .{});

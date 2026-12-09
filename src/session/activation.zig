@@ -140,6 +140,11 @@ pub const Readiness = struct {
         if (shouldPublish(view)) writeXdpwConfig(allocator, view, io) catch |err| {
             log.warn("could not write xdpw config: {}", .{err});
         };
+        if (shouldPublish(view) and map.get("REDIWM_CAPTURE_DISPLAY") != null) {
+            @import("capture_activation.zig").install(allocator, io, environ) catch |err| {
+                log.warn("could not register the screen-sharing backend: {}", .{err});
+            };
+        }
         const fd = sessionFd(environ) orelse {
             log.info("no login supervisor; using direct child environments only", .{});
             completion(owner, {});
@@ -149,6 +154,7 @@ pub const Readiness = struct {
             .WAYLAND_DISPLAY = map.get("WAYLAND_DISPLAY") orelse "",
             .DISPLAY = map.get("DISPLAY") orelse "",
             .REDIWM_SOCKET = map.get("REDIWM_SOCKET") orelse "",
+            .REDIWM_CAPTURE_DISPLAY = map.get("REDIWM_CAPTURE_DISPLAY") orelse "",
             .XDG_CURRENT_DESKTOP = child_env.desktop_name,
             .XDG_SESSION_TYPE = child_env.session_type,
             .PATH = map.get("PATH") orelse "",

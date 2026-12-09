@@ -7,7 +7,7 @@ pub fn check(server: *Server) void {
     var visible = false;
     var outputs = server.outputs.iterator(.forward);
     while (outputs.next()) |output| {
-        if (output.isAvailable() and !output.power_off and output.greeter_presented and output.greeter_unveiled and output.lock_view.content_ready) {
+        if (output.isAvailable() and !output.head.power_off and output.head.greeter_presented and output.head.greeter_unveiled and output.lock_view.content_ready) {
             visible = true;
             break;
         }

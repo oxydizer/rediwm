@@ -31,3 +31,5 @@ struct wlr_output *rediwm_capture_sdr_source_output(struct rediwm_capture_sdr *,
 // a linear output's commit. wlroots handles damage, completion and releases.
 // Also track negotiated 10-bit shm so a mode change can invalidate the request.
 void rediwm_capture_sdr_take_screencopy(struct rediwm_capture_sdr *, struct wlr_screencopy_frame_v1 *, bool linear_wanted);
+struct wlr_buffer;
+struct wlr_buffer *rediwm_capture_sdr_proxy_buffer(struct wlr_output *head, struct wlr_buffer *committed);

@@ -12,6 +12,7 @@ fn registrationFailures(allocator: std.mem.Allocator, condition: bool) !void {
     var server: Server = undefined;
     server.wl_server = display;
     server.outputs.init();
+    server.heads.init();
     server.world.toplevels.init();
     const manager = try WaitManager.create(&server, allocator);
     defer manager.deinit();

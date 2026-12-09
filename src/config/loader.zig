@@ -68,6 +68,7 @@ pub const parseOutputScale = loader_fields.parseOutputScale;
 pub const parseString = loader_fields.parseString;
 pub const unquoteKey = loader_fields.unquoteKey;
 pub const outputsLayoutEql = loader_compare.outputsLayoutEql;
+pub const screenLayoutsEql = loader_compare.screenLayoutsEql;
 pub const outputsColorEql = loader_compare.outputsColorEql;
 pub const outputsAdaptiveSyncEql = loader_compare.outputsAdaptiveSyncEql;
 pub const outputsHdrEql = loader_compare.outputsHdrEql;
@@ -323,7 +324,7 @@ pub const CompositorConfig = struct {
     renderer: types.RenderingBackend = .auto,
     allow_tearing: bool = false,
     /// Start frames as late as the display allows instead of right after
-    /// each vblank (`output/late_render.zig`).
+    /// each vblank (`head/late_render.zig`).
     late_render: bool = false,
     /// The least safety time (ms) late rendering keeps before a vblank.
     late_render_margin_ms: f32 = 2.0,
@@ -386,6 +387,9 @@ pub const OutputConfig = struct {
     night_light: bool = true,
     gamma: f32 = 1.0,
     scroll_direction: @import("output_config.zig").ScrollDirection = .auto,
+    /// Monitors this display is split into (`output_split.zig`): "60:40",
+    /// "33:34:33", "50:50/50:50". Empty: one monitor.
+    split: []const u8 = "",
 };
 
 pub const PolkitConfig = struct {
@@ -468,7 +472,9 @@ pub const Config = struct {
     notifications: NotificationsConfig = .{},
     desktop: DesktopConfig = .{},
     ipc: IpcConfig = .{},
+    capture_socket: bool = true,
     outputs: []OutputConfig = &.{},
+    screen_layouts: @import("loader_screens.zig").Layouts = .empty,
     keybinds: []Keybind = &.{},
     workspace_keybinds: []Keybind = &.{},
     shortcut_slots: shortcut_slots_mod.Table = .{},

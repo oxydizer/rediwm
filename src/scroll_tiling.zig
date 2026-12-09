@@ -42,7 +42,7 @@ pub fn resolve(choice: ScrollDirection, box: scroll.Box) scroll.Direction {
 }
 
 pub fn setting(output: *Output) ScrollDirection {
-    return if (Output.configured(output.server, output.wlr_output)) |config| config.scroll_direction else .auto;
+    return if (Output.configured(output.server, output.head.wlr_output)) |config| config.scroll_direction else .auto;
 }
 
 /// The direction a strip runs on `output`. The usable box is in layout

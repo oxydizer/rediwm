@@ -32,6 +32,7 @@ test "lock password editing clears complete UTF-8 characters and Escape never un
     var server: Server = undefined;
     server.polkit = null;
     server.outputs.init();
+    server.heads.init();
     var lock = Lock{ .server = &server, .timer = undefined };
     server.locker = &lock;
     lock.key(@enumFromInt('a'), "a", .{});
@@ -188,6 +189,7 @@ test "lock authentication failure stays locked and success releases lock state" 
     server.undo = .{};
     server.wl_server = display;
     server.outputs.init();
+    server.heads.init();
     server.world.toplevels.init();
     server.input.seat = seat;
     // Releasing announces the unlock: no supervisor fd and no logind here.
@@ -246,7 +248,8 @@ test "lock covers new outputs and follows layout and mode changes without UI" {
         try std.testing.expect(output.commitState(&state));
         const x: i32 = if (i == 0) -1280 else 0;
         _ = try output_layout.add(output, x, 100);
-        var out = Output{ .server = &server, .wlr_output = output, .lock_view = try View.create(server.lock_tree) };
+        var head = Output.Head{ .server = &server, .wlr_output = output };
+        var out = Output{ .server = &server, .head = &head, .wlr_output = output, .lock_view = try View.create(server.lock_tree) };
         out.lock_view.cover(&out);
         try std.testing.expect(out.lock_view.tree.node.enabled);
         try std.testing.expectEqual(x, out.lock_view.tree.node.x);
@@ -292,6 +295,7 @@ test "greeter signs in through rediwm-dm and exits only once the session starts"
     defer display.destroy();
     var server: Server = undefined;
     server.outputs.init();
+    server.heads.init();
     server.wl_server = display;
     server.io = std.testing.io;
     server.shutting_down = false;
@@ -421,6 +425,7 @@ test "greeter reports a lost login service and exits to be replaced" {
     defer display.destroy();
     var server: Server = undefined;
     server.outputs.init();
+    server.heads.init();
     server.wl_server = display;
     server.shutting_down = false;
     server.layout_autosave = null;
@@ -522,6 +527,7 @@ test "greeter appearance follows account selection and resets missing or broken 
     try std.Io.Dir.cwd().createDir(io, path, .default_dir);
     var server: Server = undefined;
     server.outputs.init();
+    server.heads.init();
     var users = [_]greeter_mod.User{
         .{ .name = "saved", .real = "", .home = "", .uid = uid },
         .{ .name = "new", .real = "", .home = "", .uid = uid + 1 },

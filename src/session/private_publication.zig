@@ -49,6 +49,7 @@ pub fn Publication(comptime Bus: type) type {
                 .{ .key = "WAYLAND_DISPLAY", .value = "" },
                 .{ .key = "DISPLAY", .value = "" },
                 .{ .key = "REDIWM_SOCKET", .value = "" },
+                .{ .key = "REDIWM_CAPTURE_DISPLAY", .value = "" },
             });
             self.published = false;
         }

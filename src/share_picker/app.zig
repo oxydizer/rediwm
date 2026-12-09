@@ -21,6 +21,7 @@ const Point = struct { x: f64, y: f64 };
 pub fn run(init: std.process.Init, labels: []const []const u8) !sources.Decision {
     var app: App = .{ .labels = labels };
     try @import("app_kit").window.run(App, &app, init, .{
+        .display_name = init.minimal.environ.getPosix("REDIWM_PICKER_DISPLAY"),
         .app_id = "rediwm-share-picker",
         .default_width = window_w,
         .default_height = window_h,

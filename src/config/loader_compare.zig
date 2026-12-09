@@ -12,10 +12,20 @@ const PanModifier = types.PanModifier;
 const InputConfig = @import("loader.zig").InputConfig;
 const OutputConfig = @import("loader.zig").OutputConfig;
 
-pub fn outputsLayoutEql(first: []const OutputConfig, second: []const OutputConfig) bool {
-    if (first.len != second.len) return false;
-    for (first, second) |left, right| {
-        if (!std.mem.eql(u8, left.name, right.name) or left.x != right.x or left.y != right.y or left.scale != right.scale or left.width != right.width or left.height != right.height or left.refresh_mhz != right.refresh_mhz or left.enabled != right.enabled or left.primary != right.primary or left.transform != right.transform) return false;
+pub fn outputsLayoutEql(a: []const OutputConfig, b: []const OutputConfig) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |left, right| {
+        if (!std.mem.eql(u8, left.name, right.name) or left.x != right.x or left.y != right.y or left.scale != right.scale or left.width != right.width or left.height != right.height or left.refresh_mhz != right.refresh_mhz or left.enabled != right.enabled or left.primary != right.primary or left.transform != right.transform or !std.mem.eql(u8, left.split, right.split)) return false;
+    }
+    return true;
+}
+
+pub fn screenLayoutsEql(a: @import("loader_screens.zig").Layouts, b: @import("loader_screens.zig").Layouts) bool {
+    if (a.count() != b.count()) return false;
+    var layouts = a.iterator();
+    while (layouts.next()) |layout| {
+        const other = b.getPtr(layout.key_ptr.*) orelse return false;
+        if (!layout.value_ptr.eql(other)) return false;
     }
     return true;
 }

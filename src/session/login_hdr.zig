@@ -42,7 +42,7 @@ fn publish(server: *Server) !void {
     const dir = server.login_appearance_dir orelse return;
     var present: std.ArrayList(hdr_login.Present) = .empty;
     defer present.deinit(gpa);
-    var outputs = server.outputs.iterator(.forward);
+    var outputs = server.heads.iterator(.forward);
     while (outputs.next()) |output| try present.append(gpa, .{ .name = std.mem.span(output.wlr_output.name), .evidence = output.hdr.evidence });
     const carried: []const hdr_login.OutputHdr = if (server.login_hdr_published) |list| list.entries else &.{};
     const entries = try hdr_login.collect(gpa, present.items, carried, server.config.outputs);

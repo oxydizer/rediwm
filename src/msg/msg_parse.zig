@@ -229,6 +229,37 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
             arg_idx.* += 1;
             opts.command = cli.command(.sample_pixels, .{.output}, .{ .x = x, .y = y, .width = w, .height = h });
         },
+        .split_output => {
+            arg_idx.* += 1;
+            if (arg_idx.* >= raw_args.len) return error.MissingOutput;
+            var patch = protocol.SplitOutputPatch{ .output = std.mem.span(raw_args[arg_idx.*]) };
+            arg_idx.* += 1;
+            while (arg_idx.* < raw_args.len) : (arg_idx.* += 1) {
+                const option = std.mem.span(raw_args[arg_idx.*]);
+                if (std.mem.eql(u8, option, "--json")) {
+                    opts.json = true;
+                } else if (std.mem.eql(u8, option, "--save")) {
+                    patch.save = true;
+                } else if (!std.mem.startsWith(u8, option, "--")) {
+                    if (patch.split != null) return error.UnexpectedArgument;
+                    patch.split = option;
+                } else {
+                    arg_idx.* += 1;
+                    if (arg_idx.* >= raw_args.len) return error.MissingOptionValue;
+                    const value = std.mem.span(raw_args[arg_idx.*]);
+                    if (std.mem.eql(u8, option, "--monitor")) {
+                        patch.monitor = try std.fmt.parseInt(usize, value, 10);
+                    } else if (std.mem.eql(u8, option, "--layout")) {
+                        patch.layout = std.meta.stringToEnum(protocol.SplitOutputPatch.LayoutChoice, value) orelse return error.InvalidLayout;
+                    } else if (std.mem.eql(u8, option, "--taskbar")) {
+                        patch.taskbar = std.meta.stringToEnum(protocol.SplitOutputPatch.Switch, value) orelse return error.InvalidSwitch;
+                    } else if (std.mem.eql(u8, option, "--dock")) {
+                        patch.dock = std.meta.stringToEnum(protocol.SplitOutputPatch.Switch, value) orelse return error.InvalidSwitch;
+                    } else return error.UnknownOption;
+                }
+            }
+            opts.command = .{ .split_output = patch };
+        },
         .set_output_config => {
             arg_idx.* += 1;
             if (arg_idx.* >= raw_args.len) return error.MissingOutput;
@@ -383,6 +414,10 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
         .outputs => {
             opts.command = .outputs;
             arg_idx.* += 1;
+            while (arg_idx.* < raw_args.len) : (arg_idx.* += 1) {
+                const option = std.mem.span(raw_args[arg_idx.*]);
+                if (std.mem.eql(u8, option, "--heads")) opts.command = .output_heads else if (std.mem.eql(u8, option, "--json")) opts.json = true else return error.UnknownOption;
+            }
         },
         .focused_window => {
             opts.command = .focused_window;

@@ -352,8 +352,15 @@ Inspect and automate the desktop using the JSON IPC and `rediwm-msg`:
 ```sh
 rediwm-msg outputs
 rediwm-msg output-config DP-1 --scale 1.5
+rediwm-msg split-output DP-1 50:50 --save
+rediwm-msg outputs --heads --json
 rediwm-msg notifications
 ```
+
+To share a split physical display as a single source, choose **Whole
+display** in the screen-share picker. Capture tools can select the
+connector on `REDIWM_CAPTURE_DISPLAY`. Find the socket name with
+`rediwm-msg outputs --heads --json`. [Capture configuration](docs/plans/virtual-monitors.md#whole-display-capture)
 
 The default socket path is `$XDG_RUNTIME_DIR/rediwm-<WAYLAND_DISPLAY>.sock`. Override it with `REDIWM_SOCKET`; its parent directory must remain private. See the [IPC protocol reference](src/ipc/protocol.zig).
 

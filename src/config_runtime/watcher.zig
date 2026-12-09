@@ -86,6 +86,12 @@ pub fn reloadConfig(server: *Server) void {
         return;
     };
     applyLoadedConfig(server, new_cfg);
+    var heads = server.heads.iterator(.forward);
+    while (heads.next()) |head| {
+        if (head.split_override == null) continue;
+        head.split_override = null;
+        head.rebuildSplit();
+    }
 }
 
 /// Transfer ownership of a fully loaded configuration, including theme overlays.

@@ -49,3 +49,10 @@ fn coversOutput(top: *Toplevel, output: *Output) bool {
 fn near(value: f64, edge: i32) bool {
     return @abs(value - @as(f64, @floatFromInt(edge))) < 1.0;
 }
+
+/// The game window on any monitor of a display.
+pub fn onHead(head: *@import("../Head.zig")) ?*Toplevel {
+    var outputs = head.outputs.iterator(.forward);
+    while (outputs.next()) |output| if (window(output)) |top| return top;
+    return null;
+}

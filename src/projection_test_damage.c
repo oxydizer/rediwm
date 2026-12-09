@@ -63,18 +63,18 @@ static void test_clip_output(struct rediwm_scene_outputs *scene, struct rediwm_s
   assert(!layout_damaged(out, 360, 240));
   clear_damage(out);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0); // Nothing changed.
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
   spec.border_color[0] = .3f;
   assert(rediwm_projection_set_tree_clip(&frame->node, &spec));
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
   assert(layout_damaged(out, 301, 201) && layout_damaged(out, 419, 279) && layout_damaged(out, 300, 240));
   assert(!layout_damaged(out, 360, 240) && !layout_damaged(out, 100, 100));
-  assert(pixman_region32_not_empty(&out->pending_commit_damage));
+  assert(pixman_region32_not_empty(&out->target->pending_commit_damage));
   clear_damage(out);
   // Setting the same shape again damages nothing.
   assert(rediwm_projection_set_tree_clip(&frame->node, &spec));
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
   // The shape going away damages the rim, not the interior.
   assert(rediwm_projection_set_tree_clip(&frame->node, NULL));
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
@@ -97,11 +97,11 @@ static void test_clip_output(struct rediwm_scene_outputs *scene, struct rediwm_s
   clear_damage(out);
   assert(rediwm_projection_set_tree_clip(&frame->node, &spec));
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
   spec.border_color[1] = .7f;
   assert(rediwm_projection_set_tree_clip(&frame->node, &spec));
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
 
   rediwm_projection_destroy(p);
   rig_destroy(&rig);
@@ -139,7 +139,7 @@ static void test_shadow_output(struct rediwm_scene_outputs *scene, struct rediwm
   assert(!layout_damaged(out, 80, 140) && !layout_damaged(out, 160, 90));
   clear_damage(out);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0); // Nothing changed.
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
   // A moved window damages where its shadow was and where it is.
   rediwm_node_set_position(&frame->node, 140, 100);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);

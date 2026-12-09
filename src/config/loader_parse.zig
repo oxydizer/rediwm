@@ -38,6 +38,7 @@ const OutputConfig = loader.OutputConfig;
 const NotificationRule = loader.NotificationRule;
 const Config = loader.Config;
 const input_device = @import("input_device.zig");
+const loader_screens = @import("loader_screens.zig");
 
 const ParseState = struct {
     seen_canvas_grid: bool = false,
@@ -61,6 +62,7 @@ const ParseState = struct {
     have_current_sandbox_allow: bool = false,
     section: Section = .none,
     pointer_records: input_device.Parser = .{},
+    screen_records: loader_screens.Parser = .{},
     target_flags: [anim.Target.count]anim_cfg.TargetFlags = @splat(.{}),
 
     fn apply(state: *ParseState, cfg: *Config, path: []const u8, line_no: usize, key: []const u8, value: []const u8, raw_key: []const u8) !void {
@@ -139,6 +141,11 @@ const ParseState = struct {
                     return error.InvalidConfig;
                 }
             },
+            .screens => state.screen_records.apply(cfg.arena.allocator(), key, value) catch |err| {
+                if (err == error.OutOfMemory) return err;
+                fail(path, line_no, "invalid screens field '{s}': {s}", .{ key, @errorName(err) });
+                return error.InvalidConfig;
+            },
             .window_rules => {
                 state.have_current_rule = true;
                 window_rules.applyRuleKey(&state.current_rule, cfg.arena.allocator(), key, value) catch |err| {
@@ -171,6 +178,10 @@ const ParseState = struct {
             .ipc => applyIpcKey(&cfg.ipc, cfg.arena.allocator(), key, value) catch |err| {
                 fail(path, line_no, "invalid ipc field '{s}': {s}", .{ key, @errorName(err) });
                 return error.InvalidConfig;
+            },
+            .capture => {
+                if (!std.mem.eql(u8, key, "capture_socket")) return error.InvalidConfig;
+                if (std.mem.eql(u8, value, "true")) cfg.capture_socket = true else if (std.mem.eql(u8, value, "false")) cfg.capture_socket = false else return error.InvalidConfig;
             },
             .night_light => applyNightLightKey(&cfg.night_light, cfg.arena.allocator(), key, value) catch |err| {
                 fail(path, line_no, "invalid night_light field '{s}': {s}", .{ key, @errorName(err) });
@@ -251,14 +262,22 @@ const ParseState = struct {
         }
     }
 
+    fn flush(state: *ParseState, cfg: *Config, path: []const u8, line_no: usize) !void {
+        if (state.section == .input_device) try flushInputDevices(&state.pointer_records, cfg, path, line_no);
+        if (state.section == .screens) state.screen_records.flush(cfg.arena.allocator()) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            fail(path, line_no, "invalid screens record: {s}", .{@errorName(err)});
+            return error.InvalidConfig;
+        };
+        try flushArrayTables(cfg, path, line_no, state.section, &state.outputs_list, &state.current_output, &state.have_current_output, &state.rule_list, &state.current_rule, &state.have_current_rule, &state.notif_rule_list, &state.current_notif_rule, &state.have_current_notif_rule, &state.sandbox_allow_list, &state.current_sandbox_allow, &state.have_current_sandbox_allow);
+    }
+
     fn finish(state: *ParseState, cfg: *Config, allocator: Allocator, path: []const u8, line_no: usize) !void {
         // Legacy frame geometry is a fallback; theme numbers take precedence,
         // including a REDIWM_THEME overlay applied after this parse.
         if (!state.seen_frame_radius) cfg.theme.radius_lg = @floatFromInt(cfg.compositor.border_radius);
-        if (state.section == .input_device) try flushInputDevices(&state.pointer_records, cfg, path, line_no);
+        try state.flush(cfg, path, line_no);
         cfg.input_devices = state.pointer_records.records.items;
-
-        try flushArrayTables(cfg, path, line_no, state.section, &state.outputs_list, &state.current_output, &state.have_current_output, &state.rule_list, &state.current_rule, &state.have_current_rule, &state.notif_rule_list, &state.current_notif_rule, &state.have_current_notif_rule, &state.sandbox_allow_list, &state.current_sandbox_allow, &state.have_current_sandbox_allow);
 
         if (cfg.idle.blank_after_seconds > 0 and cfg.idle.suspend_after_seconds > 0 and cfg.idle.suspend_after_seconds <= cfg.idle.blank_after_seconds) {
             fail(path, line_no, "suspend_after_seconds must be greater than blank_after_seconds", .{});
@@ -310,6 +329,7 @@ const ParseState = struct {
         try applyWorkspaceKeybinds(cfg, state.workspace_binds);
         cfg.autostart = state.autostart_list.items;
         cfg.outputs = state.outputs_list.items;
+        cfg.screen_layouts = try state.screen_records.finish(cfg.arena.allocator(), cfg.outputs, path, line_no);
         var have_primary = false;
         for (cfg.outputs) |output| {
             if (!output.primary) continue;
@@ -351,8 +371,7 @@ pub fn parse(allocator: Allocator, bytes: []const u8, path: []const u8) !Config 
         if (line.len == 0) continue;
 
         if (line[0] == '[') {
-            if (state.section == .input_device) try flushInputDevices(&state.pointer_records, &cfg, path, line_no);
-            try flushArrayTables(&cfg, path, line_no, state.section, &state.outputs_list, &state.current_output, &state.have_current_output, &state.rule_list, &state.current_rule, &state.have_current_rule, &state.notif_rule_list, &state.current_notif_rule, &state.have_current_notif_rule, &state.sandbox_allow_list, &state.current_sandbox_allow, &state.have_current_sandbox_allow);
+            try state.flush(&cfg, path, line_no);
             state.section = parseSection(line) catch |err| {
                 if (err == error.UnknownAnimationTarget) {
                     const close = std.mem.indexOfScalar(u8, line, ']') orelse line.len;
@@ -410,6 +429,7 @@ pub const Section = union(enum) {
     region,
     autostart,
     outputs,
+    screens,
     keybinds,
     workspace_keybinds,
     shortcut_commands,
@@ -427,6 +447,7 @@ pub const Section = union(enum) {
     notification_rules,
     desktop,
     ipc,
+    capture,
     animations,
     animation_target: anim.Target,
     effect_binding: @import("effects.zig").Target,
@@ -454,6 +475,10 @@ pub fn flushArrayTables(
     if (section == .outputs and have_current_output.*) {
         if ((current_output.width == null) != (current_output.height == null) or
             (current_output.refresh_mhz != null and current_output.width == null)) return error.InvalidConfig;
+        _ = @import("output_split.zig").parse(current_output.split) catch |err| {
+            fail(path, line_no, "outputs split \"{s}\" is invalid ({s}): use percentages per row, like \"60:40\" or \"50:50/50:50\", at most {d} monitors", .{ current_output.split, @errorName(err), @import("output_split.zig").max_monitors });
+            return error.InvalidConfig;
+        };
         outputs_list.append(cfg.arena.allocator(), current_output.*) catch return error.OutOfMemory;
         current_output.* = .{};
         have_current_output.* = false;
@@ -485,7 +510,7 @@ pub fn flushArrayTables(
 
 pub fn parseSection(line: []const u8) !Section {
     if (std.mem.startsWith(u8, line, "[[")) {
-        inline for (.{ .autostart, .outputs, .window_rules, .notification_rules, .sandbox_allow, .input_device }) |tag| {
+        inline for (.{ .autostart, .outputs, .screens, .window_rules, .notification_rules, .sandbox_allow, .input_device }) |tag| {
             if (std.mem.eql(u8, line, "[[" ++ @tagName(tag) ++ "]]")) return tag;
         }
         return error.InvalidConfig;
@@ -498,7 +523,7 @@ pub fn parseSection(line: []const u8) !Section {
     if (std.mem.eql(u8, name, "power.on_battery")) return .power_battery;
     if (std.mem.eql(u8, name, "power.plugged_in")) return .power_plugged;
     // Array tables and internal tags are deliberately not accepted here.
-    inline for (.{ .theme, .taskbar_theme, .input, .input_method, .compositor, .region, .keybinds, .shortcut_commands, .shortcut_slots, .polkit, .idle, .power, .night_light, .notifications, .desktop, .ipc, .animations }) |tag| {
+    inline for (.{ .theme, .taskbar_theme, .input, .input_method, .compositor, .region, .keybinds, .shortcut_commands, .shortcut_slots, .polkit, .idle, .power, .night_light, .notifications, .desktop, .ipc, .capture, .animations }) |tag| {
         if (std.mem.eql(u8, name, @tagName(tag))) return tag;
     }
     if (std.mem.eql(u8, name, "effects.window_move")) return .{ .effect_binding = .window_move };

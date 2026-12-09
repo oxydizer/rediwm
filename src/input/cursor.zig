@@ -67,12 +67,12 @@ pub fn applyCursorThemeImpl(input: *Input, theme: []const u8, size: u32, force: 
 
 /// Load the configured theme at every output scale.
 pub fn refreshOutputScales(input: *Input) void {
-    var iterator = input.server.outputs.iterator(.forward);
-    while (iterator.next()) |out| {
-        input.cursor_mgr.load(out.wlr_output.scale) catch |err| {
-            log.warn("cursor theme at scale {d}: {}", .{ out.wlr_output.scale, err });
-        };
-    }
+    var it = input.server.outputs.iterator(.forward);
+    while (it.next()) |out| loadOutputScale(input, out.wlr_output.scale);
+}
+
+pub fn loadOutputScale(input: *Input, scale: f32) void {
+    input.cursor_mgr.load(scale) catch |err| log.warn("cursor theme at scale {d}: {}", .{ scale, err });
 }
 
 pub fn setDefaultCursor(input: *Input) void {

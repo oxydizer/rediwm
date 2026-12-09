@@ -10,7 +10,7 @@
 //!   screen. A new client may take over that abandoned lock; a built-in lock
 //!   (hotkey, idle) is never handed to a client.
 //! * `locked` is sent once every available output has committed a frame with
-//!   the lock covering it (`Output.lock_commit_pending`).
+//!   the lock covering it (`Head.lock_commit_pending`).
 const std = @import("std");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
@@ -63,8 +63,8 @@ pub const Manager = struct {
             // The session is locked now; the client just gets no say in it.
             return wlr_lock.destroy();
         };
-        var iterator = server.outputs.iterator(.forward);
-        while (iterator.next()) |out| out.lock_commit_pending = out.isAvailable();
+        var it = server.outputs.iterator(.forward);
+        while (it.next()) |out| out.head.lock_commit_pending = out.isAvailable();
         lock.client.?.checkLocked();
     }
 };
@@ -122,9 +122,9 @@ pub const ClientLock = struct {
 
     /// Sends `locked` once no available output still shows unlocked content.
     pub fn checkLocked(self: *ClientLock) void {
-        var iterator = self.lock.server.outputs.iterator(.forward);
-        while (iterator.next()) |out| {
-            if (out.lock_commit_pending and out.isAvailable()) return;
+        var it = self.lock.server.outputs.iterator(.forward);
+        while (it.next()) |out| {
+            if (out.head.lock_commit_pending and out.isAvailable()) return;
         }
         self.sendLocked();
     }

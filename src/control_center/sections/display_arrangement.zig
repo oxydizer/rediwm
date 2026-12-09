@@ -7,11 +7,14 @@ const wlr = @import("wlroots");
 const layout = @import("ui").layout;
 const panel = @import("../panel.zig");
 const Output = @import("../../Output.zig");
+const Head = @import("../../Head.zig");
+const split = @import("config").output_split;
+const controls = @import("../../head/split_controls.zig");
+const auto_place = @import("../../output/auto_place.zig");
 const display = @import("display.zig");
 const Section = display.Section;
 const labelWidget = display.labelWidget;
 const valueWidget = display.valueWidget;
-const transformFromWl = display.transformFromWl;
 
 pub fn buildArrangement(out: *Section, selected_name: []const u8) void {
     out.has_arrangement = false;
@@ -20,29 +23,31 @@ pub fn buildArrangement(out: *Section, selected_name: []const u8) void {
     const server = out.cc.server;
     const allocator = out.arena.allocator();
     var count: usize = 0;
-    var iterator = server.outputs.iterator(.forward);
-    while (iterator.next()) |output| {
-        if (arrangeable(output) != null) count += 1;
+    var it = server.heads.iterator(.forward);
+    var has_split = false;
+    while (it.next()) |head| {
+        if (arrangeable(head) == null) continue;
+        count += 1;
+        has_split = has_split or head.isSplit();
     }
-    if (count < 2) return;
+    if (count == 0 or (count == 1 and !has_split)) return;
     out.arrangement_names = allocator.alloc([]const u8, count) catch return;
     out.arrangement_items = allocator.alloc(layout.ArrangementItem, count) catch return;
     out.arrangement_origins = allocator.alloc(layout.ArrangementItem, count) catch return;
     const primary = server.effectivePrimaryOutput();
     var selected_is_main = false;
     var index: usize = 0;
-    iterator = server.outputs.iterator(.forward);
-    while (iterator.next()) |output| {
-        const box = arrangeable(output) orelse continue;
-        const name = allocator.dupe(u8, std.mem.span(output.wlr_output.name)) catch return;
+    it = server.heads.iterator(.forward);
+    while (it.next()) |head| {
+        const box = arrangeable(head) orelse continue;
+        const name = allocator.dupe(u8, std.mem.span(head.wlr_output.name)) catch return;
         out.arrangement_names[index] = name;
         // The mode as the screen stands: a portrait screen reads tall.
-        const rotated = switch (transformFromWl(output.wlr_output.transform)) {
-            .@"90", .@"270", .flipped_90, .flipped_270 => true,
-            else => false,
-        };
-        const mode_w = if (rotated) output.wlr_output.height else output.wlr_output.width;
-        const mode_h = if (rotated) output.wlr_output.width else output.wlr_output.height;
+        var mode_w: i32 = 0;
+        var mode_h: i32 = 0;
+        head.wlr_output.transformedResolution(&mode_w, &mode_h);
+        const selected = std.mem.eql(u8, name, selected_name);
+        const is_main = if (primary) |output| output.head == head else false;
         out.arrangement_items[index] = .{
             .x = box.x,
             .y = box.y,
@@ -50,11 +55,13 @@ pub fn buildArrangement(out: *Section, selected_name: []const u8) void {
             .height = box.height,
             .label = name,
             .detail = std.fmt.allocPrint(allocator, "{d} × {d}", .{ mode_w, mode_h }) catch "",
-            .primary = output == primary,
+            .primary = is_main,
+            .partitions = partitions(allocator, head, mode_w) catch &.{},
+            .edit_partitions = selected and !head.split.custom,
         };
-        if (std.mem.eql(u8, name, selected_name)) {
+        if (selected) {
             out.arrangement_selected = index;
-            selected_is_main = output == primary;
+            selected_is_main = is_main;
         }
         index += 1;
     }
@@ -72,7 +79,12 @@ pub fn buildArrangement(out: *Section, selected_name: []const u8) void {
     }
     const canvas_height: f32 = if (3 * (max_y - min_y) > 2 * (max_x - min_x)) 280 else 220;
 
-    var hint = valueWidget(i18n.tr("Drag displays to match your desk. Click one to edit it."));
+    var hint = valueWidget(if (count > 1)
+        i18n.tr("Drag displays to match your desk. Click one to edit it.")
+    else if (out.arrangement_items[0].edit_partitions)
+        i18n.tr("Drag a divider to resize the virtual monitors.")
+    else
+        i18n.tr("Edit custom rectangles in the configuration file."));
     hint.kind.text.font_size = 12;
     hint.width = .{ .flex = 1 };
     out.main_text_children = .{
@@ -95,13 +107,38 @@ pub fn buildArrangement(out: *Section, selected_name: []const u8) void {
     out.has_arrangement = true;
 }
 
-/// An output's layout box while it is on and placed.
-fn arrangeable(output: *Output) ?wlr.Box {
+fn arrangeable(head: *Head) ?wlr.Box {
+    const output = head.outputs.first() orelse return null;
     if (!output.isAvailable()) return null;
     var box: wlr.Box = undefined;
     output.server.output_layout.getBox(output.wlr_output, &box);
     if (box.width <= 0 or box.height <= 0) return null;
+    const offset = auto_place.offsetOf(output);
+    box.x -= offset[0];
+    box.y -= offset[1];
+    if (head.split_width) |width| {
+        box.width = width;
+        var views = head.outputs.iterator(.forward);
+        while (views.next()) |view| box.height = @max(box.height, view.cached_box.y + view.cached_box.height - box.y);
+    }
     return box;
+}
+
+fn partitions(a: std.mem.Allocator, head: *Head, width: i32) ![]layout.ArrangementPartition {
+    if (!head.isSplit()) return &.{};
+    const result = try a.alloc(layout.ArrangementPartition, head.split.count);
+    for (head.split.slice(), result, 0..) |rect, *part, i| {
+        const scale = head.split.scales[i] orelse head.wlr_output.scale;
+        part.* = .{
+            .left = @floatCast(rect.x),
+            .top = @floatCast(rect.y),
+            .right = @floatCast(rect.x + rect.width),
+            .bottom = @floatCast(rect.y + rect.height),
+            .min_width = split.min_width * scale / @as(f32, @floatFromInt(@max(1, width))),
+            .label = try std.fmt.allocPrint(a, "{d}", .{i + 1}),
+        };
+    }
+    return result;
 }
 
 fn onMakeMain(owner: ?*anyopaque, _: usize) void {
@@ -133,9 +170,30 @@ pub fn pendingArrangement(out: *Section) ?[]Output.Placement {
     const server = out.cc.server;
     const placements = out.arena.allocator().alloc(Output.Placement, data.items.len) catch return null;
     for (data.items, out.arrangement_names, placements) |item, name, *placement| {
-        placement.* = .{ .output = server.findOutputByName(name) orelse return null, .x = item.x - min_x, .y = item.y - min_y };
+        const head = controls.find(server, name) orelse return null;
+        const output = head.outputs.first() orelse return null;
+        const offset = auto_place.offsetOf(output);
+        placement.* = .{ .output = output, .x = item.x - min_x + offset[0], .y = item.y - min_y + offset[1] };
     }
     return placements;
+}
+
+pub fn pendingDivider(out: *Section) ?split.Patch {
+    const data = arrangementData(out) orelse return null;
+    if (data.drag != null) return null;
+    const index = data.changed_partitions orelse return null;
+    data.changed_partitions = null;
+    const name = out.arrangement_names[index];
+    const head = controls.find(out.cc.server, name) orelse return null;
+    var value = head.split;
+    if (value.custom or value.count != data.items[index].partitions.len) return null;
+    for (data.items[index].partitions, 0..) |part, i| {
+        value.rects[i].x = @round(@as(f64, part.left) * 1e6) / 1e6;
+        value.rects[i].width = @round(@as(f64, part.right) * 1e6) / 1e6 - value.rects[i].x;
+    }
+    var text: std.Io.Writer.Allocating = .init(out.arena.allocator());
+    split.writePercentages(&value, &text.writer) catch return null;
+    return .{ .output = name, .split = text.toOwnedSlice() catch return null, .save = true };
 }
 
 /// The output name of a display picked in the arrangement.

@@ -358,7 +358,7 @@ pub fn present(cc: *ControlCenter) void {
 }
 
 /// Frames come from `wlr_output`, or from any output while it is off
-/// (see Output.handleFrame).
+/// (see Head.handleFrame).
 pub fn scheduleFrame(cc: *ControlCenter) void {
     if (cc.wlr_output.enabled) cc.wlr_output.scheduleFrame() else cc.server.scheduleFrames();
 }

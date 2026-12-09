@@ -83,6 +83,10 @@ pub fn deinit(server: *Server) void {
         services.stopOwnedHelpers(1000);
     }
     server.wl_server.destroyClients();
+    if (server.capture_socket) |socket| {
+        socket.deinit();
+        server.capture_socket = null;
+    }
     if (server.commit_timing) |timing| {
         server.commit_timing = null;
         timing.destroy();
@@ -226,6 +230,8 @@ fn destroyRenderer(server: *Server) void {
     server.input.new_input.link.remove();
     server.input.new_input.link.init();
     server.backend.destroy();
+    // Every Head destroyed its proxies with it.
+    if (server.virtual_backend) |backend| backend.destroy();
     server.input.deinit();
     server.world.deinit();
     @import("../taskbar/preview.zig").closeAll(server);

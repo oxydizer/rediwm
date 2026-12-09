@@ -44,9 +44,10 @@ static bool render_card(struct rediwm_output_renderer *r, struct rediwm_scene_ou
     const int w = (int)fmax(1, round(c->capture.width * v->scale));
     const int h = (int)fmax(1, round(c->capture.height * v->scale));
     if (!rediwm_scene_pass_begin_card(pass, w, h)) return false;
-    struct output_view source = {.logical = c->capture, .scale = v->scale};
+    struct output_view source = {.area = c->capture, .scale = v->scale};
     source.width = source.trans_width = w;
     source.height = source.trans_height = h;
+    source.clip = (struct wlr_box){0, 0, w, h};
     pixman_region32_t full;
     pixman_region32_init_rect(&full, 0, 0, w, h);
     struct entry *entries = r->entries.data;

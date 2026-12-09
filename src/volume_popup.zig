@@ -43,7 +43,7 @@ const Placement = struct {
 
     fn get(output: *Output, expanded: bool) ?Placement {
         const bar = output.taskbar orelse return null;
-        if (bar.fullscreen_hidden or bar.parked or output.idle_blanked or output.user_disabled) return null;
+        if (bar.fullscreen_hidden or bar.parked or output.head.idle_blanked or output.head.user_disabled) return null;
         const anchor = bar.itemBox(.volume) orelse return null;
         const side = bar.position.vertical();
         const bounds = if (side) output.taskbarPopupBounds() else output.cached_box;

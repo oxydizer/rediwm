@@ -27,6 +27,7 @@ const paint_audio = Taskbar.paint_audio;
 const TrayKind = Taskbar.TrayKind;
 const ChipMemo = Taskbar.ChipMemo;
 const ChipRasterKey = Taskbar.ChipRasterKey;
+
 const battery_width = Taskbar.battery_width;
 const Color = Taskbar.Color;
 const BarBuffer = Taskbar.BarBuffer;
@@ -181,7 +182,7 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
     }
     if (part == .tray) {
         const i = part.tray;
-        const kind: TrayKind = @enumFromInt(i);
+        const kind: TrayKind = @fromBackingInt(@intCast(i));
         const alert = switch (kind) {
             .volume => bar.audio_muted,
             .wifi, .wired => bar.network_offline,
@@ -209,9 +210,9 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
                 .wired => .ethernet,
                 .volume => @import("ui").layout.volumeIcon(bar.audio_volume, bar.audio_muted),
                 .power => .power,
-                .desktop_mode => switch (bar.server.world.workspaces.mode) {
+                .desktop_mode => switch (bar.displayMode()) {
                     .classic => .display,
-                    .canvas => .desktop_canvas,
+                    .canvas, .floating => .desktop_canvas,
                     .tiling => .desktop_tiles,
                     .scrolling => .desktop_scroll,
                 },

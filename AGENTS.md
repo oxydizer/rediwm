@@ -108,7 +108,7 @@ rendering or retained panel painting. Easy to break from outside:
   `Projection.damageBuffer` or `presentOwned`. Cache keys include visual state,
   text, geometry and the Cairo transform. A scene change the node setters
   cannot see calls `Node.touch`.
-* **Commit only through `Output.commitFrameState`**, and build output state
+* **Commit only through `Head.commitFrameState`**, and build output state
   through `Server.buildOutputState`, capture included.
 * Restore GL state you changed, especially `GL_ARRAY_BUFFER`, before wlroots
   draws, and never unbind the renderer's EGL context.
@@ -177,7 +177,7 @@ break from outside:
   locked. Screencopy policy is `guardScreencopy`; foreign-toplevel sync sits
   beside every `onWindowChanged`/`onWindowMoved`; output management goes
   through `Output.applyAndPersist`; only a client `on` clears
-  `Output.power_off`.
+  `Head.power_off`.
 
 ## Shared UI
 

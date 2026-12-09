@@ -342,6 +342,15 @@ except Exception as exc:
             cmd_allowed = [*bwrap_base, "--ro-bind", str(allowed_info), "/.flatpak-info", "python3", "-c", script, str(ROOT / "tests"), str(tmp)]
             r2 = subprocess.run(cmd_allowed, env=session.env, capture_output=True, text=True)
             assert "SUCCESS" in r2.stdout, f"allowed client failed: {r2.stdout} {r2.stderr}"
+            if shutil.which("wayland-info"):
+                with IPCClient(tmp) as ipc:
+                    capture_display = ipc.query("output_heads")[0]["capture_display"]
+                result = subprocess.run([*bwrap_base, "--ro-bind", str(allowed_info), "/.flatpak-info", "wayland-info"],
+                                        env={**session.env, "WAYLAND_DISPLAY": capture_display},
+                                        capture_output=True, text=True, timeout=8)
+                assert "interface:" not in result.stdout, (result.stdout, result.stderr)
+                wait_for(lambda: "capture connection refused" in Path(session.log.name).read_text(),
+                         "the capture listener rejected the sandboxed peer")
 
             # 3. Allowed app without automation allowance -> fails on automation commands
             auto_script = """

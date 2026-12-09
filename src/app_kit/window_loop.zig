@@ -14,7 +14,7 @@ pub fn run(comptime App: type, comptime Client: type, app: *App, init: std.proce
     var watch = try @import("settings_watch.zig").Watch.init(init.io, init.minimal.environ);
     defer watch.deinit();
     defer ui.compose.flushTable();
-    const display = try wl.Display.connect(null);
+    const display = try wl.Display.connect(if (options.display_name) |name| name.ptr else null);
     defer display.disconnect();
     const locale = ui.compose.localeFromEnviron(init.minimal.environ);
     var windows: std.ArrayList(*Client) = .empty;

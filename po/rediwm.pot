@@ -99,6 +99,10 @@ msgstr ""
 msgid "2 seconds"
 msgstr ""
 
+#: src/control_center/sections/display_split.zig
+msgid "2 × 2"
+msgstr ""
+
 #: src/control_center/welcome.zig
 msgid "200%"
 msgstr ""
@@ -149,6 +153,10 @@ msgstr ""
 
 #: src/control_center/sections/network_editor.zig
 msgid "64"
+msgstr ""
+
+#: src/control_center/sections/display_split.zig
+msgid "67:33"
 msgstr ""
 
 #: src/control_center/sections/network_proxy.zig
@@ -381,6 +389,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall_rules.zig
 msgid "Address or network"
+msgstr ""
+
+#: src/control_center/sections/display_split.zig
+msgid "Adjusted"
 msgstr ""
 
 #: src/control_center/sidebar.zig
@@ -2928,6 +2940,10 @@ msgstr ""
 msgid "Default terminal"
 msgstr ""
 
+#: src/control_center/sections/display_split.zig
+msgid "Default workspace layout"
+msgstr ""
+
 #: src/control_center/sections/services.zig
 msgid "Deferred"
 msgstr ""
@@ -3002,6 +3018,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Desktop Switching"
+msgstr ""
+
+#: src/control_center/sections/display_split.zig
+msgid "Desktop default"
 msgstr ""
 
 #: src/control_center/sections/display_arrangement.zig
@@ -3252,6 +3272,10 @@ msgstr ""
 msgid "Draft"
 msgstr ""
 
+#: src/control_center/sections/display_arrangement.zig
+msgid "Drag a divider to resize the virtual monitors."
+msgstr ""
+
 #: src/images/app_edit.zig
 msgid "Drag a larger crop selection."
 msgstr ""
@@ -3278,6 +3302,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Drag scale"
+msgstr ""
+
+#: src/control_center/sections/display_split.zig
+msgid "Drag the dividers in the arrangement to adjust the split."
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
@@ -3350,6 +3378,10 @@ msgstr ""
 
 #: src/control_center/sections/keys_details.zig
 msgid "Edit comment…"
+msgstr ""
+
+#: src/control_center/sections/display_arrangement.zig
+msgid "Edit custom rectangles in the configuration file."
 msgstr ""
 
 #: src/control_center/sections/keys_details.zig
@@ -4302,6 +4334,10 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Half"
+msgstr ""
+
+#: src/control_center/sections/display_split.zig
+msgid "Halves"
 msgstr ""
 
 #: src/control_center/sidebar.zig
@@ -8444,6 +8480,10 @@ msgstr ""
 msgid "Speed"
 msgstr ""
 
+#: src/control_center/sections/display_split.zig
+msgid "Split"
+msgstr ""
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "Spotify local discovery"
 msgstr ""
@@ -9264,6 +9304,10 @@ msgstr ""
 msgid "Themes & colours"
 msgstr ""
 
+#: src/control_center/sections/display_split.zig
+msgid "Thirds"
+msgstr ""
+
 #: src/printing/cups.zig
 msgid "This CUPS server does not support the requested operation."
 msgstr ""
@@ -9920,6 +9964,14 @@ msgstr ""
 msgid "View its connection, battery and device settings."
 msgstr ""
 
+#: src/control_center/sections/display_split.zig
+msgid "Virtual monitor"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Virtual monitors"
+msgstr ""
+
 #: src/files/app_places.zig
 msgid "Volume"
 msgstr ""
@@ -10059,6 +10111,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "While dragging a file out of it"
+msgstr ""
+
+#: src/capture/socket.zig
+msgid "Whole display"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -10999,6 +11055,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "speakers headphones sound default"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "split screen layout taskbar dock"
 msgstr ""
 
 #: src/control_center/search_index.zig

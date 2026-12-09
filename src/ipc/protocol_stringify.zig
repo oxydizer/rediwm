@@ -84,6 +84,7 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
             try stringifyOutputs(outs, writer);
             try writer.writeByte('}');
         },
+        .output_heads => |heads| try writer.print("{{\"OutputHeads\":{f}}}", .{std.json.fmt(heads, .{})}),
         .focused_window => |focused_window| {
             try writer.writeAll("{\"FocusedWindow\":");
             if (focused_window) |win| {

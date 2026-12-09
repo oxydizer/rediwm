@@ -79,11 +79,23 @@ pub fn isGlobalVisible(
     client: *const wl.Client,
     global: *const wl.Global,
 ) bool {
-    if (server.xwayland) |xwayland| {
-        if (xwayland.globalVisible(client, global)) |decided| return decided;
+    const name = std.mem.span(global.getInterface().name);
+    if (server.capture_socket) |socket| {
+        if (socket.ownsClient(client)) return socket.allowsGlobal(global, name);
+        if (global == socket.xdg.global) return false;
+        if (std.mem.eql(u8, name, "wl_output")) {
+            // Compare the global's backing output: wlr_output.global is not
+            // set yet when Wayland first asks the filter about a new global.
+            var heads = @constCast(&server.heads).iterator(.forward);
+            while (heads.next()) |head| {
+                if (head.capture_only and global.getUserData() == @as(*anyopaque, @ptrCast(head.wlr_output))) return false;
+            }
+        }
+    }
+    if (server.xwayland) |xw| {
+        if (xw.globalVisible(client, global)) |v| return v;
     }
     if (sandboxed(server, client)) {
-        const name = std.mem.span(global.getInterface().name);
         if (privileged(name)) |priv| {
             const group = priv.group orelse return false;
             const allowed = clientAllowedGroups(server, client);

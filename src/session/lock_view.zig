@@ -186,7 +186,7 @@ pub const View = struct {
         if (cached.width <= 0 or cached.height <= 0) return false;
         // Drop stale pixels before a failed resize allocation.
         self.content_ready = false;
-        out.greeter_presented = false;
+        out.head.greeter_presented = false;
         self.ui_node.setBuffer(null);
         if (lock.greeter_wallpaper) |image| {
             self.wallpaper.setBuffer(&image.base);

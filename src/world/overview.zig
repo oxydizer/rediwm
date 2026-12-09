@@ -70,7 +70,7 @@ pub fn toggle(self: *Self, world: *World) void {
         input.cursor_mode != .passthrough or input.active_buttons != 0 or input.seat.drag != null or
         input.seat.pointerHasGrab() or input.gesture != .none or input.desktop_grab or input.dock_drag.active()) return;
     const output = server.getDefaultOutput() orelse return;
-    if (!output.isLogicallyEnabled() or output.idle_blanked) return;
+    if (!output.isLogicallyEnabled() or output.head.idle_blanked) return;
     // Workspaces have no canvas to spread; a scrolling one shows its strip.
     const strip: u8 = if (world.workspaces.active) output.workspace_id else 0;
     if (world.workspaces.active and (strip == 0 or !@import("../scroll_tiling.zig").scrolling(server, strip))) return;
@@ -234,7 +234,7 @@ fn clear(self: *Self) void {
 /// Update captions and selection after the live window geometry has settled.
 pub fn update(self: *Self, world: *World, now: i64) bool {
     if (!self.active()) return false;
-    if (!self.output.?.isLogicallyEnabled() or self.output.?.idle_blanked) {
+    if (!self.output.?.isLogicallyEnabled() or self.output.?.head.idle_blanked) {
         self.cancel(world);
         return false;
     }

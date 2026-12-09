@@ -7,7 +7,7 @@ const c = std.c;
 const sys = @import("login_sys.zig");
 
 pub const owner_key = "REDIWM_ACTIVATION_OWNER";
-pub const allowlist = [_][]const u8{ "WAYLAND_DISPLAY", "DISPLAY", "REDIWM_SOCKET", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "PATH", "QT_QPA_PLATFORMTHEME", "QT_QPA_PLATFORMTHEME_QT6", "QT_STYLE_OVERRIDE", "QT_PLUGIN_PATH", owner_key };
+pub const allowlist = [_][]const u8{ "WAYLAND_DISPLAY", "DISPLAY", "REDIWM_SOCKET", "REDIWM_CAPTURE_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "PATH", "QT_QPA_PLATFORMTHEME", "QT_QPA_PLATFORMTHEME_QT6", "QT_STYLE_OVERRIDE", "QT_PLUGIN_PATH", owner_key };
 
 pub const Env = std.StringArrayHashMapUnmanaged([]const u8);
 pub const Pair = struct { key: []const u8, value: []const u8 };

@@ -14,8 +14,8 @@ const panel = @import("../panel.zig");
 const setting_save = @import("config").setting_save;
 const output_transform = @import("config").output_transform;
 const Output = @import("../../Output.zig");
-const vrr = @import("../../output/vrr.zig");
-const hdr = @import("../../output/hdr.zig");
+const vrr = @import("../../head/vrr.zig");
+const hdr = @import("../../head/hdr.zig");
 const scroll_tiling = @import("../../scroll_tiling.zig");
 const ScrollDirection = @import("config").output_config.ScrollDirection;
 const display_arrangement = @import("display_arrangement.zig");
@@ -23,6 +23,7 @@ const buildArrangement = display_arrangement.buildArrangement;
 pub const pendingArrangement = display_arrangement.pendingArrangement;
 pub const pendingArrangementSelection = display_arrangement.pendingArrangementSelection;
 pub const pendingMakeMain = display_arrangement.pendingMakeMain;
+pub const pendingDivider = display_arrangement.pendingDivider;
 
 /// Row slots; every access goes through these so inserting a row cannot leave
 /// a stale index reading a `.select` widget as `.text` (a live-session panic).
@@ -141,6 +142,7 @@ pub const Section = struct {
     main_row_count: usize = 0,
     /// "Make main display" was clicked; applied after dispatch.
     make_main: bool = false,
+    split_editor: @import("display_split.zig").Editor = .{},
 };
 
 pub fn transformFromWl(transform: anytype) output_transform.Transform {
@@ -158,7 +160,7 @@ pub fn transformFromWl(transform: anytype) output_transform.Transform {
 }
 
 fn transformIndex(transform: output_transform.Transform) usize {
-    return @intFromEnum(transform);
+    return @backingInt(transform);
 }
 
 pub const labelWidget = panel.settingLabel;
@@ -174,11 +176,13 @@ fn setRow(out: *Section, index: usize, label: []const u8, comptime fmt: []const 
     out.row_storage[index] = rowWidget(&out.row_children[index]);
 }
 
-const rowWidget = panel.settingRow;
+pub const rowWidget = panel.settingRow;
 
-pub fn build(out: *Section, cc: *panel.ControlCenter, wlr_output: *wlr.Output) void {
+pub fn build(out: *Section, cc: *panel.ControlCenter, selected: *wlr.Output) void {
     out.cc = cc;
     _ = out.arena.reset(.free_all);
+    const selected_output = Output.fromWlr(selected);
+    const wlr_output = if (selected_output) |output| output.head.wlr_output else selected;
     out.resolutions = &.{};
     out.rates = &.{};
     out.initial_resolution = null;
@@ -217,7 +221,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter, wlr_output: *wlr.Output) v
         out.rates = &.{};
     };
     buildTransforms(out, current_transform);
-    const vrr_output = Output.fromWlr(wlr_output);
+    const vrr_output = selected_output;
     if (vrr_output) |output| buildAdaptiveSync(out, output);
     var shown: usize = 0;
     for (out.row_storage, 0..) |row, index| {
@@ -232,7 +236,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter, wlr_output: *wlr.Output) v
     }
     out.shown_row_count = shown;
     buildHdr(out, vrr_output);
-    const vrr_note = if (vrr_output) |output| output.vrr.needs_modeset and vrr.mode(output) == .auto else false;
+    const vrr_note = if (vrr_output) |output| output.head.vrr.needs_modeset and vrr.mode(output.head) == .auto else false;
     out.top_children = .{
         panel.sectionTitle(i18n.tr("Display mode")),
         .{ .kind = .container, .direction = .column, .gap = panel.metrics.row_gap, .children = out.shown_rows[0..shown] },
@@ -243,6 +247,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter, wlr_output: *wlr.Output) v
     out.rendering.build(out.cc);
     buildLid(out);
     buildArrangement(out, name);
+    out.split_editor.build(cc, out.arena.allocator(), if (selected_output) |output| output.head else null);
 }
 
 pub fn appendPage(out: *Section, cc: *panel.ControlCenter) void {
@@ -251,6 +256,12 @@ pub fn appendPage(out: *Section, cc: *panel.ControlCenter) void {
         arrangement_card.grid_span = true;
         arrangement_card.name = "displays";
         cc.append(arrangement_card);
+    }
+    if (out.split_editor.row_count > 0) {
+        var split_card = panel.card(out.split_editor.rows[0..out.split_editor.row_count]);
+        split_card.name = "displays";
+        split_card.grid_span = true;
+        cc.append(split_card);
     }
     var display_card = panel.card(out.top_children[0..if (out.top_children[2].kind.text.content.len > 0) @as(usize, 3) else 2]);
     display_card.name = "displays";
@@ -278,7 +289,7 @@ fn buildLid(out: *Section) void {
     out.has_lid = server.input.lid.present();
     if (!out.has_lid) return;
     const action = server.config.compositor.lid_close;
-    out.initial_lid = @intFromEnum(action);
+    out.initial_lid = @backingInt(action);
     out.lid_row_children = .{
         labelWidget(i18n.tr("When the lid is closed")),
         .{ .name = "lid_close", .kind = .{ .select = .{ .labels = panel.translatedLabels(&lid_labels), .selected = out.initial_lid } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } },
@@ -303,22 +314,25 @@ pub fn pendingLidAction(out: *Section) ?LidAction {
     if (!out.has_lid or out.lid_row_children[1].kind != .select) return null;
     const selected = out.lid_row_children[1].kind.select.selected orelse return null;
     if (selected == out.initial_lid or selected >= lid_labels.len) return null;
-    return @enumFromInt(selected);
+    return @fromBackingInt(@intCast(selected));
 }
 
 fn buildMonitors(out: *Section, selected_name: []const u8) void {
     const server = out.cc.server;
     var count: usize = 0;
-    var iterator = server.outputs.iterator(.forward);
-    while (iterator.next()) |_| count += 1;
+    var it = server.heads.iterator(.forward);
+    while (it.next()) |head| {
+        if (head.outputs.first() != null) count += 1;
+    }
     if (count == 0) return;
     const allocator = out.arena.allocator();
     out.monitor_labels = allocator.alloc([]const u8, count) catch return;
     out.monitor_names = allocator.alloc([]const u8, count) catch return;
-    iterator = server.outputs.iterator(.forward);
+    it = server.heads.iterator(.forward);
     var index: usize = 0;
-    while (iterator.next()) |output| {
-        const output_name = std.mem.span(output.wlr_output.name);
+    while (it.next()) |head| {
+        if (head.outputs.first() == null) continue;
+        const output_name = std.mem.span(head.wlr_output.name);
         const copy = allocator.dupe(u8, output_name) catch return;
         out.monitor_names[index] = copy;
         out.monitor_labels[index] = copy;
@@ -408,13 +422,13 @@ pub fn pendingTransform(out: *Section) ?output_transform.Transform {
     if (out.row_children[row_transform][1].kind != .select) return null;
     const selected = out.row_children[row_transform][1].kind.select.selected orelse return null;
     if (selected == out.initial_transform or selected >= transform_labels.len) return null;
-    return @enumFromInt(selected);
+    return @fromBackingInt(@intCast(selected));
 }
 
 fn buildAdaptiveSync(out: *Section, output: *Output) void {
     // An unsupported display keeps the text row, unless it is on anyway.
-    if (!vrr.supported(output) and !vrr.active(output)) return;
-    out.initial_adaptive_sync = @intFromEnum(vrr.mode(output));
+    if (!vrr.supported(output.head) and !vrr.active(output.head)) return;
+    out.initial_adaptive_sync = @backingInt(vrr.mode(output.head));
     out.row_children[row_adaptive_sync][1] = .{ .name = "adaptive_sync", .kind = .{ .select = .{
         .labels = panel.translatedLabels(&adaptive_sync_labels),
         .selected = out.initial_adaptive_sync,
@@ -425,7 +439,7 @@ pub fn pendingAdaptiveSync(out: *Section) ?vrr.Mode {
     if (out.row_children[row_adaptive_sync][1].kind != .select) return null;
     const selected = out.row_children[row_adaptive_sync][1].kind.select.selected orelse return null;
     if (selected == out.initial_adaptive_sync or selected >= adaptive_sync_labels.len) return null;
-    return @enumFromInt(selected);
+    return @fromBackingInt(@intCast(selected));
 }
 
 /// Whether any workspace lays out as a scrolling strip, or would in its mode.
@@ -441,7 +455,7 @@ fn scrollingInUse(cc: *panel.ControlCenter) bool {
 }
 
 fn buildScrollDirection(out: *Section, output: *Output) void {
-    out.initial_scroll_direction = @intFromEnum(scroll_tiling.setting(output));
+    out.initial_scroll_direction = @backingInt(scroll_tiling.setting(output));
     out.row_children[row_scroll_direction] = .{ labelWidget(i18n.tr("Scrolling direction")), .{ .name = "scroll_direction", .kind = .{ .select = .{
         .labels = panel.translatedLabels(&scroll_direction_labels),
         .selected = out.initial_scroll_direction,
@@ -453,7 +467,7 @@ pub fn pendingScrollDirection(out: *Section) ?ScrollDirection {
     if (out.initial_scroll_direction == null or out.row_children[row_scroll_direction][1].kind != .select) return null;
     const selected = out.row_children[row_scroll_direction][1].kind.select.selected orelse return null;
     if (selected == out.initial_scroll_direction or selected >= scroll_direction_labels.len) return null;
-    return @enumFromInt(selected);
+    return @fromBackingInt(@intCast(selected));
 }
 
 fn buildHdr(out: *Section, maybe_output: ?*Output) void {
@@ -464,15 +478,15 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
     out.hdr_row_count = 1;
     const output = maybe_output orelse return;
     // An unsupported display keeps the text row, unless HDR is on anyway.
-    if (!hdr.supported(output) and !hdr.active(output)) return;
-    const mode = hdr.mode(output);
-    out.initial_hdr = @intFromEnum(mode);
+    if (!hdr.supported(output.head) and !hdr.active(output.head)) return;
+    const mode = hdr.mode(output.head);
+    out.initial_hdr = @backingInt(mode);
     out.hdr_row_children[1] = .{ .name = "hdr", .kind = .{ .select = .{
         .labels = panel.translatedLabels(&hdr_labels),
         .selected = out.initial_hdr,
     } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } };
     if (mode == .on) {
-        out.initial_sdr_white = nearestSdrWhite(hdr.sdrWhite(output));
+        out.initial_sdr_white = nearestSdrWhite(hdr.sdrWhite(output.head));
         out.sdr_white_row_children = .{ labelWidget(i18n.tr("SDR brightness")), .{ .name = "sdr_white", .kind = .{ .select = .{
             .labels = &sdr_white_labels,
             .selected = out.initial_sdr_white,
@@ -482,7 +496,7 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
     }
     // Report driver refusal, or explain the remaining experimental status.
     out.hdr_rows[out.hdr_row_count] = .{ .kind = .{ .text = .{
-        .content = if (mode == .on and hdr.refused(output))
+        .content = if (mode == .on and hdr.refused(output.head))
             i18n.tr("This display or its driver did not accept HDR in this mode, so it stays SDR.")
         else
             i18n.tr("HDR is experimental."),
@@ -504,7 +518,7 @@ pub fn pendingHdr(out: *Section) ?hdr.Mode {
     if (out.hdr_row_children[1].kind != .select) return null;
     const selected = out.hdr_row_children[1].kind.select.selected orelse return null;
     if (selected == out.initial_hdr or selected >= hdr_labels.len) return null;
-    return @enumFromInt(selected);
+    return @fromBackingInt(@intCast(selected));
 }
 
 /// Nits.

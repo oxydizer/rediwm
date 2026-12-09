@@ -36,6 +36,20 @@ pub fn applyPending(cc: *ControlCenter) void {
     cc.shortcuts.apply(cc);
     if (cc.page == .power) @import("sections/power.zig").apply(cc);
     if (cc.page == .displays) {
+        const split_patch = cc.display.split_editor.pending orelse display_section.pendingDivider(&cc.display);
+        cc.display.split_editor.pending = null;
+        if (split_patch) |patch| {
+            cc.selectDisplayOutput(patch.output);
+            cc.display.failed = false;
+            cc.display.save_failed = false;
+            @import("../head/split_controls.zig").apply(cc.server, patch) catch |err| {
+                log.warn("could not change the display split: {}", .{err});
+                if (err == error.OutputSaveFailed) cc.display.save_failed = true else cc.display.failed = true;
+            };
+            cc.relayout();
+            cc.requestRepaint();
+            return;
+        }
         const arranged = display_section.pendingArrangement(&cc.display);
         if (arranged) |placements| {
             cc.display.failed = false;
@@ -83,7 +97,8 @@ pub fn applyPending(cc: *ControlCenter) void {
             cc.requestRepaint();
             return;
         }
-        if (display_section.pendingMode(&cc.display, cc.selectedDisplayOutput() orelse return)) |mode| {
+        const selected_output = @import("../Output.zig").fromWlr(cc.selectedDisplayOutput() orelse return) orelse return;
+        if (display_section.pendingMode(&cc.display, selected_output.head.wlr_output)) |mode| {
             const output = @import("../Output.zig").fromWlr(cc.selectedDisplayOutput() orelse return) orelse return;
             cc.applyOutputPatch(output, .{ .width = mode.width, .height = mode.height, .refresh_mhz = mode.refresh });
             cc.relayout();

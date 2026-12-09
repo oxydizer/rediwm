@@ -74,6 +74,29 @@ URI-list source, checks the fullscreen cursor and inspects the player’s idle i
 Use `WLR_RENDER_DRM_DEVICE` to select each GPU on a hybrid system.
 `python3 tests/video.py` runs the silent subset with the installed player.
 
+`python3 tests/virtual_monitors.py` splits one headless output 50:50 and checks
+the output list (IPC, and a client sees the monitors, never the panel), a taskbar
+per monitor, fullscreen filling one monitor, per-monitor captures with none of
+the neighbour's pixels, and merging and switching between percentage splits
+and custom rectangles at runtime. The mixed-scale case also checks logical
+placement beside another display, client scale changes on move and reload,
+native pixel crops, and pointer motion across the seam in both directions.
+`zig build test-virtual-output` tests the proxy outputs themselves against
+wlroots, and `projection_test_split.c` the shared mapping, damage, collection
+and blur clamp of two views on one buffer.
+
+`python3 tests/virtual_monitor_settings.py` drives the Displays split editor
+and divider, verifies the per-monitor taskbar, dock, and workspace defaults,
+and checks CLI preview, atomic save, config reload and restart.
+
+`python3 tests/capture_socket.py` checks the capture-only registry, retained
+sources across a split, a linear panel and its monitor crops, and lock
+denial. With grim, wf-recorder and ffprobe installed it also checks both
+real capture tools. `python3 tests/capture_portal.py` activates the real
+xdg-desktop-portal-wlr backend on a private D-Bus and PipeWire session and
+selects the panel and a monitor. `tests/screencast.py` also runs that fixture
+and checks the chooser UI on the ordinary desktop connection.
+
 `python3 tests/fifo.py` checks commit-timing-v1 deadlines against presentation
 feedback, ordered timed and untimed commits, timer destruction, and synchronized
 subsurfaces. The video integration suite also compares the player's requested and

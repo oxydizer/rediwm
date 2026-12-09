@@ -15,7 +15,7 @@ const pickInitialPlacement = Toplevel.pickInitialPlacement;
 
 pub fn handleSurfaceCommit(toplevel: *Toplevel) void {
     if (toplevel.server.config.compositor.allow_tearing) {
-        if (toplevel.currentOutput()) |output| output.queueTearing();
+        if (toplevel.currentOutput()) |output| output.head.queueTearing();
     }
     toplevel.server.switcher.committed(toplevel);
     if (toplevel.kde_decoration) |decoration| decoration.commit();

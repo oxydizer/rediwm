@@ -99,13 +99,16 @@ pub fn handleFrameAction(
             else
                 server.getDefaultOutput() orelse return .{ .err = "NoOutput" };
 
-            const scene_output = server.scene_outputs.get(target_out.wlr_output) orelse return .{ .err = "NoSceneOutput" };
             var state = wlr.Output.State.init();
             defer state.finish();
-            const buffer = @import("../output/hdr.zig").captureBuffer(target_out, scene_output, &state, args.raw) orelse
+            const buffer = @import("../head/hdr.zig").captureBuffer(target_out.head, &state, args.raw) orelse
                 return .{ .err = "CaptureFailed: missing frame buffer" };
             const texture = wlr.Texture.fromBuffer(server.renderer, buffer) orelse return .{ .err = "CaptureFailed: texture creation failed" };
             defer texture.destroy();
+            // The display's buffer: read only this monitor's part of it.
+            const rect = target_out.deviceRect();
+            if (args.x < 0 or args.y < 0 or @as(i64, args.x) + args.width > rect.width or @as(i64, args.y) + args.height > rect.height)
+                return .{ .err = "InvalidRequest: sample outside the output" };
 
             // GLES always supports RGBA/UNSIGNED_BYTE readback. Keep the IPC
             // packing and allocation four bytes per pixel on 10-bit outputs too.
@@ -118,7 +121,7 @@ pub fn handleFrameAction(
                 .stride = @intCast(args.width * @sizeOf(u32)),
                 .dst_x = 0,
                 .dst_y = 0,
-                .src_box = .{ .x = args.x, .y = args.y, .width = @intCast(args.width), .height = @intCast(args.height) },
+                .src_box = .{ .x = rect.x + args.x, .y = rect.y + args.y, .width = @intCast(args.width), .height = @intCast(args.height) },
             });
             if (!ok) return .{ .err = "ReadPixelsFailed" };
             // The reply is packed 0xAARRGGBB whatever the renderer prefers to read

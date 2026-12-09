@@ -104,12 +104,12 @@ test {
     _ = @import("color.zig");
     _ = @import("ipc/stats.zig");
     _ = @import("ipc/frame_metrics.zig");
-    _ = @import("output/late_render_tests.zig");
-    _ = @import("output/tearing_policy.zig");
-    _ = @import("output/vrr_policy.zig");
-    _ = @import("output/hdr_policy.zig");
+    _ = @import("head/late_render_tests.zig");
+    _ = @import("head/tearing_policy.zig");
+    _ = @import("head/vrr_policy.zig");
+    _ = @import("head/hdr_policy.zig");
+    _ = @import("head/edid_hdr.zig");
     _ = @import("output/hdr_login.zig");
-    _ = @import("output/edid_hdr.zig");
     _ = @import("output/auto_place.zig");
     _ = @import("fifo.zig");
     _ = @import("commit_refresh.zig");

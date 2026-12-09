@@ -104,6 +104,7 @@ const CSD_TITLEBAR_H: i32 = 32;
 const DecorationMode = enum { unknown, client_side, server_side };
 
 pub const Options = struct {
+    display_name: ?[:0]const u8 = null,
     /// xdg app id; also names the desktop entry the shell matches.
     app_id: [:0]const u8,
     /// First size when the compositor leaves it to us, shrunk to fit the output.

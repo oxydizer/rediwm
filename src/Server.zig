@@ -116,7 +116,7 @@ gpu_timer_used_ns: u64 = 0,
 /// Late rendering needs the GPU's elapsed times too: it keeps the timer alive
 /// while it schedules (`keepGpuTimer`) and reads this ring of recent samples.
 gpu_timer_sched_ns: u64 = 0,
-gpu_recent: @import("output/late_render.zig").PeakRing(32) = .{},
+gpu_recent: @import("head/late_render.zig").PeakRing(32) = .{},
 allocator: *wlr.Allocator,
 /// What each output keeps besides the output itself (scene_outputs.h).
 scene_outputs: *scene_outputs_mod.SceneOutputs,
@@ -161,6 +161,10 @@ locker: ?*@import("session/lock.zig").Lock = null,
 /// `rediwm --greeter`: rediwm-dm's greeter, locked for its whole life.
 greeter_mode: bool = false,
 outputs: wl.list.Head(Output, .link) = undefined,
+/// Physical displays (`Head.zig`); each shows one or more of `outputs`.
+heads: wl.list.Head(@import("Head.zig"), .link) = undefined,
+/// Owner of the proxy outputs of split displays, made on the first split.
+virtual_backend: ?*wlr.Backend = null,
 /// Where outputs without a saved position go (`output/auto_place.zig`).
 auto_order: @import("output/auto_place.zig").Order = .{},
 layer_surfaces: wl.list.Head(@import("LayerSurface.zig"), .link) = undefined,
@@ -269,13 +273,14 @@ undo: undo_mod.Undo = .{},
 screenshot_mgr: ?*screenshot.Manager = null,
 screenshot_selector: @import("screenshot/selector.zig") = .{},
 capture_mgr: ?*capture.Manager = null,
+capture_socket: ?*@import("capture/socket.zig").Socket = null,
 recording: @import("capture/recording.zig") = .{},
 /// wlr-foreign-toplevel-management; not advertised by the greeter.
 foreign_toplevels: ?*wlr.ForeignToplevelManagerV1 = null,
 /// wlr-output-management; not advertised by the greeter.
 output_management: ?*@import("output_management.zig").Manager = null,
 /// wlr-output-power-management; not advertised by the greeter.
-set_gamma: wl.Listener(*@import("output/gamma.zig").Event) = .init(@import("output/gamma.zig").changed),
+set_gamma: wl.Listener(*@import("head/gamma.zig").Event) = .init(@import("head/gamma.zig").changed),
 output_power: ?*@import("output_power.zig").Manager = null,
 /// ext-session-lock; the greeter is itself a lock and never advertises it.
 session_lock: ?*@import("session/client_lock.zig").Manager = null,
@@ -375,7 +380,8 @@ pub fn preferredPrimaryOutput(server: *Server) ?*Output {
     var iterator = server.outputs.iterator(.forward);
     while (iterator.next()) |output| {
         if (!output.isLogicallyEnabled()) continue;
-        if (Output.configured(server, output.wlr_output)) |config| {
+        if (output.head.outputs.first() != output) continue;
+        if (Output.configured(server, output.head.wlr_output)) |config| {
             if (config.primary) return output;
         }
     }
@@ -440,6 +446,7 @@ pub fn applyChildEnvWithToken(server: *Server, map: *child_env.Map, token: ?[]co
         .input_method = server.config.input_method.env,
         .app_scopes = server.app_scopes != null,
         .wayland_display = server.wl_server_socket_name,
+        .capture_display = if (server.capture_socket) |socket| socket.name else null,
         .ipc_socket = server.ipc_socket_path,
         .x11_display = if (server.xwayland) |xwayland| xwayland.displayName() else null,
         .activation_token = token,

@@ -111,7 +111,8 @@ groups and the unified format).
 | `Server.zig` | `server/` | startup and teardown, outputs, frames, wakeups, wallpaper |
 | `World.zig` | `world/` | window list, focus, the camera, zoom, pan and pinch; `overview.zig` owns the temporary spread, `overview_cards.zig` its live presentation, `overview_layout.zig` its grid |
 | `Toplevel.zig` | `toplevel/` | a window; `xdg.zig`, `xwayland_surface.zig` adapt the protocols |
-| `Output.zig` | `output/` | one monitor: frames, layout, modes, panels, wallpaper |
+| `Head.zig` | `head/` | one physical display: frames, commits, presentation, late render, tearing, VRR, HDR, gamma |
+| `Output.zig` | `output/` | one monitor on a Head: layout, modes, panels, wallpaper, its part of a frame |
 | `Input.zig` | `input/` | seat, pointer, gestures, drags (`input/AGENTS.md`) |
 | `Keyboard.zig` | `keyboard/` | `process.zig`: the key pipeline (lock, switcher, panels, bindings, clients); `shell.zig`: keys for compositor panels |
 | `Taskbar.zig` | `taskbar/` | the taskbar; value types in `taskbar/types.zig` |
@@ -128,14 +129,18 @@ titlebar tabs, `protocol/rediwm-titlebar-tabs-v1.xml`), `Popup.zig`,
 `app_key.zig` and `app_float.zig` (per-app floating choices stored as
 keyed hashes of app IDs),
 `fifo.zig` (wp_fifo_v1 barriers, `docs/plans/fifo.md`).
+`virtual_output.c`/`.zig` (proxy `wlr_output`s for split displays,
+`docs/plans/virtual-monitors.md`), `head/split.zig` (a Head's monitors: build,
+split and merge, following the Head), `config/output_split.zig` (the split model).
 
 **Rendering** (read [rendering details](rendering.md) first): own scene nodes
 `node.zig`/`node.c`, client surfaces `node_surface.c` (+ `node_subsurface_tree.c`,
 `node_xdg_shell.c`); `projection.zig`/`.c` (geometry and damage; parts
 `projection_props`, `_resolve`, `_present`, `_pass`, `_pick.c`);
 `scene_output.zig`/`.c` (+ `_collect`, `_effects`, `_draw.c`), `scene_pass.c`
-(+ `_draw`, `_backdrop.c`), `scene_damage.c`, `scene_outputs.zig`/`.c` (the
-output pass); `glass.zig`/`.c`; `chrome.zig`
+(+ `_draw`, `_backdrop.c`), `scene_damage.c` (the output pass),
+`scene_outputs.zig`/`.c` (a target per Head: buffer damage, scan-out,
+timelines; a view per Output: layout position, mask bit, glass hold); `glass.zig`/`.c`; `chrome.zig`
 (+ `chrome_paint.zig`, `chrome_tabs.zig`) for window frames; `panel_buffer`,
 `panel_paint` and `panel_present.zig` for compositor-drawn panels;
 `camera.zig`, `geometry.zig`, `color.zig`. Optional movement ribbons use

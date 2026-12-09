@@ -501,6 +501,17 @@ pub const ArrangementItem = struct {
     detail: []const u8 = "",
     /// Drawn with a bar along its top edge, like a menu bar.
     primary: bool = false,
+    partitions: []ArrangementPartition = &.{},
+    edit_partitions: bool = false,
+};
+
+pub const ArrangementPartition = struct {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    min_width: f32 = 0,
+    label: []const u8,
 };
 
 /// Screens drawn to scale that the user drags into place (Settings →
@@ -513,6 +524,7 @@ pub const ArrangementData = struct {
     selected: ?usize = null,
     /// Transient; resets with the widget.
     drag: ?@import("widgets/arrangement.zig").Drag = null,
+    changed_partitions: ?usize = null,
 };
 
 pub const WidgetKind = union(enum) {

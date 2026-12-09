@@ -206,7 +206,7 @@ static bool collect_frame_item(const struct rediwm_item *item, struct rediwm_nod
 bool scene_output_collect_frame(struct rediwm_output_renderer *r, struct rediwm_scene_output *out,
         const struct output_view *v, pixman_region32_t *covered) {
     struct collector collector = {.renderer = r, .view = v, .count = 1,
-        .outputs = {{.out = out, .logical = v->logical}}};
+        .outputs = {{.out = out, .logical = v->area}}};
     struct rediwm_scene_output *peer;
     wl_list_for_each(peer, &out->outputs->outputs, link) {
         if (peer == out || !peer->output->enabled) continue;

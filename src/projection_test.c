@@ -75,11 +75,11 @@ static void commit_damage(struct leaf *l, int x, int y, int width, int height) {
   committed(&l->commit, NULL);
 }
 static bool damaged(struct rediwm_scene_output *out, int x, int y) {
-  return pixman_region32_contains_point(&out->damage_ring.current, x, y, NULL);
+  return pixman_region32_contains_point(&out->target->damage_ring.current, x, y, NULL);
 }
 static void clear_damage(struct rediwm_scene_output *out) {
-  pixman_region32_clear(&out->damage_ring.current);
-  pixman_region32_clear(&out->pending_commit_damage);
+  pixman_region32_clear(&out->target->damage_ring.current);
+  pixman_region32_clear(&out->target->pending_commit_damage);
 }
 // Where the graph puts a leaf once rounded in layout space.
 static void assert_position(struct rediwm_projection *p,
@@ -166,6 +166,7 @@ static bool probe_item(const struct rediwm_item *item, struct rediwm_node *trans
 #include "projection_test_groups.c"
 #include "projection_test_sector.c"
 #include "projection_test_output.c"
+#include "projection_test_split.c"
 
 int main(void) {
   struct wl_display *display = wl_display_create();
@@ -183,7 +184,7 @@ int main(void) {
   assert(layout);
   struct rediwm_scene_outputs *scene = rediwm_scene_outputs_create(layout);
   assert(scene);
-  struct rediwm_scene_output *out = rediwm_scene_output_create(scene, output, NULL);
+  struct rediwm_scene_output *out = rediwm_scene_output_create(scene, rediwm_scene_target_create(scene, output), output, NULL);
   assert(out);
   struct rig rig = rig_create(scene);
   struct rediwm_tree *source = rig.world;
@@ -226,14 +227,14 @@ int main(void) {
   rediwm_buffer_set_buffer(node, b);
   commit_damage(l, 0, 0, 0, 0);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
   rediwm_buffer_set_buffer(node, a);
   commit_damage(l, 20, 20, 4, 4);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
   assert(damaged(out, 21, 21) && !damaged(out, 100, 60));
   clear_damage(out);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
 
   // Mapping invalidations remain sticky through later commits, even if a
   // buffer resize or viewport change is reverted before presentation.
@@ -269,7 +270,7 @@ int main(void) {
   clear_damage(out);
   commit_damage(l, 0, 0, 4, 4); // Fully outside the viewport.
   rediwm_projection_sync(p, .5, 0, 0, 0, 0);
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
 
   wlr_output_state_init(&state);
   wlr_output_state_set_scale(&state, 1.5f);
@@ -329,6 +330,7 @@ int main(void) {
   test_graph_damage(scene, out);
   test_feedback(scene, backend, out, output);
   test_home_output(scene, backend, out);
+  test_split_views(scene, backend);
   test_opaque();
   rediwm_scene_outputs_destroy(scene);
   wlr_output_layout_destroy(layout);

@@ -16,7 +16,7 @@ and/or on:
 
 The probe client (frame_probe_client.c) records, per commit, when it was made
 and when wp_presentation says the display showed it: the end-to-end latency,
-and the number to judge by. The compositor trace (see output/frame_trace.zig)
+and the number to judge by. The compositor trace (see head/frame_trace.zig)
 adds the stages inside the compositor.
 
     python3 tests/frame_latency.py --late both                    # headless: cost only

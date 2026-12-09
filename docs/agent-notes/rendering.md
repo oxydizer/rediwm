@@ -154,13 +154,13 @@ chrome, capture, or retained panel painting. General rules remain in
   touched) back before a wlroots pass runs, as `scene_pass_leave()` does; a quad
   VBO left bound makes wlroots draw half a rectangle. A border is drawn in the
   same pass as its body, never over it (`docs/plans/scene-graph-stage1.md`).
-* **Commit only via `Output.commitFrameState`**, never
+* **Commit only via `Head.commitFrameState`**, never
   `wlr_output_commit_state`. `commitIsRedundant` skips commits with no damage,
   colour change, attach-render lock or cursor change; register anything new
   there. Skipped frames get callbacks from `vblank_timer`, never immediately.
   A client commit with nothing new (no attach, no damage, no remap) changes no
   node and schedules no frame: its callbacks go through the scene's
-  `frame_callbacks` hook (`Output.frameCallbacksWanted`), which arms the timer
+  `frame_callbacks` hook (`Head.frameCallbacksWanted`), which arms the timer
   at idle unless a frame is coming anyway. Keep it that way: a setter or listener
   that reports a change on every commit brings back a whole frame per commit.
   Build output state through `Server.buildOutputState`, including capture: the
@@ -168,7 +168,7 @@ chrome, capture, or retained panel painting. General rules remain in
   damage history. It reads graph geometry and the buffers,
   textures and wait points of the source nodes
   (`docs/plans/scene-graph-stage3.md`, `scene-graph-stage6.md`).
-* **Latches are not frame callbacks.** `Output.latch_seq` counts latching
+* **Latches are not frame callbacks.** `Head.latch_seq` counts latching
   deadlines: a successful non-tearing buffer commit in `commitFrameState`, and
   the `vblank_timer` refresh after a skipped commit (`handleVblank`). fifo-v1
   barriers (`fifo.zig`) clear only on a latch of the surface's frame-pacing
@@ -253,7 +253,7 @@ chrome, capture, or retained panel painting. General rules remain in
   plain buffer once uploaded, so "has content" is a buffer, a texture or a
   single-pixel colour (`present_leaf`, `collect`).
 * **Linear passes** (`scene_pass_linear.c`):
-  an output with `[[outputs]] hdr = "on"` that `output/hdr.zig` lets blend in
+  an output with `[[outputs]] hdr = "on"` that `head/hdr.zig` lets blend in
   linear light (headless, nested, or a display that takes HDR10; in the
   greeter, per the shown account's login snapshot, `hdr_login.zig`) is drawn through the `LINEAR` twins of the shaped programs into a
   kept FP16 image (`rediwm_scene_output_set_linear`, set before every build by
@@ -268,7 +268,7 @@ chrome, capture, or retained panel painting. General rules remain in
   programs compile to what they were (`LIN(c)` is `(c)`). The damage audit
   skips linear frames. `tests/hdr_linear.py`; the pass gates are in
   `scene_pass_test_linear.c`.
-* **The HDR10 signal** (phase 3, `output/hdr.zig`, `hdr_policy.zig`): on a DRM
+* **The HDR10 signal** (phase 3, `head/hdr.zig`, `hdr_policy.zig`): on a DRM
   output that takes PQ and BT.2020, `hdr.prepare` runs in `runFrame` *before*
   the build: it test-commits a 10-bit render format (XRGB2101010, then
   XBGR2101010) with the PQ/BT.2020 image description, puts both on the frame
@@ -423,7 +423,7 @@ chrome, capture, or retained panel painting. General rules remain in
   camera are unchanged (`syncPresentationForInput`), and each group keeps pick
   bounds from its last present.
 * **Late rendering is opt-in** (`[compositor] late_render`; glue in
-  `output/late.zig`, model in `late_render.zig`). Off, nothing in the frame path
+  `head/late.zig`, model in `late_render.zig`). Off, nothing in the frame path
   changes. On, a frame event that finds work and a trusted presentation
   timeline (vsync + hardware clock, a stream of frames, no VRR/tearing) is
   deferred: frame callbacks go out *then* so clients answer inside the wait,

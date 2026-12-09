@@ -142,6 +142,7 @@ pub const Lock = struct {
         server.switcher.cancel();
         server.screenshot_selector.cancel();
         server.locker = self;
+        if (server.capture_mgr) |manager| manager.stopOnLock();
         server.recording.stop();
         @import("../world/panorama.zig").close(server);
         server.input.start_key = null;
@@ -187,7 +188,7 @@ pub const Lock = struct {
             out.closeWifi();
             out.closeTransfers();
             out.lock_view.cover(out);
-            out.lock_commit_pending = out.isAvailable();
+            out.head.lock_commit_pending = out.isAvailable();
         }
         // The greeter runs no audio and no external tools.
         if (self.greeter == null) {
@@ -216,11 +217,11 @@ pub const Lock = struct {
     }
 
     /// Whether every available output has committed a frame with the lock
-    /// covering it (`Output.lock_commit_pending`).
+    /// covering it (`Head.lock_commit_pending`).
     pub fn covered(self: *const Lock) bool {
-        var iterator = self.server.outputs.iterator(.forward);
-        while (iterator.next()) |out| {
-            if (out.lock_commit_pending and out.isAvailable()) return false;
+        var it = self.server.outputs.iterator(.forward);
+        while (it.next()) |out| {
+            if (out.head.lock_commit_pending and out.isAvailable()) return false;
         }
         return true;
     }
@@ -287,7 +288,7 @@ pub const Lock = struct {
         var iterator = server.outputs.iterator(.forward);
         while (iterator.next()) |out| {
             out.lock_view.hide();
-            out.lock_commit_pending = false;
+            out.head.lock_commit_pending = false;
         }
         self.destroy();
         if (server.polkit) |agent| agent.resumeAfterLock();

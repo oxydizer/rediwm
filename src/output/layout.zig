@@ -26,7 +26,7 @@ const recomputeWorldBounds = Output.recomputeWorldBounds;
 /// The space left by the built-in taskbar and dock, before external panels.
 pub fn shellUsableBox(output: *Output) wlr.Box {
     var box = output.dockAreaBox();
-    const strip = @import("../Dock.zig").reservedStrip(output.server, box);
+    const strip = @import("../Dock.zig").reservedStrip(output, box);
     if (strip == 0) return box;
     switch (output.server.config.compositor.dock_position) {
         .top => box.y += strip,
@@ -56,10 +56,12 @@ pub fn hasFullscreenWindow(output: *Output) bool {
 
 /// Apply and persist one output patch, shared by IPC and Settings. Mode and scale
 /// are tested/committed together; a failed publication restores the previous state.
+/// A split display's monitor changes the display: its mode, scale and enabled
+/// state, and its position (the monitor's, less its offset in the display).
 pub fn applyAndPersist(output: *Output, requested: @import("config").output_config.Patch) !void {
     try requested.validate();
-    if (output.idle_blanked and (requested.enabled == null or requested.enabled == false)) return error.OutputUnavailable;
-    const out = output.wlr_output;
+    if (output.head.idle_blanked and (requested.enabled == null or requested.enabled == false)) return error.OutputUnavailable;
+    const out = output.head.wlr_output;
     const server = output.server;
     var patch = requested;
     if (patch.scale) |scale| patch.scale = @round(scale * 120) / 120;
@@ -112,15 +114,18 @@ pub fn applyAndPersist(output: *Output, requested: @import("config").output_conf
     }
     // Pin the other axis to its current position when leaving automatic placement.
     if (patch.x != null or patch.y != null) {
+        const offset = auto_place.offsetOf(output);
         var box: wlr.Box = undefined;
-        server.output_layout.getBox(out, &box);
-        patch.x = patch.x orelse saved.x orelse box.x;
-        patch.y = patch.y orelse saved.y orelse box.y;
+        server.output_layout.getBox(output.wlr_output, &box);
+        if (patch.x) |x| patch.x = x - offset[0];
+        if (patch.y) |y| patch.y = y - offset[1];
+        patch.x = patch.x orelse saved.x orelse box.x - offset[0];
+        patch.y = patch.y orelse saved.y orelse box.y - offset[1];
     }
     const transform_changed = patch.transform != null and wlTransform(patch.transform.?) != out.transform;
     if (transform_changed) state.setTransform(wlTransform(patch.transform.?));
     const changes_state = mode_changed or scale_changed or transform_changed;
-    if (changes_state and !out.testState(&state)) return error.RejectedMode;
+    if (changes_state and (!output.head.acceptsSplitState(&state) or !out.testState(&state))) return error.RejectedMode;
     var prepared = @import("config").output_save.prepare(gpa, server.io, server.config.path, std.mem.span(out.name), patch, server.environ) catch |err| {
         log.warn("could not stage output settings: {}", .{err});
         return error.OutputSaveFailed;
@@ -222,14 +227,15 @@ pub fn refreshConfiguration(output: *Output) void {
     output.server.input.refreshOutputScales();
     if (output.taskbar) |bar| bar.notifyToplevelsChanged();
     syncLayout(output.server);
-    @import("gamma.zig").refresh(output);
-    if (output.server.idle) |idle| idle.recheckInhibitors();
+    @import("../head/gamma.zig").refresh(output.head);
+    if (output.server.idle) |im| im.recheckInhibitors();
     output.wlr_output.scheduleFrame();
 }
 
 /// Apply a density change without changing a nested/headless output's logical size.
+/// A split display's monitors follow its scale (`Head.syncSplit`).
 pub fn setDisplayScale(output: *Output, scale: f32) bool {
-    const out = output.wlr_output;
+    const out = output.head.wlr_output;
     if (!std.math.isFinite(scale) or scale <= 0 or scale > 16) return false;
     if (scale == out.scale) return true;
     var state = wlr.Output.State.init();
@@ -240,7 +246,7 @@ pub fn setDisplayScale(output: *Output, scale: f32) bool {
         const height: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(out.height)) / out.scale));
         state.setCustomMode(scaled(width, scale), scaled(height, scale), out.refresh);
     }
-    if (!out.testState(&state) or !out.commitState(&state)) return false;
+    if (!output.head.acceptsSplitState(&state) or !out.testState(&state) or !out.commitState(&state)) return false;
     output.server.input.refreshOutputScales();
     if (output.taskbar) |bar| bar.notifyToplevelsChanged();
     out.scheduleFrame();
@@ -248,33 +254,41 @@ pub fn setDisplayScale(output: *Output, scale: f32) bool {
 }
 
 /// Apply saved mode, scale and placement. Defer modesets until an output wakes.
+/// Everything but the placement is the display's (`out`), shared by the
+/// monitors of a split one, which follow it.
 pub fn applyConfig(output: *Output) void {
-    output.commit_refresh = .{};
-    const out = output.wlr_output;
+    output.head.commit_refresh = .{};
+    const out = output.head.wlr_output;
     const saved = configured(output.server, out);
     const want_enabled = (if (saved) |config| config.enabled else true) and !lidHides(output);
     if (!want_enabled) {
-        if (!output.user_disabled) evacuateWindows(output);
+        if (out.enabled) if (output.server.capture_mgr) |mgr| {
+            mgr.stopForOutput(out, @import("../capture/manager.zig").failure_output_idle);
+            var views = output.head.outputs.iterator(.forward);
+            while (views.next()) |view| if (view.isProxy()) mgr.stopForOutput(view.wlr_output, @import("../capture/manager.zig").failure_output_idle);
+        };
+        if (!output.head.user_disabled) evacuateWindows(output);
         if (out.enabled) {
             var disable = wlr.Output.State.init();
             defer disable.finish();
             disable.setEnabled(false);
             if (!out.commitState(&disable)) {
-                output.user_disabled = false;
+                output.head.user_disabled = false;
                 log.warn("output {s}: saved disabled state rejected", .{out.name});
             }
         }
+        output.head.syncSplit();
         syncLayout(output.server);
         return;
     }
 
-    if (output.idle_blanked) {
-        output.user_disabled = false;
+    if (output.head.idle_blanked) {
+        output.head.user_disabled = false;
         return;
     }
 
-    const was_disabled = output.user_disabled or !out.enabled;
-    output.user_disabled = false;
+    const was_disabled = output.head.user_disabled or !out.enabled;
+    output.head.user_disabled = false;
     if (was_disabled and !out.enabled) {
         var enable = wlr.Output.State.init();
         defer enable.finish();
@@ -282,14 +296,14 @@ pub fn applyConfig(output: *Output) void {
         if (out.current_mode) |mode| enable.setMode(mode) else enable.setCustomMode(out.width, out.height, out.refresh);
         enable.setScale(configuredScale(output.server, out));
         enable.setTransform(wlTransform(configuredTransform(output.server, out)));
-        if (!out.testState(&enable) or !out.commitState(&enable)) {
-            output.user_disabled = true;
+        if (!output.head.acceptsSplitState(&enable) or !out.testState(&enable) or !out.commitState(&enable)) {
+            output.head.user_disabled = true;
             log.warn("output {s}: saved enabled state rejected", .{out.name});
             syncLayout(output.server);
             return;
         }
     }
-    if (!output.idle_blanked and !output.user_disabled) {
+    if (!output.head.idle_blanked and !output.head.user_disabled) {
         if (configuredMode(output.server, out)) |mode| {
             const transform_changed = out.transform != wlTransform(configuredTransform(output.server, out));
             if (out.width != mode.width or out.height != mode.height or out.refresh != mode.refresh or transform_changed) {
@@ -297,10 +311,10 @@ pub fn applyConfig(output: *Output) void {
                 defer mode_state.finish();
                 mode.setState(&mode_state);
                 if (transform_changed) mode_state.setTransform(wlTransform(configuredTransform(output.server, out)));
-                if (!out.testState(&mode_state) or !out.commitState(&mode_state)) {
+                if (!output.head.acceptsSplitState(&mode_state) or !out.testState(&mode_state) or !out.commitState(&mode_state)) {
                     log.warn("output {s}: saved display mode rejected", .{out.name});
                 } else {
-                    @import("gamma.zig").refresh(output);
+                    @import("../head/gamma.zig").refresh(output.head);
                     out.scheduleFrame();
                 }
             }
@@ -308,7 +322,7 @@ pub fn applyConfig(output: *Output) void {
             var transform_state = wlr.Output.State.init();
             defer transform_state.finish();
             transform_state.setTransform(wlTransform(configuredTransform(output.server, out)));
-            if (!out.testState(&transform_state) or !out.commitState(&transform_state)) {
+            if (!output.head.acceptsSplitState(&transform_state) or !out.testState(&transform_state) or !out.commitState(&transform_state)) {
                 log.warn("output {s}: saved transform rejected", .{out.name});
             }
         }
@@ -318,9 +332,10 @@ pub fn applyConfig(output: *Output) void {
         log.err("output {s}: cannot apply scale {d}", .{ out.name, scale });
         return;
     }
-    if (output.idle_blanked or output.user_disabled) return;
-    if (auto_place.savedPosition(output.server, out)) |at| {
-        _ = output.server.output_layout.add(out, at[0], at[1]) catch {};
+    output.head.syncSplit();
+    if (output.head.idle_blanked or output.head.user_disabled) return;
+    if (auto_place.savedPosition(output.server, output.wlr_output)) |at| {
+        _ = output.server.output_layout.add(output.wlr_output, at[0], at[1]) catch {};
     }
     auto_place.arrange(output.server);
     restoreReconnectedWindows(output);
@@ -331,9 +346,9 @@ pub fn syncLayout(server: *Server) void {
     auto_place.arrange(server);
     server.world.mini_map.reconfigure();
     server.screenshot_selector.cancel();
-    var iterator = server.outputs.iterator(.forward);
-    while (iterator.next()) |output| {
-        if (output.idle_blanked or output.user_disabled) {
+    var it = server.outputs.iterator(.forward);
+    while (it.next()) |output| {
+        if (output.head.idle_blanked or output.head.user_disabled) {
             output.dock.deinit();
             if (output.server.switcher.output == output) output.server.switcher.cancel();
             output.osd.hide();
@@ -341,7 +356,9 @@ pub fn syncLayout(server: *Server) void {
         }
         server.output_layout.getBox(output.wlr_output, &output.cached_box);
         output.syncWallpaper();
+        output.syncTaskbarPolicy();
         output.syncTaskbar();
+        if (!output.dockEnabled()) output.dock.deinit();
         _ = @import("../LayerSurface.zig").arrangeOutput(output);
         output.syncStartMenu();
         output.syncPowerMenu();
@@ -353,7 +370,8 @@ pub fn syncLayout(server: *Server) void {
     server.world.workspaces.syncOutputs(server);
     server.world.panorama.sync(server);
     if (server.desktop) |desktop| desktop.syncLayout();
-    if (server.output_management) |output_management| output_management.publish();
+    if (server.output_management) |om| om.publish();
+    if (server.capture_socket) |socket| socket.syncLayout();
     server.input.touch.remap();
 }
 
@@ -362,7 +380,7 @@ pub fn evacuateWindows(output: *Output) void {
     const server = output.server;
     // Tiled mode migrates whole workspaces once the output layout settles.
     if (server.world.workspaces.active) {
-        output.user_disabled = true;
+        output.head.user_disabled = true;
         return;
     }
     const Displaced = struct {
@@ -382,7 +400,7 @@ pub fn evacuateWindows(output: *Output) void {
             break;
         };
     }
-    output.user_disabled = true;
+    output.head.user_disabled = true;
     if (server.effectivePrimaryOutput()) |target| {
         for (displaced.items) |entry| {
             if (entry.toplevel.isMaximized()) {

@@ -56,7 +56,7 @@ pub fn show(self: *Self, server: *Server, x: f64, y: f64) void {
     self.server = server;
     if (self.dragging) return;
     const output = Output.atLayout(server, x, y) orelse server.getDefaultOutput() orelse return;
-    if (!output.isAvailable() or output.idle_blanked) return;
+    if (!output.isAvailable() or output.head.idle_blanked) return;
     // Keep one output for an entire animated navigation sequence.
     if (!self.visible or !server.world.holdingGlass(output)) self.output = output;
     self.visible = true;
@@ -188,7 +188,7 @@ pub fn release(self: *Self) void {
 pub fn tick(self: *Self, output: *Output, now: i64) bool {
     if (!self.visible or self.output != output) return false;
     const server = self.server.?;
-    if (blocked(server) or server.world.workspaces.mode != .canvas or !server.config.compositor.mini_map_enabled or !output.isAvailable() or output.idle_blanked) {
+    if (blocked(server) or server.world.workspaces.mode != .canvas or !server.config.compositor.mini_map_enabled or !output.isAvailable() or output.head.idle_blanked) {
         self.hide();
         return false;
     }

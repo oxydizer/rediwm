@@ -318,7 +318,13 @@ test "every v1 command parses" {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
         const a = arena.allocator();
-        const input = try std.fmt.allocPrint(a, "{{\"version\":1,\"command\":\"{s}\",\"params\":{s}}}", .{ comptime s.wire(), if (s.id == .set_desktop_mode) "{\"mode\":\"tiling\"}" else if (s.id == .theme_apply) "{\"id\":\"rediwm-dark\"}" else params });
+        const fixture = switch (s.id) {
+            .set_desktop_mode => "{\"mode\":\"tiling\"}",
+            .theme_apply => "{\"id\":\"rediwm-dark\"}",
+            .split_output => "{\"output\":\"DP-1\",\"split\":\"50:50\",\"monitor\":2,\"layout\":\"scrolling\",\"dock\":true,\"save\":true}",
+            else => params,
+        };
+        const input = try std.fmt.allocPrint(a, "{{\"version\":1,\"command\":\"{s}\",\"params\":{s}}}", .{ comptime s.wire(), fixture });
         const request = try protocol.parseRequest(a, input);
         try std.testing.expectEqualStrings(@tagName(s.id), requestCommandName(request));
     }

@@ -147,6 +147,29 @@ static void ping(void *data, struct xdg_wm_base *base, uint32_t serial) {
 }
 static const struct xdg_wm_base_listener wm_listener = {ping};
 
+static const char *output_name;
+static void output_geometry(void *data, struct wl_output *out, int32_t x, int32_t y,
+    int32_t w, int32_t h, int32_t subpixel, const char *make, const char *model, int32_t transform) {
+  (void)data; (void)out; (void)x; (void)y; (void)w; (void)h;
+  (void)subpixel; (void)make; (void)model; (void)transform;
+}
+static void output_mode(void *data, struct wl_output *out, uint32_t flags, int32_t w, int32_t h, int32_t refresh) {
+  (void)data; (void)out; (void)flags; (void)w; (void)h; (void)refresh;
+}
+static void output_done(void *data, struct wl_output *out) { (void)data; (void)out; }
+static void output_scale(void *data, struct wl_output *out, int32_t scale) { (void)data; (void)out; (void)scale; }
+static void output_named(void *data, struct wl_output *out, const char *name) {
+  (void)data;
+  if (!strcmp(name, output_name)) output = out;
+}
+static void output_description(void *data, struct wl_output *out, const char *desc) {
+  (void)data; (void)out; (void)desc;
+}
+static const struct wl_output_listener output_listener = {
+  .geometry = output_geometry, .mode = output_mode, .done = output_done,
+  .scale = output_scale, .name = output_named, .description = output_description,
+};
+
 static void global(void *data, struct wl_registry *registry, uint32_t id, const char *interface, uint32_t version) {
   (void)data;
   if (!strcmp(interface, "wl_compositor")) {
@@ -163,8 +186,15 @@ static void global(void *data, struct wl_registry *registry, uint32_t id, const 
   } else if (!strcmp(interface, "wp_single_pixel_buffer_manager_v1")) {
     pixel_mgr = wl_registry_bind(registry, id, &wp_single_pixel_buffer_manager_v1_interface, 1);
   } else if (!strcmp(interface, "wl_output")) {
-    assert(!output && "fixture expects exactly one output");
-    output = wl_registry_bind(registry, id, &wl_output_interface, version >= 4 ? 4 : version);
+    if (output_name) {
+      if (version >= 4) {
+        struct wl_output *candidate = wl_registry_bind(registry, id, &wl_output_interface, 4);
+        wl_output_add_listener(candidate, &output_listener, NULL);
+      }
+    } else {
+      assert(!output && "fixture expects exactly one output");
+      output = wl_registry_bind(registry, id, &wl_output_interface, version >= 4 ? 4 : version);
+    }
   } else if (!strcmp(interface, "ext_image_copy_capture_manager_v1")) {
     assert(version == 1);
     copy_mgr = wl_registry_bind(registry, id, &ext_image_copy_capture_manager_v1_interface, 1);
@@ -344,7 +374,8 @@ static void capture_via_source(void) {
   have_shm_format = false;
   frame_ready_flag = frame_failed_flag = false;
   ext_image_copy_capture_session_v1_add_listener(session, &session_listener, NULL);
-  while (!session_done_flag && !session_stopped_flag) assert(wl_display_dispatch(display) >= 0);
+  while (!session_done_flag && !session_stopped_flag)
+    if (wl_display_dispatch(display) < 0) exit(2);
   assert(session_done_flag);
   assert(have_shm_format);
   assert(buf_width > 0 && buf_height > 0);
@@ -509,20 +540,8 @@ static void summarize_region(unsigned x, unsigned y, unsigned w, unsigned h) {
   printf("region %llu %u\n", (unsigned long long)hash, different);
 }
 
-int main(void) {
-  setbuf(stdout, NULL);
-  const char *app_id_override = getenv("CAPTURE_APP_ID");
-  if (app_id_override) fixture_app_id = app_id_override;
-  fixture_green = getenv("CAPTURE_GREEN") != NULL;
-  const char *target_override = getenv("CAPTURE_TARGET_APP_ID");
-  capture_target_app_id = target_override ? target_override : fixture_app_id;
-  display = wl_display_connect(NULL);
-  assert(display);
-  struct wl_registry *registry = wl_display_get_registry(display);
-  wl_registry_add_listener(registry, &registry_listener, NULL);
-  assert(wl_display_roundtrip(display) >= 0);
-  assert(compositor && shm && wm && viewporter && pixel_mgr && output);
-  assert(copy_mgr && source_mgr);
+static void create_fixture_window(void) {
+  assert(compositor && wm && viewporter && pixel_mgr);
   assert(toplevel_list && toplevel_source_mgr);
   ext_foreign_toplevel_list_v1_add_listener(toplevel_list, &toplevel_list_listener, NULL);
 
@@ -541,6 +560,24 @@ int main(void) {
     zxdg_toplevel_decoration_v1_set_mode(deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
   }
   wl_surface_commit(surface);
+}
+
+int main(void) {
+  setbuf(stdout, NULL);
+  output_name = getenv("CAPTURE_OUTPUT");
+  const char *app_id_override = getenv("CAPTURE_APP_ID");
+  if (app_id_override) fixture_app_id = app_id_override;
+  fixture_green = getenv("CAPTURE_GREEN") != NULL;
+  const char *target_override = getenv("CAPTURE_TARGET_APP_ID");
+  capture_target_app_id = target_override ? target_override : fixture_app_id;
+  display = wl_display_connect(NULL);
+  assert(display);
+  struct wl_registry *registry = wl_display_get_registry(display);
+  wl_registry_add_listener(registry, &registry_listener, NULL);
+  assert(wl_display_roundtrip(display) >= 0);
+  if (output_name) assert(wl_display_roundtrip(display) >= 0);
+  assert(shm && output && copy_mgr && source_mgr);
+  if (!getenv("CAPTURE_NO_WINDOW")) create_fixture_window();
 
   // Poll both fds, not a blocking fgets: the initial xdg_surface.configure
   // (and thus mapping) must be processed even before the driver sends its
@@ -561,6 +598,13 @@ int main(void) {
         unsigned w, h;
         assert(sscanf(line, "resize %u %u", &w, &h) == 2);
         resize_surface(w, h);
+      } else if (!strncmp(line, "prepare", 7)) {
+        source = ext_output_image_capture_source_manager_v1_create_source(source_mgr, output);
+        assert(wl_display_roundtrip(display) >= 0);
+        puts("prepared");
+      } else if (!strncmp(line, "capture_prepared", 16)) {
+        assert(source);
+        capture_via_source();
       } else if (!strncmp(line, "capture", 7)) {
         begin_capture();
       } else if (!strncmp(line, "next_frame", 10)) {

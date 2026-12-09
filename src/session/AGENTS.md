@@ -47,7 +47,7 @@ ext-session-lock) are in the root `AGENTS.md`.
   retries, so the bus path is what keeps videos awake.
 
 * `Lock.covered()` releases the lock-before-sleep inhibitor; the builtin lock
-  also sets `Output.lock_commit_pending`.
+  also sets `Head.lock_commit_pending`.
 
 * **The lock never polls.** Its one timer redraws the clock at the next minute
   boundary; the PAM worker (`auth.c`) signals an eventfd that `Lock.authReady`

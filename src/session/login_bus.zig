@@ -216,6 +216,13 @@ pub fn Client(comptime Login: type) type {
             var reply = try self.call(.user, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "UpdateActivationEnvironment", "a{ss}", &body);
             reply.deinit(self.allocator);
         }
+
+        pub fn reloadActivationServices(self: *Self) !void {
+            var body: wire.Writer = .{ .allocator = self.allocator };
+            defer body.deinit();
+            var reply = try self.call(.user, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig", "", &body);
+            reply.deinit(self.allocator);
+        }
     };
 }
 

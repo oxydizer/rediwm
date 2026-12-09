@@ -958,7 +958,7 @@ def run_capture_state_case(client_binary):
 def run_idle_blank_case(client_binary):
     """Failure contract: "Output idle blanking -> Initially close affected
     monitor streams." A disabled output stops receiving frame commits, so
-    without `capture.Manager.stopForOutput` wired into `Output.setIdleBlanked`
+    without `capture.Manager.stopForOutput` wired into `Head.setIdleBlanked`
     a live session's next frame request would simply hang forever instead of
     failing or completing. Like `stop_all_capture`, wlroots 0.20 gives no way
     to end just one session, so this is the same bounded fallback (whole

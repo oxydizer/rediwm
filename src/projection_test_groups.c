@@ -45,7 +45,7 @@ static void test_groups(struct rediwm_scene_outputs *scene, struct rediwm_scene_
   assert(damaged(out, 50, 60) && damaged(out, 200, 150));
   clear_damage(out);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
 
   // A fixed desktop ignores the camera while neighboring windows still pan.
   rediwm_projection_sync_fixed(p, .5, 10, 20, 0, 0, frame);
@@ -193,7 +193,7 @@ static void test_graph_damage(struct rediwm_scene_outputs *scene, struct rediwm_
   assert(!layout_damaged(out, 350, 300) && !layout_damaged(out, 5, 5));
   clear_damage(out);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0); // Same order: nothing.
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
 
   // What changes only what a leaf shows is cut to what of it was visible at the
   // last build: the right part of `a` was hidden, so its change is not damaged.
@@ -210,7 +210,7 @@ static void test_graph_damage(struct rediwm_scene_outputs *scene, struct rediwm_
   rediwm_projection_note_visible(p, &a->node, &visible);
   rediwm_projection_damage_buffer(p, &a->node, NULL);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
   assert(!lb->has_visible);
   rediwm_projection_damage_buffer(p, &b->node, NULL);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
@@ -281,7 +281,8 @@ static void test_feedback(struct rediwm_scene_outputs *scene, struct wlr_backend
   wlr_output_state_set_enabled(&state, true);
   assert(wlr_output_commit_state(right_output, &state));
   wlr_output_state_finish(&state);
-  struct rediwm_scene_output *right = rediwm_scene_output_create(scene, right_output, NULL);
+  struct rediwm_scene_output *right = rediwm_scene_output_create(scene, rediwm_scene_target_create(scene, right_output),
+                                                                right_output, NULL);
   assert(right);
   int seam = 0, unused = 0;
   wlr_output_effective_resolution(left_output, &seam, &unused);
@@ -342,7 +343,7 @@ static void test_feedback(struct rediwm_scene_outputs *scene, struct wlr_backend
   report(p, &node->node, seam - 26, 50, 26, 100);
   assert(outputs_updates == 5);
   // Switching the signal on a stationary output refreshes colour feedback once.
-  left->color_serial++;
+  left->target->color_serial++;
   report(p, &node->node, seam - 26, 50, 26, 100);
   assert(outputs_updates == 6 && update_primary == left);
   report(p, &node->node, seam - 26, 50, 26, 100);

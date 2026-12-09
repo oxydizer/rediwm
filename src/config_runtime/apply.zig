@@ -41,17 +41,21 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         ipc.checkSandboxAllowances();
     }
     if (old.ipc.automation != new.ipc.automation) log.warn("[ipc] automation = {} takes effect after restart", .{new.ipc.automation});
+    if (old.capture_socket != new.capture_socket) log.warn("[capture] capture_socket = {} takes effect after restart", .{new.capture_socket});
     if (old.polkit.enable != new.polkit.enable or !std.mem.eql(u8, old.polkit.helper_socket, new.polkit.helper_socket)) server.configurePolkit(new.polkit);
-    if (!outputsLayoutEql(old.outputs, new.outputs)) {
+    if (!outputsLayoutEql(old.outputs, new.outputs) or !loader.screenLayoutsEql(old.screen_layouts, new.screen_layouts)) {
+        // Splits and merges first: they replace the monitors configured below.
+        var heads = server.heads.iterator(.forward);
+        while (heads.next()) |head| head.rebuildSplit();
         var output_it = server.outputs.iterator(.forward);
         while (output_it.next()) |output| output.applyConfig();
         @import("../Output.zig").syncLayout(server);
     }
-    // Adaptive sync is decided per frame (output/vrr.zig); a frame applies it.
+    // Adaptive sync is decided per frame (head/vrr.zig); a frame applies it.
     if (!loader.outputsAdaptiveSyncEql(old.outputs, new.outputs)) server.scheduleFrames();
-    // Linear blending switches at once (output/hdr.zig), not with the next damage.
+    // Linear blending switches at once (head/hdr.zig), not with the next damage.
     if (!loader.outputsHdrEql(old.outputs, new.outputs)) {
-        @import("../output/hdr.zig").syncAll(server);
+        @import("../head/hdr.zig").syncAll(server);
         server.queueLoginHdr();
     }
     if (!outputsColorEql(old.outputs, new.outputs) or !nightLightEql(old.night_light, new.night_light)) {
@@ -265,13 +269,19 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
 
     // A docked dock keeps windows out of its strip: refit them as it comes, goes or moves.
     const dock = @import("../Dock.zig");
-    const dock_strip_moved = (dock.reserves(&old.compositor) or dock.reserves(&new.compositor)) and
-        (old.compositor.dock_enabled != new.compositor.dock_enabled or
-            old.compositor.dock_auto_hide != new.compositor.dock_auto_hide or
-            old.compositor.dock_position != new.compositor.dock_position or
-            old.compositor.dock_height != new.compositor.dock_height);
-    if (old.compositor.taskbar_position != new.compositor.taskbar_position or
-        old.compositor.taskbar_icons_only != new.compositor.taskbar_icons_only or dock_strip_moved) server.applyTaskbarPosition();
+    const dock_geometry_changed = old.compositor.dock_enabled != new.compositor.dock_enabled or
+        old.compositor.dock_auto_hide != new.compositor.dock_auto_hide or
+        old.compositor.dock_position != new.compositor.dock_position or
+        old.compositor.dock_height != new.compositor.dock_height;
+    const dock_strip_moved = dock_geometry_changed and blk: {
+        if (dock.reserves(&old.compositor) or dock.reserves(&new.compositor)) break :blk true;
+        if (!old.compositor.dock_auto_hide or !new.compositor.dock_auto_hide) {
+            var outputs = server.outputs.iterator(.forward);
+            while (outputs.next()) |output| if (output.screenOptions().dock == true) break :blk true;
+        }
+        break :blk false;
+    };
+    if (old.compositor.taskbar_position != new.compositor.taskbar_position or old.compositor.taskbar_icons_only != new.compositor.taskbar_icons_only or dock_strip_moved) server.applyTaskbarPosition();
 
     // An auto-hiding taskbar floats over its strip: refit windows as it comes
     // or goes, and schedule a frame so a parked bar can reappear.

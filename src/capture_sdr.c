@@ -49,8 +49,18 @@ static bool rgb10(uint32_t format) {
 }
 static struct wlr_buffer *sdr_for(struct wlr_output *output, bool deep) {
     if (!instance) return NULL;
-    struct rediwm_scene_output *out = rediwm_scene_outputs_get(instance->outputs, output);
-    return out ? rediwm_scene_output_sdr_for_shm(instance->renderer, out, deep) : NULL;
+    struct rediwm_scene_target *target = rediwm_scene_targets_get(instance->outputs, output);
+    return target ? rediwm_scene_target_sdr_for_shm(instance->renderer, target, deep) : NULL;
+}
+struct wlr_buffer *rediwm_capture_sdr_proxy_buffer(struct wlr_output *head, struct wlr_buffer *committed) {
+    struct wlr_buffer *sdr = sdr_for(head, false);
+    if (sdr) {
+        rediwm_capture_sdr_copies++;
+        return sdr;
+    }
+    // If the SDR encode fails, wait for the next frame without leaking PQ
+    // into the proxy's SDR swapchain.
+    return head->image_description ? NULL : committed;
 }
 static struct wrapped *find(struct wlr_ext_image_capture_source_v1 *source) {
     if (!instance) return NULL;

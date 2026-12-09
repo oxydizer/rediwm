@@ -233,6 +233,11 @@ fn publish(allocator: std.mem.Allocator, target: anytype, packet: []const u8) vo
     target.publish(values) catch |err| {
         sys.diagnostic("activation unavailable: {t}; direct launches remain usable", .{err});
         target.restore() catch |cleanup| sys.diagnostic("activation rollback pending: {t}", .{cleanup});
+        return;
+    };
+    for (values) |pair| if (pair.value.len != 0 and std.mem.eql(u8, pair.key, "REDIWM_CAPTURE_DISPLAY")) {
+        target.bus.reloadActivationServices() catch |err| sys.diagnostic("could not refresh portal activation: {t}", .{err});
+        break;
     };
 }
 

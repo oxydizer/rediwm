@@ -16,6 +16,7 @@ pub fn buildRequest(allocator: std.mem.Allocator, command: Command) !std.ArrayLi
         .version => try writer.writeAll("{\"version\":1,\"command\":\"version\"}\n"),
         .capabilities => try writer.writeAll("{\"version\":1,\"command\":\"capabilities\"}\n"),
         .windows => try writer.writeAll("{\"version\":1,\"command\":\"windows\"}\n"),
+        .output_heads => try writer.writeAll("{\"version\":1,\"command\":\"output_heads\"}\n"),
         .outputs => try writer.writeAll("{\"version\":1,\"command\":\"outputs\"}\n"),
         .focused_window => try writer.writeAll("{\"version\":1,\"command\":\"focused_window\"}\n"),
         .workspaces => try writer.writeAll("{\"version\":1,\"command\":\"workspaces\"}\n"),
@@ -173,6 +174,16 @@ pub fn buildRequest(allocator: std.mem.Allocator, command: Command) !std.ArrayLi
         .sample_pixels => |args| {
             try writer.print("{{\"version\":1,\"command\":\"sample_pixels\",\"params\":{{\"x\":{d},\"y\":{d},\"width\":{d},\"height\":{d}", .{ args.x, args.y, args.width, args.height });
             if (args.output) |out| try writer.print(",\"output\":{f}", .{std.json.fmt(out, .{})});
+            try writer.writeAll("}}\n");
+        },
+        .split_output => |p| {
+            try writer.print("{{\"version\":1,\"command\":\"split_output\",\"params\":{{\"output\":{f}", .{std.json.fmt(p.output, .{})});
+            if (p.split) |value| try writer.print(",\"split\":{f}", .{std.json.fmt(value, .{})});
+            if (p.monitor) |value| try writer.print(",\"monitor\":{d}", .{value});
+            inline for (.{ "layout", "taskbar", "dock" }) |field| {
+                if (@field(p, field)) |value| try writer.print(",\"{s}\":\"{s}\"", .{ field, @tagName(value) });
+            }
+            if (p.save) try writer.writeAll(",\"save\":true");
             try writer.writeAll("}}\n");
         },
         .output_config => |args| try writeOutputConfig(writer, args),

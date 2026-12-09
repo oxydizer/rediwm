@@ -125,7 +125,11 @@ int main(void) {
   hdr_output(&b, "B", backend, server);
   struct wlr_output_layout *layout = wlr_output_layout_create(server);
   struct rediwm_scene_outputs *scene = rediwm_scene_outputs_create(layout);
-  assert(scene && rediwm_scene_output_create(scene, &a, NULL) && rediwm_scene_output_create(scene, &b, NULL));
+  assert(scene);
+  struct rediwm_scene_target *first = rediwm_scene_target_create(scene, &a);
+  struct rediwm_scene_target *second = rediwm_scene_target_create(scene, &b);
+  assert(first && second && rediwm_scene_output_create(scene, first, &a, NULL) &&
+      rediwm_scene_output_create(scene, second, &b, NULL));
   const enum wp_color_manager_v1_transfer_function functions[] = {
       WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22, WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ};
   const enum wp_color_manager_v1_primaries primaries[] = {WP_COLOR_MANAGER_V1_PRIMARIES_SRGB, WP_COLOR_MANAGER_V1_PRIMARIES_BT2020};

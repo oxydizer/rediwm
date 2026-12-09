@@ -38,6 +38,7 @@ test "notifications unit: replaces_id, urgency, DND, lock suppression" {
     server.glass_engine = null;
     server.output_layout = output_layout;
     server.outputs.init();
+    server.heads.init();
     server.input.cursor = &dummy_cursor;
 
     const wlr_out = try backend.headlessAddOutput(1280, 720);
@@ -47,8 +48,10 @@ test "notifications unit: replaces_id, urgency, DND, lock suppression" {
     _ = wlr_out.commitState(&mode);
     _ = try output_layout.add(wlr_out, 0, 0);
 
+    var head: Output.Head = .{ .server = &server, .wlr_output = wlr_out };
     var out: Output = .{
         .server = &server,
+        .head = &head,
         .wlr_output = wlr_out,
         .lock_view = undefined,
         .cached_box = .{ .x = 0, .y = 0, .width = 1280, .height = 720 },

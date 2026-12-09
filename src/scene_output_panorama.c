@@ -29,7 +29,7 @@ bool scene_output_prepare_panorama_wallpaper(struct rediwm_output_renderer *r, s
             !wlr_fbox_equal(&r->panorama_wallpaper.crop, &crop) ||
             r->panorama_wallpaper.scale != v->scale || r->panorama_wallpaper.transform != v->transform ||
             r->panorama_wallpaper.linear != linear) {
-        // Draw just the wallpaper at quarter logical resolution. Taking the blur
+        // Draw just the wallpaper at quarter area resolution. Taking the blur
         // before drawing the frame lets glass above the wallpaper sample it too.
         pixman_region32_t full;
         pixman_region32_init_rect(&full, region.x, region.y, region.width, region.height);
@@ -50,26 +50,15 @@ bool scene_output_prepare_panorama_wallpaper(struct rediwm_output_renderer *r, s
     return true;
 }
 
-static double output_x(const struct output_view *v, double x) {
-    x -= v->logical.x;
-    // The truncated logical width can fall short of the last device pixel.
-    return x == v->logical.width ? v->trans_width : x * v->scale;
-}
-
 struct wlr_box scene_output_panorama_bounds(struct wlr_box source, const struct output_view *v) {
-    const int left = round(output_x(v, source.x));
-    const int right = round(output_x(v, source.x + source.width));
-    const int top = round((source.y - v->logical.y) * v->scale);
-    const int bottom = round((source.y + source.height - v->logical.y) * v->scale);
-    struct wlr_box bounds = {left, top, right - left, bottom - top};
-    wlr_box_transform(&bounds, &bounds, wlr_output_transform_invert(v->transform),
-        v->trans_width, v->trans_height);
-    return bounds;
+    return device_box(source, v);
 }
 
 void scene_output_point(const struct output_view *v, double x, double y, float point[2]) {
-    x = output_x(v, x);
-    y = (y - v->logical.y) * v->scale;
+    x -= v->area.x;
+    x = v->device_x + x * v->scale + (x >= v->area.width ? v->tail_x : 0);
+    y -= v->area.y;
+    y = v->device_y + y * v->scale + (y >= v->area.height ? v->tail_y : 0);
     // Transform the basis with the same output transform used for every box.
     const struct wlr_box basis[3] = {{0, 0, 0, 0}, {1, 0, 0, 0}, {0, 1, 0, 0}};
     struct wlr_box to[3];
@@ -106,9 +95,10 @@ static bool render_panes(struct rediwm_output_renderer *r, struct rediwm_scene_o
         rediwm_pane_shown(view, index, shown);
         const float sample_rect[4] = {(shown[0] - c->x) / c->width, (shown[1] - c->y) / c->height,
             shown[2] / c->width, shown[3] / c->height};
-        struct output_view source = {.logical = *c, .scale = v->scale};
-        source.width = source.trans_width = (int)round(source.logical.width * source.scale);
-        source.height = source.trans_height = (int)round(source.logical.height * source.scale);
+        struct output_view source = {.area = *c, .scale = v->scale};
+        source.width = source.trans_width = (int)round(source.area.width * source.scale);
+        source.height = source.trans_height = (int)round(source.area.height * source.scale);
+        source.clip = (struct wlr_box){0, 0, source.width, source.height};
         if (!rediwm_scene_pass_begin_pane(pass, source.width, source.height)) {
             ok = false;
             break;

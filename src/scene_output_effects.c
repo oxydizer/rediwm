@@ -65,8 +65,15 @@ bool scene_output_decide_effects(struct rediwm_output_renderer *r, struct output
     struct wlr_box cursors[4];
     wl_list_for_each(cursor, &out->output->cursors, link) {
         if (ncursors == 4 || !cursor->enabled || !cursor->visible || cursor == out->output->hardware_cursor) continue;
-        cursors[ncursors++] = (struct wlr_box){(int)floor(cursor->x) - cursor->hotspot_x - 4,
+        struct wlr_box box = {(int)floor(cursor->x) - cursor->hotspot_x - 4,
             (int)floor(cursor->y) - cursor->hotspot_y - 4, (int)cursor->width + 8, (int)cursor->height + 8};
+        // A proxy's cursor is drawn at its place in the target (render_view_cursors).
+        if (out->output != out->target->output) {
+            box.x += out->device_x;
+            box.y += out->device_y;
+            wlr_box_transform(&box, &box, wlr_output_transform_invert(v->transform), v->trans_width, v->trans_height);
+        }
+        cursors[ncursors++] = box;
     }
     for (int i = 0; i < os->ncursors; i++)
         pixman_region32_union_rect(&a.explained, &a.explained, os->cursors[i].x, os->cursors[i].y,
@@ -84,7 +91,7 @@ bool scene_output_decide_effects(struct rediwm_output_renderer *r, struct output
         pixman_region32_union_rect(&a.explained, &a.explained, 0, 0, v->width, v->height);
     pixman_region32_t unexplained;
     pixman_region32_init(&unexplained);
-    pixman_region32_subtract(&unexplained, &out->pending_commit_damage, &a.explained);
+    pixman_region32_subtract(&unexplained, &out->target->pending_commit_damage, &a.explained);
     struct effect_cache *c;
     wl_list_for_each(c, &os->caches, link) c->seen = false;
     out->glass_deferred = false;
@@ -96,7 +103,7 @@ bool scene_output_decide_effects(struct rediwm_output_renderer *r, struct output
         if (!e->cache) { ok = false; continue; }
         c = e->cache;
         c->seen = true;
-        const struct wlr_box region = device_box(e->padded, v);
+        const struct wlr_box region = effect_region(e, v);
         const float sigma = e->sigma * v->scale;
         const bool same_size = c->valid && c->sigma == sigma && c->region.width == region.width &&
             c->region.height == region.height;

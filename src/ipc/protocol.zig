@@ -89,6 +89,8 @@ pub const NightLightOutputData = protocol_results.NightLightOutputData;
 pub const NightLightResult = protocol_results.NightLightResult;
 pub const GesturePhase = protocol_results.GesturePhase;
 pub const OutputConfigPatch = protocol_results.OutputConfigPatch;
+pub const SplitOutputPatch = @import("config").output_split.Patch;
+pub const OutputHeadData = protocol_results.OutputHeadData;
 pub const MoveWindowToParams = protocol_results.MoveWindowToParams;
 pub const KeyboardLayoutsData = protocol_results.KeyboardLayoutsData;
 pub const InputSourcesData = protocol_results.InputSourcesData;
@@ -236,6 +238,7 @@ pub const Action = union(enum) {
     reset_performance_stats,
     get_idle_state,
     set_output_config: OutputConfigPatch,
+    split_output: SplitOutputPatch,
     set_idle_config: struct { enabled: ?bool = null, blank_after_seconds: ?u32 = null, suspend_after_seconds: ?u32 = null },
     advance_idle_time: struct { seconds: u32 },
 
@@ -271,6 +274,7 @@ pub const Action = union(enum) {
 };
 
 pub const Request = union(enum) {
+    output_heads,
     theme_list,
     get_services,
     get_sounds,
@@ -339,6 +343,7 @@ pub const ResponsePayload = union(enum) {
     describe_ipc: DescribeIPCResult,
     windows: []const WindowData,
     outputs: []const OutputData,
+    output_heads: []const OutputHeadData,
     focused_window: ?WindowData,
     workspaces: []const WorkspaceData,
     screenshot: ScreenshotResult,

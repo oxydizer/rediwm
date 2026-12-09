@@ -50,7 +50,7 @@ pub fn applyAccountAppearance(self: *Lock, uid: ?u32) void {
     self.themeChanged();
     // Switches the signal with the next frame; before the first one, the
     // first modeset already carries it.
-    @import("../output/hdr.zig").syncAll(self.server);
+    @import("../head/hdr.zig").syncAll(self.server);
 }
 
 pub fn clearAccountAppearance(self: *Lock) void {
