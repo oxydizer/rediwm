@@ -477,8 +477,8 @@ pub const Engine = struct {
             path,
             target_revision.?,
         ))) {
-            task.deinit(self.allocator);
             self.removeActiveValidation(task.attempt_id);
+            task.deinit(self.allocator);
             return error.SupersededValidation;
         }
 
@@ -486,8 +486,8 @@ pub const Engine = struct {
             self.markValidationSubmitted(session_id);
         } else {
             self.pending_validations.append(self.allocator, task) catch {
-                task.deinit(self.allocator);
                 self.removeActiveValidation(task.attempt_id);
+                task.deinit(self.allocator);
                 return error.OutOfMemory;
             };
         }
@@ -1807,24 +1807,15 @@ test "validation workers reject results after the parent traversal revision chan
     try std.testing.expectEqual(@as(usize, 2), engine.active_validations.items.len);
     try std.testing.expectEqual(@as(usize, 2), engine.session_validation_work.get(session_id).?);
     // Exercise exact retirement independently of worker completion order.
-    engine.removeActiveValidation(session_id, lease.generation, file_path, parent_revision, null, expected, parent, 0);
+    const original = engine.active_validations.items[0];
+    const active_path = try allocator.dupe(u8, original.path);
+    var restored = original;
+    restored.path = active_path;
+    engine.removeActiveValidation(original.attempt_id);
     try std.testing.expect(!engine.hasActiveValidation(session_id, lease.generation, file_path, parent_revision, null, expected, parent, 0));
     try std.testing.expect(engine.hasActiveValidation(session_id, lease.generation, file_path, parent_revision, null, expected, parent, 42));
     // Restore the record for the actual worker completion below.
-    const active_path = try allocator.dupe(u8, file_path);
-    engine.active_validations.append(allocator, .{
-        .session_id = session_id,
-        .generation = lease.generation,
-        .parent_revision = parent_revision,
-        .target_revision = null,
-        .expected = expected,
-        .expected_parent = parent,
-        .mutation_revision = 0,
-        .path = active_path,
-    }) catch |err| {
-        allocator.free(active_path);
-        return err;
-    };
+    engine.active_validations.appendAssumeCapacity(restored);
     for (2..max_session_validation_inflight) |offset| {
         var distinct_expected = expected;
         distinct_expected.ctime_sec += @intCast(offset);
@@ -2012,7 +2003,7 @@ test "validation attempt IDs deduplicate and never wrap" {
         expected_parent.ctime_sec, expected_parent.ctime_nsec,
         parent_revision, null, 13,
     );
-    try std.testing.expectEqual(std.math.maxInt(u64), last);
+    try std.testing.expectEqual(@as(u64, std.math.maxInt(u64)), last);
     try std.testing.expectEqual(@as(u64, 0), engine.next_validation_attempt_id);
     try std.testing.expectEqual(last, try engine.admitValidationPathAtMutationRevision(
         session_id, path, identity, false, expected_parent,
