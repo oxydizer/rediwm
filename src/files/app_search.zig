@@ -511,6 +511,9 @@ pub fn reconcileMutations(self: *App, revision: u64) bool {
     if (self.mutation_reconcile_revision != revision) {
         self.mutation_reconcile_revision = revision;
         self.mutation_reconcile_cursor = 0;
+        // Outstanding obligations move to the new revision instead of being
+        // dropped: each still needs a fresh observation.
+        self.validation_obligations.supersedeRevision(self.search_session_id, self.recursive_generation, revision);
     }
     if (revision == 0) {
         self.mutation_reconcile_cursor = self.recursive_results.items.len;
@@ -532,7 +535,56 @@ pub fn reconcileMutations(self: *App, revision: u64) bool {
         };
         self.mutation_reconcile_cursor += 1;
     }
-    return self.mutation_reconcile_cursor < self.recursive_results.items.len;
+    const scan_pending = self.mutation_reconcile_cursor < self.recursive_results.items.len;
+    const retries = retryValidationObligations(self, per_turn - attempts);
+    return scan_pending or retries == .budget_spent;
+}
+
+const RetryProgress = enum { idle, saturated, budget_spent };
+
+/// Re-admits reserved obligations (rejected observations, refused or failed
+/// admissions, superseded revisions), round-robin through the obligation
+/// store and independent of the visible-result cursor. Bounded by `budget`
+/// admissions per turn; validation saturation ends the turn without asking
+/// the event loop to spin, since the completion that frees budget wakes it.
+fn retryValidationObligations(self: *App, budget: usize) RetryProgress {
+    const obligations = &self.validation_obligations;
+    // At most one pick per obligation per turn: the round-robin cursor visits
+    // each retryable entry once before revisiting any.
+    const limit = @min(budget, obligations.retryableCount(self.search_session_id, self.recursive_generation));
+    var used: usize = 0;
+    while (used < limit) {
+        const retry = obligations.nextRetry(self.search_session_id, self.recursive_generation) orelse return .idle;
+        used += 1;
+        const key = switch (retry) {
+            .ready => |ready| ready,
+            .exhausted => {
+                // Still owned, never resolved: report incomplete status.
+                self.recursive_search_failed = true;
+                continue;
+            },
+        };
+        // The key borrows store memory; admission may reserve, so copy first.
+        var path_buffer: [search_validation.max_validation_path_bytes]u8 = undefined;
+        const path = path_buffer[0..key.path.len];
+        @memcpy(path, key.path);
+        const admitted = switch (key.kind) {
+            .indexed => if (self.recursive_result_index.contains(path))
+                validateRecursiveResult(self, path)
+            else
+                validateTraversedDirectory(self, path),
+            .traversed_directory => validateTraversedDirectory(self, path),
+        };
+        admitted catch |err| switch (err) {
+            error.ValidationQueueFull => return .saturated,
+            // The obligation stays reserved; its retry budget bounds repeats.
+            else => self.recursive_search_failed = true,
+        };
+    }
+    // Ask for another turn only if work remains that this turn could not
+    // reach; obligations already retried this turn wait for completions or
+    // the next turn of the loop, never a non-blocking spin on their own.
+    return if (limit == budget and obligations.hasRetryable(self.search_session_id, self.recursive_generation)) .budget_spent else .idle;
 }
 
 /// Queue bounded asynchronous validation for one indexed result.
@@ -596,6 +648,12 @@ pub fn validateRecursivePath(self: *App, path: []const u8) !void {
     if (self.recursive_result_index.contains(path)) {
         return self.validateRecursiveResult(path);
     }
+    return validateTraversedDirectory(self, path);
+}
+
+/// Admit a traversed directory's own namespace observation under the
+/// `traversed_directory` obligation kind, even if the path is also a result.
+fn validateTraversedDirectory(self: *App, path: []const u8) !void {
     const engine = self.search_engine orelse return error.SearchEngineUnavailable;
     const lease = engine.leases.get(self.search_session_id) orelse return error.UnknownSearchSession;
     const parent = std.fs.path.dirname(path) orelse return error.InvalidValidationPath;
@@ -1292,6 +1350,20 @@ fn admitResult(
 
 }
 
+/// Removing a row is itself an accepted publication for that path: an
+/// indexed obligation whose row is gone has nothing left to reconcile. An
+/// in-flight attempt for it then matches no obligation when it completes.
+/// Traversed-directory obligations are unaffected; they follow the scheduler.
+fn resolveRemovedRowObligations(self: *App, path: []const u8) void {
+    _ = self.validation_obligations.resolvePath(
+        self.allocator,
+        self.search_session_id,
+        self.recursive_generation,
+        path,
+        .indexed,
+    );
+}
+
 fn freeResult(allocator: std.mem.Allocator, item: Item) void {
     allocator.free(item.name);
     allocator.free(item.label);
@@ -1323,6 +1395,7 @@ pub fn pruneConfirmedRemoval(self: *App, scope: []const u8, recursive: bool) usi
             if (position < self.mutation_reconcile_cursor)
                 removed_before_cursor += 1;
             const indexed = self.recursive_result_index.fetchRemove(item.path);
+            resolveRemovedRowObligations(self, item.path);
             self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
             if (indexed == null) {
                 self.recursive_search_failed = true;
@@ -1495,6 +1568,7 @@ fn compactReplacementChildren(self: *App, parent: []const u8, names: ?*const Rep
         if (remove) {
             if (position < self.mutation_reconcile_cursor) removed_before_cursor += 1;
             const indexed = self.recursive_result_index.fetchRemove(item.path);
+            resolveRemovedRowObligations(self, item.path);
             self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
             if (indexed == null) self.recursive_search_failed = true;
             freeResult(self.allocator, item);
@@ -1535,6 +1609,7 @@ fn pruneDescendants(self: *App, directory: []const u8) usize {
         if (descendant) {
             if (position < self.mutation_reconcile_cursor) removed_before_cursor += 1;
             const indexed = self.recursive_result_index.fetchRemove(item.path);
+            resolveRemovedRowObligations(self, item.path);
             self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
             if (indexed == null) {
                 self.recursive_search_failed = true;
@@ -1630,6 +1705,10 @@ test "recursive search includes hidden entries and reports unavailable metadata"
 
     var app: App = undefined;
     app.mutation_reconcile_cursor = 0;
+    app.validation_obligations = .{};
+    defer app.validation_obligations.deinit(allocator);
+    app.search_session_id = 1;
+    app.recursive_generation = 1;
     app.allocator = allocator;
     app.search_session_id = session_id;
     app.recursive_generation = lease.generation;
@@ -1701,6 +1780,10 @@ test "recursive search matches entry names, not containing directory names" {
 
     var app: App = undefined;
     app.mutation_reconcile_cursor = 0;
+    app.validation_obligations = .{};
+    defer app.validation_obligations.deinit(allocator);
+    app.search_session_id = 1;
+    app.recursive_generation = 1;
     app.allocator = allocator;
     app.search_session_id = session_id;
     app.recursive_generation = lease.generation;
@@ -1758,6 +1841,10 @@ test "recursive search retains more than five thousand matches within its memory
 
     var app: App = undefined;
     app.mutation_reconcile_cursor = 0;
+    app.validation_obligations = .{};
+    defer app.validation_obligations.deinit(allocator);
+    app.search_session_id = 1;
+    app.recursive_generation = 1;
     app.allocator = allocator;
     app.search_session_id = session_id;
     app.recursive_generation = lease.generation;
@@ -1830,6 +1917,10 @@ test "confirmed removal compacts owned results and preserves exact accounting" {
     const allocator = std.testing.allocator;
     var app: App = undefined;
     app.mutation_reconcile_cursor = 0;
+    app.validation_obligations = .{};
+    defer app.validation_obligations.deinit(allocator);
+    app.search_session_id = 1;
+    app.recursive_generation = 1;
     app.allocator = allocator;
     app.recursive_results = .empty;
     app.recursive_result_index = .empty;
@@ -1866,9 +1957,23 @@ test "confirmed removal compacts owned results and preserves exact accounting" {
         app.recursive_result_bytes += resultCharge(name.len, label.len, owned_path.len) + result_index_charge;
         app.recursive_result_reserved_slots += 1;
     }
+    // Indexed obligations on removed rows are satisfied by the removal; the
+    // kept row's and a traversed-directory obligation are untouched.
+    const Key = @import("search_validation_obligations.zig").Key;
+    const obligation_paths = [_][]const u8{ "/root/a/child", "/root/keep" };
+    for (obligation_paths) |path| try app.validation_obligations.reserve(allocator, Key{
+        .session_id = 1, .generation = 1, .mutation_revision = 1, .parent_revision = 1,
+        .path = path, .kind = .indexed,
+    });
+    try app.validation_obligations.reserve(allocator, .{
+        .session_id = 1, .generation = 1, .mutation_revision = 1, .parent_revision = 1,
+        .target_revision = 1, .path = "/root/a", .kind = .traversed_directory,
+    });
     try std.testing.expectEqual(@as(usize, 0), pruneConfirmedRemoval(&app, "/root/missing", true));
     try std.testing.expect(!app.recursive_search_dirty);
     try std.testing.expectEqual(@as(usize, 3), pruneConfirmedRemoval(&app, "/root/a", true));
+    try std.testing.expectEqual(@as(usize, 2), app.validation_obligations.count);
+    try std.testing.expectEqual(@as(usize, 0), app.validation_obligations.resolvePath(allocator, 1, 1, "/root/a/child", .indexed));
     try std.testing.expect(app.recursive_search_dirty);
     try std.testing.expectEqual(@as(usize, 2), app.recursive_results.items.len);
     try std.testing.expectEqualStrings("/root/keep", app.recursive_results.items[0].path);
@@ -2697,7 +2802,146 @@ test "mutation reconciliation retains an independent revision for each window" {
     third.mutation_reconcile_generation = 4;
     third.mutation_reconcile_cursor = 5;
     third.recursive_results = .empty;
+    third.search_session_id = 3;
+    third.validation_obligations = .{};
     try std.testing.expect(!reconcileMutations(&third, 14));
     try std.testing.expectEqual(@as(u64, 5), third.mutation_reconcile_generation);
     try std.testing.expectEqual(@as(usize, 0), third.mutation_reconcile_cursor);
+}
+
+test "obligation retries are bounded, parked when spent and never spin the event loop" {
+    const allocator = std.testing.allocator;
+    var app: App = undefined;
+    app.allocator = allocator;
+    app.search_engine = null;
+    app.search_session_id = 9;
+    app.recursive_generation = 2;
+    app.recursive_search_active = true;
+    app.recursive_search_failed = false;
+    app.mutation_reconcile_revision = 4;
+    app.mutation_reconcile_generation = 2;
+    app.mutation_reconcile_cursor = 0;
+    app.recursive_results = .empty;
+    app.recursive_result_index = .empty;
+    app.validation_obligations = .{};
+    defer app.validation_obligations.deinit(allocator);
+    try app.validation_obligations.reserve(allocator, .{
+        .session_id = 9, .generation = 2, .mutation_revision = 4, .parent_revision = 1,
+        .target_revision = 1, .path = "/root/dir", .kind = .traversed_directory,
+    });
+
+    // Admission keeps failing (no engine). Each turn retries the obligation
+    // once and never asks the event loop for a non-blocking turn.
+    const obligations = @import("search_validation_obligations.zig");
+    for (0..obligations.max_retries) |_| {
+        app.recursive_search_failed = false;
+        try std.testing.expect(!reconcileMutations(&app, 4));
+        try std.testing.expect(app.recursive_search_failed);
+    }
+    try std.testing.expectEqual(obligations.max_retries, app.validation_obligations.entries[0].?.retries);
+    app.recursive_search_failed = false;
+    try std.testing.expect(!reconcileMutations(&app, 4));
+    try std.testing.expect(app.recursive_search_failed);
+    try std.testing.expect(app.validation_obligations.entries[0].?.exhausted);
+    // Parked, still owned, never resolved; quiet afterwards.
+    try std.testing.expectEqual(@as(usize, 1), app.validation_obligations.count);
+    app.recursive_search_failed = false;
+    try std.testing.expect(!reconcileMutations(&app, 4));
+    try std.testing.expect(!app.recursive_search_failed);
+    // A new mutation revision makes it schedulable again with a fresh budget.
+    _ = reconcileMutations(&app, 5);
+    const revived = app.validation_obligations.entries[0].?;
+    try std.testing.expectEqual(@as(u64, 5), revived.key.mutation_revision);
+    try std.testing.expect(!revived.exhausted);
+    try std.testing.expectEqual(@as(u8, 1), revived.retries);
+}
+
+fn discardTraversalForTest(_: ?*anyopaque, result: search_worker.Result) void {
+    var owned = result;
+    owned.deinit();
+}
+
+fn deliverValidationForTest(raw: ?*anyopaque, result: search_validation.Result) void {
+    const app: *App = @ptrCast(@alignCast(raw.?));
+    acceptValidationResult(app, result);
+}
+
+test "superseded observation keeps its obligation until a retried attempt is published" {
+    const allocator = std.testing.allocator;
+    const c_api = @import("c_gfx");
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(root);
+    const directory = try std.fmt.allocPrintSentinel(allocator, "{s}/dir", .{root}, 0);
+    defer allocator.free(directory);
+    if (c_api.mkdir(directory, 0o700) != 0) return error.DirectoryCreateFailed;
+
+    const Engine = @import("search_engine.zig").Engine;
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    const generation = try engine.start(session_id, root);
+    const monotonicNs = @import("platform").clock.monotonicNs;
+    var started = monotonicNs();
+    while (!engine.sessionIsIdle(session_id)) {
+        _ = engine.drainResults(16, null, discardTraversalForTest);
+        try engine.pump();
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.SearchTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = root },
+        .home_dir = "/",
+        .items_arena = std.heap.ArenaAllocator.init(allocator),
+        .search_engine = &engine,
+        .search_session_id = session_id,
+        .recursive_generation = generation,
+        .recursive_search_active = true,
+        .mutation_reconcile_revision = 7,
+        .mutation_reconcile_generation = generation,
+    };
+    defer app.items_arena.deinit();
+    defer app.items.deinit(allocator);
+    defer app.recursive_results.deinit(allocator);
+    defer clearResults(&app);
+    defer app.search.text.deinit(allocator);
+    defer app.validation_obligations.deinit(allocator);
+
+    try validateTraversedDirectory(&app, directory);
+    const first_attempt = app.validation_obligations.entries[0].?.attempt_id;
+    try std.testing.expect(first_attempt != 0);
+
+    // A newer mutation revision supersedes the submitted observation. The
+    // obligation moves to revision 8 and the same turn re-admits it.
+    _ = reconcileMutations(&app, 8);
+    const entry = app.validation_obligations.entries[0].?;
+    try std.testing.expectEqual(@as(u64, 8), entry.key.mutation_revision);
+    try std.testing.expect(entry.attempt_id > first_attempt);
+
+    // The late revision-7 observation is rejected and cannot resolve or
+    // reset the rebound obligation; the revision-8 observation resolves it.
+    started = monotonicNs();
+    while (app.validation_obligations.count != 0) {
+        _ = reconcileMutations(&app, 8);
+        _ = engine.drainValidationResults(16, @ptrCast(&app), deliverValidationForTest);
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.ValidationTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+    try std.testing.expect(!app.recursive_search_failed);
+    while (engine.hasRetainedValidationObservations() or !engine.sessionIsIdle(session_id)) {
+        _ = engine.drainValidationResults(16, @ptrCast(&app), deliverValidationForTest);
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.ValidationTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+    try std.testing.expectEqual(@as(usize, 0), app.validation_obligations.count);
 }

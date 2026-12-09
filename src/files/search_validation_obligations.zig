@@ -7,6 +7,11 @@ const validation = @import("search_validation.zig");
 /// engine's 16 worker slots and 64 pending submissions without unbounded
 /// allocation on repeated mutation notifications.
 pub const capacity: usize = 80;
+/// Scheduled retries allowed for one observation before the obligation is
+/// parked as exhausted. Parked obligations stay owned and visible (the window
+/// reports the search incomplete); a newer observation or mutation revision
+/// makes them schedulable again.
+pub const max_retries: u8 = 4;
 pub const State = enum { reserved, submitted };
 
 pub const Key = struct {
@@ -33,10 +38,21 @@ pub const Key = struct {
     }
 };
 
+pub const Retry = union(enum) {
+    /// Re-admit this observation. `path` borrows store memory until the next
+    /// store mutation; callers copy or finish using it before reserving.
+    ready: Key,
+    /// Retries are spent; the obligation stays owned but is parked.
+    exhausted: Key,
+};
+
 pub const Entry = struct {
     key: Key,
     state: State = .reserved,
     attempt_id: u64 = 0,
+    /// Retries scheduled for the current observation.
+    retries: u8 = 0,
+    exhausted: bool = false,
 };
 
 /// A worker result alone cannot remove an entry. Only explicit resolution,
@@ -45,6 +61,10 @@ pub const Store = struct {
     entries: [capacity]?Entry = @splat(null),
     count: usize = 0,
     path_bytes: usize = 0,
+    /// Round-robin position of the retry scheduler. Independent of the
+    /// window's visible-result cursor, so retries progress even when the
+    /// rows that produced them were pruned or reordered.
+    retry_cursor: usize = 0,
 
     pub fn reserve(self: *Store, allocator: std.mem.Allocator, key: Key) !void {
         if (key.path.len == 0 or key.path[0] != '/' or
@@ -61,6 +81,8 @@ pub const Store = struct {
                 entry.key.target_revision = key.target_revision;
                 entry.state = .reserved;
                 entry.attempt_id = 0;
+                entry.retries = 0;
+                entry.exhausted = false;
             }
             return;
         }
@@ -172,7 +194,69 @@ pub const Store = struct {
             entry.key.mutation_revision = revision;
             entry.state = .reserved;
             entry.attempt_id = 0;
+            entry.retries = 0;
+            entry.exhausted = false;
         }
+    }
+
+    /// Next reserved obligation of this session generation that may be
+    /// retried, round-robin from the previous pick. Picking charges one retry;
+    /// an obligation whose retries are spent is parked instead (returned as
+    /// `.exhausted` exactly once, so the caller can report it) and is skipped
+    /// afterwards. Bounded: one pass over at most `capacity` entries.
+    pub fn nextRetry(self: *Store, session_id: u64, generation: u64) ?Retry {
+        if (self.count == 0) return null;
+        for (0..self.count) |step| {
+            const index = (self.retry_cursor + step) % self.count;
+            const entry = &(self.entries[index].?);
+            if (entry.key.session_id != session_id or entry.key.generation != generation or
+                entry.state != .reserved or entry.exhausted) continue;
+            self.retry_cursor = index + 1;
+            if (entry.retries >= max_retries) {
+                entry.exhausted = true;
+                return .{ .exhausted = entry.key };
+            }
+            entry.retries += 1;
+            return .{ .ready = entry.key };
+        }
+        return null;
+    }
+
+    /// Resolves the obligation for one path and kind in a session generation,
+    /// whatever its state. Only for an accepted publication that removed the
+    /// path's projection outright. Returns how many were resolved (0 or 1).
+    pub fn resolvePath(
+        self: *Store,
+        allocator: std.mem.Allocator,
+        session_id: u64,
+        generation: u64,
+        path: []const u8,
+        kind: @FieldType(Key, "kind"),
+    ) usize {
+        for (self.entries[0..self.count], 0..) |slot, i| {
+            const key = slot.?.key;
+            if (key.session_id == session_id and key.generation == generation and
+                key.kind == kind and std.mem.eql(u8, key.path, path))
+            {
+                self.retireAt(allocator, i);
+                return 1;
+            }
+        }
+        return 0;
+    }
+
+    pub fn hasRetryable(self: *const Store, session_id: u64, generation: u64) bool {
+        return self.retryableCount(session_id, generation) != 0;
+    }
+
+    pub fn retryableCount(self: *const Store, session_id: u64, generation: u64) usize {
+        var total: usize = 0;
+        for (self.entries[0..self.count]) |slot| {
+            const entry = slot.?;
+            if (entry.key.session_id == session_id and entry.key.generation == generation and
+                entry.state == .reserved and !entry.exhausted) total += 1;
+        }
+        return total;
     }
 
     pub fn nextReserved(self: *const Store, session_id: u64, generation: u64) ?Key {
@@ -357,4 +441,53 @@ test "rejected publication keeps every obligation bound to the attempt outstandi
     try std.testing.expect(store.markSubmittedAttempt(traversed, 10));
     try std.testing.expectEqual(@as(usize, 2), store.resolveAttemptId(allocator, 10));
     try std.testing.expectEqual(@as(usize, 0), store.path_bytes);
+}
+
+test "retry scheduling is round-robin, bounded and parks spent obligations" {
+    const allocator = std.testing.allocator;
+    var store: Store = .{};
+    defer store.deinit(allocator);
+    const paths = [_][]const u8{ "/r/a", "/r/b", "/r/c" };
+    for (paths) |path| try store.reserve(allocator, .{
+        .session_id = 1, .generation = 1, .mutation_revision = 1,
+        .parent_revision = 1, .path = path, .kind = .indexed,
+    });
+    try store.reserve(allocator, .{
+        .session_id = 2, .generation = 1, .mutation_revision = 1,
+        .parent_revision = 1, .path = "/r/other", .kind = .indexed,
+    });
+    // A submitted obligation is not retried.
+    const submitted = store.entries[1].?.key;
+    try std.testing.expect(store.markSubmittedAttempt(submitted, 5));
+
+    var seen: [4][]const u8 = undefined;
+    for (&seen) |*path| path.* = store.nextRetry(1, 1).?.ready.path;
+    try std.testing.expectEqualStrings("/r/a", seen[0]);
+    try std.testing.expectEqualStrings("/r/c", seen[1]);
+    try std.testing.expectEqualStrings("/r/a", seen[2]);
+    try std.testing.expectEqualStrings("/r/c", seen[3]);
+
+    for (2..max_retries) |_| {
+        _ = store.nextRetry(1, 1).?.ready;
+        _ = store.nextRetry(1, 1).?.ready;
+    }
+    try std.testing.expect(store.nextRetry(1, 1).? == .exhausted);
+    try std.testing.expect(store.nextRetry(1, 1).? == .exhausted);
+    try std.testing.expect(store.nextRetry(1, 1) == null);
+    try std.testing.expect(!store.hasRetryable(1, 1));
+    try std.testing.expect(store.hasRetryable(2, 1));
+    try std.testing.expectEqual(@as(usize, 4), store.count);
+
+    // Rejection of the submitted attempt makes it retryable; a new revision
+    // revives parked obligations with a fresh retry budget.
+    try std.testing.expectEqual(@as(usize, 1), store.retryAttemptId(5));
+    try std.testing.expect(store.hasRetryable(1, 1));
+    store.supersedeRevision(1, 1, 2);
+    var revived: usize = 0;
+    while (store.nextRetry(1, 1)) |retry| {
+        try std.testing.expect(retry == .ready);
+        revived += 1;
+        if (revived == paths.len) break;
+    }
+    try std.testing.expectEqual(paths.len, revived);
 }
