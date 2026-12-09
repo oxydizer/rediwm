@@ -20,6 +20,8 @@ const progress_interval_ms = 250;
 pub const Deletion = struct {
     control: *io_deletion.Control,
     record: io_service.JobRecord,
+    /// Reserved before worker admission; retained through cancel and cleanup.
+    mutation_token: ?@import("mutation_hub.zig").Hub.Token = null,
     last_progress_ms: i64 = 0,
 };
 
@@ -52,6 +54,17 @@ pub fn submitDeletion(self: *Coordinator, routed: *io_service.RoutedCommand, rec
         self.allocator.destroy(control);
         return self.failSubmit(&record, err);
     };
+    // The worker may change any requested path or Trash metadata, including
+    // when it fails or is cancelled. Until precise namespace coverage is
+    // qualified, publish a conservative global-dirty report. A refused
+    // reservation must never allow the child process to start.
+    const mutation_token: ?@import("mutation_hub.zig").Hub.Token = if (self.mutation_hub) |hub|
+        hub.tryBeginCoverage(&.{}) catch |err| {
+            self.allocator.destroy(control);
+            return self.failSubmit(&record, err);
+        }
+    else
+        null;
     // Admitted ids come from the Service; the own range only for commands
     // built without it, in tests.
     const own_id = record.id == 0;
@@ -59,6 +72,7 @@ pub fn submitDeletion(self: *Coordinator, routed: *io_service.RoutedCommand, rec
     record.state = .queued;
     self.service.createJobRecord(record, true) catch |err| {
         std.log.err("Files job record for deletion failed: {s}", .{@errorName(err)});
+        finishCoverage(self, mutation_token);
         self.allocator.destroy(control);
         return;
     };
@@ -71,12 +85,34 @@ pub fn submitDeletion(self: *Coordinator, routed: *io_service.RoutedCommand, rec
         record.finished_at_ms = record.started_at_ms;
         self.service.updateJobRecord(record) catch {};
         self.service.retireJobRecord(record.id) catch {};
+        finishCoverage(self, mutation_token);
         self.allocator.destroy(control);
         return;
     }
     // The worker owns the payload from here on.
     routed.command.payload = null;
-    self.deletions.putAssumeCapacity(record.id, .{ .control = control, .record = record });
+    self.deletions.putAssumeCapacity(record.id, .{
+        .control = control,
+        .record = record,
+        .mutation_token = mutation_token,
+    });
+}
+
+/// A token ends only after the worker has returned and every potential
+/// effect has stopped. A registered sink retains delivery during dispatch;
+/// without sinks, acknowledge immediately to release bounded capacity.
+pub fn finishCoverage(self: *Coordinator, token: ?@import("mutation_hub.zig").Hub.Token) void {
+    const held = token orelse return;
+    const hub = self.mutation_hub orelse unreachable;
+    hub.end(held) catch |err| {
+        std.log.err("Files deletion coverage could not end: {s}", .{@errorName(err)});
+        return;
+    };
+    _ = hub.completeDelivery(held) catch |err| {
+        if (err != error.RegisteredConsumers)
+            std.log.err("Files deletion coverage could not retire: {s}", .{@errorName(err)});
+        return;
+    };
 }
 
 /// Whether `job_id` is a deletion; if so its cancel is requested.
@@ -101,6 +137,8 @@ pub fn pumpDeletions(self: *Coordinator) void {
         defer result.payload.deinit();
         const entry = self.deletions.fetchRemove(result.job_id) orelse continue;
         defer self.allocator.destroy(entry.value.control);
+        // The worker (including its child process) has returned.
+        finishCoverage(self, entry.value.mutation_token);
         var record = entry.value.record;
         record.state = result.outcome.state;
         record.completed_items = entry.value.control.done_items.load(.acquire);

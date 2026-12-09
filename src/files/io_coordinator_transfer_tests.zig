@@ -287,3 +287,99 @@ test "finished jobs retire on their own, so the live table never fills" {
         try std.testing.expectEqual(io_service.JobState.completed, final.state);
     }
 }
+
+
+test "stale selected source rejects the complete transfer before any copy" {
+    var f: Fixture = .{};
+    try f.start();
+    defer f.stop();
+    const first = try f.path("first");
+    defer allocator.free(first);
+    const second = try f.path("second");
+    defer allocator.free(second);
+    const old = try f.path("old");
+    defer allocator.free(old);
+    const destination = try f.path("destination");
+    defer allocator.free(destination);
+    try support.writeFile(first, "first");
+    try support.writeFile(second, "original");
+    try support.makeDirectory(destination);
+    const second_z = try support.allocZ(allocator, second);
+    defer allocator.free(second_z);
+    const old_z = try support.allocZ(allocator, old);
+    defer allocator.free(old_z);
+    const observed = @import("io_discovery.zig").inspectStatAt(c.AT_FDCWD, second_z) orelse return error.StatFailed;
+    if (c.rename(second_z, old_z) != 0) return error.RenameFailed;
+    try support.writeFile(second, "replacement");
+    var payload = try io_service.OwnedPayload.createTransfer(allocator, .copy, destination, &.{ first, second });
+    payload.data.transfer.sources[1].expected_incarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    var command: io_service.Command = .{ .kind = .submit_job, .payload = payload };
+    support.sendOwned(f.window, &command) catch |err| {
+        payload.deinit();
+        return err;
+    };
+    try std.testing.expectEqual(Code.stale_transfer_source, try f.rejection());
+    const copied_first = try f.path("destination/first");
+    defer allocator.free(copied_first);
+    const copied_second = try f.path("destination/second");
+    defer allocator.free(copied_second);
+    try std.testing.expect(!support.pathExists(copied_first));
+    try std.testing.expect(!support.pathExists(copied_second));
+    try support.waitForContents(first, "first");
+    try support.waitForContents(second, "replacement");
+    try support.waitForContents(old, "original");
+}
+
+test "stale group source rejects before creating destination folder" {
+    var f: Fixture = .{};
+    try f.start();
+    defer f.stop();
+    const first = try f.path("first");
+    defer allocator.free(first);
+    const second = try f.path("second");
+    defer allocator.free(second);
+    const old = try f.path("old");
+    defer allocator.free(old);
+    const destination = try f.path("destination");
+    defer allocator.free(destination);
+    try support.writeFile(first, "first");
+    try support.writeFile(second, "original");
+    const second_z = try support.allocZ(allocator, second);
+    defer allocator.free(second_z);
+    const old_z = try support.allocZ(allocator, old);
+    defer allocator.free(old_z);
+    const observed = @import("io_discovery.zig").inspectStatAt(c.AT_FDCWD, second_z) orelse return error.StatFailed;
+    if (c.rename(second_z, old_z) != 0) return error.RenameFailed;
+    try support.writeFile(second, "replacement");
+    var payload = try io_service.OwnedPayload.createTransfer(allocator, .move, destination, &.{ first, second });
+    payload.data.transfer.create_destination = true;
+    payload.data.transfer.sources[1].expected_incarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    var command: io_service.Command = .{ .kind = .submit_job, .payload = payload };
+    support.sendOwned(f.window, &command) catch |err| {
+        payload.deinit();
+        return err;
+    };
+    try std.testing.expectEqual(Code.stale_transfer_source, try f.rejection());
+    const copied_first = try f.path("destination/first");
+    defer allocator.free(copied_first);
+    const copied_second = try f.path("destination/second");
+    defer allocator.free(copied_second);
+    try std.testing.expect(!support.pathExists(destination));
+    try std.testing.expect(!support.pathExists(copied_first));
+    try std.testing.expect(!support.pathExists(copied_second));
+    try support.waitForContents(first, "first");
+    try support.waitForContents(second, "replacement");
+    try support.waitForContents(old, "original");
+}

@@ -2,6 +2,7 @@
 
 const recent = @import("recent.zig");
 const std = @import("std");
+const search = @import("app_search.zig");
 const io_thread_guard = @import("io_thread_guard.zig");
 const App = @import("app.zig").App;
 const scrollbar = @import("ui").widgets.scrollbar;
@@ -75,6 +76,7 @@ pub fn permissionHit(self: *App, x: f64, y: f64) ?PermissionHit {
 
 pub fn toggleInlinePermission(self: *App, hit: PermissionHit) void {
     if (hit.index >= self.items.items.len or hit.bit >= 9) return;
+    if (!@import("app_search.zig").projectedRowCurrent(self, &self.items.items[hit.index])) return;
     const path = self.items.items[hit.index].path;
     const owned = self.allocator.dupe(u8, path) catch return;
     _ = @import("app_requests.zig").send(self, .{ .toggle_permission = .{ .path = path, .bit = @intCast(hit.bit) } }, .{ .toggle_permission = .{ .path = owned } });
@@ -305,8 +307,8 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         const dx = x - origin.x;
         const dy = y - origin.y;
         if (dx * dx + dy * dy >= 64) {
-            self.drag_ready = self.history.archive_len == 0 or
-                self.hasSelectedArchiveMembers();
+            self.drag_ready = pendingFilePressCurrent(self, true) and
+                (self.history.archive_len == 0 or self.hasSelectedArchiveMembers());
             self.drag_origin = null;
             self.collapse_on_release = null;
             self.deselect_on_release = null;
@@ -400,9 +402,28 @@ pub fn cancelDrag(self: *App) void {
     self.selection_band = null;
     self.drag_origin = null;
     self.drag_ready = false;
+    self.search_pressed_index = null;
     self.collapse_on_release = null;
     self.deselect_on_release = null;
     self.open_on_release = null;
+}
+
+/// A projection rebuild cancels the press before it can reuse the index.
+pub fn pendingFilePressCurrent(self: *App, whole_selection: bool) bool {
+    const index = self.search_pressed_index orelse return true;
+    if (index < self.items.items.len and search.projectedRowCurrent(self, &self.items.items[index]) and
+        (!whole_selection or search.selectedRowsCurrent(self))) return true;
+    self.cancelDrag();
+    self.last_click_index = null;
+    search.interactionChanged(self);
+    return false;
+}
+
+pub fn restoreSelectionBand(self: *App) void {
+    for (self.items.items) |*item| {
+        item.selected = item.selected_before_band and search.projectedRowCurrent(self, item);
+    }
+    self.invalidate();
 }
 
 pub fn bandRect(self: *App) header.Rect {
@@ -424,7 +445,14 @@ pub fn updateSelectionBand(self: *App) void {
         const y: f64 = @floatFromInt(self.viewTop() + self.itemInset() + @divTrunc(index, cols) * self.rowHeight());
         const hit = rect.x < x + @as(f64, @floatFromInt(self.cellWidth() - 20)) and rect.x + rect.w > x and
             rect.y < y + @as(f64, @floatFromInt(self.cardHeight())) and rect.y + rect.h > y;
-        item.selected = if (band.toggle) item.selected_before_band != hit else hit or (band.extend and item.selected_before_band);
+        const selected = if (band.toggle) item.selected_before_band != hit else hit or (band.extend and item.selected_before_band);
+        if (selected and !search.projectedRowCurrent(self, item)) {
+            restoreSelectionBand(self);
+            self.cancelDrag();
+            search.interactionChanged(self);
+            return;
+        }
+        item.selected = selected;
     }
     self.invalidate();
 }
@@ -471,6 +499,7 @@ pub fn renderSelectionBand(self: *App, cr: *c.cairo_t) void {
 pub fn openFolderTab(self: *App) void {
     if (self.dialog != null or self.menu != null or self.chooser != null or self.history.archive_len > 0) return;
     if (self.itemAt(self.mouse_x, self.mouse_y)) |idx| {
+        if (!@import("app_search.zig").projectedRowCurrent(self, &self.items.items[idx])) return;
         const item = self.items.items[idx];
         if (item.is_dir and !item.missing and !item.transfer_ghost) self.openTab(item.path, false);
         return;

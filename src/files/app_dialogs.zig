@@ -17,6 +17,9 @@ const properties = @import("properties.zig");
 const trash_properties = @import("trash_properties.zig");
 const ViewItem = @import("app_model.zig").ViewItem;
 const Dialog = @import("app_model.zig").Dialog;
+const SearchDialogTargets = @import("app_model.zig").SearchDialogTargets;
+const SearchIncarnation = @import("app_model.zig").SearchIncarnation;
+const search = @import("app_search.zig");
 
 pub const ConflictAction = enum { skip, merge, rename, cancel };
 
@@ -67,6 +70,7 @@ pub fn closeDialog(self: *App) void {
         dlg.edit.text.deinit(self.allocator);
         if (dlg.folder_selection) |selection| selection.deinit(self.allocator);
         if (dlg.target_path) |target_path| self.allocator.free(target_path);
+        if (dlg.search_targets) |targets| self.allocator.free(targets.incarnations);
         if (dlg.conflict_name) |conflict_name| self.allocator.free(conflict_name);
         if (dlg.conflict_destination) |path| self.allocator.free(path);
         if (dlg.git_commit) |*commit| {
@@ -84,13 +88,40 @@ pub fn closeDialog(self: *App) void {
     }
 }
 
-/// The dialog opens when the service has read the item (`app_requests`).
-pub fn openProperties(self: *App, path: []const u8, preview: ?icons.Entry) void {
-    requestProperties(self, &.{path}, preview, true);
+pub fn allocSearchTargets(self: *App, count: usize) !?SearchDialogTargets {
+    if (!self.recursive_search_active) return null;
+    // Each captured row was charged at least one index slot at admission.
+    if (count > search.max_result_memory_bytes / search.result_index_charge) return error.OutOfMemory;
+    return .{
+        .session = self.search_session_id,
+        .generation = self.recursive_generation,
+        .incarnations = try self.allocator.alloc(SearchIncarnation, count),
+    };
 }
 
-fn requestProperties(self: *App, paths: []const []const u8, preview: ?icons.Entry, permissions_allowed: bool) void {
+pub fn dialogTargetsCurrent(self: *App, targets: ?SearchDialogTargets, paths: anytype) bool {
+    const captured = targets orelse return true;
+    if (captured.incarnations.len == paths.len) {
+        for (paths, captured.incarnations) |path, incarnation| {
+            if (!search.targetCurrent(self, captured.session, captured.generation, path, incarnation)) break;
+        } else return true;
+    }
+    self.closeDialog();
+    search.interactionChanged(self);
+    return false;
+}
+
+/// The dialog opens when the service has read the item (`app_requests`).
+pub fn openProperties(self: *App, path: []const u8, preview: ?icons.Entry) void {
     if (app_requests.waiting(self, .properties)) return;
+    requestProperties(self, &.{path}, preview, true, null);
+}
+
+fn requestProperties(self: *App, paths: []const []const u8, preview: ?icons.Entry, permissions_allowed: bool, targets: ?SearchDialogTargets) void {
+    const captured_paths = if (targets) |captured| app_requests.dupeAll(self.allocator, paths) catch {
+        self.allocator.free(captured.incarnations);
+        return self.setStatusNotice(tr("Could not read file properties"), true);
+    } else null;
     // `preview` is the icon cache's raster, borrowed: the request owns a copy.
     const owned: ?icons.Entry = if (preview) |image|
         if (self.allocator.dupe(u32, image.pixels)) |pixels| .{ .pixels = pixels, .size = image.size } else |_| null
@@ -99,10 +130,16 @@ fn requestProperties(self: *App, paths: []const []const u8, preview: ?icons.Entr
     _ = app_requests.send(self, .{ .properties = .{ .paths = paths } }, .{ .properties = .{
         .preview = owned,
         .permissions_allowed = permissions_allowed,
+        .search = if (targets) |captured| .{
+            .targets = captured,
+            .paths = captured_paths.?,
+            .navigation = self.navigation_count,
+        } else null,
     } });
 }
 
 pub fn openSelectedProperties(self: *App) void {
+    if (!search.selectedRowsCurrent(self)) return search.interactionChanged(self);
     if (self.history.archive_len > 0 or app_requests.waiting(self, .properties)) return;
     var paths: std.ArrayList([]const u8) = .empty;
     defer paths.deinit(self.allocator);
@@ -112,11 +149,44 @@ pub fn openSelectedProperties(self: *App) void {
         paths.append(self.allocator, item.path) catch return self.setStatusNotice(tr("Could not read file properties"), true);
         selected = item;
     }
-    switch (paths.items.len) {
-        0 => {},
-        1 => self.openProperties(paths.items[0], self.itemIcon(selected.?, 48 * self.scale)),
-        else => requestProperties(self, paths.items, null, !self.trashReadOnly()),
+    if (paths.items.len == 0) return;
+    const targets = allocSearchTargets(self, paths.items.len) catch return self.setStatusNotice(tr("Could not read file properties"), true);
+    if (targets) |captured| {
+        var index: usize = 0;
+        for (self.items.items) |item| {
+            if (!item.selected or item.missing or item.transfer_ghost or item.transfer_stub) continue;
+            captured.incarnations[index] = item.search_incarnation.?;
+            index += 1;
+        }
     }
+    const preview = if (paths.items.len == 1) self.itemIcon(selected.?, 48 * self.scale) else null;
+    requestProperties(self, paths.items, preview, !self.trashReadOnly(), targets);
+}
+
+/// Grouped reads can omit missing entries. Search actions require the
+/// original set and the device/inode observed by the Properties worker.
+pub fn propertiesTargetsCurrent(self: *const App, props: *const properties.State, targets: SearchDialogTargets, requested: ?[][]u8) bool {
+    const count = if (props.selection.len == 0) 1 else props.selection.len;
+    if (targets.incarnations.len != count) return false;
+    if (requested) |paths| if (paths.len != count) return false;
+    for (targets.incarnations, 0..) |expected, index| {
+        const target = if (props.selection.len == 0) props.singleTarget() else props.selection[index].target;
+        if (requested) |paths| if (!std.mem.eql(u8, target.path, paths[index])) return false;
+        const identity = target.identity orelse return false;
+        if (@as(u64, @intCast(identity.device)) != expected.device or
+            @as(u64, @intCast(identity.inode)) != expected.inode or
+            !search.targetCurrent(self, targets.session, targets.generation, target.path, expected)) return false;
+    }
+    return true;
+}
+
+fn checkPropertiesAction(self: *App) bool {
+    const dlg = &self.dialog.?;
+    const targets = dlg.search_targets orelse return true;
+    if (propertiesTargetsCurrent(self, &dlg.properties.?, targets, null)) return true;
+    self.closeDialog();
+    search.interactionChanged(self);
+    return false;
 }
 
 pub fn propertiesAction(self: *App, action: properties.Action) void {
@@ -124,18 +194,22 @@ pub fn propertiesAction(self: *App, action: properties.Action) void {
         .none => self.invalidate(),
         .close => self.closeDialog(),
         .open => {
+            if (!checkPropertiesAction(self)) return;
             const props = &self.dialog.?.properties.?;
+            if (props.selection.len != 0) return;
+            const incarnation = if (self.dialog.?.search_targets) |targets| targets.incarnations[0] else null;
             const path = self.allocator.dupe(u8, props.path) catch return;
             defer self.allocator.free(path);
             const folder = props.isDirectory();
             self.closeDialog();
-            if (folder) self.navigate(path) else _ = self.openFile(path);
+            if (folder) self.navigate(path) else _ = @import("app_opening.zig").openFileWithIncarnation(self, path, incarnation);
         },
         .permission => |bit| requestPermission(self, bit),
     }
 }
 
 fn requestPermission(self: *App, bit: usize) void {
+    if (!checkPropertiesAction(self)) return;
     const props = &self.dialog.?.properties.?;
     const targets = (props.preparePermission(bit) catch {
         props.permissionFailed();
@@ -202,6 +276,7 @@ pub fn canOpenWith(self: *const App) bool {
 }
 
 pub fn openWithDialog(self: *App) void {
+    if (!search.selectedRowsCurrent(self)) return search.interactionChanged(self);
     if (!self.canOpenWith()) return;
     if (self.history.archive_len > 0) {
         self.startArchiveOpenWith() catch |err| {
@@ -220,16 +295,39 @@ pub fn openWithDialog(self: *App) void {
     for (self.items.items) |item| {
         if (item.selected and !item.transfer_ghost) paths.append(self.allocator, item.path) catch return;
     }
-    _ = self.openWithPaths(paths.items, false);
+    const targets = allocSearchTargets(self, paths.items.len) catch return self.setStatusNotice(tr("Could not load applications"), true);
+    if (targets) |captured| {
+        var index: usize = 0;
+        for (self.items.items) |item| {
+            if (!item.selected or item.transfer_ghost) continue;
+            captured.incarnations[index] = item.search_incarnation.?;
+            index += 1;
+        }
+    }
+    _ = openWithCapturedPaths(self, paths.items, false, targets);
 }
 
 pub fn openWithPaths(self: *App, paths: []const []const u8, archive_paths: bool) bool {
+    return openWithCapturedPaths(self, paths, archive_paths, null);
+}
+
+pub fn openWithSearchItem(self: *App, path: []const u8, incarnation: SearchIncarnation) bool {
+    const targets = (allocSearchTargets(self, 1) catch {
+        self.setStatusNotice(tr("Could not load applications"), true);
+        return false;
+    }) orelse return false;
+    targets.incarnations[0] = incarnation;
+    return openWithCapturedPaths(self, &.{path}, false, targets);
+}
+
+fn openWithCapturedPaths(self: *App, paths: []const []const u8, archive_paths: bool, targets: ?SearchDialogTargets) bool {
     const state = open_with.State.init(self.allocator, paths, @import("app_kit").settings.formatsLocale()) catch {
+        if (targets) |captured| self.allocator.free(captured.incarnations);
         self.setStatusNotice(tr("Could not load applications"), true);
         return false;
     };
     self.closeDialog();
-    self.dialog = .{ .kind = .open_with, .title = tr("Open With"), .applications = state };
+    self.dialog = .{ .kind = .open_with, .title = tr("Open With"), .applications = state, .search_targets = targets };
     self.open_with_archive_paths = archive_paths;
     self.invalidate();
     return true;
@@ -239,6 +337,8 @@ pub fn openWithAction(self: *App, action: open_with.Action) void {
     switch (action) {
         .cancel => self.closeDialog(),
         .open => {
+            const dlg = &self.dialog.?;
+            if (!dialogTargetsCurrent(self, dlg.search_targets, dlg.applications.?.apps.paths)) return;
             const archive_paths = self.open_with_archive_paths;
             if (self.dialog.?.applications.?.open()) {
                 const message = self.dialog.?.applications.?.message;
@@ -253,6 +353,28 @@ pub fn openWithAction(self: *App, action: open_with.Action) void {
         .none => {},
     }
     self.invalidate();
+}
+
+test "Open With rejects targets captured in an earlier search generation" {
+    var app = try @import("app_tests.zig").testApp();
+    defer app.deinit();
+    app.recursive_search_active = true;
+    app.search_session_id = 1;
+    app.recursive_generation = 2;
+    const targets = try app.allocator.alloc(SearchIncarnation, 1);
+    targets[0] = .{ .device = 1, .inode = 2, .birthtime_valid = false, .seconds = 0, .nanoseconds = 0 };
+    app.dialog = .{
+        .kind = .open_with,
+        .title = "Open With",
+        .applications = .{ .apps = .{
+            .arena = std.heap.ArenaAllocator.init(app.allocator),
+            .paths = &.{"/tmp/search-result"},
+        } },
+        .search_targets = .{ .session = 1, .generation = 1, .incarnations = targets },
+    };
+    openWithAction(&app, .open);
+    try std.testing.expect(app.dialog == null);
+    try std.testing.expect(app.status_is_error);
 }
 
 pub fn openNewFolderDialog(self: *App) void {
@@ -290,6 +412,7 @@ pub fn openNewFileDialog(self: *App) void {
 }
 
 pub fn openRenameDialog(self: *App) void {
+    if (!search.selectedRowsCurrent(self)) return search.interactionChanged(self);
     if (self.history.archive_len > 0 or self.trashReadOnly()) return;
     const idx = self.focused_index orelse blk: {
         for (self.items.items, 0..) |item, i| {
@@ -300,6 +423,7 @@ pub fn openRenameDialog(self: *App) void {
     if (idx >= self.items.items.len) return;
     const item = self.items.items[idx];
     if (item.missing) return;
+    if (!search.projectedRowCurrent(self, &item)) return search.interactionChanged(self);
 
     self.closeDialog();
     const target_path = self.allocator.dupe(u8, item.path) catch return;
@@ -318,6 +442,12 @@ pub fn openRenameDialog(self: *App) void {
     const end = if (!item.is_dir and dot > 0) dot else item.name.len;
     dlg.edit.cursor = end;
     dlg.edit.anchor = 0;
+    dlg.search_targets = allocSearchTargets(self, 1) catch {
+        dlg.edit.text.deinit(self.allocator);
+        self.allocator.free(target_path);
+        return self.setStatusNotice(tr("Unable to prepare rename"), true);
+    };
+    if (dlg.search_targets) |targets| targets.incarnations[0] = item.search_incarnation.?;
     self.dialog = dlg;
     self.invalidate();
 }
@@ -351,6 +481,7 @@ pub fn openTrashConfirmDialog(self: *App) void {
 }
 
 pub fn openTrashConfirmDialogWithMode(self: *App, permanent_requested: bool) void {
+    if (!search.selectedRowsCurrent(self)) return search.interactionChanged(self);
     if (self.history.archive_len > 0) return;
     // Entries already in Trash can only be deleted for good; the ones inside
     // a trashed folder belong to it and go with it.
@@ -370,6 +501,7 @@ pub fn openTrashConfirmDialogWithMode(self: *App, permanent_requested: bool) voi
     if (count == 0) {
         if (self.focused_index) |idx| {
             if (idx < self.items.items.len and !self.items.items[idx].missing) {
+                if (!search.projectedRowCurrent(self, &self.items.items[idx])) return search.interactionChanged(self);
                 self.items.items[idx].selected = true;
                 count = 1;
             }
@@ -378,19 +510,23 @@ pub fn openTrashConfirmDialogWithMode(self: *App, permanent_requested: bool) voi
     if (count == 0) return;
 
     self.closeDialog();
+    const targets = allocSearchTargets(self, count) catch return self.setStatusNotice(tr("Unable to prepare deletion"), true);
     self.dialog = Dialog{
         .kind = .trash_confirm,
         .title = if (in_trash) tr("Delete permanently?") else tr("Move to Trash?"),
         .deletion = .{ .permanent = permanent, .in_trash = in_trash },
+        .search_targets = targets,
     };
     for (self.items.items) |item| {
         if (!item.selected or item.missing) continue;
+        const index = self.dialog.?.deletion.paths.items.len;
         const preview = if (self.dialog.?.deletion.paths.items.len == 0) self.itemIcon(item, 64 * self.scale) else null;
         self.dialog.?.deletion.add(item.path, item.name, item.is_dir and !item.is_symlink, item.bytes, preview) catch {
             self.closeDialog();
             self.setStatusNotice(tr("Unable to prepare deletion"), true);
             return;
         };
+        if (targets) |captured| captured.incarnations[index] = item.search_incarnation.?;
     }
     self.invalidate();
 }
@@ -481,10 +617,12 @@ pub fn confirmDialog(self: *App) void {
         .rename => {
             const name = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
             const target = dlg.target_path orelse "";
-            _ = app_requests.send(self, .{ .rename = .{ .target = target, .name = name } }, .rename);
+            if (!dialogTargetsCurrent(self, dlg.search_targets, &[_][]const u8{target})) return;
+            _ = app_requests.send(self, .{ .rename = .{ .target = target, .name = name, .expected_incarnation = if (dlg.search_targets) |targets| targets.incarnations[0] else null } }, .rename);
             self.closeDialog();
         },
         .trash_confirm => {
+            if (!dialogTargetsCurrent(self, dlg.search_targets, dlg.deletion.paths.items)) return;
             self.executeDeletion();
             self.closeDialog();
         },

@@ -6,6 +6,7 @@ const std = @import("std");
 const sessions = @import("search_sessions.zig");
 const scheduler_mod = @import("search_scheduler.zig");
 const worker = @import("search_worker.zig");
+const validation = @import("search_validation.zig");
 const Allocator = std.mem.Allocator;
 const c_api = @import("c_gfx");
 
@@ -25,14 +26,38 @@ pub const max_session_entries: usize = 6_000_000;
 /// A search that actively discovers work for two minutes is stopped rather
 /// than monopolizing the shared worker pool indefinitely. Paused user time is excluded.
 pub const max_session_duration_ms: u64 = 120_000;
+pub const validation_workers = 1;
+pub const max_validation_workers = 2;
+pub const validation_capacity = 16;
+pub const max_pending_validations = 64;
+pub const max_session_validations = 2_048;
+pub const max_session_validation_inflight = 8;
 
 pub const ResultCallback = *const fn (?*anyopaque, worker.Result) void;
+pub const ValidationCallback = *const fn (?*anyopaque, validation.Result) void;
+
+const ActiveValidation = struct {
+    mutation_revision: u64,
+    session_id: u64,
+    generation: u64,
+    parent_revision: u64,
+    target_revision: ?u64,
+    expected: validation.Identity,
+    expected_parent: validation.Identity,
+    path: []u8,
+};
 
 pub const Engine = struct {
     allocator: Allocator,
     sessions: sessions.Service,
     scheduler: scheduler_mod.Scheduler,
     pool: worker.Pool,
+    validation_pool: validation.Pool,
+    pending_validations: std.ArrayListUnmanaged(validation.Task) = .empty,
+    active_validations: std.ArrayListUnmanaged(ActiveValidation) = .empty,
+    validation_inflight: usize = 0,
+    validation_inflight_by_session: std.AutoHashMapUnmanaged(u64, usize) = .empty,
+    session_validation_work: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     leases: std.AutoHashMapUnmanaged(u64, sessions.SessionLease) = .empty,
     session_inflight: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     session_scanned_entries: std.AutoHashMapUnmanaged(u64, usize) = .empty,
@@ -47,16 +72,26 @@ pub const Engine = struct {
     capacity: usize = work_capacity,
 
     pub fn init(allocator: Allocator) !Engine {
+        var pool = try worker.Pool.init(
+            allocator,
+            default_workers,
+            maximum_workers,
+            work_capacity,
+        );
+        errdefer pool.deinit();
+        var validation_pool = try validation.Pool.init(
+            allocator,
+            validation_workers,
+            max_validation_workers,
+            validation_capacity,
+        );
+        errdefer validation_pool.deinit();
         return .{
             .allocator = allocator,
             .sessions = sessions.Service.init(allocator),
             .scheduler = scheduler_mod.Scheduler.init(allocator),
-            .pool = try worker.Pool.init(
-                allocator,
-                default_workers,
-                maximum_workers,
-                work_capacity,
-            ),
+            .pool = pool,
+            .validation_pool = validation_pool,
         };
     }
 
@@ -73,10 +108,15 @@ pub const Engine = struct {
         }
         for (self.pending_continuations.items) |*task| task.deinit(self.allocator);
         self.pending_continuations.deinit(self.allocator);
+        for (self.pending_validations.items) |*task| task.deinit(self.allocator);
+        self.pending_validations.deinit(self.allocator);
+        for (self.active_validations.items) |active| self.allocator.free(active.path);
+        self.active_validations.deinit(self.allocator);
 
         // Outstanding workers retain their own cancellation leases.
         // Joining here is safe: this is process shutdown, not window teardown.
         self.pool.deinit();
+        self.validation_pool.deinit();
         self.scheduler.deinit();
 
         iterator = self.leases.iterator();
@@ -89,6 +129,8 @@ pub const Engine = struct {
         self.session_started_ns.deinit(self.allocator);
         self.session_paused_started_ns.deinit(self.allocator);
         self.session_paused_total_ns.deinit(self.allocator);
+        self.validation_inflight_by_session.deinit(self.allocator);
+        self.session_validation_work.deinit(self.allocator);
         self.sessions.deinit();
         self.* = undefined;
     }
@@ -112,6 +154,23 @@ pub const Engine = struct {
             return err;
         };
         self.session_paused_total_ns.put(self.allocator, id, 0) catch |err| {
+            _ = self.session_started_ns.fetchRemove(id);
+            _ = self.session_scanned_entries.fetchRemove(id);
+            _ = self.session_inflight.fetchRemove(id);
+            self.sessions.closeSession(id);
+            return err;
+        };
+        self.validation_inflight_by_session.put(self.allocator, id, 0) catch |err| {
+            _ = self.session_paused_total_ns.fetchRemove(id);
+            _ = self.session_started_ns.fetchRemove(id);
+            _ = self.session_scanned_entries.fetchRemove(id);
+            _ = self.session_inflight.fetchRemove(id);
+            self.sessions.closeSession(id);
+            return err;
+        };
+        self.session_validation_work.put(self.allocator, id, 0) catch |err| {
+            _ = self.validation_inflight_by_session.fetchRemove(id);
+            _ = self.session_paused_total_ns.fetchRemove(id);
             _ = self.session_started_ns.fetchRemove(id);
             _ = self.session_scanned_entries.fetchRemove(id);
             _ = self.session_inflight.fetchRemove(id);
@@ -144,8 +203,10 @@ pub const Engine = struct {
         try lease.setRootPath(normalized_root);
 
         _ = self.session_paused_started_ns.fetchRemove(session_id);
+        self.discardPendingValidations(session_id);
         try self.scheduler.begin(lease);
         try self.session_scanned_entries.put(self.allocator, session_id, 0);
+        try self.session_validation_work.put(self.allocator, session_id, 0);
         try self.session_paused_total_ns.put(self.allocator, session_id, 0);
         try self.session_started_ns.put(
             self.allocator,
@@ -179,6 +240,7 @@ pub const Engine = struct {
         _ = self.session_paused_started_ns.fetchRemove(session_id);
         self.sessions.cancel(session_id);
         self.scheduler.cancel(session_id);
+        self.discardPendingValidations(session_id);
 
         if (self.pending_directory) |*directory| {
             if (directory.session_id == session_id) {
@@ -200,6 +262,464 @@ pub const Engine = struct {
         if (self.leases.fetchRemove(session_id)) |previous| {
             var lease = previous.value;
             lease.release();
+        }
+    }
+
+    /// Invalidates queued and dispatched work beneath a namespace path.
+    /// In-flight results become stale through scheduler revision retirement;
+    /// locally retained work is also released immediately.
+    pub fn invalidateSubtree(self: *Engine, session_id: u64, root: []const u8) !usize {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        const removed = try self.scheduler.invalidateSubtree(lease, root);
+        self.discardPendingSubtree(session_id, root);
+        try self.pump();
+        return removed;
+    }
+
+    /// Replaces a directory identity at the same namespace path. Old traversal
+    /// revisions and pending cursors are retired before the new directory is
+    /// admitted at its original depth.
+    pub fn replaceDirectory(
+        self: *Engine,
+        session_id: u64,
+        path: []const u8,
+        depth: usize,
+    ) !void {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        _ = try self.scheduler.invalidateSubtree(lease, path);
+        self.discardPendingSubtree(session_id, path);
+        _ = try self.scheduler.enqueueDirectoryAtDepth(lease, path, depth);
+        try self.pump();
+    }
+
+    /// Admits a directory discovered where the previous entry was not a
+    /// traversable directory.
+    pub fn enqueueDirectory(
+        self: *Engine,
+        session_id: u64,
+        path: []const u8,
+        depth: usize,
+    ) !void {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        _ = try self.scheduler.enqueueDirectoryAtDepth(lease, path, depth);
+        try self.pump();
+    }
+
+    /// Enqueue a directory beneath a currently known parent while retaining
+    /// the original traversal depth and safety budget.
+    pub fn enqueueDirectoryUnderParent(
+        self: *Engine,
+        session_id: u64,
+        path: []const u8,
+        parent_path: []const u8,
+    ) !void {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        const parent_depth = self.scheduler.depthForPath(lease, parent_path) orelse return error.UnknownParentDirectory;
+        const depth = std.math.add(usize, parent_depth, 1) catch return error.SearchDepthLimit;
+        _ = try self.scheduler.enqueueDirectoryAtDepth(lease, path, depth);
+        try self.pump();
+    }
+
+    /// Retire a replaced directory subtree and queue its new incarnation at
+    /// the depth implied by its still-current parent.
+    pub fn replaceDirectoryUnderParent(
+        self: *Engine,
+        session_id: u64,
+        path: []const u8,
+        parent_path: []const u8,
+    ) !void {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        const parent_depth = self.scheduler.depthForPath(lease, parent_path) orelse return error.UnknownParentDirectory;
+        const depth = std.math.add(usize, parent_depth, 1) catch return error.SearchDepthLimit;
+        _ = try self.scheduler.invalidateSubtree(lease, path);
+        self.discardPendingSubtree(session_id, path);
+        _ = try self.scheduler.enqueueDirectoryAtDepth(lease, path, depth);
+        try self.pump();
+    }
+
+    /// Reopens one previously dispatched directory. Descendant deduplication
+    /// records are retained, so the parent can rediscover children without
+    /// duplicating already-known descendant work.
+    pub fn reopenDirectory(self: *Engine, session_id: u64, path: []const u8) !bool {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        const reopened = try self.scheduler.reopenDirectory(lease, path);
+        if (reopened) try self.pump();
+        return reopened;
+    }
+
+    /// Returns the active traversal revision for a queued or dispatched path.
+    /// Callers use this after reopening a parent so future validation tasks do
+    /// not carry the retired revision token.
+    pub fn revisionForPath(self: *const Engine, session_id: u64, path: []const u8) ?u64 {
+        const lease = self.leases.get(session_id) orelse return null;
+        return self.scheduler.revisionForPath(lease, path);
+    }
+
+    /// Submit a no-follow namespace validation against the current parent
+    /// traversal revision. Validation is bounded by queue, per-session and
+    /// cumulative-work limits; filesystem calls run only in validation workers.
+    pub fn validatePath(
+        self: *Engine,
+        session_id: u64,
+        path: []const u8,
+        expected: validation.Identity,
+        expected_is_directory: bool,
+        expected_parent: validation.Identity,
+        parent_ctime_sec: i64,
+        parent_ctime_nsec: i64,
+        parent_revision: u64,
+        target_revision: ?u64,
+    ) !void {
+        return self.validatePathAtMutationRevision(session_id, path, expected, expected_is_directory, expected_parent, parent_ctime_sec, parent_ctime_nsec, parent_revision, target_revision, 0);
+    }
+
+    pub fn validatePathAtMutationRevision(
+        self: *Engine,
+        session_id: u64,
+        path: []const u8,
+        expected: validation.Identity,
+        expected_is_directory: bool,
+        expected_parent: validation.Identity,
+        parent_ctime_sec: i64,
+        parent_ctime_nsec: i64,
+        parent_revision: u64,
+        target_revision: ?u64,
+        mutation_revision: u64,
+    ) !void {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        if (!self.sessions.accepts(lease)) return error.CancelledSession;
+        if (self.hasActiveValidation(session_id, lease.generation, path, parent_revision, target_revision, expected, expected_parent, mutation_revision)) return;
+        const work = self.session_validation_work.get(session_id) orelse return error.UnknownSession;
+        if (work >= max_session_validations) return error.ValidationWorkLimit;
+        const inflight = self.validation_inflight_by_session.get(session_id) orelse return error.UnknownSession;
+        var pending_for_session: usize = 0;
+        for (self.pending_validations.items) |task| {
+            if (task.lease.id == session_id) pending_for_session += 1;
+        }
+        if (inflight + pending_for_session >= max_session_validation_inflight)
+            return error.ValidationQueueFull;
+        if (self.validation_inflight + self.pending_validations.items.len >=
+            validation_capacity + max_pending_validations)
+            return error.ValidationQueueFull;
+
+        var task = try validation.Task.init(
+            lease,
+            path,
+            expected,
+            expected_parent,
+            expected_is_directory,
+            parent_ctime_sec,
+            parent_ctime_nsec,
+            parent_revision,
+            target_revision,
+        );
+        task.mutation_revision = mutation_revision;
+        const active_path = self.allocator.dupe(u8, path) catch {
+            task.deinit(self.allocator);
+            return error.OutOfMemory;
+        };
+        self.active_validations.append(self.allocator, .{
+            .session_id = session_id,
+            .generation = lease.generation,
+            .mutation_revision = mutation_revision,
+            .parent_revision = parent_revision,
+            .target_revision = target_revision,
+            .expected = expected,
+            .expected_parent = expected_parent,
+            .path = active_path,
+        }) catch {
+            self.allocator.free(active_path);
+            task.deinit(self.allocator);
+            return error.OutOfMemory;
+        };
+        const parent_path = task.parent_path orelse unreachable;
+        if (!self.scheduler.acceptsRevision(
+            session_id,
+            lease.generation,
+            parent_path,
+            parent_revision,
+        ) or (target_revision != null and !self.scheduler.acceptsRevision(
+            session_id,
+            lease.generation,
+            path,
+            target_revision.?,
+        ))) {
+            task.deinit(self.allocator);
+            self.removeActiveValidation(session_id, lease.generation, path, parent_revision, target_revision, expected, expected_parent, mutation_revision);
+            return error.SupersededValidation;
+        }
+
+        if (self.validation_pool.trySubmit(task)) {
+            self.markValidationSubmitted(session_id);
+        } else {
+            self.pending_validations.append(self.allocator, task) catch {
+                task.deinit(self.allocator);
+                self.removeActiveValidation(session_id, lease.generation, path, parent_revision, target_revision, expected, expected_parent, mutation_revision);
+                return error.OutOfMemory;
+            };
+        }
+        self.session_validation_work.getPtr(session_id).?.* += 1;
+        self.pumpValidations();
+    }
+
+    /// Validate a traversed directory even when its own name did not match
+    /// the query and therefore has no visible result-index entry.
+    pub fn validateDirectoryPath(self: *Engine, session_id: u64, path: []const u8) !void {
+        return self.validateDirectoryPathAtMutationRevision(session_id, path, 0);
+    }
+
+    pub fn validateDirectoryPathAtMutationRevision(self: *Engine, session_id: u64, path: []const u8, mutation_revision: u64) !void {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        const root_path = lease.rootPath() orelse return error.MissingSearchRoot;
+        if (std.mem.eql(u8, root_path, path)) return error.RootValidationNotSupported;
+        const parent_path = std.fs.path.dirname(path) orelse return error.InvalidValidationPath;
+        const target = self.scheduler.identityForPath(lease, path) orelse return error.UnknownDirectoryIdentity;
+        const root_identity = lease.rootIdentity() orelse return error.RootIdentityUnavailable;
+        const parent = if (std.mem.eql(u8, parent_path, root_path)) blk: {
+            const root_ctime = lease.rootChangeTime() orelse [2]i64{ 0, 0 };
+            break :blk validation.Identity{
+                .device = root_identity.device,
+                .inode = root_identity.inode,
+                .ctime_sec = root_ctime[0],
+                .ctime_nsec = root_ctime[1],
+                .birthtime_sec = root_identity.birthtime_sec,
+                .birthtime_nsec = root_identity.birthtime_nsec,
+                .birthtime_valid = root_identity.birthtime_valid,
+            };
+        } else blk: {
+            const identity = self.scheduler.identityForPath(lease, parent_path) orelse return error.UnknownParentDirectoryIdentity;
+            break :blk validation.Identity{
+                .device = identity.device,
+                .inode = identity.inode,
+                .ctime_sec = identity.ctime_sec,
+                .ctime_nsec = identity.ctime_nsec,
+                .birthtime_sec = identity.birthtime_sec,
+                .birthtime_nsec = identity.birthtime_nsec,
+                .birthtime_valid = identity.birthtime_valid,
+            };
+        };
+        const parent_revision = self.scheduler.revisionForPath(lease, parent_path) orelse return error.UnknownParentDirectory;
+        const target_revision = self.scheduler.revisionForPath(lease, path) orelse return error.UnknownDirectoryRevision;
+        try self.validatePathAtMutationRevision(
+            session_id,
+            path,
+            .{
+                .device = target.device,
+                .inode = target.inode,
+                .ctime_sec = target.ctime_sec,
+                .ctime_nsec = target.ctime_nsec,
+                .birthtime_sec = target.birthtime_sec,
+                .birthtime_nsec = target.birthtime_nsec,
+                .birthtime_valid = target.birthtime_valid,
+            },
+            true,
+            parent,
+            parent.ctime_sec,
+            parent.ctime_nsec,
+            parent_revision,
+            target_revision,
+            mutation_revision,
+        );
+    }
+
+    /// Collects validation outcomes and rejects work whose parent traversal
+    /// revision or session generation has since been superseded.
+    pub fn drainValidationResults(
+        self: *Engine,
+        max_results: usize,
+        context: ?*anyopaque,
+        callback: ValidationCallback,
+    ) usize {
+        const limit = @min(max_results, validation_capacity);
+        var processed: usize = 0;
+        while (processed < limit) {
+            var result = self.validation_pool.tryPopResult() orelse break;
+            self.validation_inflight -= 1;
+            self.removeActiveValidation(
+                result.lease.id,
+                result.lease.generation,
+                result.path,
+                result.parent_revision,
+                result.target_revision,
+                result.expected,
+                result.expected_parent,
+                result.mutation_revision,
+            );
+            if (self.validation_inflight_by_session.getPtr(result.lease.id)) |count| {
+                std.debug.assert(count.* > 0);
+                count.* -= 1;
+            }
+            if (!self.sessions.accepts(result.lease) or
+                !self.scheduler.acceptsRevision(
+                    result.lease.id,
+                    result.lease.generation,
+                    result.parent_path,
+                    result.parent_revision,
+                ) or (result.target_revision != null and !self.scheduler.acceptsRevision(
+                    result.lease.id,
+                    result.lease.generation,
+                    result.path,
+                    result.target_revision.?,
+                )))
+            {
+                result.outcome = if (result.lease.isCancelled()) .cancelled else .superseded;
+            }
+            processed += 1;
+            callback(context, result);
+            self.pumpValidations();
+        }
+        self.pumpValidations();
+        return processed;
+    }
+
+    pub fn validationWakeFd(self: *const Engine) std.posix.fd_t {
+        return self.validation_pool.wakeFd();
+    }
+
+    pub fn drainValidationWake(self: *Engine) u64 {
+        return self.validation_pool.drainWake();
+    }
+
+    fn pumpValidations(self: *Engine) void {
+        var index: usize = 0;
+        while (index < self.pending_validations.items.len) {
+            const task = self.pending_validations.items[index];
+            const path = task.path orelse {
+                var invalid = self.pending_validations.orderedRemove(index);
+                self.removeActiveValidation(invalid.lease.id, invalid.lease.generation, invalid.path orelse "", invalid.parent_revision, invalid.target_revision, invalid.expected, invalid.expected_parent, invalid.mutation_revision);
+                invalid.deinit(self.allocator);
+                continue;
+            };
+            const parent_path = task.parent_path orelse {
+                var invalid = self.pending_validations.orderedRemove(index);
+                self.removeActiveValidation(invalid.lease.id, invalid.lease.generation, path, invalid.parent_revision, invalid.target_revision, invalid.expected, invalid.expected_parent, invalid.mutation_revision);
+                invalid.deinit(self.allocator);
+                continue;
+            };
+            if (!self.sessions.accepts(task.lease) or
+                !self.scheduler.acceptsRevision(
+                    task.lease.id,
+                    task.lease.generation,
+                    parent_path,
+                    task.parent_revision,
+                ) or (task.target_revision != null and !self.scheduler.acceptsRevision(
+                    task.lease.id,
+                    task.lease.generation,
+                    path,
+                    task.target_revision.?,
+                )))
+            {
+                var stale = self.pending_validations.orderedRemove(index);
+                self.removeActiveValidation(stale.lease.id, stale.lease.generation, stale.path orelse "", stale.parent_revision, stale.target_revision, stale.expected, stale.expected_parent, stale.mutation_revision);
+                stale.deinit(self.allocator);
+                continue;
+            }
+            if (!self.validation_pool.trySubmit(task)) {
+                index += 1;
+                continue;
+            }
+            _ = self.pending_validations.orderedRemove(index);
+            self.markValidationSubmitted(task.lease.id);
+        }
+    }
+
+    fn markValidationSubmitted(self: *Engine, session_id: u64) void {
+        self.validation_inflight += 1;
+        if (self.validation_inflight_by_session.getPtr(session_id)) |count| count.* += 1;
+    }
+
+    fn hasActiveValidation(
+        self: *const Engine,
+        session_id: u64,
+        generation: u64,
+        path: []const u8,
+        parent_revision: u64,
+        target_revision: ?u64,
+        expected: validation.Identity,
+        expected_parent: validation.Identity,
+        mutation_revision: u64,
+    ) bool {
+        for (self.active_validations.items) |active| {
+            if (active.session_id == session_id and active.generation == generation and
+                active.mutation_revision == mutation_revision and active.parent_revision == parent_revision and active.target_revision == target_revision and active.expected.eql(expected) and
+                active.expected_parent.eql(expected_parent) and std.mem.eql(u8, active.path, path))
+                return true;
+        }
+        return false;
+    }
+
+    fn removeActiveValidation(
+        self: *Engine,
+        session_id: u64,
+        generation: u64,
+        path: []const u8,
+        parent_revision: u64,
+        target_revision: ?u64,
+        expected: validation.Identity,
+        expected_parent: validation.Identity,
+        mutation_revision: u64,
+    ) void {
+        for (self.active_validations.items, 0..) |active, index| {
+            if (active.session_id != session_id or active.generation != generation or
+                active.mutation_revision != mutation_revision or active.parent_revision != parent_revision or active.target_revision != target_revision or !active.expected.eql(expected) or
+                !active.expected_parent.eql(expected_parent) or !std.mem.eql(u8, active.path, path))
+                continue;
+            self.allocator.free(active.path);
+            _ = self.active_validations.orderedRemove(index);
+            return;
+        }
+    }
+
+    fn discardPendingValidations(self: *Engine, session_id: u64) void {
+        var index: usize = 0;
+        while (index < self.pending_validations.items.len) {
+            if (self.pending_validations.items[index].lease.id == session_id) {
+                var stale = self.pending_validations.orderedRemove(index);
+                self.removeActiveValidation(stale.lease.id, stale.lease.generation, stale.path orelse "", stale.parent_revision, stale.target_revision, stale.expected, stale.expected_parent, stale.mutation_revision);
+                stale.deinit(self.allocator);
+            } else {
+                index += 1;
+            }
+        }
+    }
+
+    fn discardPendingSubtree(self: *Engine, session_id: u64, root: []const u8) void {
+        if (self.pending_directory) |*directory| {
+            if (directory.session_id == session_id and pathWithin(root, directory.path)) {
+                directory.deinit(self.allocator);
+                self.pending_directory = null;
+            }
+        }
+
+        var index: usize = 0;
+        while (index < self.pending_continuations.items.len) {
+            const task = self.pending_continuations.items[index];
+            const path = task.path orelse {
+                index += 1;
+                continue;
+            };
+            if (task.lease.id == session_id and pathWithin(root, path)) {
+                var stale = self.pending_continuations.orderedRemove(index);
+                stale.deinit(self.allocator);
+            } else {
+                index += 1;
+            }
+        }
+
+        index = 0;
+        while (index < self.pending_validations.items.len) {
+            const task = self.pending_validations.items[index];
+            const path = task.path orelse {
+                index += 1;
+                continue;
+            };
+            if (task.lease.id == session_id and pathWithin(root, path)) {
+                var stale = self.pending_validations.orderedRemove(index);
+                self.removeActiveValidation(stale.lease.id, stale.lease.generation, path, stale.parent_revision, stale.target_revision, stale.expected, stale.expected_parent, stale.mutation_revision);
+                stale.deinit(self.allocator);
+            } else {
+                index += 1;
+            }
         }
     }
 
@@ -233,19 +753,33 @@ pub const Engine = struct {
         _ = self.session_started_ns.fetchRemove(session_id);
         _ = self.session_paused_total_ns.fetchRemove(session_id);
         _ = self.session_paused_started_ns.fetchRemove(session_id);
+        _ = self.validation_inflight_by_session.fetchRemove(session_id);
+        _ = self.session_validation_work.fetchRemove(session_id);
     }
 
     /// Dispatches queued directories while bounded worker capacity remains.
     ///
     /// A failed nonblocking submission retains the task for the next pump;
     /// it never loses a directory or waits for a worker.
+    fn acceptsTask(self: *Engine, task: worker.Task) bool {
+        const path = task.path orelse return false;
+        return self.sessions.accepts(task.lease) and
+            self.scheduler.acceptsRevision(task.lease.id, task.lease.generation, path, task.revision);
+    }
+
+    fn acceptsResult(self: *Engine, result: worker.Result) bool {
+        const path = result.directory_path orelse return false;
+        return self.sessions.accepts(result.lease) and
+            self.scheduler.acceptsRevision(result.lease.id, result.lease.generation, path, result.revision);
+    }
+
     pub fn pump(self: *Engine) !void {
         while (self.inflight < self.capacity) {
             var continuation_index: usize = 0;
             var submitted_continuation = false;
             while (continuation_index < self.pending_continuations.items.len) {
                 const task = self.pending_continuations.items[continuation_index];
-                if (!self.sessions.accepts(task.lease)) {
+                if (!self.acceptsTask(task)) {
                     var stale = self.pending_continuations.orderedRemove(continuation_index);
                     stale.deinit(self.allocator);
                     continue;
@@ -283,13 +817,14 @@ pub const Engine = struct {
             };
 
             if (lease.generation != directory.generation or
-                !self.sessions.accepts(lease))
+                !self.sessions.accepts(lease) or
+                !self.scheduler.acceptsRevision(directory.session_id, directory.generation, directory.path, directory.revision))
             {
                 directory.deinit(self.allocator);
                 continue;
             }
 
-            const task = worker.Task.initPath(
+            var task = worker.Task.initPath(
                 self.allocator,
                 lease,
                 directory.path,
@@ -300,6 +835,7 @@ pub const Engine = struct {
                 self.pending_directory = directory;
                 return err;
             };
+            task.revision = directory.revision;
             directory.deinit(self.allocator);
 
             if (!self.pool.trySubmit(task)) {
@@ -338,7 +874,7 @@ pub const Engine = struct {
             }
             processed += 1;
 
-            if (!self.sessions.accepts(result.lease)) {
+            if (!self.acceptsResult(result)) {
                 result.deinit();
                 continue;
             }
@@ -421,7 +957,7 @@ pub const Engine = struct {
             callback(context, result);
 
             if (continuation) |task| {
-                if (!self.sessions.accepts(task.lease)) {
+                if (!self.acceptsTask(task)) {
                     var stale = task;
                     stale.deinit(self.allocator);
                 } else if (sessionCanDispatch(@ptrCast(self), task.lease.id) and
@@ -451,7 +987,11 @@ pub const Engine = struct {
             self.scheduler.queuedCount() == 0 and
             self.pending_directory == null and
             self.pending_continuations.items.len == 0 and
-            self.pool.isIdle();
+            self.pool.isIdle() and
+            self.validation_inflight == 0 and
+            self.pending_validations.items.len == 0 and
+            self.active_validations.items.len == 0 and
+            self.validation_pool.isIdle();
     }
 
     pub fn wakeFd(self: *const Engine) std.posix.fd_t {
@@ -463,7 +1003,7 @@ pub const Engine = struct {
     }
 
     pub fn grow(self: *Engine, stuck_after_ms: i64) usize {
-        return self.pool.grow(stuck_after_ms);
+        return self.pool.grow(stuck_after_ms) + self.validation_pool.grow(stuck_after_ms);
     }
 
     pub fn sessionIsIdle(self: *const Engine, session_id: u64) bool {
@@ -471,7 +1011,10 @@ pub const Engine = struct {
         return inflight == 0 and
             self.scheduler.sessionQueuedCount(session_id) == 0 and
             (self.pending_directory == null or self.pending_directory.?.session_id != session_id) and
-            !hasPendingContinuation(self, session_id);
+            !hasPendingContinuation(self, session_id) and
+            (self.validation_inflight_by_session.get(session_id) orelse 0) == 0 and
+            !hasPendingValidation(self, session_id) and
+            !hasActiveValidationForSession(self, session_id);
     }
 
     fn markSubmitted(self: *Engine, session_id: u64) void {
@@ -479,8 +1022,30 @@ pub const Engine = struct {
     }
 };
 
+fn pathWithin(root: []const u8, path: []const u8) bool {
+    if (root.len == 0 or root[0] != '/' or path.len == 0 or path[0] != '/') return false;
+    const trimmed = std.mem.trimEnd(u8, root, "/");
+    if (trimmed.len == 0) return true;
+    return std.mem.eql(u8, trimmed, path) or
+        (path.len > trimmed.len and std.mem.startsWith(u8, path, trimmed) and path[trimmed.len] == '/');
+}
+
 fn hasPendingContinuation(self: *const Engine, session_id: u64) bool {
     for (self.pending_continuations.items) |task| {
+        if (task.lease.id == session_id) return true;
+    }
+    return false;
+}
+
+fn hasActiveValidationForSession(self: *const Engine, session_id: u64) bool {
+    for (self.active_validations.items) |active| {
+        if (active.session_id == session_id) return true;
+    }
+    return false;
+}
+
+fn hasPendingValidation(self: *const Engine, session_id: u64) bool {
+    for (self.pending_validations.items) |task| {
         if (task.lease.id == session_id) return true;
     }
     return false;
@@ -494,6 +1059,41 @@ fn sessionCanDispatch(raw: ?*anyopaque, session_id: u64) bool {
 }
 
 const monotonicNs = @import("platform").clock.monotonicNs;
+
+const RecoveryTestContext = struct {
+    new_child_seen: bool = false,
+    existing_child_count: usize = 0,
+};
+
+fn collectRecoveryTestResult(raw: ?*anyopaque, result: worker.Result) void {
+    const context: *RecoveryTestContext = @ptrCast(@alignCast(raw.?));
+    for (result.batch.entries.items) |entry| {
+        if (std.mem.eql(u8, entry.name, "new-child.txt")) context.new_child_seen = true;
+        if (std.mem.eql(u8, entry.name, "child.txt")) context.existing_child_count += 1;
+    }
+    var owned = result;
+    owned.deinit();
+}
+
+const ValidationTestContext = struct {
+    results: usize = 0,
+    superseded: usize = 0,
+    present: usize = 0,
+    absent: usize = 0,
+};
+
+fn collectValidationTestResult(raw: ?*anyopaque, result: validation.Result) void {
+    const context: *ValidationTestContext = @ptrCast(@alignCast(raw.?));
+    context.results += 1;
+    switch (result.outcome) {
+        .superseded => context.superseded += 1,
+        .present => context.present += 1,
+        .absent => context.absent += 1,
+        else => {},
+    }
+    var owned = result;
+    owned.deinit();
+}
 
 const TestContext = struct {
     results: usize = 0,
@@ -1070,4 +1670,261 @@ test "search engine pauses queued work and resumes it on demand" {
     try std.testing.expectEqual(child_count, context.collected.entries);
     try std.testing.expectEqual(@as(usize, 0), context.collected.failures);
     try std.testing.expect(engine.isIdle());
+}
+
+
+test "search engine replaces directories and recovers a parent without duplicate traversal" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    const nested = try std.fmt.allocPrintSentinel(allocator, "{s}/nested", .{root}, 0);
+    defer allocator.free(nested);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+    try std.testing.expectEqual(@as(usize, 2), context.results);
+    try std.testing.expectEqual(@as(usize, 3), context.entries);
+
+    context = .{};
+    try engine.replaceDirectory(session_id, nested, 1);
+    try drainUntilIdle(&engine, &context);
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expectEqual(@as(usize, 1), context.entries);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+
+    try std.testing.expectEqual(@as(usize, 1), try engine.invalidateSubtree(session_id, nested));
+    try std.testing.expect(engine.sessionIsIdle(session_id));
+
+    context = .{};
+    try std.testing.expect(try engine.reopenDirectory(session_id, root));
+    try drainUntilIdle(&engine, &context);
+    try std.testing.expectEqual(@as(usize, 2), context.results);
+    try std.testing.expectEqual(@as(usize, 3), context.entries);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(engine.sessionIsIdle(session_id));
+}
+
+
+test "validation workers reject results after the parent traversal revision changes" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    const file_path = try std.fmt.allocPrintSentinel(allocator, "{s}/root.txt", .{root}, 0);
+    defer allocator.free(file_path);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+    var traversal: TestContext = .{};
+    try drainUntilIdle(&engine, &traversal);
+
+    var root_cursor = try @import("io_discovery.zig").Cursor.open(root);
+    defer root_cursor.deinit();
+    var root_stat: c_api.struct_stat = undefined;
+    if (c_api.fstat(root_cursor.fd, &root_stat) != 0) return error.StatFailed;
+    var file_stat: c_api.struct_stat = undefined;
+    if (c_api.fstatat(root_cursor.fd, "root.txt", &file_stat, c_api.AT_SYMLINK_NOFOLLOW) != 0)
+        return error.StatFailed;
+
+    const expected: validation.Identity = .{
+        .device = @intCast(file_stat.st_dev),
+        .inode = @intCast(file_stat.st_ino),
+        .ctime_sec = @intCast(file_stat.st_ctim.tv_sec),
+        .ctime_nsec = @intCast(file_stat.st_ctim.tv_nsec),
+    };
+    const parent: validation.Identity = .{
+        .device = @intCast(root_stat.st_dev),
+        .inode = @intCast(root_stat.st_ino),
+        .ctime_sec = @intCast(root_stat.st_ctim.tv_sec),
+        .ctime_nsec = @intCast(root_stat.st_ctim.tv_nsec),
+    };
+    const lease = engine.leases.get(session_id).?;
+    const parent_revision = engine.scheduler.revisionForPath(lease, root).?;
+
+    try engine.validatePath(
+        session_id,
+        file_path,
+        expected,
+        false,
+        parent,
+        parent.ctime_sec,
+        parent.ctime_nsec,
+        parent_revision,
+        null,
+    );
+    try engine.validatePath(
+        session_id,
+        file_path,
+        expected,
+        false,
+        parent,
+        parent.ctime_sec,
+        parent.ctime_nsec,
+        parent_revision,
+        null,
+    );
+    try std.testing.expectEqual(@as(usize, 1), engine.active_validations.items.len);
+    // Identical traversal evidence at a new mutation revision needs new work.
+    try engine.validatePathAtMutationRevision(session_id, file_path, expected, false, parent, parent.ctime_sec, parent.ctime_nsec, parent_revision, null, 42);
+    try engine.validatePathAtMutationRevision(session_id, file_path, expected, false, parent, parent.ctime_sec, parent.ctime_nsec, parent_revision, null, 42);
+    try std.testing.expectEqual(@as(usize, 2), engine.active_validations.items.len);
+    try std.testing.expectEqual(@as(usize, 2), engine.session_validation_work.get(session_id).?);
+    // Exercise exact retirement independently of worker completion order.
+    engine.removeActiveValidation(session_id, lease.generation, file_path, parent_revision, null, expected, parent, 0);
+    try std.testing.expect(!engine.hasActiveValidation(session_id, lease.generation, file_path, parent_revision, null, expected, parent, 0));
+    try std.testing.expect(engine.hasActiveValidation(session_id, lease.generation, file_path, parent_revision, null, expected, parent, 42));
+    // Restore the record for the actual worker completion below.
+    const active_path = try allocator.dupe(u8, file_path);
+    engine.active_validations.append(allocator, .{
+        .session_id = session_id,
+        .generation = lease.generation,
+        .parent_revision = parent_revision,
+        .target_revision = null,
+        .expected = expected,
+        .expected_parent = parent,
+        .mutation_revision = 0,
+        .path = active_path,
+    }) catch |err| {
+        allocator.free(active_path);
+        return err;
+    };
+    for (2..max_session_validation_inflight) |offset| {
+        var distinct_expected = expected;
+        distinct_expected.ctime_sec += @intCast(offset);
+        try engine.validatePath(
+            session_id,
+            file_path,
+            distinct_expected,
+            false,
+            parent,
+            parent.ctime_sec,
+            parent.ctime_nsec,
+            parent_revision,
+            null,
+        );
+    }
+    try std.testing.expectEqual(max_session_validation_inflight, engine.active_validations.items.len);
+    try std.testing.expectEqual(max_session_validation_inflight, engine.session_validation_work.get(session_id).?);
+    var over_limit = expected;
+    over_limit.ctime_sec += 100;
+    try std.testing.expectError(error.ValidationQueueFull, engine.validatePath(
+        session_id,
+        file_path,
+        over_limit,
+        false,
+        parent,
+        parent.ctime_sec,
+        parent.ctime_nsec,
+        parent_revision,
+        null,
+    ));
+
+    // This advances the parent revision after submission but before result
+    // publication. Whether the worker has completed or not, the old result
+    // must be surfaced as superseded.
+    try std.testing.expect(try engine.reopenDirectory(session_id, root));
+    var validation_context: ValidationTestContext = .{};
+    const started = monotonicNs();
+    while (validation_context.results < max_session_validation_inflight) {
+        _ = engine.drainValidationResults(
+            validation_capacity,
+            @ptrCast(&validation_context),
+            collectValidationTestResult,
+        );
+        if (validation_context.results >= max_session_validation_inflight) break;
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.ValidationTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+    try std.testing.expectEqual(max_session_validation_inflight, validation_context.results);
+    try std.testing.expectEqual(max_session_validation_inflight, validation_context.superseded);
+    try std.testing.expectEqual(@as(usize, 0), validation_context.present);
+    try std.testing.expectEqual(@as(usize, 0), validation_context.absent);
+
+    var recovered: TestContext = .{};
+    try drainUntilIdle(&engine, &recovered);
+    try std.testing.expect(engine.sessionIsIdle(session_id));
+}
+
+
+test "reopening a parent discovers new children without losing existing traversal" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    const nested = try std.fmt.allocPrintSentinel(allocator, "{s}/nested", .{root}, 0);
+    defer allocator.free(nested);
+    const new_path = try std.fmt.allocPrintSentinel(allocator, "{s}/new-child.txt", .{nested}, 0);
+    defer allocator.free(new_path);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+    var initial: TestContext = .{};
+    try drainUntilIdle(&engine, &initial);
+
+    const fd = c_api.open(new_path, c_api.O_WRONLY | c_api.O_CREAT | c_api.O_EXCL | c_api.O_CLOEXEC, @as(c_uint, 0o600));
+    if (fd < 0) return error.FileCreateFailed;
+    _ = c_api.close(fd);
+    defer _ = c_api.unlink(new_path);
+
+    try std.testing.expect(try engine.reopenDirectory(session_id, nested));
+    var recovered: RecoveryTestContext = .{};
+    const started = monotonicNs();
+    while (!engine.sessionIsIdle(session_id)) {
+        _ = engine.drainResults(16, @ptrCast(&recovered), collectRecoveryTestResult);
+        try engine.pump();
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.SearchTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+    _ = engine.drainResults(16, @ptrCast(&recovered), collectRecoveryTestResult);
+    try std.testing.expect(recovered.new_child_seen);
+    try std.testing.expectEqual(@as(usize, 1), recovered.existing_child_count);
+    try std.testing.expect(engine.sessionIsIdle(session_id));
+}
+
+
+test "directory validation rejects results after the target directory revision changes" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    const nested = try std.fmt.allocPrintSentinel(allocator, "{s}/nested", .{root}, 0);
+    defer allocator.free(nested);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+    var initial: TestContext = .{};
+    try drainUntilIdle(&engine, &initial);
+
+    try engine.validateDirectoryPath(session_id, nested);
+    try std.testing.expect(try engine.reopenDirectory(session_id, nested));
+
+    var context: ValidationTestContext = .{};
+    const started = monotonicNs();
+    while (context.results == 0) {
+        _ = engine.drainValidationResults(
+            validation_capacity,
+            @ptrCast(&context),
+            collectValidationTestResult,
+        );
+        if (context.results != 0) break;
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.ValidationTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expectEqual(@as(usize, 1), context.superseded);
+
+    var recovered: TestContext = .{};
+    try drainUntilIdle(&engine, &recovered);
+    try std.testing.expect(engine.sessionIsIdle(session_id));
 }

@@ -4,6 +4,8 @@ const tr = @import("i18n").tr;
 const App = @import("app.zig").App;
 const Dialog = @import("app_model.zig").Dialog;
 const c = @import("c_gfx");
+const search = @import("app_search.zig");
+const dialogs = @import("app_dialogs.zig");
 const ops = @import("ops.zig");
 const selection_name = @import("selection_name.zig");
 
@@ -34,7 +36,7 @@ pub fn eligible(self: *App) bool {
         if (!std.mem.eql(u8, std.mem.trimEnd(u8, parent, "/"), dir)) return false;
         selected += 1;
     }
-    return selected >= 2;
+    return selected >= 2 and search.selectedRowsCurrent(self);
 }
 
 fn uniqueSuggestion(self: *App, base: []const u8) ![]u8 {
@@ -72,13 +74,27 @@ pub fn openDialog(self: *App) void {
         .paths = @import("app_requests.zig").dupeAll(self.allocator, paths.items) catch return,
         .navigation = self.navigation_count,
     };
+    const targets = dialogs.allocSearchTargets(self, paths.items.len) catch {
+        selection.deinit(self.allocator);
+        return;
+    };
+    if (targets) |captured| {
+        var index: usize = 0;
+        for (self.items.items) |item| {
+            if (!item.selected) continue;
+            captured.incarnations[index] = item.search_incarnation.?;
+            index += 1;
+        }
+    }
     var dialog: Dialog = .{
         .kind = .new_folder_from_selection,
         .title = tr("Group in New Folder"),
         .folder_selection = selection,
+        .search_targets = targets,
     };
     dialog.edit.text.appendSlice(self.allocator, name) catch {
         selection.deinit(self.allocator);
+        if (targets) |captured| self.allocator.free(captured.incarnations);
         return;
     };
     dialog.edit.cursor = dialog.edit.text.items.len;
@@ -94,6 +110,11 @@ pub fn confirm(self: *App, dialog: *const Dialog) void {
         self.closeDialog();
         return;
     }
+    if (self.recursive_search_active != (dialog.search_targets != null)) {
+        self.closeDialog();
+        return search.interactionChanged(self);
+    }
+    if (!dialogs.dialogTargetsCurrent(self, dialog.search_targets, selection.paths)) return;
     const name = std.mem.trim(u8, dialog.edit.text.items, " \t\r\n");
     ops.validateFilename(name) catch {
         self.setStatusNotice(tr("Enter a valid folder name"), true);
@@ -101,7 +122,7 @@ pub fn confirm(self: *App, dialog: *const Dialog) void {
     };
     const destination = std.fs.path.join(self.allocator, &.{ self.history.current, name }) catch return;
     defer self.allocator.free(destination);
-    if (@import("app_transfers.zig").submitFolderMove(self, selection.paths, destination, selection.navigation))
+    if (@import("app_transfers.zig").submitFolderMove(self, selection.paths, destination, selection.navigation, if (dialog.search_targets) |targets| targets.incarnations else &.{}))
         self.closeDialog();
 }
 

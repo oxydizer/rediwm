@@ -224,7 +224,28 @@ pub const ToolbarHover = struct {
     }
 };
 
+pub const SearchIncarnation = struct {
+    device: u64,
+    inode: u64,
+    birthtime_valid: bool,
+    seconds: i64,
+    nanoseconds: i64,
+
+    pub fn fromResult(result: @import("worker.zig").Item) SearchIncarnation {
+        return .{
+            .device = result.device_id,
+            .inode = result.inode_id,
+            .birthtime_valid = result.birthtime_valid,
+            .seconds = if (result.birthtime_valid) result.birthtime_sec else result.ctime_sec,
+            .nanoseconds = if (result.birthtime_valid) result.birthtime_nsec else result.ctime_nsec,
+        };
+    }
+};
+
 pub const ViewItem = struct {
+    search_incarnation: ?SearchIncarnation = null,
+    search_session: u64 = 0,
+    search_generation: u64 = 0,
     entry_key: ?@import("sizetree.zig").Key = null,
     directory_key: ?@import("sizetree.zig").Key = null,
     git_status: git.Status = .clean,
@@ -329,12 +350,20 @@ pub const ArchivePasswordState = struct {
     }
 };
 
+/// Incarnations in the same order as the dialog's owned paths.
+pub const SearchDialogTargets = struct {
+    session: u64,
+    generation: u64,
+    incarnations: []SearchIncarnation,
+};
+
 pub const Dialog = struct {
     buttons: @import("app_dialog_buttons.zig").Controls = .{},
     kind: DialogKind,
     edit: Editor = .{},
     title: []const u8,
     target_path: ?[]u8 = null,
+    search_targets: ?SearchDialogTargets = null,
     folder_selection: ?@import("app_folder_selection.zig").Selection = null,
     conflict_name: ?[]u8 = null,
     manager_conflict_id: ?u64 = null,

@@ -100,6 +100,14 @@ const Tally = struct {
 
 fn run(context: *Context, request: *const io_service.DeletionRequest, control: *Control) Outcome {
     var tally: Tally = .{};
+    if (request.expected_incarnations) |identities| {
+        if ((request.kind != .delete and request.kind != .trash) or identities.len != request.paths.len)
+            return .{ .state = .failed, .err = error.StaleTransferSource };
+        for (request.paths, identities) |path, identity| {
+            if (control.cancel.load(.acquire)) return .{ .state = .cancelled };
+            checkIdentity(context.allocator, path, identity) catch |err| return .{ .state = .failed, .err = err };
+        }
+    }
     const err: ?anyerror = switch (request.kind) {
         .delete, .trash => runBatches(context, request, control, &tally),
         .empty_trash => emptyTrash(context, request, control, &tally),
@@ -108,6 +116,7 @@ fn run(context: *Context, request: *const io_service.DeletionRequest, control: *
     const total = itemCount(request);
     if (control.cancel.load(.acquire) and tally.done < total) return .{ .state = .cancelled };
     if (err) |failure| if (tally.done == 0) return .{ .state = .failed, .err = failure };
+    if (err) |failure| return .{ .state = .completed_with_errors, .err = failure };
     if (tally.failed == 0) return .{ .state = .completed };
     if (tally.failed >= total) return .{ .state = .failed, .err = err orelse error.DeletionFailed };
     return .{ .state = .completed_with_errors, .err = err orelse error.DeletionFailed };
@@ -128,7 +137,12 @@ fn runBatches(context: *Context, request: *const io_service.DeletionRequest, con
     var index: usize = 0;
     while (index < request.paths.len) {
         if (control.cancel.load(.acquire)) return null;
-        const batch = request.paths[index..@min(index + batch_size, request.paths.len)];
+        // Protected operands retain their original identity. This is a
+        // sequential fence, not atomic authorization of the child process.
+        if (request.expected_incarnations) |identities|
+            checkIdentity(context.allocator, request.paths[index], identities[index]) catch |err| return err;
+        const limit: usize = if (request.expected_incarnations != null) 1 else batch_size;
+        const batch = request.paths[index..@min(index + limit, request.paths.len)];
         for (batch, 0..) |path, i| argv[prefix.len + i] = path;
         switch (runChild(context.io, argv[0 .. prefix.len + batch.len], control)) {
             .ok => tally.done += batch.len,
@@ -236,3 +250,78 @@ pub fn runChild(io: std.Io, argv: []const []const u8, control: *Control) ChildOu
     }
 }
 
+
+
+fn checkIdentity(allocator: Allocator, path: []const u8, expected: @import("app_model.zig").SearchIncarnation) !void {
+    const name = try allocator.dupeSentinel(u8, path, 0);
+    defer allocator.free(name);
+    const discovery = @import("io_discovery.zig");
+    const observed = discovery.inspectStatAt(@import("c_gfx").AT_FDCWD, name) orelse return error.StaleTransferSource;
+    if (!discovery.matchesIncarnation(expected, observed)) return error.StaleTransferSource;
+}
+
+test "protected deletion rejects entire stale selection before dispatch" {
+    const allocator = std.testing.allocator;
+    const support = @import("io_coordinator_test_support.zig");
+    var buffer: [128]u8 = undefined;
+    const root = try support.makeTempDir(&buffer);
+    defer @import("ops.zig").deleteRecursive(allocator, root) catch {};
+    const source = try support.join(allocator, root, "source");
+    defer allocator.free(source);
+    const old = try support.join(allocator, root, "old");
+    defer allocator.free(old);
+    const other = try support.join(allocator, root, "other");
+    defer allocator.free(other);
+    try support.writeFile(source, "original");
+    try support.writeFile(other, "other");
+    const source_z = try support.allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const old_z = try support.allocZ(allocator, old);
+    defer allocator.free(old_z);
+    const discovery = @import("io_discovery.zig");
+    const observed = discovery.inspectStatAt(@import("c_gfx").AT_FDCWD, source_z) orelse return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+
+    const other_z = try support.allocZ(allocator, other);
+    defer allocator.free(other_z);
+    const other_stat = discovery.inspectStatAt(@import("c_gfx").AT_FDCWD, other_z) orelse return error.StatFailed;
+    const other_identity: @import("app_model.zig").SearchIncarnation = .{
+        .device = other_stat.device_id,
+        .inode = other_stat.inode_id,
+        .birthtime_valid = other_stat.birthtime_valid,
+        .seconds = if (other_stat.birthtime_valid) other_stat.birthtime_sec else other_stat.ctime_sec,
+        .nanoseconds = if (other_stat.birthtime_valid) other_stat.birthtime_nsec else other_stat.ctime_nsec,
+    };
+    if (@import("c_gfx").rename(source_z, old_z) != 0) return error.RenameFailed;
+    try support.writeFile(source, "replacement");
+    const payload = try io_service.OwnedPayload.createDeletion(allocator, .delete, &.{ other, source }, null);
+    defer payload.deinit();
+    payload.data.deletion.expected_incarnations = try allocator.dupe(@import("app_model.zig").SearchIncarnation, &.{ other_identity, expected });
+    var context: Context = .{ .allocator = allocator, .io = std.testing.io };
+    for ([_]io_service.DeletionKind{ .delete, .trash }) |kind| {
+        payload.data.deletion.kind = kind;
+        var control: Control = .{};
+        const outcome = run(&context, &payload.data.deletion, &control);
+        try std.testing.expectEqual(io_service.JobState.failed, outcome.state);
+        try std.testing.expectEqual(@as(?anyerror, error.StaleTransferSource), outcome.err);
+        try std.testing.expectEqual(@as(u64, 0), control.done_items.load(.acquire));
+        try std.testing.expect(support.pathExists(other));
+        try std.testing.expect(support.pathExists(source));
+        try std.testing.expect(support.pathExists(old));
+    }
+    const positive = try io_service.OwnedPayload.createDeletion(allocator, .delete, &.{other}, null);
+    defer positive.deinit();
+    positive.data.deletion.expected_incarnations = try allocator.dupe(@import("app_model.zig").SearchIncarnation, &.{other_identity});
+    var control: Control = .{};
+    const outcome = run(&context, &positive.data.deletion, &control);
+    try std.testing.expectEqual(io_service.JobState.completed, outcome.state);
+    try std.testing.expect(!support.pathExists(other));
+    try std.testing.expect(support.pathExists(source));
+    try std.testing.expect(support.pathExists(old));
+}

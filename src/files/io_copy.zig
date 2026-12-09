@@ -745,6 +745,13 @@ fn executeUnit(
             return item.completion(.failed, null);
         }
 
+        if (item.input.expected_incarnation) |expected| {
+            if (!@import("io_discovery.zig").descriptorMatchesIncarnation(source_fd, expected)) {
+                _ = c.close(source_fd);
+                return item.completion(.failed, null);
+            }
+        }
+
         const mode: c_uint = @intCast(stat.st_mode & 0o7777);
         const destination_path = std.mem.span(operation_paths.destination);
         const destination_separator =

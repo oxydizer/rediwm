@@ -3055,6 +3055,513 @@ test "Manager Runtime removes partial staging after encrypted extraction rejects
     try expectDirectoryEmpty(destination);
 }
 
+test "authorized moves reject replaced file directory and symlink roots" {
+    const allocator = std.testing.allocator;
+    for ([_]io_tree.EntryKind{ .regular_file, .directory, .symlink }) |kind| {
+        var temp_buffer: [256]u8 = undefined;
+        const temp = try makeTempDir(&temp_buffer);
+        const source = try join(allocator, temp, "source");
+        defer allocator.free(source);
+        const original = try join(allocator, temp, "original");
+        defer allocator.free(original);
+        const destination_dir = try join(allocator, temp, "destination");
+        defer allocator.free(destination_dir);
+        const moved = try join(allocator, destination_dir, "source");
+        defer allocator.free(moved);
+        defer {
+            cleanup(moved, kind == .directory);
+            cleanup(source, kind == .directory);
+            cleanup(original, kind == .directory);
+            cleanup(destination_dir, true);
+            cleanup(temp, true);
+        }
+
+        try makeDirectory(destination_dir);
+        switch (kind) {
+            .regular_file => try writeFile(source, "original payload"),
+            .directory => try makeDirectory(source),
+            .symlink => try makeSymlink("original-target", source),
+            else => unreachable,
+        }
+
+        const source_z = try allocZ(allocator, source);
+        defer allocator.free(source_z);
+        const original_z = try allocZ(allocator, original);
+        defer allocator.free(original_z);
+        const observed = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+            return error.StatFailed;
+        const expected: @import("app_model.zig").SearchIncarnation = .{
+            .device = observed.device_id,
+            .inode = observed.inode_id,
+            .birthtime_valid = observed.birthtime_valid,
+            .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+            .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+        };
+        var manager = io_manager.Manager.init(allocator);
+        defer manager.deinit();
+        const job = try manager.createJob(null);
+        const root = try manager.addTreeRoot(
+            job,
+            "source",
+            kind,
+            try metadataForPath(source),
+            if (kind == .symlink) "original-target" else null,
+        );
+        try manager.setRootSourcePath(job, root, source);
+        try manager.setRootExpectedIncarnation(job, root, expected);
+        try manager.setDestinationDirectory(job, destination_dir);
+        const operation = try manager.addEntryOperation(job, root, .move_entry);
+        try manager.queueJob(job);
+
+        try std.testing.expectEqual(@as(c_int, 0), c.rename(source_z, original_z));
+        switch (kind) {
+            .regular_file => try writeFile(source, "replacement payload"),
+            .directory => try makeDirectory(source),
+            .symlink => try makeSymlink("replacement-target", source),
+            else => unreachable,
+        }
+
+        var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+        defer runtime.deinit();
+        try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+        try waitForOne(&runtime);
+        try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+        try std.testing.expectEqual(
+            io_manager.OperationState.failed,
+            manager.operationState(job, operation).?,
+        );
+        const moved_z = try allocZ(allocator, moved);
+        defer allocator.free(moved_z);
+        var stat: c.struct_stat = undefined;
+        try std.testing.expect(c.lstat(moved_z, &stat) != 0);
+        try std.testing.expectEqual(@as(c_int, 0), c.lstat(source_z, &stat));
+        try std.testing.expectEqual(@as(c_int, 0), c.lstat(original_z, &stat));
+        switch (kind) {
+            .regular_file => {
+                const before = try readFile(allocator, original);
+                defer allocator.free(before);
+                const after = try readFile(allocator, source);
+                defer allocator.free(after);
+                try std.testing.expectEqualStrings("original payload", before);
+                try std.testing.expectEqualStrings("replacement payload", after);
+            },
+            .symlink => {
+                const before = try readLink(allocator, original);
+                defer allocator.free(before);
+                const after = try readLink(allocator, source);
+                defer allocator.free(after);
+                try std.testing.expectEqualStrings("original-target", before);
+                try std.testing.expectEqualStrings("replacement-target", after);
+            },
+            .directory => {},
+            else => unreachable,
+        }
+    }
+}
+
+test "authorized symlink copy refuses a replaced source before publishing" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source = try join(allocator, temp, "source");
+    defer allocator.free(source);
+    const original = try join(allocator, temp, "original");
+    defer allocator.free(original);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    const copied = try join(allocator, destination_dir, "source");
+    defer allocator.free(copied);
+    defer {
+        cleanup(copied, false);
+        cleanup(source, false);
+        cleanup(original, false);
+        cleanup(destination_dir, true);
+        cleanup(temp, true);
+    }
+    try makeDirectory(destination_dir);
+    try makeSymlink("original-target", source);
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const original_z = try allocZ(allocator, original);
+    defer allocator.free(original_z);
+    const observed = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+        return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "source", .symlink, try metadataForPath(source), "original-target");
+    try manager.setRootSourcePath(job, root, source);
+    try manager.setRootExpectedIncarnation(job, root, expected);
+    try manager.setDestinationDirectory(job, destination_dir);
+    const operation = try manager.addEntryOperation(job, root, .copy_symlink);
+    try manager.queueJob(job);
+    try std.testing.expectEqual(@as(c_int, 0), c.rename(source_z, original_z));
+    try makeSymlink("replacement-target", source);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    try std.testing.expectEqual(io_manager.OperationState.failed, manager.operationState(job, operation).?);
+    const copied_z = try allocZ(allocator, copied);
+    defer allocator.free(copied_z);
+    var stat: c.struct_stat = undefined;
+    try std.testing.expect(c.lstat(copied_z, &stat) != 0);
+    const before = try readLink(allocator, original);
+    defer allocator.free(before);
+    const after = try readLink(allocator, source);
+    defer allocator.free(after);
+    try std.testing.expectEqualStrings("original-target", before);
+    try std.testing.expectEqualStrings("replacement-target", after);
+}
+
+
+fn expectAuthorizedSymlinkCopy(deferred_sync: bool) !void {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source = try join(allocator, temp, "source");
+    defer allocator.free(source);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    const copied = try join(allocator, destination_dir, "source");
+    defer allocator.free(copied);
+    defer {
+        cleanup(copied, false);
+        cleanup(source, false);
+        cleanup(destination_dir, true);
+        cleanup(temp, true);
+    }
+    const target = "../missing/./literal-target";
+    try makeDirectory(destination_dir);
+    try makeSymlink(target, source);
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const observed = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+        return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "source", .symlink, try metadataForPath(source), target);
+    try manager.setRootSourcePath(job, root, source);
+    try manager.setRootExpectedIncarnation(job, root, expected);
+    try manager.setDestinationDirectory(job, destination_dir);
+    const operation = try manager.addEntryOperation(job, root, .copy_symlink);
+    if (deferred_sync) try manager.setDeferredSync(job);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+    var iterations: usize = 0;
+    while (!manager.jobState(job).?.isTerminal()) : (iterations += 1) {
+        try std.testing.expect(iterations < 8);
+        try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+        try waitForOne(&runtime);
+        try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    }
+    try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, operation).?);
+    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+    try std.testing.expectEqual(@as(usize, 0), runtime.context.ledger.jobResourceCount(job));
+    const original_target = try readLink(allocator, source);
+    defer allocator.free(original_target);
+    const copied_target = try readLink(allocator, copied);
+    defer allocator.free(copied_target);
+    try std.testing.expectEqualStrings(target, original_target);
+    try std.testing.expectEqualStrings(target, copied_target);
+    const after = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+        return error.StatFailed;
+    try std.testing.expectEqual(observed.device_id, after.device_id);
+    try std.testing.expectEqual(observed.inode_id, after.inode_id);
+}
+
+test "authorized symlink copy preserves literal target with immediate sync" {
+    try expectAuthorizedSymlinkCopy(false);
+}
+
+test "authorized symlink copy preserves literal target with deferred sync" {
+    try expectAuthorizedSymlinkCopy(true);
+}
+
+test "authorized directory copy refuses a replacement before destination creation" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source = try join(allocator, temp, "source");
+    defer allocator.free(source);
+    const original = try join(allocator, temp, "original");
+    defer allocator.free(original);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    const copied = try join(allocator, destination_dir, "source");
+    defer allocator.free(copied);
+    defer {
+        cleanup(copied, true);
+        cleanup(source, true);
+        cleanup(original, true);
+        cleanup(destination_dir, true);
+        cleanup(temp, true);
+    }
+    try makeDirectory(destination_dir);
+    try makeDirectory(source);
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const original_z = try allocZ(allocator, original);
+    defer allocator.free(original_z);
+    const observed = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "source", .directory, try metadataForPath(source), null);
+    try manager.setRootSourcePath(job, root, source);
+    try manager.setRootExpectedIncarnation(job, root, expected);
+    try manager.setDestinationDirectory(job, destination_dir);
+    const operation = try manager.addEntryOperation(job, root, .create_directory);
+    try manager.queueJob(job);
+    try std.testing.expectEqual(@as(c_int, 0), c.rename(source_z, original_z));
+    try makeDirectory(source);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    try std.testing.expectEqual(io_manager.OperationState.failed, manager.operationState(job, operation).?);
+    const copied_z = try allocZ(allocator, copied);
+    defer allocator.free(copied_z);
+    var stat: c.struct_stat = undefined;
+    try std.testing.expect(c.lstat(copied_z, &stat) != 0);
+    try std.testing.expectEqual(@as(c_int, 0), c.lstat(source_z, &stat));
+    try std.testing.expectEqual(@as(c_int, 0), c.lstat(original_z, &stat));
+}
+
+test "authorized source detach rejects a replacement even if discovery metadata names it" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source = try join(allocator, temp, "source");
+    defer allocator.free(source);
+    const original = try join(allocator, temp, "original");
+    defer allocator.free(original);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    const copied = try join(allocator, destination_dir, "source");
+    defer allocator.free(copied);
+    defer {
+        cleanup(copied, false);
+        cleanup(source, false);
+        cleanup(original, false);
+        cleanup(destination_dir, true);
+        cleanup(temp, true);
+    }
+    try makeDirectory(destination_dir);
+    try writeFile(source, "original");
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const original_z = try allocZ(allocator, original);
+    defer allocator.free(original_z);
+    const observed = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+        return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    try std.testing.expectEqual(@as(c_int, 0), c.rename(source_z, original_z));
+    try writeFile(source, "replacement");
+
+    // Model a newer filesystem observation: metadata now names the replacement,
+    // but the selected result must retain its original authorization.
+    // The freshly observed metadata names the replacement. The original
+    // search authorization still names the old inode, so detach must fail.
+    var input = try @import("io_detach.zig").makeInput(
+        allocator,
+        source,
+        .regular_file,
+        try metadataForPath(source),
+    );
+    input.expected_incarnation = expected;
+    var completion = @import("io_detach.zig").execute(allocator, .{
+        .token = .{ .job_id = 1, .operation_id = 1, .generation = 1 },
+        .operation_kind = .detach_source,
+        .input = input,
+    });
+    defer completion.deinit();
+    try std.testing.expectEqual(io_manager.WorkResult.failed, completion.outcome);
+
+    const replacement = try readFile(allocator, source);
+    defer allocator.free(replacement);
+    try std.testing.expectEqualStrings("replacement", replacement);
+    const preserved = try readFile(allocator, original);
+    defer allocator.free(preserved);
+    try std.testing.expectEqualStrings("original", preserved);
+}
+
+test "authorized source detach permits an unchanged regular file" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source = try join(allocator, temp, "source");
+    defer allocator.free(source);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    const copied = try join(allocator, destination_dir, "source");
+    defer allocator.free(copied);
+    defer {
+        cleanup(copied, false);
+        cleanup(source, false);
+        cleanup(destination_dir, true);
+        cleanup(temp, true);
+    }
+    try makeDirectory(destination_dir);
+    try writeFile(source, "unchanged");
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const observed = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+        return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(
+        job,
+        "source",
+        .regular_file,
+        try metadataForPath(source),
+        null,
+    );
+    try manager.setRootSourcePath(job, root, source);
+    try manager.setRootExpectedIncarnation(job, root, expected);
+    try manager.setDestinationDirectory(job, destination_dir);
+    const copy_operation = try manager.addEntryOperation(job, root, .copy_file);
+    const operation = try manager.addEntryOperation(job, root, .detach_source);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+    // Copy may yield several times before it publishes the destination.
+    while (manager.operationState(job, copy_operation).? == .pending) {
+        try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+        try waitForOne(&runtime);
+        try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    }
+    try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, copy_operation).?);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, operation).?);
+    var stat: c.struct_stat = undefined;
+    try std.testing.expect(c.lstat(source_z, &stat) != 0);
+}
+
+test "directory detach characterizes original incarnation after child removal" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source = try join(allocator, temp, "source");
+    defer allocator.free(source);
+    const child = try join(allocator, source, "child");
+    defer allocator.free(child);
+    defer {
+        cleanup(child, false);
+        cleanup(source, true);
+        cleanup(temp, true);
+    }
+    try makeDirectory(source);
+    try writeFile(child, "transferred");
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const child_z = try allocZ(allocator, child);
+    defer allocator.free(child_z);
+    const before = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+        return error.StatFailed;
+    const metadata = try metadataForPath(source);
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = before.device_id,
+        .inode = before.inode_id,
+        .birthtime_valid = before.birthtime_valid,
+        .seconds = if (before.birthtime_valid) before.birthtime_sec else before.ctime_sec,
+        .nanoseconds = if (before.birthtime_valid) before.birthtime_nsec else before.ctime_nsec,
+    };
+    try std.testing.expect(io_discovery.matchesIncarnation(expected, before));
+    // Separate the namespace changes on filesystems with second-resolution
+    // timestamps. This is characterization, not a race synchronization hook.
+    _ = c.sleep(2);
+    try std.testing.expectEqual(@as(c_int, 0), c.unlink(child_z));
+    const after = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+        return error.StatFailed;
+    try std.testing.expectEqual(before.device_id, after.device_id);
+    try std.testing.expectEqual(before.inode_id, after.inode_id);
+    try std.testing.expectEqual(before.birthtime_valid, after.birthtime_valid);
+    if (before.ctime_sec == after.ctime_sec and before.ctime_nsec == after.ctime_nsec)
+        return error.SkipZigTest;
+
+    // Exercise the fallback comparison even on a birth-time-capable volume.
+    // Only the local evidence copies are modified; worker evidence is native.
+    var fallback_before = before;
+    fallback_before.birthtime_valid = false;
+    var fallback_after = after;
+    fallback_after.birthtime_valid = false;
+    const fallback_expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = before.device_id,
+        .inode = before.inode_id,
+        .birthtime_valid = false,
+        .seconds = before.ctime_sec,
+        .nanoseconds = before.ctime_nsec,
+    };
+    try std.testing.expect(io_discovery.matchesIncarnation(fallback_expected, fallback_before));
+    try std.testing.expect(!io_discovery.matchesIncarnation(fallback_expected, fallback_after));
+
+    var input = try @import("io_detach.zig").makeInput(allocator, source, .directory, metadata);
+    input.expected_incarnation = expected;
+    var completion = @import("io_detach.zig").execute(allocator, .{
+        .token = .{ .job_id = 1, .operation_id = 1, .generation = 1 },
+        .operation_kind = .detach_source,
+        .input = input,
+    });
+    defer completion.deinit();
+    // Document current behavior, not the desired eventual fallback contract.
+    if (before.birthtime_valid) {
+        try std.testing.expectEqual(io_manager.WorkResult.completed, completion.outcome);
+        try std.testing.expect(io_discovery.inspectStatAt(c.AT_FDCWD, source_z) == null);
+    } else {
+        try std.testing.expectEqual(io_manager.WorkResult.failed, completion.outcome);
+        const retained = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+            return error.StatFailed;
+        try std.testing.expectEqual(before.inode_id, retained.inode_id);
+        try std.testing.expectEqual(before.device_id, retained.device_id);
+    }
+}
+
 test "Manager Runtime metadata match cannot complete a destructive copy" {
     const allocator = std.testing.allocator;
     const Resolution = enum { ordinary, skip, cancel, replace };

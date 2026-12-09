@@ -19,6 +19,7 @@ const reaper_mod = @import("reaper.zig");
 const folder_views_mod = @import("folder_views.zig");
 const search_scope_mod = @import("search_scope.zig");
 const search_engine_mod = @import("search_engine.zig");
+const search_obligations = @import("search_validation_obligations.zig");
 const app_search = @import("app_search.zig");
 const thumb_decode = @import("thumb_decode.zig");
 const volumes_mod = @import("volumes.zig");
@@ -199,9 +200,19 @@ pub const App = struct {
     search_engine: ?*search_engine_mod.Engine = null,
     search_session_id: u64 = 0,
     recursive_results: std.ArrayList(worker_mod.Item) = .empty,
+    // Borrowed keys refer to owned recursive result paths.
+    recursive_result_index: std.StringHashMapUnmanaged(app_search.ResultIndexEntry) = .empty,
     recursive_query: ?[]u8 = null,
     recursive_root: ?[]u8 = null,
     recursive_generation: u64 = 0,
+    /// Process mutation report seen by this window, and its bounded
+    /// validation cursor. A new search generation has its own baseline.
+    mutation_reconcile_revision: u64 = 0,
+    mutation_reconcile_generation: u64 = 0,
+    mutation_reconcile_cursor: usize = 0,
+    /// Owned validation work survives worker completion until explicit
+    /// resolution, supersession, or cancellation (MOD-0041).
+    validation_obligations: search_obligations.Store = .{},
     recursive_search_active: bool = false,
     recursive_search_running: bool = false,
     recursive_search_dirty: bool = false,
@@ -210,6 +221,7 @@ pub const App = struct {
     recursive_search_paused: bool = false,
     recursive_result_limit: usize = 512,
     recursive_result_bytes: usize = 0,
+    recursive_result_reserved_slots: usize = 0,
     recursive_next_projection_count: usize = 32,
     /// Drives and Git expand independently. Places is permanently expanded.
     sidebar_expanded: [app_model.sidebar_sections]bool = .{ true, false, false },
@@ -342,6 +354,7 @@ pub const App = struct {
     sort_feedback: SelectionFade = .{},
     drag_origin: ?struct { x: f64, y: f64 } = null,
     drag_ready: bool = false,
+    search_pressed_index: ?usize = null,
     collapse_on_release: ?usize = null,
     deselect_on_release: ?usize = null,
     open_on_release: ?usize = null,
@@ -410,6 +423,8 @@ pub const App = struct {
 
     // Clipboard
     clipboard_paths: std.ArrayList([]const u8) = .empty,
+    // Empty for ordinary clipboard sources; otherwise paired with clipboard_paths.
+    clipboard_incarnations: std.ArrayList(@import("app_model.zig").SearchIncarnation) = .empty,
     clipboard_staging_lease: ?clipboard_mod.StagingLease = null,
     clipboard_cut: bool = false,
     clipboard_revision: usize = 0,
@@ -417,6 +432,7 @@ pub const App = struct {
     torrent_prefill_revision: ?usize = null,
     clipboard_offer_files: bool = false,
     paste_folder_requested: ?[]u8 = null,
+    paste_search_destination: ?app_search.TargetStamp = null,
     paste_bookmark_requested: bool = false,
 
     // Mouse & input
@@ -568,6 +584,8 @@ pub const App = struct {
     pub fn clearClipboard(self: *App) void {
         for (self.clipboard_paths.items) |path| self.allocator.free(path);
         self.clipboard_paths.clearRetainingCapacity();
+        self.clipboard_incarnations.deinit(self.allocator);
+        self.clipboard_incarnations = .empty;
         if (self.clipboard_staging_lease) |*lease| lease.deinit();
         self.clipboard_staging_lease = null;
     }
@@ -1191,6 +1209,9 @@ pub const App = struct {
     // app_search.zig
     pub const syncRecursiveSearch = app_search.sync;
     pub const acceptRecursiveSearchResult = app_search.acceptResult;
+    pub const acceptValidationResult = app_search.acceptValidationResult;
+    pub const validateRecursiveResult = app_search.validateRecursiveResult;
+    pub const validateRecursivePath = app_search.validateRecursivePath;
     pub const finishRecursiveSearch = app_search.finish;
     pub const requestMoreRecursiveSearch = app_search.requestMoreIfNearEnd;
 

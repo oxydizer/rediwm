@@ -80,21 +80,36 @@ pub fn submitTransfer(self: *App, kind: ops_mod.OpKind, paths: []const []const u
     });
 }
 
-pub fn submitFolderMove(self: *App, paths: []const []const u8, directory: []const u8, navigation: u32) bool {
-    return submit(self, .move, paths, directory, .{ .folder_navigation = navigation });
+pub fn submitFolderMove(self: *App, paths: []const []const u8, directory: []const u8, navigation: u32, incarnations: []const @import("app_model.zig").SearchIncarnation) bool {
+    return submit(self, .move, paths, directory, .{ .folder_navigation = navigation, .incarnations = incarnations });
 }
 
 pub fn submitPasteIntoFolder(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory: []const u8, cut_revision: ?usize) bool {
     return submit(self, kind, paths, directory, .{ .resolve_destination = true, .cut_revision = cut_revision });
 }
 
+pub fn submitLocalPaste(self: *App, kind: ops_mod.OpKind, directory: []const u8, resolve_destination: bool) bool {
+    return submit(self, kind, self.clipboard_paths.items, directory, .{
+        .resolve_destination = resolve_destination,
+        .cut_revision = if (self.clipboard_cut and kind == .move) self.clipboard_revision else null,
+        .incarnations = self.clipboard_incarnations.items,
+    });
+}
+
+pub fn submitAuthorizedDrop(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory: []const u8, expected: @import("app_model.zig").SearchIncarnation) bool {
+    return submit(self, kind, paths, directory, .{ .expected_destination = expected });
+}
+
 const SubmitOptions = struct {
+    expected_destination: ?@import("app_model.zig").SearchIncarnation = null,
+    incarnations: []const @import("app_model.zig").SearchIncarnation = &.{},
     folder_navigation: ?u32 = null,
     cut_revision: ?usize = null,
     resolve_destination: bool = false,
 };
 
 fn submit(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory: []const u8, options: SubmitOptions) bool {
+    if (options.incarnations.len != 0 and options.incarnations.len != paths.len) return false;
     const link = &self.service;
     const list = &link.transfers;
     const handle = link.handle orelse return false;
@@ -119,6 +134,10 @@ fn submit(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory
         },
     };
     defer command.deinitPayload();
+    for (options.incarnations, command.payload.?.data.transfer.sources[0..options.incarnations.len]) |identity, *source| {
+        source.expected_incarnation = identity;
+    }
+    command.payload.?.data.transfer.expected_destination = options.expected_destination;
     command.payload.?.data.transfer.create_destination = options.folder_navigation != null;
     command.payload.?.data.transfer.resolve_destination = options.resolve_destination;
     link.outbox.send(handle, &command) catch |err| {
@@ -255,6 +274,7 @@ fn rejection(code: u8) ?[]const u8 {
         .folder_exists => tr("Folder already exists"),
         .folder_create_failed => tr("Failed to create folder"),
         .invalid_destination => tr("The destination folder is unavailable"),
+        .stale_transfer_source, .stale_transfer_destination => tr("Search results changed. Select the items again and retry."),
         .invalid_source, .unsupported_source => tr("Some items cannot be transferred"),
         .nothing_to_transfer => tr("The items are already here"),
         .mounted_directory_move => tr("Cannot move a mounted directory"),
@@ -273,6 +293,9 @@ fn dropClipboardPaths(self: *App, moved: []const []const u8) void {
         } else false;
         if (gone) {
             self.allocator.free(self.clipboard_paths.orderedRemove(index));
+            if (self.clipboard_incarnations.items.len != 0) {
+                _ = self.clipboard_incarnations.orderedRemove(index);
+            }
             changed = true;
         } else index += 1;
     }

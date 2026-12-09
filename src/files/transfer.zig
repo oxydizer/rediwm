@@ -12,6 +12,7 @@ pub const Receive = struct {
     directory: []u8,
     folder_paste: bool = false,
     folder_navigation: ?u32 = null,
+    search_destination: ?@import("app_search.zig").TargetStamp = null,
     started: i64,
     bytes: std.ArrayList(u8) = .empty,
 

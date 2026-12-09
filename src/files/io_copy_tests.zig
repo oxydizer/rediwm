@@ -677,3 +677,138 @@ test "copy metrics account for strategy bytes and optional timing" {
     try std.testing.expectEqual(metrics.buffered_read_bytes, metrics.buffered_write_bytes);
     try std.testing.expect(metrics.elapsed_ns > 0);
 }
+
+fn captureCopyAuthorization(path: [*:0]const u8) !@import("app_model.zig").SearchIncarnation {
+    const observed = @import("io_discovery.zig").inspectStatAt(c.AT_FDCWD, path) orelse
+        return error.StatFailed;
+    return .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+}
+
+test "authorized regular-file copy rejects a replacement before destination creation" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanupTemp(allocator, temp, &.{"source", "original", "destination", ".rediwm-71-1-1.tmp"});
+    const source = try allocator.dupeSentinel(u8, temp, 0);
+    defer allocator.free(source);
+    const dir_fd = c.open(source, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
+    if (dir_fd < 0) return error.OpenFailed;
+    defer _ = c.close(dir_fd);
+    const source_path = try std.fmt.allocPrintSentinel(allocator, "{s}/source", .{temp}, 0);
+    defer allocator.free(source_path);
+    const original = try join(allocator, temp, "original");
+    defer allocator.free(original);
+    const destination = try join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    try writeFile(source_path, "original payload");
+    const expected = try captureCopyAuthorization(source_path);
+    try std.testing.expectEqual(@as(c_int, 0), c.renameat(dir_fd, "source", dir_fd, "original"));
+    try writeFile(source_path, "replacement payload");
+
+    const token: executor.WorkToken = .{ .job_id = 71, .operation_id = 1, .generation = 1 };
+    var input = try copy.makeInput(allocator, source_path, destination, token);
+    input.expected_incarnation = expected;
+    const done = executeToTerminal(allocator, .{ .token = token, .operation_kind = .copy_file, .input = input });
+    defer copy.discard(null, done.operation_kind, done.input, done.continuation, done.result);
+    try std.testing.expectEqual(executor.WorkResult.failed, done.outcome);
+    try std.testing.expect(done.result == null);
+    try std.testing.expect(done.continuation == null);
+    var stat: c.struct_stat = undefined;
+    try std.testing.expectEqual(@as(c_int, -1), c.fstatat(dir_fd, "destination", &stat, c.AT_SYMLINK_NOFOLLOW));
+    try std.testing.expectEqual(@as(c_int, c.ENOENT), std.c._errno().*);
+    try std.testing.expectEqual(@as(c_int, -1), c.fstatat(dir_fd, ".rediwm-71-1-1.tmp", &stat, c.AT_SYMLINK_NOFOLLOW));
+    try std.testing.expectEqual(@as(c_int, c.ENOENT), std.c._errno().*);
+    var buffer: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("original payload", buffer[0..try readFile(original, &buffer)]);
+    try std.testing.expectEqualStrings("replacement payload", buffer[0..try readFile(source_path, &buffer)]);
+}
+
+test "authorized regular-file copy accepts the unchanged source" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanupTemp(allocator, temp, &.{"source", "destination", ".rediwm-72-1-1.tmp"});
+    const source = try std.fmt.allocPrintSentinel(allocator, "{s}/source", .{temp}, 0);
+    defer allocator.free(source);
+    const destination = try join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    try writeFile(source, "authorized payload");
+    const expected = try captureCopyAuthorization(source);
+    const token: executor.WorkToken = .{ .job_id = 72, .operation_id = 1, .generation = 1 };
+    var input = try copy.makeInput(allocator, source, destination, token);
+    input.expected_incarnation = expected;
+    const done = executeToTerminal(allocator, .{ .token = token, .operation_kind = .copy_file, .input = input });
+    defer {
+        if (done.outcome == .completed) {
+            copy.complete(null, done.token, done.outcome, done.result);
+            var owned = done.input;
+            owned.deinit();
+        } else {
+            copy.discard(null, done.operation_kind, done.input, done.continuation, done.result);
+        }
+    }
+    try std.testing.expectEqual(executor.WorkResult.completed, done.outcome);
+    var buffer: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("authorized payload", buffer[0..try readFile(destination, &buffer)]);
+}
+
+
+test "copy publication refuses a destination occupied between bounded units" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanupTemp(allocator, temp, &.{ "source", "destination" });
+    const source = try join(allocator, temp, "source");
+    defer allocator.free(source);
+    const destination = try join(allocator, temp, "destination");
+    defer allocator.free(destination);
+
+    const contents = try allocator.alloc(u8, copy.unit_bytes * 2);
+    defer allocator.free(contents);
+    @memset(contents, 0x5a);
+    try writeFile(source, contents);
+
+    const token = executor.WorkItem{
+        .token = .{ .job_id = 7, .operation_id = 3, .generation = 1 },
+        .operation_kind = .copy_file,
+        .input = try copy.makeInput(allocator, source, destination, .{
+            .job_id = 7,
+            .operation_id = 3,
+            .generation = 1,
+        }),
+    };
+    const first = copy.execute(allocator, token);
+    if (first.outcome != .yielded) {
+        copy.discard(null, first.operation_kind, first.input, first.continuation, first.result);
+        return error.ExpectedCopyContinuation;
+    }
+    const resumed = executor.WorkItem{
+        .token = .{ .job_id = 7, .operation_id = 3, .generation = 2 },
+        .operation_kind = first.operation_kind,
+        .input = first.input,
+        .continuation = first.continuation,
+    };
+    writeFile(destination, "late occupant") catch |err| {
+        copy.discard(null, resumed.operation_kind, resumed.input, resumed.continuation, null);
+        return err;
+    };
+    const done = executeToTerminal(allocator, resumed);
+    defer {
+        copy.complete(null, done.token, done.outcome, done.result);
+        var input = done.input;
+        input.deinit();
+    }
+    try std.testing.expectEqual(executor.WorkResult.waiting, done.outcome);
+    var buffer: [32]u8 = undefined;
+    const count = try readFile(destination, &buffer);
+    try std.testing.expectEqualStrings("late occupant", buffer[0..count]);
+    const source_count = try readFile(source, contents);
+    try std.testing.expectEqual(contents.len, source_count);
+    for (contents) |byte| try std.testing.expectEqual(@as(u8, 0x5a), byte);
+}

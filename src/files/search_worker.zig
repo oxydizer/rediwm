@@ -11,6 +11,28 @@ const Allocator = std.mem.Allocator;
 const c = @import("c_gfx");
 
 pub const batch_size: usize = 128;
+const BirthTime = struct {
+    sec: i64 = 0,
+    nsec: i64 = 0,
+    valid: bool = false,
+};
+
+fn birthTimeFd(fd: c_int) BirthTime {
+    if (comptime @hasDecl(c, "struct_statx")) {
+        var extended: c.struct_statx = undefined;
+        if (c.statx(fd, "", c.AT_EMPTY_PATH | c.AT_SYMLINK_NOFOLLOW, c.STATX_BTIME, &extended) == 0 and
+            extended.stx_mask & c.STATX_BTIME != 0)
+        {
+            return .{
+                .sec = @intCast(extended.stx_btime.tv_sec),
+                .nsec = @intCast(extended.stx_btime.tv_nsec),
+                .valid = true,
+            };
+        }
+    }
+    return .{};
+}
+
 
 pub const Task = struct {
     lease: sessions.SessionLease,
@@ -18,6 +40,7 @@ pub const Task = struct {
     path: ?[:0]u8 = null,
     cursor: ?*discovery.Cursor = null,
     depth: usize = 0,
+    revision: u64 = 0,
 
     pub fn initPath(
         allocator: Allocator,
@@ -59,6 +82,15 @@ pub const Result = struct {
     directory_path: ?[:0]u8 = null,
     cursor: ?*discovery.Cursor = null,
     depth: usize = 0,
+    revision: u64 = 0,
+    directory_device_id: u64 = 0,
+    directory_inode_id: u64 = 0,
+    directory_ctime_sec: i64 = 0,
+    directory_ctime_nsec: i64 = 0,
+    directory_birthtime_sec: i64 = 0,
+    directory_birthtime_nsec: i64 = 0,
+    directory_birthtime_valid: bool = false,
+    directory_identity_valid: bool = false,
     complete: bool = false,
     failed: bool = false,
     truncated: bool = false,
@@ -77,6 +109,7 @@ pub const Result = struct {
             .path = path,
             .cursor = cursor,
             .depth = self.depth,
+            .revision = self.revision,
         };
         self.owns_lease = false;
         return task;
@@ -182,6 +215,7 @@ fn runTask(input: Task) Result {
         .lease = task.lease,
         .directory_path = task.path,
         .depth = task.depth,
+        .revision = task.revision,
         .batch = .{ .allocator = allocator },
     };
     task.lease = undefined;
@@ -228,9 +262,9 @@ fn runTask(input: Task) Result {
         };
 
         // Open the selected root without following symlinks in any ancestor
-        // component. The first worker pins its device/inode identity in the
-        // generation lease; every later directory task must reopen that same
-        // root before resolving its relative path beneath the root FD.
+        // component. The first worker pins its device/inode and available
+        // birth-time incarnation in the generation lease; every later task
+        // verifies that same root before resolving a descendant beneath it.
         var root_cursor = discovery.Cursor.openRelativeCancellable(
             "/",
             root_path[1..],
@@ -252,18 +286,32 @@ fn runTask(input: Task) Result {
             return result;
         }
         var root_stat: c.struct_stat = undefined;
-        if (c.fstat(root_cursor.fd, &root_stat) != 0 or
-            !result.lease.setOrCheckRootIdentity(
-                @intCast(root_stat.st_dev),
-                @intCast(root_stat.st_ino),
-            ))
-        {
+        if (c.fstat(root_cursor.fd, &root_stat) != 0) {
             root_cursor.deinit();
             allocator.destroy(cursor);
             result.failed = true;
             result.complete = true;
             return result;
         }
+        const root_birthtime = birthTimeFd(root_cursor.fd);
+        if (!result.lease.setOrCheckRootIdentity(
+            @intCast(root_stat.st_dev),
+            @intCast(root_stat.st_ino),
+            root_birthtime.sec,
+            root_birthtime.nsec,
+            root_birthtime.valid,
+        )) {
+            root_cursor.deinit();
+            allocator.destroy(cursor);
+            result.failed = true;
+            result.complete = true;
+            return result;
+        }
+
+        result.lease.updateRootChangeTime(
+            @intCast(root_stat.st_ctim.tv_sec),
+            @intCast(root_stat.st_ctim.tv_nsec),
+        );
 
         if (relative_path.len == 0) {
             cursor.* = root_cursor;
@@ -292,6 +340,25 @@ fn runTask(input: Task) Result {
         result.complete = true;
         return result;
     }
+
+    var directory_stat: c.struct_stat = undefined;
+    if (c.fstat(result.cursor.?.fd, &directory_stat) != 0) {
+        result.cursor.?.deinit();
+        allocator.destroy(result.cursor.?);
+        result.cursor = null;
+        result.failed = true;
+        result.complete = true;
+        return result;
+    }
+    result.directory_device_id = @intCast(directory_stat.st_dev);
+    result.directory_inode_id = @intCast(directory_stat.st_ino);
+    result.directory_ctime_sec = @intCast(directory_stat.st_ctim.tv_sec);
+    result.directory_ctime_nsec = @intCast(directory_stat.st_ctim.tv_nsec);
+    const directory_birthtime = birthTimeFd(result.cursor.?.fd);
+    result.directory_birthtime_sec = directory_birthtime.sec;
+    result.directory_birthtime_nsec = directory_birthtime.nsec;
+    result.directory_birthtime_valid = directory_birthtime.valid;
+    result.directory_identity_valid = true;
 
     result.batch = result.cursor.?.nextSearchBatch(
         allocator,
@@ -379,6 +446,7 @@ test "search worker returns a bounded directory batch and continuation" {
 
     try lease.setRootPath(root);
     var task = try Task.initPath(allocator, lease, root, 7);
+    task.revision = 42;
     var result = runTask(task);
     task = undefined;
     defer result.deinit();
@@ -394,6 +462,7 @@ test "search worker returns a bounded directory batch and continuation" {
     try std.testing.expect(continuation.cursor != null);
     try std.testing.expectEqual(lease.generation, continuation.lease.generation);
     try std.testing.expectEqual(@as(usize, 7), continuation.depth);
+    try std.testing.expectEqual(@as(u64, 42), continuation.revision);
 }
 
 test "search worker rejects a replaced search root" {

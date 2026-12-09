@@ -23,6 +23,8 @@ pub const RejectionCode = enum(u8) {
     atomic_rename_unavailable = 17,
     /// The archive reader explicitly reported missing or invalid credentials.
     archive_authentication_required = 18,
+    stale_transfer_source = 19,
+    stale_transfer_destination = 20,
     other = 255,
 };
 
@@ -47,6 +49,10 @@ pub fn rejectionCode(err: anyerror) RejectionCode {
         .atomic_rename_unavailable
     else if (err == error.InvalidTransferDestination)
         .invalid_destination
+    else if (err == error.StaleTransferDestination)
+        .stale_transfer_destination
+    else if (err == error.StaleTransferSource)
+        .stale_transfer_source
     else if (err == error.InvalidTransferSource or err == error.EmptyTransfer)
         .invalid_source
     else if (err == error.UnsupportedTransferSource)
@@ -65,4 +71,11 @@ pub fn rejectionCode(err: anyerror) RejectionCode {
         .deletion_failed
     else
         .other;
+}
+
+test "stale transfer source has a distinct stable rejection code" {
+    const testing = @import("std").testing;
+    try testing.expectEqual(RejectionCode.stale_transfer_source, rejectionCode(error.StaleTransferSource));
+    try testing.expectEqual(@as(u8, 19), @intFromEnum(RejectionCode.stale_transfer_source));
+    try testing.expectEqual(RejectionCode.invalid_source, rejectionCode(error.InvalidTransferSource));
 }

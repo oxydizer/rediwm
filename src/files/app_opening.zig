@@ -36,6 +36,7 @@ pub fn selectedExecutable(self: *App) ?[]const u8 {
 }
 
 pub fn runSelected(self: *App) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     const path = self.selectedExecutable() orelse {
         self.setStatusNotice(tr("Could not run file"), true);
         return;
@@ -78,6 +79,7 @@ pub fn addApplication(self: *App) void {
 }
 
 pub fn previewSelected(self: *App) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     if (self.chooser != null) return;
     const formats = @import("../images/formats.zig");
     const selected = self.focused_index orelse return;
@@ -95,7 +97,7 @@ pub fn previewSelected(self: *App) void {
     }
     if (item.is_dir) return;
     if (isPdf(item.path)) {
-        _ = self.openFile(item.path);
+        _ = openFileWithIncarnation(self, item.path, item.search_incarnation);
         return;
     }
     if (!formats.candidate(item.path)) {
@@ -156,6 +158,7 @@ pub fn launchEditor(self: *App, token: []const u8) void {
 }
 
 pub fn launchPreview(self: *App, selected: usize) !void {
+    if (selected >= self.items.items.len or !@import("app_search.zig").projectedRowCurrent(self, &self.items.items[selected])) return error.StaleSearchTarget;
     // A seekable anonymous file avoids argv limits and blocking the UI on
     // a pipe. stdin carries NUL-separated absolute paths, including newlines.
     const fd = c.memfd_create("rediwm-image-list", c.MFD_CLOEXEC);
@@ -166,6 +169,7 @@ pub fn launchPreview(self: *App, selected: usize) !void {
     var size: usize = 0;
     for (self.items.items, 0..) |item, i| {
         if (item.is_dir or !@import("../images/formats.zig").candidate(item.path)) continue;
+        if (!@import("app_search.zig").projectedRowCurrent(self, &item)) return error.StaleSearchTarget;
         if (i == selected) index = current;
         current += 1;
         size += item.path.len + 1;
@@ -203,6 +207,10 @@ pub fn isPdf(path: []const u8) bool {
 }
 
 pub fn openFile(self: *App, path: []const u8) bool {
+    return openFileWithIncarnation(self, path, null);
+}
+
+pub fn openFileWithIncarnation(self: *App, path: []const u8, incarnation: ?@import("app_model.zig").SearchIncarnation) bool {
     if (self.chooser != null) return false;
     if (@import("app_torrents.zig").enabled and std.ascii.endsWithIgnoreCase(path, ".torrent")) {
         self.torrentSource(path);
@@ -233,6 +241,7 @@ pub fn openFile(self: *App, path: []const u8) bool {
         var why: @import("associations.zig").Why = .{};
         @import("associations.zig").launchDefault(path, &why) catch |err| {
             if (err == error.NoDefaultApplication) {
+                if (incarnation) |expected| return @import("app_dialogs.zig").openWithSearchItem(self, path, expected);
                 _ = self.openWithPaths(&.{path}, false);
                 return true;
             }
@@ -431,6 +440,7 @@ pub fn canRunAppImage(self: *const App, item: @import("app_model.zig").ViewItem)
 
 pub fn activateDoubleClick(self: *App, idx: usize) void {
     if (idx >= self.items.items.len) return;
+    if (!@import("app_search.zig").projectedRowCurrent(self, &self.items.items[idx])) return;
     const item = self.items.items[idx];
     if (self.canRunAppImage(item)) {
         runExecutable(self, item.path);
@@ -441,6 +451,7 @@ pub fn activateDoubleClick(self: *App, idx: usize) void {
 
 pub fn activateItem(self: *App, idx: usize) void {
     if (idx >= self.items.items.len) return;
+    if (!@import("app_search.zig").projectedRowCurrent(self, &self.items.items[idx])) return;
     const item = self.items.items[idx];
     if (@import("app_torrent_browse.zig").activate(self, idx)) return;
     // A torrent is a folder that has not materialized yet: it opens as one.
@@ -468,11 +479,12 @@ pub fn activateItem(self: *App, idx: usize) void {
     } else if (archive.candidate(item.name)) {
         self.browseArchive(item.path);
     } else {
-        _ = self.openFile(item.path);
+        _ = openFileWithIncarnation(self, item.path, item.search_incarnation);
     }
 }
 
 pub fn activateSelected(self: *App) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     if (self.focused_index) |idx| {
         self.activateItem(idx);
         return;

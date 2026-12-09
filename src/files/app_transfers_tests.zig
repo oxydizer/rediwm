@@ -49,6 +49,18 @@ pub const ServiceApp = struct {
             self.app.stepService();
             if (done(&self.app)) return;
         }
+        std.debug.print(
+            "Files service fixture timeout: transfers={d}, loading={}, request={d}, jobs={d}, grouped_pending={}, dialog_open={}, status={s}\n",
+            .{
+                self.app.service.transfers.len,
+                self.app.loading,
+                self.app.active_request_id,
+                self.app.service.jobs.len,
+                self.app.grouped_folder_selection != null,
+                self.app.dialog != null,
+                self.app.status_notice orelse "",
+            },
+        );
         return error.Timeout;
     }
 };
@@ -347,6 +359,14 @@ test "a window that is not the last closes without asking" {
 }
 
 test "group completion refreshes and reveals the only selected row without navigating" {
+    try expectGroupCompletion(false);
+}
+
+test "authorized group completion preserves navigation and reveals folder" {
+    try expectGroupCompletion(true);
+}
+
+fn expectGroupCompletion(protected: bool) !void {
     if (!@import("platform").fs.hasAtomicRenameNoReplace()) return error.SkipZigTest;
     var temp_buffer: [256]u8 = undefined;
     const temp = try support.makeTempDir(&temp_buffer);
@@ -380,7 +400,18 @@ test "group completion refreshes and reveals the only selected row without navig
     const navigation = s.app.navigation_count;
     const back_count = s.app.history.back_stack.items.len;
     const forward_count = s.app.history.forward_stack.items.len;
-    try std.testing.expect(@import("app_transfers.zig").submitFolderMove(&s.app, &.{source}, destination, navigation));
+    const source_z = try allocator.dupeSentinel(u8, source, 0);
+    defer allocator.free(source_z);
+    const discovery = @import("io_discovery.zig");
+    const observed = discovery.inspectStatAt(@import("c_gfx").AT_FDCWD, source_z) orelse return error.MissingSourceIdentity;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    try std.testing.expect(@import("app_transfers.zig").submitFolderMove(&s.app, &.{source}, destination, navigation, if (protected) &.{expected} else &.{}));
     try s.until(struct {
         fn ready(app: *App) bool {
             if (app.worker.takeSnapshot()) |snap| @import("app_listing.zig").applySnapshot(app, snap);
@@ -401,4 +432,156 @@ test "group completion refreshes and reveals the only selected row without navig
 
 test {
     _ = @import("app_paste_tests.zig");
+}
+
+
+test "asynchronous conflict Rename reply cannot overwrite a newly occupied suggestion" {
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try support.makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(allocator, temp) catch {};
+    const source = try support.join(allocator, temp, "a.txt");
+    defer allocator.free(source);
+    const destination = try support.join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    const original = try support.join(allocator, destination, "a.txt");
+    defer allocator.free(original);
+
+    try support.writeFile(source, "source bytes");
+    try support.makeDirectory(destination);
+    try support.writeFile(original, "original bytes");
+
+    var s: ServiceApp = .{};
+    try s.start();
+    defer s.stop();
+
+    try std.testing.expect(s.app.executeTransfer(.copy, &.{source}, destination, false));
+    try s.until(conflictShown);
+    const first_id = s.app.dialog.?.manager_conflict_id.?;
+
+    // Get the same candidate as the worker, while it is still free.
+    const proposed_name = try ops.generateUniqueName(allocator, destination, "a.txt");
+    defer allocator.free(proposed_name);
+    const proposed_path = try support.join(allocator, destination, proposed_name);
+    defer allocator.free(proposed_path);
+    try std.testing.expect(!support.pathExists(proposed_path));
+
+    s.app.resolveConflictDialog(.rename);
+    try std.testing.expect(!conflictShown(&s.app));
+    try std.testing.expectEqual(@as(usize, 1), s.app.service.request_count);
+
+    // Do not pump the window. Let the *actual asynchronous request worker*
+    // finish generating the free name, then occupy it before the window
+    // consumes that reply.
+    var reply_ready = false;
+    for (0..1000) |_| {
+        if (s.service.tryLock()) {
+            const slot = s.service.findSlot(s.app.service.handle.?.window_id).?;
+            reply_ready = slot.replies.count != 0;
+            s.service.unlock();
+            if (reply_ready) break;
+        }
+        support.waitBriefly();
+    }
+    try std.testing.expect(reply_ready);
+    try support.writeFile(proposed_path, "late writer");
+
+    s.app.serviceUpdated();
+    try s.until(conflictShown);
+    try std.testing.expect(s.app.dialog.?.manager_conflict_id.? != first_id);
+
+    const original_contents = try support.readFile(allocator, original);
+    defer allocator.free(original_contents);
+    try std.testing.expectEqualStrings("original bytes", original_contents);
+    const occupied_contents = try support.readFile(allocator, proposed_path);
+    defer allocator.free(occupied_contents);
+    try std.testing.expectEqualStrings("late writer", occupied_contents);
+
+    // The fresh conflict's Rename request must find a different free name.
+    s.app.resolveConflictDialog(.rename);
+    try s.until(idle);
+    const kept_original = try support.readFile(allocator, original);
+    defer allocator.free(kept_original);
+    try std.testing.expectEqualStrings("original bytes", kept_original);
+    const kept_occupant = try support.readFile(allocator, proposed_path);
+    defer allocator.free(kept_occupant);
+    try std.testing.expectEqualStrings("late writer", kept_occupant);
+    const source_contents = try support.readFile(allocator, source);
+    defer allocator.free(source_contents);
+    try std.testing.expectEqualStrings("source bytes", source_contents);
+    var entries: usize = 0;
+    var dir = try std.Io.Dir.cwd().openDir(std.testing.io, destination, .{ .iterate = true });
+    defer dir.close(std.testing.io);
+    var it = dir.iterate();
+    while (try it.next(std.testing.io)) |_| entries += 1;
+    try std.testing.expectEqual(@as(usize, 3), entries);
+}
+
+
+test "Merge all remains directory scoped and does not survive into another job" {
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try support.makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(allocator, temp) catch {};
+    const destination = try support.join(allocator, temp, "Backup");
+    defer allocator.free(destination);
+    try support.makeDirectory(destination);
+    const first = try support.join(allocator, temp, "First");
+    defer allocator.free(first);
+    const second = try support.join(allocator, temp, "Second");
+    defer allocator.free(second);
+    for ([_][]const u8{ first, second }) |source| {
+        try support.makeDirectory(source);
+        const target = try support.join(allocator, destination, std.fs.path.basename(source));
+        defer allocator.free(target);
+        try support.makeDirectory(target);
+        const child = try support.join(allocator, source, "new.txt");
+        defer allocator.free(child);
+        try support.writeFile(child, "new child");
+        const conflict = try support.join(allocator, source, "existing.txt");
+        defer allocator.free(conflict);
+        try support.writeFile(conflict, "source version");
+        const existing = try support.join(allocator, target, "existing.txt");
+        defer allocator.free(existing);
+        try support.writeFile(existing, "old");
+        const sentinel = try support.join(allocator, target, "sentinel.txt");
+        defer allocator.free(sentinel);
+        try support.writeFile(sentinel, "unrelated");
+    }
+
+    var s: ServiceApp = .{};
+    try s.start();
+    defer s.stop();
+    try std.testing.expect(s.app.executeTransfer(.copy, &.{ first, second }, destination, false));
+    try s.until(mergeOffered);
+    const first_job = s.app.dialog.?.conflict_job_id;
+    s.app.toggleApplyAll();
+    s.app.resolveConflictDialog(.merge);
+
+    // A directory-only standing Merge must not answer a file collision.
+    try s.until(conflictShown);
+    try std.testing.expect(!s.app.managerConflictCanMerge());
+    try std.testing.expectEqual(first_job, s.app.dialog.?.conflict_job_id);
+    s.app.toggleApplyAll();
+    s.app.resolveConflictDialog(.skip);
+    try s.until(idle);
+    try std.testing.expect(!conflictShown(&s.app));
+
+    // Both directory merges completed, but neither file was overwritten.
+    for ([_][]const u8{ "First", "Second" }) |name| {
+        const target = try support.join(allocator, destination, name);
+        defer allocator.free(target);
+        for ([_][]const u8{ "new.txt", "existing.txt", "sentinel.txt" }, [_][]const u8{ "new child", "old", "unrelated" }) |leaf, expected| {
+            const path = try support.join(allocator, target, leaf);
+            defer allocator.free(path);
+            const actual = try support.readFile(allocator, path);
+            defer allocator.free(actual);
+            try std.testing.expectEqualStrings(expected, actual);
+        }
+    }
+
+    // A new job must ask again even when the source and destination match.
+    try std.testing.expect(s.app.executeTransfer(.copy, &.{first}, destination, false));
+    try s.until(mergeOffered);
+    try std.testing.expect(s.app.dialog.?.conflict_job_id != first_job);
+    s.app.resolveConflictDialog(.skip);
+    try s.until(idle);
 }

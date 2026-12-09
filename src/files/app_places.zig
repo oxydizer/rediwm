@@ -307,6 +307,7 @@ pub fn dropDirectoryAt(self: *App, x: f64, y: f64) ?[]const u8 {
     if (self.itemAt(x, y)) |idx| {
         const item = self.items.items[idx];
         if (!item.is_dir or item.missing or item.is_broken) return null;
+        if (!@import("app_search.zig").projectedRowCurrent(self, &item)) return null;
         return item.path;
     }
     return if (self.isRecent()) null else self.history.current;

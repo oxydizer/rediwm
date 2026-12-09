@@ -7,6 +7,8 @@ const scrollbar = @import("ui").widgets.scrollbar;
 const header = @import("header.zig");
 const nowMs = @import("app_draw.zig").nowMs;
 const openFolderTab = @import("app_pointer.zig").openFolderTab;
+const pointer = @import("app_pointer.zig");
+const search = @import("app_search.zig");
 
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     if (@import("app_audio_playlist.zig").button(self, button, pressed)) return;
@@ -146,6 +148,11 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
 fn releaseButton(self: *App, button: u32) void {
     if (button == 0x110) {
         if (self.endBookmarkPress()) return;
+        _ = pointer.pendingFilePressCurrent(self, self.collapse_on_release != null);
+        if (self.selection_band != null and !search.selectedRowsCurrent(self)) {
+            pointer.restoreSelectionBand(self);
+            search.interactionChanged(self);
+        }
         const open_index = self.open_on_release;
         if (self.collapse_on_release) |idx| {
             for (self.items.items, 0..) |*item, i| item.selected = i == idx;
@@ -267,6 +274,10 @@ fn secondaryClick(self: *App, x: f64, y: f64) void {
     if (y >= @as(f64, @floatFromInt(self.contentTop())) and y < @as(f64, @floatFromInt(self.h - self.footerHeight())) and x >= @as(f64, @floatFromInt(self.sidebarWidth()))) {
         const hit = self.itemAt(x, y);
         if (hit) |idx| {
+            if (!search.projectedRowCurrent(self, &self.items.items[idx])) {
+                search.interactionChanged(self);
+                return;
+            }
             if (!self.items.items[idx].selected) {
                 for (self.items.items, 0..) |*item, i| item.selected = i == idx;
             }
@@ -403,6 +414,11 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
         }
     }
     if (self.itemAt(x, y)) |idx| {
+        if (!search.projectedRowCurrent(self, &self.items.items[idx])) {
+            self.last_click_index = null;
+            search.interactionChanged(self);
+            return;
+        }
         if (button == 0x110) {
             if (self.sizeButtonRect(idx)) |rect| {
                 if (rect.contains(x, y) and self.folderSizeClickable(self.items.items[idx])) {
@@ -426,6 +442,10 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
             return;
         }
 
+        if (self.shift and self.selection_anchor != null and !search.rangeCurrent(self, self.selection_anchor.?, idx)) {
+            search.interactionChanged(self);
+            return;
+        }
         self.last_click_index = if (single_click or button != 0x110 or self.ctrl or self.shift or self.alt) null else idx;
         self.last_click_time = now;
         self.focused_index = idx;
@@ -454,6 +474,7 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
         if (self.chooser != null and !self.items.items[idx].is_dir) self.setChooserName(self.items.items[idx].name);
         if (self.chooser == null and button == 0x110 and self.items.items[idx].selected and !self.items.items[idx].missing) self.drag_origin = .{ .x = x, .y = y };
         if (single_click and !just_opened) self.open_on_release = idx;
+        if (button == 0x110 and self.recursive_search_active) self.search_pressed_index = idx;
     } else {
         // A background press starts a rubber-band selection; pressing
         // an item still starts an outgoing file drag.

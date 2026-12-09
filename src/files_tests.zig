@@ -48,6 +48,7 @@ test {
     _ = @import("files/search_worker.zig");
     _ = @import("files/search_scheduler.zig");
     _ = @import("files/search_engine.zig");
+    _ = @import("files/mutation_search_delivery.zig");
     _ = @import("files/search_engine.zig");
     _ = io_manager_tests;
     _ = io_service_tests;

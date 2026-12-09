@@ -36,6 +36,8 @@ pub const OwnedPayload = struct {
     allocator: Allocator,
     bytes: ?[]u8,
     sensitive: bool = false,
+    /// Original source authorization travels with retained operation input.
+    expected_incarnation: ?@import("app_model.zig").SearchIncarnation = null,
     /// Operation-specific result discriminator; ordinary payloads use zero.
     tag: u8 = 0,
 
@@ -56,6 +58,7 @@ pub const OwnedPayload = struct {
         const owned = self.*;
         self.bytes = null;
         self.sensitive = false;
+        self.expected_incarnation = null;
         self.tag = 0;
         return owned;
     }
@@ -67,6 +70,7 @@ pub const OwnedPayload = struct {
         }
         self.bytes = null;
         self.sensitive = false;
+        self.expected_incarnation = null;
         self.tag = 0;
     }
 };
@@ -868,4 +872,21 @@ fn takeOptional(value: *?OwnedPayload) ?OwnedPayload {
 fn deinitOptional(value: *?OwnedPayload) void {
     if (value.*) |*payload| payload.deinit();
     value.* = null;
+}
+
+test "owned operation input retains original authorization across ownership transfer" {
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = 1, .inode = 2, .birthtime_valid = true,
+        .seconds = 3, .nanoseconds = 4,
+    };
+    var input = try OwnedPayload.copy(std.testing.allocator, "source");
+    defer input.deinit();
+    input.expected_incarnation = expected;
+    var retained = input.take();
+    defer retained.deinit();
+    try std.testing.expect(input.expected_incarnation == null);
+    try std.testing.expectEqual(expected, retained.expected_incarnation.?);
+    var resumed = retained.take();
+    defer resumed.deinit();
+    try std.testing.expectEqual(expected, resumed.expected_incarnation.?);
 }

@@ -9,6 +9,8 @@ const archive_create = @import("archive_create.zig");
 const selection_name = @import("selection_name.zig");
 const app_requests = @import("app_requests.zig");
 const app_archives = @import("app_archives.zig");
+const app_dialogs = @import("app_dialogs.zig");
+const search = @import("app_search.zig");
 const ops = @import("ops.zig");
 const header = @import("header.zig");
 const ui = @import("ui");
@@ -68,6 +70,7 @@ fn suggestedFilename(self: *App, base: []const u8) ![]u8 {
 }
 
 pub fn open(self: *App) void {
+    if (!search.selectedRowsCurrent(self)) return search.interactionChanged(self);
     if (!eligible(self)) return;
 
     var paths: std.ArrayList([]const u8) = .empty;
@@ -125,6 +128,19 @@ pub fn open(self: *App) void {
         self.setStatusNotice(tr("Could not prepare archive name"), true);
         return;
     };
+    dialog.search_targets = app_dialogs.allocSearchTargets(self, paths.items.len) catch {
+        dialog.edit.text.deinit(self.allocator);
+        state.deinit();
+        return self.setStatusNotice(tr("Could not prepare archive"), true);
+    };
+    if (dialog.search_targets) |targets| {
+        var index: usize = 0;
+        for (self.items.items) |item| {
+            if (!item.selected) continue;
+            targets.incarnations[index] = item.search_incarnation.?;
+            index += 1;
+        }
+    }
     dialog.edit.cursor = dialog.edit.text.items.len;
     dialog.edit.anchor = 0;
     self.closeDialog();
@@ -606,6 +622,7 @@ pub fn confirm(self: *App) void {
         self.closeDialog();
         return;
     }
+    if (!app_dialogs.dialogTargetsCurrent(self, dlg.search_targets, state.paths)) return;
 
     const entered = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
     if (entered.len == 0) {

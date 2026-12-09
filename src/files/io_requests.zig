@@ -22,7 +22,7 @@ pub const Request = union(enum) {
     restore: struct { trash_dir: []const u8, names: []const []const u8 = &.{}, all: bool = false },
     create_folder: struct { dir: []const u8, name: []const u8 },
     create_file: struct { dir: []const u8, name: []const u8 },
-    rename: struct { target: []const u8, name: []const u8 },
+    rename: struct { target: []const u8, name: []const u8, expected_incarnation: ?@import("app_model.zig").SearchIncarnation = null },
     /// Reads what the Properties dialog shows.
     properties: struct { paths: []const []const u8 },
     change_permissions: struct {
@@ -38,7 +38,7 @@ pub const Request = union(enum) {
     path_kinds: struct { paths: []const []const u8 },
     bookmarks: pins_store.Params,
     /// The real path of each path, and whether it is a folder.
-    canonical: struct { paths: []const []const u8 },
+    canonical: struct { paths: []const []const u8, expected_destination: ?@import("app_model.zig").SearchIncarnation = null },
     /// File chooser checks on confirm (`app_chooser.collectChooser`).
     chooser: ChooserCheck,
     /// A free name in `dir` for `name` ("name (1)"), for a conflict renamed.
@@ -239,7 +239,7 @@ pub fn create(allocator: Allocator, request: Request) !Owned {
         .restore => |payload| .{ .restore = .{ .trash_dir = try a.dupe(u8, payload.trash_dir), .names = try dupeAll(a, payload.names), .all = payload.all } },
         .create_folder => |payload| .{ .create_folder = .{ .dir = try a.dupe(u8, payload.dir), .name = try a.dupe(u8, payload.name) } },
         .create_file => |payload| .{ .create_file = .{ .dir = try a.dupe(u8, payload.dir), .name = try a.dupe(u8, payload.name) } },
-        .rename => |payload| .{ .rename = .{ .target = try a.dupe(u8, payload.target), .name = try a.dupe(u8, payload.name) } },
+        .rename => |payload| .{ .rename = .{ .target = try a.dupe(u8, payload.target), .name = try a.dupe(u8, payload.name), .expected_incarnation = payload.expected_incarnation } },
         .properties => |payload| .{ .properties = .{ .paths = try dupeAll(a, payload.paths) } },
         .change_permissions => |payload| change: {
             const targets = try a.dupe(properties.PermissionTarget, payload.targets);
@@ -252,7 +252,7 @@ pub fn create(allocator: Allocator, request: Request) !Owned {
         .make_directory => |payload| .{ .make_directory = .{ .path = try a.dupe(u8, payload.path) } },
         .path_kinds => |payload| .{ .path_kinds = .{ .paths = try dupeAll(a, payload.paths) } },
         .bookmarks => |payload| .{ .bookmarks = try pins_store.cloneParams(a, payload) },
-        .canonical => |payload| .{ .canonical = .{ .paths = try dupeAll(a, payload.paths) } },
+        .canonical => |payload| .{ .canonical = .{ .paths = try dupeAll(a, payload.paths), .expected_destination = payload.expected_destination } },
         .chooser => |payload| .{ .chooser = .{
             .mode = payload.mode,
             .named = if (payload.named) |named_path| try a.dupe(u8, named_path) else null,
@@ -295,7 +295,7 @@ fn run(allocator: Allocator, io: std.Io, request: *const Request) ReplyData {
         .restore => |payload| .{ .restore = restore(allocator, payload.trash_dir, payload.names, payload.all) },
         .create_folder => |payload| .{ .done = if (ops.createFolder(allocator, payload.dir, payload.name)) |_| null else |err| err },
         .create_file => |payload| .{ .done = if (ops.createFile(allocator, payload.dir, payload.name)) |_| null else |err| err },
-        .rename => |payload| .{ .done = if (ops.renameItem(allocator, payload.target, payload.name)) |_| null else |err| err },
+        .rename => |payload| .{ .done = if (renameAuthorized(allocator, payload.target, payload.name, payload.expected_incarnation)) |_| null else |err| err },
         .properties => |payload| .{ .properties = properties.State.initSelection(allocator, payload.paths) },
         .change_permissions => |payload| .{ .permissions = changes: {
             const results = allocator.alloc(properties.PermissionResult, payload.targets.len) catch |err| break :changes err;
@@ -309,7 +309,7 @@ fn run(allocator: Allocator, io: std.Io, request: *const Request) ReplyData {
             for (payload.paths, kinds) |path, *kind| kind.* = pins.kindOf(path);
             break :kinds kinds;
         } },
-        .canonical => |payload| .{ .canonical = canonicalAll(allocator, payload.paths) },
+        .canonical => |payload| .{ .canonical = canonicalAll(allocator, payload.paths, payload.expected_destination) },
         .bookmarks => |payload| .{ .bookmarks = pins_store.run(allocator, io, payload) },
         .chooser => |payload| .{ .chooser = checkChooser(allocator, payload) catch .{ .verdict = .inaccessible } },
         .unique_name => |payload| .{ .unique_name = ops.generateUniqueName(allocator, payload.dir, payload.name) },
@@ -341,10 +341,36 @@ fn makeDirectory(io: std.Io, path: []const u8) ?anyerror {
     return null;
 }
 
-fn canonicalAll(allocator: Allocator, paths: []const []const u8) []Canonical {
+fn canonicalAll(allocator: Allocator, paths: []const []const u8, expected_destination: ?@import("app_model.zig").SearchIncarnation) []Canonical {
     const out = allocator.alloc(Canonical, paths.len) catch return &.{};
-    for (paths, out) |path, *entry| entry.* = canonical(allocator, path);
+    for (paths, out, 0..) |path, *entry, index| {
+        entry.* = if (index == 0 and expected_destination != null)
+            canonicalAuthorized(allocator, path, expected_destination.?)
+        else
+            canonical(allocator, path);
+    }
     return out;
+}
+
+// Identity fences only: neither observation pins the namespace.
+fn canonicalAuthorized(allocator: Allocator, path: []const u8, expected: @import("app_model.zig").SearchIncarnation) Canonical {
+    const discovery = @import("io_discovery.zig");
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const name = zPath(&buffer, path) catch return .{ .path = null };
+    const before = discovery.inspectStatAt(c.AT_FDCWD, name) orelse return .{ .path = null };
+    if (!discovery.matchesIncarnation(expected, before)) return .{ .path = null };
+    const result = canonical(allocator, path);
+    const resolved = result.path orelse return result;
+    const resolved_z = zPath(&buffer, resolved) catch {
+        allocator.free(resolved);
+        return .{ .path = null };
+    };
+    const after = discovery.inspectStatAt(c.AT_FDCWD, resolved_z);
+    if (after == null or !discovery.matchesIncarnation(expected, after.?)) {
+        allocator.free(resolved);
+        return .{ .path = null };
+    }
+    return result;
 }
 
 fn canonical(allocator: Allocator, path: []const u8) Canonical {
@@ -422,4 +448,125 @@ fn checkChooser(allocator: Allocator, check: ChooserCheck) !ChooserResult {
         }
     }
     return .{ .verdict = .accept, .paths = try paths.toOwnedSlice(allocator) };
+}
+
+
+test "canonical worker retains original destination authorization" {
+    const allocator = std.testing.allocator;
+    const template = "/tmp/rediwm_canonical_fence_XXXXXX".*;
+    var terminated: [template.len:0]u8 = undefined;
+    @memcpy(terminated[0..template.len], &template);
+    terminated[template.len] = 0;
+    const root = std.mem.span(c.mkdtemp(&terminated) orelse return error.MkdtempFailed);
+    defer _ = c.rmdir(root);
+    const destination = try std.fmt.allocPrintSentinel(allocator, "{s}/destination", .{root}, 0);
+    defer allocator.free(destination);
+    defer _ = c.rmdir(destination);
+    const old = try std.fmt.allocPrintSentinel(allocator, "{s}/old", .{root}, 0);
+    defer allocator.free(old);
+    defer _ = c.rmdir(old);
+    if (c.mkdir(destination, 0o700) != 0) return error.MkdirFailed;
+    const observed = @import("io_discovery.zig").inspectStatAt(c.AT_FDCWD, destination) orelse return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    {
+        const entries = canonicalAll(allocator, &.{ destination, root }, expected);
+        defer allocator.free(entries);
+        defer for (entries) |entry| if (entry.path) |resolved| allocator.free(resolved);
+        try std.testing.expectEqual(@as(usize, 2), entries.len);
+        try std.testing.expect(entries[0].path != null and entries[0].is_dir);
+        try std.testing.expect(entries[1].path != null and entries[1].is_dir);
+    }
+    if (c.rename(destination, old) != 0) return error.RenameFailed;
+    if (c.mkdir(destination, 0o700) != 0) return error.MkdirFailed;
+    {
+        const entries = canonicalAll(allocator, &.{ destination, root }, expected);
+        defer allocator.free(entries);
+        defer for (entries) |entry| if (entry.path) |resolved| allocator.free(resolved);
+        try std.testing.expectEqual(@as(usize, 2), entries.len);
+        try std.testing.expect(entries[0].path == null);
+        try std.testing.expect(entries[1].path != null);
+    }
+    {
+        const entries = canonicalAll(allocator, &.{destination}, null);
+        defer allocator.free(entries);
+        defer for (entries) |entry| if (entry.path) |resolved| allocator.free(resolved);
+        try std.testing.expectEqual(@as(usize, 1), entries.len);
+        try std.testing.expect(entries[0].path != null and entries[0].is_dir);
+    }
+    if (c.rmdir(destination) != 0) return error.RemoveFailed;
+    if (c.symlink(old, destination) != 0) return error.SymlinkFailed;
+    defer _ = c.unlink(destination);
+    const entries = canonicalAll(allocator, &.{destination}, expected);
+    defer allocator.free(entries);
+    defer for (entries) |entry| if (entry.path) |resolved| allocator.free(resolved);
+    try std.testing.expectEqual(@as(usize, 1), entries.len);
+    try std.testing.expect(entries[0].path == null);
+}
+
+
+// Sequential admission fence; guarded namespace mutation remains an FS requirement.
+fn renameAuthorized(allocator: Allocator, target: []const u8, name: []const u8, expected: ?@import("app_model.zig").SearchIncarnation) !void {
+    if (expected) |identity| {
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
+        const target_z = try zPath(&buffer, target);
+        const discovery = @import("io_discovery.zig");
+        const observed = discovery.inspectStatAt(c.AT_FDCWD, target_z) orelse return error.StaleTransferSource;
+        if (!discovery.matchesIncarnation(identity, observed)) return error.StaleTransferSource;
+    }
+    try ops.renameItem(allocator, target, name);
+}
+
+test "rename worker rejects replacement and accepts original selection" {
+    const allocator = std.testing.allocator;
+    const support = @import("io_coordinator_test_support.zig");
+    var buffer: [128]u8 = undefined;
+    const root = try support.makeTempDir(&buffer);
+    defer @import("ops.zig").deleteRecursive(allocator, root) catch {};
+    const source = try support.join(allocator, root, "source");
+    defer allocator.free(source);
+    const old = try support.join(allocator, root, "old");
+    defer allocator.free(old);
+    const other = try support.join(allocator, root, "other");
+    defer allocator.free(other);
+    try support.writeFile(source, "original");
+    try support.writeFile(other, "other");
+    const source_z = try support.allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const old_z = try support.allocZ(allocator, old);
+    defer allocator.free(old_z);
+    const discovery = @import("io_discovery.zig");
+    const observed = discovery.inspectStatAt(@import("c_gfx").AT_FDCWD, source_z) orelse return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+
+    if (c.rename(source_z, old_z) != 0) return error.RenameFailed;
+    try support.writeFile(source, "replacement");
+    const destination = try support.join(allocator, root, "destination");
+    defer allocator.free(destination);
+    try std.testing.expectError(error.StaleTransferSource, renameAuthorized(allocator, source, "destination", expected));
+    try std.testing.expect(support.pathExists(source));
+    try std.testing.expect(support.pathExists(old));
+    try std.testing.expect(!support.pathExists(destination));
+    const current = discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse return error.StatFailed;
+    try renameAuthorized(allocator, source, "destination", .{
+        .device = current.device_id,
+        .inode = current.inode_id,
+        .birthtime_valid = current.birthtime_valid,
+        .seconds = if (current.birthtime_valid) current.birthtime_sec else current.ctime_sec,
+        .nanoseconds = if (current.birthtime_valid) current.birthtime_nsec else current.ctime_nsec,
+    });
+    try std.testing.expect(!support.pathExists(source));
+    try std.testing.expect(support.pathExists(destination));
+    try std.testing.expect(support.pathExists(old));
 }

@@ -1127,3 +1127,465 @@ test "group preparation and plan application failure leave no destination" {
     try std.testing.expect(!pathExists(destination));
     try waitForContents(source, "original");
 }
+
+test "retired conflict responses cannot authorize a subsequent file conflict" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    try makeDirectory(destination_dir);
+    defer cleanup(destination_dir, true);
+
+    const source = try join(allocator, temp, "payload.txt");
+    defer allocator.free(source);
+    try writeFile(source, "source contents");
+    defer cleanup(source, false);
+    const destination = try join(allocator, destination_dir, "payload.txt");
+    defer allocator.free(destination);
+    try writeFile(destination, "existing");
+    defer cleanup(destination, false);
+    const renamed = try join(allocator, destination_dir, "delayed.txt");
+    defer allocator.free(renamed);
+    defer cleanup(renamed, false);
+
+    const marker = try join(allocator, temp, "marker.txt");
+    defer allocator.free(marker);
+    try writeFile(marker, "barrier");
+    defer cleanup(marker, false);
+    const marker_copy = try join(allocator, destination_dir, "marker.txt");
+    defer allocator.free(marker_copy);
+    defer cleanup(marker_copy, false);
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(allocator, std.testing.io, &service);
+    defer coordinator.deinit();
+    var window = try service.registerWindow();
+    defer window.close();
+    var view = support.View.init(window, &service);
+
+    try submitTransfer(allocator, window, .copy, destination_dir, source);
+    const first = try view.waitFor(support.PendingConflict{});
+    try resolveConflict(allocator, window, first.pending_conflict, .skip);
+    try view.waitState(first.id, .completed);
+
+    try submitTransfer(allocator, window, .copy, destination_dir, source);
+    const second = try view.waitFor(support.PendingConflict{});
+    try std.testing.expect(first.id != second.id);
+    try std.testing.expect(first.pending_conflict != second.pending_conflict);
+
+    // Simulate duplicate and delayed answers, including the final command
+    // produced by a completed asynchronous free-name lookup.
+    for ([_]io_service.ConflictAction{ .replace, .skip, .cancel, .retry, .merge }) |action| {
+        var command: io_service.Command = .{
+            .kind = .resolve_conflict,
+            .payload = try io_service.OwnedPayload.createConflictResolution(
+                allocator,
+                first.pending_conflict,
+                action,
+                null,
+            ),
+        };
+        defer command.deinitPayload();
+        try sendConflictWithBackpressure(window, &command);
+    }
+    var rename: io_service.Command = .{
+        .kind = .resolve_conflict,
+        .payload = try io_service.OwnedPayload.createConflictResolution(
+            allocator,
+            first.pending_conflict,
+            .rename,
+            renamed,
+        ),
+    };
+    defer rename.deinitPayload();
+    try sendConflictWithBackpressure(window, &rename);
+
+    // A later command on the same window must reach the coordinator.
+    // Its successful copy is a processing barrier, not a timing sleep.
+    try submitTransfer(allocator, window, .copy, destination_dir, marker);
+    try waitForContents(marker_copy, "barrier");
+    try view.sync();
+    const still_pending = view.find(second.id) orelse return error.MissingConflictJob;
+    try std.testing.expectEqual(second.pending_conflict, still_pending.pending_conflict);
+    const kept = try readFile(allocator, destination);
+    defer allocator.free(kept);
+    try std.testing.expectEqualStrings("existing", kept);
+    try std.testing.expect(!pathExists(renamed));
+
+    // Positive control: the current conflict remains answerable.
+    try resolveConflict(allocator, window, second.pending_conflict, .replace);
+    try view.waitState(second.id, .completed);
+    try waitForContents(destination, "source contents");
+    try std.testing.expect(pathExists(source));
+    try std.testing.expect(!pathExists(renamed));
+}
+
+
+test "orphaned directory conflict rejects another window's retired merge answer" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const source = try join(allocator, temp, "folder");
+    defer allocator.free(source);
+    try makeDirectory(source);
+    defer cleanup(source, true);
+    const child = try join(allocator, source, "child.txt");
+    defer allocator.free(child);
+    try writeFile(child, "child contents");
+    defer cleanup(child, false);
+
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    try makeDirectory(destination_dir);
+    defer cleanup(destination_dir, true);
+    const destination = try join(allocator, destination_dir, "folder");
+    defer allocator.free(destination);
+    try makeDirectory(destination);
+    defer cleanup(destination, true);
+    const sentinel = try join(allocator, destination, "sentinel.txt");
+    defer allocator.free(sentinel);
+    try writeFile(sentinel, "preserve");
+    defer cleanup(sentinel, false);
+    const copied = try join(allocator, destination, "child.txt");
+    defer allocator.free(copied);
+    defer cleanup(copied, false);
+
+    const marker = try join(allocator, temp, "marker.txt");
+    defer allocator.free(marker);
+    try writeFile(marker, "barrier");
+    defer cleanup(marker, false);
+    const marker_copy = try join(allocator, destination_dir, "marker.txt");
+    defer allocator.free(marker_copy);
+    defer cleanup(marker_copy, false);
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(allocator, std.testing.io, &service);
+    var owner = try service.registerWindow();
+    var owner_closed = false;
+    defer if (!owner_closed) owner.close();
+    var observer = try service.registerWindow();
+    defer observer.close();
+    defer coordinator.deinit();
+    var view = support.View.init(observer, &service);
+
+    try submitTransfer(allocator, owner, .copy, destination_dir, source);
+    const first = try view.waitFor(support.PendingConflict{});
+    try resolveConflict(allocator, observer, first.pending_conflict, .skip);
+    try view.waitState(first.id, .completed);
+
+    try submitTransfer(allocator, owner, .copy, destination_dir, source);
+    const second = try view.waitFor(support.PendingConflict{});
+    try std.testing.expect(first.id != second.id);
+    try std.testing.expect(first.pending_conflict != second.pending_conflict);
+    owner.close();
+    owner_closed = true;
+
+    try resolveConflict(allocator, observer, first.pending_conflict, .merge);
+    try submitTransfer(allocator, observer, .copy, destination_dir, marker);
+    try waitForContents(marker_copy, "barrier");
+    try view.sync();
+    const pending = view.find(second.id) orelse return error.MissingConflictJob;
+    try std.testing.expectEqual(second.pending_conflict, pending.pending_conflict);
+    try std.testing.expect(pending.conflict_orphaned);
+    try std.testing.expect(!pathExists(copied));
+    try waitForContents(sentinel, "preserve");
+
+    // The surviving window can still explicitly approve the current conflict.
+    try resolveConflict(allocator, observer, second.pending_conflict, .merge);
+    try view.waitState(second.id, .completed);
+    try waitForContents(copied, "child contents");
+    try waitForContents(sentinel, "preserve");
+    try waitForContents(child, "child contents");
+}
+
+// The service deliberately bounds control admission. Retain the owned payload
+// across transient admission failures, and never treat rejection as delivery.
+fn sendConflictWithBackpressure(window: io_service.Handle, command: *io_service.Command) !void {
+    for (0..1000) |_| {
+        window.trySendOwned(command) catch |err| switch (err) {
+            error.ServiceBusy, error.ControlQueueFull => {
+                waitBriefly();
+                continue;
+            },
+            else => return err,
+        };
+        return;
+    }
+    return error.Timeout;
+}
+
+
+test "occupied rename suggestion preserves both destinations and asks again" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    try makeDirectory(destination_dir);
+    defer cleanup(destination_dir, true);
+    const source = try join(allocator, temp, "payload.txt");
+    defer allocator.free(source);
+    try writeFile(source, "source contents");
+    defer cleanup(source, false);
+    const original = try join(allocator, destination_dir, "payload.txt");
+    defer allocator.free(original);
+    try writeFile(original, "original destination");
+    defer cleanup(original, false);
+    const suggestion = try join(allocator, destination_dir, "payload (1).txt");
+    defer allocator.free(suggestion);
+    defer cleanup(suggestion, false);
+    const available = try join(allocator, destination_dir, "payload (2).txt");
+    defer allocator.free(available);
+    defer cleanup(available, false);
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(allocator, std.testing.io, &service);
+    defer coordinator.deinit();
+    var window = try service.registerWindow();
+    defer window.close();
+    var view = support.View.init(window, &service);
+
+    try submitTransfer(allocator, window, .copy, destination_dir, source);
+    const first = try view.waitFor(support.PendingConflict{});
+
+    // Model the interval between a successful free-name lookup and its
+    // delayed resolution command: the suggestion is no longer available.
+    try std.testing.expect(!pathExists(suggestion));
+    try writeFile(suggestion, "independent occupant");
+    var rename: io_service.Command = .{
+        .kind = .resolve_conflict,
+        .payload = try io_service.OwnedPayload.createConflictResolution(
+            allocator,
+            first.pending_conflict,
+            .rename,
+            suggestion,
+        ),
+    };
+    defer rename.deinitPayload();
+    try sendConflictWithBackpressure(window, &rename);
+
+    const NextConflict = struct {
+        job_id: io_service.JobId,
+        retired_id: io_manager.ConflictId,
+
+        pub fn matches(self: @This(), record: io_service.JobRecord) bool {
+            return record.id == self.job_id and
+                record.pending_conflict != 0 and
+                record.pending_conflict != self.retired_id;
+        }
+    };
+    const second = try view.waitFor(NextConflict{
+        .job_id = first.id,
+        .retired_id = first.pending_conflict,
+    });
+    try waitForContents(original, "original destination");
+    try waitForContents(suggestion, "independent occupant");
+    try waitForContents(source, "source contents");
+    try std.testing.expect(!pathExists(available));
+
+    // Positive control: explicit approval of a genuinely free name.
+    var retry: io_service.Command = .{
+        .kind = .resolve_conflict,
+        .payload = try io_service.OwnedPayload.createConflictResolution(
+            allocator,
+            second.pending_conflict,
+            .rename,
+            available,
+        ),
+    };
+    defer retry.deinitPayload();
+    try sendConflictWithBackpressure(window, &retry);
+    try view.waitState(first.id, .completed);
+    try waitForContents(available, "source contents");
+    try waitForContents(original, "original destination");
+    try waitForContents(suggestion, "independent occupant");
+    try waitForContents(source, "source contents");
+}
+
+
+test "occupied directory rename suggestion does not implicitly merge descendants" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+    const source = try join(allocator, temp, "folder");
+    defer allocator.free(source);
+    try makeDirectory(source);
+    defer cleanup(source, true);
+    const child = try join(allocator, source, "child.txt");
+    defer allocator.free(child);
+    try writeFile(child, "source child");
+    defer cleanup(child, false);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    try makeDirectory(destination_dir);
+    defer cleanup(destination_dir, true);
+    const original = try join(allocator, destination_dir, "folder");
+    defer allocator.free(original);
+    try makeDirectory(original);
+    defer cleanup(original, true);
+    const original_child = try join(allocator, original, "child.txt");
+    defer allocator.free(original_child);
+    try writeFile(original_child, "original child");
+    defer cleanup(original_child, false);
+    const suggestion = try join(allocator, destination_dir, "folder (1)");
+    defer allocator.free(suggestion);
+    defer cleanup(suggestion, true);
+    const sentinel = try join(allocator, suggestion, "sentinel.txt");
+    defer allocator.free(sentinel);
+    defer cleanup(sentinel, false);
+    const forbidden_child = try join(allocator, suggestion, "child.txt");
+    defer allocator.free(forbidden_child);
+    defer cleanup(forbidden_child, false);
+    const available = try join(allocator, destination_dir, "folder (2)");
+    defer allocator.free(available);
+    defer cleanup(available, true);
+    const copied = try join(allocator, available, "child.txt");
+    defer allocator.free(copied);
+    defer cleanup(copied, false);
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(allocator, std.testing.io, &service);
+    defer coordinator.deinit();
+    var window = try service.registerWindow();
+    defer window.close();
+    var view = support.View.init(window, &service);
+    try submitTransfer(allocator, window, .copy, destination_dir, source);
+    const first = try view.waitFor(support.PendingConflict{});
+
+    try std.testing.expect(!pathExists(suggestion));
+    try makeDirectory(suggestion);
+    try writeFile(sentinel, "independent directory");
+    var rename: io_service.Command = .{
+        .kind = .resolve_conflict,
+        .payload = try io_service.OwnedPayload.createConflictResolution(
+            allocator, first.pending_conflict, .rename, suggestion,
+        ),
+    };
+    defer rename.deinitPayload();
+    try sendConflictWithBackpressure(window, &rename);
+    const NextConflict = struct {
+        job_id: io_service.JobId,
+        retired_id: io_manager.ConflictId,
+
+        pub fn matches(self: @This(), record: io_service.JobRecord) bool {
+            return record.id == self.job_id and record.pending_conflict != 0 and
+                record.pending_conflict != self.retired_id;
+        }
+    };
+    const second = try view.waitFor(NextConflict{
+        .job_id = first.id,
+        .retired_id = first.pending_conflict,
+    });
+    try waitForContents(original_child, "original child");
+    try waitForContents(sentinel, "independent directory");
+    try std.testing.expect(!pathExists(forbidden_child));
+
+    var retry: io_service.Command = .{
+        .kind = .resolve_conflict,
+        .payload = try io_service.OwnedPayload.createConflictResolution(
+            allocator, second.pending_conflict, .rename, available,
+        ),
+    };
+    defer retry.deinitPayload();
+    try sendConflictWithBackpressure(window, &retry);
+    try view.waitState(first.id, .completed);
+    try waitForContents(copied, "source child");
+    try waitForContents(child, "source child");
+    try waitForContents(original_child, "original child");
+    try waitForContents(sentinel, "independent directory");
+    try std.testing.expect(!pathExists(forbidden_child));
+}
+
+
+test "service conflict Rename rejects relocation and preserves sibling approval" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+    const destination = try join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    try makeDirectory(destination);
+    const source = try join(allocator, temp, "payload.txt");
+    defer allocator.free(source);
+    try writeFile(source, "source contents");
+    const original = try join(allocator, destination, "payload.txt");
+    defer allocator.free(original);
+    try writeFile(original, "original");
+    const outside = try join(allocator, temp, "outside.txt");
+    defer allocator.free(outside);
+    const sibling = try join(allocator, destination, "renamed.txt");
+    defer allocator.free(sibling);
+    const marker = try join(allocator, temp, "marker.txt");
+    defer allocator.free(marker);
+    try writeFile(marker, "barrier");
+    const marker_copy = try join(allocator, destination, "marker.txt");
+    defer allocator.free(marker_copy);
+    const traversal = try join(allocator, destination, "../outside.txt");
+    defer allocator.free(traversal);
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(allocator, std.testing.io, &service);
+    defer coordinator.deinit();
+    var window = try service.registerWindow();
+    defer window.close();
+    var view = support.View.init(window, &service);
+
+    try submitTransfer(allocator, window, .copy, destination, source);
+    const first = try view.waitFor(support.PendingConflict{});
+    for ([_][]const u8{ outside, traversal, original }) |candidate| {
+        var command: io_service.Command = .{
+            .kind = .resolve_conflict,
+            .payload = try io_service.OwnedPayload.createConflictResolution(
+                allocator, first.pending_conflict, .rename, candidate,
+            ),
+        };
+        defer command.deinitPayload();
+        try sendConflictWithBackpressure(window, &command);
+    }
+    try submitTransfer(allocator, window, .copy, destination, marker);
+    try waitForContents(marker_copy, "barrier");
+    try view.sync();
+    const pending = view.find(first.id) orelse return error.MissingConflictJob;
+    try std.testing.expectEqual(first.pending_conflict, pending.pending_conflict);
+    try std.testing.expect(!pathExists(outside));
+    try std.testing.expect(!pathExists(sibling));
+    try waitForContents(original, "original");
+    try waitForContents(source, "source contents");
+
+    var valid: io_service.Command = .{
+        .kind = .resolve_conflict,
+        .payload = try io_service.OwnedPayload.createConflictResolution(
+            allocator, first.pending_conflict, .rename, sibling,
+        ),
+    };
+    defer valid.deinitPayload();
+    try sendConflictWithBackpressure(window, &valid);
+    try view.waitState(first.id, .completed);
+    try waitForContents(sibling, "source contents");
+    try waitForContents(original, "original");
+    try waitForContents(source, "source contents");
+    try std.testing.expect(!pathExists(outside));
+}

@@ -48,6 +48,7 @@ pub const TransferMode = enum {
 
 pub const TransferSource = struct {
     path: []u8,
+    expected_incarnation: ?@import("app_model.zig").SearchIncarnation = null,
 };
 
 /// How a job's conflicts are answered. Windows always `ask`: the dialog
@@ -67,6 +68,7 @@ pub const TransferRequest = struct {
     sources: []TransferSource,
     create_destination: bool = false,
     resolve_destination: bool = false,
+    expected_destination: ?@import("app_model.zig").SearchIncarnation = null,
     conflict_policy: ConflictPolicy = .ask,
 
     fn deinit(self: *TransferRequest, allocator: std.mem.Allocator) void {
@@ -92,6 +94,7 @@ pub const DeletionKind = enum {
 pub const DeletionRequest = struct {
     kind: DeletionKind,
     paths: [][]u8,
+    expected_incarnations: ?[]@import("app_model.zig").SearchIncarnation = null,
     /// The Trash `files/` directory, for `empty_trash` and
     /// `delete_from_trash`; null otherwise.
     trash_dir: ?[]u8 = null,
@@ -99,6 +102,7 @@ pub const DeletionRequest = struct {
     fn deinit(self: *DeletionRequest, allocator: std.mem.Allocator) void {
         for (self.paths) |path| allocator.free(path);
         allocator.free(self.paths);
+        if (self.expected_incarnations) |identities| allocator.free(identities);
         if (self.trash_dir) |dir| allocator.free(dir);
     }
 };
@@ -164,6 +168,7 @@ pub const ConflictResolutionRequest = struct {
     conflict_id: u64,
     action: ConflictAction,
     destination_path: ?[]u8 = null,
+    apply_all: bool = false,
 
     fn deinit(
         self: *ConflictResolutionRequest,
@@ -236,8 +241,23 @@ pub const OwnedPayload = struct {
         paths: []const []const u8,
         trash_dir: ?[]const u8,
     ) !*OwnedPayload {
+        return createAuthorizedDeletion(allocator, kind, paths, trash_dir, null);
+    }
+
+    pub fn createAuthorizedDeletion(
+        allocator: std.mem.Allocator,
+        kind: DeletionKind,
+        paths: []const []const u8,
+        trash_dir: ?[]const u8,
+        expected: ?[]const @import("app_model.zig").SearchIncarnation,
+    ) !*OwnedPayload {
+        if (expected) |identities| {
+            if (identities.len != paths.len or (kind != .delete and kind != .trash)) return error.StaleTransferSource;
+        }
         const payload = try allocator.create(OwnedPayload);
         errdefer allocator.destroy(payload);
+        const owned_identities = if (expected) |identities| try allocator.dupe(@import("app_model.zig").SearchIncarnation, identities) else null;
+        errdefer if (owned_identities) |identities| allocator.free(identities);
 
         const owned_dir = if (trash_dir) |dir| try allocator.dupe(u8, dir) else null;
         errdefer if (owned_dir) |dir| allocator.free(dir);
@@ -255,7 +275,7 @@ pub const OwnedPayload = struct {
 
         payload.* = .{
             .allocator = allocator,
-            .data = .{ .deletion = .{ .kind = kind, .paths = owned, .trash_dir = owned_dir } },
+            .data = .{ .deletion = .{ .kind = kind, .paths = owned, .trash_dir = owned_dir, .expected_incarnations = owned_identities } },
         };
         return payload;
     }
@@ -462,6 +482,18 @@ pub const OwnedPayload = struct {
         action: ConflictAction,
         destination_path: ?[]const u8,
     ) !*OwnedPayload {
+        return createConflictResolutionWithPolicy(allocator, conflict_id, action, destination_path, false);
+    }
+
+    pub fn createConflictResolutionWithPolicy(
+        allocator: std.mem.Allocator,
+        conflict_id: u64,
+        action: ConflictAction,
+        destination_path: ?[]const u8,
+        apply_all: bool,
+    ) !*OwnedPayload {
+        if (apply_all and action != .skip and action != .merge and action != .rename)
+            return error.InvalidConflictResolutionPayload;
         if ((action == .rename) != (destination_path != null))
             return error.InvalidConflictResolutionPayload;
 
@@ -480,6 +512,7 @@ pub const OwnedPayload = struct {
                 .conflict_id = conflict_id,
                 .action = action,
                 .destination_path = owned_path,
+                .apply_all = apply_all,
             } },
         };
         return payload;
@@ -539,3 +572,40 @@ pub const RoutedCommand = struct {
     window_id: WindowId,
     command: Command,
 };
+
+
+fn testAuthorizedDeletionAllocation(allocator: std.mem.Allocator) !void {
+    const Identity = @import("app_model.zig").SearchIncarnation;
+    var identities = [_]Identity{.{ .device = 1, .inode = 2, .birthtime_valid = false, .seconds = 3, .nanoseconds = 4 }};
+    var path = [_]u8{'a'};
+    const payload = try OwnedPayload.createAuthorizedDeletion(allocator, .delete, &.{&path}, null, &identities);
+    defer payload.deinit();
+    identities[0].inode = 9;
+    path[0] = 'b';
+    try std.testing.expectEqual(@as(u64, 2), payload.data.deletion.expected_incarnations.?[0].inode);
+    try std.testing.expectEqualStrings("a", payload.data.deletion.paths[0]);
+}
+
+test "protected deletion payload owns evidence through allocation failures" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, testAuthorizedDeletionAllocation, .{});
+    try std.testing.expectError(error.StaleTransferSource, OwnedPayload.createAuthorizedDeletion(std.testing.allocator, .delete, &.{"a"}, null, &.{}));
+    try std.testing.expectError(error.StaleTransferSource, OwnedPayload.createAuthorizedDeletion(std.testing.allocator, .empty_trash, &.{}, null, &.{}));
+}
+
+test "conflict resolution policy intent is explicit and restricted" {
+    const allocator = std.testing.allocator;
+    const individual = try OwnedPayload.createConflictResolution(allocator, 1, .merge, null);
+    defer individual.deinit();
+    try std.testing.expect(!individual.data.conflict_resolution.apply_all);
+    for ([_]ConflictAction{ .skip, .merge, .rename }) |action| {
+        const payload = try OwnedPayload.createConflictResolutionWithPolicy(
+            allocator, 1, action, if (action == .rename) "/destination/new" else null, true,
+        );
+        defer payload.deinit();
+        try std.testing.expect(payload.data.conflict_resolution.apply_all);
+    }
+    for ([_]ConflictAction{ .retry, .replace, .cancel }) |action| {
+        try std.testing.expectError(error.InvalidConflictResolutionPayload,
+            OwnedPayload.createConflictResolutionWithPolicy(allocator, 1, action, null, true));
+    }
+}

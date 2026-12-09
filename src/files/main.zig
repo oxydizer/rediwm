@@ -11,6 +11,7 @@ const io_coordinator_mod = @import("io_coordinator.zig");
 const io_endpoint = @import("io_endpoint.zig");
 const io_torrent_bridge = @import("io_torrent_bridge.zig");
 const search_engine_mod = @import("search_engine.zig");
+const mutation_delivery_mod = @import("mutation_search_delivery.zig");
 const key_repeat = @import("ui").key_repeat;
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
@@ -312,8 +313,14 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     var coordinator_ready = false;
     errdefer if (!coordinator_ready) service.deinit();
 
+    // The process owns the hub and the retained search notification stream.
+    // Both outlive the coordinator and every window.
+    var mutation_delivery: mutation_delivery_mod.Delivery = undefined;
+    try mutation_delivery.init();
+    defer mutation_delivery.deinit();
+
     var coordinator: io_coordinator_mod.Coordinator = undefined;
-    try coordinator.init(a, init.io, &service);
+    try coordinator.initWithMutationHub(a, init.io, &service, &mutation_delivery.hub);
     coordinator_ready = true;
     defer {
         coordinator.deinit();
@@ -425,6 +432,18 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     // from the window before it goes.
     var chooser_window: ?*Client = null;
     outer: while (true) {
+        // The callback only retains an epoch; no search state is touched
+        // until the main thread schedules bounded validation per window.
+        mutation_delivery.dispatch() catch |err|
+            std.log.err("Files mutation delivery failed: {s}", .{@errorName(err)});
+        var reconciliation_pending = false;
+        for (windows.items) |window| {
+            if (!window.finished() and @import("app_search.zig").reconcileMutations(
+                &window.app,
+                mutation_delivery.revision,
+            )) reconciliation_pending = true;
+        }
+
         var index: usize = 0;
         var ended = false;
         while (index < windows.items.len) {
@@ -547,6 +566,7 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
             thumbs.service,
             &search_engine,
             if (windows.items.len == 0) grace_until else 0,
+            reconciliation_pending,
         );
     }
 
@@ -575,6 +595,18 @@ fn dispatchSearchResult(raw: ?*anyopaque, result: @import("search_worker.zig").R
     discarded.deinit();
 }
 
+/// Routes a validation outcome to the live window that owns its session.
+fn dispatchSearchValidationResult(raw: ?*anyopaque, result: @import("search_validation.zig").Result) void {
+    const windows: *std.ArrayList(*Client) = @ptrCast(@alignCast(raw.?));
+    for (windows.items) |window| {
+        if (window.app.search_session_id != result.lease.id) continue;
+        window.app.acceptValidationResult(result);
+        return;
+    }
+    var discarded = result;
+    discarded.deinit();
+}
+
 fn pollWindows(
     display: *wl.Display,
     windows: *std.ArrayList(*Client),
@@ -585,6 +617,7 @@ fn pollWindows(
     search_engine: *search_engine_mod.Engine,
     /// Wake by then (monotonic ms) even if nothing happens; 0 for none.
     wake_at_ms: i64,
+    reconciliation_pending: bool,
 ) !void {
     while (!display.prepareRead()) {
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
@@ -596,11 +629,11 @@ fn pollWindows(
         return error.DisplayFailed;
     }
 
-    // The process-wide wakes: service, endpoint, transfer, search and thumbnails.
-    const process_wakes = 5;
+    // The process-wide wakes: service, endpoint, transfer, search, validation and thumbnails.
+    const process_wakes = 6;
     var fds: [1 + max_windows * Client.poll_slots + process_wakes]c.struct_pollfd = undefined;
     fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
-    var timeout: c_int = -1;
+    var timeout: c_int = if (reconciliation_pending) 0 else -1;
     for (windows.items, 0..) |window, i| {
         window.pollFill(fds[1 + i * Client.poll_slots ..][0..Client.poll_slots]);
         const wait = window.pollTimeout();
@@ -623,7 +656,9 @@ fn pollWindows(
     fds[transfer_slot] = .{ .fd = torrent_fd, .events = c.POLLIN, .revents = 0 };
     const search_slot = service_slot + 3;
     fds[search_slot] = .{ .fd = search_engine.wakeFd(), .events = c.POLLIN, .revents = 0 };
-    const thumbs_slot = service_slot + 4;
+    const validation_slot = service_slot + 4;
+    fds[validation_slot] = .{ .fd = search_engine.validationWakeFd(), .events = c.POLLIN, .revents = 0 };
+    const thumbs_slot = service_slot + 5;
     fds[thumbs_slot] = .{ .fd = if (thumbs) |shared| shared.wakeFd() else -1, .events = c.POLLIN, .revents = 0 };
     const result = c.poll(&fds, @intCast(service_slot + process_wakes), timeout);
     if (result > 0 and (fds[0].revents & c.POLLIN != 0)) {
@@ -644,6 +679,21 @@ fn pollWindows(
             search_engine_mod.max_results_per_drain,
             @ptrCast(windows),
             dispatchSearchResult,
+        );
+        for (windows.items) |window| {
+            if (window.app.recursive_search_active and
+                search_engine.sessionIsIdle(window.app.search_session_id))
+            {
+                window.app.finishRecursiveSearch();
+            }
+        }
+    }
+    if (fds[validation_slot].revents & c.POLLIN != 0) {
+        _ = search_engine.drainValidationWake();
+        _ = search_engine.drainValidationResults(
+            search_engine_mod.validation_capacity,
+            @ptrCast(windows),
+            dispatchSearchValidationResult,
         );
         for (windows.items) |window| {
             if (window.app.recursive_search_active and

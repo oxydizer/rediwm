@@ -1,5 +1,15 @@
 //! Consumer-neutral mutation lifetime and publication ordering.
 //! No allocation or filesystem I/O while the hub is locked.
+//!
+//! Shared publication lease contract (MOD-0041): legacy, covered and
+//! registered consumers use the same active_publications exclusion. Before
+//! acquiring any lease, reserve all projection resources and independent
+//! recovery intents. While leased, the caller must hold its consumer state
+//! lock, revalidate the exact observation and dependency union, and perform
+//! only a bounded, infallible, allocation-free commit. No filesystem I/O,
+//! callbacks, blocking waits, or traversal restart are permitted. Every grant
+//! must be followed by exactly one endPublication, including failed local
+//! checks. Producer progress depends on timely release.
 const std = @import("std");
 const c = @import("c_gfx");
 pub const coverage = @import("mutation_coverage.zig");
@@ -144,6 +154,21 @@ pub const Hub = struct {
         }
         while (self.active_publications != 0 and !self.closed)
             _ = c.pthread_cond_wait(&self.cond, &self.mutex);
+        return self.reserveCoverageLocked(mutations);
+    }
+
+    /// Nonblocking with respect to publication leases. No mutation is admitted
+    /// on refusal; the caller may retry admission, not the filesystem effect.
+    pub fn tryBeginCoverage(self: *Hub, mutations: []const coverage.Mutation) !Token {
+        self.lock();
+        defer self.unlock();
+        if (self.closed) return error.Closed;
+        if (self.active_publications != 0 or self.waiting_producers != 0)
+            return error.PublicationBusy;
+        return self.reserveCoverageLocked(mutations);
+    }
+
+    fn reserveCoverageLocked(self: *Hub, mutations: []const coverage.Mutation) !Token {
         if (self.closed) return error.Closed;
         // Reserve epoch space for every outstanding end and this begin/end.
         if (self.epoch >= std.math.maxInt(u64) - capacity - 2) return error.EpochExhausted;
@@ -365,8 +390,9 @@ pub const Hub = struct {
         self.history.append(self.epoch, slotCoverage(slot, &mutations)) catch unreachable;
     }
 
-    /// Preliminary shared gate. The caller holds its state lock and supplies
-    /// the dispatcher-acknowledged watermark it has actually retained.
+    /// Preliminary shared gate. Caller holds its consumer state lock and
+    /// follows the shared allocation-free publication lease contract above.
+    /// Supplies the dispatcher-acknowledged watermark actually retained.
     /// Pending lifetimes are conservatively checked even when they began
     /// before the observation baseline. One grant covers the entire union.
     pub fn beginCoveredPublication(self: *Hub, baseline: u64, delivered: u64, deps: []const coverage.Dependency) Authorization {
@@ -380,6 +406,8 @@ pub const Hub = struct {
 
     /// Caller holds the consumer state lock and keeps its observation baseline
     /// unchanged through authorization and the resulting publication lease.
+    /// This lease obeys the same bounded, allocation-free commit restriction
+    /// as beginPublication; it does not authorize recovery work or callbacks.
     pub fn beginRegisteredPublication(self: *Hub, consumer: Consumer, baseline: u64, deps: []const coverage.Dependency) Authorization {
         if (deps.len == 0 or deps.len > max_scopes) return .unknown;
         var remaining: usize = path_capacity;
@@ -473,8 +501,9 @@ pub const Hub = struct {
         return !self.closed and self.registered == 0 and !stop.load(.acquire);
     }
 
-    /// Reserve a publication interval without holding the hub mutex during
-    /// the consumer's commit. Producers cannot begin a mutation lifetime
+    /// Legacy publication lease; see the shared contract at the top of this
+    /// file. Reserve a publication interval without holding the hub mutex
+    /// during the consumer's commit. Producers cannot begin a mutation lifetime
     /// until every active publication lease has been released.
     ///
     /// The consumer must hold its own state lock and validate its local
@@ -512,4 +541,21 @@ pub const Hub = struct {
 test {
     _ = @import("mutation_hub_tests.zig");
     _ = @import("mutation_dispatch_tests.zig");
+}
+
+test "nonblocking coverage admission refuses an active publication without changing epoch" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const baseline = hub.currentEpoch();
+    try std.testing.expect(hub.beginPublication(baseline, "/root"));
+    {
+        defer hub.endPublication();
+        try std.testing.expectError(error.PublicationBusy, hub.tryBeginCoverage(&.{}));
+        try std.testing.expectEqual(baseline, hub.currentEpoch());
+    }
+    const token = try hub.tryBeginCoverage(&.{});
+    try hub.end(token);
+    _ = try hub.completeDelivery(token);
 }

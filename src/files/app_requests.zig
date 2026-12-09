@@ -16,6 +16,18 @@ const tc = @import("c_terminal");
 const app_trash = @import("app_trash.zig");
 const ops = @import("ops.zig");
 const app_transfers = @import("app_transfers.zig");
+const app_dialogs = @import("app_dialogs.zig");
+const search = @import("app_search.zig");
+
+const PropertiesRequest = struct {
+    preview: ?icons.Entry,
+    permissions_allowed: bool = true,
+    search: ?struct {
+        targets: @import("app_model.zig").SearchDialogTargets,
+        paths: [][]u8,
+        navigation: u32,
+    } = null,
+};
 
 /// What to do with a reply. Owned strings are freed when it is.
 pub const Pending = union(enum) {
@@ -25,7 +37,7 @@ pub const Pending = union(enum) {
     rename,
     /// Owned copy of the item's icon, independent of the borrowed cache
     /// raster. The pending request frees this copy when retired.
-    properties: struct { preview: ?icons.Entry, permissions_allowed: bool = true },
+    properties: PropertiesRequest,
     change_permissions: struct { revision: usize },
     toggle_permission: struct { path: []u8 },
     /// Opening the Trash place created its folder first.
@@ -41,7 +53,7 @@ pub const Pending = union(enum) {
     terminal_directory: struct { navigation: u32 },
     /// A drop onto the listing: `[destination, sources..., parents...]` were
     /// canonicalised.
-    drop: struct { paths: [][]u8, move: bool },
+    drop: struct { paths: [][]u8, move: bool, search_destination: ?search.TargetStamp = null },
     chooser: struct { named: ?[]u8 },
     /// A transfer's conflict, to show in the dialog.
     conflict,
@@ -62,7 +74,13 @@ pub const Pending = union(enum) {
             .drop => |args| freeAll(allocator, args.paths),
             .chooser => |args| if (args.named) |path| allocator.free(path),
             .conflict_rename => |args| allocator.free(args.dir),
-            .properties => |args| if (args.preview) |image| allocator.free(image.pixels),
+            .properties => |args| {
+                if (args.preview) |image| allocator.free(image.pixels);
+                if (args.search) |captured| {
+                    freeAll(allocator, captured.paths);
+                    allocator.free(captured.targets.incarnations);
+                }
+            },
             .git => |*args| args.deinit(allocator),
             else => {},
         }
@@ -178,7 +196,7 @@ fn finish(self: *App, pending: *Pending, reply: *io_service.Reply) void {
             self.refresh();
         },
         .create_folder, .create_file, .rename => finishMutation(self, pending.*, reply.data.done),
-        .properties => |args| finishProperties(self, args.preview, args.permissions_allowed, &reply.data.properties),
+        .properties => |*args| finishProperties(self, args, &reply.data.properties),
         .change_permissions => |args| finishPermissions(self, args.revision, reply.data.permissions),
         .toggle_permission => |args| finishToggle(self, args.path, reply.data.mode),
         .open_trash => |args| {
@@ -207,7 +225,7 @@ fn finish(self: *App, pending: *Pending, reply: *io_service.Reply) void {
         },
         .bookmarks => |edited| self.applyBookmarks(reply.data.bookmarks, edited),
         .terminal_directory => |args| finishTerminal(self, args.navigation, reply.data.canonical),
-        .drop => |args| finishDrop(self, args.paths, args.move, reply.data.canonical),
+        .drop => |args| finishDrop(self, args.paths, args.move, args.search_destination, reply.data.canonical),
         .chooser => |args| self.finishChooser(args.named, &reply.data.chooser),
         .conflict => app_transfers.showConflict(self, reply.data.conflict),
         .conflict_rename => |args| {
@@ -242,6 +260,7 @@ fn finishMutation(self: *App, kind: std.meta.Tag(Pending), result: ?anyerror) vo
             .create_file => tr("File already exists"),
             else => tr("Target name already exists"),
         },
+        error.StaleTransferSource => tr("Search results changed. Select the items again and retry."),
         error.AccessDenied => tr("Permission denied"),
         error.EmptyName => tr("Name cannot be empty"),
         error.InvalidCharacter => tr("Invalid characters in name"),
@@ -254,22 +273,62 @@ fn finishMutation(self: *App, kind: std.meta.Tag(Pending), result: ?anyerror) vo
     }, true);
 }
 
-fn finishProperties(self: *App, preview: ?icons.Entry, permissions_allowed: bool, result: *anyerror!properties.State) void {
+fn finishProperties(self: *App, args: *PropertiesRequest, result: *anyerror!properties.State) void {
+    if (args.search) |captured| {
+        if (captured.navigation != self.navigation_count) return;
+    }
     const state = if (result.*) |*state| state else |_| return self.setStatusNotice(tr("Could not read file properties"), true);
+    const targets = if (args.search) |captured| blk: {
+        if (!app_dialogs.propertiesTargetsCurrent(self, state, captured.targets, captured.paths))
+            return search.interactionChanged(self);
+        freeAll(self.allocator, captured.paths);
+        args.search = null;
+        break :blk captured.targets;
+    } else null;
     // The dialog takes the state; the reply must not free it.
     var taken = state.*;
     result.* = error.Taken;
-    taken.permissions_allowed = taken.selection.len == 0 or permissions_allowed;
+    taken.permissions_allowed = taken.selection.len == 0 or args.permissions_allowed;
     // The dialog frees its preview when it closes, so it gets its own copy:
     // the pending request keeps (and frees) the one it was sent with.
-    taken.preview = if (preview) |image|
+    taken.preview = if (args.preview) |image|
         if (taken.allocator.dupe(u32, image.pixels)) |pixels| .{ .pixels = pixels, .size = image.size } else |_| null
     else
         null;
     self.closeDialog();
-    self.dialog = .{ .kind = .properties, .title = tr("Properties"), .properties = taken };
+    self.dialog = .{ .kind = .properties, .title = tr("Properties"), .properties = taken, .search_targets = targets };
     self.startPropertiesSizes();
     self.invalidate();
+}
+
+test "search Properties rejects a reply reduced to one surviving path" {
+    var app = try @import("app_tests.zig").testApp();
+    defer app.deinit();
+    const incarnation = @import("app_model.zig").SearchIncarnation{
+        .device = 1,
+        .inode = 2,
+        .birthtime_valid = false,
+        .seconds = 0,
+        .nanoseconds = 0,
+    };
+    var incarnations = [_]@TypeOf(incarnation){ incarnation, incarnation };
+    var first = "/tmp/search-result".*;
+    var second = "/tmp/retired-result".*;
+    var paths = [_][]u8{ &first, &second };
+    var args: PropertiesRequest = .{
+        .preview = null,
+        .search = .{
+            .targets = .{ .session = 1, .generation = 1, .incarnations = &incarnations },
+            .paths = &paths,
+            .navigation = app.navigation_count,
+        },
+    };
+    var result: anyerror!properties.State = .{ .allocator = app.allocator, .path = "/tmp/search-result" };
+    finishProperties(&app, &args, &result);
+    try std.testing.expect(app.dialog == null);
+    try std.testing.expect(args.search != null);
+    try std.testing.expectEqualStrings("/tmp/search-result", (try result).path);
+    try std.testing.expect(app.status_is_error);
 }
 
 fn finishPermissions(self: *App, revision: usize, result: anyerror![]properties.PermissionResult) void {
@@ -333,8 +392,11 @@ fn finishTerminal(self: *App, navigation: u32, entries: []io_requests.Canonical)
 
 /// `paths` is `[destination, sources..., parents...]` as dropped; `entries`
 /// their canonical forms, in the same order.
-fn finishDrop(self: *App, paths: [][]u8, move: bool, entries: []io_requests.Canonical) void {
+fn finishDrop(self: *App, paths: [][]u8, move: bool, search_destination: ?search.TargetStamp, entries: []io_requests.Canonical) void {
     if (entries.len != paths.len or paths.len < 1) return;
+    if (search_destination) |target| {
+        if (!target.current(self, paths[0])) return search.interactionChanged(self);
+    }
     const destination = (if (entries[0].is_dir) entries[0].path else null) orelse
         return self.setStatusNotice(tr("The destination folder is unavailable"), true);
     const count = (paths.len - 1) / 2;
@@ -351,5 +413,33 @@ fn finishDrop(self: *App, paths: [][]u8, move: bool, entries: []io_requests.Cano
         kept.append(self.allocator, paths[1 + i]) catch return;
     }
     if (kept.items.len == 0) return;
-    _ = self.executeTransfer(if (move) .move else .copy, kept.items, destination, false);
+    if (search_destination) |target| {
+        _ = @import("app_fileops.zig").executeAuthorizedDrop(self, if (move) .move else .copy, kept.items, destination, target.incarnation);
+    } else {
+        _ = self.executeTransfer(if (move) .move else .copy, kept.items, destination, false);
+    }
+}
+
+test "drop rejects a search destination that retired during canonicalization" {
+    var app = try @import("app_tests.zig").testApp();
+    defer app.deinit();
+    app.recursive_search_active = true;
+    app.search_session_id = 1;
+    app.recursive_generation = 1;
+    var destination = "/tmp/retired-folder".*;
+    var source = "/tmp/source".*;
+    var parent = "/tmp".*;
+    var paths = [_][]u8{ &destination, &source, &parent };
+    var entries = [_]io_requests.Canonical{
+        .{ .path = &destination, .is_dir = true },
+        .{ .path = &source },
+        .{ .path = &parent, .is_dir = true },
+    };
+    finishDrop(&app, &paths, true, .{
+        .session = 1,
+        .generation = 1,
+        .navigation = app.navigation_count,
+        .incarnation = .{ .device = 1, .inode = 2, .birthtime_valid = false, .seconds = 0, .nanoseconds = 0 },
+    }, &entries);
+    try std.testing.expectEqualStrings(tr("Search results changed. Select the items again and retry."), app.status_notice.?);
 }

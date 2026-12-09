@@ -5,6 +5,7 @@ const wl = @import("wayland").client.wl;
 const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const transfer = @import("transfer.zig");
+const search = @import("app_search.zig");
 const max_sends = @import("client_lifecycle.zig").max_sends;
 const clipboard_mod = @import("clipboard.zig");
 const a = std.heap.c_allocator;
@@ -138,6 +139,9 @@ pub fn receiveClipboard(self: *Client) void {
     } else if (receive.text) {
         if (receive.revision == self.app.edit_revision) self.app.pasteText(receive.bytes.items);
     } else {
+        if (receive.search_destination) |target| {
+            if (!target.current(&self.app, receive.directory)) return search.interactionChanged(&self.app);
+        }
         // A delayed reply must not paste into a folder navigated to meanwhile.
         if (receive.folder_navigation) |navigation| {
             if (navigation != self.app.navigation_count) return;
@@ -193,11 +197,13 @@ pub fn handleClipboard(self: *Client) !void {
         self.clipboard_revision = self.app.clipboard_revision;
     }
     const requested_folder = self.app.paste_folder_requested;
+    const search_destination = self.app.paste_search_destination;
     const bookmark = self.app.paste_bookmark_requested;
     const prefill = self.focused and self.app.torrent_prefill_revision == self.app.edit_revision;
     self.app.torrent_prefill_revision = null;
     if (!self.app.paste_requested and !self.app.text_paste_requested and requested_folder == null and !prefill) return;
     self.app.paste_folder_requested = null;
+    self.app.paste_search_destination = null;
     self.app.paste_bookmark_requested = false;
     defer if (requested_folder) |path| self.app.allocator.free(path);
     const kind: ReceiveKind = if (self.app.text_paste_requested)
@@ -210,6 +216,11 @@ pub fn handleClipboard(self: *Client) !void {
     self.app.paste_requested = false;
     self.app.text_paste_requested = false;
     self.cancelReceive();
+    if (folder) |directory| {
+        if (search_destination) |target| {
+            if (!target.current(&self.app, directory)) return search.interactionChanged(&self.app);
+        }
+    }
     if (self.clipboard_source) |clip| {
         switch (kind) {
             .files => if (!clip.text) self.app.executePasteLocal(folder),
@@ -229,11 +240,11 @@ pub fn handleClipboard(self: *Client) !void {
         "text/uri-list"
     else
         return;
-    const result = requestReceive(self, offer, mime, kind, folder, bookmark);
+    const result = requestReceive(self, offer, mime, kind, folder, bookmark, search_destination);
     if (kind == .torrent_prefill) result catch {} else try result;
 }
 
-fn requestReceive(self: *Client, offer: *main.Offer, mime: [:0]const u8, kind: ReceiveKind, folder: ?[]const u8, bookmark: bool) !void {
+fn requestReceive(self: *Client, offer: *main.Offer, mime: [:0]const u8, kind: ReceiveKind, folder: ?[]const u8, bookmark: bool, search_destination: ?search.TargetStamp) !void {
     var fds: [2]c_int = undefined;
     if (c.pipe2(&fds, c.O_CLOEXEC) != 0) return error.PipeFailed;
     defer _ = c.close(fds[1]);
@@ -247,6 +258,7 @@ fn requestReceive(self: *Client, offer: *main.Offer, mime: [:0]const u8, kind: R
         .directory = directory,
         .folder_paste = folder != null,
         .folder_navigation = if (folder != null and !bookmark) self.app.navigation_count else null,
+        .search_destination = if (folder != null) search_destination else null,
         .started = app_mod.nowMs(),
     };
     self.receiving_torrent_prefill = kind == .torrent_prefill;

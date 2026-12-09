@@ -127,6 +127,9 @@ pub const Coordinator = struct {
     allocator: Allocator,
     service: *io_service.Service,
     runtime: *io_runtime.Runtime,
+    /// Borrowed process-owned mutation hub. The owner joins the coordinator
+    /// before closing the hub.
+    mutation_hub: ?*@import("mutation_hub.zig").Hub = null,
     /// Delete, trash and empty-trash jobs (`io_coordinator_deletions.zig`).
     deletion_pool: *io_deletion.Pool = undefined,
     deletion_context: io_deletion.Context = undefined,
@@ -185,10 +188,23 @@ pub const Coordinator = struct {
         io: std.Io,
         service: *io_service.Service,
     ) !void {
+        return self.initWithMutationHub(allocator, io, service, null);
+    }
+
+    /// The borrowed hub must outlive coordinator.deinit(). Set it before
+    /// spawning the coordinator thread; never attach it while jobs can start.
+    pub fn initWithMutationHub(
+        self: *Coordinator,
+        allocator: Allocator,
+        io: std.Io,
+        service: *io_service.Service,
+        hub: ?*@import("mutation_hub.zig").Hub,
+    ) !void {
         self.* = .{
             .allocator = allocator,
             .service = service,
             .runtime = undefined,
+            .mutation_hub = hub,
         };
 
         const runtime = try allocator.create(io_runtime.Runtime);
@@ -232,7 +248,11 @@ pub const Coordinator = struct {
         self.published.deinit(self.allocator);
         self.preparing.deinit(self.allocator);
         var remaining = self.deletions.valueIterator();
-        while (remaining.next()) |entry| self.allocator.destroy(entry.control);
+        while (remaining.next()) |entry| {
+            // Worker pool shutdown precedes this cleanup.
+            deletions.finishCoverage(self, entry.mutation_token);
+            self.allocator.destroy(entry.control);
+        }
         self.deletions.deinit(self.allocator);
         job_views.deinitWatching(self);
         archives.deinitArchives(self);
@@ -662,6 +682,16 @@ pub const Coordinator = struct {
 
         // Any window may resolve any conflict (architecture §4).
         _ = window_id;
+
+        if (request.apply_all) {
+            const action: @import("io_manager.zig").StandingAction = switch (request.action) {
+                .skip => .skip,
+                .merge => .merge,
+                .rename => .rename,
+                else => return error.InvalidConflictResolutionPayload,
+            };
+            return manager.acceptStandingConflict(request.conflict_id, action, request.destination_path);
+        }
 
         switch (request.action) {
             .retry => try manager.resolveConflict(request.conflict_id),

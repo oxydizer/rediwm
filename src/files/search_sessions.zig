@@ -12,6 +12,11 @@ const Cancellation = struct {
     root_path: ?[:0]u8 = null,
     root_device: std.atomic.Value(u64) = .init(0),
     root_inode: std.atomic.Value(u64) = .init(0),
+    root_ctime_sec: std.atomic.Value(i64) = .init(0),
+    root_ctime_nsec: std.atomic.Value(i64) = .init(0),
+    root_birthtime_sec: std.atomic.Value(i64) = .init(0),
+    root_birthtime_nsec: std.atomic.Value(i64) = .init(0),
+    root_birthtime_valid: std.atomic.Value(bool) = .init(false),
     root_identity_state: std.atomic.Value(u8) = .init(0),
 
     fn create() !*Cancellation {
@@ -46,6 +51,14 @@ const Cancellation = struct {
 
 /// A reference held by a submitted task or another asynchronous owner.
 /// Every successful retain must have exactly one release.
+pub const RootIdentity = struct {
+    device: u64,
+    inode: u64,
+    birthtime_sec: i64 = 0,
+    birthtime_nsec: i64 = 0,
+    birthtime_valid: bool = false,
+};
+
 pub const SessionLease = struct {
     id: u64,
     generation: u64,
@@ -84,14 +97,43 @@ pub const SessionLease = struct {
         return path;
     }
 
-    /// The first root task publishes the root's device/inode identity.
-    /// Later tasks must match it before resolving any descendant beneath it.
-    /// A concurrent initializer fails closed; the engine submits only one
-    /// root task before any child work can be scheduled.
+    /// The first root task publishes the root's device/inode and, when
+    /// available, birth-time incarnation identity. Later tasks must match it
+    /// before resolving descendants. ctime is deliberately excluded because
+    /// root directory contents change it during ordinary search activity.
+    /// Stores a mutable root-directory change-time stamp separately from
+    /// root identity. Directory ctime changes with namespace contents.
+    pub fn updateRootChangeTime(self: SessionLease, ctime_sec: i64, ctime_nsec: i64) void {
+        self.token.root_ctime_sec.store(ctime_sec, .release);
+        self.token.root_ctime_nsec.store(ctime_nsec, .release);
+    }
+
+    pub fn rootChangeTime(self: SessionLease) ?[2]i64 {
+        if (self.token.root_identity_state.load(.acquire) != 2) return null;
+        return .{
+            self.token.root_ctime_sec.load(.acquire),
+            self.token.root_ctime_nsec.load(.acquire),
+        };
+    }
+
+    pub fn rootIdentity(self: SessionLease) ?RootIdentity {
+        if (self.token.root_identity_state.load(.acquire) != 2) return null;
+        return .{
+            .device = self.token.root_device.load(.monotonic),
+            .inode = self.token.root_inode.load(.monotonic),
+            .birthtime_sec = self.token.root_birthtime_sec.load(.monotonic),
+            .birthtime_nsec = self.token.root_birthtime_nsec.load(.monotonic),
+            .birthtime_valid = self.token.root_birthtime_valid.load(.monotonic),
+        };
+    }
+
     pub fn setOrCheckRootIdentity(
         self: SessionLease,
         device: u64,
         inode: u64,
+        birthtime_sec: i64,
+        birthtime_nsec: i64,
+        birthtime_valid: bool,
     ) bool {
         if (self.token.root_identity_state.cmpxchgStrong(
             0,
@@ -101,13 +143,22 @@ pub const SessionLease = struct {
         ) == null) {
             self.token.root_device.store(device, .monotonic);
             self.token.root_inode.store(inode, .monotonic);
+            self.token.root_birthtime_sec.store(birthtime_sec, .monotonic);
+            self.token.root_birthtime_nsec.store(birthtime_nsec, .monotonic);
+            self.token.root_birthtime_valid.store(birthtime_valid, .monotonic);
             self.token.root_identity_state.store(2, .release);
             return true;
         }
 
         if (self.token.root_identity_state.load(.acquire) != 2) return false;
-        return self.token.root_device.load(.monotonic) == device and
-            self.token.root_inode.load(.monotonic) == inode;
+        if (self.token.root_device.load(.monotonic) != device or
+            self.token.root_inode.load(.monotonic) != inode)
+            return false;
+        const old_birthtime_valid = self.token.root_birthtime_valid.load(.monotonic);
+        if (old_birthtime_valid != birthtime_valid) return false;
+        return !birthtime_valid or
+            (self.token.root_birthtime_sec.load(.monotonic) == birthtime_sec and
+            self.token.root_birthtime_nsec.load(.monotonic) == birthtime_nsec);
     }
 };
 
@@ -350,4 +401,17 @@ test "unknown and closed search sessions reject new searches" {
         error.UnknownSession,
         service.begin(id),
     );
+}
+
+test "root identity detects birth-time replacement without depending on mutable ctime" {
+    const allocator = std.testing.allocator;
+    var service = Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    try std.testing.expect(lease.setOrCheckRootIdentity(7, 11, 100, 3, true));
+    try std.testing.expect(lease.setOrCheckRootIdentity(7, 11, 100, 3, true));
+    try std.testing.expect(!lease.setOrCheckRootIdentity(7, 11, 101, 4, true));
 }

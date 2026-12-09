@@ -14,10 +14,20 @@ pub const OperationId = u64;
 pub const WindowId = u64;
 pub const ConflictId = u64;
 
+/// Accepted interactive intent, not a filesystem effect grant.
+pub const StandingAction = enum { skip, merge, rename };
+pub const StandingDecision = struct {
+    action: StandingAction,
+    revision: u64,
+    origin_conflict_id: ConflictId,
+};
+
 pub const ConflictView = struct {
+    follows_answer: bool = false,
     id: ConflictId,
     job_id: JobId,
     operation_id: OperationId,
+    generation: u64,
     entry_id: io_tree.EntryId,
     source_path: []const u8,
     destination_path: []const u8,
@@ -26,9 +36,11 @@ pub const ConflictView = struct {
 };
 
 const Conflict = struct {
+    follows_answer: bool = false,
     id: ConflictId,
     job_id: JobId,
     operation_id: OperationId,
+    generation: u64,
     entry_id: io_tree.EntryId,
     source_path: []u8,
     destination_path: []u8,
@@ -37,9 +49,11 @@ const Conflict = struct {
 
     fn view(self: *const Conflict) ConflictView {
         return .{
+            .follows_answer = self.follows_answer,
             .id = self.id,
             .job_id = self.job_id,
             .operation_id = self.operation_id,
+            .generation = self.generation,
             .entry_id = self.entry_id,
             .source_path = self.source_path,
             .destination_path = self.destination_path,
@@ -309,6 +323,8 @@ const Operation = struct {
     discovery_gate: bool = false,
     population_accounted: bool = false,
     destination_override: ?[]u8 = null,
+    // Monotonic for this operation, including yields and collision retirement.
+    conflict_answered: bool = false,
     archive_request: ?OwnedArchiveOperationRequest = null,
     archive_create_request: ?archive_create.Request = null,
     finalization_queued: bool = false,
@@ -490,6 +506,9 @@ const Job = struct {
     archive_publication_failed: bool = false,
     pause_requested: bool = false,
     cancel_requested: bool = false,
+    standing_revision: u64 = 0,
+    standing_folders: ?StandingDecision = null,
+    standing_others: ?StandingDecision = null,
     destination_directory: ?[]u8 = null,
     destination_device_id: ?u64 = null,
     discovery_schedule: std.AutoHashMapUnmanaged(io_tree.EntryId, DiscoverySchedule) = .empty,
@@ -872,6 +891,14 @@ pub const Manager = struct {
         const job = self.findJob(job_id) orelse return error.UnknownJob;
         if (job.state != .planning) return error.InvalidJobState;
         return job.tree.addRoot(name, kind, metadata, symlink_target);
+    }
+
+    /// Retains the original authorization independently of discovery metadata.
+    pub fn setRootExpectedIncarnation(self: *Manager, job_id: JobId, root_id: io_tree.EntryId, expected: @import("app_model.zig").SearchIncarnation) !void {
+        const job = self.findJob(job_id) orelse return error.UnknownJob;
+        if (job.state != .planning) return error.InvalidJobState;
+        if (job.tree.getConst(root_id) == null) return error.UnknownEntry;
+        try job.tree.setRootExpectedIncarnation(root_id, expected);
     }
 
     /// Adds one discovered child to the Job's Manager-owned TreeIndex.
@@ -2723,6 +2750,18 @@ pub const Manager = struct {
         self.recomputeJobState(job);
     }
 
+    pub fn retireCollisionPolicy(self: *Manager, token: WorkToken) !void {
+        const job = self.findJob(token.job_id) orelse return error.UnknownJob;
+        const operation = findOperation(job, token.operation_id) orelse return error.UnknownOperation;
+        if (job.cancel_requested or job.state.isTerminal() or
+            operation.state != .waiting or operation.generation != token.generation)
+            return error.StaleWorkToken;
+        if (self.conflict_operation_ids.contains(token.operation_id))
+            return error.ConflictAlreadyRegistered;
+        operation.merge_existing_directory = false;
+        operation.replace_existing_file = false;
+    }
+
     pub fn resolveWaiting(self: *Manager, job_id: JobId, operation_id: OperationId) !void {
         const job = self.findJob(job_id) orelse return error.UnknownJob;
         const operation = findOperation(job, operation_id) orelse return error.UnknownOperation;
@@ -2881,6 +2920,7 @@ pub const Manager = struct {
         destination_kind: io_tree.EntryKind,
     ) !ConflictId {
         const job = self.findJob(token.job_id) orelse return error.UnknownJob;
+        if (job.cancel_requested or job.state.isTerminal()) return error.StaleWorkToken;
         const operation = findOperation(job, token.operation_id) orelse
             return error.UnknownOperation;
         if ((operation.state != .running and operation.state != .waiting) or
@@ -2909,9 +2949,11 @@ pub const Manager = struct {
 
         const id = self.next_conflict_id;
         self.conflicts.appendAssumeCapacity(.{
+            .follows_answer = operation.conflict_answered,
             .id = id,
             .job_id = token.job_id,
             .operation_id = token.operation_id,
+            .generation = token.generation,
             .entry_id = entry_id,
             .source_path = source_copy,
             .destination_path = destination_copy,
@@ -2920,6 +2962,13 @@ pub const Manager = struct {
         });
         self.conflict_operation_ids.putAssumeCapacity(token.operation_id, {});
         self.next_conflict_id += 1;
+
+        // A newly registered collision is a new decision boundary.
+        // Do not carry an earlier Merge or Replace into a Rename or Retry
+        // of this conflict. Bounded yields without a new collision retain
+        // their existing operation policy.
+        operation.merge_existing_directory = false;
+        operation.replace_existing_file = false;
 
         if (operation.state == .running) {
             // The token was validated above and Manager state is main-thread
@@ -3079,6 +3128,18 @@ pub const Manager = struct {
             std.mem.indexOfScalar(u8, destination_path, 0) != null)
             return error.InvalidConflictDestinationPath;
 
+        // Rename grants a new leaf name, not relocation. Compare the exact
+        // parent spelling; normalization must not hide traversal components.
+        const original_separator = std.mem.lastIndexOfScalar(u8, conflict.destination_path, '/') orelse
+            return error.InvalidConflictDestinationPath;
+        const proposed_separator = std.mem.lastIndexOfScalar(u8, destination_path, '/') orelse
+            return error.InvalidConflictDestinationPath;
+        const leaf = destination_path[proposed_separator + 1 ..];
+        if (!std.mem.eql(u8, conflict.destination_path[0 .. original_separator + 1], destination_path[0 .. proposed_separator + 1]) or
+            leaf.len == 0 or std.mem.eql(u8, leaf, ".") or std.mem.eql(u8, leaf, "..") or
+            std.mem.eql(u8, destination_path, conflict.destination_path))
+            return error.InvalidConflictDestinationPath;
+
         const job = self.findJob(conflict.job_id) orelse return error.UnknownJob;
         const operation_index = findOperationIndex(job, conflict.operation_id) orelse
             return error.UnknownOperation;
@@ -3152,6 +3213,58 @@ pub const Manager = struct {
 
     /// Skips the FIFO head and its dependent subtree. Any descendant
     /// conflicts made obsolete by dependency propagation are also removed.
+    /// Logical candidate only. The caller must establish fresh collision
+    /// evidence and effect authorization before consuming this intent.
+    pub fn standingCandidate(self: *Manager, conflict_id: ConflictId) ?StandingDecision {
+        const conflict = self.conflictHead(conflict_id) orelse return null;
+        if (conflict.follows_answer) return null;
+        const job = self.findJob(conflict.job_id) orelse return null;
+        if (job.cancel_requested or job.state.isTerminal()) return null;
+        const folders = conflict.source_kind == .directory and conflict.destination_kind == .directory;
+        const decision = (if (folders) job.standing_folders else job.standing_others) orelse return null;
+        if (decision.action == .merge and !folders) return null;
+        if (decision.revision == 0 or decision.revision > job.standing_revision or
+            decision.origin_conflict_id >= conflict.id) return null;
+        return decision;
+    }
+
+    /// Accept the individual answer before recording interactive standing intent.
+    /// No automatic consumption is enabled by this interface.
+    pub fn acceptStandingConflict(
+        self: *Manager,
+        conflict_id: ConflictId,
+        action: StandingAction,
+        destination_path: ?[]const u8,
+    ) !void {
+        const conflict = self.conflictHead(conflict_id) orelse return error.ConflictNotAtQueueHead;
+        const job = self.findJob(conflict.job_id) orelse return error.UnknownJob;
+        if (job.cancel_requested or job.state.isTerminal()) return error.InvalidJobState;
+        if ((action == .rename) != (destination_path != null)) return error.InvalidConflictDestinationPath;
+        const folders = conflict.source_kind == .directory and conflict.destination_kind == .directory;
+        if (action == .merge and !folders) return error.MergeRequiresDirectoryConflict;
+        if (job.standing_revision == std.math.maxInt(u64)) return error.StandingRevisionExhausted;
+        const decision: StandingDecision = .{
+            .action = action,
+            .revision = job.standing_revision + 1,
+            .origin_conflict_id = conflict_id,
+        };
+        switch (action) {
+            .skip => try self.skipConflict(conflict_id),
+            .merge => try self.mergeConflict(conflict_id),
+            .rename => try self.renameConflict(conflict_id, destination_path.?),
+        }
+        // The conflict has been consumed. Do not access its storage again.
+        if (job.cancel_requested or job.state.isTerminal()) return;
+        job.standing_revision = decision.revision;
+        if (folders) {
+            job.standing_folders = decision;
+            if (action != .merge and job.standing_others == null) job.standing_others = decision;
+        } else {
+            job.standing_others = decision;
+            if (job.standing_folders == null) job.standing_folders = decision;
+        }
+    }
+
     pub fn skipConflict(self: *Manager, conflict_id: ConflictId) !void {
         const conflict = self.conflictHead(conflict_id) orelse
             return error.ConflictNotAtQueueHead;
@@ -3238,12 +3351,25 @@ pub const Manager = struct {
         if (self.conflict_head >= self.conflicts.items.len) return null;
         const conflict = &self.conflicts.items[self.conflict_head];
         if (conflict.id != conflict_id) return null;
+        const job = self.findJob(conflict.job_id) orelse return null;
+        const operation = findOperation(job, conflict.operation_id) orelse return null;
+        if (operation.generation != conflict.generation or
+            operation.entry_id != conflict.entry_id or
+            operation.state != .waiting) return null;
         return conflict;
     }
 
     fn consumeConflictHead(self: *Manager) void {
-        const operation_id = self.conflicts.items[self.conflict_head].operation_id;
-        std.debug.assert(self.conflict_operation_ids.remove(operation_id));
+        const conflict = &self.conflicts.items[self.conflict_head];
+        const operation_id = conflict.operation_id;
+        if (self.findJob(conflict.job_id)) |job| {
+            if (findOperation(job, operation_id)) |operation| {
+                if (operation.generation == conflict.generation)
+                    operation.conflict_answered = true;
+            }
+        }
+        const removed = self.conflict_operation_ids.remove(operation_id);
+        std.debug.assert(removed);
         self.conflicts.items[self.conflict_head].deinit(self.allocator);
         self.conflict_head += 1;
         if (self.conflict_head >= self.conflicts.items.len) {
@@ -3271,7 +3397,10 @@ pub const Manager = struct {
             var is_waiting = false;
             if (self.findJobConst(conflict.job_id)) |job| {
                 if (job.operation_indices.get(conflict.operation_id)) |operation_index| {
-                    is_waiting = job.operations.items[operation_index].state == .waiting;
+                    const operation = &job.operations.items[operation_index];
+                    is_waiting = operation.state == .waiting and
+                        operation.generation == conflict.generation and
+                        operation.entry_id == conflict.entry_id;
                 }
             }
             if (is_waiting) {
@@ -4429,4 +4558,250 @@ test "archive extraction operations reject pause requests" {
     try manager.queueJob(job);
 
     try std.testing.expectError(error.InvalidJobState, manager.pauseJob(job));
+}
+
+test "invalid conflict generation cannot authorize replacement and is retired" {
+    var manager = Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job_id = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job_id, "file", .regular_file, .{}, null);
+    const operation_id = try manager.addEntryOperation(job_id, root, .copy_file);
+    try manager.queueJob(job_id);
+    const token = manager.dispatchNext().?;
+    const id = try manager.registerConflict(token, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+    try std.testing.expectEqual(token.generation, manager.nextConflict().?.generation);
+
+    // Model an obsolete queue record without performing filesystem work.
+    const job = manager.findJob(job_id).?;
+    const operation = findOperation(job, operation_id).?;
+    operation.generation += 1;
+    try std.testing.expectError(error.ConflictNotAtQueueHead, manager.replaceConflict(id));
+    try std.testing.expect(!operation.replace_existing_file);
+    try std.testing.expectEqual(OperationState.waiting, operation.state);
+    manager.pruneInvalidConflicts();
+    try std.testing.expect(manager.nextConflict() == null);
+    try std.testing.expect(!manager.conflict_operation_ids.contains(operation_id));
+
+    // A current observation can register and resolve normally.
+    const current: WorkToken = .{ .job_id = job_id, .operation_id = operation_id, .generation = operation.generation };
+    const fresh = try manager.registerConflict(current, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+    try std.testing.expect(fresh != id);
+    try manager.replaceConflict(fresh);
+    try std.testing.expect(operation.replace_existing_file);
+    try std.testing.expectEqual(OperationState.pending, operation.state);
+}
+
+test "new collision retires previous replacement policy before rename or retry" {
+    for ([_]bool{ false, true }) |rename| {
+        var manager = Manager.init(std.testing.allocator);
+        defer manager.deinit();
+        const job_id = try manager.createJob(null);
+        const root = try manager.addTreeRoot(job_id, "file", .regular_file, .{}, null);
+        const operation_id = try manager.addEntryOperation(job_id, root, .copy_file);
+        try manager.queueJob(job_id);
+        const first = manager.dispatchNext().?;
+        const id = try manager.registerConflict(first, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+        try manager.replaceConflict(id);
+        const approved = manager.dispatchNext().?;
+        try std.testing.expect(manager.operationDetails(approved).?.replace_existing_file);
+        try std.testing.expect(manager.completeWork(approved, .yielded));
+        const resumed = manager.dispatchNext().?;
+        try std.testing.expect(manager.operationDetails(resumed).?.replace_existing_file);
+
+        const fresh = try manager.registerConflict(resumed, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+        try std.testing.expect(fresh != id);
+        try std.testing.expect(manager.nextConflict().?.follows_answer);
+        try std.testing.expect(!manager.operationDetails(resumed).?.replace_existing_file);
+        if (rename) {
+            try manager.renameConflict(fresh, "/destination/file (1)");
+        } else {
+            try manager.resolveConflict(fresh);
+        }
+        const retry = manager.dispatchNext().?;
+        try std.testing.expectEqual(operation_id, retry.operation_id);
+        try std.testing.expect(!manager.operationDetails(retry).?.replace_existing_file);
+        try std.testing.expect(!manager.operationDetails(retry).?.merge_existing_directory);
+        try std.testing.expect(manager.completeWork(retry, .completed));
+    }
+}
+
+test "conflict Rename permits only a distinct sibling leaf" {
+    var manager = Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "file", .regular_file, .{}, null);
+    const operation = try manager.addEntryOperation(job, root, .copy_file);
+    try manager.queueJob(job);
+    const token = manager.dispatchNext().?;
+    const id = try manager.registerConflict(token, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+    for ([_][]const u8{
+        "/other/file", "/destination/../file", "/destination/sub/file",
+        "/destination/.", "/destination/..", "/destination/",
+        "/destination//file2", "/destination/file", "relative",
+        "/destination/bad\x00name",
+    }) |candidate| {
+        try std.testing.expectError(error.InvalidConflictDestinationPath, manager.renameConflict(id, candidate));
+        try std.testing.expectEqual(id, manager.nextConflict().?.id);
+        try std.testing.expectEqual(OperationState.waiting, manager.operationState(job, operation).?);
+        try std.testing.expect(findOperation(manager.findJob(job).?, operation).?.destination_override == null);
+    }
+    try manager.renameConflict(id, "/destination/file (1)");
+    try std.testing.expect(manager.nextConflict() == null);
+    const retry = manager.dispatchNext().?;
+    try std.testing.expectEqual(operation, retry.operation_id);
+    try std.testing.expect(!manager.operationDetails(retry).?.replace_existing_file);
+    try std.testing.expect(manager.completeWork(retry, .completed));
+}
+
+test "cancelled in-flight work cannot register a new conflict" {
+    var manager = Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "file", .regular_file, .{}, null);
+    const operation = try manager.addEntryOperation(job, root, .copy_file);
+    try manager.queueJob(job);
+    const token = manager.dispatchNext().?;
+    try manager.cancelJob(job);
+    try std.testing.expectError(error.StaleWorkToken, manager.registerConflict(
+        token, root, "/source/file", "/destination/file", .regular_file, .regular_file,
+    ));
+    try std.testing.expect(manager.nextConflict() == null);
+    try std.testing.expect(!manager.conflict_operation_ids.contains(operation));
+    try std.testing.expectEqual(OperationState.running, manager.operationState(job, operation).?);
+    try std.testing.expect(manager.completeWork(token, .waiting));
+    try std.testing.expectEqual(OperationState.cancelled, manager.operationState(job, operation).?);
+    try std.testing.expectEqual(JobState.cancelled, manager.jobState(job).?);
+    try std.testing.expect(manager.dispatchNext() == null);
+}
+
+test "collision retirement precedes retry without a registered conflict" {
+    var manager = Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "file", .regular_file, .{}, null);
+    const operation = try manager.addEntryOperation(job, root, .copy_file);
+    try manager.queueJob(job);
+    const first = manager.dispatchNext().?;
+    const id = try manager.registerConflict(first, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+    try manager.replaceConflict(id);
+    const approved = manager.dispatchNext().?;
+    try std.testing.expect(manager.operationDetails(approved).?.replace_existing_file);
+    try std.testing.expect(manager.completeWork(approved, .waiting));
+    try std.testing.expectError(error.StaleWorkToken, manager.retireCollisionPolicy(first));
+    try manager.retireCollisionPolicy(approved);
+    try manager.resolveWaiting(job, operation);
+    const retry = manager.dispatchNext().?;
+    try std.testing.expect(!manager.operationDetails(retry).?.replace_existing_file);
+    try std.testing.expect(!manager.operationDetails(retry).?.merge_existing_directory);
+    try std.testing.expect(manager.completeWork(retry, .completed));
+}
+
+
+test "conflict registration allocation failure leaves no partial receipt" {
+    // Fresh Manager per failure point: path copies, FIFO and index capacity.
+    var failures: usize = 0;
+    for (0..16) |offset| {
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+        var manager = Manager.init(failing.allocator());
+        defer manager.deinit();
+        const job = try manager.createJob(null);
+        const root = try manager.addTreeRoot(job, "file", .regular_file, .{}, null);
+        const operation = try manager.addEntryOperation(job, root, .copy_file);
+        try manager.queueJob(job);
+        const token = manager.dispatchNext().?;
+        const expected_id = manager.next_conflict_id;
+        failing.fail_index = failing.alloc_index + offset;
+        const id = manager.registerConflict(
+            token, root, "/source/file", "/destination/file", .regular_file, .regular_file,
+        ) catch |err| {
+            try std.testing.expectEqual(error.OutOfMemory, err);
+            failures += 1;
+            try std.testing.expect(manager.nextConflict() == null);
+            try std.testing.expect(!manager.conflict_operation_ids.contains(operation));
+            try std.testing.expectEqual(expected_id, manager.next_conflict_id);
+            try std.testing.expectEqual(OperationState.running, manager.operationState(job, operation).?);
+            failing.fail_index = std.math.maxInt(usize);
+            const recovered = try manager.registerConflict(
+                token, root, "/source/file", "/destination/file", .regular_file, .regular_file,
+            );
+            try std.testing.expectEqual(expected_id, recovered);
+            try manager.skipConflict(recovered);
+            try std.testing.expect(manager.nextConflict() == null);
+            continue;
+        };
+        failing.fail_index = std.math.maxInt(usize);
+        try std.testing.expectEqual(expected_id, id);
+        try manager.skipConflict(id);
+        break;
+    }
+    try std.testing.expect(failures >= 4);
+}
+
+
+test "standing intent changes only after accepted individual conflict resolution" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var manager = Manager.init(failing.allocator());
+    defer manager.deinit();
+    const job_id = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job_id, "file", .regular_file, .{}, null);
+    _ = try manager.addEntryOperation(job_id, root, .copy_file);
+    try manager.queueJob(job_id);
+    const token = manager.dispatchNext().?;
+    const id = try manager.registerConflict(token, root, "/source/file", "/destination/file", .regular_file, .regular_file);
+    const job = manager.findJob(job_id).?;
+    try std.testing.expectError(error.MergeRequiresDirectoryConflict, manager.acceptStandingConflict(id, .merge, null));
+    try std.testing.expectError(error.InvalidConflictDestinationPath, manager.acceptStandingConflict(id, .rename, "/other/file"));
+    failing.fail_index = failing.alloc_index;
+    try std.testing.expectError(error.OutOfMemory, manager.acceptStandingConflict(id, .rename, "/destination/new"));
+    failing.fail_index = std.math.maxInt(usize);
+    try std.testing.expectEqual(@as(u64, 0), job.standing_revision);
+    try std.testing.expect(job.standing_folders == null and job.standing_others == null);
+    try std.testing.expectEqual(id, manager.nextConflict().?.id);
+    try manager.acceptStandingConflict(id, .rename, "/destination/new");
+    try std.testing.expectEqual(@as(u64, 1), job.standing_revision);
+    const decision = job.standing_others.?;
+    try std.testing.expectEqual(StandingAction.rename, decision.action);
+    try std.testing.expectEqual(id, decision.origin_conflict_id);
+    try std.testing.expectEqual(decision, job.standing_folders.?);
+    try std.testing.expectError(error.ConflictNotAtQueueHead, manager.acceptStandingConflict(id, .skip, null));
+    try std.testing.expectEqual(decision, job.standing_others.?);
+    try std.testing.expectEqual(@as(u64, 1), job.standing_revision);
+    const retry = manager.dispatchNext().?;
+    try std.testing.expect(!manager.operationDetails(retry).?.replace_existing_file);
+    const repeated = try manager.registerConflict(retry, root, "/source/file", "/destination/new", .regular_file, .regular_file);
+    try std.testing.expect(manager.nextConflict().?.follows_answer);
+    try std.testing.expect(manager.standingCandidate(repeated) == null);
+    try manager.skipConflict(repeated);
+    const other_id = try manager.createJob(null);
+    const other = manager.findJob(other_id).?;
+    try std.testing.expect(other.standing_folders == null and other.standing_others == null);
+    try std.testing.expectEqual(@as(u64, 0), other.standing_revision);
+}
+
+
+test "standing candidate applies to a fresh independent operation in the same job" {
+    var manager = Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job_id = try manager.createJob(null);
+    const first = try manager.addTreeRoot(job_id, "first", .regular_file, .{}, null);
+    const second = try manager.addTreeRoot(job_id, "second", .regular_file, .{}, null);
+    const first_op = try manager.addEntryOperation(job_id, first, .copy_file);
+    const second_op = try manager.addEntryOperation(job_id, second, .copy_file);
+    try manager.queueJob(job_id);
+    const token = manager.dispatchNext().?;
+    try std.testing.expectEqual(first_op, token.operation_id);
+    const id = try manager.registerConflict(token, first, "/source/first", "/destination/first", .regular_file, .regular_file);
+    try std.testing.expect(manager.standingCandidate(id) == null);
+    try manager.acceptStandingConflict(id, .skip, null);
+    const next = manager.dispatchNext().?;
+    try std.testing.expectEqual(second_op, next.operation_id);
+    const fresh = try manager.registerConflict(next, second, "/source/second", "/destination/second", .regular_file, .regular_file);
+    try std.testing.expect(!manager.nextConflict().?.follows_answer);
+    const decision = manager.standingCandidate(fresh).?;
+    try std.testing.expectEqual(StandingAction.skip, decision.action);
+    try std.testing.expectEqual(id, decision.origin_conflict_id);
+    try std.testing.expectEqual(@as(u64, 1), decision.revision);
+    try std.testing.expect(manager.standingCandidate(id) == null);
+    try manager.cancelJob(job_id);
+    try std.testing.expect(manager.standingCandidate(fresh) == null);
 }

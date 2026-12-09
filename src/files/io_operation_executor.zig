@@ -490,7 +490,7 @@ fn prepare(
     const tree = context.manager.treeIndex(token.job_id) orelse
         return error.UnknownJob;
     const entry = tree.getConst(details.entry_id) orelse return error.UnknownEntry;
-    const input = switch (details.kind) {
+    var input = switch (details.kind) {
         .detach_source => blk: {
             const source = try context.manager.sourcePath(
                 context.allocator,
@@ -565,6 +565,22 @@ fn prepare(
                 details.entry_id,
             );
             defer context.allocator.free(destination);
+            const expected = tree.rootExpectedIncarnation(details.entry_id);
+            if (expected) |_| {
+                const source = try context.manager.sourcePath(
+                    context.allocator,
+                    token.job_id,
+                    details.entry_id,
+                );
+                defer context.allocator.free(source);
+                break :blk try io_symlink.makeInputWithSourceAuthorization(
+                    context.allocator,
+                    entry.symlink_target orelse return error.MissingSymlinkTarget,
+                    destination,
+                    source,
+                    context.manager.jobDefersSync(token.job_id),
+                );
+            }
             const make = if (context.manager.jobDefersSync(token.job_id))
                 &io_symlink.makeDeferredInput
             else
@@ -598,6 +614,7 @@ fn prepare(
         else => return error.UnsupportedOperation,
     };
 
+    input.expected_incarnation = tree.rootExpectedIncarnation(details.entry_id);
     return .{
         .operation_kind = details.kind,
         .input = input,
@@ -1396,6 +1413,9 @@ fn isCollisionResult(result: ?io_executor.OwnedPayload) bool {
 
 fn registerCollision(context: *Context, token: io_manager.WorkToken) !void {
     const manager = context.manager;
+    // A new collision retires prior approval even if the occupant has
+    // disappeared before this completion is processed.
+    try manager.retireCollisionPolicy(token);
     const details = manager.operationDetails(token) orelse
         return error.StaleOperation;
     const tree = manager.treeIndex(token.job_id) orelse return error.UnknownJob;

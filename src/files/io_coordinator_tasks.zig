@@ -314,6 +314,8 @@ pub fn applyTransferPlan(
             source.metadata,
             source.symlink_target,
         );
+        if (source.expected_incarnation) |expected|
+            try manager.setRootExpectedIncarnation(job_id, root_id, expected);
         if (create_destination) |mkdir| {
             try manager.setRootSourcePath(job_id, root_id, source.path);
             const move = try manager.addEntryOperation(job_id, root_id, .move_entry);

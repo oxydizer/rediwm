@@ -74,13 +74,17 @@ pub const Link = struct {
 /// Starts a deletion job. The dialog's paths are copied; the job runs in the
 /// service and reports back through this window's job records.
 pub fn submitDeletion(self: *App, kind: io_service.DeletionKind, paths: []const []const u8, trash_dir: ?[]const u8) void {
+    submitAuthorizedDeletion(self, kind, paths, trash_dir, null);
+}
+
+pub fn submitAuthorizedDeletion(self: *App, kind: io_service.DeletionKind, paths: []const []const u8, trash_dir: ?[]const u8, expected: ?[]const @import("app_model.zig").SearchIncarnation) void {
     const link = &self.service;
     const handle = link.handle orelse return failNotice(self, kind, null);
     if (link.deletion_count == max_deletions) return self.setStatusNotice(tr("Too many deletions running"), true);
     var command: io_service.Command = .{
         .kind = .submit_job,
         .submit_tag = link.next_tag,
-        .payload = io_service.OwnedPayload.createDeletion(self.allocator, kind, paths, trash_dir) catch
+        .payload = io_service.OwnedPayload.createAuthorizedDeletion(self.allocator, kind, paths, trash_dir, expected) catch
             return failNotice(self, kind, null),
     };
     defer command.deinitPayload();
@@ -167,7 +171,12 @@ fn finishDeletion(self: *App, kind: io_service.DeletionKind, record: io_service.
             .empty_trash => tr("Trash emptied"),
         }, false),
         .cancelled => self.setStatusNotice(tr("Cancelled"), false),
-        else => failNotice(self, kind, record.error_code),
+        else => {
+            if (record.state == .failed and record.completed_items == 0 and record.error_code == @backingInt(io_coordinator.RejectionCode.stale_transfer_source))
+                self.setStatusNotice(tr("Search results changed. Select the items again and retry."), true)
+            else
+                failNotice(self, kind, record.error_code);
+        },
     }
     self.refresh();
 }
