@@ -159,6 +159,7 @@ pub const App = struct {
     clipboard: std.ArrayList(u8) = .empty,
     clipboard_revision: usize = 0,
     paste_requested: bool = false,
+    paste_owner: ?@import("app_paste.zig").Owner = null,
     preedit: std.ArrayList(u8) = .empty,
     layouts: view.Layouts = .{},
     rows: std.ArrayList(view.Row) = .empty,
