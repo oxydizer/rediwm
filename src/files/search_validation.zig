@@ -124,6 +124,25 @@ pub const Task = struct {
     }
 };
 
+/// Transfer an admitted, unsubmitted task into its terminal result.
+pub fn retirePending(task: Task, outcome: enum { cancelled, superseded }) Result {
+    return .{
+        .lease = task.lease,
+        .path = task.path orelse unreachable,
+        .parent_path = task.parent_path orelse unreachable,
+        .parent_revision = task.parent_revision,
+        .target_revision = task.target_revision,
+        .mutation_revision = task.mutation_revision,
+        .expected = task.expected,
+        .expected_parent = task.expected_parent,
+        .expected_is_directory = task.expected_is_directory,
+        .outcome = switch (outcome) {
+            .cancelled => .cancelled,
+            .superseded => .superseded,
+        },
+    };
+}
+
 pub const Result = struct {
     lease: sessions.SessionLease,
     path: [:0]u8,
