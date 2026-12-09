@@ -9,6 +9,9 @@ const Output = @import("../Output.zig");
 const Dock = @import("../Dock.zig");
 const Buffer = @import("../panel_buffer.zig").PanelBuffer;
 const ui = @import("ui");
+const glass = @import("../glass.zig");
+const popup_style = @import("../popup_style.zig");
+const material_scene = @import("../effects/material_scene.zig");
 const DesktopMode = @import("config").loader.DesktopMode;
 const gpa = @import("../main.zig").gpa;
 
@@ -24,6 +27,8 @@ pub const Menu = struct {
     pin_len: usize = 0,
     pinned: bool = false,
     node: ?*sn.Buffer = null,
+    glass_effect: ?*glass.Effect = null,
+    material: material_scene.Material = .{},
     box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     selected: ?usize = null,
     close_hover: ?usize = null,
@@ -277,6 +282,8 @@ pub const Menu = struct {
     pub fn close(self: *Menu) void {
         const was_sources = self.tray_menu == .sources and self.node != null;
         const bar = self.bar;
+        self.material.release();
+        glass.Effect.detach(self.glass_effect);
         if (self.node) |node| node.node.destroy();
         gpa.free(self.window_ids);
         self.picker_arena.deinit();
@@ -452,7 +459,13 @@ pub const Menu = struct {
         const palette = if (picker) ui.theme.shellPalette() else ui.theme.global;
         renderer.palette = palette;
         const width: f32 = @floatFromInt(self.box.width);
-        renderer.fillRect(0, 0, width, @floatFromInt(self.box.height), .{ .color = if (picker) palette.start_menu_bg else palette.window_bg, .radius = 12, .border_width = 1, .border_color = palette.border });
+        const surface: popup_style.Surface = if (material_scene.frosted(output.server)) |look|
+            .{ .material = true, .blur = look.blur }
+        else
+            .{ .projected = true, .alpha = 1 };
+        renderer.palette = ui.theme.global;
+        popup_style.background(&renderer, buf, width, @floatFromInt(self.box.height), 0, 0, false, surface);
+        renderer.palette = palette;
         if (self.tray_menu == .sources) self.paintSources(&renderer) else if (self.window_ids.len > 0) self.paintWindows(&renderer) else for (self.actions(), 0..) |action, i| {
             const y: f32 = @floatFromInt(self.rowY(i));
             const checked = switch (action) {
@@ -479,6 +492,14 @@ pub const Menu = struct {
         node.setFilterMode(.bilinear);
         node.node.setPosition(self.box.x, self.box.y);
         node.node.raiseToTop();
+        popup_style.configureGlass(&self.glass_effect, output.server.glass_engine, node, 1, surface);
+        const tokens = ui.theme.global;
+        self.material.sync(output, node, .{
+            .forced_frosted = true,
+            .final = self.box,
+            .radius = tokens.popup_radius,
+            .fill = tokens.popup_bg orelse tokens.window_bg,
+        });
     }
 
     /// One row per source: its indicator text in a small badge, its name and a

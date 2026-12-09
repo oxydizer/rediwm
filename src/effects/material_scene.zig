@@ -35,6 +35,11 @@ pub fn current(server: *const Server) ?popup_material.Look {
     return popup_material.resolve(server.config.compositor, available(server), laser_scene.Hub.motionAllowed(server));
 }
 
+pub fn frosted(server: *const Server) ?popup_material.Look {
+    if (!available(server)) return null;
+    return popup_material.look(.{ .enabled = true, .preset = .frosted, .intensity = 1, .animated = false }, false);
+}
+
 /// How the surface behind which a material draws is shown.
 pub const Surface = struct {
     /// Its settled box: corners shrink with it while it grows.
@@ -45,6 +50,7 @@ pub const Surface = struct {
     reveal: ?wlr.Box = null,
     /// The theme fill it replaces, straight RGB(A).
     fill: [4]f32,
+    forced_frosted: bool = false,
 };
 
 pub const Material = struct {
@@ -71,7 +77,7 @@ pub const Material = struct {
             server.laser.materials.append(gpa, self) catch {};
             self.listed = true;
         }
-        self.look = current(server);
+        self.look = if (surface.forced_frosted) frosted(server) else current(server);
         const look = self.look orelse return self.hide();
         const w: f32 = @floatFromInt(node.dst_width);
         const h: f32 = @floatFromInt(node.dst_height);
