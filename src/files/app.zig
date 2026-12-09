@@ -19,6 +19,7 @@ const reaper_mod = @import("reaper.zig");
 const folder_views_mod = @import("folder_views.zig");
 const search_scope_mod = @import("search_scope.zig");
 const search_engine_mod = @import("search_engine.zig");
+const search_obligations = @import("search_validation_obligations.zig");
 const app_search = @import("app_search.zig");
 const thumb_decode = @import("thumb_decode.zig");
 const volumes_mod = @import("volumes.zig");
@@ -209,6 +210,9 @@ pub const App = struct {
     mutation_reconcile_revision: u64 = 0,
     mutation_reconcile_generation: u64 = 0,
     mutation_reconcile_cursor: usize = 0,
+    /// Owned validation work survives worker completion until explicit
+    /// resolution, supersession, or cancellation (MOD-0041).
+    validation_obligations: search_obligations.Store = .{},
     recursive_search_active: bool = false,
     recursive_search_running: bool = false,
     recursive_search_dirty: bool = false,
