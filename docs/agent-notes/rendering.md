@@ -383,8 +383,9 @@ chrome, capture, or retained panel painting. General rules remain in
   `ui.input.projectionTarget` (the interaction surface's eligible target by
   value: id, visible clipped bounds, corner radius; never a widget pointer)
   to `Projector.focusWidget` on pointer events and every frame, null during
-  a press or drag; the projector ignores it while opening, closing or
-  tracing. Beams (corner rays, filaments, faint curtains) go on a node below
+  a press or drag; the projector ignores it while opening or closing (not
+  while the outline traces), independent of `projection_beams`. Beams
+  (corner rays, filaments, faint curtains) go on a node below
   the surface (`Projector.restack` after the material), the outline on one
   above. They move meshes only. Start is the first host; a popup with a
   widget tree needs only the same two calls.

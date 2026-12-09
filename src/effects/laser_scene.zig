@@ -164,6 +164,12 @@ pub const Projector = struct {
         self.outline_motion.retarget(now_ms, 1, if (Hub.motionAllowed(output.server)) 1000 else 0);
     }
 
+    /// Grown or revealed all the way and not closing; its outline may still
+    /// be tracing.
+    fn openAtRest(self: *const Projector, now_ms: i64) bool {
+        return self.motion.to == 1 and self.motion.settled(now_ms);
+    }
+
     pub fn settled(self: *const Projector, now_ms: i64) bool {
         return self.aperture == null or (self.motion.settled(now_ms) and self.focus.settled(now_ms));
     }
@@ -176,7 +182,7 @@ pub const Projector = struct {
         const output = self.output orelse return;
         if (self.aperture == null) return;
         const server = output.server;
-        const allowed = server.config.compositor.projection_widget_focus and self.opened_ms != null;
+        const allowed = server.config.compositor.projection_widget_focus and self.openAtRest(now_ms);
         const next: ?laser_focus.Target = if (!allowed) null else if (target) |t| .{
             .id = t.id,
             .rect = .{ .x = @as(f32, @floatFromInt(self.final.x)) + t.x, .y = @as(f32, @floatFromInt(self.final.y)) + t.y, .w = t.w, .h = t.h },
@@ -225,8 +231,9 @@ pub const Projector = struct {
             null;
         const pass = self.passAt(ap.edge, p, at_rest, now_ms);
         self.drawBeam(node, ap, rect, p, pass, reveal, self.outline_motion.time(now_ms));
-        // Opening, closing or tracing: no widget beams (none restart it).
-        if (self.opened_ms == null) self.focus.clear();
+        // Opening or closing: no widget beams (none restart it). The outline
+        // may still be tracing: hover answers as soon as the surface is open.
+        if (!self.openAtRest(now_ms)) self.focus.clear();
         self.drawFocus(node, ap, now_ms);
         return !at_rest or (self.motion.to == 1 and !self.outline_motion.settled(now_ms)) or !self.focus.settled(now_ms);
     }
@@ -327,9 +334,9 @@ pub const Projector = struct {
             .intensity = std.math.clamp(server.config.compositor.projection_beam_intensity, 0.08, 1),
             .drift = server.laser.drift,
         };
-        // Laser beams off: the outline stays, as the surface's rim and scan do.
-        const beams = if (server.config.compositor.projection_beams) laser_focus.beam(ap, look) else null;
-        if (beams) |g| {
+        // Independent of `projection_beams`, which governs the emitter's own
+        // beam: widget projection has its own switch.
+        if (laser_focus.beam(ap, look)) |g| {
             const mesh = self.focus_beam orelse created: {
                 const created = mesh_scene.create(parent) orelse return;
                 self.focus_beam = created;
