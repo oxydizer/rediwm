@@ -579,6 +579,11 @@ pub const App = struct {
     /// changed selection; the frame repaints only those. Lays out first, so a
     /// new grid size is in it.
     pub fn frameDamage(self: *App) Region {
+        // Before the copy below, and after the caret overwrites `animating`.
+        const menu_live = menus.step(self);
+        defer if (menu_live) {
+            self.animating = true;
+        };
         self.layout();
         hints.check(self);
         var region = self.damage;

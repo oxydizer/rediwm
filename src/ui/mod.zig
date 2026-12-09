@@ -51,6 +51,7 @@ pub const context_menu = @import("context_menu.zig");
 pub const font_fallback = @import("font_fallback.zig");
 pub const fold = @import("fold.zig");
 pub const hover_glide = @import("hover_glide.zig");
+pub const menu_glide = @import("menu_glide.zig");
 pub const key_repeat = @import("key_repeat.zig");
 pub const relief = @import("relief.zig");
 pub const sdf = @import("sdf.zig");

@@ -24,10 +24,14 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   `wrap` for names and `blurRects` for a client's blur region. The host owns the
   delay and the placement. There is no widget-tree kind: nothing puts one in a
   tree.
-* **Menus** over Cairo use `context_menu.zig` (Files, the desktop and the
-  tray): a label that would overrun its row is cut with an ellipsis. A menu
-  that pages (the tray) lays each page out once as a `Page` and takes its
-  height, row boxes and hit test from it; don't walk the rows again.
+* **Menus** over Cairo use `context_menu.zig` (Files, the desktop, the editor,
+  RediTerm and the tray): a label that would overrun its row is cut with an
+  ellipsis. A menu that pages (the tray) lays each page out once as a `Page`
+  and takes its height, row boxes and hit test from it; don't walk the rows
+  again. The highlight glides on `start_glide` / `start_glide_fade`
+  (`menu_glide.zig`) and is drawn once under the rows. `row` still paints it
+  when `selected`, for a caller that has not moved. A disabled row fades the
+  highlight out; closing the menu resets it.
 * **The scrollbar** (`widgets/scrollbar.zig`, Files' look): a thumb (track-less
   unless painted track tokens or `scrollbar_track_relief` enable one; flat at `scrollbar_glow = 0`)
   centred in a `gutter(scrollbar_width)` strip, thin at rest, widening and
@@ -93,7 +97,8 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   Changed options, disabled choices, owner/id, or backend selection invalidate
   the saved menu; restoration never replaces the new backend value. Settings
   does this beside its slider and switch capture, so a live Services update
-  cannot discard an in-progress Notify choice.
+  cannot discard an in-progress Notify choice. Restoring snaps the highlight
+  to full opacity, so the rebuild does not replay its fade. Closing resets it.
 * **The battery badge** (`widgets/battery.zig`: frame, glyph, percentage,
   charging bolt) is the taskbar's artwork. `sample` is the pixel math (per
   device pixel, badge-local units); the taskbar's per-pixel raster calls it and

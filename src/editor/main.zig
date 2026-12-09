@@ -242,6 +242,7 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
                 timeout = if (timeout < 0) ms else @min(timeout, ms);
             }
             if (window.app.barTimeout(poll_now)) |wait| timeout = if (timeout < 0) @intCast(wait) else @min(timeout, @as(c_int, @intCast(wait)));
+            if (window.app.menusAnimating(poll_now)) timeout = if (timeout < 0) 16 else @min(timeout, 16);
             timeout = window.app.caret.timeout(poll_now, window.clipboard.timeout(timeout));
         }
         if (windows.items[0].app.draftTimeout(poll_now)) |wait| {

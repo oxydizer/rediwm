@@ -544,9 +544,9 @@ pub fn paintOverlays(widget: *const Widget, r: *Renderer) void {
         const row_h = select.rowHeight();
         const visible = select.visibleCount(widget);
         const end = @min(menu.labels.len, menu.first_visible + visible);
+        if (select.highlightRect(widget)) |hl| r.fillRect(hl.x, hl.y, hl.w, hl.h, .{ .color = .{ palette.accent[0], palette.accent[1], palette.accent[2], 0.18 * hl.alpha }, .radius = @max(0, palette.radius - 3) });
         for (menu.first_visible..end) |i| {
             const y = b.y + select.padding + @as(f32, @floatFromInt(i - menu.first_visible)) * row_h;
-            if (i == menu.highlighted) r.fillRect(b.x + 4, y, b.w - 8, row_h, .{ .color = .{ palette.accent[0], palette.accent[1], palette.accent[2], 0.18 }, .radius = @max(0, palette.radius - 3) });
             const disabled = std.mem.indexOfScalar(usize, menu.disabled_options, i) != null;
             const icon_width: f32 = if (i < menu.icons.len) 24 else 0;
             if (icon_width > 0) r.drawIcon(b.x + 12, y + (row_h - 16) / 2, 16, 16, .{ .id = menu.icons[i], .color = if (disabled) palette.faint else palette.dim });

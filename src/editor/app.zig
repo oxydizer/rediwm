@@ -108,9 +108,11 @@ pub const App = struct {
     menu_open: bool = false,
     menu_selected: ?usize = null,
     menu_anchor: f64 = 0,
+    menu_glide: @import("ui").menu_glide.Glide = .{},
     /// The Open Recent submenu is showing; `sub_selected` is its highlighted row.
     sub_open: bool = false,
     sub_selected: ?usize = null,
+    sub_glide: @import("ui").menu_glide.Glide = .{},
     /// Paths for that submenu, newest first, reread each time the menu opens.
     recent: std.ArrayList([:0]u8) = .empty,
     environ: std.process.Environ = .empty,
@@ -308,6 +310,8 @@ pub const App = struct {
     pub const topInset = app_view.topInset;
     pub const editorLayout = app_search.editorLayout;
     pub const openMenuAt = app_paint.openMenuAt;
+    pub const stepMenus = app_paint.stepMenus;
+    pub const menusAnimating = app_paint.menusAnimating;
     pub const viewHeight = app_view.viewHeight;
     pub const cancelDrag = app_view.cancelDrag;
     pub const cursorName = app_view.cursorName;
