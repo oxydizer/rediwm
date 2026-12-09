@@ -98,6 +98,7 @@ pub const App = struct {
     /// Keyboard link hints (Ctrl+Shift+O, `hints.zig`).
     hints: hints.State = .{},
     find_query: Editor = .{},
+    find_dragging: bool = false,
     find_span: ?search.Span = null,
     find_index: u32 = 0,
     find_total: u32 = 0,
