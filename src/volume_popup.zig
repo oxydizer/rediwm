@@ -672,23 +672,41 @@ fn resetRoleInput(dispatcher: *ui.input.Dispatcher, root: *Widget, widget: *Widg
 }
 
 test "media role replacement discards selector focus and open state" {
-    var selector: Widget = .{ .kind = .{ .select = .{
-        .labels = &.{"First", "Second"},
-        .selected = 0,
-        .open = true,
-    } } };
-    var root: Widget = .{ .kind = .container };
+    var children = [_]Widget{
+        .{ .kind = .{ .select = .{
+            .labels = &.{"First", "Second"},
+            .selected = 0,
+        } } },
+        .{ .kind = .{ .select = .{
+            .labels = &.{"Other"},
+            .selected = 0,
+        } } },
+    };
+    var root: Widget = .{ .kind = .container, .children = &children };
+    root.linkParents();
+    const selector = &children[0];
+    const other = &children[1];
     var dispatcher: ui.input.Dispatcher = .{};
-    dispatcher.bindTree(&root);
-    dispatcher.focused = &selector;
-    dispatcher.hovered = &selector;
-    resetRoleInput(&dispatcher, &root, &selector);
+    dispatcher.focus(&root, selector);
+    dispatcher.setHovered(selector);
+    selector.kind.select.open = true;
+    resetRoleInput(&dispatcher, &root, selector);
     try std.testing.expect(dispatcher.focused == null);
     try std.testing.expect(dispatcher.hovered == null);
     try std.testing.expect(!selector.kind.select.open);
+    try std.testing.expect(selector.parent == &root);
+
     selector.kind = .container;
-    resetRoleInput(&dispatcher, &root, &selector);
-    try std.testing.expect(dispatcher.focused == null);
+    dispatcher.focus(&root, other);
+    resetRoleInput(&dispatcher, &root, selector);
+    try std.testing.expect(dispatcher.focused == other);
+    selector.kind = .{ .select = .{
+        .labels = &.{"First", "Second"},
+        .selected = 0,
+    } };
+    try std.testing.expect(!selector.kind.select.open);
+    try std.testing.expect(selector.parent == &root);
+    try std.testing.expect(dispatcher.focused == other);
 }
 
 const output_id = 0;
