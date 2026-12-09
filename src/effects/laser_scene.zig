@@ -89,7 +89,10 @@ pub const Projector = struct {
     kind: Kind = .popup,
     aperture: ?laser.Aperture = null,
     motion: laser.Motion = .{},
+    outline_motion: laser.Motion = .{},
     beam: ?*sn.Buffer = null,
+    /// Overlaid smoke does not alter popup input or ray placement.
+    haze_node: ?*sn.Buffer = null,
     /// The settled box last presented, and what is on screen now.
     final: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     shown: [4]i32 = .{ 0, 0, 0, 0 },
@@ -97,12 +100,9 @@ pub const Projector = struct {
     active: bool = true,
     /// How it appears, fixed when it starts opening.
     opening: @import("config").types.ProjectionOpening = .grow,
-    /// When it last finished opening; passes are timed from here.
+    /// When it last finished opening and tracing its outline; passes are
+    /// timed from here (`laser_motion.restingSince`).
     opened_ms: ?i64 = null,
-    /// The pointer focus fan's eased strength and when it last moved.
-    focus: f32 = 0,
-    focus_ms: ?i64 = null,
-    focus_at: laser.Point = .{ 0, 0 },
     /// The node shows part of its buffer (a scan-in reveal in progress).
     cropped: bool = false,
     drawn: ?Drawn = null,
@@ -119,6 +119,12 @@ pub const Projector = struct {
         server.laser.live.append(gpa, self) catch return false;
         self.* = .{ .output = output, .kind = kind, .aperture = laser.aperture(rectOf(trigger), edgeFor(server)), .opening = server.config.compositor.projection_opening };
         self.motion.retarget(now_ms, 1, laser.duration(server.config.compositor.projection_duration_ms));
+        const spawn_ms = laser.duration(server.config.compositor.projection_duration_ms);
+        self.outline_motion.retarget(
+            now_ms + @as(i64, spawn_ms) + 400,
+            1,
+            if (Hub.motionAllowed(server)) 1000 else 0,
+        );
         server.laser.wake(server, now_ms);
         return true;
     }
@@ -139,12 +145,14 @@ pub const Projector = struct {
         const output = self.output orelse return;
         self.opened_ms = null;
         self.motion.retarget(now_ms, 0, laser.duration(output.server.config.compositor.projection_duration_ms));
+        self.outline_motion.retarget(now_ms, 0, laser.duration(output.server.config.compositor.projection_duration_ms));
     }
 
     pub fn reopen(self: *Projector, now_ms: i64) void {
         const output = self.output orelse return;
         self.opened_ms = null;
         self.motion.retarget(now_ms, 1, laser.duration(output.server.config.compositor.projection_duration_ms));
+        self.outline_motion.retarget(now_ms, 1, if (Hub.motionAllowed(output.server)) 1000 else 0);
     }
 
     pub fn settled(self: *const Projector, now_ms: i64) bool {
@@ -176,39 +184,14 @@ pub const Projector = struct {
         if (node.opacity != opacity) node.setOpacity(opacity);
         node.node.setEnabled(p > 0);
         const at_rest = self.motion.settled(now_ms);
-        if (at_rest and self.motion.to == 1) {
-            if (self.opened_ms == null) self.opened_ms = now_ms;
-        } else self.opened_ms = null;
-        var pass = self.passAt(ap.edge, p, at_rest, now_ms);
-        const easing = self.focusAt(at_rest, now_ms);
-        if (self.focus > 0) {
-            pass.focus = easing;
-            pass.focus_strength = self.focus;
-        }
-        self.drawBeam(node, ap, rect, p, pass, reveal);
-        return !at_rest;
-    }
-
-    /// Ease the pointer focus towards whether the pointer rests on the
-    /// settled surface (150 ms either way); the point it converges on, in
-    /// layout coordinates. The hub's drift tick keeps it moving.
-    fn focusAt(self: *Projector, at_rest: bool, now_ms: i64) laser.Point {
-        const output = self.output orelse return .{ 0, 0 };
-        const server = output.server;
-        const x: f32 = @floatCast(server.input.cursor.x);
-        const y: f32 = @floatCast(server.input.cursor.y);
-        const f = self.final;
-        const inside = at_rest and self.motion.to == 1 and Hub.motionAllowed(server) and
-            x >= @as(f32, @floatFromInt(f.x)) and y >= @as(f32, @floatFromInt(f.y)) and
-            x < @as(f32, @floatFromInt(f.x + f.width)) and y < @as(f32, @floatFromInt(f.y + f.height));
-        const last = self.focus_ms orelse now_ms;
-        const step = @as(f32, @floatFromInt(std.math.clamp(now_ms - last, 0, 150))) / 150;
-        self.focus = if (inside) @min(1, self.focus + step) else @max(0, self.focus - step);
-        self.focus_ms = if (inside or self.focus > 0) now_ms else null;
-        // Before the first step there is nothing to show yet.
-        if (inside and self.focus == 0) self.focus = 0.001;
-        if (inside) self.focus_at = .{ x, y };
-        return self.focus_at;
+        // Kept once set: a jump to a future outline start reads as now.
+        self.opened_ms = if (laser_motion.restingSince(self.motion, self.outline_motion, now_ms)) |since|
+            self.opened_ms orelse since
+        else
+            null;
+        const pass = self.passAt(ap.edge, p, at_rest, now_ms);
+        self.drawBeam(node, ap, rect, p, pass, reveal, self.outline_motion.time(now_ms));
+        return !at_rest or (self.motion.to == 1 and !self.outline_motion.settled(now_ms));
     }
 
     /// What moves on the beam now: the reveal's bright edge while a scan-in
@@ -244,7 +227,7 @@ pub const Projector = struct {
         self.cropped = true;
     }
 
-    fn drawBeam(self: *Projector, node: *sn.Buffer, ap: laser.Aperture, rect: laser.Rect, p: f32, pass: laser.Pass, reveal: bool) void {
+    fn drawBeam(self: *Projector, node: *sn.Buffer, ap: laser.Aperture, rect: laser.Rect, p: f32, pass: laser.Pass, reveal: bool, outline_progress: f32) void {
         const output = self.output orelse return;
         const server = output.server;
         if (!server.ribbons_ready or p <= 0) return self.hideBeam();
@@ -256,6 +239,8 @@ pub const Projector = struct {
         else
             1;
         const look: laser.Look = .{
+            .outline_progress = outline_progress,
+            .beams = config.projection_beams,
             .radius = cornerRadius(self.kind) * std.math.clamp(shrink, 0, 1),
             .color = beamColor(self.active),
             .intensity = std.math.clamp(config.projection_beam_intensity, 0.08, 1),
@@ -266,6 +251,7 @@ pub const Projector = struct {
         };
         if (self.drawn) |drawn| if (std.meta.eql(drawn.aperture, ap) and drawn.rect.eql(rect) and drawn.progress == p and std.meta.eql(drawn.look, look)) {
             if (self.beam) |beam| beam.node.placeBelow(&node.node);
+            if (self.haze_node) |haze_node| haze_node.node.placeAbove(&node.node);
             return;
         };
         const g = laser.beam(ap, rect, look, p) orelse return self.hideBeam();
@@ -280,11 +266,21 @@ pub const Projector = struct {
         // beam that started below it would stay in a kept blur.
         beam.node.placeBelow(&node.node);
         mesh_scene.present(beam, &g);
+        if (laser.haze(ap, rect, look, p)) |smoke| {
+            const haze_node = self.haze_node orelse created: {
+                const created = mesh_scene.create(parent) orelse return;
+                self.haze_node = created;
+                break :created created;
+            };
+            haze_node.node.placeAbove(&node.node);
+            mesh_scene.present(haze_node, &smoke);
+        } else if (self.haze_node) |haze_node| haze_node.node.setEnabled(false);
         self.drawn = .{ .aperture = ap, .rect = rect, .progress = p, .look = look };
     }
 
     fn hideBeam(self: *Projector) void {
         if (self.beam) |beam| beam.node.setEnabled(false);
+        if (self.haze_node) |haze_node| haze_node.node.setEnabled(false);
         self.drawn = null;
     }
 
@@ -312,6 +308,7 @@ pub const Projector = struct {
     /// Drop the beam and stop projecting; the surface is the caller's.
     pub fn release(self: *Projector) void {
         if (self.beam) |beam| beam.node.destroy();
+        if (self.haze_node) |haze_node| haze_node.node.destroy();
         if (self.output) |output| output.server.laser.forget(self);
         self.* = .{};
     }
@@ -470,6 +467,8 @@ pub fn releaseAll(server: *Server) void {
     for (hub.live.items) |projector| {
         if (projector.beam) |beam| beam.node.destroy();
         projector.beam = null;
+        if (projector.haze_node) |haze_node| haze_node.node.destroy();
+        projector.haze_node = null;
         projector.drawn = null;
     }
 }
@@ -489,6 +488,8 @@ pub fn outputGone(output: *Output) void {
     for (hub.live.items) |projector| if (projector.output == output) {
         if (projector.beam) |beam| beam.node.destroy();
         projector.beam = null;
+        if (projector.haze_node) |haze_node| haze_node.node.destroy();
+        projector.haze_node = null;
         projector.drawn = null;
     };
 }

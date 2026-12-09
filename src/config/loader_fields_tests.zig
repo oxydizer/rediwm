@@ -415,3 +415,13 @@ test "laser projection settings default on and keep to their ranges" {
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_motion_period", "30"));
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_motion", "\"sometimes\""));
 }
+
+test "projection beams default on and can be disabled independently" {
+    var config: CompositorConfig = .{};
+    try std.testing.expect(config.projection_beams);
+    try applyCompositorKey(&config, std.testing.allocator, "projection_beams", "false");
+    try std.testing.expect(!config.projection_beams);
+    try std.testing.expect(config.popup_projection and config.start_projection);
+    try applyCompositorKey(&config, std.testing.allocator, "projection_beams", "true");
+    try std.testing.expect(config.projection_beams);
+}

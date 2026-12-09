@@ -180,6 +180,7 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .start_projection = .boolean,
     .preview_size = .enumeration,
     .projection_surface_opacity = .{ .float = .{ .min = 0.55, .max = 0.92 } },
+    .projection_beams = .boolean,
     .projection_beam_intensity = .{ .float = .{ .min = 0.08, .max = 1 } },
     .projection_haze = .{ .float = .{ .min = 0, .max = 1 } },
     .projection_drift_speed = .{ .float = .{ .min = 0.2, .max = 2 } },

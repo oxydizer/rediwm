@@ -295,6 +295,7 @@ pub const CompositorConfig = struct {
     preview_size: types.PreviewSize = .balanced,
     /// Background opacity of a projected surface; its text stays opaque.
     projection_surface_opacity: f32 = 0.82,
+    projection_beams: bool = true,
     projection_beam_intensity: f32 = 1.0,
     projection_haze: f32 = 1.0,
     projection_drift_speed: f32 = 0.75,

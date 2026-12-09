@@ -54,6 +54,41 @@ void projection_beam() {
     float sheen_on = step(2., fade.x);
     float p = clamp(fade.x - 2. * sheen_on, 0., 1.);
     float drift = fade.y;
+    // Outline-tracing rays: independent of surface smoke.
+    if (ribbon.y >= 9.5) {
+        float d = abs(ribbon.x);
+        float core = exp(-24. * d * d);
+        float glow = .25 * exp(-5. * d * d);
+        float opacity = clamp(color.a * (core + glow), 0., .85);
+        opacity *= clamp(ribbon.y - 10., 0., 1.);
+        opacity *= smoothstep(0., .2, p);
+        opacity *= 1. - smoothstep(.8, 1., d);
+        vec3 rgb = mix(color.rgb, bcolor.rgb, core * .65);
+        pass_color = vec4(rgb * opacity, opacity);
+        return;
+    }
+    if (ribbon.y >= 7.5) {
+        vec2 uv = vec2(ribbon.x, ribbon.y - 8.);
+        vec2 swirl = 2.5 * vec2(cos(drift), sin(drift));
+        vec2 field = uv * vec2(4.5, 3.5);
+        vec2 warp = vec2(
+            beam_fbm(field * .65 + swirl),
+            beam_fbm(field * .65 - swirl + vec2(5.2, 1.3))
+        );
+        float smoke = beam_fbm(field + 2.2 * warp + swirl);
+        float density = smoothstep(.22, .65, smoke);
+        float wisps = smoothstep(.18, .7,
+            beam_fbm(field * 1.7 - swirl * .6 + warp));
+        // Smoke floats over the popup, without washing out text or icons.
+        float opacity = bcolor.a * (.025 + .12 * density * wisps);
+        // Projection haze must not depend on the laser outline finishing.
+        // Use the opening fraction directly, independent of the optional
+        // sheen encoding and other beam-only phases.
+        float opening = fade.x >= 2. ? fade.x - 2. : fade.x;
+        opacity *= smoothstep(0., .2, clamp(opening, 0., 1.));
+        pass_color = vec4(color.rgb * opacity, opacity);
+        return;
+    }
     float a;
     float hot;
     float strength = max(motion.w, 0.);
@@ -99,7 +134,7 @@ void projection_beam() {
         } else {
             hot = clamp(rays + .8 * aperture + glint, 0., 1.);
             // Under a pass the cone dims, so the pass reads as the light.
-            a = (1. - .55 * strength) * (color.a * (.055 * falloff + .55 * rays + fine + .45 * aperture + .55 * glint + sheen) + .22 * haze) * coverage;
+            a = (1. - .55 * strength) * (color.a * (.055 * falloff + .55 * rays + fine + .45 * aperture + .55 * glint + sheen) + .22 * haze) * (1. - collapse) * coverage;
         }
     } else {
         float s = ribbon.x, t = clamp(ribbon.y - 2., 0., 1.);

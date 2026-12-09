@@ -60,8 +60,9 @@ pub fn build(out: *Section) Widget {
     for (out.projection_children[5..11], [_][]const u8{ "projection_surface_opacity", "projection_beam_intensity", "projection_haze", "projection_drift_speed", "projection_duration_ms", "projection_blur" }) |*group, name| {
         group.children[1].name = name;
     }
+    out.projection_children[16] = toggleRow(&out.projection_beams_children, i18n.tr("Laser beams"), "projection_beams", config.projection_beams, out, &Toggle("projection_beams", "projection_beams_children").changed);
     // Motion right after the switches, then the look.
-    const order = [_]usize{ 0, 1, 2, 3, 4, 12, 13, 14, 15, 5, 6, 7, 8, 9, 10, 11 };
+    const order = [_]usize{ 0, 1, 2, 3, 4, 16, 12, 13, 14, 15, 5, 6, 7, 8, 9, 10, 11 };
     for (order, 0..) |from, i| out.projection_ordered[i] = out.projection_children[from];
     return .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.projection_ordered };
 }

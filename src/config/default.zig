@@ -222,6 +222,7 @@ pub const source =
     \\start_projection      = true  # the start menu grows out of the start button the same way
     \\preview_size          = "balanced" # compact, balanced, detailed or quarter_max
     \\projection_surface_opacity = 0.82 # 0.55-0.92, background of a projected surface; text stays opaque
+    \\projection_beams      = true  # emitter rays; surface scan and outline remain when false
     \\projection_beam_intensity  = 1.0  # 0.08-1.0
     \\projection_haze       = 1.0   # 0.0-1.0, smoke in the beam
     \\projection_drift_speed = 0.75 # 0.2-2.0, how fast the smoke drifts

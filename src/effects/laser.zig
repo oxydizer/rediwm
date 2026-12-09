@@ -174,6 +174,12 @@ pub const Motion = struct {
         return self.time(now_ms) == self.to;
     }
 
+    /// When it reaches its target (its start, for a jump).
+    pub fn endMs(self: Motion) i64 {
+        const span: f32 = @abs(self.to - self.from) * @as(f32, @floatFromInt(self.duration_ms));
+        return self.start_ms + @as(i64, @intFromFloat(@ceil(span)));
+    }
+
     /// Head for `target` (0 closed, 1 open) from where it is now. A zero
     /// duration (reduced motion, animations off) jumps there.
     pub fn retarget(self: *Motion, now_ms: i64, target: f32, duration_ms: u32) void {
@@ -189,6 +195,10 @@ pub fn duration(configured_ms: u32) u32 {
 }
 
 pub const Look = struct {
+    /// Independent outline-tracing progress.
+    outline_progress: f32 = 1,
+    /// Emitter geometry only; surface rim and scan remain independent.
+    beams: bool = true,
     /// Straight RGB of the beam.
     color: [3]f32,
     intensity: f32 = 1,
@@ -215,11 +225,6 @@ pub const Pass = struct {
     trace: ?f32 = null,
     /// How strongly it shows, 0 to 1; the rest of the beam dims under it.
     strength: f32 = 0,
-    /// Where the pointer rests on the surface: a fan converges on it, so the
-    /// beam meets the hovered control's glow. Null: no pointer.
-    focus: ?Point = null,
-    /// How strongly the focus fan shows, 0 to 1 (eased in and out).
-    focus_strength: f32 = 0,
 };
 
 /// The lighter core colour the rays and rim mix towards.
@@ -255,26 +260,6 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
     // square corner outside the surface.
     const radius = std.math.clamp(look.radius, 0, @min(rect.w, rect.h) / 2);
     const inward = [4]Point{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
-    const tip_inset = radius * (1 - std.math.sqrt1_2);
-    var tips: [4]Point = undefined;
-    for (corners, 0..) |corner, i| tips[i] = .{ corner[0] + inward[i][0] * tip_inset, corner[1] + inward[i][1] * tip_inset };
-    // Each corner is fed by the aperture end on its side of the beam's axis.
-    var feed: [4]Point = undefined;
-    for (corners, 0..) |corner, i| feed[i] = if (nearA(ap, corner)) ap.a else ap.b;
-    const axis = edgeDirection(ap);
-    const center: Point = .{ rect.x + rect.w / 2, rect.y + rect.h / 2 };
-    for (0..4) |side| {
-        const i = side;
-        const j = (side + 1) % 4;
-        // A side fed by one aperture end that lies within the surface's span
-        // is a sliver behind the surface on the front curtain's edge: skip it.
-        const across = @abs(dot(corners[j], axis) - dot(corners[i], axis)) < 0.5;
-        if (across and std.meta.eql(feed[i], feed[j])) {
-            const along = dot(feed[i], axis) - dot(corners[i], axis);
-            if (along * (dot(center, axis) - dot(corners[i], axis)) >= 0) continue;
-        }
-        strip(m, ap, feed[i], tips[i], feed[j], tips[j], curtain_rows, 0);
-    }
     // Passes: a fan from the aperture to the scan line (w 4 + v) and one to
     // the trace dot (w 6 + v), between the curtains and the rim.
     m.motion = .{ -1, -1, -1, 0 };
@@ -282,33 +267,83 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
     if (strength > 0) {
         m.motion[3] = strength;
         if (look.pass.scan) |depth| {
-            const line = scanLine(rect, radius, ap.edge, std.math.clamp(depth, 0, 1));
-            const from_left = if (nearA(ap, line[0])) ap.a else ap.b;
-            const from_right = if (nearA(ap, line[1])) ap.a else ap.b;
-            strip(m, ap, from_left, line[0], from_right, line[1], fan_rows, 4);
             const crossing = scanCrossings(rect, radius, ap.edge, std.math.clamp(depth, 0, 1));
             m.motion[0] = crossing[0];
             m.motion[1] = crossing[1];
+            if (look.beams and look.outline_progress >= 1) {
+                const line = scanLine(rect, radius, ap.edge, std.math.clamp(depth, 0, 1));
+                strip(m, ap, ap.a, line[0], ap.b, line[1], curtain_rows, 4);
+            }
         }
         if (look.pass.trace) |at| {
-            const dot_at = perimeterPoint(corners, inward, radius, at);
-            strip(m, ap, ap.a, dot_at, ap.b, dot_at, fan_rows, 6);
+            // Aperture to the dot on the perimeter: its own fan, not one of
+            // the opening's outline rays.
+            if (look.beams and look.outline_progress >= 1) {
+                const dot_at = perimeterPoint(corners, inward, radius, at);
+                strip(m, ap, ap.a, dot_at, ap.b, dot_at, fan_rows, 6);
+            }
             m.motion[2] = at - @floor(at);
         }
     }
-    // Pointer focus: a trace-style fan (no rim dot) converging on the
-    // pointer; it shares the fans' strength, so it dims the cone as a pass does.
-    const focus_strength = std.math.clamp(look.pass.focus_strength, 0, 1);
-    if (look.pass.focus) |at| if (focus_strength > 0) {
-        m.motion[3] = @max(m.motion[3], 0.8 * focus_strength);
-        strip(m, ap, ap.a, at, ap.b, at, fan_rows, 6);
-    };
+    // The original curtain fades while its independent filaments travel
+    // along the rounded far edge toward their nearest corner.
+    if (look.beams and look.outline_progress < 0.35) {
+        const t = std.math.clamp(look.outline_progress / 0.35, 0, 1);
+        const collapse = t * t * (3 - 2 * t);
+        m.collapse = collapse;
+        var feeds: [4]Point = undefined;
+        var tips: [4]Point = undefined;
+        const tip_inset = radius * (1 - std.math.sqrt1_2);
+        const axis = edgeDirection(ap);
+        const center: Point = .{ rect.x + rect.w / 2, rect.y + rect.h / 2 };
+        for (corners, 0..) |corner, i| {
+            feeds[i] = if (nearA(ap, corner)) ap.a else ap.b;
+            tips[i] = .{
+                corner[0] + inward[i][0] * tip_inset,
+                corner[1] + inward[i][1] * tip_inset,
+            };
+        }
+        for (0..4) |i| {
+            const j = (i + 1) % 4;
+            const across = @abs(dot(corners[j], axis) - dot(corners[i], axis)) < 0.5;
+            if (across and std.meta.eql(feeds[i], feeds[j])) {
+                const along = dot(feeds[i], axis) - dot(corners[i], axis);
+                if (along * (dot(center, axis) - dot(corners[i], axis)) >= 0) continue;
+            }
+            strip(m, ap, feeds[i], tips[i], feeds[j], tips[j], curtain_rows, 0);
+        }
+
+        // Separate geometry per filament: no shader-space squeezing.
+        // Fade the extras out as they join the two persistent corner rays.
+        const emerge = std.math.clamp(collapse * 5, 0, 1);
+        const merge = 1 - std.math.clamp((collapse - 0.8) / 0.2, 0, 1);
+        const opacity = 0.7 * emerge * merge;
+        if (opacity > 0) {
+            for (0..filament_count) |i| {
+                const u = @as(f32, @floatFromInt(i + 1)) /
+                    @as(f32, @floatFromInt(filament_count + 1));
+                const target = perimeterPoint(corners, inward, radius, filamentRimPosition(ap.edge, u, collapse));
+                outlineRay(m, ap, if (u < 0.5) ap.a else ap.b, target, opacity);
+            }
+        }
+    }
+    // Two independent rays retract along the rounded outline.
+    if (look.beams and look.outline_progress < 1) {
+        const retract = std.math.clamp((look.outline_progress - 0.35) / 0.65, 0, 1);
+        const traces = outlineTracePositions(ap.edge, retract);
+        const t = std.math.clamp((look.outline_progress - 0.85) / 0.15, 0, 1);
+        const opacity = 1 - t * t * (3 - 2 * t);
+        outlineRay(m, ap, ap.a, perimeterPoint(corners, inward, radius, traces[0]), opacity);
+        outlineRay(m, ap, ap.b, perimeterPoint(corners, inward, radius, traces[1]), opacity);
+    }
     // The rim: a band just outside the surface that follows its rounded
     // corners (`rim_arc_steps` per arc, the arc's middle at s = corner / 4),
     // closing on its start.
     const start = rimPoint(corners, inward, radius, 0, 0);
-    push(m, ap, m.vertices[m.count - 1][0..2].*, m.vertices[m.count - 1][2..4].*);
-    push(m, ap, start.inner, .{ start.s, 2 });
+    if (m.count > 0) {
+        push(m, ap, m.vertices[m.count - 1][0..2].*, m.vertices[m.count - 1][2..4].*);
+        push(m, ap, start.inner, .{ start.s, 2 });
+    }
     for (0..4 * (rim_arc_steps + 1) + 1) |n| {
         const t = @as(f32, @floatFromInt(n % (rim_arc_steps + 1))) / rim_arc_steps;
         const point = rimPoint(corners, inward, radius, n / (rim_arc_steps + 1), t);
@@ -321,6 +356,123 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
 
 /// Rows of a pass fan.
 pub const fan_rows = 3;
+
+/// Filaments that converge on the far corners while the outline collapses.
+pub const filament_count = 8;
+
+/// The most vertices `beam` can emit: every part at once, each joined to
+/// the one before by two degenerate vertices. `push` asserts the mesh never
+/// overflows, so the budget must hold with room to spare.
+pub const max_beam_vertices = blk: {
+    const join = 2;
+    const curtains = 4 * (2 * (curtain_rows + 1) + join);
+    const filaments = filament_count * (4 + join);
+    const outline_rays = 2 * (4 + join);
+    const scan_fan = 2 * (curtain_rows + 1) + join;
+    const trace_fan = 2 * (fan_rows + 1) + join;
+    const rim = join + 2 * (4 * (rim_arc_steps + 1) + 1);
+    break :blk curtains + filaments + outline_rays + scan_fan + trace_fan + rim;
+};
+
+comptime {
+    std.debug.assert(max_beam_vertices <= @typeInfo(@FieldType(ribbon.Mesh, "vertices")).array.len);
+}
+
+/// The far edge in perimeter coordinates, ordered from aperture a to b.
+/// Values over one preserve the short path across the top edge.
+pub fn farEdgePositions(edge: Edge) [2]f32 {
+    return switch (edge) {
+        .bottom => .{ 1, 1.25 },
+        .top => .{ 0.75, 0.5 },
+        .left => .{ 0.25, 0.5 },
+        .right => .{ 1, 0.75 },
+    };
+}
+
+/// An individual filament tip moves along the far rim to its nearest corner.
+pub fn filamentRimPosition(edge: Edge, u: f32, collapse: f32) f32 {
+    const far = farEdgePositions(edge);
+    const along = std.math.clamp(u, 0, 1);
+    const from = std.math.lerp(far[0], far[1], along);
+    const corner = if (along < 0.5) far[0] else far[1];
+    return std.math.lerp(from, corner, std.math.clamp(collapse, 0, 1));
+}
+
+/// Perimeter positions ordered by aperture endpoint.
+pub fn outlineTracePositions(edge: Edge, progress: f32) [2]f32 {
+    const p = std.math.clamp(progress, 0, 1);
+    return switch (edge) {
+        .bottom => .{ 1 - 0.25 * p, 0.25 + 0.25 * p },
+        .top => .{ 0.75 + 0.25 * p, 0.5 - 0.25 * p },
+        .left => .{ 0.25 - 0.25 * p, 0.5 + 0.25 * p },
+        .right => .{ 0.25 * p, 0.75 - 0.25 * p },
+    };
+}
+
+/// Constant-width ray with independent shader coordinates.
+fn outlineRay(m: *ribbon.Mesh, ap: Aperture, origin: Point, target: Point, opacity: f32) void {
+    const dx = target[0] - origin[0];
+    const dy = target[1] - origin[1];
+    const len = std.math.hypot(dx, dy);
+    if (len < 0.001) return;
+    const width: f32 = 3;
+    const nx = -dy / len * width;
+    const ny = dx / len * width;
+    const first: Point = .{ origin[0] - nx, origin[1] - ny };
+    if (m.count > 0) {
+        push(m, ap, m.vertices[m.count - 1][0..2].*, m.vertices[m.count - 1][2..4].*);
+        push(m, ap, first, .{ -1, 10 + opacity });
+    }
+    push(m, ap, first, .{ -1, 10 + opacity });
+    push(m, ap, .{ origin[0] + nx, origin[1] + ny }, .{ 1, 10 + opacity });
+    push(m, ap, .{ target[0] - nx, target[1] - ny }, .{ -1, 10 + opacity });
+    push(m, ap, .{ target[0] + nx, target[1] + ny }, .{ 1, 10 + opacity });
+}
+
+const haze_corner_rows = 8;
+
+/// A single strip covers both rounded caps and the full-height middle.
+/// The UV coordinates remain fixed as the laser rays retract.
+fn surfaceHaze(m: *ribbon.Mesh, ap: Aperture, rect: Rect, radius: f32) void {
+    if (rect.w <= 0 or rect.h <= 0) return;
+    for (0..2 * (haze_corner_rows + 1)) |row| {
+        const y = if (row <= haze_corner_rows)
+            radius * @as(f32, @floatFromInt(row)) / haze_corner_rows
+        else if (row == haze_corner_rows + 1)
+            rect.h - radius
+        else
+            rect.h - radius + radius *
+                @as(f32, @floatFromInt(row - haze_corner_rows - 1)) / haze_corner_rows;
+        const into = @max(radius - y, y - (rect.h - radius));
+        const inset = cornerInset(radius, into);
+        const v = 8 + y / rect.h;
+        push(m, ap, .{ rect.x + inset, rect.y + y }, .{ inset / rect.w, v });
+        push(m, ap, .{ rect.x + rect.w - inset, rect.y + y }, .{ 1 - inset / rect.w, v });
+    }
+}
+
+/// Smoke-only mesh, positioned above popup content; rays remain below.
+pub fn haze(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometry {
+    const scan_active = look.outline_progress >= 1 and
+        look.pass.scan != null and look.pass.strength > 0;
+    if (rect.w <= 0 or rect.h <= 0 or progress <= 0) return null;
+    if (look.haze <= 0 and !scan_active) return null;
+    var g: ribbon.Geometry = .{};
+    const m = &g.mesh;
+    m.edge = beam_mode;
+    m.color = .{ look.color[0], look.color[1], look.color[2], std.math.clamp(look.intensity, 0, 1) };
+    const core = coreColor(look.color);
+    m.core_color = .{ core[0], core[1], core[2], std.math.clamp(look.haze, 0, 1) };
+    m.fade = .{ std.math.clamp(progress, 0, 1) + @as(f32, if (look.sheen) 2 else 0), look.drift };
+    const radius = std.math.clamp(look.radius, 0, @min(rect.w, rect.h) / 2);
+    if (look.haze > 0) surfaceHaze(m, ap, rect, radius);
+    if (scan_active) {
+        const line = scanLine(rect, radius, ap.edge, std.math.clamp(look.pass.scan.?, 0, 1));
+        outlineRay(m, ap, line[0], line[1], std.math.clamp(look.pass.strength, 0, 1));
+    }
+    g.enclose();
+    return g;
+}
 
 /// One curtain or fan: `rows` rows from the feeds to the targets, each
 /// reaching `aa_margin` past both edges so the shader fades the edges by
@@ -489,7 +641,7 @@ fn lerp2(a: Point, b: Point, t: f32) Point {
 }
 
 fn push(m: *ribbon.Mesh, ap: Aperture, p: Point, attr: [2]f32) void {
-    if (m.count >= m.vertices.len) return;
+    std.debug.assert(m.count < m.vertices.len);
     const q = ap.clip(p);
     m.vertices[m.count] = .{ q[0], q[1], attr[0], attr[1] };
     m.count += 1;
