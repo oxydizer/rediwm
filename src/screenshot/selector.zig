@@ -94,6 +94,7 @@ pub fn openMode(self: *Self, server: *Server, mode: Mode) !void {
     const output = server.getDefaultOutput() orelse return;
     server.world.mini_map.hide();
     self.output = output;
+    @import("../taskbar/preview.zig").invalidate(server);
     self.mode = mode;
     errdefer self.cancel();
     server.output_layout.getBox(output.wlr_output, &self.box);

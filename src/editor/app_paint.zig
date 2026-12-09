@@ -453,7 +453,10 @@ pub fn paintClose(self: *App, cr: *c.cairo_t) void {
     ui.setSource(cr, theme.global.window_fg);
     ui.drawText(cr, tr("Save changes before closing?"), x + 20, y + 36, ui.textSize(), true);
     ui.drawText(cr, tr("Your unsaved changes will be lost if you discard them."), x + 20, y + 72, ui.textSize(), false);
-    self.paintButton(cr, .{ .x = x + 20, .y = y + 112, .w = 115, .h = 38 }, tr("Cancel"), self.close_choice == 0);
-    self.paintButton(cr, .{ .x = x + 145, .y = y + 112, .w = 125, .h = 38 }, tr("Discard"), self.close_choice == 1);
-    self.paintButton(cr, .{ .x = x + 280, .y = y + 112, .w = 120, .h = 38 }, tr("Save"), self.close_choice == 2);
+    const placed = self.closeFooter();
+    for (placed.displayed()) |slot| self.paintButton(cr, slot.rect, switch (slot.action.id) {
+        .cancel => tr("Cancel"),
+        .discard => tr("Discard"),
+        .save => tr("Save"),
+    }, self.close_choice == @intFromEnum(slot.action.id));
 }

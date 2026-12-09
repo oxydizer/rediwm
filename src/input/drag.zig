@@ -69,6 +69,7 @@ pub fn updateDragAction(seat: *wlr.Seat, ctrl: bool) void {
 
 pub fn startDrag(listener: *wl.Listener(*wlr.Drag), drag: *wlr.Drag) void {
     const input: *Input = @fieldParentPtr("start_drag", listener);
+    @import("../taskbar/preview.zig").closeAll(input.server);
     // Ctrl may already be held before the grab starts, with no modifier
     // change during the drag. Set the preference before the first offer.
     const ctrl = if (input.seat.getKeyboard()) |keyboard| keyboard.getModifiers().ctrl else false;

@@ -157,6 +157,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
         return;
     }
     if (self.ctrl and (sym == c.XKB_KEY_l or sym == c.XKB_KEY_L)) {
+        self.restored_search_scope = null;
         self.search_visible = false;
         self.search.text.clearRetainingCapacity();
         self.search.cursor = 0;
@@ -471,6 +472,7 @@ pub fn hasSelection(self: *App) bool {
 
 pub fn handleSearchKey(self: *App, sym: u32, utf8: []const u8) void {
     if (sym == c.XKB_KEY_Escape) {
+        self.restored_search_scope = null;
         self.search.text.clearRetainingCapacity();
         self.search.cursor = 0;
         self.search_visible = false;

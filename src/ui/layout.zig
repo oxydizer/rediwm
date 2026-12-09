@@ -269,6 +269,7 @@ pub const RowData = struct {
 /// They may rebuild widgets after resetting their host's dispatcher. Destruction
 /// of the host itself must be deferred until its input entry point returns.
 pub const ButtonData = struct {
+    disabled_foreground: ?[4]f32 = null,
     variant: @import("widgets/button.zig").Variant = .secondary,
     size: @import("widgets/button.zig").Size = .md,
     label: []const u8 = "",

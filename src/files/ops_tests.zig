@@ -193,8 +193,12 @@ test "deletion dialog owns targets and shares responsive hit geometry" {
     try std.testing.expectEqualStrings("/b", state.paths.items[1]);
     try std.testing.expect(!state.permanent);
     try std.testing.expectEqual(deletion.Action.cancel, state.key(c.XKB_KEY_Escape));
+    // Tab reveals focus on Cancel; the displayed order is checkbox, Cancel,
+    // Move to Trash.
     try std.testing.expectEqual(deletion.Action.none, state.key(c.XKB_KEY_Tab));
+    try std.testing.expectEqual(deletion.Action.none, state.key(c.XKB_KEY_ISO_Left_Tab));
     try std.testing.expectEqual(deletion.Action.toggle, state.key(c.XKB_KEY_space));
+    try std.testing.expectEqual(deletion.Action.none, state.key(c.XKB_KEY_Tab));
     try std.testing.expectEqual(deletion.Action.none, state.key(c.XKB_KEY_Tab));
     try std.testing.expectEqual(deletion.Action.confirm, state.key(c.XKB_KEY_Return));
     for ([_][2]i32{ .{ 960, 540 }, .{ 480, 300 }, .{ 360, 280 }, .{ 1280, 656 } }) |size| {

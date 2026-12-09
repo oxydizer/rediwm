@@ -95,8 +95,8 @@ fn damageContentProximity(
 
     if (self.dialog == .save) self.pointer_damage.addProximity(self.filenameRect(), old_x, old_y, new_x, new_y);
     if (self.dialog != .none and self.dialog != .trash) {
-        const button_count: usize = if (self.dialog == .discard) 3 else 2;
-        for (0..button_count) |index| self.pointer_damage.addProximity(self.dialogButton(index), old_x, old_y, new_x, new_y);
+        const placed = self.dialogFooter();
+        for (placed.displayed()) |slot| self.pointer_damage.addProximity(@import("app_dialogs.zig").dialogButtonRect(slot.rect), old_x, old_y, new_x, new_y);
         return;
     }
     if (self.dialog != .none or self.operation != null) return;
@@ -301,13 +301,15 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         return;
     }
     if (self.dialog != .none) {
-        if (self.dialogButton(0).contains(self.px, self.py)) {
-            self.dialog = .none;
-            self.pending = .none;
-            self.notice_len = 0;
-        } else if (self.dialogButton(1).contains(self.px, self.py)) {
-            if (self.dialog == .discard) self.finishPending() else self.confirmDialog();
-        } else if (self.dialog == .discard and self.dialogButton(2).contains(self.px, self.py)) self.openSave() else if (self.dialog == .save and self.filenameRect().contains(self.px, self.py)) {
+        if (self.dialogFooter().hit(self.px, self.py)) |action| switch (action) {
+            .cancel => {
+                self.dialog = .none;
+                self.pending = .none;
+                self.notice_len = 0;
+            },
+            .discard => self.finishPending(),
+            .save_as => if (self.dialog == .discard) self.openSave() else self.confirmDialog(),
+        } else if (self.dialog == .save and self.filenameRect().contains(self.px, self.py)) {
             self.placeCaret(self.shift);
             self.filename_drag = true;
         }

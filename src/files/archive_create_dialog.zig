@@ -120,6 +120,7 @@ pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement) Geometry {
         panel.y + panel.h - 4 - 4 * option_height,
     );
 
+    const buttons = @import("app_dialog_buttons.zig").cancelAndPrimary(panel.x + pad, panel.x + panel.w - pad, buttons_y, 30, 92, 96, 8, @import("ui").widgets.dialog_footer.preferred);
     return .{
         .panel = panel,
         .centered = centered,
@@ -152,8 +153,8 @@ pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement) Geometry {
         else
             .{ .x = 0, .y = 0, .w = 0, .h = 0 },
         .note_y = if (has_password_space) top + 269 else top + 207,
-        .cancel = .{ .x = panel.x + panel.w - pad - 196, .y = buttons_y, .w = 92, .h = 30 },
-        .create = .{ .x = panel.x + panel.w - pad - 96, .y = buttons_y, .w = 96, .h = 30 },
+        .cancel = buttons.cancel,
+        .create = buttons.primary,
     };
 }
 
