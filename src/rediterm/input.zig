@@ -239,7 +239,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     controls.motion(self, old_y);
     if (self.menu.isOpen()) return menus.motion(self);
     find.motion(self);
-    if (find.drag(self)) return;
+    if (find.drag(self) or self.find_primary_down) return;
     const tab = self.inputTab() orelse return;
     const session = tab.session orelse return;
     if (self.scrollbar_drag.active) {
@@ -256,18 +256,26 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
 
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     if (self.closing) return;
-    if (!pressed and button == 0x110 and self.find_dragging) {
+    if (!pressed and button == 0x110 and self.find_primary_down) {
+        self.find_primary_down = false;
         self.find_dragging = false;
         return;
     }
+    if (pressed and button == 0x110) self.find_primary_down = false;
     if (pressed and (button != 0x110 or !find.overQuery(self) or self.menu.isOpen() or self.close_dialog.target != null)) find.interrupt(self);
     if (self.close_dialog.target != null) {
         if (button == 0x110) self.close_dialog.handleButton(self, pressed);
         return;
     }
     if (pressed) hints.close(self);
-    if (pressed and menus.press(self, button == 0x110)) return;
-    if (pressed and controls.press(self, button == 0x110)) return;
+    if (pressed and menus.press(self, button == 0x110)) {
+        find.interrupt(self);
+        return;
+    }
+    if (pressed and controls.press(self, button == 0x110)) {
+        find.interrupt(self);
+        return;
+    }
     if (pressed and find.press(self, button)) return;
     const tab = self.inputTab() orelse return;
     const session = tab.session orelse return;
