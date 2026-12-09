@@ -230,6 +230,7 @@ pub const App = struct {
         self.changed();
     }
     pub fn changed(self: *App) void {
+        @import("app_paste.zig").invalidate(self);
         self.dirty = true;
         if (self.tabs.items.len == 0) return;
         const tab = self.current();
@@ -313,7 +314,10 @@ pub const App = struct {
     pub const viewHeight = app_view.viewHeight;
     pub const cancelDrag = app_view.cancelDrag;
     pub const pointerLeave = app_search.interruptSearchClicks;
-    pub const keyboardLeave = app_search.interruptSearchClicks;
+    pub fn keyboardLeave(self: *App) void {
+        app_search.interruptSearchClicks(self);
+        @import("app_paste.zig").invalidate(self);
+    }
     pub const cursorName = app_view.cursorName;
     pub const textOriginX = app_view.textOriginX;
     pub const scrollbarGeometry = app_view.scrollbarGeometry;
