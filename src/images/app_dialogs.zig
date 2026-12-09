@@ -210,6 +210,8 @@ fn filenameHit(self: *App) ?FilenameHit {
     defer c.cairo_surface_destroy(surface);
     const cr = c.cairo_create(surface) orelse return null;
     defer c.cairo_destroy(cr);
+    const scale: f64 = @floatFromInt(@max(1, self.scale));
+    c.cairo_scale(cr, scale, scale);
     const target = self.px - self.filenameText().x + self.filename.scroll;
     const bytes = self.filename.text.items;
     var pos: usize = 0;
