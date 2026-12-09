@@ -166,6 +166,9 @@ def run():
                 print("Open Recent lists text files that exist and opens one", flush=True)
 
                 ipc.focus_window(files["id"])
+                # Saving replaced alpha.txt with a new file, and Files keeps a selection
+                # only on the same directory entry, so start again from the first file.
+                key(102)  # Home: alpha.txt
                 key(106)  # next file in grid
                 key(57)
                 win = title("beta.txt")
