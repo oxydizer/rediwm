@@ -57,13 +57,15 @@ pub fn build(out: *Section) Widget {
     out.projection_children[9] = unitGroup(out, px_projection_duration, i18n.tr("Projection time"), @floatFromInt(config.projection_duration_ms), 140, 360, 5, &Slider(px_projection_duration, "projection_duration_ms", 1, "ms").changed, "ms");
     out.projection_children[10] = unitGroup(out, px_projection_blur, i18n.tr("Backdrop blur"), config.projection_blur, 0, 32, 1, &Slider(px_projection_blur, "projection_blur", 1, "px").changed, "px");
     out.projection_children[11] = toggleRow(&out.projection_sheen_children, i18n.tr("Optical sheen"), "projection_sheen", config.projection_sheen, out, &Toggle("projection_sheen", "projection_sheen_children").changed);
+    out.projection_children[17] = toggleRow(&out.projection_widget_focus_children, i18n.tr("Project the hovered control"), "projection_widget_focus", config.projection_widget_focus, out, &Toggle("projection_widget_focus", "projection_widget_focus_children").changed);
+    syncWidgetFocus(out);
     for (out.projection_children[5..11], [_][]const u8{ "projection_surface_opacity", "projection_beam_intensity", "projection_haze", "projection_drift_speed", "projection_duration_ms", "projection_blur" }) |*group, name| {
         group.children[1].name = name;
     }
     syncSmokeControls(out, config.popup_material_enabled);
     out.projection_children[16] = toggleRow(&out.projection_beams_children, i18n.tr("Laser beams"), "projection_beams", config.projection_beams, out, &Toggle("projection_beams", "projection_beams_children").changed);
     // Motion right after the switches, then the look.
-    const order = [_]usize{ 0, 1, 2, 3, 4, 16, 12, 13, 14, 15, 5, 6, 7, 8, 9, 10, 11 };
+    const order = [_]usize{ 0, 1, 2, 3, 4, 16, 17, 12, 13, 14, 15, 5, 6, 7, 8, 9, 10, 11 };
     for (order, 0..) |from, i| out.projection_ordered[i] = out.projection_children[from];
     return .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.projection_ordered };
 }
@@ -139,6 +141,16 @@ pub fn syncSmokeControls(out: *Section, materials_on: bool) void {
     }
 }
 
+/// Widget projection needs a projected surface to project from.
+fn syncWidgetFocus(out: *Section) void {
+    const config = out.cc.server.config.compositor;
+    const toggle = &out.projection_widget_focus_children[1];
+    const disabled = !(config.popup_projection or config.start_projection);
+    if (toggle.kind.toggle.disabled == disabled) return;
+    toggle.kind.toggle.disabled = disabled;
+    toggle.markDirty();
+}
+
 /// The ribbon program follows whether any projection is on; the rest is read live.
 fn applied(server: anytype, was_wanted: bool) void {
     const laser_scene = @import("../../effects/laser_scene.zig");
@@ -160,6 +172,7 @@ fn Toggle(comptime key: []const u8, comptime children: []const u8) type {
             const was = @import("../../effects/laser_scene.zig").wanted(server.config.compositor);
             @field(server.config.compositor, key) = on;
             if (!server.config.compositor.taskbar_previews) @import("../../taskbar/preview.zig").closeAll(server);
+            syncWidgetFocus(self);
             applied(server, was);
         }
     };
