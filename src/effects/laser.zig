@@ -298,7 +298,7 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
         const t = std.math.clamp(look.outline_progress / 0.35, 0, 1);
         const collapse = t * t * (3 - 2 * t);
         m.collapse = collapse;
-        curtains(m, ap, rect, corners, inward, radius);
+        curtains(m, ap, rect, corners, inward, radius, null);
 
         // Separate geometry per filament: no shader-space squeezing.
         // Fade the extras out as they join the two persistent corner rays.
@@ -345,11 +345,11 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
 /// to its corners and ending on the middle of their arcs. A side whose two
 /// corners share a feed and face away from it would be a sliver behind the
 /// surface: skipped.
-pub fn curtains(m: *ribbon.Mesh, ap: Aperture, rect: Rect, corners: [4]Point, inward: [4]Point, radius: f32) void {
+pub fn curtains(m: *ribbon.Mesh, ap: Aperture, rect: Rect, corners: [4]Point, inward: [4]Point, radius: f32, origin: ?Point) void {
     var feeds: [4]Point = undefined;
     var tips: [4]Point = undefined;
     for (corners, 0..) |corner, i| {
-        feeds[i] = if (nearA(ap, corner)) ap.a else ap.b;
+        feeds[i] = origin orelse (if (nearA(ap, corner)) ap.a else ap.b);
         tips[i] = cornerTip(corner, inward[i], radius);
     }
     const axis = edgeDirection(ap);
