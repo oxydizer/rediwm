@@ -277,9 +277,8 @@ test "passes: the scan line keeps inside the rounded sides, fans stay in budget"
     const crossing = laser.scanCrossings(rect, 12, .bottom, 0.5);
     try expect(crossing[0] > 0.75 and crossing[0] < 1);
     try expect(crossing[1] > 0.25 and crossing[1] < 0.5);
-    const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .radius = 12, .pass = .{ .scan = 0.4, .trace = 0.6, .strength = 1, .focus = .{ 300, 600 }, .focus_strength = 1 } };
-    // Every fan at once still leaves room for the whole rim (a full mesh
-    // drops what comes last).
+    const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .radius = 12, .pass = .{ .scan = 0.4, .trace = 0.6, .strength = 1 } };
+    // Every fan at once still leaves room for the whole rim.
     inline for (.{ laser.Edge.bottom, laser.Edge.left }) |edge| {
         const ap = laser.aperture(trigger, edge);
         const beside: laser.Rect = if (edge == .left) .{ .x = 200, .y = 900, .w = 300, .h = 200 } else .{ .x = -400, .y = 500, .w = 368, .h = 460 };

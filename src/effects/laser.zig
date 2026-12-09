@@ -217,11 +217,6 @@ pub const Pass = struct {
     trace: ?f32 = null,
     /// How strongly it shows, 0 to 1; the rest of the beam dims under it.
     strength: f32 = 0,
-    /// Where the pointer rests on the surface: a fan converges on it, so the
-    /// beam meets the hovered control's glow. Null: no pointer.
-    focus: ?Point = null,
-    /// How strongly the focus fan shows, 0 to 1 (eased in and out).
-    focus_strength: f32 = 0,
 };
 
 /// The lighter core colour the rays and rim mix towards.
