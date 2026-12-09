@@ -32,6 +32,7 @@ test "lock password editing clears complete UTF-8 characters and Escape never un
     var server: Server = undefined;
     server.polkit = null;
     server.outputs.init();
+    server.heads.init();
     var lock = Lock{ .server = &server, .timer = undefined };
     server.locker = &lock;
     lock.key(@enumFromInt('a'), "a", .{});
@@ -188,6 +189,7 @@ test "lock authentication failure stays locked and success releases lock state" 
     server.undo = .{};
     server.wl_server = display;
     server.outputs.init();
+    server.heads.init();
     server.world.toplevels.init();
     server.input.seat = seat;
     // Releasing announces the unlock: no supervisor fd and no logind here.
@@ -293,6 +295,7 @@ test "greeter signs in through rediwm-dm and exits only once the session starts"
     defer display.destroy();
     var server: Server = undefined;
     server.outputs.init();
+    server.heads.init();
     server.wl_server = display;
     server.io = std.testing.io;
     server.shutting_down = false;
@@ -422,6 +425,7 @@ test "greeter reports a lost login service and exits to be replaced" {
     defer display.destroy();
     var server: Server = undefined;
     server.outputs.init();
+    server.heads.init();
     server.wl_server = display;
     server.shutting_down = false;
     server.layout_autosave = null;
@@ -523,6 +527,7 @@ test "greeter appearance follows account selection and resets missing or broken 
     try std.Io.Dir.cwd().createDir(io, path, .default_dir);
     var server: Server = undefined;
     server.outputs.init();
+    server.heads.init();
     var users = [_]greeter_mod.User{
         .{ .name = "saved", .real = "", .home = "", .uid = uid },
         .{ .name = "new", .real = "", .home = "", .uid = uid + 1 },
