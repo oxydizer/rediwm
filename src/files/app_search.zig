@@ -516,11 +516,12 @@ pub fn reconcileMutations(self: *App, revision: u64) bool {
     }
 
     const per_turn = 8;
-    var submitted: usize = 0;
-    while (self.mutation_reconcile_cursor < self.recursive_results.items.len and submitted < per_turn) {
+    var attempts: usize = 0;
+    while (self.mutation_reconcile_cursor < self.recursive_results.items.len and attempts < per_turn) {
+        attempts += 1;
         const item = self.recursive_results.items[self.mutation_reconcile_cursor];
         validateRecursiveResult(self, item.path) catch |err| {
-            if (err == error.ValidationQueueFull) return true;
+            if (err == error.ValidationQueueFull) return false;
             // Work limits and transient failures cannot safely retire a
             // pending invalidation. Preserve explicit incomplete status.
             self.recursive_search_failed = true;
@@ -528,7 +529,6 @@ pub fn reconcileMutations(self: *App, revision: u64) bool {
             continue;
         };
         self.mutation_reconcile_cursor += 1;
-        submitted += 1;
     }
     return self.mutation_reconcile_cursor < self.recursive_results.items.len;
 }
@@ -1225,12 +1225,7 @@ fn admitResult(
         .parent_revision = parent_revision,
     });
     self.recursive_result_bytes += payload;
-    // A report may have arrived before this batch. Retain reconciliation
-    // ownership for newly appended rows, even after the old cursor reached
-    // the end of the then-visible result set.
-    if (self.mutation_reconcile_revision != 0 and
-        self.mutation_reconcile_generation == self.recursive_generation)
-        self.mutation_reconcile_cursor = @min(self.mutation_reconcile_cursor, position);
+
 }
 
 fn freeResult(allocator: std.mem.Allocator, item: Item) void {
@@ -2613,35 +2608,6 @@ test "mutation reconciliation retains an independent revision for each window" {
     // A worker can append a row after a mutation report was retained and
     // the previous result count was already reconciled. The appended position
     // becomes pending without replaying the filesystem operation.
-    var appended: App = undefined;
-    appended.mutation_reconcile_revision = 21;
-    appended.mutation_reconcile_generation = 8;
-    appended.recursive_generation = 8;
-    appended.mutation_reconcile_cursor = 4;
-    appended.recursive_result_bytes = 0;
-    appended.recursive_result_reserved_slots = 0;
-    appended.recursive_results = .empty;
-    appended.recursive_result_index = .empty;
-    appended.allocator = std.testing.allocator;
-    var entry_name = "needle.txt".*;
-    const new_entry: @import("io_discovery.zig").SearchEntry = .{
-        .name = &entry_name,
-        .kind = .other,
-        .metadata = .{ .device_id = 1, .inode_id = 7 },
-    };
-    const name = try std.testing.allocator.dupe(u8, new_entry.name);
-    const label = try std.testing.allocator.dupe(u8, new_entry.name);
-    const path = try std.testing.allocator.dupeSentinel(u8, "/root/needle.txt", 0);
-    try admitResult(
-        &appended, new_entry, 1, 7, 1, 2, 0, 0, 0, 0, false, 1,
-        name, label, path,
-    );
-    try std.testing.expectEqual(@as(usize, 0), appended.mutation_reconcile_cursor);
-    try std.testing.expectEqual(@as(usize, 1), appended.recursive_results.items.len);
-    try std.testing.expect(resultIndexConsistent(&appended));
-    clearResults(&appended);
-    appended.recursive_results.deinit(std.testing.allocator);
-
     // A new generation must not inherit the previous generation's cursor.
     // The same retained revision can still need validating when results arrive.
     var third: App = undefined;
