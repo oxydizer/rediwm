@@ -261,6 +261,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         self.find_dragging = false;
         return;
     }
+    if (pressed) self.find_paste_owner = null;
     if (pressed and button == 0x110) self.find_primary_down = false;
     if (pressed and (button != 0x110 or !find.overQuery(self) or self.menu.isOpen() or self.close_dialog.target != null)) find.interrupt(self);
     if (self.close_dialog.target != null) {
