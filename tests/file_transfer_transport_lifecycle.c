@@ -184,6 +184,73 @@ static void exec_ownership(const char *program, bool peer_collision, bool fail_s
     assert(close(pair[0]) == 0);
 }
 
+enum { WAYLAND_PEER, SERVICE_PEER, BOOTSTRAP_PEERS };
+
+static void exec_bootstrap_child(const char *const *argv) {
+    const int types[] = { SOCK_STREAM, SOCK_SEQPACKET };
+    const bool exit_early = strcmp(argv[8], "exit-early") == 0;
+    for (unsigned index = 0; index < BOOTSTRAP_PEERS; ++index) {
+        const int fd = fd_arg(argv[2 + index]);
+        expect_closed(fd_arg(argv[4 + index]));
+        expect_closed(fd_arg(argv[6 + index]));
+        assert(fcntl(fd, F_GETFD) == 0);
+        assert(fcntl(fd, F_SETFD, FD_CLOEXEC) == 0);
+        int type;
+        socklen_t size = sizeof type;
+        assert(getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) == 0 && type == types[index]);
+        if (!exit_early) {
+            const uint8_t tag = (uint8_t)(index + 1);
+            if (index == SERVICE_PEER) write_packet(fd, &tag, sizeof tag);
+            else assert(send(fd, &tag, sizeof tag, MSG_DONTWAIT) == sizeof tag);
+        }
+    }
+    /* Process exit closes both descriptors, including the no-bootstrap case. */
+}
+
+static void exec_dual_bootstrap(const char *program, bool fail_spawn, bool exit_early) {
+    int pairs[BOOTSTRAP_PEERS][2], targets[BOOTSTRAP_PEERS];
+    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, pairs[WAYLAND_PEER]) == 0);
+    open_pair(pairs[SERVICE_PEER]);
+    posix_spawn_file_actions_t actions;
+    assert(posix_spawn_file_actions_init(&actions) == 0);
+    char names[3 * BOOTSTRAP_PEERS][16];
+    for (unsigned index = 0; index < BOOTSTRAP_PEERS; ++index) {
+        targets[index] = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        assert(targets[index] >= 0);
+        assert(posix_spawn_file_actions_adddup2(&actions, pairs[index][1], targets[index]) == 0);
+        assert(snprintf(names[index], sizeof names[index], "%d", targets[index]) > 0);
+        assert(snprintf(names[BOOTSTRAP_PEERS + index], sizeof names[index], "%d", pairs[index][1]) > 0);
+        assert(snprintf(names[2 * BOOTSTRAP_PEERS + index], sizeof names[index], "%d", pairs[index][0]) > 0);
+    }
+    char *const child_argv[] = {
+        (char *)program, "--dual-bootstrap-child", names[0], names[1],
+        names[2], names[3], names[4], names[5], exit_early ? "exit-early" : "bootstrap", NULL,
+    };
+    pid_t child;
+    const int error = posix_spawn(&child, fail_spawn ? "/dev/null" : program, &actions, NULL, child_argv, environ);
+    assert(posix_spawn_file_actions_destroy(&actions) == 0);
+    for (unsigned index = 0; index < BOOTSTRAP_PEERS; ++index) {
+        assert(close(pairs[index][1]) == 0);
+        assert(close(targets[index]) == 0);
+    }
+    if (fail_spawn) assert(error != 0);
+    else {
+        int status;
+        assert(error == 0 && waitpid(child, &status, 0) == child);
+        assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+    for (unsigned index = 0; index < BOOTSTRAP_PEERS; ++index) {
+        readable(pairs[index][0]);
+        uint8_t tag;
+        if (!fail_spawn && !exit_early) {
+            assert(recv(pairs[index][0], &tag, sizeof tag, MSG_DONTWAIT) == sizeof tag);
+            assert(tag == index + 1);
+        }
+        assert(recv(pairs[index][0], &tag, sizeof tag, MSG_DONTWAIT) == 0);
+        assert(close(pairs[index][0]) == 0);
+    }
+}
+
 enum terminal { OPEN, PEER_CLOSED, MALFORMED, EXPIRED };
 
 struct event_probe {
@@ -344,6 +411,10 @@ int main(int argc, char **argv) {
         exec_child((const char *const *)argv);
         return 0;
     }
+    if (argc == 9 && strcmp(argv[1], "--dual-bootstrap-child") == 0) {
+        exec_bootstrap_child((const char *const *)argv);
+        return 0;
+    }
     assert(argc == 1);
 
     struct issuer issuer;
@@ -358,6 +429,9 @@ int main(int argc, char **argv) {
     exec_ownership(argv[0], false, false);
     exec_ownership(argv[0], true, false);
     exec_ownership(argv[0], false, true);
+    exec_dual_bootstrap(argv[0], false, false);
+    exec_dual_bootstrap(argv[0], false, true);
+    exec_dual_bootstrap(argv[0], true, false);
     drain_through_hangup();
     rearm_after_idle_and_stop_at_malformation();
     watchdog_teardown();

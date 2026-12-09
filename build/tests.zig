@@ -119,6 +119,36 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_file_transfer = b.addRunArtifact(b.addTest(.{ .root_module = file_transfer_module }));
     b.step("test-file-transfer", "Test private Wayland transfer authority and endpoint lifecycle").dependOn(&run_file_transfer.step);
     test_step.dependOn(&run_file_transfer.step);
+
+    const association_integration = b.createModule(.{
+        .root_source_file = b.path("src/file_transfer_integration_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    inline for (.{
+        .{ "c", ctx.c.libc },            .{ "c_gfx", ctx.c.gfx },
+        .{ "c_archive", ctx.c.archive }, .{ "platform", ctx.platform_mod },
+        .{ "wayland", wayland },         .{ "wlroots", wlroots },
+        .{ "app_kit", ctx.app_kit_mod }, .{ "ui", ctx.ui_mod },
+        .{ "i18n", ctx.i18n_mod },       .{ "config", ctx.config_mod },
+        .{ "dbus", ctx.dbus_mod },       .{ "install_paths", ctx.layout.options },
+    }) |dep| association_integration.addImport(dep[0], dep[1]);
+    inline for (.{ "wayland-server", "wayland-client", "libarchive" }) |lib| association_integration.linkSystemLibrary(lib, .{});
+    association_integration.addCSourceFile(.{ .file = b.path("tests/file_transfer_association_wayland.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    association_integration.addCSourceFile(.{ .file = b.path("tests/file_transfer_transport_probe.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DREDIWM_TRANSPORT_COMPOSED_TEST" } });
+    const association_tests = b.addTest(.{ .root_module = association_integration, .filters = &.{"Files association integration:"} });
+    const association_step = b.step("test-file-transfer-integration", "Test noninstalled Files association and bootstrap lifecycle");
+    association_step.dependOn(&b.addRunArtifact(association_tests).step);
+
+    const bootstrap_probe = b.addExecutable(.{
+        .name = "file-transfer-bootstrap-probe",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+    });
+    bootstrap_probe.root_module.linkSystemLibrary("wayland-server", .{});
+    bootstrap_probe.root_module.addCSourceFile(.{ .file = b.path("tests/file_transfer_transport_lifecycle.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    association_step.dependOn(&b.addRunArtifact(bootstrap_probe).step);
+
     const shader_check = b.addSystemCommand(&.{"python3"});
     shader_check.addFileArg(b.path("tools/scene_shaders.py"));
     shader_check.addArg("verify");

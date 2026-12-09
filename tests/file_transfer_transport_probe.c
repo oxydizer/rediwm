@@ -500,25 +500,41 @@ void rediwm_transport_probe_send_short(int fd) {
     assert(send(fd, payload, sizeof payload, send_flags()) == (ssize_t)sizeof payload);
 }
 
-int rediwm_transport_probe_send_origin_ack(int fd, uint64_t slot, uint64_t generation, uint64_t window_id) {
-    struct record ack = message(ORIGIN_RETIRED, 0, generation);
+static int send_origin_record(int fd, uint8_t opcode, uint64_t slot, uint64_t generation, uint64_t window_id) {
+    struct record ack = message(opcode, 0, generation);
     ack.arguments[0] = slot;
     ack.arguments[1] = window_id;
     return emit(fd, &ack);
 }
 
-int rediwm_transport_probe_receive_origin_ack(int fd, uint64_t *fields) {
+static int receive_origin_record(int fd, uint8_t opcode, enum direction direction, uint64_t *fields) {
     uint8_t bytes[FRAME_SIZE];
     const enum received result = receive_packet(fd, bytes);
     if (result != PACKET)
         return result;
     struct record record;
-    if (!decode(bytes, sizeof bytes, FROM_FILES, epoch, &record) || record.opcode != ORIGIN_RETIRED)
+    if (!decode(bytes, sizeof bytes, direction, epoch, &record) || record.opcode != opcode)
         return INVALID_SIZE;
     fields[0] = record.arguments[0];
     fields[1] = record.generation;
     fields[2] = record.arguments[1];
     return PACKET;
+}
+
+int rediwm_transport_probe_send_origin_ack(int fd, uint64_t slot, uint64_t generation, uint64_t window_id) {
+    return send_origin_record(fd, ORIGIN_RETIRED, slot, generation, window_id);
+}
+
+int rediwm_transport_probe_receive_origin_ack(int fd, uint64_t *fields) {
+    return receive_origin_record(fd, ORIGIN_RETIRED, FROM_FILES, fields);
+}
+
+int rediwm_transport_probe_send_retire_origin(int fd, uint64_t slot, uint64_t generation, uint64_t window_id) {
+    return send_origin_record(fd, RETIRE_ORIGIN, slot, generation, window_id);
+}
+
+int rediwm_transport_probe_receive_retire_origin(int fd, uint64_t *fields) {
+    return receive_origin_record(fd, RETIRE_ORIGIN, FROM_COMPOSITOR, fields);
 }
 
 int rediwm_transport_probe_send_association(int fd, int opcode, uint64_t serial, const uint64_t *arguments) {

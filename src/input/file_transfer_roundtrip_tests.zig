@@ -69,7 +69,7 @@ const Device = struct {
     }
 };
 
-const Fixture = struct {
+pub const Fixture = struct {
     server: *sw.Server,
     seat: *wlr.Seat,
     manager: *transfer.Manager,
@@ -103,7 +103,7 @@ const Fixture = struct {
     source_send: usize = 0,
     core_finish: usize = 0,
 
-    fn init(self: *Fixture) !void {
+    pub fn init(self: *Fixture) !void {
         const server = try sw.Server.create();
         errdefer server.destroy();
         const seat = try wlr.Seat.create(server, "transfer-test");
@@ -159,7 +159,7 @@ const Fixture = struct {
         try self.pump();
     }
 
-    fn deinit(self: *Fixture) void {
+    pub fn deinit(self: *Fixture) void {
         self.start.link.remove();
         self.client.disconnect();
         self.server.destroyClients();
@@ -181,7 +181,7 @@ const Fixture = struct {
         if (request.drag.source) |source| source.destroy();
     }
 
-    fn pump(self: *Fixture) !void {
+    pub fn pump(self: *Fixture) !void {
         try roundtrip(self.server, self.client);
     }
 
@@ -554,7 +554,7 @@ extern "c" fn rediwm_transport_probe_receive_association(c_int, c_int, c_int, *[
 
 // The holder of the second socketpair endpoint is the synthetic Files service.
 // The carrier forwards no descriptors and has no role in production admission.
-const Association = struct {
+pub const Association = struct {
     fixture: *Fixture,
     wire_fixture: *AssociationWire,
     proxy: *cw.Proxy,
@@ -565,15 +565,15 @@ const Association = struct {
     accepted: ?u64 = null,
     highest_serial: u64 = 0,
     route_live: bool = false,
+    window_id: u64 = 91,
     route_destroy: sw.Listener(*sw.Resource) = .init(routeDestroyed),
     const Intent = struct { serial: u64, receiver: u32, issued: bool = false };
-    const window_id = 91;
     const begin_op = 14;
     const return_op = 15;
     const accept_op = 16;
     const listener: ChallengeListener = .{ .receive = receiveChallenge };
 
-    fn init(self: *Association, fixture: *Fixture, mode: enum { managed, ordinary_singleton }) !void {
+    pub fn init(self: *Association, fixture: *Fixture, mode: enum { managed, ordinary_singleton }) !void {
         if (mode == .ordinary_singleton) return error.OrdinarySingleton;
         const endpoint = fixture.manager.endpoint orelse return error.NoManagedEndpoint;
         var nonce: [16]u8 = undefined;
@@ -593,19 +593,19 @@ const Association = struct {
         self.* = .{ .fixture = fixture, .wire_fixture = fixture_wire, .proxy = proxy, .sockets = sockets, .nonce = nonce };
     }
 
-    fn deinit(self: *Association) void {
+    pub fn deinit(self: *Association) void {
         if (self.route_live) self.route_destroy.link.remove();
         rediwm_association_proxy_destroy(self.proxy);
         rediwm_association_destroy(self.wire_fixture);
         for (self.sockets) |fd| _ = c.close(fd);
     }
 
-    fn begin(self: *Association) !void {
+    pub fn begin(self: *Association) !void {
         const receiver_id = self.fixture.receiver.getId();
-        try std.testing.expectEqual(@as(c_int, 0), rediwm_transport_probe_send_association(self.sockets[1], begin_op, 1, &.{ window_id, receiver_id, 0 }));
+        try std.testing.expectEqual(@as(c_int, 0), rediwm_transport_probe_send_association(self.sockets[1], begin_op, 1, &.{ self.window_id, receiver_id, 0 }));
         var fields: [4]u64 = undefined;
         try std.testing.expectEqual(@as(c_int, 0), rediwm_transport_probe_receive_association(self.sockets[0], 1, begin_op, &fields));
-        if (fields[0] <= self.highest_serial or fields[1] != window_id or fields[2] != receiver_id or self.fixture.manager.endpoint == null)
+        if (fields[0] <= self.highest_serial or fields[1] != self.window_id or fields[2] != receiver_id or self.fixture.manager.endpoint == null)
             return error.InvalidIntent;
         self.highest_serial = fields[0];
         self.intent = .{ .serial = fields[0], .receiver = receiver_id };
@@ -642,30 +642,30 @@ const Association = struct {
         self.accepted = null;
     }
 
-    fn request(self: *Association, surface: *cw.Surface, device: *cw.DataDevice) !void {
+    pub fn request(self: *Association, surface: *cw.Surface, device: *cw.DataDevice) !void {
         rediwm_association_present(self.proxy, self.fixture.receiver.getId(), surface, device);
         try self.fixture.pump();
     }
 
-    fn prove(self: *Association, nonce: [16]u8) !bool {
-        const args = [3]u64{ std.mem.readInt(u64, nonce[0..8], .big), std.mem.readInt(u64, nonce[8..16], .big), window_id };
+    pub fn prove(self: *Association, nonce: [16]u8) !bool {
+        const args = [3]u64{ std.mem.readInt(u64, nonce[0..8], .big), std.mem.readInt(u64, nonce[8..16], .big), self.window_id };
         try std.testing.expectEqual(@as(c_int, 0), rediwm_transport_probe_send_association(self.sockets[1], return_op, 1, &args));
         var fields: [4]u64 = undefined;
         try std.testing.expectEqual(@as(c_int, 0), rediwm_transport_probe_receive_association(self.sockets[0], 1, return_op, &fields));
         const intent = self.intent orelse return false;
-        if (!self.route_live or !intent.issued or self.fixture.manager.endpoint == null or fields[0] != intent.serial or fields[3] != window_id or
+        if (!self.route_live or !intent.issued or self.fixture.manager.endpoint == null or fields[0] != intent.serial or fields[3] != self.window_id or
             fields[1] != std.mem.readInt(u64, self.nonce[0..8], .big) or fields[2] != std.mem.readInt(u64, self.nonce[8..16], .big)) return false;
         self.intent = null;
-        try std.testing.expectEqual(@as(c_int, 0), rediwm_transport_probe_send_association(self.sockets[0], accept_op, intent.serial, &.{ window_id, 0, 0 }));
+        try std.testing.expectEqual(@as(c_int, 0), rediwm_transport_probe_send_association(self.sockets[0], accept_op, intent.serial, &.{ self.window_id, 0, 0 }));
         self.accepted = intent.serial;
         return true;
     }
 
-    fn takeAccept(self: *Association) enum { none, stale, applied } {
+    pub fn takeAccept(self: *Association) enum { none, stale, applied } {
         var fields: [4]u64 = undefined;
         if (rediwm_transport_probe_receive_association(self.sockets[1], 0, accept_op, &fields) != 0) return .none;
         const expected = self.accepted orelse return .stale;
-        if (!self.route_live or fields[0] != expected or fields[1] != window_id) return .stale;
+        if (!self.route_live or fields[0] != expected or fields[1] != self.window_id) return .stale;
         self.accepted = null;
         return .applied;
     }

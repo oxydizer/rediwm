@@ -226,6 +226,8 @@ The [origin contract tests](../../tests/file_transfer_origin_contract_tests.zig)
 
 The [native association fixture](../../src/input/file_transfer_roundtrip_tests.zig) uses real managed Wayland receiver registration and a test-only Wayland carrier for OS-generated challenge bytes. The service mock uses the inherited-pair model with a real unnamed socketpair and the same fixed record codec. It verifies that an unprovisioned client sees neither private interface even with a managed client present. The singleton decision is modeled. No installed protocol, launcher or Files service is changed. Run the native fixture with `zig build -Doptimize=Debug test-file-transfer`.
 
+The [noninstalled integration driver](../../src/file_transfer_integration_tests.zig) adds the real Files singleton claim, endpoint thread and service handle to the existing managed Wayland fixture. It uses native retirement and acknowledgment records and tests endpoint stop and a missing acknowledgment with a bounded monotonic wait. The accompanying exec probe checks descriptor handoff and child exit separately. Run both with `zig build -Doptimize=Debug test-file-transfer-integration`. The driver substitutes a fixture for the Files UI and launcher and never stages evidence or submits a job.
+
 The [lifecycle probe](../../tests/file_transfer_transport_lifecycle.c) independently exercises epoch issuance and exec descriptor confinement, including failed spawn. Linux passed these isolated checks. FreeBSD, the production reactor and launcher, and actual service receipt and evidence custody remain unverified. [Wayland server event-loop API](https://wayland.freedesktop.org/docs/html/apc.html)
 
 ```sh
