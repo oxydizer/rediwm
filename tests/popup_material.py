@@ -43,8 +43,7 @@ def run(binary, scale):
                     ipc.wait_for_frame()
                     ipc.open_start_menu()
                     ipc.wait_for("menu_opened", timeout_ms=5000)
-                    for _ in range(3):
-                        ipc.wait_for_frame()
+                    ipc.wait_for_panel_settled("start_menu", timeout_ms=5000)
                     return ipc.get_shell_state()["start_menu"]["box"]
 
                 def probe_points(box):
