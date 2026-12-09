@@ -142,6 +142,8 @@ struct leaf {
   struct rediwm_shadow shadow;
   // The box present() last showed the leaf in, for its damage events.
   struct rediwm_snap shown;
+  bool shown_has_reveal;
+  struct rediwm_edges shown_reveal;
   struct rediwm_content shown_content;
   bool has_shown;
   uint64_t shown_home;

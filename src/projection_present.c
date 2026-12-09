@@ -79,6 +79,60 @@ static void damage_event_for_buffer(struct leaf *l, const pixman_region32_t *dam
     damage_box(l, piece, true);
   }
 }
+// Keep the fractional boundary until damage is rounded outwards. Subtract
+// only pixels certainly inside the other rectangle, so a moving fractional
+// edge cannot lose damage when the layout-space rounded boxes are identical.
+static void reveal_region(pixman_region32_t *r, struct rediwm_edges e, bool inner) {
+  pixman_region32_init(r);
+  if (e.x2 <= e.x1 || e.y2 <= e.y1) return;
+  const int x1 = inner ? ceil(e.x1) : floor(e.x1);
+  const int y1 = inner ? ceil(e.y1) : floor(e.y1);
+  const int x2 = inner ? floor(e.x2) : ceil(e.x2);
+  const int y2 = inner ? floor(e.y2) : ceil(e.y2);
+  if (x2 > x1 && y2 > y1)
+    pixman_region32_union_rect(r, r, x1, y1, x2 - x1, y2 - y1);
+}
+static struct rediwm_edges reveal_extent(const struct rediwm_item *item) {
+  struct rediwm_edges e = item->edges;
+  if (item->has_reveal) {
+    e.x1 = fmax(e.x1, item->reveal.x1);
+    e.y1 = fmax(e.y1, item->reveal.y1);
+    e.x2 = fmin(e.x2, item->reveal.x2);
+    e.y2 = fmin(e.y2, item->reveal.y2);
+  }
+  return e;
+}
+static void damage_reveal_change(struct leaf *l, struct rediwm_edges old,
+                                 struct rediwm_edges now) {
+  if (old.x1 == now.x1 && old.y1 == now.y1 &&
+      old.x2 == now.x2 && old.y2 == now.y2) return;
+  pixman_region32_t removed, added, inner;
+  reveal_region(&removed, old, false);
+  reveal_region(&inner, now, true);
+  pixman_region32_subtract(&removed, &removed, &inner);
+  pixman_region32_fini(&inner);
+  reveal_region(&added, now, false);
+  reveal_region(&inner, old, true);
+  pixman_region32_subtract(&added, &added, &inner);
+  pixman_region32_fini(&inner);
+  int count;
+  const pixman_box32_t *boxes = pixman_region32_rectangles(&removed, &count);
+  for (int i = 0; i < count; i++) {
+    const struct rediwm_snap b = {boxes[i].x1, boxes[i].y1,
+        boxes[i].x2 - boxes[i].x1, boxes[i].y2 - boxes[i].y1};
+    emit_snap(l, b);
+    damage_box(l, b, true);
+  }
+  boxes = pixman_region32_rectangles(&added, &count);
+  for (int i = 0; i < count; i++) {
+    const struct rediwm_snap b = {boxes[i].x1, boxes[i].y1,
+        boxes[i].x2 - boxes[i].x1, boxes[i].y2 - boxes[i].y1};
+    emit_snap(l, b);
+    damage_box(l, b, false);
+  }
+  pixman_region32_fini(&removed);
+  pixman_region32_fini(&added);
+}
 // present(): graph -> damage. Reads items, never the source's geometry; rounds
 // and tells the screen and the damage events what changed.
 // Returns the box the leaf was snapped to.
@@ -132,6 +186,14 @@ static struct rediwm_snap present_leaf(struct leaf *l) {
       l->has_shown = true;
     }
   }
+  if (paints && (item->has_reveal || l->shown_has_reveal)) {
+    const struct rediwm_edges now = reveal_extent(item);
+    if (!restyled) damage_reveal_change(l, l->shown_reveal, now);
+    l->shown_reveal = now;
+  } else if (paints) {
+    l->shown_reveal = item->edges;
+  }
+  l->shown_has_reveal = paints && item->has_reveal;
   if (item->kind != REDIWM_ITEM_RECT && item->kind != REDIWM_ITEM_EFFECT) {
     struct rediwm_buffer *b = rediwm_buffer_from_node(l->source);
     struct wlr_buffer *backing = b->buffer;
