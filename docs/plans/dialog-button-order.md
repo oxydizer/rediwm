@@ -1,7 +1,8 @@
 # Plan: configurable semantic dialog button order
 
-Status: Stages 1–4 committed on `feat/dialog-button-order`, 2026-12-09;
-Stage 5 pending a Debug build on the owner's machine (see "Progress"). Written from a read of master
+Status: Stages 1–5 committed on `feat/dialog-button-order`, 2026-12-09.
+Debug build and `zig build test` pass in the sandbox; qualification on the
+owner's machine is Stage 6 (see "Progress"). Written from a read of master
 `d748c90` in a sandbox that cannot build the compositor (wlroots 0.20 and its
 Wayland stack are not installable there), so line references are from reading.
 Branch `feat/dialog-button-order`.
@@ -138,9 +139,9 @@ gives each button a stable `name` so hover and focus survive a reorder.
 | App | Dialog | Actions | Order now | Enter / Escape | Geometry, dispatch | Follows settings live |
 |---|---|---|---|---|---|---|
 | Editor | close unsaved tab/window | Cancel, Discard (secondary, destructive), Save (primary) | Cancel · Discard · Save | Enter/Space run `close_choice` (initially Save); Tab/arrows cycle; Escape cancels | *dup*: `app_paint.paintClose`, `app_input` (press), `app_controls` ×2 | **no** (startup only) |
-| Images | save copy | Cancel, Save as… (primary) | Cancel · Save as… (fill) | Enter saves | `dialogButton(index)`, press, index dispatch | **no** |
-| Images | unsaved edits | Cancel, Discard (secondary, destructive), Save as… (primary) | Cancel · Discard · Save as… (fill; Discard painted `.primary`) | Enter → Save as… | same | **no** |
-| Images | move to Trash | shared delete dialog | | | | **no** |
+| Images | save copy | Cancel, Save as… (primary) | Cancel · Save as… (fill) | Enter saves | `dialogButton(index)`, press, index dispatch | yes (`window_loop`) |
+| Images | unsaved edits | Cancel, Discard (secondary, destructive), Save as… (primary) | Cancel · Discard · Save as… (fill; Discard painted `.primary`) | Enter → Save as… | same | yes |
+| Images | move to Trash | shared delete dialog | | | | yes |
 | PDF | password | Cancel, Unlock (primary) | Cancel · Unlock | Enter submits | *dup*: `app_paint`, `app_pointer` hit and damage | **no**, sandboxed after start |
 | PDF | information | Cancel and OK, both dismiss | Cancel · OK | | same | **no** |
 | RediTerm | close running jobs | Cancel, Close tab/window (primary, destructive) | Cancel · Close | focus starts on Cancel; Enter/Space activate focus | widget tree, **release** | yes (`window_loop`) |
@@ -169,8 +170,10 @@ gives each button a stable `name` so hover and focus survive a reorder.
 * App clients: `ThemeUpdate` gains `dialog_button_order`, `apply()` sets
   `preferred`. Files (worker) and every `app_kit.window.run` app (RediTerm,
   System Monitor) already apply updates live.
-* **Editor, Images and PDF load the theme once at startup** and never poll.
-  See "Open questions".
+* Editor now watches the settings files too (`app_kit.settings_watch`);
+  Images is an `app_kit.window.run` app and already did. **PDF** reads them
+  once before its sandbox closes the filesystem and keeps the order it
+  started with (accepted exception).
 
 ## Reload safety
 
@@ -193,10 +196,9 @@ next paint.
 3. Tab traversal follows the displayed order everywhere it exists (delete
    dialog, polkit, Editor, RediTerm, System Monitor, Control Center).
 
-Not changed yet: Files `terminal_close` still closes the shell on Enter.
-Files' small dialogs have no keyboard focus on their buttons, so removing
-the Enter default would leave no keyboard way to confirm; it needs button
-focus first (Stage 5).
+4. Files small dialogs gained button focus (Tab in displayed order, a text
+   field is a stop between the last and first button; Enter/Space run the
+   focused button). `terminal_close` has no Enter default any more.
 
 ## Label changes (separate from the mechanical migration)
 
@@ -230,17 +232,24 @@ authorization or transfer admission. To be posted on
    `tests/polkit*.py`, `tests/control_center.py`, Files and editor suites),
    screenshots in both modes with real pointer activation.
 
-## Open questions
+## Decisions (owner, 2026-12-09)
 
-1. **Live update in Editor, Images and PDF.** They read settings once at
-   launch. Live dialog order needs the existing `app_kit.settings_watch` in
-   their event loops, which also makes them follow theme edits live. PDF
-   applies the theme before its sandbox closes the filesystem and cannot poll
-   afterwards. Proposed default: add the watch to Editor and Images in Stage 5;
-   PDF keeps the order it started with (documented exception). Until decided,
-   these three pick up a change on their next launch.
-2. Delete-dialog Enter change (above): proposed as listed; reversible in one
-   commit if the owner prefers the current shortcut.
+1. Editor and Images follow the preference live; PDF keeps the order it
+   started with.
+2. Files small dialogs get button focus first, then `terminal_close` loses
+   its Enter default. Both done.
+
+## Remaining exceptions
+
+* PDF: preference read at launch (sandbox).
+* Files form dialogs (commit, create archive, archive password, chooser),
+  Open With, Editor and PDF read the preference when they lay out instead
+  of pinning it per frame; a click within one frame of a change can hit the
+  new layout before it is painted. Polkit, the delete dialog, Files small
+  dialogs, Images and widget-tree prompts pin or rebuild.
+* Inline controls stay as they are: rename popovers, find bars, the
+  shortcut recorder row.
+* Lock screen, greeter and `rediwm-dm` have no Cancel/primary footer.
 
 ## Progress
 
@@ -255,13 +264,15 @@ authorization or transfer admission. To be posted on
 | `files: small dialog footers …` | generic OK/Cancel, quit, conflict footers; hover tests in both orders |
 | `files: archive password …` | native form |
 
-Nothing beyond `zig fmt`/`zig ast-check` and the standalone footer tests
-could run in the sandbox: wlroots 0.20's Wayland stack (wayland 1.24,
-wayland-protocols 1.47, libdrm 2.4.129) is not installable there.
+Stage 5 commits: Editor live follow; Files button focus and no Enter
+default for closing a terminal; Images; PDF (Information shows Close);
+RediTerm and System Monitor; Files commit, create archive, Open With and
+chooser; Wi-Fi popup; Settings forms (`panel.footerButtons`).
 
-Stage 5, remaining: Images save/discard, PDF (and its Close label), RediTerm
-and System Monitor (widget trees: rebuild children in footer order and reset
-the dispatcher on an order change), Files git commit, archive create, Open
-With and chooser, the Wi-Fi popup, the Control Center forms through one tree
-helper, Files button focus, then the live-follow decision for Editor,
-Images and PDF.
+Sandbox qualification (Ubuntu 24.04, Zig 0.17.1, wayland 1.24,
+wayland-protocols 1.47, libdrm 2.4.131, xkbcommon 1.13.1, pixman 0.46.4,
+libdisplay-info 0.3.0 and wlroots 0.20.2 built from checksum-verified
+Ubuntu archive sources into a private prefix): Debug `zig build` passes;
+`zig build test` passes except `dirsize: an unreadable folder`, which fails
+only as root (passes unprivileged). Headless integration tests cannot run
+there: wlroots needs a DRM render node and the sandbox has none.
