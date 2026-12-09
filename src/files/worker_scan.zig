@@ -84,7 +84,8 @@ pub fn fillArchive(self: *Worker, snap: *Snapshot, path: []const u8, archive_len
 /// A real listing preserves the spelling of its directory, including a
 /// trailing separator at filesystem root.
 pub fn listingPath(allocator: Allocator, dir: []const u8, name: []const u8) ![:0]u8 {
-    return std.fmt.allocPrintSentinel(allocator, "{s}/{s}", .{ dir, name }, 0);
+    const separator = if (std.mem.endsWith(u8, dir, "/")) "" else "/";
+    return std.fmt.allocPrintSentinel(allocator, "{s}{s}{s}", .{ dir, separator, name }, 0);
 }
 
 pub fn scan(self: *Worker, dir_path: []const u8, show_hidden: bool, req_id: u64) *Snapshot {
@@ -142,6 +143,7 @@ pub fn scan(self: *Worker, dir_path: []const u8, show_hidden: bool, req_id: u64)
         ""
     else
         dir.readFileAlloc(self.io, ".hidden", mem, .limited(1 << 20)) catch "";
+    snap.hidden_entries = hidden_entries;
 
     var entries = dir.iterate();
     var list: std.ArrayList(Item) = .empty;

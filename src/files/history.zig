@@ -13,6 +13,8 @@ pub const View = struct {
     focus: ?[]const u8 = null,
     anchor: ?[]const u8 = null,
     search: ?Search = null,
+    /// Full item path to reveal when entering this containing folder.
+    reveal: ?[]const u8 = null,
 
     pub fn deinit(self: *View, a: Allocator) void {
         for (self.selected.items) |path| a.free(path);
@@ -20,6 +22,7 @@ pub const View = struct {
         if (self.focus) |path| a.free(path);
         if (self.anchor) |path| a.free(path);
         if (self.search) |search| a.free(search.query);
+        if (self.reveal) |path| a.free(path);
         self.* = .{};
     }
 };

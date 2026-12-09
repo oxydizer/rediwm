@@ -96,6 +96,7 @@ pub const GitResult = struct {
 };
 
 pub const Snapshot = struct {
+    hidden_entries: []const u8 = "",
     arena: std.heap.ArenaAllocator,
     request_id: u64,
     dir: []const u8,
@@ -544,6 +545,7 @@ pub const Worker = struct {
             var cur_show_hidden: bool = false;
             var cur_req_id: u64 = 0;
             var cur_archive_len: usize = 0;
+            var scan_requested: bool = undefined;
 
             {
                 _ = c.pthread_mutex_lock(&self.mutex);
@@ -555,6 +557,8 @@ pub const Worker = struct {
                 cur_show_hidden = self.show_hidden;
                 cur_req_id = self.request_id;
                 cur_archive_len = self.archive_len;
+                // Consume the flag with the request it belongs to.
+                scan_requested = self.rescan_requested.swap(false, .acq_rel);
                 _ = c.pthread_mutex_unlock(&self.mutex);
             }
             defer self.allocator.free(cur_dir);
@@ -579,7 +583,7 @@ pub const Worker = struct {
                 }
             }
 
-            if (dir_changed or self.rescan_requested.swap(false, .acq_rel)) {
+            if (dir_changed or scan_requested) {
                 self.publishScan(cur_dir, cur_show_hidden, cur_req_id, cur_archive_len, &archive_cache, &dir_watcher, &git_watches, &git_dir);
             }
             self.takeGitWatches(&dir_watcher, &git_watches);

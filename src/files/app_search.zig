@@ -47,6 +47,10 @@ pub fn captureView(self: *App) !void {
         if (self.focused_index == i) view.focus = try allocator.dupe(u8, item.path);
         if (self.selection_anchor == i) view.anchor = try allocator.dupe(u8, item.path);
     }
+    if (view.search == null) {
+        view.reveal = self.history.view.reveal;
+        self.history.view.reveal = null;
+    }
     self.history.view.deinit(allocator);
     self.history.view = view;
 }
@@ -73,18 +77,23 @@ pub fn restoreView(self: *App) void {
     if (view.search) |intent| {
         if (!matchesIntent(self, intent)) {
             self.restore_view = false;
+            self.clampScroll();
             return;
         }
     }
     var selected = std.StringHashMap(void).init(self.allocator);
     defer selected.deinit();
-    for (view.selected.items) |path| selected.put(path, {}) catch return;
+    for (view.selected.items) |path| selected.put(path, {}) catch {
+        self.clampScroll();
+        return;
+    };
 
+    if (search and self.menu == .file) self.dismissMenu();
     self.focused_index = null;
     self.selection_anchor = null;
     for (self.items.items, 0..) |*item, i| {
+        item.selected = !(search and item.missing) and selected.remove(item.path);
         if (search and item.missing) continue;
-        item.selected = selected.remove(item.path);
         if (view.focus) |path| {
             if (std.mem.eql(u8, path, item.path)) self.focused_index = i;
         }
@@ -93,10 +102,10 @@ pub fn restoreView(self: *App) void {
         }
     }
     self.scroll_y = view.scroll;
-    self.clampScroll();
     self.restore_view = search and self.recursive_search_running and
         (selected.count() != 0 or (view.focus != null and self.focused_index == null) or
-            (view.anchor != null and self.selection_anchor == null) or self.scroll_y != view.scroll);
+            (view.anchor != null and self.selection_anchor == null) or self.maxScroll() < view.scroll);
+    self.clampScroll();
 }
 
 /// Invalidate the generation before a new navigation can accept worker results.
@@ -117,7 +126,8 @@ pub fn reset(self: *App) void {
 pub fn sync(self: *App) void {
     if (!self.search_visible) self.restored_search_scope = null;
     const recursive_scope = effectiveScope(self) == .recursive;
-    const root = self.history.current;
+    const trimmed_root = std.mem.trimEnd(u8, self.history.current, "/");
+    const root = if (trimmed_root.len == 0 and self.history.current.len != 0) "/" else trimmed_root;
     const eligible = recursive_scope and self.search_visible and
         self.search.text.items.len != 0 and self.chooser == null and
         !self.isRecent() and self.history.archive_len == 0 and

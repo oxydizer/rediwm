@@ -721,6 +721,7 @@ pub const App = struct {
 
     // app_listing.zig
     pub const navigate = app_listing.navigate;
+    pub const navigateAndReveal = app_listing.navigateAndReveal;
     pub const refresh = app_listing.refresh;
     pub const toggleHidden = app_listing.toggleHidden;
     pub const selectOnLoad = app_listing.selectOnLoad;

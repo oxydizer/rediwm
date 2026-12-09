@@ -36,6 +36,17 @@ pub fn navigate(self: *App, new_path: []const u8) void {
     self.applyHistoryNav(self.history.current);
 }
 
+pub fn navigateAndReveal(self: *App, item_path: []const u8) !void {
+    const owned = try self.allocator.dupe(u8, item_path);
+    errdefer self.allocator.free(owned);
+    const parent = std.fs.path.dirname(owned) orelse return error.InvalidSelectionParent;
+    try app_search.captureView(self);
+    if (self.history.view.search == null) return error.NoSearch;
+    try self.history.navigate(parent);
+    self.history.view.reveal = owned;
+    self.applyHistoryNav(self.history.current);
+}
+
 pub fn refresh(self: *App) void {
     // A torrent is not on disk: its rows come from the helper.
     if (torrent_browse.active(self)) {
@@ -250,6 +261,9 @@ pub fn applyHistoryNav(self: *App, path: []const u8) void {
         self.rebuildView();
         if (self.restore_view) self.restoreView();
     } else {
+        if (self.history.view.reveal) |item_path| {
+            if (std.mem.startsWith(u8, std.fs.path.basename(item_path), ".")) self.show_hidden = true;
+        }
         self.active_request_id = self.worker.navigateLocation(path, self.show_hidden, self.history.archive_len);
         self.syncRecursiveSearch();
     }
@@ -415,6 +429,22 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
     self.column_resize = null;
     self.clampSidebarScroll();
     if (!self.recursive_search_active) self.loading = false;
+    if (self.restore_view) {
+        if (self.history.view.reveal) |path| {
+            if (!self.show_hidden and @import("worker_scan.zig").isHiddenEntry(snap.hidden_entries, std.fs.path.basename(path))) {
+                self.toggleHidden();
+                return;
+            }
+            // A search can find a file inside a repository while Git View is
+            // showing only changed files. Show the filesystem row on entry.
+            for (snap.items) |item| {
+                if (!std.mem.eql(u8, item.path, path) or item.missing) continue;
+                if (self.changedOnly()) self.changed_only = false;
+                if (!item.is_dir) self.folders_only = false;
+                break;
+            }
+        }
+    }
     // The new folder may have a different name from the items a search matched.
     if (self.grouped_folder_selection) |path| {
         if (!self.changedOnly() and self.search.text.items.len > 0) {
@@ -432,7 +462,7 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
     self.revalidateFolderSizes();
     self.rebuildView();
     self.transfer_rows_dirty = false;
-    if (self.restore_view and !self.recursive_search_active) {
+    if (self.restore_view and !self.recursive_search_active and self.history.view.reveal == null) {
         if (self.menu == .file) self.dismissMenu();
         self.restoreView();
     }
@@ -472,7 +502,8 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
 pub fn applyInitialSelection(self: *App, dir: []const u8, request_id: u64) void {
     if (isStaleSnapshot(request_id, self.active_request_id)) return;
     if (!std.mem.eql(u8, dir, self.history.current)) return;
-    const one = self.initial_selection;
+    const history_reveal = if (self.restore_view) self.history.view.reveal else null;
+    const one = self.initial_selection orelse history_reveal;
     if (one == null and self.initial_selections.items.len == 0) return;
     const paths: []const []const u8 = if (self.initial_selections.items.len > 0)
         self.initial_selections.items
@@ -481,12 +512,16 @@ pub fn applyInitialSelection(self: *App, dir: []const u8, request_id: u64) void 
     for (paths) |path| {
         if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse "/", dir)) return;
     }
-    defer cancelInitialSelection(self);
+    defer {
+        if (history_reveal != null) self.restore_view = false;
+        cancelInitialSelection(self);
+    }
     // Give keyboard focus to the first requested item that is actually shown.
     var first: ?usize = null;
     for (paths) |path| {
         for (self.items.items, 0..) |item, i| {
-            if (item.missing or !std.mem.eql(u8, item.path, path)) continue;
+            if (item.missing or (history_reveal != null and (item.transfer_stub or item.transfer_ghost)) or
+                !std.mem.eql(u8, item.path, path)) continue;
             first = i;
             break;
         }
@@ -496,7 +531,7 @@ pub fn applyInitialSelection(self: *App, dir: []const u8, request_id: u64) void 
     if (self.menu == .file) self.dismissMenu();
     for (self.items.items) |*row| row.selected = false;
     for (self.items.items) |*row| {
-        if (row.missing) continue;
+        if (row.missing or (history_reveal != null and (row.transfer_stub or row.transfer_ghost))) continue;
         for (paths) |path| {
             if (std.mem.eql(u8, row.path, path)) {
                 row.selected = true;
@@ -769,15 +804,11 @@ pub fn rebuildView(self: *App) void {
     if (file_menu_open and (menu_targets_changed or old_selection_count != new_selection_count or
         (old_focus != null and self.focused_index == null))) self.dismissMenu();
     _ = self.validatedMenuCount();
-    self.clampScroll();
     if (self.recursive_search_active) {
         const projected = self.recursive_results.items.len;
         self.recursive_next_projection_count = @max(32, projected * 2);
-        if (self.restore_view) {
-            self.restoreView();
-            if (self.restore_view) self.requestMoreRecursiveSearch();
-        }
     }
+    if (self.recursive_search_active and self.restore_view) self.restoreView() else self.clampScroll();
     self.invalidate();
 }
 
