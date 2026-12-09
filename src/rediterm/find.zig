@@ -661,3 +661,21 @@ test "RediTerm canceled Find paste retains rejection routing" {
     try std.testing.expectEqualStrings("alpha", app.find_query.text.items);
     try std.testing.expect(app.paste_tab == null);
 }
+
+test "RediTerm keyboard leave rejects delayed Find and terminal paste targets" {
+    var app = testApp(1);
+    defer app.find_query.deinit(gpa);
+    try app.find_query.set(gpa, "alpha");
+    requestPaste(&app);
+    app.paste_requested = false;
+    app.keyboardLeave();
+    try std.testing.expect(app.find_paste);
+    app.focused = true;
+    app.pasteText("stale");
+    try std.testing.expectEqualStrings("alpha", app.find_query.text.items);
+    app.paste_tab = 7;
+    app.primary_paste_tab = 7;
+    app.keyboardLeave();
+    try std.testing.expect(app.paste_tab == null);
+    try std.testing.expect(app.primary_paste_tab == null);
+}
