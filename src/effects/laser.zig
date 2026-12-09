@@ -317,7 +317,6 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
         const merge = 1 - std.math.clamp((collapse - 0.8) / 0.2, 0, 1);
         const opacity = 0.7 * emerge * merge;
         if (opacity > 0) {
-            const filament_count = 8;
             for (0..filament_count) |i| {
                 const u = @as(f32, @floatFromInt(i + 1)) /
                     @as(f32, @floatFromInt(filament_count + 1));
@@ -355,6 +354,27 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
 
 /// Rows of a pass fan.
 pub const fan_rows = 3;
+
+/// Filaments that converge on the far corners while the outline collapses.
+pub const filament_count = 8;
+
+/// The most vertices `beam` can emit: every part at once, each joined to
+/// the one before by two degenerate vertices. `push` asserts the mesh never
+/// overflows, so the budget must hold with room to spare.
+pub const max_beam_vertices = blk: {
+    const join = 2;
+    const curtains = 4 * (2 * (curtain_rows + 1) + join);
+    const filaments = filament_count * (4 + join);
+    const outline_rays = 2 * (4 + join);
+    const scan_fan = 2 * (curtain_rows + 1) + join;
+    const trace_fan = 2 * (fan_rows + 1) + join;
+    const rim = join + 2 * (4 * (rim_arc_steps + 1) + 1);
+    break :blk curtains + filaments + outline_rays + scan_fan + trace_fan + rim;
+};
+
+comptime {
+    std.debug.assert(max_beam_vertices <= @typeInfo(@FieldType(ribbon.Mesh, "vertices")).array.len);
+}
 
 /// The far edge in perimeter coordinates, ordered from aperture a to b.
 /// Values over one preserve the short path across the top edge.
