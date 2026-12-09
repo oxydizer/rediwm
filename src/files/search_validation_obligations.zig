@@ -36,6 +36,7 @@ pub const Key = struct {
 pub const Entry = struct {
     key: Key,
     state: State = .reserved,
+    attempt_id: u64 = 0,
 };
 
 /// A worker result alone cannot remove an entry. Only explicit resolution,
@@ -59,6 +60,7 @@ pub const Store = struct {
                 entry.key.parent_revision = key.parent_revision;
                 entry.key.target_revision = key.target_revision;
                 entry.state = .reserved;
+                entry.attempt_id = 0;
             }
             return;
         }
@@ -72,9 +74,23 @@ pub const Store = struct {
     }
 
     pub fn markSubmitted(self: *Store, key: Key) bool {
+        // Compatibility for callers that do not yet return the admission ID.
+        // An unassigned attempt cannot authorize completion.
+        return self.markSubmittedAttempt(key, 0);
+    }
+
+    pub fn markSubmittedAttempt(self: *Store, key: Key, attempt_id: u64) bool {
         const entry = self.find(key) orelse return false;
+        if (entry.state == .submitted and entry.attempt_id != attempt_id) return false;
         entry.state = .submitted;
+        entry.attempt_id = attempt_id;
         return true;
+    }
+
+    pub fn matchesSubmittedAttempt(self: *Store, key: Key, attempt_id: u64) bool {
+        if (attempt_id == 0) return false;
+        const entry = self.find(key) orelse return false;
+        return entry.state == .submitted and entry.attempt_id == attempt_id;
     }
 
     /// A rejected result leaves the obligation owned and eligible for retry.
@@ -82,7 +98,18 @@ pub const Store = struct {
     pub fn retry(self: *Store, key: Key) bool {
         const entry = self.find(key) orelse return false;
         entry.state = .reserved;
+        entry.attempt_id = 0;
         return true;
+    }
+
+    pub fn resolveAttempt(self: *Store, allocator: std.mem.Allocator, key: Key, attempt_id: u64) bool {
+        if (!self.matchesSubmittedAttempt(key, attempt_id)) return false;
+        return self.resolve(allocator, key);
+    }
+
+    pub fn retryAttempt(self: *Store, key: Key, attempt_id: u64) bool {
+        if (!self.matchesSubmittedAttempt(key, attempt_id)) return false;
+        return self.retry(key);
     }
 
     pub fn resolve(self: *Store, allocator: std.mem.Allocator, key: Key) bool {
@@ -104,6 +131,7 @@ pub const Store = struct {
                 entry.key.mutation_revision >= revision) continue;
             entry.key.mutation_revision = revision;
             entry.state = .reserved;
+            entry.attempt_id = 0;
         }
     }
 
@@ -223,5 +251,24 @@ test "same path in separate generations and sessions retains distinct identity" 
     try std.testing.expect(store.nextReserved(1, 4) != null);
     try std.testing.expect(!store.retry(first));
     store.cancelSession(allocator, 1);
+    try std.testing.expectEqual(@as(usize, 0), store.count);
+}
+
+test "attempt matching rejects late completion after identical resubmission" {
+    const allocator = std.testing.allocator;
+    var store: Store = .{};
+    defer store.deinit(allocator);
+    const key: Key = .{
+        .session_id = 7, .generation = 2, .mutation_revision = 5,
+        .parent_revision = 3, .path = "/root/child", .kind = .indexed,
+    };
+    try store.reserve(allocator, key);
+    try std.testing.expect(store.markSubmittedAttempt(key, 31));
+    try std.testing.expect(!store.resolveAttempt(allocator, key, 32));
+    try std.testing.expect(store.retryAttempt(key, 31));
+    try std.testing.expect(store.markSubmittedAttempt(key, 32));
+    try std.testing.expect(!store.retryAttempt(key, 31));
+    try std.testing.expect(!store.resolveAttempt(allocator, key, 31));
+    try std.testing.expect(store.resolveAttempt(allocator, key, 32));
     try std.testing.expectEqual(@as(usize, 0), store.count);
 }
