@@ -250,6 +250,10 @@ pub fn buildBehaviorRows(out: *Section, pal: theme.Theme) Widget {
             .width = .{ .fixed = dialog_button_order_width },
         },
     };
+    out.dialog_button_order_group = .{
+        panel.settingRow(&out.dialog_button_order_children),
+        .{ .kind = .{ .text = .{ .content = i18n.tr("Qt apps that RediWM colors and some GTK 3 dialogs follow this too. GTK 4 apps always show Cancel, OK."), .font_size = theme.global.settings_description_size, .color = pal.dim } } },
+    };
 
     out.drag_feedback_children = .{
         labelWidget(i18n.tr("Drag feedback")),

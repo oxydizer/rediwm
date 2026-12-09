@@ -244,6 +244,7 @@ pub const Section = struct {
     focus_zoom_children: [3]Widget = undefined,
     switcher_style_children: [2]Widget = undefined,
     dialog_button_order_children: [2]Widget = undefined,
+    dialog_button_order_group: [2]Widget = undefined,
     /// "Cancel, OK" and "OK, Cancel" from the translated button labels.
     dialog_button_order_labels: [2][]const u8 = undefined,
     dialog_button_order_label_buf: [2][96]u8 = undefined,
@@ -599,7 +600,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
         panel.settingRow(&out.dim_row_children),
         window_gap_row,
         pxGroup(out, px_scrollbar_width, i18n.tr("Scrollbar width"), tokens.scrollbar_width, 4, 24, 1, &PxHandler(px_scrollbar_width, "scrollbar_width", false).changed),
-        panel.settingRow(&out.dialog_button_order_children),
+        .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.dialog_button_order_group },
         .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.dock_group_children },
         taskbar_section,
         start_menu_section,

@@ -7126,6 +7126,10 @@ msgstr ""
 msgid "Qt 6 colors applied. Install qt5ct for Qt 5 apps. Restart apps; sign in again if their colors do not change."
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Qt apps that RediWM colors and some GTK 3 dialogs follow this too. GTK 4 apps always show Cancel, OK."
+msgstr ""
+
 #: src/printing/options.zig
 msgid "Quality"
 msgstr ""

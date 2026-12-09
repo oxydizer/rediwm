@@ -156,6 +156,8 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     errdefer if (!renderer.isGles2()) server.renderer_lost.link.remove();
     try initSession(server, world_tree);
     @import("../config_runtime/app_colors.zig").sync(server);
+    // Qt and GTK 3 apps follow the dialog button order too.
+    @import("../config_runtime/app_colors.zig").syncDialogOrder(server);
 }
 
 fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {

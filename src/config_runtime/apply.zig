@@ -413,6 +413,7 @@ pub fn applyDialogButtonOrder(server: *Server) void {
     var outputs = server.outputs.iterator(.forward);
     while (outputs.next()) |output| if (output.wifi_popup) |popup| popup.refresh();
     if (server.input.open_control_center) |cc| cc.refresh();
+    @import("app_colors.zig").syncDialogOrder(server);
 }
 
 /// Called by both Settings and config reload; no new clock timers.

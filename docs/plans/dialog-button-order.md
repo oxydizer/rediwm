@@ -232,6 +232,30 @@ authorization or transfer admission. To be posted on
    `tests/polkit*.py`, `tests/control_center.py`, Files and editor suites),
    screenshots in both modes with real pointer activation.
 
+## Other toolkits
+
+Added on the owner's request after the native migration.
+
+* **Qt:** qt5ct/qt6ct read `[Interface] buttonbox_layout`, a
+  `QDialogButtonBox::ButtonLayout`, and reload when their config directory
+  changes (`qt5ctplatformtheme.cpp`). `trailing` writes 3 (GnomeLayout:
+  Discard · Cancel · Save), `leading` 2 (KdeLayout: Save · Discard · Cancel).
+  Written only while RediWM colors Qt apps (`rediwm/app-colors.conf`
+  `[Applications] qt=true`): their platform theme is then qt5ct/qt6ct and
+  RediWM already owns those files. New dialogs follow; open ones keep their
+  layout.
+* **GTK 3:** with `leading`, `gtk-alternative-button-order=true` in
+  `gtk-3.0/settings.ini`. GTK applies it only to dialogs that still call the
+  deprecated `gtk_dialog_set_alternative_button_order` (its own message
+  dialogs do), at the app's next start. RediWM records that it wrote the key
+  (`[Dialogs] gtk_alternative_button_order`) and removes it on `trailing` only
+  then, so a user's own setting stays.
+* **GTK 4 and libadwaita:** no setting; their order is `trailing`.
+* `config/app_dialog_order.zig` does the writing, on the app colors worker
+  (`app_colors.syncDialogOrder`, at startup and on a change) so it never races
+  a palette export over qt5ct/qt6ct.conf; every colour export writes it too.
+  Settings says which apps follow under the row.
+
 ## Decisions (owner, 2026-12-09)
 
 1. Editor and Images follow the preference live; PDF keeps the order it
