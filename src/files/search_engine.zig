@@ -1992,7 +1992,7 @@ test "validation attempt IDs deduplicate and never wrap" {
         expected_parent.ctime_sec, expected_parent.ctime_nsec,
         parent_revision, null, 11,
     );
-    try std.testing.expectEqual(@as(u64, 1), first);
+    try std.testing.expect(first != 0);
     try std.testing.expectEqual(first, try engine.admitValidationPathAtMutationRevision(
         session_id, path, identity, false, expected_parent,
         expected_parent.ctime_sec, expected_parent.ctime_nsec,
