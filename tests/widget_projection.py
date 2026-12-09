@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Widget projection on the projected Start menu.
 
-The laser lights the control under the pointer: an outline appears just
+The laser lights the control under the pointer as soon as the menu has
+grown open (with the emitter's own beams off): an outline appears just
 outside it, nothing washes over it, input lands where it did, the beams
 animate without repainting the menu, and they retract when the pointer
 leaves. Needs the GLES2 ribbon program.
@@ -12,8 +13,11 @@ from pathlib import Path
 import tempfile
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
+# Emitter beams off: widget projection must not depend on them, and the
+# opening's tracing rays then cannot cross the sampled pixels.
 BASE = ('[compositor]\nxwayland = false\ntaskbar_previews = false\npopup_projection = false\n'
-        'start_projection = true\nprojection_opening = "grow"\nprojection_motion = "off"\n')
+        'start_projection = true\nprojection_opening = "grow"\nprojection_motion = "off"\n'
+        'projection_beams = false\n')
 
 
 def config(focus):
@@ -47,13 +51,15 @@ def run(binary, scale):
                     ipc.wait_for_frame()
                     ipc.open_start_menu()
                     ipc.wait_for_panel_settled("start_menu")
-                    # The outline traces for about 1.4 s after opening.
-                    time.sleep(2)
+                    # Hover answers once the menu has grown open, while its
+                    # outline is still tracing (about 1.4 s): no long wait.
+                    time.sleep(0.1)
                     return {w["path"]: w for w in ipc.get_widget_tree("start_menu")["widgets"] if w["path"]}
 
                 def look_at(box, outside):
                     ipc.move_cursor(*centre(box))
-                    time.sleep(0.5)
+                    # Eased in within 140 ms.
+                    time.sleep(0.3)
                     ipc.wait_for_frame()
                     # Just outside the control's top edge, and its middle.
                     return pixel(box["x"] + box["width"] // 2, box["y"] - 2), pixel(*centre(box)), \

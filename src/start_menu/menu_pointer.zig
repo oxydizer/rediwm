@@ -34,13 +34,15 @@ pub fn onPowerButtonClick(owner: ?*anyopaque, _: usize) void {
 /// Project the control under the pointer from the start button
 /// (`laser_scene.Projector.focusWidget`): the eligible target by value, none
 /// over empty space, while a press or drag is held, or while the menu opens
-/// or closes. Runs on pointer events and every frame, so a rebuild, scroll or
+/// or closes. It answers as soon as the menu has grown open, without waiting
+/// for the outline to finish tracing. Runs on pointer events and every frame, so a rebuild, scroll or
 /// relayout moves the beams with the control.
 pub fn syncFocus(menu: *StartMenu, now_ms: i64) void {
     if (!menu.projector.on()) return;
     const d = &menu.dispatcher;
     const held = d.pressed != null or d.slider_drag != null or d.scroll_drag != null;
-    const target = if (held or menu.state != .open) null else if (menu.pointer_at) |at|
+    // The projector holds it back until the menu has grown open.
+    const target = if (held or menu.state == .closing) null else if (menu.pointer_at) |at|
         ui.input.projectionTarget(&menu.root, at[0], at[1], panel.menuPalette())
     else
         null;
