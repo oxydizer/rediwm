@@ -78,7 +78,8 @@ pub fn toggle(top: *Toplevel) void {
 /// rule, so a later title or app ID cannot undo it. The one path that changes
 /// the state on purpose; rules changing under a window go through
 /// `rulesChanged`. Turning it on brings the window (and its dialogs) to the
-/// top; neither direction focuses, moves, resizes or floats it.
+/// top; turning it off puts it under the active window (`demote`). Neither
+/// direction focuses, moves, resizes or floats it.
 pub fn set(top: *Toplevel, enabled: bool) void {
     const server = top.server;
     if (server.locker != null or top.backend == .placeholder or top.closing) return;
@@ -101,14 +102,85 @@ pub fn rulesChanged(top: *Toplevel, before: bool) void {
     changed(top);
 }
 
+/// Whether `window` is `top` or one of its dialogs (any depth).
+fn ownedBy(window: *Toplevel, top: *Toplevel) bool {
+    var current: ?*Toplevel = window;
+    for (0..max_owners) |_| {
+        const candidate = current orelse return false;
+        if (candidate == top) return true;
+        current = candidate.owner();
+    }
+    return false;
+}
+
+/// The window a window that just stopped being pinned goes under: the active
+/// window, or the outermost owner a modal active window holds right beneath
+/// it. Null (the window stays on top of the ordinary windows) unless that
+/// window is mapped, shown, ordinary, outside `top`'s group, on `top`'s
+/// workspace and in the same scene parent.
+fn demotionAnchor(top: *Toplevel) ?*Toplevel {
+    const focused = top.server.world.toplevels.first() orelse return null;
+    if (!focused.activated) return null;
+    var anchor = focused;
+    for (0..max_owners) |_| {
+        if (!anchor.isModal()) break;
+        anchor = anchor.owner() orelse break;
+    }
+    if (!anchor.in_world or anchor.minimized or anchor.closing or !@import("workspaces.zig").visible(anchor)) return null;
+    if (anchor.workspace_id != top.workspace_id) return null;
+    if (anchor.frame_tree.node.parent == null or anchor.frame_tree.node.parent != top.frame_tree.node.parent) return null;
+    if (pinned(anchor) or ownedBy(anchor, top) or ownedBy(focused, top)) return null;
+    return anchor;
+}
+
+/// `top` stopped being Always on Top. Before this, the ordinary windows'
+/// top was the active one; keep it so: `top` and the dialogs that were
+/// pinned only through it (not those Always on Top themselves) go right
+/// under the active window rather than over it. Reconciling and the
+/// scrolling restack follow and have the last word.
+fn demote(top: *Toplevel) void {
+    const anchor = demotionAnchor(top) orelse return;
+    var group: Group = .{ .siblings = .{ .tree = top.server.world.tree }, .top = top };
+    if (sinkBelow(&group, &anchor.frame_tree.node) > 0) top.server.scheduleFrames();
+}
+
+/// `World.tree`'s children, where the movers are the windows of `top`'s
+/// group that are ordinary now.
+const Group = struct {
+    siblings: Siblings,
+    top: *Toplevel,
+
+    fn first(self: *Group) ?*sn.Node {
+        return self.siblings.first();
+    }
+
+    fn next(self: *Group, node: *sn.Node) ?*sn.Node {
+        return self.siblings.next(node);
+    }
+
+    fn moves(self: *Group, node: *sn.Node) bool {
+        const window = windowOf(node) orelse return false;
+        return ownedBy(window, self.top) and !pinned(window);
+    }
+
+    fn moveBelow(self: *Group, node: *sn.Node, anchor: *sn.Node) void {
+        self.siblings.moveBelow(node, anchor);
+    }
+};
+
 /// Tells the window's own menu (titlebar tabs) the current state. Cheap:
 /// sends nothing when unchanged.
 pub fn publish(top: *Toplevel) void {
     if (top.titlebar_tabs) |strip| strip.syncAlwaysOnTop();
 }
 
+/// After the effective state of `top` changed: a window that stops being
+/// Always on Top goes under the active window (`demote`), whichever way it
+/// stopped; then the order is reconciled and a scrolling workspace restacks
+/// its layers last.
 fn restack(top: *Toplevel) void {
     const server = top.server;
+    if (!alwaysOnTop(top) and top.in_world) demote(top);
     reconcile(server);
     const scroll_tiling = @import("scroll_tiling.zig");
     if (top.workspace_id != 0 and scroll_tiling.scrolling(server, top.workspace_id)) scroll_tiling.restack(server, top.workspace_id);
@@ -182,10 +254,32 @@ fn partition(list: anytype) usize {
     return moved;
 }
 
+/// One pass over `list` (`first`, `next`, `moves`, `moveBelow`): each item
+/// above `anchor` that `moves` goes right below it, in the order met, so the
+/// movers keep their order and stay above what was under the anchor.
+fn sinkBelow(list: anytype, anchor: @TypeOf(list.first().?)) usize {
+    var moved: usize = 0;
+    var above = false;
+    var item = list.first();
+    while (item) |current| {
+        const following = list.next(current);
+        if (current == anchor) {
+            above = true;
+        } else if (above and list.moves(current)) {
+            list.moveBelow(current, anchor);
+            moved += 1;
+        }
+        item = following;
+    }
+    return moved;
+}
+
 /// An array standing in for the scene list: `order` holds item indexes bottom
 /// to top; `classes[i]` is item i's class (null: not a window).
 const TestList = struct {
     classes: []const ?bool,
+    /// For `sinkBelow`: the items that stopped being pinned with the window.
+    movers: []const bool = &.{},
     order: std.ArrayList(usize),
 
     fn position(self: *TestList, item: usize) usize {
@@ -203,6 +297,10 @@ const TestList = struct {
 
     fn class(self: *TestList, item: usize) ?bool {
         return self.classes[item];
+    }
+
+    fn moves(self: *TestList, item: usize) bool {
+        return self.movers[item];
     }
 
     fn moveBelow(self: *TestList, item: usize, anchor: usize) void {
@@ -234,4 +332,36 @@ test "ordinary windows above a pinned one move below the lowest pinned one, in o
     try expectPartition(&.{ desktop, on_top, ordinary, on_top, ordinary, desktop }, &.{ 0, 2, 4, 1, 3, 5 }, 2);
     // A window that stops being pinned stays on top of the ordinary ones.
     try expectPartition(&.{ ordinary, on_top, ordinary, on_top }, &.{ 0, 2, 1, 3 }, 1);
+}
+
+/// Runs `sinkBelow` then `partition` (as `restack` does) on items 0..n in
+/// order; `classes` are after the change, `movers` the demoted ones.
+fn expectDemotion(classes: []const ?bool, movers: []const bool, anchor: usize, expected: []const usize) !void {
+    var list: TestList = .{ .classes = classes, .movers = movers, .order = .empty };
+    defer list.order.deinit(std.testing.allocator);
+    for (0..classes.len) |i| try list.order.append(std.testing.allocator, i);
+    _ = sinkBelow(&list, anchor);
+    _ = partition(&list);
+    try std.testing.expectEqualSlices(usize, expected, list.order.items);
+}
+
+test "a window that stops being pinned goes under the active ordinary window" {
+    const desktop: ?bool = null;
+    const ordinary: ?bool = false;
+    const on_top: ?bool = true;
+    // 0 desktop, 1 other, 2 active, 3 unpinned: 3 goes under 2.
+    try expectDemotion(&.{ desktop, ordinary, ordinary, ordinary }, &.{ false, false, false, true }, 2, &.{ 0, 1, 3, 2 });
+    // Several pinned windows: only the unpinned one (3) moves; 4 and 5 stay on top.
+    try expectDemotion(&.{ desktop, ordinary, ordinary, ordinary, on_top, on_top }, &.{ false, false, false, true, false, false }, 2, &.{ 0, 1, 3, 2, 4, 5 });
+    // Pinned in between keeps its place: 3 is pinned, 4 unpinned.
+    try expectDemotion(&.{ ordinary, ordinary, on_top, ordinary, on_top }, &.{ false, false, false, true, false }, 1, &.{ 0, 3, 1, 2, 4 });
+    // A dialog pinned only through its owner goes with it, in order.
+    try expectDemotion(&.{ ordinary, ordinary, ordinary }, &.{ false, true, true }, 0, &.{ 1, 2, 0 });
+    // A dialog Always on Top itself stays pinned above everything.
+    try expectDemotion(&.{ ordinary, ordinary, on_top }, &.{ false, true, false }, 0, &.{ 1, 0, 2 });
+    // A modal active window: the anchor is the owner it holds (0), so the
+    // unpinned window (2) goes under both.
+    try expectDemotion(&.{ ordinary, ordinary, ordinary }, &.{ false, false, true }, 0, &.{ 2, 0, 1 });
+    // Nothing above the anchor moves down past what was under it.
+    try expectDemotion(&.{ ordinary, ordinary, ordinary }, &.{ true, false, false }, 1, &.{ 0, 1, 2 });
 }

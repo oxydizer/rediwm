@@ -323,8 +323,10 @@ def always_on_top():
                 assert window(low).get("is_always_on_top") is True
                 assert on_top_at(*overlap) == low
 
+                assert ipc.get_focused_window()["id"] == low  # restore focused it
                 toggle(low)
                 assert not window(low).get("is_always_on_top"), window(low)
+                assert on_top_at(*overlap) == low, "the active window stays on top when unpinned"
                 ipc.focus_window(high)
                 assert on_top_at(*overlap) == high
 
@@ -337,12 +339,20 @@ def always_on_top():
                 ipc.action('move_window_to', {"id": ruled, "x": 160, "y": 160})
                 ipc.focus_window(high)
                 assert on_top_at(*overlap) == ruled
+                # Two pinned windows: unpinning one leaves the other on top,
+                # and an unpinned window goes under the active one at once.
+                toggle(low)
+                assert window(low).get("is_always_on_top") is True
+                assert on_top_at(*overlap) == low
                 toggle(ruled)
                 assert not window(ruled).get("is_always_on_top")
-                ipc.focus_window(high)
-                assert on_top_at(*overlap) == high
+                assert ipc.get_focused_window()["id"] == high
+                assert on_top_at(*overlap) == low
+                toggle(low)
+                assert not window(low).get("is_always_on_top")
+                assert on_top_at(*overlap) == high, "unpinned windows go under the active window"
                 assert process.poll() is None
-            print("PASS: Always on Top: menu toggle, raise, fullscreen, minimize, rule and override")
+            print("PASS: Always on Top: menu toggle, raise, fullscreen, minimize, rule, override and unpinning")
         except Exception:
             log.flush()
             print((tmp / "compositor.log").read_text()[-3000:])

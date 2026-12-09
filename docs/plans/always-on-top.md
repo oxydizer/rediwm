@@ -25,10 +25,13 @@ layout-specific order stay as they are.
 * Raising an ordinary window never covers an Always on Top window; Always on
   Top windows raise among themselves.
 * Changing the state does not activate, move, resize, float or unfloat the
-  window. Turning it on brings the window to the top of the ordinary
-  windows' side of the boundary at least (it becomes the lowest pinned
-  window if it was below others); turning it off leaves it on top of the
-  ordinary windows.
+  window. Turning it on raises the window and its dialogs to the top.
+  Turning it off, by menu or by a rule, puts the window and the dialogs that
+  were pinned only through it right under the active window, so the active
+  window stays the top ordinary window (focusing an already focused window
+  does not raise it). A dialog Always on Top itself stays pinned. If the
+  active window is pinned, part of the group, hidden or on another
+  workspace, the window stays on top of the ordinary windows.
 * Hidden windows stay hidden: the state changes order only.
 * A window is stacked with the pinned class when it or one of its owners is
   Always on Top, so dialogs stay above their owners.
