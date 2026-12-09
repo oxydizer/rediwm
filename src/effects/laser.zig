@@ -197,6 +197,8 @@ pub fn duration(configured_ms: u32) u32 {
 pub const Look = struct {
     /// Independent outline-tracing progress.
     outline_progress: f32 = 1,
+    /// Emitter geometry only; surface rim and scan remain independent.
+    beams: bool = true,
     /// Straight RGB of the beam.
     color: [3]f32,
     intensity: f32 = 1,
@@ -268,7 +270,7 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
             const crossing = scanCrossings(rect, radius, ap.edge, std.math.clamp(depth, 0, 1));
             m.motion[0] = crossing[0];
             m.motion[1] = crossing[1];
-            if (look.outline_progress >= 1) {
+            if (look.beams and look.outline_progress >= 1) {
                 const line = scanLine(rect, radius, ap.edge, std.math.clamp(depth, 0, 1));
                 strip(m, ap, ap.a, line[0], ap.b, line[1], curtain_rows, 4);
             }
@@ -276,7 +278,7 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
         if (look.pass.trace) |at| {
             // Aperture to the dot on the perimeter: its own fan, not one of
             // the opening's outline rays.
-            if (look.outline_progress >= 1) {
+            if (look.beams and look.outline_progress >= 1) {
                 const dot_at = perimeterPoint(corners, inward, radius, at);
                 strip(m, ap, ap.a, dot_at, ap.b, dot_at, fan_rows, 6);
             }
@@ -285,7 +287,7 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
     }
     // The original curtain fades while its independent filaments travel
     // along the rounded far edge toward their nearest corner.
-    if (look.outline_progress < 0.35) {
+    if (look.beams and look.outline_progress < 0.35) {
         const t = std.math.clamp(look.outline_progress / 0.35, 0, 1);
         const collapse = t * t * (3 - 2 * t);
         m.collapse = collapse;
@@ -326,7 +328,7 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
         }
     }
     // Two independent rays retract along the rounded outline.
-    if (look.outline_progress < 1) {
+    if (look.beams and look.outline_progress < 1) {
         const retract = std.math.clamp((look.outline_progress - 0.35) / 0.65, 0, 1);
         const traces = outlineTracePositions(ap.edge, retract);
         const t = std.math.clamp((look.outline_progress - 0.85) / 0.15, 0, 1);

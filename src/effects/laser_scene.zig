@@ -240,6 +240,7 @@ pub const Projector = struct {
             1;
         const look: laser.Look = .{
             .outline_progress = outline_progress,
+            .beams = config.projection_beams,
             .radius = cornerRadius(self.kind) * std.math.clamp(shrink, 0, 1),
             .color = beamColor(self.active),
             .intensity = std.math.clamp(config.projection_beam_intensity, 0.08, 1),

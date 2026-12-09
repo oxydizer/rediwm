@@ -501,3 +501,22 @@ test "the trace fan runs from the aperture to the dot, apart from the outline ra
         try expectEqual(@as(usize, 0), countIn(tracing, 6, 7));
     }
 }
+
+test "disabled emitter beams retain rim motion and surface scan" {
+    for (all_edges) |edge| {
+        const ap = laser.aperture(trigger, edge);
+        const rect = surfaceFor(edge, false);
+        for ([_]f32{ 0, 0.2, 0.5, 1 }) |phase| {
+            const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .beams = false, .outline_progress = phase, .radius = 12, .haze = 0, .pass = .{ .scan = 0.5, .trace = 0.6, .strength = 1 } };
+            const g = laser.beam(ap, rect, look, 1).?;
+            try expectEqual(@as(u32, 2 * (4 * (laser.rim_arc_steps + 1) + 1)), g.mesh.count);
+            for (g.mesh.vertices[0..g.mesh.count]) |v| try expect(v[3] == 2 or v[3] == 3);
+            try expectApprox(@as(f32, 0.6), g.mesh.motion[2], 0.001);
+            try expectEqual(@as(f32, 1), g.mesh.motion[3]);
+            if (phase == 1) {
+                const line = laser.haze(ap, rect, look, 1).?;
+                try expect(countIn(line, 9.5, 11) > 0);
+            }
+        }
+    }
+}
