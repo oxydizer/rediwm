@@ -179,6 +179,11 @@ pub const Popup = struct {
         self.requestPaint();
     }
 
+    fn inputReady(self: *const Popup) bool {
+        const now = anim.nowMs();
+        return if (self.projector.on()) self.projector.settled(now) else self.slide.settled(now);
+    }
+
     fn inputActive(self: *Popup) bool {
         return self.pointer_down or ui.input.openSelect(&self.tree.root) != null;
     }
@@ -480,6 +485,7 @@ pub const Popup = struct {
     fn mouseButton(self: *Popup, sx: f64, sy: f64, pressed: bool) void {
         // Ignore duplicate presses and releases not owned by this popup.
         if (pressed == self.pointer_down) return;
+        if (pressed and !self.inputReady()) return;
         if (pressed) {
             self.pointer_down = true;
             self.syncMediaTimer(false);
@@ -521,6 +527,7 @@ pub const Popup = struct {
     }
 
     pub fn key(self: *Popup, sym: xkb.Keysym, shift: bool) void {
+        if (sym != xkb.Keysym.Escape and !self.inputReady()) return;
         const key_event: ui.input.Key = switch (sym) {
             xkb.Keysym.Escape => {
                 if (self.closeDropdown()) return;
@@ -573,7 +580,7 @@ pub const Popup = struct {
 
     pub fn scroll(self: *Popup, sx: f64, sy: f64, delta: f64, discrete: i32, shift: bool) void {
         const amount = widgets.scroll_container.axisDeltaPx(delta, discrete);
-        if (amount == 0 or self.pointer_down) return;
+        if (amount == 0 or self.pointer_down or !self.inputReady()) return;
         const x = self.coordinate(sx);
         const y = self.coordinate(sy);
         if ((discrete != 0 or shift) and ui.input.openSelect(&self.tree.root) == null) {
