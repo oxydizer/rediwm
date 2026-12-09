@@ -4,9 +4,19 @@ const ui = @import("ui");
 const header = @import("header.zig");
 const interaction = ui.button_interaction;
 const Dialog = @import("app_model.zig").Dialog;
+const dialog_footer = ui.widgets.dialog_footer;
+
+/// What a small dialog's footer button does, whatever its position.
+pub const FooterAction = enum { confirm, cancel, keep, stop, skip, merge, rename };
+const DialogFooter = dialog_footer.Footer(FooterAction);
 
 pub const Controls = struct {
+    /// Indexed by the footer's declared slot, so feedback follows a button
+    /// when the order moves it.
     footer: [4]interaction.Control = @splat(.{}),
+    /// The order the footer is painted and hit tested with; pinned at the
+    /// frame (`step`), so a press lands on what was painted.
+    order: ?dialog_footer.Order = null,
     close: interaction.Control = .{},
     format: interaction.Control = .{},
     compression: interaction.Control = .{},
@@ -22,33 +32,78 @@ pub const Controls = struct {
 /// The small dialog's shared paint, hit and pointer-effect layout.
 pub const Footer = struct {
     panel: header.Rect,
-    count: usize,
+    layout: DialogFooter.Layout,
 
     pub fn init(self: *const App) Footer {
         const width: f64 = @min(440, @as(f64, @floatFromInt(self.w)) - 24);
         const height = self.smallDialogHeight();
+        const panel: header.Rect = .{ .x = (@as(f64, @floatFromInt(self.w)) - width) / 2, .y = (@as(f64, @floatFromInt(self.h)) - height) / 2, .w = width, .h = height };
+        const dlg = &self.dialog.?;
+        const actions = declare(dlg.kind, self.managerConflictCanMerge());
+        // Two buttons sit at the right at 80 px each; three or four share
+        // the row (conflicts keep their Skip · [Merge] · Rename · Cancel).
+        const two = actions.len == 2;
+        const area: ui.cairo.Rect = .{
+            .x = @floatCast(panel.x + 16),
+            .y = @floatCast(panel.y + 84),
+            .w = @floatCast(panel.w - 32),
+            .h = 28,
+        };
         return .{
-            .panel = .{ .x = (@as(f64, @floatFromInt(self.w)) - width) / 2, .y = (@as(f64, @floatFromInt(self.h)) - height) / 2, .w = width, .h = height },
-            .count = switch (self.dialog.?.kind) {
-                .conflict => if (self.managerConflictCanMerge()) 4 else 3,
-                .quit_jobs => 3,
-                else => 2,
+            .panel = panel,
+            .layout = DialogFooter.layout(actions, dlg.buttons.order orelse dialog_footer.preferred, area, .{
+                .arrangement = if (two) .compact else .fill,
+                .gap = 8,
+                .height = 28,
+                .min_width = 80,
+            }),
+        };
+    }
+
+    /// The actions in declared order; that order indexes `Controls.footer`.
+    fn declare(kind: @import("app_model.zig").DialogKind, can_merge: bool) []const DialogFooter.Action {
+        return switch (kind) {
+            .conflict => if (can_merge) &.{
+                .{ .id = .skip, .role = .secondary },
+                .{ .id = .merge, .role = .secondary },
+                .{ .id = .rename, .role = .secondary },
+                .{ .id = .cancel, .role = .cancel },
+            } else &.{
+                .{ .id = .skip, .role = .secondary },
+                .{ .id = .rename, .role = .secondary },
+                .{ .id = .cancel, .role = .cancel },
+            },
+            .quit_jobs => &.{
+                .{ .id = .keep, .role = .primary },
+                .{ .id = .stop, .role = .secondary, .destructive = true },
+                .{ .id = .cancel, .role = .cancel },
+            },
+            .terminal_close => &.{
+                .{ .id = .confirm, .role = .primary, .destructive = true, .width = 80 },
+                .{ .id = .cancel, .role = .cancel, .width = 80 },
+            },
+            else => &.{
+                .{ .id = .confirm, .role = .primary, .width = 80 },
+                .{ .id = .cancel, .role = .cancel, .width = 80 },
             },
         };
     }
 
-    pub fn box(self: Footer, index: usize) header.Rect {
-        const width = if (self.count == 2) 80 else (self.panel.w - 32 - @as(f64, @floatFromInt(8 * (self.count - 1)))) / @as(f64, @floatFromInt(self.count));
-        const left = if (self.count == 2) self.panel.w - 184 else 16;
-        return .{ .x = self.panel.x + left + @as(f64, @floatFromInt(index)) * (width + 8), .y = self.panel.y + 84, .w = width, .h = 28 };
+    pub fn box(self: Footer, action: FooterAction) ?header.Rect {
+        return if (self.layout.rect(action)) |r| rectOf(r) else null;
     }
 
-    pub fn hit(self: Footer, x: f64, y: f64) ?usize {
-        for (0..self.count) |index| {
-            const rect = self.box(index);
-            if (x >= rect.x and x <= rect.x + rect.w and y >= rect.y and y <= rect.y + rect.h) return index;
-        }
-        return null;
+    /// The button declared at `index`, for its interaction control.
+    pub fn declaredBox(self: Footer, index: usize) ?header.Rect {
+        return if (self.layout.declaredRect(index)) |r| rectOf(r) else null;
+    }
+
+    pub fn hit(self: Footer, x: f64, y: f64) ?FooterAction {
+        return self.layout.hit(x, y);
+    }
+
+    fn rectOf(r: ui.cairo.Rect) header.Rect {
+        return .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h };
     }
 };
 
@@ -88,9 +143,11 @@ fn stepForm(self: *App, dlg: *Dialog, now: i64) interaction.Frame {
             }
         },
         else => {
+            // Moved buttons damage their old and new bounds below.
+            buttons.order = dialog_footer.preferred;
             const footer = Footer.init(self);
             for (&buttons.footer, 0..) |*control, index| {
-                frame.update(control, if (index < footer.count) footer.box(index).ui() else null, .secondary, .{});
+                frame.update(control, if (footer.declaredBox(index)) |rect| rect.ui() else null, .secondary, .{});
             }
         },
     }
