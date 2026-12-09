@@ -290,8 +290,12 @@ pub const Section = struct {
     terminal_opacity_header_children: [2]Widget = undefined,
     terminal_opacity_group_children: [2]Widget = undefined,
     terminal_opacity_value_buf: [16]u8 = undefined,
-    px: [28]PxControl = undefined,
+    px: [29]PxControl = undefined,
     projection_children: [17]Widget = undefined,
+    material_children: [5]Widget = undefined,
+    material_enabled_children: [2]Widget = undefined,
+    material_preset_children: [2]Widget = undefined,
+    material_animated_children: [2]Widget = undefined,
     projection_ordered: [17]Widget = undefined,
     projection_opening_children: [2]Widget = undefined,
     projection_motion_children: [2]Widget = undefined,
@@ -545,6 +549,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
         taskbar_section,
         start_menu_section,
         @import("appearance_projection.zig").build(out),
+        @import("appearance_materials.zig").build(out),
     };
     var at: usize = 0;
     for (groups, &out.group_cards) |group, *card| {
@@ -624,6 +629,7 @@ pub const Row = enum {
     taskbar,
     start_menu,
     projection,
+    popup_material,
 };
 pub const row_count = @typeInfo(Row).@"enum".field_names.len;
 
@@ -636,6 +642,7 @@ pub const groups = [_]struct { title: ?i18n.Message, rows: []const Row }{
     .{ .title = i18n.msg("Effects"), .rows = &.{ .effect_window_move, .effect_window_resize, .effect_window_minimize } },
     .{ .title = null, .rows = &.{.dock} },
     .{ .title = null, .rows = &.{.taskbar} },
+    .{ .title = null, .rows = &.{.popup_material} },
     .{ .title = null, .rows = &.{.projection} },
     .{ .title = null, .rows = &.{.start_menu} },
 };

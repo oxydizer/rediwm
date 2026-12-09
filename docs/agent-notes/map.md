@@ -142,6 +142,8 @@ output pass); `glass.zig`/`.c`; `chrome.zig`
 `effects/ribbon.zig` (bounded path/mesh), `effects/border.zig` (frame halo),
 `effects/window_move.zig` (movement/resize lifecycle), `effects/laser.zig` and `effects/laser_scene.zig` (laser projection of
 popups, Start and taskbar previews; previews in `taskbar/preview.zig`),
+`effects/popup_material.zig` and `effects/material_scene.zig` (shader
+backgrounds behind popup and Start controls),
 `effects/window_resize.zig`
 and `effects/resize_mesh.zig` (filled resize membranes), `effects/resize_outline.zig`
 (elastic perimeter), `effects/resize_follow.zig`

@@ -385,6 +385,9 @@ test "laser projection settings default on and keep to their ranges" {
     try std.testing.expectEqual(types.ProjectionMotion.periodic, c.projection_motion);
     try std.testing.expectEqual(types.ProjectionMotionStyle.scan, c.projection_motion_style);
     try std.testing.expectEqual(@as(f32, 5), c.projection_motion_period);
+    try std.testing.expect(!c.popup_material_enabled and c.popup_material_animated);
+    try std.testing.expectEqual(types.PopupMaterial.smoke, c.popup_material);
+    try std.testing.expectEqual(@as(f32, 0.65), c.popup_material_intensity);
     var cfg = try parse(std.testing.allocator,
         \\[compositor]
         \\taskbar_previews = false
@@ -414,6 +417,15 @@ test "laser projection settings default on and keep to their ranges" {
     try applyCompositorKey(&bad, a, "projection_motion_period", "10");
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_motion_period", "30"));
     try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_motion", "\"sometimes\""));
+    try applyCompositorKey(&bad, a, "popup_material_enabled", "true");
+    try applyCompositorKey(&bad, a, "popup_material", "\"frosted\"");
+    try applyCompositorKey(&bad, a, "popup_material_intensity", "0.3");
+    try applyCompositorKey(&bad, a, "popup_material_animated", "false");
+    try std.testing.expect(bad.popup_material_enabled and !bad.popup_material_animated);
+    try std.testing.expectEqual(types.PopupMaterial.frosted, bad.popup_material);
+    try std.testing.expectEqual(@as(f32, 0.3), bad.popup_material_intensity);
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "popup_material", "\"plasma\""));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "popup_material_intensity", "1.5"));
 }
 
 test "projection beams default on and can be disabled independently" {

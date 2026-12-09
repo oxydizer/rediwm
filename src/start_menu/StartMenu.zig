@@ -81,6 +81,8 @@ state: State = .opening,
 slide: Anim = .{},
 /// Start mode grows out of the start button (`effects/laser_scene.zig`).
 projector: @import("../effects/laser_scene.zig").Projector = .{},
+/// The background material behind the menu's controls (`effects/popup_material.zig`).
+material: @import("../effects/material_scene.zig").Material = .{},
 dirty: bool = true,
 /// A wheel glide is in flight somewhere in `root` (`stepGlides`).
 scroll_gliding: bool = false,
@@ -196,6 +198,7 @@ pub fn destroy(menu: *StartMenu) void {
     menu.tree_arena.deinit();
     menu.background.deinit(gpa);
     menu.projector.release();
+    menu.material.release();
     if (menu.chevron) |chevron| chevron.node.destroy();
     menu.buffer_node.node.destroy();
     PanelBuffer.drainPool();

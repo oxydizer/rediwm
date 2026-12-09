@@ -60,6 +60,7 @@ pub fn build(out: *Section) Widget {
     for (out.projection_children[5..11], [_][]const u8{ "projection_surface_opacity", "projection_beam_intensity", "projection_haze", "projection_drift_speed", "projection_duration_ms", "projection_blur" }) |*group, name| {
         group.children[1].name = name;
     }
+    syncSmokeControls(out, config.popup_material_enabled);
     out.projection_children[16] = toggleRow(&out.projection_beams_children, i18n.tr("Laser beams"), "projection_beams", config.projection_beams, out, &Toggle("projection_beams", "projection_beams_children").changed);
     // Motion right after the switches, then the look.
     const order = [_]usize{ 0, 1, 2, 3, 4, 16, 12, 13, 14, 15, 5, 6, 7, 8, 9, 10, 11 };
@@ -125,6 +126,17 @@ fn onPeriodChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     };
     server.config.compositor.projection_motion_period = seconds;
     server.scheduleFrames();
+}
+
+/// Smoke is a popup background effect: haze and drift apply only while it
+/// is on (`popup_material.beamHaze`), and are disabled otherwise.
+pub fn syncSmokeControls(out: *Section, materials_on: bool) void {
+    for ([_]usize{ px_projection_haze, px_projection_drift }) |idx| {
+        const slider = &out.px[idx].group_children[1];
+        if (slider.kind.slider.disabled == !materials_on) continue;
+        slider.kind.slider.disabled = !materials_on;
+        slider.markDirty();
+    }
 }
 
 /// The ribbon program follows whether any projection is on; the rest is read live.

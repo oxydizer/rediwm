@@ -380,6 +380,38 @@ test "full click cycle fires on_click only when released over the button" {
     try std.testing.expectEqual(@as(u32, 1), Counter.count);
 }
 
+test "a disabled slider takes no drag, hover or keyboard focus" {
+    const Changes = struct {
+        var count: u32 = 0;
+        fn call(_: ?*anyopaque, _: usize, _: f32) void {
+            count += 1;
+        }
+    };
+    Changes.count = 0;
+    var kids = [_]Widget{.{ .kind = .{ .slider = .{ .value = 0, .min = 0, .max = 100, .disabled = true, .on_change = &Changes.call } } }};
+    kids[0].computed_width = 100;
+    kids[0].computed_height = 20;
+    var root = Widget{ .kind = .container, .children = &kids };
+    root.computed_width = 100;
+    root.computed_height = 20;
+    root.linkParents();
+    try std.testing.expect(!input_src.isTabFocusable(&root.children[0]));
+    var d = Dispatcher{};
+    d.pointerMotion(&root, 80, 10);
+    try std.testing.expect(!root.children[0].kind.slider.hovered);
+    d.pointerButtonDown(&root, 80, 10);
+    d.pointerMotion(&root, 90, 10);
+    d.pointerButtonUp(&root, 90, 10);
+    try std.testing.expectEqual(@as(f32, 0), root.children[0].kind.slider.value);
+    try std.testing.expectEqual(@as(u32, 0), Changes.count);
+    // Enabled again, the same press drags it.
+    root.children[0].kind.slider.disabled = false;
+    try std.testing.expect(input_src.isTabFocusable(&root.children[0]));
+    d.pointerButtonDown(&root, 80, 10);
+    d.pointerButtonUp(&root, 80, 10);
+    try std.testing.expect(Changes.count > 0);
+}
+
 test "scrollWheel routes through the nearest scroll ancestor" {
     var row = Widget{ .kind = .container, .width = .{ .fixed = 50 }, .height = .{ .fixed = 200 } };
     row.computed_width = 50;

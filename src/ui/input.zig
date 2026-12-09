@@ -111,6 +111,9 @@ fn proximityTarget(
         .select => |data| {
             if (data.disabled) return null;
         },
+        .slider => |data| {
+            if (data.disabled) return null;
+        },
         .scroll_container => |data| {
             // Keep sampling the groove geometry even when its current relief is
             // flat; the painter decides whether that groove is visible.
@@ -128,7 +131,7 @@ fn proximityTarget(
                 .h = look.track.h,
             };
         },
-        .text_input, .secret_input, .slider, .segmented, .swatch,
+        .text_input, .secret_input, .segmented, .swatch,
         .stepper, .arrangement => {},
         else => return null,
     }
@@ -358,6 +361,7 @@ pub fn interactionHit(
         .checkbox => |data| !data.disabled,
         .toggle => |data| !data.disabled,
         .select => |data| !data.disabled,
+        .slider => |data| !data.disabled,
         else => true,
     };
 
@@ -572,7 +576,8 @@ pub fn isTabFocusable(widget: *const Widget) bool {
         .button => |data| data.state != .disabled,
         .row => |data| data.state != .disabled,
         .toggle => |data| !data.disabled,
-        .slider, .segmented, .swatch, .stepper, .text_input, .secret_input => true,
+        .slider => |data| !data.disabled,
+        .segmented, .swatch, .stepper, .text_input, .secret_input => true,
         .checkbox => |data| !data.disabled,
         .select => |data| !data.disabled,
         else => false,

@@ -101,27 +101,6 @@ test "beam stays on the inward side of the emitter and within the mesh budget" {
     try expect(laser.beam(laser.aperture(trigger, .bottom), .{ .x = 0, .y = 0, .w = 10, .h = 10 }, look, 0) == null);
 }
 
-test "smoke covers the full rounded surface without beam geometry" {
-    const rect: laser.Rect = .{ .x = 30, .y = 400, .w = 300, .h = 200 };
-    const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .radius = 12 };
-    const ap = laser.aperture(trigger, .bottom);
-    const smoke = laser.haze(ap, rect, look, 1).?;
-    try expect(smoke.mesh.count < smoke.mesh.vertices.len);
-    // Mesh uses only haze UVs (w 8..9), never rim or laser coordinates.
-    for (smoke.mesh.vertices[0..smoke.mesh.count]) |v| {
-        try expect(v[3] >= 8 and v[3] <= 9);
-    }
-    // There is one continuous strip, including the full-height middle.
-    try expectEqual(@as(u32, 36), smoke.mesh.count);
-    const top_row: usize = 16;
-    const bottom_row: usize = top_row + 2;
-    const fy: f32 = @floatFromInt(smoke.y);
-    const fh: f32 = @floatFromInt(smoke.height);
-    try expectApprox(rect.y + look.radius, fy + smoke.mesh.vertices[top_row][1] * fh, 0.01);
-    try expectApprox(rect.y + rect.h - look.radius, fy + smoke.mesh.vertices[bottom_row][1] * fh, 0.01);
-    try expect(laser.haze(ap, rect, .{ .color = .{ 1, 1, 1 }, .haze = 0 }, 1) == null);
-}
-
 test "filaments move along the far edge into their nearest corner" {
     inline for (.{ laser.Edge.bottom, .top, .left, .right }) |edge| {
         const far = laser.farEdgePositions(edge);
@@ -424,31 +403,32 @@ test "a surface clipped by the emitting line keeps every vertex inward" {
             const look: laser.Look = .{ .color = .{ 1, 1, 1 }, .radius = 8, .outline_progress = outline, .pass = .{ .scan = 0.5, .trace = 0.3, .strength = 1 } };
             const g = laser.beam(ap, across, look, 1).?;
             for (g.mesh.vertices[0..g.mesh.count]) |v| try expect(ap.depth(worldPoint(g, v)) >= -0.01);
-            const smoke = laser.haze(ap, across, look, 1).?;
-            for (smoke.mesh.vertices[0..smoke.mesh.count]) |v| try expect(ap.depth(worldPoint(smoke, v)) >= -0.01);
+            if (laser.scanOverlay(ap, across, look, 1)) |line| {
+                for (line.mesh.vertices[0..line.mesh.count]) |v| try expect(ap.depth(worldPoint(line, v)) >= -0.01);
+            } else try expect(outline < 1);
         }
     }
 }
 
-test "scan-only, haze-only and combined smoke meshes" {
+test "the scan overlay carries the scan line alone, whatever the haze" {
     const rect: laser.Rect = .{ .x = 30, .y = 400, .w = 300, .h = 200 };
     const ap = laser.aperture(trigger, .bottom);
     const scan: laser.Pass = .{ .scan = 0.5, .strength = 1 };
-    // Haze only: the smoke strip, no scan line.
-    const smoke = laser.haze(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = 12 }, 1).?;
-    try expect(countIn(smoke, 8, 9) > 0);
-    try expectEqual(@as(usize, 0), countIn(smoke, 9.5, 11));
-    // Scan only: the line, no smoke.
-    const line = laser.haze(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = 12, .haze = 0, .pass = scan }, 1).?;
-    try expectEqual(@as(usize, 0), countIn(line, 8, 9));
-    try expect(countIn(line, 9.5, 11) > 0);
-    // Both: every smoke vertex plus the line.
-    const both = laser.haze(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = 12, .pass = scan }, 1).?;
-    // (Plus the degenerate vertex joining the line to the smoke.)
-    try expectEqual(countIn(smoke, 8, 9) + 1, countIn(both, 8, 9));
-    try expect(countIn(both, 9.5, 11) > 0);
+    // Scan only, and scan with haze: the same line, never smoke (w 8-9) or
+    // a material (w 12-13); the smoke is the popup's material now.
+    for ([_]f32{ 0, 1 }) |haze| {
+        const line = laser.scanOverlay(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = 12, .haze = haze, .pass = scan }, 1).?;
+        try expectEqual(@as(u32, 4), line.mesh.count);
+        try expectEqual(@as(usize, 4), countIn(line, 9.5, 11));
+        // On the scan line, between the rounded sides.
+        const ends = laser.scanLine(rect, 12, .bottom, 0.5);
+        for (line.mesh.vertices[0..line.mesh.count]) |v| try expectApprox(ends[0][1], worldPoint(line, v)[1], 3.01);
+    }
+    // Haze alone draws nothing over the controls.
+    try expect(laser.scanOverlay(ap, rect, .{ .color = .{ 1, 1, 1 }, .radius = 12 }, 1) == null);
+    try expect(laser.scanOverlay(ap, rect, .{ .color = .{ 1, 1, 1 }, .pass = .{ .scan = 0.5, .strength = 0 } }, 1) == null);
     // The scan line waits for the outline; the beam's fan does too.
-    try expect(laser.haze(ap, rect, .{ .color = .{ 1, 1, 1 }, .haze = 0, .outline_progress = 0.5, .pass = scan }, 1) == null);
+    try expect(laser.scanOverlay(ap, rect, .{ .color = .{ 1, 1, 1 }, .outline_progress = 0.5, .pass = scan }, 1) == null);
     const tracing = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .outline_progress = 0.5, .pass = scan }, 1).?;
     try expectEqual(@as(usize, 0), countIn(tracing, 4, 5));
     const at_rest = laser.beam(ap, rect, .{ .color = .{ 1, 1, 1 }, .pass = scan }, 1).?;
@@ -514,7 +494,7 @@ test "disabled emitter beams retain rim motion and surface scan" {
             try expectApprox(@as(f32, 0.6), g.mesh.motion[2], 0.001);
             try expectEqual(@as(f32, 1), g.mesh.motion[3]);
             if (phase == 1) {
-                const line = laser.haze(ap, rect, look, 1).?;
+                const line = laser.scanOverlay(ap, rect, look, 1).?;
                 try expect(countIn(line, 9.5, 11) > 0);
             }
         }

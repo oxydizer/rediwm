@@ -73,6 +73,7 @@ fn paintProximitySample(widget: *const Widget, renderer: *Renderer) void {
         .checkbox => |data| data.disabled,
         .toggle => |data| data.disabled,
         .select => |data| data.disabled,
+        .slider => |data| data.disabled,
         else => false,
     };
     if (disabled) return;
@@ -285,6 +286,17 @@ pub fn paintToggle(widget: *const Widget, data: ToggleData, renderer: *Renderer)
 
 /// Shared slider styling and feedback, using the surface's theme palette.
 pub fn paintSlider(widget: *const Widget, data: SliderData, renderer: *Renderer) void {
+    if (data.disabled) {
+        // Flat and faded, without its hover or drag feedback, as a disabled
+        // toggle is: the same painters over a dimmed palette.
+        const saved = renderer.palette;
+        defer renderer.palette = saved;
+        renderer.palette = disabledSliderPalette(saved orelse theme.global);
+        var settled = data;
+        settled.disabled = false;
+        settled.feel = .{};
+        return paintSlider(widget, settled, renderer);
+    }
     const palette = renderer.palette orelse theme.global;
     if (palette.slider_shaded) return @import("widgets/slider.zig").paintShaded(widget, data, renderer);
     const w = widget.computed_width;
@@ -309,6 +321,18 @@ pub fn paintSlider(widget: *const Widget, data: SliderData, renderer: *Renderer)
 
     const thumb_x = widget.computed_x + fill_w - thumb_w / 2;
     renderer.fillRect(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, .{ .relief = palette.slider_thumb_relief, .color = palette.control_thumb, .radius = if (settings) palette.slider_thumb_radius else palette.slider_thumb_size / 2 });
+}
+
+fn disabledSliderPalette(palette: theme.Theme) theme.Theme {
+    const fade: f32 = 0.45;
+    var dimmed = palette;
+    dimmed.accent[3] *= fade;
+    dimmed.slider_track[3] *= fade;
+    dimmed.control_thumb[3] *= fade;
+    if (dimmed.slider_highlight) |*highlight| highlight[3] *= fade;
+    dimmed.slider_track_relief = .flat;
+    dimmed.slider_thumb_relief = .flat;
+    return dimmed;
 }
 
 /// A slider's value readout: the text centred in a rounded label that fades

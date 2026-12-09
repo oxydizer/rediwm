@@ -17,6 +17,7 @@ const Anim = anim.Anim;
 const glass = @import("glass.zig");
 const popup_style = @import("popup_style.zig");
 const laser_scene = @import("effects/laser_scene.zig");
+const material_scene = @import("effects/material_scene.zig");
 const Taskbar = @import("Taskbar.zig");
 const slide_distance: f32 = 20;
 
@@ -31,6 +32,8 @@ pub const Calendar = struct {
     slide: Anim = .{},
     panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     projector: laser_scene.Projector = .{},
+    /// The background material behind the controls (`effects/popup_material.zig`).
+    material: material_scene.Material = .{},
 
     pub fn create(output: *Output) !*Calendar {
         const self = try gpa.create(Calendar);
@@ -63,6 +66,12 @@ pub const Calendar = struct {
     }
 
     fn place(self: *Calendar, now_ms: i64) bool {
+        const moving = self.placeBuffer(now_ms);
+        popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.panel_box, &self.projector);
+        return moving;
+    }
+
+    fn placeBuffer(self: *Calendar, now_ms: i64) bool {
         if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now_ms);
         panel_present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now_ms), if (self.output.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
         return !self.slide.settled(now_ms);
@@ -71,8 +80,9 @@ pub const Calendar = struct {
     pub fn destroy(self: *Calendar) void {
         if (self.output.server.input.open_calendar == self) self.output.server.input.open_calendar = null;
         // A projected calendar runs back into the clock after it is gone.
-        if (!self.projector.retire(self.buffer_node, self.glass_effect, anim.nowMs())) {
+        if (!self.projector.retire(self.buffer_node, self.glass_effect, &self.material, anim.nowMs())) {
             self.projector.release();
+            self.material.release();
             self.buffer_node.node.destroy();
         }
         gpa.destroy(self);
