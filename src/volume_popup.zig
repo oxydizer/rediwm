@@ -18,6 +18,7 @@ const popup_style = @import("popup_style.zig");
 const audio = @import("volume_snapshot.zig");
 const media_presentation = @import("media").presentation;
 const laser_scene = @import("effects/laser_scene.zig");
+const material_scene = @import("effects/material_scene.zig");
 const Widget = ui.layout.Widget;
 const Theme = ui.theme.Theme;
 const widgets = ui.widgets;
@@ -100,6 +101,8 @@ pub const Popup = struct {
     pointer_down: bool = false,
     theme_rebuild_pending: bool = false,
     projector: laser_scene.Projector = .{},
+    /// The background material behind the controls (`effects/popup_material.zig`).
+    material: material_scene.Material = .{},
 
     fn create(output: *Output, placement: Placement) !*Popup {
         const self = try gpa.create(Popup);
@@ -135,8 +138,9 @@ pub const Popup = struct {
         self.dispatcher.reset();
         output.volume_popup = null;
         output.server.input.open_volume = null;
-        if (!self.projector.retire(self.buffer_node, self.effect, anim.nowMs())) {
+        if (!self.projector.retire(self.buffer_node, self.effect, &self.material, anim.nowMs())) {
             self.projector.release();
+            self.material.release();
             glass.Effect.detach(self.effect);
             self.buffer_node.node.destroy();
         }
@@ -305,6 +309,7 @@ pub const Popup = struct {
             );
             moving = !self.slide.settled(now_ms);
         }
+        popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.placement.box, &self.projector);
         return !anim.clockOverridden() and
             (moving or feedback.pending());
     }

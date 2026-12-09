@@ -280,15 +280,29 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
         if (menu.chevron) |chevron| chevron.node.setEnabled(false);
         glass.Effect.configure(menu.glass_effect, radius, menu.buffer_node.opacity);
         const blur = @import("../effects/laser_scene.zig").blur(menu.server);
-        glass.Effect.setSigma(menu.glass_effect, blur);
+        glass.Effect.setSigma(menu.glass_effect, @max(blur, materialBlur(menu)));
     } else {
         const position = menu.server.config.compositor.taskbar_position;
         panel_present.applyTaskbarSlide(menu.buffer_node, menu.panel_box, progress, slide_distance, position);
         if (menu.chevron) |chevron| if (chevronWanted(menu)) panel_present.applyTaskbarSlide(chevron, menu.chevron_box, progress, slide_distance, position);
         glass.Effect.configure(menu.glass_effect, radius, progress);
-        glass.Effect.setSigma(menu.glass_effect, 0);
+        // 0: the theme's own blur.
+        glass.Effect.setSigma(menu.glass_effect, materialBlur(menu));
     }
+    if (@import("../Output.zig").fromWlr(menu.wlr_output)) |output| menu.material.sync(output, menu.buffer_node, .{
+        .final = menu.panel_box,
+        .radius = theme.global.start_menu_radius,
+        .full_corners = menu.projector.cropped,
+        .fill = theme.global.start_menu_bg,
+    });
+    menu.projector.restack(menu.buffer_node);
     if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(progress, slide_distance) == 0)) menu.state = .open;
+}
+
+/// The backdrop blur the menu's background material asks for, 0 for none.
+fn materialBlur(menu: *const StartMenu) f32 {
+    const look = @import("../effects/material_scene.zig").current(menu.server) orelse return 0;
+    return look.blur;
 }
 
 /// The popups' tail and gap (`battery_popup.zig` and the rest).
@@ -300,7 +314,9 @@ const popup_gap: i32 = 12;
 fn chevronWanted(menu: *const StartMenu) bool {
     return menu.mode == .start and !menu.server.config.compositor.taskbar_position.vertical() and !menu.projector.on() and
         !@import("../effects/laser_scene.zig").enabled(menu.server, .start) and
-        !theme.global.popup_blur;
+        !theme.global.popup_blur and
+        // No filled tail under a panel whose fill a material replaces.
+        @import("../effects/material_scene.zig").current(menu.server) == null;
 }
 
 /// Paint and place the chevron under the panel, its tip over the start

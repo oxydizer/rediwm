@@ -210,7 +210,8 @@ pub const px_taskbar_length = 18;
 pub const px_taskbar_radius = 19;
 pub const px_dock_opacity = 20;
 pub const px_dock_radius = 21;
-pub const px_taskbar_width = 28;
+/// 22–27 are the projection sliders and 28 is the popup material intensity.
+pub const px_taskbar_width = 29;
 
 pub const Section = struct {
     cc: *panel.ControlCenter = undefined,
@@ -313,10 +314,16 @@ pub const Section = struct {
     terminal_opacity_group_children: [2]Widget = undefined,
     terminal_opacity_value_buf: [16]u8 = undefined,
     px: [px_taskbar_width + 1]PxControl = @splat(.{}),
-    projection_children: [16]Widget = undefined,
+    projection_children: [18]Widget = undefined,
     projection_advanced: Disclosure = .{},
     projection_details: [11]Widget = undefined,
-    projection_main: [6]Widget = undefined,
+    /// Title, the primary switches, then the folded motion and look controls.
+    projection_main: [8]Widget = undefined,
+    projection_widget_focus_children: [2]Widget = undefined,
+    material_children: [5]Widget = undefined,
+    material_enabled_children: [2]Widget = undefined,
+    material_preset_children: [2]Widget = undefined,
+    material_animated_children: [2]Widget = undefined,
     projection_opening_children: [2]Widget = undefined,
     projection_motion_children: [2]Widget = undefined,
     projection_motion_style_children: [2]Widget = undefined,
@@ -325,6 +332,7 @@ pub const Section = struct {
     preview_size_children: [2]Widget = undefined,
     popup_projection_children: [2]Widget = undefined,
     start_projection_children: [2]Widget = undefined,
+    projection_beams_children: [2]Widget = undefined,
     projection_sheen_children: [2]Widget = undefined,
     taskbar_section_children: [16]Widget = undefined,
     taskbar_position_children: [2]Widget = undefined,
@@ -594,6 +602,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
         taskbar_section,
         start_menu_section,
         @import("appearance_projection.zig").build(out),
+        @import("appearance_materials.zig").build(out),
     };
     var at: usize = 0;
     for (groups, &out.group_cards) |group, *card| {
@@ -685,6 +694,7 @@ pub const Row = enum {
     taskbar,
     start_menu,
     projection,
+    popup_material,
 };
 pub const row_count = @typeInfo(Row).@"enum".field_names.len;
 
@@ -697,6 +707,7 @@ pub const groups = [_]struct { title: ?i18n.Message, rows: []const Row, full_wid
     .{ .title = i18n.msg("Effects"), .rows = &.{ .effect_window_move, .effect_window_resize, .effect_window_minimize } },
     .{ .title = null, .rows = &.{.dock} },
     .{ .title = null, .rows = &.{.taskbar}, .full_width = true },
+    .{ .title = null, .rows = &.{.popup_material} },
     .{ .title = null, .rows = &.{.projection} },
     .{ .title = null, .rows = &.{.start_menu} },
 };

@@ -540,6 +540,10 @@ msgstr ""
 msgid "Animate busy cursor"
 msgstr ""
 
+#: src/control_center/sections/appearance_materials.zig
+msgid "Animate material"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Animation speed"
 msgstr ""
@@ -1698,6 +1702,10 @@ msgstr ""
 
 #: src/editor/app_recent.zig
 msgid "Clear Recent"
+msgstr ""
+
+#: src/control_center/sections/appearance_materials.zig
+msgid "Clear air"
 msgstr ""
 
 #: src/transfers/popup.zig
@@ -4140,6 +4148,10 @@ msgstr ""
 msgid "From"
 msgstr ""
 
+#: src/control_center/sections/appearance_materials.zig
+msgid "Frosted glass"
+msgstr ""
+
 #: src/screenshot/selector.zig
 msgid "Full Screen"
 msgstr ""
@@ -4832,6 +4844,10 @@ msgstr ""
 msgid "Largest first"
 msgstr ""
 
+#: src/control_center/sections/appearance_projection.zig
+msgid "Laser beams"
+msgstr ""
+
 #: src/control_center/sections/printers_details.zig
 msgid "Last job"
 msgstr ""
@@ -5174,6 +5190,14 @@ msgstr ""
 
 #: src/editor/app_search.zig
 msgid "Matches replaced: {count}"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Material"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Material intensity"
 msgstr ""
 
 #: src/control_center/sections/shortcut_catalogue.zig
@@ -6690,6 +6714,14 @@ msgstr ""
 msgid "Pointer speed"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Popup background effects"
+msgstr ""
+
+#: src/control_center/sections/appearance_materials.zig
+msgid "Popup backgrounds"
+msgstr ""
+
 #: src/control_center/sections/firewall_rules.zig
 msgid "Port"
 msgstr ""
@@ -7016,6 +7048,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Project taskbar popups"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Project the hovered control"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -8318,6 +8354,10 @@ msgstr ""
 
 #: src/files/app_menu.zig
 msgid "Smallest first"
+msgstr ""
+
+#: src/control_center/sections/appearance_materials.zig
+msgid "Smoke"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -10618,6 +10658,10 @@ msgid "laptop suspend sleep power off shut down"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "laser beam hover widget button focus"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "laser beam light"
 msgstr ""
 
@@ -10679,6 +10723,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "magnification mouse"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "material smoke frosted glass transparent start menu popup"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -10803,6 +10851,14 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "pointer mouse"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "popup background smoke frosted glass clear air"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "popup background strength"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -11612,3 +11668,4 @@ msgstr ""
 msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"
 msgstr ""
+

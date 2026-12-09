@@ -374,10 +374,37 @@ chrome, capture, or retained panel painting. General rules remain in
   the shader through the ribbon `motion` uniform (scan crossings, trace
   position, strength; negative means none) and through the fan rows
   (w = 4+v scan, 6+v trace) that `laser.strip` adds; the hub's 33 ms timer
-  runs them only while `Hub.motionAllowed`.
-  Pointer focus (`Projector.focusAt`): while the pointer rests on a settled
-  surface, a trace-style fan (no rim dot) converges on it, eased over
-  150 ms and paced by the same drift tick.
+  runs them only while `Hub.motionAllowed`. Passes are timed from when both
+  the opening and the outline tracing have finished
+  (`laser_motion.restingSince`). The scan line is the projection's only
+  foreground effect: its own node above the surface (`laser.scanOverlay`).
+* **Widget projection** (`effects/laser_focus.zig`): on a settled projected
+  surface the laser lights the control under the pointer. The host passes
+  `ui.input.projectionTarget` (the interaction surface's eligible target by
+  value: id, visible clipped bounds, corner radius; never a widget pointer)
+  to `Projector.focusWidget` on pointer events and every frame, null during
+  a press or drag; the projector ignores it while opening or closing (not
+  while the outline traces), independent of `projection_beams`. Beams
+  (corner rays, filaments, faint curtains) go on a node below
+  the surface (`Projector.restack` after the material), the outline on one
+  above. They move meshes only. Start is the first host; a popup with a
+  widget tree needs only the same two calls.
+* **Popup background materials** (`effects/popup_material.zig` presets and
+  mesh, `effects/material_scene.zig` the per-surface `Material`). A material
+  is a ribbon mesh (mode 5, w = 12+v) on its own node directly below the
+  surface's buffer node, so above the beam and glass and below every control;
+  it reads the node's placement each frame (call `sync` after the projector
+  or slide has placed it) and takes no input. `popup_style.surfaceFor` and
+  `rootAlpha` leave the root fill out wherever `material_scene.current` is
+  non-null; widgets keep their own backgrounds. It moves only its mesh: the
+  hub's drift timer runs while a material drifts, never with reduced motion
+  or `popup_material_animated` off. Smoke exists only with materials on:
+  off, every popup is solid (the theme's fill, or the projection's opacity)
+  and `popup_material.beamHaze` gives the beam none either, so the haze and
+  drift controls are disabled. A retiring popup hands its
+  material to the hub with its node (`Material.take`). Without the ribbon
+  program every popup keeps its theme background. A new preset is one
+  `popup_material.registry` entry and its `types.PopupMaterial` name.
 * **Scene nodes are ours** (`node.zig`/`node.c`, wlr_scene's method names). A
   buffer or rect node keeps its pixels in a hidden wlr_scene *carrier* that the
   output pass reads; every setter keeps the two in step, and every change asks

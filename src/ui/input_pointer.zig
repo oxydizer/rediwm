@@ -303,7 +303,7 @@ pub fn setHovered(self: *Dispatcher, next: ?*Widget) void {
     self.hovered = next;
     if (next) |w| {
         if (w.kind == .select) w.markPaintDirty();
-        if (w.kind == .slider) slider_widget.setHovered(w, true);
+        if (w.kind == .slider and !w.kind.slider.disabled) slider_widget.setHovered(w, true);
         if (isInteractiveButtonOrRow(w) and w != self.pressed) setButtonOrRowState(w, .hover);
     }
 }

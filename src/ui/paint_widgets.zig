@@ -73,6 +73,7 @@ fn paintProximitySample(widget: *const Widget, renderer: *Renderer) void {
         .checkbox => |data| data.disabled,
         .toggle => |data| data.disabled,
         .select => |data| data.disabled,
+        .slider => |data| data.disabled,
         else => false,
     };
     if (disabled) return;
@@ -87,17 +88,8 @@ fn paintProximitySample(widget: *const Widget, renderer: *Renderer) void {
         .h = sample.rect.h,
     };
     const palette = renderer.palette orelse theme.global;
-    const radius: f32 = switch (widget.kind) {
-        .row => |data| if (data.background) |style| style.radius else palette.radius,
-        .checkbox => palette.checkbox_radius,
-        .text_input => |data| field_widget.metrics(data.field.size, palette).radius,
-        .secret_input => |data| field_widget.metrics(data.field.size, palette).radius,
-        .toggle => |data| if (data.style == .settings) palette.toggle_radius else box.h / 2,
-        .slider => box.h / 2,
-        .select, .segmented, .stepper, .arrangement => palette.radius,
-        .swatch => palette.swatch_radius,
-        else => return,
-    };
+    if (widget.kind == .button) return;
+    const radius = ui_input.controlRadius(widget, palette, box.h) orelse return;
 
     button_widget.paintProximityGlowAt(
         renderer, box, radius, sample.distance, sample.x, sample.y,
@@ -287,6 +279,17 @@ pub fn paintToggle(widget: *const Widget, data: ToggleData, renderer: *Renderer)
 
 /// Shared slider styling and feedback, using the surface's theme palette.
 pub fn paintSlider(widget: *const Widget, data: SliderData, renderer: *Renderer) void {
+    if (data.disabled) {
+        // Flat and faded, without its hover or drag feedback, as a disabled
+        // toggle is: the same painters over a dimmed palette.
+        const saved = renderer.palette;
+        defer renderer.palette = saved;
+        renderer.palette = disabledSliderPalette(saved orelse theme.global);
+        var settled = data;
+        settled.disabled = false;
+        settled.feel = .{};
+        return paintSlider(widget, settled, renderer);
+    }
     const palette = renderer.palette orelse theme.global;
     if (data.disabled) {
         const h = @min(5, widget.computed_height);
@@ -322,6 +325,18 @@ pub fn paintSlider(widget: *const Widget, data: SliderData, renderer: *Renderer)
     const thumb_offset = fill_w - thumb_w / 2;
     const thumb_x = widget.computed_x + if (settings) std.math.clamp(thumb_offset, 0, @max(0, w - thumb_w)) else thumb_offset;
     renderer.fillRect(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, .{ .relief = palette.slider_thumb_relief, .color = palette.control_thumb, .radius = if (settings) @min(palette.slider_thumb_radius, thumb_h / 2) else palette.slider_thumb_size / 2 });
+}
+
+fn disabledSliderPalette(palette: theme.Theme) theme.Theme {
+    const fade: f32 = 0.45;
+    var dimmed = palette;
+    dimmed.accent[3] *= fade;
+    dimmed.slider_track[3] *= fade;
+    dimmed.control_thumb[3] *= fade;
+    if (dimmed.slider_highlight) |*highlight| highlight[3] *= fade;
+    dimmed.slider_track_relief = .flat;
+    dimmed.slider_thumb_relief = .flat;
+    return dimmed;
 }
 
 /// A slider's value readout: the text centred in a rounded label that fades

@@ -123,6 +123,9 @@ pub const ProjectionOpening = enum { grow, scan_in };
 pub const ProjectionMotion = enum { off, open_close, periodic, always };
 /// What a pass is: a scan line across the surface, a dot tracing its outline, or both.
 pub const ProjectionMotionStyle = enum { scan, trace, both };
+/// A popup's background material (`effects/popup_material.zig`): drifting
+/// smoke, frosted glass over the blurred backdrop, or clear air.
+pub const PopupMaterial = enum { smoke, frosted, clear };
 
 pub const MiniMapPosition = enum { bottom_right, bottom_center, bottom_left };
 

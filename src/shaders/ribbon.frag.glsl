@@ -50,10 +50,53 @@ float beam_fbm(vec2 p) {
     }
     return sum;
 }
+// A popup's background material (`popup_material.zig`, w 12 + v): a fill
+// in the theme's popup colour (color, alpha the tint) under procedural smoke
+// (bcolor, alpha its density), faded with the popup by fade.x; fade.y drifts.
+void popup_material() {
+    vec2 uv = vec2(ribbon.x, ribbon.y - 12.);
+    float tint = clamp(color.a, 0., 1.);
+    float amount = clamp(bcolor.a, 0., 1.);
+    float smoke_a = 0.;
+    if (amount > 0.) {
+        vec2 swirl = 2.5 * vec2(cos(fade.y), sin(fade.y));
+        vec2 field = uv * vec2(4.5, 3.5);
+        vec2 warp = vec2(
+            beam_fbm(field * .65 + swirl),
+            beam_fbm(field * .65 - swirl + vec2(5.2, 1.3))
+        );
+        float smoke = beam_fbm(field + 2.2 * warp + swirl);
+        float density = smoothstep(.22, .65, smoke);
+        float wisps = smoothstep(.18, .7, beam_fbm(field * 1.7 - swirl * .6 + warp));
+        smoke_a = amount * (.05 + .35 * density * wisps);
+    }
+    // Smoke over the fill, premultiplied.
+    float a = smoke_a + tint * (1. - smoke_a);
+    vec3 rgb = bcolor.rgb * smoke_a + color.rgb * tint * (1. - smoke_a);
+    float f = clamp(fade.x, 0., 1.);
+    pass_color = vec4(rgb * f, a * f);
+}
 void projection_beam() {
+    if (ribbon.y >= 11.5) {
+        popup_material();
+        return;
+    }
     float sheen_on = step(2., fade.x);
     float p = clamp(fade.x - 2. * sheen_on, 0., 1.);
     float drift = fade.y;
+    // Outline-tracing rays: independent of surface smoke.
+    if (ribbon.y >= 9.5) {
+        float d = abs(ribbon.x);
+        float core = exp(-24. * d * d);
+        float glow = .25 * exp(-5. * d * d);
+        float opacity = clamp(color.a * (core + glow), 0., .85);
+        opacity *= clamp(ribbon.y - 10., 0., 1.);
+        opacity *= smoothstep(0., .2, p);
+        opacity *= 1. - smoothstep(.8, 1., d);
+        vec3 rgb = mix(color.rgb, bcolor.rgb, core * .65);
+        pass_color = vec4(rgb * opacity, opacity);
+        return;
+    }
     float a;
     float hot;
     float strength = max(motion.w, 0.);
@@ -99,7 +142,7 @@ void projection_beam() {
         } else {
             hot = clamp(rays + .8 * aperture + glint, 0., 1.);
             // Under a pass the cone dims, so the pass reads as the light.
-            a = (1. - .55 * strength) * (color.a * (.055 * falloff + .55 * rays + fine + .45 * aperture + .55 * glint + sheen) + .22 * haze) * coverage;
+            a = (1. - .55 * strength) * (color.a * (.055 * falloff + .55 * rays + fine + .45 * aperture + .55 * glint + sheen) + .22 * haze) * (1. - collapse) * coverage;
         }
     } else {
         float s = ribbon.x, t = clamp(ribbon.y - 2., 0., 1.);

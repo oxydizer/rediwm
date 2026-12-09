@@ -17,6 +17,7 @@ const anim = @import("ui").anim;
 const panel_present = @import("panel_present.zig");
 const Anim = anim.Anim;
 const laser_scene = @import("effects/laser_scene.zig");
+const material_scene = @import("effects/material_scene.zig");
 const slide_distance: f32 = 20;
 
 pub const Popup = struct {
@@ -29,6 +30,8 @@ pub const Popup = struct {
     panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     focused: ?usize = null,
     projector: laser_scene.Projector = .{},
+    /// The background material behind the controls (`effects/popup_material.zig`).
+    material: material_scene.Material = .{},
     settings_button: @import("ui").layout.Widget = .{ .kind = .container },
 
     pub fn create(output: *Output) !*Popup {
@@ -60,6 +63,12 @@ pub const Popup = struct {
     }
 
     fn place(self: *Popup, now_ms: i64) bool {
+        const moving = self.placeBuffer(now_ms);
+        popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.panel_box, &self.projector);
+        return moving;
+    }
+
+    fn placeBuffer(self: *Popup, now_ms: i64) bool {
         if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now_ms);
         panel_present.applyTaskbarSlide(self.buffer_node, self.panel_box, self.slide.value(now_ms), slide_distance, self.output.server.config.compositor.taskbar_position);
         return !self.slide.settled(now_ms);
@@ -67,8 +76,9 @@ pub const Popup = struct {
 
     pub fn destroy(self: *Popup) void {
         if (self.output.server.input.open_battery == self) self.output.server.input.open_battery = null;
-        if (!self.projector.retire(self.buffer_node, self.glass_effect, anim.nowMs())) {
+        if (!self.projector.retire(self.buffer_node, self.glass_effect, &self.material, anim.nowMs())) {
             self.projector.release();
+            self.material.release();
             self.buffer_node.node.destroy();
         }
         gpa.destroy(self);

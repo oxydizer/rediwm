@@ -2,6 +2,7 @@ const i18n = @import("i18n");
 const std = @import("std");
 const popup_style = @import("../popup_style.zig");
 const laser_scene = @import("../effects/laser_scene.zig");
+const material_scene = @import("../effects/material_scene.zig");
 const glass = @import("../glass.zig");
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
@@ -58,6 +59,8 @@ pub const Popup = struct {
     node_data: scene.SceneData = undefined,
     glass_effect: ?*glass.Effect = null,
     projector: laser_scene.Projector = .{},
+    /// The background material behind the controls (`effects/popup_material.zig`).
+    material: material_scene.Material = .{},
     caret: Caret,
     factor: f32 = 1,
     height: f32 = 400,
@@ -121,6 +124,12 @@ pub const Popup = struct {
         return laser_scene.trayTrigger(bar.itemBox(.wifi) orelse return null, @import("../Taskbar.zig").trayHit());
     }
     fn placePanel(self: *Popup, now: i64) bool {
+        const moving = self.placeBuffer(now);
+        popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.panel_box, &self.projector);
+        return moving;
+    }
+
+    fn placeBuffer(self: *Popup, now: i64) bool {
         if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now);
         present.applyTaskbarSlide(self.buffer_node, self.panel_box, self.slide.value(now), 20, self.output.server.config.compositor.taskbar_position);
         return !self.slide.settled(now);
@@ -132,8 +141,9 @@ pub const Popup = struct {
         secure.free(self.password.storage);
         self.caret.destroy();
         self.sonar_node.node.destroy();
-        if (!self.projector.retire(self.buffer_node, self.glass_effect, anim.nowMs())) {
+        if (!self.projector.retire(self.buffer_node, self.glass_effect, &self.material, anim.nowMs())) {
             self.projector.release();
+            self.material.release();
             self.buffer_node.node.destroy();
         }
         gpa.destroy(self);
