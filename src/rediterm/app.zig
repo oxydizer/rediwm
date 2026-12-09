@@ -111,6 +111,7 @@ pub const App = struct {
     /// A clipboard paste requested for the query, including one that arrives
     /// after the bar has closed (that one is dropped, not typed into the PTY).
     find_paste: bool = false,
+    find_paste_owner: ?@import("find.zig").PasteOwner = null,
     reported_focus: bool = false,
     caret: ui.input.Caret = .{},
     caret_origin: ?CaretOrigin = null,
@@ -485,6 +486,7 @@ pub const App = struct {
         const tab = self.inputTab() orelse return;
         if (!tc.ft_running(tab.session orelse return)) return;
         self.find_paste = false;
+        self.find_paste_owner = null;
         self.paste_tab = tab.id;
         self.paste_requested = true;
     }
@@ -506,7 +508,7 @@ pub const App = struct {
         if (self.find_paste) {
             self.find_paste = false;
             self.paste_tab = null;
-            if (self.find_open) @import("find.zig").pasteQuery(self, bytes);
+            if (@import("find.zig").consumePaste(self)) @import("find.zig").pasteQuery(self, bytes);
             return;
         }
         const target = self.paste_tab;
