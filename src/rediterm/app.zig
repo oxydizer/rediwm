@@ -222,6 +222,15 @@ pub const App = struct {
         self.setPreedit(.{});
     }
 
+    /// Retire input requests without changing the routing of an in-flight Find reply.
+    pub fn keyboardLeave(self: *App) void {
+        @import("find.zig").interrupt(self);
+        self.paste_tab = null;
+        self.paste_requested = false;
+        self.primary_paste_tab = null;
+        self.primary_paste_requested = false;
+    }
+
     /// Release the old PTY's pointer grab and focus before changing selection.
     pub fn leaveTab(self: *App) void {
         self.invalidateComposition();
@@ -232,10 +241,7 @@ pub const App = struct {
             if (self.current()) |tab| if (tab.session) |session| tc.ft_focus(session, false);
             self.reported_focus = false;
         }
-        self.paste_tab = null;
-        self.paste_requested = false;
-        self.primary_paste_requested = false;
-        self.primary_paste_tab = null;
+        self.keyboardLeave();
         self.repeat_tab = null;
     }
 
