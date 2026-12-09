@@ -501,12 +501,10 @@ pub fn reconcileMutations(self: *App, revision: u64) bool {
     }
 
     if (self.mutation_reconcile_generation != self.recursive_generation) {
+        // A restarted session must validate retained notifications even if
+        // its first visible batch arrives after the prior reconciliation.
         self.mutation_reconcile_generation = self.recursive_generation;
-        if (self.mutation_reconcile_revision == revision) {
-            // The session began after the last retained notification.
-            self.mutation_reconcile_cursor = self.recursive_results.items.len;
-            return false;
-        }
+        self.mutation_reconcile_cursor = 0;
     }
     if (self.mutation_reconcile_revision != revision) {
         self.mutation_reconcile_revision = revision;
@@ -2605,4 +2603,15 @@ test "mutation reconciliation retains an independent revision for each window" {
     try std.testing.expect(!reconcileMutations(&first, 14));
     try std.testing.expectEqual(@as(usize, 0), first.mutation_reconcile_cursor);
     try std.testing.expectEqual(@as(u64, 12), second.mutation_reconcile_revision);
+
+    // A new generation must not inherit the previous generation's cursor.
+    // The same retained revision can still need validating when results arrive.
+    first.recursive_search_active = true;
+    first.recursive_generation = 5;
+    first.mutation_reconcile_revision = 14;
+    first.mutation_reconcile_generation = 4;
+    first.mutation_reconcile_cursor = 5;
+    try std.testing.expect(!reconcileMutations(&first, 14));
+    try std.testing.expectEqual(@as(u64, 5), first.mutation_reconcile_generation);
+    try std.testing.expectEqual(@as(usize, 0), first.mutation_reconcile_cursor);
 }
