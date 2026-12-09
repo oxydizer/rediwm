@@ -89,6 +89,7 @@ pub const Size = enum { sm, md, lg };
 pub const Alignment = enum { center, left };
 
 pub const Options = struct {
+    disabled_foreground: ?[4]f32 = null,
     variant: Variant = .secondary,
     size: Size = .md,
     label: []const u8 = "",
@@ -297,6 +298,7 @@ pub fn optionsOf(data: layout.ButtonData) Options {
         .stacked = data.stacked,
         .alignment = data.alignment,
         .destructive = data.destructive,
+        .disabled_foreground = data.disabled_foreground,
     };
 }
 
@@ -446,7 +448,7 @@ pub fn paintContent(renderer: *Renderer, box: Rect, opts: Options, state: State)
     const palette = renderer.palette orelse theme.global;
     const sizes = metrics(opts.size, palette);
     const disabled = state.pointer == .disabled;
-    const foreground = if (disabled) palette.faint else if (opts.variant == .primary) palette.on_accent else if (opts.destructive) palette.danger else palette.fg;
+    const foreground = if (disabled) (opts.disabled_foreground orelse palette.faint) else if (opts.variant == .primary) palette.on_accent else if (opts.destructive) palette.danger else palette.fg;
     if (opts.icon) |id| {
         if (opts.variant == .chrome and id == .close) {
             paintClose(renderer, box, opts, state);
