@@ -117,6 +117,7 @@ static struct wlr_texture *texture_create(struct wlr_renderer *renderer, bool op
 #include "scene_pass_test_upload.c"
 #include "scene_pass_test_blend.c"
 #include "scene_pass_test_parity.c"
+#include "scene_pass_test_reveal.c"
 #include "scene_pass_test_shapes.c"
 #include "scene_pass_test_sector.c"
 #include "scene_pass_test_shading.c"
@@ -164,6 +165,7 @@ int main(int argc, char **argv) {
     assert(rediwm_scene_renderer_enable_shapes(r)); // idempotent
     parity(r, actual, expected, true);
     damage(r, actual, expected);
+    reveal_pixels(r, actual, expected);
     if (!vulkan) state_restoration(r, actual);
     pane_strokes(r, actual);
     card_edges(r, actual);
