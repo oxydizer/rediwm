@@ -222,7 +222,11 @@ fn deviceDetails(section: *Section, cc: *panel.ControlCenter, a: A) !W {
     try items.append(a, try card(a, &.{ panel.sectionTitle(i18n.tr("Device Settings")), try setting(cc, a, i18n.tr("Trusted Device"), i18n.tr("Allow connections from this device without asking."), "bluetooth_trusted", 1, dev.trusted, manager.busy or !dev.paired), try setting(cc, a, i18n.tr("Blocked"), i18n.tr("Prevent this device from connecting."), "bluetooth_blocked", 2, dev.blocked, manager.busy) }));
     if (section.forgetting) {
         try items.append(a, text(i18n.tr("Forget this device? Pair it again to reconnect."), 13, true));
-        try items.append(a, try group(a, .row, &.{ button(cc, "bluetooth_forget_confirm", i18n.tr("Forget Device"), 5, manager.busy), button(cc, "bluetooth_forget_cancel", i18n.tr("Cancel"), 6, false) }));
+        var ordered: [2]W = undefined;
+        try items.append(a, try group(a, .row, panel.footerButtons(&.{
+            .{ .widget = button(cc, "bluetooth_forget_confirm", i18n.tr("Forget Device"), 5, manager.busy), .role = .primary },
+            .{ .widget = button(cc, "bluetooth_forget_cancel", i18n.tr("Cancel"), 6, false), .role = .cancel },
+        }, &ordered)));
     } else try items.append(a, button(cc, "bluetooth_forget", i18n.tr("Forget Device"), 4, manager.busy));
     var result = try card(a, items.items);
     result.name = "bluetooth_details";
