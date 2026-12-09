@@ -70,13 +70,16 @@ comptime {
     // Rows that can be hidden come last, so a shown row's index is its index
     // here; every action has exactly one row.
     var hiding = false;
-    var seen = std.EnumSet(Action).initEmpty();
+    var seen: [std.enums.values(Action).len]bool = @splat(false);
     for (menu_rows) |row| {
         if (row.needs_window_state) hiding = true else if (hiding) @compileError("a menu row that can hide must be last");
-        if (seen.contains(row.action)) @compileError("menu action listed twice");
-        seen.insert(row.action);
+        const index = @intFromEnum(row.action);
+        if (seen[index]) @compileError("menu action listed twice");
+        seen[index] = true;
     }
-    if (seen.count() != std.enums.values(Action).len) @compileError("menu action without a row");
+    for (seen) |present| {
+        if (!present) @compileError("menu action without a row");
+    }
 }
 /// The menu row whose submenu lists the recent files.
 pub const recent_row = blk: {
