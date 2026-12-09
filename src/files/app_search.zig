@@ -96,6 +96,7 @@ pub fn sync(self: *App) void {
                 if (self.search_session_id != 0) engine.cancel(self.search_session_id);
             }
             self.validation_obligations.cancelSession(self.allocator, self.search_session_id);
+            self.recovery_intents.retireBefore(self.allocator, self.search_session_id, std.math.maxInt(u64));
             clearResults(self);
             clearIdentity(self);
             self.recursive_search_active = false;
@@ -136,6 +137,7 @@ pub fn sync(self: *App) void {
     // publishing results for text that is no longer in the search field.
     engine.cancel(self.search_session_id);
     self.validation_obligations.cancelSession(self.allocator, self.search_session_id);
+    self.recovery_intents.retireBefore(self.allocator, self.search_session_id, std.math.maxInt(u64));
     clearResults(self);
     clearIdentity(self);
     self.recursive_search_active = false;
@@ -515,10 +517,9 @@ pub fn reconcileMutations(self: *App, revision: u64) bool {
         // dropped: each still needs a fresh observation.
         self.validation_obligations.supersedeRevision(self.search_session_id, self.recursive_generation, revision);
     }
-    if (revision == 0) {
-        self.mutation_reconcile_cursor = self.recursive_results.items.len;
-        return false;
-    }
+    // No mutation delivered yet: nothing to scan, but outstanding
+    // obligations and recovery intents still progress.
+    if (revision == 0) self.mutation_reconcile_cursor = self.recursive_results.items.len;
 
     const per_turn = 8;
     var attempts: usize = 0;
@@ -535,6 +536,9 @@ pub fn reconcileMutations(self: *App, revision: u64) bool {
         };
         self.mutation_reconcile_cursor += 1;
     }
+    // Recovery intents retained by earlier publications (failed attempts)
+    // run before obligation retries, outside any lease.
+    @import("app_search_publication.zig").runRecoveryIntents(self, per_turn);
     const scan_pending = self.mutation_reconcile_cursor < self.recursive_results.items.len;
     const retries = retryValidationObligations(self, per_turn - attempts);
     return scan_pending or retries == .budget_spent;
@@ -671,359 +675,7 @@ fn validateTraversedDirectory(self: *App, path: []const u8) !void {
     _ = self.validation_obligations.markSubmittedAttempt(obligation, attempt_id);
 }
 
-const ObservationDisposition = enum { applied, rejected };
-
-/// Consumes one delivered validation observation; ownership ends here.
-/// Only an observation that was applied without failure resolves the
-/// obligations bound to its exact attempt. Any rejection (stale evidence,
-/// cancelled or superseded outcome, failed reconciliation) returns them to
-/// `reserved`, so a rejected observation never silently removes work.
-/// Batch 2B replaces direct projection here with prepared publication.
-pub fn acceptValidationResult(self: *App, result: search_validation.Result) void {
-    var owned = result;
-    defer owned.deinit();
-
-    // Failure is sticky window state; observe only what this application adds.
-    const failed_before = self.recursive_search_failed;
-    const generation_before = self.recursive_generation;
-    self.recursive_search_failed = false;
-    const applied = applyValidationObservation(self, &owned);
-    const failed = self.recursive_search_failed;
-    // A root restart starts a new generation with fresh status and has
-    // already cancelled this session's obligations: nothing is left to bind.
-    if (self.recursive_generation != generation_before) return;
-    self.recursive_search_failed = failed_before or failed;
-    const disposition: ObservationDisposition = if (failed) .rejected else applied;
-    switch (disposition) {
-        .applied => _ = self.validation_obligations.resolveAttemptId(self.allocator, owned.attempt_id),
-        .rejected => _ = self.validation_obligations.retryAttemptId(owned.attempt_id),
-    }
-}
-
-/// Applies an asynchronous namespace validation only if the indexed
-/// target and parent still describe the exact observation that was submitted.
-fn applyValidationObservation(self: *App, owned: *const search_validation.Result) ObservationDisposition {
-    if (!self.recursive_search_active or
-        owned.lease.id != self.search_session_id or
-        owned.lease.generation != self.recursive_generation or
-        owned.mutation_revision != self.mutation_reconcile_revision)
-        return .rejected;
-
-    // Root and parent replacement scopes affect more than the individual
-    // target row. Reconcile them even if that row was pruned after validation
-    // was submitted.
-    switch (owned.outcome) {
-        .absent => |evidence| {
-            if (evidence.parent == null) {
-                reconcileAbsentParent(self, owned.parent_path);
-                return .applied;
-            }
-        },
-        .replaced => |replacement| switch (replacement.scope) {
-            .root => {
-                if (replacement.observed) |_| {
-                    restartRecursiveRoot(self);
-                } else {
-                    markRecursiveRootUnavailable(self);
-                }
-                return .applied;
-            },
-            .parent => {
-                if (replacement.observed) |observed| {
-                    reconcileReplacedParent(self, owned.parent_path, observed);
-                } else {
-                    // ENOTDIR means the old parent no longer resolves as a
-                    // directory. Retire its subtree and recover from above.
-                    reconcileAbsentParent(self, owned.parent_path);
-                }
-                return .applied;
-            },
-            .entry => {},
-        },
-        else => {},
-    }
-
-    const indexed_opt = self.recursive_result_index.get(owned.path);
-    if (indexed_opt == null) {
-        if (!owned.expected_is_directory) return .rejected;
-        const engine = self.search_engine orelse {
-            self.recursive_search_failed = true;
-            return .rejected;
-        };
-        switch (owned.outcome) {
-            .absent => |evidence| {
-                if (evidence.parent == null) {
-                    reconcileAbsentParent(self, owned.parent_path);
-                    return .applied;
-                }
-                _ = engine.invalidateSubtree(self.search_session_id, owned.path) catch {
-                    self.recursive_search_failed = true;
-                    return .rejected;
-                };
-                _ = pruneConfirmedRemoval(self, owned.path, true);
-                _ = engine.reopenDirectory(self.search_session_id, owned.parent_path) catch {
-                    self.recursive_search_failed = true;
-                };
-            },
-            .present => |observation| {
-                if (observation.target_changed) {
-                    _ = engine.reopenDirectory(self.search_session_id, owned.path) catch {
-                        self.recursive_search_failed = true;
-                    };
-                }
-                if (observation.parent_changed) {
-                    _ = engine.reopenDirectory(self.search_session_id, owned.parent_path) catch {
-                        self.recursive_search_failed = true;
-                    };
-                }
-            },
-            .replaced => |replacement| {
-                if (replacement.scope != .entry or replacement.observation == null) {
-                    self.recursive_search_failed = true;
-                    return .rejected;
-                }
-                const observation = replacement.observation.?;
-                const mode_type = observation.mode & @import("c_gfx").S_IFMT;
-                if (mode_type == @import("c_gfx").S_IFDIR) {
-                    engine.replaceDirectoryUnderParent(
-                        self.search_session_id,
-                        owned.path,
-                        owned.parent_path,
-                    ) catch {
-                        self.recursive_search_failed = true;
-                        return .rejected;
-                    };
-                } else {
-                    _ = engine.invalidateSubtree(self.search_session_id, owned.path) catch {
-                        self.recursive_search_failed = true;
-                        return .rejected;
-                    };
-                }
-                _ = pruneDescendants(self, owned.path);
-                if (observation.parent_changed) {
-                    _ = engine.reopenDirectory(self.search_session_id, owned.parent_path) catch {
-                        self.recursive_search_failed = true;
-                    };
-                }
-            },
-            .inaccessible, .transient_failure => {
-                self.recursive_search_failed = true;
-                return .rejected;
-            },
-            .cancelled, .superseded => return .rejected,
-        }
-        return .applied;
-    }
-    const indexed = indexed_opt.?;
-    if (indexed.device != owned.expected.device or indexed.inode != owned.expected.inode or
-        indexed.ctime_sec != owned.expected.ctime_sec or indexed.ctime_nsec != owned.expected.ctime_nsec or
-        indexed.birthtime_sec != owned.expected.birthtime_sec or
-        indexed.birthtime_nsec != owned.expected.birthtime_nsec or
-        indexed.birthtime_valid != owned.expected.birthtime_valid or
-        !indexed.parent_identity_valid or
-        indexed.parent_device_id != owned.expected_parent.device or
-        indexed.parent_inode_id != owned.expected_parent.inode or
-        indexed.parent_ctime_sec != owned.expected_parent.ctime_sec or
-        indexed.parent_ctime_nsec != owned.expected_parent.ctime_nsec or
-        indexed.parent_birthtime_sec != owned.expected_parent.birthtime_sec or
-        indexed.parent_birthtime_nsec != owned.expected_parent.birthtime_nsec or
-        indexed.parent_birthtime_valid != owned.expected_parent.birthtime_valid or
-        indexed.parent_revision != owned.parent_revision or
-        indexed.position >= self.recursive_results.items.len)
-        return .rejected;
-
-    const current = self.recursive_results.items[indexed.position];
-    if (!std.mem.eql(u8, current.path, owned.path) or
-        (current.is_dir and !current.is_symlink) != owned.expected_is_directory)
-        return .rejected;
-
-    const engine = self.search_engine;
-    switch (owned.outcome) {
-        .absent => |evidence| {
-            if (evidence.parent == null) {
-                reconcileAbsentParent(self, owned.parent_path);
-                return .applied;
-            }
-            if (owned.expected_is_directory) {
-                if (engine) |active| {
-                    _ = active.invalidateSubtree(self.search_session_id, owned.path) catch {
-                        self.recursive_search_failed = true;
-                        return .rejected;
-                    };
-                } else {
-                    self.recursive_search_failed = true;
-                    return .rejected;
-                }
-            }
-            _ = pruneConfirmedRemoval(self, owned.path, owned.expected_is_directory);
-            if (engine) |active| {
-                _ = active.reopenDirectory(self.search_session_id, owned.parent_path) catch {
-                    self.recursive_search_failed = true;
-                };
-            }
-        },
-        .present => |observation| {
-            const item = &self.recursive_results.items[indexed.position];
-            item.bytes = @intCast(@min(observation.size, @as(u64, @intCast(std.math.maxInt(i64)))));
-            item.mtime = observation.mtime_sec;
-            item.mode = @intCast(observation.mode);
-            item.ctime_sec = observation.identity.ctime_sec;
-            item.ctime_nsec = observation.identity.ctime_nsec;
-            item.birthtime_sec = observation.identity.birthtime_sec;
-            item.birthtime_nsec = observation.identity.birthtime_nsec;
-            item.birthtime_valid = observation.identity.birthtime_valid;
-            if (self.recursive_result_index.getPtr(owned.path)) |entry| {
-                entry.ctime_sec = observation.identity.ctime_sec;
-                entry.ctime_nsec = observation.identity.ctime_nsec;
-                entry.birthtime_sec = observation.identity.birthtime_sec;
-                entry.birthtime_nsec = observation.identity.birthtime_nsec;
-                entry.birthtime_valid = observation.identity.birthtime_valid;
-                entry.parent_ctime_sec = observation.parent.ctime_sec;
-                entry.parent_ctime_nsec = observation.parent.ctime_nsec;
-                entry.parent_birthtime_sec = observation.parent.birthtime_sec;
-                entry.parent_birthtime_nsec = observation.parent.birthtime_nsec;
-                entry.parent_birthtime_valid = observation.parent.birthtime_valid;
-            }
-            self.recursive_search_dirty = true;
-            if (observation.target_changed and owned.expected_is_directory) {
-                if (engine) |active| {
-                    _ = active.reopenDirectory(self.search_session_id, owned.path) catch {
-                        self.recursive_search_failed = true;
-                        return .rejected;
-                    };
-                }
-            }
-            if (observation.parent_changed) {
-                if (engine) |active| {
-                    _ = active.reopenDirectory(self.search_session_id, owned.parent_path) catch {
-                        self.recursive_search_failed = true;
-                        return .rejected;
-                    };
-                    refreshResultParentRevision(self, active, owned.path, owned.parent_path);
-                }
-            }
-        },
-        .replaced => |replacement| {
-            switch (replacement.scope) {
-                .root => {
-                    if (replacement.observed) |_| {
-                        restartRecursiveRoot(self);
-                    } else {
-                        markRecursiveRootUnavailable(self);
-                    }
-                    return .applied;
-                },
-                .parent => {
-                    const observed = replacement.observed orelse {
-                        self.recursive_search_failed = true;
-                        return .rejected;
-                    };
-                    reconcileReplacedParent(self, owned.parent_path, observed);
-                    return .applied;
-                },
-                .entry => {},
-            }
-            if (replacement.observation == null) {
-                self.recursive_search_failed = true;
-                return .rejected;
-            }
-            const observation = replacement.observation.?;
-            const old_directory = owned.expected_is_directory;
-            const mode_type = observation.mode & @import("c_gfx").S_IFMT;
-            const new_directory = mode_type == @import("c_gfx").S_IFDIR;
-            if (old_directory or new_directory) {
-                const active = engine orelse {
-                    self.recursive_search_failed = true;
-                    return .rejected;
-                };
-                if (old_directory) {
-                    if (new_directory) {
-                        active.replaceDirectoryUnderParent(
-                            self.search_session_id,
-                            owned.path,
-                            owned.parent_path,
-                        ) catch {
-                            self.recursive_search_failed = true;
-                            return .rejected;
-                        };
-                    } else {
-                        _ = active.invalidateSubtree(self.search_session_id, owned.path) catch {
-                            self.recursive_search_failed = true;
-                            return .rejected;
-                        };
-                    }
-                    _ = pruneDescendants(self, owned.path);
-                } else {
-                    active.enqueueDirectoryUnderParent(
-                        self.search_session_id,
-                        owned.path,
-                        owned.parent_path,
-                    ) catch {
-                        self.recursive_search_failed = true;
-                        return .rejected;
-                    };
-                }
-            }
-            clearProjectedIdentity(self, owned.path);
-            const current_index = self.recursive_result_index.get(owned.path) orelse {
-                self.recursive_search_failed = true;
-                return .rejected;
-            };
-            if (current_index.position >= self.recursive_results.items.len) {
-                self.recursive_search_failed = true;
-                return .rejected;
-            }
-            const item = &self.recursive_results.items[current_index.position];
-            item.device_id = observation.identity.device;
-            item.inode_id = observation.identity.inode;
-            item.ctime_sec = observation.identity.ctime_sec;
-            item.ctime_nsec = observation.identity.ctime_nsec;
-            item.birthtime_sec = observation.identity.birthtime_sec;
-            item.birthtime_nsec = observation.identity.birthtime_nsec;
-            item.birthtime_valid = observation.identity.birthtime_valid;
-            item.bytes = @intCast(@min(observation.size, @as(u64, @intCast(std.math.maxInt(i64)))));
-            item.mtime = observation.mtime_sec;
-            item.mode = @intCast(observation.mode);
-            item.is_dir = new_directory;
-            item.is_symlink = mode_type == @import("c_gfx").S_IFLNK;
-            item.is_broken = false;
-            if (self.recursive_result_index.getPtr(owned.path)) |entry| {
-                entry.device = observation.identity.device;
-                entry.inode = observation.identity.inode;
-                entry.ctime_sec = observation.identity.ctime_sec;
-                entry.ctime_nsec = observation.identity.ctime_nsec;
-                entry.birthtime_sec = observation.identity.birthtime_sec;
-                entry.birthtime_nsec = observation.identity.birthtime_nsec;
-                entry.birthtime_valid = observation.identity.birthtime_valid;
-                entry.parent_device_id = observation.parent.device;
-                entry.parent_inode_id = observation.parent.inode;
-                entry.parent_ctime_sec = observation.parent.ctime_sec;
-                entry.parent_ctime_nsec = observation.parent.ctime_nsec;
-                entry.parent_birthtime_sec = observation.parent.birthtime_sec;
-                entry.parent_birthtime_nsec = observation.parent.birthtime_nsec;
-                entry.parent_birthtime_valid = observation.parent.birthtime_valid;
-            }
-            self.recursive_search_dirty = true;
-            if (observation.parent_changed) {
-                if (engine) |active| {
-                    _ = active.reopenDirectory(self.search_session_id, owned.parent_path) catch {
-                        self.recursive_search_failed = true;
-                        return .rejected;
-                    };
-                    refreshResultParentRevision(self, active, owned.path, owned.parent_path);
-                }
-            }
-        },
-        .inaccessible, .transient_failure => {
-            self.recursive_search_failed = true;
-            return .rejected;
-        },
-        .cancelled, .superseded => return .rejected,
-    }
-    return .applied;
-}
-
-fn refreshResultParentRevision(
+pub fn refreshResultParentRevision(
     self: *App,
     engine: *@import("search_engine.zig").Engine,
     result_path: []const u8,
@@ -1043,7 +695,7 @@ fn refreshResultParentRevision(
 /// A validated root replacement starts a fresh generation. The query and
 /// root spelling stay intact, but no result from the previous root incarnation
 /// may survive into the new projection.
-fn restartRecursiveRoot(self: *App) void {
+pub fn restartRecursiveRoot(self: *App) void {
     const engine = self.search_engine orelse {
         markRecursiveRootUnavailable(self);
         return;
@@ -1054,6 +706,7 @@ fn restartRecursiveRoot(self: *App) void {
     };
 
     self.validation_obligations.cancelSession(self.allocator, self.search_session_id);
+    self.recovery_intents.retireBefore(self.allocator, self.search_session_id, std.math.maxInt(u64));
     clearResults(self);
     self.recursive_search_running = false;
     self.recursive_search_paused = false;
@@ -1085,9 +738,10 @@ fn restartRecursiveRoot(self: *App) void {
 
 /// A root that no longer resolves is not an empty successful search. Retire
 /// all old results and traversal while preserving the user's query and path.
-fn markRecursiveRootUnavailable(self: *App) void {
+pub fn markRecursiveRootUnavailable(self: *App) void {
     if (self.search_engine) |engine| engine.cancel(self.search_session_id);
     self.validation_obligations.cancelSession(self.allocator, self.search_session_id);
+    self.recovery_intents.retireBefore(self.allocator, self.search_session_id, std.math.maxInt(u64));
     clearResults(self);
     self.recursive_search_running = false;
     self.recursive_search_paused = false;
@@ -1103,93 +757,6 @@ fn markRecursiveRootUnavailable(self: *App) void {
         self.recursive_search_dirty = false;
         self.rebuildView();
     }
-}
-
-/// The validated target's parent directory itself is absent. Retire the
-/// whole vanished namespace subtree, then reopen its surviving grandparent
-/// so the search can discover the current sibling set without a root rescan.
-fn reconcileAbsentParent(self: *App, parent_path: []const u8) void {
-    const engine = self.search_engine orelse {
-        self.recursive_search_failed = true;
-        return;
-    };
-    const grandparent = std.fs.path.dirname(parent_path) orelse {
-        self.recursive_search_failed = true;
-        return;
-    };
-    _ = engine.invalidateSubtree(self.search_session_id, parent_path) catch {
-        self.recursive_search_failed = true;
-        return;
-    };
-    _ = pruneConfirmedRemoval(self, parent_path, true);
-    _ = engine.reopenDirectory(self.search_session_id, grandparent) catch {
-        self.recursive_search_failed = true;
-    };
-}
-
-/// A parent replacement invalidates only that directory's descendants. The
-/// replacement is rescheduled beneath its still-current parent; any matching
-/// row for the directory itself is retained but loses old identity-bound UI
-/// state.
-fn reconcileReplacedParent(
-    self: *App,
-    parent_path: []const u8,
-    observed: search_validation.Identity,
-) void {
-    const root = self.recursive_root orelse {
-        self.recursive_search_failed = true;
-        return;
-    };
-    if (std.mem.eql(u8, parent_path, root)) {
-        restartRecursiveRoot(self);
-        return;
-    }
-    const grandparent = std.fs.path.dirname(parent_path) orelse {
-        self.recursive_search_failed = true;
-        return;
-    };
-    const engine = self.search_engine orelse {
-        self.recursive_search_failed = true;
-        return;
-    };
-    engine.replaceDirectoryUnderParent(
-        self.search_session_id,
-        parent_path,
-        grandparent,
-    ) catch {
-        self.recursive_search_failed = true;
-        return;
-    };
-
-    _ = pruneDescendants(self, parent_path);
-    if (self.recursive_result_index.get(parent_path)) |indexed| {
-        if (indexed.position >= self.recursive_results.items.len) {
-            self.recursive_search_failed = true;
-            return;
-        }
-        clearProjectedIdentity(self, parent_path);
-        const item = &self.recursive_results.items[indexed.position];
-        item.device_id = observed.device;
-        item.inode_id = observed.inode;
-        item.ctime_sec = observed.ctime_sec;
-        item.ctime_nsec = observed.ctime_nsec;
-        item.birthtime_sec = observed.birthtime_sec;
-        item.birthtime_nsec = observed.birthtime_nsec;
-        item.birthtime_valid = observed.birthtime_valid;
-        item.is_dir = true;
-        item.is_symlink = false;
-        item.is_broken = false;
-        if (self.recursive_result_index.getPtr(parent_path)) |entry| {
-            entry.device = observed.device;
-            entry.inode = observed.inode;
-            entry.ctime_sec = observed.ctime_sec;
-            entry.ctime_nsec = observed.ctime_nsec;
-            entry.birthtime_sec = observed.birthtime_sec;
-            entry.birthtime_nsec = observed.birthtime_nsec;
-            entry.birthtime_valid = observed.birthtime_valid;
-        }
-    }
-    self.recursive_search_dirty = true;
 }
 
 pub fn finish(self: *App) void {
@@ -1210,6 +777,7 @@ pub fn finish(self: *App) void {
 
 pub fn deinit(self: *App) void {
     self.validation_obligations.deinit(self.allocator);
+    self.recovery_intents.deinit(self.allocator);
     if (self.search_engine) |engine| {
         if (self.search_session_id != 0) engine.closeSession(self.search_session_id);
     }
@@ -1599,7 +1167,7 @@ test "replacement batch child matching preserves rows and sibling boundaries" {
 /// Remove only descendants of a replaced directory, retaining the
 /// replacement row itself. Stable compaction keeps the persistent index
 /// positions synchronized without rebuilding the hash map.
-fn pruneDescendants(self: *App, directory: []const u8) usize {
+pub fn pruneDescendants(self: *App, directory: []const u8) usize {
     var kept: usize = 0;
     var removed_before_cursor: usize = 0;
     const items = self.recursive_results.items;
@@ -1635,7 +1203,7 @@ fn pruneDescendants(self: *App, directory: []const u8) usize {
 /// Drop UI state associated with a path before its filesystem identity is
 /// replaced. The next projection rebuild must not carry selection, focus,
 /// anchor or click state from the old object to its replacement.
-fn clearProjectedIdentity(self: *App, path: []const u8) void {
+pub fn clearProjectedIdentity(self: *App, path: []const u8) void {
     var invalidated_index: ?usize = null;
     for (self.items.items, 0..) |*item, index| {
         if (!std.mem.eql(u8, item.path, path)) continue;
@@ -1670,7 +1238,7 @@ fn clearProjectedIdentity(self: *App, path: []const u8) void {
     }
 }
 
-fn clearResults(self: *App) void {
+pub fn clearResults(self: *App) void {
     // Release borrowed keys before releasing their backing strings.
     self.recursive_result_index.deinit(self.allocator);
     self.recursive_result_index = .empty;
@@ -2804,6 +2372,7 @@ test "mutation reconciliation retains an independent revision for each window" {
     third.recursive_results = .empty;
     third.search_session_id = 3;
     third.validation_obligations = .{};
+    third.recovery_intents = .{};
     try std.testing.expect(!reconcileMutations(&third, 14));
     try std.testing.expectEqual(@as(u64, 5), third.mutation_reconcile_generation);
     try std.testing.expectEqual(@as(usize, 0), third.mutation_reconcile_cursor);
@@ -2825,6 +2394,7 @@ test "obligation retries are bounded, parked when spent and never spin the event
     app.recursive_result_index = .empty;
     app.validation_obligations = .{};
     defer app.validation_obligations.deinit(allocator);
+    app.recovery_intents = .{};
     try app.validation_obligations.reserve(allocator, .{
         .session_id = 9, .generation = 2, .mutation_revision = 4, .parent_revision = 1,
         .target_revision = 1, .path = "/root/dir", .kind = .traversed_directory,
@@ -2863,7 +2433,7 @@ fn discardTraversalForTest(_: ?*anyopaque, result: search_worker.Result) void {
 
 fn deliverValidationForTest(raw: ?*anyopaque, result: search_validation.Result) void {
     const app: *App = @ptrCast(@alignCast(raw.?));
-    acceptValidationResult(app, result);
+    @import("app_search_publication.zig").acceptValidationResult(app, result);
 }
 
 test "superseded observation keeps its obligation until a retried attempt is published" {

@@ -223,6 +223,8 @@ pub const Setup = struct {
     search_scope: *@import("search_scope.zig").Store,
     /// Process-owned recursive-search workers shared by every window.
     search_engine: *search_engine_mod.Engine,
+    /// Validation publication gate on the process's mutation consumer.
+    publication_gate: @import("search_publication.zig").Gate,
     thumbs: *thumbs_mod.Shared,
 };
 
@@ -399,6 +401,7 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         .folder_views = &views,
         .search_scope = &search_scope,
         .search_engine = &search_engine,
+        .publication_gate = mutation_delivery.gate(),
         .thumbs = &thumbs,
     };
 

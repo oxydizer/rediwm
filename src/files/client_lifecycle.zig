@@ -92,6 +92,7 @@ pub fn create(
     self.app.thumbs = setup.thumbs;
     self.app.folder_views = setup.folder_views;
     self.app.search_engine = setup.search_engine;
+    self.app.publication_gate = setup.publication_gate;
     self.app.search_session_id = search_session_id;
     self.app.search_scope = setup.search_scope;
     self.app.search_scope_seen = setup.search_scope.generation;

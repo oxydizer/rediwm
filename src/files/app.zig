@@ -20,6 +20,7 @@ const folder_views_mod = @import("folder_views.zig");
 const search_scope_mod = @import("search_scope.zig");
 const search_engine_mod = @import("search_engine.zig");
 const search_obligations = @import("search_validation_obligations.zig");
+const search_publication = @import("search_publication.zig");
 const app_search = @import("app_search.zig");
 const thumb_decode = @import("thumb_decode.zig");
 const volumes_mod = @import("volumes.zig");
@@ -213,6 +214,11 @@ pub const App = struct {
     /// Owned validation work survives worker completion until explicit
     /// resolution, supersession, or cancellation (MOD-0041).
     validation_obligations: search_obligations.Store = .{},
+    /// Recovery work reserved for published validation commits (MOD-0041).
+    recovery_intents: search_publication.IntentStore = .{},
+    /// Registered mutation-hub consumer gating validation publication; null
+    /// only in test fixtures.
+    publication_gate: ?search_publication.Gate = null,
     recursive_search_active: bool = false,
     recursive_search_running: bool = false,
     recursive_search_dirty: bool = false,
@@ -1207,7 +1213,7 @@ pub const App = struct {
     // app_search.zig
     pub const syncRecursiveSearch = app_search.sync;
     pub const acceptRecursiveSearchResult = app_search.acceptResult;
-    pub const acceptValidationResult = app_search.acceptValidationResult;
+    pub const acceptValidationResult = @import("app_search_publication.zig").acceptValidationResult;
     pub const validateRecursiveResult = app_search.validateRecursiveResult;
     pub const validateRecursivePath = app_search.validateRecursivePath;
     pub const finishRecursiveSearch = app_search.finish;
