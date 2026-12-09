@@ -1959,32 +1959,7 @@ test "pending validation retirement retains evidence and drains within budget" {
     _ = try engine.start(session_id, root);
     var traversal: TestContext = .{};
     try drainUntilIdle(&engine, &traversal);
-    const lease = engine.leases.get(session_id).?;
-    const identity: validation.Identity = .{ .device = 1, .inode = 2, .ctime_sec = 3, .ctime_nsec = 4 };
-    for (0..3) |revision| {
-        var task = try validation.Task.init(lease, "/pending", identity, identity, false, 3, 4, 1, null);
-        task.mutation_revision = revision;
-        engine.pending_validations.append(allocator, task) catch |err| {
-            task.deinit(allocator);
-            return err;
-        };
-        const path = try allocator.dupe(u8, "/pending");
-        engine.active_validations.append(allocator, .{
-            .session_id = session_id,
-            .generation = lease.generation,
-            .mutation_revision = revision,
-            .parent_revision = 1,
-            .target_revision = null,
-            .expected = identity,
-            .expected_parent = identity,
-            .path = path,
-        }) catch |err| {
-            allocator.free(path);
-            var pending = engine.pending_validations.pop().?;
-            pending.deinit(allocator);
-            return err;
-        };
-    }
+    for (0..3) |revision| try queuePendingValidationForTest(&engine, session_id, revision);
     engine.discardPendingValidations(session_id);
     try std.testing.expectEqual(@as(usize, 3), engine.retired_validation_count);
     try std.testing.expect(!engine.sessionIsIdle(session_id));
@@ -1996,4 +1971,80 @@ test "pending validation retirement retains evidence and drains within budget" {
     try std.testing.expectEqual(@as(usize, 3), context.cancelled);
     try std.testing.expect(engine.sessionIsIdle(session_id));
     try std.testing.expectEqual(@as(usize, 0), engine.drainValidationResults(1, @ptrCast(&context), collectValidationTestResult));
+}
+
+fn queuePendingValidationForTest(engine: *Engine, session_id: u64, revision: u64) !void {
+    const allocator = engine.allocator;
+    const lease = engine.leases.get(session_id).?;
+    const identity: validation.Identity = .{ .device = 1, .inode = 2, .ctime_sec = 3, .ctime_nsec = 4 };
+    var task = try validation.Task.init(lease, "/pending", identity, identity, false, 3, 4, 1, null);
+    errdefer task.deinit(allocator);
+    task.mutation_revision = revision;
+    const path = try allocator.dupe(u8, "/pending");
+    errdefer allocator.free(path);
+    try engine.pending_validations.ensureUnusedCapacity(allocator, 1);
+    try engine.active_validations.ensureUnusedCapacity(allocator, 1);
+    engine.pending_validations.appendAssumeCapacity(task);
+    engine.active_validations.appendAssumeCapacity(.{
+        .session_id = session_id,
+        .generation = lease.generation,
+        .mutation_revision = revision,
+        .parent_revision = 1,
+        .target_revision = null,
+        .expected = identity,
+        .expected_parent = identity,
+        .path = path,
+    });
+}
+
+test "retirement capacity remains charged until delivery and shutdown releases remaining records" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+    var traversal: TestContext = .{};
+    try drainUntilIdle(&engine, &traversal);
+    for (0..max_session_validation_inflight) |revision| try queuePendingValidationForTest(&engine, session_id, revision);
+    engine.discardPendingValidations(session_id);
+    const identity: validation.Identity = .{ .device = 1, .inode = 2, .ctime_sec = 3, .ctime_nsec = 4 };
+    try std.testing.expectError(error.ValidationQueueFull, engine.validatePathAtMutationRevision(session_id, "/pending", identity, false, identity, 3, 4, 1, null, 100));
+    var context: ValidationTestContext = .{};
+    try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(1, @ptrCast(&context), collectValidationTestResult));
+    try std.testing.expectEqual(@as(usize, max_session_validation_inflight - 1), engine.retired_validation_count);
+    try queuePendingValidationForTest(&engine, session_id, 100);
+    // Leave both pending and retired ownership for process shutdown.
+}
+
+test "validation drain alternates ready worker results and pending retirements" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    const nested = try std.fmt.allocPrintSentinel(allocator, "{s}/nested", .{root}, 0);
+    defer allocator.free(nested);
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+    var traversal: TestContext = .{};
+    try drainUntilIdle(&engine, &traversal);
+    try engine.validateDirectoryPath(session_id, nested);
+    const started = monotonicNs();
+    while (true) {
+        if (engine.validation_pool.drainWake() != 0) break;
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.ValidationTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+    for (0..3) |revision| try queuePendingValidationForTest(&engine, session_id, revision);
+    engine.discardPendingValidations(session_id);
+    var context: ValidationTestContext = .{};
+    try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(1, @ptrCast(&context), collectValidationTestResult));
+    try std.testing.expectEqual(@as(usize, 1), context.cancelled);
+    try std.testing.expectEqual(@as(usize, 1), engine.drainValidationResults(1, @ptrCast(&context), collectValidationTestResult));
+    try std.testing.expectEqual(@as(usize, 0), engine.validation_inflight);
+    try std.testing.expectEqual(@as(usize, 2), engine.retired_validation_count);
+    // Shutdown also owns the undelivered retirements.
 }
