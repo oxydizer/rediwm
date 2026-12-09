@@ -459,6 +459,8 @@ pub fn stringifyLiveRules(live: LiveRulesData, writer: anytype) !void {
     if (live.floating) |value| try writer.print("{}", .{value}) else try writer.writeAll("null");
     try writer.writeAll(",\"skip_taskbar\":");
     if (live.skip_taskbar) |skip_taskbar| try writer.print("{}", .{skip_taskbar}) else try writer.writeAll("null");
+    try writer.writeAll(",\"always_on_top\":");
+    if (live.always_on_top) |value| try writer.print("{}", .{value}) else try writer.writeAll("null");
     try writer.writeByte('}');
 }
 

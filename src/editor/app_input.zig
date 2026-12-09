@@ -11,7 +11,6 @@ const a = std.heap.c_allocator;
 const app_mod = @import("app.zig");
 const App = app_mod.App;
 const status_h = app_mod.status_h;
-const labels = app_mod.labels;
 const recent = @import("app_recent.zig");
 
 /// The byte offset nearest a point given relative to the text origin.
@@ -256,10 +255,10 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
         // Moving by keyboard never opens the submenu; Right/Left/Enter on its row does.
         switch (sym) {
             c.XKB_KEY_Escape => self.dismissMenu(),
-            c.XKB_KEY_Down => self.menu_selected = if (self.menu_selected) |i| (i + 1) % labels.len else 0,
-            c.XKB_KEY_Up => self.menu_selected = if (self.menu_selected) |i| (i + labels.len - 1) % labels.len else labels.len - 1,
+            c.XKB_KEY_Down => self.menu_selected = if (self.menu_selected) |i| (i + 1) % self.menuCount() else 0,
+            c.XKB_KEY_Up => self.menu_selected = if (self.menu_selected) |i| (i + self.menuCount() - 1) % self.menuCount() else self.menuCount() - 1,
             c.XKB_KEY_Home => self.menu_selected = 0,
-            c.XKB_KEY_End => self.menu_selected = labels.len - 1,
+            c.XKB_KEY_End => self.menu_selected = self.menuCount() - 1,
             c.XKB_KEY_Return, c.XKB_KEY_KP_Enter, c.XKB_KEY_space, c.XKB_KEY_Right, c.XKB_KEY_Left => if (self.menu_selected) |i| {
                 if (i == app_mod.recent_row) {
                     if (self.recentEnabled()) {

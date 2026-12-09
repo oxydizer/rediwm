@@ -415,6 +415,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             return;
         }
     }
+    if (input.pointer_constraints.holdsFocus()) return;
     const hit = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
     input.server.world.panorama.pointerHover(switch (hit) {
         .none, .surface, .chrome, .control_center, .xwayland_unmanaged => true,

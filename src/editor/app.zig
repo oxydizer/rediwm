@@ -38,8 +38,10 @@ const Status = struct {
 };
 /// Stand-in for the position of a cursor too far from the view to measure.
 pub const far: c_int = 1_000_000 * 1024;
-pub const Action = enum { new, new_window, open, open_recent, save, save_as, find, replace, wrap, line_numbers };
-pub const labels = [_]i18n.Message{ i18n.msg("New"), i18n.msg("New Window"), i18n.msg("Open"), i18n.msg("Open Recent"), i18n.msg("Save"), i18n.msg("Save As"), i18n.msg("Find"), i18n.msg("Replace"), i18n.msg("Word Wrap"), i18n.msg("Line Numbers") };
+/// Rows of the menu, in order. `always_on_top` is last: it shows only while
+/// the compositor reports the window's state (`App.menuCount`).
+pub const Action = enum { new, new_window, open, open_recent, save, save_as, find, replace, wrap, line_numbers, always_on_top };
+pub const labels = [_]i18n.Message{ i18n.msg("New"), i18n.msg("New Window"), i18n.msg("Open"), i18n.msg("Open Recent"), i18n.msg("Save"), i18n.msg("Save As"), i18n.msg("Find"), i18n.msg("Replace"), i18n.msg("Word Wrap"), i18n.msg("Line Numbers"), i18n.msg("Always on Top") };
 /// The menu row whose submenu lists the recent files.
 pub const recent_row = @intFromEnum(Action.open_recent);
 pub const Tab = struct {
@@ -84,6 +86,11 @@ pub const App = struct {
     closed: bool = false,
     /// Set by the New Window action; the event loop opens the window.
     new_window: bool = false,
+    /// The window's Always on Top state as the compositor reports it through
+    /// the titlebar strip; null: the menu has no such row.
+    window_on_top: ?bool = null,
+    /// The menu asked to change it; `client_tabs.sync` sends the request.
+    window_on_top_request: ?bool = null,
     /// A tab the strip asked to tear off into a window of its own; the event
     /// loop opens it.
     tear_tab: ?usize = null,
@@ -256,6 +263,7 @@ pub const App = struct {
     pub const menuBox = app_paint.menuBox;
     pub const menuRow = app_paint.menuRow;
     pub const menuHit = app_paint.menuHit;
+    pub const menuCount = app_paint.menuCount;
     pub const paintMenu = app_paint.paintMenu;
     pub const paintButton = app_paint.paintButton;
     pub const paintIcon = app_controls.paintIcon;

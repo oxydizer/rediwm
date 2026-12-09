@@ -351,7 +351,8 @@ pub fn moving(server: *Server, id: u8) bool {
     return false;
 }
 
-const Layer = enum(u8) { background, strip, floating, foreground };
+/// Always on Top windows (`window_stacking.zig`) are the top layer.
+const Layer = enum(u8) { background, strip, floating, foreground, pinned };
 
 /// Dialogs stay in the same layer as their covering owner.
 fn coveringWindow(top: *Top) ?*Top {
@@ -370,6 +371,7 @@ fn focusedCover(server: *Server, focus_id: ?u64) ?*Top {
 }
 
 fn layer(top: *Top, foreground: ?*Top) Layer {
+    if (@import("window_stacking.zig").pinned(top)) return .pinned;
     if (coveringWindow(top)) |cover| return if (cover == foreground) .foreground else .background;
     if (isMember(top)) return .strip;
     return .floating;
@@ -387,7 +389,7 @@ pub fn raiseFloor(top: *Top) ?*Top {
     if (!scrolling(top.server, top.workspace_id)) return null;
     const foreground = focusedCover(top.server, top.server.world.workspaces.slots[top.workspace_id - 1].focus);
     const own_layer = layer(top, foreground);
-    if (own_layer == .foreground) return null;
+    if (own_layer == .pinned) return null;
     const parent = top.frame_tree.node.parent orelse return null;
     var iterator = parent.children.iterator(.forward);
     while (iterator.next()) |node| {

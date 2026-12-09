@@ -170,7 +170,7 @@ pub fn stepMenus(self: *App, now: i64) void {
     const scale: f32 = @floatFromInt(@max(self.scale, 1));
     const pitch: f32 = menu.row_height;
     const main_target: ?usize = if (self.menu_selected) |index| blk: {
-        if (index >= labels.len or (index == recent_row and !self.recentEnabled())) break :blk null;
+        if (index >= self.menuCount() or (index == recent_row and !self.recentEnabled())) break :blk null;
         break :blk index;
     } else null;
     var changed = self.menu_glide.follow(now, main_target, pitch, scale);
@@ -192,8 +192,22 @@ pub fn openMenuAt(self: *App, left: f64) void {
     self.toggleMenu(left + menu.width);
 }
 
+/// How many rows the menu shows: Always on Top only while the compositor
+/// reports it.
+pub fn menuCount(self: *const App) usize {
+    return if (self.window_on_top == null) labels.len - 1 else labels.len;
+}
+
+/// Separators above `row`: before Save, Find and Always on Top.
+fn separatorsBefore(row: usize) usize {
+    return @as(usize, if (row >= 4) 1 else 0) + @as(usize, if (row >= 6) 1 else 0) + @as(usize, if (row >= always_on_top_row) 1 else 0);
+}
+
+const always_on_top_row = @intFromEnum(app_mod.Action.always_on_top);
+
 pub fn menuBox(self: *const App) menu.Rect {
-    const height = labels.len * menu.row_height + 2 * menu.padding + 2 * menu.separator_space;
+    const count = self.menuCount();
+    const height = count * menu.row_height + 2 * menu.padding + separatorsBefore(count - 1) * menu.separator_space;
     return .{
         .x = std.math.clamp(self.menu_anchor - menu.width, 6, @max(6, @as(f64, @floatFromInt(self.w)) - menu.width - 6)),
         .y = @min(if (self.strip_in_titlebar) @as(f64, 6) else self.topInset() + 4, @max(6, @as(f64, @floatFromInt(self.h)) - height - 6)),
@@ -204,7 +218,7 @@ pub fn menuBox(self: *const App) menu.Rect {
 
 pub fn menuRow(self: *const App, i: usize) menu.Rect {
     const box = self.menuBox();
-    const separators: usize = @as(usize, if (i >= 4) 1 else 0) + @as(usize, if (i >= 6) 1 else 0);
+    const separators = separatorsBefore(i);
     return .{ .x = box.x + menu.padding, .y = box.y + @as(f64, @floatFromInt(menu.padding + i * menu.row_height + separators * menu.separator_space)), .w = box.w - 2 * menu.padding, .h = menu.row_height };
 }
 
@@ -215,22 +229,22 @@ fn paintIndexed(self: *const App, cr: *c.cairo_t, count: usize, frame: menu_glid
 }
 
 pub fn menuHit(self: *const App, x: f64, y: f64) ?usize {
-    for (0..labels.len) |i| if (self.menuRow(i).contains(x, y)) return i;
+    for (0..self.menuCount()) |i| if (self.menuRow(i).contains(x, y)) return i;
     return null;
 }
 
 pub fn paintMenu(self: *App, cr: *c.cairo_t) void {
     menu.frame(cr, self.menuBox(), true);
-    paintIndexed(self, cr, labels.len, self.menu_glide.frame, menuRow);
+    paintIndexed(self, cr, self.menuCount(), self.menu_glide.frame, menuRow);
     const IconId = @import("ui").layout.IconId;
-    const icons = [_]?IconId{ .plus, .plus, .open, .clock, .save, .save, .search, .search, if (self.wrap) .checkmark else null, if (self.line_numbers) .checkmark else null };
-    const hints = [_]?[]const u8{ "CTRL+N", "CTRL+SHIFT+N", "CTRL+O", null, "CTRL+S", "CTRL+SHIFT+S", "CTRL+F", "CTRL+H", null, null };
-    for (labels, 0..) |label, i| menu.row(cr, self.menuRow(i), .{
+    const icons = [_]?IconId{ .plus, .plus, .open, .clock, .save, .save, .search, .search, if (self.wrap) .checkmark else null, if (self.line_numbers) .checkmark else null, if (self.window_on_top orelse false) .checkmark else null };
+    const hints = [_]?[]const u8{ "CTRL+N", "CTRL+SHIFT+N", "CTRL+O", null, "CTRL+S", "CTRL+SHIFT+S", "CTRL+F", "CTRL+H", null, null, null };
+    for (labels[0..self.menuCount()], 0..) |label, i| menu.row(cr, self.menuRow(i), .{
         .label = label.get(),
         .hint = hints[i],
         .icon = icons[i],
         .selected = false,
-        .separator = i == 4 or i == 6,
+        .separator = i == 4 or i == 6 or i == always_on_top_row,
         .disabled = i == recent_row and !self.recentEnabled(),
     }, true);
     // The chevron says the row opens a submenu.

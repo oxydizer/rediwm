@@ -51,6 +51,8 @@ leading: bool = false,
 detachable: bool = false,
 /// The focused client handles Ctrl+Tab and Ctrl+Shift+Tab.
 cycle_shortcut: bool = false,
+/// The Always on Top state last sent (version 5), so unchanged sends nothing.
+sent_on_top: ?bool = null,
 
 /// Where the compositor put the pointer when it asked a client to tear a tab
 /// off, so the window that follows opens there.
@@ -63,7 +65,7 @@ pub const Manager = struct {
     strips: wl.list.Head(TitlebarTabs, .link) = undefined,
 
     pub fn init(self: *Manager, server: *Server) !void {
-        self.* = .{ .global = try wl.Global.create(server.wl_server, ManagerResource, 4, *Manager, self, bind) };
+        self.* = .{ .global = try wl.Global.create(server.wl_server, ManagerResource, 5, *Manager, self, bind) };
         self.strips.init();
     }
 
@@ -92,6 +94,7 @@ pub const Manager = struct {
             if (strip.surface == toplevel.surface()) {
                 strip.toplevel = toplevel;
                 toplevel.titlebar_tabs = strip;
+                strip.syncAlwaysOnTop();
                 return;
             }
         }
@@ -138,6 +141,7 @@ pub const Manager = struct {
                             if (data.role == .toplevel and data.role.toplevel.surface() == surface) {
                                 strip.toplevel = data.role.toplevel;
                                 data.role.toplevel.titlebar_tabs = strip;
+                                strip.syncAlwaysOnTop();
                             }
                         }
                     }
@@ -218,6 +222,31 @@ pub fn sendLeadingActivated(self: *TitlebarTabs, x: f32, y: f32, width: f32, hei
     );
 }
 
+/// Sends the window's Always on Top state if it changed since the last send.
+pub fn syncAlwaysOnTop(self: *TitlebarTabs) void {
+    if (self.resource.getVersion() < 5) return;
+    const toplevel = self.toplevel orelse return;
+    const on_top = @import("window_stacking.zig").alwaysOnTop(toplevel);
+    if (self.sent_on_top == on_top) return;
+    self.sent_on_top = on_top;
+    self.resource.sendAlwaysOnTop(@intFromBool(on_top));
+}
+
+/// The application's menu asked to change Always on Top. Honoured only for a
+/// window that has the keyboard, which is where its menu is used, so a
+/// background client cannot lift itself over other windows.
+fn requestAlwaysOnTop(self: *TitlebarTabs, enabled: bool) void {
+    const toplevel = self.toplevel orelse return;
+    const server = toplevel.server;
+    if (!toplevel.in_world or toplevel.minimized) return;
+    const focused = server.input.seat.keyboard_state.focused_surface orelse return;
+    if (Toplevel.fromSurface(server, focused) != toplevel) return;
+    @import("window_stacking.zig").set(toplevel, enabled);
+    // Unchanged or refused: answer anyway, so the app's mirror is right.
+    self.sent_on_top = null;
+    self.syncAlwaysOnTop();
+}
+
 /// Asks the application to select the neighbouring tab, wrapping around.
 pub fn step(self: *TitlebarTabs, forward: bool) void {
     const count = self.items.items.len;
@@ -238,6 +267,7 @@ fn handleStripRequest(resource: *Resource, request: Resource.Request, self: *Tit
         .set_leading_button => |args| self.pending_leading = args.enabled != 0,
         .set_detachable => |args| self.detachable = args.enabled != 0,
         .set_cycle_shortcut => |args| self.cycle_shortcut = args.enabled != 0,
+        .set_always_on_top => |args| self.requestAlwaysOnTop(args.enabled != 0),
         .commit => self.commit(),
         .set_tab_progress => |args| {
             const progress = chrome_tabs.Progress.fromReport(args.state, args.percent) orelse return;

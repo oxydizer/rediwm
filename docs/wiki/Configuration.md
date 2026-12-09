@@ -411,7 +411,16 @@ focus = false
 - **Matchers:** `app_id`, `title`, `tag`, `x11_class`, `x11_instance`,
   `backend`, `dialog`, and `exclude_*` versions.
 - **Properties:** `output`, `x`, `y`, `center`, `width`, `height`, `maximized`,
-  `fullscreen`, `focus`, `depth`, `opacity`, `decorations`, `skip_taskbar`.
+  `fullscreen`, `focus`, `depth`, `opacity`, `decorations`, `skip_taskbar`,
+  `floating`, `always_on_top`.
+
+`always_on_top = true` keeps a window above all other windows, fullscreen
+ones included. **Always on Top** in a window's menu sets it for that window
+until it closes, over any rule. Built-in rules make Firefox picture-in-picture
+windows (Firefox, its Flatpak, Floorp; title `Picture-in-Picture`) Always on
+Top, floating and unfocused on open; a rule of yours that matches them wins.
+Chromium-based browsers need a rule such as `title = "Picture in picture"`:
+their PiP window has no app ID on Wayland.
 
 To debug a rule, ask the compositor:
 

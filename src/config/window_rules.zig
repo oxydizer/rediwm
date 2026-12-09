@@ -68,6 +68,7 @@ pub const WindowRule = struct {
     decorations: ?DecorationMode = null,
     skip_taskbar: ?bool = null,
     floating: ?bool = null,
+    always_on_top: ?bool = null,
 
     pub fn hasProperties(self: WindowRule) bool {
         return self.output != null or
@@ -82,7 +83,7 @@ pub const WindowRule = struct {
             self.depth != null or
             self.opacity != null or
             self.decorations != null or
-            self.skip_taskbar != null or self.floating != null;
+            self.skip_taskbar != null or self.floating != null or self.always_on_top != null;
     }
 
     pub fn hasMatchers(self: WindowRule) bool {
@@ -125,6 +126,7 @@ pub const Resolved = struct {
     decorations: ?DecorationMode = null,
     skip_taskbar: ?bool = null,
     floating: ?bool = null,
+    always_on_top: ?bool = null,
     matched_rules: std.StaticBitSet(max_rules) = std.StaticBitSet(max_rules).empty,
 };
 
@@ -195,6 +197,7 @@ pub const LiveRules = struct {
     decorations: ?DecorationMode = null,
     skip_taskbar: ?bool = null,
     floating: ?bool = null,
+    always_on_top: ?bool = null,
 
     pub fn fromResolved(resolved: Resolved) LiveRules {
         return .{
@@ -202,6 +205,7 @@ pub const LiveRules = struct {
             .decorations = resolved.decorations,
             .skip_taskbar = resolved.skip_taskbar,
             .floating = resolved.floating,
+            .always_on_top = resolved.always_on_top,
         };
     }
 };
@@ -296,41 +300,44 @@ pub fn matchesRule(rule: WindowRule, id: WindowIdentity) bool {
     return true;
 }
 
+/// Built-in rules for browser picture-in-picture windows, applied before the
+/// user's: any user rule that matches overrides them, `always_on_top = false`
+/// included. Only identities seen on real windows are listed
+/// (docs/reviews/always-on-top-architecture-audit.md, A05). Chromium-family
+/// PiP windows have no app ID on Wayland and are left to user rules. The
+/// title is Firefox's en-US one.
+pub const builtin_rules = [_]WindowRule{
+    .{
+        .backend = .xdg,
+        .app_id = &.{ "firefox*", "org.mozilla.firefox", "floorp" },
+        .title = &.{"Picture-in-Picture"},
+        .always_on_top = true,
+        .floating = true,
+        .focus = false,
+    },
+    .{
+        .backend = .xwayland,
+        .x11_class = &.{ "firefox*", "floorp" },
+        .x11_instance = &.{"Toolkit"},
+        .title = &.{"Picture-in-Picture"},
+        .always_on_top = true,
+        .floating = true,
+        .focus = false,
+    },
+};
+
+/// The rules in order, built-ins first; matched indexes count user rules only.
 pub fn resolve(rules: []const WindowRule, id: WindowIdentity) Resolved {
     var res = Resolved{};
+    for (builtin_rules) |rule| {
+        if (matchesRule(rule, id)) apply(&res, rule);
+    }
 
     for (rules, 0..) |rule, i| {
         if (!matchesRule(rule, id)) continue;
 
         if (i < max_rules) res.matched_rules.set(i);
-
-        if (rule.output) |out| res.output = out;
-
-        if (rule.center != null) {
-            res.center = rule.center;
-            res.x = null;
-            res.y = null;
-        }
-        if (rule.x != null) {
-            res.x = rule.x;
-            res.center = null;
-        }
-        if (rule.y != null) {
-            res.y = rule.y;
-            res.center = null;
-        }
-
-        if (rule.width != null) res.width = rule.width;
-        if (rule.height != null) res.height = rule.height;
-        if (rule.maximized != null) res.maximized = rule.maximized;
-        if (rule.fullscreen != null) res.fullscreen = rule.fullscreen;
-        if (rule.focus != null) res.focus = rule.focus;
-        if (rule.depth != null) res.depth = rule.depth;
-
-        if (rule.opacity != null) res.opacity = rule.opacity;
-        if (rule.decorations != null) res.decorations = rule.decorations;
-        if (rule.skip_taskbar != null) res.skip_taskbar = rule.skip_taskbar;
-        if (rule.floating != null) res.floating = rule.floating;
+        apply(&res, rule);
     }
 
     // Across rules, fullscreen wins over maximized if fullscreen is true.
@@ -339,6 +346,43 @@ pub fn resolve(rules: []const WindowRule, id: WindowIdentity) Resolved {
     }
 
     return res;
+}
+
+/// What the built-in rules alone say about `id`: the map path asks again for
+/// `focus`, since a browser may name its PiP window after the first commit.
+pub fn resolveBuiltin(id: WindowIdentity) Resolved {
+    return resolve(&.{}, id);
+}
+
+fn apply(res: *Resolved, rule: WindowRule) void {
+    if (rule.output) |out| res.output = out;
+
+    if (rule.center != null) {
+        res.center = rule.center;
+        res.x = null;
+        res.y = null;
+    }
+    if (rule.x != null) {
+        res.x = rule.x;
+        res.center = null;
+    }
+    if (rule.y != null) {
+        res.y = rule.y;
+        res.center = null;
+    }
+
+    if (rule.width != null) res.width = rule.width;
+    if (rule.height != null) res.height = rule.height;
+    if (rule.maximized != null) res.maximized = rule.maximized;
+    if (rule.fullscreen != null) res.fullscreen = rule.fullscreen;
+    if (rule.focus != null) res.focus = rule.focus;
+    if (rule.depth != null) res.depth = rule.depth;
+
+    if (rule.opacity != null) res.opacity = rule.opacity;
+    if (rule.decorations != null) res.decorations = rule.decorations;
+    if (rule.skip_taskbar != null) res.skip_taskbar = rule.skip_taskbar;
+    if (rule.floating != null) res.floating = rule.floating;
+    if (rule.always_on_top != null) res.always_on_top = rule.always_on_top;
 }
 
 /// Parses a string or a quote-aware single-line array of strings:
@@ -465,6 +509,8 @@ pub fn applyRuleKey(rule: *WindowRule, allocator: Allocator, key: []const u8, va
         rule.floating = try parseBool(value);
     } else if (std.mem.eql(u8, key, "skip_taskbar")) {
         rule.skip_taskbar = try parseBool(value);
+    } else if (std.mem.eql(u8, key, "always_on_top")) {
+        rule.always_on_top = try parseBool(value);
     } else {
         return error.UnknownKey;
     }
@@ -596,6 +642,50 @@ test "window rule matching and last-match-wins resolution" {
     try std.testing.expectEqual(@as(?f32, 0.8), res2.opacity);
     try std.testing.expectEqual(@as(?bool, null), res2.focus); // r3 excluded because exclude_app_id matches chromium
     try std.testing.expect(!res2.matched_rules.isSet(2));
+}
+
+test "built-in PiP rules: identities, precedence and user opt-out" {
+    const wayland: WindowIdentity = .{ .app_id = "firefox", .title = "Picture-in-Picture", .backend = .xdg };
+    const pip = resolve(&.{}, wayland);
+    try std.testing.expectEqual(@as(?bool, true), pip.always_on_top);
+    try std.testing.expectEqual(@as(?bool, true), pip.floating);
+    try std.testing.expectEqual(@as(?bool, false), pip.focus);
+    // Built-ins are not user rules: no matched index.
+    try std.testing.expectEqual(@as(usize, 0), pip.matched_rules.count());
+    try std.testing.expectEqual(@as(?bool, true), LiveRules.fromResolved(pip).always_on_top);
+    try std.testing.expectEqual(@as(?bool, false), resolveBuiltin(wayland).focus);
+
+    const x11: WindowIdentity = .{ .title = "Picture-in-Picture", .x11_class = "firefox", .x11_instance = "Toolkit", .backend = .xwayland };
+    try std.testing.expectEqual(@as(?bool, true), resolve(&.{}, x11).always_on_top);
+
+    // Title alone, another app, the browser itself or a page titled alike: untouched.
+    const ordinary = [_]WindowIdentity{
+        .{ .app_id = "", .title = "Picture in picture", .backend = .xdg },
+        .{ .app_id = "chromium", .title = "Picture-in-Picture", .backend = .xdg },
+        .{ .app_id = "firefox", .title = "Picture-in-Picture — Mozilla Firefox", .backend = .xdg },
+        .{ .app_id = "firefox", .title = "Mozilla Firefox", .backend = .xdg },
+        .{ .title = "Picture-in-Picture", .x11_class = "firefox", .x11_instance = "Navigator", .backend = .xwayland },
+        .{ .title = "Picture-in-Picture", .x11_class = "firefox", .x11_instance = "Toolkit", .backend = .xdg },
+    };
+    for (ordinary) |id| {
+        const res = resolve(&.{}, id);
+        try std.testing.expectEqual(@as(?bool, null), res.always_on_top);
+        try std.testing.expectEqual(@as(?bool, null), res.floating);
+        try std.testing.expectEqual(@as(?bool, null), res.focus);
+    }
+
+    // Any matching user rule wins over the built-in value.
+    const opt_out = [_]WindowRule{.{ .app_id = &.{"firefox"}, .always_on_top = false }};
+    const chosen = resolve(&opt_out, wayland);
+    try std.testing.expectEqual(@as(?bool, false), chosen.always_on_top);
+    try std.testing.expectEqual(@as(?bool, true), chosen.floating);
+    try std.testing.expect(chosen.matched_rules.isSet(0));
+
+    var rule = WindowRule{};
+    try applyRuleKey(&rule, std.testing.allocator, "always_on_top", "true");
+    try std.testing.expectEqual(@as(?bool, true), rule.always_on_top);
+    try std.testing.expect(rule.hasProperties());
+    try std.testing.expectError(error.InvalidValue, applyRuleKey(&rule, std.testing.allocator, "always_on_top", "yes"));
 }
 
 test "validation errors" {

@@ -181,6 +181,7 @@ pub fn getWindowRules(server: *Server, id: u64, allocator: std.mem.Allocator) !p
             .decorations = dec_str,
             .skip_taskbar = toplevel.live_rules.skip_taskbar,
             .floating = toplevel.live_rules.floating,
+            .always_on_top = toplevel.live_rules.always_on_top,
         },
         .resolved_before_app_id = toplevel.resolved_before_app_id,
     } } };
@@ -231,6 +232,7 @@ pub fn matchWindowRules(server: *Server, params: protocol.MatchWindowRulesParams
             .decorations = dec_str,
             .skip_taskbar = live_r.skip_taskbar,
             .floating = live_r.floating,
+            .always_on_top = live_r.always_on_top,
         },
     } } };
 }
