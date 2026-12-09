@@ -1,6 +1,7 @@
 # Plan: configurable semantic dialog button order
 
-Status: Stage 1 (audit and design), 2026-12-09. Written from a read of master
+Status: Stages 1–4 committed on `feat/dialog-button-order`, 2026-12-09;
+Stage 5 pending a Debug build on the owner's machine (see "Progress"). Written from a read of master
 `d748c90` in a sandbox that cannot build the compositor (wlroots 0.20 and its
 Wayland stack are not installable there), so line references are from reading.
 Branch `feat/dialog-button-order`.
@@ -187,10 +188,15 @@ next paint.
    Trash**. For **Delete permanently** and **Empty Trash** Enter does nothing
    unless a button has keyboard focus (focus still starts on Cancel). Today
    Enter deletes permanently.
-2. Files `terminal_close`: Enter no longer closes the shell and its jobs;
-   the dialog has no default (RediTerm's own prompt already defaults to Cancel).
+2. Delete dialog: the first Tab reveals keyboard focus on Cancel instead of
+   moving it; later Tabs walk the checkbox, then the buttons as displayed.
 3. Tab traversal follows the displayed order everywhere it exists (delete
    dialog, polkit, Editor, RediTerm, System Monitor, Control Center).
+
+Not changed yet: Files `terminal_close` still closes the shell on Enter.
+Files' small dialogs have no keyboard focus on their buttons, so removing
+the Enter default would leave no keyboard way to confirm; it needs button
+focus first (Stage 5).
 
 ## Label changes (separate from the mechanical migration)
 
@@ -235,3 +241,27 @@ authorization or transfer admission. To be posted on
    these three pick up a change on their next launch.
 2. Delete-dialog Enter change (above): proposed as listed; reversible in one
    commit if the owner prefers the current shortcut.
+
+## Progress
+
+| Commit | Scope |
+|---|---|
+| plan | this document |
+| `ui: shared semantic dialog footer layout` | `dialog_footer.zig` + 13 tests (run standalone in the sandbox) |
+| `config: dialog_button_order …` | config field, default file, wiki, `ThemeUpdate`, compositor apply, Settings row, search entry, `.pot` |
+| `polkit: …` | polkit footer, reload-safe press, leading-order clicks in `tests/polkit_dialog.py` |
+| `delete dialog: …` | Files/Desktop/Images delete confirmation, Enter and Tab changes |
+| `editor: …` | close prompt; `tests/editor.py` click moved to Discard's new slot |
+| `files: small dialog footers …` | generic OK/Cancel, quit, conflict footers; hover tests in both orders |
+| `files: archive password …` | native form |
+
+Nothing beyond `zig fmt`/`zig ast-check` and the standalone footer tests
+could run in the sandbox: wlroots 0.20's Wayland stack (wayland 1.24,
+wayland-protocols 1.47, libdrm 2.4.129) is not installable there.
+
+Stage 5, remaining: Images save/discard, PDF (and its Close label), RediTerm
+and System Monitor (widget trees: rebuild children in footer order and reset
+the dispatcher on an order change), Files git commit, archive create, Open
+With and chooser, the Wi-Fi popup, the Control Center forms through one tree
+helper, Files button focus, then the live-follow decision for Editor,
+Images and PDF.
