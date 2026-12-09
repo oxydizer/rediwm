@@ -150,12 +150,13 @@ def run():
                 # Open Recent lists the newest text file first (the one just saved), then the
                 # seeded one; the missing file and the picture are left out.
                 def recent_entry(index):
-                    win = editor()
-                    box = ipc.get_window_debug(win["id"])["client_box"]
-                    click(win, box["width"] - (132 if csd else 18), 23)
-                    y = (52 if csd else 44) + 6 + 2 * 32 + 16
-                    click(win, box["width"] - 200, y)  # the row opens its submenu beside the menu
-                    click(win, box["width"] - 460, y + index * 32)
+                    key(68)  # F10
+                    for _ in range(menu_rows.index("Open Recent") + 1):
+                        key(108)  # Down
+                    key(106)  # Right opens the submenu on its first row
+                    for _ in range(index):
+                        key(108)
+                    key(28)  # Enter
                 recent_entry(1)
                 win = title("gamma.txt")
                 assert "(2/2)" in win["title"], win
@@ -453,22 +454,25 @@ def run():
                 for _ in range(11):
                     key(49, ctrl=True)
                 assert "(12/12)" in title("Untitled")["title"]
-                box = ipc.get_window_debug(editor()["id"])["client_box"]
-                header = 46 if csd else 0
-                strip = box["width"] - (40 if csd else 80)
-                assert strip / 12 < 112 < 12 * 112 - strip + 1, strip
-                # Away from the close buttons, which sit at the right of each tab.
-                click(editor(), strip - 60, header + 18)
-                assert "(12/12)" in title("Untitled")["title"], "the newest tab is scrolled into view"
-                reached = []
-                for dy in (2000, -2000):
-                    ipc.move_cursor(round(box["x"] + 300), round(box["y"] + header + 18))
-                    ipc.scroll(0, dy)
-                    time.sleep(.2)
-                    click(editor(), 60, header + 18)
-                    reached.append(int(editor()["title"].rsplit("(", 1)[1].split("/")[0]))
-                far = int((60 + 12 * 112 - strip) // 112) + 1
-                assert sorted(reached) == [1, far], ("the wheel scrolls the strip to both ends", reached, far)
+                # Under server-side decorations the tabs are in the compositor's titlebar
+                # (tests/terminal_tabs.py covers that strip); only the in-content strip is tested here.
+                if csd:
+                    box = ipc.get_window_debug(editor()["id"])["client_box"]
+                    header = 46 if csd else 0
+                    strip = box["width"] - (40 if csd else 80)
+                    assert strip / 12 < 112 < 12 * 112 - strip + 1, strip
+                    # Away from the close buttons, which sit at the right of each tab.
+                    click(editor(), strip - 60, header + 18)
+                    assert "(12/12)" in title("Untitled")["title"], "the newest tab is scrolled into view"
+                    reached = []
+                    for dy in (2000, -2000):
+                        ipc.move_cursor(round(box["x"] + 300), round(box["y"] + header + 18))
+                        ipc.scroll(0, dy)
+                        time.sleep(.2)
+                        click(editor(), 60, header + 18)
+                        reached.append(int(editor()["title"].rsplit("(", 1)[1].split("/")[0]))
+                    far = int((60 + 12 * 112 - strip) // 112) + 1
+                    assert sorted(reached) == [1, far], ("the wheel scrolls the strip to both ends", reached, far)
                 for _ in range(12):
                     key(17, ctrl=True)
                 gone(proc)
