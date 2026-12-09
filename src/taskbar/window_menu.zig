@@ -203,6 +203,7 @@ pub const Menu = struct {
         self.close();
         self.tray_menu = tray_menu;
         const server = output.server;
+        @import("preview.zig").closeAll(server);
         const input = &server.input;
         if (input.open_start_menu) |other| if (Output.fromWlr(other.wlr_output)) |out| out.closeStartMenu();
         if (input.open_power_menu) |other| if (Output.fromWlr(other.wlr_output)) |out| out.closePowerMenu();

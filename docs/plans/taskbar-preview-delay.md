@@ -27,4 +27,7 @@ Audit and complete cancellation at pointer leave, chip removal, output teardown,
 
 ## Qualification
 
-Batch native Debug qualification after both batches. Test cold boundary, same-target motion, target replacement, warm boundary, natural and explicit dismissal, zero-duration projection, stale target rejection, output removal, horizontal and vertical bars, and multi-output switching. Preserve existing renderer, thumbnail bindings, shaders and configuration schema. Do not merge master without owner approval.
+Opening requests use a compositor-lifetime output ID that is allocated anew when a connector returns. The opening timer is removed before input and output teardown. Natural dismissal records the source chip so its warm interval can be invalidated even after the closing animation releases the preview.
+
+Run `zig build -Doptimize=Debug`, then `zig build -Doptimize=Debug test-taskbar-preview-hover test-switcher-preview test-projection`.
+Run `python3 tests/taskbar_preview_hover.py` on a GLES2 render node. The fixture pins the animation clock during animated transitions and unplugs and replugs a headless output under the same connector name.

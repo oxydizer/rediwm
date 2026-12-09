@@ -155,6 +155,8 @@ pub fn sortWindows(bar: *const Taskbar, items: []*Toplevel, by_chip_order: bool)
 
 fn discardChip(bar: *Taskbar, chip: *ChipState) void {
     if (bar.hover_target == .chip and bar.hover_target.chip == chip.toplevel) bar.hover_target = .none;
+    if (Output.fromWlr(bar.wlr_output)) |output|
+        @import("preview.zig").invalidateTarget(bar.server, output.id, chip.window_id);
     if (chip.buffer_node) |node| node.node.destroy();
     chip.releaseRasters();
     if (chip.icon) |entry| bar.server.iconRelease(entry.id);
@@ -260,9 +262,9 @@ fn reconcileAlloc(bar: *Taskbar, now_ms: i64, allocator: std.mem.Allocator) bool
         const new_target = position;
         var state: ChipState = found: {
             for (bar.chips.items, 0..) |chip, i| {
-                if (chip.toplevel == toplevel) break :found bar.chips.orderedRemove(i);
+                if (chip.window_id == toplevel.id) break :found bar.chips.orderedRemove(i);
             }
-            break :found .{ .toplevel = toplevel, .target_x = new_target };
+            break :found .{ .toplevel = toplevel, .window_id = toplevel.id, .target_x = new_target };
         };
         if (state.buffer_node == null) {
             const node = bar.tree.createSceneBuffer(null) catch |err| {

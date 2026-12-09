@@ -136,6 +136,8 @@ pub fn processButton(
         return;
     }
     if (state == .pressed and @import("../volume_popup.zig").routeButton(input, button, state)) return;
+    if (state == .pressed and input.hovered_taskbar != null)
+        @import("../taskbar/preview.zig").closeAll(input.server);
     if (input.window_menu.node != null) {
         if (state == .pressed) {
             input.tray_buttons |= screenshot_bit;

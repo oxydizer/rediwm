@@ -293,6 +293,7 @@ fn mapsBehindGame(toplevel: *Toplevel) bool {
 
 pub fn handleUnmapped(toplevel: *Toplevel) void {
     if (toplevel.closing) return;
+    @import("../taskbar/preview.zig").invalidateTarget(toplevel.server, null, toplevel.id);
     toplevel.finishZoomAnimation();
     toplevel.finishMoveAnimation();
     toplevel.server.switcher.cancel();

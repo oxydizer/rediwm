@@ -47,6 +47,7 @@ node_data: scene.SceneData = undefined,
 projector: laser_scene.Projector = .{},
 final: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
 pointer_inside: bool = false,
+leaving: bool = false,
 closing: bool = false,
 timer: ?*wl.EventSource = null,
 painted: ?Painted = null,
@@ -120,15 +121,16 @@ fn cancelOpening(server: *Server) void {
 }
 
 fn armOpening(server: *Server, now: i64) void {
+    server.preview_hover.arm(now, server, updateOpeningTimer);
+}
+
+fn updateOpeningTimer(server: *Server, delay_ms: i32) !void {
     const timer = server.preview_open_timer orelse blk: {
-        const source = server.wl_server.getEventLoop().addTimer(*Server, openingExpired, server) catch {
-            server.preview_hover.leave();
-            return;
-        };
+        const source = try server.wl_server.getEventLoop().addTimer(*Server, openingExpired, server);
         server.preview_open_timer = source;
         break :blk source;
     };
-    timer.timerUpdate(@intCast(@max(1, server.preview_hover.deadline - now))) catch server.preview_hover.leave();
+    try timer.timerUpdate(delay_ms);
 }
 
 fn openingExpired(server: *Server) c_int {
@@ -143,10 +145,11 @@ fn openingExpired(server: *Server) c_int {
     if (hit != .taskbar) return 0;
     const bar = hit.taskbar.bar;
     const output = Output.fromWlr(bar.wlr_output) orelse return 0;
-    if (target.output_id != output.id or output.taskbar != bar) return 0;
+    if (output.taskbar != bar) return 0;
     const window = server.findToplevelById(target.window_id) orelse return 0;
     const chip = bar.hitTest(hit.taskbar.sx, hit.taskbar.sy);
-    if (chip != .chip or chip.chip != window or bar.hover_target != .chip or bar.hover_target.chip != window) return 0;
+    if (!target.matches(output.id, window.id) or chip != .chip or chip.chip != window or
+        bar.hover_target != .chip or bar.hover_target.chip != window) return 0;
     show(bar, output, window);
     return 0;
 }
@@ -322,7 +325,7 @@ pub fn tick(output: *Output, now_ms: i64) bool {
 }
 
 fn destroyAnimating(self: *Preview) bool {
-    closeAll(self.server);
+    invalidateTarget(self.server, self.output.id, self.window_id);
     return false;
 }
 
@@ -348,6 +351,7 @@ pub fn frameDone(output: *Output, when: *const std.posix.timespec) void {
 /// The pointer is on the preview: it stays.
 pub fn pointerOver(self: *Preview) void {
     cancelOpening(self.server);
+    if (self.closing) return;
     self.pointer_inside = true;
     self.cancelGrace();
 }
@@ -372,7 +376,8 @@ pub fn press(self: *Preview) void {
 }
 
 fn leave(self: *Preview) void {
-    if (self.closing or self.pointer_inside) return;
+    if (self.closing or self.pointer_inside or self.leaving) return;
+    self.leaving = true;
     const timer = self.timer orelse blk: {
         const source = self.server.wl_server.getEventLoop().addTimer(*Preview, expire, self) catch return self.dismissNaturally();
         self.timer = source;
@@ -382,6 +387,7 @@ fn leave(self: *Preview) void {
 }
 
 fn cancelGrace(self: *Preview) void {
+    self.leaving = false;
     if (self.timer) |timer| timer.timerUpdate(0) catch {};
     if (self.closing) {
         self.closing = false;
@@ -392,7 +398,7 @@ fn cancelGrace(self: *Preview) void {
 }
 
 fn expire(self: *Preview) c_int {
-    self.dismissNaturally();
+    if (self.leaving) self.dismissNaturally();
     return 0;
 }
 
@@ -403,12 +409,13 @@ fn dismiss(self: *Preview) void {
 }
 
 fn dismissNaturally(self: *Preview) void {
-    self.server.preview_hover.naturallyDismissed(monotonicMs());
+    self.server.preview_hover.naturallyDismissed(.{ .output_id = self.output.id, .window_id = self.window_id }, monotonicMs());
     self.startClosing();
 }
 
 fn startClosing(self: *Preview) void {
     if (self.closing) return;
+    self.leaving = false;
     if (self.timer) |timer| timer.timerUpdate(0) catch {};
     if (self.projector.settled(anim.nowMs()) and laser.duration(self.server.config.compositor.projection_duration_ms) == 0) return self.destroy();
     self.closing = true;
@@ -433,6 +440,34 @@ pub fn destroy(self: *Preview) void {
 pub fn invalidate(server: *Server) void {
     cancelOpening(server);
     server.preview_hover.reset();
+}
+
+/// Invalidate a window, an output, or one chip on a particular output.
+pub fn invalidateTarget(server: *Server, output_id: ?usize, window_id: ?u64) void {
+    const had_pending = server.preview_hover.pending != null;
+    server.preview_hover.invalidateMatching(output_id, window_id);
+    if (had_pending and server.preview_hover.pending == null) {
+        if (server.preview_open_timer) |timer| timer.timerUpdate(0) catch {};
+    }
+    if (server.taskbar_preview) |self| {
+        const target: hover.Target = .{ .output_id = self.output.id, .window_id = self.window_id };
+        if (target.matches(output_id, window_id)) self.destroy();
+    }
+}
+
+pub fn settingAffectsPreview(comptime key: []const u8) bool {
+    return std.mem.eql(u8, key, "taskbar_previews") or std.mem.eql(u8, key, "preview_size") or
+        (std.mem.startsWith(u8, key, "projection_") and !std.mem.eql(u8, key, "projection_widget_focus"));
+}
+
+const CompositorConfig = @import("config").loader.CompositorConfig;
+
+pub fn configChanged(server: *Server, old: *const CompositorConfig, new: *const CompositorConfig) void {
+    inline for (@typeInfo(CompositorConfig).@"struct".field_names) |key| {
+        if (comptime settingAffectsPreview(key)) {
+            if (@field(old, key) != @field(new, key)) return closeAll(server);
+        }
+    }
 }
 
 /// Dismiss both visible and pending previews.

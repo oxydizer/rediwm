@@ -50,6 +50,7 @@ pub const MeasuredWidth = struct {
 
 pub const ChipState = struct {
     toplevel: *Toplevel,
+    window_id: u64 = 0, // Still valid when reconciliation discards a dead window's chip.
     buffer_node: ?*sn.Buffer = null,
     dirty: bool = true,
     kind: AppKind = .other,
