@@ -1765,7 +1765,31 @@ test "validation workers reject results after the parent traversal revision chan
         null,
     );
     try std.testing.expectEqual(@as(usize, 1), engine.active_validations.items.len);
-    for (1..max_session_validation_inflight) |offset| {
+    // Identical traversal evidence at a new mutation revision needs new work.
+    try engine.validatePathAtMutationRevision(session_id, file_path, expected, false, parent, parent.ctime_sec, parent.ctime_nsec, parent_revision, null, 42);
+    try engine.validatePathAtMutationRevision(session_id, file_path, expected, false, parent, parent.ctime_sec, parent.ctime_nsec, parent_revision, null, 42);
+    try std.testing.expectEqual(@as(usize, 2), engine.active_validations.items.len);
+    try std.testing.expectEqual(@as(usize, 2), engine.session_validation_work.get(session_id).?);
+    // Exercise exact retirement independently of worker completion order.
+    engine.removeActiveValidation(session_id, lease.generation, file_path, parent_revision, null, expected, parent, 0);
+    try std.testing.expect(!engine.hasActiveValidation(session_id, lease.generation, file_path, parent_revision, null, expected, parent, 0));
+    try std.testing.expect(engine.hasActiveValidation(session_id, lease.generation, file_path, parent_revision, null, expected, parent, 42));
+    // Restore the record for the actual worker completion below.
+    const active_path = try allocator.dupe(u8, file_path);
+    engine.active_validations.append(allocator, .{
+        .session_id = session_id,
+        .generation = lease.generation,
+        .parent_revision = parent_revision,
+        .target_revision = null,
+        .expected = expected,
+        .expected_parent = parent,
+        .mutation_revision = 0,
+        .path = active_path,
+    }) catch |err| {
+        allocator.free(active_path);
+        return err;
+    };
+    for (2..max_session_validation_inflight) |offset| {
         var distinct_expected = expected;
         distinct_expected.ctime_sec += @intCast(offset);
         try engine.validatePath(
