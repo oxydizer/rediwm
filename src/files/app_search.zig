@@ -1565,6 +1565,7 @@ test "recursive search includes hidden entries and reports unavailable metadata"
     defer lease.release();
 
     var app: App = undefined;
+    app.mutation_reconcile_cursor = 0;
     app.allocator = allocator;
     app.search_session_id = session_id;
     app.recursive_generation = lease.generation;
@@ -1635,6 +1636,7 @@ test "recursive search matches entry names, not containing directory names" {
     defer lease.release();
 
     var app: App = undefined;
+    app.mutation_reconcile_cursor = 0;
     app.allocator = allocator;
     app.search_session_id = session_id;
     app.recursive_generation = lease.generation;
@@ -1691,6 +1693,7 @@ test "recursive search retains more than five thousand matches within its memory
     defer lease.release();
 
     var app: App = undefined;
+    app.mutation_reconcile_cursor = 0;
     app.allocator = allocator;
     app.search_session_id = session_id;
     app.recursive_generation = lease.generation;
@@ -1762,6 +1765,7 @@ test "confirmed removal matches component boundaries and exact entries" {
 test "confirmed removal compacts owned results and preserves exact accounting" {
     const allocator = std.testing.allocator;
     var app: App = undefined;
+    app.mutation_reconcile_cursor = 0;
     app.allocator = allocator;
     app.recursive_results = .empty;
     app.recursive_result_index = .empty;
@@ -1870,7 +1874,9 @@ test "recursive result descendant pruning preserves index positions and accounti
         app.recursive_result_reserved_slots += 1;
     }
 
+    app.mutation_reconcile_cursor = 2;
     try std.testing.expectEqual(@as(usize, 1), pruneDescendants(&app, "/root/dir"));
+    try std.testing.expectEqual(@as(usize, 1), app.mutation_reconcile_cursor);
     try std.testing.expectEqual(@as(usize, 3), app.recursive_results.items.len);
     try std.testing.expectEqual(@as(usize, 3), app.recursive_result_index.count());
 
@@ -1882,6 +1888,10 @@ test "recursive result descendant pruning preserves index positions and accounti
     try std.testing.expect(app.recursive_result_index.get("/root/sibling.txt") != null);
     try std.testing.expect(app.recursive_result_index.get("/root/dir2/child.txt") != null);
     try std.testing.expect(app.recursive_result_index.get("/root/dir/child.txt") == null);
+
+    // A missing replacement must not change the cursor.
+    compactReplacementChildren(&app, "/root", null, "missing");
+    try std.testing.expectEqual(@as(usize, 1), app.mutation_reconcile_cursor);
 
     var expected_bytes: usize = paths.len * (3 * @sizeOf(Item) + result_index_charge);
     for (app.recursive_results.items) |item| {
