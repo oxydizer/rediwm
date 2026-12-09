@@ -722,6 +722,51 @@ test "media role replacement discards selector focus and open state" {
     try std.testing.expect(dispatcher.focused == other);
 }
 
+test "media tree follows player count and token selection" {
+    const popup = try std.testing.allocator.create(Popup);
+    defer std.testing.allocator.destroy(popup);
+    // Tree construction with an empty audio snapshot needs no live output.
+    popup.* = .{ .output = undefined, .buffer_node = undefined, .placement = undefined };
+    popup.rebuild(null);
+    const tree = &popup.tree;
+    const full_count = tree.parts.len;
+    try std.testing.expectEqual(full_count - 1, tree.root.children.len);
+
+    popup.media_view.player = .{ .token = 11 };
+    popup.media_choice_count = 1;
+    popup.media_choices[0] = .{ .token = 11 };
+    popup.rebuild(null);
+    try std.testing.expectEqual(full_count, tree.root.children.len);
+    const selector = &tree.media_rows[1];
+    try std.testing.expect(selector.kind == .text);
+    try std.testing.expect(selector.parent == tree.part(.media));
+
+    popup.media_choice_count = 2;
+    popup.media_choices[1] = .{ .token = 22 };
+    tree.syncMedia(popup);
+    try std.testing.expect(selector.kind == .select);
+    try std.testing.expectEqual(@as(?usize, 0), selector.kind.select.selected);
+    // Both display labels are empty: selection must use the token.
+    std.mem.swap(MediaChoice, &popup.media_choices[0], &popup.media_choices[1]);
+    tree.syncMedia(popup);
+    try std.testing.expectEqual(@as(?usize, 1), selector.kind.select.selected);
+
+    popup.dispatcher.focus(&tree.root, selector);
+    popup.media_choice_count = 1;
+    popup.media_choices[0] = .{ .token = 11 };
+    tree.syncMedia(popup);
+    try std.testing.expect(selector.kind == .text);
+    try std.testing.expect(popup.dispatcher.focused == null);
+    try std.testing.expect(selector.parent == tree.part(.media));
+
+    popup.media_view.player = null;
+    popup.media_choice_count = 0;
+    popup.rebuild(null);
+    try std.testing.expectEqual(full_count - 1, tree.root.children.len);
+    try std.testing.expect(popup.dispatcher.focused == null);
+    try std.testing.expect(tree.footer[0].parent == tree.part(.footer_rule));
+}
+
 const output_id = 0;
 const input_id = 1;
 
