@@ -79,18 +79,13 @@ static void damage_event_for_buffer(struct leaf *l, const pixman_region32_t *dam
     damage_box(l, piece, true);
   }
 }
-// Keep the fractional boundary until damage is rounded outwards. Subtract
-// only pixels certainly inside the other rectangle, so a moving fractional
-// edge cannot lose damage when the layout-space rounded boxes are identical.
-static void reveal_region(pixman_region32_t *r, struct rediwm_edges e, bool inner) {
+// The renderer snaps layout edges before the output transform. Use those
+// same edges for damage, including empty reveals.
+static void reveal_region(pixman_region32_t *r, struct rediwm_edges e) {
   pixman_region32_init(r);
-  if (e.x2 <= e.x1 || e.y2 <= e.y1) return;
-  const int x1 = inner ? ceil(e.x1) : floor(e.x1);
-  const int y1 = inner ? ceil(e.y1) : floor(e.y1);
-  const int x2 = inner ? floor(e.x2) : ceil(e.x2);
-  const int y2 = inner ? floor(e.y2) : ceil(e.y2);
-  if (x2 > x1 && y2 > y1)
-    pixman_region32_union_rect(r, r, x1, y1, x2 - x1, y2 - y1);
+  const struct rediwm_snap b = rediwm_edges_snap(e);
+  if (b.width > 0 && b.height > 0)
+    pixman_region32_union_rect(r, r, b.x, b.y, b.width, b.height);
 }
 static struct rediwm_edges reveal_extent(const struct rediwm_item *item) {
   struct rediwm_edges e = item->edges;
@@ -107,12 +102,12 @@ static void damage_reveal_change(struct leaf *l, struct rediwm_edges old,
   if (old.x1 == now.x1 && old.y1 == now.y1 &&
       old.x2 == now.x2 && old.y2 == now.y2) return;
   pixman_region32_t removed, added, inner;
-  reveal_region(&removed, old, false);
-  reveal_region(&inner, now, true);
+  reveal_region(&removed, old);
+  reveal_region(&inner, now);
   pixman_region32_subtract(&removed, &removed, &inner);
   pixman_region32_fini(&inner);
-  reveal_region(&added, now, false);
-  reveal_region(&inner, old, true);
+  reveal_region(&added, now);
+  reveal_region(&inner, old);
   pixman_region32_subtract(&added, &added, &inner);
   pixman_region32_fini(&inner);
   int count;
@@ -188,10 +183,12 @@ static struct rediwm_snap present_leaf(struct leaf *l) {
   }
   if (paints && (item->has_reveal || l->shown_has_reveal)) {
     const struct rediwm_edges now = reveal_extent(item);
-    if (!restyled) damage_reveal_change(l, l->shown_reveal, now);
+    if (!restyled) {
+      const struct rediwm_edges old = l->shown_has_reveal ? l->shown_reveal :
+          (struct rediwm_edges){l->shown.x, l->shown.y, l->shown.x + l->shown.width, l->shown.y + l->shown.height};
+      damage_reveal_change(l, old, now);
+    }
     l->shown_reveal = now;
-  } else if (paints) {
-    l->shown_reveal = item->edges;
   }
   l->shown_has_reveal = paints && item->has_reveal;
   if (item->kind != REDIWM_ITEM_RECT && item->kind != REDIWM_ITEM_EFFECT) {

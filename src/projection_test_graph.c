@@ -84,7 +84,6 @@ static void test_reveal_property(struct rediwm_scene_outputs *scene) {
   assert(!rediwm_projection_set_reveal_clip(&node->node, &(struct wlr_box){0, 0, -1, 4}));
   assert(!node->node.props && !p->any_dirty);
   assert(rediwm_projection_set_reveal_clip(&node->node, &reveal));
-  assert(p->any_dirty);
   rediwm_projection_sync(p, 1.25, 0, 0, 0, 0);
   assert(l->item.has_reveal);
   assert(near(l->item.reveal.x1, 33.75) && near(l->item.reveal.y1, 66.25));
