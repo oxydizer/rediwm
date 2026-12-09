@@ -253,9 +253,7 @@ pub fn onKey(self: *App, sym: u32, text: []const u8) void {
             return;
         },
         .paste => {
-            self.find_paste = true;
-            self.paste_tab = null;
-            self.paste_requested = true;
+            requestPaste(self);
             return;
         },
         .page_up => return scrollPage(self, true),
@@ -320,7 +318,30 @@ pub fn over(self: *const App) bool {
     return contains(bar.bounds, at.x, at.y);
 }
 
+pub const PasteOwner = struct {
+    revision: usize,
+    selection: [2]usize,
+};
+
+fn pasteOwner(self: *App) PasteOwner {
+    return .{ .revision = self.find_query.text_revision, .selection = self.find_query.selection() };
+}
+
+pub fn requestPaste(self: *App) void {
+    self.find_paste = true;
+    self.find_paste_owner = pasteOwner(self);
+    self.paste_tab = null;
+    self.paste_requested = true;
+}
+
+pub fn consumePaste(self: *App) bool {
+    const owner = self.find_paste_owner orelse return false;
+    self.find_paste_owner = null;
+    return self.find_open and std.meta.eql(owner, pasteOwner(self));
+}
+
 pub fn interrupt(self: *App) void {
+    self.find_paste_owner = null;
     self.find_query.interruptClicks();
     self.find_dragging = false;
 }
