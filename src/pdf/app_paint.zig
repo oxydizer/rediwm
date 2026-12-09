@@ -485,9 +485,13 @@ pub fn renderToolbar(self: *App, cr: *c.api.cairo_t) void {
     c.api.cairo_stroke(cr);
 
     shell_ui.setSource(cr, ui_theme.global.window_fg);
-    const current_width = shell_ui.measureText(cr, cur_str, shell_ui.textSize(), true);
-    if (self.focus == .page_number) paintActiveField(self, cr, &self.editor, 26.0) else
-        shell_ui.drawText(cr, cur_str, 126.0 + (48.0 - current_width) / 2.0, 26.0, shell_ui.textSize(), true);
+    if (self.focus == .page_number) paintActiveField(self, cr, &self.editor, 26.0) else {
+        c.api.cairo_save(cr);
+        defer c.api.cairo_restore(cr);
+        c.api.cairo_rectangle(cr, 130, 8, 40, 28);
+        c.api.cairo_clip(cr);
+        shell_ui.drawText(cr, cur_str, 130, 26.0, shell_ui.textSize(), false);
+    }
 
     var total_buf: [32]u8 = undefined;
     const total_str = std.fmt.bufPrint(&total_buf, "/ {d}", .{self.n_pages}) catch "";
@@ -572,7 +576,7 @@ pub fn renderSearchBar(self: *App, cr: *c.api.cairo_t) void {
     c.api.cairo_save(cr);
     c.api.cairo_rectangle(cr, search_bar.x + 10.0, search_bar.y, search_bar.w - 110.0, search_bar.h);
     c.api.cairo_clip(cr);
-    if (self.focus == .search) paintActiveField(self, cr, &self.search_editor, search_bar.y + 22.0) else
+    if (self.focus == .search and qtxt.len > 0) paintActiveField(self, cr, &self.search_editor, search_bar.y + 22.0) else
         shell_ui.drawText(cr, display_txt, search_bar.x + 10.0, search_bar.y + 22.0, shell_ui.textSize(), false);
     c.api.cairo_restore(cr);
 
