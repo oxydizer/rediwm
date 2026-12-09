@@ -33,7 +33,6 @@ pub fn viewHeight(self: *App) f64 {
 }
 
 pub fn cancelDrag(self: *App) void {
-    if (!self.focused) @import("app_search.zig").interruptSearchClicks(self);
     self.search_dragging = false;
     self.dragging = false;
     self.drag_word = null;
