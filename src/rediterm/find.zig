@@ -9,6 +9,7 @@ const field = ui.widgets.field;
 const button = ui.widgets.button;
 const c = @import("c_gfx");
 const Editor = @import("../files/editor.zig").Editor;
+const adapter = @import("../files/editor_field.zig");
 const search = @import("../files/terminal/search.zig");
 const tc = @import("../files/terminal/model.zig").c;
 const App = @import("app.zig").App;
@@ -103,6 +104,7 @@ pub fn open(self: *App) void {
 }
 
 pub fn close(self: *App) void {
+    interrupt(self);
     if (!self.find_open) return;
     self.find_open = false;
     self.find_span = null;
@@ -210,6 +212,7 @@ fn cutQuery(self: *App) void {
 }
 
 pub fn pasteQuery(self: *App, bytes: []const u8) void {
+    interrupt(self);
     var buf: [16382]u8 = undefined;
     var count: usize = 0;
     for (bytes) |byte| {
@@ -317,11 +320,49 @@ pub fn over(self: *const App) bool {
     return contains(bar.bounds, at.x, at.y);
 }
 
-/// A press that starts on the bar. Releases are left to the grid so a
-/// selection drag can finish. Any button is consumed; only the primary acts.
+pub fn interrupt(self: *App) void {
+    self.find_query.interruptClicks();
+    self.find_dragging = false;
+}
+
+fn queryArea(bar: Panel) @import("../files/header.zig").Rect {
+    const area = field.arrange(bar.query, .{ .size = .md, .leading_icon = .search }, theme.global).text;
+    return .{ .x = area.x, .y = area.y, .w = area.w, .h = area.h };
+}
+
+pub fn overQuery(self: *const App) bool {
+    const bar = panel(self) orelse return false;
+    const at = pointer(self);
+    return contains(bar.query, at.x, at.y);
+}
+
+pub fn drag(self: *App) bool {
+    if (!self.find_dragging) return false;
+    const bar = panel(self) orelse {
+        interrupt(self);
+        return true;
+    };
+    self.find_query.dragMotion(self.mouse_x, self.mouse_y);
+    adapter.placeCaret(&self.find_query, queryArea(bar), shell.textSize(), @floatFromInt(@max(1, self.scale)), self.mouse_x, true, true);
+    damageBar(self);
+    return true;
+}
+
+/// Consume presses on the bar without forwarding them to the terminal.
 pub fn press(self: *App, button_code: u32) bool {
+    const bar = panel(self) orelse return false;
     if (!over(self)) return false;
-    if (button_code != 0x110) return true;
+    if (button_code != 0x110) {
+        interrupt(self);
+        return true;
+    }
+    if (overQuery(self)) {
+        const count = self.find_query.clickCount(ui.key_repeat.nowMs(), self.mouse_x, self.mouse_y, self.shift);
+        self.find_dragging = adapter.press(&self.find_query, queryArea(bar), shell.textSize(), @floatFromInt(@max(1, self.scale)), self.mouse_x, .standard, count, self.shift);
+        damageBar(self);
+        return true;
+    }
+    interrupt(self);
     const hit = buttonAt(self) orelse return true;
     switch (hit) {
         .prev => if (self.find_total != 0) step(self, true),
