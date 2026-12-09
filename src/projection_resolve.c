@@ -254,6 +254,12 @@ static void resolve_leaf(struct rediwm_projection *p, struct group *g, struct re
     item->shadow = NULL;
   }
   item->edges = rediwm_xform_rect(w->t, x, y, item->width, item->height);
+  const struct tree_props *props = node->props;
+  item->has_reveal = props && props->has_reveal;
+  if (item->has_reveal) {
+    const struct wlr_box *box = &props->reveal;
+    item->reveal = rediwm_xform_rect(w->t, x + box->x, y + box->y, box->width, box->height);
+  }
 }
 static void resolve_own(struct rediwm_projection *p, struct group *g, struct rediwm_node *node,
                         const struct walk *parent) {

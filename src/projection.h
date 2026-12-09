@@ -12,6 +12,10 @@ struct wlr_surface_state;
 struct rediwm_projection;
 struct rediwm_item;
 struct rediwm_clip_spec;
+struct wlr_box;
+// Leaf-local reveal bounds, independent of texture geometry. NULL removes them.
+// Empty boxes conceal the leaf; negative sizes and tree targets are invalid.
+bool rediwm_projection_set_reveal_clip(struct rediwm_node *, const struct wlr_box *);
 // Synchronous traversal of the whole displayed graph (bottom-to-top unless
 // reverse is true). World geometry comes from resolved items; `transport` is the
 // scene node that owns the item's buffer, texture and wait points: the source
