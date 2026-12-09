@@ -16,6 +16,7 @@ const wlr = @import("wlroots");
 const ui = @import("ui");
 const anim = ui.anim;
 const sn = @import("../node.zig");
+const projection = @import("../projection.zig");
 const glass = @import("../glass.zig");
 const geometry = @import("../geometry.zig");
 const scene_data = @import("../scene_data.zig");
@@ -118,7 +119,7 @@ pub const Projector = struct {
     focus_beam: ?*sn.Buffer = null,
     focus_outline: ?*sn.Buffer = null,
     /// The node shows part of its buffer (a scan-in reveal in progress).
-    cropped: bool = false,
+    reveal: ?wlr.Box = null,
     drawn: ?Drawn = null,
 
     /// What the beam on screen was built from: any change rebuilds it.
@@ -219,11 +220,19 @@ pub const Projector = struct {
         const reveal = self.opening == .scan_in;
         const rect = if (reveal) laser.revealRect(rectOf(final), ap.edge, p) else laser.rectAt(ap, rectOf(final), p);
         const box = if (p >= 1) [4]i32{ final.x, final.y, final.width, final.height } else laser.snap(rect);
-        if (node.node.x != box[0] or node.node.y != box[1]) node.node.setPosition(box[0], box[1]);
-        // Against the node itself: a repaint may have reset it meanwhile.
-        if (node.dst_width != box[2] or node.dst_height != box[3]) node.setDestSize(box[2], box[3]);
+        const dst = if (reveal) final else wlr.Box{ .x = box[0], .y = box[1], .width = box[2], .height = box[3] };
+        if (node.node.x != dst.x or node.node.y != dst.y) node.node.setPosition(dst.x, dst.y);
+        if (node.dst_width != dst.width or node.dst_height != dst.height) node.setDestSize(dst.width, dst.height);
         self.shown = box;
-        self.crop(node, reveal and p < 1, ap.edge);
+        self.reveal = if (reveal and p < 1) .{
+            .x = box[0] - final.x, .y = box[1] - final.y,
+            .width = @max(0, box[2]), .height = @max(0, box[3]),
+        } else null;
+        if (!projection.setRevealClip(&node.node, self.reveal)) {
+            // Fail closed if the clip cannot be installed.
+            node.node.setEnabled(false);
+            return true;
+        }
         // A short fade so the first, thinnest frames are not a bright sliver.
         const opacity = std.math.clamp(p / (if (reveal) @as(f32, 0.15) else 0.3), 0, 1);
         if (node.opacity != opacity) node.setOpacity(opacity);
@@ -252,28 +261,6 @@ pub const Projector = struct {
         const opened = self.opened_ms orelse return .{};
         if (!Hub.motionAllowed(server)) return .{};
         return laser_motion.passAt(laser_motion.Settings.from(server.config.compositor), now_ms - opened, edge);
-    }
-
-    /// Show only the shown part of the buffer during a reveal, the whole of
-    /// it otherwise. Without a known buffer size the node scales instead.
-    fn crop(self: *Projector, node: *sn.Buffer, partial: bool, edge: laser.Edge) void {
-        const bw: f64 = @floatFromInt(node.buffer_width);
-        const bh: f64 = @floatFromInt(node.buffer_height);
-        if (!partial or bw <= 0 or bh <= 0 or self.final.width <= 0 or self.final.height <= 0) {
-            if (self.cropped) node.setSourceBox(null);
-            self.cropped = false;
-            return;
-        }
-        const fx = @as(f64, @floatFromInt(self.shown[2])) / @as(f64, @floatFromInt(self.final.width));
-        const fy = @as(f64, @floatFromInt(self.shown[3])) / @as(f64, @floatFromInt(self.final.height));
-        const box: wlr.FBox = switch (edge) {
-            .bottom => .{ .x = 0, .y = bh * (1 - fy), .width = bw, .height = bh * fy },
-            .top => .{ .x = 0, .y = 0, .width = bw, .height = bh * fy },
-            .right => .{ .x = bw * (1 - fx), .y = 0, .width = bw * fx, .height = bh },
-            .left => .{ .x = 0, .y = 0, .width = bw * fx, .height = bh },
-        };
-        node.setSourceBox(&box);
-        self.cropped = true;
     }
 
     fn drawBeam(self: *Projector, node: *sn.Buffer, ap: laser.Aperture, rect: laser.Rect, p: f32, pass: laser.Pass, reveal: bool, outline_progress: f32) void {
@@ -385,15 +372,8 @@ pub const Projector = struct {
     /// lands where it is drawn while the surface grows.
     pub fn localPoint(self: *const Projector, node: *sn.Buffer, lx: f64, ly: f64) geometry.Vec2 {
         const local = scene_data.toNodeLocal(&node.node, lx, ly);
-        const ap = self.aperture orelse return local;
+        if (self.aperture == null or self.opening == .scan_in) return local;
         if (self.final.width <= 0 or self.final.height <= 0) return local;
-        const shown: [2]f32 = .{ @floatFromInt(self.shown[2]), @floatFromInt(self.shown[3]) };
-        const natural: [2]f32 = .{ @floatFromInt(self.final.width), @floatFromInt(self.final.height) };
-        if (self.cropped) {
-            // A reveal shows part of the surface unscaled.
-            const offset = laser.revealOffset(ap.edge, shown, natural);
-            return .{ .x = local.x + offset[0], .y = local.y + offset[1] };
-        }
         const mapped = laser.toNatural(
             .{ @floatCast(local.x), @floatCast(local.y) },
             .{ @floatFromInt(self.shown[2]), @floatFromInt(self.shown[3]) },
@@ -559,7 +539,7 @@ pub fn tick(output: *Output, now_ms: i64) bool {
             continue;
         }
         const moving = retired.projector.present(retired.node, retired.projector.final, now_ms);
-        retired.material.follow(retired.node);
+        retired.material.follow(retired.node, retired.projector.reveal);
         // The backdrop blur fades with the surface it is behind.
         glass.Effect.configure(retired.effect, ui.theme.global.popup_radius, retired.node.opacity);
         if (moving) {

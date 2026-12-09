@@ -292,7 +292,7 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
     if (@import("../Output.zig").fromWlr(menu.wlr_output)) |output| menu.material.sync(output, menu.buffer_node, .{
         .final = menu.panel_box,
         .radius = theme.global.start_menu_radius,
-        .full_corners = menu.projector.cropped,
+        .reveal = menu.projector.reveal,
         .fill = theme.global.start_menu_bg,
     });
     menu.projector.restack(menu.buffer_node);
