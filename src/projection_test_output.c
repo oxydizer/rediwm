@@ -204,6 +204,27 @@ static void test_home_output(struct rediwm_scene_outputs *scene, struct wlr_back
   assert(pick(p, -.25, 50, NULL, NULL) == &node->node);
   assert(pick(p, 0, 50, NULL, NULL) == &node->node);
 
+  // A partial reveal straddles the seam. Moving its home must restore the
+  // previously shown west pixels and expose the east pixels, without moving
+  // the texture or admitting hits in the concealed part.
+  const struct wlr_box reveal = {25, 0, 75, 120};
+  assert(rediwm_projection_set_reveal_clip(&node->node, &reveal));
+  assert(rediwm_projection_set_tree_output(&frame->node, west));
+  rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+  assert(pick(p, -10, 50, NULL, NULL) == &node->node);
+  assert(pick(p, -40, 50, NULL, NULL) == &under->node);
+  assert(pick(p, 10, 50, NULL, NULL) == &under->node);
+  clear_damage(west);
+  clear_damage(east);
+  assert(rediwm_projection_set_tree_output(&frame->node, east));
+  rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+  assert(damaged(west, 310, 50) && damaged(east, 10, 50));
+  assert(pick(p, -10, 50, NULL, NULL) == &under->node);
+  assert(pick(p, 10, 50, NULL, NULL) == &node->node);
+  assert(pick(p, 60, 50, NULL, NULL) == &under->node);
+  assert(rediwm_projection_set_reveal_clip(&node->node, NULL));
+  rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+
   // Reusing an output index cannot transfer a window that still names its
   // disconnected home. Both rendering and input wait for reassignment.
   assert(rediwm_projection_set_tree_output(&frame->node, west));
