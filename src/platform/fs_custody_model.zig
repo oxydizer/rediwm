@@ -15,6 +15,11 @@ const Slot = struct {
     borrow_generation: u64 = 0,
     borrowed: bool = false,
     admitted: bool = false,
+    cursor_generation: u64 = 0,
+    cursor_active: bool = false,
+    close_generation: u64 = 0,
+    close_pending: bool = false,
+    quarantined: bool = false,
 };
 pub const Disposition = enum { not_admitted, no_effect, known_effect, partial_effect, unknown_effect };
 pub const RecoveryKey = struct { epoch: u64, slot: usize, generation: u64 };
@@ -210,17 +215,55 @@ pub const Registry = struct {
         }
     }
 
-    // Synthetic confirmed release only. Native close dispositions are not modeled.
-    pub fn release(self: *Registry, key: Key) !void {
+    pub const Cursor = struct { lease: Key, generation: u64 };
+    pub const CloseTicket = struct { lease: Key, generation: u64 };
+    pub const CloseDisposition = enum { confirmed_released, confirmed_still_owned, indeterminate };
+
+    pub fn attachCursor(self: *Registry, ticket: Borrow) !Cursor {
+        const slot = try self.lookupBorrow(ticket);
+        if (self.stopped or slot.state != .job or slot.cursor_active) return error.Invalid;
+        if (slot.cursor_generation == std.math.maxInt(u64)) return error.Exhausted;
+        slot.cursor_generation += 1;
+        slot.cursor_active = true;
+        return .{ .lease = ticket.lease, .generation = slot.cursor_generation };
+    }
+
+    pub fn retireCursor(self: *Registry, cursor: Cursor) !void {
+        const slot = try self.lookup(cursor.lease);
+        if (!slot.cursor_active or slot.cursor_generation != cursor.generation) return error.Stale;
+        slot.cursor_active = false;
+    }
+
+    pub fn nextClose(self: *Registry, key: Key) !CloseTicket {
         const slot = try self.lookup(key);
-        if (slot.state != .retiring or slot.borrowed) return error.Invalid;
+        if (slot.state != .retiring or slot.borrowed or slot.cursor_active or slot.close_pending or slot.quarantined) return error.Invalid;
         for (self.recovery) |record| {
             if (record.state == .free) continue;
             for (record.dependencies) |dependency| {
                 if (std.meta.eql(dependency, key)) return error.Invalid;
             }
         }
-        self.freeSlot(slot);
+        if (slot.close_generation == std.math.maxInt(u64)) return error.Exhausted;
+        slot.close_generation += 1;
+        slot.close_pending = true;
+        return .{ .lease = key, .generation = slot.close_generation };
+    }
+
+    pub fn finishClose(self: *Registry, ticket: CloseTicket, disposition: CloseDisposition) !void {
+        const slot = try self.lookup(ticket.lease);
+        if (!slot.close_pending or slot.close_generation != ticket.generation) return error.Stale;
+        slot.close_pending = false;
+        switch (disposition) {
+            .confirmed_released => self.freeSlot(slot),
+            .confirmed_still_owned => {},
+            .indeterminate => slot.quarantined = true,
+        }
+    }
+
+    // Test convenience only: explicitly simulate a confirmed close.
+    fn release(self: *Registry, key: Key) !void {
+        const ticket = try self.nextClose(key);
+        try self.finishClose(ticket, .confirmed_released);
     }
 };
 
@@ -283,6 +326,10 @@ fn checkConservation(r: *const Registry) !void {
             count += 1;
             try std.testing.expect(slot.owner != null);
             try std.testing.expect(!slot.admitted or slot.borrowed);
+            if (slot.close_pending or slot.quarantined) {
+                try std.testing.expect(slot.state == .retiring and !slot.borrowed and !slot.cursor_active);
+                try std.testing.expect(!(slot.close_pending and slot.quarantined));
+            }
         }
     }
     var recovery_count: usize = 0;
@@ -395,4 +442,36 @@ test "unknown effects retain both leases and independent recovery obligations" {
     try r.release(a[1]);
     try checkConservation(&r);
     try std.testing.expectEqual(@as(usize, 0), r.recovery_used);
+}
+
+test "cursor and exact close tickets retain custody through retirement" {
+    var r: Registry = .{ .epoch = 12 };
+    const keys = try r.reserve();
+    try r.acquire(keys[0], .source, 10);
+    try r.acquire(keys[1], .destination, 11);
+    try r.seal(keys);
+    try r.publish(keys);
+    const borrow_ticket = try r.borrow(keys[0]);
+    const cursor = try r.attachCursor(borrow_ticket);
+    _ = try r.returnBorrow(borrow_ticket, .not_admitted);
+    try r.retireOwner(try r.ownerOf(keys[0]));
+    try std.testing.expectError(error.Invalid, r.nextClose(keys[0]));
+    try r.retireCursor(cursor);
+    try std.testing.expectError(error.Stale, r.retireCursor(cursor));
+    const first = try r.nextClose(keys[0]);
+    try std.testing.expectError(error.Invalid, r.nextClose(keys[0]));
+    try r.finishClose(first, .confirmed_still_owned);
+    const second = try r.nextClose(keys[0]);
+    try std.testing.expectError(error.Stale, r.finishClose(first, .confirmed_released));
+    try r.finishClose(second, .indeterminate);
+    try std.testing.expectError(error.Stale, r.finishClose(second, .confirmed_released));
+    try std.testing.expectError(error.Invalid, r.nextClose(keys[0]));
+    try r.release(keys[1]);
+    try checkConservation(&r);
+    try std.testing.expectEqual(@as(usize, 1), r.used.leases);
+    try std.testing.expect(r.slots[keys[0].slot].quarantined);
+    const other = try r.reserve();
+    try r.retire(other[0]);
+    try r.retire(other[1]);
+    try checkConservation(&r);
 }
