@@ -2,19 +2,52 @@
 const std = @import("std");
 
 pub const Key = struct { epoch: u64, slot: usize, generation: u64 };
+pub const Owner = struct { epoch: u64, serial: u64, phase: enum { preparation, ready, job } };
+pub const Budget = struct { leases: usize, returns: usize, evidence: usize };
 pub const Role = enum { source, destination };
 const State = enum { free, reserved, acquired, ready, job, retiring };
 const Slot = struct {
     generation: u64 = 0,
     state: State = .free,
     resource: u64 = 0,
+    owner: ?Owner = null,
+    role: Role = .source,
     borrow_generation: u64 = 0,
     borrowed: bool = false,
     admitted: bool = false,
 };
 pub const Registry = struct {
     epoch: u64,
-    slots: [2]Slot = @splat(.{}),
+    slots: [4]Slot = @splat(.{}),
+    serial: u64 = 0,
+    limits: Budget = .{ .leases = 4, .returns = 4, .evidence = 4 },
+    used: Budget = .{ .leases = 0, .returns = 0, .evidence = 0 },
+
+    fn sameOwner(a: Owner, b: Owner) bool {
+        return a.epoch == b.epoch and a.serial == b.serial and a.phase == b.phase;
+    }
+
+    fn freeSlot(self: *Registry, slot: *Slot) void {
+        slot.* = .{ .generation = slot.generation };
+        self.used.leases -= 1;
+        self.used.returns -= 1;
+        self.used.evidence -= 1;
+    }
+
+    pub fn ownerOf(self: *Registry, key: Key) !Owner {
+        return (try self.lookup(key)).owner orelse error.Invalid;
+    }
+
+    pub fn retireOwner(self: *Registry, owner: Owner) !void {
+        var found = false;
+        for (&self.slots) |*slot| {
+            const current = slot.owner orelse continue;
+            if (!sameOwner(current, owner)) continue;
+            found = true;
+            if (slot.state == .reserved) self.freeSlot(slot) else slot.state = .retiring;
+        }
+        if (!found) return error.Stale;
+    }
     stopped: bool = false,
 
     fn lookup(self: *Registry, key: Key) !*Slot {
@@ -26,30 +59,50 @@ pub const Registry = struct {
 
     pub fn reserve(self: *Registry) ![2]Key {
         if (self.stopped or self.epoch == 0) return error.Stopped;
-        for (self.slots) |slot| {
-            if (slot.state != .free) return error.Capacity;
-            if (slot.generation == std.math.maxInt(u64)) return error.Exhausted;
+        if (self.serial == std.math.maxInt(u64)) return error.Exhausted;
+        if (self.used.leases > self.limits.leases or self.limits.leases - self.used.leases < 2 or
+            self.used.returns > self.limits.returns or self.limits.returns - self.used.returns < 2 or
+            self.used.evidence > self.limits.evidence or self.limits.evidence - self.used.evidence < 2) return error.Capacity;
+        var indices: [2]usize = undefined;
+        var count: usize = 0;
+        for (self.slots, 0..) |slot, i| {
+            if (slot.state != .free or slot.generation == std.math.maxInt(u64)) continue;
+            indices[count] = i;
+            count += 1;
+            if (count == 2) break;
         }
+        if (count != 2) return error.Capacity;
+        self.serial += 1;
+        const owner: Owner = .{ .epoch = self.epoch, .serial = self.serial, .phase = .preparation };
         var keys: [2]Key = undefined;
-        for (&self.slots, 0..) |*slot, i| {
-            slot.* = .{ .generation = slot.generation + 1, .state = .reserved };
-            keys[i] = .{ .epoch = self.epoch, .slot = i, .generation = slot.generation };
+        for (indices, 0..) |i, role| {
+            const slot = &self.slots[i];
+            slot.* = .{ .generation = slot.generation + 1, .state = .reserved, .owner = owner, .role = @enumFromInt(role) };
+            keys[role] = .{ .epoch = self.epoch, .slot = i, .generation = slot.generation };
         }
+        self.used.leases += 2;
+        self.used.returns += 2;
+        self.used.evidence += 2;
         return keys;
     }
 
     pub fn acquire(self: *Registry, key: Key, role: Role, resource: u64) !void {
         const slot = try self.lookup(key);
-        if (slot.state != .reserved or key.slot != @intFromEnum(role)) return error.Invalid;
+        if (slot.state != .reserved or slot.role != role) return error.Invalid;
         slot.resource = resource;
         slot.state = .acquired;
     }
 
     fn pair(self: *Registry, keys: [2]Key, expected: State, next: State) !void {
-        if (keys[0].slot != 0 or keys[1].slot != 1) return error.Invalid;
         const a = try self.lookup(keys[0]);
         const b = try self.lookup(keys[1]);
         if (a.state != expected or b.state != expected or self.stopped) return error.Invalid;
+        if (a.role != .source or b.role != .destination or !sameOwner(a.owner.?, b.owner.?)) return error.Invalid;
+        if (self.serial == std.math.maxInt(u64)) return error.Exhausted;
+        self.serial += 1;
+        const owner: Owner = .{ .epoch = self.epoch, .serial = self.serial, .phase = if (next == .ready) .ready else .job };
+        a.owner = owner;
+        b.owner = owner;
         a.state = next;
         b.state = next;
     }
@@ -95,7 +148,7 @@ pub const Registry = struct {
     pub fn retire(self: *Registry, key: Key) !void {
         const slot = try self.lookup(key);
         if (slot.state == .reserved) {
-            slot.state = .free;
+            self.freeSlot(slot);
         } else {
             slot.state = .retiring;
         }
@@ -105,14 +158,14 @@ pub const Registry = struct {
     pub fn release(self: *Registry, key: Key) !void {
         const slot = try self.lookup(key);
         if (slot.state != .retiring or slot.borrowed) return error.Invalid;
-        slot.resource = 0;
-        slot.state = .free;
+        self.freeSlot(slot);
     }
 };
 
 test "atomic reservation and publication" {
     var r: Registry = .{ .epoch = 1 };
     const keys = try r.reserve();
+    _ = try r.reserve();
     try std.testing.expectError(error.Capacity, r.reserve());
     try r.acquire(keys[0], .source, 10);
     try std.testing.expectError(error.Invalid, r.seal(keys));
@@ -152,7 +205,72 @@ test "partial acquisition and generation exhaustion" {
     try r.retire(keys[1]);
     try r.retire(keys[0]);
     try r.release(keys[0]);
-    r.slots[1].generation = std.math.maxInt(u64);
+    r.serial = std.math.maxInt(u64);
     try std.testing.expectError(error.Exhausted, r.reserve());
     try std.testing.expectEqual(State.free, r.slots[0].state);
+}
+
+// Reconstruct charges from slots, independently of the accounting transitions.
+fn checkConservation(r: *const Registry) !void {
+    var count: usize = 0;
+    for (r.slots) |slot| {
+        if (slot.state == .free) {
+            try std.testing.expect(slot.owner == null and !slot.borrowed and !slot.admitted);
+        } else {
+            count += 1;
+            try std.testing.expect(slot.owner != null);
+            try std.testing.expect(!slot.admitted or slot.borrowed);
+        }
+    }
+    try std.testing.expectEqual(count, r.used.leases);
+    try std.testing.expectEqual(count, r.used.returns);
+    try std.testing.expectEqual(count, r.used.evidence);
+}
+
+test "concurrent owners retain independent retirement at saturation" {
+    var r: Registry = .{ .epoch = 7 };
+    const a = try r.reserve();
+    const b = try r.reserve();
+    try checkConservation(&r);
+    try std.testing.expectError(error.Capacity, r.reserve());
+    for ([_][2]Key{ a, b }) |keys| {
+        try r.acquire(keys[0], .source, 10);
+        try r.acquire(keys[1], .destination, 11);
+    }
+    try std.testing.expectError(error.Invalid, r.seal(.{ a[0], b[1] }));
+    const old = try r.ownerOf(a[0]);
+    try r.seal(a);
+    try r.publish(a);
+    try r.seal(b);
+    try r.publish(b);
+    try std.testing.expectError(error.Stale, r.retireOwner(old));
+    const ticket = try r.borrow(a[0]);
+    try r.admit(ticket);
+    try r.retireOwner(try r.ownerOf(a[0]));
+    try std.testing.expectError(error.Invalid, r.release(a[0]));
+    const other = try r.borrow(b[0]);
+    try r.admit(other);
+    try r.returnBorrow(other);
+    try r.retireOwner(try r.ownerOf(b[0]));
+    try r.release(b[0]);
+    try r.release(b[1]);
+    try checkConservation(&r);
+    try r.returnBorrow(ticket);
+    try r.release(a[0]);
+    try r.release(a[1]);
+    try checkConservation(&r);
+    try std.testing.expectEqual(@as(usize, 0), r.used.leases);
+}
+
+test "each budget refusal leaves reservation unchanged" {
+    for ([_]Budget{
+        .{ .leases = 1, .returns = 4, .evidence = 4 },
+        .{ .leases = 4, .returns = 1, .evidence = 4 },
+        .{ .leases = 4, .returns = 4, .evidence = 1 },
+    }) |limits| {
+        var r: Registry = .{ .epoch = 1, .limits = limits };
+        try std.testing.expectError(error.Capacity, r.reserve());
+        try std.testing.expectEqual(@as(u64, 0), r.serial);
+        try checkConservation(&r);
+    }
 }
