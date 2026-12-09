@@ -518,7 +518,10 @@ def run():
                 ipc.wait_for("window_geometry_settled", window_id=win["id"])
                 ipc.wait_for_frame()
                 time.sleep(.15)
-                header = 46 if csd else 0
+                # The text starts below the Editor's own tab strip; under server-side
+                # decorations that strip is in the compositor's titlebar, so the text sits
+                # one titlebar higher than these offsets assume.
+                header = 46 if csd else -ipc.get_window_debug(win["id"])["titlebar_height"]
 
                 def save_input():
                     key(31, ctrl=True)
