@@ -811,7 +811,7 @@ const Tree = struct {
         const palette = ui.theme.shellPalette();
         if (popup.media_choice_count < 2) {
             if (player_row.kind != .text) {
-                self.resetSeekInput(popup, player_row);
+                self.resetWidgetInput(popup, player_row);
                 player_row.* = label("", palette.font_size, palette.window_fg, 600, .{ .percent = 1 }, 34);
                 player_row.name = "media_player";
                 player_row.parent = self.part(.media);
@@ -819,7 +819,7 @@ const Tree = struct {
             player_row.kind.text.content = if (player.identity.len != 0) player.identity.slice() else player.bus_name.slice();
         } else {
             if (player_row.kind != .select) {
-                self.resetSeekInput(popup, player_row);
+                self.resetWidgetInput(popup, player_row);
                 player_row.* = .{
                     .name = "media_player",
                     .kind = .{ .select = .{
@@ -860,14 +860,14 @@ const Tree = struct {
             if (enabled and seek.kind != .slider) {
                 // A widget changes role in place, but cached dispatcher state
                 // may still treat it as noninteractive. Drop that state first.
-                self.resetSeekInput(popup, seek);
+                self.resetWidgetInput(popup, seek);
                 seek.* = slider(popup, "media_seek", 0, mediaSeekChanged);
                 seek.width = .{ .percent = 1 };
                 seek.parent = self.part(.media);
             } else if (!enabled and seek.kind == .slider) {
                 // Never keep keyboard focus or hover/drag state on a widget
                 // that is about to become read-only.
-                self.resetSeekInput(popup, seek);
+                self.resetWidgetInput(popup, seek);
                 seek.* = .{
                     .name = "media_progress",
                     .kind = .container,
@@ -882,11 +882,14 @@ const Tree = struct {
         popup.layout_dirty = true;
     }
 
-    fn resetSeekInput(self: *Tree, popup: *Popup, seek: *Widget) void {
+    fn resetWidgetInput(self: *Tree, popup: *Popup, widget: *Widget) void {
         const focused = popup.dispatcher.focused;
+        // Clear widget-owned hover feedback before dropping dispatcher pointers.
+        popup.dispatcher.setHovered(null);
+        if (focused == widget) popup.dispatcher.setFocused(null);
         popup.dispatcher.reset();
         popup.dispatcher.bindTree(&self.root);
-        if (focused != seek) popup.dispatcher.setFocused(focused);
+        if (focused != widget) popup.dispatcher.setFocused(focused);
     }
 
     fn buildDevice(self: *Tree, popup: *Popup, select_part: Part, level_part: Part, id: usize, devices: []const audio.Device, palette: Theme) void {
