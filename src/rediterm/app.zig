@@ -99,6 +99,8 @@ pub const App = struct {
     hints: hints.State = .{},
     find_query: Editor = .{},
     find_dragging: bool = false,
+    /// A primary press consumed by Find owns its release even after interruption.
+    find_primary_down: bool = false,
     find_span: ?search.Span = null,
     find_index: u32 = 0,
     find_total: u32 = 0,
