@@ -68,6 +68,12 @@ static bool pick_leaf(struct rediwm_projection *p, const struct group *only,
       if (s.width <= 0 || s.height <= 0 || px < s.x || px >= s.x + s.width || py < s.y ||
           py >= s.y + s.height)
         continue;
+      if (item->has_reveal) {
+        const struct rediwm_snap reveal = rediwm_edges_snap(item->reveal);
+        if (reveal.width <= 0 || reveal.height <= 0 ||
+            px < reveal.x || px >= reveal.x + reveal.width ||
+            py < reveal.y || py >= reveal.y + reveal.height) continue;
+      }
       if (item->home_output) {
         if (!checked_output) {
           picked_output = pick_output(p->outputs, floor(lx), floor(ly));
