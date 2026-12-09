@@ -1421,13 +1421,15 @@ fn pruneReplacementChild(self: *App, parent: []const u8, name: []const u8) void 
 
 fn compactReplacementChildren(self: *App, parent: []const u8, names: ?*const ReplacementNames, single: ?[]const u8) void {
     var kept: usize = 0;
+    var removed_before_cursor: usize = 0;
     const items = self.recursive_results.items;
-    for (items) |item| {
+    for (items, 0..) |item, position| {
         const child = descendantChild(parent, item.path);
         const remove = if (child) |name|
             if (names) |map| map.contains(name) else std.mem.eql(u8, name, single.?)
         else false;
         if (remove) {
+            if (position < self.mutation_reconcile_cursor) removed_before_cursor += 1;
             const indexed = self.recursive_result_index.fetchRemove(item.path);
             self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
             if (indexed == null) self.recursive_search_failed = true;
@@ -1444,6 +1446,7 @@ fn compactReplacementChildren(self: *App, parent: []const u8, names: ?*const Rep
     }
     if (kept != items.len) self.recursive_search_dirty = true;
     self.recursive_results.items.len = kept;
+    self.mutation_reconcile_cursor -= @min(self.mutation_reconcile_cursor, removed_before_cursor);
 }
 
 test "replacement batch child matching preserves rows and sibling boundaries" {
@@ -1460,11 +1463,13 @@ test "replacement batch child matching preserves rows and sibling boundaries" {
 /// positions synchronized without rebuilding the hash map.
 fn pruneDescendants(self: *App, directory: []const u8) usize {
     var kept: usize = 0;
+    var removed_before_cursor: usize = 0;
     const items = self.recursive_results.items;
-    for (items) |item| {
+    for (items, 0..) |item, position| {
         const descendant = !std.mem.eql(u8, directory, item.path) and
             removalMatches(directory, true, item.path);
         if (descendant) {
+            if (position < self.mutation_reconcile_cursor) removed_before_cursor += 1;
             const indexed = self.recursive_result_index.fetchRemove(item.path);
             self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
             if (indexed == null) {
@@ -1483,6 +1488,7 @@ fn pruneDescendants(self: *App, directory: []const u8) usize {
     }
     const removed = items.len - kept;
     self.recursive_results.items.len = kept;
+    self.mutation_reconcile_cursor -= @min(self.mutation_reconcile_cursor, removed_before_cursor);
     if (removed != 0) self.recursive_search_dirty = true;
     return removed;
 }
