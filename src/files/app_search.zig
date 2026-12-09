@@ -1225,6 +1225,12 @@ fn admitResult(
         .parent_revision = parent_revision,
     });
     self.recursive_result_bytes += payload;
+    // A report may have arrived before this batch. Retain reconciliation
+    // ownership for newly appended rows, even after the old cursor reached
+    // the end of the then-visible result set.
+    if (self.mutation_reconcile_revision != 0 and
+        self.mutation_reconcile_generation == self.recursive_generation)
+        self.mutation_reconcile_cursor = @min(self.mutation_reconcile_cursor, position);
 }
 
 fn freeResult(allocator: std.mem.Allocator, item: Item) void {
