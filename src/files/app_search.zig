@@ -565,6 +565,16 @@ pub fn validateRecursiveResult(self: *App, path: []const u8) !void {
         const lease = engine.leases.get(self.search_session_id) orelse return error.UnknownSearchSession;
         break :blk engine.scheduler.revisionForPath(lease, item.path) orelse return error.UnknownDirectoryRevision;
     } else null;
+    const obligation: @import("search_validation_obligations.zig").Key = .{
+        .session_id = self.search_session_id,
+        .generation = self.recursive_generation,
+        .mutation_revision = self.mutation_reconcile_revision,
+        .parent_revision = indexed.parent_revision,
+        .target_revision = target_revision,
+        .path = item.path,
+        .kind = .indexed,
+    };
+    try self.validation_obligations.reserve(self.allocator, obligation);
     try engine.validatePathAtMutationRevision(
         self.search_session_id,
         item.path,
@@ -577,6 +587,7 @@ pub fn validateRecursiveResult(self: *App, path: []const u8) !void {
         target_revision,
         self.mutation_reconcile_revision,
     );
+    _ = self.validation_obligations.markSubmitted(obligation);
 }
 
 /// Queue validation for a visible result or a traversed directory whose
@@ -586,7 +597,20 @@ pub fn validateRecursivePath(self: *App, path: []const u8) !void {
         return self.validateRecursiveResult(path);
     }
     const engine = self.search_engine orelse return error.SearchEngineUnavailable;
+    const lease = engine.leases.get(self.search_session_id) orelse return error.UnknownSearchSession;
+    const parent = std.fs.path.dirname(path) orelse return error.InvalidValidationPath;
+    const obligation: @import("search_validation_obligations.zig").Key = .{
+        .session_id = self.search_session_id,
+        .generation = self.recursive_generation,
+        .mutation_revision = self.mutation_reconcile_revision,
+        .parent_revision = engine.scheduler.revisionForPath(lease, parent) orelse return error.UnknownParentDirectory,
+        .target_revision = engine.scheduler.revisionForPath(lease, path) orelse return error.UnknownDirectoryRevision,
+        .path = path,
+        .kind = .traversed_directory,
+    };
+    try self.validation_obligations.reserve(self.allocator, obligation);
     try engine.validateDirectoryPathAtMutationRevision(self.search_session_id, path, self.mutation_reconcile_revision);
+    _ = self.validation_obligations.markSubmitted(obligation);
 }
 
 /// Applies an asynchronous namespace validation only if the indexed
