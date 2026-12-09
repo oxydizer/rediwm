@@ -223,7 +223,9 @@ pub const Popup = struct {
         const rebuild_tree = !self.snapshot.sameTopology(&next) or
             audio.defaultDevice(self.snapshot.outputs()) != audio.defaultDevice(next.outputs()) or
             audio.defaultDevice(self.snapshot.inputs()) != audio.defaultDevice(next.inputs());
-        if (rebuild_tree and self.inputActive()) return;
+        // Retain the displayed device mapping and intrinsic geometry until
+        // the gesture ends. The next refresh consumes the latest snapshot.
+        if (self.inputActive()) return;
         // The first audio snapshot can have the same topology as the empty
         // initial snapshot. No widget fields exist until the first rebuild.
         if (rebuild_tree or self.tree.root.children.len == 0) self.rebuild(&next) else {
@@ -303,7 +305,7 @@ pub const Popup = struct {
             self.close();
             return false;
         };
-        if (!std.meta.eql(placement, self.placement)) {
+        if (!self.inputActive() and !std.meta.eql(placement, self.placement)) {
             self.placement = placement;
             self.layout_dirty = true;
             self.dirty = true;
