@@ -230,7 +230,7 @@ pub const App = struct {
         self.changed();
     }
     pub fn changed(self: *App) void {
-        @import("app_paste.zig").invalidate(self);
+        @import("app_paste.zig").validate(self);
         self.dirty = true;
         if (self.tabs.items.len == 0) return;
         const tab = self.current();
