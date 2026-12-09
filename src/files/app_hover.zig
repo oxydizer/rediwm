@@ -706,6 +706,54 @@ pub fn stepHover(self: *App, now: i64) void {
         if (fade.step(now, 1, 1)) self.addDamage(field);
         self.hover_active = self.hover_active or fade.animating(now);
     }
+    stepMenu(self, now);
+}
+
+/// Header menus, context menus and the playlist share one highlight. A
+/// disabled row fades it out; closing the popup resets it.
+fn stepMenu(self: *App, now: i64) void {
+    const playlist = @import("app_audio_playlist.zig");
+    const menu_open = self.menu != null;
+    const playlist_open = !menu_open and playlist.isOpen(self);
+    if (!menu_open and !playlist_open) {
+        self.menu_glide.reset();
+        return;
+    }
+    var target: ?usize = null;
+    var pitch: f32 = 32;
+    if (menu_open) {
+        const count = self.menuLabels().len;
+        if (count > 0 and self.menu_selected < count and !self.menuDisabled(self.menu_selected)) {
+            target = self.menu_selected;
+            const height = self.menuRowHeight();
+            if (height > 0) pitch = @floatFromInt(height);
+        }
+    } else if (playlist.selectedRow(self)) |row| {
+        target = row;
+    }
+    const before = self.menu_glide.frame;
+    const scale: f32 = @floatFromInt(@max(self.scale, 1));
+    if (self.menu_glide.follow(now, target, pitch, scale)) {
+        const area = if (menu_open) menuDamageArea(self) else playlist.damageArea(self);
+        const old = if (before.alpha > 0) menuOrPlaylistBox(self, menu_open, before.pos) else null;
+        const new = if (self.menu_glide.frame.alpha > 0) menuOrPlaylistBox(self, menu_open, self.menu_glide.frame.pos) else null;
+        self.damageHighlight(area, old, new);
+    }
+    self.hover_active = self.hover_active or self.menu_glide.animating(now);
+}
+
+fn menuOrPlaylistBox(self: *App, menu_open: bool, pos: f32) ?header.Rect {
+    if (menu_open) return @import("app_menu.zig").menuGlideRect(self, pos);
+    return @import("app_audio_playlist.zig").highlightBox(self, pos);
+}
+
+fn menuDamageArea(self: *App) header.Rect {
+    return .{
+        .x = self.menu_x - 8,
+        .y = self.menu_y - 8,
+        .w = self.menuWidth() + 16,
+        .h = self.menuHeight() + 16,
+    };
 }
 
 /// Damage for a highlight that moved from `old` to `new` (null when it

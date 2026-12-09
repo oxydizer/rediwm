@@ -116,6 +116,7 @@ pub fn step(self: *Client) !void {
     self.caret_state = caret_state;
     self.app.stepReflow(now);
     self.app.stepCaret(now, caret_state.active, restart, snap);
+    self.app.stepMenus(now);
     try self.render();
 }
 

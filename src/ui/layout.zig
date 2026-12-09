@@ -485,6 +485,8 @@ pub const SelectData = struct {
     open: bool = false,
     highlighted: usize = 0,
     first_visible: usize = 0,
+    /// Moving highlight. Sampled by `select.stepHighlight`; a rebuild snaps it.
+    glide: @import("menu_glide.zig").Glide = .{},
 };
 
 /// One screen in an `.arrangement`, as a box in layout coordinates.

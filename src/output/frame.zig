@@ -291,6 +291,7 @@ pub fn runFrame(output: *Output) void {
     }
 
     const desktop_animating = if (output.server.desktop) |desktop| desktop.frame(output) else false;
+    const tray_animating = if (output.server.tray) |tray| tray.tickMenu(output.wlr_output, now_ms) else false;
 
     if (observing) stats.global_stats.panels_cpu.record(stats.nowNs() -% panels_started);
     if (anim.observeLongestMs() > 0) {
@@ -424,7 +425,7 @@ pub fn runFrame(output: *Output) void {
     // Keep repainting every refresh interval until the last hover/press/FLIP
     // animation settles; otherwise chrome and the bar only redraw when a
     // client does.
-    const keep_going = grid_animating or edge_panning or minimize_animating or ribbons_animating or mini_map_animating or indicator_animating or switcher_animating or osd_animating or dock_animating or bar_animating or chrome_animating or cc_animating or sm_animating or pm_animating or taskbar_popup_animating or notif_animating or desktop_animating or lock_animating or polkit_animating or reveal_animating or panorama.active;
+    const keep_going = grid_animating or edge_panning or minimize_animating or ribbons_animating or mini_map_animating or indicator_animating or switcher_animating or osd_animating or dock_animating or bar_animating or chrome_animating or cc_animating or sm_animating or pm_animating or taskbar_popup_animating or notif_animating or desktop_animating or tray_animating or lock_animating or polkit_animating or reveal_animating or panorama.active;
     output.late_animating = keep_going;
     // A pinned clock is advanced explicitly by IPC, which schedules its own
     // frame. Global window/taskbar springs must not spin between those steps.

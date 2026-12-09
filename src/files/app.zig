@@ -324,6 +324,8 @@ pub const App = struct {
     item_surface: interaction_surface.Surface = .{},
     nav_hover: hover_glide.Glide = .{},
     item_hover: hover_glide.Glide = .{},
+    /// Header, context and playlist highlight. One is open at a time.
+    menu_glide: @import("ui").menu_glide.Glide = .{},
     // Each path section fades independently, including when crossing a separator.
     breadcrumb_hover: [128]hover_glide.Glide = @splat(.{}),
     /// What the item glide's cells meant when it was last sampled.
