@@ -69,3 +69,42 @@ test "paste ownership distinguishes targets and editing activity" {
     const query: Owner = .{ .target = .query, .activity = 10 };
     try expect(!query.matches(.{ .target = .replacement, .activity = 10 }));
 }
+
+test "delayed query delivery survives unchanged state and is consumed once" {
+    const std = @import("std");
+    var app: App = undefined;
+    var tab: @import("app.zig").Tab = .{ .id = 1 };
+    var tabs = [_]*@import("app.zig").Tab{&tab};
+    app.tabs = .{ .items = &tabs, .capacity = tabs.len };
+    app.selected = 0;
+    app.close_tab = null;
+    app.menu_open = false;
+    app.find_open = true;
+    app.replace_open = true;
+    app.search_focus = .query;
+    app.query = .{};
+    app.replacement = .{};
+    app.caret_activity = 0;
+    app.paste_owner = null;
+    app.paste_requested = false;
+    request(&app);
+    try std.testing.expect(app.paste_requested);
+    app.paste_requested = false;
+    validate(&app);
+    try std.testing.expect(consume(&app));
+    try std.testing.expect(!consume(&app));
+    request(&app);
+    app.search_focus = .replacement;
+    validate(&app);
+    app.search_focus = .query;
+    try std.testing.expect(!consume(&app));
+    request(&app);
+    app.query.text_revision += 1;
+    try std.testing.expect(!consume(&app));
+    request(&app);
+    invalidate(&app);
+    try std.testing.expect(!consume(&app));
+    request(&app);
+    app.find_open = false;
+    try std.testing.expect(!consume(&app));
+}
