@@ -405,6 +405,7 @@ pub fn applyDialogButtonOrder(server: *Server) void {
     const footer = @import("ui").widgets.dialog_footer;
     if (footer.preferred == server.config.compositor.dialog_button_order) return;
     footer.preferred = server.config.compositor.dialog_button_order;
+    if (server.polkit_dialog) |dialog| dialog.footerOrderChanged();
     if (server.desktop) |desktop| {
         desktop.app.invalidate();
         desktop.schedule();
