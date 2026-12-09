@@ -25,7 +25,7 @@ pub const Owner = struct {
 };
 
 pub fn current(self: *App) ?Owner {
-    if (self.close_tab != null or self.menu_open) return null;
+    if (self.close_tab != null or self.menu_open or self.tabs.items.len == 0) return null;
     const target: Target = if (self.find_open) switch (self.search_focus) {
         .query => .query,
         .replacement => if (self.replace_open) .replacement else return null,
