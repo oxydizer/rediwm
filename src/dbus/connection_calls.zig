@@ -85,20 +85,20 @@ pub fn formatMatchRule(buf: []u8, handler: SignalHandler) ![]const u8 {
     if (buf.len < prefix.len) return error.NoSpaceLeft;
     @memcpy(buf[0..prefix.len], prefix);
     offset += prefix.len;
-    if (handler.sender) |s| {
-        const part = try std.fmt.bufPrint(buf[offset..], ",sender='{s}'", .{s});
+    if (handler.sender) |sender| {
+        const part = try std.fmt.bufPrint(buf[offset..], ",sender='{s}'", .{sender});
         offset += part.len;
     }
     if (handler.interface) |i| {
         const part = try std.fmt.bufPrint(buf[offset..], ",interface='{s}'", .{i});
         offset += part.len;
     }
-    if (handler.member) |m| {
-        const part = try std.fmt.bufPrint(buf[offset..], ",member='{s}'", .{m});
+    if (handler.member) |member| {
+        const part = try std.fmt.bufPrint(buf[offset..], ",member='{s}'", .{member});
         offset += part.len;
     }
-    if (handler.path) |p| {
-        const part = try std.fmt.bufPrint(buf[offset..], ",path='{s}'", .{p});
+    if (handler.path) |path| {
+        const part = try std.fmt.bufPrint(buf[offset..], ",path='{s}'", .{path});
         offset += part.len;
     }
     return buf[0..offset];
@@ -154,21 +154,43 @@ pub fn call(self: *Connection, destination: []const u8, path: []const u8, interf
 }
 
 pub fn callWithFlags(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32, flags: u8) !u32 {
+    return self.callWithCapacity(destination, path, interface, member, signature, body, owner, callback, timeout_ms, flags, null);
+}
+
+/// Opt-in submission accounting. Required bytes are written only on
+/// retryable QueueFull; the output belongs to the caller.
+pub fn callWithCapacity(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32, flags: u8, required_bytes: ?*usize) !u32 {
     if (self.unique_name == null) return error.NotRegistered;
-    return self.callInternal(destination, path, interface, member, signature, body, owner, callback, timeout_ms, false, flags);
+    return callInternalWithCapacity(self, destination, path, interface, member, signature, body, owner, callback, timeout_ms, false, flags, required_bytes, Connection.armTimer);
 }
 
 pub fn callInternal(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32, is_hello: bool, flags: u8) !u32 {
+    return callInternalWithCapacity(self, destination, path, interface, member, signature, body, owner, callback, timeout_ms, is_hello, flags, null, Connection.armTimer);
+}
+
+fn callInternalWithCapacity(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32, is_hello: bool, flags: u8, required_bytes: ?*usize, comptime arm_timer: anytype) !u32 {
     if (self.closed) return error.Disconnected;
     const serial = self.allocateSerial();
-    if (callback) |cb| {
+    if (callback) |notify| {
         if (self.pending.items.len == pending_limit) return error.TooManyPendingCalls;
-        try self.pending.append(self.allocator, .{ .serial = serial, .deadline = nowMs() + @as(i64, @max(1, timeout_ms)), .owner = owner, .callback = cb, .hello = is_hello });
-        errdefer _ = self.pending.pop();
-        try self.armTimer();
-        try self.send(.method_call, flags, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body);
+        try self.pending.append(self.allocator, .{ .serial = serial, .deadline = nowMs() + @as(i64, @max(1, timeout_ms)), .owner = owner, .callback = notify, .hello = is_hello });
+        arm_timer(self) catch |err| {
+            _ = self.pending.pop();
+            return err;
+        };
+        // A failed send has not queued bytes. Remove its pending reservation
+        // and recalculate the timer; keep the original submission error.
+        // Rollback must never synchronously complete unrelated pending calls.
+        self.sendWithRequiredBytes(.method_call, flags, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body, required_bytes) catch |err| {
+            _ = self.pending.pop();
+            // A failed timer update leaves the previously armed deadline
+            // intact. At worst it causes one early wakeup; do not close or
+            // replace the original submission error with a rollback error.
+            arm_timer(self) catch {};
+            return err;
+        };
     } else {
-        try self.send(.method_call, flags | wire.flag_no_reply_expected, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body);
+        try self.sendWithRequiredBytes(.method_call, flags | wire.flag_no_reply_expected, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body, required_bytes);
     }
     return serial;
 }
@@ -238,4 +260,43 @@ pub fn replyError(self: *Connection, request: wire.Message, name: []const u8, de
 pub fn signal(self: *Connection, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer) !void {
     if (self.unique_name == null) return error.NotRegistered;
     try self.send(.signal, 0, self.allocateSerial(), .{ .path = path, .interface = interface, .member = member, .signature = signature }, body);
+}
+
+test "rejected send keeps its error when restoring the pending timer fails" {
+    const Fixture = struct {
+        threadlocal var arm_attempts: usize = 0;
+
+        fn arm(conn: *Connection) !void {
+            arm_attempts += 1;
+            if (conn.pending.items.len == 1) return error.InjectedTimerUpdateFailure;
+        }
+
+        fn complete(owner: ?*anyopaque, _: *Connection, _: Connection.Failure!wire.Message) void {
+            const count: *usize = @ptrCast(@alignCast(owner.?));
+            count.* += 1;
+        }
+    };
+    Fixture.arm_attempts = 0;
+    const allocator = std.testing.allocator;
+    var conn: Connection = .{ .allocator = allocator, .fd = -1, .unique_name = ":1.7" };
+    defer conn.pending.deinit(allocator);
+    defer conn.write_buf.deinit(allocator);
+    var completions: usize = 0;
+    try conn.pending.append(allocator, .{ .serial = 1, .deadline = nowMs() + 1000, .owner = &completions, .callback = Fixture.complete });
+    const existing_deadline = conn.pending.items[0].deadline;
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+
+    try std.testing.expectError(error.InvalidMessage, callInternalWithCapacity(
+        &conn, "invalid-destination", "/test", "org.test.Interface", "Test", "", &body,
+        &completions, Fixture.complete, 20, false, 0, null, Fixture.arm,
+    ));
+    try std.testing.expectEqual(@as(usize, 2), Fixture.arm_attempts);
+    try std.testing.expectEqual(@as(usize, 1), conn.pending.items.len);
+    try std.testing.expectEqual(existing_deadline, conn.pending.items[0].deadline);
+    try std.testing.expectEqual(@as(usize, 0), conn.write_buf.items.len);
+    try std.testing.expectEqual(@as(usize, 0), completions);
+    try std.testing.expect(!conn.closed);
+    conn.close();
+    try std.testing.expectEqual(@as(usize, 1), completions);
 }

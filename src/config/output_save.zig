@@ -118,10 +118,10 @@ fn appendBlock(allocator: std.mem.Allocator, result: *std.ArrayList(u8), block: 
     var lines = std.mem.splitScalar(u8, block, '\n');
     if (is_output) while (lines.next()) |raw| {
         const line = theme.stripComment(std.mem.trim(u8, raw, " \t\r"));
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t\"");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..equals], " \t\"");
         if (!std.mem.eql(u8, key, "name")) continue;
-        const value = try theme.unquote(std.mem.trim(u8, line[eq + 1 ..], " \t"));
+        const value = try theme.unquote(std.mem.trim(u8, line[equals + 1 ..], " \t"));
         target = std.mem.eql(u8, value, name);
     };
     if (!target) {
@@ -133,8 +133,8 @@ fn appendBlock(allocator: std.mem.Allocator, result: *std.ArrayList(u8), block: 
             while (lines.next()) |raw| {
                 const end = @min(block.len, clear_offset + raw.len + 1);
                 const line = theme.stripComment(std.mem.trim(u8, raw, " \t\r"));
-                const eq = std.mem.indexOfScalar(u8, line, '=');
-                const key = if (eq) |i| std.mem.trim(u8, line[0..i], " \t\"") else "";
+                const equals = std.mem.indexOfScalar(u8, line, '=');
+                const key = if (equals) |i| std.mem.trim(u8, line[0..i], " \t\"") else "";
                 if (std.mem.eql(u8, key, "primary")) {
                     if (std.mem.indexOfScalar(u8, raw, '#')) |comment| {
                         try result.appendSlice(allocator, raw[comment..]);
@@ -157,8 +157,8 @@ fn appendBlock(allocator: std.mem.Allocator, result: *std.ArrayList(u8), block: 
     while (lines.next()) |raw| {
         const end = @min(block.len, offset + raw.len + 1);
         const line = theme.stripComment(std.mem.trim(u8, raw, " \t\r"));
-        const eq = std.mem.indexOfScalar(u8, line, '=');
-        const key = if (eq) |i| std.mem.trim(u8, line[0..i], " \t\"") else "";
+        const equals = std.mem.indexOfScalar(u8, line, '=');
+        const key = if (equals) |i| std.mem.trim(u8, line[0..i], " \t\"") else "";
         const replaced = blk: {
             inline for (.{ "width", "height", "refresh_mhz", "x", "y", "scale", "sdr_white" }) |field| {
                 if (std.mem.eql(u8, key, field) and @field(patch, field) != null) break :blk true;

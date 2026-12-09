@@ -25,9 +25,8 @@ pub const applyInactiveOpacity = applyWindowOpacity;
 pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     server.world.overview.cancel(&server.world);
     const pack_changed = !std.mem.eql(u8, old.theme_base, new.theme_base) or
-        !std.mem.eql(u8, if (old.theme_pack) |p| p.root else "", if (new.theme_pack) |p| p.root else "") or
-        !std.mem.eql(u8, if (old.theme_pack) |p| p.bytes else "", if (new.theme_pack) |p| p.bytes else "");
-    server.window_tabs.reconfigure(server);
+        !std.mem.eql(u8, if (old.theme_pack) |pack| pack.root else "", if (new.theme_pack) |pack| pack.root else "") or
+        !std.mem.eql(u8, if (old.theme_pack) |pack| pack.bytes else "", if (new.theme_pack) |pack| pack.bytes else "");
     if (old.compositor.window_gap != new.compositor.window_gap or old.compositor.scroll_center != new.compositor.scroll_center or
         old.compositor.scroll_column_width != new.compositor.scroll_column_width) server.world.workspaces.tiler.schedule(server);
     if (!std.meta.eql(old.region, new.region)) applyRegion(server);
@@ -55,29 +54,31 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     // Adaptive sync is decided per frame (head/vrr.zig); a frame applies it.
     if (!loader.outputsAdaptiveSyncEql(old.outputs, new.outputs)) server.scheduleFrames();
     // Linear blending switches at once (head/hdr.zig), not with the next damage.
-    if (!loader.outputsHdrEql(old.outputs, new.outputs)) @import("../head/hdr.zig").syncAll(server);
+    if (!loader.outputsHdrEql(old.outputs, new.outputs)) {
+        @import("../head/hdr.zig").syncAll(server);
+        server.queueLoginHdr();
+    }
     if (!outputsColorEql(old.outputs, new.outputs) or !nightLightEql(old.night_light, new.night_light)) {
         server.night_light.reconfigure(new.night_light);
     }
-    @import("ui").shell_icons.configure(server.io, if (new.theme_pack) |p| p.root else "");
+    @import("ui").shell_icons.configure(server.io, if (new.theme_pack) |pack| pack.root else "");
     if (pack_changed or !std.mem.eql(u8, old.compositor.icon_theme, new.compositor.icon_theme)) @import("theme_pack.zig").configureIcons(server);
     theme_mod.global = new.theme;
     theme_mod.taskbar_override = if (new.taskbar_theme) |chosen| theme_mod.taskbarTokens(chosen) else null;
-    @import("ui").text.setPreferredFamilies(theme_mod.global.font, theme_mod.global.mono_font);
-    camera_mod.zoom_levels = new.compositor.zoom_percents;
+    @import("ui").text.setFontPreferences(theme_mod.global.font, theme_mod.global.mono_font, theme_mod.global.font_rendering);
+    const previous_zoom = server.world.camera.targetZoom();
+    const saved_zoom = server.world.workspaces.saved_camera.targetZoom();
+    camera_mod.configureZoom(new.compositor);
 
     // Clamp zoom indices to the new table without creating undo entries.
     {
         server.undo.applying = true;
         defer server.undo.applying = false;
         const max_index = camera_mod.zoom_levels.len - 1;
-        if (server.world.camera.zoom_index > max_index) {
-            server.world.setZoom(max_index, server.input.cursor.x, server.input.cursor.y);
-        }
         var tops = server.world.toplevels.iterator(.forward);
-        while (tops.next()) |t| {
-            if (t.zoom_index > max_index) {
-                t.setZoom(max_index, server.input.cursor.x, server.input.cursor.y);
+        while (tops.next()) |top| {
+            if (top.zoom_index > max_index) {
+                top.setZoom(max_index, server.input.cursor.x, server.input.cursor.y);
             }
         }
     }
@@ -88,9 +89,9 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     if (!@import("config").keymap.namesEqual(old.input, new.input)) {
         if (new.keyboard_keymap) |map| {
             var keyboards = server.input.keyboards.iterator(.forward);
-            while (keyboards.next()) |kb| {
-                if (server.virtual_input) |vi| if (kb.device == &vi.keyboard.wlr_kbd.base) continue;
-                _ = kb.device.toKeyboard().setKeymap(map);
+            while (keyboards.next()) |keyboard| {
+                if (server.virtual_input) |virtual_input| if (keyboard.device == &virtual_input.keyboard.wlr_kbd.base) continue;
+                _ = keyboard.device.toKeyboard().setKeymap(map);
             }
         }
     }
@@ -98,9 +99,13 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         if (server.input_sources) |sources| sources.reload();
     }
 
-    if (old.compositor.canvas_columns != new.compositor.canvas_columns or
-        old.compositor.canvas_rows != new.compositor.canvas_rows)
+    if (old.compositor.minimumZoomPercent() != new.compositor.minimumZoomPercent() or
+        !std.mem.eql(u8, old.compositor.zoom_percents, new.compositor.zoom_percents))
     {
+        const world = &server.world;
+        world.workspaces.saved_camera.zoom_index = camera_mod.nearestIndex(saved_zoom);
+        world.camera.zoom_index = camera_mod.nearestIndex(previous_zoom);
+        if (world.camera.focus_zoom != null) world.camera.focus_zoom = camera_mod.clampZoom(previous_zoom);
         @import("../Output.zig").recomputeWorldBounds(server);
         if (server.input.open_control_center) |cc| cc.refresh();
     }
@@ -120,8 +125,8 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     }
     server.world.workspaces.tiler.schedule(server);
     var any_taskbar_changed = false;
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         if (!toplevel.rules_resolved) continue;
         const prev_rules = toplevel.live_rules;
         const resolved = window_rules.resolve(new.window_rules, toplevel.currentIdentity());
@@ -130,8 +135,8 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         @import("../auto_tiling.zig").observe(toplevel);
 
         if (toplevel.live_rules.decorations != prev_rules.decorations) {
-            if (toplevel.decoration) |d| d.applyMode();
-            if (toplevel.kde_decoration) |d| d.applyMode(false);
+            if (toplevel.decoration) |decoration| decoration.applyMode();
+            if (toplevel.kde_decoration) |decoration| decoration.applyMode(false);
             toplevel.syncChrome(true, @import("../Toplevel.zig").nowMs()) catch {};
         }
         if (toplevel.live_rules.skip_taskbar != prev_rules.skip_taskbar) {
@@ -140,6 +145,18 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     }
 
     server.world.workspaces.setMode(server, new.compositor.desktop_mode);
+    if (old.compositor.workspace_window_chrome != new.compositor.workspace_window_chrome)
+        @import("workspace_controls.zig").refreshWindowChrome(server);
+    if (old.compositor.panorama_angle != new.compositor.panorama_angle or
+        old.compositor.panorama_width != new.compositor.panorama_width or
+        old.compositor.panorama_peripheral_height != new.compositor.panorama_peripheral_height or
+        old.compositor.panorama_height != new.compositor.panorama_height or
+        old.compositor.panorama_zoom != new.compositor.panorama_zoom or
+        old.compositor.panorama_peripheral_zoom != new.compositor.panorama_peripheral_zoom)
+    {
+        server.world.panorama.sync(server);
+        if (server.input.open_control_center) |cc| if (cc.showingPage(.desktop)) cc.refresh();
+    }
     if (old.compositor.focus_zoom != new.compositor.focus_zoom) {
         server.world.refreshFocusZoom();
         if (server.input.open_control_center) |cc| cc.refresh();
@@ -165,13 +182,13 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         if (server.input.open_control_center) |cc| cc.refresh();
     }
 
-    if (server.idle) |im| {
+    if (server.idle) |idle| {
         var desired = new.idle;
         if (server.power_policy.enabled()) {
             desired = @import("config").power.idle(new.power.profile(server.power_policy.source orelse .plugged_in), new.idle);
             if (new.power.enabled) |active| desired.enabled = active;
         } else if (new.power.enabled == false) desired.enabled = false;
-        if (!std.meta.eql(im.config, desired)) im.applyConfig(desired);
+        if (!std.meta.eql(idle.config, desired)) idle.applyConfig(desired);
     }
     server.power_policy.reload();
     server.syncDesktop();
@@ -179,9 +196,9 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     if (!std.mem.eql(u8, old.notifications.daemon, new.notifications.daemon)) {
         log.warn("notification daemon selection changed; restart RediWM to apply it", .{});
     }
-    if (server.notifications) |n| {
-        n.dnd = new.notifications.dnd;
-        n.default_timeout_ms = new.notifications.default_timeout_ms;
+    if (server.notifications) |notifications| {
+        notifications.dnd = new.notifications.dnd;
+        notifications.default_timeout_ms = new.notifications.default_timeout_ms;
     }
     if (!std.mem.eql(u8, old.compositor.wallpaper, new.compositor.wallpaper) or pack_changed) server.reloadWallpaper();
     if (old.compositor.dark_mode != new.compositor.dark_mode) {
@@ -204,7 +221,8 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         old.effects.resize().enabled != new.effects.resize().enabled or
         !std.meta.eql(old.effects.find(old.effects.window_move.preset), new.effects.find(new.effects.window_move.preset)) or
         !std.meta.eql(old.effects.find(old.effects.minimize().preset), new.effects.find(new.effects.minimize().preset)) or
-        !std.meta.eql(old.effects.find(old.effects.resize().preset), new.effects.find(new.effects.resize().preset)))
+        !std.meta.eql(old.effects.find(old.effects.resize().preset), new.effects.find(new.effects.resize().preset)) or
+        @import("../effects/laser_scene.zig").wanted(old.compositor) != @import("../effects/laser_scene.zig").wanted(new.compositor))
         @import("../effects/window_move.zig").configure(server);
 
     const theme_changed = pack_changed or !themeEql(old.theme, new.theme) or old.compositor.border_radius != new.compositor.border_radius;
@@ -214,6 +232,8 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         if (server.input.open_control_center) |cc| cc.refresh();
     }
     if (theme_changed) {
+        var zone_outputs = server.outputs.iterator(.forward);
+        while (zone_outputs.next()) |out| out.zone_headers.invalidate();
         server.saveLoginTheme();
         if (server.notifications) |manager| manager.themeChanged();
         if (server.desktop) |desktop| desktop.themeChanged();
@@ -228,9 +248,9 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         }
         // Widgets capture colors and metrics at construction time.
         if (server.input.open_control_center) |cc| cc.refresh();
-        if (server.input.open_start_menu) |sm| {
-            sm.buildTree();
-            sm.relayout();
+        if (server.input.open_start_menu) |menu| {
+            menu.buildTree();
+            menu.relayout();
         }
     } else if (taskbar_theme_changed) {
         // Only the bar's colours moved; its picker in Appearance follows.
@@ -261,7 +281,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         }
         break :blk false;
     };
-    if (old.compositor.taskbar_position != new.compositor.taskbar_position or dock_strip_moved) server.applyTaskbarPosition();
+    if (old.compositor.taskbar_position != new.compositor.taskbar_position or old.compositor.taskbar_icons_only != new.compositor.taskbar_icons_only or dock_strip_moved) server.applyTaskbarPosition();
 
     // An auto-hiding taskbar floats over its strip: refit windows as it comes
     // or goes, and schedule a frame so a parked bar can reappear.
@@ -305,9 +325,9 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     }
 }
 
-fn stringListsEql(a: []const []const u8, b: []const []const u8) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |left, right| if (!std.mem.eql(u8, left, right)) return false;
+fn stringListsEql(first: []const []const u8, second: []const []const u8) bool {
+    if (first.len != second.len) return false;
+    for (first, second) |left, right| if (!std.mem.eql(u8, left, right)) return false;
     return true;
 }
 
@@ -329,8 +349,8 @@ pub fn applyInputConfig(server: *Server, cfg: InputConfig) void {
     while (pit.next()) |pointer| applyPointerDevice(pointer);
 
     var kit = server.input.keyboards.iterator(.forward);
-    while (kit.next()) |kb| {
-        kb.device.toKeyboard().setRepeatInfo(@intCast(cfg.key_repeat_rate), @intCast(cfg.key_repeat_delay));
+    while (kit.next()) |keyboard| {
+        keyboard.device.toKeyboard().setRepeatInfo(@intCast(cfg.key_repeat_rate), @intCast(cfg.key_repeat_delay));
     }
 }
 
@@ -356,16 +376,16 @@ pub fn applyPointerDevice(pointer: *Pointer) void {
 
 pub fn applyWindowOpacity(server: *Server) void {
     const now_ms = @import("ui").anim.nowMs();
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |t| t.applyOpacity(now_ms);
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| toplevel.applyOpacity(now_ms);
 }
 
 pub fn applyZoomTable(server: *Server) void {
-    camera_mod.zoom_levels = server.config.compositor.zoom_percents;
+    camera_mod.configureZoom(server.config.compositor);
 }
 
 fn containsCmd(list: []const []const u8, cmd: []const u8) bool {
-    for (list) |c| if (std.mem.eql(u8, c, cmd)) return true;
+    for (list) |item| if (std.mem.eql(u8, item, cmd)) return true;
     return false;
 }
 
@@ -404,10 +424,13 @@ pub fn applyRegion(server: *Server) void {
         if (output.taskbar) |bar| bar.refreshClockSettings();
         if (output.calendar) |calendar| calendar.refresh();
         if (language_changed) {
+            output.zone_headers.invalidate();
             if (output.start_menu) |menu| menu.refreshCatalog();
             if (output.power_menu) |menu| menu.refreshCapabilities();
+            if (output.volume_popup) |popup| popup.themeChanged();
             if (output.battery_popup) |popup| popup.refresh();
             if (output.wifi_popup) |popup| popup.refresh();
+            if (output.transfers_popup) |popup| popup.refresh();
             output.dock.invalidate();
         }
     }

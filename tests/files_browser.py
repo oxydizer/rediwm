@@ -82,10 +82,10 @@ fi
         env.pop('REDIWM_SOCKET', None)
 
         processes = []
-        def start(binary, args=(), **extra):
+        def start(binary, args=(), *, cwd=None, **extra):
             log = (tmp / (binary + '.log')).open('w')
             cmd = [str(ROOT / 'zig-out/bin' / binary)] + list(args)
-            p = subprocess.Popen(cmd, env=dict(env, **extra), stdout=log, stderr=log)
+            p = subprocess.Popen(cmd, cwd=cwd, env=dict(env, **extra), stdout=log, stderr=log)
             log.close()
             processes.append(p)
             return p
@@ -122,8 +122,7 @@ fi
 
             display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
 
-            # Launch rediwm-files with browse_dir
-            client = start('rediwm-files', [str(browse_dir)], WAYLAND_DISPLAY=display)
+            client = start('rediwm-files', ['.'], cwd=browse_dir, WAYLAND_DISPLAY=display)
 
             # Wait for window to appear
             def find_window():
@@ -310,6 +309,55 @@ fi
             assert str(doomed) not in trash_marker.read_text(), 'Permanent deletion used Trash'
             print("Verified cancellation, permanent deletion, and symlink safety")
 
+            # Keep the original Files process alive while another launch
+            # hands it a selection request. The launcher must exit before
+            # we exercise the selection in the receiving window.
+            opened_marker.unlink(missing_ok=True)
+            existing_ids = {w['id'] for w in get_windows()}
+            launcher = start('rediwm-files', [str(browse_dir / 'sample.txt')],
+                             WAYLAND_DISPLAY=display)
+            assert launcher.wait(timeout=10) == 0, 'Warm launcher failed to hand over'
+            assert client.poll() is None, 'Original Files process exited'
+
+            def find_reveal_window():
+                return next((w for w in get_windows()
+                             if w.get('app_id') == 'rediwm-files'
+                             and w['id'] not in existing_ids), None)
+
+            reveal_win = wait_for(find_reveal_window, 'Warm reveal window did not appear')
+            assert reveal_win['title'] == f'{browse_dir.name} — RediWM Files'
+            action('focus_window', {'id': reveal_win['id']})
+            time.sleep(.4)
+            send_key(28)
+            wait_for(opened_marker.exists, 'Warm handover lost startup selection')
+            assert opened_marker.read_text().strip() == str(browse_dir / 'sample.txt')
+            action('close_window', {'id': reveal_win['id']})
+            wait_for(lambda: find_reveal_window() is None, 'Warm reveal window did not close')
+            print('Verified warm single-instance startup selection.')
+
+            # Two file arguments must reach the same warm Files window and
+            # activate one of the selected files without manual row selection.
+            opened_marker.unlink(missing_ok=True)
+            existing_ids = {w['id'] for w in get_windows()}
+            group_paths = [browse_dir / 'sample.txt', browse_dir / 'dynamic.txt']
+            group_launcher = start('rediwm-files', [str(path) for path in group_paths],
+                                   WAYLAND_DISPLAY=display)
+            assert group_launcher.wait(timeout=10) == 0, 'Grouped launch failed to hand over'
+            group_window = wait_for(
+                lambda: next((w for w in get_windows()
+                              if w.get('app_id') == 'rediwm-files'
+                              and w['id'] not in existing_ids), None),
+                'Grouped reveal window did not appear')
+            action('focus_window', {'id': group_window['id']})
+            time.sleep(.4)
+            send_key(28)
+            wait_for(opened_marker.exists, 'Grouped handover lost its focused selection')
+            assert opened_marker.read_text().strip() in {str(path) for path in group_paths}
+            action('close_window', {'id': group_window['id']})
+            wait_for(lambda: all(w['id'] != group_window['id'] for w in get_windows()),
+                     'Grouped reveal window did not close')
+            print('Verified grouped multi-file startup handover.')
+
             # Close window
             action('close_window', {'id': win['id']})
             time.sleep(0.2)
@@ -323,7 +371,7 @@ fi
             # Opening a file path reveals it in its parent folder. Enter acts
             # on that selection without a preliminary click or arrow key.
             opened_marker.unlink()
-            start('rediwm-files', [str(browse_dir / 'sample.txt')], WAYLAND_DISPLAY=display)
+            start('rediwm-files', ['sample.txt'], cwd=browse_dir, WAYLAND_DISPLAY=display)
             selected_win = wait_for(find_window, 'file-path window did not appear')
             assert selected_win['title'] == f'{browse_dir.name} — RediWM Files'
             action('focus_window', {'id': selected_win['id']})
@@ -333,6 +381,58 @@ fi
             assert opened_marker.read_text().strip() == str(browse_dir / 'sample.txt')
             action('close_window', {'id': selected_win['id']})
             print('Verified file-path startup selection.')
+
+            # Group two files through the keyboard context menu.
+            group_source = tmp / 'group-source'
+            group_source.mkdir()
+            for name in ('Trip - 01.txt', 'Trip - 02.txt'):
+                (group_source / name).write_text(name)
+            wait_for(check_closed, 'File-path window did not close')
+            start('rediwm-files', [str(group_source)], WAYLAND_DISPLAY=display)
+            group_win = wait_for(find_window, 'Grouping window did not appear')
+            action('focus_window', {'id': group_win['id']})
+            time.sleep(.4)
+            send_key(30, modifiers=[29])  # Ctrl+A
+            send_key(68, modifiers=[42])  # Shift+F10
+            send_key(28)  # Group in New Folder is the first action.
+            send_key(28)  # Create with the suggested name.
+
+            def group_title(name):
+                return (find_window() or {}).get('title') == f'{name} — RediWM Files'
+
+            grouped_names = ('Trip - 01.txt', 'Trip - 02.txt')
+            wait_for(lambda: all((group_source / 'Trip' / name).exists() for name in grouped_names),
+                     'Grouping did not move the selected files')
+            for name in grouped_names:
+                assert (group_source / 'Trip' / name).read_text() == name
+                assert not (group_source / name).exists()
+            time.sleep(.4)  # Let the job completion and listing refresh reach Files.
+            assert group_title(group_source.name), 'Grouping left the current directory'
+            send_key(105, modifiers=[56])  # Back has no previous location.
+            assert group_title(group_source.name), 'Grouping changed navigation history'
+            send_key(28)  # The grouped folder is selected and focused.
+            wait_for(lambda: group_title('Trip'), 'Grouping did not select the new folder')
+            send_key(105, modifiers=[56])  # Back to the parent.
+            wait_for(lambda: group_title(group_source.name), 'Back did not return to the parent')
+            cut_item = group_source / 'cut-into-folder.txt'
+            cut_item.write_text('move through the context menu')
+            send_key(63, delay=.4)  # Refresh.
+            send_key(102)  # Home selects the folder.
+            send_key(106)  # Right selects the file.
+            send_key(45, modifiers=[29])  # Ctrl+X.
+            send_key(102)  # Select only the folder again.
+            send_key(68, modifiers=[42])  # Shift+F10.
+            for _ in range(3):
+                send_key(108)  # Open, Cut, Copy, Paste into Folder.
+            send_key(28)
+            moved_item = group_source / 'Trip' / cut_item.name
+            wait_for(lambda: moved_item.exists() and not cut_item.exists(),
+                     'Paste into Folder did not move the cut file')
+            assert moved_item.read_text() == 'move through the context menu'
+            assert group_title(group_source.name), 'Paste into Folder navigated away'
+            action('close_window', {'id': group_win['id']})
+            wait_for(check_closed, 'Grouping window did not close')
+            print('Verified grouping and Paste into Folder both stay in the parent directory.')
 
             if env.get('REDIWM_FORCE_DBUS') == '1':
                 opened_marker.unlink()
@@ -348,6 +448,25 @@ fi
                 assert opened_marker.read_text().strip() == str(browse_dir / 'sample.txt')
                 action('close_window', {'id': shown_win['id']})
                 print('Verified D-Bus ShowItems selection.')
+
+                # ShowItems groups two URIs with one parent into one Files
+                # window. This also exercises the desktop %F expansion.
+                opened_marker.unlink(missing_ok=True)
+                dbus_group = [browse_dir / 'sample.txt', browse_dir / 'dynamic.txt']
+                subprocess.run(['busctl', '--user', 'call', 'org.freedesktop.FileManager1',
+                                '/org/freedesktop/FileManager1', 'org.freedesktop.FileManager1',
+                                'ShowItems', 'ass', str(len(dbus_group)),
+                                *[path.as_uri() for path in dbus_group], ''],
+                               env=env, check=True, capture_output=True, text=True)
+                grouped_win = wait_for(find_window, 'Grouped D-Bus ShowItems did not open Files')
+                action('focus_window', {'id': grouped_win['id']})
+                time.sleep(.4)
+                send_key(28)
+                wait_for(opened_marker.exists, 'Grouped D-Bus ShowItems lost selection')
+                assert opened_marker.read_text().strip() in {str(path) for path in dbus_group}
+                action('close_window', {'id': grouped_win['id']})
+                wait_for(check_closed, 'Grouped D-Bus ShowItems window did not close')
+                print('Verified grouped D-Bus ShowItems selection.')
 
         except Exception as e:
             for log_file in tmp.glob('*.log'):

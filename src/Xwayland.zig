@@ -104,6 +104,14 @@ pub fn displayName(xwayland: *const Xwayland) []const u8 {
     return std.mem.span(xwayland.wlr_xwayland.display_name);
 }
 
+/// X11 has one root stack. Stacking-mode Panorama panes overlap there just
+/// like numbered workspaces do, even though they are separate on screen.
+pub fn pointerGroup(top: *const @import("Toplevel.zig")) u8 {
+    if (top.server.world.workspaces.active) return top.workspace_id;
+    if (top.server.world.panorama.output == null) return 0;
+    return @import("world/panorama.zig").stackingWorkspace(top) orelse 4;
+}
+
 /// Move the picked workspace's X11 windows together, bottom to top in their
 /// scene order. wlroots keeps override-redirect popups above managed windows.
 /// A zero id restores ordinary scene order on return to Canvas.
@@ -121,7 +129,7 @@ pub fn preferWorkspace(self: *Xwayland, id: u8) void {
         if (data.role != .toplevel) continue;
         const top = data.role.toplevel;
         if (top.backend != .xwayland or top.backend_gone or !top.in_world or top.closing) continue;
-        if ((id != 0 and top.workspace_id != id) or !@import("window_tabs.zig").visible(top)) continue;
+        if ((id != 0 and pointerGroup(top) != id) or !@import("window_visibility.zig").visible(top)) continue;
         top.backend.xwayland.xsurface.restack(null, .above);
     }
 }
@@ -157,8 +165,8 @@ pub fn syncGeometry(self: *Xwayland) void {
     self.root_y = y;
     self.root_zoom = zoom;
     if (self.output_manager) |mgr| mgr.refreshAll();
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         if (toplevel.backend != .xwayland or toplevel.backend_gone) continue;
         const adapter = &toplevel.backend.xwayland;
         const surface = adapter.xsurface;
@@ -298,8 +306,8 @@ fn applyScaleHints(xwayland: *Xwayland) void {
     const screen = iter.data orelse return;
 
     var prop_buf: [256]u8 = undefined;
-    const n = xwayland.scale;
-    const dpi = 96 * n;
+    const factor = xwayland.scale;
+    const dpi = 96 * factor;
     // X11 clients load their own cursors; name the compositor's theme.
     const theme = @import("cursor_theme.zig").managerTheme(xwayland.server.config.input.cursor_theme);
     const prop_str = if (theme) |name|
@@ -311,7 +319,7 @@ fn applyScaleHints(xwayland: *Xwayland) void {
     const xcb_atom_resource_manager: u32 = 23;
     const xcb_atom_string: u32 = 31;
 
-    _ = xcb_change_property(
+    const cookie = xcb_change_property_checked(
         conn,
         xcb_prop_mode_replace,
         screen.*.root,
@@ -321,7 +329,17 @@ fn applyScaleHints(xwayland: *Xwayland) void {
         @intCast(prop_str.len),
         prop_str.ptr,
     );
-    _ = xcb_flush(conn);
+    // Wait for Xwayland to apply the property before closing this connection.
+    // A flush can leave the request unread when Xwayland sees the disconnect.
+    if (xcb_request_check(conn, cookie)) |err| {
+        std.c.free(err);
+        log.warn("could not publish X11 RESOURCE_MANAGER", .{});
+        return;
+    }
+    if (xcb_connection_has_error(conn) != 0) {
+        log.warn("Xwayland connection closed while publishing X11 RESOURCE_MANAGER", .{});
+        return;
+    }
     log.info("published X11 RESOURCE_MANAGER (Xft.dpi={d}, Xcursor.size=24)", .{dpi});
 }
 
@@ -374,7 +392,7 @@ extern fn xcb_connection_has_error(c: *xcb_connection_t) c_int;
 extern fn xcb_disconnect(c: *xcb_connection_t) void;
 extern fn xcb_get_setup(c: *xcb_connection_t) *const xcb_setup_t;
 extern fn xcb_setup_roots_iterator(R: *const xcb_setup_t) xcb_screen_iterator_t;
-extern fn xcb_change_property(
+extern fn xcb_change_property_checked(
     c: *xcb_connection_t,
     mode: u8,
     window: u32,
@@ -383,8 +401,7 @@ extern fn xcb_change_property(
     format: u8,
     data_len: u32,
     data: ?*const anyopaque,
-) extern struct { sequence: c_uint };
-extern fn xcb_flush(c: *xcb_connection_t) c_int;
+) xcb_void_cookie_t;
 
 pub fn globalVisible(xwayland: *const Xwayland, client: *const wl.Client, global: *const wl.Global) ?bool {
     const owner = if (xwayland.wlr_xwayland.server) |xw_server| xw_server.client else null;
@@ -409,8 +426,8 @@ pub fn globalVisible(xwayland: *const Xwayland, client: *const wl.Client, global
 
 fn xwaylandOnPath(io: std.Io, environ: std.process.Environ) bool {
     const path = environ.getPosix("PATH") orelse "/usr/local/bin:/usr/bin:/bin";
-    var it = std.mem.splitScalar(u8, path, ':');
-    while (it.next()) |dir| {
+    var parts = std.mem.splitScalar(u8, path, ':');
+    while (parts.next()) |dir| {
         if (dir.len == 0) continue;
         var buf: [std.fs.max_path_bytes]u8 = undefined;
         const full = std.fmt.bufPrint(buf[0..], "{s}/Xwayland", .{dir}) catch continue;

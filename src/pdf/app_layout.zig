@@ -9,6 +9,8 @@ const ZoomMode = @import("app.zig").ZoomMode;
 const rasterTiled = @import("app.zig").rasterTiled;
 const tile_px = @import("app.zig").tile_px;
 const TileSpan = @import("app.zig").TileSpan;
+const ui = @import("ui");
+const scrollbar = ui.widgets.scrollbar;
 const page_margin = App.page_margin;
 
 pub fn recomputeLayout(self: *App) !void {
@@ -21,7 +23,7 @@ pub fn recomputeLayout(self: *App) !void {
         (self.scroll_x + cv_w / 2.0) / old_content
     else
         0.5;
-    if (self.doc_layout) |l| l.deinit();
+    if (self.doc_layout) |doc_layout| doc_layout.deinit();
     self.doc_layout = try layout.computeDocumentLayout(
         a,
         self.page_sizes.items,
@@ -32,7 +34,7 @@ pub fn recomputeLayout(self: *App) !void {
 
     self.scroll_x = std.math.clamp(centre_frac * self.contentWidth() - cv_w / 2.0, 0.0, self.maxScrollX());
 
-    if (self.sidebar_layout) |s| s.deinit();
+    if (self.sidebar_layout) |sidebar_layout| sidebar_layout.deinit();
     self.sidebar_layout = try layout.computeSidebarLayout(
         a,
         self.page_sizes.items,
@@ -45,10 +47,10 @@ pub fn recomputeLayout(self: *App) !void {
 /// returns to the same reading position.
 pub fn relayout(self: *App) void {
     self.recomputeLayout() catch {};
-    if (self.doc_layout) |dl| {
+    if (self.doc_layout) |doc_layout| {
         const cv_h = self.canvasRect().h;
-        const anchored = layout.scrollToAnchor(dl.pages, self.anchor, cv_h);
-        self.scroll_y = @min(anchored, @max(0.0, dl.total_height - cv_h));
+        const anchored = layout.scrollToAnchor(doc_layout.pages, self.anchor, cv_h);
+        self.scroll_y = @min(anchored, self.maxScrollY());
     }
     self.dirty = true;
 }
@@ -72,23 +74,23 @@ pub fn handleZoomScroll(self: *App, delta: f64) void {
     self.zoomBy(std.math.pow(f64, 1.2, -delta / 15.0));
 }
 
-pub fn isTiled(self: *const App, p: layout.PageLayout) bool {
-    const s: f64 = @floatFromInt(self.scale);
-    return rasterTiled(@ceil(p.logical_width * s), @ceil(p.logical_height * s));
+pub fn isTiled(self: *const App, page_layout: layout.PageLayout) bool {
+    const density: f64 = @floatFromInt(self.scale);
+    return rasterTiled(@ceil(page_layout.logical_width * density), @ceil(page_layout.logical_height * density));
 }
 
 /// The visible tiles of page `p`, or null when it renders whole.
-pub fn tileSpan(self: *const App, cv: Rect, p: layout.PageLayout) ?TileSpan {
-    if (!self.isTiled(p)) return null;
-    const s: f64 = @floatFromInt(self.scale);
-    var span: TileSpan = .{ .raster_w = @ceil(p.logical_width * s), .raster_h = @ceil(p.logical_height * s) };
+pub fn tileSpan(self: *const App, canvas: Rect, page_layout: layout.PageLayout) ?TileSpan {
+    if (!self.isTiled(page_layout)) return null;
+    const density: f64 = @floatFromInt(self.scale);
+    var span: TileSpan = .{ .raster_w = @ceil(page_layout.logical_width * density), .raster_h = @ceil(page_layout.logical_height * density) };
     // The canvas in page coordinates, clamped to the page.
-    const page_x = self.pageX(cv, p);
-    const page_y = cv.y + p.y_offset - self.scroll_y;
-    const x0 = @max(0.0, cv.x - page_x) * s;
-    const x1 = @min(p.logical_width, cv.x + cv.w - page_x) * s;
-    const y0 = @max(0.0, cv.y - page_y) * s;
-    const y1 = @min(p.logical_height, cv.y + cv.h - page_y) * s;
+    const page_x = self.pageX(canvas, page_layout);
+    const page_y = canvas.y + page_layout.y_offset - self.scroll_y;
+    const x0 = @max(0.0, canvas.x - page_x) * density;
+    const x1 = @min(page_layout.logical_width, canvas.x + canvas.w - page_x) * density;
+    const y0 = @max(0.0, canvas.y - page_y) * density;
+    const y1 = @min(page_layout.logical_height, canvas.y + canvas.h - page_y) * density;
     if (x1 <= x0 or y1 <= y0) return span;
     const cols = @ceil(span.raster_w / tile_px);
     const rows = @ceil(span.raster_h / tile_px);
@@ -102,10 +104,10 @@ pub fn tileSpan(self: *const App, cv: Rect, p: layout.PageLayout) ?TileSpan {
 pub fn updateEffectiveZoom(self: *App) void {
     // Nothing to fit before the document opens (first configure, password prompt).
     if (self.page_sizes.items.len == 0) return;
-    const canvas = self.canvasRect();
+    const canvas = fitViewport(self);
     var max_w: f64 = 0;
-    for (self.page_sizes.items) |sz| {
-        const rsz = layout.rotatedPageSize(sz, self.rotation);
+    for (self.page_sizes.items) |page_size| {
+        const rsz = layout.rotatedPageSize(page_size, self.rotation);
         if (rsz.width > max_w) max_w = rsz.width;
     }
     if (max_w <= 0) max_w = 612.0;
@@ -138,7 +140,7 @@ pub fn sidebarRect(self: *const App) Rect {
     return .{ .x = 0, .y = 44.0, .w = self.sidebar_w, .h = @max(0, @as(f64, @floatFromInt(self.h)) - 44.0) };
 }
 
-pub fn canvasRect(self: *const App) Rect {
+pub fn canvasArea(self: *const App) Rect {
     const sb_w = if (self.sidebar_open) self.sidebar_w else 0.0;
     return .{
         .x = sb_w,
@@ -148,28 +150,47 @@ pub fn canvasRect(self: *const App) Rect {
     };
 }
 
+/// Keep the right gutter in the fit calculation even when the thumb is
+/// hidden, so fitting and resize never feed back into scrollbar visibility.
+fn fitViewport(self: *const App) Rect {
+    var canvas = self.canvasArea();
+    if (self.page_sizes.items.len != 0) canvas.w = @max(0, canvas.w - scrollbar.gutter(ui.theme.global.scrollbar_width));
+    return canvas;
+}
+
+pub fn canvasRect(self: *const App) Rect {
+    var canvas = fitViewport(self);
+    if (self.contentWidth() > canvas.w) canvas.h = @max(0, canvas.h - scrollbar.gutter(ui.theme.global.scrollbar_width));
+    return canvas;
+}
+
 pub fn contentWidth(self: *const App) f64 {
-    const dl = self.doc_layout orelse return 0;
-    return dl.max_width + page_margin * 2.0;
+    const doc_layout = self.doc_layout orelse return 0;
+    return doc_layout.max_width + page_margin * 2.0;
 }
 
 pub fn maxScrollX(self: *const App) f64 {
     return @max(0.0, self.contentWidth() - self.canvasRect().w);
 }
 
+pub fn maxScrollY(self: *const App) f64 {
+    const doc_layout = self.doc_layout orelse return 0;
+    return @max(0, doc_layout.total_height - self.canvasRect().h);
+}
+
 /// Left edge of a page in window coordinates. Pages centre while they fit;
 /// once the widest page overflows the canvas they scroll horizontally.
-pub fn pageX(self: *const App, cv: Rect, p: layout.PageLayout) f64 {
-    const dl = self.doc_layout.?;
-    if (self.maxScrollX() <= 0) return cv.x + (cv.w - p.logical_width) / 2.0;
-    return cv.x + page_margin + (dl.max_width - p.logical_width) / 2.0 - self.scroll_x;
+pub fn pageX(self: *const App, canvas: Rect, page_layout: layout.PageLayout) f64 {
+    const doc_layout = self.doc_layout.?;
+    if (self.maxScrollX() <= 0) return canvas.x + (canvas.w - page_layout.logical_width) / 2.0;
+    return canvas.x + page_margin + (doc_layout.max_width - page_layout.logical_width) / 2.0 - self.scroll_x;
 }
 
 pub fn searchBarRect(self: *const App) Rect {
-    const cv = self.canvasRect();
+    const canvas = self.canvasRect();
     return .{
-        .x = cv.x + @max(10.0, cv.w - 300.0),
-        .y = cv.y + 10.0,
+        .x = canvas.x + @max(10.0, canvas.w - 300.0),
+        .y = canvas.y + 10.0,
         .w = 290.0,
         .h = 36.0,
     };

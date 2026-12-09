@@ -12,9 +12,9 @@ pub const Device = struct {
     pub fn open(node: [:0]const u8) ?Device {
         var ref: ?*c.AVBufferRef = null;
         if (c.av_hwdevice_ctx_create(&ref, c.AV_HWDEVICE_TYPE_VAAPI, node.ptr, null, 0) < 0) return null;
-        const hw: *c.AVHWDeviceContext = @ptrCast(@alignCast(ref.?.data));
-        const va: *c.AVVAAPIDeviceContext = @ptrCast(@alignCast(hw.hwctx));
-        return .{ .ref = ref.?, .display = va.display };
+        const avhw_device_context: *c.AVHWDeviceContext = @ptrCast(@alignCast(ref.?.data));
+        const avvaapi_device_context: *c.AVVAAPIDeviceContext = @ptrCast(@alignCast(avhw_device_context.hwctx));
+        return .{ .ref = ref.?, .display = avvaapi_device_context.display };
     }
 
     pub fn deinit(self: *Device) void {
@@ -38,8 +38,8 @@ pub fn decodes(codec: *const c.AVCodec) bool {
 /// libdav1d for AV1, which has no hardware path; its native `av1` decoder does.
 pub fn decoderFor(preferred: *const c.AVCodec) ?*const c.AVCodec {
     if (decodes(preferred)) return preferred;
-    var it: ?*anyopaque = null;
-    while (c.av_codec_iterate(&it)) |codec| {
+    var iterator: ?*anyopaque = null;
+    while (c.av_codec_iterate(&iterator)) |codec| {
         if (c.av_codec_is_decoder(codec) != 0 and codec.*.id == preferred.id and decodes(codec)) return codec;
     }
     return null;
@@ -86,15 +86,15 @@ pub const Export = struct {
 /// only exports one layer per plane (nvidia-vaapi-driver: R8 + RG88, one
 /// object each) is recombined under the surface's own format.
 pub fn exportSurface(display: c.VADisplay, surface: c.VASurfaceID) ?Export {
-    var d: c.VADRMPRIMESurfaceDescriptor = undefined;
+    var descriptor: c.VADRMPRIMESurfaceDescriptor = undefined;
     const read_only = c.VA_EXPORT_SURFACE_READ_ONLY;
-    if (c.vaExportSurfaceHandle(display, surface, c.VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, read_only | c.VA_EXPORT_SURFACE_COMPOSED_LAYERS, &d) == c.VA_STATUS_SUCCESS) {
-        return fromDescriptor(&d, d.layers[0].drm_format, d.num_layers == 1);
+    if (c.vaExportSurfaceHandle(display, surface, c.VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, read_only | c.VA_EXPORT_SURFACE_COMPOSED_LAYERS, &descriptor) == c.VA_STATUS_SUCCESS) {
+        return fromDescriptor(&descriptor, descriptor.layers[0].drm_format, descriptor.num_layers == 1);
     }
-    if (c.vaExportSurfaceHandle(display, surface, c.VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, read_only | c.VA_EXPORT_SURFACE_SEPARATE_LAYERS, &d) == c.VA_STATUS_SUCCESS) {
+    if (c.vaExportSurfaceHandle(display, surface, c.VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2, read_only | c.VA_EXPORT_SURFACE_SEPARATE_LAYERS, &descriptor) == c.VA_STATUS_SUCCESS) {
         var single = true;
-        for (d.layers[0..@min(d.num_layers, d.layers.len)]) |layer| single = single and layer.num_planes == 1;
-        return fromDescriptor(&d, drmFormat(d.fourcc) orelse 0, single and d.num_layers >= 2);
+        for (descriptor.layers[0..@min(descriptor.num_layers, descriptor.layers.len)]) |layer| single = single and layer.num_planes == 1;
+        return fromDescriptor(&descriptor, drmFormat(descriptor.fourcc) orelse 0, single and descriptor.num_layers >= 2);
     }
     return null;
 }
@@ -113,26 +113,26 @@ fn drmFormat(fourcc: u32) ?u32 {
 /// Takes the descriptor's objects and lists every layer's planes in order.
 /// `usable` is the caller's verdict on the layer layout; the descriptors are
 /// closed when anything is off.
-fn fromDescriptor(d: *const c.VADRMPRIMESurfaceDescriptor, format: u32, usable: bool) ?Export {
-    var out: Export = .{ .format = format, .modifier = d.objects[0].drm_format_modifier, .width = d.width, .height = d.height };
-    out.object_count = @min(d.num_objects, out.objects.len);
-    for (0..out.object_count) |i| out.objects[i] = d.objects[i].fd;
+fn fromDescriptor(descriptor: *const c.VADRMPRIMESurfaceDescriptor, format: u32, usable: bool) ?Export {
+    var out: Export = .{ .format = format, .modifier = descriptor.objects[0].drm_format_modifier, .width = descriptor.width, .height = descriptor.height };
+    out.object_count = @min(descriptor.num_objects, out.objects.len);
+    for (0..out.object_count) |i| out.objects[i] = descriptor.objects[i].fd;
     // Close anything past what we keep before deciding.
-    for (out.object_count..d.num_objects) |i| _ = std.c.close(d.objects[i].fd);
-    if (!usable or format == 0 or d.num_objects > out.objects.len or d.num_layers > d.layers.len) {
+    for (out.object_count..descriptor.num_objects) |i| _ = std.c.close(descriptor.objects[i].fd);
+    if (!usable or format == 0 or descriptor.num_objects > out.objects.len or descriptor.num_layers > descriptor.layers.len) {
         out.close();
         return null;
     }
-    for (d.layers[0..d.num_layers]) |layer| {
-        for (0..layer.num_planes) |p| {
-            const object = layer.object_index[p];
+    for (descriptor.layers[0..descriptor.num_layers]) |layer| {
+        for (0..layer.num_planes) |num_plane| {
+            const object = layer.object_index[num_plane];
             if (out.plane_count == out.planes.len or object >= out.object_count or
-                d.objects[object].drm_format_modifier != out.modifier)
+                descriptor.objects[object].drm_format_modifier != out.modifier)
             {
                 out.close();
                 return null;
             }
-            out.planes[out.plane_count] = .{ .fd = out.objects[object], .offset = layer.offset[p], .pitch = layer.pitch[p] };
+            out.planes[out.plane_count] = .{ .fd = out.objects[object], .offset = layer.offset[num_plane], .pitch = layer.pitch[num_plane] };
             out.plane_count += 1;
         }
     }

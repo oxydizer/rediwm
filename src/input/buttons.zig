@@ -49,12 +49,21 @@ pub fn processButton(
     state: wl.Pointer.ButtonState,
     time_msec: u32,
 ) void {
+    if (button == btn_left) input.server.world.edge_pan.left_held = state == .pressed;
+    if (state == .pressed) input.server.world.edge_pan.stop();
+    if (state == .pressed) input.start_key = null;
     @import("../startup.zig").markFirstInput();
-    if (input.server.idle) |im| {
-        if (im.interceptWakeButton(button, state)) return;
-        im.notifyActivity(.pointer);
+    if (input.server.idle) |idle| {
+        if (idle.interceptWakeButton(button, state)) return;
+        idle.notifyActivity(.pointer);
     }
     const map_bit: u32 = if (button >= 272 and button < 304) @as(u32, 1) << @as(u5, @intCast(button - 272)) else 0;
+    // Keep popup-owned buttons until release, even after popup closure.
+    if (input.volume_buttons & map_bit != 0) {
+        if (state == .pressed) return;
+        if (@import("../volume_popup.zig").routeButton(input, button, state)) return;
+    }
+    if (state == .pressed) input.server.world.panorama.holdLook();
     if (state == .released and input.mini_map_buttons & map_bit != 0) {
         input.mini_map_buttons &= ~map_bit;
         if (button == btn_left) input.server.world.mini_map.release();
@@ -63,6 +72,19 @@ pub fn processButton(
     }
     if (state == .released and input.overview_buttons & map_bit != 0) {
         input.overview_buttons &= ~map_bit;
+        return;
+    }
+    if (state == .released and button == btn_left and input.zone_button_held) {
+        input.zone_button_held = false;
+        input.active_buttons -|= 1;
+        _ = @import("../zone_headers.zig").drag(input.server, true, input.server.locker != null or input.server.polkit_dialog != null);
+        input.refreshPointer();
+        input.pointer_constraints.sync();
+        return;
+    }
+    if (state == .released and input.panorama_buttons & map_bit != 0) {
+        input.panorama_buttons &= ~map_bit;
+        if (input.panorama_buttons == 0) input.refreshPointer();
         return;
     }
     if (input.server.locker) |lock| {
@@ -113,6 +135,7 @@ pub fn processButton(
         input.switcher_buttons &= ~screenshot_bit;
         return;
     }
+    if (state == .pressed and @import("../volume_popup.zig").routeButton(input, button, state)) return;
     if (input.window_menu.node != null) {
         if (state == .pressed) {
             input.tray_buttons |= screenshot_bit;
@@ -191,6 +214,20 @@ pub fn processButton(
         }
     }
 
+    if (input.server.world.panorama.output != null and state == .pressed and
+        input.cursor_mode == .passthrough and input.active_buttons == 0 and input.seat.drag == null)
+    {
+        const panorama = @import("../world/panorama.zig");
+        const x = input.cursor.x;
+        const y = input.cursor.y;
+        const pane = panorama.paneAt(input.server, x, y);
+        if (panorama.overMat(input.server, x, y) and pane != .center and
+            scene_data.hitTest(input.server, x, y) == .none)
+        {
+            input.panorama_buttons |= map_bit;
+            return;
+        }
+    }
     processGrabButton(input, device, button, state, time_msec);
 }
 
@@ -245,14 +282,14 @@ fn processGrabButton(input: *Input, device: ?*wlr.InputDevice, button: u32, stat
     }
 
     // Middle button: start/end pan
-    if (button == btn_middle and !input.server.world.workspaces.active and input.server.config.input.middle_button_pan) {
+    if (button == btn_middle and (input.server.world.workspaces.mode == .canvas or @import("../zone_gesture.zig").canvasAt(input) != 0 or (input.pan_session != null and input.pan_session.?.zone_id != 0)) and input.server.config.input.middle_button_pan) {
         if (state == .pressed) {
             if (input.cursor_mode == .passthrough and input.resize_session == null and input.grabbed_toplevel == null) {
                 const inhibited = if (input.pan_session) |sess|
                     sess.inhibited and sess.trigger == .middle_button
                 else
                     false;
-                if (!inhibited) input.startPan(.middle_button, device);
+                if (!inhibited and input.server.world.panorama.output == null) input.startPan(.middle_button, device);
             } else if (input.cursor_mode == .pan and input.pan_session != null and input.pan_session.?.trigger == .super_key) {
                 // Switching from Super pan to middle pan rebases without a jump
                 input.pan_session.?.trigger = .middle_button;
@@ -316,13 +353,13 @@ pub fn processClientButton(
             control_center.pointerButtonUp(cc, local.x, local.y);
         }
         // A drag onto the dock ends here; the menu must not see it as a click.
-        if (!input.dock_drag.release(input, button)) if (input.open_start_menu) |sm| {
-            const local = scene_data.toNodeLocal(&sm.buffer_node.node, input.cursor.x, input.cursor.y);
-            sm.pointerButtonUp(local.x, local.y);
+        if (!input.dock_drag.release(input, button)) if (input.open_start_menu) |menu| {
+            const local = scene_data.toNodeLocal(&menu.buffer_node.node, input.cursor.x, input.cursor.y);
+            menu.pointerButtonUp(local.x, local.y);
         };
-        if (input.open_power_menu) |pm| {
-            const local = scene_data.toNodeLocal(&pm.buffer_node.node, input.cursor.x, input.cursor.y);
-            pm.pointerButtonUp(local.x, local.y);
+        if (input.open_power_menu) |menu| {
+            const local = scene_data.toNodeLocal(&menu.buffer_node.node, input.cursor.x, input.cursor.y);
+            menu.pointerButtonUp(local.x, local.y);
         }
         if (input.desktop_grab) {
             if (input.server.desktop) |desktop| desktop.pointerButton(button, false);
@@ -335,7 +372,7 @@ pub fn processClientButton(
             .dock => |res| _ = input.trash_drop.drop(res.dock, res.sx, res.sy, button),
             else => {},
         };
-        const routed = if (input.server.xwayland) |xw| xw.pointer_queue.release(xw, time_msec, button) else false;
+        const routed = if (input.server.xwayland) |xwayland| xwayland.pointer_queue.release(xwayland, time_msec, button) else false;
         if (!routed) _ = input.seat.pointerNotifyButton(time_msec, button, state);
         // A move grab ends here, and `grabbed_toplevel` must be dropped with the
         // mode: startPan() refuses to start while a toplevel is grabbed, so a
@@ -363,6 +400,23 @@ pub fn processClientButton(
             },
             else => {
                 popup.output.closeWifi();
+                return;
+            },
+        }
+    }
+    if (input.open_transfers) |popup| {
+        const picked = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
+        switch (picked) {
+            .transfers_popup => {},
+            .taskbar => |res| {
+                const own_anchor = switch (res.bar.hitTest(res.sx, res.sy)) {
+                    .tray => |i| i == @intFromEnum(@import("../Taskbar.zig").TrayKind.transfers),
+                    else => false,
+                };
+                if (!own_anchor) popup.output.closeTransfers();
+            },
+            else => {
+                popup.output.closeTransfers();
                 return;
             },
         }
@@ -401,30 +455,49 @@ pub fn processClientButton(
         }
     }
 
-    if (input.open_start_menu) |sm| {
-        if (sm.state != .closing and !sm.containsPoint(input.cursor.x, input.cursor.y)) {
+    if (input.open_start_menu) |menu| {
+        if (menu.state != .closing and !menu.containsPoint(input.cursor.x, input.cursor.y)) {
             const hit_test = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
             const clicked_start_btn = switch (hit_test) {
                 .taskbar => |res| res.bar.hitTest(res.sx, res.sy) == .start_button,
                 else => false,
             };
             if (!clicked_start_btn) {
-                if (Output.fromWlr(sm.wlr_output)) |output| output.closeStartMenu();
+                if (Output.fromWlr(menu.wlr_output)) |output| output.closeStartMenu();
                 return;
             }
         }
     }
 
-    if (input.open_power_menu) |pm| {
-        if (pm.state != .closing and !pm.containsPoint(input.cursor.x, input.cursor.y)) {
-            if (Output.fromWlr(pm.wlr_output)) |output| output.closePowerMenu();
+    if (input.open_power_menu) |menu| {
+        if (menu.state != .closing and !menu.containsPoint(input.cursor.x, input.cursor.y)) {
+            if (Output.fromWlr(menu.wlr_output)) |output| output.closePowerMenu();
             return;
         }
     }
 
     const hit = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
+    // A click on empty space chooses the zone for the next window. A click
+    // on a window goes through the normal focus and transient-owner rules.
+    const zone_press = button == btn_left and input.active_buttons == 1 and input.cursor_mode == .passthrough and input.seat.drag == null;
+    if (zone_press and (hit == .desktop or hit == .none)) {
+        if (Output.atLayout(input.server, input.cursor.x, input.cursor.y)) |out| {
+            if (@import("../hybrid_zones.zig").at(out, input.cursor.x, input.cursor.y)) |slot| {
+                @import("../hybrid_zones.zig").activate(&input.server.world.workspaces, slot);
+            }
+        }
+    }
     switch (hit) {
-        .mini_map => return,
+        .zone_control => |target| {
+            if (zone_press) {
+                input.zone_button_held = true;
+                @import("../zone_headers.zig").press(target, input.cursor.x, input.cursor.y);
+                input.seat.pointerClearFocus();
+                input.pointer_constraints.sync();
+            }
+            return;
+        },
+        .mini_map, .volume_popup => return,
         .toast => |res| {
             res.toast.pointerButtonDown(res.sx, res.sy);
             return;
@@ -458,7 +531,7 @@ pub fn processClientButton(
             input.server.world.focus(res.toplevel);
             if (button == btn_left) {
                 const local = res.toplevel.frameLocal(input.cursor.x, input.cursor.y);
-                const has_control = res.toplevel.controlAt(res.sx, res.sy) != null or res.toplevel.tabAt(res.sx, res.sy) != .none;
+                const has_control = res.toplevel.controlAt(res.sx, res.sy) != null or res.toplevel.tabAt(res.sx, res.sy) != .none or res.toplevel.iconAt(res.sx, res.sy);
                 if (resize.detectResizeEdges(local.x, local.y, res.toplevel.chrome_width, res.toplevel.chrome_height, res.toplevel.titlebarHeight(), chrome.frameBorder(), chrome.frameBorder(), has_control)) |edges| {
                     input.startResize(res.toplevel, edges.toWlr(), device, button);
                     return;
@@ -480,9 +553,16 @@ pub fn processClientButton(
             if (button == btn_left) res.popup.press(res.sx, res.sy);
             return;
         },
+        .transfers_popup => |res| {
+            if (button == btn_left) res.popup.press(res.sx, res.sy);
+            return;
+        },
         .battery_popup => |res| {
             if (button == btn_left) res.popup.press(res.sx, res.sy);
             return;
+        },
+        .taskbar_preview => |preview| {
+            if (button == btn_left) preview.press();
         },
         .calendar => |res| {
             if (button == btn_left) res.calendar.press(res.sx, res.sy);
@@ -546,21 +626,21 @@ pub fn processClientButton(
         return;
     }
     if (hit == .surface) input.server.world.focusSurface(hit.surface.toplevel, hit.surface.surface);
-    const routed = if (input.server.xwayland) |xw| switch (hit) {
+    const routed = if (input.server.xwayland) |xwayland| switch (hit) {
         .surface => |h| if (h.toplevel.backend == .xwayland)
-            xw.pointer_queue.press(xw, h.toplevel, h.sx, h.sy, time_msec, button)
+            xwayland.pointer_queue.press(xwayland, h.toplevel, h.sx, h.sy, time_msec, button)
         else
-            xw.pointer_queue.otherPress(xw, h.surface, h.sx, h.sy, time_msec, button),
-        .xwayland_unmanaged => |h| xw.pointer_queue.otherPress(xw, h.surface, h.sx, h.sy, time_msec, button),
-        .layer => |h| xw.pointer_queue.otherPress(xw, h.surface, h.sx, h.sy, time_msec, button),
-        .input_popup => |h| xw.pointer_queue.otherPress(xw, h.surface, h.sx, h.sy, time_msec, button),
+            xwayland.pointer_queue.otherPress(xwayland, h.surface, h.sx, h.sy, time_msec, button),
+        .xwayland_unmanaged => |h| xwayland.pointer_queue.otherPress(xwayland, h.surface, h.sx, h.sy, time_msec, button),
+        .layer => |h| xwayland.pointer_queue.otherPress(xwayland, h.surface, h.sx, h.sy, time_msec, button),
+        .input_popup => |h| xwayland.pointer_queue.otherPress(xwayland, h.surface, h.sx, h.sy, time_msec, button),
         else => false,
     } else false;
     if (!routed) _ = input.seat.pointerNotifyButton(time_msec, button, state);
     switch (hit) {
         .surface => |res| {
-            const ws = res.toplevel.worldScale() / res.toplevel.surfaceScale();
-            input.rememberPointerGrab(res.sx, res.sy, ws);
+            const scale = res.toplevel.worldScale() * @import("../hybrid_zones.zig").scaleFor(res.toplevel) / res.toplevel.surfaceScale();
+            input.rememberPointerGrab(@import("../world/panorama.zig").membership(res.toplevel), res.sx, res.sy, scale);
             if (input.seat.getKeyboard()) |keyboard| {
                 if (!input.server.world.workspaces.active and keyboard.getModifiers().alt) {
                     if (button == btn_left) {
@@ -581,7 +661,7 @@ pub fn processClientButton(
                 }
             }
         },
-        .xwayland_unmanaged => |res| input.rememberPointerGrab(res.sx, res.sy, 1.0 / input.server.xwaylandScale()),
+        .xwayland_unmanaged => |res| input.rememberPointerGrab(res.owner.paneMembership(), res.sx, res.sy, res.owner.zoneScale() / input.server.xwaylandScale()),
         else => {},
     }
 }

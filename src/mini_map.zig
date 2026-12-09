@@ -40,7 +40,7 @@ const Outline = struct {
     edges: [4]*sn.Rect,
     color: ?col.Premul = null,
 };
-const Cache = struct { map: geo.Map, bounds: @import("camera.zig").Bounds, columns: u32, rows: u32, scale: f32, bg: [4]f32, fg: [4]f32, bg_opacity: f32 = 0.91, grid_alpha: f32 = 0.065, border_alpha: f32 = 0.12, radius: f32 = 4 };
+const Cache = struct { map: geo.Map, bounds: @import("camera.zig").Bounds, scale: f32, bg: [4]f32, fg: [4]f32, bg_opacity: f32 = 0.91, grid_alpha: f32 = 0.065, border_alpha: f32 = 0.12, radius: f32 = 4 };
 const MarkerCache = struct { width: i32, height: i32, scale: f32, accent: [4]f32, fill_alpha: f32 = 0.12, border_alpha: f32 = 0.85, radius: f32 = 4 };
 
 fn blocked(server: *Server) bool {
@@ -48,11 +48,11 @@ fn blocked(server: *Server) bool {
     return server.greeter_mode or server.locker != null or server.polkit_dialog != null or
         server.screenshot_selector.output != null or server.switcher.active() or
         server.input.open_start_menu != null or
-        server.input.open_power_menu != null or server.input.open_wifi != null or server.input.open_battery != null or server.input.open_calendar != null;
+        server.input.open_volume != null or server.input.open_power_menu != null or server.input.open_wifi != null or server.input.open_transfers != null or server.input.open_battery != null or server.input.open_calendar != null;
 }
 
 pub fn show(self: *Self, server: *Server, x: f64, y: f64) void {
-    if (server.world.workspaces.active or !server.config.compositor.mini_map_enabled or blocked(server)) return;
+    if (server.world.workspaces.mode != .canvas or !server.config.compositor.mini_map_enabled or blocked(server)) return;
     self.server = server;
     if (self.dragging) return;
     const output = Output.atLayout(server, x, y) orelse server.getDefaultOutput() orelse return;
@@ -72,17 +72,17 @@ fn ensureNodes(self: *Self) !void {
     const tree = try server.overlay_tree.createSceneTree();
     errdefer tree.node.destroy();
     tree.node.lowerToBottom();
-    const bg = try tree.createSceneBuffer(null);
-    bg.setFilterMode(.bilinear);
+    const background = try tree.createSceneBuffer(null);
+    background.setFilterMode(.bilinear);
     const window_tree = try tree.createSceneTree();
     const marker = try tree.createSceneBuffer(null);
     marker.setFilterMode(.bilinear);
     self.scene_data = .{ .role = .{ .mini_map = self } };
-    self.scene_data.attach(&bg.node);
+    self.scene_data.attach(&background.node);
     self.scene_data.attach(&marker.node);
     if (self.timer == null) self.timer = try server.wl_server.getEventLoop().addTimer(*Self, timeout, self);
     self.tree = tree;
-    self.background = bg;
+    self.background = background;
     self.window_tree = window_tree;
     self.marker = marker;
 }
@@ -162,8 +162,8 @@ pub fn press(self: *Self, lx: f64, ly: f64) void {
     world.zoom_anim.cancel(@floatCast(world.camera.zoom()));
     const x = lx - @as(f64, @floatFromInt(self.box.x));
     const y = ly - @as(f64, @floatFromInt(self.box.y));
-    const v = self.map.viewport(world.camera, world.bounds, self.outputBox());
-    self.anchor = if (v.contains(x, y)) .{ .x = x - v.x, .y = y - v.y } else .{ .x = v.w / 2, .y = v.h / 2 };
+    const viewport = self.map.viewport(world.camera, world.bounds, self.outputBox());
+    self.anchor = if (viewport.contains(x, y)) .{ .x = x - viewport.x, .y = y - viewport.y } else .{ .x = viewport.w / 2, .y = viewport.h / 2 };
     self.dragging = true;
     self.hover(true);
     self.motion(lx, ly);
@@ -188,7 +188,7 @@ pub fn release(self: *Self) void {
 pub fn tick(self: *Self, output: *Output, now: i64) bool {
     if (!self.visible or self.output != output) return false;
     const server = self.server.?;
-    if (blocked(server) or server.world.workspaces.active or !server.config.compositor.mini_map_enabled or !output.isAvailable() or output.head.idle_blanked) {
+    if (blocked(server) or server.world.workspaces.mode != .canvas or !server.config.compositor.mini_map_enabled or !output.isAvailable() or output.head.idle_blanked) {
         self.hide();
         return false;
     }
@@ -205,7 +205,7 @@ pub fn tick(self: *Self, output: *Output, now: i64) bool {
     const world = &server.world;
     const map = geo.Map.init(world.bounds, @min(220, @as(f64, @floatFromInt(usable.width - 32))), @min(140, @as(f64, @floatFromInt(usable.height - 32))));
     const theme = ui.theme.shellPalette();
-    const key: Cache = .{ .map = map, .bounds = world.bounds, .columns = cfg.canvas_columns, .rows = cfg.canvas_rows, .scale = output.wlr_output.scale, .bg = theme.window_bg, .fg = theme.window_fg, .bg_opacity = theme.mini_map_bg_opacity, .grid_alpha = theme.mini_map_grid_alpha, .border_alpha = theme.mini_map_border_alpha, .radius = theme.mini_map_radius };
+    const key: Cache = .{ .map = map, .bounds = world.bounds, .scale = output.wlr_output.scale, .bg = theme.window_bg, .fg = theme.window_fg, .bg_opacity = theme.mini_map_bg_opacity, .grid_alpha = theme.mini_map_grid_alpha, .border_alpha = theme.mini_map_border_alpha, .radius = theme.mini_map_radius };
     if (self.cache == null or !std.meta.eql(self.cache.?, key)) {
         if (self.dragging) {
             self.hide();
@@ -265,11 +265,11 @@ pub fn tick(self: *Self, output: *Output, now: i64) bool {
         return false;
     };
     self.background.?.setOpacity(opacity);
-    const v = self.map.viewport(world.camera, world.bounds, self.outputBox());
-    const x0: i32 = @intFromFloat(@round(std.math.clamp(v.x, 0, self.map.width)));
-    const y0: i32 = @intFromFloat(@round(std.math.clamp(v.y, 0, self.map.height)));
-    const x1: i32 = @intFromFloat(@round(std.math.clamp(v.x + v.w, 0, self.map.width)));
-    const y1: i32 = @intFromFloat(@round(std.math.clamp(v.y + v.h, 0, self.map.height)));
+    const viewport = self.map.viewport(world.camera, world.bounds, self.outputBox());
+    const x0: i32 = @intFromFloat(@round(std.math.clamp(viewport.x, 0, self.map.width)));
+    const y0: i32 = @intFromFloat(@round(std.math.clamp(viewport.y, 0, self.map.height)));
+    const x1: i32 = @intFromFloat(@round(std.math.clamp(viewport.x + viewport.w, 0, self.map.width)));
+    const y1: i32 = @intFromFloat(@round(std.math.clamp(viewport.y + viewport.h, 0, self.map.height)));
     const mw = @max(1, x1 - x0);
     const mh = @max(1, y1 - y0);
     const marker_key: MarkerCache = .{ .width = mw, .height = mh, .scale = output.wlr_output.scale, .accent = theme.accent, .fill_alpha = theme.mini_map_marker_alpha, .border_alpha = theme.mini_map_marker_border_alpha, .radius = theme.mini_map_radius };
@@ -288,14 +288,14 @@ pub fn tick(self: *Self, output: *Output, now: i64) bool {
 fn paintMarker(self: *Self, key: MarkerCache) !void {
     const image = try PanelBuffer.createUnpooled(key.width, key.height, key.scale);
     defer image.base.drop();
-    var r = ui.paint.Renderer.init(image.pixels, image.width, image.height, key.scale);
+    var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, key.scale);
     var fill = key.accent;
     fill[3] *= key.fill_alpha;
     var border = key.accent;
     border[3] *= key.border_alpha;
     const w: f32 = @floatFromInt(key.width);
     const h: f32 = @floatFromInt(key.height);
-    r.fillRect(0, 0, w, h, .{ .color = fill, .radius = @min(key.radius, @min(w, h) / 2), .border_width = 1, .border_color = border });
+    renderer.fillRect(0, 0, w, h, .{ .color = fill, .radius = @min(key.radius, @min(w, h) / 2), .border_width = 1, .border_color = border });
     self.marker.?.setBuffer(&image.base);
     self.marker.?.setDestSize(key.width, key.height);
 }
@@ -304,9 +304,9 @@ fn paintMarker(self: *Self, key: MarkerCache) !void {
 // Camera-only panning leaves their world geometry unchanged.
 fn syncWindows(self: *Self, foreground: [4]f32, opacity: f32) !void {
     var count: usize = 0;
-    var it = self.server.?.world.toplevels.iterator(.reverse);
-    while (it.next()) |top| {
-        if (!top.in_world or top.tab_hidden or top.minimized or top.closing or top.backend_gone) continue;
+    var iterator = self.server.?.world.toplevels.iterator(.reverse);
+    while (iterator.next()) |top| {
+        if (!top.in_world or top.minimized or top.closing or top.backend_gone) continue;
         const origin = top.frameWorld(0, 0);
         const extent = top.frameWorld(@floatFromInt(top.chrome_width), @floatFromInt(top.chrome_height));
         const projected = self.map.project(.{ .x = origin.x, .y = origin.y, .w = extent.x - origin.x, .h = extent.y - origin.y });
@@ -342,33 +342,32 @@ fn syncWindows(self: *Self, foreground: [4]f32, opacity: f32) !void {
 }
 
 fn paint(self: *Self, key: Cache) !void {
-    const m = key.map;
-    const w: i32 = @intFromFloat(@ceil(m.width));
-    const h: i32 = @intFromFloat(@ceil(m.height));
+    const map = key.map;
+    const w: i32 = @intFromFloat(@ceil(map.width));
+    const h: i32 = @intFromFloat(@ceil(map.height));
     const image = try PanelBuffer.create(w, h, key.scale);
     defer image.base.drop();
-    var r = ui.paint.Renderer.init(image.pixels, image.width, image.height, key.scale);
-    var bg = key.bg;
-    bg[3] = key.bg_opacity;
+    var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, key.scale);
+    var background = key.bg;
+    background[3] = key.bg_opacity;
     var line = key.fg;
     line[3] *= key.grid_alpha;
     var border = key.fg;
     border[3] *= key.border_alpha;
-    r.fillRect(0, 0, @floatFromInt(w), @floatFromInt(h), .{ .color = bg, .radius = key.radius, .border_width = 1, .border_color = border });
+    renderer.fillRect(0, 0, @floatFromInt(w), @floatFromInt(h), .{ .color = background, .radius = key.radius, .border_width = 1, .border_color = border });
     // Keep grid strokes inside the rounded panel's border and corners.
-    r.clip = .{ .x = key.radius, .y = key.radius, .w = @max(0, @as(f32, @floatFromInt(w)) - 2 * key.radius), .h = @max(0, @as(f32, @floatFromInt(h)) - 2 * key.radius) };
-    // The configured grid remains centered even if reachable bounds have grown.
-    const b = key.bounds;
-    const left = b.origin_x - b.width * @as(f64, @floatFromInt(key.columns - 1)) / 2;
-    const top = b.origin_y - b.height * @as(f64, @floatFromInt(key.rows - 1)) / 2;
-    const grid = m.project(.{ .x = left, .y = top, .w = b.width * @as(f64, @floatFromInt(key.columns)), .h = b.height * @as(f64, @floatFromInt(key.rows)) });
-    for (0..key.columns + 1) |i| {
-        const x = grid.x + @as(f64, @floatFromInt(i)) * b.width * m.scale;
-        r.fillRect(@floatCast(x), @floatCast(grid.y), 1 / key.scale, @floatCast(grid.h), .{ .color = line });
+    renderer.clip = .{ .x = key.radius, .y = key.radius, .w = @max(0, @as(f32, @floatFromInt(w)) - 2 * key.radius), .h = @max(0, @as(f32, @floatFromInt(h)) - 2 * key.radius) };
+    // Mark viewport-sized intervals from the outer canvas edge. The last
+    // interval can be a fraction of a viewport.
+    const dx = key.bounds.width * map.scale;
+    const dy = key.bounds.height * map.scale;
+    var x = dx;
+    while (dx > 0 and x < map.width) : (x += dx) {
+        renderer.fillRect(@floatCast(x), 0, 1 / key.scale, @floatCast(map.height), .{ .color = line });
     }
-    for (0..key.rows + 1) |i| {
-        const y = grid.y + @as(f64, @floatFromInt(i)) * b.height * m.scale;
-        r.fillRect(@floatCast(grid.x), @floatCast(y), @floatCast(grid.w), 1 / key.scale, .{ .color = line });
+    var y = dy;
+    while (dy > 0 and y < map.height) : (y += dy) {
+        renderer.fillRect(0, @floatCast(y), @floatCast(map.width), 1 / key.scale, .{ .color = line });
     }
     self.background.?.setBuffer(&image.base);
     self.background.?.setDestSize(w, h);

@@ -4,13 +4,19 @@ const ClientCursor = @import("ui").client_cursor;
 const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
+const io_service_mod = @import("io_service.zig");
+const io_coordinator_mod = @import("io_coordinator.zig");
+const io_endpoint = @import("io_endpoint.zig");
+const io_torrent_bridge = @import("io_torrent_bridge.zig");
+const search_engine_mod = @import("search_engine.zig");
 const key_repeat = @import("ui").key_repeat;
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
 const worker_mod = @import("worker.zig");
 const transfer = @import("transfer.zig");
+const thumbs_mod = @import("thumbs.zig");
 const clipboard_mod = @import("clipboard.zig");
 const theme = @import("../icon_theme.zig");
 const Allocator = std.mem.Allocator;
@@ -31,16 +37,8 @@ pub const Offer = struct {
 // stays usable (movable, closable) on compositors that don't implement
 // zxdg-decoration, e.g. GNOME/Mutter. See plan-file-manager.md section 1.
 pub const CSD_TITLEBAR_H: i32 = 32;
-pub const RESIZE_MARGIN: f64 = 6;
 
 pub const DecorationMode = enum { unknown, client_side, server_side };
-
-pub const OutputInfo = struct {
-    client: *Client,
-    proxy: *wl.Output,
-    name: u32,
-    scale: i32 = 1,
-};
 
 pub const ClipboardSource = struct {
     client: *Client,
@@ -48,6 +46,7 @@ pub const ClipboardSource = struct {
     uris: []const u8,
     gnome: []const u8,
     text: bool = false,
+    staging_lease: ?clipboard_mod.StagingLease = null,
 };
 
 pub const Client = @import("Client.zig");
@@ -190,7 +189,16 @@ pub const Buffer = struct {
 
     fn released(_: *wl.Buffer, _: wl.Buffer.Event, self: *Buffer) void {
         self.busy = false;
-        if (self.counts_frame) self.client.outstanding -= 1;
+        switch (@import("tooltip_retirement.zig").releaseAction(self.counts_frame, self.client.tooltip_pending)) {
+            .frame => self.client.outstanding -= 1,
+            .wake_tooltip => {
+                // A tooltip update was deferred because all bounded retirement
+                // slots were occupied. Retry after this buffer is released.
+                self.client.tooltip_pending = false;
+                self.client.app.invalidate();
+            },
+            .none => {},
+        }
     }
     pub fn destroy(self: *Buffer) void {
         self.wl_buffer.destroy();
@@ -200,8 +208,92 @@ pub const Buffer = struct {
     }
 };
 
-pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]const u8, chooser: ?@import("chooser.zig").Options, torrent_source: ?[]const u8, transfers: bool) !void {
+/// What every window of the process shares when it is created.
+pub const Setup = struct {
+    io: std.Io,
+    environ: std.process.Environ,
+    home_dir: []const u8,
+    force_csd: bool,
+    /// Joins the helper threads of windows that close (`reaper.zig`).
+    reaper: *@import("reaper.zig").Reaper,
+    /// Each folder's remembered view (`folder_views.zig`).
+    folder_views: *@import("folder_views.zig").Store,
+    /// Process-wide search scope, shared by every Files window.
+    search_scope: *@import("search_scope.zig").Store,
+    /// Process-owned recursive-search workers shared by every window.
+    search_engine: *search_engine_mod.Engine,
+    thumbs: *thumbs_mod.Shared,
+};
+
+/// What one window opens with. Only the first window has more than a folder.
+pub const Launch = struct {
+    dir: []const u8,
+    selected_file: ?[]const u8 = null,
+    selected_files: []const []const u8 = &.{},
+    chooser: ?@import("chooser.zig").Options = null,
+    torrent_source: ?[]const u8 = null,
+    /// A download to show as a folder (the shell panel's "Choose files…").
+    torrent_id: ?[]const u8 = null,
+    /// Only the conflict dialog of an endpoint client's job
+    /// (`app_conflict_host.zig`).
+    conflict_host: bool = false,
+};
+
+/// What the poll array has room for: the display plus a block per window.
+pub const max_windows = 16;
+
+/// Every open window, in the order they were opened. The tab strip handlers
+/// look windows up here to move a tab between them.
+pub var open_windows: std.ArrayList(*Client) = .empty;
+
+/// Time a windowless start (`--service`) waits for its first submitter.
+const service_grace_ms = 10_000;
+
+/// `service_only` (`rediwm-files --service`): serve the endpoint for
+/// another RediWM component's jobs without opening a window; nothing
+/// happens if a process already serves this display.
+pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]const u8, selected_files: []const []const u8, chooser: ?@import("chooser.zig").Options, torrent_source: ?[]const u8, service_only: bool) !void {
     platform.process.ignoreBrokenPipes();
+    // This thread runs the event loop for every window (plan §1).
+    @import("io_thread_guard.zig").markCurrent(.ui);
+
+    // One Files per display (S6): a launch while one runs becomes a window of
+    // it. A chooser answers on its own stdout, so it is always a process of
+    // its own, and never the one others hand over to. Claimed first, so a
+    // handed-over launch exits before doing anything else.
+    var instance: ?struct { fd: c_int, paths: io_endpoint.Paths } = null;
+    if (chooser == null) claim: {
+        var paths = io_endpoint.Paths.fromEnviron(a, init.minimal.environ) catch break :claim;
+        const launch: ?@import("io_endpoint_wire.zig").OpenWindow = if (service_only) null else .{
+            .path = target_dir,
+            .select = selected_file,
+            .select_many = if (selected_files.len > 0) selected_files else null,
+            .activation_token = init.minimal.environ.getPosix("XDG_ACTIVATION_TOKEN"),
+            .torrent = torrent_source,
+        };
+        switch (io_endpoint.claim(a, &paths, launch)) {
+            .handed_over => {
+                // Said, so a build under test that finds the installed
+                // Files serving does not leave its tester guessing.
+                if (service_only) std.debug.print("rediwm-files: --service: another Files process already serves this display; its jobs go there\n", .{});
+                paths.deinit(a);
+                return;
+            },
+            .standalone => paths.deinit(a),
+            .instance => |fd| instance = .{ .fd = fd, .paths = paths },
+        }
+    }
+    // A service with nothing to serve on has nothing to do.
+    if (service_only and instance == null) {
+        std.log.warn("rediwm-files: --service: no endpoint to serve on this display", .{});
+        return;
+    }
+    // Until the endpoint takes it over: the socket goes if we fail first.
+    defer if (instance) |*held| {
+        _ = c.close(held.fd);
+        _ = c.unlink(held.paths.socket);
+        held.paths.deinit(a);
+    };
 
     const home_dir = init.minimal.environ.getPosix("HOME") orelse "/";
     // Test-only escape hatch: skip decoration negotiation to exercise the
@@ -211,250 +303,416 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     @import("app_kit").settings.loadTheme(init.gpa, init.io, init.minimal.environ);
     defer @import("app_kit").settings.deinitTheme();
 
+    // The Service and Coordinator outlive every window and the compositor
+    // connection. On the way out the windows go first, then the connection,
+    // then the coordinator drains accepted work headless (threading §10).
+    // Clients receive only their own non-owning Service handle.
+    var service: io_service_mod.Service = .{};
+    try service.init();
+    var coordinator_ready = false;
+    errdefer if (!coordinator_ready) service.deinit();
+
+    var coordinator: io_coordinator_mod.Coordinator = undefined;
+    try coordinator.init(a, init.io, &service);
+    coordinator_ready = true;
+    defer {
+        coordinator.deinit();
+        service.deinit();
+    }
+
+    // The endpoint serves launches and the shell panel's subscriptions. Its
+    // defer runs before the coordinator's drain: no launch is told yes, and
+    // no subscriber holds a table slot, once that starts.
+    const endpoint: ?*io_endpoint.Endpoint = if (instance) |*held| blk: {
+        defer {
+            held.paths.deinit(a);
+            instance = null;
+        }
+        const created = a.create(io_endpoint.Endpoint) catch {
+            _ = c.close(held.fd);
+            _ = c.unlink(held.paths.socket);
+            break :blk null;
+        };
+        created.start(a, held.fd, held.paths.socket, &service) catch |err| {
+            std.log.warn("rediwm-files: cannot serve other launches: {}", .{err});
+            _ = c.unlink(held.paths.socket);
+            a.destroy(created);
+            break :blk null;
+        };
+        break :blk created;
+    } else null;
+    defer if (endpoint) |active| {
+        active.deinit();
+        a.destroy(active);
+    };
+
+    // Closing windows hand their helper threads here. It is finished after the
+    // windows and the compositor connection are gone (threading §10, U16).
+    var reaper: @import("reaper.zig").Reaper = undefined;
+    try reaper.start();
+    defer reaper.deinit();
+
+    // Read once here; its own thread saves it, last after the windows close.
+    const folder_views = @import("folder_views.zig");
+    var views: folder_views.Store = undefined;
+    const views_path = folder_views.statePath(a, init.minimal.environ) catch null;
+    defer if (views_path) |value| a.free(value);
+    try views.start(init.io, views_path);
+    defer views.deinit();
+
+    // Search scope is process-wide; preferences.zig owns its persistence.
+    const search_preferences_path = @import("preferences.zig").Preferences.path(a, init.minimal.environ) catch null;
+    defer if (search_preferences_path) |value| a.free(value);
+    const search_preferences = if (search_preferences_path) |value|
+        @import("preferences.zig").Preferences.load(a, init.io, value)
+    else
+        @import("preferences.zig").Preferences{};
+    const search_scope_mod = @import("search_scope.zig");
+    var search_scope: search_scope_mod.Store = .{
+        .scope = if (search_preferences.search_recursive) .recursive else .current_folder,
+    };
+
+    // One bounded worker pool serves every Files window. Window teardown only
+    // cancels its session; the process joins workers after all windows close.
+    var search_engine = try search_engine_mod.Engine.init(a);
+    defer search_engine.deinit();
+
+    // One connection for every window: the compositor sees one client, which
+    // is what lets a tab move from one of its windows to another.
     const display = try wl.Display.connect(null);
     defer display.disconnect();
 
-    const worker = try worker_mod.Worker.init(a, init.io, init.minimal.environ, target_dir);
-    defer worker.deinit();
-
-    const app = try app_mod.App.init(
-        a,
-        init.io,
-        init.minimal.environ,
-        worker.theme_cfg,
-        worker,
-        target_dir,
-        home_dir,
-    );
-
-    var self = Client{
-        .display = display,
-        .app = app,
-        .locale = @import("ui").compose.localeFromEnviron(init.minimal.environ),
+    var thumbs: thumbs_mod.Shared = .{ .enabled = !@import("thumb_decode.zig").disabled(init.minimal.environ) };
+    const setup: Setup = .{
+        .io = init.io,
+        .environ = init.minimal.environ,
+        .home_dir = home_dir,
+        .force_csd = force_csd,
+        .reaper = &reaper,
+        .folder_views = &views,
+        .search_scope = &search_scope,
+        .search_engine = &search_engine,
+        .thumbs = &thumbs,
     };
-    self.ime = .{ .app = &self.app };
-    defer self.ime.deinit();
-    defer self.compose.deinit();
-    defer self.app.deinit();
-    if (chooser) |options| try self.app.configureChooser(options);
-    if (selected_file) |path| self.app.selectOnLoad(path);
-    self.app.startDevices();
-    self.app.startAudio();
-    if (chooser == null) self.app.startTorrents();
-    if (transfers) self.app.openTransfers();
-    if (torrent_source) |source| self.app.torrentSource(source);
+
+    const windows = &open_windows;
     defer {
-        self.clearDragIcon();
-        self.cancelReceive();
-        if (self.drop_receiving) |*receive| receive.deinit();
-        for (self.sends.items) |*send| send.deinit();
-        self.sends.deinit(a);
-        if (self.frame_callback) |callback| callback.destroy();
-        for (self.buffers.items) |buffer| buffer.destroy();
-        self.buffers.deinit(a);
-        self.retained.deinit(a);
+        for (windows.items) |window| window.destroy();
+        windows.deinit(a);
+        @import("app_folder_size.zig").retireSharedService(&reaper);
+        if (thumbs.service) |shared| @import("reaper.zig").retire(&reaper, shared, thumbs_mod.Service.deinit);
     }
 
-    const registry = try display.getRegistry();
-    defer registry.destroy();
-    registry.setListener(*Client, Client.registryEvent, &self);
+    // Downloads as jobs, for every window and the shell's panel; a chooser
+    // has no part in them. Declared after the endpoint, so its defer retires
+    // the downloads before the endpoint stops serving them.
+    const runtime = init.minimal.environ.getPosix("XDG_RUNTIME_DIR");
+    var torrent_bridge: io_torrent_bridge.Bridge = .{ .service = &service };
+    defer torrent_bridge.deinit();
+    const downloads = chooser == null and @import("app_torrents.zig").enabled;
+    if (downloads) if (runtime) |dir| torrent_bridge.connect(dir);
+    if (!service_only) try windows.append(a, try Client.create(display, setup, .{
+        .dir = target_dir,
+        .selected_file = selected_file,
+        .selected_files = selected_files,
+        .chooser = chooser,
+        .torrent_source = torrent_source,
+    }, &service));
+    // A windowless start stays this long for its first submitter.
+    const grace_until: i64 = if (service_only) @import("app_draw.zig").nowMs() + service_grace_ms else 0;
 
-    if (display.roundtrip() != .SUCCESS) return error.DisplayFailed;
-    if (self.seat) |seat| try self.ime.setup(seat);
-    if (self.compositor == null or self.shm == null or self.wm_base == null) {
-        return error.MissingWaylandGlobals;
-    }
-
-    if (self.data_manager) |manager| {
-        if (self.seat) |seat| {
-            self.data_device = manager.getDataDevice(seat) catch null;
-            if (self.data_device) |device| device.setListener(*Client, Client.dataEvent, &self);
+    // A file chooser is one window and ends with its answer; it is printed
+    // from the window before it goes.
+    var chooser_window: ?*Client = null;
+    outer: while (true) {
+        var index: usize = 0;
+        var ended = false;
+        while (index < windows.items.len) {
+            const window = windows.items[index];
+            if (window.finished()) {
+                if (chooser != null) {
+                    chooser_window = window;
+                    break :outer;
+                }
+                window.destroy();
+                _ = windows.orderedRemove(index);
+                continue;
+            }
+            try window.step();
+            // Stepping can end the window (its last tab closed): do not wait in
+            // the poll for an event that will not come.
+            if (window.finished()) ended = true;
+            index += 1;
         }
-    }
-
-    self.surface = try self.compositor.?.createSurface();
-    defer self.surface.destroy();
-    self.surface.setListener(*Client, Client.surfaceEvent, &self);
-
-    self.cursor_surface = try self.compositor.?.createSurface();
-    defer self.cursor_surface.destroy();
-    defer self.cursor_shape.deinit();
-    if (self.cursor_shape.manager == null) self.cursor_theme = ClientCursor.loadFallback(self.shm.?);
-    defer if (self.cursor_theme) |theme_ptr| theme_ptr.destroy();
-
-    self.xdg_surface = try self.wm_base.?.getXdgSurface(self.surface);
-    defer self.xdg_surface.destroy();
-    self.xdg_surface.setListener(*Client, Client.xdgSurfaceEvent, &self);
-
-    self.xdg_toplevel = try self.xdg_surface.getToplevel();
-    defer self.xdg_toplevel.destroy();
-    self.xdg_toplevel.setListener(*Client, Client.xdgToplevelEvent, &self);
-
-    self.xdg_toplevel.setAppId(if (chooser != null) "rediwm-file-chooser" else "rediwm-files");
-    self.xdg_toplevel.setTitle(self.app.getTitle());
-    // Real min size is set from xdgToplevelEvent once the decoration mode
-    // (and thus titlebar height) is known; this is just a safe pre-configure
-    // default sized for the worst case (self-decorated).
-    self.xdg_toplevel.setMinSize(if (chooser != null) 600 else 360, 214 + self.app.footerHeight() + CSD_TITLEBAR_H);
-    if (chooser) |options| self.attachToParent(options);
-    defer self.detachParent();
-
-    // Prefer server-side decorations; the compositor may still tell us via
-    // decorationEvent to self-decorate (e.g. it has no SSD implementation),
-    // and if zxdg_decoration_manager_v1 isn't advertised at all we already
-    // default to self-decorating (see wantsCsd).
-    if (self.decoration_manager) |mgr| {
-        if (!force_csd) {
-            self.decoration = mgr.getToplevelDecoration(self.xdg_toplevel) catch null;
-            if (self.decoration) |dec| {
-                dec.setListener(*Client, Client.decorationEvent, &self);
-                dec.setMode(.server_side);
+        if (thumbs.service) |shared| damageThumbnails(windows.items, shared.refresh());
+        for (windows.items) |window| if (!window.finished()) try window.render();
+        if (downloads) {
+            // A window that reached the helper means it runs: follow it too.
+            if (!torrent_bridge.connected()) if (runtime) |dir| for (windows.items) |window| {
+                if (window.app.torrents.fd >= 0) {
+                    torrent_bridge.connect(dir);
+                    break;
+                }
+            };
+            torrent_bridge.step(@import("app_draw.zig").nowMs());
+        }
+        if (windows.items.len == 0) {
+            if (chooser != null) break;
+            // An endpoint client's job asks about a conflict: a window that
+            // shows only the dialog (`app_conflict_host.zig`).
+            if (service.conflictHostWanted()) {
+                if (Client.create(display, setup, .{ .dir = home_dir, .conflict_host = true }, &service)) |host| {
+                    // In front of the drop or paste that caused it.
+                    var token_buf: [256]u8 = undefined;
+                    if (service.takeHostActivation(&token_buf)) |token| host.activateWith(token);
+                    windows.append(a, host) catch host.destroy();
+                    continue;
+                } else |err| std.log.warn("rediwm-files: cannot open the conflict dialog: {}", .{err});
+            }
+            // No window, but work in hand: stay, headless, so a launch can
+            // still open a window here and show it (architecture §13). A
+            // download or a seeding torrent is work too, so the shell's
+            // Transfers panel keeps seeing it with every window closed.
+            // A connection that submitted jobs is waiting for their final
+            // records: it closes when done (`Endpoint.holdsSubmitters`).
+            const serving = if (endpoint) |active| active.serving() else false;
+            const submitters = if (endpoint) |active| active.holdsSubmitters() else false;
+            const in_grace = @import("app_draw.zig").nowMs() < grace_until;
+            if (!serving or (service.isWorkIdle() and !torrent_bridge.active() and !submitters and !in_grace)) {
+                // Stop serving first, then open what was accepted before that:
+                // those launchers were told yes and have exited.
+                if (endpoint) |active| active.stop();
+                if (openRequested(endpoint, windows, display, setup, &service, &torrent_bridge) == 0) break;
+                continue;
             }
         }
-    }
-    defer if (self.decoration) |dec| dec.destroy();
+        if (ended) continue;
 
-    // Initial commit to start xdg configuration sequence
-    self.surface.commit();
-
-    while (self.running and !self.app.closed and !self.app.chooser_done) {
-        self.openEditor();
-        try self.handleClipboard();
-        self.app.stepTorrents();
-        self.app.sync();
-        self.app.stepThumbs();
-        self.app.stepWheel(app_mod.nowMs());
-        self.app.stepSelection(app_mod.nowMs());
-        self.app.stepLayout(app_mod.nowMs());
-        self.app.terminalStep(app_mod.nowMs());
-        self.app.terminalFinishClose(app_mod.nowMs());
-        self.ime.sync(self.titlebarHeight());
-        self.app.stepHover(app_mod.nowMs());
-        self.app.stepScrollbar(app_mod.nowMs());
-        self.app.stepScanNotice(app_mod.nowMs());
-        self.app.stepAudio(app_mod.nowMs());
-        self.refreshCursor();
-
-        if (self.app.title_changed) {
-            self.xdg_toplevel.setTitle(self.app.getTitle());
-            self.app.title_changed = false;
+        // New Window: opened here, outside the loop above, so the list is not
+        // changing under it.
+        var opened = false;
+        for (windows.items) |window| {
+            const path = window.app.new_window orelse continue;
+            window.app.new_window = null;
+            defer window.app.allocator.free(path);
+            if (windows.items.len >= max_windows) {
+                window.app.setStatusNotice(@import("i18n").tr("Could not open new window"), true);
+                break;
+            }
+            if (Client.create(display, setup, .{ .dir = path }, &service)) |created| {
+                windows.append(a, created) catch created.destroy();
+                opened = true;
+            } else |err| {
+                std.log.warn("rediwm-files: cannot open a window: {}", .{err});
+                window.app.setStatusNotice(@import("i18n").tr("Could not open new window"), true);
+            }
+            break; // the list may have grown; one a turn is plenty
         }
 
-        try self.render();
+        // Launches handed over by the endpoint.
+        if (openRequested(endpoint, windows, display, setup, &service, &torrent_bridge) > 0) continue;
 
-        while (!display.prepareRead()) {
-            if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
-        }
-
-        if (self.app.chooser_done or self.app.closed) {
-            display.cancelRead();
+        // Tear-off: the tab leaves for a window of its own, where the compositor
+        // is about to place it (it was told at the same moment as this program).
+        for (windows.items) |window| {
+            const id = window.app.tear_tab orelse continue;
+            window.app.tear_tab = null;
+            if (windows.items.len >= max_windows or !window.app.movable() or window.app.tabs.items.len < 2) continue;
+            const at = window.app.findFolderTab(id) orelse continue;
+            const created = Client.create(display, setup, .{ .dir = window.app.tabStart(at) }, &service) catch |err| {
+                std.log.warn("rediwm-files: cannot open a window: {}", .{err});
+                continue;
+            };
+            const tab = window.app.takeTab(id) orelse {
+                created.destroy();
+                continue;
+            };
+            created.app.replaceBlank(tab) catch {
+                created.app.discardTab(tab);
+                created.destroy();
+                continue;
+            };
+            windows.append(a, created) catch created.destroy();
+            opened = true;
             break;
         }
-        const flushed = display.flush();
-        if (flushed != .SUCCESS and flushed != .AGAIN) {
-            display.cancelRead();
-            return error.DisplayFailed;
-        }
+        if (opened) continue;
 
-        var fds: [24]c.struct_pollfd = @splat(.{ .fd = -1, .events = c.POLLIN, .revents = 0 });
-        fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
-        fds[1].fd = self.app.preview_return_fd orelse -1;
-        fds[2].fd = if (self.receiving) |receive| receive.fd else -1;
-        fds[3].fd = self.app.worker.wake_main;
-        fds[4].fd = if (self.app.dirsize_pool) |p| p.done_fd else -1;
-        fds[5].fd = self.app.thumbWakeFd();
-        // Slots 6..13 belong to the clipboard sends (at most eight).
-        fds[14].fd = self.app.devicesWakeFd();
-        fds[15].fd = if (self.drop_receiving) |receive| receive.fd else -1;
-        fds[16].fd = self.app.children.fd;
-        fds[17].fd = self.app.extract_picker_fd orelse -1;
-        fds[18].fd = if (self.app.job_runner) |runner| runner.wake_fd else -1;
-        if (self.app.terminal.session) |session| {
-            fds[19] = .{ .fd = terminal_c.ft_pty(session), .events = @intCast(c.POLLIN | @as(c_int, if (terminal_c.ft_wants_write(session)) c.POLLOUT else 0)), .revents = 0 };
-            fds[20] = .{ .fd = terminal_c.ft_channel(session), .events = @intCast(c.POLLIN | @as(c_int, if (terminal_c.ft_wants_request(session)) c.POLLOUT else 0)), .revents = 0 };
-            fds[21].fd = terminal_c.ft_exit_fd(session);
-        }
-        fds[22].fd = self.app.torrents.fd;
-        fds[23].fd = self.app.audioWakeFd();
-        const send_count = self.sends.items.len;
-        for (self.sends.items, 0..) |send, i| fds[i + 6] = .{ .fd = send.fd, .events = c.POLLOUT, .revents = 0 };
-
-        const result = c.poll(&fds, fds.len, self.pollTimeout());
-        if (result > 0 and (fds[0].revents & c.POLLIN != 0)) {
-            if (display.readEvents() != .SUCCESS) return error.DisplayFailed;
-        } else {
-            display.cancelRead();
-        }
-
-        if ((fds[0].revents & (c.POLLERR | c.POLLHUP)) != 0) return error.DisplayFailed;
-        if (self.app.terminal.session) |session| terminal_c.ft_io(session, fds[19].revents & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0, fds[19].revents & c.POLLOUT != 0, fds[20].revents != 0, fds[21].revents != 0);
-        if (fds[22].revents != 0) {
-            self.app.torrents.drain();
-            self.app.invalidate();
-        }
-        if (fds[3].revents & c.POLLIN != 0) self.app.worker.drainMain();
-        if (fds[4].revents & c.POLLIN != 0) {
-            if (self.app.dirsize_pool) |p| p.drainDone();
-        }
-        if (fds[5].revents & c.POLLIN != 0) self.app.drainThumbs();
-        if (fds[14].revents & c.POLLIN != 0) self.app.drainDevices();
-        if (fds[23].revents & c.POLLIN != 0) self.app.drainAudio();
-        if (fds[16].revents != 0) while (self.app.children.next() != null) {};
-        if (fds[18].revents != 0) if (self.app.job_runner) |runner| runner.drain();
-        if (fds[17].revents != 0) self.app.extractionFolderReady();
-        if (fds[1].revents != 0) self.previewReturned();
-        if (self.receiving != null and (fds[2].revents != 0 or app_mod.nowMs() - self.receiving.?.started > transfer.timeout_ms)) self.receiveClipboard();
-        if (self.drop_receiving != null and (fds[15].revents != 0 or app_mod.nowMs() - self.drop_receiving.?.started > transfer.timeout_ms)) self.receiveDrop();
-        var si = send_count;
-        while (si > 0) {
-            si -= 1;
-            const send = &self.sends.items[si];
-            const expired = app_mod.nowMs() - send.started > transfer.timeout_ms;
-            if (expired or (fds[si + 6].revents != 0 and (send.write() catch true))) {
-                send.deinit();
-                _ = self.sends.orderedRemove(si);
-            }
-        }
-        if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
-        // After dispatch: a release read by this poll ends the repeat first.
-        self.repeatDue();
+        try pollWindows(
+            display,
+            windows,
+            &service,
+            endpoint,
+            if (downloads) torrent_bridge.fd() else -1,
+            thumbs.service,
+            &search_engine,
+            if (windows.items.len == 0) grace_until else 0,
+        );
     }
 
     if (chooser != null) {
+        const window = chooser_window orelse windows.items[0];
         const result: @import("chooser.zig").Result = .{
-            .paths = if (self.app.chooser_accepted) self.app.chooser_paths.items else &.{},
-            .filter_index = self.app.chooser.?.filter_index,
-            .choices = self.app.chooser_choices.items,
+            .paths = if (window.app.chooser_accepted) window.app.chooser_paths.items else &.{},
+            .filter_index = window.app.chooser.?.filter_index,
+            .choices = window.app.chooser_choices.items,
         };
         const bytes = try std.json.Stringify.valueAlloc(a, result, .{});
         defer a.free(bytes);
         try std.Io.File.stdout().writeStreamingAll(init.io, bytes);
     }
-    for (self.offers.items) |o| {
-        o.proxy.destroy();
-        a.destroy(o);
-    }
-    self.offers.deinit(a);
-    for (self.outputs.items) |info| {
-        info.proxy.destroy();
-        a.destroy(info);
-    }
-    self.outputs.deinit(a);
-    self.entered_outputs.deinit(a);
-    if (self.clipboard_source) |clip| {
-        clip.proxy.destroy();
-        a.free(clip.uris);
-        a.free(clip.gnome);
-        a.destroy(clip);
-    }
-    if (self.drag_source) |clip| {
-        clip.proxy.destroy();
-        a.free(clip.uris);
-        a.free(clip.gnome);
-        a.destroy(clip);
-    }
-    if (self.data_device) |device| device.release();
+}
 
-    if (self.xkb_state) |state| c.xkb_state_unref(state);
-    if (self.xkb_context) |context| c.xkb_context_unref(context);
+/// Routes a search completion to its live window. Workers never retain App pointers.
+fn dispatchSearchResult(raw: ?*anyopaque, result: @import("search_worker.zig").Result) void {
+    const windows: *std.ArrayList(*Client) = @ptrCast(@alignCast(raw.?));
+    for (windows.items) |window| {
+        if (window.app.search_session_id != result.lease.id) continue;
+        window.app.acceptRecursiveSearchResult(result);
+        return;
+    }
+    var discarded = result;
+    discarded.deinit();
+}
+
+fn pollWindows(
+    display: *wl.Display,
+    windows: *std.ArrayList(*Client),
+    service: *io_service_mod.Service,
+    endpoint: ?*io_endpoint.Endpoint,
+    torrent_fd: c_int,
+    thumbs: ?*thumbs_mod.Service,
+    search_engine: *search_engine_mod.Engine,
+    /// Wake by then (monotonic ms) even if nothing happens; 0 for none.
+    wake_at_ms: i64,
+) !void {
+    while (!display.prepareRead()) {
+        if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
+    }
+
+    const flushed = display.flush();
+    if (flushed != .SUCCESS and flushed != .AGAIN) {
+        display.cancelRead();
+        return error.DisplayFailed;
+    }
+
+    // The process-wide wakes: service, endpoint, transfer, search and thumbnails.
+    const process_wakes = 5;
+    var fds: [1 + max_windows * Client.poll_slots + process_wakes]c.struct_pollfd = undefined;
+    fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
+    var timeout: c_int = -1;
+    for (windows.items, 0..) |window, i| {
+        window.pollFill(fds[1 + i * Client.poll_slots ..][0..Client.poll_slots]);
+        const wait = window.pollTimeout();
+        if (wait >= 0) timeout = if (timeout < 0) wait else @min(timeout, wait);
+    }
+
+    if (wake_at_ms != 0) {
+        const left: c_int = @intCast(std.math.clamp(wake_at_ms - @import("app_draw.zig").nowMs(), 0, std.math.maxInt(c_int)));
+        timeout = if (timeout < 0) left else @min(timeout, left);
+    }
+
+    const service_slot = 1 + windows.items.len * Client.poll_slots;
+    fds[service_slot] = .{ .fd = service.updateWakeFd(), .events = c.POLLIN, .revents = 0 };
+    // Launches handed over by the endpoint; drained by `openRequested`.
+    const endpoint_fd: c_int = if (endpoint) |active| (if (active.serving()) active.openWakeFd() else -1) else -1;
+    const endpoint_slot = service_slot + 1;
+    fds[endpoint_slot] = .{ .fd = endpoint_fd, .events = c.POLLIN, .revents = 0 };
+    // The transfer helper's snapshots, for the torrent bridge.
+    const transfer_slot = service_slot + 2;
+    fds[transfer_slot] = .{ .fd = torrent_fd, .events = c.POLLIN, .revents = 0 };
+    const search_slot = service_slot + 3;
+    fds[search_slot] = .{ .fd = search_engine.wakeFd(), .events = c.POLLIN, .revents = 0 };
+    const thumbs_slot = service_slot + 4;
+    fds[thumbs_slot] = .{ .fd = if (thumbs) |shared| shared.wakeFd() else -1, .events = c.POLLIN, .revents = 0 };
+    const result = c.poll(&fds, @intCast(service_slot + process_wakes), timeout);
+    if (result > 0 and (fds[0].revents & c.POLLIN != 0)) {
+        if (display.readEvents() != .SUCCESS) return error.DisplayFailed;
+    } else {
+        display.cancelRead();
+    }
+
+    if ((fds[0].revents & (c.POLLERR | c.POLLHUP)) != 0) return error.DisplayFailed;
+    for (windows.items, 0..) |window, i| window.pollDrain(fds[1 + i * Client.poll_slots ..][0..Client.poll_slots]);
+    if (fds[service_slot].revents & c.POLLIN != 0) {
+        _ = service.drainUpdateWake();
+        for (windows.items) |window| window.app.serviceUpdated();
+    }
+    if (fds[search_slot].revents & c.POLLIN != 0) {
+        _ = search_engine.drainWake();
+        _ = search_engine.drainResults(
+            search_engine_mod.max_results_per_drain,
+            @ptrCast(windows),
+            dispatchSearchResult,
+        );
+        for (windows.items) |window| {
+            if (window.app.recursive_search_active and
+                search_engine.sessionIsIdle(window.app.search_session_id))
+            {
+                window.app.finishRecursiveSearch();
+            }
+        }
+    }
+    if (fds[thumbs_slot].revents & c.POLLIN != 0) {
+        if (thumbs) |shared| damageThumbnails(windows.items, shared.drain());
+    }
+    if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
+    // After dispatch: a release read by this poll ends the repeat first.
+    for (windows.items) |window| window.repeatDue();
+}
+
+fn damageThumbnails(windows: []const *Client, changes: []const u64) void {
+    if (changes.len == 0) return;
+    for (windows) |window| window.app.damageThumbs(changes);
+}
+
+/// The open window that submitted `job`, if the job is still live.
+fn jobWindow(windows: []const *Client, job: u64) ?*Client {
+    for (windows) |client| {
+        const handle = client.app.service.handle orelse continue;
+        const model = &client.app.service.jobs;
+        for (model.records[0..model.len]) |record| {
+            if (record.id == job and record.origin_window_id == handle.window_id) return client;
+        }
+    }
+    return null;
+}
+
+/// Opens a window for each launch the endpoint handed over. Returns how many
+/// it opened. A launch beyond `max_windows` is dropped with a notice.
+fn openRequested(endpoint: ?*io_endpoint.Endpoint, windows: *std.ArrayList(*Client), display: *wl.Display, setup: Setup, service: *io_service_mod.Service, bridge: *const io_torrent_bridge.Bridge) usize {
+    const active = endpoint orelse return 0;
+    var opened: usize = 0;
+    while (active.takeOpen()) |taken| {
+        var request = taken;
+        defer request.deinit(a);
+        if (request.job_id) |job| if (jobWindow(windows.items, job)) |owner| {
+            // Its conflict dialog asks there; raising it is enough.
+            if (request.activation_token) |token| owner.activateWith(token);
+            continue;
+        };
+        if (windows.items.len >= max_windows) {
+            if (windows.items.len > 0) windows.items[0].app.setStatusNotice(@import("i18n").tr("Could not open new window"), true);
+            continue;
+        }
+        // A download's job opens its files as a folder.
+        const torrent_id = if (request.job_id) |job| bridge.transferOf(job) else null;
+        const created = Client.create(display, setup, .{
+            .dir = request.dir,
+            .selected_file = request.select,
+            .selected_files = if (request.select_many) |paths| paths else &.{},
+            .torrent_id = torrent_id,
+            .torrent_source = request.torrent,
+        }, service) catch |err| {
+            std.log.warn("rediwm-files: cannot open a window: {}", .{err});
+            continue;
+        };
+        windows.append(a, created) catch {
+            created.destroy();
+            continue;
+        };
+        if (request.activation_token) |token| created.activateWith(token);
+        opened += 1;
+    }
+    return opened;
 }

@@ -23,9 +23,9 @@ pub const Handle = struct {
 
     /// Opens a handle on a running process. The caller closes it.
     pub fn open(process: Pid) Error!Handle {
-        const rc = linux.pidfd_open(process, 0);
-        if (linux.errno(rc) != .SUCCESS) return classify(linux.errno(rc));
-        return .{ .fd = @intCast(rc) };
+        const result = linux.pidfd_open(process, 0);
+        if (linux.errno(result) != .SUCCESS) return classify(linux.errno(result));
+        return .{ .fd = @intCast(result) };
     }
 
     /// The handle of the process at the other end of a connected Unix socket,
@@ -35,8 +35,8 @@ pub const Handle = struct {
         const so_peerpidfd = 77;
         var fd: i32 = -1;
         var len: u32 = @sizeOf(i32);
-        const rc = linux.getsockopt(socket, linux.SOL.SOCKET, so_peerpidfd, @ptrCast(&fd), &len);
-        if (linux.errno(rc) != .SUCCESS or fd < 0) return null;
+        const result = linux.getsockopt(socket, linux.SOL.SOCKET, so_peerpidfd, @ptrCast(&fd), &len);
+        if (linux.errno(result) != .SUCCESS or fd < 0) return null;
         return .{ .fd = fd };
     }
 
@@ -47,8 +47,8 @@ pub const Handle = struct {
     /// Signals the process this handle was opened for, never a pid reused
     /// since. Signal 0 only checks that it is still there.
     pub fn signal(self: Handle, sig: Signal) Error!void {
-        const rc = linux.pidfd_send_signal(self.fd, sig, null, 0);
-        if (linux.errno(rc) != .SUCCESS) return classify(linux.errno(rc));
+        const result = linux.pidfd_send_signal(self.fd, sig, null, 0);
+        if (linux.errno(result) != .SUCCESS) return classify(linux.errno(result));
     }
 
     pub fn alive(self: Handle) bool {
@@ -75,14 +75,14 @@ pub const Handle = struct {
         var buf: [4096]u8 = undefined;
         var len: usize = 0;
         while (len < buf.len) {
-            const rc = linux.read(info_fd, buf[len..].ptr, buf.len - len);
-            switch (linux.errno(rc)) {
+            const result = linux.read(info_fd, buf[len..].ptr, buf.len - len);
+            switch (linux.errno(result)) {
                 .SUCCESS => {},
                 .INTR => continue,
                 else => return error.Unavailable,
             }
-            if (rc == 0) break;
-            len += rc;
+            if (result == 0) break;
+            len += result;
         } else return error.Unavailable;
         var lines = std.mem.splitScalar(u8, buf[0..len], '\n');
         while (lines.next()) |line| {
@@ -99,10 +99,10 @@ pub const Handle = struct {
 pub fn reap(pid: Pid) ?u32 {
     var status: u32 = 0;
     while (true) {
-        const rc = linux.wait4(pid, @ptrCast(&status), linux.W.NOHANG, null);
-        switch (linux.errno(rc)) {
+        const result = linux.wait4(pid, @ptrCast(&status), linux.W.NOHANG, null);
+        switch (linux.errno(result)) {
             .INTR => continue,
-            .SUCCESS => return if (rc == pid) status else null,
+            .SUCCESS => return if (result == pid) status else null,
             else => return null,
         }
     }
@@ -151,9 +151,9 @@ pub const Set = struct {
     pub fn add(self: *Set, allocator: std.mem.Allocator, pid: Pid) !void {
         try self.entries.ensureUnusedCapacity(allocator, 1);
         if (self.fd < 0) {
-            const rc = linux.epoll_create1(linux.EPOLL.CLOEXEC);
-            if (linux.errno(rc) != .SUCCESS) return error.Failed;
-            self.fd = @intCast(rc);
+            const result = linux.epoll_create1(linux.EPOLL.CLOEXEC);
+            if (linux.errno(result) != .SUCCESS) return error.Failed;
+            self.fd = @intCast(result);
         }
         const handle = try Handle.open(pid);
         errdefer handle.close();
@@ -166,8 +166,8 @@ pub const Set = struct {
     pub fn next(self: *Set) ?Exit {
         if (self.fd < 0) return null;
         var events: [1]linux.epoll_event = undefined;
-        const rc = linux.epoll_wait(self.fd, &events, 1, 0);
-        if (linux.errno(rc) != .SUCCESS or rc == 0) return null;
+        const result = linux.epoll_wait(self.fd, &events, 1, 0);
+        if (linux.errno(result) != .SUCCESS or result == 0) return null;
         for (self.entries.items, 0..) |entry, i| {
             if (entry.handle.fd != events[0].data.fd) continue;
             _ = linux.epoll_ctl(self.fd, linux.EPOLL.CTL_DEL, entry.handle.fd, null);

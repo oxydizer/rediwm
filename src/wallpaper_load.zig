@@ -53,14 +53,22 @@ pub const Loader = struct {
     /// Borrowed until deinit joins this worker; never set for the greeter.
     login_appearance_dir: ?[]const u8 = null,
 
-    pub fn start(allocator: Allocator, io: std.Io, candidates: []const []const u8, delay_ns: u64, login_appearance_dir: ?[]const u8) !*Loader {
+    make_thumbnail: bool,
+
+    pub const Options = struct {
+        delay_ns: u64 = 0,
+        login_appearance_dir: ?[]const u8 = null,
+        make_thumbnail: bool = true,
+    };
+
+    pub fn start(allocator: Allocator, io: std.Io, candidates: []const []const u8, options: Options) !*Loader {
         const self = try allocator.create(Loader);
         errdefer allocator.destroy(self);
 
         const paths = try allocator.alloc([]const u8, candidates.len);
         var owned: usize = 0;
         errdefer {
-            for (paths[0..owned]) |p| allocator.free(p);
+            for (paths[0..owned]) |path| allocator.free(path);
             allocator.free(paths);
         }
         for (candidates) |path| {
@@ -75,9 +83,10 @@ pub const Loader = struct {
             .allocator = allocator,
             .io = io,
             .paths = paths,
-            .delay_ns = delay_ns,
+            .delay_ns = options.delay_ns,
             .eventfd = efd,
-            .login_appearance_dir = login_appearance_dir,
+            .login_appearance_dir = options.login_appearance_dir,
+            .make_thumbnail = options.make_thumbnail,
         };
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
@@ -90,10 +99,10 @@ pub const Loader = struct {
     /// Joins the worker: a decode in progress finishes first.
     pub fn deinit(self: *Loader) void {
         self.running.store(false, .seq_cst);
-        if (self.thread) |t| t.join();
+        if (self.thread) |thread| thread.join();
         if (self.result) |result| freeResult(self.allocator, result);
         if (self.eventfd >= 0) _ = c.close(self.eventfd);
-        for (self.paths) |p| self.allocator.free(p);
+        for (self.paths) |path| self.allocator.free(path);
         self.allocator.free(self.paths);
         self.allocator.destroy(self);
     }
@@ -119,7 +128,7 @@ pub const Loader = struct {
         startup.interruptibleSleep(&self.running, self.delay_ns);
         if (!self.running.load(.seq_cst)) return;
 
-        const t0 = stats.nowNs();
+        const started = stats.nowNs();
         var decoded: ?Result = null;
         for (self.paths, 0..) |path, path_index| {
             if (!self.running.load(.seq_cst)) break;
@@ -127,14 +136,14 @@ pub const Loader = struct {
                 log.warn("wallpaper '{s}': {}", .{ path, err });
                 continue;
             };
-            const thumb: ?Thumb = if (wallpapers.thumbnail(self.allocator, image.pixels, image.width, image.height, thumb_width, thumb_height)) |pixels|
+            const thumb: ?Thumb = if (!self.make_thumbnail) null else if (wallpapers.thumbnail(self.allocator, image.pixels, image.width, image.height, thumb_width, thumb_height)) |pixels|
                 .{ .pixels = pixels }
             else |_|
                 null;
             decoded = .{ .image = image, .thumb = thumb, .path_index = path_index };
             break;
         }
-        const decode_ns = stats.nowNs() -% t0;
+        const decode_ns = stats.nowNs() -% started;
 
         if (self.running.load(.seq_cst)) if (self.login_appearance_dir) |dir| {
             if (decoded) |result| @import("session/login_appearance.zig").saveWallpaper(self.allocator, dir, result.image) catch |err| {

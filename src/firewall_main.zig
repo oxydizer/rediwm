@@ -69,9 +69,9 @@ pub fn main(init: std.process.Init) u8 {
     const json = std.json.Stringify.valueAlloc(a, reply, .{}) catch return fail("out of memory");
     var done: usize = 0;
     while (done < json.len) {
-        const n = c.write(1, json.ptr + done, json.len - done);
-        if (n <= 0) return 1;
-        done += @intCast(n);
+        const wrote = c.write(1, json.ptr + done, json.len - done);
+        if (wrote <= 0) return 1;
+        done += @intCast(wrote);
     }
     if (parsed.op != .status and parsed.op != .blocks and parsed.op != .authorize) {
         std.log.info("firewall {s} by uid {s}: {s}", .{ @tagName(parsed.op), callerUid(), if (reply.failure == null) "done" else "failed" });
@@ -92,9 +92,9 @@ fn readRequest(a: std.mem.Allocator) ![]u8 {
         if (got < 0 and std.posix.errno(got) == .INTR) continue;
         if (got < 0) return error.ReadFailed;
         if (got == 0) break;
-        const n: usize = @intCast(got);
-        if (input.items.len + n > fw.model.max_request) return error.TooLarge;
-        try input.appendSlice(a, chunk[0..n]);
+        const count: usize = @intCast(got);
+        if (input.items.len + count > fw.model.max_request) return error.TooLarge;
+        try input.appendSlice(a, chunk[0..count]);
     }
     return input.items;
 }

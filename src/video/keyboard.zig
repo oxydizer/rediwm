@@ -17,10 +17,7 @@ pub const Input = struct {
     osd: *Osd = undefined,
     pointer: ?*wl.Pointer = null,
     cursor: Cursor = .{},
-    cursor_surface: ?*wl.Surface = null,
-    cursor_theme: ?*wl.CursorTheme = null,
     inside: bool = false,
-    serial: u32 = 0,
     cursor_hidden: ?bool = null,
     axis: f64 = 0,
     discrete: i32 = 0,
@@ -31,31 +28,18 @@ pub const Input = struct {
         const hide = self.fullscreen and !self.osd.visible;
         if (self.cursor_hidden == hide) return;
         self.cursor_hidden = hide;
-        if (hide) {
-            ptr.setCursor(self.serial, null, 0, 0);
-        } else if (!self.cursor.set(ptr, self.serial, "default")) {
-            const theme = self.cursor_theme orelse return;
-            const cursor = theme.getCursor("left_ptr") orelse return;
-            if (cursor.image_count == 0) return;
-            const img = cursor.images[0];
-            const buffer = img.getBuffer() catch return;
-            const surface = self.cursor_surface orelse return;
-            ptr.setCursor(self.serial, surface, @intCast(img.hotspot_x), @intCast(img.hotspot_y));
-            surface.attach(buffer, 0, 0);
-            surface.damage(0, 0, @intCast(img.width), @intCast(img.height));
-            surface.commit();
-        }
+        if (hide) self.cursor.hide(ptr) else self.cursor.show(ptr, "default");
     }
 
     fn pointerEvent(_: *wl.Pointer, ev: wl.Pointer.Event, self: *Input) void {
         const bar = self.osd;
         if (bar.surface == null) return;
         switch (ev) {
-            .enter => |e| {
+            .enter => |enter| {
                 self.inside = true;
-                self.serial = e.serial;
+                self.cursor.entered(enter.serial);
                 self.cursor_hidden = null;
-                bar.motion(@floatCast(e.surface_x.toDouble()), @floatCast(e.surface_y.toDouble()));
+                bar.motion(@floatCast(enter.surface_x.toDouble()), @floatCast(enter.surface_y.toDouble()));
                 self.syncCursor();
             },
             .leave => {
@@ -64,13 +48,13 @@ pub const Input = struct {
                 self.discrete = 0;
                 bar.leave();
             },
-            .motion => |m| bar.motion(@floatCast(m.surface_x.toDouble()), @floatCast(m.surface_y.toDouble())),
-            .button => |b| if (b.button == 0x110) bar.button(b.state == .pressed),
-            .axis => |e| if (e.axis == .vertical_scroll) {
-                self.axis += e.value.toDouble();
+            .motion => |motion| bar.motion(@floatCast(motion.surface_x.toDouble()), @floatCast(motion.surface_y.toDouble())),
+            .button => |button| if (button.button == 0x110) bar.button(button.state == .pressed),
+            .axis => |args| if (args.axis == .vertical_scroll) {
+                self.axis += args.value.toDouble();
             },
-            .axis_discrete => |e| if (e.axis == .vertical_scroll) {
-                self.discrete += e.discrete;
+            .axis_discrete => |args| if (args.axis == .vertical_scroll) {
+                self.discrete += args.discrete;
             },
             .frame => {
                 const amount = if (self.discrete != 0) @as(f64, @floatFromInt(self.discrete)) else self.axis / 10;
@@ -84,13 +68,11 @@ pub const Input = struct {
 
     pub fn deinit(self: *Input) void {
         self.cursor.deinit();
-        if (self.cursor_theme) |theme| theme.destroy();
-        if (self.cursor_surface) |surface| surface.destroy();
-        if (self.pointer) |p| p.release();
+        if (self.pointer) |pointer| pointer.release();
         if (self.keyboard) |k| k.release();
-        if (self.state) |s| c.xkb_state_unref(s);
+        if (self.state) |state| c.xkb_state_unref(state);
         if (self.context) |ctx| c.xkb_context_unref(ctx);
-        if (self.seat) |s| s.release();
+        if (self.seat) |seat| seat.release();
     }
     pub fn seatEvent(seat: *wl.Seat, ev: wl.Seat.Event, self: *Input) void {
         switch (ev) {
@@ -118,29 +100,29 @@ pub const Input = struct {
     }
     fn keyEvent(_: *wl.Keyboard, ev: wl.Keyboard.Event, self: *Input) void {
         switch (ev) {
-            .keymap => |km| {
-                defer _ = c.close(km.fd);
-                if (self.state) |s| c.xkb_state_unref(s);
+            .keymap => |keymap| {
+                defer _ = c.close(keymap.fd);
+                if (self.state) |state| c.xkb_state_unref(state);
                 self.state = null;
-                if (km.format != .xkb_v1 or km.size == 0) return;
-                const mem = c.mmap(null, km.size, c.PROT_READ, c.MAP_PRIVATE, km.fd, 0);
+                if (keymap.format != .xkb_v1 or keymap.size == 0) return;
+                const mem = c.mmap(null, keymap.size, c.PROT_READ, c.MAP_PRIVATE, keymap.fd, 0);
                 if (mem == c.MAP_FAILED) return;
-                defer _ = c.munmap(mem, km.size);
+                defer _ = c.munmap(mem, keymap.size);
                 if (self.context == null) self.context = c.xkb_context_new(c.XKB_CONTEXT_NO_FLAGS) orelse return;
-                const map = c.xkb_keymap_new_from_buffer(self.context, @ptrCast(mem), km.size - 1, c.XKB_KEYMAP_FORMAT_TEXT_V1, c.XKB_KEYMAP_COMPILE_NO_FLAGS) orelse return;
+                const map = c.xkb_keymap_new_from_buffer(self.context, @ptrCast(mem), keymap.size - 1, c.XKB_KEYMAP_FORMAT_TEXT_V1, c.XKB_KEYMAP_COMPILE_NO_FLAGS) orelse return;
                 defer c.xkb_keymap_unref(map);
                 self.state = c.xkb_state_new(map);
             },
-            .modifiers => |m| if (self.state) |s| {
-                _ = c.xkb_state_update_mask(s, m.mods_depressed, m.mods_latched, m.mods_locked, 0, 0, m.group);
+            .modifiers => |modifiers| if (self.state) |state| {
+                _ = c.xkb_state_update_mask(state, modifiers.mods_depressed, modifiers.mods_latched, modifiers.mods_locked, 0, 0, modifiers.group);
             },
             .key => |k| {
                 if (k.state != .pressed) return;
-                const s = self.state orelse return;
+                const state = self.state orelse return;
                 const top = self.toplevel orelse return;
-                const delta: i64 = if (c.xkb_state_mod_name_is_active(s, "Shift", c.XKB_STATE_MODS_EFFECTIVE) > 0) 60 else 5;
+                const delta: i64 = if (c.xkb_state_mod_name_is_active(state, "Shift", c.XKB_STATE_MODS_EFFECTIVE) > 0) 60 else 5;
                 const bar = self.osd;
-                const sym = c.xkb_state_key_get_one_sym(s, k.key + 8);
+                const sym = c.xkb_state_key_get_one_sym(state, k.key + 8);
                 if (bar.menu.open) {
                     switch (sym) {
                         c.XKB_KEY_Escape => return bar.closeMenu(),
@@ -150,7 +132,7 @@ pub const Input = struct {
                         else => bar.closeMenu(),
                     }
                 }
-                if (c.xkb_state_mod_name_is_active(s, "Control", c.XKB_STATE_MODS_EFFECTIVE) > 0) {
+                if (c.xkb_state_mod_name_is_active(state, "Control", c.XKB_STATE_MODS_EFFECTIVE) > 0) {
                     if (sym == c.XKB_KEY_o or sym == c.XKB_KEY_O) bar.open = true;
                     return;
                 }

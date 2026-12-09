@@ -30,13 +30,16 @@ pub fn setMaximizedOn(toplevel: *Toplevel, output: *Output) void {
         return;
     }
     toplevel.scroll_cover = false;
-    const usable = output.usableBox();
+    const panorama = @import("../world/panorama.zig");
+    const usable = panorama.maximizeFor(toplevel, output);
     if (usable.width <= 0 or usable.height <= 0) return;
 
-    const footer = if (toplevel.hasServerDecorations()) chrome.frameBorder() else 0;
+    const decorated = toplevel.hasWindowedDecorations();
+    const border = if (decorated) chrome.frameBorder() else 0;
+    const titlebar = if (decorated) (chrome.Metrics{ .density = toplevel.chromeDensity() }).titlebarHeight() else 0;
     const scale = toplevel.zoom();
-    const width = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.width)) / scale))) - 2 * toplevel.borderWidth();
-    const height = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.height)) / scale))) - toplevel.titlebarHeight() - footer;
+    const width = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.width)) / scale))) - 2 * border;
+    const height = @as(i32, @intFromFloat(@floor(@as(f64, @floatFromInt(usable.height)) / scale))) - titlebar - border;
     if (width <= 0 or height <= 0) return;
 
     const point = toplevel.server.world.toWorld(@floatFromInt(usable.x), @floatFromInt(usable.y));
@@ -84,6 +87,7 @@ pub fn setFullscreenOn(toplevel: *Toplevel, output: *Output) void {
     toplevel.scroll_cover = false;
     var box: wlr.Box = undefined;
     toplevel.server.output_layout.getBox(output.wlr_output, &box);
+    box = @import("../world/panorama.zig").fullscreenBox(toplevel, output, box);
     if (box.width <= 0 or box.height <= 0) return;
 
     const scale = toplevel.zoom();
@@ -211,7 +215,7 @@ pub fn setTiledOn(toplevel: *Toplevel, output: *Output, tile: tiling.Tile) void 
     toplevel.clearZoomBoost();
     if (!toplevel.in_world or toplevel.isFullscreen()) return;
     toplevel.finishZoomAnimation();
-    const usable = output.usableBox();
+    const usable = if (@import("../hybrid_zones.zig").forWindow(toplevel)) |zone_view| zone_view.logical else output.usableBox();
     if (usable.width <= 0 or usable.height <= 0) return;
 
     const rect = tiling.tileRect(usable, tile, toplevel.server.config.compositor.windowGap());
@@ -456,7 +460,15 @@ fn leaveFullscreen(toplevel: *Toplevel, restore: bool) void {
         } else releaseScrollingCover(toplevel, saved);
     } else {
         toplevel.scroll_cover = false;
-        if (restore) if (saved) |geometry| toplevel.restoreGeometry(geometry);
+        if (restore) {
+            // Maximize uses the current viewport, which can change while fullscreen.
+            const output = if (toplevel.maximized) toplevel.currentOutput() else null;
+            if (output) |out| {
+                toplevel.setMaximizedOn(out);
+            } else if (saved) |geometry| {
+                toplevel.restoreGeometry(geometry);
+            }
+        }
     }
     toplevel.notifyLayoutChanged();
     toplevel.server.refreshTaskbars();

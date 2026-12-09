@@ -32,6 +32,18 @@ static int pq_level(double nits) {
     const double p = pow(fmin(fmax(nits / 10000, 0), 1), m1);
     return (int)lround(pow((c1 + c2 * p) / (1 + c3 * p), m2) * 255);
 }
+static void neutral_pq_colors(struct rediwm_scene_renderer *r, struct wlr_buffer *buffer) {
+    uint8_t px[4];
+    // SDR white and grey stay neutral, even after removing a tint.
+    pixel_at(r, buffer, 60, 60, px);
+    assert(abs(px[0] - pq_level(203)) <= 1 && px[0] == px[1] && px[1] == px[2] && px[3] == 255);
+    pixel_at(r, buffer, 10, 10, px);
+    assert(abs(px[0] - pq_level(203 * pow(.5, 2.2))) <= 1 && px[0] == px[1] && px[0] == px[2]);
+    // SDR red expressed in BT.2020 before the PQ transfer function.
+    pixel_at(r, buffer, 40, 10, px);
+    assert(abs(px[0] - pq_level(203 * .627404)) <= 1 && abs(px[1] - pq_level(203 * .069097)) <= 1 &&
+        abs(px[2] - pq_level(203 * .016391)) <= 1);
+}
 // HDR10 encodes (phase 3): PQ on BT.2020 with 1.0 at the SDR white level, the
 // adjustment matrix applied first, into 8 and 10 bits.
 static void pq_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator,
@@ -44,16 +56,8 @@ static void pq_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *allo
     solid(pass, (struct wlr_box){30, 0, 20, 20}, 1, 0, 0, 1);
     rediwm_scene_pass_encode(pass, whole, &pq);
     assert(wlr_render_pass_submit(pass));
+    neutral_pq_colors(r, a);
     uint8_t px[4];
-    // SDR white at 203 cd/m², grey at its gamma 2.2 share, all three channels.
-    pixel_at(r, a, 60, 60, px);
-    assert(abs(px[0] - pq_level(203)) <= 1 && px[0] == px[1] && px[1] == px[2] && px[3] == 255);
-    pixel_at(r, a, 10, 10, px);
-    assert(abs(px[0] - pq_level(203 * pow(.5, 2.2))) <= 1 && px[0] == px[2]);
-    // sRGB red inside the BT.2020 container: the BT.709-to-BT.2020 row sums.
-    pixel_at(r, a, 40, 10, px);
-    assert(abs(px[0] - pq_level(203 * .627404)) <= 1 && abs(px[1] - pq_level(203 * .069097)) <= 1 &&
-        abs(px[2] - pq_level(203 * .016391)) <= 1);
     // The matrix comes first: half the red of white, as night light would take.
     pq.adjust[0] = .5f;
     pq.adjust[4] = pq.adjust[8] = 1;
@@ -62,22 +66,30 @@ static void pq_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *allo
     assert(wlr_render_pass_submit(pass));
     pixel_at(r, a, 60, 60, px);
     assert(abs(px[0] - pq_level(101.5)) <= 1 && abs(px[1] - pq_level(203)) <= 1);
+    // Disable the adjustment and re-encode the retained image.
+    pq = (struct rediwm_pass_encode){.pq = true, .sdr_white = 203};
+    pass = linear_pass(r, a, t);
+    rediwm_scene_pass_encode(pass, whole, &pq);
+    assert(wlr_render_pass_submit(pass));
+    neutral_pq_colors(r, a);
     // A white level outside 1 to 10000 cd/m² fails the pass.
     pass = linear_pass(r, a, t);
     rediwm_scene_pass_encode(pass, whole, &(struct rediwm_pass_encode){.pq = true, .sdr_white = 0});
     assert(!wlr_render_pass_submit(pass));
-    // Into a 10-bit buffer, the format an HDR output renders to, where it exists.
-    uint64_t modifier = DRM_FORMAT_MOD_INVALID;
-    struct wlr_drm_format format = {.format = DRM_FORMAT_XRGB2101010, .len = 1, .capacity = 1, .modifiers = &modifier};
-    struct wlr_buffer *deep = wlr_allocator_create_buffer(allocator, WIDTH, HEIGHT, &format);
-    if (deep) {
-        pq = (struct rediwm_pass_encode){.pq = true, .sdr_white = 203};
+    // Test both channel orders offered to HDR outputs.
+    const uint32_t formats[] = {DRM_FORMAT_XRGB2101010, DRM_FORMAT_XBGR2101010};
+    for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
+        struct wlr_buffer *deep = rediwm_scene_allocate_buffer(r, allocator, formats[i], WIDTH, HEIGHT);
+        if (!deep) {
+            printf("SKIP: PQ output format %#x unavailable\n", formats[i]);
+            continue;
+        }
         pass = linear_pass(r, deep, t);
         rediwm_scene_pass_encode(pass, whole, &pq);
         assert(wlr_render_pass_submit(pass));
-        pixel_at(r, deep, 60, 60, px);
-        assert(abs(px[0] - pq_level(203)) <= 1 && px[0] == px[1] && px[1] == px[2]);
+        neutral_pq_colors(r, deep);
         wlr_buffer_drop(deep);
+        printf("PASS: neutral PQ output in format %#x\n", formats[i]);
     }
     // PQ submitted by a client is absolute. Changing desktop white must leave
     // these 1000-nit samples unchanged after composition and PQ encoding.
@@ -95,6 +107,30 @@ static void pq_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *allo
         pixel_at(r, a, 10, 10, px);
         assert(abs(px[0] - pq_level(1000)) <= 1 && px[0] == px[1] && px[0] == px[2]);
     }
+    // An 8-bit RGB texture carrying a PQ midtone, rendered to SDR.
+    const uint32_t gray = 0xff949494;
+    struct wlr_texture *mid = wlr_texture_from_pixels(r->renderer, DRM_FORMAT_XRGB8888, 4, 1, 1, &gray);
+    assert(mid);
+    const struct wlr_render_texture_options texture = {
+        .texture = mid, .dst_box = {0, 0, WIDTH, HEIGHT}, .filter_mode = WLR_SCALE_FILTER_NEAREST,
+        .blend_mode = WLR_RENDER_BLEND_MODE_NONE};
+    pass = rediwm_scene_pass_begin(r, a, NULL);
+    assert(pass);
+    rediwm_scene_pass_set_source(pass, &node);
+    wlr_render_pass_add_texture(pass, &texture);
+    assert(wlr_render_pass_submit(pass));
+    pixel_at(r, a, 10, 10, px);
+    if (abs(px[0] - 240) > 1) fprintf(stderr, "PQ code 148 to SDR: got %d, expected 240\n", px[0]);
+    assert(abs(px[0] - 240) <= 1 && px[0] == px[1] && px[1] == px[2]);
+    pass = linear_pass(r, a, t);
+    rediwm_scene_pass_set_destination(pass, &pq);
+    rediwm_scene_pass_set_source(pass, &node);
+    wlr_render_pass_add_texture(pass, &texture);
+    rediwm_scene_pass_encode(pass, whole, &pq);
+    assert(wlr_render_pass_submit(pass));
+    pixel_at(r, a, 10, 10, px);
+    assert(abs(px[0] - 148) <= 1 && px[0] == px[1] && px[1] == px[2]);
+    wlr_texture_destroy(mid);
     // Half-transparent electrically premultiplied PQ over black yields half
     // the light, before encoding or the SDR capture's shoulder.
     pq.sdr_white = 203;
@@ -122,9 +158,28 @@ static void pq_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *allo
     assert(wlr_render_pass_submit(pass));
     pixel_at(r, a, 10, 10, px);
     assert(abs(px[0] - 250) <= 1 && px[0] == px[1] && px[0] == px[2]);
+    // Sample the whole PQ range, from black and visible near-black levels
+    // through the SDR and HDR ranges to 10000 nits.
+    node.primaries = WLR_COLOR_NAMED_PRIMARIES_BT2020;
+    pass = linear_pass(r, a, t);
+    rediwm_scene_pass_set_destination(pass, &pq);
+    rediwm_scene_pass_set_source(pass, &node);
+    for (int x = 0; x < WIDTH; x++) {
+        double nits = x ? .02 * pow(500000., (double)(x - 1) / (WIDTH - 2)) : 0;
+        float level = nits / pq.sdr_white;
+        solid(pass, (struct wlr_box){x, 0, 1, HEIGHT}, level, level, level, 1);
+    }
+    rediwm_scene_pass_encode(pass, whole, &pq);
+    assert(wlr_render_pass_submit(pass));
+    uint8_t pixels[WIDTH * HEIGHT * 4];
+    read_pixels(r, a, pixels);
+    for (int x = 0; x < WIDTH; x++) {
+        double nits = x ? .02 * pow(500000., (double)(x - 1) / (WIDTH - 2)) : 0;
+        const uint8_t *rgb = &pixels[x * 4];
+        assert(abs(rgb[0] - pq_level(nits)) <= 1 && rgb[0] == rgb[1] && rgb[1] == rgb[2]);
+    }
     wlr_buffer_drop(a);
-    printf("PASS: PQ encodes: white level, BT.2020 container, adjustment first, %s\n",
-        deep ? "8 and 10 bits" : "8 bits (no 10-bit buffers here)");
+    printf("PASS: PQ encodes: white level, BT.2020 container, tint and neutral reset\n");
 }
 
 static void linear_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator) {
@@ -144,9 +199,11 @@ static void linear_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *
     pixman_region32_init_rect(&whole, 0, 0, WIDTH, HEIGHT);
 
     // Opaque content, plain and shaped, comes back as the plain pass draws it.
-    // A saturated colour can lose up to three levels in a channel near zero: the
-    // BT.2020-to-sRGB conversion reaches it by cancellation, FP16 leaves a few
-    // 1e-5 of residue, and gamma 2.2 is steep near black.
+    // A saturated colour can lose a few levels in a channel near zero: the
+    // BT.2020-to-sRGB conversion reaches it by cancellation, FP16 leaves a
+    // residue in proportion to the other channels, and gamma 2.2 is steep near
+    // black. The driver's rounding decides how many: with this texture, 2 on
+    // Intel Iris Xe and 4 on a Radeon RX 6700 XT.
     struct wlr_texture *opaque = texture_create(r->renderer, true);
     const struct rediwm_pass_shape shape = {.box = {0, 0, WIDTH, HEIGHT}};
     for (int shaped = 0; shaped < 2; shaped++) {
@@ -165,8 +222,8 @@ static void linear_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *
         rediwm_scene_pass_encode(pass, &whole, NULL);
         assert(wlr_render_pass_submit(pass));
         const int worst = compare(r, a, b);
-        if (worst > 3) fprintf(stderr, "linear opaque round trip (shaped %d): worst %d\n", shaped, worst);
-        assert(worst <= 3);
+        if (worst > 4) fprintf(stderr, "linear opaque round trip (shaped %d): worst %d\n", shaped, worst);
+        assert(worst <= 4);
     }
     wlr_texture_destroy(opaque);
 
@@ -249,7 +306,7 @@ static void linear_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *
         &(struct rediwm_pass_backdrop){.backdrop = lin_blur, .saturation = 1, .opacity = 1});
     rediwm_scene_pass_encode(pass, &whole, NULL);
     assert(wlr_render_pass_submit(pass));
-    assert(lin_blur && lin_blur->linear);
+    assert(lin_blur && lin_blur->image.linear);
     // Left of the effect's centre the blur is the white half, right of it the blue.
     pixel_at(r, a, 24, 35, px);
     assert(px[0] > 200 && px[1] > 200 && px[2] > 200);
@@ -264,7 +321,7 @@ static void linear_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *
     solid(pass, (struct wlr_box){0, 0, WIDTH, HEIGHT}, 1, 1, 1, 1);
     rediwm_scene_pass_end_backdrop(pass, &plain_blur, 8);
     assert(wlr_render_pass_submit(pass));
-    assert(plain_blur && !plain_blur->linear);
+    assert(plain_blur && !plain_blur->image.linear);
     pass = linear_pass(r, a, t);
     rediwm_scene_pass_add_backdrop(pass, &(struct rediwm_pass_shape){.box = box}, box,
         &(struct rediwm_pass_backdrop){.backdrop = plain_blur, .saturation = 1, .opacity = 1});

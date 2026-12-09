@@ -15,8 +15,9 @@ the compositor doesn't decorate windows).
 |---|---|
 | `window.run(App, &app, init, options)` | One xdg-toplevel window: fractional scale, decorations, cursors, keyboard with dead keys and key repeat, live theme reloads, an idle-silent render loop |
 | `window_buffer` | Reusable, release-tracked ARGB shm buffers for app surfaces |
+| `Outputs` | For an app with its own window code: the outputs it is on, and the scale and density to draw at |
 | `settings`, `settings_watch` | The user's theme, icon pack and app settings, as Files and Calculator read them |
-| `ui` | Widgets, layout, input dispatch, Cairo drawing with theme tokens, text, icons |
+| `ui` | Widgets, layout, input dispatch, Cairo drawing with theme tokens, text, icons, pointer cursors and resize edges |
 | `i18n`, `c` (libc, cairo, xkbcommon, …), `wayland`, `memory` | The modules those depend on |
 
 The host drives an `App` you own. The fields and methods it needs are
@@ -31,6 +32,24 @@ and only that much is damaged). Without `frameDamage` every frame repaints
 and damages the whole window. An `animating: bool` field, set while an
 animation needs another frame, steps it on the compositor's frame callbacks
 instead of a timer. The title is resent whenever `getTitle` changes.
+
+`render` draws into a reused buffer that still holds an earlier frame. Paint
+every pixel, and replace a translucent background (`CAIRO_OPERATOR_SOURCE`)
+instead of blending over it, or it turns opaque and old content shows through.
+
+For apps that do more: `onLoop` runs on every loop iteration before drawing
+(take what workers finished, step clock-driven animations); `pointerLeave`,
+`handleAxisSource` and `handleAxisStop` serve hover state and touchpad
+gestures; `repaintPending`, with `frameDamage`, paces small repaints to the
+display instead of the pointer; `returnFocusAppId` and `returnFocusToken` hand
+focus to another app on closing. `Options.server_decorations = false` always
+draws the kit's own titlebar, for testing it.
+Input methods (Fcitx5, IBus) work through text-input-v3 when the App says
+where composition goes (`composition`, returning a `window.Composition`
+with a target and the caret, or null) and takes what they produce
+(`commitComposition` for committed text, `setPreedit` for the text shown
+at the caret until then). The host enables, disables and resets the input
+for focus and target changes; it advertises no surrounding text.
 RediTerm (`src/rediterm/app.zig`) uses all of them.
 
 ## Setting up the package

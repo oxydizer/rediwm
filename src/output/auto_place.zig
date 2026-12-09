@@ -130,8 +130,8 @@ pub fn provisionalPosition(server: *Server) [2]i32 {
 }
 
 fn layoutPosition(server: *Server, out: *wlr.Output) ?[2]i32 {
-    var it = server.output_layout.outputs.iterator(.forward);
-    while (it.next()) |entry| {
+    var iterator = server.output_layout.outputs.iterator(.forward);
+    while (iterator.next()) |entry| {
         if (entry.output == out) return .{ entry.x, entry.y };
     }
     return null;
@@ -258,13 +258,13 @@ fn shift(server: *Server, toplevel: *Toplevel, dx: i32, dy: i32) void {
     const waiting = toplevel.hasOutputDisconnect();
     inline for (.{ "fullscreen_target", "maximize_target", "tile_target", "auto_target" }) |field| {
         if (@field(toplevel, field)) |*target| {
-            const p = shifted(server, target.x, target.y, dx, dy);
-            target.x = p[0];
-            target.y = p[1];
+            const moved = shifted(server, target.x, target.y, dx, dy);
+            target.x = moved[0];
+            target.y = moved[1];
         }
     }
-    const p = shifted(server, toplevel.x, toplevel.y, dx, dy);
-    toplevel.setPosition(p[0], p[1]);
+    const moved = shifted(server, toplevel.x, toplevel.y, dx, dy);
+    toplevel.setPosition(moved[0], moved[1]);
     if (waiting) toplevel.markOutputDisconnectPosition();
 }
 

@@ -151,7 +151,9 @@ def run(scale: int = 1):
         generate_fixture_pdf(doc_path)
 
         config = tmp / "config.toml"
-        config.write_text('[compositor]\nxwayland = false\n')
+        config.write_text('[compositor]\nxwayland = false\n[theme]\nscrollbar_width = 8\n'
+                          'scrollbar_thumb = "#2CE891"\nscrollbar_thumb_active = "#2CE891"\n')
+        gutter = 14  # The shared 8px scrollbar plus its margins.
 
         env = dict(
             os.environ,
@@ -217,6 +219,21 @@ def run(scale: int = 1):
                         f"viewer did not reach {prefix}",
                     )
 
+                def thumb_span():
+                    path = tmp / "scrollbar.png"
+                    path.unlink(missing_ok=True)
+                    ipc.screenshot(path=str(path))
+                    box = ipc.get_window_debug(win["id"])["client_box"]
+                    x = round((box["x"] + box["width"] - gutter / 2) * scale)
+                    top = round((box["y"] + 44) * scale)
+                    bottom = round((box["y"] + box["height"]) * scale)
+                    with Image.open(path) as shot:
+                        column = shot.convert("RGB").crop((x, top, x + 1, bottom))
+                        pixels = column.load()
+                        rows = [y for y, (r, g, b) in enumerate((pixels[0, row] for row in range(column.height)), top)
+                                if r < 100 and g > 180 and 80 < b < 210]
+                    return (rows[0] / scale, rows[-1] / scale) if rows else None
+
                 pdf_proc = start("rediwm-pdf", str(doc_path), WAYLAND_DISPLAY=display)
                 win = wait_for(lambda: viewer(), "PDF viewer did not map")
                 ipc.focus_window(win["id"])
@@ -263,12 +280,30 @@ def run(scale: int = 1):
                     assert any(r > 200 and b > 200 and g < 60 for n, (r, g, b) in canvas_colors), \
                         "Page 1 bottom edge is clipped on open"
 
+                # Page through the track, then drag the thumb back to the top.
+                ipc.wait_for("window_geometry_settled", window_id=win["id"])
+                box = ipc.get_window_debug(win["id"])["client_box"]
+                thumb = wait_for(thumb_span, "vertical scrollbar thumb did not paint")
+                track_x = round(box["x"] + box["width"] - gutter / 2)
+                ipc.click_at(track_x, round(box["y"] + box["height"] - 20))
+                expect_title("(2/2)")
+                moved_thumb = wait_for(lambda: (span := thumb_span()) and span[0] > thumb[0] + 20 and span,
+                                       "track click did not move the thumb")
+                ipc.move_cursor(track_x, round(sum(moved_thumb) / 2))
+                ipc.action("pointer_button", {"button": 272, "pressed": True})
+                ipc.move_cursor(track_x, round(box["y"] + 50))
+                ipc.action("pointer_button", {"button": 272, "pressed": False})
+                expect_title("(1/2)")
+                wait_for(lambda: (span := thumb_span()) and abs(span[0] - thumb[0]) < 4,
+                         "dragging the thumb did not return to the start")
+
                 # A horizontal drag selects characters, not the entire page.
                 # Test forward/reverse, rotation, and Escape clearing copy state.
                 box = ipc.get_window_debug(win["id"])["client_box"]
-                page_scale = min(4 / 3, (box["width"] - 180 - 48) / 300,
+                reading_width = box["width"] - 180 - gutter
+                page_scale = min(4 / 3, (reading_width - 48) / 300,
                                  (box["height"] - 44 - 48) / 400)
-                page_x = box["x"] + 180 + (box["width"] - 180 - 300 * page_scale) / 2
+                page_x = box["x"] + 180 + (reading_width - 300 * page_scale) / 2
                 page_y = box["y"] + 44 + 16
                 measure = cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1))
                 measure.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
@@ -283,9 +318,9 @@ def run(scale: int = 1):
                     first = 30 + measure.text_extents(prefix)[4]
                     last = first + measure.text_extents(word)[4]
                     if rotated:
-                        fitted = min(4 / 3, (box["width"] - 180 - 48) / 400,
+                        fitted = min(4 / 3, (reading_width - 48) / 400,
                                      (box["height"] - 44 - 48) / 300)
-                        left = box["x"] + 180 + (box["width"] - 180 - 400 * fitted) / 2
+                        left = box["x"] + 180 + (reading_width - 400 * fitted) / 2
                         points = [(left + (400 - 154) * fitted, page_y + first * fitted),
                                   (left + (400 - 154) * fitted, page_y + last * fitted)]
                     else:
@@ -426,6 +461,9 @@ def run(scale: int = 1):
                     return red > 0 and 0.8 < blue / red < 1.25
 
                 wait_for(halves, "fit width does not show the page's own halves")
+                wait_for(thumb_span, "tall page has no scrollbar in fit-width mode")
+                key(10)  # 9: fit page
+                wait_for(lambda: thumb_span() is None, "scrollbar stayed visible after the page fit")
                 key(17, ctrl=True)
                 wait_for(lambda: not viewer(), "tall PDF viewer did not close")
                 assert tall_proc.wait(timeout=5) == 0

@@ -12,6 +12,31 @@ from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from ui_driver import UIDriver
 
 
+def check_rendering(ipc, theme_path, before_files, capture_files, open_settings, close_settings, appearance):
+    def pick_rendering(index, name):
+        widget = UIDriver(ipc).scroll_into_view("font_rendering")
+        b = widget["global_box"]
+        ipc.click_at(round(b["x"] + b["width"] * (index + .5) / 3),
+                     round(b["y"] + b["height"] / 2))
+        ipc.wait_for_panel_settled("control_center")
+        current = UIDriver(ipc).find("font_rendering", panel="control_center")
+        assert current["selected_index"] == index, current
+        assert tomllib.loads(theme_path.read_text())["theme"].get("font_rendering", "balanced") == name
+
+    assert UIDriver(ipc).find("font_rendering", panel="control_center")["selected_index"] == 1
+    pick_rendering(0, "crisp")
+    pick_rendering(2, "smooth")
+    close_settings()
+    time.sleep(1.3)
+    smooth_files, _ = capture_files("files-smooth")
+    assert ImageChops.difference(before_files, smooth_files).getbbox(), "running Files missed Smooth"
+    open_settings()
+    time.sleep(.3)
+    appearance()
+    assert UIDriver(ipc).find("font_rendering", panel="control_center")["selected_index"] == 2
+    pick_rendering(1, "balanced")
+
+
 def run(external_theme):
     with tempfile.TemporaryDirectory(prefix="rediwm-fonts-") as directory:
         tmp = Path(directory)
@@ -119,6 +144,7 @@ def run(external_theme):
                 def text_heights():
                     return tuple(next(w for w in widgets() if w.get("label") == label)["box"]["height"]
                                  for label in size_labels)
+                check_rendering(ipc, theme_path, before_files, capture_files, open_settings, close_settings, appearance)
                 original_theme = theme_path.read_text()
                 original_heights = text_heights()
                 theme_path.write_text(original_theme + '\napp_text_size = 19\nsettings_description_size = 18\nsettings_title_size = 24\n')

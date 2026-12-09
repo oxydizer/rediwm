@@ -81,7 +81,11 @@ test "lifecycle chrome buffer finalizes consumers after the last lock" {
 }
 
 test "lifecycle taskbar buffer finalizes consumers after the last lock" {
-    const bar = try @import("taskbar/types.zig").BarBuffer.create(16, 8, 1);
+    // First padded window chip on a 2560×1600 output at 1.55×. Its
+    // destination is a pixel wider and taller than its scaled size alone.
+    const bar = try @import("taskbar/types.zig").BarBuffer.create(.{ .x = 46, .y = 988, .width = 224, .height = 44 }, 1.55);
+    try std.testing.expectEqual(348, bar.base.width);
+    try std.testing.expectEqual(69, bar.base.height);
     try bufferFinalization(&bar.base);
 }
 

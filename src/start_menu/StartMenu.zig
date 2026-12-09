@@ -46,18 +46,46 @@ const StartMenu = @This();
 
 pub const Mode = enum { start, launcher };
 mode: Mode = .start,
-card_indices: [5]usize = undefined,
-card_count: usize = 0,
-card_icons: [5]?u64 = @splat(null),
+/// The start menu's chosen list (`menu_start.zig`); a query shows results over it.
+view: menu_start.View = .home,
+/// Result indices of the tiles shown, pinned first (tree arena).
+tile_indices: []usize = &.{},
+pinned_count: usize = 0,
+/// The result whose tile or row shows its hover buttons.
+hover_item: ?usize = null,
+/// A running app opened to its windows (`menu_windows.zig`), and the window
+/// ids and actions its rows stand for (tree arena).
+drill: ?menu_windows.Drill = null,
+drill_windows: []u64 = &.{},
+drill_actions: []menu_view_windows.ActionRow = &.{},
+/// Windows changed since the tree was built (`menu_windows.windowsChanged`).
+windows_dirty: bool = false,
+windows_signature: u64 = 0,
+/// The keyboard-selected tile, pinned then recent.
 card_selection: ?usize = null,
+/// What each list row stands for and the result index of its icon
+/// (`menu_list.zig`; tree arena).
+list: []menu_list.Entry = &.{},
+list_icons: []?usize = &.{},
 server: *Server,
 wlr_output: *wlr.Output,
 buffer_node: *sn.Buffer,
 glass_effect: ?*glass.Effect = null,
+/// The chevron joining Start to the start button when it is not projected
+/// (`menu_present.syncChevron`); created on first use.
+chevron: ?*sn.Buffer = null,
+chevron_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
 node_data: scene_data.SceneData = undefined,
 
 state: State = .opening,
 slide: Anim = .{},
+/// Start mode grows out of the start button (`effects/laser_scene.zig`).
+projector: @import("../effects/laser_scene.zig").Projector = .{},
+/// Where the pointer is over the menu, in its tree's coordinates; null once
+/// it leaves. Widget projection looks up its control from here each frame.
+pointer_at: ?[2]f32 = null,
+/// The background material behind the menu's controls (`effects/popup_material.zig`).
+material: @import("../effects/material_scene.zig").Material = .{},
 dirty: bool = true,
 /// A wheel glide is in flight somewhere in `root` (`stepGlides`).
 scroll_gliding: bool = false,
@@ -123,6 +151,7 @@ pub fn createMode(server: *Server, wlr_output: *wlr.Output, mode: Mode) !*StartM
         .tree_arena = std.heap.ArenaAllocator.init(gpa),
     };
     menu.node_data = .{ .role = .{ .start_menu = menu } };
+    menu.windows_signature = menu_windows.signature(server);
     scene_data.SceneData.attach(&menu.node_data, &buffer_node.node);
 
     const snap = server.start_menu_catalog.retainSnapshot();
@@ -130,12 +159,32 @@ pub fn createMode(server: *Server, wlr_output: *wlr.Output, mode: Mode) !*StartM
     server.launcher_history.load(server);
     menu.model.history = &server.launcher_history;
     try menu.model.bindSnapshot(snap, false);
+    // Nothing pinned or launched yet: start on the full list.
+    if (server.launcher_history.isEmpty()) {
+        menu.view = .all;
+        menu_start.syncCategory(menu);
+    }
 
     menu.buildTree();
     menu.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
+    menu.syncProjector(anim.nowMs());
     menu.relayout();
 
     return menu;
+}
+
+/// Project out of the start button in start mode; the centred launcher has
+/// no trigger and keeps its slide.
+fn syncProjector(menu: *StartMenu, now_ms: i64) void {
+    const output = @import("../Output.zig").fromWlr(menu.wlr_output) orelse return menu.projector.release();
+    const bar = output.taskbar orelse return menu.projector.release();
+    if (menu.mode != .start) return menu.projector.release();
+    if (menu.projector.on()) {
+        menu.projector.retrigger(bar.startButtonBox());
+        if (menu.state == .closing) menu.projector.close(now_ms) else menu.projector.reopen(now_ms);
+    } else if (menu.state != .closing) {
+        _ = menu.projector.begin(output, .start, bar.startButtonBox(), now_ms);
+    }
 }
 
 pub fn destroy(menu: *StartMenu) void {
@@ -151,6 +200,9 @@ pub fn destroy(menu: *StartMenu) void {
     menu.model.deinit();
     menu.tree_arena.deinit();
     menu.background.deinit(gpa);
+    menu.projector.release();
+    menu.material.release();
+    if (menu.chevron) |chevron| chevron.node.destroy();
     menu.buffer_node.node.destroy();
     PanelBuffer.drainPool();
     gpa.destroy(menu);
@@ -171,6 +223,7 @@ pub fn beginClose(menu: *StartMenu) void {
     if (menu.state == .closing) return;
     menu.state = .closing;
     menu.slide.retargetTo(anim.nowMs(), 0, anim.curveFor(.panel_slide));
+    menu.syncProjector(anim.nowMs());
     menu.wlr_output.scheduleFrame();
 }
 
@@ -183,12 +236,21 @@ pub fn beginClose(menu: *StartMenu) void {
 pub fn reopen(menu: *StartMenu) void {
     menu.state = .opening;
     menu.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
+    menu.syncProjector(anim.nowMs());
     menu.wlr_output.scheduleFrame();
 }
 
 pub fn finishedClosing(menu: *StartMenu, now_ms: i64) bool {
-    return menu.state == .closing and menu.slide.settled(now_ms);
+    return menu.state == .closing and menu.slide.settled(now_ms) and menu.projector.settled(now_ms);
 }
+
+const menu_start = @import("menu_start.zig");
+const menu_list = @import("menu_list.zig");
+const menu_windows = @import("menu_windows.zig");
+const menu_view_windows = @import("menu_view_windows.zig");
+pub const windowsChanged = menu_windows.windowsChanged;
+pub const syncHoverItem = menu_start.syncHoverItem;
+pub const clearHoverItem = menu_start.clearHoverItem;
 
 const menu_anim = @import("menu_anim.zig");
 pub const tick = menu_anim.tick;
@@ -209,12 +271,12 @@ pub const buildTree = menu_tree.buildTree;
 // ---- Tree building ----
 
 const menu_cards = @import("menu_cards.zig");
-pub const pinButton = menu_cards.pinButton;
-pub const buildCards = menu_cards.buildCards;
+pub const onPinClick = menu_cards.onPinClick;
 pub const onCardClick = menu_cards.onCardClick;
 
 const menu_present = @import("menu_present.zig");
 pub const wantedSize = menu_present.wantedSize;
+pub const layoutWidth = menu_present.layoutWidth;
 pub const relayout = menu_present.relayout;
 pub const iconsReady = menu_present.iconsReady;
 pub const loadVisibleIcons = menu_present.loadVisibleIcons;
@@ -227,6 +289,7 @@ pub const applyPresentation = menu_present.applyPresentation;
 const menu_keys = @import("menu_keys.zig");
 pub const activateSelected = menu_keys.activateSelected;
 pub const activateResult = menu_keys.activateResult;
+pub const launchResult = menu_keys.launchResult;
 pub const handleKey = menu_keys.handleKey;
 pub const keyRepeats = menu_keys.keyRepeats;
 pub const editKey = menu_keys.editKey;
@@ -240,8 +303,6 @@ pub const onQueryChanged = menu_keys.onQueryChanged;
 
 const menu_pointer = @import("menu_pointer.zig");
 pub const onRowClick = menu_pointer.onRowClick;
-pub const onCategoryAll = menu_pointer.onCategoryAll;
-pub const onCategoryApps = menu_pointer.onCategoryApps;
 pub const onSettingsButtonClick = menu_pointer.onSettingsButtonClick;
 pub const onPowerButtonClick = menu_pointer.onPowerButtonClick;
 pub const pointerMotion = menu_pointer.pointerMotion;

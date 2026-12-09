@@ -8,7 +8,7 @@ const Widget = layout.Widget;
 
 const button_width: f32 = 28;
 
-fn changeBy(widget: *Widget, delta: f32) void {
+pub fn changeBy(widget: *Widget, delta: f32) void {
     switch (widget.kind) {
         .stepper => |*data| {
             const value = std.math.clamp(data.value + delta, data.min, data.max);
@@ -25,7 +25,7 @@ fn changeBy(widget: *Widget, delta: f32) void {
 /// plus zone; a click on the middle label is a no-op.
 pub fn clickAt(widget: *Widget, pointer_x: f32) void {
     const data = switch (widget.kind) {
-        .stepper => |d| d,
+        .stepper => |data| data,
         else => return,
     };
     const rel = pointer_x - widget.computed_x;

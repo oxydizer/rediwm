@@ -1,14 +1,17 @@
 //! Files in chooser mode: the portal file dialog's footer, filters and results.
 
 const std = @import("std");
+const io_thread_guard = @import("io_thread_guard.zig");
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const header = @import("header.zig");
 const shell_ui = @import("ui").cairo;
 const ui_button = @import("ui").widgets.button;
 const ui_theme = @import("ui").theme;
+const app_requests = @import("app_requests.zig");
+const io_requests = @import("io_requests.zig");
 const chooser_mod = @import("chooser.zig");
 const Focus = @import("app_model.zig").Focus;
 const setSource = @import("app_draw.zig").setSource;
@@ -90,8 +93,8 @@ pub fn chooserClick(self: *App, x: f64, y: f64, button: u32) bool {
     } else if (self.chooserRect(3).contains(x, y)) {
         self.focus = .chooser_filter;
         if (self.chooser.?.filters.len > 0) {
-            const r = self.chooserRect(3);
-            self.openMenu(.chooser_filter, r.x, r.y - @as(f64, @floatFromInt(self.chooser.?.filters.len * 30 + 12)));
+            const area = self.chooserRect(3);
+            self.openMenu(.chooser_filter, area.x, area.y - @as(f64, @floatFromInt(self.chooser.?.filters.len * 30 + 12)));
         }
     } else for (self.chooser.?.choices, 0..) |choice, i| {
         if (!self.chooserRect(i + 4).contains(x, y)) continue;
@@ -153,8 +156,8 @@ pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
     }
     if (self.focus == .chooser_choice) {
         if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_space or sym == c.XKB_KEY_Right) {
-            const r = self.chooserRect(self.chooser_choice_index + 4);
-            _ = self.chooserClick(r.x + 1, r.y + 1, 0x110);
+            const area = self.chooserRect(self.chooser_choice_index + 4);
+            _ = self.chooserClick(area.x + 1, area.y + 1, 0x110);
         }
         return true;
     }
@@ -202,14 +205,30 @@ pub fn acceptChooser(self: *App) void {
     self.invalidate();
 }
 
+/// Checks the choice on the I/O service; `finishChooser` acts on the
+/// verdict. What needs no filesystem (names, the selection) is checked here.
 pub fn collectChooser(self: *App) !void {
     const opts = self.chooser orelse return;
-    for (self.chooser_paths.items) |path| self.allocator.free(path);
-    self.chooser_paths.clearRetainingCapacity();
+    if (app_requests.waiting(self, .chooser)) return;
+    for (opts.files) |name| if (!chooser_mod.validName(name)) return error.InvalidName;
+    var check: io_requests.ChooserCheck = .{
+        .mode = switch (opts.mode) {
+            .open => .open,
+            .save => .save,
+            .folder => .folder,
+        },
+        .parent = self.history.current,
+        .overwrite_confirmed = self.overwrite_pending,
+        .files = opts.files,
+    };
+    var named: ?[]u8 = null;
+    errdefer if (named) |path| self.allocator.free(path);
+    var selected: std.ArrayList([]const u8) = .empty;
+    defer selected.deinit(self.allocator);
     if (opts.mode == .save or (opts.mode == .open and !opts.multiple and self.filename.text.items.len > 0)) {
         const name = self.filename.text.items;
         if (!chooser_mod.validName(name)) return error.InvalidName;
-        const path = if (self.isRecent()) selected: {
+        named = if (self.isRecent()) selected: {
             // Recent spans directories, so the filename alone is not a path.
             for (self.items.items) |item| {
                 if (item.selected and std.mem.eql(u8, item.name, name))
@@ -217,72 +236,45 @@ pub fn collectChooser(self: *App) !void {
             }
             return error.NoSelection;
         } else try std.fs.path.join(self.allocator, &.{ self.history.current, name });
-        defer self.allocator.free(path);
-        const zpath = try self.allocator.dupeSentinel(u8, path, 0);
-        defer self.allocator.free(zpath);
-        var stat: c.struct_stat = undefined;
-        const exists = c.stat(zpath, &stat) == 0;
-        if (exists and stat.st_mode & c.S_IFMT == c.S_IFDIR) {
-            self.navigate(path);
-            return;
-        }
-        if (opts.mode == .open and (!exists or c.access(zpath, c.R_OK) != 0)) return error.Inaccessible;
-        if (opts.mode == .save) {
-            const parent = try self.allocator.dupeSentinel(u8, self.history.current, 0);
-            defer self.allocator.free(parent);
-            if (c.access(parent, c.W_OK | c.X_OK) != 0) return error.Inaccessible;
-        }
-        // lstat also detects a dangling symlink, which saving would replace.
-        if (opts.mode == .save and c.lstat(zpath, &stat) == 0 and !self.overwrite_pending) {
-            self.overwrite_pending = true;
-            return;
-        }
-        try self.chooser_paths.append(self.allocator, try self.allocator.dupe(u8, path));
+        check.named = named;
     } else {
         for (self.items.items) |item| {
             if (!item.selected or item.is_broken or item.is_dir != (opts.mode == .folder)) continue;
-            const zpath = try self.allocator.dupeSentinel(u8, item.path, 0);
-            defer self.allocator.free(zpath);
-            var stat: c.struct_stat = undefined;
-            if (c.stat(zpath, &stat) != 0 or c.access(zpath, c.R_OK) != 0 or (stat.st_mode & c.S_IFMT == c.S_IFDIR) != (opts.mode == .folder)) return error.Inaccessible;
-            const path = try self.allocator.dupe(u8, item.path);
-            errdefer self.allocator.free(path);
-            try self.chooser_paths.append(self.allocator, path);
+            try selected.append(self.allocator, item.path);
             if (!opts.multiple) break;
         }
-        if (opts.mode == .folder and self.chooser_paths.items.len == 0 and !self.loading and self.error_message == null) {
-            try self.chooser_paths.append(self.allocator, try self.allocator.dupe(u8, self.history.current));
-        }
+        check.selected = selected.items;
+        if (opts.mode == .folder and !self.loading and self.error_message == null) check.fallback = self.history.current;
     }
-    if (self.chooser_paths.items.len == 0) return error.NoSelection;
-    if (opts.files.len > 0) {
-        const folder = self.chooser_paths.items[0];
-        defer self.allocator.free(folder);
-        self.chooser_paths.clearRetainingCapacity();
-        for (opts.files) |name| {
-            if (!chooser_mod.validName(name)) return error.InvalidName;
-            var index: usize = 0;
-            while (true) : (index += 1) {
-                if (index > 10000) return error.TooManyFiles;
-                const path = if (index == 0) try std.fs.path.join(self.allocator, &.{ folder, name }) else try std.fmt.allocPrint(self.allocator, "{s}/{s}.{d}", .{ folder, name, index });
-                const zpath = try self.allocator.dupeSentinel(u8, path, 0);
-                defer self.allocator.free(zpath);
-                var stat: c.struct_stat = undefined;
-                var exists = c.lstat(zpath, &stat) == 0;
-                for (self.chooser_paths.items) |chosen| if (std.mem.eql(u8, chosen, path)) {
-                    exists = true;
-                };
-                if (exists) {
+    // The pending entry owns `named` from here, sent or not.
+    const pending: app_requests.Pending = .{ .chooser = .{ .named = named } };
+    named = null;
+    if (!app_requests.send(self, .{ .chooser = check }, pending)) return error.Unavailable;
+}
+
+/// The service checked the choice (`collectChooser`).
+pub fn finishChooser(self: *App, named: ?[]const u8, result: *io_requests.ChooserResult) void {
+    switch (result.verdict) {
+        .navigate => if (named) |path| self.navigate(path),
+        .confirm_overwrite => self.overwrite_pending = true,
+        .inaccessible, .no_selection => self.setStatusNotice(tr("Choose an accessible file or folder and a valid filename."), true),
+        .accept => {
+            for (self.chooser_paths.items) |path| self.allocator.free(path);
+            self.chooser_paths.clearRetainingCapacity();
+            for (result.paths) |path| {
+                self.chooser_paths.append(self.allocator, path) catch {
                     self.allocator.free(path);
                     continue;
-                }
-                try self.chooser_paths.append(self.allocator, path);
-                break;
+                };
             }
-        }
+            // The paths now belong to the chooser.
+            self.allocator.free(result.paths);
+            result.paths = &.{};
+            self.chooser_done = true;
+            self.chooser_accepted = true;
+        },
     }
-    self.chooser_done = true;
-    self.chooser_accepted = true;
+    self.invalidate();
 }
 
 pub fn renderChooser(self: *App, cr: *c.cairo_t) void {
@@ -300,7 +292,7 @@ pub fn renderChooser(self: *App, cr: *c.cairo_t) void {
         drawEllipsis(cr, self.history.current, 96, self.chooserRect(0).y + 23, self.chooserRect(0).w, shell_ui.textSize(), false);
     } else self.renderEditor(cr, &self.filename, self.chooserRect(0), self.focus == .filename, false);
     for (1..4) |i| {
-        const r = self.chooserRect(i);
+        const area = self.chooserRect(i);
         const text = switch (i) {
             1 => if (self.overwrite_pending) tr("Replace") else if (opts.accept_label.len > 0) opts.accept_label else switch (opts.mode) {
                 .open => tr("Open"),
@@ -310,8 +302,8 @@ pub fn renderChooser(self: *App, cr: *c.cairo_t) void {
             2 => tr("Cancel"),
             else => if (opts.filters.len == 0) tr("All files") else opts.filters[opts.filter_index].name,
         };
-        var layer = shell_ui.Layer.begin(cr, .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) }) orelse continue;
-        ui_button.paint(&layer.renderer, layer.local(), .{ .label = text, .variant = if (i == 1) .primary else .secondary, .alignment = if (i == 3) .left else .center, .trailing_icon = if (i == 3 and opts.filters.len > 0) .chevron_down else null }, .{ .pointer = if (i == 3 and opts.filters.len == 0) .disabled else if (r.contains(self.mouse_x, self.mouse_y)) .hover else .idle, .selected = self.focus == (switch (i) {
+        var layer = shell_ui.Layer.begin(cr, .{ .x = @floatCast(area.x), .y = @floatCast(area.y), .w = @floatCast(area.w), .h = @floatCast(area.h) }) orelse continue;
+        ui_button.paint(&layer.renderer, layer.local(), .{ .label = text, .variant = if (i == 1) .primary else .secondary, .alignment = if (i == 3) .left else .center, .trailing_icon = if (i == 3 and opts.filters.len > 0) .chevron_down else null }, .{ .pointer = if (i == 3 and opts.filters.len == 0) .disabled else if (area.contains(self.mouse_x, self.mouse_y)) .hover else .idle, .selected = self.focus == (switch (i) {
             1 => Focus.chooser_accept,
             2 => Focus.chooser_cancel,
             else => Focus.chooser_filter,
@@ -326,9 +318,9 @@ pub fn renderChooser(self: *App, cr: *c.cairo_t) void {
             break;
         };
         const label = std.fmt.bufPrint(&buf, "{s}: {s}", .{ choice.label, value_label }) catch choice.label;
-        const r = self.chooserRect(i + 4);
-        var layer = shell_ui.Layer.begin(cr, .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) }) orelse continue;
-        ui_button.paint(&layer.renderer, layer.local(), .{ .label = label }, .{ .selected = self.focus == .chooser_choice and self.chooser_choice_index == i, .pointer = if (r.contains(self.mouse_x, self.mouse_y)) .hover else .idle });
+        const area = self.chooserRect(i + 4);
+        var layer = shell_ui.Layer.begin(cr, .{ .x = @floatCast(area.x), .y = @floatCast(area.y), .w = @floatCast(area.w), .h = @floatCast(area.h) }) orelse continue;
+        ui_button.paint(&layer.renderer, layer.local(), .{ .label = label }, .{ .selected = self.focus == .chooser_choice and self.chooser_choice_index == i, .pointer = if (area.contains(self.mouse_x, self.mouse_y)) .hover else .idle });
         layer.finish();
     }
     if (self.overwrite_pending or self.status_notice != null) {

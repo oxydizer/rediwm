@@ -1,5 +1,5 @@
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const grid = @import("grid.zig");
 const watcher = @import("watcher.zig");
 const config = @import("config.zig");
@@ -16,6 +16,7 @@ const app_layout = @import("app_layout.zig");
 const app_pointer = @import("app_pointer.zig");
 const app_keyboard = @import("app_keyboard.zig");
 const app_actions = @import("app_actions.zig");
+const app_transfer = @import("app_transfer.zig");
 const app_paint = @import("app_paint.zig");
 const app_draw = @import("app_draw.zig");
 const sameImage = app_draw.sameImage;
@@ -51,6 +52,8 @@ pub const App = struct {
     host: Host = .none,
     /// Embedded hosts present prompts above windows in a separate scene layer.
     separate_overlays: bool = false,
+    /// The embedded desktop layers zone wallpapers between the background and icons.
+    separate_wallpaper: bool = false,
     wallpaper: ?@import("wallpaper.zig").Image = null,
     /// Bumped whenever `wallpaper` changes to a different image.
     wallpaper_revision: u64 = 0,
@@ -58,6 +61,9 @@ pub const App = struct {
     /// `bottom_exclusion` from the desktop config, which beats the host's.
     bottom_config: ?i32 = null,
     icons: std.ArrayList(Icon) = .empty,
+    /// Borrowed from the icon cache and refreshed with the worker snapshot.
+    new_folder_icon: ?@import("../icon_cache.zig").Entry = null,
+    new_file_icon: ?@import("../icon_cache.zig").Entry = null,
     geometry: grid.Grid = .{ .w = 1280, .h = 720 },
     x: f64 = 0,
     y: f64 = 0,
@@ -67,6 +73,7 @@ pub const App = struct {
     down_at: i64 = 0,
     hover: ?usize = null,
     pressed: ?usize = null,
+    down_ctrl: bool = false,
     dragging: bool = false,
     rubber: bool = false,
     ctrl: bool = false,
@@ -77,19 +84,26 @@ pub const App = struct {
     menu: bool = false,
     menu_selected: usize = 0,
     menu_layout: Menu = .{},
+    menu_glide: @import("ui").menu_glide.Glide = .{},
     menu_icon: ?usize = null,
+    menu_cell: grid.Cell = .{},
     menu_x: i32 = 0,
     menu_y: i32 = 0,
     edit: enum { none, rename, folder, file, trash, trash_properties, properties, add_app, open_with } = .none,
-    folder_token: u64 = 0,
     deletion: deletion.State = .{},
     /// The Trash's Properties window, the one Files shows too.
     trash_card: ?trash_properties.State = null,
-    catalog: []const @import("dotdesktop.zig").parser.AppEntry = &.{},
+    properties_dialog: @import("app_properties.zig").Dialog = .{},
+    catalog: []const @import("../start_menu/applications.zig").AppEntry = &.{},
     applications: ?@import("../files/open_with.zig").State = null,
+    open_with_token: u64 = 0,
+    open_with_pending: bool = false,
+    open_with_launch_pending: bool = false,
+    open_with_error: [256]u8 = undefined,
+    open_with_error_len: usize = 0,
     picker_theme: @import("../icon_theme.zig").Config = .{ .theme_name = "", .base_dirs = &.{} },
+    picker_scale: f32 = 1,
     menu_labels: [8][]const u8 = undefined,
-    choice: usize = 0,
     last_tick: i64 = 0,
     last_tick_active: bool = false,
     edit_text: std.ArrayList(u8) = .empty,
@@ -111,6 +125,12 @@ pub const App = struct {
     notice_until: i64 = 0,
     clipboard: std.ArrayList([]const u8) = .empty,
     cut: bool = false,
+    /// Drop points waiting for what a file operation created
+    /// (`app_transfer.zig`).
+    /// Ctrl+press landed on a selected icon: unselect it if the button comes
+    /// up without a drag (`app_pointer.zig`).
+    ctrl_unselect: bool = false,
+    placements: std.ArrayList(@import("app_transfer.zig").Placement) = .empty,
     pub fn invalidate(self: *App) void {
         self.dirty = true;
         self.damage.all();
@@ -121,9 +141,9 @@ pub const App = struct {
         self.damage.rubberband(self.presented_selection, if (self.rubber) self.selectionRect() else null);
     }
     pub fn themeChanged(self: *App) void {
-        for (self.icons.items) |*ic| {
-            ic.raster.deinit();
-            ic.name_cache.deinit();
+        for (self.icons.items) |*icon| {
+            icon.raster.deinit();
+            icon.name_cache.deinit();
         }
         self.invalidate();
     }
@@ -133,83 +153,151 @@ pub const App = struct {
         self.damage.clear();
         self.dirty = false;
     }
-    pub fn damageRect(self: *App, r: grid.Rect) void {
+    pub fn damageRect(self: *App, rect: grid.Rect) void {
         self.dirty = true;
-        self.damage.add(r);
+        self.damage.add(rect);
     }
     pub fn damageIcon(self: *App, index: usize) void {
         if (index >= self.icons.items.len) return;
         self.damageRect(self.iconRect(index));
     }
     pub fn iconRect(self: *App, index: usize) grid.Rect {
-        var r = self.geometry.rect(self.icons.items[index].cell);
+        var cell = self.geometry.rect(self.icons.items[index].cell);
         if (self.dragging and self.pressed == index) {
-            r.x = @intFromFloat(self.x - @as(f64, @floatFromInt(r.w)) / 2);
-            r.y = @intFromFloat(self.y - 40);
+            cell.x = @intFromFloat(self.x - @as(f64, @floatFromInt(cell.w)) / 2);
+            cell.y = @intFromFloat(self.y - 40);
         }
-        return r;
+        return cell;
     }
+    /// Shared membership for the preview and the Trash operation.
+    pub fn dragMember(self: *const App, index: usize) bool {
+        const source = self.pressed orelse return false;
+        if (source >= self.icons.items.len or index >= self.icons.items.len) return false;
+        const grabbed = self.icons.items[source];
+        const candidate = self.icons.items[index];
+        if (grabbed.removed != null or grabbed.item.builtin != .none or
+            candidate.removed != null or candidate.item.builtin != .none) return false;
+        return index == source or (grabbed.selected and candidate.selected);
+    }
+
     pub fn damageDrag(self: *App) void {
         if (!self.dragging) return;
         if (self.pressed) |i| self.damageIcon(i);
         self.damageRect(damage_mod.expand(self.geometry.rect(self.geometry.snap(self.x, self.y)), 1));
     }
     pub fn deinit(self: *App) void {
+        self.properties_dialog.close();
+        app_transfer.deinitPlacements(self);
         self.closePicker();
         self.closeTrashCard();
         self.deletion.deinit();
         self.rename_editor.deinit();
-        if (self.wallpaper) |im| a.free(im.pixels);
-        for (self.icons.items) |*ic| {
-            ic.name_cache.deinit();
-            ic.raster.deinit();
-            freeItem(ic.item);
+        if (self.wallpaper) |wallpaper| a.free(wallpaper.pixels);
+        for (self.icons.items) |*icon| {
+            icon.name_cache.deinit();
+            icon.raster.deinit();
+            freeItem(icon.item);
         }
         self.icons.deinit(a);
         self.edit_text.deinit(a);
-        for (self.clipboard.items) |p| a.free(p);
+        for (self.clipboard.items) |item| a.free(item);
         self.clipboard.deinit(a);
     }
+    /// Result acceptance is tied to the current picker request, not merely its
+    /// numeric token. A dismissed picker must never consume late work.
+    pub fn acceptsOpenWithDiscovery(self: *const App, token: u64) bool {
+        return self.edit == .open_with and self.open_with_pending and token == self.open_with_token;
+    }
+
+    pub fn acceptsOpenWithLaunch(self: *const App, token: u64) bool {
+        return self.edit == .open_with and self.open_with_launch_pending and token == self.open_with_token;
+    }
+
+    /// Both ordinary desktop opens and Open With use this single sequence.
+    /// Zero is reserved for untracked launches.
+    pub fn nextLaunchToken(self: *App) u64 {
+        self.launch_token +%= 1;
+        if (self.launch_token == 0) self.launch_token = 1;
+        return self.launch_token;
+    }
+
     pub fn sync(self: *App) void {
+        if (self.worker.takeOpenWithResult()) |result_value| {
+            var result = result_value;
+            defer result.deinit();
+            if (self.acceptsOpenWithDiscovery(result.token)) {
+                self.open_with_pending = false;
+                if (result.apps) |apps| {
+                    self.applications = @import("../files/open_with.zig").State.fromApplications(apps);
+                    result.apps = null;
+                    self.open_with_error_len = 0;
+                } else {
+                    self.notify("Could not load applications: {s}", .{result.errorText()});
+                    self.edit = .none;
+                }
+                self.invalidate();
+            }
+        }
+        if (self.worker.takeOpenWithLaunchResult()) |result| {
+            if (self.acceptsOpenWithLaunch(result.token)) {
+                self.open_with_launch_pending = false;
+                if (result.opened()) {
+                    if (result.default_failed) self.notify("Opened, but could not save the default app", .{});
+                    self.closePicker();
+                    self.edit = .none;
+                } else {
+                    if (self.launch_token == result.token) self.endLaunch();
+                    const message = result.errorText();
+                    self.open_with_error_len = @min(message.len, self.open_with_error.len);
+                    @memcpy(self.open_with_error[0..self.open_with_error_len], message[0..self.open_with_error_len]);
+                    if (self.applications) |*picker| picker.message = self.open_with_error[0..self.open_with_error_len];
+                }
+                self.invalidate();
+            }
+        }
         const snap = self.worker.take() orelse return;
         defer snap.destroy();
         const now = nowMs();
         // Every rescan reloads the wallpaper; only a different image counts
         // as a change for hosts that draw it elsewhere too.
         if (!sameImage(self.wallpaper, snap.wallpaper)) {
-            if (self.wallpaper) |im| a.free(im.pixels);
+            if (self.wallpaper) |wallpaper| a.free(wallpaper.pixels);
             self.wallpaper = null;
             self.wallpaper_revision +%= 1;
-            if (snap.wallpaper) |im| {
-                var owned = im;
-                owned.pixels = a.dupe(u32, im.pixels) catch return;
+            if (snap.wallpaper) |wallpaper| {
+                var owned = wallpaper;
+                owned.pixels = a.dupe(u32, wallpaper.pixels) catch return;
                 self.wallpaper = owned;
             }
         }
         self.bottom_config = snap.bottom;
         self.refreshBottom();
         self.icon_only = snap.icon_only;
+        self.new_file_icon = snap.new_file_icon;
+        self.new_folder_icon = snap.new_folder_icon;
         self.catalog = snap.catalog;
-        if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
-        for (self.icons.items) |*ic| {
+        if (self.edit == .add_app) {
+            if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
+        }
+        for (self.icons.items) |*icon| {
             var found = false;
-            for (snap.items) |item| if (std.mem.eql(u8, item.path, ic.item.path)) {
+            for (snap.items) |item| if (std.mem.eql(u8, item.path, icon.item.path)) {
                 found = true;
                 break;
             };
-            if (!found and ic.removed == null) {
-                ic.removed = now;
-                if (self.edit == .rename and ic.selected) self.edit = .none;
+            if (!found and icon.removed == null) {
+                icon.removed = now;
+                if (self.edit == .rename and icon.selected) self.edit = .none;
             }
         }
         var layout_changed = false;
         for (snap.items) |item| {
             var found = false;
-            for (self.icons.items) |*ic| if (std.mem.eql(u8, item.path, ic.item.path) or (ic.removed != null and item.inode != 0 and item.inode == ic.item.inode and item.device == ic.item.device)) {
+            for (self.icons.items) |*icon| if (std.mem.eql(u8, item.path, icon.item.path) or (icon.removed != null and item.inode != 0 and item.inode == icon.item.inode and item.device == icon.item.device)) {
                 const owned = copyItem(item) catch continue;
-                if (!std.mem.eql(u8, item.path, ic.item.path)) layout_changed = true;
-                ic.replaceItem(owned);
-                ic.removed = null;
+                if (!std.mem.eql(u8, item.path, icon.item.path)) layout_changed = true;
+                icon.replaceItem(owned);
+                icon.removed = null;
                 found = true;
                 break;
             };
@@ -223,19 +311,6 @@ pub const App = struct {
             };
             layout_changed = true;
         }
-        if (snap.created_folder) |created| {
-            if (self.edit == .folder and created.token == self.folder_token) {
-                self.edit = .none;
-                for (self.icons.items, 0..) |ic, i| {
-                    if (ic.removed == null and std.mem.eql(u8, ic.item.path, created.path)) {
-                        self.deselect();
-                        self.icons.items[i].selected = true;
-                        self.beginEdit(.rename);
-                        break;
-                    }
-                }
-            }
-        }
         self.invalidate();
         if (layout_changed) self.persist();
     }
@@ -248,6 +323,11 @@ pub const App = struct {
     pub const resize = app_layout.resize;
     pub const hit = app_layout.hit;
     pub const renameGeometry = app_layout.renameGeometry;
+    pub const newFileCell = app_layout.newFileCell;
+
+    pub fn editingName(self: *const App) bool {
+        return self.edit == .rename or self.edit == .file or self.edit == .folder;
+    }
 
     // app_pointer.zig
     pub const motion = app_pointer.motion;
@@ -269,12 +349,12 @@ pub const App = struct {
     pub fn persist(self: *App) void {
         var positions: std.ArrayList(config.Position) = .empty;
         defer positions.deinit(a);
-        for (self.icons.items) |ic| if (ic.removed == null) {
-            if (ic.item.builtin != .none) {
-                const home = self.defaultCell(ic.item.builtin);
-                if (ic.cell.col == home.col and ic.cell.row == home.row) continue;
+        for (self.icons.items) |icon| if (icon.removed == null) {
+            if (icon.item.builtin != .none) {
+                const home = self.defaultCell(icon.item.builtin);
+                if (icon.cell.col == home.col and icon.cell.row == home.row) continue;
             }
-            positions.append(a, .{ .path = ic.item.path, .cell = ic.cell }) catch return;
+            positions.append(a, .{ .path = icon.item.path, .cell = icon.cell }) catch return;
         };
         const data = config.encode(a, positions.items) catch return;
         defer a.free(data);
@@ -287,7 +367,12 @@ pub const App = struct {
     // app_actions.zig
     pub const copy = app_actions.copy;
     pub const paste = app_actions.paste;
-    pub const pasteLocal = app_actions.pasteLocal;
+    pub const pasteLocal = app_transfer.pasteLocal;
+    pub const dropDragged = app_transfer.dropDragged;
+    pub const takeDrag = app_transfer.takeDrag;
+    pub const dropSnapshot = app_transfer.dropSnapshot;
+    pub const paintDragImage = @import("app_paint.zig").paintDragImage;
+    pub const stepTransfers = app_transfer.stepTransfers;
     pub const menuBuiltin = app_actions.menuBuiltin;
     pub const menuLabels = app_actions.menuLabels;
     pub const menuIcon = app_actions.menuIcon;
@@ -299,10 +384,10 @@ pub const App = struct {
     pub const beginEdit = app_actions.beginEdit;
     pub const deleteAction = app_actions.deleteAction;
     pub const beginTrashProperties = app_actions.beginTrashProperties;
+    pub const propertiesAction = app_actions.propertiesAction;
     pub const trashPropertiesAction = app_actions.trashPropertiesAction;
     pub const closeTrashCard = app_actions.closeTrashCard;
     pub const finishEdit = app_actions.finishEdit;
-    pub const choiceEntry = app_actions.choiceEntry;
 
     // app_paint.zig
     pub const rasterBand = app_paint.rasterBand;
@@ -315,7 +400,7 @@ pub const App = struct {
         if (self.notice_until != 0) deadline = self.notice_until;
         if (self.pressed != null and !self.dragging and now < self.down_at + 150) {
             const drag_at = self.down_at + 150;
-            deadline = if (deadline) |d| @min(d, drag_at) else drag_at;
+            deadline = if (deadline) |at| @min(at, drag_at) else drag_at;
         }
         return deadline;
     }
@@ -330,17 +415,17 @@ pub const App = struct {
         if (self.trash_card) |*card| if (card.poll()) self.invalidate();
         const error_len = self.worker.takeError(&self.notice);
         if (error_len > 0) {
-            if (self.edit == .folder) self.edit = .none;
             self.notice_len = error_len;
             self.notice_until = now + 5000;
             self.invalidate();
         }
         self.updateLaunch(now);
+        self.stepTransfers(now);
         if (self.notice_until != 0 and now >= self.notice_until) {
             self.notice_until = 0;
             self.invalidate();
         }
-        var active = now < self.launching_until;
+        var active = app_pointer.stepPromptButtons(self, now) or now < self.launching_until;
         if (self.pressed != null and !self.dragging and now - self.down_at >= 150 and (@abs(self.x - self.down_x) > 4 or @abs(self.y - self.down_y) > 4)) {
             self.damageIcon(self.pressed.?);
             self.dragging = true;
@@ -353,27 +438,29 @@ pub const App = struct {
         const step_ms = if (self.last_tick_active) now - previous_tick else @min(now - previous_tick, 16);
         const delta = std.math.clamp(@as(f64, @floatFromInt(step_ms)) / 150.0, 0, 1);
         self.last_tick = now;
-        for (self.icons.items, 0..) |*ic, index| {
+        for (self.icons.items, 0..) |*icon, index| {
             const target_hover: f64 = if (self.hover == index) 1 else 0;
-            const target_selection: f64 = if (ic.selected) 1 else 0;
-            const previous_hover = ic.hover_amount;
-            const previous_selection = ic.selection_amount;
-            ic.hover_amount += std.math.clamp(target_hover - ic.hover_amount, -delta, delta);
-            ic.selection_amount += std.math.clamp(target_selection - ic.selection_amount, -delta, delta);
-            if (previous_hover != ic.hover_amount or previous_selection != ic.selection_amount or (now < self.launching_until and ic.selected)) self.damageIcon(index);
-            if (ic.hover_amount != target_hover or ic.selection_amount != target_selection) active = true;
+            const target_selection: f64 = if (icon.selected) 1 else 0;
+            const previous_hover = icon.hover_amount;
+            const previous_selection = icon.selection_amount;
+            icon.hover_amount += std.math.clamp(target_hover - icon.hover_amount, -delta, delta);
+            icon.selection_amount += std.math.clamp(target_selection - icon.selection_amount, -delta, delta);
+            if (previous_hover != icon.hover_amount or previous_selection != icon.selection_amount or (now < self.launching_until and icon.selected)) self.damageIcon(index);
+            if (icon.hover_amount != target_hover or icon.selection_amount != target_selection) active = true;
         }
         var i: usize = 0;
         while (i < self.icons.items.len) {
-            const ic = self.icons.items[i];
-            if (ic.removed) |t| {
-                if (now - t >= 150) {
+            const icons = self.icons.items[i];
+            if (icons.removed) |removed_value| {
+                if (now - removed_value >= 150) {
                     var removed = self.icons.orderedRemove(i);
                     removed.name_cache.deinit();
                     removed.raster.deinit();
                     freeItem(removed.item);
                     self.hover = null;
                     self.pressed = null;
+                    self.dragging = false;
+                    self.down_ctrl = false;
                     self.last_icon = null;
                     self.menu = false;
                     self.invalidate();
@@ -382,12 +469,13 @@ pub const App = struct {
                 }
                 active = true;
                 self.damageIcon(i);
-            } else if (previous_tick - ic.born < 200) {
-                active = now - ic.born < 200 or active;
+            } else if (previous_tick - icons.born < 200) {
+                active = now - icons.born < 200 or active;
                 self.damageIcon(i);
             }
             i += 1;
         }
+        active = app_paint.stepMenu(self, now) or active;
         self.last_tick_active = active;
         return active;
     }

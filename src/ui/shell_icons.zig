@@ -72,6 +72,10 @@ pub fn configure(io: std.Io, root: []const u8) void {
         .{ IconId.battery, "battery" },
         .{ IconId.notification, "notification-bell" },
         .{ IconId.volume_low, "speaker" },
+        .{ IconId.volume_zero, "speaker-zero" },
+        .{ IconId.volume_low, "speaker-low" },
+        .{ IconId.volume_medium, "speaker-medium" },
+        .{ IconId.volume, "speaker-high" },
         .{ IconId.volume_muted, "speaker-xmark" },
         .{ IconId.clock, "clock" },
         .{ IconId.cpu, "cpu" },
@@ -111,6 +115,11 @@ pub fn configure(io: std.Io, root: []const u8) void {
         .{ IconId.desktop_canvas, "desktop-canvas" },
         .{ IconId.desktop_tiles, "desktop-tiles" },
         .{ IconId.desktop_scroll, "desktop-scroll" },
+        .{ IconId.pin, "pin" },
+        .{ IconId.pin_off, "pin-off" },
+        .{ IconId.layers, "layers" },
+        .{ IconId.repeat, "repeat" },
+        .{ IconId.repeat_one, "repeat-one" },
     }) |pair| {
         loadOverride(io, root, pair[0], pair[1]);
     }
@@ -126,7 +135,9 @@ fn loadOverride(io: std.Io, root: []const u8, id: IconId, name: []const u8) void
     };
     const stat = std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false }) catch return;
     if (stat.kind != .file) return;
-    overrides[@backingInt(id)] = std.Io.Dir.cwd().readFileAlloc(io, path, std.heap.c_allocator, .limited(64 * 1024)) catch null;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, std.heap.c_allocator, .limited(64 * 1024)) catch return;
+    if (overrides[@backingInt(id)]) |old| std.heap.c_allocator.free(old);
+    overrides[@backingInt(id)] = bytes;
 }
 
 pub fn deinitPack() void {
@@ -171,7 +182,10 @@ fn builtinSource(id: IconId) ?[]const u8 {
         .bluetooth => @embedFile("shell-icon-bluetooth"),
         .battery => @embedFile("shell-icon-battery"),
         .notification => @embedFile("shell-icon-notification-bell"),
-        .volume, .volume_low => @embedFile("shell-icon-speaker"),
+        .volume => @embedFile("shell-icon-speaker-high"),
+        .volume_zero => @embedFile("shell-icon-speaker-zero"),
+        .volume_low => @embedFile("shell-icon-speaker-low"),
+        .volume_medium => @embedFile("shell-icon-speaker-medium"),
         .volume_muted => @embedFile("shell-icon-speaker-xmark"),
         .clock => @embedFile("shell-icon-clock"),
         .cpu => @embedFile("shell-icon-cpu"),
@@ -211,6 +225,11 @@ fn builtinSource(id: IconId) ?[]const u8 {
         .desktop_canvas => @embedFile("shell-icon-desktop-canvas"),
         .desktop_tiles => @embedFile("shell-icon-desktop-tiles"),
         .desktop_scroll => @embedFile("shell-icon-desktop-scroll"),
+        .pin => @embedFile("shell-icon-pin"),
+        .pin_off => @embedFile("shell-icon-pin-off"),
+        .layers => @embedFile("shell-icon-layers"),
+        .repeat => @embedFile("shell-icon-repeat"),
+        .repeat_one => @embedFile("shell-icon-repeat-one"),
         else => null,
     };
 }
@@ -225,8 +244,8 @@ pub fn getOwned(id: IconId, size: i32) ?Mask {
 pub fn get(id: IconId, requested_size: i32) ?Mask {
     const svg = source(id) orelse return null;
     const size = std.math.clamp(requested_size, 1, 256);
-    for (cache) |entry| if (entry) |e| {
-        if (e.id == id and e.mask.size == size) return e.mask;
+    for (cache) |entry| if (entry) |entry_value| {
+        if (entry_value.id == id and entry_value.mask.size == size) return entry_value.mask;
     };
     const mask = rasterize(svg, size) orelse rasterize(builtinSource(id) orelse return null, size) orelse return null;
     if (cache[next]) |old| std.heap.c_allocator.free(old.mask.alpha);
@@ -237,7 +256,7 @@ pub fn get(id: IconId, requested_size: i32) ?Mask {
 
 pub fn deinit() void {
     for (&cache) |*entry| {
-        if (entry.*) |e| std.heap.c_allocator.free(e.mask.alpha);
+        if (entry.*) |entry_value| std.heap.c_allocator.free(entry_value.mask.alpha);
         entry.* = null;
     }
     next = 0;
@@ -245,7 +264,7 @@ pub fn deinit() void {
 
 fn rasterize(svg: []const u8, size: i32) ?Mask {
     var err: ?*GError = null;
-    defer if (err) |e| g_error_free(e);
+    defer if (err) |failure| g_error_free(failure);
     const handle = rsvg_handle_new_from_data(svg.ptr, svg.len, &err) orelse return null;
     defer g_object_unref(handle);
     const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, size, size);
@@ -281,6 +300,21 @@ test "bundled shell SVGs render nonempty transparent masks at fractional scales"
             }
             try std.testing.expect(visible and transparent);
             try std.testing.expectEqual(mask.alpha.ptr, get(id, size).?.alpha.ptr);
+        }
+    }
+}
+
+
+test "speaker states have distinct raster masks at tray sizes" {
+    defer deinit();
+    const ids = [_]IconId{ .volume_zero, .volume_low, .volume_medium, .volume, .volume_muted };
+    for ([_]i32{ 16, 20, 24, 36, 48 }) |size| {
+        for (ids, 0..) |id, i| {
+            const a = get(id, size) orelse return error.InvalidShellIcon;
+            for (ids[0..i]) |other| {
+                const b = get(other, size) orelse return error.InvalidShellIcon;
+                try std.testing.expect(!std.mem.eql(u8, a.alpha, b.alpha));
+            }
         }
     }
 }

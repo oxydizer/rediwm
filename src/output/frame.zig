@@ -21,7 +21,8 @@ pub fn tickBar(output: *Output, now_ms: i64, observing: bool) bool {
     var bar_animating = false;
     if (output.taskbar) |bar| bar_animating = bar.tick(now_ms);
     if (observing) stats.global_stats.taskbar_cpu.record(stats.nowNs() -% taskbar_started);
-    return switcher_animating or dock_animating or bar_animating;
+    const edge_panning = output.server.world.edge_pan.tick(output, now_ms);
+    return edge_panning or switcher_animating or dock_animating or bar_animating;
 }
 
 /// Settings, menus, taskbar popups, notifications and the desktop.
@@ -33,20 +34,20 @@ pub fn tickPanels(output: *Output, now_ms: i64) bool {
     }
 
     var sm_animating = false;
-    if (output.start_menu) |sm| {
-        sm_animating = sm.tick(now_ms);
-        if (sm.finishedClosing(now_ms)) {
-            sm.destroy();
+    if (output.start_menu) |start_menu| {
+        sm_animating = start_menu.tick(now_ms);
+        if (start_menu.finishedClosing(now_ms)) {
+            start_menu.destroy();
             output.start_menu = null;
             if (output.server.ipc) |ipc| ipc.wait_mgr.checkAll();
         }
     }
 
     var pm_animating = false;
-    if (output.power_menu) |pm| {
-        pm_animating = pm.tick(now_ms);
-        if (pm.finishedClosing(now_ms)) {
-            pm.destroy();
+    if (output.power_menu) |power_menu| {
+        pm_animating = power_menu.tick(now_ms);
+        if (power_menu.finishedClosing(now_ms)) {
+            power_menu.destroy();
             output.power_menu = null;
             if (output.server.ipc) |ipc| ipc.wait_mgr.checkAll();
         }
@@ -54,8 +55,12 @@ pub fn tickPanels(output: *Output, now_ms: i64) bool {
 
     var taskbar_popup_animating = false;
     if (output.wifi_popup) |popup| taskbar_popup_animating = popup.tick(now_ms);
+    if (output.volume_popup) |popup| taskbar_popup_animating = popup.tick(now_ms) or taskbar_popup_animating;
     if (output.battery_popup) |popup| taskbar_popup_animating = popup.tick(now_ms) or taskbar_popup_animating;
+    if (output.transfers_popup) |popup| taskbar_popup_animating = popup.tick(now_ms) or taskbar_popup_animating;
     if (output.calendar) |calendar| taskbar_popup_animating = calendar.tick(now_ms) or taskbar_popup_animating;
+    if (@import("../taskbar/preview.zig").tick(output, now_ms)) taskbar_popup_animating = true;
+    if (@import("../effects/laser_scene.zig").tick(output, now_ms)) taskbar_popup_animating = true;
 
     var notif_animating = false;
     if (output.server.notifications) |mgr| {
@@ -63,7 +68,8 @@ pub fn tickPanels(output: *Output, now_ms: i64) bool {
     }
 
     const desktop_animating = if (output.server.desktop) |desktop| desktop.frame(output) else false;
-    return cc_animating or sm_animating or pm_animating or taskbar_popup_animating or notif_animating or desktop_animating;
+    const tray_animating = if (output.server.tray) |tray| tray.tickMenu(output.wlr_output, now_ms) else false;
+    return tray_animating or cc_animating or sm_animating or pm_animating or taskbar_popup_animating or notif_animating or desktop_animating;
 }
 
 /// The startup reveal and window effects, before the world resolves.

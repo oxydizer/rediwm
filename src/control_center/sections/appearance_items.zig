@@ -10,8 +10,8 @@ const taskbar_items = @import("config").taskbar_items;
 const section = @import("appearance_dock.zig").section;
 const Section = @import("appearance.zig").Section;
 
-pub fn saveItems(s: *Section, items: taskbar_items.Config) void {
-    const server = s.cc.server;
+pub fn saveItems(self: *Section, items: taskbar_items.Config) void {
+    const server = self.cc.server;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "taskbar_items", items) catch |err| {
         std.log.warn("could not save taskbar items: {}", .{err});
         if (server.input.open_control_center) |cc| cc.refresh();
@@ -29,14 +29,14 @@ pub const item_section_width: f32 = 170;
 /// section, the same result as dropping it there.
 pub fn onItemSectionChanged(owner: ?*anyopaque, id: usize, index: usize) void {
     if (index > 2 or id >= taskbar_items.count) return;
-    const s = section(owner);
-    var items = s.cc.server.config.compositor.taskbar_items;
+    const self = section(owner);
+    var items = self.cc.server.config.compositor.taskbar_items;
     const zone: taskbar_items.Section = @enumFromInt(index);
     const item = items.order[id];
     if (items.section(item) == zone) return;
     _ = items.place(id, zone, taskbar_items.count);
-    s.item_focus = item;
-    saveItems(s, items);
+    self.item_focus = item;
+    saveItems(self, items);
 }
 
 pub fn itemRowStyle(lifted: bool) layout.RectStyle {
@@ -60,7 +60,8 @@ pub fn itemName(item: taskbar_items.Item, comptime suffix: []const u8) []const u
 /// row count changed, which needs a layout.
 pub fn syncItems(out: *Section, items: taskbar_items.Config, dragged: ?usize) bool {
     const pal = panel.palette();
-    const presence = if (out.cc.server.network) |manager| manager.presence() else taskbar_items.Presence{};
+    var presence = if (out.cc.server.network) |manager| manager.presence() else taskbar_items.Presence{};
+    presence.transfers = if (out.cc.server.transfers) |client| client.model.present() else false;
     for (&out.item_rows, &out.item_controls, items.order, 0..) |*row, *controls, item, i| {
         const lifted = dragged == i;
         row.name = itemName(item, "_row");
@@ -81,9 +82,9 @@ pub fn syncItems(out: *Section, items: taskbar_items.Config, dragged: ?usize) bo
     }
     var changed = false;
     var start: usize = 0;
-    for (&out.items_section_children, &out.items_placeholder, 0..) |*zone, *placeholder, z| {
+    for (&out.items_section_children, &out.items_placeholder, 0..) |*zone, *placeholder, index| {
         var end = start;
-        while (end < taskbar_items.count and @intFromEnum(items.section(items.order[end])) == z) end += 1;
+        while (end < taskbar_items.count and @intFromEnum(items.section(items.order[end])) == index) end += 1;
         const well = &zone[1];
         const rows: []Widget = if (end == start) placeholder else out.item_rows[start..end];
         changed = changed or rows.ptr != well.children.ptr or rows.len != well.children.len;
@@ -98,109 +99,109 @@ pub fn syncItems(out: *Section, items: taskbar_items.Config, dragged: ?usize) bo
 
 /// The row whose grip, label or background is at (x, y): a whole row drags,
 /// only its toggle does not.
-pub fn itemHandle(s: *Section, x: f32, y: f32) ?usize {
+pub fn itemHandle(self: *Section, x: f32, y: f32) ?usize {
     const ui = @import("ui");
-    const hit = ui.input.hitTest(&s.cc.root, x, y) orelse return null;
-    for (&s.item_rows, &s.item_controls, 0..) |*row, *controls, i| {
+    const hit = ui.input.hitTest(&self.cc.root, x, y) orelse return null;
+    for (&self.item_rows, &self.item_controls, 0..) |*row, *controls, i| {
         if (hit == row or hit == &controls[0] or hit == &controls[1]) return i;
     }
     return null;
 }
 
-pub fn beginItemDrag(s: *Section, x: f32, y: f32) bool {
-    const index = itemHandle(s, x, y) orelse return false;
+pub fn beginItemDrag(self: *Section, x: f32, y: f32) bool {
+    const index = itemHandle(self, x, y) orelse return false;
     // Keep the rows still if the handle was grabbed during a wheel glide.
-    const scroll = &s.cc.body_children[1].kind.scroll_container;
+    const scroll = &self.cc.body_children[1].kind.scroll_container;
     scroll.glide.cancel(scroll.scroll_offset);
-    s.item_drag = .{ .index = index, .press_y = y, .items = s.cc.server.config.compositor.taskbar_items };
+    self.item_drag = .{ .index = index, .press_y = y, .items = self.cc.server.config.compositor.taskbar_items };
     @import("ui").input.reset();
-    previewItems(s);
+    previewItems(self);
     return true;
 }
 
-pub fn previewItems(s: *Section) void {
-    const drag = s.item_drag;
-    const items = if (drag) |d| d.items else s.cc.server.config.compositor.taskbar_items;
-    if (syncItems(s, items, if (drag) |d| d.index else null)) s.cc.layoutContent();
-    s.cc.requestRepaint();
+pub fn previewItems(self: *Section) void {
+    const drag = self.item_drag;
+    const items = if (drag) |active| active.items else self.cc.server.config.compositor.taskbar_items;
+    if (syncItems(self, items, if (drag) |active| active.index else null)) self.cc.layoutContent();
+    self.cc.requestRepaint();
 }
 
 /// Rows move live: the pointer's section is the one whose title it is at or
 /// below, its slot the count of that section's other rows whose middle it has passed.
-pub fn moveItemDrag(s: *Section, y: f32) void {
-    const drag = if (s.item_drag) |*d| d else return;
+pub fn moveItemDrag(self: *Section, y: f32) void {
+    const drag = if (self.item_drag) |*active| active else return;
     if (!drag.moved and @abs(y - drag.press_y) < 4) return;
     drag.moved = true;
     var zone: usize = 0;
-    for (1..3) |z| {
-        if (y >= s.items_children[2 + z].computed_y) zone = z;
+    for (1..3) |candidate| {
+        if (y >= self.items_children[2 + candidate].computed_y) zone = candidate;
     }
     const current = @intFromEnum(drag.items.section(drag.items.order[drag.index]));
     var slot: usize = 0;
     var current_slot: usize = 0;
     for (drag.items.order, 0..) |item, i| {
-        const z = @intFromEnum(drag.items.section(item));
+        const zone_index = @intFromEnum(drag.items.section(item));
         if (i == drag.index) continue;
-        if (z == current and i < drag.index) current_slot += 1;
-        if (z == zone and y > s.item_rows[i].computed_y + s.item_rows[i].computed_height / 2) slot += 1;
+        if (zone_index == current and i < drag.index) current_slot += 1;
+        if (zone_index == zone and y > self.item_rows[i].computed_y + self.item_rows[i].computed_height / 2) slot += 1;
     }
     if (zone == current and slot == current_slot) return;
     drag.index = drag.items.place(drag.index, @enumFromInt(zone), slot);
-    previewItems(s);
+    previewItems(self);
 }
 
-pub fn endItemDrag(s: *Section, commit: bool) void {
-    const drag = s.item_drag orelse return;
-    s.item_drag = null;
-    s.item_focus = drag.items.order[drag.index];
-    const saved = s.cc.server.config.compositor.taskbar_items;
+pub fn endItemDrag(self: *Section, commit: bool) void {
+    const drag = self.item_drag orelse return;
+    self.item_drag = null;
+    self.item_focus = drag.items.order[drag.index];
+    const saved = self.cc.server.config.compositor.taskbar_items;
     if (commit and !(std.meta.eql(drag.items.order, saved.order) and std.meta.eql(drag.items.sections, saved.sections))) {
         // A config reload during the grab can change visibility independently.
         var items = saved;
         items.order = drag.items.order;
         items.sections = drag.items.sections;
         items.normalize();
-        saveItems(s, items);
+        saveItems(self, items);
     }
-    previewItems(s);
-    if (!s.cc.refresh_pending) restoreItemFocus(s);
+    previewItems(self);
+    if (!self.cc.refresh_pending) restoreItemFocus(self);
 }
 
-pub fn restoreItemFocus(s: *Section) void {
-    const item = s.item_focus orelse return;
-    for (s.cc.server.config.compositor.taskbar_items.order, 0..) |candidate, i| {
-        if (item == candidate) @import("ui").input.current.focus(&s.cc.root, &s.item_controls[i][0]);
+pub fn restoreItemFocus(self: *Section) void {
+    const item = self.item_focus orelse return;
+    for (self.cc.server.config.compositor.taskbar_items.order, 0..) |candidate, i| {
+        if (item == candidate) @import("ui").input.current.focus(&self.cc.root, &self.item_controls[i][0]);
     }
-    s.item_focus = null;
+    self.item_focus = null;
 }
 
-pub fn captureItemFocus(s: *Section) void {
-    if (s.item_focus != null) return;
+pub fn captureItemFocus(self: *Section) void {
+    if (self.item_focus != null) return;
     const focused = @import("ui").input.current.focused orelse return;
-    for (&s.item_controls) |*controls| {
+    for (&self.item_controls) |*controls| {
         if (focused != &controls[0]) continue;
         for (std.enums.values(taskbar_items.Item)) |item| {
-            if (std.mem.eql(u8, controls[1].kind.text.content, item.label())) s.item_focus = item;
+            if (std.mem.eql(u8, controls[1].kind.text.content, item.label())) self.item_focus = item;
         }
         return;
     }
 }
 
 /// Up/Down on a focused grip moves its item one step, across sections too.
-pub fn itemKey(s: *Section, key: @import("ui").input.Key) bool {
-    if (s.item_drag != null) {
-        if (key == .escape) endItemDrag(s, false);
+pub fn itemKey(self: *Section, key: @import("ui").input.Key) bool {
+    if (self.item_drag != null) {
+        if (key == .escape) endItemDrag(self, false);
         return true;
     }
     if (key != .up and key != .down) return false;
     const focused = @import("ui").input.current.focused orelse return false;
-    for (&s.item_controls, 0..) |*controls, i| {
+    for (&self.item_controls, 0..) |*controls, i| {
         if (focused != &controls[0]) continue;
-        const before = s.cc.server.config.compositor.taskbar_items;
+        const before = self.cc.server.config.compositor.taskbar_items;
         var items = before;
-        s.item_focus = items.order[i];
+        self.item_focus = items.order[i];
         items.move(i, key == .down);
-        if (!std.meta.eql(items, before)) saveItems(s, items);
+        if (!std.meta.eql(items, before)) saveItems(self, items);
         return true;
     }
     return false;

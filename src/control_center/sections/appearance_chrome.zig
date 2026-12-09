@@ -46,8 +46,8 @@ pub fn EffectToggle(comptime kind: @import("config").effects.Target) type {
 pub fn ClockStyle(comptime key: []const u8) type {
     return struct {
         pub fn changed(owner: ?*anyopaque, _: usize, on: bool) void {
-            const s = section(owner);
-            const server = s.cc.server;
+            const self = section(owner);
+            const server = self.cc.server;
             if (theme.taskbar_override) |*chosen| {
                 @field(chosen, key) = on;
                 if (server.config.path.len > 0) loader.replaceTaskbarThemeSection(main.gpa, server.io, server.config.path, chosen.*);
@@ -55,23 +55,30 @@ pub fn ClockStyle(comptime key: []const u8) type {
                 if (server.input.open_control_center) |cc| cc.refresh();
             } else {
                 @field(theme.global, key) = on;
-                applyThemeChangeImpl(s, true);
+                applyThemeChangeImpl(self, true);
             }
         }
     };
 }
 
 pub fn onFontFamilyChanged(owner: ?*anyopaque, _: usize, index: usize) void {
-    const s = section(owner);
-    const families = s.font_families orelse return;
+    const self = section(owner);
+    const families = self.font_families orelse return;
     if (index >= families.len or std.mem.eql(u8, theme.global.font, families[index])) return;
     // Theme strings outlive the panel, matching theme.parse's ownership.
-    theme.global.font = s.cc.server.config.arena.allocator().dupe(u8, families[index]) catch return;
+    theme.global.font = self.cc.server.config.arena.allocator().dupe(u8, families[index]) catch return;
     applyThemeChangeImpl(section(owner), true);
     {
         const server = section(owner).cc.server;
         if (server.input.open_control_center) |cc| cc.refresh();
     }
+}
+
+pub fn onFontRenderingChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    const mode = std.enums.fromInt(theme.FontRendering, index) orelse return;
+    if (theme.global.font_rendering == mode) return;
+    theme.global.font_rendering = mode;
+    applyThemeChangeImpl(section(owner), true);
 }
 
 pub fn onFontSizeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
@@ -107,22 +114,22 @@ pub fn onButtonHoverGlowChanged(owner: ?*anyopaque, _: usize, on: bool) void {
 }
 
 pub fn onChromeOpacityChanged(owner: ?*anyopaque, _: usize, value: f32) void {
-    const s = section(owner);
+    const self = section(owner);
     const clamped = std.math.clamp(value, 0.0, 1.0);
     theme.global.window_bg[3] = clamped;
-    const formatted = std.fmt.bufPrint(&s.opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(clamped * 100.0)))}) catch "?";
-    s.opacity_header_children[1].kind.text.content = formatted;
-    s.opacity_header_children[1].markDirty();
+    const formatted = std.fmt.bufPrint(&self.opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(clamped * 100.0)))}) catch "?";
+    self.opacity_header_children[1].kind.text.content = formatted;
+    self.opacity_header_children[1].markDirty();
     applyThemeChange(section(owner));
 }
 
 pub fn onChromeDarknessChanged(owner: ?*anyopaque, _: usize, value: f32) void {
-    const s = section(owner);
+    const self = section(owner);
     const clamped = std.math.clamp(value, 0.0, 1.0);
     theme.global.window_bg = theme.withChromeDarkness(theme.global.window_bg, clamped);
-    const formatted = std.fmt.bufPrint(&s.darkness_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(clamped * 100.0)))}) catch "?";
-    s.darkness_header_children[1].kind.text.content = formatted;
-    s.darkness_header_children[1].markDirty();
+    const formatted = std.fmt.bufPrint(&self.darkness_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(clamped * 100.0)))}) catch "?";
+    self.darkness_header_children[1].kind.text.content = formatted;
+    self.darkness_header_children[1].markDirty();
     applyThemeChange(section(owner));
 }
 
@@ -139,15 +146,15 @@ pub fn onInactiveDimChanged(owner: ?*anyopaque, _: usize, on: bool) void {
 }
 
 pub fn onInactiveOpacityChanged(owner: ?*anyopaque, _: usize, value: f32) void {
-    const s = section(owner);
+    const self = section(owner);
     const server = section(owner).cc.server;
     const clamped = std.math.clamp(value, 0.0, 1.0);
     server.config.compositor.inactive_opacity = clamped;
     @import("../../config_runtime/apply.zig").applyInactiveOpacity(server);
     server.scheduleFrames();
-    const formatted = std.fmt.bufPrint(&s.inactive_opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(clamped * 100.0)))}) catch "?";
-    s.inactive_opacity_header_children[1].kind.text.content = formatted;
-    s.inactive_opacity_header_children[1].markDirty();
+    const formatted = std.fmt.bufPrint(&self.inactive_opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(clamped * 100.0)))}) catch "?";
+    self.inactive_opacity_header_children[1].kind.text.content = formatted;
+    self.inactive_opacity_header_children[1].markDirty();
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "inactive_opacity", clamped) catch |err| {
         std.log.warn("could not save inactive_opacity: {}", .{err});
     };
@@ -156,13 +163,13 @@ pub fn onInactiveOpacityChanged(owner: ?*anyopaque, _: usize, value: f32) void {
 /// Terminals read their alpha at launch, so this only reaches terminals opened
 /// afterwards (`config/terminal_theme.zig`); nothing to apply live.
 pub fn onTerminalOpacityChanged(owner: ?*anyopaque, _: usize, value: f32) void {
-    const s = section(owner);
-    const server = s.cc.server;
+    const self = section(owner);
+    const server = self.cc.server;
     const clamped = std.math.clamp(value, 0.0, 1.0);
     server.config.compositor.terminal_opacity = clamped;
-    const formatted = std.fmt.bufPrint(&s.terminal_opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(clamped * 100.0)))}) catch "?";
-    s.terminal_opacity_header_children[1].kind.text.content = formatted;
-    s.terminal_opacity_header_children[1].markDirty();
+    const formatted = std.fmt.bufPrint(&self.terminal_opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(clamped * 100.0)))}) catch "?";
+    self.terminal_opacity_header_children[1].kind.text.content = formatted;
+    self.terminal_opacity_header_children[1].markDirty();
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "terminal_opacity", clamped) catch |err| {
         std.log.warn("could not save terminal_opacity: {}", .{err});
     };
@@ -172,17 +179,16 @@ pub fn onTerminalOpacityChanged(owner: ?*anyopaque, _: usize, value: f32) void {
 pub const max_window_gap = 64;
 
 pub fn onWindowGapChanged(owner: ?*anyopaque, _: usize, value: f32) void {
-    const s = section(owner);
+    const self = section(owner);
     const server = section(owner).cc.server;
     const gap: u32 = @intFromFloat(std.math.clamp(@round(value), 0.0, max_window_gap));
     if (gap == server.config.compositor.windowGap()) return;
     server.config.compositor.window_gap = gap;
-    const formatted = std.fmt.bufPrint(&s.px[px_window_gap].value_buf, "{d}px", .{gap}) catch "?";
-    s.px[px_window_gap].header_children[1].kind.text.content = formatted;
-    s.px[px_window_gap].header_children[1].markDirty();
+    const formatted = std.fmt.bufPrint(&self.px[px_window_gap].value_buf, "{d}px", .{gap}) catch "?";
+    self.px[px_window_gap].updateValue(formatted);
     // Windows already snapped follow the new gap.
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         const tile = toplevel.tile orelse continue;
         if (!toplevel.in_world) continue;
         const output = toplevel.currentOutput() orelse continue;
@@ -196,28 +202,40 @@ pub fn onWindowGapChanged(owner: ?*anyopaque, _: usize, value: f32) void {
 }
 
 pub fn onTaskbarPositionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
-    if (index > 1) return;
-    const s = section(owner);
-    const server = s.cc.server;
+    if (index >= 4) return;
+    const self = section(owner);
+    const server = self.cc.server;
     const position: @TypeOf(server.config.compositor.taskbar_position) = @fromBackingInt(@intCast(index));
     if (position == server.config.compositor.taskbar_position) return;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "taskbar_position", position) catch |err| {
         std.log.warn("could not save taskbar position: {}", .{err});
-        s.taskbar_position_children[1].kind.segmented.selected = @backingInt(server.config.compositor.taskbar_position);
-        s.taskbar_position_children[1].markDirty();
+        self.taskbar_position_children[1].kind.segmented.selected = @backingInt(server.config.compositor.taskbar_position);
+        self.taskbar_position_children[1].markDirty();
         return;
     };
     server.config.compositor.taskbar_position = position;
     server.applyTaskbarPosition();
 }
 
+pub fn onTaskbarIconsChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    const self = section(owner);
+    const server = self.cc.server;
+    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "taskbar_icons_only", on) catch |err| {
+        std.log.warn("could not save taskbar window button style: {}", .{err});
+        self.cc.refresh();
+        return;
+    };
+    server.config.compositor.taskbar_icons_only = on;
+    server.applyTaskbarPosition();
+}
+
 pub fn onTaskbarAutoHideChanged(owner: ?*anyopaque, _: usize, on: bool) void {
-    const s = section(owner);
-    const server = s.cc.server;
+    const self = section(owner);
+    const server = self.cc.server;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "taskbar_auto_hide", on) catch |err| {
         std.log.warn("could not save taskbar auto-hide: {}", .{err});
-        s.taskbar_auto_hide_children[1].kind.toggle.on = server.config.compositor.taskbar_auto_hide;
-        s.taskbar_auto_hide_children[1].markDirty();
+        self.taskbar_auto_hide_children[1].kind.toggle.on = server.config.compositor.taskbar_auto_hide;
+        self.taskbar_auto_hide_children[1].markDirty();
         return;
     };
     server.config.compositor.taskbar_auto_hide = on;
@@ -228,14 +246,14 @@ pub fn onTaskbarAutoHideChanged(owner: ?*anyopaque, _: usize, on: bool) void {
 
 pub fn onTaskbarAlignmentChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     if (index > 2) return;
-    const s = section(owner);
-    const server = s.cc.server;
+    const self = section(owner);
+    const server = self.cc.server;
     const alignment: @TypeOf(server.config.compositor.taskbar_alignment) = @fromBackingInt(@intCast(index));
     if (alignment == server.config.compositor.taskbar_alignment) return;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "taskbar_alignment", alignment) catch |err| {
         std.log.warn("could not save taskbar alignment: {}", .{err});
-        s.taskbar_alignment_children[1].kind.segmented.selected = @backingInt(server.config.compositor.taskbar_alignment);
-        s.taskbar_alignment_children[1].markDirty();
+        self.taskbar_alignment_children[1].kind.segmented.selected = @backingInt(server.config.compositor.taskbar_alignment);
+        self.taskbar_alignment_children[1].markDirty();
         return;
     };
     server.config.compositor.taskbar_alignment = alignment;
@@ -244,7 +262,7 @@ pub fn onTaskbarAlignmentChanged(owner: ?*anyopaque, _: usize, index: usize) voi
 
 pub fn onFocusZoomChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     if (index >= focus_zoom_labels.len) return;
-    const s = section(owner);
+    const self = section(owner);
     const server = section(owner).cc.server;
     const mode: @import("../../camera.zig").FocusZoom = @fromBackingInt(@intCast(index));
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "focus_zoom", mode) catch |err| {
@@ -253,20 +271,21 @@ pub fn onFocusZoomChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     };
     server.config.compositor.focus_zoom = mode;
     server.world.refreshFocusZoom();
-    s.focus_zoom_children[2].kind.text.content = focus_zoom_descriptions[index].get();
-    s.focus_zoom_children[2].markDirty();
+    self.focus_zoom_children[2].kind.text.content = focus_zoom_descriptions[index].get();
+    self.focus_zoom_children[2].markDirty();
 }
 
 pub fn onSwitcherStyleChanged(owner: ?*anyopaque, _: usize, index: usize) void {
-    if (index > 1) return;
-    const s = section(owner);
-    const server = s.cc.server;
-    const style: @TypeOf(server.config.compositor.switcher_style) = @fromBackingInt(@intCast(index));
+    const self = section(owner);
+    const server = self.cc.server;
+    const Style = @TypeOf(server.config.compositor.switcher_style);
+    if (index >= std.meta.fieldNames(Style).len) return;
+    const style: Style = @fromBackingInt(@intCast(index));
     if (style == server.config.compositor.switcher_style) return;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "switcher_style", style) catch |err| {
         std.log.warn("could not save switcher style: {}", .{err});
-        s.switcher_style_children[1].kind.segmented.selected = @backingInt(server.config.compositor.switcher_style);
-        s.switcher_style_children[1].markDirty();
+        self.switcher_style_children[1].kind.segmented.selected = @backingInt(server.config.compositor.switcher_style);
+        self.switcher_style_children[1].markDirty();
         return;
     };
     server.config.compositor.switcher_style = style;
@@ -283,14 +302,14 @@ pub fn onDragFeedbackChanged(owner: ?*anyopaque, _: usize, on: bool) void {
 }
 
 pub fn onDragScaleChanged(owner: ?*anyopaque, _: usize, value: f32) void {
-    const s = section(owner);
-    const server = s.cc.server;
+    const self = section(owner);
+    const server = self.cc.server;
     // The slider's f32 steps drift (1.0299999); keep the saved value to its step.
     const scale = std.math.clamp(@round(value * 1000) / 1000, loader.drag_scale_min, loader.drag_scale_max);
     server.config.compositor.drag_scale = scale;
     server.scheduleFrames();
-    s.drag_scale_header_children[1].kind.text.content = std.fmt.bufPrint(&s.drag_scale_value_buf, "{d:.3}×", .{scale}) catch "?";
-    s.drag_scale_header_children[1].markDirty();
+    self.drag_scale_header_children[1].kind.text.content = std.fmt.bufPrint(&self.drag_scale_value_buf, "{d:.3}×", .{scale}) catch "?";
+    self.drag_scale_header_children[1].markDirty();
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "drag_scale", scale) catch |err| {
         std.log.warn("could not save drag_scale: {}", .{err});
     };
@@ -339,9 +358,9 @@ pub fn onReducedMotionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 /// Live first, then saved; the config reload that follows updates what
 /// spawned clients are told (XCURSOR_THEME).
 pub fn onCursorThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
-    const s = section(owner);
+    const self = section(owner);
     const server = section(owner).cc.server;
-    const themes = s.cursor_themes orelse return;
+    const themes = self.cursor_themes orelse return;
     if (index >= themes.len) return;
     const id = themes[index].id;
     if (std.mem.eql(u8, id, server.input.cursorThemeName())) return;

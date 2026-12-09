@@ -75,8 +75,8 @@ pub const ReliefBox = struct { x: f32, y: f32, w: f32, h: f32, radius: f32 = 0 }
 /// A knob's shadows stay within its track; a groove's skip the knob.
 pub const ReliefLimits = struct { within: ?ReliefBox = null, outside: ?ReliefBox = null };
 
-fn deviceBox(b: ReliefBox, s: f32) relief.Shape {
-    return .{ .x = b.x * s, .y = b.y * s, .w = b.w * s, .h = b.h * s, .radius = b.radius * s };
+fn deviceBox(box: ReliefBox, scale: f32) relief.Shape {
+    return .{ .x = box.x * scale, .y = box.y * scale, .w = box.w * scale, .h = box.h * scale, .radius = box.radius * scale };
 }
 
 /// Premultiplied 0xAARRGGBB pixels, row-major without padding.
@@ -100,15 +100,15 @@ pub const RoundedFill = struct {
     border_color: text_mod.Color,
     replace: bool = false,
 
-    pub inline fn shade(f: RoundedFill, pixels: []u32, index: usize, sx: f32, sy: f32) void {
-        const outer = sdf.coverage(sdf.sdRoundedBox(sx, sy, f.box_x, f.box_y, f.box_w, f.box_h, f.radius));
+    pub inline fn shade(fill: RoundedFill, pixels: []u32, index: usize, sx: f32, sy: f32) void {
+        const outer = sdf.coverage(sdf.sdRoundedBox(sx, sy, fill.box_x, fill.box_y, fill.box_w, fill.box_h, fill.radius));
         if (outer <= 0) return;
-        var color = f.fg;
-        if (f.border > 0) {
-            const inner = sdf.coverage(sdf.sdRoundedBox(sx, sy, f.box_x + f.border, f.box_y + f.border, f.box_w - 2 * f.border, f.box_h - 2 * f.border, @max(f.radius - f.border, 0)));
-            color = lerpColor(f.border_color, f.fg, inner);
+        var color = fill.fg;
+        if (fill.border > 0) {
+            const inner = sdf.coverage(sdf.sdRoundedBox(sx, sy, fill.box_x + fill.border, fill.box_y + fill.border, fill.box_w - 2 * fill.border, fill.box_h - 2 * fill.border, @max(fill.radius - fill.border, 0)));
+            color = lerpColor(fill.border_color, fill.fg, inner);
         }
-        if (f.replace) {
+        if (fill.replace) {
             var source: u32 = 0;
             blendPixel(&source, color, outer);
             pixels[index] = blendConstOver(pixels[index], source, 255 - byte(outer));
@@ -135,8 +135,8 @@ pub inline fn blendConstOver(dst: u32, src: u32, inv: u32) u32 {
     return src +% (rb_done | ag_done);
 }
 
-pub inline fn clampToInt(value: f32, lo: i32, hi: i32) i32 {
-    return @intFromFloat(std.math.clamp(value, @as(f32, @floatFromInt(lo)), @as(f32, @floatFromInt(hi))));
+pub inline fn clampToInt(value: f32, low: i32, high: i32) i32 {
+    return @intFromFloat(std.math.clamp(value, @as(f32, @floatFromInt(low)), @as(f32, @floatFromInt(high))));
 }
 
 pub const Renderer = struct {
@@ -146,6 +146,10 @@ pub const Renderer = struct {
     width: i32, // device px
     height: i32, // device px
     scale: f32 = 1,
+    /// Current window modifier state, supplied by the application input host.
+    alt_pressed: bool = false,
+    /// Enable caret glide and glyph reveal when the host repaints the animation.
+    animate_text_caret: bool = false,
     clip: ?ClipRect = null,
     // Repaint bounds must not change text layout or scroll-container geometry.
     damage_clip: ?ClipRect = null,
@@ -155,21 +159,21 @@ pub const Renderer = struct {
     /// the source — so it can be stored outright. Any draw clears the flag.
     clean: bool = false,
 
-    pub fn effectiveClip(r: *const Renderer) ?ClipRect {
-        if (r.damage_clip) |damage| return intersectClip(r.clip, damage);
-        return r.clip;
+    pub fn effectiveClip(renderer: *const Renderer) ?ClipRect {
+        if (renderer.damage_clip) |damage| return intersectClip(renderer.clip, damage);
+        return renderer.clip;
     }
 
-    pub fn textDamageClip(r: *const Renderer) ?text_mod.Rect {
-        return r.textClip(r.damage_clip);
+    pub fn textDamageClip(renderer: *const Renderer) ?text_mod.Rect {
+        return renderer.textClip(renderer.damage_clip);
     }
 
-    pub fn textClip(r: *const Renderer, clip: ?ClipRect) ?text_mod.Rect {
+    pub fn textClip(renderer: *const Renderer, clip: ?ClipRect) ?text_mod.Rect {
         const box = clip orelse return null;
-        const x: i32 = @intFromFloat(@floor(box.x * r.scale));
-        const y: i32 = @intFromFloat(@floor(box.y * r.scale));
-        const right: i32 = @intFromFloat(@ceil((box.x + box.w) * r.scale));
-        const bottom: i32 = @intFromFloat(@ceil((box.y + box.h) * r.scale));
+        const x: i32 = @intFromFloat(@floor(box.x * renderer.scale));
+        const y: i32 = @intFromFloat(@floor(box.y * renderer.scale));
+        const right: i32 = @intFromFloat(@ceil((box.x + box.w) * renderer.scale));
+        const bottom: i32 = @intFromFloat(@ceil((box.y + box.h) * renderer.scale));
         return .{ .x = x, .y = y, .w = right - x, .h = bottom - y };
     }
 
@@ -181,26 +185,26 @@ pub const Renderer = struct {
     /// laid out on a design canvas (the lock's `s`) can draw shared components
     /// at their own sizes. Clips carry over into the new units. Either renderer
     /// may draw first, so neither can assume clean pixels any more.
-    pub fn zoomed(r: *Renderer, factor: f32) Renderer {
-        r.clean = false;
-        var out = r.*;
-        out.scale = r.scale * factor;
-        if (r.clip) |c| out.clip = .{ .x = c.x / factor, .y = c.y / factor, .w = c.w / factor, .h = c.h / factor };
-        if (r.damage_clip) |c| out.damage_clip = .{ .x = c.x / factor, .y = c.y / factor, .w = c.w / factor, .h = c.h / factor };
+    pub fn zoomed(renderer: *Renderer, factor: f32) Renderer {
+        renderer.clean = false;
+        var out = renderer.*;
+        out.scale = renderer.scale * factor;
+        if (renderer.clip) |clip| out.clip = .{ .x = clip.x / factor, .y = clip.y / factor, .w = clip.w / factor, .h = clip.h / factor };
+        if (renderer.damage_clip) |damage_clip| out.damage_clip = .{ .x = damage_clip.x / factor, .y = damage_clip.y / factor, .w = damage_clip.w / factor, .h = damage_clip.h / factor };
         return out;
     }
 
     /// A rounded fill, with the theme's neumorphic relief when the style asks
     /// for it and `relief_depth` is set (`relief.zig`). A raised fill's shadows
     /// go under it, around its edge; an inset fill's go over it, inside.
-    pub fn fillRect(r: *Renderer, x: f32, y: f32, w: f32, h: f32, style: RectStyle) void {
-        if (style.bevel > 0) return @import("widgets/highlight.zig").fillBeveled(r, .{ .x = x, .y = y, .w = w, .h = h }, style, style.bevel);
-        if (style.relief == .flat or w <= 0 or h <= 0) return r.fillRectPlain(x, y, w, h, style);
-        const spec = relief.Spec.from(r.palette orelse theme.global, r.scale);
-        if (!spec.enabled()) return r.fillRectPlain(x, y, w, h, style);
-        if (style.relief == .raised) r.paintRelief(x, y, w, h, style, spec, null, null);
-        r.fillRectPlain(x, y, w, h, style);
-        if (style.relief == .inset) r.paintRelief(x, y, w, h, style, spec, null, null);
+    pub fn fillRect(renderer: *Renderer, x: f32, y: f32, w: f32, h: f32, style: RectStyle) void {
+        if (style.bevel > 0) return @import("widgets/highlight.zig").fillBeveled(renderer, .{ .x = x, .y = y, .w = w, .h = h }, style, style.bevel);
+        if (style.relief == .flat or w <= 0 or h <= 0) return renderer.fillRectPlain(x, y, w, h, style);
+        const spec = relief.Spec.from(renderer.palette orelse theme.global, renderer.scale);
+        if (!spec.enabled()) return renderer.fillRectPlain(x, y, w, h, style);
+        if (style.relief == .raised) renderer.paintRelief(x, y, w, h, style, spec, null, null);
+        renderer.fillRectPlain(x, y, w, h, style);
+        if (style.relief == .inset) renderer.paintRelief(x, y, w, h, style, spec, null, null);
     }
 
     /// The shadow pair of `style.relief` over the pixels it can touch: the
@@ -208,45 +212,45 @@ pub const Renderer = struct {
     /// inset. Honors the clip, so a scroll container cuts a raised control's
     /// shadows at its edge. `within` and `outside` (device pixels) confine the
     /// shadows to one shape and keep them off another, antialiased at the edge.
-    fn paintRelief(r: *Renderer, x: f32, y: f32, w: f32, h: f32, style: RectStyle, spec: relief.Spec, within: ?relief.Shape, outside: ?relief.Shape) void {
-        const s = r.scale;
+    fn paintRelief(renderer: *Renderer, x: f32, y: f32, w: f32, h: f32, style: RectStyle, spec: relief.Spec, within: ?relief.Shape, outside: ?relief.Shape) void {
+        const scale = renderer.scale;
         const raised = style.relief == .raised;
         const grow: f32 = if (raised) spec.reach() else 0;
-        var dx0 = x * s - grow;
-        var dy0 = y * s - grow;
-        var dx1 = (x + w) * s + grow;
-        var dy1 = (y + h) * s + grow;
-        if (r.effectiveClip()) |c| {
-            dx0 = @max(dx0, c.x * s);
-            dy0 = @max(dy0, c.y * s);
-            dx1 = @min(dx1, (c.x + c.w) * s);
-            dy1 = @min(dy1, (c.y + c.h) * s);
+        var dx0 = x * scale - grow;
+        var dy0 = y * scale - grow;
+        var dx1 = (x + w) * scale + grow;
+        var dy1 = (y + h) * scale + grow;
+        if (renderer.effectiveClip()) |clip| {
+            dx0 = @max(dx0, clip.x * scale);
+            dy0 = @max(dy0, clip.y * scale);
+            dx1 = @min(dx1, (clip.x + clip.w) * scale);
+            dy1 = @min(dy1, (clip.y + clip.h) * scale);
         }
         const x0: i32 = @intFromFloat(@floor(@max(0, dx0)));
         const y0: i32 = @intFromFloat(@floor(@max(0, dy0)));
-        const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.width)), dx1)));
-        const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.height)), dy1)));
+        const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.width)), dx1)));
+        const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.height)), dy1)));
         if (x0 >= x1 or y0 >= y1) return;
 
-        r.clean = false;
-        const shape: relief.Shape = .{ .x = x * s, .y = y * s, .w = w * s, .h = h * s, .radius = style.radius * s };
+        renderer.clean = false;
+        const shape: relief.Shape = .{ .x = x * scale, .y = y * scale, .w = w * scale, .h = h * scale, .radius = style.radius * scale };
         const dark = toColor(spec.dark);
         const light = toColor(spec.light);
         var py = y0;
         while (py < y1) : (py += 1) {
             const sy = @as(f32, @floatFromInt(py)) + 0.5;
-            const row: usize = @intCast(py * r.width);
+            const row: usize = @intCast(py * renderer.width);
             var px = x0;
             while (px < x1) : (px += 1) {
                 const sx = @as(f32, @floatFromInt(px)) + 0.5;
                 var keep: f32 = 1;
-                if (within) |m| keep = sdf.coverage(sdf.sdRoundedBox(sx, sy, m.x, m.y, m.w, m.h, m.radius));
-                if (outside) |m| keep *= 1 - sdf.coverage(sdf.sdRoundedBox(sx, sy, m.x, m.y, m.w, m.h, m.radius));
+                if (within) |limit| keep = sdf.coverage(sdf.sdRoundedBox(sx, sy, limit.x, limit.y, limit.w, limit.h, limit.radius));
+                if (outside) |limit| keep *= 1 - sdf.coverage(sdf.sdRoundedBox(sx, sy, limit.x, limit.y, limit.w, limit.h, limit.radius));
                 if (keep <= 0) continue;
                 const pair = if (raised) relief.raised(spec, shape, sx, sy) else relief.inset(spec, shape, sx, sy);
                 const index = row + @as(usize, @intCast(px));
-                if (pair.dark > 0) blendPixel(&r.pixels[index], dark, pair.dark * keep);
-                if (pair.light > 0) blendPixel(&r.pixels[index], light, pair.light * keep);
+                if (pair.dark > 0) blendPixel(&renderer.pixels[index], dark, pair.dark * keep);
+                if (pair.light > 0) blendPixel(&renderer.pixels[index], light, pair.light * keep);
             }
         }
     }
@@ -255,54 +259,54 @@ pub const Renderer = struct {
     /// the control asked for it. A painter that lights its own pixels (the
     /// shaded toggle and slider) uses it to drop the hand-made lighting the
     /// relief would double.
-    pub fn reliefActive(r: *const Renderer, kind: Relief) bool {
+    pub fn reliefActive(renderer: *const Renderer, kind: Relief) bool {
         if (kind == .flat) return false;
-        return relief.Spec.from(r.palette orelse theme.global, r.scale).enabled();
+        return relief.Spec.from(renderer.palette orelse theme.global, renderer.scale).enabled();
     }
 
     /// The relief of `kind` for a shape some other painter fills itself. Call
     /// it once the pixels are down: a raised shape's shadows lie outside it and
     /// an inset one's inside, so neither touches the fill. Nothing is drawn
     /// while the theme's `relief_depth` is 0.
-    pub fn paintShapeRelief(r: *Renderer, kind: Relief, shape: ReliefBox, limits: ReliefLimits) void {
+    pub fn paintShapeRelief(renderer: *Renderer, kind: Relief, shape: ReliefBox, limits: ReliefLimits) void {
         if (kind == .flat or shape.w <= 0 or shape.h <= 0) return;
-        const spec = relief.Spec.from(r.palette orelse theme.global, r.scale);
+        const spec = relief.Spec.from(renderer.palette orelse theme.global, renderer.scale);
         if (!spec.enabled()) return;
-        const s = r.scale;
-        const within: ?relief.Shape = if (limits.within) |b| deviceBox(b, s) else null;
-        const outside: ?relief.Shape = if (limits.outside) |b| deviceBox(b, s) else null;
-        r.paintRelief(shape.x, shape.y, shape.w, shape.h, .{ .color = .{ 0, 0, 0, 0 }, .radius = shape.radius, .relief = kind }, spec, within, outside);
+        const scale = renderer.scale;
+        const within: ?relief.Shape = if (limits.within) |box| deviceBox(box, scale) else null;
+        const outside: ?relief.Shape = if (limits.outside) |box| deviceBox(box, scale) else null;
+        renderer.paintRelief(shape.x, shape.y, shape.w, shape.h, .{ .color = .{ 0, 0, 0, 0 }, .radius = shape.radius, .relief = kind }, spec, within, outside);
     }
 
-    fn fillRectPlain(r: *Renderer, x: f32, y: f32, w: f32, h: f32, style: RectStyle) void {
+    fn fillRectPlain(renderer: *Renderer, x: f32, y: f32, w: f32, h: f32, style: RectStyle) void {
         if (w <= 0 or h <= 0) return;
-        const s = r.scale;
-        var dx0 = x * s;
-        var dy0 = y * s;
-        var dx1 = (x + w) * s;
-        var dy1 = (y + h) * s;
-        if (r.effectiveClip()) |c| {
-            dx0 = @max(dx0, c.x * s);
-            dy0 = @max(dy0, c.y * s);
-            dx1 = @min(dx1, (c.x + c.w) * s);
-            dy1 = @min(dy1, (c.y + c.h) * s);
+        const scale = renderer.scale;
+        var dx0 = x * scale;
+        var dy0 = y * scale;
+        var dx1 = (x + w) * scale;
+        var dy1 = (y + h) * scale;
+        if (renderer.effectiveClip()) |clip| {
+            dx0 = @max(dx0, clip.x * scale);
+            dy0 = @max(dy0, clip.y * scale);
+            dx1 = @min(dx1, (clip.x + clip.w) * scale);
+            dy1 = @min(dy1, (clip.y + clip.h) * scale);
         }
         const x0: i32 = @intFromFloat(@floor(@max(0, dx0)));
         const y0: i32 = @intFromFloat(@floor(@max(0, dy0)));
-        const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.width)), dx1)));
-        const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.height)), dy1)));
+        const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.width)), dx1)));
+        const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.height)), dy1)));
         if (x0 >= x1 or y0 >= y1) return;
 
-        const on_clear = r.clean;
-        r.clean = false;
+        const on_clear = renderer.clean;
+        renderer.clean = false;
 
         const shape: RoundedFill = .{
-            .box_x = x * s,
-            .box_y = y * s,
-            .box_w = w * s,
-            .box_h = h * s,
-            .radius = style.radius * s,
-            .border = style.border_width * s,
+            .box_x = x * scale,
+            .box_y = y * scale,
+            .box_w = w * scale,
+            .box_h = h * scale,
+            .radius = style.radius * scale,
+            .border = style.border_width * scale,
             .fg = toColor(style.color),
             .border_color = toColor(style.border_color),
             .replace = style.replace,
@@ -350,39 +354,39 @@ pub const Renderer = struct {
         var py = y0;
         while (py < y1) : (py += 1) {
             const sy = @as(f32, @floatFromInt(py)) + 0.5;
-            const row: usize = @intCast(py * r.width);
+            const row: usize = @intCast(py * renderer.width);
             const fast = band >= 0 and @abs(sy - cy) <= band;
             const corner_fast = corner_band >= 0 and @abs(sy - cy) <= corner_band;
             const skip_from = if (fast) fast_x0 else if (corner_fast) corner_x0 else x1;
             const skip_to = if (fast) fast_x1 else if (corner_fast) corner_x1 else x1;
 
             var px = x0;
-            while (px < skip_from) : (px += 1) shape.shade(r.pixels, row + @as(usize, @intCast(px)), @as(f32, @floatFromInt(px)) + 0.5, sy);
+            while (px < skip_from) : (px += 1) shape.shade(renderer.pixels, row + @as(usize, @intCast(px)), @as(f32, @floatFromInt(px)) + 0.5, sy);
             if (skip_to > skip_from) {
                 const from = row + @as(usize, @intCast(skip_from));
                 const to = row + @as(usize, @intCast(skip_to));
                 if (store_interior) {
-                    @memset(r.pixels[from..to], premul_fg);
+                    @memset(renderer.pixels[from..to], premul_fg);
                 } else {
-                    for (r.pixels[from..to]) |*pixel| pixel.* = blendConstOver(pixel.*, premul_fg, inv_alpha);
+                    for (renderer.pixels[from..to]) |*pixel| pixel.* = blendConstOver(pixel.*, premul_fg, inv_alpha);
                 }
                 px = skip_to;
             }
-            while (px < x1) : (px += 1) shape.shade(r.pixels, row + @as(usize, @intCast(px)), @as(f32, @floatFromInt(px)) + 0.5, sy);
+            while (px < x1) : (px += 1) shape.shade(renderer.pixels, row + @as(usize, @intCast(px)), @as(f32, @floatFromInt(px)) + 0.5, sy);
         }
     }
 
-    pub fn textWidth(r: *const Renderer, style: TextStyle) f32 {
-        return @floatFromInt(text_mod.measureWidth(style.content, fontFor(style), style.font_size, r.scale) catch 0);
+    pub fn textWidth(renderer: *const Renderer, style: TextStyle) f32 {
+        return @floatFromInt(text_mod.measureWidth(style.content, fontFor(style), style.font_size, renderer.scale) catch 0);
     }
 
-    pub fn drawTextCentered(r: *Renderer, x: f32, y: f32, w: f32, h: f32, style: TextStyle) void {
-        const inset = @max(0, (w - r.textWidth(style)) / 2);
-        r.drawText(x + inset, y, w - inset, h, style);
+    pub fn drawTextCentered(renderer: *Renderer, x: f32, y: f32, w: f32, h: f32, style: TextStyle) void {
+        const inset = @max(0, (w - renderer.textWidth(style)) / 2);
+        renderer.drawText(x + inset, y, w - inset, h, style);
     }
 
-    pub fn drawText(r: *Renderer, x: f32, y: f32, w: f32, h: f32, style: TextStyle) void {
-        r.clean = false;
+    pub fn drawText(renderer: *Renderer, x: f32, y: f32, w: f32, h: f32, style: TextStyle) void {
+        renderer.clean = false;
         if (style.content.len == 0 or w <= 0 or h <= 0) return;
         const font = fontFor(style);
         const rect = text_mod.Rect{
@@ -392,12 +396,14 @@ pub const Renderer = struct {
             .h = @intFromFloat(@round(h)),
         };
         if (style.highlight_query.len > 0) {
-            const pal = r.palette orelse theme.global;
+            const pal = renderer.palette orelse theme.global;
             // Use the same face, scale and hinted advances as the label. Keep
             // highlights inside its box, including when the label ellipsizes.
-            const limit = text_mod.measureWidthF(style.content, font, style.font_size, r.scale) catch 0;
-            const ellipsis = if (limit > w) text_mod.measureWidthF("…", font, style.font_size, r.scale) catch 0 else 0;
-            const metrics = text_mod.verticalMetrics(font, style.font_size, r.scale) catch text_mod.VMetrics{ .ascent = style.font_size, .descent = 0 };
+            const fractional = !style.sensitive and text_mod.rendering.usesQuarterPixels(text_mod.size26(style.font_size, renderer.scale));
+            const label_x = if (fractional) x else @as(f32, @floatFromInt(rect.x));
+            const limit = text_mod.measureWidthF(style.content, font, style.font_size, renderer.scale) catch 0;
+            const ellipsis = if (limit > w) text_mod.measureWidthF("…", font, style.font_size, renderer.scale) catch 0 else 0;
+            const metrics = text_mod.verticalMetrics(font, style.font_size, renderer.scale) catch text_mod.VMetrics{ .ascent = style.font_size, .descent = 0 };
             const line_h = @min(h, metrics.ascent + metrics.descent);
             var words = std.mem.tokenizeAny(u8, style.highlight_query, " \t\r\n");
             while (words.next()) |word| {
@@ -407,17 +413,33 @@ pub const Renderer = struct {
                     const end = offset + match.end;
                     if (end <= offset) break;
                     offset = end;
-                    const left = text_mod.measureWidthF(style.content[0..start], font, style.font_size, r.scale) catch continue;
-                    const right = text_mod.measureWidthF(style.content[0..end], font, style.font_size, r.scale) catch continue;
+                    const left = text_mod.measureWidthF(style.content[0..start], font, style.font_size, renderer.scale) catch continue;
+                    const right = text_mod.measureWidthF(style.content[0..end], font, style.font_size, renderer.scale) catch continue;
                     const clipped_right = @min(right, w - ellipsis);
-                    if (clipped_right > left) r.fillRect(@as(f32, @floatFromInt(rect.x)) + left, y + (h - line_h) / 2, clipped_right - left, line_h, .{
+                    if (clipped_right > left) renderer.fillRect(label_x + left, y + (h - line_h) / 2, clipped_right - left, line_h, .{
                         .color = .{ pal.accent[0], pal.accent[1], pal.accent[2], 0.25 },
                         .radius = 2,
                     });
                 }
             }
         }
-        text_mod.drawOpts(r.pixels, r.width, r.height, style.content, toColor(style.color), r.scale, font, style.font_size, .{ .rect = rect, .sensitive = style.sensitive, .device_clip = r.textClip(r.effectiveClip()) }) catch |err| {
+        var text_options: text_mod.DrawOptions = .{
+            .rect = rect,
+            .device_pen_x = x * renderer.scale,
+            .device_right_x = (x + w) * renderer.scale,
+            .sensitive = style.sensitive,
+            .device_clip = renderer.textClip(renderer.effectiveClip()),
+        };
+        if (renderer.alt_pressed) {
+            if (style.mnemonic_offset) |byte_offset| {
+                const pal = renderer.palette orelse theme.global;
+                text_options.accelerator = .{
+                    .byte_offset = byte_offset,
+                    .color = toColor(pal.accent),
+                };
+            }
+        }
+        text_mod.drawOpts(renderer.pixels, renderer.width, renderer.height, style.content, toColor(style.color), renderer.scale, font, style.font_size, text_options) catch |err| {
             log.err("drawText: could not rasterize label: {}", .{err});
         };
     }
@@ -441,21 +463,21 @@ pub const Renderer = struct {
         style: TextStyle,
     };
 
-    pub fn drawTextScrolled(r: *Renderer, args: ScrolledText) void {
-        r.clean = false;
+    pub fn drawTextScrolled(renderer: *Renderer, args: ScrolledText) void {
+        renderer.clean = false;
         if (args.style.content.len == 0 or args.w <= 0 or args.h <= 0) return;
 
         var clip = args.clip orelse ClipRect{ .x = args.x, .y = args.y, .w = args.w, .h = args.h };
-        clip = intersectClip(r.clip, intersectClip(.{ .x = args.x, .y = args.y, .w = args.w, .h = args.h }, clip));
+        clip = intersectClip(renderer.clip, intersectClip(.{ .x = args.x, .y = args.y, .w = args.w, .h = args.h }, clip));
         if (clip.w <= 0 or clip.h <= 0) return;
 
         text_mod.drawOpts(
-            r.pixels,
-            r.width,
-            r.height,
+            renderer.pixels,
+            renderer.width,
+            renderer.height,
             args.style.content,
             toColor(args.style.color),
-            r.scale,
+            renderer.scale,
             fontFor(args.style),
             args.style.font_size,
             .{
@@ -474,7 +496,8 @@ pub const Renderer = struct {
                     .w = @intFromFloat(@ceil(clip.w)),
                     .h = @intFromFloat(@ceil(clip.h)),
                 },
-                .device_clip = r.textDamageClip(),
+                .device_pen_x = (args.x - args.scroll_x) * renderer.scale,
+                .device_clip = renderer.textDamageClip(),
                 .ellipsize = false,
                 .sensitive = args.style.sensitive,
             },
@@ -485,45 +508,45 @@ pub const Renderer = struct {
 
     /// `pixels` scaled to cover the box, centre-cropped (CSS `object-fit:
     /// cover`), and clipped to a rounded rect: an avatar.
-    pub fn drawImageCover(r: *Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32, image: Image) void {
-        r.drawImageSampled(x, y, w, h, radius, image, false);
+    pub fn drawImageCover(renderer: *Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32, image: Image) void {
+        renderer.drawImageSampled(x, y, w, h, radius, image, false);
     }
 
     /// `drawImageCover` for an image that animates in size or sits at a
     /// fractional position (the dock's hover zoom): every pixel is the area
     /// average of the source it covers, so edges neither stair-step nor crawl
     /// from frame to frame.
-    pub fn drawImageSmooth(r: *Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32, image: Image) void {
-        r.drawImageSampled(x, y, w, h, radius, image, true);
+    pub fn drawImageSmooth(renderer: *Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32, image: Image) void {
+        renderer.drawImageSampled(x, y, w, h, radius, image, true);
     }
 
-    pub fn drawImageSampled(r: *Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32, image: Image, comptime smooth: bool) void {
-        r.clean = false;
+    pub fn drawImageSampled(renderer: *Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32, image: Image, comptime smooth: bool) void {
+        renderer.clean = false;
         if (w <= 0 or h <= 0 or image.width <= 0 or image.height <= 0) return;
-        const s = r.scale;
-        var dx0 = x * s;
-        var dy0 = y * s;
-        var dx1 = (x + w) * s;
-        var dy1 = (y + h) * s;
-        if (r.effectiveClip()) |c| {
-            dx0 = @max(dx0, c.x * s);
-            dy0 = @max(dy0, c.y * s);
-            dx1 = @min(dx1, (c.x + c.w) * s);
-            dy1 = @min(dy1, (c.y + c.h) * s);
+        const scale = renderer.scale;
+        var dx0 = x * scale;
+        var dy0 = y * scale;
+        var dx1 = (x + w) * scale;
+        var dy1 = (y + h) * scale;
+        if (renderer.effectiveClip()) |clip| {
+            dx0 = @max(dx0, clip.x * scale);
+            dy0 = @max(dy0, clip.y * scale);
+            dx1 = @min(dx1, (clip.x + clip.w) * scale);
+            dy1 = @min(dy1, (clip.y + clip.h) * scale);
         }
         const x0: i32 = @intFromFloat(@floor(@max(0, dx0)));
         const y0: i32 = @intFromFloat(@floor(@max(0, dy0)));
-        const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.width)), dx1)));
-        const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.height)), dy1)));
+        const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.width)), dx1)));
+        const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.height)), dy1)));
         if (x0 >= x1 or y0 >= y1) return;
 
         const src_w: f32 = @floatFromInt(image.width);
         const src_h: f32 = @floatFromInt(image.height);
         // Source pixels per device pixel, equal on both axes; the longer
         // source side overflows and is cropped evenly.
-        const k = @min(src_w / (w * s), src_h / (h * s));
-        const off_x = (src_w - w * s * k) / 2;
-        const off_y = (src_h - h * s * k) / 2;
+        const k = @min(src_w / (w * scale), src_h / (h * scale));
+        const off_x = (src_w - w * scale * k) / 2;
+        const off_y = (src_h - h * scale * k) / 2;
         // Source pixels one device pixel spans, at least one so that enlarging
         // blends neighbours (bilinear) rather than repeating them.
         const footprint = std.math.clamp(k, 1, max_footprint);
@@ -537,19 +560,19 @@ pub const Renderer = struct {
                 const strip_end = @min(x1, strip + taps_strip);
                 for (across[0..@intCast(strip_end - strip)], 0..) |*taps, i| {
                     const sx = @as(f32, @floatFromInt(strip + @as(i32, @intCast(i)))) + 0.5;
-                    taps.* = Taps.init(off_x + (sx - x * s) * k, footprint / 2, image.width);
+                    taps.* = Taps.init(off_x + (sx - x * scale) * k, footprint / 2, image.width);
                 }
                 var py = y0;
                 while (py < y1) : (py += 1) {
                     const sy = @as(f32, @floatFromInt(py)) + 0.5;
-                    const down = Taps.init(off_y + (sy - y * s) * k, footprint / 2, image.height);
+                    const down = Taps.init(off_y + (sy - y * scale) * k, footprint / 2, image.height);
                     var px = strip;
                     while (px < strip_end) : (px += 1) {
                         const sx = @as(f32, @floatFromInt(px)) + 0.5;
-                        const cov = sdf.coverage(sdf.sdRoundedBox(sx, sy, x * s, y * s, w * s, h * s, radius * s));
+                        const cov = sdf.coverage(sdf.sdRoundedBox(sx, sy, x * scale, y * scale, w * scale, h * scale, radius * scale));
                         if (cov <= 0) continue;
                         const sample = boxAverage(image, across[@intCast(px - strip)], down);
-                        blendPremultipliedPixel(&r.pixels[@intCast(py * r.width + px)], sample, cov);
+                        blendPremultipliedPixel(&renderer.pixels[@intCast(py * renderer.width + px)], sample, cov);
                     }
                 }
             }
@@ -558,18 +581,18 @@ pub const Renderer = struct {
         var py = y0;
         while (py < y1) : (py += 1) {
             const sy = @as(f32, @floatFromInt(py)) + 0.5;
-            const v = off_y + (sy - y * s) * k;
+            const source_y = off_y + (sy - y * scale) * k;
             var px = x0;
             while (px < x1) : (px += 1) {
                 const sx = @as(f32, @floatFromInt(px)) + 0.5;
-                const cov = sdf.coverage(sdf.sdRoundedBox(sx, sy, x * s, y * s, w * s, h * s, radius * s));
+                const cov = sdf.coverage(sdf.sdRoundedBox(sx, sy, x * scale, y * scale, w * scale, h * scale, radius * scale));
                 if (cov <= 0) continue;
-                const u = off_x + (sx - x * s) * k;
+                const source_x = off_x + (sx - x * scale) * k;
                 const sample = image.pixels[
-                    @as(usize, @intFromFloat(std.math.clamp(@floor(v), 0, src_h - 1))) * stride +
-                        @as(usize, @intFromFloat(std.math.clamp(@floor(u), 0, src_w - 1)))
+                    @as(usize, @intFromFloat(std.math.clamp(@floor(source_y), 0, src_h - 1))) * stride +
+                        @as(usize, @intFromFloat(std.math.clamp(@floor(source_x), 0, src_w - 1)))
                 ];
-                blendPremultipliedPixel(&r.pixels[@intCast(py * r.width + px)], sample, cov);
+                blendPremultipliedPixel(&renderer.pixels[@intCast(py * renderer.width + px)], sample, cov);
             }
         }
     }
@@ -578,33 +601,33 @@ pub const Renderer = struct {
     // comment) — not every id gets bespoke ink; unhandled ones fall back to
     // a filled dot rather than nothing, so a missing case reads as "wrong
     // icon" instead of "invisible".
-    pub fn drawIcon(r: *Renderer, x: f32, y: f32, w: f32, h: f32, style: IconStyle) void {
-        r.clean = false;
+    pub fn drawIcon(renderer: *Renderer, x: f32, y: f32, w: f32, h: f32, style: IconStyle) void {
+        renderer.clean = false;
         if (w <= 0 or h <= 0) return;
-        const s = r.scale;
-        var dx0 = x * s;
-        var dy0 = y * s;
-        var dx1 = (x + w) * s;
-        var dy1 = (y + h) * s;
-        if (r.effectiveClip()) |c| {
-            dx0 = @max(dx0, c.x * s);
-            dy0 = @max(dy0, c.y * s);
-            dx1 = @min(dx1, (c.x + c.w) * s);
-            dy1 = @min(dy1, (c.y + c.h) * s);
+        const scale = renderer.scale;
+        var dx0 = x * scale;
+        var dy0 = y * scale;
+        var dx1 = (x + w) * scale;
+        var dy1 = (y + h) * scale;
+        if (renderer.effectiveClip()) |clip| {
+            dx0 = @max(dx0, clip.x * scale);
+            dy0 = @max(dy0, clip.y * scale);
+            dx1 = @min(dx1, (clip.x + clip.w) * scale);
+            dy1 = @min(dy1, (clip.y + clip.h) * scale);
         }
         const x0: i32 = @intFromFloat(@floor(@max(0, dx0)));
         const y0: i32 = @intFromFloat(@floor(@max(0, dy0)));
-        const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.width)), dx1)));
-        const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.height)), dy1)));
+        const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.width)), dx1)));
+        const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.height)), dy1)));
         if (x0 >= x1 or y0 >= y1) return;
 
-        const cx = (x + w / 2) * s;
-        const cy = (y + h / 2) * s;
-        const half = @min(w, h) / 2 * s * 0.55;
-        const thickness = @max(1.0, (style.stroke_width orelse (@min(w, h) * 0.14)) * s);
+        const cx = (x + w / 2) * scale;
+        const cy = (y + h / 2) * scale;
+        const half = @min(w, h) / 2 * scale * 0.55;
+        const thickness = @max(1.0, (style.stroke_width orelse (@min(w, h) * 0.14)) * scale);
         const col = toColor(style.color);
-        const mask = @import("shell_icons.zig").get(style.id, @intFromFloat(@round(@min(w, h) * s)));
-        const side = @min(w, h) * s;
+        const mask = @import("shell_icons.zig").get(style.id, @intFromFloat(@round(@min(w, h) * scale)));
+        const side = @min(w, h) * scale;
         const left = cx - side / 2;
         const top = cy - side / 2;
         // Sample the glyph's own (unrotated) coordinate frame at the point
@@ -626,32 +649,32 @@ pub const Renderer = struct {
                     sx = cx + dx * cos_r - dy * sin_r;
                     sy = cy + dx * sin_r + dy * cos_r;
                 }
-                const cov = if (mask) |m|
-                    m.sample((sx - left) / side * @as(f32, @floatFromInt(m.size)) - 0.5, (sy - top) / side * @as(f32, @floatFromInt(m.size)) - 0.5)
+                const cov = if (mask) |bitmap|
+                    bitmap.sample((sx - left) / side * @as(f32, @floatFromInt(bitmap.size)) - 0.5, (sy - top) / side * @as(f32, @floatFromInt(bitmap.size)) - 0.5)
                 else
                     sdf.coverage(iconDistance(style.id, sx, sy, cx, cy, half, thickness));
                 if (cov <= 0) continue;
-                blendPixel(&r.pixels[@intCast(py * r.width + px)], col, cov);
+                blendPixel(&renderer.pixels[@intCast(py * renderer.width + px)], col, cov);
             }
         }
     }
 };
 
-pub inline fn toColor(c: [4]f32) text_mod.Color {
-    return .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
+pub inline fn toColor(rgba: [4]f32) text_mod.Color {
+    return .{ .r = rgba[0], .g = rgba[1], .b = rgba[2], .a = rgba[3] };
 }
 
-pub inline fn lerpColor(a: text_mod.Color, b: text_mod.Color, t: f32) text_mod.Color {
+pub inline fn lerpColor(from: text_mod.Color, to: text_mod.Color, amount: f32) text_mod.Color {
     return .{
-        .r = a.r + (b.r - a.r) * t,
-        .g = a.g + (b.g - a.g) * t,
-        .b = a.b + (b.b - a.b) * t,
-        .a = a.a + (b.a - a.a) * t,
+        .r = from.r + (to.r - from.r) * amount,
+        .g = from.g + (to.g - from.g) * amount,
+        .b = from.b + (to.b - from.b) * amount,
+        .a = from.a + (to.a - from.a) * amount,
     };
 }
 
-pub inline fn lerp4(a: [4]f32, b: [4]f32, t: f32) [4]f32 {
-    return .{ a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t };
+pub inline fn lerp4(from: [4]f32, to: [4]f32, amount: f32) [4]f32 {
+    return .{ from[0] + (to[0] - from[0]) * amount, from[1] + (to[1] - from[1]) * amount, from[2] + (to[2] - from[2]) * amount, from[3] + (to[3] - from[3]) * amount };
 }
 
 // Re-exported so callers don't need a second import just for the blend
@@ -663,15 +686,32 @@ pub fn paint(widget: *const Widget, renderer: *Renderer) void {
     paintOverlays(widget, renderer);
 }
 
+fn paintLabel(widget: *const Widget, style: TextStyle, renderer: *Renderer) void {
+    if (style.pill) return paintPill(widget, style, renderer);
+    const x = widget.computed_x;
+    const y = widget.computed_y;
+    const width = widget.computed_width;
+    if (style.wrap) {
+        var lines = @import("measure.zig").TextLines.init(style, width, renderer.scale);
+        var top = y;
+        while (top + lines.line_height <= y + widget.computed_height + 0.01) : (top += lines.line_height) {
+            const line = lines.next() orelse break;
+            var line_style = style;
+            line_style.content = line;
+            renderer.drawText(x, top, width, lines.line_height, line_style);
+        }
+    } else {
+        const inset = if (style.right_aligned) @max(0, width - renderer.textWidth(style)) else 0;
+        renderer.drawText(x + inset, y, width - inset, widget.computed_height, style);
+    }
+}
+
 pub fn paintTree(widget: *const Widget, renderer: *Renderer) void {
     var recurse_children = true;
     switch (widget.kind) {
         .container => {},
         .rect => |style| renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, style),
-        .text => |style| if (style.pill)
-            paintPill(widget, style, renderer)
-        else
-            renderer.drawText(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, style),
+        .text => |style| paintLabel(widget, style, renderer),
         .icon => |style| renderer.drawIcon(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, style),
         .image => |data| paintImage(widget, data, renderer),
         .battery => |spec| @import("widgets/battery.zig").paint(renderer, widget.computed_x, widget.computed_y, spec),
@@ -706,12 +746,19 @@ pub fn paintTree(widget: *const Widget, renderer: *Renderer) void {
     }
     paint_widgets.paintInteractiveProximity(widget, renderer);
     if (recurse_children) {
-        for (widget.children) |*child| paintTree(child, renderer);
+        const clip = if (widget.grid_breakpoint != null) renderer.effectiveClip() else null;
+        for (widget.children) |*child| {
+            if (clip) |bounds| {
+                if (child.computed_x + child.computed_width <= bounds.x or child.computed_x >= bounds.x + bounds.w or
+                    child.computed_y + child.computed_height <= bounds.y or child.computed_y >= bounds.y + bounds.h) continue;
+            }
+            paintTree(child, renderer);
+        }
     }
 }
 
-pub inline fn byte(v: f32) u32 {
-    return @intFromFloat(std.math.clamp(v, 0, 1) * 255 + 0.5);
+pub inline fn byte(value: f32) u32 {
+    return @intFromFloat(std.math.clamp(value, 0, 1) * 255 + 0.5);
 }
 
 test {

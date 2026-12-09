@@ -72,14 +72,14 @@ pub fn read() proxy.Config {
     return out;
 }
 
-fn writeEndpoint(id: [*:0]const u8, e: proxy.Endpoint) void {
+fn writeEndpoint(id: [*:0]const u8, value: proxy.Endpoint) void {
     const settings = g_settings_new(id);
     defer g_object_unref(settings);
     var host: [129]u8 = undefined;
-    @memcpy(host[0..e.host.len], e.host.slice());
-    host[e.host.len] = 0;
+    @memcpy(host[0..value.host.len], value.host.slice());
+    host[value.host.len] = 0;
     _ = g_settings_set_string(settings, "host", @ptrCast(&host));
-    _ = g_settings_set_int(settings, "port", e.port);
+    _ = g_settings_set_int(settings, "port", value.port);
 }
 
 /// Stores `config`. Blocks until the backend has it, so call it off the main thread.

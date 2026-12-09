@@ -32,7 +32,7 @@ const power_profiles_mod = @import("power_profiles.zig");
 const services_mod = @import("session/services.zig");
 const layout_autosave_mod = @import("session/layout_autosave.zig");
 const notifications_mod = @import("notifications/mod.zig");
-const polkit_mod = @import("polkit/mod.zig");
+const polkit_mod = @import("polkit/agent.zig");
 const undo_mod = @import("undo.zig");
 
 const VirtualInput = @import("input/virtual.zig").VirtualInput;
@@ -102,6 +102,11 @@ pub const CompositorError = error{
 wl_server: *wl.Server,
 backend: *wlr.Backend,
 renderer: *wlr.Renderer,
+renderer_fallback: bool = false,
+renderer_hdr_cursor: bool = false,
+renderer_device_lost: bool = false,
+renderer_lost: wl.Listener(void) = .init(@import("server/renderer.zig").deviceLost),
+vulkan_available: ?bool = null,
 // GPU timestamps cost three context switches and a flush on every frame, so
 // the timer starts with the first performance-stats request and stops again
 // once requests stop (see ensureGpuTimer/expireGpuTimer).
@@ -121,6 +126,10 @@ glass_engine: ?*glass.Engine = null,
 ribbons_ready: bool = false,
 window_ribbons: ?*@import("effects/window_move.zig") = null,
 minimize_ribbons: ?*@import("effects/window_minimize.zig") = null,
+/// Laser projection: live projectors, surfaces closing back into their trigger, drift pacing.
+laser: @import("effects/laser_scene.zig").Hub = .{},
+/// The one live window preview over a taskbar chip, if any.
+taskbar_preview: ?*@import("taskbar/preview.zig") = null,
 output_renderer: *scene_output_mod.Renderer = undefined,
 // Set when wp_linux_drm_syncobj_v1 is advertised: release points for client
 // buffers the glass and window capture passes read (see explicit_sync.c).
@@ -168,7 +177,6 @@ last_system_bell_ms: ?i64 = null,
 fifo: ?*@import("fifo.zig").Manager = null,
 commit_timing: ?*@import("commit_timing.zig") = null,
 launch_feedback: @import("launch_feedback.zig") = .{},
-window_tabs: @import("window_tabs.zig") = .{},
 text_input: ?*@import("input/text_input.zig") = null,
 virtual_input: ?*VirtualInput = null,
 compositor: *wlr.Compositor = undefined,
@@ -208,6 +216,8 @@ startup_tasks: @import("startup_tasks.zig") = .{},
 reveal: @import("reveal.zig") = .{},
 /// The compositor-drawn desktop, while `[desktop] enabled`.
 desktop: ?*@import("desktop/embedded.zig").Desktop = null,
+/// Lives across Desktop disable/re-enable; drained only at final teardown.
+desktop_properties_reaper: ?*@import("files/reaper.zig").Reaper = null,
 io: std.Io,
 environ: std.process.Environ,
 /// Original argv, for `restart_shell`'s re-exec (see config/actions.zig).
@@ -217,6 +227,9 @@ argv: []const [*:0]const u8 = &.{},
 restart_requested: bool = false,
 theme_path: ?[]const u8 = null,
 config: config_loader.Config = undefined,
+/// Last desktop mode loaded from or successfully saved to disk.
+/// The active configuration may temporarily use a different mode.
+persisted_desktop_mode: config_loader.DesktopMode = .canvas,
 config_watcher: ?watcher_mod.ConfigWatcher = null,
 config_generation: u64 = 1,
 config_reload_error: ?[]const u8 = null,
@@ -243,6 +256,14 @@ wallpaper_source: ?[]u8 = null,
 wallpaper_thumb: ?wallpaper_load.Thumb = null,
 /// User-owned public snapshot directory, provisioned by rediwm-dm.
 login_appearance_dir: ?[]u8 = null,
+/// Greeter: the shown account's published HDR outputs, which then decide
+/// over `[[outputs]] hdr` (`output/hdr_login.zig`). Owned by the lock's
+/// `greeter_appearance`; null without one.
+greeter_hdr: ?[]const @import("session/login_appearance.zig").OutputHdr = null,
+/// Desktop session: the HDR list last published to the snapshot
+/// (`session/login_hdr.zig`), and the idle source of a pending write.
+login_hdr_published: ?@import("session/login_appearance.zig").HdrList = null,
+login_hdr_idle: ?*wl.EventSource = null,
 
 ipc: ?*ipc_server.Server = null,
 ipc_socket_path: ?[]const u8 = null,
@@ -253,6 +274,7 @@ screenshot_mgr: ?*screenshot.Manager = null,
 screenshot_selector: @import("screenshot/selector.zig") = .{},
 capture_mgr: ?*capture.Manager = null,
 capture_socket: ?*@import("capture/socket.zig").Socket = null,
+recording: @import("capture/recording.zig") = .{},
 /// wlr-foreign-toplevel-management; not advertised by the greeter.
 foreign_toplevels: ?*wlr.ForeignToplevelManagerV1 = null,
 /// wlr-output-management; not advertised by the greeter.
@@ -267,6 +289,9 @@ security_context: ?*wlr.SecurityContextManagerV1 = null,
 security_context_destroy: wl.Listener(void) = .init(handleSecurityContextDestroy),
 security_context_commit: wl.Listener(*wlr.SecurityContextManagerV1.event.Commit) = .init(handleSecurityContextCommit),
 notifications: ?*notifications_mod.Manager = null,
+media_lifecycle: ?*@import("media").Lifecycle = null,
+/// Incremented only by event-loop MPRIS notifications; the popup copies on tick.
+media_change_serial: u64 = 1,
 polkit: ?*polkit_mod.Agent = null,
 polkit_dialog: ?*@import("polkit/dialog.zig").Dialog = null,
 tray: ?*@import("tray.zig").Tray = null,
@@ -277,6 +302,8 @@ keyboard_backlight_watch: ?*@import("keyboard_backlight.zig") = null,
 /// and nested sessions.
 app_scopes: ?*@import("session/app_scope.zig").Scopes = null,
 network: ?*@import("network/manager.zig").Manager = null,
+/// The Files transfers subscription behind the Transfers taskbar item.
+transfers: ?*@import("transfers/client.zig").Client = null,
 /// The system proxy (GSettings), read when the first child is spawned and
 /// replaced when Settings applies a new one.
 proxy: @import("network/proxy.zig").Config = .{},
@@ -293,8 +320,8 @@ session: ?*wlr.Session = null,
 session_active: wl.Listener(void) = .init(handleSessionActive),
 
 pub fn findToplevelById(server: *Server, id: u64) ?*@import("Toplevel.zig") {
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         if (toplevel.id == id) return toplevel;
     }
     return null;
@@ -303,28 +330,22 @@ pub fn findToplevelById(server: *Server, id: u64) ?*@import("Toplevel.zig") {
 /// Raw CLOCK_MONOTONIC milliseconds for the undo coalescing window.
 /// Must NOT use anim.nowMs() — integration tests pin that clock to a fixed
 /// value, which would coalesce every zoom step into the first one forever.
-pub fn undoNowMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    switch (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts))) {
-        .SUCCESS => return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000),
-        else => return 0,
-    }
-}
+pub const undoNowMs = @import("platform").clock.monotonicMs;
 
 /// Resolves an `ext_foreign_toplevel_handle_v1` back to the live `Toplevel`
 /// that published it (`capture/manager.zig`'s `new_request` handler needs
 /// this; the handle carries no back-pointer of its own).
 pub fn findToplevelByForeignHandle(server: *Server, handle: *wlr.ExtForeignToplevelHandleV1) ?*@import("Toplevel.zig") {
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         if (toplevel.foreign_handle == handle) return toplevel;
     }
     return null;
 }
 
 pub fn findOutputByName(server: *Server, name: []const u8) ?*Output {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         const out_name = std.mem.span(output.wlr_output.name);
         if (std.mem.eql(u8, out_name, name)) return output;
     }
@@ -356,8 +377,8 @@ pub fn getDefaultOutput(server: *Server) ?*Output {
 }
 
 pub fn preferredPrimaryOutput(server: *Server) ?*Output {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (!output.isLogicallyEnabled()) continue;
         if (output.head.outputs.first() != output) continue;
         if (Output.configured(server, output.head.wlr_output)) |config| {
@@ -373,8 +394,8 @@ pub fn effectivePrimaryOutput(server: *Server) ?*Output {
 }
 
 pub fn firstAvailableOutput(server: *Server) ?*Output {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (output.isAvailable()) return output;
     }
     return null;
@@ -389,9 +410,9 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
 /// <sysconfdir>/rediwm/greeter.toml, else built-in defaults.
 pub fn loadGreeterConfig(io: std.Io, environ: std.process.Environ) !config_loader.Config {
     const allocator = @import("main.zig").gpa;
-    const path = if (environ.getPosix("REDIWM_CONFIG")) |p| (if (p.len > 0) p else null) else null;
+    const path = if (environ.getPosix("REDIWM_CONFIG")) |value| (if (value.len > 0) value else null) else null;
     const system = @import("install_paths").sysconfdir ++ "/rediwm/greeter.toml";
-    if (path) |p| return parseGreeterFile(p, allocator, io);
+    if (path) |value| return parseGreeterFile(value, allocator, io);
     std.Io.Dir.cwd().access(io, system, .{}) catch return config_loader.default(allocator);
     return parseGreeterFile(system, allocator, io);
 }
@@ -427,7 +448,7 @@ pub fn applyChildEnvWithToken(server: *Server, map: *child_env.Map, token: ?[]co
         .wayland_display = server.wl_server_socket_name,
         .capture_display = if (server.capture_socket) |socket| socket.name else null,
         .ipc_socket = server.ipc_socket_path,
-        .x11_display = if (server.xwayland) |xw| xw.displayName() else null,
+        .x11_display = if (server.xwayland) |xwayland| xwayland.displayName() else null,
         .activation_token = token,
         .cursor_theme = cursor_theme.managerTheme(server.config.input.cursor_theme),
         .cursor_size = server.config.input.cursor_size,
@@ -462,6 +483,26 @@ pub const getSystemd = server_session.getSystemd;
 pub const startDesktopService = server_session.startDesktopService;
 
 const teardown = @import("server/teardown.zig");
+/// Event-loop notification only. Never retain the borrowed registry or
+/// render while the transport is dispatching its callbacks.
+fn mediaChanged(context: ?*anyopaque, _: *const @import("media").Registry) void {
+    const server: *Server = @ptrCast(@alignCast(context.?));
+    if (server.shutting_down) return;
+    server.media_change_serial +%= 1;
+    if (server.input.open_volume) |popup| popup.requestPaint();
+}
+
+/// Optional session media service; never waits for D-Bus authentication.
+pub fn initMedia(server: *Server) void {
+    if (server.greeter_mode or server.media_lifecycle != null) return;
+    const addresses = server.environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return;
+    if (addresses.len == 0) return;
+    server.media_lifecycle = @import("media").Lifecycle.create(@import("main.zig").gpa, server.wl_server.getEventLoop(), addresses, server, mediaChanged) catch |err| blk: {
+        log.warn("media lifecycle unavailable: {}", .{err});
+        break :blk null;
+    };
+}
+
 pub fn deinit(server: *Server) void {
     teardown.deinit(server);
 }
@@ -510,8 +551,8 @@ pub fn openAppearance(server: *Server) void {
 }
 
 pub fn scheduleFrames(server: *Server) void {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| output.wlr_output.scheduleFrame();
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| output.wlr_output.scheduleFrame();
 }
 
 // server/icons.zig
@@ -554,7 +595,7 @@ pub const IconNameCache = struct {
         if (!self.primed or self.generation != snap.generation) {
             self.generation = snap.generation;
             self.primed = true;
-            for (&self.entries) |*e| e.filled = false;
+            for (&self.entries) |*entry| entry.filled = false;
         }
         if (app_id.len == 0 or app_id.len > max_len) return iconNameForAppId(snap, app_id);
 
@@ -589,10 +630,10 @@ pub const gpu_timer_idle_ns: u64 = 5 * 60 * std.time.ns_per_s;
 
 // server/wallpaper.zig
 pub const themeColorArgb = server_wallpaper.themeColorArgb;
-pub const applyDecodedWallpaper = server_wallpaper.applyDecodedWallpaper;
 pub const handleCatalogWake = server_wallpaper.handleCatalogWake;
 pub const reloadWallpaper = server_wallpaper.reloadWallpaper;
 pub const saveLoginTheme = server_wallpaper.saveLoginTheme;
+pub const queueLoginHdr = @import("session/login_hdr.zig").queue;
 pub const loadWallpaper = server_wallpaper.loadWallpaper;
 pub const stopWallpaperLoad = server_wallpaper.stopWallpaperLoad;
 pub const forgetWallpaperSource = server_wallpaper.forgetWallpaperSource;

@@ -29,6 +29,8 @@ pub const LayoutSnapshot = struct {
         workspace: u8,
         floating: bool,
         floating_override: ?bool,
+        pane_transfer: bool = false,
+        maximize_restore: ?Geometry,
         geometry: Geometry,
         layout: Layout,
         auto_restore: ?Geometry,
@@ -55,6 +57,8 @@ pub const WindowState = struct {
     width: i32, // CLIENT geometry (what clientGeometry()/rememberGeometry() returns)
     height: i32,
     zoom_index: usize,
+    panorama_workspace: ?u8 = null,
+    maximize_restore: ?Geometry = null,
     /// Maximized or tiled: undo puts the window back into that layout.
     layout: Layout = .floating,
 };
@@ -108,15 +112,15 @@ pub const Undo = struct {
             change.deinit();
             return;
         }
-        var c = change;
+        var next = change;
         if (undo.slot) |prev| {
             if (change.snapshot == null and prev.press_seq == change.press_seq) {
                 // Same press: inherit the previously recorded focus id so the
                 // drag and the focus change it caused form one undo entry.
-                c.focus = prev.focus;
+                next.focus = prev.focus;
             }
         }
-        undo.pending = c;
+        undo.pending = next;
     }
 
     /// Commit the in-flight gesture as the new undo slot. Applies no-op
@@ -132,14 +136,16 @@ pub const Undo = struct {
             .move => {
                 if (live == .window and change.window != null) {
                     const snap = change.window.?;
-                    if (snap.x == live.window.x and snap.y == live.window.y and snap.layout.eql(live.window.layout)) {
+                    if (snap.x == live.window.x and snap.y == live.window.y and snap.layout.eql(live.window.layout) and
+                        snap.panorama_workspace == live.window.panorama_workspace)
+                    {
                         // Position did not change. If focus changed on press,
                         // keep that focus change as the undoable action.
                         if (change.focus != null) {
-                            var c = change;
-                            c.kind = .focus;
-                            c.window = null;
-                            undo.commitChange(c, now_ms);
+                            var next = change;
+                            next.kind = .focus;
+                            next.window = null;
+                            undo.commitChange(next, now_ms);
                         }
                         return;
                     }
@@ -153,10 +159,10 @@ pub const Undo = struct {
                         snap.layout.eql(live.window.layout))
                     {
                         if (change.focus != null) {
-                            var c = change;
-                            c.kind = .focus;
-                            c.window = null;
-                            undo.commitChange(c, now_ms);
+                            var next = change;
+                            next.kind = .focus;
+                            next.window = null;
+                            undo.commitChange(next, now_ms);
                         }
                         return;
                     }
@@ -183,13 +189,13 @@ pub const Undo = struct {
             return;
         }
         if (change.kind == .focus and change.focus == null) return;
-        var c = change;
+        var next = change;
         if (undo.slot) |prev| {
             if (change.snapshot == null and prev.press_seq == change.press_seq) {
-                c.focus = prev.focus;
+                next.focus = prev.focus;
             }
         }
-        undo.commitChange(c, now_ms);
+        undo.commitChange(next, now_ms);
     }
 
     /// Drop the in-flight gesture without recording it (e.g. cancelResize).
@@ -219,14 +225,14 @@ pub const Undo = struct {
                 }
             }
         }
-        var c = change;
-        c.at_ms = now_ms;
+        var next = change;
+        next.at_ms = now_ms;
         if (undo.slot) |previous| previous.deinit();
-        undo.slot = c;
+        undo.slot = next;
     }
 
-    fn windowId(c: Change) u64 {
-        return if (c.window) |w| w.id else 0;
+    fn windowId(change: Change) u64 {
+        return if (change.window) |w| w.id else 0;
     }
 
     /// Clear the slot and pending gesture (e.g. on lock / unlock).

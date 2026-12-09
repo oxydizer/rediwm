@@ -8,6 +8,7 @@ const reveal = @import("../taskbar/reveal.zig");
 const taskbar_items = @import("config").taskbar_items;
 const start_button = @import("../taskbar/start_button.zig");
 const protocol = @import("../ipc/protocol.zig");
+const appendLive = @import("../ipc/animations.zig").appendLive;
 const Anim = Taskbar.Anim;
 const paint_start = Taskbar.paint_start;
 const paint_chips = Taskbar.paint_chips;
@@ -53,13 +54,22 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
         }
     }
 
-    const sessions = if (bar.server.capture_mgr) |cm| cm.activeCount() else 0;
-    if (sessions != bar.capture_sessions) {
+    const sessions = if (bar.server.capture_mgr) |capture_mgr| capture_mgr.activeCount() else 0;
+    const recording = bar.server.recording.elapsed_seconds;
+    const saving = bar.server.recording.saving();
+    const recording_changed = recording != bar.recording_seconds or saving != bar.recording_saving;
+    if (sessions != bar.capture_sessions or recording_changed) {
+        const layout_changed = sessions != bar.capture_sessions or (recording == null) != (bar.recording_seconds == null);
         bar.capture_sessions = sessions;
+        bar.recording_seconds = recording;
+        bar.recording_saving = saving;
         bar.capture_dirty = true;
-        causes |= paint_capture | paint_chips;
+        causes |= paint_capture;
         bar.dirty = true;
-        _ = bar.reconcile(now_ms);
+        if (layout_changed) {
+            causes |= paint_chips;
+            _ = bar.reconcile(now_ms);
+        }
     }
 
     var animating = false;
@@ -99,19 +109,33 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
             animating = true;
         }
         if (chip.buffer_node) |node| {
-            node.node.setPosition(@as(i32, @intFromFloat(@round(chip.renderX(now_ms)))) - 2, 0);
+            if (bar.position.vertical()) continue;
+            const left = @as(i32, @intFromFloat(@round(chip.renderX(now_ms)))) - Taskbar.chipRasterPad();
+            node.node.setPosition(left, 0);
+            // Slide the existing buffer. Once at rest, snap its raster to the
+            // destination if the move could have changed its device width.
+            const scale = bar.wlr_output.scale;
+            if (!flip_live and scale != @floor(scale)) {
+                if (chip.raster_key) |key| if (key.left != left) {
+                    chip.dirty = true;
+                    causes |= paint_chips;
+                };
+            }
         }
     }
-    for (&bar.tray, 0..) |*t, i| {
-        const hover_moved = t.hover.sampleChanged(now_ms, anim.rasterAlphaQuantum());
-        const press_moved = t.press.sampleChanged(now_ms, press_quantum / @as(f32, @floatFromInt(trayHit())));
+    // Chips that slid under a resting pointer (FLIP, a new window) light up
+    // where it now is; a pointer that left clears them.
+    if (bar.syncProximity(now_ms)) causes |= paint_chips | paint_hover;
+    for (&bar.tray, 0..) |*item, i| {
+        const hover_moved = item.hover.sampleChanged(now_ms, anim.rasterAlphaQuantum());
+        const press_moved = item.press.sampleChanged(now_ms, press_quantum / @as(f32, @floatFromInt(trayHit())));
         if (hover_moved or press_moved) {
             causes |= paint_tray;
             if (hover_moved) causes |= paint_hover;
             if (press_moved) causes |= paint_press;
             bar.tray_dirty[i] = true;
         }
-        if (!t.hover.settled(now_ms) or !t.press.settled(now_ms)) animating = true;
+        if (!item.hover.settled(now_ms) or !item.press.settled(now_ms)) animating = true;
     }
     const cap_hover = bar.capture_hover.sampleChanged(now_ms, anim.rasterAlphaQuantum());
     const cap_press = bar.capture_press.sampleChanged(now_ms, press_quantum / @as(f32, @floatFromInt(@max(bar.captureWidth(), trayHit()))));
@@ -150,9 +174,9 @@ pub fn captureAnimations(
         try anim.captureIfLive(allocator, list, &chip.press, .taskbar_press, now_ms);
         try anim.captureIfLive(allocator, list, &chip.flip, .taskbar_flip, now_ms);
     }
-    for (&bar.tray) |*t| {
-        try anim.captureIfLive(allocator, list, &t.hover, .taskbar_hover, now_ms);
-        try anim.captureIfLive(allocator, list, &t.press, .taskbar_press, now_ms);
+    for (&bar.tray) |*item| {
+        try anim.captureIfLive(allocator, list, &item.hover, .taskbar_hover, now_ms);
+        try anim.captureIfLive(allocator, list, &item.press, .taskbar_press, now_ms);
     }
 }
 
@@ -176,33 +200,15 @@ pub fn appendAnimations(
         const flip_site = try std.fmt.allocPrint(allocator, "taskbar.chip.{d}.flip", .{id});
         try appendLive(allocator, list, flip_site, chip.flip, now_ms);
     }
-    for (&bar.tray) |t| {
-        const hover_site = try std.fmt.allocPrint(allocator, "taskbar.tray.{s}.hover", .{@tagName(t.kind)});
-        try appendLive(allocator, list, hover_site, t.hover, now_ms);
-        const press_site = try std.fmt.allocPrint(allocator, "taskbar.tray.{s}.press", .{@tagName(t.kind)});
-        try appendLive(allocator, list, press_site, t.press, now_ms);
+    for (&bar.tray) |item| {
+        const hover_site = try std.fmt.allocPrint(allocator, "taskbar.tray.{s}.hover", .{@tagName(item.kind)});
+        try appendLive(allocator, list, hover_site, item.hover, now_ms);
+        const press_site = try std.fmt.allocPrint(allocator, "taskbar.tray.{s}.press", .{@tagName(item.kind)});
+        try appendLive(allocator, list, press_site, item.press, now_ms);
     }
-}
-
-pub fn appendLive(
-    allocator: std.mem.Allocator,
-    list: *std.ArrayList(protocol.AnimationData),
-    site: []const u8,
-    a: Anim,
-    now_ms: i64,
-) !void {
-    if (!a.active()) return;
-    try list.append(allocator, .{
-        .site = site,
-        .value = a.value(now_ms),
-        .velocity = a.velocity(now_ms),
-        .target = a.to,
-        .settled = a.settled(now_ms),
-        .curve = a.curveName(),
-    });
 }
 
 pub fn trayPositions(bar: *Taskbar) [tray_count]f32 {
     const positions = bar.rightLayout().x;
-    return .{ positions[@intFromEnum(taskbar_items.Item.volume)] orelse 0, positions[@intFromEnum(taskbar_items.Item.wifi)] orelse 0, positions[@intFromEnum(taskbar_items.Item.power)] orelse 0, positions[@intFromEnum(taskbar_items.Item.wired)] orelse 0, positions[@intFromEnum(taskbar_items.Item.input_source)] orelse 0, positions[@intFromEnum(taskbar_items.Item.desktop_mode)] orelse 0 };
+    return .{ positions[@intFromEnum(taskbar_items.Item.volume)] orelse 0, positions[@intFromEnum(taskbar_items.Item.wifi)] orelse 0, positions[@intFromEnum(taskbar_items.Item.power)] orelse 0, positions[@intFromEnum(taskbar_items.Item.wired)] orelse 0, positions[@intFromEnum(taskbar_items.Item.input_source)] orelse 0, positions[@intFromEnum(taskbar_items.Item.desktop_mode)] orelse 0, positions[@intFromEnum(taskbar_items.Item.transfers)] orelse 0 };
 }

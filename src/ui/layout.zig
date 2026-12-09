@@ -35,8 +35,8 @@ pub const Edges = struct {
     bottom: f32 = 0,
     left: f32 = 0,
 
-    pub fn all(v: f32) Edges {
-        return .{ .top = v, .right = v, .bottom = v, .left = v };
+    pub fn all(value: f32) Edges {
+        return .{ .top = value, .right = value, .bottom = value, .left = value };
     }
 
     pub fn xy(x: f32, y: f32) Edges {
@@ -71,10 +71,12 @@ pub const IconId = enum {
     minimize,
     maximize,
     checkmark,
-    /// Speaker + two waves — also used as "high" for the mic level, since
+    /// Speaker + three waves — also used as "high" for the mic level, since
     /// there is no separate low/high distinction for input devices.
     volume,
     volume_low,
+    volume_zero,
+    volume_medium,
     volume_muted,
     mic,
     mic_outline,
@@ -128,6 +130,9 @@ pub const IconId = enum {
     skip_previous,
     skip_next,
     stop,
+    /// Repeat (MPRIS LoopStatus): a loop of two arrows, and with a 1 inside.
+    repeat,
+    repeat_one,
     captions,
     view_grid,
     view_list,
@@ -163,6 +168,10 @@ pub const IconId = enum {
     desktop_canvas,
     desktop_tiles,
     desktop_scroll,
+    /// Start menu: pin an application, unpin it, and its open windows.
+    pin,
+    pin_off,
+    layers,
 };
 
 pub const ButtonState = enum { idle, hover, press, disabled };
@@ -198,6 +207,8 @@ pub const pill_pad_x: f32 = 8;
 pub const pill_pad_y: f32 = 2;
 
 pub const TextStyle = struct {
+    wrap: bool = false,
+    right_aligned: bool = false,
     sensitive: bool = false,
     content: []const u8,
     /// Case-insensitive query words highlighted behind this label.
@@ -211,6 +222,8 @@ pub const TextStyle = struct {
     /// tints toward the accent.
     pill: bool = false,
     glow: f32 = 0,
+    /// UTF-8 byte offset of the mnemonic character in the cleaned label.
+    mnemonic_offset: ?usize = null,
 };
 
 pub const IconStyle = struct {
@@ -232,9 +245,14 @@ pub const ImageData = struct {
 };
 
 pub const RowData = struct {
+    label: ?[]const u8 = null,
+    radio: bool = false,
     /// Optional card styling; ordinary list rows retain their theme styling.
     background: ?RectStyle = null,
     hover_background: ?RectStyle = null,
+    /// Opt in to retaining the hover fill while an interactive child is hovered.
+    hover_with_children: bool = false,
+    child_hovered: bool = false,
     press_background: ?RectStyle = null,
     owner: ?*anyopaque = null,
     id: usize = 0,
@@ -405,6 +423,8 @@ pub const SliderData = struct {
     /// The value `stepBars` last saw; NaN until its first look, so a freshly
     /// built slider doesn't read as changed.
     observed: f32 = std.math.nan(f32),
+    /// Shown dimmed; takes no pointer, keyboard focus or proximity glow.
+    disabled: bool = false,
     on_change: *const fn (?*anyopaque, usize, f32) void,
 };
 
@@ -466,6 +486,8 @@ pub const SelectData = struct {
     open: bool = false,
     highlighted: usize = 0,
     first_visible: usize = 0,
+    /// Moving highlight. Sampled by `select.stepHighlight`; a rebuild snaps it.
+    glide: @import("menu_glide.zig").Glide = .{},
 };
 
 /// One screen in an `.arrangement`, as a box in layout coordinates.
@@ -528,6 +550,8 @@ pub const WidgetKind = union(enum) {
     container,
 };
 
+pub const Grid = @import("layout_grid.zig").Grid;
+
 pub const ProximityRect = struct {
     x: f32 = 0,
     y: f32 = 0,
@@ -555,6 +579,12 @@ pub const Widget = struct {
     padding: Edges = Edges.all(0),
     margin: Edges = Edges.all(0),
     gap: f32 = 0,
+    /// Lay out children in up to two independent columns, in tree order.
+    grid_breakpoint: ?f32 = null,
+    grid_span: bool = false,
+    /// A two-child label/control row that stacks when its inline space is tight.
+    setting_row: bool = false,
+    stack_below: ?f32 = null,
     direction: Direction = .row,
     // `align` is a Zig keyword, hence the `@""` escape; every access below
     // needs the same escape (`widget.@"align"`).
@@ -731,4 +761,32 @@ test "markDirty bubbles to root" {
     root.children[0].markDirty();
     try std.testing.expect(root.needs_layout);
     try std.testing.expect(root.children[0].needs_layout);
+}
+
+/// Select the speaker glyph from normalized volume; mute is independent of zero.
+pub fn volumeIcon(level: f32, muted: bool) IconId {
+    if (muted) return .volume_muted;
+    if (level < 0.25) return .volume_zero;
+    if (level < 0.50) return .volume_low;
+    if (level < 0.75) return .volume_medium;
+    return .volume;
+}
+
+test "speaker volume glyph thresholds and mute precedence" {
+    const expect = std.testing.expectEqual;
+    try expect(IconId.volume_zero, volumeIcon(0, false));
+    try expect(IconId.volume_zero, volumeIcon(-0.1, false));
+    try expect(IconId.volume_zero, volumeIcon(0.01, false));
+    try expect(IconId.volume_zero, volumeIcon(0.249, false));
+    try expect(IconId.volume_low, volumeIcon(0.25, false));
+    try expect(IconId.volume_low, volumeIcon(0.333, false));
+    try expect(IconId.volume_low, volumeIcon(0.499, false));
+    try expect(IconId.volume_medium, volumeIcon(0.50, false));
+    try expect(IconId.volume_medium, volumeIcon(0.666, false));
+    try expect(IconId.volume_medium, volumeIcon(0.749, false));
+    try expect(IconId.volume, volumeIcon(0.75, false));
+    try expect(IconId.volume, volumeIcon(1.5, false));
+    for ([_]f32{ 0, 0.1, 0.5, 1, 1.5 }) |level| {
+        try expect(IconId.volume_muted, volumeIcon(level, true));
+    }
 }

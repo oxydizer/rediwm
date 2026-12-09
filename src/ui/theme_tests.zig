@@ -34,6 +34,14 @@ test "parseColor rgba" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.045), c[3], 1e-6);
 }
 
+test "notification blur is enabled by default but remains explicitly disableable" {
+    try std.testing.expect((Theme{}).notification_blur);
+
+    var disabled: Theme = .{};
+    try applyKey(std.testing.allocator, &disabled, "notification_blur", "false");
+    try std.testing.expect(!disabled.notification_blur);
+}
+
 test "parse reads the spec's example theme file" {
     const sample =
         \\[theme]
@@ -200,7 +208,7 @@ test "caret colour follows the accent in effect until the file sets one" {
     try std.testing.expectEqual([4]f32{ 0, 1, 0, 1 }, parsed.caret.?);
 }
 
-test "bundled RediWM Dark preset round-trips to Theme{}'s defaults field-for-field" {
+test "bundled RediWM Dark preset matches default colours and sizes" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.80), (Theme{}).window_bg[3], 1e-5);
     try std.testing.expectApproxEqAbs(@as(f32, 0.80), chromeDarkness((Theme{}).window_bg), 1e-5);
     const bytes = @embedFile("theme-rediwm-dark");
@@ -216,6 +224,16 @@ test "bundled RediWM Dark preset round-trips to Theme{}'s defaults field-for-fie
         for (@field(defaults, name), @field(t, name)) |expected, actual| {
             try std.testing.expectApproxEqAbs(expected, actual, 1.0 / 255.0);
         }
+    }
+}
+
+test "only the RediWM Dark and Light presets disable button edge shading" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for (@import("theme_presets.zig").bundled) |preset| {
+        const tokens = try parse(arena.allocator(), preset.bytes);
+        const flat = std.mem.eql(u8, preset.id, "rediwm-dark") or std.mem.eql(u8, preset.id, "rediwm-light");
+        try std.testing.expectEqual(!flat, tokens.button_edge_shading);
     }
 }
 
@@ -479,4 +497,13 @@ test "decoration geometry and resize easing are validated theme data" {
     try std.testing.expectEqual(@as(f32, 14), restored.scrollbar_track_stripe_period);
     try std.testing.expectEqual(@as(f32, 3), restored.scrollbar_track_stripe_width);
     try std.testing.expectEqual(@as(f32, 0.5), restored.scrollbar_track_stripe_slope);
+}
+
+test "desktop drop and proximity outlines follow the shell accent" {
+    var t: Theme = .{};
+    t.shell_accent = .{ 0, 1, 0, 1 };
+    try std.testing.expectEqual([4]f32{ 0, 1, 0, 0.8 }, t.desktopDropBorder());
+    try std.testing.expectEqual([4]f32{ 0, 1, 0, t.border_glow[3] }, t.desktopGlowPalette().border_glow);
+    t.desktop_drop_border = .{ 0, 0, 1, 1 };
+    try std.testing.expectEqual(t.desktop_drop_border.?, t.desktopDropBorder());
 }

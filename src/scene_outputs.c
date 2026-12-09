@@ -2,6 +2,7 @@
 #define WLR_USE_UNSTABLE
 #define WLR_PRIVATE private
 #include "scene_outputs.h"
+#include <string.h>
 #include <assert.h>
 #include <math.h>
 #include <stdlib.h>
@@ -15,6 +16,7 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/util/region.h>
 #include <wlr/util/transform.h>
+#include <wlr/version.h>
 
 #ifdef REDIWM_FRAME_TRACE
 static struct {
@@ -104,6 +106,44 @@ bool rediwm_scene_target_async_swapchain(const struct rediwm_scene_target *targe
   return target->async_swapchain;
 }
 
+#if WLR_VERSION_NUM < ((0 << 16) | (21 << 8))
+// wlroots 0.20's wp_color_management_output_v1, private to
+// types/wlr_color_management_v1.c (the same in 0.20.2 and on the 0.20 branch).
+struct cm_output_v020 {
+  struct wl_resource *resource;
+  struct wlr_output *output;
+  struct wlr_color_manager_v1 *manager;
+  struct wl_list link;
+  struct wl_listener output_destroy;
+};
+// Its only event (no generated server header here).
+#define CM_OUTPUT_IMAGE_DESCRIPTION_CHANGED 0
+#endif
+
+// A client that asked for the output's image description must hear that it
+// changed, then wl_output.done: otherwise it keeps the SDR description it got
+// before HDR came on (or the reverse). Surfaces' preferred descriptions follow
+// color_serial. wlroots 0.20 sends neither; upstream sends the event since
+// 75932662 ("color_management_v1: send image description output updates").
+static void announce_image_description(struct rediwm_scene_output *out) {
+#if WLR_VERSION_NUM < ((0 << 16) | (21 << 8))
+  struct wlr_color_manager_v1 *manager = out->outputs->color_manager_v1;
+  if (!manager) return;
+  bool sent = false;
+  struct cm_output_v020 *cm;
+  wl_list_for_each(cm, &manager->private.outputs, link) {
+    // The layout is wlroots' private one: stop if it is not what we expect.
+    if (cm->manager != manager || wl_resource_get_user_data(cm->resource) != cm) return;
+    if (cm->output != out->output) continue;
+    wl_resource_post_event(cm->resource, CM_OUTPUT_IMAGE_DESCRIPTION_CHANGED);
+    sent = true;
+  }
+  if (sent) wlr_output_schedule_done(out->output);
+#else
+  (void)out;
+#endif
+}
+
 static void output_commit(struct wl_listener *listener, void *data) {
   struct rediwm_scene_target *target = wl_container_of(listener, target, output_commit);
   struct wlr_output_event_commit *event = data;
@@ -120,7 +160,11 @@ static void output_commit(struct wl_listener *listener, void *data) {
     }
   }
 
-  if (state->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION) target->color_serial++;
+  if (state->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION) {
+    target->color_serial++;
+    struct rediwm_scene_output *out;
+    wl_list_for_each(out, &target->views, target_link) announce_image_description(out);
+  }
 
   // A new mode, or the output coming on, changes what every pixel shows. (Which surfaces
   // are on it is the projection's to work out each frame.)
@@ -479,4 +523,35 @@ struct rediwm_scene_output *rediwm_scene_outputs_get(struct rediwm_scene_outputs
   if (!addon) return NULL;
   struct rediwm_scene_output *out = wl_container_of(addon, out, addon);
   return out;
+}
+
+void rediwm_scene_output_set_panorama(struct rediwm_scene_output *out,
+        const struct rediwm_panorama *panorama) {
+    static const struct rediwm_panorama empty = {0};
+    if (!panorama) panorama = &empty;
+    if (!memcmp(&out->panorama, panorama, sizeof(*panorama))) return;
+    out->panorama = *panorama;
+    rediwm_scene_output_damage_whole(out);
+}
+
+void rediwm_scene_output_set_cover_flow(struct rediwm_scene_output *out,
+        const struct rediwm_cover_flow *flow) {
+    static const struct rediwm_cover_flow empty = {0};
+    if (!flow || !flow->count) flow = &empty;
+    if (!memcmp(&out->cover_flow, flow, sizeof(*flow))) return;
+    out->cover_flow = *flow;
+    rediwm_scene_output_damage_whole(out);
+}
+
+void rediwm_scene_output_set_wallpaper_fog(struct rediwm_scene_output *out,
+        const struct rediwm_node *wallpaper, const struct rediwm_wallpaper_fog *fog) {
+  if (out->fog_wallpaper != wallpaper)
+    out->fog_visible = false;
+  out->fog_wallpaper = wallpaper;
+  if (fog)
+    out->wallpaper_fog = *fog;
+}
+
+bool rediwm_scene_output_wallpaper_fog_visible(const struct rediwm_scene_output *out) {
+  return out->fog_visible;
 }

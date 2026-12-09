@@ -1,0 +1,11 @@
+--- screen.c
++++ screen.c
+@@ -18,0 +19,2 @@
++  /* SGR 58, valid with underline_color_set; RediWM fills both in putglyph. */
++  VTermColor   underline_color;
+@@ -31,0 +34,5 @@
++  unsigned int hyperlink     : 12;
++  unsigned int underline_color_set : 1;
++  unsigned int underline_pattern : 3;
++  /* The first glyph after an OSC 133 prompt start (RediWM prompt jumps). */
++  unsigned int prompt : 1;

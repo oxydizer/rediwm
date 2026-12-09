@@ -1,6 +1,7 @@
 // Drawing entries through the owned pass (scene_pass.c): clipped shapes, rects,
 // textures, shadows and glass. Part of scene_output.c.
 #include "scene_output_internal.h"
+#include "scene_texture_ref.h"
 
 // Which device corner each logical corner (tl, tr, br, bl) lands on, found by
 // moving a one-pixel box in each corner of a small frame through the same
@@ -98,11 +99,17 @@ static struct wlr_texture *buffer_texture(struct rediwm_buffer *b, struct wlr_re
     if (client) return client->texture;
     struct wlr_texture *texture = wlr_texture_from_buffer(renderer, b->buffer);
     if (!texture) return NULL;
+    struct wlr_dmabuf_attributes dma;
+    bool uploaded = rediwm_renderer_is_vulkan(renderer) && !wlr_buffer_get_dmabuf(b->buffer, &dma);
     if (b->own_buffer) {
         b->own_buffer = false;
         wlr_buffer_unlock(b->buffer);
     }
     rediwm_buffer_set_texture(b, texture);
+    if (uploaded) {
+        b->uploaded = malloc(sizeof(*b->uploaded));
+        if (b->uploaded) *b->uploaded = (struct scene_texture_ref){texture, 1};
+    }
     return texture;
 }
 // Most entries lie outside a small repaint, and the region arithmetic below
@@ -190,6 +197,7 @@ static void render_effect(struct entry *e, struct wlr_render_pass *pass, const s
         struct rediwm_buffer *b = rediwm_buffer_from_node(f->transport);
         if (b->is_single_pixel_buffer || b->transform != WL_OUTPUT_TRANSFORM_NORMAL) break;
         o.front = buffer_texture(b, renderer);
+        o.front_source = b;
         o.front_box = device_box(f->box, v);
         o.front_opacity = f->item.content.opacity;
         break;
@@ -237,6 +245,7 @@ static void cut_to_damage(pixman_region32_t *layout, const struct output_view *v
 }
 bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e, struct rediwm_scene_output *out,
         struct wlr_render_pass *pass, const struct output_view *v, pixman_region32_t *damage, bool backdrop) {
+    if (backdrop && (rediwm_pane_is_view(e->item.pane) || rediwm_pane_is_card(e->item.pane))) return true;
     struct wlr_box dst = device_box(e->box, v);
     if (misses_damage(&dst, damage)) return true;
     pixman_region32_t clip, blend, core;
@@ -245,11 +254,23 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
     pixman_region32_init(&core);
     bool graded = false;
     bool client_source = false;
-    if (backdrop) pixman_region32_init_rect(&clip, dst.x, dst.y, dst.width, dst.height);
-    else {
+    if (backdrop) {
+        pixman_region32_union_rect(&clip, &clip, dst.x, dst.y, dst.width, dst.height);
+        if (e->item.pane == REDIWM_PANE_DESKTOP && out->panorama.source.width) {
+            const struct wlr_box area = device_box(out->panorama.source, v);
+            pixman_region32_t mat;
+            pixman_region32_init_rect(&mat, area.x, area.y, area.width, area.height);
+            pixman_region32_subtract(&clip, &clip, &mat);
+            pixman_region32_fini(&mat);
+        }
+    } else {
         pixman_region32_copy(&clip, &e->visible);
         cut_to_damage(&clip, v, damage);
         device_region(&clip, v, true);
+    }
+    if (e->item.viewport.width) {
+        const struct wlr_box bounds = device_box(e->item.viewport, v);
+        pixman_region32_intersect_rect(&clip, &clip, bounds.x, bounds.y, bounds.width, bounds.height);
     }
     pixman_region32_intersect(&clip, &clip, damage);
     bool ok = true;
@@ -260,6 +281,7 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
         goto done;
     }
     if (!pixman_region32_not_empty(&clip)) goto done;
+    if (e->wallpaper_blur && out->panorama.progress >= 1) goto wallpaper_blur;
     if (e->item.kind == REDIWM_ITEM_RIBBON) {
         scene_output_render_ribbon(e, pass, v, dst, &clip);
         goto done;
@@ -323,7 +345,7 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
         else if (pixman_region32_not_empty(&clip)) rediwm_scene_pass_add_rect_shaped(pass, &rect, &shape);
     } else {
         struct rediwm_buffer *b = rediwm_buffer_from_node(e->transport);
-        client_source = c->transfer_function != 0 || c->primaries != 0 || c->color_encoding != 0;
+        client_source = rediwm_renderer_is_vulkan(out->output->renderer) || c->transfer_function != 0 || c->primaries != 0 || c->color_encoding != 0;
         if (client_source) rediwm_scene_pass_set_source(pass, b);
         if (b->is_single_pixel_buffer) {
             const uint32_t *color = b->single_pixel_buffer_color;
@@ -361,10 +383,19 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
                 device_region(&blend, v, false);
                 pixman_region32_subtract(&blend, &clip, &blend);
                 t.blend_mode = pixman_region32_not_empty(&blend) ? WLR_RENDER_BLEND_MODE_PREMULTIPLIED : WLR_RENDER_BLEND_MODE_NONE;
-                wlr_render_pass_add_texture(pass, &t);
+                if (e->transport == out->fog_wallpaper)
+                    rediwm_scene_pass_add_wallpaper_fog(pass, &t, &out->wallpaper_fog);
+                else
+                    wlr_render_pass_add_texture(pass, &t);
             }
         }
         e->sampled = true;
+    }
+wallpaper_blur:
+    if (e->wallpaper_blur) {
+        rediwm_scene_pass_add_backdrop(pass, &(struct rediwm_pass_shape){.box = dst}, dst,
+            &(struct rediwm_pass_backdrop){.backdrop = e->wallpaper_blur,
+                .saturation = 1, .opacity = out->panorama.progress, .clip = &clip});
     }
 done:
     // What is drawn next (the next item, the software cursor) is not this item's.

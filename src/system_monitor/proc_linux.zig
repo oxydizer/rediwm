@@ -14,7 +14,7 @@ pub const descendants = @import("proc_linux_children.zig").descendants;
 pub const systemStats = @import("proc_linux_system.zig").sample;
 
 /// comm may contain spaces, newlines and closing parentheses. Field 3 starts
-/// after the LAST closing parenthesis; fields 4/14/15/22/24 are PPID/CPU/start/RSS.
+/// after the LAST closing parenthesis; PPID, process group and session follow.
 pub fn parseStat(bytes: []const u8) ?Stat {
     const begin = std.mem.indexOfScalar(u8, bytes, '(') orelse return null;
     const end = std.mem.lastIndexOfScalar(u8, bytes, ')') orelse return null;
@@ -28,6 +28,8 @@ pub fn parseStat(bytes: []const u8) ?Stat {
             out.state = field[0];
         },
         1 => out.ppid = std.fmt.parseInt(i32, field, 10) catch return null,
+        2 => out.group = std.fmt.parseInt(i32, field, 10) catch return null,
+        3 => out.session = std.fmt.parseInt(i32, field, 10) catch return null,
         11, 12 => out.cpu +|= std.fmt.parseInt(u64, field, 10) catch return null,
         19 => out.start = std.fmt.parseInt(u64, field, 10) catch return null,
         21 => {
@@ -109,14 +111,14 @@ pub fn parseMemory(bytes: []const u8) ?Memory {
         } else null;
         const relevant = std.mem.eql(u8, key, "MemTotal:") or std.mem.eql(u8, key, "MemAvailable:") or std.mem.eql(u8, key, "SwapTotal:") or std.mem.eql(u8, key, "SwapFree:");
         if (slot) |i| {
-            const kb = std.fmt.parseInt(u64, fields.next() orelse continue, 10) catch continue;
-            extra[i] = std.math.mul(u64, kb, 1024) catch null;
+            const kilobytes = std.fmt.parseInt(u64, fields.next() orelse continue, 10) catch continue;
+            extra[i] = std.math.mul(u64, kilobytes, 1024) catch null;
             continue;
         }
         if (!relevant) continue;
-        const kb = std.fmt.parseInt(u64, fields.next() orelse return null, 10) catch return null;
+        const kilobytes = std.fmt.parseInt(u64, fields.next() orelse return null, 10) catch return null;
         if (!std.mem.eql(u8, fields.next() orelse return null, "kB")) return null;
-        const value = std.math.mul(u64, kb, 1024) catch return null;
+        const value = std.math.mul(u64, kilobytes, 1024) catch return null;
         if (std.mem.eql(u8, key, "MemTotal:")) total = value;
         if (std.mem.eql(u8, key, "MemAvailable:")) available = value;
         if (std.mem.eql(u8, key, "SwapTotal:")) swap_total = value;
@@ -164,11 +166,39 @@ pub const Process = struct {
     }
     /// The executable's path, possibly ending in " (deleted)".
     pub fn exePath(self: Process, buf: []u8) Error![]const u8 {
-        const n = c.readlinkat(self.dir, "exe", buf.ptr, buf.len);
-        if (n < 0 or n == buf.len) return error.IdentityUnavailable;
-        return buf[0..@intCast(n)];
+        return self.linkPath("exe", buf);
+    }
+    pub fn cwdPath(self: Process, buf: []u8) Error![]const u8 {
+        return self.linkPath("cwd", buf);
+    }
+    fn linkPath(self: Process, name: [:0]const u8, buf: []u8) Error![]const u8 {
+        const length = c.readlinkat(self.dir, name.ptr, buf.ptr, buf.len);
+        if (length < 0 or length == buf.len) return error.IdentityUnavailable;
+        return buf[0..@intCast(length)];
     }
 };
+
+fn memberCwd(pid: i32, group: i32, session: i32, buf: []u8) ?[]const u8 {
+    const process = Process.open(pid) catch return null;
+    defer process.close();
+    var stat_buf: [1024]u8 = undefined;
+    const info = process.stat(&stat_buf) catch return null;
+    if (info.group != group or info.session != session) return null;
+    return process.cwdPath(buf) catch null;
+}
+
+pub fn cwdInGroup(group: i32, session: i32, buf: []u8) ?[]const u8 {
+    if (group <= 0 or session <= 0) return null;
+    if (memberCwd(group, group, session, buf)) |path| return path;
+    // In a foreground pipeline the group can outlive its original leader.
+    var tasks = List.open() orelse return null;
+    defer tasks.close();
+    while (tasks.next()) |pid| {
+        if (pid == group) continue;
+        if (memberCwd(pid, group, session, buf)) |path| return path;
+    }
+    return null;
+}
 
 /// The pids that exist now, in no particular order.
 pub const List = struct {

@@ -63,19 +63,19 @@ pub fn whitepoint(kelvin: u32) [3]f64 {
 
 /// Fills 1D look-up tables (r, g, b) of matching length with entries
 /// round(65535 · wp_c · v^(1/gamma)) for encoded input v = i / (n - 1).
-pub fn fillLut(r: []u16, g: []u16, b: []u16, wp: [3]f64, gamma: f64) void {
+pub fn fillLut(r: []u16, g: []u16, b: []u16, white: [3]f64, gamma: f64) void {
     std.debug.assert(r.len == g.len and g.len == b.len);
     std.debug.assert(r.len >= 2);
-    const n = r.len;
-    const denom = @as(f64, @floatFromInt(n - 1));
+    const count = r.len;
+    const denom = @as(f64, @floatFromInt(count - 1));
     const inv_gamma = 1.0 / gamma;
 
-    for (0..n) |i| {
-        const v = @as(f64, @floatFromInt(i)) / denom;
-        const v_pow = if (gamma == 1.0) v else std.math.pow(f64, v, inv_gamma);
-        r[i] = @intFromFloat(@round(65535.0 * wp[0] * v_pow));
-        g[i] = @intFromFloat(@round(65535.0 * wp[1] * v_pow));
-        b[i] = @intFromFloat(@round(65535.0 * wp[2] * v_pow));
+    for (0..count) |i| {
+        const level = @as(f64, @floatFromInt(i)) / denom;
+        const v_pow = if (gamma == 1.0) level else std.math.pow(f64, level, inv_gamma);
+        r[i] = @intFromFloat(@round(65535.0 * white[0] * v_pow));
+        g[i] = @intFromFloat(@round(65535.0 * white[1] * v_pow));
+        b[i] = @intFromFloat(@round(65535.0 * white[2] * v_pow));
     }
 }
 
@@ -85,13 +85,13 @@ pub fn fillLut(r: []u16, g: []u16, b: []u16, wp: [3]f64, gamma: f64) void {
 /// 6500 K (the identity).
 pub fn hdrAdjust(kelvin: u16) [9]f32 {
     if (kelvin == 6500) return @splat(0);
-    const wp = whitepoint(kelvin);
+    const white = whitepoint(kelvin);
     const to2020 = [3][3]f64{ .{ 0.627404, 0.329283, 0.043313 }, .{ 0.069097, 0.919540, 0.011362 }, .{ 0.016391, 0.088013, 0.895595 } };
     const to709 = [3][3]f64{ .{ 1.660491, -0.587641, -0.072850 }, .{ -0.124550, 1.132900, -0.008349 }, .{ -0.018151, -0.100579, 1.118730 } };
     var out: [9]f32 = undefined;
     for (0..3) |row| for (0..3) |col| {
         var sum: f64 = 0;
-        for (0..3) |k| sum += to2020[row][k] * std.math.pow(f64, wp[k], 2.2) * to709[k][col];
+        for (0..3) |k| sum += to2020[row][k] * std.math.pow(f64, white[k], 2.2) * to709[k][col];
         out[col * 3 + row] = @floatCast(sum);
     };
     return out;

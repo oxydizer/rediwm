@@ -7,6 +7,7 @@ const xkb = @import("xkbcommon");
 const Server = @import("../Server.zig");
 const ControlCenter = @import("../control_center/panel.zig").ControlCenter;
 const StartMenu = @import("../start_menu/panel.zig").StartMenu;
+const ui = @import("ui");
 const ui_compose = @import("ui").compose;
 const Keyboard = @import("../Keyboard.zig");
 
@@ -20,12 +21,12 @@ pub const ShellTarget = union(enum) {
     wifi: *@import("../network/popup.zig").Popup,
     desktop,
 
-    fn eql(a: ShellTarget, b: ShellTarget) bool {
-        return switch (a) {
-            .wifi => |p| b == .wifi and b.wifi == p,
-            .control_center => |cc| b == .control_center and b.control_center == cc,
-            .start_menu => |sm| b == .start_menu and b.start_menu == sm,
-            else => std.meta.activeTag(a) == std.meta.activeTag(b),
+    fn eql(first: ShellTarget, second: ShellTarget) bool {
+        return switch (first) {
+            .wifi => |wifi| second == .wifi and second.wifi == wifi,
+            .control_center => |cc| second == .control_center and second.control_center == cc,
+            .start_menu => |start_menu| second == .start_menu and second.start_menu == start_menu,
+            else => std.meta.activeTag(first) == std.meta.activeTag(second),
         };
     }
 
@@ -33,7 +34,7 @@ pub const ShellTarget = union(enum) {
     fn isPanel(target: ShellTarget, panel: anytype) bool {
         return switch (target) {
             .control_center => |cc| @intFromPtr(cc) == @intFromPtr(panel),
-            .start_menu => |sm| @intFromPtr(sm) == @intFromPtr(panel),
+            .start_menu => |start_menu| @intFromPtr(start_menu) == @intFromPtr(panel),
             .wifi => |popup| @intFromPtr(popup) == @intFromPtr(panel),
             else => false,
         };
@@ -64,9 +65,9 @@ pub fn composeShell(keyboard: *Keyboard, target: ShellTarget, sym: xkb.Keysym, m
     }
     if (keyboard.compose_target) |owner| if (!owner.eql(target)) keyboard.compose.reset();
     keyboard.compose_target = target;
-    const text = keyboard.compose.feed(composeLocale(keyboard.server), @intFromEnum(sym), out) orelse return plain;
+    const text = keyboard.compose.feed(composeLocale(keyboard.server), @backingInt(sym), out) orelse return plain;
     if (text.len == 0) return null;
-    return .{ .sym = @enumFromInt(0), .utf8 = text, .composed = true };
+    return .{ .sym = @fromBackingInt(@intCast(0)), .utf8 = text, .composed = true };
 }
 
 pub const ShellRepeat = struct { code: u32, target: ShellTarget };
@@ -78,7 +79,7 @@ pub const ShellRepeat = struct { code: u32, target: ShellTarget };
 /// dereferenced, so a repeat outliving its menu cannot touch freed memory.
 pub fn currentShellTarget(keyboard: *Keyboard) ?ShellTarget {
     const server = keyboard.server;
-    const virtual_input = if (server.virtual_input) |vi| keyboard.device == &vi.keyboard.wlr_kbd.base else false;
+    const virtual_input = if (server.virtual_input) |virtual_input_value| keyboard.device == &virtual_input_value.keyboard.wlr_kbd.base else false;
     if (server.polkit_dialog != null) {
         if (virtual_input or @import("../input/text_input.zig").isVirtual(keyboard.device)) return null;
         return .polkit;
@@ -93,14 +94,83 @@ pub fn currentShellTarget(keyboard: *Keyboard) ?ShellTarget {
     const input = &server.input;
     if (input.window_menu.node != null) return null;
     if (input.open_wifi) |popup| return .{ .wifi = popup };
-    if (input.open_battery != null or input.open_calendar != null or input.open_power_menu != null) return null;
+    if (input.open_volume != null or input.open_transfers != null or input.open_battery != null or input.open_calendar != null or input.open_power_menu != null) return null;
     if (input.open_control_center) |cc| if (cc.hasKeyboardFocus() and input.open_start_menu == null) {
         if (cc.page == .shortcuts and cc.shortcuts.editing != null) return null;
         return .{ .control_center = cc };
     };
-    if (input.open_start_menu) |sm| return .{ .start_menu = sm };
+    if (input.open_start_menu) |menu| return .{ .start_menu = menu };
     if (server.desktop) |desktop| if (desktop.keyboard_focused) return .{ .desktop = {} };
     return null;
+}
+
+fn controlCenterKey(sym: xkb.Keysym, mods: wlr.Keyboard.ModifierMask, utf8: []const u8) ?ui.input.Key {
+    const Keysym = xkb.Keysym;
+    if (mods.ctrl and !mods.alt and !mods.logo) switch (sym) {
+        Keysym.a, Keysym.A => return .select_all,
+        Keysym.c, Keysym.C => return .copy,
+        Keysym.x, Keysym.X => return .cut,
+        Keysym.v, Keysym.V => return .{ .paste = "" },
+        else => {},
+    };
+    return switch (sym) {
+        Keysym.Escape => .escape,
+        Keysym.Return, Keysym.KP_Enter => .enter,
+        Keysym.BackSpace => .backspace,
+        Keysym.Delete => .delete,
+        Keysym.Left => .left,
+        Keysym.Right => .right,
+        Keysym.Up => .up,
+        Keysym.Down => .down,
+        Keysym.Home => .home,
+        Keysym.End => .end,
+        Keysym.Page_Up => .page_up,
+        Keysym.Page_Down => .page_down,
+        Keysym.Tab, Keysym.ISO_Left_Tab => .tab,
+        else => if (!mods.ctrl and !mods.alt and !mods.logo and utf8.len > 0 and utf8[0] >= 32 and utf8[0] != 127)
+            .{ .char = utf8 }
+        else
+            null,
+    };
+}
+
+pub fn offerControlCenterText(keyboard: *Keyboard, event_keycode: u32) bool {
+    const target = keyboard.currentShellTarget() orelse return false;
+    if (target != .control_center or target.control_center.focusedTextField() == null) return false;
+    const server = keyboard.server;
+    const wlr_keyboard = keyboard.device.toKeyboard();
+    const mods = wlr_keyboard.getModifiers();
+    if (mods.alt or mods.logo) return false;
+    const keycode = event_keycode + 8;
+    const state = wlr_keyboard.xkb_state orelse return false;
+    const sym = state.keyGetOneSym(keycode);
+    if (sym == xkb.Keysym.Escape and server.input.dock_drag.reordering()) return false;
+    if (server.input.shortcuts_inhibit.inhibiting()) {
+        for (keyboard.bindingSyms(keycode)) |binding_sym| {
+            const action = server.config.lookupKeybind(mods, binding_sym) orelse continue;
+            if (action == .restore_shortcuts) return false;
+        }
+    }
+
+    var buf: [64]u8 = @splat(0);
+    defer @import("../session/lock.zig").clearKeyScratch(&buf);
+    const written = state.keyGetUtf8(keycode, &buf);
+    const utf8 = if (written > 0 and written < buf.len) buf[0..@intCast(written)] else "";
+    const composing = !mods.ctrl and (ui_compose.startsSequence(@backingInt(sym)) or
+        (keyboard.compose_target != null and keyboard.compose_target.?.eql(target) and keyboard.compose.pending()));
+    const find = mods.ctrl and (sym == xkb.Keysym.f or sym == xkb.Keysym.F);
+    if (!composing and !find) {
+        const key = controlCenterKey(sym, mods, utf8) orelse return false;
+        // Modified Tab and Enter remain available to application switching
+        // and other shortcuts.
+        if (mods.ctrl and (key == .tab or key == .enter or key == .escape)) return false;
+    }
+
+    const repeats = keyboard.shellKeyRepeats(event_keycode, target);
+    if (event_keycode < keyboard.shortcut_consumed.len) keyboard.shortcut_consumed[event_keycode] = true;
+    keyboard.deliverShell(target, event_keycode);
+    if (repeats) keyboard.armShellRepeat(event_keycode, target);
+    return true;
 }
 
 /// Whether holding `event_keycode` should repeat it into `target`: the keymap
@@ -119,26 +189,23 @@ pub fn shellKeyRepeats(keyboard: *Keyboard, event_keycode: u32, target: ShellTar
     const sym = xkb_state.keyGetOneSym(keycode);
     // A dead key types nothing, and the key that completes a sequence types
     // its letter once, not a stream of the bare letter.
-    if (keyboard.compose.willConsume(@intFromEnum(sym))) return false;
+    if (keyboard.compose.willConsume(@backingInt(sym))) return false;
     // Lock and polkit keys are secrets: scrub the scratch either way.
     var buf: [64]u8 = @splat(0);
     defer @import("../session/lock.zig").clearKeyScratch(&buf);
-    const n = xkb_state.keyGetUtf8(keycode, &buf);
-    const utf8 = if (n > 0 and n < buf.len) buf[0..@intCast(n)] else "";
+    const written = xkb_state.keyGetUtf8(keycode, &buf);
+    const utf8 = if (written > 0 and written < buf.len) buf[0..@intCast(written)] else "";
     const server = keyboard.server;
     return switch (target) {
         .polkit => if (server.polkit_dialog) |dialog| dialog.keyRepeats(sym, utf8) else false,
         .lock => if (server.locker) |lock| lock.keyRepeats(sym, utf8) else false,
         .control_center => |cc| blk: {
-            if (cc.search.initialized and @import("ui").input.current.focused == &cc.search.field) break :blk @import("../input/repeat_keys.zig").editing(sym, utf8);
-            if (cc.page == .network) if (@import("ui").input.current.focused) |widget| {
-                if (widget.kind == .text_input or widget.kind == .secret_input) break :blk @import("../input/repeat_keys.zig").editing(sym, utf8);
-            };
+            if (cc.focusedTextField() != null) break :blk @import("../input/repeat_keys.zig").editing(sym, utf8);
             break :blk @import("../input/repeat_keys.zig").navigation(sym);
         },
-        .start_menu => |sm| sm.keyRepeats(sym, utf8),
+        .start_menu => |start_menu| start_menu.keyRepeats(sym, utf8),
         .wifi => |popup| popup.keyRepeats(sym, utf8),
-        .desktop => if (server.desktop) |desktop| desktop.keyRepeats(@intFromEnum(sym), utf8) else false,
+        .desktop => if (server.desktop) |desktop| desktop.keyRepeats(@backingInt(sym), utf8) else false,
     };
 }
 
@@ -152,8 +219,8 @@ pub fn deliverShell(keyboard: *Keyboard, target: ShellTarget, event_keycode: u32
     const server = keyboard.server;
     var buf: [64]u8 = @splat(0);
     defer @import("../session/lock.zig").clearKeyScratch(&buf);
-    const n = xkb_state.keyGetUtf8(keycode, &buf);
-    const raw = if (n > 0 and n < buf.len) buf[0..@intCast(n)] else "";
+    const written = xkb_state.keyGetUtf8(keycode, &buf);
+    const raw = if (written > 0 and written < buf.len) buf[0..@intCast(written)] else "";
     var composed: [64]u8 = @splat(0);
     defer @import("../session/lock.zig").clearKeyScratch(&composed);
     // The start menu composes in `deliverStartMenu`.
@@ -169,32 +236,18 @@ pub fn deliverShell(keyboard: *Keyboard, target: ShellTarget, event_keycode: u32
                 cc.focusSearch();
                 break;
             }
-            const key: ?@import("ui").input.Key = switch (sym) {
-                xkb.Keysym.Escape => .escape,
-                xkb.Keysym.Return, xkb.Keysym.KP_Enter => .enter,
-                xkb.Keysym.BackSpace => .backspace,
-                xkb.Keysym.Delete => .delete,
-                xkb.Keysym.Left => .left,
-                xkb.Keysym.Right => .right,
-                xkb.Keysym.Up => .up,
-                xkb.Keysym.Down => .down,
-                xkb.Keysym.Home => .home,
-                xkb.Keysym.End => .end,
-                xkb.Keysym.Page_Up => .page_up,
-                xkb.Keysym.Page_Down => .page_down,
-                xkb.Keysym.Tab, xkb.Keysym.ISO_Left_Tab => .tab,
-                else => if (mods.ctrl and (sym == xkb.Keysym.a or sym == xkb.Keysym.A)) .select_all else if (mods.ctrl and (sym == xkb.Keysym.c or sym == xkb.Keysym.C or sym == xkb.Keysym.x or sym == xkb.Keysym.X or sym == xkb.Keysym.v or sym == xkb.Keysym.V)) null else if (utf8.len > 0) .{ .char = utf8 } else null,
-            };
-            if (key) |k| _ = cc.selectKey(k, mods.shift);
+            if (controlCenterKey(sym, mods, utf8)) |key| {
+                if (key == .paste) cc.pasteText() else _ = cc.selectKey(key, mods.shift);
+            }
         },
         .wifi => |popup| if (syms.len > 0) popup.key(syms[0], utf8, mods),
-        .start_menu => |sm| _ = keyboard.deliverStartMenu(sm, event_keycode, .pressed),
-        .desktop => if (server.desktop) |desktop| desktop.key(@intFromEnum(typed.sym), utf8),
+        .start_menu => |start_menu| _ = keyboard.deliverStartMenu(start_menu, event_keycode, .pressed),
+        .desktop => if (server.desktop) |desktop| desktop.key(@backingInt(typed.sym), utf8),
     }
 }
 
 /// The search box's key, press or release. False for keys it doesn't use.
-pub fn deliverStartMenu(keyboard: *Keyboard, sm: *StartMenu, event_keycode: u32, state: wl.Keyboard.KeyState) bool {
+pub fn deliverStartMenu(keyboard: *Keyboard, start_menu: *StartMenu, event_keycode: u32, state: wl.Keyboard.KeyState) bool {
     const wlr_keyboard = keyboard.device.toKeyboard();
     const xkb_state = wlr_keyboard.xkb_state orelse return false;
     const keycode = event_keycode + 8;
@@ -207,8 +260,8 @@ pub fn deliverStartMenu(keyboard: *Keyboard, sm: *StartMenu, event_keycode: u32,
     // Only presses compose. A key that merely advanced a sequence is ours:
     // returning false would hand the dead key to the keys behind the menu.
     var composed: [64]u8 = undefined;
-    const typed = if (state == .pressed) keyboard.composeShell(.{ .start_menu = sm }, syms[0], mods, raw, &composed) orelse return true else Typed{ .sym = syms[0], .utf8 = raw, .composed = false };
-    return sm.handleKey(typed.sym, state, if (typed.utf8.len > 0) typed.utf8 else null, mods);
+    const typed = if (state == .pressed) keyboard.composeShell(.{ .start_menu = start_menu }, syms[0], mods, raw, &composed) orelse return true else Typed{ .sym = syms[0], .utf8 = raw, .composed = false };
+    return start_menu.handleKey(typed.sym, state, if (typed.utf8.len > 0) typed.utf8 else null, mods);
 }
 
 pub fn armShellRepeat(keyboard: *Keyboard, event_keycode: u32, target: ShellTarget) void {
@@ -225,8 +278,8 @@ pub fn armShellRepeat(keyboard: *Keyboard, event_keycode: u32, target: ShellTarg
 /// pointers, and a panel reopened at the same address is a new target that
 /// never saw the press.
 pub fn forgetShellTarget(server: *Server, panel: anytype) void {
-    var it = server.input.keyboards.iterator(.forward);
-    while (it.next()) |keyboard| {
+    var iterator = server.input.keyboards.iterator(.forward);
+    while (iterator.next()) |keyboard| {
         if (keyboard.compose_target) |owner| if (owner.isPanel(panel)) {
             keyboard.compose.reset();
             keyboard.compose_target = null;
@@ -273,8 +326,8 @@ pub fn repeatShell(keyboard: *Keyboard) c_int {
 
 /// End repeats without losing consumed releases when changing desktop modes.
 pub fn cancelModeRepeats(keyboard: *Keyboard) void {
-    const kb = keyboard.device.toKeyboard();
-    for (kb.keycodes[0..kb.num_keycodes]) |code| {
+    const device_keyboard = keyboard.device.toKeyboard();
+    for (device_keyboard.keycodes[0..device_keyboard.num_keycodes]) |code| {
         if (code < keyboard.mode_consumed.len) keyboard.mode_consumed[code] = true;
     }
     keyboard.stopRepeat();

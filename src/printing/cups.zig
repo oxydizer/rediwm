@@ -5,7 +5,7 @@ pub const ipp = @import("ipp.zig");
 const http = @import("http.zig");
 const endpoint = @import("endpoint.zig");
 const preferences = @import("preferences.zig");
-const c = @import("native.zig").c;
+const c = @import("c");
 const A = std.mem.Allocator;
 pub const max_printers = 128;
 pub const max_jobs = 100;
@@ -130,11 +130,11 @@ fn clientConfig(bytes: []const u8) !ClientConfig {
 }
 
 pub fn user(a: A) ![]const u8 {
-    var pw: c.struct_passwd = undefined;
+    var passwd: c.struct_passwd = undefined;
     var result: [*c]c.struct_passwd = null;
     var buffer: [16384]u8 = undefined;
-    if (c.getpwuid_r(c.getuid(), &pw, &buffer, buffer.len, &result) != 0 or result == null or pw.pw_name == null) return error.NoUser;
-    const value = std.mem.span(pw.pw_name);
+    if (c.getpwuid_r(c.getuid(), &passwd, &buffer, buffer.len, &result) != 0 or result == null or passwd.pw_name == null) return error.NoUser;
+    const value = std.mem.span(passwd.pw_name);
     if (value.len == 0 or value.len > 255 or !std.unicode.utf8ValidateSlice(value)) return error.NoUser;
     return a.dupe(u8, value);
 }
@@ -261,8 +261,8 @@ pub fn queueUri(a: A, name: []const u8) ![]const u8 {
     var escaped: std.Io.Writer.Allocating = .init(a);
     errdefer escaped.deinit();
     try escaped.writer.writeAll("ipp://localhost/printers/");
-    for (name) |ch| {
-        if (std.ascii.isAlphanumeric(ch) or ch == '-' or ch == '_' or ch == '.') try escaped.writer.writeByte(ch) else try escaped.writer.print("%{X:0>2}", .{ch});
+    for (name) |byte| {
+        if (std.ascii.isAlphanumeric(byte) or byte == '-' or byte == '_' or byte == '.') try escaped.writer.writeByte(byte) else try escaped.writer.print("%{X:0>2}", .{byte});
     }
     return escaped.toOwnedSlice();
 }
@@ -413,7 +413,7 @@ fn identity(a: A, attrs: []const ipp.Attribute, name: []const u8, limit: usize) 
     if (value.len > limit or !std.unicode.utf8ValidateSlice(value)) return "";
     for (value) |byte| if (byte < 0x20 or byte == 0x7f) return "";
     var iter = std.unicode.Utf8View.initUnchecked(value).iterator();
-    while (iter.nextCodepoint()) |cp| if ((cp >= 0x80 and cp <= 0x9f) or (cp >= 0x202a and cp <= 0x202e) or (cp >= 0x2066 and cp <= 0x2069)) return "";
+    while (iter.nextCodepoint()) |codepoint| if ((codepoint >= 0x80 and codepoint <= 0x9f) or (codepoint >= 0x202a and codepoint <= 0x202e) or (codepoint >= 0x2066 and codepoint <= 0x2069)) return "";
     return a.dupe(u8, value);
 }
 fn conflictingDefaults(attrs: []const ipp.Attribute) bool {
@@ -428,12 +428,12 @@ pub fn clean(a: A, value: []const u8) ![]const u8 {
     var list: std.ArrayList(u8) = .empty;
     errdefer list.deinit(a);
     var iter = std.unicode.Utf8View.initUnchecked(value).iterator();
-    while (iter.nextCodepointSlice()) |ch| {
-        if (list.items.len + ch.len > 512) break;
-        const cp = std.unicode.utf8Decode(ch) catch unreachable;
+    while (iter.nextCodepointSlice()) |slice| {
+        if (list.items.len + slice.len > 512) break;
+        const codepoint = std.unicode.utf8Decode(slice) catch unreachable;
         // Strip controls and directional overrides from all widget text.
-        if (cp < 32 or (cp >= 0x7f and cp <= 0x9f) or (cp >= 0x202a and cp <= 0x202e) or (cp >= 0x2066 and cp <= 0x2069)) continue;
-        try list.appendSlice(a, ch);
+        if (codepoint < 32 or (codepoint >= 0x7f and codepoint <= 0x9f) or (codepoint >= 0x202a and codepoint <= 0x202e) or (codepoint >= 0x2066 and codepoint <= 0x2069)) continue;
+        try list.appendSlice(a, slice);
     }
     return list.toOwnedSlice(a);
 }

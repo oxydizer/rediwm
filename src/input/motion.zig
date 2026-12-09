@@ -13,6 +13,7 @@ const geometry = @import("../geometry.zig");
 const resize = @import("../resize.zig");
 const snap = @import("../snap.zig");
 const scene_data = @import("../scene_data.zig");
+const panorama = @import("../world/panorama.zig");
 const applyPanCursorDelta = Input.applyPanCursorDelta;
 const beginMiddlePanAfterThreshold = Input.beginMiddlePanAfterThreshold;
 const monitor_motion = @import("monitor_motion.zig");
@@ -34,13 +35,14 @@ pub fn cursorMotion(
     const input: *Input = @fieldParentPtr("cursor_motion", listener);
     if (input.blockedVirtual(&event.pointer.base)) return;
     @import("../startup.zig").markFirstInput();
-    if (input.server.idle) |im| im.notifyActivity(.pointer);
+    if (input.server.idle) |idle| idle.notifyActivity(.pointer);
 
     var dx = event.delta_x;
     var dy = event.delta_y;
     const mult = input.accelMultiplier(dx, dy);
     dx *= mult;
     dy *= mult;
+    if (dx != 0 or dy != 0) input.start_key = null;
 
     if (input.server.locker != null or input.server.polkit_dialog != null) {
         _ = moveRelative(input, &event.pointer.base, dx, dy);
@@ -79,6 +81,7 @@ pub fn cursorMotion(
     _ = moveRelative(input, &event.pointer.base, allowed.dx, allowed.dy);
     input.processCursorMotion(event.time_msec);
     input.pointer_constraints.sync();
+    input.server.world.edge_pan.motion(input);
 }
 
 pub fn cursorMotionAbsolute(
@@ -101,6 +104,7 @@ pub fn cursorMotionAbsolute(
 /// Absolute pointer motion to a layout point: pointer devices, and touch and
 /// tablet input emulating a pointer. The caller sends the pointer frame.
 pub fn layoutMotion(input: *Input, device: ?*wlr.InputDevice, x: f64, y: f64, time_msec: u32) void {
+    if (x != input.cursor.x or y != input.cursor.y) input.start_key = null;
     @import("../startup.zig").markFirstInput();
     if (input.server.locker != null or input.server.polkit_dialog != null) {
         _ = input.cursor.warpClosest(device, x, y);
@@ -144,6 +148,7 @@ pub fn layoutMotion(input: *Input, device: ?*wlr.InputDevice, x: f64, y: f64, ti
     }
     input.processCursorMotion(time_msec);
     input.pointer_constraints.sync();
+    input.server.world.edge_pan.motion(input);
 }
 
 /// Synthetic absolute motion follows the same pan policy as physical motion.
@@ -158,7 +163,8 @@ pub fn warpCursorRelative(input: *Input, dx: f64, dy: f64, time_msec: u32) void 
 
 fn warpCursorImpl(input: *Input, x: f64, y: f64, time_msec: u32, relative: bool) void {
     if (input.server.locker != null or input.server.polkit_dialog != null) return;
-    if (input.server.idle) |im| im.notifyActivity(.pointer);
+    if (x != input.cursor.x or y != input.cursor.y) input.start_key = null;
+    if (input.server.idle) |idle| idle.notifyActivity(.pointer);
     if (input.cursor_mode == .passthrough and input.resize_session == null and
         input.grabbed_toplevel == null and input.active_buttons == 0 and !input.server.world.mini_map.dragging and input.server.screenshot_selector.output == null and
         input.isPanModifierHeld() and !input.cursorOverTaskbar())
@@ -184,6 +190,7 @@ fn warpCursorImpl(input: *Input, x: f64, y: f64, time_msec: u32, relative: bool)
         input.processCursorMotion(time_msec);
         input.seat.pointerNotifyFrame();
         input.pointer_constraints.sync();
+        input.server.world.edge_pan.motion(input);
         return;
     }
     const target = if (relative) monitor_motion.relative(input, dx, dy) else null;
@@ -212,8 +219,8 @@ fn draggingFiles(input: *const Input) bool {
 /// so does dragging files from a client, which can be dropped on the Trash.
 pub fn updateDockReveal(input: *Input) void {
     const engaged = input.cursor_mode == .passthrough and (input.active_buttons == 0 or input.dock_drag.active() or draggingFiles(input));
-    var it = input.server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = input.server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         output.dock.pointerAt(input.cursor.x, input.cursor.y, engaged);
         if (output.taskbar) |bar| bar.pointerAt(input.cursor.x, input.cursor.y, engaged);
     }
@@ -221,7 +228,7 @@ pub fn updateDockReveal(input: *Input) void {
 
 fn updateWidgetProximity(input: *Input) void {
     if (input.open_start_menu) |menu| {
-        const local = scene_data.toNodeLocal(&menu.buffer_node.node, input.cursor.x, input.cursor.y);
+        const local = menu.projector.localPoint(menu.buffer_node, input.cursor.x, input.cursor.y);
         if (ui_input.updateButtonProximity(&menu.root, @floatCast(local.x), @floatCast(local.y), .{
             .x = 0,
             .y = 0,
@@ -280,10 +287,13 @@ fn processMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) void 
         input.server.switcher.motion(input.cursor.x, input.cursor.y);
         return;
     }
+    if (@import("../zone_headers.zig").drag(input.server, false, false)) return;
     updateWidgetProximity(input);
     defer input.updateGrabBorderGlow();
     input.positionDragIcon();
     input.drag_dodge.motion();
+    input.drag_tab_hover.motion();
+    input.drag_taskbar_hover.motion();
     input.updateDockReveal();
     if (input.server.screenshot_selector.output != null) {
         input.server.screenshot_selector.motion(input.cursor.x, input.cursor.y);
@@ -339,11 +349,14 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             input.setNamedCursor("grabbing");
             // Taskbar coordinates are in layout space. The drag remains
             // associated with its original bar even after leaving its bounds.
-            _ = session.bar.dragMove(session.window_id, input.cursor.x - @as(f64, @floatFromInt(session.bar.box.x)));
+            const bar = session.bar;
+            const axis = if (bar.position.vertical()) input.cursor.y - @as(f64, @floatFromInt(bar.box.y)) else input.cursor.x - @as(f64, @floatFromInt(bar.box.x));
+            _ = bar.dragMove(session.window_id, axis);
         }
         return;
     }
     if (input.dock_drag.motion(input)) return;
+    if (@import("../volume_popup.zig").routeMotion(input)) return;
     // Shell controls keep receiving motion until release, just like a client's
     // implicit grab. A scrollbar drag may leave the whole window or panel.
     if (input.open_control_center) |cc| {
@@ -370,8 +383,18 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
         input.seat.pointerClearFocus();
         return;
     }
-    if (input.desktop_grab) {
+    if (input.desktop_grab) desktop: {
         if (input.server.desktop) |desktop| {
+            // An icon drag that reaches anything but the desktop becomes a
+            // Wayland drag (`desktop/embedded_drag.zig`); this motion then
+            // goes to the seat's drag grab like any other.
+            if (desktop.app.dragging and input.seat.drag == null) switch (scene_data.hitTest(input.server, input.cursor.x, input.cursor.y)) {
+                .desktop, .none => {},
+                else => if (desktop.handOver()) {
+                    input.desktop_grab = false;
+                    break :desktop;
+                },
+            };
             const local = desktop.localPoint(input.cursor.x, input.cursor.y);
             desktop.pointerMotion(local.x, local.y);
             return;
@@ -412,18 +435,22 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             // world correspondence rather than the surface's geometry
             // directly, since it may be a subsurface we don't otherwise
             // track the position of.
-            const world = input.server.world.camera.toWorld(input.server.world.bounds, input.cursor.x, input.cursor.y);
+            const world = @import("targets.zig").pointerGrabWorld(input, input.cursor.x, input.cursor.y);
             const local_x = input.pointer_grab_local_x + (world.x - input.pointer_grab_world_x) / input.pointer_grab_world_scale;
             const local_y = input.pointer_grab_local_y + (world.y - input.pointer_grab_world_y) / input.pointer_grab_world_scale;
-            if (input.server.xwayland) |xw| if (xw.pointer_queue.grabMotion(xw, local_x, local_y, time_msec)) return;
+            if (input.server.xwayland) |xwayland| if (xwayland.pointer_queue.grabMotion(xwayland, local_x, local_y, time_msec)) return;
             input.seat.pointerNotifyMotion(time_msec, local_x, local_y);
             return;
         }
     }
     const hit = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
-    if (input.server.xwayland) |xw| switch (hit) {
+    input.server.world.panorama.pointerHover(switch (hit) {
+        .none, .surface, .chrome, .control_center, .xwayland_unmanaged => true,
+        else => false,
+    });
+    if (input.server.xwayland) |xwayland| switch (hit) {
         .surface, .input_popup, .layer, .xwayland_unmanaged => {},
-        else => _ = xw.pointer_queue.leave(time_msec),
+        else => _ = xwayland.pointer_queue.leave(time_msec),
     };
     input.updateBorderGlow(hit);
     if (hit != .toast) {
@@ -446,7 +473,17 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
     if (hit != .desktop) {
         if (input.server.desktop) |desktop| desktop.pointerLeave();
     }
+    if (hit != .taskbar_preview and hit != .taskbar) @import("../taskbar/preview.zig").pointerAway(input.server);
     switch (hit) {
+        .taskbar_preview => |preview| {
+            input.hovered_resize_edges = null;
+            input.clearTaskbarHover();
+            input.setHover(null, null);
+            input.setDefaultCursor();
+            input.seat.pointerClearFocus();
+            // After the taskbar's leave: the preview keeps itself open.
+            preview.pointerOver();
+        },
         .mini_map => {
             input.hovered_resize_edges = null;
             input.clearTaskbarHover();
@@ -501,7 +538,9 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             } else {
                 input.setDefaultCursor();
             }
-            input.seat.pointerClearFocus();
+            // As over the dock: a drag must leave the client it was over, or a
+            // release on the taskbar would still drop on it.
+            if (input.seat.drag != null) input.seat.pointerNotifyClearFocus() else input.seat.pointerClearFocus();
         },
         .chrome => |hit_chrome| {
             input.clearTaskbarHover();
@@ -510,7 +549,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
                 input.server.world.focus(toplevel);
             }
             const local = toplevel.frameLocal(input.cursor.x, input.cursor.y);
-            const has_control = toplevel.controlAt(hit_chrome.sx, hit_chrome.sy) != null or toplevel.tabAt(hit_chrome.sx, hit_chrome.sy) != .none;
+            const has_control = toplevel.controlAt(hit_chrome.sx, hit_chrome.sy) != null or toplevel.tabAt(hit_chrome.sx, hit_chrome.sy) != .none or toplevel.iconAt(hit_chrome.sx, hit_chrome.sy);
             toplevel.hoverTab(hit_chrome.sx, hit_chrome.sy);
             if (resize.detectResizeEdges(local.x, local.y, toplevel.chrome_width, toplevel.chrome_height, toplevel.titlebarHeight(), chrome.frameBorder(), chrome.frameBorder(), has_control)) |edges| {
                 input.hovered_resize_edges = edges;
@@ -532,7 +571,15 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             res.popup.motion(res.sx, res.sy);
             input.seat.pointerClearFocus();
         },
-        .calendar, .battery_popup => {
+        .transfers_popup => |res| {
+            input.hovered_resize_edges = null;
+            input.clearTaskbarHover();
+            input.setHover(null, null);
+            input.setDefaultCursor();
+            res.popup.motion(res.sx, res.sy);
+            input.seat.pointerClearFocus();
+        },
+        .calendar, .battery_popup, .volume_popup => {
             input.hovered_resize_edges = null;
             input.clearTaskbarHover();
             input.setHover(null, null);
@@ -572,16 +619,16 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             }
             // Clear any compositor resize/menu cursor before a new client enter.
             if (input.seat.pointer_state.focused_surface != res.surface) input.setDefaultCursor();
-            const routed = if (input.server.xwayland) |xw| switch (res.toplevel.backend) {
-                .xwayland => xw.pointer_queue.motion(xw, res.toplevel, res.sx, res.sy, time_msec),
-                else => xw.pointer_queue.otherMotion(xw, res.surface, res.sx, res.sy, time_msec),
+            const routed = if (input.server.xwayland) |xwayland| switch (res.toplevel.backend) {
+                .xwayland => xwayland.pointer_queue.motion(xwayland, res.toplevel, res.sx, res.sy, time_msec),
+                else => xwayland.pointer_queue.otherMotion(xwayland, res.surface, res.sx, res.sy, time_msec),
             } else false;
             if (!routed) {
                 input.seat.pointerNotifyEnter(res.surface, res.sx, res.sy);
                 input.seat.pointerNotifyMotion(time_msec, res.sx, res.sy);
             }
-            const ws = res.toplevel.worldScale() / res.toplevel.surfaceScale();
-            input.rememberPointerGrab(res.sx, res.sy, ws);
+            const scale = res.toplevel.worldScale() * @import("../hybrid_zones.zig").scaleFor(res.toplevel) / res.toplevel.surfaceScale();
+            input.rememberPointerGrab(@import("../world/panorama.zig").membership(res.toplevel), res.sx, res.sy, scale);
         },
         .layer => |res| {
             input.hovered_resize_edges = null;
@@ -598,7 +645,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             // Clear any compositor resize/menu cursor before a new client enter.
             if (input.seat.pointer_state.focused_surface != res.surface) input.setDefaultCursor();
             otherClientMotion(input, res.surface, res.sx, res.sy, time_msec);
-            input.rememberPointerGrab(res.sx, res.sy, 1.0 / input.server.xwaylandScale());
+            input.rememberPointerGrab(res.owner.paneMembership(), res.sx, res.sy, res.owner.zoneScale() / input.server.xwaylandScale());
         },
         .desktop => |res| {
             input.hovered_resize_edges = null;
@@ -610,11 +657,12 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             res.desktop.pointerMotion(res.x, res.y);
             if (input.seat.drag != null) res.desktop.dragHover();
         },
-        .none => {
+        .zone_control, .none => {
             input.hovered_resize_edges = null;
             input.clearTaskbarHover();
             input.setHover(null, null);
-            input.setDefaultCursor();
+            const cursor = if (hit == .zone_control) hit.zone_control.resizeCursor() else null;
+            if (cursor) |name| input.setNamedCursor(name) else input.setDefaultCursor();
             input.seat.pointerClearFocus();
         },
     }
@@ -634,14 +682,19 @@ pub fn processMove(input: *Input) void {
         input.move_snap.unsnap_from = null;
         input.floatGrabbed(toplevel);
     }
+    if (@import("../hybrid_zones.zig").preview(toplevel)) return;
+    const from = panorama.membership(toplevel);
+    const in_panorama = from != .none and panorama.overMat(input.server, input.cursor.x, input.cursor.y);
+    if (in_panorama) {
+        if (panorama.dropPreview(toplevel)) return;
+        input.move_snap.preview.hide();
+        if (panorama.paneAt(input.server, input.cursor.x, input.cursor.y) != from) return;
+    }
     defer input.updateSnapTarget(toplevel);
-    // grab_x/y are world-space offsets (set in startMove); cursor is in layout
-    // space. Convert to world before computing the new frame position.
-    const wx = input.server.world.toWorld(input.cursor.x, input.cursor.y).x;
-    const wy = input.server.world.toWorld(input.cursor.x, input.cursor.y).y;
+    const point = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y);
     var pos = geometry.Vec2.toI32(.{
-        .x = wx - input.grab_x,
-        .y = wy - input.grab_y,
+        .x = point.x - input.grab_x,
+        .y = point.y - input.grab_y,
     });
     // A bar reserved along the top edge stops the frame at its lower edge, so
     // the titlebar can't be dragged out of reach behind it.
@@ -672,7 +725,7 @@ pub fn processResize(input: *Input) void {
     if (session.settling) return;
 
     const toplevel = session.toplevel;
-    const cursor_world = input.server.world.toWorld(input.cursor.x, input.cursor.y);
+    const cursor_world = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y);
     const cursor_x = cursor_world.x / toplevel.worldScale();
     const cursor_y = cursor_world.y / toplevel.worldScale();
     const active_constraints = toplevel.sizeConstraints();
@@ -735,7 +788,7 @@ pub fn processResize(input: *Input) void {
 }
 
 fn otherClientMotion(input: *Input, surface: *wlr.Surface, sx: f64, sy: f64, time: u32) void {
-    if (input.server.xwayland) |xw| if (xw.pointer_queue.otherMotion(xw, surface, sx, sy, time)) return;
+    if (input.server.xwayland) |xwayland| if (xwayland.pointer_queue.otherMotion(xwayland, surface, sx, sy, time)) return;
     input.seat.pointerNotifyEnter(surface, sx, sy);
     input.seat.pointerNotifyMotion(time, sx, sy);
 }

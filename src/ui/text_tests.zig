@@ -81,6 +81,40 @@ test "text retains grayscale coverage and premultiplied opacity at output scales
     }
 }
 
+test "accelerator underline follows its shaped cluster and uses the supplied color" {
+    setPreferredFamilies("", "");
+    const width: i32 = 120;
+    const height: i32 = 40;
+    const count: usize = @intCast(width * height);
+    const plain = try std.testing.allocator.alloc(u32, count);
+    defer std.testing.allocator.free(plain);
+    const marked = try std.testing.allocator.alloc(u32, count);
+    defer std.testing.allocator.free(marked);
+    @memset(plain, 0);
+    @memset(marked, 0);
+
+    const rect: Rect = .{ .x = 4, .y = 0, .w = 110, .h = 40 };
+    const ink: Color = .{ .r = 1, .g = 1, .b = 1, .a = 1 };
+    const accent: Color = .{ .r = 1, .g = 0, .b = 0, .a = 1 };
+    try drawOpts(plain, width, height, "Merge", ink, 1, .manrope, 16, .{ .rect = rect });
+    try drawOpts(marked, width, height, "Merge", ink, 1, .manrope, 16, .{
+        .rect = rect,
+        .accelerator = .{ .byte_offset = 1, .color = accent },
+    });
+
+    var found_accent_pixel = false;
+    for (marked) |pixel| {
+        const red = (pixel >> 16) & 255;
+        const green = (pixel >> 8) & 255;
+        const blue = pixel & 255;
+        if (red > 0 and green == 0 and blue == 0) {
+            found_accent_pixel = true;
+            break;
+        }
+    }
+    try std.testing.expect(found_accent_pixel);
+}
+
 test "italic glyphs have separate cached rasters and leave upright faces unchanged" {
     setPreferredFamilies("", "");
     const color: Color = .{ .r = 1, .g = 1, .b = 1, .a = 1 };
@@ -272,6 +306,71 @@ test "visible label ink stays vertically centered at taskbar sizes and scales" {
                 try std.testing.expect(bottom >= top);
                 try std.testing.expect(@abs(top + bottom + 1 - height) <= 1);
             }
+        }
+    }
+}
+
+test "switching rendering policy restores shaped metrics and cached glyph pixels" {
+    const prefs = text.setFontPreferences;
+    defer prefs("", "", .balanced);
+    const label = "Rendering Settings";
+    const ink: Color = .{ .r = 1, .g = 1, .b = 1, .a = 1 };
+    const box: Rect = .{ .x = 2, .y = 0, .w = 165, .h = 32 };
+    var crisp: [170 * 32]u32 = @splat(0);
+    var pixels: [170 * 32]u32 = @splat(0);
+    prefs("", "", .crisp);
+    const width = try measureWidthF(label, .manrope, 13, 1);
+    try draw(&crisp, 170, 32, box, label, ink, 1, .manrope, 13);
+    for ([_]text.FontRendering{ .balanced, .smooth, .crisp }) |mode| {
+        prefs("", "", mode);
+        @memset(&pixels, 0);
+        try draw(&pixels, 170, 32, box, label, ink, 1, .manrope, 13);
+        try std.testing.expectEqual(mode != .smooth, std.mem.eql(u32, &crisp, &pixels));
+        if (mode != .smooth) try std.testing.expectEqual(width, try measureWidthF(label, .manrope, 13, 1));
+
+        for ([_]f32{ 13, 13.5, 14, 17.75, 18 }) |size| {
+            const face = try setSize(.manrope, size, 1);
+            const light = mode == .smooth or (mode == .balanced and size > 13 and size < 18);
+            const expected = if (light) text.load_flags | c.FT_LOAD_TARGET_LIGHT else text.load_flags;
+            try std.testing.expectEqual(expected, face.flags);
+            try std.testing.expectEqual(expected, c.hb_ft_font_get_load_flags(face.hb_font));
+        }
+    }
+}
+
+test "quarter-pixel masks repeat across integer translations, clips and cache hits" {
+    setPreferredFamilies("", "");
+    const w = 80;
+    const h = 32;
+    const ink: Color = .{ .r = 1, .g = 1, .b = 1, .a = 1 };
+    var reference: [w * h]u32 = undefined;
+    var pixels: [w * h]u32 = undefined;
+    const box: Rect = .{ .x = 0, .y = 0, .w = w, .h = h };
+    var opts: text.DrawOptions = .{ .rect = box, .ellipsize = false, .center_ink = true };
+    for ([_]f32{ 13, 20 }) |size| {
+        var previous: [w * h]u32 = @splat(0);
+        for (0..4) |i| {
+            @memset(&reference, 0);
+            const fraction = @as(f32, @floatFromInt(i)) / 4;
+            opts.device_pen_x = 4 + fraction;
+            opts.device_clip = null;
+            try drawOpts(&reference, w, h, "AVATAR", ink, 1, .manrope, size, opts);
+            if (i != 0) try std.testing.expectEqual(size == 13, std.mem.eql(u32, &reference, &previous));
+            previous = reference;
+            if (size == 13) continue;
+
+            // A scrolled run has a negative pen. Rendering it through a
+            // damage scissor must pick the same masks as the complete run.
+            @memset(&pixels, 0);
+            opts.device_pen_x = fraction - 4;
+            opts.device_clip = .{ .x = 9, .y = 0, .w = 31, .h = h };
+            const cached = text.glyph_cache.count();
+            try drawOpts(&pixels, w, h, "AVATAR", ink, 1, .manrope, size, opts);
+            try std.testing.expectEqual(cached, text.glyph_cache.count());
+            for (0..h) |y| for (0..w) |x| {
+                const expected = if (x >= 9 and x < 40) reference[y * w + x + 8] else 0;
+                try std.testing.expectEqual(expected, pixels[y * w + x]);
+            };
         }
     }
 }

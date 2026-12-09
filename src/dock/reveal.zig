@@ -40,26 +40,26 @@ pub fn footprint(output: *const Output, area: wlr.Box) i32 {
 /// Whether the dock, as configured, keeps windows out of its strip. A change
 /// to this (or to the dock's edge or size while it holds) moves the work area:
 /// refit windows with `Server.applyTaskbarPosition`.
-pub fn reserves(c: *const config.CompositorConfig) bool {
-    return c.dock_enabled and !c.dock_auto_hide;
+pub fn reserves(compositor_config: *const config.CompositorConfig) bool {
+    return compositor_config.dock_enabled and !compositor_config.dock_auto_hide;
 }
 
 /// Whether the dock shows at all in `area` (the output less the taskbar). Read
 /// from the configuration alone, so it agrees with what `reservedStrip` holds
 /// back wherever it is asked.
-pub fn fits(c: *const config.CompositorConfig, area: wlr.Box) bool {
-    const m: Metrics = .{ .height = @intCast(c.dock_height) };
-    const length = if (c.dock_position.vertical()) area.height else area.width;
-    const thickness = if (c.dock_position.vertical()) area.width else area.height;
-    const min_length = @max(260, @as(i32, @intCast(configuredFixedCount(c))) * m.itemStep() + m.padding() * 2 + 12);
-    return length >= min_length and thickness >= @max(140, m.height + 72);
+pub fn fits(compositor_config: *const config.CompositorConfig, area: wlr.Box) bool {
+    const metrics: Metrics = .{ .height = @intCast(compositor_config.dock_height) };
+    const length = if (compositor_config.dock_position.vertical()) area.height else area.width;
+    const thickness = if (compositor_config.dock_position.vertical()) area.width else area.height;
+    const min_length = @max(260, @as(i32, @intCast(configuredFixedCount(compositor_config))) * metrics.itemStep() + metrics.padding() * 2 + 12);
+    return length >= min_length and thickness >= @max(140, metrics.height + 72);
 }
 
 /// `fixedCount` from the configuration alone: an uninstalled pin counts.
-pub fn configuredFixedCount(c: *const config.CompositorConfig) usize {
-    var count: usize = @min(c.dock_pinned_apps.len, max_pins);
+pub fn configuredFixedCount(compositor_config: *const config.CompositorConfig) usize {
+    var count: usize = @min(compositor_config.dock_pinned_apps.len, max_pins);
     for (std.enums.values(Shortcut)) |shortcut| {
-        if (shownIn(c, shortcut)) count += 1;
+        if (shownIn(compositor_config, shortcut)) count += 1;
     }
     return count;
 }
@@ -88,11 +88,11 @@ pub fn syncReveal(self: *Self, now_ms: i64) bool {
 /// as part of the tree, but its opacity is its own and is given here, or the
 /// blurred backdrop would stay solid until the dock parks.
 pub fn applyReveal(self: *Self, now_ms: i64) void {
-    const t = std.math.clamp(self.reveal.value(now_ms), 0, 1);
+    const progress = std.math.clamp(self.reveal.value(now_ms), 0, 1);
     var x = self.box.x;
     var y = self.box.y;
-    if (t < 1 and !anim.reducedMotion()) {
-        const away: i32 = @intFromFloat(@round((1 - t) * slide_distance));
+    if (progress < 1 and !anim.reducedMotion()) {
+        const away: i32 = @intFromFloat(@round((1 - progress) * slide_distance));
         switch (self.position) {
             .top => y -= away,
             .bottom => y += away,
@@ -101,8 +101,8 @@ pub fn applyReveal(self: *Self, now_ms: i64) void {
         }
     }
     self.tree.?.node.setPosition(x, y);
-    self.node.?.setOpacity(t);
-    glass.Effect.configure(self.glass_effect, self.glass_radius, t);
+    self.node.?.setOpacity(progress);
+    glass.Effect.configure(self.glass_effect, self.glass_radius, progress);
 }
 
 pub fn menuOpen(self: *const Self) bool {
@@ -112,13 +112,13 @@ pub fn menuOpen(self: *const Self) bool {
 /// Whether the pointer at layout position `x`, `y` wants the dock: it is at the
 /// output edge the dock is on, or on or just beside the dock once shown.
 pub fn nearPointer(self: *const Self, output: *Output, x: f64, y: f64) bool {
-    const c = &output.server.config.compositor;
-    if (!c.dock_auto_hide or !self.visible) return false;
+    const compositor = &output.server.config.compositor;
+    if (!compositor.dock_auto_hide or !self.visible) return false;
     const full = output.cached_box;
     const px: i32 = @intFromFloat(@floor(x));
     const py: i32 = @intFromFloat(@floor(y));
     if (px < full.x or py < full.y or px >= full.x + full.width or py >= full.y + full.height) return false;
-    const at_edge = switch (c.dock_position) {
+    const at_edge = switch (compositor.dock_position) {
         .top => py < full.y + edge_band,
         .bottom => py >= full.y + full.height - edge_band,
         .left => px < full.x + edge_band,

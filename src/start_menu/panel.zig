@@ -1,44 +1,11 @@
 // Compositor-drawn start menu panel.
 //
 // Taskbar menu and centered keyboard launcher, using the same themed widgets.
-const i18n = @import("i18n");
 const std = @import("std");
-const Allocator = std.mem.Allocator;
-const glass = @import("../glass.zig");
-const wl = @import("wayland").server.wl;
-const wlr = @import("wlroots");
-const sn = @import("../node.zig");
-const xkb = @import("xkbcommon");
-
-const gpa = @import("../main.zig").gpa;
-const anim = @import("ui").anim;
-const geometry = @import("../geometry.zig");
-const panel_buffer = @import("../panel_buffer.zig");
-const panel_paint = @import("../panel_paint.zig");
-const panel_present = @import("../panel_present.zig");
-const scene_data = @import("../scene_data.zig");
-const PanelBuffer = panel_buffer.PanelBuffer;
-const Taskbar = @import("../Taskbar.zig");
-const Server = @import("../Server.zig");
-const Output = @import("../Output.zig");
 const icon_service = @import("../icon_service.zig");
 const ui = @import("ui");
 const layout = ui.layout;
-const Widget = layout.Widget;
 const theme = ui.theme;
-
-const clipboard = @import("../clipboard.zig");
-const applications = @import("applications.zig");
-const AppEntry = applications.AppEntry;
-const launch = @import("launch.zig");
-const model_mod = @import("model.zig");
-const size_mod = @import("size.zig");
-const Model = model_mod.Model;
-const Category = model_mod.Category;
-const SearchResult = model_mod.SearchResult;
-
-const Anim = anim.Anim;
-const log = std.log.scoped(.start_menu);
 
 pub const slide_distance: f32 = 20;
 
@@ -87,7 +54,7 @@ test "menu icon arrivals repaint only changed rasters and clear evicted pixels" 
 
 // Keep shared widgets neutral and red within this panel only.
 pub fn menuPalette() theme.Theme {
-    var t = theme.shellPalette();
-    t.field_bg = t.start_menu_search_bg;
-    return t;
+    var tokens = theme.shellPalette();
+    tokens.field_bg = tokens.start_menu_search_bg;
+    return tokens;
 }

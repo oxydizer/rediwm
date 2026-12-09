@@ -1,0 +1,66 @@
+--- pen.c
++++ pen.c
+@@ -3,0 +4,6 @@
++
++/* RediWM stores extended underline attributes beside the pen (screen_reflow.c). */
++void ft_pen_underline_color(VTermState *state, const VTermColor *color);
++void ft_pen_underline_save(VTermState *state, int save);
++void ft_pen_set_underline_pattern(VTermState *state, uint8_t pattern);
++uint8_t ft_pen_underline_pattern(VTermState *state);
+@@ -184,0 +191,2 @@
++  ft_pen_underline_color(state, NULL);
++  ft_pen_set_underline_pattern(state, 0);
+@@ -188,0 +197 @@
++  ft_pen_underline_save(state, save);
+@@ -309 +318,2 @@
+-    case 4: // Underline
++    case 4: { // Underline
++      uint8_t pattern = 0;
+@@ -325,0 +336,4 @@
++          case 4: // Dotted; libvterm's two-bit pen retains the single fallback.
++          case 5: // Dashed.
++            pattern = CSI_ARG(args[argi]);
++            break;
+@@ -327,0 +342 @@
++      ft_pen_set_underline_pattern(state, pattern);
+@@ -329,0 +345 @@
++    }
+@@ -357,0 +374 @@
++      ft_pen_set_underline_pattern(state, 0);
+@@ -372,0 +390 @@
++      ft_pen_set_underline_pattern(state, 0);
+@@ -432,0 +451,22 @@
++      break;
++
++    case 58: { // Underline colour: 58:2:[space]:R:G:B, 58;2;R;G;B or 58:5:N
++      if(argcount - argi < 2)
++        break;
++      int palette = CSI_ARG(args[argi+1]);
++      // Only the colon form can carry the ITU colour space before R:G:B.
++      int skip = palette == 2 && argcount - argi >= 6 &&
++        CSI_ARG_HAS_MORE(args[argi]) && CSI_ARG_HAS_MORE(args[argi+1]) && CSI_ARG_HAS_MORE(args[argi+2]) &&
++        CSI_ARG_HAS_MORE(args[argi+3]) && CSI_ARG_HAS_MORE(args[argi+4]);
++      const long *rest = args + argi + 2 + skip;
++      int count = argcount - argi - 2 - skip;
++      VTermColor color;
++      int used = lookup_colour(state, palette, rest, count, &color);
++      if((palette == 2 && count >= 3) || (palette == 5 && count >= 1 && !CSI_ARG_IS_MISSING(rest[0])))
++        ft_pen_underline_color(state, &color);
++      argi += 1 + skip + used;
++      break;
++    }
++
++    case 59: // Underline colour default: follow the text
++      ft_pen_underline_color(state, NULL);
+@@ -514,2 +554,9 @@
+-  if(state->pen.underline == VTERM_UNDERLINE_SINGLE)
+-    args[argi++] = 4;
++  if(state->pen.underline == VTERM_UNDERLINE_SINGLE) {
++    uint8_t pattern = ft_pen_underline_pattern(state);
++    if(pattern) {
++      args[argi++] = 4 | CSI_ARG_FLAG_MORE;
++      args[argi++] = pattern;
++    }
++    else
++      args[argi++] = 4;
++  }

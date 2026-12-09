@@ -49,14 +49,14 @@ pub const Background = struct {
         style: ui.layout.RectStyle,
     };
 
-    pub fn deinit(bg: *Background, allocator: std.mem.Allocator) void {
-        allocator.free(bg.content_storage);
-        allocator.free(bg.pixel_storage);
-        bg.* = .{};
+    pub fn deinit(background: *Background, allocator: std.mem.Allocator) void {
+        allocator.free(background.content_storage);
+        allocator.free(background.pixel_storage);
+        background.* = .{};
     }
 
-    pub fn invalidate(bg: *Background) void {
-        bg.invalid = true;
+    pub fn invalidate(background: *Background) void {
+        background.invalid = true;
     }
 
     /// Own the last complete image independently of the buffers locked by
@@ -65,17 +65,17 @@ pub const Background = struct {
     /// `stamp` is the buffer's (`PanelBuffer.createRetained`): with it, only
     /// what the buffer missed since this panel last painted it is repaired.
     /// Leave it null when something is drawn over the retained image.
-    pub fn paintIncremental(bg: *Background, allocator: std.mem.Allocator, root: *ui.layout.Widget, renderer: *ui.paint.Renderer, stamp: ?*Stamp) void {
-        const held: Stamp = if (stamp) |s| s.* else .{};
-        if (stamp) |s| s.* = .{};
-        const full = bg.invalid or bg.content.len != renderer.pixels.len or bg.key == null or
-            bg.content_scale != renderer.scale or !std.meta.eql(bg.content_palette, renderer.palette) or
-            bg.key.?.width != renderer.width or bg.key.?.height != renderer.height or
-            !std.meta.eql(bg.key.?.clip, renderer.clip) or bg.key.?.x != root.computed_x or
-            bg.key.?.y != root.computed_y or bg.key.?.w != root.computed_width or bg.key.?.h != root.computed_height or
-            root.kind != .rect or !std.meta.eql(bg.key.?.style, root.kind.rect) or
+    pub fn paintIncremental(background: *Background, allocator: std.mem.Allocator, root: *ui.layout.Widget, renderer: *ui.paint.Renderer, stamp: ?*Stamp) void {
+        const held: Stamp = if (stamp) |held_stamp| held_stamp.* else .{};
+        if (stamp) |held_stamp| held_stamp.* = .{};
+        const full = background.invalid or background.content.len != renderer.pixels.len or background.key == null or
+            background.content_scale != renderer.scale or !std.meta.eql(background.content_palette, renderer.palette) or
+            background.key.?.width != renderer.width or background.key.?.height != renderer.height or
+            !std.meta.eql(background.key.?.clip, renderer.clip) or background.key.?.x != root.computed_x or
+            background.key.?.y != root.computed_y or background.key.?.w != root.computed_width or background.key.?.h != root.computed_height or
+            root.kind != .rect or !std.meta.eql(background.key.?.style, root.kind.rect) or
             root.needs_paint;
-        bg.damage = null;
+        background.damage = null;
         if (!full) {
             var dirty: ?ui.paint.ClipRect = null;
             collectDamage(root, false, &dirty);
@@ -98,16 +98,16 @@ pub const Background = struct {
                 const y = @max(0, @floor(box.y - margin));
                 const right = @min(@as(f32, @floatFromInt(renderer.width)) / renderer.scale, @ceil(box.x + box.w + margin));
                 const bottom = @min(@as(f32, @floatFromInt(renderer.height)) / renderer.scale, @ceil(box.y + box.h + margin));
-                if (right > x and bottom > y) bg.damage = .{ .x = x, .y = y, .w = right - x, .h = bottom - y };
+                if (right > x and bottom > y) background.damage = .{ .x = x, .y = y, .w = right - x, .h = bottom - y };
             }
         }
-        if (bg.damage) |damage| {
-            switch (bg.missed(held)) {
-                .all => @memcpy(renderer.pixels, bg.content),
+        if (background.damage) |damage| {
+            switch (background.missed(held)) {
+                .all => @memcpy(renderer.pixels, background.content),
                 .none => {},
-                .box => |box| copyBox(renderer, renderer.pixels, bg.content, box),
+                .box => |box| copyBox(renderer, renderer.pixels, background.content, box),
             }
-            copyBox(renderer, renderer.pixels, bg.pixels, damage);
+            copyBox(renderer, renderer.pixels, background.pixels, damage);
             const previous = renderer.damage_clip;
             renderer.damage_clip = damage;
             renderer.clean = false;
@@ -115,34 +115,34 @@ pub const Background = struct {
             ui.paint.paintOverlays(root, renderer);
             renderer.damage_clip = previous;
         } else {
-            bg.paint(allocator, root, renderer);
+            background.paint(allocator, root, renderer);
         }
         // A failed cache allocation simply keeps the full-paint fallback.
-        if (bg.content.len != renderer.pixels.len) {
-            bg.content = resizeStorage(allocator, &bg.content_storage, renderer.pixels.len) catch {
-                bg.invalid = true;
+        if (background.content.len != renderer.pixels.len) {
+            background.content = resizeStorage(allocator, &background.content_storage, renderer.pixels.len) catch {
+                background.invalid = true;
                 root.clearPaintDirty();
                 return;
             };
         }
-        if (bg.damage) |damage| copyBox(renderer, bg.content, renderer.pixels, damage) else @memcpy(bg.content, renderer.pixels);
-        bg.invalid = false;
-        bg.content_scale = renderer.scale;
-        bg.content_palette = renderer.palette;
+        if (background.damage) |damage| copyBox(renderer, background.content, renderer.pixels, damage) else @memcpy(background.content, renderer.pixels);
+        background.invalid = false;
+        background.content_scale = renderer.scale;
+        background.content_palette = renderer.palette;
         root.clearPaintDirty();
         next_generation += 1;
-        bg.history[bg.painted % history_len] = .{ .generation = next_generation, .damage = bg.damage };
-        bg.painted += 1;
-        if (stamp) |s| s.* = .{ .owner = bg, .generation = next_generation };
+        background.history[background.painted % history_len] = .{ .generation = next_generation, .damage = background.damage };
+        background.painted += 1;
+        if (stamp) |held_stamp| held_stamp.* = .{ .owner = background, .generation = next_generation };
     }
 
     /// Where a buffer stamped `held` differs from the retained image: the
     /// union of the paints since its own, or all of it when unknown.
-    fn missed(bg: *const Background, held: Stamp) Repair {
-        if (held.owner != bg) return .all;
+    fn missed(background: *const Background, held: Stamp) Repair {
+        if (held.owner != background) return .all;
         var result: ?ui.paint.ClipRect = null;
-        for (0..@min(bg.painted, history_len)) |back| {
-            const entry = bg.history[(bg.painted - 1 - back) % history_len];
+        for (0..@min(background.painted, history_len)) |back| {
+            const entry = background.history[(background.painted - 1 - back) % history_len];
             if (entry.generation == held.generation) return if (result) |box| .{ .box = box } else .none;
             const box = entry.damage orelse return .all;
             addDamage(.{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, &result);
@@ -186,9 +186,9 @@ pub const Background = struct {
 
     /// Initializes every destination pixel, then paints the root's children.
     /// Cache allocation failure falls back to a complete ordinary repaint.
-    pub fn paint(bg: *Background, allocator: std.mem.Allocator, root: *const ui.layout.Widget, renderer: *ui.paint.Renderer) void {
+    pub fn paint(background: *Background, allocator: std.mem.Allocator, root: *const ui.layout.Widget, renderer: *ui.paint.Renderer) void {
         if (root.kind != .rect) {
-            bg.deinit(allocator);
+            background.deinit(allocator);
             @memset(renderer.pixels, 0);
             renderer.clean = true;
             ui.paint.paint(root, renderer);
@@ -205,11 +205,11 @@ pub const Background = struct {
             .h = root.computed_height,
             .style = root.kind.rect,
         };
-        if (bg.key != null and std.meta.eql(bg.key.?, key)) {
-            @memcpy(renderer.pixels, bg.pixels);
-            renderer.clean = bg.clean;
+        if (background.key != null and std.meta.eql(background.key.?, key)) {
+            @memcpy(renderer.pixels, background.pixels);
+            renderer.clean = background.clean;
         } else {
-            bg.key = null;
+            background.key = null;
             if (key.clip == null and key.x == 0 and key.y == 0 and
                 key.style.radius == 0 and key.style.border_width == 0 and
                 @round(key.w * key.scale) == @as(f32, @floatFromInt(key.width)) and
@@ -225,7 +225,7 @@ pub const Background = struct {
                 renderer.clean = true;
                 renderer.fillRect(key.x, key.y, key.w, key.h, key.style);
             }
-            bg.save(allocator, key, renderer);
+            background.save(allocator, key, renderer);
         }
         for (root.children) |*child| ui.paint.paintTree(child, renderer);
         ui.paint.paintOverlays(root, renderer);
@@ -240,23 +240,23 @@ pub const Background = struct {
         return storage.*[0..length];
     }
 
-    fn save(bg: *Background, allocator: std.mem.Allocator, key: Key, renderer: *const ui.paint.Renderer) void {
-        if (bg.pixels.len != renderer.pixels.len) {
-            bg.pixels = resizeStorage(allocator, &bg.pixel_storage, renderer.pixels.len) catch return;
+    fn save(background: *Background, allocator: std.mem.Allocator, key: Key, renderer: *const ui.paint.Renderer) void {
+        if (background.pixels.len != renderer.pixels.len) {
+            background.pixels = resizeStorage(allocator, &background.pixel_storage, renderer.pixels.len) catch return;
         }
-        @memcpy(bg.pixels, renderer.pixels);
-        bg.clean = renderer.clean;
-        bg.key = key;
+        @memcpy(background.pixels, renderer.pixels);
+        background.clean = renderer.clean;
+        background.key = key;
     }
 };
 
-fn expectOrdinaryPaint(bg: *Background, allocator: std.mem.Allocator, root: *ui.layout.Widget, width: i32, height: i32, scale: f32, clip: ?ui.paint.ClipRect) !void {
+fn expectOrdinaryPaint(background: *Background, allocator: std.mem.Allocator, root: *ui.layout.Widget, width: i32, height: i32, scale: f32, clip: ?ui.paint.ClipRect) !void {
     var actual: [64 * 64]u32 = @splat(0xdeadbeef);
     var expected: [64 * 64]u32 = @splat(0);
     const len: usize = @intCast(width * height);
     var renderer = ui.paint.Renderer.init(actual[0..len], width, height, scale);
     renderer.clip = clip;
-    bg.paint(allocator, root, &renderer);
+    background.paint(allocator, root, &renderer);
     var reference = ui.paint.Renderer.init(expected[0..len], width, height, scale);
     reference.clip = clip;
     reference.clean = true;
@@ -471,4 +471,87 @@ test "incremental panel allocation failure falls back to a complete paint" {
     ui.paint.paint(&root, &reference);
     try std.testing.expectEqualSlices(u32, &expected, &pixels);
     try std.testing.expectEqual(allocations, failing.alloc_index);
+}
+
+test "retained text field paints edits immediately within its damage bounds" {
+    const allocator = std.testing.allocator;
+    const saved_dispatcher = ui.input.active_dispatcher;
+    defer ui.input.active_dispatcher = saved_dispatcher;
+    const saved_config = ui.input.caret_config;
+    defer ui.input.caret_config = saved_config;
+    ui.input.caret_config = .{ .blink_ms = 0, .motion_ms = 80 };
+    ui.anim.setNowMs(1000);
+    defer ui.anim.setNowMs(null);
+
+    var children = [_]ui.layout.Widget{.{
+        .kind = .{ .text_input = .{
+            .value = try allocator.dupe(u8, "a"),
+            .cursor_pos = 1,
+            .placeholder = "",
+            .on_change = struct {
+                fn changed(_: ?*anyopaque, _: usize, _: []const u8) void {}
+            }.changed,
+        } },
+        .computed_x = 20,
+        .computed_y = 20,
+        .computed_width = 90,
+        .computed_height = 36,
+    }};
+    const field = &children[0];
+    defer allocator.free(field.kind.text_input.value);
+    var root: ui.layout.Widget = .{
+        .kind = .{ .rect = .{ .color = .{ 0.1, 0.2, 0.3, 1 } } },
+        .computed_width = 160,
+        .computed_height = 90,
+        .children = &children,
+    };
+    root.linkParents();
+    var dispatcher: ui.input.Dispatcher = .{ .focused = field };
+    ui.input.active_dispatcher = &dispatcher;
+
+    var bg: Background = .{};
+    defer bg.deinit(allocator);
+    var pixels: [240 * 135]u32 = undefined;
+    var expected: [240 * 135]u32 = undefined;
+    var renderer = ui.paint.Renderer.init(&pixels, 240, 135, 1.5);
+    renderer.palette = .{ .relief_depth = 0, .relief_softness = 0 };
+    var stamp: Stamp = .{};
+    bg.paintIncremental(allocator, &root, &renderer, &stamp);
+
+    const long = "A replacement long enough to scroll the comment field horizontally";
+    const Edit = struct { keys: []const ui.input.Key, value: []const u8, scrolled: bool = false };
+    const edits = [_]Edit{
+        .{ .keys = &.{.{ .char = "b" }}, .value = "ab" },
+        .{ .keys = &.{ .{ .char = "c" }, .{ .char = "d" } }, .value = "abcd" },
+        .{ .keys = &.{.backspace}, .value = "abc" },
+        .{ .keys = &.{ .select_all, .{ .char = long } }, .value = long, .scrolled = true },
+        .{ .keys = &.{ .select_all, .{ .char = "xy" } }, .value = "xy" },
+    };
+    for (edits, 0..) |edit, index| {
+        const now = 1001 + @as(i64, @intCast(index));
+        ui.anim.setNowMs(now);
+        for (edit.keys) |key| _ = try dispatcher.keyEvent(allocator, key, .{});
+        const before_paint = dispatcher.caret;
+        bg.paintIncremental(allocator, &root, &renderer, &stamp);
+
+        const data = field.kind.text_input;
+        try std.testing.expectEqualStrings(edit.value, data.value);
+        const caret = dispatcher.caret;
+        const metrics = caret.field orelse return error.MissingFieldMetrics;
+        const pen = try ui.text.measureWidthF(data.value[0..data.cursor_pos], .manrope, metrics.font_size, metrics.scale);
+        try std.testing.expectEqual(pen, caret.offset(now));
+        try std.testing.expect(!caret.moving(now));
+        try std.testing.expectEqual(edit.scrolled, caret.scroll > 0);
+        try std.testing.expectEqual(ui.paint.ClipRect{ .x = 12, .y = 12, .w = 106, .h = 52 }, bg.damage orelse return error.MissingFieldDamage);
+
+        // Compare the first edit frame with a complete paint at the final caret position.
+        var reference = ui.paint.Renderer.init(&expected, 240, 135, 1.5);
+        reference.palette = renderer.palette;
+        reference.animate_text_caret = true;
+        dispatcher.caret = before_paint;
+        dispatcher.caret.snap = true;
+        bg.paint(allocator, &root, &reference);
+        dispatcher.caret = caret;
+        try std.testing.expectEqualSlices(u32, &expected, &pixels);
+    }
 }

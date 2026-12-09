@@ -1,6 +1,8 @@
 const i18n = @import("i18n");
 const std = @import("std");
 const popup_style = @import("../popup_style.zig");
+const laser_scene = @import("../effects/laser_scene.zig");
+const material_scene = @import("../effects/material_scene.zig");
 const glass = @import("../glass.zig");
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
@@ -40,9 +42,9 @@ const Expansion = struct {
     shown: f32 = 0,
     fn matches(self: Expansion, net: ?network.Network) bool {
         if (!self.open) return false;
-        const a = self.net orelse return net == null;
-        const b = net orelse return false;
-        return network.sameNetwork(a, b);
+        const current = self.net orelse return net == null;
+        const other = net orelse return false;
+        return network.sameNetwork(current, other);
     }
 };
 const expand_curve: anim.Curve = .{ .duration = .{ .ms = 220, .ease = .out_cubic } };
@@ -56,6 +58,9 @@ pub const Popup = struct {
     sonar_fade_start: i64 = -1,
     node_data: scene.SceneData = undefined,
     glass_effect: ?*glass.Effect = null,
+    projector: laser_scene.Projector = .{},
+    /// The background material behind the controls (`effects/popup_material.zig`).
+    material: material_scene.Material = .{},
     caret: Caret,
     factor: f32 = 1,
     height: f32 = 400,
@@ -107,11 +112,27 @@ pub const Popup = struct {
         scene.SceneData.attach(&self.node_data, &sonar_node.node);
         node.setFilterMode(.bilinear);
         self.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
-        if (self.manager()) |m| {
-            if (m.available and m.hardware and m.enabled and m.device.len != 0 and m.count > 0) self.focus = .row;
+        if (self.manager()) |backend| {
+            if (backend.available and backend.hardware and backend.enabled and backend.device.len != 0 and backend.count > 0) self.focus = .row;
         }
+        if (trigger(output)) |trigger_box| _ = self.projector.begin(output, .popup, trigger_box, anim.nowMs());
         self.refresh();
         return self;
+    }
+    fn trigger(output: *Output) ?wlr.Box {
+        const bar = output.taskbar orelse return null;
+        return laser_scene.trayTrigger(bar.itemBox(.wifi) orelse return null, @import("../Taskbar.zig").trayHit());
+    }
+    fn placePanel(self: *Popup, now: i64) bool {
+        const moving = self.placeBuffer(now);
+        popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.panel_box, &self.projector);
+        return moving;
+    }
+
+    fn placeBuffer(self: *Popup, now: i64) bool {
+        if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now);
+        present.applyTaskbarSlide(self.buffer_node, self.panel_box, self.slide.value(now), 20, self.output.server.config.compositor.taskbar_position);
+        return !self.slide.settled(now);
     }
     pub fn destroy(self: *Popup) void {
         @import("../Keyboard.zig").forgetShellTarget(self.output.server, self);
@@ -120,7 +141,11 @@ pub const Popup = struct {
         secure.free(self.password.storage);
         self.caret.destroy();
         self.sonar_node.node.destroy();
-        self.buffer_node.node.destroy();
+        if (!self.projector.retire(self.buffer_node, self.glass_effect, &self.material, anim.nowMs())) {
+            self.projector.release();
+            self.material.release();
+            self.buffer_node.node.destroy();
+        }
         gpa.destroy(self);
     }
     fn openSettings(self: *Popup) void {
@@ -133,11 +158,15 @@ pub const Popup = struct {
     }
     pub fn tick(self: *Popup, now: i64) bool {
         _ = self.slide.sampleChanged(now, anim.quantum_alpha);
-        present.applySlide(self.buffer_node, self.panel_box, self.slide.value(now), if (self.output.server.config.compositor.taskbar_position == .top) -20 else 20);
-        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor);
-        if (self.caret.placed) |*p| p.origin_y = @floatFromInt(self.buffer_node.node.y);
+        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
+        // The trigger can move after opening (taskbar relayout): the beam follows.
+        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+        const moving = self.placePanel(now);
+        if (self.caret.placed) |*placed| placed.origin_y = @floatFromInt(self.buffer_node.node.y);
         const active = self.caret.frame(now);
         self.paintSonar(now);
+        // The sonar sits at a fixed spot on the settled panel: not while it grows.
+        if (moving and self.projector.on()) self.sonar_node.node.setEnabled(false);
         const row_quantum = anim.rasterPixelQuantum(self.output.wlr_output.scale) / (row_height * self.factor);
         if (self.item_hover.step(now, 1, row_quantum)) self.refresh();
         const expanding = !self.opening.height.settled(now) or !self.closing.height.settled(now);
@@ -149,14 +178,14 @@ pub const Popup = struct {
             self.refresh();
             if (!self.opening.height.settled(now)) self.ensureFormVisible();
         }
-        return active or expanding or self.item_hover.animating(now) or !self.slide.settled(now) or self.sonarFading() or (self.sonarVisible() and self.searching() and anim.enabled() and !anim.reducedMotion());
+        return active or expanding or self.item_hover.animating(now) or moving or self.sonarFading() or (self.sonarVisible() and self.searching() and anim.enabled() and !anim.reducedMotion());
     }
     fn searching(self: *Popup) bool {
-        return if (self.manager()) |m| m.searching() else false;
+        return if (self.manager()) |backend| backend.searching() else false;
     }
     fn sonarVisible(self: *Popup) bool {
-        const m = self.manager() orelse return false;
-        return m.available and m.enabled and m.hardware and m.device.len != 0;
+        const backend = self.manager() orelse return false;
+        return backend.available and backend.enabled and backend.hardware and backend.device.len != 0;
     }
     fn sonarFading(self: *Popup) bool {
         return self.sonar_shown and self.sonar_fade_start >= 0;
@@ -170,8 +199,8 @@ pub const Popup = struct {
             self.sonar_fade_start = -1;
         } else if (self.sonar_shown and available) {
             if (self.sonar_fade_start < 0) self.sonar_fade_start = now;
-            const t = @as(f32, @floatFromInt(now - self.sonar_fade_start)) / 300;
-            if (t >= 1) self.sonar_shown = false else opacity = 1 - t;
+            const progress = @as(f32, @floatFromInt(now - self.sonar_fade_start)) / 300;
+            if (progress >= 1) self.sonar_shown = false else opacity = 1 - progress;
         } else {
             self.sonar_shown = false;
         }
@@ -195,9 +224,9 @@ pub const Popup = struct {
         const side: i32 = @intFromFloat(@round(sonar.size * sonar_scale * self.factor));
         const buf = PanelBuffer.createUnpooled(side, side, self.output.wlr_output.scale) catch return;
         defer buf.base.drop();
-        var r: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = self.output.wlr_output.scale * self.factor * sonar_scale };
-        const m = self.manager().?;
-        sonar.paint(&r, m.networks[0..m.count], if (moving) @as(f32, @floatFromInt(@mod(step, 100))) / 100 else null);
+        var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = self.output.wlr_output.scale * self.factor * sonar_scale };
+        const backend = self.manager().?;
+        sonar.paint(&renderer, backend.networks[0..backend.count], if (moving) @as(f32, @floatFromInt(@mod(step, 100))) / 100 else null);
         self.sonar_node.setBuffer(&buf.base);
         self.sonar_node.setDestSize(side, side);
         self.sonar_step = step;
@@ -214,11 +243,11 @@ pub const Popup = struct {
         self.caret.hide();
     }
     pub fn changed(self: *Popup) void {
-        if (self.manager()) |m| {
-            if (!m.available or !m.enabled or !m.hardware) self.clearForm();
+        if (self.manager()) |backend| {
+            if (!backend.available or !backend.enabled or !backend.hardware) self.clearForm();
             if (self.selected) |selected| {
                 var found = false;
-                for (m.networks[0..m.count]) |net| if (network.sameNetwork(net, selected)) {
+                for (backend.networks[0..backend.count]) |net| if (network.sameNetwork(net, selected)) {
                     self.selected = net;
                     if (net.connected) {
                         self.password.clear();
@@ -302,22 +331,22 @@ pub const Popup = struct {
         }
     }
     fn canUse(self: *Popup) bool {
-        const m = self.manager() orelse return false;
-        return m.available and m.hardware and m.enabled and m.device.len != 0 and !m.busy;
+        const backend = self.manager() orelse return false;
+        return backend.available and backend.hardware and backend.enabled and backend.device.len != 0 and !backend.busy;
     }
     fn formSecurity(self: *Popup) network.Security {
-        return if (self.hidden) self.security else if (self.selected) |s| s.security else .open;
+        return if (self.hidden) self.security else if (self.selected) |selected| selected.security else .open;
     }
     fn needsPassword(self: *Popup) bool {
         if (self.hidden) return self.security != .open;
-        const s = self.selected orelse return false;
-        return (s.security == .personal or s.security == .sae) and !s.connected;
+        const selected = self.selected orelse return false;
+        return (selected.security == .personal or selected.security == .sae) and !selected.connected;
     }
     fn activate(self: *Popup) void {
-        const m = self.manager() orelse return;
+        const backend = self.manager() orelse return;
         if (self.focus == .toggle) {
             self.clearForm();
-            m.toggle();
+            backend.toggle();
             return;
         }
         if (self.focus == .cancel) {
@@ -327,9 +356,9 @@ pub const Popup = struct {
         if (!self.canUse()) return;
         switch (self.focus) {
             .row => {
-                if (self.focus_index >= m.count) return;
-                const net = m.networks[self.focus_index];
-                const same = if (self.selected) |s| network.sameNetwork(s, net) else false;
+                if (self.focus_index >= backend.count) return;
+                const net = backend.networks[self.focus_index];
+                const same = if (self.selected) |selected| network.sameNetwork(selected, net) else false;
                 self.clearForm();
                 if (!same) {
                     self.selected = net;
@@ -361,7 +390,7 @@ pub const Popup = struct {
         }
     }
     fn join(self: *Popup) void {
-        const m = self.manager() orelse return;
+        const backend = self.manager() orelse return;
         var net = self.selected orelse network.Network{ .security = self.security };
         if (self.hidden) {
             if (self.name.len == 0) {
@@ -372,14 +401,14 @@ pub const Popup = struct {
             net.ssid.set(self.name.value());
         }
         if (net.connected) return;
-        const pw = self.password.value();
-        if (network.joinError(net, pw)) |message| {
+        const password = self.password.value();
+        if (network.joinError(net, password)) |message| {
             self.error_message = message;
             self.focus = .password;
             return;
         }
         self.error_message = "";
-        m.join(net, pw, self.autojoin, self.hidden);
+        backend.join(net, password, self.autojoin, self.hidden);
         self.password.clear();
         self.revealed = false;
     }
@@ -468,32 +497,32 @@ pub const Popup = struct {
         self.hit_count += 1;
         return self.hover == i;
     }
-    fn focused(self: *Popup, f: Focus, index: usize) bool {
-        return self.focus == f and ((f != .row and f != .security_option) or self.focus_index == index);
+    fn focused(self: *Popup, focus: Focus, index: usize) bool {
+        return self.focus == focus and ((focus != .row and focus != .security_option) or self.focus_index == index);
     }
     fn networkRowY(self: *Popup, index: usize) ?f32 {
-        const m = self.manager() orelse return null;
-        if (!m.available or !m.enabled or !m.hardware or m.device.len == 0 or index >= m.count) return null;
+        const backend = self.manager() orelse return null;
+        if (!backend.available or !backend.enabled or !backend.hardware or backend.device.len == 0 or index >= backend.count) return null;
         var y = header - self.scroll;
-        for (m.networks[0..index]) |net| y += row_height + self.shownHeight(net);
+        for (backend.networks[0..index]) |net| y += row_height + self.shownHeight(net);
         return y;
     }
     fn itemHoverBox(self: *Popup, row: f32) ?Rect {
-        const m = self.manager() orelse return null;
-        if (m.count == 0) return null;
-        const bounded = std.math.clamp(row, 0, @as(f32, @floatFromInt(m.count - 1)));
+        const backend = self.manager() orelse return null;
+        if (backend.count == 0) return null;
+        const bounded = std.math.clamp(row, 0, @as(f32, @floatFromInt(backend.count - 1)));
         const low: usize = @intFromFloat(@floor(bounded));
-        const high = @min(low + 1, m.count - 1);
+        const high = @min(low + 1, backend.count - 1);
         const low_y = self.networkRowY(low) orelse return null;
         const high_y = self.networkRowY(high) orelse return null;
         return .{ .x = 12, .y = low_y + (high_y - low_y) * (bounded - @floor(bounded)), .w = width - 24, .h = row_height };
     }
     fn formHeight(self: *Popup) f32 {
         if (self.hidden) return @as(f32, if (self.security == .open) 220 else 292) + @as(f32, if (self.security_open) 102 else 0);
-        if (self.selected) |s| {
-            if (s.connected) return 44;
-            if (s.security == .unsupported and s.saved.len == 0) return 60;
-            return if (self.needsPassword()) 144 else if (s.saved.len != 0) 58 else 76;
+        if (self.selected) |selected| {
+            if (selected.connected) return 44;
+            if (selected.security == .unsupported and selected.saved.len == 0) return 60;
+            return if (self.needsPassword()) 144 else if (selected.saved.len != 0) 58 else 76;
         }
         return 0;
     }
@@ -533,155 +562,160 @@ pub const Popup = struct {
         const anchor = bar.itemBox(.wifi) orelse return;
         var output_box: wlr.Box = undefined;
         self.output.server.output_layout.getBox(self.output.wlr_output, &output_box);
+        const side = bar.position.vertical();
+        if (side) output_box = self.output.taskbarPopupBounds();
         self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, output_box.width - 24))) / width, @as(f32, @floatFromInt(@max(1, output_box.height - @import("../Taskbar.zig").barHeight() - 24))) / 200));
-        const m = self.manager();
-        const enabled = if (m) |n| n.available and n.enabled and n.hardware and n.device.len != 0 else false;
-        const count = if (enabled) m.?.count else 0;
+        const backend = self.manager();
+        const enabled = if (backend) |found| found.available and found.enabled and found.hardware and found.device.len != 0 else false;
+        const count = if (enabled) backend.?.count else 0;
         self.syncExpansion(anim.nowMs());
         self.content_height = if (enabled) @as(f32, @floatFromInt(count)) * row_height + 58 + self.opening.shown + self.closing.shown else 110;
         if (enabled and count == 0) self.content_height += row_height;
-        const status = if (self.error_message.len != 0) self.error_message else if (m) |n| n.message else i18n.tr("NetworkManager is unavailable");
+        const status = if (self.error_message.len != 0) self.error_message else if (backend) |found| found.message else i18n.tr("NetworkManager is unavailable");
         self.status_height = if (enabled and status.len != 0) 40 else 0;
         self.height = @min(header + self.content_height + footer + self.status_height, @max(160, @as(f32, @floatFromInt(output_box.height - @import("../Taskbar.zig").barHeight() - 24)) / self.factor));
         self.scroll = std.math.clamp(self.scroll, 0, @max(0, self.content_height - (self.height - header - footer - self.status_height)));
         const w: i32 = @intFromFloat(@round(width * self.factor));
         const h: i32 = @intFromFloat(@round(self.height * self.factor));
         const left = std.math.clamp(anchor.x + @divTrunc(anchor.width - w, 2), output_box.x + 12, @max(output_box.x + 12, output_box.x + output_box.width - w - 12));
-        self.panel_box = .{ .x = left, .y = self.output.taskbarPopupY(h, 12), .width = w, .height = h };
+        self.panel_box = self.output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), w, h, 12) orelse
+            .{ .x = left, .y = self.output.taskbarPopupY(h, 12), .width = w, .height = h };
         const scale = self.output.wlr_output.scale;
         const buf = PanelBuffer.create(w, h, scale) catch return;
         defer buf.base.drop();
-        var r: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
-        const t = theme.shellPalette();
-        r.palette = t;
+        var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
+        const palette = theme.shellPalette();
+        renderer.palette = palette;
         const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
-        popup_style.background(&r, buf, width, self.height, 12, tip, self.output.server.config.compositor.taskbar_position == .top);
-        const card_t = popup_style.cardPalette(t);
+        const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
+        popup_style.background(&renderer, buf, width, self.height, if (side) 0 else 12, tip, self.output.server.config.compositor.taskbar_position == .top, surface);
+        const card_t = popup_style.cardPalette(palette);
         self.hit_count = 0;
-        label(&r, 24, 14, 180, 42, i18n.tr("Wi-Fi"), 23, t.window_fg, true);
+        label(&renderer, 24, 14, 180, 42, i18n.tr("Wi-Fi"), 23, palette.window_fg, true);
         // Same switch as Settings; the hit target is padded for the pointer.
         const toggle_box: Rect = .{ .x = 396 - toggle.width, .y = 35 - toggle.height / 2, .w = toggle.width, .h = toggle.height };
         _ = self.addHit(.{ .x = toggle_box.x - 8, .y = toggle_box.y - 8, .w = toggle_box.w + 16, .h = toggle_box.h + 16 }, .toggle, 0);
-        toggle.paint(&r, toggle_box, .{ .style = .settings, .on = if (m) |n| n.enabled else false, .focused = self.focus == .toggle, .disabled = if (m) |n| !n.available or !n.hardware or n.busy else true });
-        r.fillRect(20, 65, width - 40, 1, .{ .color = t.border });
-        r.clip = .{ .x = 12, .y = header, .w = width - 24, .h = self.height - header - footer - self.status_height };
+        toggle.paint(&renderer, toggle_box, .{ .style = .settings, .on = if (backend) |found| found.enabled else false, .focused = self.focus == .toggle, .disabled = if (backend) |found| !found.available or !found.hardware or found.busy else true });
+        renderer.fillRect(20, 65, width - 40, 1, .{ .color = palette.border });
+        renderer.clip = .{ .x = 12, .y = header, .w = width - 24, .h = self.height - header - footer - self.status_height };
         self.caret_reported = false;
-        if (t.popup_card_bg == null and self.item_hover.frame.alpha > 0) if (self.itemHoverBox(self.item_hover.frame.row)) |box| {
-            var fill = t.surface_hover;
-            var border = t.border_soft;
+        if (palette.popup_card_bg == null and self.item_hover.frame.alpha > 0) if (self.itemHoverBox(self.item_hover.frame.row)) |box| {
+            var fill = palette.surface_hover;
+            var border = palette.border_soft;
             fill[3] *= self.item_hover.frame.alpha;
             border[3] *= self.item_hover.frame.alpha;
-            r.fillRect(box.x, box.y, box.w, box.h, .{ .color = fill, .radius = 5, .border_width = 1, .border_color = border });
+            renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = fill, .radius = 5, .border_width = 1, .border_color = border });
         };
         var y = header - self.scroll;
         if (enabled) {
             if (count == 0) {
-                label(&r, 28, y, width - 56, row_height, if (self.searching()) i18n.tr("Searching for networks…") else i18n.tr("No networks found. Try reopening to scan again."), 12, t.window_dim, false);
+                label(&renderer, 28, y, width - 56, row_height, if (self.searching()) i18n.tr("Searching for networks…") else i18n.tr("No networks found. Try reopening to scan again."), 12, palette.window_dim, false);
                 y += row_height;
             }
-            for (m.?.networks[0..count], 0..) |net, i| {
-                const selected = if (self.selected) |s| network.sameNetwork(s, net) else false;
+            for (backend.?.networks[0..count], 0..) |net, i| {
+                const selected = if (self.selected) |selected_value| network.sameNetwork(selected_value, net) else false;
                 const extra = self.shownHeight(net);
                 const box: Rect = .{ .x = 12, .y = y, .w = width - 24, .h = row_height };
                 _ = self.addHit(box, .row, i);
-                if (t.popup_card_bg != null) {
-                    popup_style.card(&r, 16, y + 3, width - 32, row_height - 6);
+                if (palette.popup_card_bg != null) {
+                    popup_style.card(&renderer, 16, y + 3, width - 32, row_height - 6);
                     const hover_alpha = self.item_hover.frame.alpha * @max(0, 1 - @abs(self.item_hover.frame.row - @as(f32, @floatFromInt(i))));
                     const alpha: f32 = if (selected or self.focused(.row, i)) 1 else hover_alpha;
                     if (alpha > 0) {
                         var fill = card_t.surface_hover;
-                        var border = t.accent;
+                        var border = palette.accent;
                         fill[3] *= alpha;
                         border[3] *= alpha;
-                        r.fillRect(16, y + 3, width - 32, row_height - 6, .{ .color = fill, .radius = t.popup_card_radius, .border_width = 1, .border_color = border });
+                        renderer.fillRect(16, y + 3, width - 32, row_height - 6, .{ .color = fill, .radius = palette.popup_card_radius, .border_width = 1, .border_color = border });
                     }
-                } else if (selected or extra > 0 or net.connected or self.focused(.row, i)) r.fillRect(12, y, width - 24, row_height + extra, .{ .color = t.surface_hover, .radius = 5 });
+                } else if (selected or extra > 0 or net.connected or self.focused(.row, i)) renderer.fillRect(12, y, width - 24, row_height + extra, .{ .color = palette.surface_hover, .radius = 5 });
                 if (net.connected or selected or extra > 0) {
-                    if (t.popup_card_bg != null) r.fillRect(19, y + 16, 3, row_height - 32, .{ .color = t.accent, .radius = 1 }) else r.fillRect(12, y + 5, 3, row_height - 10 + extra, .{ .color = t.accent, .radius = 1 });
+                    if (palette.popup_card_bg != null) renderer.fillRect(19, y + 16, 3, row_height - 32, .{ .color = palette.accent, .radius = 1 }) else renderer.fillRect(12, y + 5, 3, row_height - 10 + extra, .{ .color = palette.accent, .radius = 1 });
                 }
                 var signal_color = card_t.window_fg;
                 signal_color[3] *= 0.45 + @as(f32, @floatFromInt(net.strength)) / 100 * 0.55;
-                r.drawIcon(30, y + 18, 28, 28, .{ .id = .wifi, .color = signal_color });
-                label(&r, 78, y + 8, 272, 26, network.networkName(&net), 16, card_t.window_fg, false);
+                renderer.drawIcon(30, y + 18, 28, 28, .{ .id = .wifi, .color = signal_color });
+                label(&renderer, 78, y + 8, 272, 26, network.networkName(&net), 16, card_t.window_fg, false);
                 const subtitle = network.networkSubtitle(net);
-                label(&r, 78, y + 34, 270, 22, subtitle, 12, card_t.window_dim, false);
-                if (net.security != .open) r.drawIcon(353, y + 23, 18, 18, .{ .id = .lock, .color = card_t.window_dim });
-                if (selected or net.connected) r.drawIcon(379, y + 25, 14, 14, .{ .id = if (selected) .chevron_up else .chevron_right, .color = card_t.window_fg });
+                label(&renderer, 78, y + 34, 270, 22, subtitle, 12, card_t.window_dim, false);
+                if (net.security != .open) renderer.drawIcon(353, y + 23, 18, 18, .{ .id = .lock, .color = card_t.window_dim });
+                if (selected or net.connected) renderer.drawIcon(379, y + 25, 14, 14, .{ .id = if (selected) .chevron_up else .chevron_right, .color = card_t.window_fg });
                 y += row_height;
-                if (selected) self.paintFormClipped(&r, y, extra);
+                if (selected) self.paintFormClipped(&renderer, y, extra);
                 y += extra;
             }
-            r.fillRect(22, y + 6, width - 44, 1, .{ .color = t.border });
+            renderer.fillRect(22, y + 6, width - 44, 1, .{ .color = palette.border });
             y += 10;
             const hidden_box: Rect = .{ .x = 22, .y = y, .w = width - 44, .h = 48 };
             const hover = self.addHit(hidden_box, .hidden, 0);
-            button.paint(&r, hidden_box, .{ .variant = .ghost, .label = i18n.tr("Join Hidden Network"), .leading_icon = .plus, .trailing_icon = if (self.hidden) .chevron_up else .chevron_down }, .{ .focused = self.focus == .hidden, .pointer = if (hover) .hover else .idle });
+            button.paint(&renderer, hidden_box, .{ .variant = .ghost, .label = i18n.tr("Join Hidden Network"), .leading_icon = .plus, .trailing_icon = if (self.hidden) .chevron_up else .chevron_down }, .{ .focused = self.focus == .hidden, .pointer = if (hover) .hover else .idle });
             y += 48;
             const hidden_extra = self.shownHeight(null);
-            if (self.hidden) self.paintFormClipped(&r, y, hidden_extra);
+            if (self.hidden) self.paintFormClipped(&renderer, y, hidden_extra);
             y += hidden_extra;
         } else {
-            const value = if (m) |n| (if (!n.available) i18n.tr("NetworkManager is unavailable") else if (!n.hardware) i18n.tr("Wi-Fi is disabled by the hardware switch") else if (!n.enabled) i18n.tr("Wi-Fi is turned off") else i18n.tr("No Wi-Fi adapter found")) else i18n.tr("NetworkManager is unavailable");
-            r.drawIcon(190, y + 16, 32, 32, .{ .id = .wifi, .color = t.window_dim });
-            label(&r, 28, y + 55, width - 56, 32, value, 13, t.window_dim, false);
+            const value = if (backend) |found| (if (!found.available) i18n.tr("NetworkManager is unavailable") else if (!found.hardware) i18n.tr("Wi-Fi is disabled by the hardware switch") else if (!found.enabled) i18n.tr("Wi-Fi is turned off") else i18n.tr("No Wi-Fi adapter found")) else i18n.tr("NetworkManager is unavailable");
+            renderer.drawIcon(190, y + 16, 32, 32, .{ .id = .wifi, .color = palette.window_dim });
+            label(&renderer, 28, y + 55, width - 56, 32, value, 13, palette.window_dim, false);
         }
-        r.clip = null;
-        if (self.status_height != 0) label(&r, 28, self.height - footer - self.status_height, width - 56, self.status_height, status, 11, if (m.?.busy) t.window_dim else t.danger, false);
+        renderer.clip = null;
+        if (self.status_height != 0) label(&renderer, 28, self.height - footer - self.status_height, width - 56, self.status_height, status, 11, if (backend.?.busy) palette.window_dim else palette.danger, false);
         const viewport = self.height - header - footer - self.status_height;
         const strip = scrollbar.gutter(theme.global.scrollbar_width);
         if (scrollbar.Geometry.compute(.vertical, .{ .x = width - strip, .y = header, .w = strip, .h = viewport }, viewport, self.content_height, self.scroll)) |geometry|
-            scrollbar.paint(&r, scrollbar.look(geometry, .{}, theme.global.scrollbar_width, t));
-        r.fillRect(20, self.height - footer + 2, width - 40, 1, .{ .color = t.border });
+            scrollbar.paint(&renderer, scrollbar.look(geometry, .{}, theme.global.scrollbar_width, palette));
+        renderer.fillRect(20, self.height - footer + 2, width - 40, 1, .{ .color = palette.border });
         const settings_box: Rect = .{ .x = 22, .y = self.height - footer + 7, .w = width - 44, .h = 40 };
         const settings_hovered = self.addHit(settings_box, .settings, 0);
-        button.paint(&r, settings_box, .{ .variant = .ghost, .leading_icon = .settings, .label = i18n.tr("Network Settings"), .alignment = .left }, .{ .focused = self.focus == .settings, .pointer = if (settings_hovered) .hover else .idle });
+        button.paint(&renderer, settings_box, .{ .variant = .ghost, .leading_icon = .settings, .label = i18n.tr("Network Settings"), .alignment = .left }, .{ .focused = self.focus == .settings, .pointer = if (settings_hovered) .hover else .idle });
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(w, h);
-        present.applySlide(self.buffer_node, self.panel_box, self.slide.value(anim.nowMs()), if (self.output.server.config.compositor.taskbar_position == .top) -20 else 20);
-        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor);
+        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, surface);
+        _ = self.placePanel(anim.nowMs());
         self.sonar_step = -1;
         self.paintSonar(anim.nowMs());
-        if (self.caret.placed) |*p| {
-            p.origin_x = @floatFromInt(left);
-            p.origin_y = @floatFromInt(self.buffer_node.node.y);
+        if (self.caret.placed) |*placed| {
+            placed.origin_x = @floatFromInt(left);
+            placed.origin_y = @floatFromInt(self.buffer_node.node.y);
         }
         if (!self.caret_reported) self.caret.hide();
         _ = self.caret.frame(anim.nowMs());
         self.output.wlr_output.scheduleFrame();
     }
     /// Paints the form laid out at full size, revealing only its eased height.
-    fn paintFormClipped(self: *Popup, r: *paint.Renderer, top: f32, shown: f32) void {
+    fn paintFormClipped(self: *Popup, renderer: *paint.Renderer, top: f32, shown: f32) void {
         if (shown <= 0) return;
-        const outer = r.clip.?;
-        defer r.clip = outer;
+        const outer = renderer.clip.?;
+        defer renderer.clip = outer;
         const y0 = @max(outer.y, top);
         const y1 = @min(outer.y + outer.h, top + shown);
-        r.clip = .{ .x = outer.x, .y = y0, .w = outer.w, .h = @max(0, y1 - y0) };
-        self.paintForm(r, top);
+        renderer.clip = .{ .x = outer.x, .y = y0, .w = outer.w, .h = @max(0, y1 - y0) };
+        self.paintForm(renderer, top);
     }
-    fn paintForm(self: *Popup, r: *paint.Renderer, top: f32) void {
-        const t = r.palette.?;
+    fn paintForm(self: *Popup, renderer: *paint.Renderer, top: f32) void {
+        const palette = renderer.palette.?;
         var y = top + 4;
         if (self.selected) |net| {
             if (net.connected) {
-                label(r, 78, y, 280, 32, i18n.tr("You're connected to this network"), 12, t.window_dim, false);
+                label(renderer, 78, y, 280, 32, i18n.tr("You're connected to this network"), 12, palette.window_dim, false);
                 return;
             }
             if (net.security == .unsupported and net.saved.len == 0) {
-                label(r, 28, y, 364, 48, i18n.tr("Configure this network with a network tool"), 12, t.window_dim, false);
+                label(renderer, 28, y, 364, 48, i18n.tr("Configure this network with a network tool"), 12, palette.window_dim, false);
                 return;
             }
         }
         if (self.hidden) {
-            label(r, 28, y, 360, 20, i18n.tr("Network Name (SSID)"), 12, t.window_dim, false);
+            label(renderer, 28, y, 360, 20, i18n.tr("Network Name (SSID)"), 12, palette.window_dim, false);
             y += 22;
-            self.paintInput(r, y, .ssid);
+            self.paintInput(renderer, y, .ssid);
             y += 48;
-            label(r, 28, y, 360, 20, i18n.tr("Security"), 12, t.window_dim, false);
+            label(renderer, 28, y, 360, 20, i18n.tr("Security"), 12, palette.window_dim, false);
             y += 22;
             const box: Rect = .{ .x = 28, .y = y, .w = 364, .h = 34 };
             const hover = self.addHit(box, .security, 0);
-            button.paint(r, box, .{ .label = switch (self.security) {
+            button.paint(renderer, box, .{ .label = switch (self.security) {
                 .open => i18n.tr("Open"),
                 .sae => i18n.tr("WPA3 Personal"),
                 else => i18n.tr("WPA2 / WPA3 Personal"),
@@ -691,51 +725,51 @@ pub const Popup = struct {
                 for ([_][]const u8{ i18n.tr("WPA2 / WPA3 Personal"), i18n.tr("WPA3 Personal"), i18n.tr("Open") }, 0..) |name, i| {
                     const choice: Rect = .{ .x = 28, .y = y, .w = 364, .h = 34 };
                     const hovered = self.addHit(choice, .security_option, i);
-                    button.paint(r, choice, .{ .variant = .ghost, .label = name }, .{ .focused = self.focused(.security_option, i), .selected = @intFromEnum(self.security) == ([_]usize{ 1, 2, 0 })[i], .pointer = if (hovered) .hover else .idle });
+                    button.paint(renderer, choice, .{ .variant = .ghost, .label = name }, .{ .focused = self.focused(.security_option, i), .selected = @intFromEnum(self.security) == ([_]usize{ 1, 2, 0 })[i], .pointer = if (hovered) .hover else .idle });
                     y += 34;
                 }
             }
         }
         if (self.needsPassword()) {
-            label(r, 28, y, 360, 20, i18n.tr("Password"), 12, t.window_dim, false);
+            label(renderer, 28, y, 360, 20, i18n.tr("Password"), 12, palette.window_dim, false);
             y += 22;
-            self.paintInput(r, y, .password);
+            self.paintInput(renderer, y, .password);
             y += 50;
         }
-        const saved = if (self.selected) |s| s.saved.len != 0 else false;
+        const saved = if (self.selected) |selected| selected.saved.len != 0 else false;
         if (!saved) {
             const check_box: Rect = .{ .x = 28, .y = y, .w = 210, .h = 28 };
             _ = self.addHit(check_box, .autojoin, 0);
-            checkbox.paint(r, check_box, i18n.tr("Auto-join this network"), .{ .checked = self.autojoin, .focused = self.focus == .autojoin, .disabled = !self.canUse() });
+            checkbox.paint(renderer, check_box, i18n.tr("Auto-join this network"), .{ .checked = self.autojoin, .focused = self.focus == .autojoin, .disabled = !self.canUse() });
             y += 32;
         }
         const join_box: Rect = .{ .x = 202, .y = y, .w = 96, .h = 34 };
         const hover_join = self.addHit(join_box, .join, 0);
-        button.paint(r, join_box, .{ .variant = .primary, .label = i18n.tr("Join") }, .{ .focused = self.focus == .join, .pointer = if (!self.canUse()) .disabled else if (hover_join) .hover else .idle });
+        button.paint(renderer, join_box, .{ .variant = .primary, .label = i18n.tr("Join") }, .{ .focused = self.focus == .join, .pointer = if (!self.canUse()) .disabled else if (hover_join) .hover else .idle });
         const cancel_box: Rect = .{ .x = 306, .y = y, .w = 86, .h = 34 };
         const hover_cancel = self.addHit(cancel_box, .cancel, 0);
-        button.paint(r, cancel_box, .{ .label = i18n.tr("Cancel") }, .{ .focused = self.focus == .cancel, .pointer = if (hover_cancel) .hover else .idle });
+        button.paint(renderer, cancel_box, .{ .label = i18n.tr("Cancel") }, .{ .focused = self.focus == .cancel, .pointer = if (hover_cancel) .hover else .idle });
     }
-    fn paintInput(self: *Popup, r: *paint.Renderer, y: f32, focus: Focus) void {
+    fn paintInput(self: *Popup, renderer: *paint.Renderer, y: f32, focus: Focus) void {
         const box: Rect = .{ .x = 28, .y = y, .w = 364, .h = 40 };
         const secret = focus == .password;
         const opts: field.Options = .{ .trailing = if (secret) .reveal else .none };
         _ = self.addHit(box, focus, 0);
         // Reverse hit testing lets the eye sit inside the field.
-        if (secret) if (field.arrange(box, opts, r.palette.?).trailing) |eye| {
+        if (secret) if (field.arrange(box, opts, renderer.palette.?).trailing) |eye| {
             _ = self.addHit(eye, .reveal, 0);
         };
-        const layout = field.paintSecret(r, box, opts, .{ .focused = self.focus == focus, .disabled = !self.canUse(), .revealed = !secret or self.revealed, .trailing_focused = self.focus == .reveal, .external_caret = true }, if (secret) &self.password else &self.name, if (secret) (if (self.selected != null and self.selected.?.saved.len != 0) i18n.tr("Leave blank to use saved password") else i18n.tr("Enter password")) else i18n.tr("Enter network name"));
-        const visible = r.clip.?;
+        const layout = field.paintSecret(renderer, box, opts, .{ .focused = self.focus == focus, .disabled = !self.canUse(), .revealed = !secret or self.revealed, .trailing_focused = self.focus == .reveal, .external_caret = true }, if (secret) &self.password else &self.name, if (secret) (if (self.selected != null and self.selected.?.saved.len != 0) i18n.tr("Leave blank to use saved password") else i18n.tr("Enter password")) else i18n.tr("Enter network name"));
+        const visible = renderer.clip.?;
         if (layout.caret) |place| if (place.y >= visible.y and place.y + place.h <= visible.y + visible.h) {
             self.caret_reported = true;
-            self.caret.update(anim.nowMs(), .{ .caret = place, .origin_x = @floatFromInt(self.panel_box.x), .origin_y = @floatFromInt(self.panel_box.y), .factor = self.factor, .scale = self.output.wlr_output.scale, .color = r.palette.?.caretColor() }, self.edit_ms);
+            self.caret.update(anim.nowMs(), .{ .caret = place, .origin_x = @floatFromInt(self.panel_box.x), .origin_y = @floatFromInt(self.panel_box.y), .factor = self.factor, .scale = self.output.wlr_output.scale, .color = renderer.palette.?.caretColor() }, self.edit_ms);
         };
     }
 };
-fn contains(b: Rect, x: f32, y: f32) bool {
-    return x >= b.x and x < b.x + b.w and y >= b.y and y < b.y + b.h;
+fn contains(rect: Rect, x: f32, y: f32) bool {
+    return x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h;
 }
-fn label(r: *paint.Renderer, x: f32, y: f32, w: f32, h: f32, s: []const u8, size: f32, color: [4]f32, bold: bool) void {
-    r.drawText(x, y, w, h, .{ .content = s, .font_size = size, .color = color, .weight = if (bold) 700 else 400 });
+fn label(renderer: *paint.Renderer, x: f32, y: f32, w: f32, h: f32, content: []const u8, size: f32, color: [4]f32, bold: bool) void {
+    renderer.drawText(x, y, w, h, .{ .content = content, .font_size = size, .color = color, .weight = if (bold) 700 else 400 });
 }

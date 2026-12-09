@@ -23,6 +23,10 @@ const slide_distance = panel.slide_distance;
 const updateIcon = panel.updateIcon;
 const menuPalette = panel.menuPalette;
 const StartMenu = @import("StartMenu.zig");
+const menu_view = @import("menu_view.zig");
+const menu_start = @import("menu_start.zig");
+const menu_list = @import("menu_list.zig");
+const Widget = ui.layout.Widget;
 
 /// The size the theme asks for on this menu's output, before the caps in
 /// `relayout`: its own values, else the automatic ones (`size.zig`).
@@ -30,10 +34,37 @@ pub fn wantedSize(menu: *StartMenu) size_mod.Size {
     var box: wlr.Box = undefined;
     menu.server.output_layout.getBox(menu.wlr_output, &box);
     if (menu.mode == .launcher) return .{
-        .width = if (theme.global.start_menu_width > 0) theme.global.start_menu_width else 760,
-        .height = if (theme.global.start_menu_max_height > 0) theme.global.start_menu_max_height else 720,
+        .width = if (theme.global.start_menu_width > 0) theme.global.start_menu_width else 768,
+        .height = if (theme.global.start_menu_max_height > 0) theme.global.start_menu_max_height else 540,
     };
     return size_mod.wanted(theme.global, @floatFromInt(box.width), @floatFromInt(box.height));
+}
+
+/// The panel's size on this output: the wanted size, kept on screen.
+pub fn targetSize(menu: *StartMenu) size_mod.Size {
+    var output_box: wlr.Box = undefined;
+    menu.server.output_layout.getBox(menu.wlr_output, &output_box);
+    const wanted = menu.wantedSize();
+    const max_allowed_h = @min(wanted.height, @as(f32, @floatFromInt(output_box.height)) * 0.85);
+    if (menu.mode == .start and menu.server.config.compositor.taskbar_position.vertical()) {
+        if (Output.fromWlr(menu.wlr_output)) |output| {
+            const available = output.taskbarPopupBounds();
+            return .{
+                .width = @max(1, @min(wanted.width, @as(f32, @floatFromInt(available.width - 2 * popup_gap)))),
+                .height = @max(1, max_allowed_h),
+            };
+        }
+    }
+    const max_allowed_w = @min(wanted.width, @as(f32, @floatFromInt(output_box.width)) - 40);
+    return .{
+        .width = if (menu.mode == .launcher) @max(1, max_allowed_w) else @max(320, max_allowed_w),
+        .height = if (menu.mode == .launcher) @max(1, max_allowed_h) else @max(240, max_allowed_h),
+    };
+}
+
+/// The width the tree is built for, as `relayout` will give the panel.
+pub fn layoutWidth(menu: *StartMenu) f32 {
+    return @floor(targetSize(menu).width);
 }
 
 pub fn relayout(menu: *StartMenu) void {
@@ -42,15 +73,13 @@ pub fn relayout(menu: *StartMenu) void {
     menu.server.output_layout.getBox(menu.wlr_output, &output_box);
     if (output_box.width <= 0 or output_box.height <= 0) return;
 
-    const wanted = menu.wantedSize();
-    const max_allowed_h = @min(wanted.height, @as(f32, @floatFromInt(output_box.height)) * 0.85);
-    const max_allowed_w = @min(wanted.width, @as(f32, @floatFromInt(output_box.width)) - 40);
-
-    const target_height = if (menu.mode == .launcher) @max(1, max_allowed_h) else @max(240, max_allowed_h);
-    const target_width = if (menu.mode == .launcher) @max(1, max_allowed_w) else @max(320, max_allowed_w);
+    const target = targetSize(menu);
+    const target_height = target.height;
+    const target_width = target.width;
 
     const scroll_offset = menu.currentScrollOffset();
-    if (menu.mode == .launcher and menu.panel_box.width > 0 and
+    // The tree is built for a width (tile columns, launcher rows): rebuild on a change.
+    if (menu.panel_box.width > 0 and
         (menu.panel_box.width != @as(i32, @intFromFloat(target_width)) or menu.panel_box.height != @as(i32, @intFromFloat(target_height)))) menu.buildTree();
     menu.root.width = .{ .fixed = target_width };
     menu.root.height = .{ .fixed = target_height };
@@ -68,11 +97,33 @@ pub fn relayout(menu: *StartMenu) void {
         .width = @intFromFloat(target_width),
         .height = @intFromFloat(target_height),
     };
+    if (menu.mode == .start and menu.server.config.compositor.taskbar_position.vertical()) {
+        if (Output.fromWlr(menu.wlr_output)) |output| {
+            const anchor_y = if (output.taskbar) |bar| blk: {
+                const button = bar.startButtonBox();
+                break :blk button.y + @divTrunc(button.height, 2);
+            } else output_box.y;
+            menu.panel_box = output.sideTaskbarPopup(anchor_y, menu.panel_box.width, menu.panel_box.height, popup_gap) orelse menu.panel_box;
+        }
+    }
+    // Projected, Start stands on the same base as the taskbar popups.
+    if (menu.mode == .start and !menu.server.config.compositor.taskbar_position.vertical() and @import("../effects/laser_scene.zig").enabled(menu.server, .start)) {
+        if (Output.fromWlr(menu.wlr_output)) |output| menu.panel_box.y = output.taskbarPopupY(menu.panel_box.height, @import("../effects/laser.zig").popup_base_gap);
+    }
+    // Not projected, Start points at the start button with the popups' tail
+    // and stands where their panels do.
+    if (chevronWanted(menu)) {
+        if (Output.fromWlr(menu.wlr_output)) |output| {
+            const y = output.taskbarPopupY(menu.panel_box.height + chevron_tail, popup_gap);
+            menu.panel_box.y = if (menu.server.config.compositor.taskbar_position == .top) y + chevron_tail else y;
+        }
+    }
     if (menu.mode == .launcher) {
         menu.panel_box.x = output_box.x + @divTrunc(output_box.width - menu.panel_box.width, 2);
         menu.panel_box.y = output_box.y + @divTrunc(output_box.height - menu.panel_box.height, 2);
     }
     menu.dirty = true;
+    syncChevron(menu);
     menu.paintContent();
     menu.applyPresentation(anim.nowMs());
 }
@@ -84,51 +135,61 @@ pub fn iconsReady(menu: *StartMenu) void {
 }
 
 pub fn loadVisibleIcons(menu: *StartMenu) bool {
+    return loadStartIcons(menu);
+}
+
+/// The tiles, list rows and an open app's icon. An item's id is its slot in
+/// `visible_icon_ids`: a tile's is its result index, a row's its position
+/// (`list_icons` names the result whose icon it shows).
+fn loadStartIcons(menu: *StartMenu) bool {
+    const viewport = menu.resultsScroll() orelse return false;
     var changed = false;
-    var scroll_offset: f32 = 0;
-    var have_viewport = false;
     var first_visible: ?usize = null;
     var last_visible: usize = 0;
-
-    for (menu.root.children) |*viewport| {
-        if (viewport.kind != .scroll_container) continue;
-        have_viewport = true;
-        scroll_offset = viewport.kind.scroll_container.scroll_offset;
-        for (viewport.children, 0..) |*row, index| {
-            const img = &row.children[0].kind.image;
-            if (row.computed_y + row.computed_height <= viewport.computed_y or
-                row.computed_y >= viewport.computed_y + viewport.computed_height)
-            {
-                _ = updateIcon(img, &menu.visible_icon_ids[index], .missing);
-                continue;
-            }
-            if (first_visible == null) first_visible = index;
-            last_visible = index;
-            const lookup = if (menu.model.results[index].icon) |name|
-                menu.server.iconLookup(name, geometry.devicePixels(38, menu.wlr_output.scale))
-            else
-                icon_service.Lookup.missing;
-            if (updateIcon(img, &menu.visible_icon_ids[index], lookup)) {
-                row.children[0].markPaintDirty();
-                changed = true;
+    for (viewport.children) |*child| {
+        if (std.mem.eql(u8, child.name orelse "", "drill_back")) {
+            changed = loadItemIcon(menu, viewport, child, &child.children[1], 32, child.kind.row.id) or changed;
+            continue;
+        }
+        // Rows and tiles sit at the top or in lines (pairs, grid rows).
+        const items: []Widget = if (child.kind == .row) @as(*[1]Widget, child) else child.children;
+        for (items) |*item| {
+            const name = item.name orelse "";
+            if (std.mem.eql(u8, name, "app_row")) {
+                const position = item.kind.row.id;
+                const icon = if (position < menu.list_icons.len) menu.list_icons[position] else null;
+                changed = loadItemIcon(menu, viewport, item, &item.children[0], menu_view.row_icon, icon) or changed;
+                if (visible(viewport, item)) if (menu_list.appAt(menu, position)) |index| {
+                    if (first_visible == null) first_visible = index;
+                    last_visible = index;
+                };
+            } else if (std.mem.eql(u8, name, "app_tile")) {
+                changed = loadItemIcon(menu, viewport, item, &item.children[1], menu_view.tile_icon, item.kind.row.id) or changed;
             }
         }
     }
-
-    for (menu.root.children) |*strip| {
-        if (!std.mem.eql(u8, strip.name orelse "", "recent_cards")) continue;
-        for (strip.children, 0..) |*card, i| {
-            const img = &card.children[1];
-            const result = menu.model.results[menu.card_indices[i]];
-            const lookup = if (result.icon) |name| menu.server.iconLookup(name, geometry.devicePixels(48, menu.wlr_output.scale)) else icon_service.Lookup.missing;
-            if (updateIcon(&img.kind.image, &menu.card_icons[i], lookup)) {
-                img.markPaintDirty();
-                changed = true;
-            }
-        }
-    }
-    if (have_viewport) menu.prefetchAhead(scroll_offset, first_visible, last_visible);
+    // App rows come first, in result order, so they prefetch by result.
+    if (!menu_start.showingHome(menu) and !menu_list.commandMode(menu)) menu.prefetchAhead(viewport.kind.scroll_container.scroll_offset, first_visible, last_visible);
     return changed;
+}
+
+fn visible(viewport: *const ui.layout.Widget, item: *const ui.layout.Widget) bool {
+    return item.computed_y + item.computed_height > viewport.computed_y and item.computed_y < viewport.computed_y + viewport.computed_height;
+}
+
+fn loadItemIcon(menu: *StartMenu, viewport: *const ui.layout.Widget, item: *ui.layout.Widget, image: *ui.layout.Widget, size: f32, result: ?usize) bool {
+    const slot = item.kind.row.id;
+    if (slot >= menu.visible_icon_ids.len) return false;
+    const index = result orelse menu.model.results.len;
+    const lookup = if (!visible(viewport, item) or index >= menu.model.results.len)
+        icon_service.Lookup.missing
+    else if (menu.model.results[index].icon) |name|
+        menu.server.iconLookup(name, geometry.devicePixels(@intFromFloat(size), menu.wlr_output.scale))
+    else
+        icon_service.Lookup.missing;
+    if (!updateIcon(&image.kind.image, &menu.visible_icon_ids[slot], lookup)) return false;
+    image.markPaintDirty();
+    return true;
 }
 
 // Step 5 (scroll-direction + initial-results prefetch) and step 6
@@ -156,7 +217,7 @@ pub fn prefetchAhead(menu: *StartMenu, scroll_offset: f32, first_visible: ?usize
 
     const first = first_visible orelse return; // nothing on screen (empty results) to prefetch around
     const visible_count = last_visible - first + 1;
-    const size_px = geometry.devicePixels(38, menu.wlr_output.scale);
+    const size_px = geometry.devicePixels(@intFromFloat(menu_view.row_icon), menu.wlr_output.scale);
     // A fresh query/category has no established scroll direction of its
     // own yet: prefetch forward from what's visible, matching "initial
     // menu results" in the plan.
@@ -164,17 +225,17 @@ pub fn prefetchAhead(menu: *StartMenu, scroll_offset: f32, first_visible: ?usize
 
     if (forward) {
         var idx = last_visible + 1;
-        var n: usize = 0;
-        while (n < visible_count and idx < menu.model.results.len) : ({
+        var count: usize = 0;
+        while (count < visible_count and idx < menu.model.results.len) : ({
             idx += 1;
-            n += 1;
+            count += 1;
         }) {
             if (menu.model.results[idx].icon) |name| menu.server.iconPrefetch(name, size_px);
         }
     } else {
         var idx = first;
-        var n: usize = 0;
-        while (n < visible_count and idx > 0) : (n += 1) {
+        var count: usize = 0;
+        while (count < visible_count and idx > 0) : (count += 1) {
             idx -= 1;
             if (menu.model.results[idx].icon) |name| menu.server.iconPrefetch(name, size_px);
         }
@@ -189,16 +250,19 @@ pub fn paintContent(menu: *StartMenu) void {
         return;
     };
 
-    const t0 = panel_present.nowNs();
+    const started = panel_present.nowNs();
     _ = menu.loadVisibleIcons();
     var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
     renderer.palette = menuPalette();
+    renderer.animate_text_caret = true;
     ui.input.active_dispatcher = &menu.dispatcher;
     menu.background.paintIncremental(gpa, &menu.root, &renderer, &buf.stamp);
     ui.input.active_dispatcher = null;
-    const elapsed_ns = panel_present.nowNs() -| t0;
+    const elapsed_ns = panel_present.nowNs() -| started;
 
-    buf.publish(menu.buffer_node, scale, menu.background.damage);
+    const projecting = menu.projector.on() and
+        !menu.projector.settled(anim.nowMs());
+    buf.publish(menu.buffer_node, scale, if (projecting) null else menu.background.damage);
     menu.buffer_node.setDestSize(menu.panel_box.width, menu.panel_box.height);
     buf.base.drop();
     panel_present.addPaint(elapsed_ns);
@@ -207,10 +271,88 @@ pub fn paintContent(menu: *StartMenu) void {
 
 pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
     if (menu.panel_box.width <= 0 or menu.panel_box.height <= 0) return;
-    const t = menu.slide.value(now_ms);
-    panel_present.applySlide(menu.buffer_node, menu.panel_box, t, if (menu.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
+    const progress = menu.slide.value(now_ms);
     // Keep the rounded blur inside a straight corner cut, as on the dock.
     const radius = @max(theme.global.start_menu_radius, theme.global.start_menu_bevel * 1.71);
-    glass.Effect.configure(menu.glass_effect, radius, t);
-    if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(t, slide_distance) == 0)) menu.state = .open;
+    if (menu.projector.on()) {
+        if (@import("../Output.zig").fromWlr(menu.wlr_output)) |output| if (output.taskbar) |bar| menu.projector.retrigger(bar.startButtonBox());
+        _ = menu.projector.present(menu.buffer_node, menu.panel_box, now_ms);
+        if (menu.chevron) |chevron| chevron.node.setEnabled(false);
+        glass.Effect.configure(menu.glass_effect, radius, menu.buffer_node.opacity);
+        const blur = @import("../effects/laser_scene.zig").blur(menu.server);
+        glass.Effect.setSigma(menu.glass_effect, @max(blur, materialBlur(menu)));
+    } else {
+        const position = menu.server.config.compositor.taskbar_position;
+        panel_present.applyTaskbarSlide(menu.buffer_node, menu.panel_box, progress, slide_distance, position);
+        if (menu.chevron) |chevron| if (chevronWanted(menu)) panel_present.applyTaskbarSlide(chevron, menu.chevron_box, progress, slide_distance, position);
+        glass.Effect.configure(menu.glass_effect, radius, progress);
+        // 0: the theme's own blur.
+        glass.Effect.setSigma(menu.glass_effect, materialBlur(menu));
+    }
+    if (@import("../Output.zig").fromWlr(menu.wlr_output)) |output| menu.material.sync(output, menu.buffer_node, .{
+        .final = menu.panel_box,
+        .radius = theme.global.start_menu_radius,
+        .full_corners = menu.projector.cropped,
+        .fill = theme.global.start_menu_bg,
+    });
+    menu.projector.restack(menu.buffer_node);
+    if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(progress, slide_distance) == 0)) menu.state = .open;
+}
+
+/// The backdrop blur the menu's background material asks for, 0 for none.
+fn materialBlur(menu: *const StartMenu) f32 {
+    const look = @import("../effects/material_scene.zig").current(menu.server) orelse return 0;
+    return look.blur;
+}
+
+/// The popups' tail and gap (`battery_popup.zig` and the rest).
+const chevron_tail: i32 = 16;
+const popup_gap: i32 = 12;
+
+/// Start in start mode, not projected, on a theme whose popups keep their
+/// tail (glass popups have none).
+fn chevronWanted(menu: *const StartMenu) bool {
+    return menu.mode == .start and !menu.server.config.compositor.taskbar_position.vertical() and !menu.projector.on() and
+        !@import("../effects/laser_scene.zig").enabled(menu.server, .start) and
+        !theme.global.popup_blur and
+        // No filled tail under a panel whose fill a material replaces.
+        @import("../effects/material_scene.zig").current(menu.server) == null;
+}
+
+/// Paint and place the chevron under the panel, its tip over the start
+/// button; hidden when not wanted.
+fn syncChevron(menu: *StartMenu) void {
+    const bar = if (Output.fromWlr(menu.wlr_output)) |output| output.taskbar else null;
+    if (!chevronWanted(menu) or bar == null or menu.panel_box.width <= 0) {
+        if (menu.chevron) |chevron| chevron.node.setEnabled(false);
+        return;
+    }
+    const chevron = menu.chevron orelse blk: {
+        const node = menu.server.overlay_tree.createSceneBuffer(null) catch return;
+        node.setFilterMode(.bilinear);
+        node.node.placeAbove(&menu.buffer_node.node);
+        menu.chevron = node;
+        break :blk node;
+    };
+    const button = bar.?.startButtonBox();
+    const margin: i32 = @as(i32, @intFromFloat(@ceil(theme.global.start_menu_radius))) + chevron_tail;
+    const tip = std.math.clamp(button.x + @divTrunc(button.width, 2), menu.panel_box.x + margin, @max(menu.panel_box.x + margin, menu.panel_box.x + menu.panel_box.width - margin));
+    const top = menu.server.config.compositor.taskbar_position == .top;
+    // One row over the panel's edge, as the popups' tail covers its border.
+    const width = 2 * chevron_tail + 2;
+    const height = chevron_tail + 1;
+    menu.chevron_box = .{
+        .x = tip - chevron_tail - 1,
+        .y = if (top) menu.panel_box.y - chevron_tail else menu.panel_box.y + menu.panel_box.height - 1,
+        .width = width,
+        .height = height,
+    };
+    const scale = menu.wlr_output.scale;
+    const buf = PanelBuffer.create(width, height, scale) catch return;
+    defer buf.base.drop();
+    const palette = menuPalette();
+    @import("../popup_style.zig").paintTail(buf, scale, @floatFromInt(height), @floatFromInt(chevron_tail), @floatFromInt(chevron_tail + 1), palette.start_menu_bg, palette.start_menu_border, top);
+    chevron.setBuffer(&buf.base);
+    chevron.setDestSize(width, height);
+    chevron.node.setEnabled(true);
 }

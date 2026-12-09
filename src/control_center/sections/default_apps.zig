@@ -12,23 +12,20 @@ pub const Section = struct {
     values: [2][]const []const u8 = .{ &.{}, &.{} },
     message: []const u8 = "",
 };
-fn text(value: []const u8) W {
-    return .{ .kind = .{ .text = .{ .content = value, .font_size = 14, .color = panel.palette().fg } } };
+pub fn build(section: *Section, cc: *panel.ControlCenter) void {
+    _ = section.arena.reset(.retain_capacity);
+    section.values = .{ &.{}, &.{} };
+    section.root = tree(section, cc, section.arena.allocator()) catch panel.outOfMemory();
 }
-pub fn build(s: *Section, cc: *panel.ControlCenter) void {
-    _ = s.arena.reset(.retain_capacity);
-    s.values = .{ &.{}, &.{} };
-    s.root = tree(s, cc, s.arena.allocator()) catch panel.outOfMemory();
-}
-fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
+fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     const snapshot = cc.server.start_menu_catalog.retainSnapshot();
     defer snapshot.release();
     const children = try a.alloc(W, 4);
-    children[0] = text(i18n.tr("Default applications"));
+    children[0] = panel.sectionTitle(i18n.tr("Default applications"));
     inline for (.{ defaults.Kind.file_manager, defaults.Kind.terminal }, 0..) |kind, index| {
         var labels: std.ArrayList([]const u8) = .empty;
         var values: std.ArrayList([]const u8) = .empty;
-        try labels.append(a, if (kind == .file_manager) i18n.tr("RediWM Files (built-in)") else i18n.tr("Automatic ($TERMINAL / Foot)"));
+        try labels.append(a, if (kind == .file_manager) i18n.tr("RediWM Files (built-in)") else i18n.tr("Automatic ($TERMINAL / RediTerm)"));
         try values.append(a, "");
         const selected = if (kind == .file_manager) cc.server.config.compositor.default_file_manager else cc.server.config.compositor.default_terminal;
         var selected_index: usize = 0;
@@ -43,14 +40,14 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             try values.append(a, try a.dupe(u8, selected));
             selected_index = values.items.len - 1;
         }
-        s.values[index] = values.items;
-        children[index + 1] = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .gap = 12, .children = try a.dupe(W, &.{
-            text(if (kind == .file_manager) i18n.tr("File Manager") else i18n.tr("Terminal")),
-            .{ .name = "default_" ++ @tagName(kind), .kind = .{ .select = .{ .labels = labels.items, .selected = selected_index, .notify_on_reselect = kind == .file_manager, .owner = cc, .on_change = if (kind == .file_manager) fileChanged else terminalChanged } }, .width = .{ .fixed = 240 } },
-        }) };
+        section.values[index] = values.items;
+        children[index + 1] = try panel.allocatedRow(a, if (kind == .file_manager) i18n.tr("File Manager") else i18n.tr("Terminal"), .{
+            .name = "default_" ++ @tagName(kind),
+            .kind = .{ .select = .{ .labels = labels.items, .selected = selected_index, .notify_on_reselect = kind == .file_manager, .owner = cc, .on_change = if (kind == .file_manager) fileChanged else terminalChanged } },
+        });
     }
-    children[3] = try panel.paragraph(cc.toplevel.render_scale, a, if (s.message.len > 0) s.message else i18n.tr("Used for desktop folders, app shortcuts and apps that run in a terminal."), @as(f32, @floatFromInt(cc.panel_box.width)) - panel.sidebarWidth(cc) - 100, 14, false);
-    return .{ .kind = .container, .direction = .column, .gap = 12, .width = .{ .percent = 1 }, .children = children };
+    children[3] = panel.description(if (section.message.len > 0) section.message else i18n.tr("Used for desktop folders, app shortcuts and apps that run in a terminal."));
+    return panel.card(children);
 }
 fn save(owner: ?*anyopaque, comptime kind: defaults.Kind, index: usize) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));

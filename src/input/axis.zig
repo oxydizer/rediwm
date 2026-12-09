@@ -37,7 +37,7 @@ pub fn cursorAxis(
     var delta = event.delta;
     var delta_discrete = event.delta_discrete;
     if (event.source == .wheel and delta_discrete != 0) {
-        const debounce = &input.wheel_debounce[@intCast(@intFromEnum(event.orientation))];
+        const debounce = &input.wheel_debounce[@intCast(@backingInt(event.orientation))];
         const notch = debounce.feed(event.time_msec, delta, delta_discrete, input.server.config.input.wheel_debounce_ms) orelse return;
         delta = notch.delta;
         delta_discrete = notch.discrete;
@@ -77,7 +77,8 @@ pub fn processAxis(
     source: wl.Pointer.AxisSource,
     relative_direction: wl.Pointer.AxisRelativeDirection,
 ) void {
-    if (input.server.idle) |im| im.notifyActivity(.pointer);
+    if (delta != 0 or delta_discrete != 0) input.start_key = null;
+    if (input.server.idle) |idle| idle.notifyActivity(.pointer);
     if (input.server.locker) |lock| {
         if (lock.client) |client| if (input.server.polkit_dialog == null) client.axis(time_msec, orientation, delta, delta_discrete, source, relative_direction);
         return;
@@ -88,7 +89,7 @@ pub fn processAxis(
     if (input.server.world.overview.active()) {
         // Wheel zooms the preview under the pointer (wheel up enlarges).
         if (orientation == .vertical_scroll) {
-            const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@intFromEnum(source)));
+            const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@backingInt(source)));
             if (steps != 0) input.server.world.overview.zoom(&input.server.world, steps, input.cursor.x, input.cursor.y);
         }
         return;
@@ -103,13 +104,26 @@ pub fn processAxis(
             return;
         }
     }
+    if (input.isDesktopZoomHeld() and orientation == .vertical_scroll and input.active_buttons == 0 and input.cursor_mode == .passthrough) {
+        const zones = @import("../hybrid_zones.zig");
+        if (@import("../Output.zig").atLayout(input.server, input.cursor.x, input.cursor.y)) |out| if (zones.at(out, input.cursor.x, input.cursor.y)) |id| {
+            if (zones.edit(&input.server.world.workspaces, id)) |zone| {
+                const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@backingInt(source)));
+                if (steps != 0) {
+                    zone.zoom = @intCast(std.math.clamp(@as(i64, zone.zoom) - 5 * @as(i64, steps), 50, 150));
+                    zones.changed(input.server, id);
+                }
+                return;
+            }
+        };
+    }
     if (input.server.world.workspaces.active and input.isSuperHeld()) {
         // On a strip, Super+Shift+wheel and Super+horizontal wheel step
         // through its columns (or rows); Super+wheel still cycles workspaces.
         const strip = scroll_motion.workspaceAt(input.server, input.cursor.x, input.cursor.y);
         const columns = strip != null and (orientation == .horizontal_scroll or input.isShiftHeld());
         if (orientation == .vertical_scroll or columns) {
-            const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@intFromEnum(source)));
+            const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@backingInt(source)));
             if (steps != 0) {
                 if (columns) @import("../scroll_tiling.zig").stepColumns(input.server, strip.?, steps) else input.server.world.workspaces.cycle(input.server, steps > 0);
             }
@@ -117,6 +131,11 @@ pub fn processAxis(
         return;
     }
     const scroll_hit = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
+    if (scroll_hit == .volume_popup) {
+        const hit = scroll_hit.volume_popup;
+        if (orientation == .vertical_scroll) hit.popup.scroll(hit.sx, hit.sy, delta, delta_discrete, input.isShiftHeld());
+        return;
+    }
     if (scroll_hit == .taskbar) {
         const hit = scroll_hit.taskbar;
         if (hit.bar.appTrayAt(hit.sx, hit.sy)) |index| {
@@ -134,8 +153,9 @@ pub fn processAxis(
             return;
         }
     }
+    const canvas = input.server.world.workspaces.mode == .canvas and input.server.world.panorama.output == null;
     const desktop_zoom = input.isDesktopZoomHeld();
-    const target: ?*Toplevel = if (input.server.world.workspaces.active or desktop_zoom) null else switch (scroll_hit) {
+    const target: ?*Toplevel = if (!canvas or desktop_zoom) null else switch (scroll_hit) {
         .surface => |res| if (input.isAltHeld()) res.toplevel else null,
         .chrome => |res| if (input.isAltHeld() or (res.sy >= 0 and res.sy < res.toplevel.titlebarHeight())) res.toplevel else null,
         else => null,
@@ -143,7 +163,7 @@ pub fn processAxis(
     const target_id = if (target) |window| window.id else 0;
     if (input.zoom_target_id != target_id) input.zoom_scroll.reset();
     input.zoom_target_id = target_id;
-    if (!input.server.world.workspaces.active and (target != null or input.isAltHeld())) {
+    if (canvas and (target != null or input.isAltHeld())) {
         if (orientation != .vertical_scroll) return;
         if (!input.canZoom()) {
             input.zoom_scroll.reset();
@@ -151,7 +171,7 @@ pub fn processAxis(
         }
         // Discrete steps still, but World.setZoom / Toplevel.setZoomAnimated
         // retarget a spring so repeated wheel ticks stay continuous.
-        const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@intFromEnum(source)));
+        const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@backingInt(source)));
         if (steps != 0) {
             const index = if (target) |window| window.zoom_index else input.server.world.camera.zoom_index;
             const current: i32 = @intCast(index);
@@ -172,10 +192,12 @@ pub fn processAxis(
     }
     input.zoom_scroll.reset();
     if (input.cursor_mode == .resize or input.cursor_mode == .pan) return;
+    if (source == .finger and input.finger_strip == 0 and input.server.world.workspaces.active and
+        @import("../zone_gesture.zig").fingerAxis(input, scroll_hit, if (orientation == .horizontal_scroll) delta else 0, if (orientation == .vertical_scroll) delta else 0)) return;
     if (source == .finger and stripFinger(input, scroll_hit, orientation, delta, delta_discrete)) return;
     // Two-finger touchpad motion over empty desktop is a camera pan, matching
     // the middle-drag rubber-band/fling model. Mouse wheels stay no-ops here.
-    const desktop_finger = !input.server.world.workspaces.active and source == .finger and (scroll_hit == .none or input.finger_pan);
+    const desktop_finger = canvas and source == .finger and (scroll_hit == .none or input.finger_pan);
     if (desktop_finger and input.cursor_mode == .passthrough and input.resize_session == null) {
         if (delta == 0 and delta_discrete == 0) {
             if (input.finger_pan) {
@@ -185,12 +207,12 @@ pub fn processAxis(
             }
             return;
         }
-        const z = input.server.world.camera.zoom();
+        const zoom = input.server.world.camera.zoom();
         const pan_speed = input.server.config.input.pan_speed;
         if (orientation == .vertical_scroll) {
-            input.server.world.panBy(0, -delta * pan_speed / z);
+            input.server.world.panBy(0, -delta * pan_speed / zoom);
         } else {
-            input.server.world.panBy(-delta * pan_speed / z, 0);
+            input.server.world.panBy(-delta * pan_speed / zoom, 0);
         }
         input.finger_pan = true;
         return;
@@ -206,7 +228,11 @@ pub fn processAxis(
             if (orientation == .vertical_scroll) hit.popup.scrollWheel(ui_scroll.axisDeltaPx(delta, delta_discrete));
             return;
         },
-        .mini_map => return,
+        .transfers_popup => |hit| {
+            if (orientation == .vertical_scroll) hit.popup.scrollWheel(ui_scroll.axisDeltaPx(delta, delta_discrete));
+            return;
+        },
+        .mini_map, .zone_control => return,
         .control_center => |hit| {
             if (orientation == .vertical_scroll) {
                 control_center.scrollWheel(hit.cc, hit.sx, hit.sy, ui_scroll.axisDeltaPx(delta, delta_discrete), notch);
@@ -226,18 +252,20 @@ pub fn processAxis(
         .taskbar => |hit| {
             if (orientation == .vertical_scroll) {
                 const delta_px = ui_scroll.axisDeltaPx(delta, delta_discrete);
-                if (!hit.bar.scrollVolume(hit.sx, hit.sy, delta_px, notch)) {
+                if (!hit.bar.scrollRows(hit.sy, delta_px) and !hit.bar.scrollVolume(hit.sx, hit.sy, delta_px, notch)) {
                     const steps = input.taskbar_focus_scroll.feed(
                         delta_discrete,
                         delta,
-                        @intCast(@intFromEnum(source)),
+                        @intCast(@backingInt(source)),
                     );
-                    var remaining = steps;
-                    while (remaining > 0) : (remaining -= 1) {
-                        input.server.world.cycleFocus();
-                    }
-                    while (remaining < 0) : (remaining += 1) {
-                        input.server.world.cycleFocusPrev();
+                    if (!hit.bar.scrollFocus(steps)) {
+                        var remaining = steps;
+                        while (remaining > 0) : (remaining -= 1) {
+                            input.server.world.cycleFocus();
+                        }
+                        while (remaining < 0) : (remaining += 1) {
+                            input.server.world.cycleFocusPrev();
+                        }
                     }
                 }
             } else {

@@ -20,6 +20,7 @@ const paint_chips = Taskbar.paint_chips;
 const paint_tray = Taskbar.paint_tray;
 const paint_clock = Taskbar.paint_clock;
 const capture_label = Taskbar.capture_label;
+const i18n = @import("i18n");
 const TrayKind = Taskbar.TrayKind;
 const Bleed = Taskbar.Bleed;
 const battery_width = Taskbar.battery_width;
@@ -36,14 +37,26 @@ const rightPad = Taskbar.rightPad;
 
 /// Where the bar belongs on `output_box` under the current theme and edge.
 pub fn placement(bar: *Taskbar, output_box: wlr.Box) shape.Placement {
-    return shape.place(output_box, .{
-        .height = barHeight(),
-        .edge_gap = edgeGap(),
+    const position = bar.server.config.compositor.taskbar_position;
+    const vertical = position.vertical();
+    const thickness: i32 = if (vertical) @intFromFloat(@round(if (bar.server.config.compositor.taskbar_icons_only)
+        ui_theme.global.taskbar_icon_width
+    else
+        ui_theme.global.taskbar_width)) else barHeight();
+    const axis_box = if (vertical) shape.transpose(output_box) else output_box;
+    const gap = edgeGap();
+    const min_length = if (vertical) sideMinLength(bar) else shape.min_width;
+    var placed = shape.place(axis_box, .{
+        .height = if (vertical) @min(thickness, @max(1, axis_box.height - gap - 1)) else thickness,
+        .edge_gap = if (vertical) @min(gap, @max(0, axis_box.height - 2)) else gap,
+        .min_length = min_length,
         .length = ui_theme.global.taskbar_length,
         .alignment = bar.server.config.compositor.taskbar_alignment,
         .radius = barRadius(),
-        .top = bar.server.config.compositor.taskbar_position == .top,
+        .top = position == .top or position == .left,
     });
+    if (vertical) placed.box = shape.transpose(placed.box);
+    return placed;
 }
 
 /// Fractional scale floors an output's logical size (2560 / 1.5 is 1706), so a
@@ -51,14 +64,14 @@ pub fn placement(bar: *Taskbar, output_box: wlr.Box) shape.Placement {
 /// shows whatever is under it. It reaches one logical pixel further, where no
 /// other output starts just past that edge: the raster would draw on it.
 pub fn bleedFor(bar: *Taskbar, output_box: wlr.Box, placed: wlr.Box) Bleed {
-    if (!shape.flush(output_box, placed, barRadius(), hasPolygon())) return .{};
+    if (!isFlush(bar, output_box, placed)) return .{};
     const out = bar.wlr_output;
     const turned = @intFromEnum(out.transform) & 1 != 0;
     const scale: f64 = out.scale;
     const device_width: f64 = @floatFromInt(if (turned) out.height else out.width);
     const device_height: f64 = @floatFromInt(if (turned) out.width else out.height);
     var bleed: Bleed = .{};
-    if (device_width > @round(scale * @as(f64, @floatFromInt(output_box.width)))) bleed.x = 1;
+    if (placed.x + placed.width == output_box.x + output_box.width and device_width > @round(scale * @as(f64, @floatFromInt(output_box.width)))) bleed.x = 1;
     if (placed.y + placed.height == output_box.y + output_box.height and
         device_height > @round(scale * @as(f64, @floatFromInt(output_box.height)))) bleed.y = 1;
     if (bleed.x == 0 and bleed.y == 0) return bleed;
@@ -75,8 +88,13 @@ pub fn bleedFor(bar: *Taskbar, output_box: wlr.Box, placed: wlr.Box) Bleed {
     return bleed;
 }
 
-pub fn boxesOverlap(a: wlr.Box, b: wlr.Box) bool {
-    return a.x < b.x + b.width and b.x < a.x + a.width and a.y < b.y + b.height and b.y < a.y + a.height;
+pub fn boxesOverlap(first: wlr.Box, second: wlr.Box) bool {
+    return first.x < second.x + second.width and second.x < first.x + first.width and first.y < second.y + second.height and second.y < first.y + first.height;
+}
+
+fn isFlush(bar: *Taskbar, output_box: wlr.Box, placed: wlr.Box) bool {
+    const vertical = bar.server.config.compositor.taskbar_position.vertical();
+    return shape.flush(if (vertical) shape.transpose(output_box) else output_box, if (vertical) shape.transpose(placed) else placed, barRadius(), hasPolygon());
 }
 
 /// The polygon outline of the bar as the clip of its tree: every item, and the
@@ -105,7 +123,9 @@ pub fn applyClip(bar: *Taskbar) void {
 /// Whether the bar already sits where `placement` puts it.
 pub fn isPlaced(bar: *Taskbar, output_box: wlr.Box) bool {
     const wanted = bar.placement(output_box);
-    return std.meta.eql(bar.box, wanted.box) and bar.reserved == wanted.reserved and
+    return bar.position == bar.server.config.compositor.taskbar_position and
+        bar.icons_only == bar.server.config.compositor.taskbar_icons_only and
+        std.meta.eql(bar.box, wanted.box) and bar.reserved == wanted.reserved and
         std.meta.eql(bar.bleed, bar.bleedFor(output_box, wanted.box));
 }
 
@@ -115,9 +135,22 @@ pub fn relayout(bar: *Taskbar, output_box: wlr.Box) void {
     if (bar.server.tray) |tray_mgr| tray_mgr.closeMenu();
     bar.refreshStartLogo();
     const placed = bar.placement(output_box);
+    const position = bar.server.config.compositor.taskbar_position;
+    if (bar.position != position) {
+        if (bar.server.taskbar_preview) |preview| {
+            if (preview.output.wlr_output == bar.wlr_output) preview.destroy();
+        }
+    }
+    if (bar.position.vertical() != position.vertical()) {
+        bar.window_scroll = 0;
+        bar.window_scroll_delta = 0;
+        for (bar.chips.items) |*chip| chip.flip.cancel(0);
+    }
+    bar.position = position;
+    bar.icons_only = bar.server.config.compositor.taskbar_icons_only;
     bar.box = placed.box;
     bar.reserved = placed.reserved;
-    bar.flush = shape.flush(output_box, bar.box, barRadius(), hasPolygon());
+    bar.flush = isFlush(bar, output_box, bar.box);
     bar.bleed = bar.bleedFor(output_box, bar.box);
     glass.Effect.configure(bar.glass_effect, barRadius(), 1);
     bar.applyClip();
@@ -141,6 +174,12 @@ pub fn relayout(bar: *Taskbar, output_box: wlr.Box) void {
     bar.paint_causes = 0;
     if (Output.fromWlr(bar.wlr_output)) |output| if (output.wifi_popup) |popup| {
         if (bar.itemBox(.wifi) == null) output.closeWifi() else popup.refresh();
+    };
+    if (Output.fromWlr(bar.wlr_output)) |output| if (output.transfers_popup) |popup| {
+        if (bar.itemBox(.transfers) == null) output.closeTransfers() else popup.refresh();
+    };
+    if (Output.fromWlr(bar.wlr_output)) |output| if (output.volume_popup) |popup| {
+        if (bar.itemBox(.volume) == null) popup.close() else popup.requestPaint();
     };
     if (Output.fromWlr(bar.wlr_output)) |output| if (output.battery_popup) |popup| {
         if (bar.itemBox(.battery) == null) output.closeBattery() else popup.refresh();
@@ -168,30 +207,35 @@ pub fn rightLayout(bar: *Taskbar) taskbar_items.Layout {
 }
 
 pub fn startX(bar: *Taskbar) i32 {
+    if (bar.position.vertical()) return @divTrunc(bar.box.width - buttonSize(), 2);
     return @intFromFloat(@round(bar.item_layout.x[@intFromEnum(taskbar_items.Item.start)] orelse @as(f32, @floatFromInt(startButtonLeft()))));
 }
 
 pub fn calculateLayout(bar: *Taskbar, window_count: usize) taskbar_items.Layout {
     const items = bar.server.config.compositor.taskbar_items.effective(bar.network_presence);
+    if (bar.position.vertical()) return verticalLayout(bar, items, window_count);
     const app_count = bar.appTrayCount();
     const app_width: f32 = @floatFromInt(app_count * @as(usize, @intCast(trayHit() + tray_gap)));
     const capture_width: f32 = if (bar.capturing()) @floatFromInt(bar.captureWidth()) else 0;
-    const windows_width = if (window_count == 0) 0 else @as(f32, @floatFromInt(window_count)) * @max(@as(f32, @floatFromInt(chipSize())), ui_theme.global.chip_width) +
+    const windows_width = if (window_count == 0) 0 else @as(f32, @floatFromInt(window_count)) * preferredChipWidth(bar) +
         @as(f32, @floatFromInt(window_count - 1)) * @as(f32, @floatFromInt(chipGap()));
-    return taskbar_items.arrange(items, @floatFromInt(startButtonLeft()), @floatFromInt(bar.box.width - rightPad()), @as(f32, @floatFromInt(bar.box.width)) / 2, .{ if (bar.battery_state.percent != null) battery_width else 0, @floatFromInt(trayHit()), @floatFromInt(trayHit()), bar.clockColumnWidth(), @floatFromInt(buttonSize()), windows_width, app_width, @floatFromInt(trayHit()), capture_width, @floatFromInt(trayHit()), @floatFromInt(trayHit()), @floatFromInt(trayHit()) }, tray_gap, clock_gap);
+    return taskbar_items.arrange(items, @floatFromInt(startButtonLeft()), @floatFromInt(bar.box.width - rightPad()), @as(f32, @floatFromInt(bar.box.width)) / 2, .{ if (bar.battery_state.percent != null) battery_width else 0, @floatFromInt(trayHit()), @floatFromInt(trayHit()), bar.clockColumnWidth(), @floatFromInt(buttonSize()), windows_width, app_width, @floatFromInt(trayHit()), capture_width, @floatFromInt(trayHit()), @floatFromInt(trayHit()), @floatFromInt(trayHit()), @floatFromInt(trayHit()) }, tray_gap, clock_gap);
 }
 
 pub fn itemBox(bar: *Taskbar, item: taskbar_items.Item) ?wlr.Box {
-    const x = bar.rightLayout().x[@intFromEnum(item)] orelse return null;
-    const width: i32 = @intFromFloat(@ceil(bar.item_layout.widths[@intFromEnum(item)]));
-    return .{ .x = bar.box.x + @as(i32, @intFromFloat(@round(x))), .y = bar.box.y, .width = width, .height = bar.box.height };
+    var area = bar.itemLocalBox(item) orelse return null;
+    area.x += bar.box.x;
+    area.y += bar.box.y;
+    return area;
 }
 
 pub fn batteryX(bar: *Taskbar) f32 {
+    if (bar.position.vertical()) return @floatFromInt(@divTrunc(bar.box.width - battery_width, 2));
     return bar.rightLayout().x[@intFromEnum(taskbar_items.Item.battery)] orelse 0;
 }
 
 pub fn clockX(bar: *Taskbar) f32 {
+    if (bar.position.vertical()) return 0;
     return bar.rightLayout().x[@intFromEnum(taskbar_items.Item.clock)] orelse 0;
 }
 
@@ -203,6 +247,7 @@ pub fn trayItem(index: usize) taskbar_items.Item {
         .wired => .wired,
         .input_source => .input_source,
         .desktop_mode => .desktop_mode,
+        .transfers => .transfers,
     };
 }
 
@@ -212,27 +257,42 @@ pub fn itemShown(bar: *Taskbar, item: taskbar_items.Item) bool {
 
 pub fn capturing(bar: *Taskbar) bool {
     if (!bar.itemShown(.capture)) return false;
-    const cm = bar.server.capture_mgr orelse return false;
-    return cm.activeCount() > 0;
+    if (bar.server.recording.elapsed_seconds != null) return true;
+    const capture_mgr = bar.server.capture_mgr orelse return false;
+    return capture_mgr.activeCount() > 0;
 }
 
 pub fn captureWidth(bar: *Taskbar) i32 {
+    if (bar.position.vertical()) return @max(1, @min(bar.box.width - 8, @max(trayHit(), bar.captureLabelWidth() + 24)));
     return @max(trayHit(), bar.captureLabelWidth() + 24);
 }
 
 pub fn captureLabelWidth(bar: *Taskbar) i32 {
     const scale = bar.wlr_output.scale;
-    if (bar.capture_width.get(scale)) |width| return @intFromFloat(width);
-    const width = text.measureWidth(capture_label, .manrope, 12, scale) catch return 80;
-    return @intFromFloat(bar.capture_width.put(scale, @floatFromInt(width)));
+    const recording = bar.server.recording.elapsed_seconds != null;
+    const cache = if (recording) &bar.recording_width else &bar.capture_width;
+    if (cache.get(scale)) |width| return @intFromFloat(width);
+    var storage: [128]u8 = undefined;
+    const three_digit_minutes = 999 * std.time.s_per_min + 59;
+    const label = if (recording) @import("../capture/recording.zig").label(three_digit_minutes, &storage) else capture_label;
+    const width = text.measureWidth(label, .manrope, 12, scale) catch return 80;
+    const saving_width = if (recording) text.measureWidth(i18n.tr("Saving recording"), .manrope, 12, scale) catch 0 else 0;
+    return @intFromFloat(cache.put(scale, @floatFromInt(@max(width, saving_width))));
 }
 
 pub fn captureX(bar: *Taskbar) f32 {
+    if (bar.position.vertical()) return @floatFromInt(@divTrunc(bar.box.width - bar.captureWidth(), 2));
     return bar.item_layout.x[@intFromEnum(taskbar_items.Item.capture)] orelse 0;
 }
 
 pub fn captureIndicatorBox(bar: *Taskbar) ?wlr.Box {
     if (!bar.capturing()) return null;
+    if (bar.position.vertical()) {
+        var area = bar.itemBox(.capture) orelse return null;
+        area.y += @divTrunc(area.height - trayHit(), 2);
+        area.height = trayHit();
+        return area;
+    }
     const x = bar.captureX();
     return .{
         .x = bar.box.x + @as(i32, @intFromFloat(@round(x))),
@@ -243,12 +303,135 @@ pub fn captureIndicatorBox(bar: *Taskbar) ?wlr.Box {
 }
 
 pub fn sharedChipWidth(bar: *Taskbar, count: usize) f32 {
-    const min_w: f32 = @floatFromInt(chipSize());
-    const max_w = @max(min_w, ui_theme.global.chip_width);
+    if (bar.position.vertical()) {
+        const width: f32 = @floatFromInt(@max(1, bar.box.width - 2 * side_item_inset));
+        return if (bar.icons_only) @min(width, @as(f32, @floatFromInt(chipSize()))) else width;
+    }
+    const max_w = preferredChipWidth(bar);
     if (count == 0) return max_w;
     const available = bar.item_layout.widths[@intFromEnum(taskbar_items.Item.windows)];
     const extra_gaps: usize = if (count > 1) count - 1 else 0;
     const gap_total = @as(f32, @floatFromInt(chipGap())) * @as(f32, @floatFromInt(extra_gaps));
     const each = (available - gap_total) / @as(f32, @floatFromInt(count));
     return @max(1, @min(max_w, each));
+}
+
+const side_item_inset = 4;
+const side_section_gap = 6;
+
+fn preferredChipWidth(bar: *Taskbar) f32 {
+    const minimum: f32 = @floatFromInt(chipSize());
+    return if (bar.icons_only) minimum else @max(minimum, ui_theme.global.chip_width);
+}
+
+pub fn partHeight(bar: *const Taskbar) i32 {
+    return if (bar.position.vertical()) barHeight() else bar.box.height;
+}
+
+pub fn rowPitch() i32 {
+    return barHeight() + chipGap();
+}
+
+fn verticalLayout(bar: *Taskbar, items: taskbar_items.Config, window_count: usize) taskbar_items.Layout {
+    const row: f32 = @floatFromInt(barHeight());
+    const status_row: f32 = @floatFromInt(sideStatusHeight(bar));
+    const columns = bar.appTrayColumns();
+    const tray_rows = (bar.appTrayCount() + columns - 1) / columns;
+    const tray_height = @as(f32, @floatFromInt(tray_rows)) * status_row;
+    const windows_height = @as(f32, @floatFromInt(window_count)) * @as(f32, @floatFromInt(rowPitch()));
+    const battery_height = if (bar.battery_state.percent == null) 0 else status_row;
+    const capture_height = if (bar.capturing()) status_row else 0;
+    const end: f32 = @floatFromInt(@max(side_item_inset, bar.box.height - side_item_inset));
+    return taskbar_items.arrange(items, side_item_inset, end, @as(f32, @floatFromInt(bar.box.height)) / 2,
+        .{ battery_height, status_row, status_row, row, row, windows_height, tray_height, status_row, capture_height, status_row, status_row, status_row, status_row },
+        0, side_section_gap);
+}
+
+pub const side_status_items = [_]taskbar_items.Item{ .volume, .wifi, .power, .wired, .input_source, .desktop_mode, .transfers, .battery };
+
+fn sideStatusCount(bar: *Taskbar) i32 {
+    var count: i32 = @intFromBool(bar.capturing());
+    for (side_status_items) |item| count += @intFromBool(bar.itemShown(item));
+    return count;
+}
+
+fn sideBaseHeight(bar: *Taskbar) i32 {
+    const rows: i32 = 1 + @as(i32, @intFromBool(bar.itemShown(.start))) + @as(i32, @intFromBool(bar.itemShown(.clock)));
+    return rows * barHeight() + 2 * (side_item_inset + side_section_gap);
+}
+
+fn sideMinLength(bar: *Taskbar) i32 {
+    return @max(shape.min_width, sideBaseHeight(bar) + sideStatusCount(bar) * (trayHit() + tray_gap));
+}
+
+fn sideStatusHeight(bar: *Taskbar) i32 {
+    const status = trayHit() + tray_gap;
+    const count = sideStatusCount(bar);
+    if (count == 0) return status;
+    return std.math.clamp(@divTrunc(bar.box.height - sideBaseHeight(bar), count), 1, status);
+}
+
+pub fn itemLocalBox(bar: *Taskbar, item: taskbar_items.Item) ?wlr.Box {
+    const index = @intFromEnum(item);
+    const offset = bar.item_layout.x[index] orelse return null;
+    const start: i32 = @intFromFloat(@round(offset));
+    const extent: i32 = @intFromFloat(@ceil(bar.item_layout.widths[index]));
+    if (!bar.position.vertical()) return .{ .x = start, .y = 0, .width = extent, .height = bar.box.height };
+    if (extent <= 0 or start < 0 or start + extent > bar.box.height) return null;
+    const wanted_width: i32 = switch (item) {
+        .start => buttonSize(),
+        .battery => @min(bar.box.width, battery_width),
+        .capture => bar.captureWidth(),
+        .windows, .clock, .tray => bar.box.width,
+        else => trayHit(),
+    };
+    const width = @min(bar.box.width, wanted_width);
+    return .{ .x = @divTrunc(bar.box.width - width, 2), .y = start, .width = width, .height = extent };
+}
+
+pub fn chipLocalBox(bar: *Taskbar, chip: *const Taskbar.ChipState, now_ms: i64) wlr.Box {
+    const axis: i32 = @intFromFloat(@round(chip.renderX(now_ms)));
+    const width: i32 = @max(1, @as(i32, @intFromFloat(@round(chip.width))));
+    const y = @divTrunc(bar.partHeight() - chipSize(), 2);
+    return .{
+        .x = if (bar.position.vertical()) @divTrunc(bar.box.width - width, 2) else axis,
+        .y = if (bar.position.vertical()) axis + y else y,
+        .width = width,
+        .height = chipSize(),
+    };
+}
+
+pub fn windowCapacity(bar: *Taskbar) usize {
+    const length: i32 = @intFromFloat(@floor(bar.item_layout.widths[@intFromEnum(taskbar_items.Item.windows)]));
+    if (length < barHeight()) return 0;
+    return @intCast(1 + @divTrunc(length - barHeight(), rowPitch()));
+}
+
+pub fn chipVisible(bar: *Taskbar, chip: *const Taskbar.ChipState, now_ms: i64) bool {
+    if (!bar.position.vertical()) return true;
+    const viewport = bar.itemLocalBox(.windows) orelse return false;
+    const area = bar.chipLocalBox(chip, now_ms);
+    return area.y >= viewport.y and area.y + area.height <= viewport.y + viewport.height;
+}
+
+pub fn scrollRows(bar: *Taskbar, sy: f64, delta: f32) bool {
+    if (!bar.position.vertical()) return false;
+    const area = bar.itemLocalBox(.windows) orelse return false;
+    if (sy < @as(f64, @floatFromInt(area.y)) or sy >= @as(f64, @floatFromInt(area.y + area.height))) return false;
+    const limit = bar.chips.items.len -| windowCapacity(bar);
+    if (limit == 0) return false;
+    const scroll_step: f32 = 40;
+    bar.window_scroll_delta += delta;
+    const steps: i32 = @intFromFloat(@trunc(bar.window_scroll_delta / scroll_step));
+    bar.window_scroll_delta -= @as(f32, @floatFromInt(steps)) * scroll_step;
+    const next: usize = @intCast(std.math.clamp(@as(i64, @intCast(bar.window_scroll)) + steps, 0, @as(i64, @intCast(limit))));
+    if (next != bar.window_scroll) {
+        bar.window_scroll = next;
+        const now_ms = nowMs();
+        _ = bar.reconcile(now_ms);
+        bar.server.input.refreshPointer();
+        bar.markDirty(paint_chips);
+        bar.wlr_output.scheduleFrame();
+    }
+    return true;
 }

@@ -22,10 +22,10 @@ pub fn showAccount(self: *Lock) void {
     @memset(&self.user, 0);
     @memset(&self.name, 0);
     const user = greeter.selectedUser() orelse return;
-    const n = @min(user.name.len, self.user.len - 1);
-    @memcpy(self.user[0..n], user.name[0..n]);
-    const m = @min(user.real.len, self.name.len - 1);
-    @memcpy(self.name[0..m], user.real[0..m]);
+    const user_length = @min(user.name.len, self.user.len - 1);
+    @memcpy(self.user[0..user_length], user.name[0..user_length]);
+    const real_length = @min(user.real.len, self.name.len - 1);
+    @memcpy(self.name[0..real_length], user.real[0..real_length]);
     // Home directories are usually private to their owner; AccountsService
     // pictures are the ones a greeter can normally read.
     self.loadAvatar(user.home);
@@ -39,19 +39,24 @@ pub fn applyAccountAppearance(self: *Lock, uid: ?u32) void {
         self.greeter_appearance = login_appearance.load(gpa, self.greeter_appearance_root, id) catch null;
     };
     if (self.greeter_appearance) |*saved| {
+        self.server.greeter_hdr = saved.hdr;
         ui.theme.global = saved.tokens;
         if (saved.wallpaper) |image| {
             self.greeter_wallpaper = ImageBuffer.createFromDecoded(image) catch null;
             if (self.greeter_wallpaper != null) saved.wallpaper = null; // buffer owns pixels
         }
     }
-    text.setPreferredFamilies(ui.theme.global.font, ui.theme.global.mono_font);
+    text.setFontPreferences(ui.theme.global.font, ui.theme.global.mono_font, ui.theme.global.font_rendering);
     self.themeChanged();
+    // Switches the signal with the next frame; before the first one, the
+    // first modeset already carries it.
+    @import("../head/hdr.zig").syncAll(self.server);
 }
 
 pub fn clearAccountAppearance(self: *Lock) void {
+    self.server.greeter_hdr = null; // Points into greeter_appearance.
     ui.theme.global = self.greeter_default_theme;
-    text.setPreferredFamilies(ui.theme.global.font, ui.theme.global.mono_font);
+    text.setFontPreferences(ui.theme.global.font, ui.theme.global.mono_font, ui.theme.global.font_rendering);
     if (self.greeter_wallpaper) |image| image.base.drop();
     self.greeter_wallpaper = null;
     if (self.greeter_appearance) |*saved| saved.deinit(gpa);
@@ -79,10 +84,10 @@ pub fn greeterEvent(owner: ?*anyopaque, event: greeter_mod.Event) void {
     const self: *Lock = @ptrCast(@alignCast(owner.?));
     switch (event) {
         .status => |message| self.status = message,
-        .prompt => |p| {
+        .prompt => |prompt| {
             self.clear();
-            self.status = p.text;
-            self.reveal = p.visible;
+            self.status = prompt.text;
+            self.reveal = prompt.visible;
             self.focus = 0;
         },
         .rejected => {
@@ -111,11 +116,11 @@ pub fn greeterEvent(owner: ?*anyopaque, event: greeter_mod.Event) void {
 pub fn loadAvatar(self: *Lock, home: []const u8) void {
     var path: [4352]u8 = undefined;
     if (home.len > 0) for ([_][]const u8{ ".face", ".face.png" }) |file| {
-        const p = std.fmt.bufPrint(&path, "{s}/{s}", .{ home, file }) catch continue;
-        if (self.readAvatar(p)) return;
+        const candidate = std.fmt.bufPrint(&path, "{s}/{s}", .{ home, file }) catch continue;
+        if (self.readAvatar(candidate)) return;
     };
-    const p = std.fmt.bufPrint(&path, "/var/lib/AccountsService/icons/{s}", .{std.mem.sliceTo(&self.user, 0)}) catch return;
-    _ = self.readAvatar(p);
+    const candidate = std.fmt.bufPrint(&path, "/var/lib/AccountsService/icons/{s}", .{std.mem.sliceTo(&self.user, 0)}) catch return;
+    _ = self.readAvatar(candidate);
 }
 
 pub fn readAvatar(self: *Lock, path: []const u8) bool {

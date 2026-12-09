@@ -31,11 +31,21 @@ class Status(C.Structure):
 def build_engine(tmp):
     vterm = ROOT / 'zig-pkg' / VTERM_HASH
     out = tmp / 'engine.so'
-    subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-std=c99',
-                    '-I' + str(vterm / 'include'), '-I' + str(vterm / 'src'),
-                    str(ROOT / 'src/files/terminal/engine.c'),
-                    *[str(p) for p in sorted((vterm / 'src').glob('*.c'))],
-                    '-lxkbcommon', '-lutil', '-o', str(out)], check=True)
+    src = ROOT / 'src'
+    terminal = src / 'files/terminal'
+    state = tmp / 'state.c'
+    for name in ('state', 'screen'):
+        subprocess.run(['patch', '-s', '-F', '0', '-o', str(tmp / (name + '.c')), '-i',
+                        str(terminal / (name + '.patch')), str(vterm / 'src' / (name + '.c'))], check=True)
+    codecs = shlex.split(subprocess.check_output(
+        ['pkg-config', '--cflags', '--libs', 'libjpeg', 'libpng16', 'libwebp', 'zlib'], text=True))
+    engine_sources = ('engine.c', 'engine_sequences.c', 'engine_keys.c', 'sync_output.c', 'links.c', 'screen_reflow.c',
+                      'graphics.c', 'graphics_cell.c', 'graphics_decode.c')
+    subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-std=c99', '-Wl,-z,defs',
+                    '-I' + str(tmp), '-I' + str(vterm / 'include'), '-I' + str(vterm / 'src'), '-I' + str(src),
+                    *[str(terminal / name) for name in engine_sources], str(state), str(src / 'wallpaper_codec.c'),
+                    *[str(p) for p in sorted((vterm / 'src').glob('*.c')) if p.name not in ('screen.c', 'state.c')],
+                    *codecs, '-lxkbcommon', '-lutil', '-o', str(out)], check=True)
     lib = C.CDLL(str(out))
     signatures = {
         'ft_new': ([C.c_int, C.c_int], C.c_void_p),
@@ -284,6 +294,10 @@ def ui_tests(tmp, home, env):
     external = tmp / 'external-terminal'
     external.write_text('#!/bin/sh\npwd > "$HOME/external-cwd"\nprintf "%s\\0" "$@" > "$HOME/external-args"\n')
     external.chmod(0o755)
+    opener = tmp / 'xdg-open'
+    opener.write_text('#!/bin/sh\nprintf "%s" "$1" > "$HOME/opened-link"\n')
+    opener.chmod(0o700)
+    files_env = dict(env, PATH=str(tmp) + os.pathsep + env.get('PATH', os.defpath))
     applications = tmp / 'data/applications'
     applications.mkdir(parents=True, exist_ok=True)
     (applications / 'files-terminal-fixture.desktop').write_text(
@@ -300,7 +314,7 @@ def ui_tests(tmp, home, env):
             output = (tmp / f'files-{len(procs)}.log').open('w')
             logs.append(output)
             p = subprocess.Popen([str(BIN / 'rediwm-files'), str(home)],
-                                 env=dict(env, WAYLAND_DISPLAY=display), stdout=output, stderr=output)
+                                 env=dict(files_env, WAYLAND_DISPLAY=display), stdout=output, stderr=output)
             procs.append(p)
             return p
         with IPCClient(sock) as ipc:
@@ -346,7 +360,7 @@ def ui_tests(tmp, home, env):
             target = home / "folder with ' quotes"
             target.mkdir()
             # Terminal keeps Ctrl+L; explicitly focus the file list first.
-            click(350, 160)
+            click(350, 130)
             key(38, (29,))
             ipc.type_text(str(target))
             key(28)
@@ -355,29 +369,55 @@ def ui_tests(tmp, home, env):
             box = ipc.get_window_debug(ident)['client_box']
             click(350, box['height'] - 55)
             command('sleep 30')
+            children = Path(f'/proc/{shell}/task/{shell}/children')
+            wait_for(lambda: children.read_text().strip(),
+                     'foreground command started before Ctrl+C')
             key(46, (29,))
             interrupted = home / 'interrupted'
             command('printf done > ' + shlex.quote(str(interrupted)))
             wait_for(lambda: interrupted.exists(), 'Ctrl+C interrupts foreground command')
             # The external action preserves desktop-entry argv and Files' cwd.
-            default_height = max(100, int((box['height'] - 26 - 112) / 3))
+            # Default Files chrome: 82px above content, 26px footer.
+            default_height = max(100, (box['height'] - 26 - 82) // 3)
             top = box['height'] - 26 - default_height
             click(box['width'] - 49, top + 16)
             wait_for(lambda: external_args.exists(), 'configured external terminal')
             assert external_cwd.read_text().strip() == str(target)
             assert external_args.read_bytes() == b'--flag\0two words\0'
             assert Path(f'/proc/{shell}').exists()
+            click(350, box['height'] - 55)
+            link_ready = home / 'link-ready'
+            command("clear; printf 'https://example.test/files\\n'; touch " + shlex.quote(str(link_ready)))
+            wait_for(link_ready.exists, 'link printed in the terminal')
+            ipc.wait_for_frame()
+            ipc.key(29, True)
+            click(240, top + 48)
+            ipc.key(29, False)
+            opened_link = home / 'opened-link'
+            wait_for(lambda: opened_link.exists() and opened_link.read_text(), 'Files Ctrl+click opened the link')
+            assert opened_link.read_text() == 'https://example.test/files'
             if shutil.which('wl-copy') and shutil.which('wl-paste'):
                 clipboard_env = dict(env, WAYLAND_DISPLAY=display)
                 pasted = home / 'clipboard-pasted'
-                copy = subprocess.Popen(['wl-copy', '--foreground', '--paste-once'], stdin=subprocess.PIPE, env=clipboard_env)
+                copy = subprocess.Popen(['wl-copy', '--foreground', '--paste-once'], stdin=subprocess.PIPE,
+                                        env=clipboard_env)
                 procs.append(copy)
                 copy.stdin.write(('printf pasted > ' + shlex.quote(str(pasted))).encode())
                 copy.stdin.close()
                 # The terminal header action leaves keyboard focus in Files;
                 # take the terminal again before pasting.
                 click(350, box['height'] - 55)
-                time.sleep(.1)  # Wayland selection offer follows wl-copy startup.
+                def clipboard_ready():
+                    result = subprocess.run(
+                        ['wl-paste', '--list-types'],
+                        env=clipboard_env,
+                        capture_output=True,
+                        timeout=3,
+                    )
+                    return (result.returncode == 0 and
+                            b'text/plain;charset=utf-8' in result.stdout.splitlines())
+
+                wait_for(clipboard_ready, 'Wayland clipboard offer ready')
                 key(47, (29, 42))  # Ctrl+Shift+V.
                 copy.wait(timeout=5)
                 key(28)
@@ -398,13 +438,22 @@ def ui_tests(tmp, home, env):
                 wait_for(has_selection, 'terminal publishes selected text')
                 copied = subprocess.run(['wl-paste', '--no-newline'], env=clipboard_env, stdout=subprocess.PIPE, timeout=5, check=True).stdout
                 assert copied == b'SELECTABLE', ('terminal selection', copied)
+                primary = subprocess.run(['wl-paste', '--primary', '--no-newline'], env=clipboard_env,
+                                         stdout=subprocess.PIPE, timeout=5, check=True).stdout
+                assert primary == b'SELECTABLE', ('terminal primary selection', primary)
+                primary_pasted = home / 'primary-pasted'
+                ipc.type_text("printf '%s' '")
+                ipc.click_at(box['x'] + 300, box['y'] + top + 48, button=0x112)
+                command("' > " + shlex.quote(str(primary_pasted)))
+                wait_for(lambda: primary_pasted.exists(), 'Files middle-click pasted primary selection')
+                assert primary_pasted.read_bytes() == b'SELECTABLE'
             # Resizing the shared divider changes the preferred height and persists it.
             click(400, top, True)
             click(400, top - 50, False)
             key(62)
             state = tmp / 'state/rediwm/files-view'
             wait_for(lambda: state.exists(), 'drawer height saved')
-            assert state.read_bytes()[0:1] == b'4'
+            assert state.read_bytes()[0:1] == b'6'
             # Hidden drawer is idle. Check all Files and shell threads together.
             time.sleep(.8)
             before = task_switches(first.pid) + task_switches(shell)
@@ -437,7 +486,10 @@ def ui_tests(tmp, home, env):
             second_window = next(w for w in ipc.get_windows() if w['app_id'] == 'rediwm-files' and w['id'] != ident)
             ipc.focus_window(second_window['id'])
             ipc.wait_for('window_geometry_settled', window_id=second_window['id'])
-            assert not Path(f'/proc/{second.pid}/task/{second.pid}/children').read_text().strip()
+            # The second launcher forwards OpenWindow to the shared instance.
+            assert second_window['pid'] == first.pid
+            assert second.wait(timeout=4) == 0
+            assert int(pidfile.read_text()) == shell
             key(62)
             other_shell = wait_for(lambda: int(pidfile.read_text()) if pidfile.read_text() != str(shell) else None, 'independent terminal')
             assert other_shell != shell
@@ -457,21 +509,30 @@ def ui_tests(tmp, home, env):
             wait_for(session_members, 'foreground job started')
             key(62)
             # Close confirmation also covers the hidden terminal; cancellation preserves it.
+            def window_exists(window_id):
+                return any(w['id'] == window_id for w in ipc.get_windows())
+
             ipc.action('close_window', {'id': ident})
             time.sleep(.15)
-            assert first.poll() is None
+            assert window_exists(ident)
             key(1)
-            assert first.poll() is None and Path(f'/proc/{shell}').exists()
+            assert window_exists(ident)
+            assert Path(f'/proc/{shell}').exists()
+            assert session_members(), 'foreground job survives cancellation'
             ipc.action('close_window', {'id': ident})
             time.sleep(.15)
             key(28)
-            first.wait(timeout=4)
-            assert not Path(f'/proc/{shell}').exists(), 'shell reaped on close'
-            assert second.poll() is None and Path(f'/proc/{other_shell}').exists()
+            wait_for(lambda: not window_exists(ident), 'confirmed window closed')
+            wait_for(lambda: not Path(f'/proc/{shell}').exists(), 'shell reaped on close')
+            wait_for(lambda: not session_members(), 'foreground job terminated on close')
+            assert first.poll() is None
+            assert window_exists(second_window['id'])
+            assert Path(f'/proc/{other_shell}').exists()
             # Opened once and left alone: closing needs no confirmation.
             ipc.action('close_window', {'id': second_window['id']})
-            second.wait(timeout=4)
-            assert not Path(f'/proc/{other_shell}').exists(), 'idle shell hung up on close'
+            wait_for(lambda: not window_exists(second_window['id']), 'idle window closed')
+            wait_for(lambda: not Path(f'/proc/{other_shell}').exists(), 'idle shell hung up on close')
+            assert first.wait(timeout=4) == 0
         print('Files: F4/repeat, input, copy/paste, selection, external launch, following, divider/resize, idle, workspaces, minimize, independent windows and close/cancel and idle close', flush=True)
     except Exception:
         for path in tmp.glob('*.log'):
@@ -526,7 +587,7 @@ def terminal_drop_test(tmp, home, env, list_view=False):
                 ipc.pointer_button(272, False)
             if list_view:
                 width = ipc.get_window_debug(ident)['client_box']['width']
-                click(width - 232, 80)
+                click(width - 226, 62)
             key(62)
             ready = home / (source.name + '-ready')
             ipc.type_text('printf ready > ' + shlex.quote(str(ready)))
@@ -535,7 +596,7 @@ def terminal_drop_test(tmp, home, env, list_view=False):
             # Build a command before giving focus to the list. The drop must
             # insert arguments, preserve that command and return keyboard focus.
             ipc.type_text("printf '%s\\0' > " + shlex.quote(str(output)) + ' ')
-            sx, sy = 250, (178 if list_view else 158)
+            sx, sy = 250, (148 if list_view else 128)
             click(500, 300)  # Focus empty space so single-click opening cannot navigate.
             key(30, (29,))
             move(sx, sy)

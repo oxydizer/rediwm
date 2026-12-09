@@ -11,10 +11,10 @@ const main = @import("../../main.zig");
 const section = @import("appearance_dock.zig").section;
 const Section = @import("appearance.zig").Section;
 
-pub fn appColorsNote(s: *Section, a: std.mem.Allocator, color: [4]f32) Widget {
-    const message = status(s);
+pub fn appColorsNote(self: *Section, a: std.mem.Allocator, color: [4]f32) Widget {
+    const message = status(self);
     const text = @import("ui").text;
-    const width: f32 = @floatFromInt(@max(120, s.cc.panel_box.width - @as(i32, if (s.cc.panel_box.width < 660) 70 else 238) - 100));
+    const width: f32 = @floatFromInt(@max(120, self.cc.panel_box.width - @as(i32, if (self.cc.panel_box.width < 660) 70 else 238) - 100));
     var lines: std.ArrayList(Widget) = .empty;
     var start: usize = 0;
     var words = std.mem.tokenizeScalar(u8, message, ' ');
@@ -33,36 +33,36 @@ pub fn appColorsNote(s: *Section, a: std.mem.Allocator, color: [4]f32) Widget {
 }
 
 pub fn onApplyAppColors(owner: ?*anyopaque, id: usize) void {
-    const s = section(owner);
-    const server = s.cc.server;
+    const self = section(owner);
+    const server = self.cc.server;
     if (server.app_colors.job != null or server.config.compositor.follow_app_colors) return;
-    s.app_colors_message = "";
+    self.app_colors_message = "";
     manager.start(server, if (id == 0) .gtk else .qt) catch |err| manager.fail(server, err);
 }
 
 pub fn onFollowChanged(owner: ?*anyopaque, _: usize, on: bool) void {
-    const s = section(owner);
-    const server = s.cc.server;
+    const self = section(owner);
+    const server = self.cc.server;
     if (server.greeter_mode) return;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "follow_app_colors", on) catch |err| {
-        s.app_colors_message = i18n.fmt(&s.app_colors_message_buf, i18n.tr("Could not save application color preference: {reason}."), .{ .reason = @errorName(err) }) catch "";
-        s.cc.refresh();
+        self.app_colors_message = i18n.fmt(&self.app_colors_message_buf, i18n.tr("Could not save application color preference: {reason}."), .{ .reason = @errorName(err) }) catch "";
+        self.cc.refresh();
         return;
     };
     server.config.compositor.follow_app_colors = on;
-    s.app_colors_message = "";
+    self.app_colors_message = "";
     manager.sync(server);
-    s.cc.refresh();
+    self.cc.refresh();
 }
 
-fn status(s: *Section) []const u8 {
-    if (s.app_colors_message.len > 0) return s.app_colors_message;
-    const state = &s.cc.server.app_colors;
+fn status(self: *Section) []const u8 {
+    if (self.app_colors_message.len > 0) return self.app_colors_message;
+    const state = &self.cc.server.app_colors;
     if (state.job != null) return i18n.tr("Applying app colors…");
-    if (state.failure) |err| return failure(s, err);
-    if (s.cc.server.config.compositor.follow_app_colors) {
+    if (state.failure) |err| return failure(self, err);
+    if (self.cc.server.config.compositor.follow_app_colors) {
         if (state.result) |result| {
-            if (result.qt_error) |err| return failure(s, err);
+            if (result.qt_error) |err| return failure(self, err);
             if (!result.gtk_notified) return i18n.tr("Following application colors. GTK live updates are unavailable; restart GTK apps after theme changes. Choose GTK in Brave or Chrome, System theme in Firefox, or Linux in Falkon.");
             if (!result.support.qt5 and !result.support.qt6) return i18n.tr("Following GTK colors. Install qt5ct or qt6ct to include Qt apps. Choose GTK in Brave or Chrome, or System theme in Firefox; restart apps once if needed.");
         }
@@ -83,11 +83,11 @@ fn status(s: *Section) []const u8 {
     return i18n.tr("Uses the main theme. Apply again after changing it; restart apps to see the colors.");
 }
 
-fn failure(s: *Section, err: anyerror) []const u8 {
+fn failure(self: *Section, err: anyerror) []const u8 {
     return switch (err) {
         error.QtToolsMissing => i18n.tr("Install qt5ct for Qt 5 apps or qt6ct for Qt 6 apps, then apply again."),
         error.ManagedSymlink => i18n.tr("A toolkit config folder is a symlink. Apply the colors in its real location, or make it a regular folder."),
         error.InvalidManagedCss => i18n.tr("The RediWM block in gtk.css is incomplete. Repair it before applying colors."),
-        else => i18n.fmt(&s.app_colors_message_buf, i18n.tr("Could not apply app colors: {reason}. Check your configuration files and permissions."), .{ .reason = @errorName(err) }) catch i18n.tr("Could not apply app colors. Check your configuration files and permissions."),
+        else => i18n.fmt(&self.app_colors_message_buf, i18n.tr("Could not apply app colors: {reason}. Check your configuration files and permissions."), .{ .reason = @errorName(err) }) catch i18n.tr("Could not apply app colors. Check your configuration files and permissions."),
     };
 }

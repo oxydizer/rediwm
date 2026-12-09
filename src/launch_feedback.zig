@@ -47,20 +47,20 @@ const Launch = struct {
     origin: ?Origin,
 };
 
-fn Str(comptime n: usize) type {
+fn Str(comptime capacity: usize) type {
     return struct {
-        buf: [n]u8 = undefined,
+        buf: [capacity]u8 = undefined,
         len: usize = 0,
 
         fn init(value: []const u8) @This() {
-            var s: @This() = .{};
-            s.len = @min(value.len, n);
-            @memcpy(s.buf[0..s.len], value[0..s.len]);
-            return s;
+            var self: @This() = .{};
+            self.len = @min(value.len, capacity);
+            @memcpy(self.buf[0..self.len], value[0..self.len]);
+            return self;
         }
 
-        fn get(s: *const @This()) []const u8 {
-            return s.buf[0..s.len];
+        fn get(self: *const @This()) []const u8 {
+            return self.buf[0..self.len];
         }
     };
 }
@@ -78,7 +78,7 @@ pub fn init(self: *Self, server: *Server) void {
 }
 
 pub fn deinit(self: *Self) void {
-    if (self.timer) |t| t.remove();
+    if (self.timer) |timer| timer.remove();
     self.timer = null;
     self.len = 0;
 }
@@ -190,7 +190,7 @@ fn finish(self: *Self) void {
 /// One timer for the earliest deadline, disarmed when idle.
 fn armTimer(self: *Self) void {
     if (self.len == 0) {
-        if (self.timer) |t| t.timerUpdate(0) catch {};
+        if (self.timer) |timer| timer.timerUpdate(0) catch {};
         return;
     }
     var earliest = self.launches[0].deadline_ms;

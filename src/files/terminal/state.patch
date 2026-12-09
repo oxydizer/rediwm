@@ -1,0 +1,72 @@
+--- state.c
++++ state.c
+@@ -1,0 +2,7 @@
++
++/* RediWM saves rows before scroll moves their continuation markers. */
++void ft_screen_scroll_history(VTermScreen *screen, VTermRect rect, int down);
++void ft_graphics_clear_screen(void *terminal);
++void ft_vterm_sync_set(VTermState *state, int enabled);
++int ft_vterm_sync_status(VTermState *state);
++void ft_vterm_keyboard_reset(VTermState *state, int hard);
+@@ -130,0 +137 @@
++    ft_screen_scroll_history(state->vt->screen, rect, downward);
+@@ -836,0 +844,4 @@
++  case 2026:
++    ft_vterm_sync_set(state, val);
++    break;
++
+@@ -910,0 +922,4 @@
++
++    case 2026:
++      vterm_push_output_sprintf_ctrl(state->vt, C1_CSI, "?2026;%d$y", ft_vterm_sync_status(state));
++      return;
+@@ -943 +959,4 @@
+-      return 0;
++      /* The kitty keyboard protocol's CSI < u and CSI = u go to the embedder. */
++      if(state->fallbacks && state->fallbacks->csi)
++        return (*state->fallbacks->csi)(leader, args, argcount, intermed, command, state->fbdata);
++      return 0;
+@@ -1097,0 +1116,4 @@
++      if(state->vt->screen) {
++        void *user = vterm_screen_get_cbdata(state->vt->screen);
++        if(user) ft_graphics_clear_screen(user);
++      }
+@@ -1797,0 +1820,2 @@
++      else if(state->fallbacks && state->fallbacks->osc)
++        return (*state->fallbacks->osc)(command, frag, state->fbdata);
+@@ -2027 +2051,3 @@
+-  if(state->at_phantom && state->pos.col < cols-1) {
++  /* Primary reflow has already positioned the insertion point. */
++  bool stock_resize = !state->vt->screen || state->mode.alt_screen;
++  if(stock_resize && state->at_phantom && state->pos.col < cols-1) {
+@@ -2041 +2067 @@
+-  updatecursor(state, &oldpos, 1);
++  updatecursor(state, &oldpos, stock_resize);
+@@ -2073,0 +2100,2 @@
++  ft_vterm_sync_set(state, 0);
++  ft_vterm_keyboard_reset(state, hard);
+@@ -2135,0 +2164,4 @@
++  }
++  if(state->vt->screen) {
++    void *user = vterm_screen_get_cbdata(state->vt->screen);
++    if(user) ft_graphics_clear_screen(user);
+@@ -2347,0 +2380,19 @@
++
++/* Move right by `right` columns and down by `down` rows, scrolling at the
++ * bottom the way a newline does. A column past the row stops on the last cell. */
++void ft_vterm_image_cursor(VTermState *state, int right, int down)
++{
++  if(!state || right < 0 || down < 0) return;
++  if(down > 4096) down = 4096;
++  if(right > 4096) right = 4096;
++  VTermPos oldpos = state->pos;
++  for(int i = 0; i < down; i++) linefeed(state);
++  int width = THISROWWIDTH(state);
++  if(width < 1) width = 1;
++  int col = state->pos.col + right;
++  if(col >= width) {
++    state->pos.col = width - 1;
++    state->at_phantom = 1;
++  } else state->pos.col = col;
++  updatecursor(state, &oldpos, 0);
++}

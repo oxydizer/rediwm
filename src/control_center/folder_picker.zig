@@ -24,7 +24,7 @@ const Picker = struct {
 
     fn destroy(self: *Picker) void {
         if (active == self) active = null;
-        if (self.source) |s| s.remove();
+        if (self.source) |source| source.remove();
         self.process.signal(.TERM) catch {};
         self.process.close();
         _ = c.close(self.fd);
@@ -51,8 +51,8 @@ const Picker = struct {
     fn readable(fd: c_int, _: wl.EventMask, self: *Picker) c_int {
         while (true) {
             var buf: [4096]u8 = undefined;
-            const n = c.read(fd, &buf, buf.len);
-            if (n < 0) switch (std.posix.errno(n)) {
+            const got = c.read(fd, &buf, buf.len);
+            if (got < 0) switch (std.posix.errno(got)) {
                 .INTR => continue,
                 .AGAIN => return 0,
                 else => {
@@ -60,15 +60,15 @@ const Picker = struct {
                     return 0;
                 },
             };
-            if (n == 0) {
+            if (got == 0) {
                 self.finish();
                 return 0;
             }
-            if (self.output.items.len + @as(usize, @intCast(n)) > max_output) {
+            if (self.output.items.len + @as(usize, @intCast(got)) > max_output) {
                 self.end(null);
                 return 0;
             }
-            self.output.appendSlice(a, buf[0..@intCast(n)]) catch {
+            self.output.appendSlice(a, buf[0..@intCast(got)]) catch {
                 self.end(null);
                 return 0;
             };
@@ -84,7 +84,11 @@ pub fn running() bool {
 
 /// Ends a chooser still open, without calling back (server shutdown).
 pub fn cancel() void {
-    if (active) |p| p.destroy();
+    if (active) |picker| picker.destroy();
+}
+
+pub fn cancelFor(owner: *anyopaque) void {
+    if (active) |picker| if (picker.owner == owner) picker.destroy();
 }
 
 /// Opens the chooser at `start_dir`; `on_done` gets the chosen folder's path

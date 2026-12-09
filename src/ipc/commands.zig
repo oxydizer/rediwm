@@ -50,7 +50,7 @@ pub const specs = [_]CommandSpec{
     .{ .id = .theme_list, .wire_name = "theme.list", .kind = .query, .description = "List installed and embedded theme packs", .params_schema = "{}", .description_order = 107 },
     .{ .id = .theme_apply, .wire_name = "theme.apply", .kind = .action, .description = "Apply a pack while preserving personal overrides", .params_schema = "{\"id\":string}", .description_order = 108 },
     .{ .id = .theme_install, .wire_name = "theme.install", .kind = .action, .description = "Install a theme ZIP or directory using the isolated helper", .params_schema = "{\"path\":string,\"replace\"?:boolean}", .description_order = 109 },
-    .{ .id = .set_desktop_mode, .kind = .action, .description = "Set Canvas, Tiling or Scrolling mode", .params_schema = "{\"mode\":\"canvas\" | \"tiling\" | \"scrolling\", \"persist\"?:boolean}", .description_order = 101 },
+    .{ .id = .set_desktop_mode, .kind = .action, .description = "Set Classic, Canvas, Tiling or Scrolling mode", .params_schema = "{\"mode\":\"classic\" | \"canvas\" | \"tiling\" | \"scrolling\", \"persist\"?:boolean}", .description_order = 101 },
     .{ .id = .set_workspace_layout, .kind = .action, .description = "Set a workspace to split tiles, a scrolling strip, floating, or the mode's default", .params_schema = "{\"workspace\":number, \"layout\":\"split\" | \"scrolling\" | \"floating\" | \"default\"}", .description_order = 102 },
     .{ .id = .switch_workspace, .kind = .action, .description = "Activate a workspace", .params_schema = "{\"workspace\":number}", .description_order = 103 },
     .{ .id = .move_to_workspace, .kind = .action, .description = "Move a window and its dialogs or tabs to a workspace and follow", .params_schema = "{\"id\":number, \"workspace\":number}", .description_order = 104 },
@@ -59,8 +59,8 @@ pub const specs = [_]CommandSpec{
     .{
         .id = .tiling_action,
         .kind = .action,
-        .description = "Toggle floating/workspace tiling, rotate, swap or resize an automatic split",
-        .params_schema = "{\"action\": \"toggle_floating\" | \"toggle_workspace_tiling\" | \"toggle_split\" | \"swap_left\" | \"swap_right\" | \"swap_up\" | \"swap_down\" | \"resize_split_left\" | \"resize_split_right\" | \"resize_split_up\" | \"resize_split_down\" | \"consume_left\" | \"consume_right\" | \"cycle_column_width\", \"id\"?: number}",
+        .description = "Toggle floating/workspace tiling, rotate, swap or resize an automatic split, or save a floating choice for the window's app",
+        .params_schema = "{\"action\": \"toggle_floating\" | \"toggle_workspace_tiling\" | \"toggle_split\" | \"swap_left\" | \"swap_right\" | \"swap_up\" | \"swap_down\" | \"resize_split_left\" | \"resize_split_right\" | \"resize_split_up\" | \"resize_split_down\" | \"consume_left\" | \"consume_right\" | \"cycle_column_width\" | \"always_float_app\" | \"always_tile_app\" | \"forget_app_floating\", \"id\"?: number}",
         .description_order = 100,
     },
     .{
@@ -354,7 +354,7 @@ pub const specs = [_]CommandSpec{
         .id = .set_zoom,
         .kind = .action,
         .description = "Set camera zoom to a supported percentage",
-        .params_schema = "{\"percent\": 100 | 85 | 70 | 55}",
+        .params_schema = "{\"percent\": configured desktop zoom percent (1-100)}",
         .description_order = 54,
     },
     .{
@@ -716,6 +716,14 @@ pub const specs = [_]CommandSpec{
         .description_order = 81,
     },
     .{
+        .id = .hold,
+        .automation = true,
+        .kind = .action,
+        .description = "Inject a touchpad hold gesture for input tests",
+        .params_schema = "{\"phase\": \"begin\" | \"end\", \"fingers\"?: number, \"cancelled\"?: boolean}",
+        .description_order = 112,
+    },
+    .{
         .id = .undo,
         .kind = .action,
         .description = "Undo the last spatial action (move, resize, zoom, pan, or focus change)",
@@ -797,7 +805,7 @@ pub const specs = [_]CommandSpec{
         .kind = .action,
         .description = "Split or merge a display, set monitor preferences, and optionally save the result",
         .params_schema = "{\"output\": string, \"split\"?: string, \"monitor\"?: number, \"layout\"?: \"default\" | \"floating\" | \"tiling\" | \"scrolling\", \"taskbar\"?: boolean | \"default\" | \"on\" | \"off\", \"dock\"?: boolean | \"default\" | \"on\" | \"off\", \"save\"?: boolean}",
-        .description_order = 112,
+        .description_order = 114,
         .cli = .{ .name = "split-output", .aliases = &.{"split_output"}, .synopsis = "<display> [<percentages|none>] [--monitor <N> [--layout <default|floating|tiling|scrolling>] [--taskbar <default|on|off>] [--dock <default|on|off>]] [--save]" },
     },
     .{ .id = .output_heads, .kind = .query, .description = "List physical displays and the logical monitors they show", .params_schema = "{}", .description_order = 113 },
@@ -817,9 +825,9 @@ pub fn RouteTag(comptime route: Route) type {
     comptime {
         @setEvalBranchQuota(200_000);
         var names: []const []const u8 = &.{};
-        for (specs) |s| {
-            if (@hasField(if (route == .query) protocol.Request else protocol.Action, @tagName(s.id))) {
-                names = names ++ .{@tagName(s.id)};
+        for (specs) |spec| {
+            if (@hasField(if (route == .query) protocol.Request else protocol.Action, @tagName(spec.id))) {
+                names = names ++ .{@tagName(spec.id)};
             }
         }
         return @Enum(u8, .exhaustive, names, &std.simd.iota(u8, names.len));
@@ -831,9 +839,9 @@ pub fn lookup(comptime route: Route, name: []const u8) ?RouteTag(route) {
         @setEvalBranchQuota(200_000);
         const Pair = struct { []const u8, RouteTag(route) };
         var pairs: []const Pair = &.{};
-        for (specs) |s| {
-            if (@hasField(if (route == .query) protocol.Request else protocol.Action, @tagName(s.id)))
-                pairs = pairs ++ .{Pair{ s.wire(), @field(RouteTag(route), @tagName(s.id)) }};
+        for (specs) |spec| {
+            if (@hasField(if (route == .query) protocol.Request else protocol.Action, @tagName(spec.id)))
+                pairs = pairs ++ .{Pair{ spec.wire(), @field(RouteTag(route), @tagName(spec.id)) }};
         }
         break :blk std.StaticStringMap(RouteTag(route)).initComptime(pairs);
     };
@@ -853,25 +861,25 @@ pub fn requiresAutomation(request: protocol.Request) bool {
 
 fn automationCommand(comptime name: []const u8) bool {
     @setEvalBranchQuota(100_000);
-    for (specs) |s| if (std.mem.eql(u8, @tagName(s.id), name)) return s.automation;
+    for (specs) |spec| if (std.mem.eql(u8, @tagName(spec.id), name)) return spec.automation;
     return false;
 }
 
 pub const capabilities = blk: {
     @setEvalBranchQuota(100_000);
     var result: [specs.len][]const u8 = undefined;
-    for (specs, 0..) |s, i| result[i] = s.wire();
+    for (specs, 0..) |spec, i| result[i] = spec.wire();
     break :blk result;
 };
 
 pub const descriptions = blk: {
     var result: [specs.len]protocol.CommandDesc = undefined;
-    for (specs) |s| result[s.description_order] = .{
-        .name = s.wire(),
-        .kind = @tagName(s.kind),
-        .description = s.description,
-        .params_schema = s.params_schema,
-        .units = s.units,
+    for (specs) |spec| result[spec.description_order] = .{
+        .name = spec.wire(),
+        .kind = @tagName(spec.kind),
+        .description = spec.description,
+        .params_schema = spec.params_schema,
+        .units = spec.units,
     };
     break :blk result;
 };
@@ -880,17 +888,17 @@ comptime {
     @setEvalBranchQuota(800_000);
     for (std.meta.tags(CommandId)) |id| {
         var count: usize = 0;
-        for (specs) |s| if (s.id == id) {
+        for (specs) |spec| if (spec.id == id) {
             count += 1;
         };
         if (count != 1) @compileError("expected one IPC spec for " ++ @tagName(id));
     }
-    for (specs, 0..) |s, i| {
-        if (s.description.len == 0 or s.params_schema.len == 0) @compileError("missing IPC description/schema");
-        if (s.description_order >= specs.len) @compileError("invalid description order");
+    for (specs, 0..) |spec, i| {
+        if (spec.description.len == 0 or spec.params_schema.len == 0) @compileError("missing IPC description/schema");
+        if (spec.description_order >= specs.len) @compileError("invalid description order");
         for (specs[0..i]) |prev| {
-            if (prev.description_order == s.description_order) @compileError("duplicate description order");
-            if (std.mem.eql(u8, prev.wire(), s.wire())) @compileError("duplicate IPC wire name");
+            if (prev.description_order == spec.description_order) @compileError("duplicate description order");
+            if (std.mem.eql(u8, prev.wire(), spec.wire())) @compileError("duplicate IPC wire name");
         }
     }
 }
@@ -899,9 +907,9 @@ pub fn CliTag(comptime action_only: bool) type {
     comptime {
         @setEvalBranchQuota(100_000);
         var names: []const []const u8 = &.{};
-        for (specs) |s| {
-            const cli = if (action_only) s.action_cli else s.cli;
-            if (cli != null) names = names ++ .{@tagName(s.id)};
+        for (specs) |spec| {
+            const cli = if (action_only) spec.action_cli else spec.cli;
+            if (cli != null) names = names ++ .{@tagName(spec.id)};
         }
         return @Enum(u8, .exhaustive, names, &std.simd.iota(u8, names.len));
     }
@@ -913,14 +921,14 @@ pub fn lookupCli(comptime action_only: bool, name: []const u8) ?CliTag(action_on
         const Tag = CliTag(action_only);
         const Pair = struct { []const u8, Tag };
         var pairs: []const Pair = &.{};
-        for (specs) |s| {
-            if (if (action_only) s.action_cli else s.cli) |cli| {
+        for (specs) |spec| {
+            if (if (action_only) spec.action_cli else spec.cli) |cli| {
                 const names = &[_][]const u8{cli.name} ++ cli.aliases;
                 for (names) |key| {
                     for (pairs) |pair| if (std.mem.eql(u8, key, pair[0])) {
                         @compileError("duplicate CLI spelling: " ++ key);
                     };
-                    pairs = pairs ++ .{Pair{ key, @field(Tag, @tagName(s.id)) }};
+                    pairs = pairs ++ .{Pair{ key, @field(Tag, @tagName(spec.id)) }};
                 }
             }
         }

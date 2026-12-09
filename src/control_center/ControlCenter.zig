@@ -44,7 +44,6 @@ const panel = @import("panel.zig");
 const default_width = panel.default_width;
 const default_height = panel.default_height;
 const page_labels = panel.page_labels;
-const sidebarWidth = panel.sidebarWidth;
 const page_names = panel.page_names;
 const page_descriptions = panel.page_descriptions;
 const page_icons = panel.page_icons;
@@ -59,7 +58,11 @@ const pageClicked = panel.pageClicked;
 const deviceClicked = panel.deviceClicked;
 const brightnessChanged = panel.brightnessChanged;
 const filesSingleClickChanged = panel.filesSingleClickChanged;
+const filesFoldersFirstChanged = panel.filesFoldersFirstChanged;
 const filesAudioPlayerChanged = panel.filesAudioPlayerChanged;
+const page_intro_capacity = 2;
+const general_card_count = 10;
+const display_card_count = 9;
 const ControlCenter = @This();
 
 server: *Server,
@@ -86,9 +89,11 @@ bars: ui.widgets.scroll_container.BarStep = .{},
 nav_selection: anim.Anim = .{},
 nav_selected_row: f32 = 0,
 nav_hover: ui.hover_glide.Glide = .{},
+reveal_nav: bool = true,
 background: panel_paint.Background = .{},
 /// Fires `idle_release_ms` after the last paint (`releaseIdlePixels`).
 idle_timer: ?*wl.EventSource = null,
+shortcut_autosave_timer: ?*wl.EventSource = null,
 /// Content size; x/y stay 0 (see `screenBox`).
 panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
 
@@ -107,22 +112,28 @@ retired_configs: std.ArrayList(@import("config").loader.Config) = .empty,
 pointer_down: bool = false,
 /// The window is activated; keys arrive only with `hasKeyboardFocus`.
 focused: bool = false,
+paste_target: ?*Widget = null,
 root: Widget = undefined,
 root_children: [2]Widget = undefined,
 body_children: [2]Widget = undefined,
 search: settings_search.State = .{},
 sidebar_children: [2]Widget = undefined,
-nav_rows: [page_names.len]Widget = undefined,
+nav_rows: [@import("sidebar.zig").capacity]Widget = undefined,
+page_grid: Widget = undefined,
+page_intro: [2]Widget = undefined,
+disclosed: std.EnumSet(@import("disclosure.zig").Id) = .empty,
 nav_children: [page_names.len][2]Widget = undefined,
-// Sized for the worst case across all pages: 2 (heading + description)
-// plus the larger of the Input and Appearance pages.
-content_children: [
-    2 + @max(
-        @typeInfo(@FieldType(input_section.Section, "row_storage")).array.len,
-        @typeInfo(@FieldType(appearance_section.Section, "group_cards")).array.len,
-    )
-]Widget = undefined,
+// A heading, a description and an unavailable-search-result hint can
+// precede any page. General and Displays assemble individual cards in tree.zig.
+content_children: [page_intro_capacity + @max(
+    general_card_count, display_card_count,
+    @typeInfo(@FieldType(input_section.Section, "row_storage")).array.len,
+    @typeInfo(@FieldType(appearance_section.Section, "group_cards")).array.len,
+    @typeInfo(@FieldType(shortcut_section.Section, "groups")).array.len,
+)]Widget = undefined,
 content_count: usize = 0,
+general_rows: [2]Widget = undefined,
+general_file_section: [5]Widget = undefined,
 general_volume: [2]Widget = undefined,
 general_output: [2]Widget = undefined,
 general_output_text: [2]Widget = undefined,
@@ -130,6 +141,10 @@ general_display: [2]Widget = undefined,
 general_display_text: [2]Widget = undefined,
 general_files: [2]Widget = undefined,
 general_files_text: [2]Widget = undefined,
+general_folders: [2]Widget = undefined,
+general_folders_text: [2]Widget = undefined,
+general_folder_sizes: [2]Widget = undefined,
+general_folder_sizes_text: [2]Widget = undefined,
 general_audio: [2]Widget = undefined,
 general_audio_text: [2]Widget = undefined,
 brightness_children: [2]Widget = undefined,
@@ -196,7 +211,11 @@ fn createWindow(server: *Server, wlr_output: *wlr.Output, welcome: bool) !*Contr
     server.output_layout.getBox(wlr_output, &box);
     if (box.width > 0 and box.height > 0) {
         // Leave room for the frame and the taskbar on small outputs.
-        width = @min(width, box.width - 48);
+        var width_available = box.width - 48;
+        if (server.config.compositor.taskbar_position.vertical()) {
+            if (@import("../Output.zig").fromWlr(wlr_output)) |output| width_available = @min(width_available, output.usableBox().width - 16);
+        }
+        width = @min(width, width_available);
         height = @min(height, box.height - 140);
     }
     width = @max(min_width, width);
@@ -227,6 +246,7 @@ fn createWindow(server: *Server, wlr_output: *wlr.Output, welcome: bool) !*Contr
     cc.node_data = .{ .role = .{ .control_center = cc } };
     scene_data.SceneData.attach(&cc.node_data, &buffer_node.node);
     cc.idle_timer = server.wl_server.getEventLoop().addTimer(*ControlCenter, idleTimer, cc) catch null;
+    cc.shortcut_autosave_timer = server.wl_server.getEventLoop().addTimer(*ControlCenter, shortcutAutosaveTimer, cc) catch null;
 
     server.input.open_control_center = cc;
     if (!welcome) {
@@ -240,10 +260,17 @@ fn createWindow(server: *Server, wlr_output: *wlr.Output, welcome: bool) !*Contr
 
 /// Closes the window: the content goes now, the frame animates out.
 pub fn close(cc: *ControlCenter) void {
+    // Keep the editor alive when a draft could not be persisted. The user
+    // must be able to correct the command or retry the failed write.
+    if (!cc.shortcuts.autosaveInline(cc)) return;
     cc.destroy();
 }
 
 pub fn destroy(cc: *ControlCenter) void {
+    @import("folder_picker.zig").cancelFor(cc);
+    if (cc.shortcut_autosave_timer) |timer| timer.remove();
+    cc.shortcut_autosave_timer = null;
+    cc.cancelPaste();
     if (cc.idle_timer) |timer| timer.remove();
     cc.idle_timer = null;
     // Dispatcher holds raw pointers into this tree. Drop them before the
@@ -256,18 +283,19 @@ pub fn destroy(cc: *ControlCenter) void {
     if (cc.systemd_client) |client| client.detachSettings();
     cc.welcome.deinit();
     cc.search.deinit();
+    for (&cc.appearance.px) |*control| control.editor.deinit();
     cc.input.arena.deinit();
     cc.input_sources.deinit();
     cc.services.deinit();
     cc.printers.deinit();
     cc.key_settings.deinit();
-    if (cc.server.network) |m| m.cancelUnlock();
+    if (cc.server.network) |manager| manager.cancelUnlock();
     cc.network.deinit();
     cc.firewall.deinit();
-    if (cc.page == .bluetooth) if (cc.server.bluetooth) |m| m.closed();
+    if (cc.page == .bluetooth) if (cc.server.bluetooth) |manager| manager.closed();
     cc.bluetooth.deinit();
     users_section.deinit(cc);
-    cc.shortcuts.arena.deinit();
+    cc.shortcuts.deinit();
     cc.desktop.arena.deinit();
     cc.power_settings.arena.deinit();
     cc.region.deinit();
@@ -291,12 +319,19 @@ pub fn destroy(cc: *ControlCenter) void {
     gpa.destroy(cc);
 }
 
+fn shortcutAutosaveTimer(cc: *ControlCenter) c_int {
+    _ = cc.shortcuts.autosaveInline(cc);
+    return 0;
+}
+
 /// The window was activated or deactivated (`Toplevel.setActivated`).
 pub fn setActivated(cc: *ControlCenter, activated: bool) void {
     if (cc.focused == activated) return;
     cc.focused = activated;
     if (!activated) {
-        cc.shortcuts.cancel();
+        _ = cc.shortcuts.autosaveInline(cc);
+        cc.cancelPaste();
+        cc.shortcuts.cancelRecording();
         cc.requestWidgetRepaint();
     }
 }
@@ -388,6 +423,9 @@ pub const selectDisplayOutput = cc_keys.selectDisplayOutput;
 pub const selectedDisplayOutput = cc_keys.selectedDisplayOutput;
 pub const showingPage = cc_keys.showingPage;
 pub const focusSearch = cc_keys.focusSearch;
+pub const focusedTextField = cc_keys.focusedTextField;
+pub const pasteText = cc_keys.pasteText;
+pub const cancelPaste = cc_keys.cancelPaste;
 pub const selectKey = cc_keys.selectKey;
 
 const cc_relayout = @import("relayout.zig");

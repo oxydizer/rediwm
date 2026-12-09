@@ -47,19 +47,10 @@ pub fn addPaint(ns: u64) void {
     paint_ns += ns;
 }
 
-pub fn nowNs() u64 {
-    var ts: std.posix.timespec = undefined;
-    switch (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts))) {
-        .SUCCESS => {},
-        else => return 0,
-    }
-    const sec: u64 = @intCast(@max(ts.sec, 0));
-    const nsec: u64 = @intCast(@max(ts.nsec, 0));
-    return sec *% 1_000_000_000 +% nsec;
-}
+pub const nowNs = @import("platform").clock.monotonicNs;
 
-pub fn slideOffset(t: f32, slide_distance: f32) i32 {
-    const clamped = std.math.clamp(t, 0, 1);
+pub fn slideOffset(progress: f32, slide_distance: f32) i32 {
+    const clamped = std.math.clamp(progress, 0, 1);
     return @intFromFloat(@round((1 - clamped) * slide_distance));
 }
 
@@ -67,10 +58,24 @@ pub fn slideOffset(t: f32, slide_distance: f32) i32 {
 /// so animation frames do not have to repaint pixels. No-ops when the node
 /// already has this position and opacity, so settled panels are not damaged
 /// on unrelated output frames.
-pub fn applySlide(buffer_node: *sn.Buffer, box: wlr.Box, t: f32, slide_distance: f32) void {
-    const clamped = std.math.clamp(t, 0, 1);
-    const x = box.x;
-    const y = box.y + slideOffset(clamped, slide_distance);
+pub fn applySlide(buffer_node: *sn.Buffer, box: wlr.Box, progress: f32, slide_distance: f32) void {
+    applySlideOffset(buffer_node, box, progress, 0, slideOffset(progress, slide_distance));
+}
+
+pub fn applyTaskbarSlide(buffer_node: *sn.Buffer, box: wlr.Box, progress: f32, distance: f32, position: @import("config").types.TaskbarPosition) void {
+    const offset = slideOffset(progress, distance);
+    switch (position) {
+        .top => applySlideOffset(buffer_node, box, progress, 0, -offset),
+        .bottom => applySlideOffset(buffer_node, box, progress, 0, offset),
+        .left => applySlideOffset(buffer_node, box, progress, -offset, 0),
+        .right => applySlideOffset(buffer_node, box, progress, offset, 0),
+    }
+}
+
+fn applySlideOffset(buffer_node: *sn.Buffer, box: wlr.Box, progress: f32, dx: i32, dy: i32) void {
+    const clamped = std.math.clamp(progress, 0, 1);
+    const x = box.x + dx;
+    const y = box.y + dy;
     if (buffer_node.node.x != x or buffer_node.node.y != y) {
         buffer_node.node.setPosition(x, y);
     }

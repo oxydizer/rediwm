@@ -31,8 +31,8 @@ pub fn failure(self: *App, err: anyerror) void {
 }
 
 pub fn open(self: *App, path: []const u8) void {
-    if (self.close_tab == null) for (self.tabs.items, 0..) |t, i| {
-        if (t.path != null and std.mem.eql(u8, t.path.?, path)) {
+    if (self.close_tab == null) for (self.tabs.items, 0..) |tab, i| {
+        if (tab.path != null and std.mem.eql(u8, tab.path.?, path)) {
             self.selected = i;
             self.changed();
             return;
@@ -43,6 +43,86 @@ pub fn open(self: *App, path: []const u8) void {
         a.free(owned);
         return;
     };
+}
+
+const compare_mod = @import("compare.zig");
+
+/// A compare that waits for its file to load into a tab.
+pub const PendingCompare = struct {
+    path: [:0]u8,
+    compare: *compare_mod.Compare,
+
+    pub fn deinit(self: *PendingCompare) void {
+        a.free(self.path);
+        self.compare.deinit();
+    }
+};
+
+/// Opens `path` side by side with the text of `other`, labelled `label`.
+/// Files hands over the committed version as a private file named
+/// `rediwm-files-compare-*`, which is removed once read; any other file (a
+/// compare asked for by hand) is only read. The tab is the file's own, so an
+/// open tab of it gains the compare.
+pub fn openComparing(self: *App, path: []const u8, other: []const u8, label: []const u8) void {
+    const old = readCompare(other) catch {
+        self.message(tr("Could not read the version to compare with."));
+        self.open(path);
+        return;
+    };
+    defer a.free(old);
+    const cmp = compare_mod.Compare.init(a, old, label) catch return self.open(path);
+    if (self.close_tab == null) for (self.tabs.items, 0..) |tab, i| {
+        if (tab.path != null and std.mem.eql(u8, tab.path.?, path)) {
+            if (tab.compare) |previous| previous.deinit();
+            tab.compare = cmp;
+            self.selected = i;
+            self.changed();
+            return;
+        }
+    };
+    const owned = a.dupeSentinel(u8, path, 0) catch return cmp.deinit();
+    self.pending_compares.append(a, .{ .path = owned, .compare = cmp }) catch {
+        a.free(owned);
+        cmp.deinit();
+    };
+    self.open(path);
+}
+
+/// Most of the other version read: the editor's own limit for drafts.
+const compare_limit = 8 * 1024 * 1024;
+
+fn readCompare(file: []const u8) ![]u8 {
+    const c = @import("c_gfx");
+    const file_z = try a.dupeSentinel(u8, file, 0);
+    defer a.free(file_z);
+    const fd = c.open(file_z, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (fd < 0) return error.OpenFailed;
+    defer _ = c.close(fd);
+    var stat: c.struct_stat = undefined;
+    if (c.fstat(fd, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFREG or stat.st_size > compare_limit) return error.NotComparable;
+    const text = try a.alloc(u8, @intCast(stat.st_size));
+    errdefer a.free(text);
+    var got: usize = 0;
+    while (got < text.len) {
+        const chunk = c.read(fd, text.ptr + got, text.len - got);
+        if (chunk <= 0) return error.ReadFailed;
+        got += @intCast(chunk);
+    }
+    if (std.mem.startsWith(u8, std.fs.path.basename(file), "rediwm-files-compare-") and stat.st_uid == c.getuid()) _ = c.unlink(file_z);
+    return text;
+}
+
+/// Gives a loaded tab the compare that waited for it.
+fn attachCompare(self: *App, tab: *Tab) void {
+    const path = tab.path orelse return;
+    for (self.pending_compares.items, 0..) |pending, i| {
+        if (!std.mem.eql(u8, pending.path, path)) continue;
+        if (tab.compare) |previous| previous.deinit();
+        tab.compare = pending.compare;
+        a.free(pending.path);
+        _ = self.pending_compares.orderedRemove(i);
+        return;
+    }
 }
 
 pub fn sync(self: *App) void {
@@ -65,37 +145,39 @@ pub fn sync(self: *App) void {
         }
         switch (job.kind) {
             .load => {
-                for (self.tabs.items, 0..) |t, i| if (t.path != null and std.mem.eql(u8, t.path.?, job.path)) {
+                for (self.tabs.items, 0..) |tab, i| if (tab.path != null and std.mem.eql(u8, tab.path.?, job.path)) {
                     self.selected = i;
+                    attachCompare(self, tab);
                     self.changed();
                     return;
                 };
                 if (self.current().path != null or self.current().doc.text.items.len > 0 or self.current().doc.modified()) self.newTab() catch return;
-                const t = self.current();
+                const tab = self.current();
                 const path = a.dupeSentinel(u8, job.path, 0) catch return;
-                t.doc.deinit();
-                t.doc = job.document.?;
+                tab.doc.deinit();
+                tab.doc = job.document.?;
                 job.document = null;
-                t.path = path;
-                t.stamp = job.stamp;
-                t.dy = 0;
-                t.scroll_x = 0;
-                t.measure = .{};
+                tab.path = path;
+                tab.stamp = job.stamp;
+                tab.dy = 0;
+                tab.scroll_x = 0;
+                tab.measure = .{};
                 self.notice_len = 0;
+                attachCompare(self, tab);
                 self.recordRecent(job.path);
                 self.changed();
             },
             .save => if (self.findTab(job.tab_id)) |i| {
-                const t = self.tabs.items[i];
+                const tabs = self.tabs.items[i];
                 const path = a.dupeSentinel(u8, job.path, 0) catch return;
-                if (t.path) |old| a.free(old);
-                t.path = path;
-                t.stamp = job.stamp;
-                if (t.doc.revision == job.revision) t.doc.saved = t.doc.position;
+                if (tabs.path) |old| a.free(old);
+                tabs.path = path;
+                tabs.stamp = job.stamp;
+                if (tabs.doc.revision == job.revision) tabs.doc.saved = tabs.doc.position;
                 self.message(tr("Saved"));
                 self.recordRecent(job.path);
                 self.changed();
-                if (self.close_tab == t.id and !t.doc.modified()) self.finishClose();
+                if (self.close_tab == tabs.id and !tabs.doc.modified()) self.finishClose();
             },
             .open_dialog => self.open(job.path),
             .save_dialog => if (self.findTab(job.tab_id)) |i| {
@@ -120,31 +202,31 @@ pub fn sync(self: *App) void {
 
 pub fn choose(self: *App, saving: bool) void {
     if (self.operation != null) return;
-    const t = self.current();
-    self.operation = op.Operation.start(if (saving) .save_dialog else .open_dialog, self.io, t.id, t.path orelse "", "", null) catch |err| {
+    const tab = self.current();
+    self.operation = op.Operation.start(if (saving) .save_dialog else .open_dialog, self.io, tab.id, tab.path orelse "", "", null) catch |err| {
         self.failure(err);
         return;
     };
 }
 
-pub fn startSave(self: *App, t: *Tab, path: []const u8, stamp: ?op.Stamp) void {
+pub fn startSave(self: *App, tab: *Tab, path: []const u8, stamp: ?op.Stamp) void {
     // A small document is copied so typing can continue while it is
     // written. A large one is written where it is, which needs the text to
     // stay put until the save finishes (see `Document.locked`).
-    const borrow = t.doc.text.items.len > op.copy_limit;
-    self.operation = op.Operation.startSave(self.io, t.id, path, t.doc.bom, t.doc.text.items, borrow, stamp) catch |err| {
+    const borrow = tab.doc.text.items.len > op.copy_limit;
+    self.operation = op.Operation.startSave(self.io, tab.id, path, tab.doc.bom, tab.doc.text.items, borrow, stamp) catch |err| {
         self.failure(err);
         return;
     };
-    self.operation.?.revision = t.doc.revision;
-    t.doc.locked = borrow;
+    self.operation.?.revision = tab.doc.revision;
+    tab.doc.locked = borrow;
     self.message(tr("Saving…"));
 }
 
-pub fn save(self: *App, as: bool) void {
+pub fn save(self: *App, save_as: bool) void {
     if (self.operation != null) return;
-    const t = self.current();
-    if (as or t.path == null) self.choose(true) else self.startSave(t, t.path.?, t.stamp);
+    const tab = self.current();
+    if (save_as or tab.path == null) self.choose(true) else self.startSave(tab, tab.path.?, tab.stamp);
 }
 
 pub fn requestClose(self: *App) void {
@@ -192,6 +274,11 @@ pub fn act(self: *App, action: Action) void {
         .wrap => {
             self.wrap = !self.wrap;
             self.current().scroll_x = 0;
+            self.port().clamp();
+        },
+        .line_numbers => {
+            self.line_numbers = !self.line_numbers;
+            self.savePreferences();
             self.port().clamp();
         },
     }

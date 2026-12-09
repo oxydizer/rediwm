@@ -47,14 +47,14 @@ pub fn refreshStartLogo(bar: *Taskbar) void {
 // `&bar.start_logo` or a chip's `&state.icon`.
 pub fn updateIcon(server: *Server, held: *?icon_service.Entry, lookup: icon_service.Lookup) void {
     const new_icon: ?icon_service.Entry = switch (lookup) {
-        .ready => |e| e,
+        .ready => |entry| entry,
         .pending, .missing => null,
     };
-    const old_id: ?u64 = if (held.*) |e| e.id else null;
-    const new_id: ?u64 = if (new_icon) |e| e.id else null;
+    const old_id: ?u64 = if (held.*) |entry| entry.id else null;
+    const new_id: ?u64 = if (new_icon) |entry| entry.id else null;
     if (old_id != new_id) {
-        if (old_id) |id| server.iconRelease(id);
         if (new_id) |id| server.iconAcquire(id);
+        if (old_id) |id| server.iconRelease(id);
     }
     held.* = new_icon;
 }
@@ -64,8 +64,8 @@ pub fn updateIcon(server: *Server, held: *?icon_service.Entry, lookup: icon_serv
 // merely focused or minimized, so we walk a copy sorted by each toplevel's
 // stable creation-order `id` instead — the on-screen chip order then only
 // changes when a window actually opens or closes.
-pub fn taskbarOrderLessThan(_: void, a: *Toplevel, b: *Toplevel) bool {
-    return (if (a.tab_group != 0) a.tab_group else a.id) < (if (b.tab_group != 0) b.tab_group else b.id);
+pub fn taskbarOrderLessThan(_: void, left: *Toplevel, right: *Toplevel) bool {
+    return left.id < right.id;
 }
 
 /// Returns a window's position in the taskbar-owned order, if present.
@@ -95,22 +95,109 @@ pub fn moveChipOrder(order: []u64, from: usize, to: usize) bool {
     return true;
 }
 
-fn chipOrderLessThan(order: []const u64, a: *Toplevel, b: *Toplevel) bool {
-    const a_index = chipOrderIndex(order, a.id) orelse return taskbarOrderLessThan({}, a, b);
-    const b_index = chipOrderIndex(order, b.id) orelse return taskbarOrderLessThan({}, a, b);
+fn chipOrderLessThan(order: []const u64, left: *Toplevel, right: *Toplevel) bool {
+    const a_index = chipOrderIndex(order, left.id) orelse return taskbarOrderLessThan({}, left, right);
+    const b_index = chipOrderIndex(order, right.id) orelse return taskbarOrderLessThan({}, left, right);
     return a_index < b_index;
+}
+
+const StripOrder = struct {
+    strip: *const @import("../scroll_layout.zig").Strip,
+    chips: []const u64,
+};
+
+// Strip members follow their columns and cells. Floating chips follow their saved order.
+fn stripOrderLessThan(order: StripOrder, left: *Toplevel, right: *Toplevel) bool {
+    const tiling = @import("../auto_tiling.zig");
+    const b_at = order.strip.locate(tiling.key(right));
+    if (order.strip.locate(tiling.key(left))) |a_at| {
+        const b_loc = b_at orelse return true;
+        return if (a_at.column == b_loc.column) a_at.cell < b_loc.cell else a_at.column < b_loc.column;
+    }
+    if (b_at != null) return false;
+
+    // A window may lack a saved position if reserving chip order failed.
+    const a_index = chipOrderIndex(order.chips, left.id) orelse std.math.maxInt(usize);
+    const b_index = chipOrderIndex(order.chips, right.id) orelse std.math.maxInt(usize);
+    if (a_index != b_index) return a_index < b_index;
+    if (taskbarOrderLessThan({}, left, right)) return true;
+    if (taskbarOrderLessThan({}, right, left)) return false;
+    return left.id < right.id;
+}
+
+/// Whether the bar has a chip for `toplevel` (when it shows windows at all).
+pub fn lists(bar: *const Taskbar, toplevel: *Toplevel) bool {
+    return @import("../workspaces.zig").visible(toplevel) and
+        !(bar.server.world.workspaces.active and toplevel.currentOutput() != Output.fromWlr(bar.wlr_output)) and
+        !(toplevel.live_rules.skip_taskbar orelse false);
+}
+
+/// Puts windows in chip order, left to right: a scrolling workspace's strip
+/// order, else the order the user dragged chips into. Whatever else lists
+/// windows by the taskbar (the cover-flow switcher in scrolling mode) sorts
+/// with this too, so the two always agree. `by_chip_order` is false while the
+/// saved order could not take every window.
+pub fn sortWindows(bar: *const Taskbar, items: []*Toplevel, by_chip_order: bool) void {
+    std.mem.sort(*Toplevel, items, {}, taskbarOrderLessThan);
+    const strip = if (Output.fromWlr(bar.wlr_output)) |out|
+        if (@import("../scroll_tiling.zig").scrolling(bar.server, out.workspace_id))
+            &bar.server.world.workspaces.tiler.strips[out.workspace_id - 1]
+        else
+            null
+    else
+        null;
+    if (strip) |found| {
+        std.mem.sort(*Toplevel, items, StripOrder{ .strip = found, .chips = bar.chip_order.items }, stripOrderLessThan);
+    } else if (by_chip_order) {
+        std.mem.sort(*Toplevel, items, bar.chip_order.items, chipOrderLessThan);
+    }
+}
+
+fn discardChip(bar: *Taskbar, chip: *ChipState) void {
+    if (bar.hover_target == .chip and bar.hover_target.chip == chip.toplevel) bar.hover_target = .none;
+    if (chip.buffer_node) |node| node.node.destroy();
+    chip.releaseRasters();
+    if (chip.icon) |entry| bar.server.iconRelease(entry.id);
+}
+
+/// An allocation failure keeps the live chips. Remove closed windows
+/// without allocating or dereferencing a pointer outside the world list.
+fn discardClosedChips(bar: *Taskbar) bool {
+    var changed = false;
+    var i: usize = 0;
+    while (i < bar.chips.items.len) {
+        const target = bar.chips.items[i].toplevel;
+        var iterator = bar.server.world.toplevels.iterator(.forward);
+        while (iterator.next()) |toplevel| {
+            if (toplevel == target) break;
+        } else {
+            var chip = bar.chips.orderedRemove(i);
+            discardChip(bar, &chip);
+            changed = true;
+            continue;
+        }
+        i += 1;
+    }
+    return changed;
 }
 
 // Returns whether any chip needs a frame: a new raster, a FLIP, or removal.
 pub fn reconcile(bar: *Taskbar, now_ms: i64) bool {
+    return reconcileAlloc(bar, now_ms, gpa);
+}
+
+fn reconcileAlloc(bar: *Taskbar, now_ms: i64, allocator: std.mem.Allocator) bool {
     var changed = false;
     var visible: std.ArrayList(*Toplevel) = .empty;
-    defer visible.deinit(gpa);
-    var it = bar.server.world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
-        if (!bar.itemShown(.windows) or !@import("../workspaces.zig").visible(toplevel) or (bar.server.world.workspaces.active and toplevel.currentOutput() != Output.fromWlr(bar.wlr_output)) or toplevel.tab_hidden or (toplevel.live_rules.skip_taskbar orelse false)) continue;
-        visible.append(gpa, toplevel) catch break;
+    defer visible.deinit(allocator);
+    var iterator = bar.server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
+        if (!bar.itemShown(.windows) or !lists(bar, toplevel)) continue;
+        visible.append(allocator, toplevel) catch return discardClosedChips(bar);
     }
+
+    var next: std.ArrayList(ChipState) = .empty;
+    next.ensureTotalCapacity(allocator, visible.items.len) catch return discardClosedChips(bar);
     std.mem.sort(*Toplevel, visible.items, {}, taskbarOrderLessThan);
 
     // Keep order entries for live windows even while they are hidden, on
@@ -147,8 +234,8 @@ pub fn reconcile(bar: *Taskbar, now_ms: i64) bool {
                 bar.chip_order.appendAssumeCapacity(toplevel.id);
             }
         }
-        std.mem.sort(*Toplevel, visible.items, bar.chip_order.items, chipOrderLessThan);
     }
+    sortWindows(bar, visible.items, custom_order_ready);
 
     const layout = bar.calculateLayout(visible.items.len);
     if (!std.meta.eql(layout, bar.item_layout)) {
@@ -163,10 +250,14 @@ pub fn reconcile(bar: *Taskbar, now_ms: i64) bool {
         changed = true;
     }
     const chip_w = sharedChipWidth(bar, visible.items.len);
-    var next: std.ArrayList(ChipState) = .empty;
-    var x: f32 = bar.item_layout.x[@intFromEnum(taskbar_items.Item.windows)] orelse 0;
+    const vertical = bar.position.vertical();
+    const geometry_layout = @import("layout.zig");
+    if (vertical) bar.window_scroll = @min(bar.window_scroll, visible.items.len -| geometry_layout.windowCapacity(bar));
+    const pitch: f32 = if (vertical) @floatFromInt(geometry_layout.rowPitch()) else chip_w + @as(f32, @floatFromInt(chipGap()));
+    var position = (bar.item_layout.x[@backingInt(taskbar_items.Item.windows)] orelse 0) -
+        @as(f32, @floatFromInt(bar.window_scroll)) * pitch;
     for (visible.items) |toplevel| {
-        const new_target = x;
+        const new_target = position;
         var state: ChipState = found: {
             for (bar.chips.items, 0..) |chip, i| {
                 if (chip.toplevel == toplevel) break :found bar.chips.orderedRemove(i);
@@ -176,7 +267,8 @@ pub fn reconcile(bar: *Taskbar, now_ms: i64) bool {
         if (state.buffer_node == null) {
             const node = bar.tree.createSceneBuffer(null) catch |err| {
                 log.err("reconcile: could not create chip buffer: {}", .{err});
-                break;
+                discardChip(bar, &state);
+                continue;
             };
             node.setFilterMode(.bilinear);
             scene_data.SceneData.attach(&bar.node_data, &node.node);
@@ -195,7 +287,10 @@ pub fn reconcile(bar: *Taskbar, now_ms: i64) bool {
         // space or number of open windows changes `chip_w` itself.
         state.width = chip_w;
         const delta = old_render - new_target;
-        if (@abs(delta) >= 0.5) {
+        if (vertical) {
+            // Scroll full rows so controls in adjacent sections never overlap.
+            state.flip.cancel(0);
+        } else if (@abs(delta) >= 0.5) {
             // FLIP: the chip already occupies `delta` px away from its new
             // slot; ease that offset back to zero instead of jumping.
             state.flip = .initCurve(delta, 0, now_ms, anim.curveFor(.taskbar_flip));
@@ -207,28 +302,17 @@ pub fn reconcile(bar: *Taskbar, now_ms: i64) bool {
             } else state.dirty = true;
         }
         if (state.dirty) changed = true;
-        next.append(gpa, state) catch break;
-        x += state.width + @as(f32, @floatFromInt(chipGap()));
+        next.appendAssumeCapacity(state);
+        position += pitch;
     }
     // Whatever is left belongs to windows that closed or left the taskbar.
     if (bar.chips.items.len > 0) changed = true;
-    for (bar.chips.items) |*chip| {
-        if (chip.buffer_node) |node| node.node.destroy();
-        chip.releaseRasters();
-        if (chip.icon) |e| bar.server.iconRelease(e.id);
-    }
-    bar.chips.deinit(gpa);
+    for (bar.chips.items) |*chip| discardChip(bar, chip);
+    bar.chips.deinit(allocator);
     bar.chips = next;
-
-    if (bar.hover_target == .chip) {
-        var still_present = false;
-        for (bar.chips.items) |chip| {
-            if (chip.toplevel == bar.hover_target.chip) {
-                still_present = true;
-                break;
-            }
-        }
-        if (!still_present) bar.hover_target = .none;
-    }
     return changed;
+}
+
+test "taskbar lifecycle retains live chips and drops closed chips when allocation fails" {
+    try @import("reconcile_tests.zig").allocationFailures(reconcileAlloc);
 }

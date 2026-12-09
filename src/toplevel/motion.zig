@@ -77,7 +77,12 @@ pub fn ignoreCloseInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
 }
 
 pub fn applyVisualTransform(toplevel: *Toplevel, now_ms: i64) void {
-    if (!projection.setTreeOutput(&toplevel.frame_tree.node, @import("../workspaces.zig").outputFor(toplevel))) {
+    const panorama = @import("../world/panorama.zig");
+    const pane = panorama.membership(toplevel);
+    const home = if (pane == .none) @import("../workspaces.zig").outputFor(toplevel) else toplevel.server.world.panorama.output;
+    if (!projection.setTreeOutput(&toplevel.frame_tree.node, home) or
+        !projection.setTreePane(&toplevel.frame_tree.node, pane))
+    {
         toplevel.frame_tree.node.setEnabled(false);
         return;
     }
@@ -94,9 +99,14 @@ pub fn applyVisualTransform(toplevel: *Toplevel, now_ms: i64) void {
     const x = visualX(toplevel, now_ms) + animOffset(toplevel.dodge_x, now_ms) + animOffset(toplevel.switch_x, now_ms) - lift.x;
     const y = visualY(toplevel, now_ms) + animOffset(toplevel.dodge_y, now_ms) + animOffset(toplevel.switch_y, now_ms) - lift.y;
     if (toplevel.in_world and !toplevel.closing) {
-        const shown = toplevel.switch_leaving or @import("../window_tabs.zig").visible(toplevel);
+        const shown = toplevel.switch_leaving or @import("../window_visibility.zig").visible(toplevel);
         toplevel.frame_tree.node.setEnabled(toplevel.server.world.overview.contains(toplevel.id) or
-            (shown and !@import("../scroll_tiling.zig").culled(toplevel, x, y) and toplevel.cameraFocusOpacity() > 0));
+            (shown and !@import("../scroll_tiling.zig").culled(toplevel, x, y) and (pane != .none or toplevel.cameraFocusOpacity() > 0)));
+    }
+    const zone = @import("../hybrid_zones.zig").forWindow(toplevel);
+    if (!projection.setTreeViewport(&toplevel.frame_tree.node, zone)) {
+        toplevel.frame_tree.node.setEnabled(false);
+        return;
     }
     if (toplevel.server.world.overview.apply(toplevel, x, y, zoom_scale * factor * toplevel.drag_lift_value, now_ms)) return;
     if (!toplevel.closing) if (toplevel.launch_origin) |origin| {
@@ -114,19 +124,19 @@ pub fn applyVisualTransform(toplevel: *Toplevel, now_ms: i64) void {
 /// square grows into the frame, centre to centre, keeping the frame's aspect.
 pub fn launchGrowth(toplevel: *const Toplevel, origin: LaunchOrigin, x: i32, y: i32, rest_zoom: f64, amount: f32) struct { x: i32, y: i32, zoom: f64 } {
     const world = &toplevel.server.world;
-    const t: f64 = amount;
+    const amount_f: f64 = amount;
     const w = @as(f64, @floatFromInt(@max(toplevel.chrome_width, 1))) * rest_zoom;
     const h = @as(f64, @floatFromInt(@max(toplevel.chrome_height, 1))) * rest_zoom;
     const icon = world.toWorld(origin.x + origin.width / 2, origin.y + origin.height / 2);
     const icon_side = @max(origin.width, origin.height) / world.camera.zoom();
     const start = std.math.clamp(icon_side / @max(w, h), 0.01, 1);
-    const f = start + (1 - start) * t;
-    const cx = icon.x + (@as(f64, @floatFromInt(x)) + w / 2 - icon.x) * t;
-    const cy = icon.y + (@as(f64, @floatFromInt(y)) + h / 2 - icon.y) * t;
+    const factor = start + (1 - start) * amount_f;
+    const cx = icon.x + (@as(f64, @floatFromInt(x)) + w / 2 - icon.x) * amount_f;
+    const cy = icon.y + (@as(f64, @floatFromInt(y)) + h / 2 - icon.y) * amount_f;
     return .{
-        .x = @intFromFloat(@round(cx - w * f / 2)),
-        .y = @intFromFloat(@round(cy - h * f / 2)),
-        .zoom = rest_zoom * f,
+        .x = @intFromFloat(@round(cx - w * factor / 2)),
+        .y = @intFromFloat(@round(cy - h * factor / 2)),
+        .zoom = rest_zoom * factor,
     };
 }
 
@@ -174,9 +184,9 @@ pub fn clearDragLift(toplevel: *Toplevel) void {
     if (toplevel.in_world) toplevel.applyVisualTransform(nowMs());
 }
 
-pub fn animOffset(a: anim.Anim, now_ms: i64) i32 {
-    if (!a.active()) return 0;
-    return @intFromFloat(@round(a.value(now_ms)));
+pub fn animOffset(animation: anim.Anim, now_ms: i64) i32 {
+    if (!animation.active()) return 0;
+    return @intFromFloat(@round(animation.value(now_ms)));
 }
 
 /// Slides the frame `dx`/`dy` world units from where it is, or back with 0/0.

@@ -82,6 +82,39 @@ test "fillRect paints solid color inside a device-pixel buffer" {
     try std.testing.expectEqual(@as(u32, 0), pixels[0]);
 }
 
+test "shared renderer gates accelerator underlines on Alt state" {
+    const previous_theme = theme.global;
+    defer theme.global = previous_theme;
+    theme.global.accent = .{ 1, 0, 0, 1 };
+
+    var plain_pixels: [140 * 44]u32 = @splat(0);
+    var alt_pixels: [140 * 44]u32 = @splat(0);
+    var plain = Renderer.init(&plain_pixels, 140, 44, 1);
+    var with_alt = Renderer.init(&alt_pixels, 140, 44, 1);
+    with_alt.alt_pressed = true;
+    const style: TextStyle = .{
+        .content = "Merge",
+        .font_size = 16,
+        .color = .{ 1, 1, 1, 1 },
+        .mnemonic_offset = 1,
+    };
+    plain.drawText(4, 0, 110, 44, style);
+    with_alt.drawText(4, 0, 110, 44, style);
+
+    var plain_has_accent = false;
+    var alt_has_accent = false;
+    for (plain_pixels) |pixel| {
+        if (((pixel >> 16) & 255) > 0 and ((pixel >> 8) & 255) == 0 and (pixel & 255) == 0)
+            plain_has_accent = true;
+    }
+    for (alt_pixels) |pixel| {
+        if (((pixel >> 16) & 255) > 0 and ((pixel >> 8) & 255) == 0 and (pixel & 255) == 0)
+            alt_has_accent = true;
+    }
+    try std.testing.expect(!plain_has_accent);
+    try std.testing.expect(alt_has_accent);
+}
+
 test "fillRect respects the active clip rect" {
     var pixels = @as([10 * 10]u32, @splat(0));
     var r = Renderer.init(&pixels, 10, 10, 1);
@@ -318,6 +351,7 @@ test "typing reveals text behind the gliding caret and preserves the suffix" {
             var middle = background;
             var complete = background;
             var r = Renderer.init(&background, 240, 90, scale);
+            r.animate_text_caret = true;
             // Hide only the caret's ink so the comparison isolates the text.
             r.palette = theme.Theme{ .caret = .{ 0, 0, 0, 0 } };
             const frame = field_widget.paintFrame(&r, .{ .x = 0, .y = 0, .w = 150, .h = 40 }, .{}, .{ .focused = true });
@@ -422,6 +456,27 @@ fn adaptiveButtonPixels(palette: theme.Theme, state: button_widget.State) [80 * 
         state,
     );
     return pixels;
+}
+
+test "secondary buttons can keep flat fills and hover shading" {
+    const top = 22 * 80 + 40;
+    const middle = 32 * 80 + 40;
+    const bottom = 42 * 80 + 40;
+
+    var palette: theme.Theme = .{};
+    const shaded = adaptiveButtonPixels(palette, .{});
+    palette.button_edge_shading = false;
+    const idle = adaptiveButtonPixels(palette, .{});
+    const hovered = adaptiveButtonPixels(palette, .{ .pointer = .hover });
+
+    try std.testing.expect(shaded[top] != shaded[middle]);
+    try std.testing.expect(shaded[bottom] != shaded[middle]);
+    try std.testing.expectEqual(shaded[middle], idle[middle]);
+    for ([_][80 * 60]u32{ idle, hovered }) |pixels| {
+        try std.testing.expectEqual(pixels[middle], pixels[top]);
+        try std.testing.expectEqual(pixels[middle], pixels[bottom]);
+    }
+    try std.testing.expect(idle[middle] != hovered[middle]);
 }
 
 test "adaptive button relief transitions inset, lifts raised, and leaves flat and protected states unchanged" {
@@ -982,4 +1037,23 @@ test "button hover glow lights adjacent and independently reachable edges" {
     try std.testing.expect(sample.red(&pixels, 99, 37) > 0x80);
     try std.testing.expect(sample.red(&pixels, 60, 53) > 0x80);
     try std.testing.expect(sample.red(&pixels, 20, 37) > 0x80);
+}
+
+test "fractional widget pen and clip are resolved directly in device pixels" {
+    const width = 128;
+    const height = 48;
+    var actual: [width * height]u32 = @splat(0);
+    var expected: [width * height]u32 = @splat(0);
+    var renderer = Renderer.init(&actual, width, height, 2);
+    const style: TextStyle = .{ .content = "MMMMM", .font_size = 13, .family = .mono, .color = .{ 1, 1, 1, 1 } };
+    renderer.drawText(1.625, 0, 51.5, 24, style);
+    // 1.625 × 2 gives a pen of 3.25, and the right clip edge snaps to 106.
+    const box: text_mod.Rect = .{ .x = 0, .y = 0, .w = 64, .h = 24 };
+    try text_mod.drawOpts(&expected, width, height, style.content, toColor(style.color), 2, .mono, 13, .{
+        .rect = box,
+        .clip = box,
+        .device_pen_x = 3.25,
+        .device_clip = .{ .x = 3, .y = 0, .w = 103, .h = height },
+    });
+    try std.testing.expectEqualSlices(u32, &expected, &actual);
 }

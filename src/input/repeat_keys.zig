@@ -32,6 +32,7 @@ test "text and caret keys repeat; action keys do not" {
     try std.testing.expect(editing(xkb.Keysym.space, " "));
     try std.testing.expect(editing(xkb.Keysym.eacute, "é"));
     try std.testing.expect(editing(xkb.Keysym.BackSpace, "\x08"));
+    try std.testing.expect(editing(xkb.Keysym.Delete, "\x7f"));
     try std.testing.expect(editing(xkb.Keysym.Left, ""));
     try std.testing.expect(!editing(xkb.Keysym.Return, "\r"));
     try std.testing.expect(!editing(xkb.Keysym.Tab, "\t"));

@@ -4,23 +4,22 @@
 
 const std = @import("std");
 const ClientCursor = @import("ui").client_cursor;
+const Outputs = @import("app_kit").Outputs;
 const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
-const c = @import("c.zig").api;
+const ext = @import("wayland").client.ext;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const key_repeat_mod = @import("ui").key_repeat;
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
 const transfer = @import("transfer.zig");
 const clipboard_mod = @import("clipboard.zig");
-const a = std.heap.c_allocator;
 const main = @import("main.zig");
 const Offer = main.Offer;
 const CSD_TITLEBAR_H = main.CSD_TITLEBAR_H;
-const RESIZE_MARGIN = main.RESIZE_MARGIN;
 const DecorationMode = main.DecorationMode;
-const OutputInfo = main.OutputInfo;
 const ClipboardSource = main.ClipboardSource;
 const DragIcon = main.DragIcon;
 const Buffer = main.Buffer;
@@ -28,17 +27,22 @@ const Client = @This();
 
 display: *wl.Display,
 compositor: ?*wl.Compositor = null,
+subcompositor: ?*wl.Subcompositor = null,
 shm: ?*wl.Shm = null,
-outputs: std.ArrayList(*OutputInfo) = .empty,
-entered_outputs: std.ArrayList(*OutputInfo) = .empty,
+outputs: Outputs = .{},
 scale: i32 = 1,
 seat: ?*wl.Seat = null,
 pointer: ?*wl.Pointer = null,
 keyboard: ?*wl.Keyboard = null,
 data_manager: ?*wl.DataDeviceManager = null,
 data_device: ?*wl.DataDevice = null,
+primary: @import("app_kit").PrimarySelection = .{},
+primary_paste_revision: ?usize = null,
 selection_offer: ?*Offer = null,
 drag_offer: ?*Offer = null,
+/// This window's copy of a drag over another window of the connection, kept
+/// until the drag leaves (`client_dnd.dataEvent`).
+foreign_offer: ?*Offer = null,
 /// The serial of the drag's last `enter`, which `accept` must quote.
 drag_enter_serial: u32 = 0,
 /// Whether the drag over the window was last told a drop here would work.
@@ -56,6 +60,10 @@ drop_move: bool = false,
 clipboard_source: ?*ClipboardSource = null,
 drag_source: ?*ClipboardSource = null,
 drag_serial: u32 = 0,
+left_button_held: bool = false,
+/// The tag of the archive export a drag waits for (`app_archives.zig`).
+pending_archive_drag: ?u64 = null,
+pending_archive_drag_serial: u32 = 0,
 drag_icon: ?DragIcon = null,
 axis_source: wl.Pointer.AxisSource = .wheel,
 finger_navigation: @import("ui").trackpad_navigation.Gesture = .{},
@@ -68,6 +76,19 @@ offers: std.ArrayList(*Offer) = .empty,
 input_serial: u32 = 0,
 wm_base: ?*xdg.WmBase = null,
 activation: ?*xdg.ActivationV1 = null,
+background_effect_manager: ?*ext.BackgroundEffectManagerV1 = null,
+tooltip_effect: ?*ext.BackgroundEffectSurfaceV1 = null,
+tooltip_surface: ?*wl.Surface = null,
+tooltip_subsurface: ?*wl.Subsurface = null,
+tooltip_buffer: ?*Buffer = null,
+tooltip_visible: bool = false,
+/// Signature of the last tooltip frame successfully published.
+tooltip_signature: u64 = 0,
+tooltip_signature_valid: bool = false,
+/// A changed tooltip is waiting for a compositor buffer release.
+tooltip_pending: bool = false,
+/// Superseded tooltip buffers remain owned until Wayland releases them.
+tooltip_retired: @import("tooltip_retirement.zig").Queue(Buffer, 2) = .{},
 preview_token: [4096:0]u8 = @splat(0),
 preview_token_len: usize = 0,
 editor_token_pending: bool = false,
@@ -85,11 +106,8 @@ decoration: ?*zxdg.ToplevelDecorationV1 = null,
 decoration_mode: DecorationMode = .unknown,
 pointer_x: f64 = 0,
 pointer_y: f64 = 0,
-cursor_shape: ClientCursor = .{},
-cursor_surface: *wl.Surface = undefined,
-cursor_theme: ?*wl.CursorTheme = null,
-cursor_serial: u32 = 0,
-cursor_name: [*:0]const u8 = "",
+cursor: ClientCursor = .{},
+tabs: @import("ui").client_tabs = .{},
 inside: bool = false,
 configured: bool = false,
 /// An acked configure is applied only by a commit; the compositor holds
@@ -110,6 +128,7 @@ bands: [4]@import("client_render.zig").RowBand = @splat(.{}),
 frame_callback: ?*wl.Callback = null,
 applied_scale: i32 = 0,
 receiving: ?transfer.Receive = null,
+receiving_torrent_prefill: bool = false,
 sends: std.ArrayList(transfer.Send) = .empty,
 xkb_context: ?*c.xkb_context = null,
 xkb_state: ?*c.xkb_state = null,
@@ -118,62 +137,57 @@ compose: @import("ui").compose.Compose = .{},
 ime: @import("ime.zig").Ime = undefined,
 /// LC_CTYPE of the session; picks the Compose table (´+c is ç in pt_BR).
 locale: []const u8 = "",
+/// Held while the window has keyboard focus. Keys arrive at every window's
+/// keyboard object, since the windows share one connection and seat.
+focused: bool = false,
+/// A drag is over this window. The data device of every window of the
+/// connection hears every drag that enters any of them.
+drag_here: bool = false,
+registry: ?*wl.Registry = null,
+/// The window's own listing worker (`client_lifecycle.zig`).
+worker: *@import("worker.zig").Worker = undefined,
+/// Non-owning capability for this window's process-wide Files I/O service.
+io_handle: @import("io_service.zig").Handle = undefined,
 app: app_mod.App,
 
 pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Client) void {
     switch (event) {
-        .global => |g| {
-            const iface = std.mem.span(g.interface);
-            self.cursor_shape.bind(registry, g.name, iface, g.version);
-            if (std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) self.ime.manager = registry.bind(g.name, @import("wayland").client.zwp.TextInputManagerV3, 1) catch null;
+        .global => |global| {
+            const iface = std.mem.span(global.interface);
+            self.cursor.bind(registry, global.name, iface, global.version);
+            self.tabs.bind(registry, global.name, iface, global.version);
+            if (std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) self.ime.manager = registry.bind(global.name, @import("wayland").client.zwp.TextInputManagerV3, 1) catch null;
             if (std.mem.eql(u8, iface, "wl_compositor")) {
-                self.compositor = registry.bind(g.name, wl.Compositor, @min(g.version, 5)) catch null;
+                self.compositor = registry.bind(global.name, wl.Compositor, @min(global.version, 5)) catch null;
+            } else if (std.mem.eql(u8, iface, "wl_subcompositor")) {
+                self.subcompositor = registry.bind(global.name, wl.Subcompositor, 1) catch null;
             } else if (std.mem.eql(u8, iface, "wl_shm")) {
-                self.shm = registry.bind(g.name, wl.Shm, 1) catch null;
+                self.shm = registry.bind(global.name, wl.Shm, 1) catch null;
             } else if (std.mem.eql(u8, iface, "wl_output")) {
-                if (registry.bind(g.name, wl.Output, @min(g.version, 4)) catch null) |proxy| {
-                    const info = a.create(OutputInfo) catch {
-                        proxy.destroy();
-                        return;
-                    };
-                    info.* = .{ .client = self, .proxy = proxy, .name = g.name };
-                    self.outputs.append(a, info) catch {
-                        proxy.destroy();
-                        a.destroy(info);
-                        return;
-                    };
-                    proxy.setListener(*OutputInfo, outputEvent, info);
-                }
+                self.outputs.add(registry, global.name, global.version);
             } else if (std.mem.eql(u8, iface, "wl_seat") and self.seat == null) {
-                self.seat = registry.bind(g.name, wl.Seat, @min(g.version, 8)) catch null;
+                self.seat = registry.bind(global.name, wl.Seat, @min(global.version, 8)) catch null;
                 if (self.seat) |seat| seat.setListener(*Client, seatEvent, self);
             } else if (std.mem.eql(u8, iface, "wl_data_device_manager")) {
-                self.data_manager = registry.bind(g.name, wl.DataDeviceManager, @min(g.version, 3)) catch null;
+                self.data_manager = registry.bind(global.name, wl.DataDeviceManager, @min(global.version, 3)) catch null;
+            } else if (std.mem.eql(u8, iface, "zwp_primary_selection_device_manager_v1") and self.app.chooser == null) {
+                self.primary.bind(registry, global.name, global.version);
+            } else if (std.mem.eql(u8, iface, "ext_background_effect_manager_v1")) {
+                self.background_effect_manager = registry.bind(global.name, ext.BackgroundEffectManagerV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_activation_v1")) {
-                self.activation = registry.bind(g.name, xdg.ActivationV1, 1) catch null;
+                self.activation = registry.bind(global.name, xdg.ActivationV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
-                self.wm_base = registry.bind(g.name, xdg.WmBase, @min(g.version, 2)) catch null;
-                if (self.wm_base) |wm| wm.setListener(*Client, wmBaseEvent, self);
+                self.wm_base = registry.bind(global.name, xdg.WmBase, @min(global.version, 2)) catch null;
+                if (self.wm_base) |wm_base| wm_base.setListener(*Client, wmBaseEvent, self);
             } else if (std.mem.eql(u8, iface, "zxdg_decoration_manager_v1")) {
-                self.decoration_manager = registry.bind(g.name, zxdg.DecorationManagerV1, 1) catch null;
+                self.decoration_manager = registry.bind(global.name, zxdg.DecorationManagerV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "zxdg_importer_v2")) {
-                self.importer = registry.bind(g.name, zxdg.ImporterV2, 1) catch null;
+                self.importer = registry.bind(global.name, zxdg.ImporterV2, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_wm_dialog_v1")) {
-                self.wm_dialog = registry.bind(g.name, xdg.WmDialogV1, 1) catch null;
+                self.wm_dialog = registry.bind(global.name, xdg.WmDialogV1, 1) catch null;
             }
         },
-        .global_remove => |ev| {
-            for (self.outputs.items, 0..) |info, i| {
-                if (info.name == ev.name) {
-                    _ = self.outputs.swapRemove(i);
-                    self.removeEnteredOutput(info);
-                    info.proxy.destroy();
-                    a.destroy(info);
-                    self.recomputeScale();
-                    break;
-                }
-            }
-        },
+        .global_remove => |ev| self.outputs.remove(ev.name),
     }
 }
 
@@ -184,13 +198,21 @@ pub fn pollTimeout(self: *Client) c_int {
     if (self.app.wheel_glide.active() or self.app.selectionNeedsScroll() or self.app.hover_active or self.app.layout_active or self.app.scroll_appearance.active or self.app.sidebar_scroll_appearance.active or self.app.horizontal_appearance.active or self.app.terminal.active or self.app.terminal.bar.active) return 16;
     if (self.app.hasRunningFolderSize()) return 33;
     var deadline: ?i64 = self.app.torrents.retry_at;
+    // Folder-size notifications can arrive while all other UI work is idle.
+    if (self.app.size_owner != null) deadline = earlier(deadline, app_mod.nowMs() + 250);
     if (self.app.terminal.close_at) |at| deadline = earlier(deadline, at);
+    if (self.app.terminal.selection_drag.deadline) |at| deadline = earlier(deadline, at);
+    const now = app_mod.nowMs();
+    if (self.primary.timeoutMs(now)) |wait| deadline = earlier(deadline, now + wait);
     if (self.app.terminal.visible) if (self.app.terminal.bar.deadline) |at| {
         deadline = earlier(deadline, at);
     };
     if (self.app.status_notice != null) deadline = earlier(deadline, self.app.status_notice_until);
     if (self.app.scanNoticeDeadline()) |at| deadline = earlier(deadline, at);
+    if (self.app.filename_tip_deadline_ms) |at| deadline = earlier(deadline, at);
+    if (self.app.transferHoverPriorityDeadline()) |at| deadline = earlier(deadline, at);
     if (self.app.audioDeadline()) |at| deadline = earlier(deadline, at);
+    if (self.app.serviceTimeout()) |wait| deadline = earlier(deadline, app_mod.nowMs() + wait);
     if (self.app.scroll_appearance.deadline) |at| deadline = earlier(deadline, at);
     if (self.app.horizontal_appearance.deadline) |at| deadline = earlier(deadline, at);
     if (self.app.sidebar_scroll_appearance.deadline) |at| deadline = earlier(deadline, at);
@@ -207,13 +229,20 @@ fn earlier(current: ?i64, candidate: i64) i64 {
     return if (current) |value| @min(value, candidate) else candidate;
 }
 
+const client_lifecycle = @import("client_lifecycle.zig");
+pub const poll_slots = client_lifecycle.poll_slots;
+pub const create = client_lifecycle.create;
+pub const step = client_lifecycle.step;
+pub const finished = client_lifecycle.finished;
+pub const pollFill = client_lifecycle.pollFill;
+pub const pollDrain = client_lifecycle.pollDrain;
+pub const destroy = client_lifecycle.destroy;
+
 const client_window = @import("client_window.zig");
 pub const openEditor = client_window.openEditor;
 pub const previewReturned = client_window.previewReturned;
 const wmBaseEvent = client_window.wmBaseEvent;
-const outputEvent = client_window.outputEvent;
 pub const recomputeScale = client_window.recomputeScale;
-pub const removeEnteredOutput = client_window.removeEnteredOutput;
 pub const surfaceEvent = client_window.surfaceEvent;
 const seatEvent = client_window.seatEvent;
 pub const xdgSurfaceEvent = client_window.xdgSurfaceEvent;
@@ -221,6 +250,7 @@ pub const wantsCsd = client_window.wantsCsd;
 pub const titlebarHeight = client_window.titlebarHeight;
 pub const decorationEvent = client_window.decorationEvent;
 pub const xdgToplevelEvent = client_window.xdgToplevelEvent;
+pub const activateWith = client_window.activateWith;
 pub const attachToParent = client_window.attachToParent;
 pub const detachParent = client_window.detachParent;
 
@@ -248,14 +278,19 @@ pub const finishDrop = client_dnd.finishDrop;
 pub const endDrop = client_dnd.endDrop;
 pub const clearDragIcon = client_dnd.clearDragIcon;
 pub const startFileDrag = client_dnd.startFileDrag;
+pub const stepArchiveDrag = client_dnd.stepArchiveDrag;
+pub const cancelPendingArchiveDrag = client_dnd.cancelPendingArchiveDrag;
 
 const client_clipboard = @import("client_clipboard.zig");
 pub const clipboardEvent = client_clipboard.clipboardEvent;
 pub const destroyClipboardSource = client_clipboard.destroyClipboardSource;
+pub const destroyDragSource = client_clipboard.destroyDragSource;
 pub const publishClipboard = client_clipboard.publishClipboard;
 pub const cancelReceive = client_clipboard.cancelReceive;
 pub const receiveClipboard = client_clipboard.receiveClipboard;
 pub const handleClipboard = client_clipboard.handleClipboard;
+pub const syncPrimary = client_clipboard.syncPrimary;
+pub const drainPrimary = client_clipboard.drainPrimary;
 
 const client_render = @import("client_render.zig");
 pub const acquireBuffer = client_render.acquireBuffer;

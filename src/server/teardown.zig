@@ -8,6 +8,7 @@ const log = std.log.scoped(.compositor);
 const Server = @import("../Server.zig");
 
 pub fn deinit(server: *Server) void {
+    if (!server.renderer.isGles2()) server.renderer_lost.link.remove();
     @import("../effects/window_move.zig").cancel(server);
     @import("../effects/window_minimize.zig").cancelAll(server);
     if (server.theme_job) |job| job.deinit();
@@ -19,16 +20,22 @@ pub fn deinit(server: *Server) void {
     // here. In both cases save before tearing down Xwayland or native clients.
     const already_terminating = server.shutting_down;
     server.shutting_down = true;
+    if (server.media_lifecycle) |lifecycle| {
+        server.media_lifecycle = null;
+        lifecycle.destroy();
+    }
     server.world.overview.cancel(&server.world);
+    @import("../world/panorama.zig").close(server);
     server.startup_tasks.deinit();
     server.reveal.deinit();
     server.session_startup.deinit();
     server.app_colors.deinit();
     if (!already_terminating) {
-        if (server.layout_autosave) |as| as.saveNow();
+        if (server.layout_autosave) |autosave| autosave.saveNow();
     }
     server.screenshot_selector.cancel();
-    @import("../clipboard.zig").cancelImageTransfers();
+    server.recording.deinit();
+    @import("../clipboard.zig").cancelTransfers();
     // Shutting down, its window is freed at once rather than animating out.
     if (server.input.open_control_center) |cc| cc.close();
     if (server.systemd_client) |client| client.destroy();
@@ -55,6 +62,7 @@ pub fn deinit(server: *Server) void {
     }
     server.stopWallpaperLoad();
     server.forgetWallpaperSource();
+    @import("../session/login_hdr.zig").deinit(server);
     if (server.login_appearance_dir) |dir| @import("../main.zig").gpa.free(dir);
     server.login_appearance_dir = null;
     @import("../control_center/folder_picker.zig").cancel();
@@ -66,13 +74,13 @@ pub fn deinit(server: *Server) void {
         w.deinit(@import("../main.zig").gpa);
         server.config_watcher = null;
     }
-    if (server.xwayland) |xw| {
+    if (server.xwayland) |xwayland| {
         server.xwayland = null;
-        xw.destroy();
+        xwayland.destroy();
     }
     server.switcher.cancel();
-    if (server.services) |s| {
-        s.stopOwnedHelpers(1000);
+    if (server.services) |services| {
+        services.stopOwnedHelpers(1000);
     }
     server.wl_server.destroyClients();
     if (server.capture_socket) |socket| {
@@ -86,7 +94,6 @@ pub fn deinit(server: *Server) void {
     if (!server.greeter_mode) server.set_gamma.link.remove();
     while (server.pending_launches.pop()) |pending| pending.destroy();
     server.pending_launches.deinit(@import("../main.zig").gpa);
-    server.window_tabs.deinit();
     @import("../extra_protocols.zig").rediwm_protocols_destroy(server.extra_protocols);
     server.extra_protocols = null;
     if (server.fifo) |fifo| {
@@ -107,12 +114,12 @@ pub fn deinit(server: *Server) void {
     server.new_output.link.remove();
     server.new_layer.link.remove();
     server.shell.deinit();
-    if (server.virtual_input) |vi| {
-        vi.destroy();
+    if (server.virtual_input) |virtual_input| {
+        virtual_input.destroy();
         server.virtual_input = null;
     }
-    if (server.screenshot_mgr) |sm| {
-        sm.deinit();
+    if (server.screenshot_mgr) |screenshot_mgr| {
+        screenshot_mgr.deinit();
         server.screenshot_mgr = null;
     }
     if (server.tray) |tray| tray.closing = true;
@@ -121,8 +128,8 @@ pub fn deinit(server: *Server) void {
         agent.destroy();
         server.polkit = null;
     }
-    if (server.notifications) |nm| {
-        nm.deinit();
+    if (server.notifications) |notifications| {
+        notifications.deinit();
         server.notifications = null;
     }
     if (server.tray) |tray| {
@@ -133,8 +140,8 @@ pub fn deinit(server: *Server) void {
 }
 
 fn destroyServices(server: *Server) void {
-    if (server.power) |pm| {
-        pm.deinit();
+    if (server.power) |power| {
+        power.deinit();
         server.power = null;
     }
     if (server.bluetooth) |bluetooth| {
@@ -145,39 +152,43 @@ fn destroyServices(server: *Server) void {
         network.destroy();
         server.network = null;
     }
-    if (server.power_profiles) |pp| {
-        pp.deinit();
+    if (server.transfers) |client| {
+        client.destroy();
+        server.transfers = null;
+    }
+    if (server.power_profiles) |power_profiles| {
+        power_profiles.deinit();
         server.power_profiles = null;
     }
     if (server.app_scopes) |scopes| {
         scopes.destroy();
         server.app_scopes = null;
     }
-    if (server.services) |s| {
-        s.deinit();
+    if (server.services) |services| {
+        services.deinit();
         server.services = null;
     }
     if (server.session != null) {
         server.session_active.link.remove();
     }
-    if (server.layout_autosave) |as| {
-        as.deinit();
+    if (server.layout_autosave) |autosave| {
+        autosave.deinit();
         server.layout_autosave = null;
     }
-    if (server.capture_mgr) |cm| {
-        cm.deinit();
+    if (server.capture_mgr) |capture_mgr| {
+        capture_mgr.deinit();
         server.capture_mgr = null;
     }
-    if (server.output_management) |om| {
-        om.destroy();
+    if (server.output_management) |output_management| {
+        output_management.destroy();
         server.output_management = null;
     }
-    if (server.output_power) |op| {
-        op.destroy();
+    if (server.output_power) |output_power| {
+        output_power.destroy();
         server.output_power = null;
     }
-    if (server.session_lock) |sl| {
-        sl.destroy();
+    if (server.session_lock) |session_lock| {
+        session_lock.destroy();
         server.session_lock = null;
     }
     if (server.audio_wake_source) |source| {
@@ -204,8 +215,8 @@ fn destroyServices(server: *Server) void {
         svc.deinit();
         server.icon_service = null;
     }
-    if (server.idle) |im| {
-        im.destroy();
+    if (server.idle) |idle| {
+        idle.destroy();
         server.idle = null;
     }
     destroyRenderer(server);
@@ -223,6 +234,8 @@ fn destroyRenderer(server: *Server) void {
     if (server.virtual_backend) |backend| backend.destroy();
     server.input.deinit();
     server.world.deinit();
+    @import("../taskbar/preview.zig").closeAll(server);
+    @import("../effects/laser_scene.zig").deinit(server);
     server.nodes.destroy();
     server.start_menu_catalog.deinit();
     glass.Engine.destroy(server.glass_engine);
@@ -236,5 +249,12 @@ fn destroyRenderer(server: *Server) void {
     if (server.wallpaper) |image| image.release();
     server.config.deinit();
     server.wl_server.destroy();
+    // The display is gone. Accepted Properties work may still be finishing.
+    // Final shutdown deliberately drains it before the std.Io provider dies.
+    if (server.desktop_properties_reaper) |reaper| {
+        reaper.deinit();
+        std.heap.c_allocator.destroy(reaper);
+        server.desktop_properties_reaper = null;
+    }
     log.info("compositor session teardown complete", .{});
 }

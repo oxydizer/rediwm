@@ -30,6 +30,8 @@ const Touch = @import("input/touch.zig");
 const Tablet = @import("input/tablet.zig");
 const Lid = @import("input/lid.zig");
 const DragDodge = @import("input/drag_dodge.zig");
+const DragTabHover = @import("input/drag_tab_hover.zig");
+const DragTaskbarHover = @import("input/drag_taskbar_hover.zig");
 const cursor_theme = @import("cursor_theme.zig");
 const gpa = @import("main.zig").gpa;
 const input_targets = @import("input/targets.zig");
@@ -60,6 +62,9 @@ pub const AccelProfile = @import("config").types.AccelProfile;
 pub const AccelCurve = @import("config").types.AccelCurve;
 
 pub const PanSession = struct {
+    zone_id: u8 = 0,
+    zone_pan_x: f64 = 0,
+    zone_pan_y: f64 = 0,
     trigger: PanTrigger,
     initiating_device: ?*wlr.InputDevice,
     /// Last known absolute cursor position (layout coords), for absolute devices.
@@ -140,6 +145,10 @@ pointer_warp: PointerWarp = undefined,
 shortcuts_inhibit: ShortcutsInhibit = undefined,
 /// A file manager slides aside while a file is dragged out of it.
 drag_dodge: DragDodge = undefined,
+/// A drag resting on a titlebar tab switches to that tab.
+drag_tab_hover: DragTabHover = undefined,
+/// A drag resting on a taskbar chip scrolls the strip to that window.
+drag_taskbar_hover: DragTaskbarHover = undefined,
 /// Touchscreens: wl_touch, or pointer emulation.
 touch: Touch = undefined,
 /// Drawing tablets: tablet-v2, or pointer emulation.
@@ -155,11 +164,11 @@ cursor_theme_len: usize = 0,
 cursor_theme_size: u32 = 0,
 cursor_source: enum { default, theme, surface, hidden } = .default,
 cursor_name: ?[*:0]const u8 = "default",
-/// No image until native input is enumerated (`holdCursor`): an arrow that
-/// cannot move yet is not shown. The image state above is still tracked.
-cursor_held: bool = false,
+cursor_holds: std.EnumSet(input_cursor.Hold) = .{},
+client_cursor: input_cursor.ClientCursor = .{},
 cursor_serial: CursorSerial = .{},
 keyboards: wl.list.Head(Keyboard, .link) = undefined,
+start_key: ?struct { keyboard: *Keyboard, code: u32 } = null,
 pointers: wl.list.Head(Pointer, .link) = undefined,
 /// Monotonic live tokens keep Settings selection safe across allocator reuse.
 next_pointer_id: u64 = 1,
@@ -172,8 +181,11 @@ open_control_center: ?*ControlCenter = null,
 open_start_menu: ?*StartMenu = null,
 window_menu: @import("taskbar/window_menu.zig").Menu = .{},
 open_calendar: ?*@import("calendar.zig").Calendar = null,
+open_volume: ?*@import("volume_popup.zig").Popup = null,
+volume_buttons: u32 = 0,
 open_battery: ?*@import("battery_popup.zig").Popup = null,
 open_wifi: ?*@import("network/popup.zig").Popup = null,
+open_transfers: ?*@import("transfers/popup.zig").Popup = null,
 screenshot_buttons: u32 = 0,
 polkit_buttons: u32 = 0,
 // The one open power menu, if any — gates keyboard grab and click-outside
@@ -248,6 +260,10 @@ pan_session: ?PanSession = null,
 gesture: enum { none, client_pinch, client_swipe, compositor_pinch, compositor_swipe, strip_swipe } = .none,
 /// The scrolling workspace a three-finger swipe moves (`strip_swipe`).
 swipe_strip: u8 = 0,
+/// A header or divider consumed the left press and owns its release.
+zone_button_held: bool = false,
+zone_divider: ?*@import("Output.zig") = null,
+zone_gesture: ?@import("zone_gesture.zig") = null,
 /// The scrolling workspace two fingers scroll over empty strip, or 0.
 finger_strip: u8 = 0,
 /// Two-finger touchpad scroll over empty desktop, distinct from middle-drag.
@@ -266,6 +282,7 @@ mini_map_buttons: u32 = 0,
 /// must still be swallowed rather than reaching whatever is now focused.
 switcher_buttons: u32 = 0,
 overview_buttons: u32 = 0,
+panorama_buttons: u32 = 0,
 /// Last known (surface-local, world) correspondence for whichever ordinary
 /// client surface currently holds pointer focus, refreshed on every real
 /// hit. Lets passthroughMotion's implicit grab (see below) keep reporting
@@ -276,6 +293,7 @@ pointer_grab_local_x: f64 = 0,
 pointer_grab_local_y: f64 = 0,
 pointer_grab_world_x: f64 = 0,
 pointer_grab_world_y: f64 = 0,
+pointer_grab_panorama: @import("world/panorama.zig").Pane = .none,
 pointer_grab_world_scale: f64 = 1,
 accel_profile: AccelProfile = .bezier,
 accel_curve: AccelCurve = undefined,
@@ -302,6 +320,7 @@ pub const focusForPress = input_targets.focusForPress;
 pub const SurfaceAnchor = struct {
     /// Window content lives in the world; layer and IME popups in the layout.
     world: bool,
+    pane: @import("world/panorama.zig").Pane = .none,
     local_x: f64,
     local_y: f64,
     origin_x: f64,
@@ -311,7 +330,8 @@ pub const SurfaceAnchor = struct {
 
     pub fn local(anchor: SurfaceAnchor, input: *const Input, lx: f64, ly: f64) geometry.Vec2 {
         const point: geometry.Vec2 = if (anchor.world) blk: {
-            const w = input.server.world.camera.toWorld(input.server.world.bounds, lx, ly);
+            const source = @import("world/panorama.zig").sourcePoint(input.server, anchor.pane, lx, ly);
+            const w = input.server.world.toWorld(source.x, source.y);
             break :blk .{ .x = w.x, .y = w.y };
         } else .{ .x = lx, .y = ly };
         return .{
@@ -408,6 +428,10 @@ pub fn init(input: *Input, server: *Server) Server.CompositorError!void {
     errdefer input.shortcuts_inhibit.deinit();
     input.drag_dodge.init(input);
     errdefer input.drag_dodge.deinit();
+    input.drag_tab_hover.init(input);
+    errdefer input.drag_tab_hover.deinit();
+    input.drag_taskbar_hover.init(input);
+    errdefer input.drag_taskbar_hover.deinit();
     input.touch.init(input);
     errdefer input.touch.deinit();
     input.tablet.init(input);
@@ -432,8 +456,9 @@ pub const applyCursorThemeImpl = input_cursor.applyCursorThemeImpl;
 pub const refreshOutputScales = input_cursor.refreshOutputScales;
 pub const setDefaultCursor = input_cursor.setDefaultCursor;
 pub const showXcursor = input_cursor.showXcursor;
-pub const holdCursor = input_cursor.holdCursor;
-pub const releaseCursor = input_cursor.releaseCursor;
+pub const setCursorHeld = input_cursor.setCursorHeld;
+pub const cursorImageHidden = input_cursor.cursorImageHidden;
+pub const setClientCursor = input_cursor.setClientCursor;
 pub const refreshBusyCursor = input_cursor.refreshBusyCursor;
 pub const setShellCursor = input_cursor.setShellCursor;
 pub const setNamedCursor = input_cursor.setNamedCursor;
@@ -451,6 +476,8 @@ pub fn deinit(input: *Input) void {
     input.pointer_warp.deinit();
     input.shortcuts_inhibit.deinit();
     input.drag_dodge.deinit();
+    input.drag_tab_hover.deinit();
+    input.drag_taskbar_hover.deinit();
     input.trash_drop.deinit();
     input.lid.deinit();
     input.tablet.deinit();
@@ -482,6 +509,7 @@ pub fn deinit(input: *Input) void {
     // the rest of the protocol objects until Server.deinit destroys it).
     input.cursor_mgr.destroy();
     cursor_theme.deinit(gpa);
+    input.client_cursor.clear();
     input.cursor.destroy();
     input.seat.destroy();
 }
@@ -542,7 +570,7 @@ pub fn detachOutput(input: *Input, output: *Output) void {
 }
 
 pub fn detachToplevel(input: *Input, toplevel: *Toplevel) void {
-    if (toplevel.backend == .xwayland) if (input.server.xwayland) |xw| xw.pointer_queue.forget(xw, toplevel.id);
+    if (toplevel.backend == .xwayland) if (input.server.xwayland) |xwayland| xwayland.pointer_queue.forget(xwayland, toplevel.id);
     if (input.window_menu.references(toplevel)) input.window_menu.close();
     if (input.tab_drag == toplevel) {
         @import("input/tab_drop.zig").clear(input);
@@ -558,6 +586,8 @@ pub fn detachToplevel(input: *Input, toplevel: *Toplevel) void {
     if (input.hovered_toplevel == toplevel) input.hovered_toplevel = null;
     if (input.glow_toplevel == toplevel) input.glow_toplevel = null;
     input.drag_dodge.detach(toplevel);
+    input.drag_tab_hover.detach(toplevel);
+    input.drag_taskbar_hover.detach(toplevel);
     if (input.grabbed_toplevel == toplevel) input.clearGrab();
     if (input.resize_session) |session| {
         if (session.includes(toplevel)) input.cancelResize();
@@ -649,13 +679,14 @@ pub const cursorHoldEnd = input_gestures.cursorHoldEnd;
 pub const canZoom = input_gestures.canZoom;
 pub const clientSurfaceHit = input_gestures.clientSurfaceHit;
 pub const compositorOwnsPinch = input_gestures.compositorOwnsPinch;
-pub const compositorOwnsSwipe = input_gestures.compositorOwnsSwipe;
 pub const handlePinchBegin = input_gestures.handlePinchBegin;
 pub const handlePinchUpdate = input_gestures.handlePinchUpdate;
 pub const handlePinchEnd = input_gestures.handlePinchEnd;
 pub const handleSwipeBegin = input_gestures.handleSwipeBegin;
 pub const handleSwipeUpdate = input_gestures.handleSwipeUpdate;
 pub const handleSwipeEnd = input_gestures.handleSwipeEnd;
+pub const handleHoldBegin = input_gestures.handleHoldBegin;
+pub const handleHoldEnd = input_gestures.handleHoldEnd;
 
 // input/drag.zig
 pub const positionDragIcon = input_drag.positionDragIcon;

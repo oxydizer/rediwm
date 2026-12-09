@@ -171,11 +171,11 @@ pub fn readApi(msg: wire.Message) types.Api {
 }
 
 pub fn actionError(error_name: []const u8) types.ActionError {
-    const eq = std.mem.eql;
-    if (eq(u8, error_name, bus ++ ".Error.UnknownMethod")) return .unknown_method;
-    if (eq(u8, error_name, manager ++ ".Error.Inhibited")) return .inhibited;
-    if (eq(u8, error_name, manager ++ ".Error.AuthorizationRequired") or eq(u8, error_name, bus ++ ".Error.InteractiveAuthorizationRequired")) return .authorization_required;
-    if (eq(u8, error_name, manager ++ ".Error.InsufficientPermission") or eq(u8, error_name, bus ++ ".Error.AccessDenied")) return .denied;
+    const eql = std.mem.eql;
+    if (eql(u8, error_name, bus ++ ".Error.UnknownMethod")) return .unknown_method;
+    if (eql(u8, error_name, manager ++ ".Error.Inhibited")) return .inhibited;
+    if (eql(u8, error_name, manager ++ ".Error.AuthorizationRequired") or eql(u8, error_name, bus ++ ".Error.InteractiveAuthorizationRequired")) return .authorization_required;
+    if (eql(u8, error_name, manager ++ ".Error.InsufficientPermission") or eql(u8, error_name, bus ++ ".Error.AccessDenied")) return .denied;
     return .other;
 }
 

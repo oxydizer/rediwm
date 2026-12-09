@@ -8,11 +8,14 @@ pub const stop_fade_ms: u32 = 450;
 const Sample = struct { p: Point, time: i64, travel: f32 };
 pub const Mesh = extern struct {
     count: u32 = 0,
-    vertices: [128][4]f32 = @splat(@splat(0)),
+    vertices: [256][4]f32 = @splat(@splat(0)),
     color: [4]f32 = @splat(0),
     core_color: [4]f32 = @splat(0),
     edge: u32 = 0,
     fade: [2]f32 = .{ 1, 1 },
+    /// Laser projection passes (`laser.Pass`); unused by other modes.
+    motion: [4]f32 = .{ -1, -1, -1, 0 },
+    collapse: f32 = 0,
 
     pub fn setColors(self: *Mesh, preset: Preset) void {
         self.color = preset.color orelse @import("ui").theme.shellPalette().accent;
@@ -38,19 +41,19 @@ pub const Geometry = struct {
         if (self.mesh.count == 0) return;
         var low: Point = .{ .x = std.math.inf(f32), .y = std.math.inf(f32) };
         var high: Point = .{ .x = -std.math.inf(f32), .y = -std.math.inf(f32) };
-        for (self.mesh.vertices[0..self.mesh.count]) |v| {
-            low.x = @min(low.x, v[0]);
-            low.y = @min(low.y, v[1]);
-            high.x = @max(high.x, v[0]);
-            high.y = @max(high.y, v[1]);
+        for (self.mesh.vertices[0..self.mesh.count]) |vertice| {
+            low.x = @min(low.x, vertice[0]);
+            low.y = @min(low.y, vertice[1]);
+            high.x = @max(high.x, vertice[0]);
+            high.y = @max(high.y, vertice[1]);
         }
         self.x = @intFromFloat(@floor(low.x) - 1);
         self.y = @intFromFloat(@floor(low.y) - 1);
         self.width = @intFromFloat(@ceil(high.x) + 1 - @as(f32, @floatFromInt(self.x)));
         self.height = @intFromFloat(@ceil(high.y) + 1 - @as(f32, @floatFromInt(self.y)));
-        for (self.mesh.vertices[0..self.mesh.count]) |*v| {
-            v[0] = (v[0] - @as(f32, @floatFromInt(self.x))) / @as(f32, @floatFromInt(self.width));
-            v[1] = (v[1] - @as(f32, @floatFromInt(self.y))) / @as(f32, @floatFromInt(self.height));
+        for (self.mesh.vertices[0..self.mesh.count]) |*vertice| {
+            vertice[0] = (vertice[0] - @as(f32, @floatFromInt(self.x))) / @as(f32, @floatFromInt(self.width));
+            vertice[1] = (vertice[1] - @as(f32, @floatFromInt(self.y))) / @as(f32, @floatFromInt(self.height));
         }
     }
 };
@@ -78,9 +81,9 @@ pub const Path = struct {
         self.flutter_tick = now;
     }
 
-    pub fn push(self: *Path, p: Point, now: i64, preset: Preset) void {
+    pub fn push(self: *Path, point: Point, now: i64, preset: Preset) void {
         if (self.last) |last| {
-            const distance = std.math.hypot(p.x - last.x, p.y - last.y);
+            const distance = std.math.hypot(point.x - last.x, point.y - last.y);
             if (distance < 0.5) return;
             self.expire(now, preset.lifetime_ms);
             // Teleports and restored geometry must never make a screen-wide streak.
@@ -89,7 +92,7 @@ pub const Path = struct {
                 self.travel = 0;
             } else self.travel += distance;
         }
-        self.last = p;
+        self.last = point;
         const cap: usize = switch (preset.quality) {
             .low => 16,
             .balanced => 32,
@@ -104,7 +107,7 @@ pub const Path = struct {
         // the first motion rather than waiting for its next history bucket.
         if (self.len > 1 and @divFloor(self.samples[self.len - 1].time, quantum) == @divFloor(now, quantum)) self.len -= 1;
         if (self.len == cap) self.dropFirst();
-        self.samples[self.len] = .{ .p = p, .time = now, .travel = self.travel };
+        self.samples[self.len] = .{ .p = point, .time = now, .travel = self.travel };
         self.len += 1;
         var distance: f32 = 0;
         var i = self.len - 1;
@@ -133,20 +136,20 @@ pub const Path = struct {
     fn trimTime(self: *Path, cutoff: i64) void {
         while (self.len > 1 and self.samples[1].time <= cutoff) self.dropFirst();
         if (self.len < 2 or self.samples[0].time >= cutoff) return;
-        const a = self.samples[0].time;
-        const b = self.samples[1].time;
-        self.startAt(0, @as(f32, @floatFromInt(cutoff - a)) / @as(f32, @floatFromInt(b - a)));
+        const first_time = self.samples[0].time;
+        const second_time = self.samples[1].time;
+        self.startAt(0, @as(f32, @floatFromInt(cutoff - first_time)) / @as(f32, @floatFromInt(second_time - first_time)));
     }
 
-    fn startAt(self: *Path, index: usize, t: f32) void {
-        const a = self.samples[index];
-        const b = self.samples[index + 1];
+    fn startAt(self: *Path, index: usize, amount: f32) void {
+        const from = self.samples[index];
+        const to = self.samples[index + 1];
         self.len -= index;
         std.mem.copyForwards(Sample, self.samples[0..self.len], self.samples[index .. index + self.len]);
         self.samples[0] = .{
-            .p = .{ .x = a.p.x + (b.p.x - a.p.x) * t, .y = a.p.y + (b.p.y - a.p.y) * t },
-            .time = a.time + @as(i64, @intFromFloat(@as(f32, @floatFromInt(b.time - a.time)) * t)),
-            .travel = a.travel + (b.travel - a.travel) * t,
+            .p = .{ .x = from.p.x + (to.p.x - from.p.x) * amount, .y = from.p.y + (to.p.y - from.p.y) * amount },
+            .time = from.time + @as(i64, @intFromFloat(@as(f32, @floatFromInt(to.time - from.time)) * amount)),
+            .travel = from.travel + (to.travel - from.travel) * amount,
         };
     }
 
@@ -174,9 +177,9 @@ pub const Path = struct {
         var lengths: [64]f32 = undefined;
         lengths[0] = 0;
         for (1..self.len) |i| {
-            const a = self.samples[i - 1].p;
-            const b = self.samples[i].p;
-            lengths[i] = lengths[i - 1] + std.math.hypot(b.x - a.x, b.y - a.y);
+            const previous = self.samples[i - 1].p;
+            const current = self.samples[i].p;
+            lengths[i] = lengths[i - 1] + std.math.hypot(current.x - previous.x, current.y - previous.y);
         }
         const total = lengths[self.len - 1];
         if (total < 0.001) return .{};
@@ -186,9 +189,9 @@ pub const Path = struct {
             const along = progress * total;
             while (index + 2 < self.len and lengths[index + 1] < along) index += 1;
             const span = @max(0.001, lengths[index + 1] - lengths[index]);
-            const t = std.math.clamp((along - lengths[index]) / span, 0, 1);
-            const a = self.samples[index];
-            const b = self.samples[index + 1];
+            const fraction = std.math.clamp((along - lengths[index]) / span, 0, 1);
+            const from = self.samples[index];
+            const to = self.samples[index + 1];
             // Resample the path and its tangent, keeping both endpoints exact.
             // Chord-length tangents handle uneven input spacing without the
             // overshoot caused by treating a short segment like a long one.
@@ -196,8 +199,8 @@ pub const Path = struct {
             const after = self.samples[@min(index + 2, self.len - 1)].p;
             const before_span = span / @max(0.001, lengths[index + 1] - lengths[index -| 1]);
             const after_span = span / @max(0.001, lengths[@min(index + 2, self.len - 1)] - lengths[index]);
-            const x_curve = curve(a.p.x, b.p.x, (b.p.x - before.x) * before_span, (after.x - a.p.x) * after_span, t);
-            const y_curve = curve(a.p.y, b.p.y, (b.p.y - before.y) * before_span, (after.y - a.p.y) * after_span, t);
+            const x_curve = curve(from.p.x, to.p.x, (to.p.x - before.x) * before_span, (after.x - from.p.x) * after_span, fraction);
+            const y_curve = curve(from.p.y, to.p.y, (to.p.y - before.y) * before_span, (after.y - from.p.y) * after_span, fraction);
             const point: Point = .{ .x = x_curve[0], .y = y_curve[0] };
             const dx = x_curve[1];
             const dy = y_curve[1];
@@ -208,7 +211,7 @@ pub const Path = struct {
             // Fading cannot collapse the two sources or slide the merge point.
             // Wind advances independently of drag distance. The material
             // coordinate keeps the spatial folds stable as history changes.
-            const travel = a.travel + (b.travel - a.travel) * t;
+            const travel = from.travel + (to.travel - from.travel) * fraction;
             const phase = self.flutter_phase + travel * 0.02 + seed;
             const wave = (@sin(phase) + 0.3 * @sin(phase * 1.7 + seed)) * preset.width_px * 2 * preset.turbulence * (1 - progress);
             const half = preset.width_px * (0.65 + 0.35 * progress);
@@ -231,11 +234,11 @@ pub const Path = struct {
                 // and fade this cap rather than leaving a straight cut there.
                 const cap = @min(24, preset.width_px * 0.4) / scale;
                 for (0..2) |side| {
-                    var v = result.mesh.vertices[i * 2 + side];
-                    v[0] += dx / length * cap;
-                    v[1] += dy / length * cap;
-                    v[3] = 2;
-                    result.mesh.vertices[count * 2 + side] = v;
+                    var vertices = result.mesh.vertices[i * 2 + side];
+                    vertices[0] += dx / length * cap;
+                    vertices[1] += dy / length * cap;
+                    vertices[3] = 2;
+                    result.mesh.vertices[count * 2 + side] = vertices;
                 }
             }
         }
@@ -249,10 +252,10 @@ pub const Path = struct {
 pub const source_across: f32 = 0.55;
 
 /// Hermite position and derivative with chord-length tangents.
-fn curve(b: f32, c: f32, v: f32, w: f32, t: f32) [2]f32 {
-    const p = 3 * (c - b) - 2 * v - w;
-    const q = 2 * (b - c) + v + w;
-    return .{ b + t * (v + t * (p + t * q)), v + t * (2 * p + 3 * t * q) };
+fn curve(from: f32, to: f32, from_slope: f32, w: f32, amount: f32) [2]f32 {
+    const square_term = 3 * (to - from) - 2 * from_slope - w;
+    const cube_term = 2 * (from - to) + from_slope + w;
+    return .{ from + amount * (from_slope + amount * (square_term + amount * cube_term)), from_slope + amount * (2 * square_term + 3 * amount * cube_term) };
 }
 
 test {

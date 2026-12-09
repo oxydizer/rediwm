@@ -1,0 +1,123 @@
+[meta]
+format = 1
+id = "graphite-amber"
+name = "Graphite Amber"
+version = "1.0"
+author = "Local"
+description = "Graphite surfaces with warm amber accents and neumorphic controls"
+
+[theme]
+# Graphite Amber — RediWM shell overlay
+
+# Typography and core palette
+fg = "rgba(229,231,234,1.000)"
+dim = "rgba(174,178,185,1.000)"
+faint = "rgba(125,130,139,1.000)"
+text_secondary = "rgba(174,178,185,1.000)"
+bg = "rgba(32,35,41,1.000)"
+accent = "rgba(246,164,59,1.000)"
+accent_2 = "rgba(255,192,106,1.000)"
+accent_3 = "rgba(217,133,36,1.000)"
+danger = "rgba(255,65,88,1.000)"
+on_accent = "rgba(32,35,41,1.000)"
+
+# Soft-edged graphite surfaces
+surface = "rgba(255,255,255,0.055)"
+surface_hover = "rgba(255,255,255,0.105)"
+border = "rgba(255,255,255,0.105)"
+border_soft = "rgba(255,255,255,0.060)"
+border_hover = "rgba(255,255,255,0.200)"
+border_focus = "rgba(246,164,59,0.650)"
+border_glow = "rgba(246,164,59,0.550)"
+border_glow_enabled = true
+shadow = "rgba(0,0,0,0.500)"
+shadow_size = 32
+shadow_offset_y = 10
+glass = "rgba(41,45,50,0.880)"
+glass_strong = "rgba(32,35,41,0.960)"
+
+# Neumorphic relief
+# Light from the upper left; subtle depth for graphite controls.
+relief_depth = 1.5
+relief_softness = 5.0
+relief_light_angle = 135.0
+relief_dark = "rgba(0,0,0,0.200)"
+relief_light = "rgba(255,255,255,0.100)"
+button_relief = "inset"
+button_pressed_relief = "inset"
+taskbar_chip_relief = "raised"
+taskbar_chip_active_relief = "inset"
+field_relief = "inset"
+checkbox_relief = "inset"
+toggle_track_relief = "inset"
+toggle_thumb_relief = "raised"
+slider_track_relief = "inset"
+slider_thumb_relief = "raised"
+select_relief = "raised"
+select_popup_relief = "raised"
+dialog_inset_relief = "inset"
+segmented_relief = "inset"
+segmented_selected_relief = "raised"
+stepper_relief = "inset"
+pill_relief = "inset"
+row_selected_relief = "inset"
+row_hover_relief = "inset"
+
+# Window chrome
+window_bg = "rgba(32,35,41,0.960)"
+window_fg = "rgba(229,231,234,1.000)"
+window_dim = "rgba(174,178,185,1.000)"
+window_border = "rgba(255,255,255,0.085)"
+window_border_hover = "rgba(255,255,255,0.145)"
+window_divider = "rgba(255,255,255,0.055)"
+window_close_hover = "rgba(255,65,88,1.000)"
+workspace_active_border = "rgba(246,164,59,1.000)"
+
+# RediWM app surfaces
+app_bg = "rgba(32,35,41,1.000)"
+app_fg = "rgba(229,231,234,1.000)"
+app_toolbar = "rgba(55,61,68,1.000)"
+app_sidebar = "rgba(38,41,47,1.000)"
+app_bar = "rgba(49,53,60,1.000)"
+app_item = "rgba(38,41,46,1.000)"
+app_item_hover = "rgba(59,63,71,1.000)"
+app_item_border = "rgba(65,69,76,1.000)"
+app_item_selected = "rgba(77,53,29,1.000)"
+app_nav_selected = "rgba(91,59,25,1.000)"
+app_divider = "rgba(255,255,255,0.075)"
+app_icon = "rgba(220,222,226,1.000)"
+app_surface_hover = "rgba(59,63,71,1.000)"
+app_field_bg = "rgba(25,27,31,1.000)"
+app_field_border = "rgba(65,69,76,1.000)"
+app_sidebar_selected = "rgba(77,53,29,1.000)"
+app_sidebar_selected_marker = "rgba(246,164,59,1.000)"
+scrollbar_thumb = "rgba(100,105,114,1.000)"
+
+# Taskbar
+taskbar_bg = "rgba(32,35,41,0.970)"
+taskbar_surface = "rgba(255,255,255,0.025)"
+taskbar_hover = "rgba(255,255,255,0.065)"
+taskbar_border = "rgba(255,255,255,0.070)"
+
+# Inputs and controls
+field_bg = "rgba(25,27,31,1.000)"
+field_border = "rgba(65,69,76,1.000)"
+field_border_focus = "rgba(246,164,59,0.800)"
+toggle_track = "rgba(255,255,255,0.120)"
+toggle_on = "rgba(246,164,59,1.000)"
+toggle_thumb = "rgba(229,231,234,1.000)"
+toggle_shaded = true
+slider_track = "rgba(255,255,255,0.100)"
+slider_highlight = "rgba(255,255,255,0.180)"
+slider_shaded = true
+
+# Start menu
+start_menu_bg = "rgba(41,45,50,0.985)"
+start_menu_border = "rgba(255,255,255,0.110)"
+start_menu_search_bg = "rgba(25,27,31,1.000)"
+start_menu_selected_bg = "rgba(255,255,255,0.045)"
+start_menu_selected_border = "rgba(246,164,59,0.400)"
+start_menu_selected_marker = "rgba(246,164,59,1.000)"
+
+# Settings surfaces
+settings_card_bg = "rgba(255,255,255,0.025)"

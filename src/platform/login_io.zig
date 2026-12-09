@@ -18,16 +18,16 @@ pub fn errnoError(err: std.posix.E) Error {
     };
 }
 
-pub fn check(rc: anytype) Error!usize {
-    if (rc < 0) return errnoError(std.posix.errno(rc));
-    return @intCast(rc);
+pub fn check(result: anytype) Error!usize {
+    if (result < 0) return errnoError(std.posix.errno(result));
+    return @intCast(result);
 }
 
-pub fn retry(comptime f: anytype, args: anytype) Error!usize {
+pub fn retry(comptime function: anytype, args: anytype) Error!usize {
     while (true) {
-        const rc = @call(.auto, f, args);
-        if (rc >= 0) return @intCast(rc);
-        const err = std.posix.errno(rc);
+        const result = @call(.auto, function, args);
+        if (result >= 0) return @intCast(result);
+        const err = std.posix.errno(result);
         if (err != .INTR) return errnoError(err);
     }
 }
@@ -39,9 +39,9 @@ pub fn close(fd: i32) void {
 pub fn writeAll(fd: i32, bytes: []const u8) !void {
     var rest = bytes;
     while (rest.len > 0) {
-        const n = try retry(c.write, .{ fd, rest.ptr, rest.len });
-        if (n == 0) return error.WriteFailed;
-        rest = rest[n..];
+        const sent = try retry(c.write, .{ fd, rest.ptr, rest.len });
+        if (sent == 0) return error.WriteFailed;
+        rest = rest[sent..];
     }
 }
 
@@ -51,17 +51,13 @@ pub fn readAll(allocator: std.mem.Allocator, fd: i32) ![]u8 {
     while (true) {
         try out.ensureUnusedCapacity(allocator, 4096);
         const spare = out.unusedCapacitySlice();
-        const n = try retry(c.read, .{ fd, spare.ptr, spare.len });
-        if (n == 0) return out.toOwnedSlice(allocator);
-        out.items.len += n;
+        const got = try retry(c.read, .{ fd, spare.ptr, spare.len });
+        if (got == 0) return out.toOwnedSlice(allocator);
+        out.items.len += got;
     }
 }
 
-pub fn monotonicMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    _ = c.clock_gettime(.MONOTONIC, &ts);
-    return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000);
-}
+pub const monotonicMs = @import("clock.zig").monotonicMs;
 
 pub fn openZ(path: [*:0]const u8, flags: std.posix.O, mode: std.posix.mode_t) !i32 {
     return @intCast(try retry(c.openat, .{ std.posix.AT.FDCWD, path, flags, @as(c_uint, mode) }));

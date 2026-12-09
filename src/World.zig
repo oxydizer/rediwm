@@ -28,7 +28,9 @@ closing: wl.list.Head(Toplevel, .closing_link) = undefined,
 workspaces: @import("workspaces.zig") = .{},
 camera: camera_mod.Camera = .{},
 overview: @import("world/overview.zig") = .{},
+panorama: @import("world/panorama.zig") = .{},
 bounds: camera_mod.Bounds = .{},
+edge_pan: @import("world/edge_pan.zig") = .{},
 mini_map: @import("mini_map.zig") = .{},
 camera_event_pending: bool = false,
 pan_x: anim.Anim = .{},
@@ -95,9 +97,7 @@ pub fn destroyClosing(world: *World) void {
 
 const world_camera = @import("world/camera.zig");
 pub const initBounds = world_camera.initBounds;
-pub const derivedBounds = world_camera.derivedBounds;
-pub const refreshBounds = world_camera.refreshBounds;
-pub const ensureToplevelInBounds = world_camera.ensureToplevelInBounds;
+pub const keepWindowsReachable = world_camera.keepWindowsReachable;
 pub const applyCamera = world_camera.applyCamera;
 pub const allowsOverscroll = world_camera.allowsOverscroll;
 pub const holdingGlass = world_camera.holdingGlass;
@@ -106,6 +106,7 @@ pub const flushCameraEvent = world_camera.flushCameraEvent;
 pub const isWindowVisible = world_camera.isWindowVisible;
 pub const revealIfOffscreen = world_camera.revealIfOffscreen;
 pub const windowFocusOffset = world_camera.windowFocusOffset;
+pub const navigateFromTaskbar = world_camera.navigateFromTaskbar;
 pub const navigateTo = world_camera.navigateTo;
 pub const refreshFocusZoom = world_camera.refreshFocusZoom;
 pub const reveal = world_camera.reveal;
@@ -117,18 +118,26 @@ pub const rebindPan = world_camera.rebindPan;
 pub fn deinit(world: *World) void {
     world.workspaces.deinit();
     world.mini_map.deinit();
+    world.edge_pan.deinit();
     Projection.destroy(world.projection);
 }
 pub fn syncPresentation(world: *World) void {
+    world.panorama.sync(world.server);
+    var outputs = world.server.outputs.iterator(.forward);
+    while (outputs.next()) |out| out.zone_headers.sync(out);
     if (world.server.xwayland) |xwayland| xwayland.syncGeometry();
     const now = anim.nowMs();
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
-        if (world.overview.active() or toplevel.zoom_boost_value != 0 or world.server.config.compositor.focus_zoom == .camera) {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
+        if (world.panorama.output != null or world.overview.active() or toplevel.zoom_boost_value != 0 or world.server.config.compositor.focus_zoom == .camera) {
             toplevel.applyVisualTransform(now);
             toplevel.applyOpacity(now);
         }
         toplevel.syncOutputScale();
+    }
+    if (world.panorama.output != null) {
+        var closing = world.closing.iterator(.forward);
+        while (closing.next()) |top| top.applyVisualTransform(now);
     }
     Projection.syncFixed(world.projection, world.camera.zoom(), world.camera.offset_x, world.camera.offset_y, world.bounds.origin_x, world.bounds.origin_y, if (world.server.config.compositor.desktop_icons_fixed) world.server.world_desktop_tree else null);
     if (world.server.text_input) |relay| relay.updatePopups();
@@ -156,8 +165,8 @@ fn presentedKey(world: *const World) PresentedKey {
 /// The overview and focus zoom sample their animations in `syncPresentation`.
 fn presentationFollowsClock(world: *World) bool {
     if (world.overview.active() or world.server.config.compositor.focus_zoom == .camera) return true;
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| if (toplevel.zoom_boost_value != 0) return true;
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| if (toplevel.zoom_boost_value != 0) return true;
     return false;
 }
 pub fn toWorld(world: *const World, x: f64, y: f64) camera_mod.Vec {
@@ -170,9 +179,7 @@ pub fn toLayout(world: *const World, x: f64, y: f64) camera_mod.Vec {
 const world_zoom = @import("world/zoom.zig");
 pub const setZoom = world_zoom.setZoom;
 pub const stepZoom = world_zoom.stepZoom;
-pub const nearestZoom = world_zoom.nearestZoom;
 pub const setZoomTarget = world_zoom.setZoomTarget;
-pub const zoomLimits = world_zoom.zoomLimits;
 pub const finishZoomAnimation = world_zoom.finishZoomAnimation;
 pub const showZoom = world_zoom.showZoom;
 

@@ -50,26 +50,26 @@ pub const Section = struct {
     /// Whether polkit has our actions, checked once per visit to the page.
     policy: ?bool = null,
 
-    pub fn capture(s: *Section) void {
-        s.form.fields.capture();
+    pub fn capture(section: *Section) void {
+        section.form.fields.capture();
     }
 
     /// The page went away (another page, search, close, lock): stop the
     /// helper and forget the unlock.
-    pub fn hide(s: *Section) void {
-        if (s.client) |client| client.destroy();
-        s.client = null;
-        s.unlocked = false;
-        s.adding = false;
-        s.show_blocks = false;
-        s.remove_armed = null;
-        s.message = "";
-        s.policy = null;
+    pub fn hide(section: *Section) void {
+        if (section.client) |client| client.destroy();
+        section.client = null;
+        section.unlocked = false;
+        section.adding = false;
+        section.show_blocks = false;
+        section.remove_armed = null;
+        section.message = "";
+        section.policy = null;
     }
 
-    pub fn deinit(s: *Section) void {
-        s.hide();
-        s.form.fields.release();
+    pub fn deinit(section: *Section) void {
+        section.hide();
+        section.form.fields.release();
     }
 };
 
@@ -79,41 +79,41 @@ pub fn owner(raw: ?*anyopaque) *panel.ControlCenter {
 
 /// Starts the helper's client when the Network page is built.
 pub fn start(cc: *panel.ControlCenter) void {
-    const s = &cc.firewall;
-    if (s.client != null or cc.server.greeter_mode or cc.server.locker != null) return;
-    if (s.policy == null) s.policy = @import("firewall_client.zig").policyInstalled(cc.server.io);
-    if (!s.policy.?) {
-        s.message = i18n.tr("Firewall settings are not installed for this build: its polkit policy is missing.");
+    const state = &cc.firewall;
+    if (state.client != null or cc.server.greeter_mode or cc.server.locker != null) return;
+    if (state.policy == null) state.policy = @import("firewall_client.zig").policyInstalled(cc.server.io);
+    if (!state.policy.?) {
+        state.message = i18n.tr("Firewall settings are not installed for this build: its polkit policy is missing.");
         return;
     }
-    s.client = Client.create(cc.server.io, cc.server.wl_server.getEventLoop(), cc, changed) catch return;
-    s.client.?.send(.{ .op = .status }, .read) catch {
-        s.message = i18n.tr("The firewall helper could not be started.");
+    state.client = Client.create(cc.server.io, cc.server.wl_server.getEventLoop(), cc, changed) catch return;
+    state.client.?.send(.{ .op = .status }, .read) catch {
+        state.message = i18n.tr("The firewall helper could not be started.");
     };
 }
 
 fn changed(raw: *anyopaque) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(raw));
-    const s = &cc.firewall;
-    const client = s.client orelse return;
-    s.message = "";
+    const state = &cc.firewall;
+    const client = state.client orelse return;
+    state.message = "";
     switch (client.outcome) {
         .denied => {
             if (client.op == .status or client.op == .blocks) {
-                if (client.mode == .read) s.read_denied = true;
+                if (client.mode == .read) state.read_denied = true;
             } else {
-                s.unlocked = false;
-                s.message = i18n.tr("Authentication was cancelled or denied.");
+                state.unlocked = false;
+                state.message = i18n.tr("Authentication was cancelled or denied.");
             }
         },
-        .broken => s.message = i18n.tr("The firewall helper did not answer."),
-        .failed => s.message = client.failure(),
+        .broken => state.message = i18n.tr("The firewall helper did not answer."),
+        .failed => state.message = client.failure(),
         .ok => if (client.op == .authorize) {
-            s.unlocked = true;
-            if (s.read_denied or client.status() == null) client.send(.{ .op = .status }, readMode(s)) catch {};
+            state.unlocked = true;
+            if (state.read_denied or client.status() == null) client.send(.{ .op = .status }, readMode(state)) catch {};
         } else if (client.op == .add_rule) {
-            s.adding = false;
-            s.form.fields.release();
+            state.adding = false;
+            state.form.fields.release();
         },
         .none => {},
     }
@@ -121,18 +121,18 @@ fn changed(raw: *anyopaque) void {
     cc.refresh();
 }
 
-pub fn readMode(s: *const Section) @import("firewall_client.zig").Mode {
-    return if (s.read_denied) .manage else .read;
+pub fn readMode(section: *const Section) @import("firewall_client.zig").Mode {
+    return if (section.read_denied) .manage else .read;
 }
 
 /// Sends a change; the reply carries the new status.
 pub fn change(cc: *panel.ControlCenter, req: fw.protocol.Request) void {
-    const s = &cc.firewall;
-    const client = s.client orelse return;
-    if (!s.unlocked) return;
-    s.remove_armed = null;
+    const state = &cc.firewall;
+    const client = state.client orelse return;
+    if (!state.unlocked) return;
+    state.remove_armed = null;
     client.send(req, .manage) catch {
-        s.message = i18n.tr("Another firewall change is still running.");
+        state.message = i18n.tr("Another firewall change is still running.");
     };
     cc.refresh();
 }
@@ -149,16 +149,16 @@ pub fn editable(cc: *const panel.ControlCenter) bool {
     return cc.firewall.unlocked and !client.busy and status.capabilities.edit;
 }
 
-pub fn policyLabel(p: model.Policy) []const u8 {
-    return switch (p) {
+pub fn policyLabel(policy: model.Policy) []const u8 {
+    return switch (policy) {
         .accept => i18n.tr("Allow"),
         .drop => i18n.tr("Block"),
         .reject => i18n.tr("Reject"),
     };
 }
 
-pub fn backendName(b: model.Backend, system: model.System) []const u8 {
-    return switch (b) {
+pub fn backendName(backend: model.Backend, system: model.System) []const u8 {
+    return switch (backend) {
         .none => i18n.tr("None"),
         .own => if (system == .freebsd) i18n.tr("pf (RediWM rules)") else i18n.tr("RediWM (nftables)"),
         .ufw => "ufw",
@@ -198,44 +198,44 @@ pub const trust_base: usize = 4000;
 
 pub fn clicked(raw: ?*anyopaque, id: usize) void {
     const cc = owner(raw);
-    const s = &cc.firewall;
-    const client = s.client orelse return;
-    s.form.fields.capture();
+    const state = &cc.firewall;
+    const client = state.client orelse return;
+    state.form.fields.capture();
     switch (@as(Id, @fromBackingInt(@intCast(id)))) {
-        .refresh => client.send(.{ .op = .status }, readMode(s)) catch {},
+        .refresh => client.send(.{ .op = .status }, readMode(state)) catch {},
         .unlock => {
-            if (s.unlocked) {
-                s.unlocked = false;
-                s.adding = false;
+            if (state.unlocked) {
+                state.unlocked = false;
+                state.adding = false;
             } else client.send(.{ .op = .authorize }, .manage) catch {};
         },
-        .manage => s.managing = true,
+        .manage => state.managing = true,
         .back => {
-            s.managing = false;
-            s.adding = false;
-            s.show_blocks = false;
+            state.managing = false;
+            state.adding = false;
+            state.show_blocks = false;
         },
         .keep => change(cc, .{ .op = .confirm }),
         .lockdown_off => change(cc, .{ .op = .lockdown, .on = false }),
         .lockdown_on => change(cc, .{ .op = .lockdown, .on = true, .revert_after = 20 }),
         .add_open => {
-            s.form.fields.release();
-            s.form = .{};
-            s.form.fields.set(cc, .port, "", i18n.tr("8080 or 6000-6010"));
-            s.form.fields.set(cc, .address, "", i18n.tr("203.0.113.9 or 10.0.0.0/8"));
-            s.form.fields.set(cc, .source, "", i18n.tr("192.168.1.0/24"));
-            s.form.fields.set(cc, .comment, "", i18n.tr("Optional"));
-            s.adding = true;
+            state.form.fields.release();
+            state.form = .{};
+            state.form.fields.set(cc, .port, "", i18n.tr("8080 or 6000-6010"));
+            state.form.fields.set(cc, .address, "", i18n.tr("203.0.113.9 or 10.0.0.0/8"));
+            state.form.fields.set(cc, .source, "", i18n.tr("192.168.1.0/24"));
+            state.form.fields.set(cc, .comment, "", i18n.tr("Optional"));
+            state.adding = true;
         },
         .add_cancel => {
-            s.adding = false;
-            s.form.fields.release();
-            s.message = "";
+            state.adding = false;
+            state.form.fields.release();
+            state.message = "";
         },
         .add_submit => @import("firewall_rules.zig").submit(cc),
         .blocks => {
-            s.show_blocks = true;
-            client.send(.{ .op = .blocks }, readMode(s)) catch {};
+            state.show_blocks = true;
+            client.send(.{ .op = .blocks }, readMode(state)) catch {};
         },
         _ => @import("firewall_cards.zig").rowClicked(cc, id),
     }
@@ -280,15 +280,15 @@ fn summary(a: Allocator, status: *const model.Status) ![]const u8 {
 fn exposure(cc: *panel.ControlCenter, a: Allocator, status: *const model.Status) !?W {
     var reachable: usize = 0;
     var first: ?usize = null;
-    for (status.listeners, 0..) |l, i| if (l.verdict == .everywhere) {
+    for (status.listeners, 0..) |listener, i| if (listener.verdict == .everywhere) {
         reachable += 1;
         if (first == null) first = i;
     };
     var buffer: [256]u8 = undefined;
     if (first) |i| {
-        const l = status.listeners[i];
-        const name = if (l.process.len != 0) l.process else i18n.tr("A program");
-        const line = try a.dupe(u8, i18n.fmt(&buffer, i18n.tr("{name} (port {port}) can be reached from any network."), .{ .name = name, .port = l.port }) catch "");
+        const listeners = status.listeners[i];
+        const name = if (listeners.process.len != 0) listeners.process else i18n.tr("A program");
+        const line = try a.dupe(u8, i18n.fmt(&buffer, i18n.tr("{name} (port {port}) can be reached from any network."), .{ .name = name, .port = listeners.port }) catch "");
         var label = text(line, 13, false);
         label.width = .{ .flex = 1 };
         label.kind.text.color = panel.palette().danger;
@@ -312,7 +312,7 @@ fn exposure(cc: *panel.ControlCenter, a: Allocator, status: *const model.Status)
 fn rulesLine(a: Allocator, status: *const model.Status) ![]const u8 {
     var allow: usize = 0;
     var block: usize = 0;
-    for (status.rules) |r| switch (r.action) {
+    for (status.rules) |rule| switch (rule.action) {
         .allow, .limit => allow += 1,
         .deny, .reject => block += 1,
     };
@@ -321,9 +321,9 @@ fn rulesLine(a: Allocator, status: *const model.Status) ![]const u8 {
     try out.writer.writeAll(i18n.fmt(&buffer, i18n.tr("{allow} allowed · {block} blocked"), .{ .allow = allow, .block = block }) catch "");
     if (status.foreign.len != 0) {
         try out.writer.print("  ·  {s} ", .{i18n.tr("Also active:")});
-        for (status.foreign, 0..) |f, i| {
-            const who = if (f.owner.len != 0) f.owner else f.name;
-            try out.writer.print("{s}{s} ({d})", .{ if (i == 0) "" else ", ", who, f.rules });
+        for (status.foreign, 0..) |rule, i| {
+            const who = if (rule.owner.len != 0) rule.owner else rule.name;
+            try out.writer.print("{s}{s} ({d})", .{ if (i == 0) "" else ", ", who, rule.rules });
         }
     }
     return out.written();
@@ -341,78 +341,79 @@ fn noticeRow(cc: *panel.ControlCenter, a: Allocator, message: []const u8, label:
 /// The overview card: always on the Network page and at the top of the
 /// sub-view.
 pub fn overview(cc: *panel.ControlCenter, a: Allocator) !W {
-    const s = &cc.firewall;
-    const client = s.client;
-    const status = if (client) |cl| cl.status() else null;
+    const state = &cc.firewall;
+    const client = state.client;
+    const status = if (client) |connected| connected.status() else null;
     var items: std.ArrayList(W) = .empty;
-    const on = if (status) |st| st.running and !st.lockdown else false;
+    const on = if (status) |current| current.running and !current.lockdown else false;
     var labels = try group(a, .column, &.{
         text(i18n.tr("Firewall"), 20, false),
-        try widgets.status(a, if (status) |st| headline(st) else if (s.read_denied) i18n.tr("Locked") else if (client == null) i18n.tr("Unavailable") else i18n.tr("Reading…"), on),
+        try widgets.status(a, if (status) |current| headline(current) else if (state.read_denied) i18n.tr("Locked") else if (client == null) i18n.tr("Unavailable") else i18n.tr("Reading…"), on),
     });
     labels.width = .{ .flex = 1 };
     labels.gap = 4;
     var header: std.ArrayList(W) = .empty;
     try header.appendSlice(a, &.{ widgets.icon(.shield, 30, on), labels });
-    if (status) |st| if (st.backend != .none and st.backend != .redi) {
-        const disabled = !editable(cc) and !(s.unlocked and !busy(cc) and st.conflicts.len == 0);
-        try header.append(a, .{ .name = "firewall_enabled", .kind = .{ .toggle = .{ .style = .settings, .on = st.running, .disabled = disabled or st.conflicts.len != 0, .owner = cc, .id = 0, .on_change = toggled } } });
+    if (status) |current| if (current.backend != .none and current.backend != .redi) {
+        const disabled = !editable(cc) and !(state.unlocked and !busy(cc) and current.conflicts.len == 0);
+        try header.append(a, .{ .name = "firewall_enabled", .kind = .{ .toggle = .{ .style = .settings, .on = current.running, .disabled = disabled or current.conflicts.len != 0, .owner = cc, .id = 0, .on_change = toggled } } });
     };
     try items.append(a, try group(a, .row, header.items));
 
-    if (status) |st| {
-        try items.append(a, text(try summary(a, st), 13, true));
-        if (st.backend == .redi) try items.append(a, text(i18n.tr("Managed by RediOS. Change it with redi; it is shown here read-only."), 13, true));
-        if (st.conflicts.len != 0) {
+    if (status) |current| {
+        try items.append(a, text(try summary(a, current), 13, true));
+        if (current.backend == .redi) try items.append(a, text(i18n.tr("Managed by RediOS. Change it with redi; it is shown here read-only."), 13, true));
+        if (current.conflicts.len != 0) {
             var line = text(i18n.tr("More than one firewall is active. Turn all but one off to make changes here."), 13, false);
             line.kind.text.color = panel.palette().danger;
             try items.append(a, line);
         }
-        if (st.needs_anchor and !st.running) try items.append(a, text(i18n.tr("Turning on adds RediWM's anchor to pf.conf (a backup is kept)."), 12, true));
-        if (st.revert_in != 0) {
+        if (current.needs_anchor and !current.running) try items.append(a, text(i18n.tr("Turning on adds RediWM's anchor to pf.conf (a backup is kept)."), 12, true));
+        if (current.revert_in != 0) {
             var buffer: [128]u8 = undefined;
-            const line = try a.dupe(u8, i18n.fmt(&buffer, i18n.tr("The last change is undone in about {seconds} s unless you keep it."), .{ .seconds = st.revert_in }) catch "");
+            const line = try a.dupe(u8, i18n.fmt(&buffer, i18n.tr("The last change is undone in about {seconds} s unless you keep it."), .{ .seconds = current.revert_in }) catch "");
             try items.append(a, try noticeRow(cc, a, line, i18n.tr("Keep change"), .keep, "firewall_keep"));
         }
-        if (st.lockdown) try items.append(a, try noticeRow(cc, a, i18n.tr("All network connections are blocked."), i18n.tr("Stop blocking"), .lockdown_off, "firewall_lockdown_off"));
-        if (st.backend != .none) {
+        if (current.lockdown) try items.append(a, try noticeRow(cc, a, i18n.tr("All network connections are blocked."), i18n.tr("Stop blocking"), .lockdown_off, "firewall_lockdown_off"));
+        if (current.backend != .none) {
             try items.append(a, try group(a, .row, &.{
-                try fact(a, i18n.tr("Incoming"), policyLabel(st.incoming)),
-                try fact(a, i18n.tr("Outgoing"), policyLabel(st.outgoing)),
-                try fact(a, i18n.tr("Forwarding"), policyLabel(st.forward)),
+                try fact(a, i18n.tr("Incoming"), policyLabel(current.incoming)),
+                try fact(a, i18n.tr("Outgoing"), policyLabel(current.outgoing)),
+                try fact(a, i18n.tr("Forwarding"), policyLabel(current.forward)),
             }));
             try items.append(a, try group(a, .row, &.{
-                try fact(a, i18n.tr("Ping"), if (st.ping) i18n.tr("Answered") else i18n.tr("Ignored")),
-                try fact(a, i18n.tr("Logging"), loggingLabel(st.logging)),
-                try fact(a, i18n.tr("Starts at boot"), if (st.boot) i18n.tr("Yes") else i18n.tr("No")),
+                try fact(a, i18n.tr("Ping"), if (current.ping) i18n.tr("Answered") else i18n.tr("Ignored")),
+                try fact(a, i18n.tr("Logging"), loggingLabel(current.logging)),
+                try fact(a, i18n.tr("Starts at boot"), if (current.boot) i18n.tr("Yes") else i18n.tr("No")),
             }));
-            if (try exposure(cc, a, st)) |row| try items.append(a, row);
-            try items.append(a, text(try rulesLine(a, st), 12, true));
+            if (try exposure(cc, a, current)) |row| try items.append(a, row);
+            try items.append(a, text(try rulesLine(a, current), 12, true));
         }
-    } else if (s.read_denied) {
+    } else if (state.read_denied) {
         try items.append(a, text(i18n.tr("Unlock to view the firewall."), 13, true));
     }
 
-    const message: []const u8 = if (client != null and client.?.busy and client.?.mode == .manage) (if (client.?.op == .authorize) i18n.tr("Waiting for authentication…") else i18n.tr("Applying…")) else if (s.message.len != 0) s.message else if (!s.unlocked and status != null and status.?.capabilities.edit) i18n.tr("Unlock to change firewall settings.") else "";
+    const message: []const u8 = if (client != null and client.?.busy and client.?.mode == .manage) (if (client.?.op == .authorize) i18n.tr("Waiting for authentication…") else i18n.tr("Applying…")) else if (state.message.len != 0) state.message else if (!state.unlocked and status != null and status.?.capabilities.edit) i18n.tr("Unlock to change firewall settings.") else "";
     if (message.len != 0) try items.append(a, text(try a.dupe(u8, message), 12, true));
 
     var buttons: std.ArrayList(W) = .empty;
-    var refresh = action(cc, "firewall_refresh", i18n.tr("Refresh"), @backingInt(Id.refresh), clicked, busy(cc) or (s.read_denied and !s.unlocked));
+    var refresh = action(cc, "firewall_refresh", i18n.tr("Refresh"), @backingInt(Id.refresh), clicked, busy(cc) or (state.read_denied and !state.unlocked));
     refresh.kind.button.variant = .secondary;
     refresh.kind.button.leading_icon = .refresh;
     refresh.width = .auto;
     try buttons.append(a, refresh);
-    var unlock = action(cc, "firewall_unlock", if (s.unlocked) i18n.tr("Lock") else i18n.tr("Unlock"), @backingInt(Id.unlock), clicked, busy(cc) or client == null);
-    unlock.kind.button.leading_icon = if (s.unlocked) .checkmark else .lock;
+    var unlock = action(cc, "firewall_unlock", if (state.unlocked) i18n.tr("Lock") else i18n.tr("Unlock"), @backingInt(Id.unlock), clicked, busy(cc) or client == null);
+    unlock.kind.button.leading_icon = if (state.unlocked) .checkmark else .lock;
     unlock.kind.button.variant = .secondary;
     unlock.width = .auto;
     try buttons.append(a, unlock);
-    if (!s.managing) {
+    if (!state.managing) {
         var manage = action(cc, "firewall_manage", i18n.tr("Manage…"), @backingInt(Id.manage), clicked, status == null);
         manage.width = .auto;
         try buttons.append(a, manage);
     }
     var row = try group(a, .row, buttons.items);
+    row.stack_below = 336;
     row.@"align" = .center;
     try items.append(a, row);
     var result = try card(a, items.items);

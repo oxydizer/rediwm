@@ -27,11 +27,11 @@ pub const Segment = struct {
     text_end: usize,
     next: usize,
 
-    pub fn len(s: Segment) usize {
-        return s.next - s.start;
+    pub fn len(segment: Segment) usize {
+        return segment.next - segment.start;
     }
-    pub fn terminated(s: Segment) bool {
-        return s.text_end < s.next;
+    pub fn terminated(segment: Segment) bool {
+        return segment.text_end < segment.next;
     }
 };
 
@@ -58,8 +58,8 @@ pub fn lineStart(text: []const u8, pos: usize) usize {
 
 /// Whether the cursor position `pos` lies in `s`: before its end, or at the
 /// very end of the text when `s` is the last segment.
-pub fn holds(s: Segment, pos: usize, len: usize) bool {
-    return s.start <= pos and (pos < s.next or (pos == len and s.next == len and !s.terminated()));
+pub fn holds(segment: Segment, pos: usize, len: usize) bool {
+    return segment.start <= pos and (pos < segment.next or (pos == len and segment.next == len and !segment.terminated()));
 }
 
 /// Start of piece `k` of the line starting at `line`: `cut` bytes apart, moved
@@ -98,10 +98,10 @@ fn piece(text: []const u8, line: usize, start: usize, k: usize, cut: usize) Segm
     // so a line of exactly `cut` bytes does not grow an empty second row.
     const window = text[start..@min(text.len, limit +| 2)];
     if (std.mem.indexOfScalar(u8, window, '\n')) |rel| {
-        const nl = start + rel;
-        if (nl <= limit or (nl == limit + 1 and text[limit] == '\r')) {
-            const end = if (nl > start and text[nl - 1] == '\r') nl - 1 else nl;
-            return .{ .line = line, .start = start, .text_end = end, .next = nl + 1 };
+        const newline_at = start + rel;
+        if (newline_at <= limit or (newline_at == limit + 1 and text[limit] == '\r')) {
+            const end = if (newline_at > start and text[newline_at - 1] == '\r') newline_at - 1 else newline_at;
+            return .{ .line = line, .start = start, .text_end = end, .next = newline_at + 1 };
         }
     }
     const end = @min(limit, text.len);
@@ -110,18 +110,18 @@ fn piece(text: []const u8, line: usize, start: usize, k: usize, cut: usize) Segm
 
 /// The segment containing byte offset `pos` (`text.len` is the end of the last line).
 pub fn at(text: []const u8, pos: usize, cut: usize) Segment {
-    const p = @min(pos, text.len);
-    return atLine(text, p, lineStart(text, p), cut);
+    const clamped = @min(pos, text.len);
+    return atLine(text, clamped, lineStart(text, clamped), cut);
 }
 
 /// `at`, for a caller that already knows where `pos`'s line starts.
 pub fn atLine(text: []const u8, pos: usize, line: usize, cut: usize) Segment {
-    const p = @min(pos, text.len);
-    var k = pieceIndex(p, line, cut);
+    const clamped = @min(pos, text.len);
+    var k = pieceIndex(clamped, line, cut);
     var start = pieceStart(text, line, k, cut);
-    // A boundary after `p` means `p` is in an earlier piece. So is a position
+    // A boundary after `clamped` means it is in an earlier piece. So is a position
     // at or inside a terminator that follows a full piece.
-    while (k > 0 and (start > p or atTerminator(text, start))) {
+    while (k > 0 and (start > clamped or atTerminator(text, start))) {
         k -= 1;
         start = pieceStart(text, line, k, cut);
     }
@@ -129,20 +129,20 @@ pub fn atLine(text: []const u8, pos: usize, line: usize, cut: usize) Segment {
 }
 
 /// The segment after `s`, or null if `s` is the last.
-pub fn after(text: []const u8, s: Segment, cut: usize) ?Segment {
-    if (s.next >= text.len and !s.terminated()) return null;
-    if (s.terminated()) return piece(text, s.next, s.next, 0, cut);
-    return piece(text, s.line, s.next, pieceIndex(s.next, s.line, cut), cut);
+pub fn after(text: []const u8, segment: Segment, cut: usize) ?Segment {
+    if (segment.next >= text.len and !segment.terminated()) return null;
+    if (segment.terminated()) return piece(text, segment.next, segment.next, 0, cut);
+    return piece(text, segment.line, segment.next, pieceIndex(segment.next, segment.line, cut), cut);
 }
 
 /// The segment before `s`, or null if `s` is the first.
-pub fn before(text: []const u8, s: Segment, cut: usize) ?Segment {
-    if (s.start == 0) return null;
-    if (s.start > s.line) {
-        const k = pieceIndex(s.start, s.line, cut) - 1;
-        return piece(text, s.line, pieceStart(text, s.line, k, cut), k, cut);
+pub fn before(text: []const u8, segment: Segment, cut: usize) ?Segment {
+    if (segment.start == 0) return null;
+    if (segment.start > segment.line) {
+        const k = pieceIndex(segment.start, segment.line, cut) - 1;
+        return piece(text, segment.line, pieceStart(text, segment.line, k, cut), k, cut);
     }
-    return at(text, s.start - 1, cut);
+    return at(text, segment.start - 1, cut);
 }
 
 fn expectCovers(text: []const u8, cut: usize) !void {
@@ -159,32 +159,32 @@ fn expectCovers(text: []const u8, cut: usize) !void {
     const last = list.items[list.items.len - 1];
     try std.testing.expectEqual(text.len, last.next);
     try std.testing.expect(!last.terminated());
-    for (list.items, 0..) |s, i| {
-        try std.testing.expect(s.start <= s.text_end and s.text_end <= s.next);
-        try std.testing.expect(s.len() <= cut + soft(cut) + 5);
+    for (list.items, 0..) |segment, i| {
+        try std.testing.expect(segment.start <= segment.text_end and segment.text_end <= segment.next);
+        try std.testing.expect(segment.len() <= cut + soft(cut) + 5);
         // No piece cuts a character, and none is an empty cut piece.
-        if (s.start < text.len) try std.testing.expect(!continuation(text[s.start]));
-        if (!s.terminated() and s.next < text.len) try std.testing.expect(s.next > s.start);
+        if (segment.start < text.len) try std.testing.expect(!continuation(text[segment.start]));
+        if (!segment.terminated() and segment.next < text.len) try std.testing.expect(segment.next > segment.start);
         if (i > 0) {
-            const back = before(text, s, cut).?;
+            const back = before(text, segment, cut).?;
             try std.testing.expectEqual(list.items[i - 1], back);
-        } else try std.testing.expectEqual(@as(?Segment, null), before(text, s, cut));
+        } else try std.testing.expectEqual(@as(?Segment, null), before(text, segment, cut));
     }
     var i: usize = 0;
     var pos: usize = 0;
     while (pos <= text.len) : (pos += 1) {
         if (pos < text.len and continuation(text[pos])) continue;
         while (i + 1 < list.items.len and list.items[i].next <= pos) i += 1;
-        const s = list.items[i];
-        try std.testing.expect(s.start <= pos and (pos < s.next or pos == text.len));
-        try std.testing.expectEqual(s, at(text, pos, cut));
-        try std.testing.expect(holds(s, pos, text.len));
+        const segment = list.items[i];
+        try std.testing.expect(segment.start <= pos and (pos < segment.next or pos == text.len));
+        try std.testing.expectEqual(segment, at(text, pos, cut));
+        try std.testing.expect(holds(segment, pos, text.len));
         if (i > 0) try std.testing.expect(!holds(list.items[i - 1], pos, text.len));
     }
     // The vectorized scan agrees with a plain one at every position.
-    for (0..text.len + 1) |p| {
-        const expected = if (std.mem.lastIndexOfScalar(u8, text[0..p], '\n')) |n| n + 1 else 0;
-        try std.testing.expectEqual(expected, lineStart(text, p));
+    for (0..text.len + 1) |index| {
+        const expected = if (std.mem.lastIndexOfScalar(u8, text[0..index], '\n')) |found| found + 1 else 0;
+        try std.testing.expectEqual(expected, lineStart(text, index));
     }
 }
 

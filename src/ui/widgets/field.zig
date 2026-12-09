@@ -11,7 +11,7 @@ const theme = @import("../theme.zig");
 const Renderer = @import("../paint.zig").Renderer;
 const secret_input = @import("secret_input.zig");
 
-pub const Rect = struct { x: f32, y: f32, w: f32, h: f32 };
+pub const Rect = @import("../paint.zig").ClipRect;
 
 pub const Size = enum { md, lg };
 
@@ -22,6 +22,7 @@ pub const Trailing = enum { none, reveal, accessory };
 
 pub const Options = struct {
     size: Size = .md,
+    horizontal_padding: ?f32 = null,
     /// Draws a hidden secret as circles of this size and pitch instead of
     /// bullet glyphs. The caret and hint stay at the field's font size.
     secret_dots: ?secret_input.Dots = null,
@@ -59,10 +60,10 @@ pub const Metrics = struct {
     radius: f32,
 };
 
-pub fn metrics(size: Size, t: theme.Theme) Metrics {
+pub fn metrics(size: Size, tokens: theme.Theme) Metrics {
     return switch (size) {
-        .md => .{ .height = 44, .font_size = t.font_size, .pad = 12, .icon = 16, .icon_gap = 20, .trailing = 32, .radius = t.field_radius },
-        .lg => .{ .height = 56, .font_size = t.font_size + 5, .pad = 16, .icon = 20, .icon_gap = 14, .trailing = 40, .radius = t.field_radius + 2 },
+        .md => .{ .height = 44, .font_size = tokens.font_size, .pad = 12, .icon = 16, .icon_gap = 20, .trailing = 32, .radius = tokens.field_radius },
+        .lg => .{ .height = 56, .font_size = tokens.font_size + 5, .pad = 16, .icon = 20, .icon_gap = 14, .trailing = 40, .radius = tokens.field_radius + 2 },
     };
 }
 
@@ -75,64 +76,65 @@ pub const Layout = struct {
     caret: ?secret_input.Input.CaretPlace = null,
 };
 
-pub fn arrange(box: Rect, opts: Options, t: theme.Theme) Layout {
-    const m = metrics(opts.size, t);
-    var out: Layout = .{ .text = box, .font_size = m.font_size };
-    var left = box.x + m.pad;
-    var right = box.x + box.w - m.pad;
+pub fn arrange(box: Rect, opts: Options, tokens: theme.Theme) Layout {
+    const sizes = metrics(opts.size, tokens);
+    var out: Layout = .{ .text = box, .font_size = sizes.font_size };
+    const pad = opts.horizontal_padding orelse sizes.pad;
+    var left = box.x + pad;
+    var right = box.x + box.w - pad;
     if (opts.leading_icon != null) {
-        const icon_size = @min(box.h, opts.leading_icon_size orelse m.icon);
+        const icon_size = @min(box.h, opts.leading_icon_size orelse sizes.icon);
         out.icon = .{ .x = left, .y = box.y + (box.h - icon_size) / 2, .w = icon_size, .h = icon_size };
-        left += icon_size + m.icon_gap;
+        left += icon_size + sizes.icon_gap;
     }
     if (opts.trailing != .none) {
-        const side = @min(m.trailing, box.h);
+        const side = @min(sizes.trailing, box.h);
         const inset = (box.h - side) / 2;
-        const tx = box.x + box.w - inset - side;
-        out.trailing = .{ .x = tx, .y = box.y + inset, .w = side, .h = side };
-        right = @min(right, tx - 4);
+        const trailing_x = box.x + box.w - inset - side;
+        out.trailing = .{ .x = trailing_x, .y = box.y + inset, .w = side, .h = side };
+        right = @min(right, trailing_x - 4);
     }
     out.text = .{ .x = left, .y = box.y, .w = @max(0, right - left), .h = box.h };
     return out;
 }
 
 /// Natural size of a field whose text is `text_w` wide, for measure.zig.
-pub fn naturalSize(opts: Options, t: theme.Theme, text_w: f32) struct { w: f32, h: f32 } {
-    const m = metrics(opts.size, t);
-    const probe = arrange(.{ .x = 0, .y = 0, .w = 1000, .h = m.height }, opts, t);
-    return .{ .w = text_w + 1000 - probe.text.w, .h = m.height };
+pub fn naturalSize(opts: Options, tokens: theme.Theme, text_w: f32) struct { w: f32, h: f32 } {
+    const sizes = metrics(opts.size, tokens);
+    const probe = arrange(.{ .x = 0, .y = 0, .w = 1000, .h = sizes.height }, opts, tokens);
+    return .{ .w = text_w + 1000 - probe.text.w, .h = sizes.height };
 }
 
 /// Frame, leading icon and trailing accessory. Returns where the content goes.
-pub fn paintFrame(r: *Renderer, box: Rect, opts: Options, state: State) Layout {
-    const t = r.palette orelse theme.global;
-    const m = metrics(opts.size, t);
-    const out = arrange(box, opts, t);
-    var bg = t.field_bg;
-    if (state.disabled) bg[3] *= 0.6;
+pub fn paintFrame(renderer: *Renderer, box: Rect, opts: Options, state: State) Layout {
+    const palette = renderer.palette orelse theme.global;
+    const sizes = metrics(opts.size, palette);
+    const out = arrange(box, opts, palette);
+    var field_bg = palette.field_bg;
+    if (state.disabled) field_bg[3] *= 0.6;
     const border = if (state.invalid)
-        t.danger
+        palette.danger
     else if (state.focused and !state.disabled)
-        t.fieldFocusColor()
+        palette.fieldFocusColor()
     else
-        t.field_border;
-    r.fillRect(box.x, box.y, box.w, box.h, .{ .color = bg, .radius = m.radius, .border_width = 1, .border_color = border, .relief = if (state.disabled) .flat else t.field_relief });
-    if (out.icon) |icon| r.drawIcon(icon.x, icon.y, icon.w, icon.h, .{
+        palette.field_border;
+    renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = field_bg, .radius = sizes.radius, .border_width = 1, .border_color = border, .relief = if (state.disabled) .flat else palette.field_relief });
+    if (out.icon) |icon| renderer.drawIcon(icon.x, icon.y, icon.w, icon.h, .{
         .id = opts.leading_icon.?,
-        .color = if (state.disabled) t.faint else opts.leading_icon_color orelse t.dim,
+        .color = if (state.disabled) palette.faint else opts.leading_icon_color orelse palette.dim,
     });
     if (out.trailing) |slot| switch (opts.trailing) {
         .none, .accessory => {},
         .reveal => {
-            if (state.trailing_focused) r.fillRect(slot.x, slot.y, slot.w, slot.h, .{
-                .color = t.surface_hover,
-                .radius = @max(0, m.radius - 2),
+            if (state.trailing_focused) renderer.fillRect(slot.x, slot.y, slot.w, slot.h, .{
+                .color = palette.surface_hover,
+                .radius = @max(0, sizes.radius - 2),
                 .border_width = 1,
-                .border_color = t.fieldFocusColor(),
+                .border_color = palette.fieldFocusColor(),
             });
-            r.drawIcon(slot.x + (slot.w - m.icon) / 2, slot.y + (slot.h - m.icon) / 2, m.icon, m.icon, .{
+            renderer.drawIcon(slot.x + (slot.w - sizes.icon) / 2, slot.y + (slot.h - sizes.icon) / 2, sizes.icon, sizes.icon, .{
                 .id = if (state.revealed) .eye else .eye_off,
-                .color = if (state.disabled) t.faint else if (state.trailing_focused) t.fg else t.dim,
+                .color = if (state.disabled) palette.faint else if (state.trailing_focused) palette.fg else palette.dim,
             });
         },
     };
@@ -142,9 +144,9 @@ pub fn paintFrame(r: *Renderer, box: Rect, opts: Options, state: State) Layout {
 /// A password or other secret: bullets unless `state.revealed`, rasterized
 /// through the uncached sensitive text path. The caret is static unless
 /// `state.external_caret` hands it to the caller.
-pub fn paintSecret(r: *Renderer, box: Rect, opts: Options, state: State, input: *const secret_input.Input, placeholder: []const u8) Layout {
-    var out = paintFrame(r, box, opts, state);
-    out.caret = input.paint(r, out.text.x, out.text.y, out.text.w, out.text.h, out.font_size, .{
+pub fn paintSecret(renderer: *Renderer, box: Rect, opts: Options, state: State, input: *const secret_input.Input, placeholder: []const u8) Layout {
+    var out = paintFrame(renderer, box, opts, state);
+    out.caret = input.paint(renderer, out.text.x, out.text.y, out.text.w, out.text.h, out.font_size, .{
         .hidden = !state.revealed,
         .caret = state.focused and !state.disabled,
         .placeholder = placeholder,

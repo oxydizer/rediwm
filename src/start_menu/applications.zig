@@ -182,12 +182,12 @@ pub const Catalog = struct {
         self.lock();
         self.broadcast();
         self.unlock();
-        if (self.thread) |t| t.join();
+        if (self.thread) |thread| thread.join();
 
         if (self.watch_source) |src| src.remove();
         if (self.watcher) |*w| w.deinit();
-        var it = self.watched_paths.keyIterator();
-        while (it.next()) |k| self.allocator.free(k.*);
+        var iterator = self.watched_paths.keyIterator();
+        while (iterator.next()) |k| self.allocator.free(k.*);
         self.watched_paths.deinit(self.allocator);
         var parents = self.parent_paths.keyIterator();
         while (parents.next()) |k| self.allocator.free(k.*);
@@ -317,7 +317,7 @@ pub const Catalog = struct {
             return null;
         };
         self.unlock();
-        const t0 = stats.nowNs();
+        const started = stats.nowNs();
 
         if (!baseline.loading and std.mem.eql(u8, baseline.locale_tag, snap.locale_tag)) {
             if (collectSources(a, self.io, self.environ)) |sources| {
@@ -328,7 +328,7 @@ pub const Catalog = struct {
                         snap.provisional = false;
                         snap.loading = false;
                         snap.from_cache = baseline.from_cache;
-                        snap.scan_ns = stats.nowNs() -% t0;
+                        snap.scan_ns = stats.nowNs() -% started;
                         return snap;
                     } else |_| {}
                 }
@@ -338,14 +338,14 @@ pub const Catalog = struct {
         const outcome = scanAllWithLocale(a, self.io, self.environ, snap.locale_tag) catch {
             snap.loading = false;
             snap.provisional = false;
-            snap.scan_ns = stats.nowNs() -% t0;
+            snap.scan_ns = stats.nowNs() -% started;
             return snap;
         };
         snap.entries = outcome.entries;
         snap.sources = outcome.sources;
         snap.loading = false;
         snap.provisional = false;
-        snap.scan_ns = stats.nowNs() -% t0;
+        snap.scan_ns = stats.nowNs() -% started;
 
         const keys = catalog_cache.envKeysWithLocale(a, self.environ, snap.locale_tag) catch {
             return snap;
@@ -362,7 +362,7 @@ pub const Catalog = struct {
     }
 
     fn readCacheSnapshot(self: *Catalog) ?*Snapshot {
-        const t0 = stats.nowNs();
+        const started = stats.nowNs();
         const snap = Snapshot.create(self.allocator) catch return null;
         const payload = catalog_cache.readWithLocale(snap.allocator(), self.io, self.environ, self.locale_tag) orelse {
             snap.release();
@@ -377,7 +377,7 @@ pub const Catalog = struct {
         snap.provisional = true;
         snap.loading = false;
         snap.from_cache = true;
-        snap.scan_ns = stats.nowNs() -% t0;
+        snap.scan_ns = stats.nowNs() -% started;
         return snap;
     }
 
@@ -436,9 +436,9 @@ pub const Catalog = struct {
         _ = watcher.add(dir, .{ .created = true, .deleted = true, .modified = true, .moved_from = true, .moved_to = true, .attrib = true, .written = true }) orelse return false;
         // inotify keeps one watch per directory, so a former parent watch on
         // this path has just taken the full interest: stop filtering it.
-        if (self.parent_paths.fetchRemove(dir)) |kv| {
-            _ = self.parent_watches.remove(kv.value);
-            self.allocator.free(kv.key);
+        if (self.parent_paths.fetchRemove(dir)) |removed| {
+            _ = self.parent_watches.remove(removed.value);
+            self.allocator.free(removed.key);
         }
         const owned = self.allocator.dupe(u8, dir) catch return true;
         self.watched_paths.put(self.allocator, owned, {}) catch self.allocator.free(owned);
@@ -453,13 +453,13 @@ pub const Catalog = struct {
             at = parent;
             // A real watch already resyncs on directory creation.
             if (self.watched_paths.contains(at) or self.parent_paths.contains(at)) return;
-            const wd = watcher.add(at, .{ .created = true, .moved_to = true }) orelse continue;
+            const watch = watcher.add(at, .{ .created = true, .moved_to = true }) orelse continue;
             const owned = self.allocator.dupe(u8, at) catch return;
-            self.parent_paths.put(self.allocator, owned, wd) catch {
+            self.parent_paths.put(self.allocator, owned, watch) catch {
                 self.allocator.free(owned);
                 return;
             };
-            self.parent_watches.put(self.allocator, wd, {}) catch {};
+            self.parent_watches.put(self.allocator, watch, {}) catch {};
             return;
         }
     }
@@ -501,6 +501,43 @@ pub const ScanOutcome = applications_scan.ScanOutcome;
 pub const scanAll = applications_scan.scanAll;
 pub const scanAllWithLocale = applications_scan.scanAllWithLocale;
 const collectSources = applications_scan.collectSources;
+
+/// A window's app ID without per-instance parts. Transmission's GTK
+/// application ID carries a numeric per-instance suffix.
+pub fn appIdentity(raw: []const u8) []const u8 {
+    const base = "com.transmissionbt.transmission";
+    if (std.mem.startsWith(u8, raw, base ++ "_")) {
+        var parts = std.mem.splitScalar(u8, raw[base.len + 1 ..], '_');
+        const first = parts.next() orelse return raw;
+        const second = parts.next() orelse return raw;
+        if (first.len == 0 or second.len == 0 or parts.next() != null) return raw;
+        for (first) |char| if (!std.ascii.isDigit(char)) return raw;
+        for (second) |char| if (!std.ascii.isDigit(char)) return raw;
+        return base;
+    }
+    return raw;
+}
+
+/// The desktop entry for a window's app ID: an exact ID match first, then a
+/// unique StartupWMClass. Null when that is ambiguous.
+pub fn entryForAppId(entries: []const AppEntry, raw: []const u8) ?*const AppEntry {
+    const id = appIdentity(raw);
+    for (entries) |*candidate| {
+        const stem = if (std.mem.endsWith(u8, candidate.id, ".desktop")) candidate.id[0 .. candidate.id.len - 8] else candidate.id;
+        if (std.mem.eql(u8, id, candidate.id) or std.mem.eql(u8, id, stem)) return candidate;
+    }
+    if (std.mem.eql(u8, id, "com.transmissionbt.transmission")) {
+        for (entries) |*candidate| if (std.mem.eql(u8, candidate.id, "transmission-gtk.desktop")) return candidate;
+    }
+    var found: ?*const AppEntry = null;
+    for (entries) |*candidate| if (candidate.startup_wm_class) |startup_wm_class| {
+        if (std.mem.eql(u8, startup_wm_class, id)) {
+            if (found != null) return null;
+            found = candidate;
+        }
+    };
+    return found;
+}
 
 test "desktop file parsing and localization" {
     const fixture =

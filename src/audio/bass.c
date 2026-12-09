@@ -4,6 +4,10 @@
  * DSP is bass_dsp.c, a LADSPA plugin installed in lib/rediwm/ladspa next to
  * the binaries.
  *
+ * On a clean exit the filter first steps out of the audio path (leave_path):
+ * removing a sink that streams still play into makes WirePlumber pause their
+ * media players.
+ *
  * A PipeWire daemon that goes away (restart, crash) kills the core: the
  * filter is rebuilt on a new one once the daemon and its policy manager are
  * back. Reconnects back off from 250 ms to 32 s and stop after
@@ -29,6 +33,12 @@
 #define RECONNECT_BASE_MS 250u
 #define RECONNECT_MAX_SHIFT 7 /* 32 s */
 #define RECONNECT_MAX_FAILURES 12
+/* Links into the filter's sink that are tracked (two per stereo stream). */
+#define MAX_INPUT_LINKS 64
+/* leave_path: how long streams get to move away, and how long the policy
+ * manager then gets to see that before the sink goes. */
+#define LEAVE_TIMEOUT_NS (500 * SPA_NSEC_PER_MSEC)
+#define LEAVE_SETTLE_NS (100 * SPA_NSEC_PER_MSEC)
 
 struct rediwm_bass {
     struct pw_thread_loop *loop;
@@ -41,6 +51,9 @@ struct rediwm_bass {
     struct spa_hook registry_listener, core_listener, module_listener, node_listener;
     struct spa_source *save_timer, *mute_event, *reconnect_timer, *retry_event;
     uint32_t node_id, metadata_id;
+    /* Links feeding the filter's sink: what plays through it. */
+    uint32_t inputs[MAX_INPUT_LINKS];
+    unsigned n_inputs;
     enum pw_node_state node_state;
     char name[80], state_path[4096], plugin[4096];
     float gain, treble;
@@ -188,15 +201,26 @@ static void global(void *data, uint32_t id, uint32_t permissions,
         if (b->node) pw_node_add_listener(b->node, &b->node_listener, &node_events, b);
         if (apply(b) < 0) b->failed = true;
         changed(b);
+    } else if (strcmp(type, PW_TYPE_INTERFACE_Link) == 0 && b->node &&
+               (name = spa_dict_lookup(props, PW_KEY_LINK_INPUT_NODE)) &&
+               strtoul(name, NULL, 10) == b->node_id && b->n_inputs < MAX_INPUT_LINKS) {
+        b->inputs[b->n_inputs++] = id;
     }
 }
 
 static void global_remove(void *data, uint32_t id) {
     struct rediwm_bass *b = data;
+    for (unsigned i = 0; i < b->n_inputs; ++i) {
+        if (b->inputs[i] != id) continue;
+        b->inputs[i] = b->inputs[--b->n_inputs];
+        if (!b->n_inputs) pw_thread_loop_signal(b->loop, false);
+        break;
+    }
     if (b->node && id == b->node_id) {
         spa_hook_remove(&b->node_listener);
         pw_proxy_destroy((struct pw_proxy *)b->node);
         b->node = NULL;
+        b->n_inputs = 0;
         changed(b);
     }
     if (b->filters && id == b->metadata_id) {
@@ -248,6 +272,7 @@ static const struct pw_core_events core_events = { PW_VERSION_CORE_EVENTS, .erro
 /* Drops the filter and every proxy on the core, then the core. */
 static void disconnect_core(struct rediwm_bass *b) {
     if (b->module) pw_impl_module_destroy(b->module);
+    b->n_inputs = 0;
     if (b->node) {
         spa_hook_remove(&b->node_listener);
         pw_proxy_destroy((struct pw_proxy *)b->node);
@@ -373,9 +398,37 @@ fail:
     return NULL;
 }
 
+/* False once `deadline` has passed; true when signalled before it. */
+static bool wait_until(struct rediwm_bass *b, struct timespec *deadline) {
+    return pw_thread_loop_timed_wait_full(b->loop, deadline) == 0;
+}
+
+/* WirePlumber pauses the media players of streams linked to a sink that goes
+ * away (linking.pause-playback), as ours would on a restart or logout. A smart
+ * filter that is disabled has its streams moved straight to the output, and
+ * only then is it removed. Both waits are bounded, and nothing waits when
+ * nothing plays through the filter. */
+static void leave_path(struct rediwm_bass *b) {
+    pw_thread_loop_lock(b->loop);
+    b->notify = NULL;
+    struct timespec deadline;
+    if (b->n_inputs && b->node && b->filters && !b->failed &&
+        pw_metadata_set_property(b->filters, b->node_id, "filter.smart.disabled",
+                                 "Spa:String:JSON", "true") >= 0 &&
+        pw_thread_loop_get_time(b->loop, &deadline, LEAVE_TIMEOUT_NS) == 0) {
+        while (b->n_inputs && wait_until(b, &deadline)) {}
+        if (!b->n_inputs && pw_thread_loop_get_time(b->loop, &deadline, LEAVE_SETTLE_NS) == 0)
+            while (wait_until(b, &deadline)) {}
+    }
+    pw_thread_loop_unlock(b->loop);
+}
+
 void rediwm_bass_destroy(struct rediwm_bass *b) {
     if (!b) return;
-    if (b->started) pw_thread_loop_stop(b->loop);
+    if (b->started) {
+        leave_path(b);
+        pw_thread_loop_stop(b->loop);
+    }
     b->notify = NULL;
     save_state(b);
     struct pw_loop *loop = b->loop ? pw_thread_loop_get_loop(b->loop) : NULL;

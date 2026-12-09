@@ -1,8 +1,28 @@
+const std = @import("std");
+
+pub const canvas_layout_presets = [_]struct { key: []const u8, name: []const u8 }{
+    .{ .key = "F1", .name = "home" },
+    .{ .key = "F2", .name = "work" },
+    .{ .key = "F3", .name = "comms" },
+};
+
+fn canvasLayoutBindings() []const u8 {
+    comptime {
+        var lines: []const u8 = "";
+        for (canvas_layout_presets) |preset|
+            lines = lines ++ std.fmt.comptimePrint("\"super+{s}\"          = \"save_layout {s}\"\n", .{ preset.key, preset.name });
+        for (canvas_layout_presets) |preset|
+            lines = lines ++ std.fmt.comptimePrint("\"ctrl+super+{s}\"     = \"restore_layout {s}\"\n", .{ preset.key, preset.name });
+        return lines;
+    }
+}
+
 // Documented default written to $XDG_CONFIG_HOME/rediwm/config.toml on first run.
 pub const source =
     \\# ~/.config/rediwm/config.toml
     \\# Line-based TOML subset: one assignment/array per line, double-quoted strings.
-    \\# No escape decoding, literal/multiline strings, inline tables or dotted keys.
+    \\# Escape decoding applies to shortcut commands. No literal/multiline
+    \\# strings, inline tables or dotted keys.
     \\# See README.md, Configuration, for the supported syntax.
     \\
     \\# ───────────────────────────────────────────────
@@ -32,6 +52,8 @@ pub const source =
     \\scrollbar_width = 8.0      # every scrollbar, 4–24 logical px
     \\selection_alpha = 0.35       # highlight opacity when it follows the accent
     \\taskbar_size = 44.0         # taskbar height in pixels (36.0 to 84.0)
+    \\# taskbar_width = 220.0      # side taskbar width in logical pixels (36–400)
+    \\# taskbar_icon_width = 44.0  # side width in icons-only mode (36–400)
     \\# taskbar_edge_gap = 0       # floating taskbar: px between it and the screen edge (0–64)
     \\# taskbar_length   = 100     # percent of the screen edge it spans (20–100)
     \\# taskbar_radius   = 0       # corner radius in px; a pill at half the taskbar size
@@ -73,7 +95,8 @@ pub const source =
     \\accel_p1              = [0.0, 0.0]
     \\accel_p2              = [0.15, 1.0]
     \\accel_max_speed       = 10.0     # counts/ms at which curve reaches 1.0
-    \\pan_speed         = 2.0      # 1.0-4.0, camera pan distance multiplier (modifier-drag / middle-drag)
+    \\pan_speed         = 2.0      # 1.0-4.0, pan distance multiplier for drags and swipes
+    \\canvas_three_finger_pan = true # pan the Canvas with a three-finger touchpad swipe
     \\pan_modifier      = "super_alt" # super_alt | super: hold to pan by moving the pointer;
     \\                              # Super+Alt+wheel always zooms the whole desktop
     \\middle_button_pan = true      # middle-mouse-button drag pans the canvas; false leaves modifier-drag
@@ -121,12 +144,18 @@ pub const source =
     \\env = "none"                 # none | fcitx | ibus; daemon uses [[autostart]]
     \\
     \\[compositor]
-    \\# Optional tiled workspaces; canvas remains the default. "tiling" splits
-    \\# the screen between windows, "scrolling" puts them in columns on a strip
-    \\# that scrolls. Workspace shortcuts are overridden separately in
-    \\# [keybinds.workspace]. Super+Shift+W (toggle_desktop_mode) switches
-    \\# between Canvas and the tiled mode used last.
-    \\desktop_mode = "canvas"     # canvas | tiling | scrolling
+    \\# "classic" stacks windows in a fixed view. "canvas" adds pan and zoom.
+    \\# "tiling" splits the screen; "scrolling" puts windows on a strip.
+    \\# Override workspace shortcuts in [keybinds.workspace]. Super+Shift+W
+    \\# (toggle_desktop_mode) switches between the last stacking and tiled modes.
+    \\desktop_mode = "canvas"     # classic | canvas | tiling | scrolling
+    \\workspace_window_chrome = true # show RediWM window chrome in Tiling and Scrolling
+    \\panorama_angle = 65         # 0 flat to 100 pronounced
+    \\panorama_width = 22         # percent of output width for each side pane
+    \\panorama_peripheral_height = 40 # outer side edges: 0 as tall as the center, 100 full perspective
+    \\panorama_height = 90        # 50 to 100 percent overall vertical scale
+    \\panorama_zoom = 110         # 60 to 125 percent zoom in the center pane; below 100 shows more
+    \\panorama_peripheral_zoom = 110 # 60 to 125 percent zoom in both side panes
     \\# Scrolling: the widths Super+W steps a column through (fractions of the
     \\# screen), a new column's width, and when focus centres a column:
     \\# never, on_overflow (one wider than the screen) or always.
@@ -136,6 +165,7 @@ pub const source =
     \\floating_apps = []          # app ID glob patterns that float in workspaces
     \\# Let a fullscreen or borderless game that asks for it (VSync off) show
     \\# frames at once instead of at the next refresh. The picture may tear.
+    \\renderer = "auto" # auto, vulkan or gles2; applies at sign-in
     \\allow_tearing = false
     \\# Render as late as the display allows, so input made just before a refresh
     \\# still reaches it. Only displays that report presentation times qualify
@@ -143,9 +173,7 @@ pub const source =
     \\# deadlines are missed. The margin is the least safety time kept (ms).
     \\late_render = false
     \\late_render_margin_ms = 2.0
-    \\# Only windows launched with the chrome + join that window’s tabs.
-    \\window_tab_apps = []       # app IDs; Appearance provides a checkbox list
-    \\# Desktop application IDs; empty keeps Files and the automatic terminal.
+    \\# Desktop application IDs; empty keeps Files and $TERMINAL or RediTerm.
     \\default_file_manager = ""
     \\default_terminal = ""
     \\dock_enabled = false # compact launcher alongside the taskbar
@@ -159,25 +187,25 @@ pub const source =
     \\dock_hidden_shortcuts = [] # applications, files, terminal, settings
     \\dock_pinned_apps = [] # desktop entry IDs pinned by dragging them from the start menu
     \\# Taskbar sections, ordered within each section; prefix with - to hide an item.
-    \\taskbar_position = "bottom" # top or bottom
+    \\taskbar_position = "bottom" # top, bottom, left or right
+    \\# taskbar_icons_only = false # hide titles from window buttons
     \\taskbar_auto_hide = false # show the taskbar only when the pointer reaches its edge; false reserves its space
     \\taskbar_alignment = "center" # left, center or right; visible below 100% length
-    \\taskbar_items = ["left:start", "left:windows", "right:capture", "right:tray", "right:battery", "~right:wifi", "~right:wired", "-right:desktop_mode", "~right:input_source", "right:volume", "right:clock", "-right:power"]
+    \\taskbar_items = ["left:start", "left:windows", "right:capture", "right:tray", "~right:transfers", "right:battery", "~right:wifi", "~right:wired", "-right:desktop_mode", "~right:input_source", "right:volume", "right:clock", "-right:power"]
     \\# A ~ prefix (~right:wifi, ~right:wired) shows the item only while a wireless adapter
     \\# exists, or a cable is connected, and ~right:input_source while there is more than
     \\# one keyboard layout or input method; a plain or - entry always shows or hides it.
     \\# Hiding capture (-right:capture) removes the recording/sharing indicator; not recommended.
     \\focus_follows_mouse   = false
-    \\canvas_columns        = 3      # screens wide (1-10)
-    \\canvas_rows           = 3      # screens tall (1-10)
     \\mini_map_enabled     = true
     \\mini_map_position    = "bottom_right" # bottom_left, bottom_center, bottom_right
     \\mini_map_hide_ms     = 1500  # idle delay before hiding, 500-10000 ms
     \\desktop_icons_fixed   = true   # keep desktop icons fixed on screen
     \\desktop_switch_ms     = 220    # Super+arrow desktop slide, 100-3000 ms
     \\zoom_steps            = [1.0, 0.85, 0.70, 0.55, 0.40]
-    \\camera_zoom_min       = 0.25
-    \\camera_zoom_max       = 1.0
+    \\camera_zoom_min       = 0.60   # whole canvas fits at this zoom
+    \\canvas_edge_scroll_speed = "normal" # slow, normal or fast
+    \\canvas_scroll_grid = true
     \\focus_zoom            = "boost" # Window switching: keep, boost, or camera
     \\# Default tile gap: 0 px in canvas, 8 px in workspaces. Uncomment to override.
     \\# window_gap          = 8      # px around and between tiled windows
@@ -187,11 +215,34 @@ pub const source =
     \\dodge_file_drags      = true   # a file manager slides aside while you drag a file out of it
     \\files_single_click_open = true # Files: one click on an icon opens the file or folder
     \\files_audio_player    = true # Files: play audio files in the built-in player, with a play button on each row
-    \\switcher_style        = "linear" # linear or circular; circular stacks windows from the same app
+    \\files_folders_first   = true # Files: folders before files, unless changed for a folder in Files
+    \\files_auto_folder_sizes = false # Files: calculate sizes for visible folders on local drives
+    \\switcher_style        = "linear" # linear, circular or cover_flow; circular stacks windows from the same app, cover_flow follows the taskbar in scrolling mode
     \\switcher_opacity      = 1.0   # 0.0-1.0, background only; previews stay opaque
     \\switcher_circle_bg    = false # circular style only: paint a disc behind it, using window chrome's opacity/darkness
+    \\taskbar_previews      = true  # hovering or focusing a taskbar window shows a live preview projected from it
+    \\popup_projection      = true  # taskbar popups (calendar, volume, network, battery, transfers) grow out of their item in a beam of light
+    \\start_projection      = true  # the start menu grows out of the start button the same way
+    \\preview_size          = "balanced" # compact, balanced, detailed or quarter_max
+    \\projection_surface_opacity = 0.82 # 0.55-0.92, background of a projected surface; text stays opaque
+    \\projection_beams      = true  # emitter rays; surface scan and outline remain when false
+    \\projection_beam_intensity  = 1.0  # 0.08-1.0
+    \\projection_haze       = 1.0   # 0.0-1.0, smoke in the beam; only while popup_material_enabled
+    \\projection_drift_speed = 0.75 # 0.2-2.0, how fast the smoke drifts (beam and popup smoke)
+    \\projection_duration_ms = 225  # 140-360, opening time; reduced motion skips it
+    \\projection_sheen      = true  # a slow optical sheen across the beam and rim
+    \\projection_blur       = 18    # 0-32 logical px backdrop blur behind a projected surface
+    \\projection_opening    = "scan_in" # grow out of the trigger, or scan_in: revealed from the trigger's side by a scan line
+    \\projection_motion     = "periodic" # off, open_close (one pass after opening), periodic or always
+    \\projection_motion_style = "scan" # scan (a line across the surface), trace (a dot around its outline) or both
+    \\projection_motion_period = 5   # 1-20 seconds from one pass to the next; always: the length of one pass
+    \\projection_widget_focus = true # the beam also projects the control under the pointer on a projected surface
+    \\popup_material_enabled = false # shader backgrounds behind the Start menu and taskbar popups' controls
+    \\popup_material        = "smoke" # smoke, frosted (translucent glass over the blurred backdrop) or clear (no background)
+    \\popup_material_intensity = 0.65 # 0.0-1.0
+    \\popup_material_animated = true # let the material drift; reduced motion keeps it still
     \\inactive_opacity      = 1.0   # 0.0-1.0, 1.0 = no change
-    \\# terminal_opacity   = 0.9   # 0.0-1.0 terminal background (Foot, kitty, Alacritty, Ghostty, WezTerm); new windows only. Unset keeps their own
+    \\# terminal_opacity   = 0.9   # 0.0-1.0 terminal background (RediTerm, Foot, kitty, Alacritty, Ghostty, WezTerm); new windows only. Unset keeps their own
     \\inactive_dim          = true  # windows that are not the focus lose a little brightness and colour
     \\inactive_dim_amount   = 0.08  # 0.0-0.5, how much they lose (fullscreen windows never dim)
     \\border_radius         = 10    # window corner radius
@@ -384,6 +435,16 @@ pub const source =
     \\# Format: "modifiers+key" = "action [args]"
     \\# Modifiers: super/mod, ctrl, alt, shift
     \\# ───────────────────────────────────────────────
+    \\# Managed shortcuts can persist without a key in [shortcut_commands].
+    \\# [shortcut_commands]
+    \\# editor = "rediwm-editor \"Notes for today.txt\""
+    \\# In [keybinds] or [keybinds.workspace], assign "custom_command editor".
+    \\# Whitespace separates arguments outside quotes. A backslash escapes the
+    \\# next character outside single quotes. An unquoted leading ~ or ~/ uses
+    \\# HOME when set. $NAME and ${NAME} expand outside single quotes, without
+    \\# splitting the result. Unset variables expand to empty.
+    \\# These commands run directly. Use sh -c to request shell syntax.
+    \\# Legacy spawn bindings continue to use shell command lines.
     \\[keybinds]
     \\# Laptop controls (also available while menus or the lock screen are open)
     \\"XF86AudioRaiseVolume" = "volume_up"
@@ -402,6 +463,7 @@ pub const source =
     \\
     \\# Window management
     \\"super+q"           = "close_window"
+    \\"Alt+F4"            = "close_window"
     \\"super+f"           = "toggle_fullscreen"
     \\"super+m"           = "toggle_maximize"
     \\# Canvas <-> last tiled mode; the workspace preset keeps this key too
@@ -424,6 +486,7 @@ pub const source =
     \\
     \\# Camera
     \\"super+a"           = "toggle_overview"
+    \\"super+p"           = "toggle_panorama"
     \\"super+shift+equal" = "camera_zoom_in"
     \\"super+shift+minus" = "camera_zoom_out"
     \\"super+shift+0"     = "camera_zoom_reset"
@@ -452,16 +515,12 @@ pub const source =
     \\
     \\# Screenshots
     \\"ctrl+shift+s"      = "screenshot_region"
+    \\"ctrl+shift+r"      = "record_screen"
     \\"super+print"       = "screenshot_output"
     \\"print"             = "screenshot_output"
     \\
     \\# Canvas bookmarks
-    \\"super+F1"          = "save_layout home"
-    \\"super+F2"          = "save_layout work"
-    \\"super+F3"          = "save_layout comms"
-    \\"ctrl+super+F1"     = "restore_layout home"
-    \\"ctrl+super+F2"     = "restore_layout work"
-    \\"ctrl+super+F3"     = "restore_layout comms"
+++ "\n" ++ canvasLayoutBindings() ++
     \\
     \\# Undo last spatial action (move, resize, zoom, pan, or focus)
     \\"super+z"           = "undo"

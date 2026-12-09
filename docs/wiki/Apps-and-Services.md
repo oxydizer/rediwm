@@ -34,9 +34,11 @@ The file manager. Space opens images, PDFs and text files.
 - MP3, FLAC and WAV files show a play button (list view: right of the name; icons
   view: over the icon on hover) and open in the built-in audio player,
   `rediwm-player`, unless you picked another default application in Open With.
-  Playback continues after Files closes; the player shows an icon in the taskbar
-  tray whose menu pauses, seeks 10 s or stops it. Turn this off in Settings →
-  General (`files_audio_player`).
+  The player goes on through the folder, which is a live playlist (files added
+  or removed join or leave it); the toolbar's Repeat button cycles off, all and
+  one. Playback continues after Files closes and can be controlled from the
+  volume popup, media keys or any MPRIS client such as `playerctl`. Turn this
+  off in Settings → General (`files_audio_player`).
 
 ## Text editor (`rediwm-editor [FILE ...]`)
 
@@ -144,10 +146,17 @@ IPC: `notifications`, `set_dnd`, `dismiss_notification`,
 
 ## Screen capture and sharing
 
+Press **Ctrl+Shift+S** and select **Video**, or press **Ctrl+Shift+R** to open
+the picker in Video mode. Drag a region or select **Record Screen** to record
+that monitor. Select **Stop recording** in the taskbar or press **Ctrl+Shift+R**
+again to save a silent MP4 in `~/Videos`. The taskbar shows elapsed time
+while recording. RediWM uses its bundled `rediwm-recorder` with the system
+FFmpeg libraries.
+
 `wlr-screencopy` and `ext-image-copy-capture` work (grim, wf-recorder, OBS,
-the portal). Any capture lights the taskbar **Stop sharing** indicator. It's
-refused while locked or during a polkit prompt. `stop_all_capture` over IPC
-ends everything. See `docs/screen-sharing.md`.
+the portal). Other streams use the taskbar **Stop sharing** indicator. Capture
+is refused while locked or during a polkit prompt. `stop_all_capture` over IPC
+ends every recording and share.
 
 ## App scopes
 
@@ -155,6 +164,16 @@ On a real session each app you launch is moved into its own
 `app-rediwm-<id>-<pid>.scope` so systemd-oomd kills one runaway app and not
 your whole session. Off in nested and headless sessions unless
 `REDIWM_APP_SCOPES=1`.
+
+## Bass and treble
+
+Both sliders run through a PipeWire filter that applies to everything the sound
+server plays. A nested or headless RediWM shares its host's sound server, so it
+adds none and shows the sliders as Unavailable (`REDIWM_BASS_FILTER=1` forces
+the filter).
+
+Restarting or quitting RediWM moves playing audio off the filter before removing
+it, so media keeps playing. After a crash WirePlumber may still pause it.
 
 ## Startup
 

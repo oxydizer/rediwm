@@ -12,52 +12,84 @@ pub fn controlAt(toplevel: *Toplevel, sx: f64, sy: f64) ?chrome.ControlKind {
     if (!toplevel.hasServerDecorations() or sy >= @as(f64, @floatFromInt(toplevel.titlebarHeight()))) return null;
     const width = toplevel.chrome_width - toplevel.controlInsets().right;
     inline for (.{ chrome.ControlKind.close, .maximize, .minimize }) |kind| {
-        if (chrome.controlRectScaled(width, kind, toplevel.chromeDensity()).contains(sx, sy)) return kind;
+        if (chrome.controlRectFor(width, kind, toplevel.chromeMetrics()).contains(sx, sy)) return kind;
     }
     return null;
 }
 
+/// Whether (`sx`, `sy`) is on the app icon of a titlebar without tabs.
+pub fn iconAt(toplevel: *Toplevel, sx: f64, sy: f64) bool {
+    if (!toplevel.hasServerDecorations() or toplevel.hasTabStrip()) return false;
+    return chrome.iconRect(toplevel.controlInsets().left, toplevel.chromeMetrics()).contains(sx, sy);
+}
+
+/// Where a press opens the window menu, in frame coordinates: a left or
+/// right press on the app icon, or a right press on the leading button of
+/// published tabs (its left press belongs to the client, as its app menu).
+pub fn windowMenuAt(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) ?chrome.Rect {
+    if (!toplevel.hasServerDecorations() or sy >= @as(f64, @floatFromInt(toplevel.titlebarHeight()))) return null;
+    if (toplevel.hasTabStrip()) {
+        if (button != Input.btn_right or toplevel.tabAt(sx, sy) != .leading) return null;
+        var storage: [@import("ui").tab_strip.max_tabs]@import("../chrome_tabs.zig").Tab = undefined;
+        const strip = toplevel.tabStrip(&storage);
+        const layout = @import("../chrome_tabs.zig").geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
+        const leading = layout.leading orelse return null;
+        return .{
+            .x = @intFromFloat(@floor(leading.x)),
+            .y = @intFromFloat(@floor(leading.y)),
+            .w = @intFromFloat(@ceil(leading.w)),
+            .h = @intFromFloat(@ceil(leading.h)),
+        };
+    }
+    if (button != Input.btn_left and button != Input.btn_right) return null;
+    if (!toplevel.iconAt(sx, sy)) return null;
+    return chrome.iconRect(toplevel.controlInsets().left, toplevel.chromeMetrics());
+}
+
+/// Opens the window menu under `slot` (frame coordinates).
+pub fn openWindowMenu(toplevel: *Toplevel, slot: chrome.Rect) void {
+    const world = &toplevel.server.world;
+    const top_left = toplevel.frameWorld(@floatFromInt(slot.x), @floatFromInt(slot.y));
+    const bottom_right = toplevel.frameWorld(@floatFromInt(slot.x + slot.w), @floatFromInt(slot.y + slot.h));
+    const first = world.toLayout(top_left.x, top_left.y);
+    const last = world.toLayout(bottom_right.x, bottom_right.y);
+    const anchor: @import("wlroots").Box = .{
+        .x = @intFromFloat(@floor(first.x)),
+        .y = @intFromFloat(@floor(first.y)),
+        .width = @max(1, @as(i32, @intFromFloat(@ceil(last.x - first.x)))),
+        .height = @max(1, @as(i32, @intFromFloat(@ceil(last.y - first.y)))),
+    };
+    const output = @import("../Output.zig").atLayout(toplevel.server, first.x + 1, first.y + 1) orelse toplevel.currentOutput() orelse return;
+    toplevel.server.input.window_menu.openWindow(output, toplevel, anchor);
+}
+
 pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) void {
     if (!toplevel.hasServerDecorations() or sy >= @as(f64, @floatFromInt(toplevel.titlebarHeight()))) return;
+    if (toplevel.windowMenuAt(sx, sy, button)) |slot| return toplevel.openWindowMenu(slot);
 
+    // Tabs the client published: it owns them, so a click is a request. (A
+    // left press on a tab itself is tracked from the button handler, so it can
+    // become a reorder; this is the fallback and the other buttons.)
     const hit = toplevel.tabAt(sx, sy);
-    if (hit != .none) {
-        // Tabs the client published: it owns them, so a click is a request.
-        // (A left press on a tab itself is tracked from the button handler, so
-        // it can become a reorder; this is the fallback and the other buttons.)
-        if (toplevel.titlebar_tabs) |published| if (published.active()) {
-            if (button == Input.btn_middle) {
-                if (hit == .tab) published.sendClose(hit.tab);
-                return;
-            }
-            if (button != Input.btn_left) return;
-            switch (hit) {
-                .tab => |id| published.sendSelect(id),
-                .close => |id| published.sendClose(id),
-                .plus => published.sendNewTab(),
-                .previous => published.step(false),
-                .next => published.step(true),
-                .leading => toplevel.activateLeading(),
-                .none => {},
-            }
+    if (hit != .none) if (toplevel.titlebar_tabs) |published| {
+        if (button == Input.btn_middle) {
+            if (hit == .tab) published.sendClose(hit.tab);
             return;
-        };
+        }
         if (button != Input.btn_left) return;
         switch (hit) {
-            .tab => |id| if (toplevel.server.findToplevelById(id)) |target| toplevel.server.world.focus(target),
-            .close => |id| if (toplevel.server.findToplevelById(id)) |target| {
-                toplevel.server.world.focus(target);
-                target.sendClose();
-            },
-            .plus => toplevel.server.window_tabs.launch(toplevel),
-            .previous => toplevel.stepTab(false),
-            .next => toplevel.stepTab(true),
-            .leading, .none => {},
+            .tab => |id| published.sendSelect(id),
+            .close => |id| published.sendClose(id),
+            .plus => published.sendNewTab(),
+            .previous => published.step(false),
+            .next => published.step(true),
+            .leading => toplevel.activateLeading(),
+            .none => {},
         }
         return;
-    }
+    };
     if (toplevel.controlAt(sx, sy)) |kind| switch (kind) {
-        .close => @import("../window_tabs.zig").closeGroup(toplevel),
+        .close => toplevel.sendClose(),
         .maximize => toplevel.toggleMaximize(),
         .minimize => toplevel.minimize(),
     } else if (button == Input.btn_left) {
@@ -67,13 +99,9 @@ pub fn handleChromeClick(toplevel: *Toplevel, sx: f64, sy: f64, button: u32) voi
 
 // The client stays mapped while minimized. xdg-shell v6 reports suspended
 // so native clients can stop background work until restore. Dialogs are not
-// minimized with their owner but hidden with it (`window_tabs.visible`), and
+// minimized with their owner but hidden with it (`window_visibility.visible`), and
 // show again when it is restored.
 pub fn minimize(toplevel: *Toplevel) void {
-    if (toplevel.tab_hidden) {
-        if (@import("../window_tabs.zig").active(toplevel.server, toplevel.tab_group)) |active_tab| active_tab.minimize();
-        return;
-    }
     // A modal dialog goes with the owner it holds: minimized alone, it would
     // leave behind an owner that ignores input.
     var owner = toplevel;
@@ -86,7 +114,7 @@ pub fn minimize(toplevel: *Toplevel) void {
     // needs the window to be in it.
     if (toplevel.minimized or !toplevel.in_world) return;
     // The flame snapshots the shown window, and a minimized window's frame is
-    // hidden by the visual sync in detachInput (window_tabs.visible), so with
+    // hidden by the visual sync in detachInput (window_visibility.visible), so with
     // the flame on the flag is set after the snapshot. Off, it is set first, as
     // it always was.
     const flame = @import("../effects/window_minimize.zig").wanted(toplevel.server);
@@ -102,7 +130,7 @@ pub fn minimize(toplevel: *Toplevel) void {
     const server = toplevel.server;
     // One of its dialogs may hold the focus; it is hidden with the owner.
     const front = server.world.toplevels.first();
-    const held_focus = if (front) |f| f.activated and (f == toplevel or isDialogOf(f, toplevel)) else false;
+    const held_focus = if (front) |front_window| front_window.activated and (front_window == toplevel or isDialogOf(front_window, toplevel)) else false;
     if (server.input.seat.keyboard_state.focused_surface) |focused| {
         if (fromSurface(server, focused)) |holder| {
             if (holder == toplevel or isDialogOf(holder, toplevel)) server.input.seat.keyboardNotifyClearFocus();
@@ -130,11 +158,11 @@ pub fn minimize(toplevel: *Toplevel) void {
         events.onWindowChanged(ipc, toplevel);
         ipc.wait_mgr.checkAll();
     }
-    if (toplevel.server.idle) |im| {
-        im.recheckInhibitors();
+    if (toplevel.server.idle) |idle| {
+        idle.recheckInhibitors();
     }
 
-    if (toplevel.tab_group != 0 or hasDialogs(toplevel)) @import("../window_tabs.zig").refreshVisibility(server);
+    if (hasDialogs(toplevel)) @import("../window_visibility.zig").refresh(server);
     if (server.world.workspaces.active) {
         @import("../workspaces.zig").focusFallback(server, toplevel.workspace_id);
     } else if (held_focus) {
@@ -149,8 +177,8 @@ pub fn minimize(toplevel: *Toplevel) void {
     // instead — and since the capturing client can be this same toplevel's
     // own client (self-capture), disconnecting it can free `toplevel`
     // itself; nothing above this point may run afterward.
-    if (server.capture_mgr) |cm| {
-        cm.stopForWindow(toplevel.id, @import("../capture/manager.zig").failure_window_closed);
+    if (server.capture_mgr) |capture_mgr| {
+        capture_mgr.stopForWindow(toplevel.id, @import("../capture/manager.zig").failure_window_closed);
     }
 }
 
@@ -176,8 +204,8 @@ fn isDialogOf(candidate: *Toplevel, owner: *Toplevel) bool {
 }
 
 fn hasDialogs(owner: *Toplevel) bool {
-    var it = owner.server.world.toplevels.iterator(.forward);
-    while (it.next()) |candidate| {
+    var iterator = owner.server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |candidate| {
         if (candidate != owner and candidate.in_world and candidate.owner() == owner) return true;
     }
     return false;
@@ -186,12 +214,11 @@ fn hasDialogs(owner: *Toplevel) bool {
 /// Restoring an owner shows its dialogs again, and focusing it passes the
 /// keyboard to a modal one (`World.focusSurface`).
 pub fn restore(toplevel: *Toplevel) void {
-    toplevel.server.window_tabs.select(toplevel);
-    defer if (toplevel.tab_group != 0 or hasDialogs(toplevel)) @import("../window_tabs.zig").refreshVisibility(toplevel.server);
+    defer if (hasDialogs(toplevel)) @import("../window_visibility.zig").refresh(toplevel.server);
     if (!toplevel.minimized or !toplevel.in_world) return;
     @import("../effects/window_minimize.zig").cancelFor(toplevel.server, toplevel.id);
     toplevel.minimized = false;
-    toplevel.frame_tree.node.setEnabled(@import("../window_tabs.zig").visible(toplevel));
+    toplevel.frame_tree.node.setEnabled(@import("../window_visibility.zig").visible(toplevel));
     switch (toplevel.backend) {
         .xwayland => |*adapter| adapter.xsurface.setMinimized(false),
         .xdg => |*adapter| setXdgSuspended(adapter, false),
@@ -203,7 +230,7 @@ pub fn restore(toplevel: *Toplevel) void {
         events.onWindowChanged(ipc, toplevel);
         ipc.wait_mgr.checkAll();
     }
-    if (toplevel.server.idle) |im| {
-        im.recheckInhibitors();
+    if (toplevel.server.idle) |idle| {
+        idle.recheckInhibitors();
     }
 }

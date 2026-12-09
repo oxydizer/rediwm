@@ -1,21 +1,22 @@
 const std = @import("std");
 const main_mod = @import("files/main.zig");
-const c = @import("files/c.zig").api;
+const c = @import("c_gfx");
 
 fn printUsage() void {
     const usage =
-        \\Usage: rediwm-files [DIRECTORY|FILE]
+        \\Usage: rediwm-files [DIRECTORY|FILE [FILE ...]]
         \\
-        \\A lightweight, standalone file browser for Wayland. A file opens its folder and is selected.
+        \\A lightweight, standalone file browser for Wayland. Files in one folder are selected.
         \\
         \\Options:
         \\  -h, --help    Show this help message and exit
-        \\  --transfers   Show background downloads
         \\  --torrent URI Open a torrent file or magnet link
         \\  --open        Choose a file (JSON result on stdout)
         \\  --save        Choose a save destination
         \\  --folder      Choose a folder
         \\  --chooser-stdin  Read chooser options as JSON from stdin
+        \\  --service     Serve file operations for other RediWM components,
+        \\                with no window (exits when they are done)
         \\
         \\Keyboard shortcuts:
         \\  Alt+Left      Navigate Back
@@ -53,19 +54,26 @@ fn resolveTarget(allocator: std.mem.Allocator, environ: std.process.Environ, tar
     }
 
     var path_to_check: []const u8 = undefined;
-    if (target) |t| {
-        if (std.mem.startsWith(u8, t, "~")) {
-            path_to_check = try std.fmt.allocPrint(allocator, "{s}{s}", .{ home, t[1..] });
+    if (target) |wanted| {
+        if (std.mem.startsWith(u8, wanted, "~")) {
+            path_to_check = try std.fmt.allocPrint(allocator, "{s}{s}", .{ home, wanted[1..] });
         } else {
-            path_to_check = try allocator.dupe(u8, t);
+            path_to_check = try allocator.dupe(u8, wanted);
         }
     } else {
         path_to_check = try allocator.dupe(u8, home);
     }
     defer allocator.free(path_to_check);
 
-    // Resolve relative path against cwd if necessary
-    const resolved = try std.fs.path.resolve(allocator, &.{path_to_check});
+    // Resolve before the launch can be handed to a process with a different cwd.
+    var cwd_buf: [4096]u8 = undefined;
+    const resolved = if (std.fs.path.isAbsolute(path_to_check))
+        try std.fs.path.resolve(allocator, &.{path_to_check})
+    else blk: {
+        const cwd = std.c.getcwd(&cwd_buf, cwd_buf.len) orelse return error.CurrentDirectoryUnavailable;
+        const cwd_path = std.mem.span(@as([*:0]const u8, @ptrCast(cwd)));
+        break :blk try std.fs.path.resolve(allocator, &.{ cwd_path, path_to_check });
+    };
     errdefer allocator.free(resolved);
 
     var zpath_buf: [4096]u8 = undefined;
@@ -86,11 +94,12 @@ pub fn main(init: std.process.Init) void {
     const raw_args = init.minimal.args.vector;
     var target_arg: ?[]const u8 = null;
     var torrent_source: ?[]const u8 = null;
-    var transfers = false;
+    var service_only = false;
     var chooser: ?@import("files/chooser.zig").Options = null;
     var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
     const a = arena.allocator();
+    var extra_targets: std.ArrayList([]const u8) = .empty;
 
     var i: usize = 1;
     while (i < raw_args.len) : (i += 1) {
@@ -98,19 +107,19 @@ pub fn main(init: std.process.Init) void {
         if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
             printUsage();
             return;
-        } else if (std.mem.eql(u8, arg, "--transfers")) {
-            transfers = true;
         } else if (std.mem.eql(u8, arg, "--torrent") and i + 1 < raw_args.len) {
             i += 1;
             torrent_source = std.mem.span(raw_args[i]);
+        } else if (std.mem.eql(u8, arg, "--service")) {
+            service_only = true;
         } else if (std.mem.eql(u8, arg, "--chooser-stdin")) {
             var bytes: std.ArrayList(u8) = .empty;
             while (true) {
                 var buf: [4096]u8 = undefined;
-                const n = c.read(0, &buf, buf.len);
-                if (n == 0) break;
-                if (n < 0 or bytes.items.len + @as(usize, @intCast(n)) > 1024 * 1024) std.process.exit(1);
-                bytes.appendSlice(a, buf[0..@intCast(n)]) catch std.process.exit(1);
+                const got = c.read(0, &buf, buf.len);
+                if (got == 0) break;
+                if (got < 0 or bytes.items.len + @as(usize, @intCast(got)) > 1024 * 1024) std.process.exit(1);
+                bytes.appendSlice(a, buf[0..@intCast(got)]) catch std.process.exit(1);
             }
             const parsed = std.json.parseFromSlice(@import("files/chooser.zig").Options, a, bytes.items, .{ .allocate = .alloc_always }) catch std.process.exit(1);
             chooser = parsed.value;
@@ -118,8 +127,16 @@ pub fn main(init: std.process.Init) void {
             if (chooser.?.current_folder.len > 0) target_arg = chooser.?.current_folder;
         } else if (std.mem.eql(u8, arg, "--open") or std.mem.eql(u8, arg, "--save") or std.mem.eql(u8, arg, "--folder")) {
             chooser = .{ .mode = if (std.mem.eql(u8, arg, "--save")) .save else if (std.mem.eql(u8, arg, "--folder")) .folder else .open };
-        } else if (target_arg == null and !std.mem.startsWith(u8, arg, "-")) {
-            target_arg = arg;
+        } else if (!std.mem.startsWith(u8, arg, "-")) {
+            if (target_arg == null) {
+                target_arg = arg;
+            } else {
+                if (extra_targets.items.len >= 15) {
+                    std.debug.print("rediwm-files: at most 16 files per launch\n", .{});
+                    std.process.exit(1);
+                }
+                extra_targets.append(a, arg) catch std.process.exit(1);
+            }
         } else {
             std.debug.print("rediwm-files: unrecognized argument '{s}'\n\n", .{arg});
             printUsage();
@@ -153,7 +170,30 @@ pub fn main(init: std.process.Init) void {
     };
     defer allocator.free(target.path);
 
-    main_mod.run(init, target.directory, if (chooser == null) target.selected else null, chooser, torrent_source, transfers) catch |err| {
+    if (service_only and (chooser != null or torrent_source != null or target_arg != null)) {
+        std.debug.print("rediwm-files: --service takes no other arguments\n", .{});
+        std.process.exit(1);
+    }
+    var selected_files: std.ArrayList([]const u8) = .empty;
+    if (extra_targets.items.len > 0) {
+        if (chooser != null or torrent_source != null or target.selected == null) {
+            std.debug.print("rediwm-files: multiple targets must be files in one folder\n", .{});
+            std.process.exit(1);
+        }
+        selected_files.append(a, target.selected.?) catch std.process.exit(1);
+        for (extra_targets.items) |extra| {
+            const next = resolveTarget(a, init.minimal.environ, extra, true) catch |err| {
+                std.debug.print("rediwm-files: cannot access '{s}': {}\n", .{ extra, err });
+                std.process.exit(1);
+            };
+            if (next.selected == null or !std.mem.eql(u8, next.directory, target.directory)) {
+                std.debug.print("rediwm-files: all selected files must have the same parent\n", .{});
+                std.process.exit(1);
+            }
+            selected_files.append(a, next.selected.?) catch std.process.exit(1);
+        }
+    }
+    main_mod.run(init, target.directory, if (selected_files.items.len > 0 or chooser != null) null else target.selected, selected_files.items, chooser, torrent_source, service_only) catch |err| {
         std.log.err("rediwm-files: {}", .{err});
         std.process.exit(1);
     };

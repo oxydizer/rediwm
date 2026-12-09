@@ -24,37 +24,37 @@ pub const Reader = struct {
 
 fn mpBits(bytes: []const u8) !u32 {
     if (bytes.len == 0 or bytes[0] & 0x80 != 0) return error.InvalidInteger;
-    const n = std.mem.trimStart(u8, bytes, "\x00");
-    if (n.len == 0 or n.len > 2048) return error.InvalidInteger;
-    return @intCast(n.len * 8 - @clz(n[0]));
+    const trimmed = std.mem.trimStart(u8, bytes, "\x00");
+    if (trimmed.len == 0 or trimmed.len > 2048) return error.InvalidInteger;
+    return @intCast(trimmed.len * 8 - @clz(trimmed[0]));
 }
 pub fn publicBlob(a: A, blob: []const u8, comment: []const u8) !model.Item {
     if (blob.len > 32768) return error.KeyTooLarge;
-    var r: Reader = .{ .bytes = blob };
-    const algorithm = try r.string();
+    var reader: Reader = .{ .bytes = blob };
+    const algorithm = try reader.string();
     const bits: u32 = if (std.mem.eql(u8, algorithm, "ssh-ed25519")) blk: {
-        if ((try r.string()).len != 32) return error.InvalidKey;
+        if ((try reader.string()).len != 32) return error.InvalidKey;
         break :blk 256;
     } else if (std.mem.eql(u8, algorithm, "ssh-rsa")) blk: {
-        _ = try mpBits(try r.string());
-        break :blk try mpBits(try r.string());
+        _ = try mpBits(try reader.string());
+        break :blk try mpBits(try reader.string());
     } else if (std.mem.eql(u8, algorithm, "ssh-dss")) blk: {
-        const n = try mpBits(try r.string());
-        for (0..3) |_| _ = try mpBits(try r.string());
-        break :blk n;
+        const count = try mpBits(try reader.string());
+        for (0..3) |_| _ = try mpBits(try reader.string());
+        break :blk count;
     } else if (std.mem.startsWith(u8, algorithm, "ecdsa-sha2-")) blk: {
-        const curve = try r.string();
-        const n: u32 = if (std.mem.eql(u8, curve, "nistp256")) 256 else if (std.mem.eql(u8, curve, "nistp384")) 384 else if (std.mem.eql(u8, curve, "nistp521")) 521 else return error.UnsupportedKey;
+        const curve = try reader.string();
+        const curve_bits: u32 = if (std.mem.eql(u8, curve, "nistp256")) 256 else if (std.mem.eql(u8, curve, "nistp384")) 384 else if (std.mem.eql(u8, curve, "nistp521")) 521 else return error.UnsupportedKey;
         if (!std.mem.eql(u8, algorithm[11..], curve)) return error.InvalidKey;
-        const point = try r.string();
-        if (point.len != 1 + 2 * ((n + 7) / 8) or point[0] != 4) return error.InvalidKey;
-        break :blk n;
+        const point = try reader.string();
+        if (point.len != 1 + 2 * ((curve_bits + 7) / 8) or point[0] != 4) return error.InvalidKey;
+        break :blk curve_bits;
     } else return error.UnsupportedKey;
-    if (r.bytes.len != 0) return error.InvalidKey;
+    if (reader.bytes.len != 0) return error.InvalidKey;
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(blob, &digest, .{});
-    var fp: [43]u8 = undefined;
-    _ = std.base64.standard_no_pad.Encoder.encode(&fp, &digest);
+    var digest_text: [43]u8 = undefined;
+    _ = std.base64.standard_no_pad.Encoder.encode(&digest_text, &digest);
     const b64 = try a.alloc(u8, std.base64.standard.Encoder.calcSize(blob.len));
     defer a.free(b64);
     _ = std.base64.standard.Encoder.encode(b64, blob);
@@ -63,14 +63,14 @@ pub fn publicBlob(a: A, blob: []const u8, comment: []const u8) !model.Item {
     return .{
         .algorithm = try a.dupe(u8, algorithm),
         .bits = bits,
-        .fingerprint = try std.fmt.allocPrint(a, "SHA256:{s}", .{fp}),
+        .fingerprint = try std.fmt.allocPrint(a, "SHA256:{s}", .{digest_text}),
         .public_key = try std.fmt.allocPrint(a, "{s} {s}{s}{s}\n", .{ algorithm, b64, if (safe_comment.len > 0) " " else "", safe_comment }),
         .comment = try a.dupe(u8, safe_comment),
     };
 }
 pub fn cleanText(value: []const u8) bool {
     if (!std.unicode.utf8ValidateSlice(value)) return false;
-    for (value) |ch| if (ch < 32 or ch == 127) return false;
+    for (value) |char| if (char < 32 or char == 127) return false;
     return true;
 }
 pub fn publicLine(a: A, bytes: []const u8) !model.Item {
@@ -109,16 +109,16 @@ pub fn parse(a: A, bytes: []const u8) !Parsed {
     }
     const magic = "openssh-key-v1\x00";
     if (!std.mem.startsWith(u8, raw, magic)) return error.InvalidKey;
-    var r: Reader = .{ .bytes = raw[magic.len..] };
-    const cipher = try r.string();
-    const kdf = try r.string();
-    const options = try r.string();
+    var reader: Reader = .{ .bytes = raw[magic.len..] };
+    const cipher = try reader.string();
+    const kdf = try reader.string();
+    const options = try reader.string();
     const encrypted = !std.mem.eql(u8, cipher, "none");
     if (!encrypted and (!std.mem.eql(u8, kdf, "none") or options.len != 0)) return error.InvalidKey;
     if (encrypted and (std.mem.eql(u8, kdf, "none") or cipher.len == 0)) return error.InvalidKey;
-    if (try r.int() != 1) return error.UnsupportedKey;
-    var item = try publicBlob(a, try r.string(), "");
-    var private: Reader = .{ .bytes = try r.string() };
+    if (try reader.int() != 1) return error.UnsupportedKey;
+    var item = try publicBlob(a, try reader.string(), "");
+    var private: Reader = .{ .bytes = try reader.string() };
     // AEAD formats carry a tag after the private string. Never interpret it.
     if (!encrypted) {
         const check = try private.int();

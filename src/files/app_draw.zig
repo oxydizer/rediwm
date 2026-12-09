@@ -1,38 +1,15 @@
 //! Files drawing helpers: sizes, text, rounded shapes and damage clips.
 
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const header = @import("header.zig");
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
 const Editor = @import("editor.zig").Editor;
 
-pub fn formatSize(bytes: i64, buf: []u8) []const u8 {
-    if (bytes < 0) return "—";
-    if (bytes < 1024) {
-        return std.fmt.bufPrint(buf, "{d} B", .{bytes}) catch "—";
-    }
-    const kb = @as(f64, @floatFromInt(bytes)) / 1024.0;
-    if (kb < 1024.0) {
-        return std.fmt.bufPrint(buf, "{d:.1} KB", .{kb}) catch "—";
-    }
-    const mb = kb / 1024.0;
-    if (mb < 1024.0) {
-        return std.fmt.bufPrint(buf, "{d:.1} MB", .{mb}) catch "—";
-    }
-    const gb = mb / 1024.0;
-    if (gb < 1024.0) {
-        return std.fmt.bufPrint(buf, "{d:.1} GB", .{gb}) catch "—";
-    }
-    const tb = gb / 1024.0;
-    return std.fmt.bufPrint(buf, "{d:.1} TB", .{tb}) catch "—";
-}
+pub const formatSize = @import("ui").value_format.formatSize;
 
-pub fn nowMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000 + @divTrunc(ts.tv_nsec, 1000000);
-}
+pub const nowMs = @import("platform").clock.monotonicMs;
 
 pub fn setSource(cr: *c.cairo_t, color: [4]f32) void {
     c.cairo_set_source_rgba(cr, color[0], color[1], color[2], color[3]);
@@ -43,14 +20,7 @@ pub fn withAlpha(color: [4]f32, alpha: f32) [4]f32 {
     return .{ color[0], color[1], color[2], color[3] * alpha };
 }
 
-pub fn roundedRect(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64, r: f64) void {
-    c.cairo_new_sub_path(cr);
-    c.cairo_arc(cr, x + w - r, y + r, r, -std.math.pi / 2.0, 0);
-    c.cairo_arc(cr, x + w - r, y + h - r, r, 0, std.math.pi / 2.0);
-    c.cairo_arc(cr, x + r, y + h - r, r, std.math.pi / 2.0, std.math.pi);
-    c.cairo_arc(cr, x + r, y + r, r, std.math.pi, 3 * std.math.pi / 2.0);
-    c.cairo_close_path(cr);
-}
+pub const roundedRect = shell_ui.roundedPath;
 
 pub fn drawProgressBar(
     cr: *c.cairo_t,
@@ -76,56 +46,9 @@ pub fn drawProgressBar(
     c.cairo_fill(cr);
 }
 
-/// A subtle individual surface for compact transfer entries in the sidebar.
-pub fn drawSidebarTransferSurface(cr: *c.cairo_t, area: anytype) void {
-    if (area.w <= 0 or area.h <= 0) return;
-    roundedRect(cr, area.x, area.y, area.w, area.h, 7);
-    setSource(cr, withAlpha(ui_theme.global.app_item_hover, 0.12));
-    c.cairo_fill_preserve(cr);
-    setSource(cr, withAlpha(ui_theme.global.sidebarForeground(), 0.12));
-    c.cairo_set_line_width(cr, 1);
-    c.cairo_stroke(cr);
-}
-
-/// Shared compact row for file and torrent transfers.
-pub fn drawTransferProgressRow(
-    cr: *c.cairo_t,
-    area: anytype,
-    label: []const u8,
-    fraction: ?f64,
-    foreground: [4]f32,
-    accent: [4]f32,
-    size: f64,
-) void {
-    var percent_buf: [32]u8 = undefined;
-    const percent_text = if (fraction) |value|
-        std.fmt.bufPrint(&percent_buf, "{d}%", .{@as(u64, @intFromFloat(@min(1.0, @max(0.0, value)) * 100))}) catch ""
-    else
-        "—";
-
-    setSource(cr, foreground);
-    drawEllipsis(cr, label, area.x + 12, area.y + 19, area.w - 112, size, false);
-    drawText(cr, percent_text, area.x + area.w - 88, area.y + 19, size, true);
-    drawProgressBar(
-        cr,
-        area.x + 12,
-        area.y + area.h - 9,
-        area.w - 24,
-        fraction,
-        withAlpha(foreground, 0.14),
-        accent,
-    );
-}
-
-pub fn drawSpinner(cr: *c.cairo_t, cx: f64, cy: f64, r: f64) void {
-    const angle = @as(f64, @floatFromInt(@mod(nowMs(), 1000))) / 1000.0 * 2.0 * std.math.pi;
-    c.cairo_save(cr);
-    defer c.cairo_restore(cr);
-    setSource(cr, ui_theme.global.file_spinner);
-    c.cairo_set_line_width(cr, 1.5);
-    c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_ROUND);
-    c.cairo_arc(cr, cx, cy, r, angle, angle + 1.5 * std.math.pi);
-    c.cairo_stroke(cr);
+pub fn drawSpinner(cr: *c.cairo_t, cx: f64, cy: f64, radius: f64) void {
+    const ring = @import("ui").widgets.progress_ring;
+    ring.paintCairo(cr, cx, cy, radius, 1, .{ .state = .indeterminate }, ring.angle(nowMs()));
 }
 
 /// A damage scissor must cover whole device pixels. Fractional clip edges
@@ -193,19 +116,7 @@ pub fn drawHeadEllipsis(cr: *c.cairo_t, text: []const u8, x: f64, y: f64, width:
     drawText(cr, text[start..], x + dots, y, size, bold);
 }
 
-pub fn drawEllipsis(cr: *c.cairo_t, text: []const u8, x: f64, y: f64, width: f64, size: f64, bold: bool) void {
-    if (width <= 0) return;
-    c.cairo_save(cr);
-    defer c.cairo_restore(cr);
-    c.cairo_rectangle(cr, x, y - size * 1.5, width, size * 2);
-    c.cairo_clip(cr);
-    if (measureText(cr, text, size, bold) <= width) return drawText(cr, text, x, y, size, bold);
-    const dots = measureText(cr, "…", size, bold);
-    var end = text.len;
-    while (end > 0 and measureText(cr, text[0..end], size, bold) + dots > width) end = Editor.prev(text, end);
-    drawText(cr, text[0..end], x, y, size, bold);
-    drawText(cr, "…", x + measureText(cr, text[0..end], size, bold), y, size, bold);
-}
+pub const drawEllipsis = shell_ui.drawEllipsis;
 
 // Text goes through the shell's renderer (text.zig, Manrope), not Cairo's
 // toy font API, so Files reads like the rest of the desktop.

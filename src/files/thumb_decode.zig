@@ -3,11 +3,13 @@
 //! context, so the worker threads in `thumbs.zig` and the tests share them;
 //! nothing here touches Cairo or Wayland.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const decode = @import("../images/decode.zig");
 const tc = @import("c_thumb_codec");
+const platform = @import("platform");
 
 const a = std.heap.c_allocator;
+const max_video_png_bytes: usize = 4 << 20;
 
 /// Longest edge of a thumbnail: the freedesktop "normal" size.
 pub const box: i32 = 128;
@@ -19,6 +21,12 @@ const max_file_bytes: i64 = 1 << 30;
 /// Thumbnails from other applications are at most 256 px, a few KiB.
 const max_cache_file_bytes: i64 = 4 << 20;
 const max_cache_pixels: i64 = 1 << 20;
+
+pub const Raster = struct {
+    pixels: []const u32,
+    w: i32,
+    h: i32,
+};
 
 pub const Decoded = struct {
     /// Premultiplied ARGB32, allocated by `std.heap.c_allocator`.
@@ -36,6 +44,40 @@ pub const Decoded = struct {
     pub fn deinit(self: Decoded) void {
         a.free(self.pixels);
     }
+
+    /// Fit a decoded raster into the memory tier, averaging premultiplied
+    /// channels. The disk write can still use the original 128 px raster.
+    pub fn raster(self: Decoded, allocator: std.mem.Allocator, edge: i32) !Raster {
+        if (@max(self.w, self.h) <= edge) {
+            return .{ .pixels = try allocator.dupe(u32, self.pixels), .w = self.w, .h = self.h };
+        }
+        const sw: usize = @intCast(self.w);
+        const sh: usize = @intCast(self.h);
+        const longest = @max(sw, sh);
+        const limit: usize = @intCast(edge);
+        const dw = @max(1, (sw * limit + longest / 2) / longest);
+        const dh = @max(1, (sh * limit + longest / 2) / longest);
+        const pixels = try allocator.alloc(u32, dw * dh);
+        for (0..dh) |y| {
+            const y0 = (y * sh + dh - 1) / dh;
+            const y1 = ((y + 1) * sh + dh - 1) / dh;
+            for (0..dw) |x| {
+                const x0 = (x * sw + dw - 1) / dw;
+                const x1 = ((x + 1) * sw + dw - 1) / dw;
+                var sum: @Vector(4, u32) = @splat(0);
+                for (y0..y1) |row_index| {
+                    for (self.pixels[row_index * sw + x0 .. row_index * sw + x1]) |pixel| {
+                        const channels: @Vector(4, u8) = @bitCast(pixel);
+                        sum += @as(@Vector(4, u32), channels);
+                    }
+                }
+                const count: @Vector(4, u32) = @splat(@intCast((x1 - x0) * (y1 - y0)));
+                const average: @Vector(4, u8) = @intCast((sum + count / @as(@Vector(4, u32), @splat(2))) / count);
+                pixels[y * dw + x] = @bitCast(average);
+            }
+        }
+        return .{ .pixels = pixels, .w = @intCast(dw), .h = @intCast(dh) };
+    }
 };
 
 pub const Outcome = union(enum) {
@@ -49,7 +91,21 @@ pub const Outcome = union(enum) {
 pub const Context = struct {
     /// `$XDG_CACHE_HOME` or `~/.cache`; null disables the shared cache.
     cache_dir: ?[]const u8 = null,
+    /// Shared process I/O, used only by background thumbnail workers.
+    io: ?std.Io = null,
+    /// Optional explicit helper path. Production resolves the sibling binary;
+    /// tests inject small scripts to exercise process failure modes.
+    video_executable: ?[]const u8 = null,
+    /// Bound on helper execution time. Kept configurable for fast timeout tests.
+    video_timeout: std.Io.Timeout = .{
+        .duration = .{ .raw = .fromSeconds(20), .clock = .awake },
+    },
 };
+
+/// Whether a filename belongs to a video MIME type.
+pub fn isVideo(path: []const u8) bool {
+    return std.mem.startsWith(u8, @import("../mime_db.zig").guess(path), "video/");
+}
 
 /// The shared cache's root for this environment.
 pub fn cacheDir(allocator: std.mem.Allocator, environ: std.process.Environ) ?[]u8 {
@@ -69,16 +125,20 @@ pub fn disabled(environ: std.process.Environ) bool {
 
 /// Makes the thumbnail for `path`, which the caller saw with `mtime` and
 /// `bytes` (a symlink's own, so only regular files are compared).
-pub fn generate(ctx: Context, path: [:0]const u8, mtime: i64, bytes: i64, is_symlink: bool) Outcome {
-    var st: c.struct_stat = undefined;
-    if (c.stat(path.ptr, &st) != 0) return .failed;
-    if ((st.st_mode & c.S_IFMT) != c.S_IFREG or st.st_size <= 0 or st.st_size > max_file_bytes) return .failed;
-    if (!is_symlink and (@as(i64, st.st_mtim.tv_sec) != mtime or @as(i64, st.st_size) != bytes)) return .stale;
-    const file_mtime: i64 = st.st_mtim.tv_sec;
-    const file_size: i64 = st.st_size;
+pub fn generate(ctx: Context, path: [:0]const u8, mtime: i64, bytes: i64, is_symlink: bool, edge: i32) Outcome {
+    var stat: c.struct_stat = undefined;
+    if (c.stat(path.ptr, &stat) != 0) return .failed;
+    if ((stat.st_mode & c.S_IFMT) != c.S_IFREG or stat.st_size <= 0 or stat.st_size > max_file_bytes) return .failed;
+    if (!is_symlink and (@as(i64, stat.st_mtim.tv_sec) != mtime or @as(i64, stat.st_size) != bytes)) return .stale;
+    const file_mtime: i64 = stat.st_mtim.tv_sec;
+    const file_size: i64 = stat.st_size;
 
-    if (readShared(ctx, path, file_mtime, file_size)) |hit| return .{ .ok = hit };
-    var outcome = fromOriginal(path) orelse return .failed;
+    if (readShared(ctx, path, file_mtime, file_size, edge)) |hit| return .{ .ok = hit };
+    const decode_edge = if (ctx.cache_dir == null) edge else box;
+    var outcome = if (isVideo(path))
+        fromVideo(ctx, path, decode_edge) orelse return .failed
+    else
+        fromOriginal(path, decode_edge) orelse return .failed;
     switch (outcome) {
         .ok => |*decoded| {
             decoded.file_mtime = file_mtime;
@@ -89,21 +149,244 @@ pub fn generate(ctx: Context, path: [:0]const u8, mtime: i64, bytes: i64, is_sym
     return outcome;
 }
 
-fn fromOriginal(path: [:0]const u8) ?Outcome {
-    if (decodeNative(path)) |result| return result;
+/// Extracts a PNG using the sibling headless video decoder. This runs only
+/// on a thumbnail worker, never on the Files UI thread.
+fn fromVideo(ctx: Context, path: [:0]const u8, edge: i32) ?Outcome {
+    const io = ctx.io orelse return null;
+
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const mem = arena.allocator();
+
+    var exe_buf: [platform.exe.max_path]u8 = undefined;
+    const executable = ctx.video_executable orelse
+        platform.exe.siblingOrName(&exe_buf, "rediwm-video");
+
+    const result = std.process.run(mem, io, .{
+        .argv = &.{ executable, "--thumbnail", path },
+        .stdout_limit = .limited(max_video_png_bytes),
+        .stderr_limit = .limited(16 << 10),
+        .timeout = ctx.video_timeout,
+    }) catch return null;
+
+    if (result.term != .exited or result.term.exited != 0) return null;
+    if (result.stdout.len == 0) return null;
+
+    var image: tc.tc_image = undefined;
+    if (tc.tc_png(
+        result.stdout.ptr,
+        result.stdout.len,
+        edge,
+        max_cache_pixels,
+        &image,
+    ) != tc.TC_OK) return null;
+    defer tc.tc_free(&image);
+
+    if (image.w <= 0 or image.h <= 0) return null;
+    const count: usize = @intCast(@as(i64, image.w) * image.h);
+    const pixels = a.alloc(u32, count) catch return null;
+    @memcpy(pixels, image.pixels[0..count]);
+
+    return .{ .ok = .{
+        .pixels = pixels,
+        .w = image.w,
+        .h = image.h,
+        .cacheable = true,
+    } };
+}
+
+fn writeTestVideoHelper(
+    dir: std.Io.Dir,
+    script: []const u8,
+) ![:0]u8 {
+    const io = std.testing.io;
+    try dir.writeFile(io, .{
+        .sub_path = "rediwm-video",
+        .data = script,
+    });
+    try dir.setFilePermissions(
+        io,
+        "rediwm-video",
+        .executable_file,
+        .{},
+    );
+    return dir.realPathFileAlloc(io, "rediwm-video", a);
+}
+
+fn testVideoInput(dir: std.Io.Dir) !struct {
+    path: [:0]u8,
+    mtime: i64,
+    bytes: i64,
+} {
+    const io = std.testing.io;
+    try dir.writeFile(io, .{
+        .sub_path = "fixture.mp4",
+        .data = "test video input",
+    });
+    const path = try dir.realPathFileAlloc(io, "fixture.mp4", a);
+    errdefer a.free(path);
+
+    var stat: c.struct_stat = undefined;
+    if (c.stat(path.ptr, &stat) != 0) return error.StatFailed;
+    return .{
+        .path = path,
+        .mtime = stat.st_mtim.tv_sec,
+        .bytes = stat.st_size,
+    };
+}
+
+test "video helper output is decoded through the normal thumbnail codec" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const io = std.testing.io;
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "frame.png",
+        .data = "",
+    });
+    const png_path = try tmp.dir.realPathFileAlloc(io, "frame.png", a);
+    defer a.free(png_path);
+    _ = c.unlink(png_path.ptr);
+
+    const source_pixels = [_]u32{0xff336699};
+    try std.testing.expectEqual(
+        @as(c_int, 0),
+        tc.tc_png_write(
+            png_path.ptr,
+            &source_pixels,
+            1,
+            1,
+            "file:///fixture.mp4",
+            0,
+            1,
+        ),
+    );
+
+    const script = try std.fmt.allocPrint(
+        a,
+        "#!/bin/sh\nexec cat '{s}'\n",
+        .{png_path},
+    );
+    defer a.free(script);
+    const helper = try writeTestVideoHelper(tmp.dir, script);
+    defer a.free(helper);
+
+    const input = try testVideoInput(tmp.dir);
+    defer a.free(input.path);
+
+    const outcome = generate(.{
+        .io = io,
+        .video_executable = helper,
+    }, input.path, input.mtime, input.bytes, false, box);
+
+    switch (outcome) {
+        .ok => |decoded| {
+            defer decoded.deinit();
+            try std.testing.expectEqual(@as(i32, 1), decoded.w);
+            try std.testing.expectEqual(@as(i32, 1), decoded.h);
+            try std.testing.expect(decoded.cacheable);
+            try std.testing.expectEqual(@as(u32, 0xff336699), decoded.pixels[0]);
+        },
+        else => return error.ExpectedDecodedThumbnail,
+    }
+}
+
+test "video helper rejects invalid PNG and unsuccessful process exits" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const input = try testVideoInput(tmp.dir);
+    defer a.free(input.path);
+
+    const scripts = [_][]const u8{
+        "#!/bin/sh\nprintf 'not a PNG'\n",
+        "#!/bin/sh\nexit 7\n",
+    };
+
+    for (scripts) |script| {
+        const helper = try writeTestVideoHelper(tmp.dir, script);
+        defer a.free(helper);
+
+        const outcome = generate(.{
+            .io = std.testing.io,
+            .video_executable = helper,
+        }, input.path, input.mtime, input.bytes, false, box);
+
+        try std.testing.expect(outcome == .failed);
+    }
+}
+
+test "video helper output limit rejects oversized stdout" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const input = try testVideoInput(tmp.dir);
+    defer a.free(input.path);
+
+    const helper = try writeTestVideoHelper(
+        tmp.dir,
+        "#!/bin/sh\nexec head -c 4194305 /dev/zero\n",
+    );
+    defer a.free(helper);
+
+    const outcome = generate(.{
+        .io = std.testing.io,
+        .video_executable = helper,
+    }, input.path, input.mtime, input.bytes, false, box);
+
+    try std.testing.expect(outcome == .failed);
+}
+
+test "video helper timeout terminates the child process" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const input = try testVideoInput(tmp.dir);
+    defer a.free(input.path);
+
+    const helper = try writeTestVideoHelper(
+        tmp.dir,
+        "#!/bin/sh\nexec sleep 2\n",
+    );
+    defer a.free(helper);
+
+    const outcome = generate(.{
+        .io = std.testing.io,
+        .video_executable = helper,
+        .video_timeout = .{
+            .duration = .{
+                .raw = .fromMilliseconds(50),
+                .clock = .awake,
+            },
+        },
+    }, input.path, input.mtime, input.bytes, false, box);
+
+    try std.testing.expect(outcome == .failed);
+}
+
+fn fromOriginal(path: [:0]const u8, edge: i32) ?Outcome {
+    if (decodeNative(path, edge)) |result| return result;
     var meta: decode.Meta = .{};
     const image = decode.loadWith(path, .{
-        .box = .{ .w = box, .h = box },
+        .box = .{ .w = edge, .h = edge },
         .max_pixels = max_pixels,
         .max_pixels_jpeg = max_pixels_jpeg,
         .meta = &meta,
     }) catch return null;
-    return .{ .ok = .{
+    var result: Decoded = .{
         .pixels = image.pixels,
         .w = image.w,
         .h = image.h,
         .cacheable = meta.src_w > box or meta.src_h > box,
-    } };
+    };
+    if (@max(result.w, result.h) > edge) {
+        defer a.free(image.pixels);
+        const fitted = result.raster(a, edge) catch return .failed;
+        result.pixels = @constCast(fitted.pixels);
+        result.w = fitted.w;
+        result.h = fitted.h;
+    }
+    return .{ .ok = result };
 }
 
 const Mapped = struct {
@@ -113,10 +396,10 @@ const Mapped = struct {
         const fd = c.open(path.ptr, c.O_RDONLY | c.O_CLOEXEC | c.O_NONBLOCK);
         if (fd < 0) return null;
         defer _ = c.close(fd);
-        var st: c.struct_stat = undefined;
-        if (c.fstat(fd, &st) != 0 or (st.st_mode & c.S_IFMT) != c.S_IFREG) return null;
-        if (st.st_size <= 0 or st.st_size > max_bytes) return null;
-        const len: usize = @intCast(st.st_size);
+        var stat: c.struct_stat = undefined;
+        if (c.fstat(fd, &stat) != 0 or (stat.st_mode & c.S_IFMT) != c.S_IFREG) return null;
+        if (stat.st_size <= 0 or stat.st_size > max_bytes) return null;
+        const len: usize = @intCast(stat.st_size);
         const map = c.mmap(null, len, c.PROT_READ, c.MAP_PRIVATE, fd, 0);
         if (map == c.MAP_FAILED) return null;
         const data: [*]const u8 = @ptrCast(map);
@@ -129,15 +412,15 @@ const Mapped = struct {
 };
 
 /// JPEG and PNG through libjpeg/libpng; null when another decoder should try.
-fn decodeNative(path: [:0]const u8) ?Outcome {
+fn decodeNative(path: [:0]const u8, edge: i32) ?Outcome {
     const file = Mapped.open(path, max_file_bytes) orelse return null;
     defer file.close();
     var image: tc.tc_image = undefined;
     const jpeg = file.data.len > 2 and file.data[0] == 0xff and file.data[1] == 0xd8;
     const status = if (jpeg)
-        tc.tc_jpeg(file.data.ptr, file.data.len, box, max_pixels_jpeg, &image)
+        tc.tc_jpeg(file.data.ptr, file.data.len, edge, max_pixels_jpeg, &image)
     else
-        tc.tc_png(file.data.ptr, file.data.len, box, max_pixels, &image);
+        tc.tc_png(file.data.ptr, file.data.len, edge, max_pixels, &image);
     switch (status) {
         tc.TC_OK => {},
         tc.TC_TOO_LARGE, tc.TC_NOMEM => return .failed,
@@ -201,14 +484,14 @@ pub fn orient(pixels: []const u32, w: i32, h: i32, orientation: u8) !Oriented {
 /// MD5 of it names the same file other applications wrote.
 pub fn fileUri(out: *std.ArrayList(u8), allocator: std.mem.Allocator, path: []const u8) !void {
     try out.appendSlice(allocator, "file://");
-    for (path) |ch| {
-        const plain = std.ascii.isAlphanumeric(ch) or std.mem.indexOfScalar(u8, "-._~!$&'()*+,;=:@/", ch) != null;
+    for (path) |char| {
+        const plain = std.ascii.isAlphanumeric(char) or std.mem.indexOfScalar(u8, "-._~!$&'()*+,;=:@/", char) != null;
         if (plain) {
-            try out.append(allocator, ch);
+            try out.append(allocator, char);
         } else {
             try out.append(allocator, '%');
-            try out.append(allocator, std.fmt.digitToChar(ch >> 4, .upper));
-            try out.append(allocator, std.fmt.digitToChar(ch & 15, .upper));
+            try out.append(allocator, std.fmt.digitToChar(char >> 4, .upper));
+            try out.append(allocator, std.fmt.digitToChar(char & 15, .upper));
         }
     }
 }
@@ -225,7 +508,7 @@ fn sharedPath(buf: []u8, ctx: Context, size_dir: []const u8, hash: *const [32]u8
     return std.fmt.bufPrintSentinel(buf, "{s}/thumbnails/{s}/{s}.png", .{ root, size_dir, hash }, 0) catch null;
 }
 
-fn readShared(ctx: Context, path: []const u8, mtime: i64, size: i64) ?Decoded {
+fn readShared(ctx: Context, path: []const u8, mtime: i64, size: i64, edge: i32) ?Decoded {
     if (ctx.cache_dir == null or !std.fs.path.isAbsolute(path)) return null;
     var uri: std.ArrayList(u8) = .empty;
     defer uri.deinit(a);
@@ -237,7 +520,7 @@ fn readShared(ctx: Context, path: []const u8, mtime: i64, size: i64) ?Decoded {
         const file = Mapped.open(cache_path, max_cache_file_bytes) orelse continue;
         defer file.close();
         var image: tc.tc_image = undefined;
-        if (tc.tc_png(file.data.ptr, file.data.len, box, max_cache_pixels, &image) != tc.TC_OK) continue;
+        if (tc.tc_png(file.data.ptr, file.data.len, edge, max_cache_pixels, &image) != tc.TC_OK) continue;
         defer tc.tc_free(&image);
         // A changed original makes the entry stale; the spec makes MTime
         // mandatory and Size optional.
@@ -249,6 +532,8 @@ fn readShared(ctx: Context, path: []const u8, mtime: i64, size: i64) ?Decoded {
     }
     return null;
 }
+
+var next_write_id: std.atomic.Value(u64) = .init(0);
 
 /// Saves `decoded` where other applications will find it. Failure only means
 /// the next visit decodes again.
@@ -270,8 +555,9 @@ pub fn writeShared(ctx: Context, path: []const u8, decoded: Decoded) void {
     var final_buf: [std.fs.max_path_bytes]u8 = undefined;
     const final = sharedPath(&final_buf, ctx, "normal", &hash) orelse return;
     var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}/thumbnails/normal/{s}.{d}.tmp", .{ root, &hash, c.getpid() }, 0) catch return;
-    _ = c.unlink(tmp.ptr);
+    // Decodes for two scales or file versions can finish concurrently.
+    const id = next_write_id.fetchAdd(1, .monotonic);
+    const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}/thumbnails/normal/{s}.{d}.{d}.tmp", .{ root, &hash, c.getpid(), id }, 0) catch return;
     if (tc.tc_png_write(tmp.ptr, decoded.pixels.ptr, decoded.w, decoded.h, uri_z.ptr, decoded.file_mtime, decoded.file_size) != 0) return;
     if (c.rename(tmp.ptr, final.ptr) != 0) _ = c.unlink(tmp.ptr);
 }
@@ -293,6 +579,37 @@ fn makeDirs(dir: []const u8) void {
 }
 
 // ---- tests --------------------------------------------------------------
+
+test "video MIME detection recognizes common video containers" {
+    const cases = [_][]const u8{
+        "movie.mp4",
+        "movie.mkv",
+        "movie.webm",
+    };
+
+    for (cases) |path| {
+        const mime = @import("../mime_db.zig").guess(path);
+        try std.testing.expect(
+            std.mem.startsWith(u8, mime, "video/"),
+        );
+        try std.testing.expect(isVideo(path));
+    }
+}
+
+test "video MIME detection rejects non-video files and directories" {
+    const cases = [_][]const u8{
+        "photo.png",
+        "photo.jpg",
+        "song.mp3",
+        "document.pdf",
+        "notes.txt",
+        "folder/",
+    };
+
+    for (cases) |path| {
+        try std.testing.expect(!isVideo(path));
+    }
+}
 
 test "file URIs hash to the names other applications gave their thumbnails" {
     // Hashes are the MD5 of the escaped URI, as GNOME/KDE name thumbnails.

@@ -181,13 +181,13 @@ pub fn createXwayland(server: *Server, xsurface: *wlr.XwaylandSurface) !void {
 
 pub fn handleDelayTimeout(toplevel: *Toplevel) c_int {
     if (toplevel.backend != .placeholder) return 0;
-    const ph = &toplevel.backend.placeholder;
-    if (ph.delay_timer) |t| {
-        t.remove();
-        ph.delay_timer = null;
+    const placeholder = &toplevel.backend.placeholder;
+    if (placeholder.delay_timer) |timer| {
+        timer.remove();
+        placeholder.delay_timer = null;
     }
-    if (!ph.matched and !ph.cancelled and toplevel.in_world) {
-        toplevel.frame_tree.node.setEnabled(@import("../window_tabs.zig").visible(toplevel));
+    if (!placeholder.matched and !placeholder.cancelled and toplevel.in_world) {
+        toplevel.frame_tree.node.setEnabled(@import("../window_visibility.zig").visible(toplevel));
         toplevel.server.scheduleFrames();
     }
     return 0;
@@ -195,14 +195,14 @@ pub fn handleDelayTimeout(toplevel: *Toplevel) c_int {
 
 pub fn handleLaunchTimeout(toplevel: *Toplevel) c_int {
     if (toplevel.backend != .placeholder) return 0;
-    const ph = &toplevel.backend.placeholder;
-    if (ph.timeout_timer) |t| {
-        t.remove();
-        ph.timeout_timer = null;
+    const placeholder = &toplevel.backend.placeholder;
+    if (placeholder.timeout_timer) |timeout_timer| {
+        timeout_timer.remove();
+        placeholder.timeout_timer = null;
     }
-    if (!ph.matched and !ph.cancelled) {
+    if (!placeholder.matched and !placeholder.cancelled) {
         if (toplevel.server.ipc) |ipc| {
-            events.onLaunchTimeout(ipc, ph.desktop_id, ph.pid);
+            events.onLaunchTimeout(ipc, placeholder.desktop_id, placeholder.pid);
         }
         toplevel.destroyNow();
     }
@@ -214,10 +214,10 @@ pub fn handleLaunchTimeout(toplevel: *Toplevel) c_int {
 pub fn handleChildExit(owner: ?*anyopaque, _: *Child, _: ?u32) void {
     const toplevel: *Toplevel = @ptrCast(@alignCast(owner.?));
     if (toplevel.backend != .placeholder) return;
-    const ph = &toplevel.backend.placeholder;
-    ph.child = null;
-    if (!ph.matched and !ph.cancelled) {
-        if (toplevel.server.ipc) |ipc| events.onLaunchTimeout(ipc, ph.desktop_id, ph.pid);
+    const placeholder = &toplevel.backend.placeholder;
+    placeholder.child = null;
+    if (!placeholder.matched and !placeholder.cancelled) {
+        if (toplevel.server.ipc) |ipc| events.onLaunchTimeout(ipc, placeholder.desktop_id, placeholder.pid);
         toplevel.destroyNow();
     }
 }
@@ -320,7 +320,8 @@ pub fn createPlaceholder(
     } else if (open_rules.maximized orelse false) {
         toplevel.maximized = true;
         if (target_out) |out| {
-            const usable = out.usableBox();
+            const panorama = @import("../world/panorama.zig");
+            const usable = panorama.maximizeFor(toplevel, out);
             const footer = chrome.frameBorder();
             const mw = usable.width - 2 * chrome.frameBorder();
             const mh = usable.height - toplevel.titlebarHeight() - footer;
@@ -362,11 +363,11 @@ pub fn createPlaceholder(
             handleDelayTimeout,
             toplevel,
         ) catch null;
-        if (toplevel.backend.placeholder.delay_timer) |t| {
-            _ = t.timerUpdate(@intCast(delay_ms)) catch {};
+        if (toplevel.backend.placeholder.delay_timer) |timer| {
+            _ = timer.timerUpdate(@intCast(delay_ms)) catch {};
         }
     } else {
-        toplevel.frame_tree.node.setEnabled(@import("../window_tabs.zig").visible(toplevel));
+        toplevel.frame_tree.node.setEnabled(@import("../window_visibility.zig").visible(toplevel));
     }
 
     toplevel.backend.placeholder.timeout_timer = server.wl_server.getEventLoop().addTimer(
@@ -374,8 +375,8 @@ pub fn createPlaceholder(
         handleLaunchTimeout,
         toplevel,
     ) catch null;
-    if (toplevel.backend.placeholder.timeout_timer) |t| {
-        _ = t.timerUpdate(10_000) catch {};
+    if (toplevel.backend.placeholder.timeout_timer) |timeout_timer| {
+        _ = timeout_timer.timerUpdate(10_000) catch {};
     }
 
     return toplevel;
@@ -429,21 +430,21 @@ pub fn mapShell(toplevel: *Toplevel) void {
 }
 
 pub fn findMatchingPlaceholder(toplevel: *Toplevel) ?*Toplevel {
-    var it = toplevel.server.world.toplevels.iterator(.forward);
-    while (it.next()) |candidate| {
+    var iterator = toplevel.server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |candidate| {
         if (candidate.backend != .placeholder) continue;
-        const ph = &candidate.backend.placeholder;
-        if (ph.matched or ph.cancelled) continue;
+        const placeholder = &candidate.backend.placeholder;
+        if (placeholder.matched or placeholder.cancelled) continue;
 
         if (toplevel.clientPid()) |cpid| {
-            if (ph.pid) |ppid| {
+            if (placeholder.pid) |ppid| {
                 if (placeholder_match.matchesPidChain(cpid, ppid)) return candidate;
             }
         }
 
         const app_id = toplevel.appId();
         if (app_id.len > 0) {
-            if (placeholder_match.matchesAppId(app_id, ph.startup_wm_class, ph.desktop_id)) {
+            if (placeholder_match.matchesAppId(app_id, placeholder.startup_wm_class, placeholder.desktop_id)) {
                 return candidate;
             }
         }

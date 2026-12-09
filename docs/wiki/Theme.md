@@ -190,7 +190,7 @@ radii stay editable and the presets leave `taskbar_radius` alone. Cursor styling
 is `[input].cursor_theme` and `cursor_size`; animation belongs in `[animations]`.
 
 **Round window controls.** `chrome_round_buttons = true` makes window controls
-circular and window tabs pill-shaped (tab close, new-tab and overflow follow).
+circular and title bar tabs pill-shaped (tab close, new-tab and overflow follow).
 Default `false`; reloads live; sizes and hit targets are unchanged.
 
 **Window shape.** `window_shape` replaces the rounded rectangle of
@@ -242,6 +242,7 @@ surface_hover = "rgba(255,255,255,0.08)"  border = "rgba(255,255,255,0.09)"
 border_soft = "rgba(255,255,255,0.06)"  border_hover = "rgba(255,255,255,0.22)"
 border_focus = "rgba(94,234,212,0.4)"  border_glow_enabled = true
 border_glow = "rgba(237,27,46,0.6)"  danger = "rgba(248,113,113,1)"  glass = "rgba(15,19,38,0.56)"
+success = unset  # finished work (a done transfer's check); unset is green
 glass_strong = "rgba(12,15,30,0.74)"  on_accent = "rgba(8,33,28,1)"  caret = unset
 selection = unset  selection_fg = unset  field_bg = "rgba(21,26,31,1)"
 field_border = "rgba(63,70,77,1)"  field_border_focus = unset  shadow = "rgba(0,0,0,0.35)"
@@ -365,7 +366,10 @@ upper left). Layouts cap some dimensions to fit; the scrollbar reserves room for
 its maximum width, and `slider_*` keys control slider geometry while sharing the
 scrollbar feedback.
 
-**Taskbar geometry.** `taskbar_height` aliases `taskbar_size`. The bar is flush,
+**Taskbar geometry.** `taskbar_height` aliases `taskbar_size`. A side taskbar uses
+`taskbar_width` (220 logical px by default), or `taskbar_icon_width` (44 logical
+px) in icons-only mode. Both accept 36–400 px. The length percentage runs
+along the chosen screen edge. The bar is flush,
 full-width and square by default. `taskbar_edge_gap` (0–64 px; Appearance's
 **Taskbar gap from edge**) floats it off its screen edge, `taskbar_length`
 shortens it (centred; never narrower than its items need, 420 px) and
@@ -400,9 +404,15 @@ pill_relief  row_hover_relief  row_selected_relief  scrollbar_track_relief
   dropping only what it would double (the toggle's track rim under a non-flat
   track relief, the knob's cast shadow under a non-flat thumb relief). Shadows
   skip the knob and stay inside the track or slider box.
-- `taskbar_chip_relief` and `taskbar_chip_active_relief` (focused chip) shade
-  inside the edge: `inset` is a groove, `raised` swaps the lights. Main theme
-  only; `[taskbar_theme]` does not carry them.
+- Taskbar window chips are themed buttons. `taskbar_chip_relief` is their
+  `button_relief` and `taskbar_chip_active_relief` (focused chip, and a chip
+  while it is clicked) their `button_pressed_relief`: `raised` casts real
+  shadows past the chip, `inset` is a groove. Main theme only;
+  `[taskbar_theme]` does not carry them. Chips also take the button's selected
+  tint (`accent` at `button_selected_alpha`) when focused, and its pointer glow
+  (`button_hover_glow_enabled`, `border_glow*`). Their colours stay the
+  taskbar's: `taskbar_surface`, `taskbar_hover` and `taskbar_border` play the
+  button's `surface`, `surface_hover` and `border_soft`.
 - `scrollbar_track_relief`: `flat` draws no track, `inset` cuts a groove for the
   thumb. Pair with `scrollbar_glow = 0` for a flat thumb.
 - A theme leaving everything `flat` renders as before.
@@ -412,6 +422,7 @@ pill_relief  row_hover_relief  row_selected_relief  scrollbar_track_relief
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `font` | `"Manrope"` | Preferred proportional font family |
+| `font_rendering` | `"balanced"` | RediSettings → Appearance → Fonts & cursor. `crisp` uses full hinting and whole-pixel placement. `smooth` uses light hinting and fractional placement. `balanced` keeps whole pixels through 13 physical px, uses light hinting and fractional placement between 13 and 18 px, then full hinting with fractional placement from 18 px. |
 | `mono_font` | `"JetBrains Mono"` | Preferred monospace font family |
 | `start_button_icon` | `""` | Bundled Redi logo; otherwise an absolute image path |
 

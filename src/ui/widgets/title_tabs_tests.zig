@@ -45,6 +45,14 @@ test "an empty strip has no hits and no hash" {
     try std.testing.expectEqual(@as(u64, 0), tt.hash(s));
 }
 
+test "completion result changes the tab content hash" {
+    const success = [_]tt.Tab{.{ .id = 1, .title = "job", .active = false, .attention = true, .attention_kind = .success }};
+    const failure = [_]tt.Tab{.{ .id = 1, .title = "job", .active = false, .attention = true, .attention_kind = .failure }};
+    const neutral = [_]tt.Tab{.{ .id = 1, .title = "job", .active = false, .attention = true, .attention_kind = .neutral }};
+    try std.testing.expect(tt.hash(.{ .tabs = &success }) != tt.hash(.{ .tabs = &failure }));
+    try std.testing.expect(tt.hash(.{ .tabs = &success }) != tt.hash(.{ .tabs = &neutral }));
+}
+
 test "a retitled tab changes the hash but not the layout hash" {
     const a = strip();
     const b: tt.Strip = .{ .tabs = &retitled };
@@ -255,4 +263,25 @@ test "the drop marker and the out state change the hash" {
     var out = s;
     out.drag = d;
     try std.testing.expect(tt.hash(in_strip) != tt.hash(out));
+}
+
+test "native drag can leave sideways and return to reorder" {
+    const s = strip();
+    const g = tt.geometry(width, 1, s);
+    const x = g.tab(0).x + g.width / 2;
+    var d: tt.Drag = .{};
+    try std.testing.expect(d.press(s, g, 1, x));
+    try std.testing.expect(!d.pointerBounds(20, 40, true));
+    try std.testing.expect(d.motion(950, 1));
+    try std.testing.expect(d.pointerBounds(20, 40, true));
+    try std.testing.expect(d.out);
+    try std.testing.expectEqual(g.tab(0).x, d.rect(g, 0).x);
+    try std.testing.expect(d.motion(x + g.width + 4, 1));
+    try std.testing.expect(d.pointerBounds(20, 40, false));
+    try std.testing.expect(!d.out);
+    try std.testing.expectEqual(@as(usize, 1), (d.release(g) orelse return error.TestExpectedMove).index);
+    try std.testing.expect(d.press(s, g, 1, x));
+    try std.testing.expect(d.motion(-50, 1));
+    try std.testing.expect(d.pointerBounds(20, 40, true));
+    try std.testing.expectEqual(@as(?tt.Drag.Move, null), d.release(g));
 }

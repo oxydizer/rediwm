@@ -1,0 +1,11 @@
+// type, name, array count, shader stages, GLES precision
+UNIFORM(vec2, target, 1, vert, default)
+UNIFORM(vec4, dst, 1, vert, default)
+UNIFORM(int, mode, 1, both, mediump)
+UNIFORM(vec2, fade, 1, both, mediump)
+UNIFORM(vec4, color, 1, frag, default)
+UNIFORM(vec4, bcolor, 1, frag, default)
+UNIFORM(sampler2D, tex, 1, frag, default)
+UNIFORM(float, alpha, 1, frag, default)
+UNIFORM(vec4, motion, 1, frag, default)
+UNIFORM(float, collapse, 1, frag, default)

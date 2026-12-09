@@ -49,7 +49,7 @@ pub fn focusSurface(world: *World, requested: *Toplevel, requested_surface: ?*wl
         if (!@import("../workspaces.zig").visible(toplevel)) return;
     }
     world.workspaces.rememberFocus(toplevel);
-    world.server.window_tabs.focusMember(toplevel);
+    @import("../window_visibility.zig").restoreOwners(toplevel);
     var boosted = world.toplevels.iterator(.forward);
     while (boosted.next()) |previous| {
         if (previous != toplevel) previous.setZoomBoost(false);
@@ -100,10 +100,10 @@ pub fn focusSurface(world: *World, requested: *Toplevel, requested_surface: ?*wl
     // re-entrancy guard makes this a no-op when undo apply calls world.focus().
     {
         const prev_id: ?u64 = blk: {
-            var it = world.toplevels.iterator(.forward);
+            var iterator = world.toplevels.iterator(.forward);
             // toplevels.first() is now `toplevel` itself; second is the prev.
-            _ = it.next(); // skip the just-prepended one
-            break :blk if (it.next()) |prev| prev.id else null;
+            _ = iterator.next(); // skip the just-prepended one
+            break :blk if (iterator.next()) |prev| prev.id else null;
         };
         if (prev_id) |pid| {
             if (pid != toplevel.id) {
@@ -148,8 +148,8 @@ pub fn modalHolder(world: *World, owner: *Toplevel) *Toplevel {
 /// Runs on every pointer motion under focus-follows-mouse: windows without a
 /// parent, nearly all of them, are passed over before the owner lookup.
 fn modalDialog(world: *World, owner: *Toplevel) ?*Toplevel {
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |candidate| {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |candidate| {
         if (candidate == owner or !candidate.in_world) continue;
         const parented = switch (candidate.backend) {
             .xdg => |*adapter| adapter.xdg_toplevel.parent != null,
@@ -185,8 +185,8 @@ fn raiseWithOwners(world: *World, toplevel: *Toplevel) void {
 /// is the one being raised/focused (clicking a taskbar chip, alt-tab, etc.),
 /// not just when the dialog is mapped or clicked directly.
 pub fn raiseTransientChildren(world: *World, owner: *Toplevel) void {
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |candidate| {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |candidate| {
         if (candidate.in_world and @import("../workspaces.zig").visible(candidate) and !candidate.minimized and candidate.owner() == owner) {
             candidate.raise();
         }
@@ -195,9 +195,9 @@ pub fn raiseTransientChildren(world: *World, owner: *Toplevel) void {
 
 pub fn cycleFocus(world: *World) void {
     if (world.toplevels.length() < 2) return;
-    var it = world.toplevels.iterator(.reverse);
-    const toplevel = while (it.next()) |candidate| {
-        if (!candidate.tab_hidden and @import("../workspaces.zig").visible(candidate)) break candidate;
+    var iterator = world.toplevels.iterator(.reverse);
+    const toplevel = while (iterator.next()) |candidate| {
+        if (@import("../workspaces.zig").visible(candidate)) break candidate;
     } else return;
     if (toplevel == world.toplevels.first()) return;
     if (toplevel.minimized) {
@@ -213,9 +213,9 @@ pub fn cycleFocus(world: *World) void {
 pub fn cycleFocusPrev(world: *World) void {
     if (world.toplevels.length() < 2) return;
     const current = world.toplevels.first() orelse return;
-    var it = world.toplevels.iterator(.forward);
-    const toplevel = while (it.next()) |candidate| {
-        if (candidate != current and !candidate.tab_hidden and @import("../workspaces.zig").visible(candidate)) break candidate;
+    var iterator = world.toplevels.iterator(.forward);
+    const toplevel = while (iterator.next()) |candidate| {
+        if (candidate != current and @import("../workspaces.zig").visible(candidate)) break candidate;
     } else return;
     current.link.remove();
     world.toplevels.append(current);
@@ -246,8 +246,8 @@ pub fn peekTarget(world: *World) ?*Toplevel {
     }
     if (input.hovered_taskbar) |bar| {
         if (bar.hover_target == .chip) {
-            var it = world.toplevels.iterator(.forward);
-            while (it.next()) |toplevel| {
+            var iterator = world.toplevels.iterator(.forward);
+            while (iterator.next()) |toplevel| {
                 if (toplevel == bar.hover_target.chip) {
                     world.peek_window_id = if (toplevel.minimized) null else toplevel.id;
                     break;
@@ -255,8 +255,8 @@ pub fn peekTarget(world: *World) ?*Toplevel {
             }
         }
     }
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         if (world.peek_window_id == toplevel.id and !toplevel.minimized) return toplevel;
     }
     world.peek_window_id = null;
@@ -270,8 +270,8 @@ pub fn tickHover(world: *World, now_ms: i64) bool {
     if (@import("../scroll_motion.zig").tick(world.server, now_ms)) animating = true;
     const target = world.peekTarget();
     const focused = @import("../ipc/handlers.zig").findFocusedToplevel(world.server);
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         if (focused != toplevel) toplevel.setZoomBoost(false);
         if (toplevel.tickHover(now_ms)) animating = true;
         if (toplevel.tickGlow(now_ms)) animating = true;

@@ -2,85 +2,87 @@
 // Part of scene_pass.c.
 #include "scene_pass_internal.h"
 
+void scene_pass_bind(struct pass *p, struct program *program, enum wlr_render_blend_mode blend) {
+    p->bound = program;
+    if (p->vk) scene_vk.reset_samples(p->vk);
+    else {
+        if (p->program != program->id) glUseProgram(program->id);
+        if (p->blend_mode != (int)blend) (blend == WLR_RENDER_BLEND_MODE_NONE ? glDisable : glEnable)(GL_BLEND);
+    }
+    p->program = program->id;
+    p->blend_mode = blend;
+}
 void scene_pass_setup(struct pass *p, struct program *program, struct wlr_box box,
         enum wlr_render_blend_mode blend) {
-    if (p->program != program->id) {
-        glUseProgram(program->id);
-        p->program = program->id;
-    }
+    scene_pass_bind(p, program, blend);
     // A linear pass has handed its image to the buffer: nothing more lands there.
     // The caller's uniforms still go to this program; scene_pass_draw skips the draw.
     if (p->encoded) p->failed = true;
     if (!(p->targets_set & program->bit)) {
-        if (p->redirected) glUniform2f(program->target, p->small_w * p->factor, p->small_h * p->factor);
-        else glUniform2f(program->target, p->buffer->width, p->buffer->height);
+        if (p->redirected) uniform_2f(program, program->loc.target, p->small_w * p->factor, p->small_h * p->factor);
+        else uniform_2f(program, program->loc.target, p->buffer->width, p->buffer->height);
         p->targets_set |= program->bit;
     }
     if (p->redirected) {
         box.x -= p->region.x;
         box.y -= p->region.y;
     }
-    glUniform4f(program->dst, box.x, box.y, box.width, box.height);
-    if (p->blend_mode != (int)blend) {
-        (blend == WLR_RENDER_BLEND_MODE_NONE ? glDisable : glEnable)(GL_BLEND);
-        p->blend_mode = blend;
-    }
+    uniform_4f(program, program->loc.dst, box.x, box.y, box.width, box.height);
 }
-void scene_pass_draw(const struct pass *p, const pixman_region32_t *clip) {
+void scene_pass_mesh(struct pass *p, const pixman_region32_t *clip, const float *vertices, unsigned count) {
     if (p->failed) return;
+    if (p->vk) {
+        p->failed = !scene_vk.draw(p, clip, vertices, count);
+        return;
+    }
     if (!clip) {
         glDisable(GL_SCISSOR_TEST);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, count);
         return;
     }
     int n;
     const pixman_box32_t *boxes = pixman_region32_rectangles((pixman_region32_t *)clip, &n);
     glEnable(GL_SCISSOR_TEST);
     for (int i = 0; i < n; i++) {
-        if (p->redirected) {
-            // Outward to whole small pixels; the region's origin is a multiple of none.
-            const int x1 = (int)floorf((boxes[i].x1 - p->region.x) / p->factor);
-            const int y1 = (int)floorf((boxes[i].y1 - p->region.y) / p->factor);
-            const int x2 = (int)ceilf((boxes[i].x2 - p->region.x) / p->factor);
-            const int y2 = (int)ceilf((boxes[i].y2 - p->region.y) / p->factor);
-            glScissor(x1, y1, x2 - x1, y2 - y1);
-        } else {
-            glScissor(boxes[i].x1, boxes[i].y1, boxes[i].x2 - boxes[i].x1, boxes[i].y2 - boxes[i].y1);
-        }
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        const struct wlr_box scissor = scene_pass_scissor(p, boxes[i]);
+        glScissor(scissor.x, scissor.y, scissor.width, scissor.height);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, count);
     }
 }
-void scene_pass_set_shape(const struct pass *p, const struct program *g, const struct rediwm_pass_shape *s) {
-    glUniform1f(g->use_shape, 1.f);
-    if (p->redirected) glUniform2f(g->origin, s->box.x - p->region.x, s->box.y - p->region.y);
-    else glUniform2f(g->origin, s->box.x, s->box.y);
-    glUniform2f(g->size, s->box.width, s->box.height);
-    glUniform4f(g->radii, s->radii[0], s->radii[1], s->radii[2], s->radii[3]);
+void scene_pass_draw(struct pass *p, const pixman_region32_t *clip) {
+    scene_pass_mesh(p, clip, positions, 4);
+}
+void scene_pass_set_shape(const struct pass *p, struct program *g, const struct rediwm_pass_shape *s) {
+    uniform_1f(g, g->loc.use_shape, 1.f);
+    if (p->redirected) uniform_2f(g, g->loc.origin, s->box.x - p->region.x, s->box.y - p->region.y);
+    else uniform_2f(g, g->loc.origin, s->box.x, s->box.y);
+    uniform_2f(g, g->loc.size, s->box.width, s->box.height);
+    uniform_4f(g, g->loc.radii, s->radii[0], s->radii[1], s->radii[2], s->radii[3]);
     const bool sector = s->sector.radii[1] > 0;
-    if (g->sector_map >= 0) glUniform2f(g->sector_map, s->sector_texture_height, s->sector_texture_flip);
-    if (g->sector_rect >= 0) glUniform4fv(g->sector_rect, 1, s->sector_texture_rect);
-    if (g->npoly >= 0) glUniform1f(g->npoly, sector ? -1.f : (float)s->poly_count);
-    if (sector && g->poly >= 0) {
+    if (g->loc.sector_map.location >= 0) uniform_2f(g, g->loc.sector_map, s->sector_texture_height, s->sector_texture_flip);
+    if (g->loc.sector_rect.location >= 0) uniform_4fv(g, g->loc.sector_rect, 1, s->sector_texture_rect);
+    if (g->loc.npoly.location >= 0) uniform_1f(g, g->loc.npoly, sector ? -1.f : (float)s->poly_count);
+    if (sector && g->loc.poly.location >= 0) {
         const float payload[4][2] = {
             {s->sector.center[0], s->sector.center[1]},
             {s->sector.radii[0], s->sector.radii[1]},
             {s->sector.axis[0], s->sector.axis[1]},
             {s->sector.half_angle[0], s->sector.half_angle[1]},
         };
-        glUniform2fv(g->poly, 4, &payload[0][0]);
-    } else if (s->poly_count && g->poly >= 0) {
+        uniform_2fv(g, g->loc.poly, 4, &payload[0][0]);
+    } else if (s->poly_count && g->loc.poly.location >= 0) {
         // The walk closes the outline on a copy of the first vertex.
         float v[REDIWM_PASS_POLY_MAX + 1][2];
         memcpy(v, s->poly, sizeof(float) * 2 * s->poly_count);
         v[s->poly_count][0] = v[0][0];
         v[s->poly_count][1] = v[0][1];
-        glUniform2fv(g->poly, s->poly_count + 1, &v[0][0]);
+        uniform_2fv(g, g->loc.poly, s->poly_count + 1, &v[0][0]);
     }
-    glUniform1f(g->border, s->border);
-    glUniform4f(g->bcolor, s->border_color[0], s->border_color[1], s->border_color[2],
+    uniform_1f(g, g->loc.border, s->border);
+    uniform_4f(g, g->loc.bcolor, s->border_color[0], s->border_color[1], s->border_color[2],
         s->border_color[3]);
-    glUniform4f(g->glow, s->glow_center[0], s->glow_center[1], s->glow_radius, s->glow_depth);
-    glUniform4f(g->gcolor, s->glow_color[0], s->glow_color[1], s->glow_color[2], s->glow_color[3]);
+    uniform_4f(g, g->loc.glow, s->glow_center[0], s->glow_center[1], s->glow_radius, s->glow_depth);
+    uniform_4f(g, g->loc.gcolor, s->glow_color[0], s->glow_color[1], s->glow_color[2], s->glow_color[3]);
 }
 static void add_rect(struct wlr_render_pass *base, const struct wlr_render_rect_options *o) {
     struct pass *p = wl_container_of(base, p, base);
@@ -91,9 +93,9 @@ static void add_rect(struct wlr_render_pass *base, const struct wlr_render_rect_
     if (!g->id) { p->failed = true; return; }
     scene_pass_setup(p, g, box, o->blend_mode);
     scene_pass_color_uniform(p, g);
-    glUniform4f(g->color, o->color.r, o->color.g, o->color.b, o->color.a);
-    glUniform1f(g->mode, 1.f);
-    glUniform1f(g->use_shape, 0.f);
+    uniform_4f(g, g->loc.color, o->color.r, o->color.g, o->color.b, o->color.a);
+    uniform_1f(g, g->loc.mode, 1.f);
+    uniform_1f(g, g->loc.use_shape, 0.f);
     apply_dim(p, g);
     scene_pass_draw(p, o->clip);
 }
@@ -106,8 +108,8 @@ static void rect_shaped(struct pass *p, const struct wlr_render_rect_options *o,
     wlr_render_rect_options_get_box(o, p->buffer, &box);
     scene_pass_setup(p, g, box, o->blend_mode);
     scene_pass_color_uniform(p, g);
-    glUniform4f(g->color, o->color.r, o->color.g, o->color.b, o->color.a);
-    glUniform1f(g->mode, 1.f);
+    uniform_4f(g, g->loc.color, o->color.r, o->color.g, o->color.b, o->color.a);
+    uniform_1f(g, g->loc.mode, 1.f);
     scene_pass_set_shape(p, g, shape);
     apply_dim(p, g);
     scene_pass_draw(p, o->clip);
@@ -127,9 +129,10 @@ static bool wait_point(struct pass *p, struct wlr_drm_syncobj_timeline *timeline
     return ok;
 }
 static void texture_draw(struct pass *p, const struct wlr_render_texture_options *o,
-        struct wlr_gles2_texture_attribs a, const struct rediwm_pass_shape *shape) {
-    struct program *program = a.target == GL_TEXTURE_2D || a.target == GL_TEXTURE_EXTERNAL_OES ?
-        scene_pass_color_program(p, shape, a.target == GL_TEXTURE_EXTERNAL_OES) : NULL;
+        const struct wlr_gles2_texture_attribs *gl, const struct rediwm_pass_shape *shape,
+        const struct rediwm_wallpaper_fog *fog) {
+    const bool external = gl && gl->target == GL_TEXTURE_EXTERNAL_OES;
+    struct program *program = !gl || gl->target == GL_TEXTURE_2D || external ? scene_pass_color_program(p, shape, external) : NULL;
     if (!program || !program->id || (shape && !shape_usable(shape))) { p->failed = true; return; }
     struct wlr_box dst;
     struct wlr_fbox src;
@@ -137,50 +140,43 @@ static void texture_draw(struct pass *p, const struct wlr_render_texture_options
     wlr_render_texture_options_get_src_box(o, &src);
     scene_pass_setup(p, program, dst, o->blend_mode);
     scene_pass_color_uniform(p, program);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(a.target, a.tex);
-    GLint filter = o->filter_mode == WLR_SCALE_FILTER_NEAREST ? GL_NEAREST : GL_LINEAR;
-    glTexParameteri(a.target, GL_TEXTURE_MIN_FILTER, filter);
-    glTexParameteri(a.target, GL_TEXTURE_MAG_FILTER, filter);
-    glUniform1i(program->sampler, 0);
-    glUniform1f(program->alpha, wlr_render_texture_options_get_alpha(o));
-    glUniform1f(program->opaque, !a.has_alpha);
-    GLfloat uv[8];
-    const bool polar = shape && shape->sector_texture_height > 0;
-    // Sector coordinates already follow the output's rotation/reflection.
-    // Remove that part from the source transform before applying its UV crop.
-    const enum wl_output_transform source_transform = polar ?
-        wlr_output_transform_compose(o->transform,
-            wlr_output_transform_invert(shape->sector_texture_transform)) : o->transform;
-    for (int i = 0; i < 4; i++) {
-        double x = positions[2 * i], y = positions[2 * i + 1], u, v;
-        // Map destination corners back to the untransformed source rectangle.
-        switch (source_transform) {
-        case WL_OUTPUT_TRANSFORM_NORMAL: u = x; v = y; break;
-        case WL_OUTPUT_TRANSFORM_90: u = 1 - y; v = x; break;
-        case WL_OUTPUT_TRANSFORM_180: u = 1 - x; v = 1 - y; break;
-        case WL_OUTPUT_TRANSFORM_270: u = y; v = 1 - x; break;
-        case WL_OUTPUT_TRANSFORM_FLIPPED: u = 1 - x; v = y; break;
-        case WL_OUTPUT_TRANSFORM_FLIPPED_90: u = y; v = x; break;
-        case WL_OUTPUT_TRANSFORM_FLIPPED_180: u = x; v = 1 - y; break;
-        case WL_OUTPUT_TRANSFORM_FLIPPED_270: u = 1 - y; v = 1 - x; break;
-        default: p->failed = true; return;
-        }
-        uv[2 * i] = (src.x + u * src.width) / o->texture->width;
-        uv[2 * i + 1] = (src.y + v * src.height) / o->texture->height;
+    if (p->vk) {
+        if (!scene_vk.texture(p->vk, 0, o->texture, p->source, o->wait_timeline, o->wait_point,
+                o->filter_mode == WLR_SCALE_FILTER_NEAREST)) { p->failed = true; return; }
+    } else {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(gl->target, gl->tex);
+        GLint filter = o->filter_mode == WLR_SCALE_FILTER_NEAREST ? GL_NEAREST : GL_LINEAR;
+        glTexParameteri(gl->target, GL_TEXTURE_MIN_FILTER, filter);
+        glTexParameteri(gl->target, GL_TEXTURE_MAG_FILTER, filter);
     }
-    glUniform4fv(program->coords, 2, uv);
-    if (polar && program->sector_coords >= 0) glUniform4fv(program->sector_coords, 2, uv);
-    glUniform1f(program->mode, 0.f);
+    uniform_1f(program, program->loc.alpha, wlr_render_texture_options_get_alpha(o));
+    uniform_1f(program, program->loc.opaque, !(gl ? gl->has_alpha : scene_vk.has_alpha(o->texture)));
+    GLfloat uv[8];
+    if (!scene_texture_coords(o, &src, shape, uv)) { p->failed = true; return; }
+    const bool polar = shape && shape->sector_texture_height > 0;
+    uniform_4fv(program, program->loc.coords, 2, uv);
+    if (polar && program->loc.sector_coords.location >= 0) uniform_4fv(program, program->loc.sector_coords, 2, uv);
+    uniform_1f(program, program->loc.mode, fog ? -1.f : 0.f);
+    if (fog) {
+        uniform_1f(program, program->loc.fog_phase, fog->phase);
+        uniform_4f(program, program->loc.fog_wake, fog->center[0], fog->center[1],
+            fog->displacement[0], fog->displacement[1]);
+    }
     if (shape) scene_pass_set_shape(p, program, shape);
-    else glUniform1f(program->use_shape, 0.f);
+    else uniform_1f(program, program->loc.use_shape, 0.f);
     apply_dim(p, program);
     scene_pass_draw(p, o->clip);
 }
 static void texture_add(struct wlr_render_pass *base, const struct wlr_render_texture_options *o,
-        const struct rediwm_pass_shape *shape) {
+        const struct rediwm_pass_shape *shape, const struct rediwm_wallpaper_fog *fog) {
     struct pass *p = wl_container_of(base, p, base);
     if (p->failed || (o->clip && !pixman_region32_not_empty(o->clip))) return;
+    if (p->vk) {
+        if (o->texture->renderer != p->renderer->renderer) { p->failed = true; return; }
+        texture_draw(p, o, NULL, shape, fog);
+        return;
+    }
     if (!wlr_texture_is_gles2(o->texture) || o->texture->renderer != p->renderer->renderer ||
             !wait_point(p, o->wait_timeline, o->wait_point)) {
         p->failed = true;
@@ -192,15 +188,20 @@ static void texture_add(struct wlr_render_pass *base, const struct wlr_render_te
         wlr_log(WLR_ERROR, "Cannot import declared YCbCr representation; using driver-default conversion");
         p->renderer->yuv_warned = true;
     }
-    texture_draw(p, o, a, shape);
+    texture_draw(p, o, &a, shape, fog);
 }
 static void add_texture(struct wlr_render_pass *base, const struct wlr_render_texture_options *o) {
-    texture_add(base, o, NULL);
+    texture_add(base, o, NULL, NULL);
 }
 static bool submit(struct wlr_render_pass *base) {
     struct pass *p = wl_container_of(base, p, base);
     struct rediwm_scene_renderer *r = p->renderer;
     bool ok = !p->failed;
+    if (p->vk) {
+        ok = scene_vk.submit(p);
+        wlr_drm_syncobj_timeline_unref(p->signal_timeline);
+        goto done;
+    }
     if (p->signal_timeline) {
         EGLSyncKHR sync = r->create_sync(p->state.display, EGL_SYNC_NATIVE_FENCE_ANDROID, NULL);
         if (sync == EGL_NO_SYNC_KHR) {
@@ -224,6 +225,7 @@ static bool submit(struct wlr_render_pass *base) {
     if (!ok) glFinish();
     if (p->yuv_texture) glDeleteTextures(1, &p->yuv_texture);
     scene_pass_leave(r, &p->state);
+done:
     wlr_buffer_unlock(p->buffer);
     r->active = false;
     free(p);
@@ -238,9 +240,15 @@ struct wlr_render_pass *rediwm_scene_pass_begin(struct rediwm_scene_renderer *r,
             (options->signal_timeline && !r->has_sync)))) return NULL;
     struct pass *p = calloc(1, sizeof(*p));
     if (!p) return NULL;
-    if (!scene_pass_enter(r, &p->state)) { free(p); return NULL; }
-    GLuint fbo = wlr_gles2_renderer_get_buffer_fbo(r->renderer, buffer);
-    if (!fbo) { scene_pass_leave(r, &p->state); free(p); return NULL; }
+    GLuint fbo = 0;
+    if (r->vk) {
+        p->vk = scene_vk.begin(r->vk, buffer);
+        if (!p->vk) { free(p); return NULL; }
+    } else {
+        if (!scene_pass_enter(r, &p->state)) { free(p); return NULL; }
+        fbo = wlr_gles2_renderer_get_buffer_fbo(r->renderer, buffer);
+        if (!fbo) { scene_pass_leave(r, &p->state); free(p); return NULL; }
+    }
     p->renderer = r;
     p->sdr_white = 203.f;
     p->buffer = wlr_buffer_lock(buffer);
@@ -248,18 +256,20 @@ struct wlr_render_pass *rediwm_scene_pass_begin(struct rediwm_scene_renderer *r,
         p->signal_timeline = wlr_drm_syncobj_timeline_ref(options->signal_timeline);
         p->signal_point = options->signal_point;
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glViewport(0, 0, buffer->width, buffer->height);
-    glBlendEquation(GL_FUNC_ADD);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    p->blend_mode = -1;
-    if (r->has_vao) {
-        r->bind_vertex_array(r->vertex_array);
-    } else {
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
-        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, positions);
-        glEnableVertexAttribArray(0);
+    if (!p->vk) {
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glViewport(0, 0, buffer->width, buffer->height);
+        glBlendEquation(GL_FUNC_ADD);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        if (r->has_vao) {
+            r->bind_vertex_array(r->vertex_array);
+        } else {
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, positions);
+            glEnableVertexAttribArray(0);
+        }
     }
+    p->blend_mode = -1;
     r->active = true;
     wlr_render_pass_init(&p->base, &scene_pass_impl);
     return &p->base;
@@ -272,7 +282,12 @@ void rediwm_scene_pass_add_rect_shaped(struct wlr_render_pass *base,
 void rediwm_scene_pass_add_texture_shaped(struct wlr_render_pass *base,
         const struct wlr_render_texture_options *o, const struct rediwm_pass_shape *shape) {
     owned_pass(base);
-    texture_add(base, o, shape);
+    texture_add(base, o, shape, NULL);
+}
+void rediwm_scene_pass_add_wallpaper_fog(struct wlr_render_pass *base,
+        const struct wlr_render_texture_options *o, const struct rediwm_wallpaper_fog *fog) {
+    owned_pass(base);
+    texture_add(base, o, NULL, fog);
 }
 void rediwm_scene_pass_add_shadow(struct wlr_render_pass *base,
         const struct rediwm_pass_shape *shape, const struct rediwm_pass_shadow *shadow) {
@@ -292,14 +307,14 @@ void rediwm_scene_pass_add_shadow(struct wlr_render_pass *base,
     const struct wlr_box box = {shape->box.x - pad, shape->box.y - pad,
         shape->box.width + 2 * pad, shape->box.height + 2 * pad};
     scene_pass_setup(p, g, box, WLR_RENDER_BLEND_MODE_PREMULTIPLIED);
-    glUniform4f(g->color, shadow->color[0], shadow->color[1], shadow->color[2], shadow->color[3]);
+    uniform_4f(g, g->loc.color, shadow->color[0], shadow->color[1], shadow->color[2], shadow->color[3]);
     struct rediwm_pass_shape bare = *shape; // the shadow has no border of its own
     bare.border = 0;
     scene_pass_set_shape(p, g, &bare);
-    glUniform1f(g->mode, 2.f);
-    glUniform2f(g->offset, shadow->offset_x, shadow->offset_y);
-    glUniform1f(g->softness, softness);
-    glUniform1f(g->hide, shadow->hide_inside ? 1.f : 0.f);
+    uniform_1f(g, g->loc.mode, 2.f);
+    uniform_2f(g, g->loc.offset, shadow->offset_x, shadow->offset_y);
+    uniform_1f(g, g->loc.softness, softness);
+    uniform_1f(g, g->loc.hide, shadow->hide_inside ? 1.f : 0.f);
     scene_pass_draw(p, shadow->clip);
 }
 

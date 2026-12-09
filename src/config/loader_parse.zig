@@ -4,6 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const theme_mod = @import("ui").theme;
 const keybinds = @import("keybinds.zig");
+const shortcut_slots = @import("shortcut_slots.zig");
 const Keybind = keybinds.Keybind;
 const default_file = @import("default.zig");
 const types = @import("types.zig");
@@ -40,6 +41,8 @@ const input_device = @import("input_device.zig");
 const loader_screens = @import("loader_screens.zig");
 
 const ParseState = struct {
+    seen_canvas_grid: bool = false,
+    seen_zoom_min: bool = false,
     seen_keybinds: bool = false,
     seen_frame_radius: bool = false,
     autostart_list: std.ArrayListUnmanaged([]const u8) = .empty,
@@ -62,7 +65,7 @@ const ParseState = struct {
     screen_records: loader_screens.Parser = .{},
     target_flags: [anim.Target.count]anim_cfg.TargetFlags = @splat(.{}),
 
-    fn apply(state: *ParseState, cfg: *Config, path: []const u8, line_no: usize, key: []const u8, value: []const u8) !void {
+    fn apply(state: *ParseState, cfg: *Config, path: []const u8, line_no: usize, key: []const u8, value: []const u8, raw_key: []const u8) !void {
         switch (state.section) {
             .none => {},
             .theme => {
@@ -98,9 +101,19 @@ const ParseState = struct {
                 fail(path, line_no, "invalid input_device field '{s}': {s}", .{ key, @errorName(err) });
                 return error.InvalidConfig;
             },
-            .compositor => applyCompositorKey(&cfg.compositor, cfg.arena.allocator(), key, value) catch |err| {
-                fail(path, line_no, "invalid compositor field '{s}': {s}", .{ key, @errorName(err) });
-                return error.InvalidConfig;
+            .compositor => {
+                // Compositor window tabs were removed; older configs still
+                // carry their app list. It is ignored, not an error.
+                if (std.mem.eql(u8, key, "window_tab_apps")) {
+                    log.warn("{s}:{d}: window_tab_apps is no longer used and can be removed", .{ path, line_no });
+                    return;
+                }
+                applyCompositorKey(&cfg.compositor, cfg.arena.allocator(), key, value) catch |err| {
+                    fail(path, line_no, "invalid compositor field '{s}': {s}", .{ key, @errorName(err) });
+                    return error.InvalidConfig;
+                };
+                if (std.mem.eql(u8, key, "camera_zoom_min")) state.seen_zoom_min = true;
+                if (std.mem.eql(u8, key, "canvas_columns") or std.mem.eql(u8, key, "canvas_rows")) state.seen_canvas_grid = true;
             },
             .region => {
                 const known = applyField(&cfg.region, cfg.arena.allocator(), region_rules, key, value) catch return error.InvalidConfig;
@@ -173,6 +186,29 @@ const ParseState = struct {
             .night_light => applyNightLightKey(&cfg.night_light, cfg.arena.allocator(), key, value) catch |err| {
                 fail(path, line_no, "invalid night_light field '{s}': {s}", .{ key, @errorName(err) });
                 return error.InvalidConfig;
+            },
+            .shortcut_commands => {
+                const table = @import("shortcut_command_table.zig");
+                if (!table.validId(key) or cfg.shortcut_commands.contains(key)) return error.InvalidConfig;
+                const a = cfg.arena.allocator();
+                const command = std.json.parseFromSliceLeaky([]const u8, a, value, .{ .allocate = .alloc_always }) catch return error.InvalidConfig;
+                try cfg.shortcut_commands.put(a, try a.dupe(u8, key), command);
+            },
+            .shortcut_slots, .workspace_shortcut_slots => {
+                const table = if (state.section == .shortcut_slots)
+                    &cfg.shortcut_slots
+                else
+                    &cfg.workspace_shortcut_slots;
+                shortcut_slots.parseEntry(
+                    cfg.arena.allocator(),
+                    table,
+                    raw_key,
+                    value,
+                ) catch |err| {
+                    if (err == error.OutOfMemory) return err;
+                    fail(path, line_no, "invalid shortcut slot metadata: {s}", .{@errorName(err)});
+                    return error.InvalidConfig;
+                };
             },
             .keybinds, .workspace_keybinds => {
                 const spec = keybinds.parseKeybind(key) catch {
@@ -275,7 +311,7 @@ const ParseState = struct {
             const defaults = try parseKeybindsOnly(cfg.arena.allocator(), default_file.source);
             for (defaults) |bind| {
                 const nested_switcher = bind.modifiers.ctrl and (bind.action == .focus_next or bind.action == .focus_prev);
-                if (!keybinds.isHardwareAction(bind.action) and !nested_switcher and bind.action != .restore_shortcuts and bind.action != .open_system_monitor and bind.action != .input_source_next and bind.action != .toggle_overview and bind.action != .toggle_desktop_mode) continue;
+                if (!keybinds.isHardwareAction(bind.action) and !nested_switcher and bind.action != .restore_shortcuts and bind.action != .open_system_monitor and bind.action != .input_source_next and bind.action != .toggle_overview and bind.action != .toggle_desktop_mode and bind.action != .toggle_panorama) continue;
                 const key = keybinds.pack(bind.modifiers, bind.sym);
                 var overridden = false;
                 for (state.bind_list.items) |custom| {
@@ -308,6 +344,9 @@ const ParseState = struct {
         cfg.sandbox_allow = state.sandbox_allow_list.items;
         try cfg.effects.validate();
         try rebuildLookup(cfg);
+        if (state.seen_canvas_grid and !state.seen_zoom_min) {
+            cfg.compositor.camera_zoom_min = 1 / @as(f32, @floatFromInt(@max(cfg.compositor.canvas_columns, cfg.compositor.canvas_rows)));
+        }
         finishCompositor(cfg);
         // An explicit [animations.camera_desktop] table wins over the settings value.
         if (std.meta.eql(state.target_flags[@backingInt(anim.Target.camera_desktop)], anim_cfg.TargetFlags{})) {
@@ -354,14 +393,19 @@ pub fn parse(allocator: Allocator, bytes: []const u8, path: []const u8) !Config 
             continue;
         }
 
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse {
+        const equals = (if (state.section == .shortcut_slots or
+            state.section == .workspace_shortcut_slots)
+            shortcut_slots.assignmentSeparator(line)
+        else
+            std.mem.indexOfScalar(u8, line, '=')) orelse {
             fail(path, line_no, "expected key = value", .{});
             return error.InvalidConfig;
         };
-        const key = unquoteKey(std.mem.trim(u8, line[0..eq], " \t"));
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        const raw_key = std.mem.trim(u8, line[0..equals], " \t");
+        const key = unquoteKey(raw_key);
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
 
-        try state.apply(&cfg, path, line_no, key, value);
+        try state.apply(&cfg, path, line_no, key, value, raw_key);
     }
     try state.finish(&cfg, allocator, path, line_no);
     return cfg;
@@ -388,6 +432,9 @@ pub const Section = union(enum) {
     screens,
     keybinds,
     workspace_keybinds,
+    shortcut_commands,
+    shortcut_slots,
+    workspace_shortcut_slots,
     polkit,
     idle,
     power,
@@ -472,10 +519,11 @@ pub fn parseSection(line: []const u8) !Section {
     const name = line[1..close];
     if (std.mem.eql(u8, name, "input_device")) return error.InvalidConfig;
     if (std.mem.eql(u8, name, "keybinds.workspace")) return .workspace_keybinds;
+    if (std.mem.eql(u8, name, "shortcut_slots.workspace")) return .workspace_shortcut_slots;
     if (std.mem.eql(u8, name, "power.on_battery")) return .power_battery;
     if (std.mem.eql(u8, name, "power.plugged_in")) return .power_plugged;
     // Array tables and internal tags are deliberately not accepted here.
-    inline for (.{ .theme, .taskbar_theme, .input, .input_method, .compositor, .region, .keybinds, .polkit, .idle, .power, .night_light, .notifications, .desktop, .ipc, .capture, .animations }) |tag| {
+    inline for (.{ .theme, .taskbar_theme, .input, .input_method, .compositor, .region, .keybinds, .shortcut_commands, .shortcut_slots, .polkit, .idle, .power, .night_light, .notifications, .desktop, .ipc, .capture, .animations }) |tag| {
         if (std.mem.eql(u8, name, @tagName(tag))) return tag;
     }
     if (std.mem.eql(u8, name, "effects.window_move")) return .{ .effect_binding = .window_move };
@@ -514,9 +562,9 @@ pub fn parseKeybindsOnly(allocator: Allocator, bytes: []const u8) ![]Keybind {
             continue;
         }
         if (!in_keybinds) continue;
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = unquoteKey(std.mem.trim(u8, line[0..eq], " \t"));
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = unquoteKey(std.mem.trim(u8, line[0..equals], " \t"));
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
         const spec = try keybinds.parseKeybind(key);
         const action_str = try theme_mod.unquote(value);
         const action = try keybinds.parseAction(action_str, allocator);
@@ -524,6 +572,7 @@ pub fn parseKeybindsOnly(allocator: Allocator, bytes: []const u8) ![]Keybind {
             .modifiers = spec.modifiers,
             .sym = spec.sym,
             .action = action,
+            .inherited = true,
         });
     }
     return list.items;
@@ -536,7 +585,7 @@ pub fn applyWorkspaceKeybinds(cfg: *Config, overrides: std.ArrayListUnmanaged(Ke
     const canvas = try parseKeybindsOnly(a, default_file.source);
     for ([_][]Keybind{ defaults, canvas }, 0..) |binds, source| for (binds) |bind| {
         // The desktop mode key comes along so the same key switches back.
-        if (source == 1 and !keybinds.isHardwareAction(bind.action) and bind.action != .restore_shortcuts and bind.action != .toggle_desktop_mode) continue;
+        if (source == 1 and !keybinds.isHardwareAction(bind.action) and bind.action != .restore_shortcuts and bind.action != .toggle_desktop_mode and bind.action != .toggle_panorama) continue;
         const key = keybinds.pack(bind.modifiers, bind.sym);
         const overridden = for (list.items) |custom| {
             if (keybinds.pack(custom.modifiers, custom.sym) == key) break true;

@@ -7,10 +7,10 @@
 // scene_output_draw.c draws entries and effects. This file keeps the
 // per-output state, direct scanout, the damage audit and the frame build.
 
-struct rediwm_output_renderer *rediwm_output_renderer_create(struct wlr_renderer *renderer) {
+struct rediwm_output_renderer *rediwm_output_renderer_create(struct wlr_renderer *renderer, struct wlr_allocator *allocator, struct wl_event_loop *loop) {
     struct rediwm_output_renderer *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
-    r->pass = rediwm_scene_renderer_create(renderer);
+    r->pass = rediwm_scene_renderer_create_for_output(renderer, allocator, loop);
     if (!r->pass) { free(r); return NULL; }
     wl_array_init(&r->entries);
     for (size_t i = 0; i < MAX_VIEWS; i++) wl_array_init(&r->view_entries[i]);
@@ -77,10 +77,19 @@ static struct output_state *output_state_get(struct rediwm_output_renderer *r, s
     wl_list_insert(&r->outputs, &os->link);
     return os;
 }
+void rediwm_output_renderer_release_panorama(struct rediwm_output_renderer *r) {
+    rediwm_scene_renderer_release_pane(r->pass);
+    rediwm_scene_renderer_destroy_backdrop(r->pass, r->panorama_wallpaper.image);
+    r->panorama_wallpaper.image = NULL;
+}
+void rediwm_output_renderer_release_cover_flow(struct rediwm_output_renderer *r) {
+    rediwm_scene_renderer_release_cards(r->pass);
+}
 void rediwm_output_renderer_destroy(struct rediwm_output_renderer *r) {
     if (!r) return;
     struct output_state *os, *next;
     wl_list_for_each_safe(os, next, &r->outputs, link) output_state_destroy(os);
+    rediwm_scene_renderer_destroy_backdrop(r->pass, r->panorama_wallpaper.image);
     rediwm_scene_renderer_destroy(r->pass);
     wl_array_release(&r->entries);
     for (size_t i = 0; i < MAX_VIEWS; i++) wl_array_release(&r->view_entries[i]);
@@ -176,9 +185,7 @@ struct wlr_buffer *rediwm_scene_target_sdr_for_shm(struct rediwm_output_renderer
     }
     if (buffer && os->sdr[deep].current) return buffer;
     if (!buffer) {
-        uint64_t modifier = DRM_FORMAT_MOD_INVALID;
-        const struct wlr_drm_format format = {.format = fourcc, .len = 1, .capacity = 1, .modifiers = &modifier};
-        os->sdr[deep].buffer = buffer = wlr_allocator_create_buffer(target->output->allocator, w, h, &format);
+        os->sdr[deep].buffer = buffer = rediwm_scene_allocate_buffer(r->pass, target->output->allocator, fourcc, w, h);
         if (!buffer) return NULL;
         os->sdr[deep].format = fourcc;
         os->sdr[deep].current = false;
@@ -210,7 +217,7 @@ static void sample(struct entry *e, struct rediwm_scene_output *out, bool scanou
 }
 static bool try_scanout(struct entry *e, struct rediwm_scene_output *out,
         struct wlr_output_state *state, const struct output_view *v) {
-    if (e->item.clip || e->item.kind != REDIWM_ITEM_SURFACE || !out->outputs->direct_scanout ||
+    if (e->item.clip || e->item.viewport.width || e->item.kind != REDIWM_ITEM_SURFACE || !out->outputs->direct_scanout ||
         (state->committed & (WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_ENABLED | WLR_OUTPUT_STATE_RENDER_FORMAT)) ||
         !wlr_output_is_direct_scanout_allowed(out->target->output)) return false;
     struct rediwm_buffer *b = rediwm_buffer_from_node(e->transport);
@@ -298,7 +305,7 @@ static void audit_damage(struct rediwm_output_renderer *r, struct rediwm_scene_o
         .box = {0, 0, real->width, real->height}, .color = {0, 0, 0, 1}, .clip = &whole});
     // Blurs are kept as the real pass left them: this audits damage, not glass.
     for (size_t i = 0; i < len; i++) entries[i].reblur = false;
-    for (size_t i = len; i > 0; i--) scene_output_render_entry(r, &entries[i - 1], out, pass, v, &whole, false);
+    scene_output_render_frame(r, out, pass, v, &whole);
     if (veil > 0) wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
         .box = {0, 0, real->width, real->height}, .color = {0, 0, 0, veil}, .clip = &whole});
     wlr_output_add_software_cursors_to_render_pass(output, pass, &whole);
@@ -403,7 +410,7 @@ static void render_view_cursors(struct wlr_render_pass *pass, const struct view_
 }
 
 bool rediwm_scene_target_build_state(struct rediwm_output_renderer *r,
-        struct rediwm_projection *projection, struct rediwm_scene_target *target, struct wlr_output_state *state) {
+        struct rediwm_projection *projection, struct rediwm_scene_target *target, struct wlr_output_state *state, const struct rediwm_node *panorama_wallpaper) {
     if ((state->committed & WLR_OUTPUT_STATE_ENABLED) && !state->enabled) return true;
     struct wlr_output *output = target->output;
     // KMS colour state is applied later by Head.commitFrameState, for either presenter.
@@ -437,6 +444,15 @@ bool rediwm_scene_target_build_state(struct rediwm_output_renderer *r,
         pixman_region32_init(&f->covered);
         swap_entries(r, f);
         if (!scene_output_collect_frame(r, view, &f->v, &f->covered)) ok = false;
+        view->fog_visible = false;
+        if (view->fog_wallpaper) {
+            struct entry *entries = r->entries.data;
+            for (size_t i = 0; i < r->entries.size / sizeof(*entries); i++) {
+                if (entries[i].transport != view->fog_wallpaper) continue;
+                view->fog_visible = pixman_region32_not_empty(&entries[i].visible);
+                break;
+            }
+        }
         f->os = ok && r->has_backdrops ? output_state_get(r, view->output) : NULL;
         pixman_region32_t view_changed;
         pixman_region32_init(&view_changed);
@@ -466,6 +482,21 @@ bool rediwm_scene_target_build_state(struct rediwm_output_renderer *r,
             &target->pending_commit_damage, &changed);
     }
     pixman_region32_fini(&changed);
+    for (size_t i = 0; i < count; i++) {
+        struct view_frame *f = &frames[i];
+        const struct wlr_box sources[] = {f->out->panorama.source, f->out->cover_flow.source};
+        for (size_t j = 0; j < 2; j++) {
+            if (j == 1 && !f->out->cover_flow.count) continue;
+            if (!sources[j].width) continue;
+            struct wlr_box area = scene_output_panorama_bounds(sources[j], &f->v);
+            if (!wlr_box_intersection(&area, &area, &f->v.clip)) continue;
+            pixman_box32_t extent = {area.x, area.y, area.x + area.width, area.y + area.height};
+            if (pixman_region32_contains_rectangle(&target->pending_commit_damage, &extent) == PIXMAN_REGION_OUT) continue;
+            wlr_damage_ring_add_box(&target->damage_ring, &area);
+            pixman_region32_union_rect(&target->pending_commit_damage, &target->pending_commit_damage,
+                area.x, area.y, area.width, area.height);
+        }
+    }
     wlr_output_state_set_damage(state, &target->pending_commit_damage);
     struct output_state *veiled = output_state_find(r, output);
     const float veil = veiled ? veiled->veil : 0;
@@ -476,7 +507,7 @@ bool rediwm_scene_target_build_state(struct rediwm_output_renderer *r,
         memcmp(veiled->encode.adjust, neutral, sizeof(neutral)) != 0;
     // Scan-out needs one view over the whole buffer: a split is composited.
     bool scanout = false;
-    if (count == 1 && frames[0].v.clip.x == 0 && frames[0].v.clip.y == 0 &&
+    if (count == 1 && !frames[0].out->panorama.source.width && !frames[0].out->cover_flow.count && frames[0].v.clip.x == 0 && frames[0].v.clip.y == 0 &&
             frames[0].v.clip.width == width && frames[0].v.clip.height == height &&
             frames[0].entries.size == sizeof(struct entry) && veil == 0 && !adjusted)
         scanout = try_scanout(frames[0].entries.data, frames[0].out, state, &frames[0].v);
@@ -549,9 +580,8 @@ bool rediwm_scene_target_build_state(struct rediwm_output_renderer *r,
         pixman_region32_init(&part);
         pixman_region32_intersect_rect(&part, &draw, f->v.clip.x, f->v.clip.y, f->v.clip.width, f->v.clip.height);
         swap_entries(r, f);
-        struct entry *entries = r->entries.data;
-        for (size_t j = r->entries.size / sizeof(*entries); j > 0; j--)
-            if (!scene_output_render_entry(r, &entries[j - 1], f->out, pass, &f->v, &part, false)) ok = false;
+        if (!scene_output_prepare_panorama_wallpaper(r, f->out, pass, &f->v, panorama_wallpaper, linear) ||
+                !scene_output_render_frame(r, f->out, pass, &f->v, &part)) ok = false;
         swap_entries(r, f);
         pixman_region32_fini(&part);
     }
@@ -603,7 +633,10 @@ bool rediwm_scene_target_build_state(struct rediwm_output_renderer *r,
     }
 done:
     if (buffer) wlr_buffer_unlock(buffer);
-    if (!ok) rediwm_scene_target_damage_whole(target);
+    if (!ok) {
+        r->panorama_wallpaper.leaf = 0;
+        rediwm_scene_target_damage_whole(target);
+    }
     if (ok && veiled) veiled->veil_changed = false;
     for (size_t i = 0; i < count; i++) {
         struct view_frame *f = &frames[i];

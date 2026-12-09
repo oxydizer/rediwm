@@ -62,8 +62,8 @@ pub fn deinit(self: *Self) void {
     self.keyboard_focus.link.remove();
     self.pointer_focus.link.remove();
     self.active = null;
-    var it = self.manager.constraints.iterator(.forward);
-    while (it.next()) |wlr_constraint| {
+    var iterator = self.manager.constraints.iterator(.forward);
+    while (iterator.next()) |wlr_constraint| {
         const data = wlr_constraint.data orelse continue;
         const constraint: *Constraint = @ptrCast(@alignCast(data));
         constraint.release();
@@ -107,7 +107,7 @@ fn candidate(self: *Self) ?*wlr.PointerConstraintV1 {
     // Shell panels take keys without moving seat focus. The cursor must be
     // free to reach them; clientMotion's sync releases it on first motion.
     if (input.open_start_menu != null or input.open_power_menu != null or
-        input.open_wifi != null or input.open_battery != null or input.open_calendar != null) return null;
+        input.open_volume != null or input.open_wifi != null or input.open_transfers != null or input.open_battery != null or input.open_calendar != null) return null;
     const seat = input.seat;
     const surface = seat.pointer_state.focused_surface orelse return null;
     // Requiring keyboard focus too means Alt+Tab or a click elsewhere always
@@ -140,34 +140,43 @@ fn confine(self: *Self, constraint: *wlr.PointerConstraintV1, dx: f64, dy: f64) 
         self.deactivate();
         return .{ .dx = dx, .dy = dy };
     };
+    const panorama = @import("../world/panorama.zig");
+    const cursor = self.input.cursor;
+    const server = self.input.server;
+    const start = panorama.sourcePoint(server, at.pane, cursor.x, cursor.y);
+    const end = panorama.sourcePoint(server, at.pane, cursor.x + dx, cursor.y + dy);
     var x: f64 = undefined;
     var y: f64 = undefined;
-    if (!wlr.region.confine(&constraint.region, at.sx, at.sy, at.sx + dx / at.scale, at.sy + dy / at.scale, &x, &y)) {
+    if (!wlr.region.confine(&constraint.region, at.sx, at.sy, at.sx + (end.x - start.x) / at.scale, at.sy + (end.y - start.y) / at.scale, &x, &y)) {
         // The region shrank away from the pointer; it re-activates on entry.
         self.deactivate();
         return .{ .dx = dx, .dy = dy };
     }
-    return .{ .dx = (x - at.sx) * at.scale, .dy = (y - at.sy) * at.scale };
+    const limited = panorama.displayPoint(server, at.pane, .{ .x = start.x + (x - at.sx) * at.scale, .y = start.y + (y - at.sy) * at.scale });
+    return .{ .dx = limited.x - cursor.x, .dy = limited.y - cursor.y };
 }
 
-const SurfacePoint = struct { sx: f64, sy: f64, scale: f64 };
+const SurfacePoint = struct { sx: f64, sy: f64, scale: f64, pane: @import("../world/panorama.zig").Pane };
 
 /// Where the cursor falls on `surface`, and layout pixels per surface-local
 /// unit there: camera zoom × window depth ÷ Xwayland scale (see
 /// Input.rememberPointerGrab for the same correspondence).
 fn surfacePoint(self: *Self, surface: *wlr.Surface) ?SurfacePoint {
     const server = self.input.server;
+    const panorama = @import("../world/panorama.zig");
     const zoom = server.world.camera.zoom();
     switch (scene_data.hitTest(server, self.input.cursor.x, self.input.cursor.y)) {
         .surface => |hit| if (hit.surface == surface) return .{
             .sx = hit.sx,
             .sy = hit.sy,
-            .scale = zoom * hit.toplevel.worldScale() / hit.toplevel.surfaceScale(),
+            .scale = zoom * hit.toplevel.worldScale() * @import("../hybrid_zones.zig").scaleFor(hit.toplevel) / hit.toplevel.surfaceScale(),
+            .pane = panorama.membership(hit.toplevel),
         },
         .xwayland_unmanaged => |hit| if (hit.surface == surface) return .{
             .sx = hit.sx,
             .sy = hit.sy,
-            .scale = zoom / server.xwaylandScale(),
+            .scale = zoom * hit.owner.zoneScale() / server.xwaylandScale(),
+            .pane = hit.owner.paneMembership(),
         },
         else => {},
     }

@@ -4,11 +4,10 @@ const std = @import("std");
 const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const a = std.heap.c_allocator;
 const main = @import("main.zig");
 const CSD_TITLEBAR_H = main.CSD_TITLEBAR_H;
-const OutputInfo = main.OutputInfo;
 const Client = @import("Client.zig");
 const pointerEvent = Client.pointerEvent;
 const keyboardEvent = Client.keyboardEvent;
@@ -37,16 +36,26 @@ pub fn openEditor(self: *Client) void {
     } else self.app.launchEditor("");
 }
 
+/// A launch handed over by another process came with that launch's XDG
+/// activation token: presenting it lets the compositor focus the new window
+/// as if the launcher had opened it.
+pub fn activateWith(self: *Client, token: []const u8) void {
+    const activation = self.activation orelse return;
+    const token_z = a.dupeSentinel(u8, token, 0) catch return;
+    defer a.free(token_z);
+    activation.activate(token_z, self.surface);
+}
+
 pub fn previewReturned(self: *Client) void {
     const fd = self.app.preview_return_fd orelse return;
-    const n = c.read(fd, self.preview_token[self.preview_token_len..].ptr, self.preview_token.len - self.preview_token_len);
-    if (n > 0) {
-        self.preview_token_len += @intCast(n);
+    const got = c.read(fd, self.preview_token[self.preview_token_len..].ptr, self.preview_token.len - self.preview_token_len);
+    if (got > 0) {
+        self.preview_token_len += @intCast(got);
         if (std.mem.indexOfScalar(u8, self.preview_token[0..self.preview_token_len], '\n')) |end| {
             self.preview_token[end] = 0;
             if (self.activation) |activation| activation.activate(&self.preview_token, self.surface);
         } else if (self.preview_token_len < self.preview_token.len) return;
-    } else if (n < 0 and std.posix.errno(n) == .INTR) return;
+    } else if (got < 0 and std.posix.errno(got) == .INTR) return;
     _ = c.close(fd);
     self.app.preview_return_fd = null;
     self.preview_token_len = 0;
@@ -55,15 +64,8 @@ pub fn previewReturned(self: *Client) void {
 pub fn wmBaseEvent(_: *xdg.WmBase, event: xdg.WmBase.Event, self: *Client) void {
     switch (event) {
         .ping => |ev| {
-            if (self.wm_base) |wm| wm.pong(ev.serial);
+            if (self.wm_base) |wm_base| wm_base.pong(ev.serial);
         },
-    }
-}
-
-pub fn outputEvent(_: *wl.Output, event: wl.Output.Event, info: *OutputInfo) void {
-    if (event == .scale) {
-        info.scale = std.math.clamp(event.scale.factor, 1, 4);
-        info.client.recomputeScale();
     }
 }
 
@@ -72,8 +74,7 @@ pub fn outputEvent(_: *wl.Output, event: wl.Output.Event, info: *OutputInfo) voi
 // usual Wayland client convention. Falls back to 1 before the first
 // wl_surface.enter is received.
 pub fn recomputeScale(self: *Client) void {
-    var new_scale: i32 = 1;
-    for (self.entered_outputs.items) |info| new_scale = @max(new_scale, info.scale);
+    const new_scale = self.outputs.current().scale;
     if (new_scale != self.scale) {
         self.scale = new_scale;
         self.app.scale = new_scale;
@@ -81,40 +82,13 @@ pub fn recomputeScale(self: *Client) void {
     }
 }
 
-pub fn removeEnteredOutput(self: *Client, info: *OutputInfo) void {
-    for (self.entered_outputs.items, 0..) |o, i| {
-        if (o == info) {
-            _ = self.entered_outputs.swapRemove(i);
-            return;
-        }
-    }
-}
-
 pub fn surfaceEvent(_: *wl.Surface, event: wl.Surface.Event, self: *Client) void {
     switch (event) {
         .enter => |ev| {
-            if (ev.output) |out| {
-                for (self.outputs.items) |info| {
-                    if (info.proxy == out) {
-                        self.entered_outputs.append(a, info) catch {};
-                        self.recomputeScale();
-                        break;
-                    }
-                }
-            }
+            if (ev.output) |out| self.outputs.enter(out);
             self.app.invalidate();
         },
-        .leave => |ev| {
-            if (ev.output) |out| {
-                for (self.outputs.items) |info| {
-                    if (info.proxy == out) {
-                        self.removeEnteredOutput(info);
-                        self.recomputeScale();
-                        break;
-                    }
-                }
-            }
-        },
+        .leave => |ev| if (ev.output) |out| self.outputs.leave(out),
     }
 }
 
@@ -123,11 +97,11 @@ pub fn seatEvent(seat: *wl.Seat, event: wl.Seat.Event, self: *Client) void {
         .capabilities => |ev| {
             if (ev.capabilities.pointer and self.pointer == null) {
                 self.pointer = seat.getPointer() catch null;
-                if (self.pointer) |p| p.setListener(*Client, pointerEvent, self);
+                if (self.pointer) |pointer| pointer.setListener(*Client, pointerEvent, self);
             }
             if (!ev.capabilities.pointer) {
-                self.cursor_shape.clearPointer();
-                if (self.pointer) |p| p.release();
+                self.cursor.clearPointer();
+                if (self.pointer) |pointer| pointer.release();
                 self.pointer = null;
             }
             if (ev.capabilities.keyboard and self.keyboard == null) {
@@ -184,16 +158,24 @@ pub fn xdgToplevelEvent(_: *xdg.Toplevel, event: xdg.Toplevel.Event, self: *Clie
     switch (event) {
         .configure => |ev| {
             const tbh = self.titlebarHeight();
+            const host = @import("app_conflict_host.zig");
             if (ev.width > 0 and ev.height > 0) {
                 self.app.resize(ev.width, @max(1, ev.height - tbh));
             } else if (!self.configured) {
-                self.app.resize(960, @max(540, 214 + self.app.footerHeight()));
+                if (self.app.conflict_host)
+                    self.app.resize(host.width, host.height)
+                else
+                    self.app.resize(960, @max(540, 214 + self.app.footerHeight()));
             }
-            self.xdg_toplevel.setMinSize(if (self.app.chooser != null) 600 else 360, 214 + self.app.footerHeight() + tbh);
+            const min_content_h = @max(214 + self.app.footerHeight(), @import("open_with.zig").minimumContentHeight());
+            if (self.app.conflict_host)
+                self.xdg_toplevel.setMinSize(host.width, host.height + tbh)
+            else
+                self.xdg_toplevel.setMinSize(if (self.app.chooser != null) 600 else 360, min_content_h + tbh);
             self.app.invalidate();
         },
         .close => {
-            self.app.terminalRequestClose();
+            self.app.requestClose();
         },
         .configure_bounds, .wm_capabilities => {},
     }

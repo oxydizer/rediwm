@@ -1,13 +1,16 @@
 //! Files dialogs: opening, confirming and keyboard handling of the modal cards.
 
 const std = @import("std");
+const io_thread_guard = @import("io_thread_guard.zig");
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const git = @import("git.zig");
 const ops_mod = @import("ops.zig");
 const icons = @import("../icon_cache.zig");
+const app_requests = @import("app_requests.zig");
+const app_transfers = @import("app_transfers.zig");
 const deletion = @import("../delete_dialog.zig");
 const open_with = @import("open_with.zig");
 const properties = @import("properties.zig");
@@ -15,68 +18,141 @@ const trash_properties = @import("trash_properties.zig");
 const ViewItem = @import("app_model.zig").ViewItem;
 const Dialog = @import("app_model.zig").Dialog;
 
+pub const ConflictAction = enum { skip, merge, rename, cancel };
+
+/// Conflict accelerators are deliberately Alt-only: bare letters remain
+/// available for normal typing and cannot resolve a conflict accidentally.
+pub fn conflictShortcut(sym: u32, alt: bool, can_merge: bool) ?ConflictAction {
+    if (!alt) return null;
+    return switch (sym) {
+        c.XKB_KEY_s, c.XKB_KEY_S => .skip,
+        c.XKB_KEY_m, c.XKB_KEY_M => if (can_merge) .merge else null,
+        c.XKB_KEY_r, c.XKB_KEY_R => .rename,
+        c.XKB_KEY_c, c.XKB_KEY_C => .cancel,
+        else => null,
+    };
+}
+
+/// The small modal's height: a service conflict has an "Apply to all" row.
+pub fn smallDialogHeight(self: *const App) f64 {
+    const dlg = self.dialog orelse return 130;
+    return if (dlg.kind == .conflict and dlg.service_conflict) 162 else 130;
+}
+
+/// Where the "Apply to all" checkbox of a service conflict sits.
+pub fn applyAllRect(self: *const App) @import("header.zig").Rect {
+    const dialog_width: f64 = @min(440, @as(f64, @floatFromInt(self.w)) - 24);
+    const dx = (@as(f64, @floatFromInt(self.w)) - dialog_width) / 2.0;
+    const dy = (@as(f64, @floatFromInt(self.h)) - smallDialogHeight(self)) / 2.0;
+    return .{ .x = dx + 16, .y = dy + 122, .w = dialog_width - 32, .h = 24 };
+}
+
+pub fn toggleApplyAll(self: *App) void {
+    if (self.dialog) |*dlg| if (dlg.kind == .conflict and dlg.service_conflict) {
+        dlg.conflict_apply_all = !dlg.conflict_apply_all;
+        self.invalidate();
+    };
+}
+
 pub fn closeDialog(self: *App) void {
+    if (self.dialog) |open| if (open.service_conflict)
+        std.log.info("Files conflict dialog {d} closed", .{open.manager_conflict_id orelse 0});
     self.text_dragging = false;
-    _ = self.dialog_surface.pointerMotion(null);
     self.edit_revision += 1;
     if (self.dialog) |*dlg| {
         dlg.deletion.deinit();
         if (dlg.applications) |*apps| apps.deinit();
         if (dlg.properties) |*props| props.deinit();
-        if (dlg.trash_properties) |*props| props.deinit();
+        if (dlg.trash_properties) |*props| props.release(self.reaper);
         dlg.edit.text.deinit(self.allocator);
-        if (dlg.target_path) |tp| self.allocator.free(tp);
-        if (dlg.conflict_name) |cn| self.allocator.free(cn);
+        if (dlg.folder_selection) |selection| selection.deinit(self.allocator);
+        if (dlg.target_path) |target_path| self.allocator.free(target_path);
+        if (dlg.conflict_name) |conflict_name| self.allocator.free(conflict_name);
+        if (dlg.conflict_destination) |path| self.allocator.free(path);
+        if (dlg.git_commit) |*commit| {
+            if (self.preedit_editor == &commit.message) {
+                self.preedit.clearRetainingCapacity();
+                self.preedit_editor = null;
+            }
+            commit.deinit();
+        }
+        if (dlg.archive_create) |*archive| archive.deinit();
+        if (dlg.archive_password) |*password| password.deinit();
         self.dialog = null;
+        self.open_with_archive_paths = false;
         self.invalidate();
     }
 }
 
+/// The dialog opens when the service has read the item (`app_requests`).
 pub fn openProperties(self: *App, path: []const u8, preview: ?icons.Entry) void {
-    const state = properties.State.init(self.allocator, path, preview) catch {
-        self.setStatusNotice(tr("Could not read file properties"), true);
-        return;
-    };
-    self.closeDialog();
-    self.dialog = .{ .kind = .properties, .title = tr("Properties"), .properties = state };
-    self.invalidate();
+    requestProperties(self, &.{path}, preview, true);
+}
+
+fn requestProperties(self: *App, paths: []const []const u8, preview: ?icons.Entry, permissions_allowed: bool) void {
+    if (app_requests.waiting(self, .properties)) return;
+    // `preview` is the icon cache's raster, borrowed: the request owns a copy.
+    const owned: ?icons.Entry = if (preview) |image|
+        if (self.allocator.dupe(u32, image.pixels)) |pixels| .{ .pixels = pixels, .size = image.size } else |_| null
+    else
+        null;
+    _ = app_requests.send(self, .{ .properties = .{ .paths = paths } }, .{ .properties = .{
+        .preview = owned,
+        .permissions_allowed = permissions_allowed,
+    } });
 }
 
 pub fn openSelectedProperties(self: *App) void {
-    if (self.history.archive_len > 0) return;
+    if (self.history.archive_len > 0 or app_requests.waiting(self, .properties)) return;
+    var paths: std.ArrayList([]const u8) = .empty;
+    defer paths.deinit(self.allocator);
     var selected: ?ViewItem = null;
     for (self.items.items) |item| {
-        if (!item.selected or item.missing) continue;
-        if (selected != null) {
-            self.setStatusNotice(tr("Select one item to view its properties"), false);
-            return;
-        }
+        if (!item.selected or item.missing or item.transfer_ghost or item.transfer_stub) continue;
+        paths.append(self.allocator, item.path) catch return self.setStatusNotice(tr("Could not read file properties"), true);
         selected = item;
     }
-    if (selected) |item| self.openProperties(item.path, self.itemIcon(item, 48 * self.scale));
+    switch (paths.items.len) {
+        0 => {},
+        1 => self.openProperties(paths.items[0], self.itemIcon(selected.?, 48 * self.scale)),
+        else => requestProperties(self, paths.items, null, !self.trashReadOnly()),
+    }
 }
 
 pub fn propertiesAction(self: *App, action: properties.Action) void {
     switch (action) {
         .none => self.invalidate(),
-        .close => {
-            const changed = self.dialog.?.properties.?.changed;
-            self.closeDialog();
-            if (changed) self.refresh();
-        },
+        .close => self.closeDialog(),
         .open => {
             const props = &self.dialog.?.properties.?;
             const path = self.allocator.dupe(u8, props.path) catch return;
             defer self.allocator.free(path);
             const folder = props.isDirectory();
-            const changed = props.changed;
             self.closeDialog();
-            if (folder) self.navigate(path) else {
-                if (changed) self.refresh();
-                self.openFile(path);
-            }
+            if (folder) self.navigate(path) else _ = self.openFile(path);
         },
+        .permission => |bit| requestPermission(self, bit),
     }
+}
+
+fn requestPermission(self: *App, bit: usize) void {
+    const props = &self.dialog.?.properties.?;
+    const targets = (props.preparePermission(bit) catch {
+        props.permissionFailed();
+        self.invalidate();
+        return;
+    }) orelse return;
+    defer props.allocator.free(targets);
+    const grouped = props.selection.len != 0;
+    if (!app_requests.send(self, .{ .change_permissions = .{
+        .targets = targets,
+        .bit = bit,
+        .enabled = if (grouped) props.permissionState(bit) != .on else null,
+        .fd = if (grouped) null else props.fd,
+    } }, .{ .change_permissions = .{ .revision = self.edit_revision } })) {
+        props.permissionFailed();
+    }
+    self.invalidate();
 }
 
 /// Properties of the Trash itself (the sidebar's Trash row), not of an item in it.
@@ -108,7 +184,13 @@ pub fn trashPropertiesAction(self: *App, action: trash_properties.Action) void {
 }
 
 pub fn canOpenWith(self: *const App) bool {
-    if (self.history.archive_len > 0) return false;
+    if (self.history.archive_len > 0) {
+        if (!self.hasSelectedArchiveMembers()) return false;
+        for (self.items.items) |item| {
+            if (item.selected and !item.transfer_ghost and item.is_dir) return false;
+        }
+        return true;
+    }
     if (self.chooser != null) return false;
     var found = false;
     for (self.items.items) |item| {
@@ -121,27 +203,46 @@ pub fn canOpenWith(self: *const App) bool {
 
 pub fn openWithDialog(self: *App) void {
     if (!self.canOpenWith()) return;
+    if (self.history.archive_len > 0) {
+        self.startArchiveOpenWith() catch |err| {
+            self.setStatusNotice(
+                if (err == error.Busy)
+                    tr("A file operation is already running")
+                else
+                    tr("Could not load applications"),
+                true,
+            );
+        };
+        return;
+    }
     var paths: std.ArrayList([]const u8) = .empty;
     defer paths.deinit(self.allocator);
     for (self.items.items) |item| {
         if (item.selected and !item.transfer_ghost) paths.append(self.allocator, item.path) catch return;
     }
-    const state = open_with.State.init(self.allocator, paths.items) catch {
+    _ = self.openWithPaths(paths.items, false);
+}
+
+pub fn openWithPaths(self: *App, paths: []const []const u8, archive_paths: bool) bool {
+    const state = open_with.State.init(self.allocator, paths, @import("app_kit").settings.formatsLocale()) catch {
         self.setStatusNotice(tr("Could not load applications"), true);
-        return;
+        return false;
     };
     self.closeDialog();
     self.dialog = .{ .kind = .open_with, .title = tr("Open With"), .applications = state };
+    self.open_with_archive_paths = archive_paths;
     self.invalidate();
+    return true;
 }
 
 pub fn openWithAction(self: *App, action: open_with.Action) void {
     switch (action) {
         .cancel => self.closeDialog(),
         .open => {
+            const archive_paths = self.open_with_archive_paths;
             if (self.dialog.?.applications.?.open()) {
                 const message = self.dialog.?.applications.?.message;
-                if (message.len == 0) {
+                if (message.len == 0 and !archive_paths) {
                     for (self.dialog.?.applications.?.apps.paths) |path| self.worker.recordOpened(path);
                 }
                 self.closeDialog();
@@ -174,18 +275,6 @@ pub fn openNewBranchDialog(self: *App) void {
     self.invalidate();
 }
 
-pub fn switchBranch(self: *App, repo: git.Repository, name: []const u8, create: bool) void {
-    const outcome = git.switchBranch(self.allocator, self.io, self.environ, repo.directory, name, create);
-    var buf: [256]u8 = undefined;
-    if (outcome.ok) {
-        const msg = i18n.fmt(&buf, if (create) tr("Created and switched to {name}") else tr("Switched to {name}"), .{ .name = name }) catch tr("Switched branch");
-        self.setStatusNotice(msg, false);
-    } else {
-        self.setStatusNotice(outcome.text(), true);
-    }
-    self.refresh();
-}
-
 pub fn openNewFileDialog(self: *App) void {
     if (self.isRecent() or self.history.archive_len > 0 or self.trashReadOnly()) return;
     self.closeDialog();
@@ -203,8 +292,8 @@ pub fn openNewFileDialog(self: *App) void {
 pub fn openRenameDialog(self: *App) void {
     if (self.history.archive_len > 0 or self.trashReadOnly()) return;
     const idx = self.focused_index orelse blk: {
-        for (self.items.items, 0..) |it, i| {
-            if (it.selected) break :blk i;
+        for (self.items.items, 0..) |item, i| {
+            if (item.selected) break :blk i;
         }
         return;
     };
@@ -228,6 +317,20 @@ pub fn openRenameDialog(self: *App) void {
     const dot = std.mem.lastIndexOfScalar(u8, item.name, '.') orelse item.name.len;
     const end = if (!item.is_dir and dot > 0) dot else item.name.len;
     dlg.edit.cursor = end;
+    dlg.edit.anchor = 0;
+    self.dialog = dlg;
+    self.invalidate();
+}
+
+pub fn openBookmarkRename(self: *App, path: []const u8, label: []const u8) void {
+    self.closeDialog();
+    const owned = self.allocator.dupe(u8, path) catch return;
+    var dlg: Dialog = .{ .kind = .bookmark_label, .title = tr("Rename Bookmark"), .target_path = owned };
+    dlg.edit.text.appendSlice(self.allocator, label) catch {
+        self.allocator.free(owned);
+        return;
+    };
+    dlg.edit.cursor = label.len;
     dlg.edit.anchor = 0;
     self.dialog = dlg;
     self.invalidate();
@@ -261,8 +364,8 @@ pub fn openTrashConfirmDialogWithMode(self: *App, permanent_requested: bool) voi
     };
     const permanent = permanent_requested or in_trash;
     var count: usize = 0;
-    for (self.items.items) |it| {
-        if (it.selected and !it.missing) count += 1;
+    for (self.items.items) |item| {
+        if (item.selected and !item.missing) count += 1;
     }
     if (count == 0) {
         if (self.focused_index) |idx| {
@@ -280,10 +383,10 @@ pub fn openTrashConfirmDialogWithMode(self: *App, permanent_requested: bool) voi
         .title = if (in_trash) tr("Delete permanently?") else tr("Move to Trash?"),
         .deletion = .{ .permanent = permanent, .in_trash = in_trash },
     };
-    for (self.items.items) |it| {
-        if (!it.selected or it.missing) continue;
-        const preview = if (self.dialog.?.deletion.paths.items.len == 0) self.itemIcon(it, 64 * self.scale) else null;
-        self.dialog.?.deletion.add(it.path, it.name, it.is_dir and !it.is_symlink, it.bytes, preview) catch {
+    for (self.items.items) |item| {
+        if (!item.selected or item.missing) continue;
+        const preview = if (self.dialog.?.deletion.paths.items.len == 0) self.itemIcon(item, 64 * self.scale) else null;
+        self.dialog.?.deletion.add(item.path, item.name, item.is_dir and !item.is_symlink, item.bytes, preview) catch {
             self.closeDialog();
             self.setStatusNotice(tr("Unable to prepare deletion"), true);
             return;
@@ -302,97 +405,102 @@ pub fn openConflictDialog(self: *App, conflict_name: []const u8) void {
     self.invalidate();
 }
 
+/// A service job's conflict, the head of the queue: `destination` is where
+/// the conflicting item would go.
+pub fn openServiceConflictDialog(self: *App, conflict_id: u64, job_id: u64, destination: []const u8, can_merge: bool) void {
+    if (self.dialog != null) return;
+    self.dialog = Dialog{
+        .kind = .conflict,
+        .title = tr("File Conflict"),
+        .conflict_name = self.allocator.dupe(u8, std.fs.path.basename(destination)) catch null,
+        .manager_conflict_id = conflict_id,
+        .service_conflict = true,
+        .conflict_can_merge = can_merge,
+        .conflict_destination = self.allocator.dupe(u8, destination) catch null,
+        .conflict_job_id = job_id,
+    };
+    self.invalidate();
+}
+
+/// Merge is offered for directory-onto-directory conflicts only.
+pub fn managerConflictCanMerge(self: *const App) bool {
+    const dlg = self.dialog orelse return false;
+    return dlg.service_conflict and dlg.conflict_can_merge;
+}
+
+/// Answers the conflict dialog through the service.
+pub fn resolveConflictDialog(self: *App, action: ConflictAction) void {
+    const dlg = self.dialog orelse return;
+    if (dlg.kind != .conflict) return;
+
+    if (dlg.service_conflict) {
+        const answer: @import("io_service.zig").ConflictAction = switch (action) {
+            .skip => .skip,
+            .merge => .merge,
+            .rename => .rename,
+            .cancel => .cancel,
+        };
+        if (dlg.conflict_apply_all and action != .cancel)
+            app_transfers.standFor(self, dlg.conflict_job_id, dlg.conflict_can_merge, answer);
+        if (dlg.manager_conflict_id) |conflict_id| app_transfers.resolveConflict(self, conflict_id, dlg.conflict_destination orelse "", answer);
+    }
+
+    self.closeDialog();
+}
+
 pub fn confirmDialog(self: *App) void {
     const dlg = self.dialog orelse return;
     switch (dlg.kind) {
-        .transfers => {},
         .torrent_source, .torrent_destination => self.confirmTorrent(),
         .terminal_close => self.terminalConfirmClose(),
         .open_with => self.openWithAction(.open),
         .properties, .trash_properties => {},
+        .new_folder_from_selection => @import("app_folder_selection.zig").confirm(self, &dlg),
+        .bookmark_label => {
+            const path = dlg.target_path orelse return;
+            const label = std.mem.trim(u8, dlg.edit.text.items, " \t");
+            if (self.changeBookmarks(.{ .rename = .{ .path = path, .label = label } })) self.closeDialog();
+        },
         .new_folder => {
             const name = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
-            ops_mod.createFolder(self.allocator, self.history.current, name) catch |err| {
-                const msg = switch (err) {
-                    error.PathAlreadyExists => tr("Folder already exists"),
-                    error.AccessDenied => tr("Permission denied"),
-                    error.EmptyName => tr("Name cannot be empty"),
-                    error.InvalidCharacter => tr("Invalid characters in name"),
-                    error.ReservedName => tr("Reserved folder name"),
-                    else => tr("Failed to create folder"),
-                };
-                self.setStatusNotice(msg, true);
-                self.closeDialog();
-                return;
-            };
+            _ = app_requests.send(self, .{ .create_folder = .{ .dir = self.history.current, .name = name } }, .create_folder);
             self.closeDialog();
-            self.setStatusNotice(tr("Folder created"), false);
-            self.refresh();
         },
         .new_branch => {
             const name = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
-            // `name` borrows the dialog's text: use it before closing.
-            if (self.repository()) |repo| self.switchBranch(repo, name, true);
+            // `name` borrows the dialog's text: use it before closing. Any view
+            // of a repository offers New Branch, the grid included.
+            @import("app_git.zig").createBranch(self, name);
             self.closeDialog();
         },
         .new_file => {
             const name = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
-            ops_mod.createFile(self.allocator, self.history.current, name) catch |err| {
-                const msg = switch (err) {
-                    error.PathAlreadyExists => tr("File already exists"),
-                    error.AccessDenied => tr("Permission denied"),
-                    error.EmptyName => tr("Name cannot be empty"),
-                    error.InvalidCharacter => tr("Invalid characters in name"),
-                    error.ReservedName => tr("Reserved file name"),
-                    else => tr("Failed to create file"),
-                };
-                self.setStatusNotice(msg, true);
-                self.closeDialog();
-                return;
-            };
+            _ = app_requests.send(self, .{ .create_file = .{ .dir = self.history.current, .name = name } }, .create_file);
             self.closeDialog();
-            self.setStatusNotice(tr("File created"), false);
-            self.refresh();
         },
         .rename => {
             const name = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
             const target = dlg.target_path orelse "";
-            ops_mod.renameItem(self.allocator, target, name) catch |err| {
-                const msg = switch (err) {
-                    error.PathAlreadyExists => tr("Target name already exists"),
-                    error.AccessDenied => tr("Permission denied"),
-                    error.EmptyName => tr("Name cannot be empty"),
-                    error.InvalidCharacter => tr("Invalid characters in name"),
-                    else => tr("Failed to rename"),
-                };
-                self.setStatusNotice(msg, true);
-                self.closeDialog();
-                return;
-            };
+            _ = app_requests.send(self, .{ .rename = .{ .target = target, .name = name } }, .rename);
             self.closeDialog();
-            self.setStatusNotice(tr("Renamed successfully"), false);
-            self.refresh();
         },
         .trash_confirm => {
             self.executeDeletion();
             self.closeDialog();
         },
         .conflict => {
-            if (self.job_runner) |runner| {
-                runner.resolveConflict(.skip);
-            }
-            self.closeDialog();
+            self.resolveConflictDialog(.skip);
         },
+        .quit_jobs => @import("app_quit.zig").choose(self, .keep),
+        .git_switch => @import("app_git.zig").confirmSwitch(self),
+        .git_commit => @import("app_git.zig").commit(self),
+        .create_archive => @import("app_archive_create.zig").confirm(self),
+        .archive_password => @import("archive_password_dialog.zig").confirm(self),
     }
 }
 
 pub fn handleDialogKey(self: *App, sym: u32, utf8: []const u8) void {
     var dlg = &(self.dialog orelse return);
-    if (dlg.kind == .transfers) {
-        self.transfersKey(sym);
-        return;
-    }
-
     if (dlg.kind == .properties) {
         const action = self.dialog.?.properties.?.key(sym, self.shift, self.w, self.h);
         self.propertiesAction(action);
@@ -403,28 +511,44 @@ pub fn handleDialogKey(self: *App, sym: u32, utf8: []const u8) void {
         return;
     }
     if (dlg.kind == .open_with) {
-        const action = self.dialog.?.applications.?.key(sym, self.shift, self.w, self.h);
-        self.openWithAction(action);
+        const picker = &self.dialog.?.applications.?;
+        if (picker.searchKey(sym, self.shift, self.w, self.h)) |action|
+            self.openWithAction(action)
+        else
+            self.editKey(&picker.search_edit, sym, utf8);
         return;
     }
     if (dlg.kind == .trash_confirm) {
         self.deleteAction(self.dialog.?.deletion.key(sym));
         return;
     }
+    if (dlg.kind == .git_commit) {
+        @import("app_git.zig").commitDialogKey(self, sym, utf8);
+        return;
+    }
+    if (dlg.kind == .create_archive) {
+        @import("app_archive_create.zig").handleKey(self, sym, utf8);
+        return;
+    }
+    if (dlg.kind == .archive_password) {
+        @import("archive_password_dialog.zig").handleKey(self, sym, utf8);
+        return;
+    }
+    if (dlg.kind == .quit_jobs) {
+        if (sym == c.XKB_KEY_Escape) @import("app_quit.zig").choose(self, .cancel);
+        if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) @import("app_quit.zig").choose(self, .keep);
+        return;
+    }
     if (dlg.kind == .conflict) {
-        if (sym == c.XKB_KEY_s or sym == c.XKB_KEY_S) {
-            if (self.job_runner) |runner| runner.resolveConflict(.skip);
-            self.closeDialog();
-            return;
-        } else if (sym == c.XKB_KEY_r or sym == c.XKB_KEY_R) {
-            if (self.job_runner) |runner| runner.resolveConflict(.rename);
-            self.closeDialog();
-            return;
-        } else if (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C or sym == c.XKB_KEY_Escape) {
-            if (self.job_runner) |runner| runner.resolveConflict(.cancel);
-            self.closeDialog();
+        if (self.alt and (sym == c.XKB_KEY_a or sym == c.XKB_KEY_A)) {
+            toggleApplyAll(self);
             return;
         }
+        if (conflictShortcut(sym, self.alt, self.managerConflictCanMerge())) |action| {
+            self.resolveConflictDialog(action);
+            return;
+        }
+        if (sym == c.XKB_KEY_Escape) self.resolveConflictDialog(.cancel);
         return;
     }
 
@@ -436,5 +560,5 @@ pub fn handleDialogKey(self: *App, sym: u32, utf8: []const u8) void {
         return;
     }
 
-    if (dlg.kind != .terminal_close) self.editKey(&dlg.edit, sym, utf8);
+    if (dlg.kind != .terminal_close and dlg.kind != .git_switch) self.editKey(&dlg.edit, sym, utf8);
 }

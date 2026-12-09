@@ -119,6 +119,9 @@ pub fn rightPad() i32 {
 
 pub fn startButtonBox(bar: *Taskbar) wlr.Box {
     const size = buttonSize();
+    if (bar.position.vertical()) if (bar.itemBox(.start)) |area| {
+        return .{ .x = area.x, .y = area.y + @divTrunc(area.height - size, 2), .width = size, .height = size };
+    };
     return .{
         .x = bar.box.x + bar.startX(),
         .y = bar.box.y + @divTrunc(bar.box.height - size, 2),
@@ -135,4 +138,10 @@ pub fn startIconSize() i32 {
 
 pub fn firstChipX() i32 {
     return startButtonLeft() + buttonSize() + startButtonGap();
+}
+
+/// Logical px a chip raster reaches past each side of its chip: room for a
+/// raised chip's relief shadows (`chip_button.rasterPad`).
+pub fn chipRasterPad() i32 {
+    return @import("chip_button.zig").rasterPad(ui_theme.global);
 }

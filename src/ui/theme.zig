@@ -12,6 +12,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const layout = @import("layout.zig");
 pub const Relief = layout.Relief;
+pub const FontRendering = @import("text.zig").FontRendering;
 
 const log = std.log.scoped(.theme);
 
@@ -19,8 +20,41 @@ const log = std.log.scoped(.theme);
 // blows comptime's default 1000-backwards-branch quota, so these defaults —
 // sourced from interface3d/styles.css — are spelled as plain
 // comptime-cheap division instead of `parseColor(...) catch unreachable`.
+/// Native Settings metrics in logical pixels. The existing Theme fields for
+/// card radius, section titles, descriptions and slider sizes remain overrides.
+pub const settings = struct {
+    pub const page_size: f32 = 24;
+    pub const label_size: f32 = 14;
+    pub const label_weight = 500;
+    pub const heading_weight = 600;
+    pub const control_size: f32 = 13;
+    pub const control_height: f32 = 32;
+    pub const select_width: f32 = 184;
+    pub const segmented_width: f32 = 273;
+    pub const numeric_width: f32 = 112;
+    pub const slider_width: f32 = 281;
+    pub const disclosure_width: f32 = 230;
+    pub const switch_width: f32 = 40;
+    pub const slider_value_width: f32 = 58;
+    pub const label_min_width: f32 = 126;
+    pub const label_gap: f32 = 3;
+    pub const row_gap: f32 = 8;
+    pub const card_padding: f32 = 16;
+    pub const card_gap: f32 = 16;
+    pub const content_padding: f32 = 20;
+    pub const grid_breakpoint: f32 = 960;
+    pub const sidebar_size: f32 = 14;
+    pub const sidebar_heading_size: f32 = 11;
+    pub const sidebar_icon: f32 = 20;
+    pub const sidebar_row: f32 = 38;
+    pub const sidebar_padding: f32 = 8;
+    pub const sidebar_gap: f32 = 10;
+    pub const sidebar_narrow_breakpoint = 660;
+};
+
 pub const Theme = struct {
     font: []const u8 = "Manrope",
+    font_rendering: FontRendering = .balanced,
     mono_font: []const u8 = "JetBrains Mono",
     // Empty uses the bundled Redi SVG; otherwise an absolute icon path.
     start_button_icon: []const u8 = "",
@@ -150,7 +184,7 @@ pub const Theme = struct {
     notification_border: ?[4]f32 = null,
     notification_icon_bg: ?[4]f32 = null,
     notification_radius: f32 = 12,
-    notification_blur: bool = false,
+    notification_blur: bool = true,
     // Optional Foot launch palette. Unset entries keep the terminal's config.
     terminal_bg: ?[4]f32 = null,
     terminal_fg: ?[4]f32 = null,
@@ -189,6 +223,8 @@ pub const Theme = struct {
     clock_bold: bool = false,
     clock_italic: bool = false,
     taskbar_size: f32 = 44.0,
+    taskbar_width: f32 = 220.0,
+    taskbar_icon_width: f32 = 44.0,
     // A floating bar: distance from the output edge it sits on (logical px),
     // its length as a percentage of that edge (centred), and its corner
     // radius. The defaults are the flush, full-width, square bar. The strip
@@ -298,6 +334,8 @@ pub const Theme = struct {
 
     // Component-level relief styles. Flat defaults preserve existing rendering
     // for controls that did not previously request relief.
+    /// Directional highlight and shadow inside secondary buttons without relief.
+    button_edge_shading: bool = true,
     button_relief: Relief = .flat,
     button_pressed_relief: Relief = .flat,
     field_relief: Relief = .flat,
@@ -308,10 +346,10 @@ pub const Theme = struct {
     /// The cards around Settings entries. The page scrolls in a clipped
     /// container, so a raised card's shadow is cut at its edge: prefer `inset`.
     settings_card_relief: Relief = .flat,
-    /// Taskbar window chips, idle and active (focused). The chip raster ends a
-    /// few px past the chip, so both shade inside the edge: `inset` is a
-    /// groove, `raised` the same shading with light and dark swapped. Main
-    /// theme only; `[taskbar_theme]` does not carry them.
+    /// Taskbar window chips, idle and active (focused, or pressed): the chip
+    /// button's `button_relief` and `button_pressed_relief`
+    /// (`taskbar/chip_button.zig`). A raised chip's raster grows to hold its
+    /// shadows. Main theme only; `[taskbar_theme]` does not carry them.
     taskbar_chip_relief: Relief = .flat,
     taskbar_chip_active_relief: Relief = .flat,
     select_relief: Relief = .flat,
@@ -396,6 +434,10 @@ pub const Theme = struct {
     popup_card_border: ?[4]f32 = null,
     popup_card_radius: f32 = 12,
     popup_battery_ring: ?[4]f32 = null,
+    /// Finished work (a completed transfer's check and bar); unset is green.
+    success: ?[4]f32 = null,
+    /// What is shared (a seeding download's speed and ratio); unset is blue.
+    info: ?[4]f32 = null,
     calendar_border: [4]f32 = .{ 1, 1, 1, 0.16 },
     osd_border: [4]f32 = .{ 1, 1, 1, 0.12 },
     screenshot_shade: [4]f32 = .{ 0, 0, 0, 0.36 },
@@ -415,7 +457,7 @@ pub const Theme = struct {
     desktop_selected: ?[4]f32 = null,
     desktop_selection: ?[4]f32 = null,
     desktop_selection_border: ?[4]f32 = null,
-    desktop_drop_border: [4]f32 = .{ 237.0 / 255.0, 27.0 / 255.0, 46.0 / 255.0, 0.8 },
+    desktop_drop_border: ?[4]f32 = null,
     desktop_dialog_bg: [4]f32 = .{ 0.035, 0.043, 0.094, 0.98 },
     desktop_notice_bg: [4]f32 = .{ 0.12, 0.035, 0.06, 0.95 },
     desktop_icon_start: [4]f32 = .{ 0.25, 0.65, 0.66, 1 },
@@ -442,9 +484,9 @@ pub const Theme = struct {
     pdf_search_shadow: [4]f32 = .{ 0, 0, 0, 0.4 },
     pdf_dialog_backdrop: [4]f32 = .{ 0, 0, 0, 0.6 },
     dialog_backdrop: [4]f32 = .{ 0, 0, 0, 0.18 },
-    settings_radius: f32 = 8,
+    settings_radius: f32 = 6,
     settings_sidebar_radius: f32 = 10,
-    settings_card_radius: f32 = 9,
+    settings_card_radius: f32 = 8,
     /// Settings section titles and explanatory text; row labels use app_text_size.
     settings_title_size: f32 = 17,
     settings_description_size: f32 = 12,
@@ -456,9 +498,9 @@ pub const Theme = struct {
     toggle_radius: f32 = 5,
     toggle_thumb_radius: f32 = 4,
     slider_track_height: f32 = 5.5,
-    slider_settings_track_height: f32 = 11,
+    slider_settings_track_height: f32 = 5,
     slider_thumb_size: f32 = 12,
-    slider_settings_thumb_height: f32 = 20,
+    slider_settings_thumb_height: f32 = 14,
     slider_thumb_radius: f32 = 4,
     slider_track_grow: f32 = 0.25,
     slider_track_tint_alpha: f32 = 0.45,
@@ -521,62 +563,72 @@ pub const Theme = struct {
     button_selected_alpha: f32 = 0.6,
     button_selected_hover_alpha: f32 = 0.7,
 
-    pub fn caretColor(t: Theme) [4]f32 {
-        return t.caret orelse t.accent;
+    pub fn caretColor(theme: Theme) [4]f32 {
+        return theme.caret orelse theme.accent;
     }
 
     /// Resolve once in standalone clients, keeping every shared widget and
     /// Cairo text caller on the same effective foreground and field palette.
-    pub fn forApp(t: Theme) Theme {
-        var result = t;
-        result.window_fg = t.app_fg orelse t.window_fg;
-        result.window_dim = t.app_fg orelse t.window_dim;
-        result.window_bg = t.app_menu_bg orelse t.window_bg;
-        result.field_bg = t.app_field_bg orelse t.field_bg;
-        result.field_border = t.app_field_border orelse t.field_border;
-        result.surface_hover = t.app_surface_hover orelse t.surface_hover;
+    pub fn forApp(theme: Theme) Theme {
+        var result = theme;
+        result.window_fg = theme.app_fg orelse theme.window_fg;
+        result.window_dim = theme.app_fg orelse theme.window_dim;
+        result.window_bg = theme.app_menu_bg orelse theme.window_bg;
+        result.field_bg = theme.app_field_bg orelse theme.field_bg;
+        result.field_border = theme.app_field_border orelse theme.field_border;
+        result.surface_hover = theme.app_surface_hover orelse theme.surface_hover;
         return result;
     }
 
-    pub fn sidebarForeground(t: Theme) [4]f32 {
-        return t.app_sidebar_fg orelse t.window_fg;
+    pub fn sidebarForeground(theme: Theme) [4]f32 {
+        return theme.app_sidebar_fg orelse theme.window_fg;
     }
 
-    pub fn sidebarSelected(t: Theme) [4]f32 {
-        return t.app_sidebar_selected orelse t.app_nav_selected;
+    pub fn sidebarSelected(theme: Theme) [4]f32 {
+        return theme.app_sidebar_selected orelse theme.app_nav_selected;
     }
 
-    pub fn sidebarHover(t: Theme) [4]f32 {
-        return t.app_sidebar_hover orelse t.app_item_hover;
+    pub fn sidebarHover(theme: Theme) [4]f32 {
+        return theme.app_sidebar_hover orelse theme.app_item_hover;
     }
 
-    pub fn controlFocusColor(t: Theme) [4]f32 {
-        return t.shell_border_focus orelse t.fg;
+    pub fn controlFocusColor(theme: Theme) [4]f32 {
+        return theme.shell_border_focus orelse theme.fg;
     }
 
-    pub fn fieldFocusColor(t: Theme) [4]f32 {
-        return t.field_border_focus orelse t.shell_border_focus orelse t.accent;
+    pub fn fieldFocusColor(theme: Theme) [4]f32 {
+        return theme.field_border_focus orelse theme.shell_border_focus orelse theme.accent;
     }
 
-    pub fn selectionColor(t: Theme) [4]f32 {
-        if (t.selection) |color| return color;
-        return .{ t.accent[0], t.accent[1], t.accent[2], t.accent[3] * t.selection_alpha };
+    pub fn selectionColor(theme: Theme) [4]f32 {
+        if (theme.selection) |color| return color;
+        return .{ theme.accent[0], theme.accent[1], theme.accent[2], theme.accent[3] * theme.selection_alpha };
     }
 
-    pub fn desktopSelectedColor(t: Theme) [4]f32 {
-        return t.desktop_selected orelse t.desktopAccent(0.12);
+    pub fn desktopSelectedColor(theme: Theme) [4]f32 {
+        return theme.desktop_selected orelse theme.desktopAccent(0.12);
     }
 
-    pub fn desktopSelectionColor(t: Theme) [4]f32 {
-        return t.desktop_selection orelse t.desktopAccent(0.15);
+    pub fn desktopSelectionColor(theme: Theme) [4]f32 {
+        return theme.desktop_selection orelse theme.desktopAccent(0.15);
     }
 
-    pub fn desktopSelectionBorder(t: Theme) [4]f32 {
-        return t.desktop_selection_border orelse t.desktopAccent(1);
+    pub fn desktopSelectionBorder(theme: Theme) [4]f32 {
+        return theme.desktop_selection_border orelse theme.desktopAccent(1);
     }
 
-    fn desktopAccent(t: Theme, alpha: f32) [4]f32 {
-        const color = t.shell_accent orelse t.start_menu_selected_marker;
+    pub fn desktopDropBorder(theme: Theme) [4]f32 {
+        return theme.desktop_drop_border orelse theme.desktopAccent(0.8);
+    }
+
+    pub fn desktopGlowPalette(theme: Theme) Theme {
+        var palette = theme;
+        palette.border_glow = theme.desktopAccent(theme.border_glow[3]);
+        return palette;
+    }
+
+    fn desktopAccent(theme: Theme, alpha: f32) [4]f32 {
+        const color = theme.shell_accent orelse theme.start_menu_selected_marker;
         return .{ color[0], color[1], color[2], color[3] * alpha };
     }
 };
@@ -584,13 +636,13 @@ pub const Theme = struct {
 /// Neutral window greys with the start menu's marker as accent: the palette
 /// of the shell's own surfaces (start menu, lock screen, polkit dialog).
 pub fn shellPalette() Theme {
-    var t = global;
-    t.fg = t.window_fg;
-    t.dim = t.window_dim;
-    t.accent = t.shell_accent orelse t.start_menu_selected_marker;
-    t.on_accent = t.shell_on_accent orelse t.window_fg;
-    t.border_focus = t.shell_border_focus orelse t.accent;
-    return t;
+    var result = global;
+    result.fg = result.window_fg;
+    result.dim = result.window_dim;
+    result.accent = result.shell_accent orelse result.start_menu_selected_marker;
+    result.on_accent = result.shell_on_accent orelse result.window_fg;
+    result.border_focus = result.shell_border_focus orelse result.accent;
+    return result;
 }
 
 /// The colour and clock-style tokens the taskbar draws with. A taskbar theme (Appearance's
@@ -635,43 +687,43 @@ pub fn taskbar(comptime token: TaskbarToken) @FieldType(Theme, @tagName(token)) 
 
 /// Just `t`'s taskbar tokens over a default theme: the form `taskbar_override`
 /// holds, so nothing else of `t` (its strings in particular) is kept.
-pub fn taskbarTokens(t: Theme) Theme {
+pub fn taskbarTokens(theme: Theme) Theme {
     var out: Theme = .{};
-    inline for (@typeInfo(TaskbarToken).@"enum".field_names) |field_name| @field(out, field_name) = @field(t, field_name);
+    inline for (@typeInfo(TaskbarToken).@"enum".field_names) |field_name| @field(out, field_name) = @field(theme, field_name);
     return out;
 }
 
 /// Whether two themes' taskbar tokens look the same once written: colours
 /// compare as `writeTaskbarInto` stores them, so a saved and reloaded theme
 /// still equals the preset it came from.
-pub fn taskbarTokensEql(a: Theme, b: Theme) bool {
+pub fn taskbarTokensEql(first: Theme, second: Theme) bool {
     inline for (@typeInfo(TaskbarToken).@"enum".field_names) |field_name| {
-        if (!sameWritten(@field(a, field_name), @field(b, field_name))) return false;
+        if (!sameWritten(@field(first, field_name), @field(second, field_name))) return false;
     }
     return true;
 }
 
-fn sameWritten(a: anytype, b: @TypeOf(a)) bool {
-    if (comptime @TypeOf(a) == bool) return a == b;
-    if (comptime @TypeOf(a) == ?[4]f32) {
-        const left = a orelse return b == null;
-        const right = b orelse return false;
+fn sameWritten(first: anytype, second: @TypeOf(first)) bool {
+    if (comptime @TypeOf(first) == bool) return first == second;
+    if (comptime @TypeOf(first) == ?[4]f32) {
+        const left = first orelse return second == null;
+        const right = second orelse return false;
         return sameWritten(left, right);
     }
-    return std.meta.eql(quantize(a), quantize(b));
+    return std.meta.eql(quantize(first), quantize(second));
 }
 
-pub fn taskbarOverrideEql(a: ?Theme, b: ?Theme) bool {
-    const left = a orelse return b == null;
-    const right = b orelse return false;
+pub fn taskbarOverrideEql(first: ?Theme, second: ?Theme) bool {
+    const left = first orelse return second == null;
+    const right = second orelse return false;
     return taskbarTokensEql(left, right);
 }
 
 /// Applies `key` only when it is a taskbar token, so a section holding a whole
 /// theme file's keys still yields just the taskbar's. False for any other key.
-pub fn applyTaskbarKey(allocator: Allocator, t: *Theme, key: []const u8, value: []const u8) !bool {
+pub fn applyTaskbarKey(allocator: Allocator, theme: *Theme, key: []const u8, value: []const u8) !bool {
     if (std.meta.stringToEnum(TaskbarToken, key) == null) return false;
-    try applyKey(allocator, t, key, value);
+    try applyKey(allocator, theme, key, value);
     return true;
 }
 
@@ -688,13 +740,13 @@ fn presetRadius(comptime name: []const u8) bool {
     return !std.mem.eql(u8, name, "taskbar_radius");
 }
 
-pub fn applyRadiusPreset(t: *Theme, preset: RadiusPreset) void {
+pub fn applyRadiusPreset(theme: *Theme, preset: RadiusPreset) void {
     @setEvalBranchQuota(10000);
     const defaults: Theme = .{};
     inline for (@typeInfo(Theme).@"struct".field_names) |field_name| {
         if (comptime presetRadius(field_name)) {
             const base = @field(defaults, field_name);
-            @field(t, field_name) = switch (preset) {
+            @field(theme, field_name) = switch (preset) {
                 .sharp => @min(base, 4),
                 .default => base,
                 .round => base * 1.3,
@@ -705,7 +757,7 @@ pub fn applyRadiusPreset(t: *Theme, preset: RadiusPreset) void {
 
 /// Custom numeric radii need not match any preset: show no selected segment
 /// so choosing Default can restore every radius, even when `radius` is still 5.
-pub fn radiusPreset(t: Theme) ?RadiusPreset {
+pub fn radiusPreset(theme: Theme) ?RadiusPreset {
     @setEvalBranchQuota(10000);
     for ([_]RadiusPreset{ .sharp, .default, .round }) |preset| {
         var candidate: Theme = .{};
@@ -713,7 +765,7 @@ pub fn radiusPreset(t: Theme) ?RadiusPreset {
         var matches = true;
         inline for (@typeInfo(Theme).@"struct".field_names) |field_name| {
             if (comptime presetRadius(field_name)) {
-                if (@abs(@field(t, field_name) - @field(candidate, field_name)) > 0.001) matches = false;
+                if (@abs(@field(theme, field_name) - @field(candidate, field_name)) > 0.001) matches = false;
             }
         }
         if (matches) return preset;
@@ -740,18 +792,18 @@ fn luma(color: [4]f32) f32 {
 /// The tint is what shows at full opacity (a translucent titlebar mixes in
 /// the wallpaper behind it), so darkening it is the way to a chrome that is
 /// both opaque and dark. A custom colour lighter than stock reads 0.
-pub fn chromeDarkness(bg: [4]f32) f32 {
-    return std.math.clamp(1 - luma(bg) / luma(chrome_base), 0.0, 1.0);
+pub fn chromeDarkness(background: [4]f32) f32 {
+    return std.math.clamp(1 - luma(background) / luma(chrome_base), 0.0, 1.0);
 }
 
 /// `bg` at the brightness `darkness` leaves of the stock chrome colour, with
 /// its own hue and alpha. Near-black keeps no hue to scale, so that borrows
 /// the stock one.
-pub fn withChromeDarkness(bg: [4]f32, darkness: f32) [4]f32 {
+pub fn withChromeDarkness(background: [4]f32, darkness: f32) [4]f32 {
     const stock = chrome_base;
-    const hue = if (luma(bg) < 0.01) stock else bg;
+    const hue = if (luma(background) < 0.01) stock else background;
     const scale = (1 - std.math.clamp(darkness, 0.0, 1.0)) * luma(stock) / luma(hue);
-    return .{ @min(1, hue[0] * scale), @min(1, hue[1] * scale), @min(1, hue[2] * scale), bg[3] };
+    return .{ @min(1, hue[0] * scale), @min(1, hue[1] * scale), @min(1, hue[2] * scale), background[3] };
 }
 
 const theme_file = @import("theme_file.zig");

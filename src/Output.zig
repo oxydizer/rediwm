@@ -39,17 +39,23 @@ device_origin: [2]i32 = .{ 0, 0 },
 /// The corresponding origin in the logical layout, relative to the Head.
 layout_offset: [2]i32 = .{ 0, 0 },
 monitor_index: usize = 0,
+canvas_grid: @import("world/canvas_grid.zig") = .{},
 wallpaper: ?*sn.Buffer = null,
+wallpaper_fog: output_wallpaper.Fog = .{},
 taskbar: ?*Taskbar = null,
 dock: @import("Dock.zig") = .{},
+zone_headers: @import("zone_headers.zig") = .{},
 /// Where a scrolling strip's view is, while it moves.
 strip_indicator: @import("strip_indicator.zig") = .{},
 osd: @import("osd.zig") = .{},
 start_menu: ?*StartMenu = null,
 calendar: ?*@import("calendar.zig").Calendar = null,
+volume_popup: ?*@import("volume_popup.zig").Popup = null,
 battery_popup: ?*@import("battery_popup.zig").Popup = null,
 wifi_popup: ?*@import("network/popup.zig").Popup = null,
+transfers_popup: ?*@import("transfers/popup.zig").Popup = null,
 power_menu: ?*PowerMenu = null,
+laser_gone: bool = false,
 cached_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
 /// Set while mapped layer surfaces reserve part of the shell's work area.
 layer_work_area: ?wlr.Box = null,
@@ -107,8 +113,8 @@ pub fn isBuiltinPanel(name: []const u8) bool {
 
 /// Whether a display other than the built-in panel is on.
 pub fn otherDisplayOn(server: *Server) bool {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (!isBuiltinPanel(std.mem.span(output.wlr_output.name)) and output.isLogicallyEnabled()) return true;
     }
     return false;
@@ -124,8 +130,8 @@ pub fn lidHides(output: *const Output) bool {
 /// Re-applies the lid policy after the lid, the outputs or the setting change.
 pub fn applyLid(server: *Server) void {
     var changed = false;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (!isBuiltinPanel(std.mem.span(output.wlr_output.name))) continue;
         const lid_blank = server.power_policy.enabled() and server.input.lid.closed and server.power_policy.lidAction() != .ignore and !otherDisplayOn(server);
         const blank_changed = output.head.lid_blanked != lid_blank;
@@ -237,7 +243,7 @@ pub fn create(server: *Server, head: *Head, wlr_output: *wlr.Output, monitor: ?@
     applyLid(server);
     output.server.night_light.retargetOutput(head);
 
-    if (server.idle) |im| im.recheckInhibitors();
+    if (server.idle) |idle| idle.recheckInhibitors();
 
     if (server.ipc) |ipc| {
         events.onOutputAdded(ipc, output);
@@ -255,8 +261,8 @@ pub fn atLayout(server: *Server, lx: f64, ly: f64) ?*Output {
     if (server.output_layout.outputAt(lx, ly)) |wlr_output| {
         if (fromWlr(wlr_output)) |output| if (output.isLogicallyEnabled()) return output;
     }
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (!output.isLogicallyEnabled()) continue;
         const box = output.cached_box;
         const x: i32 = @intFromFloat(lx);
@@ -273,22 +279,54 @@ pub fn atLayout(server: *Server, lx: f64, ly: f64) ?*Output {
 /// the taskbar's popups open against it: neither is placed around the dock.
 pub fn dockAreaBox(output: *Output) wlr.Box {
     var box: wlr.Box = if (output.head.idle_blanked) output.cached_box else blk: {
-        var b: wlr.Box = undefined;
-        output.server.output_layout.getBox(output.wlr_output, &b);
-        break :blk b;
+        var bounds: wlr.Box = undefined;
+        output.server.output_layout.getBox(output.wlr_output, &bounds);
+        break :blk bounds;
     };
     if (output.taskbar) |bar| {
         // An auto-hiding bar floats over the strip: windows (and the dock) use the whole edge.
         if (!output.server.config.compositor.taskbar_auto_hide) {
-            if (output.server.config.compositor.taskbar_position == .top) box.y += bar.reserved;
-            box.height = @max(1, box.height - bar.reserved);
+            switch (output.server.config.compositor.taskbar_position) {
+                .left => box.x += bar.reserved,
+                .top => box.y += bar.reserved,
+                .right, .bottom => {},
+            }
+            if (output.server.config.compositor.taskbar_position.vertical()) {
+                box.width = @max(1, box.width - bar.reserved);
+            } else {
+                box.height = @max(1, box.height - bar.reserved);
+            }
         }
     }
     return box;
 }
 
+/// Side popups open past the bar's resting edge, including during auto-hide.
+pub fn taskbarPopupBounds(output: *Output) wlr.Box {
+    var bounds = output.dockAreaBox();
+    const bar = output.taskbar orelse return bounds;
+    if (!bar.position.vertical() or !output.server.config.compositor.taskbar_auto_hide) return bounds;
+    if (bar.position == .left) bounds.x += bar.reserved;
+    bounds.width = @max(1, bounds.width - bar.reserved);
+    return bounds;
+}
+
+/// Place a popup inward of a side taskbar, centered on its trigger.
+pub fn sideTaskbarPopup(output: *Output, trigger_y: i32, width: i32, height: i32, gap: i32) ?wlr.Box {
+    const position = output.server.config.compositor.taskbar_position;
+    if (!position.vertical()) return null;
+    const bounds = output.taskbarPopupBounds();
+    return .{
+        .x = if (position == .left) bounds.x + @min(gap, @max(0, bounds.width - width)) else @max(bounds.x, bounds.x + bounds.width - width - gap),
+        .y = std.math.clamp(trigger_y - @divTrunc(height, 2), bounds.y, @max(bounds.y, bounds.y + bounds.height - height)),
+        .width = width,
+        .height = height,
+    };
+}
+
 pub const shellUsableBox = output_layout.shellUsableBox;
 pub const usableBox = output_layout.usableBox;
+pub const hasFullscreenWindow = output_layout.hasFullscreenWindow;
 
 /// Place a taskbar popup on the inward side of the selected edge.
 pub fn taskbarPopupY(output: *Output, height: i32, gap: i32) i32 {
@@ -319,6 +357,8 @@ pub const closeBattery = output_panels.closeBattery;
 pub const toggleBattery = output_panels.toggleBattery;
 pub const closeWifi = output_panels.closeWifi;
 pub const toggleWifi = output_panels.toggleWifi;
+pub const closeTransfers = output_panels.closeTransfers;
+pub const toggleTransfers = output_panels.toggleTransfers;
 
 pub fn syncTaskbar(output: *Output) void {
     if (output.calendar) |calendar| calendar.refresh();
@@ -337,6 +377,9 @@ pub fn syncTaskbarPolicy(output: *Output) void {
         };
     } else if (output.taskbar) |bar| {
         output.taskbar = null;
+        if (output.server.taskbar_preview) |preview| if (preview.output == output) preview.destroy();
+        if (output.volume_popup) |popup| popup.close();
+        output.closeTransfers();
         output.closeCalendar();
         output.closeBattery();
         output.closeWifi();
@@ -401,7 +444,7 @@ pub fn destroy(output: *Output) void {
     // and destroying those surfaces' scene nodes while `dying`'s scene
     // output link still existed is exactly the hazard that exclusion avoids
     // (confirmed by output_destroy_hook.c's assertion during test-writing).
-    if (server.capture_mgr) |cm| cm.stopForOutput(output.wlr_output, @import("capture/manager.zig").failure_output_destroyed);
+    if (server.capture_mgr) |capture_mgr| capture_mgr.stopForOutput(output.wlr_output, @import("capture/manager.zig").failure_output_destroyed);
 
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |toplevel| {
@@ -420,21 +463,30 @@ pub fn destroy(output: *Output) void {
 
     server.input.detachOutput(output);
     if (output.server.switcher.output == output) output.server.switcher.cancel();
+    if (server.world.edge_pan.output == output) server.world.edge_pan.stop();
     server.world.mini_map.outputRemoved(output);
+    if (server.input.zone_divider == output) server.input.zone_divider = null;
+    output.canvas_grid.deinit();
+    output.zone_headers.deinit();
     output.strip_indicator.deinit();
     output.osd.deinit();
     output.lock_view.tree.node.destroy();
 
+    output_wallpaper.stopFog(output);
     if (output.wallpaper) |node| node.node.destroy();
     output.dock.deinit();
+    if (output.server.taskbar_preview) |preview| if (preview.output == output) preview.destroy();
     if (output.taskbar) |bar| {
-        // Closing Settings below can synchronously refresh all taskbars.
+        // Destruction and subsequent shell-window closes can synchronously
+        // refresh taskbars while this output is still in the server list.
         output.taskbar = null;
         bar.destroy();
     }
     output.closeCalendar();
+    if (output.volume_popup) |popup| popup.close();
     output.closeBattery();
     output.closeWifi();
+    output.closeTransfers();
     if (output.server.polkit_dialog) |dialog| {
         if (dialog.output == output.wlr_output) dialog.cancel();
     }
@@ -446,8 +498,9 @@ pub fn destroy(output: *Output) void {
         } else null;
         if (next) |other| cc.adoptOutput(other.wlr_output) else cc.close();
     };
-    if (output.start_menu) |sm| sm.destroy();
-    if (output.power_menu) |pm| pm.destroy();
+    if (output.start_menu) |start_menu| start_menu.destroy();
+    if (output.power_menu) |power_menu| power_menu.destroy();
+    @import("effects/laser_scene.zig").outputGone(output);
     output.link.remove();
     output.head_link.remove();
 
@@ -456,13 +509,14 @@ pub fn destroy(output: *Output) void {
     // fromWlr/atLayout cannot hand out a freed Output.
     output.wlr_output.data = null;
     if (server.desktop) |desktop| desktop.outputRemoved(output);
+    if (server.world.panorama.output == output) @import("world/panorama.zig").close(server);
     server.world.workspaces.forgetOutput(output);
     gpa.destroy(output);
     server.input.refreshOutputScales();
     syncLayout(server);
     // Unplugging the last external display brings back a closed laptop's panel.
     applyLid(server);
-    if (server.idle) |im| im.recheckInhibitors();
+    if (server.idle) |idle| idle.recheckInhibitors();
 }
 
 // Logical pixels to device pixels, never rounding down to nothing.
@@ -478,13 +532,13 @@ pub fn recomputeWorldBounds(server: *Server) void {
     var max_y: i32 = 0;
     var first = true;
 
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (!output.isLogicallyEnabled()) continue;
         const box = if (output.head.idle_blanked) output.cached_box else blk: {
-            var b: wlr.Box = undefined;
-            server.output_layout.getBox(output.wlr_output, &b);
-            break :blk b;
+            var bounds: wlr.Box = undefined;
+            server.output_layout.getBox(output.wlr_output, &bounds);
+            break :blk bounds;
         };
         if (box.width <= 0 or box.height <= 0) continue;
         if (first) {

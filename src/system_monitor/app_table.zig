@@ -5,7 +5,7 @@ const tr = @import("i18n").tr;
 const ui = @import("ui");
 const cairo = ui.cairo;
 const theme = ui.theme;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const app = @import("app.zig");
 const App = app.App;
 const Rect = cairo.Rect;
@@ -83,8 +83,8 @@ fn paintRows(self: *App, cr: *c.cairo_t) void {
         var cpu_buf: [32]u8 = undefined;
         var mem_buf: [32]u8 = undefined;
         const pid = std.fmt.bufPrint(&pid_buf, "{d}", .{row.identity.pid}) catch "—";
-        const cpu = if (row.cpu_percent) |v| std.fmt.bufPrint(&cpu_buf, "{d:.1}%", .{v}) catch "—" else "—";
-        const memory = if (row.resident_bytes) |v| app.bytesLabel(&mem_buf, v) else "—";
+        const cpu = if (row.cpu_percent) |cpu_percent| std.fmt.bufPrint(&cpu_buf, "{d:.1}%", .{cpu_percent}) catch "—" else "—";
+        const memory = if (row.resident_bytes) |resident_bytes| app.bytesLabel(&mem_buf, resident_bytes) else "—";
         var name_box = cell(self, 0, y);
         const icon_box: Rect = .{ .x = name_box.x, .y = y + 6, .w = 20, .h = 20 };
         if (cairo.Layer.begin(cr, icon_box)) |value| {
@@ -97,8 +97,8 @@ fn paintRows(self: *App, cr: *c.cairo_t) void {
         label(cr, row.name, name_box);
         label(cr, pid, cell(self, 1, y));
         label(cr, row.user, cell(self, 2, y));
-        usage(cr, cpu, cell(self, 3, y), if (row.cpu_percent) |v| v / 100 else null, "999.9%");
-        usage(cr, memory, cell(self, 4, y), if (row.resident_bytes) |v| @as(f64, @floatFromInt(v)) / @as(f64, @floatFromInt(memory_max)) else null, "999.9 MiB");
+        usage(cr, cpu, cell(self, 3, y), if (row.cpu_percent) |cpu_percent| cpu_percent / 100 else null, "999.9%");
+        usage(cr, memory, cell(self, 4, y), if (row.resident_bytes) |resident_bytes| @as(f64, @floatFromInt(resident_bytes)) / @as(f64, @floatFromInt(memory_max)) else null, "999.9 MiB");
         var state_box = cell(self, 5, y);
         cairo.setSource(cr, stateColor(row.state));
         c.cairo_arc(cr, state_box.x + 4, y + row_h / 2, 3.5, 0, 2 * std.math.pi);
@@ -108,7 +108,7 @@ fn paintRows(self: *App, cr: *c.cairo_t) void {
         label(cr, stateName(row.state), state_box);
     }
     if (count == 0) label(cr, if (snap.failed) tr("Process data unavailable") else tr("No matching processes"), .{ .x = list.x + pad, .y = list.y + 12, .w = content_w - 2 * pad, .h = row_h });
-    if (self.barGeometry()) |g| cairo.drawScrollbar(cr, scrollbar.look(g, self.bar, theme.global.scrollbar_width, theme.shellPalette()));
+    if (self.barGeometry()) |geo| cairo.drawScrollbar(cr, scrollbar.look(geo, self.bar, theme.global.scrollbar_width, theme.shellPalette()));
 }
 
 fn cell(self: *const App, column: usize, y: f32) Rect {
@@ -171,13 +171,7 @@ fn fill(cr: *c.cairo_t, box: Rect, color: [4]f32) void {
 }
 
 fn roundPath(cr: *c.cairo_t, box: Rect, radius: f32) void {
-    const r = @min(radius, @min(box.w, box.h) / 2);
-    c.cairo_new_sub_path(cr);
-    c.cairo_arc(cr, box.x + box.w - r, box.y + r, r, -std.math.pi / 2.0, 0);
-    c.cairo_arc(cr, box.x + box.w - r, box.y + box.h - r, r, 0, std.math.pi / 2.0);
-    c.cairo_arc(cr, box.x + r, box.y + box.h - r, r, std.math.pi / 2.0, std.math.pi);
-    c.cairo_arc(cr, box.x + r, box.y + r, r, std.math.pi, 3 * std.math.pi / 2.0);
-    c.cairo_close_path(cr);
+    cairo.roundedPath(cr, box.x, box.y, box.w, box.h, @min(radius, @min(box.w, box.h) / 2));
 }
 
 fn stateName(state: u8) []const u8 {

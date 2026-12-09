@@ -14,63 +14,63 @@ const text = @import("../text.zig");
 
 /// A softly lit rail with a luminous fill and a shallow metallic disc thumb.
 /// All light stays inside the widget so partial repaints erase it completely.
-pub fn paintShaded(widget: *const Widget, data: layout.SliderData, r: *Renderer) void {
-    const t = r.palette orelse theme.global;
+pub fn paintShaded(widget: *const Widget, data: layout.SliderData, renderer: *Renderer) void {
+    const palette = renderer.palette orelse theme.global;
     const w = widget.computed_width;
     const h = widget.computed_height;
     if (w <= 2 or h <= 2) return;
-    r.clean = false;
-    const s = r.scale;
-    var left = widget.computed_x * s;
-    var top = widget.computed_y * s;
-    var right = (widget.computed_x + w) * s;
-    var bottom = (widget.computed_y + h) * s;
-    if (r.effectiveClip()) |clip| {
-        left = @max(left, clip.x * s);
-        top = @max(top, clip.y * s);
-        right = @min(right, (clip.x + clip.w) * s);
-        bottom = @min(bottom, (clip.y + clip.h) * s);
+    renderer.clean = false;
+    const scale = renderer.scale;
+    var left = widget.computed_x * scale;
+    var top = widget.computed_y * scale;
+    var right = (widget.computed_x + w) * scale;
+    var bottom = (widget.computed_y + h) * scale;
+    if (renderer.effectiveClip()) |clip| {
+        left = @max(left, clip.x * scale);
+        top = @max(top, clip.y * scale);
+        right = @min(right, (clip.x + clip.w) * scale);
+        bottom = @min(bottom, (clip.y + clip.h) * scale);
     }
     const x0: i32 = @intFromFloat(@floor(@max(0, left)));
     const y0: i32 = @intFromFloat(@floor(@max(0, top)));
-    const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.width)), right)));
-    const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.height)), bottom)));
+    const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.width)), right)));
+    const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.height)), bottom)));
     if (x0 >= x1 or y0 >= y1) return;
     const settings = data.style == .settings;
-    const track_h = @min(h - 2, @max(0.5, (if (settings) t.slider_settings_track_height else t.slider_track_height) * (1 + t.slider_track_grow * data.feel.wide)));
-    const diameter = @min(@min(w, h) - 2, @max(1, @min(t.slider_thumb_size, if (settings) t.slider_settings_thumb_height else t.slider_thumb_size)));
+    const track_h = @min(h - 2, @max(0.5, (if (settings) palette.slider_settings_track_height else palette.slider_track_height) * (1 + palette.slider_track_grow * data.feel.wide)));
+    const diameter = @min(@min(w, h) - 2, @max(1, @min(palette.slider_thumb_size, if (settings) palette.slider_settings_thumb_height else palette.slider_thumb_size)));
     const radius = diameter / 2;
     const fraction = if (data.max > data.min) std.math.clamp((data.value - data.min) / (data.max - data.min), 0, 1) else 0;
     const cx = std.math.clamp(fraction * w, radius + 1, w - radius - 1);
     const cy = h / 2;
-    const highlight = t.slider_highlight orelse t.control_thumb;
+    const highlight = palette.slider_highlight orelse palette.control_thumb;
     const intensity = std.math.clamp(data.feel.accent, 0, 1);
     const fill_radius = @min(cx, track_h) / 2;
     // Include the shadow's 0.4 px offset, its 0.8 px falloff and device AA.
-    const disc_extent = radius + @max(0.4 + 0.8, 0.5 / s);
+    const disc_extent = radius + @max(0.4 + 0.8, 0.5 / scale);
     // With relief on for the thumb, its shadows replace the hand-made contact shadow.
-    const track_relief = t.slider_track_relief;
-    const thumb_relief = t.slider_thumb_relief;
-    const cast_weight: f32 = if (r.reliefActive(thumb_relief)) 0 else 1;
+    const track_relief = palette.slider_track_relief;
+    const thumb_relief = palette.slider_thumb_relief;
+    const cast_weight: f32 = if (renderer.reliefActive(thumb_relief)) 0 else 1;
     var py = y0;
     while (py < y1) : (py += 1) {
-        const y = (@as(f32, @floatFromInt(py)) + 0.5) / s - widget.computed_y;
+        const y = (@as(f32, @floatFromInt(py)) + 0.5) / scale - widget.computed_y;
         const dy = y - cy;
         const rail_y = std.math.clamp((dy + track_h / 2) / track_h, 0, 1);
-        const rail_color = shade(t.slider_track, -0.10 + 0.14 * rail_y);
+        const rail_color = shade(palette.slider_track, -0.10 + 0.14 * rail_y);
         const streak = falloff((dy + track_h * 0.16) / (track_h * 0.38));
         const knob_shade = -0.06 * std.math.clamp(dy / radius, 0, 1);
         const rail_middle = sdf.sdRoundedBox(w / 2, y, 0, cy - track_h / 2, w, track_h, track_h / 2);
         const fill_middle = sdf.sdRoundedBox(cx / 2, y, 0, cy - track_h / 2, cx, track_h, track_h / 2);
         // Beyond the rail's halo only the small disc can contribute pixels.
-        const rail_visible = @abs(dy) <= track_h / 2 + @max(3, 0.5 / s);
+        const rail_visible = @abs(dy) <= track_h / 2 + @max(3, 0.5 / scale);
         if (!rail_visible and @abs(dy) > disc_extent) continue;
-        const row_x0 = if (rail_visible) x0 else @max(x0, @as(i32, @intFromFloat(@floor((widget.computed_x + cx - disc_extent) * s))));
-        const row_x1 = if (rail_visible) x1 else @min(x1, @as(i32, @intFromFloat(@ceil((widget.computed_x + cx + disc_extent) * s))));
+        const row_x0 = if (rail_visible) x0 else @max(x0, @as(i32, @intFromFloat(@floor((widget.computed_x + cx - disc_extent) * scale))));
+        const row_x1 = if (rail_visible) x1 else @min(x1, @as(i32, @intFromFloat(@ceil((widget.computed_x + cx + disc_extent) * scale))));
         var px = row_x0;
         while (px < row_x1) : (px += 1) {
-            const x = (@as(f32, @floatFromInt(px)) + 0.5) / s - widget.computed_x;
-            const pixel = &r.pixels[@intCast(py * r.width + px)];
+            const x = (@as(f32, @floatFromInt(px)) + 0.5) / scale - widget.computed_x;
+            const pixel = &renderer.pixels[@intCast(py * renderer.width + px)];
             const dx = x - cx;
             const rail = if (x >= track_h / 2 and x <= w - track_h / 2) rail_middle else sdf.sdRoundedBox(x, y, 0, cy - track_h / 2, w, track_h, track_h / 2);
             const fill = if (x >= fill_radius and x <= cx - fill_radius) fill_middle else sdf.sdRoundedBox(x, y, 0, cy - track_h / 2, cx, track_h, track_h / 2);
@@ -78,25 +78,25 @@ pub fn paintShaded(widget: *const Widget, data: layout.SliderData, r: *Renderer)
             const tip = falloff(dx / (radius * 3));
             const edge_fade = std.math.clamp(@min(@min(x, w - x), @min(y, h - y)), 0, 1);
             const halo = std.math.clamp(1 - @max(0, fill) / 3, 0, 1);
-            if (fraction > 0) blend(pixel, t.accent, halo * halo * (0.12 + 0.16 * tip + 0.10 * intensity) * edge_fade);
-            blend(pixel, rail_color, sdf.coverage(rail * s));
+            if (fraction > 0) blend(pixel, palette.accent, halo * halo * (0.12 + 0.16 * tip + 0.10 * intensity) * edge_fade);
+            blend(pixel, rail_color, sdf.coverage(rail * scale));
             if (fraction > 0) {
-                const gold = mix(t.accent, highlight, 0.30 + 0.24 * streak + 0.28 * tip);
-                blend(pixel, gold, sdf.coverage(fill * s));
+                const gold = mix(palette.accent, highlight, 0.30 + 0.24 * streak + 0.28 * tip);
+                blend(pixel, gold, sdf.coverage(fill * scale));
             }
             // The shadow and metallic reflections are local to the knob.
             if (@abs(dx) > disc_extent or @abs(dy) > disc_extent) continue;
             const shadow = @sqrt(dx * dx + (dy - 0.4) * (dy - 0.4)) - radius;
             blend(pixel, .{ 0, 0, 0, 0.12 * cast_weight }, std.math.clamp(1 - shadow / 0.8, 0, 1) * edge_fade);
             const distance = @sqrt(dx * dx + dy * dy) - radius;
-            const coverage = sdf.coverage(distance * s);
+            const coverage = sdf.coverage(distance * scale);
             if (coverage <= 0) continue;
             const nx = dx / radius;
             const ny = dy / radius;
             // Opposing brushed-metal reflections sit across a flat face.
             // Keep the centre continuous and the bevel confined to a fine rim.
             const reflection = 0.5 + nx * ny / @max(0.08, nx * nx + ny * ny);
-            var knob = mix(t.accent, highlight, 0.16 + 0.64 * reflection);
+            var knob = mix(palette.accent, highlight, 0.16 + 0.64 * reflection);
             knob = shade(knob, knob_shade);
             const rim = 1 - std.math.clamp(-distance / 0.75, 0, 1);
             knob = mix(knob, highlight, rim * 0.85);
@@ -107,7 +107,7 @@ pub fn paintShaded(widget: *const Widget, data: layout.SliderData, r: *Renderer)
     // inside the slider's box, so partial repaints still erase them.
     const rail_box: ReliefBox = .{ .x = widget.computed_x, .y = widget.computed_y + cy - track_h / 2, .w = w, .h = track_h, .radius = track_h / 2 };
     const disc_box: ReliefBox = .{ .x = widget.computed_x + cx - radius, .y = widget.computed_y + cy - radius, .w = 2 * radius, .h = 2 * radius, .radius = radius };
-    r.paintShapeRelief(track_relief, rail_box, .{
+    renderer.paintShapeRelief(track_relief, rail_box, .{
         .within = .{
             .x = widget.computed_x,
             .y = widget.computed_y,
@@ -116,17 +116,17 @@ pub fn paintShaded(widget: *const Widget, data: layout.SliderData, r: *Renderer)
         },
         .outside = disc_box,
     });
-    r.paintShapeRelief(thumb_relief, disc_box, .{ .within = .{ .x = widget.computed_x, .y = widget.computed_y, .w = w, .h = h } });
+    renderer.paintShapeRelief(thumb_relief, disc_box, .{ .within = .{ .x = widget.computed_x, .y = widget.computed_y, .w = w, .h = h } });
 }
 
 fn falloff(value: f32) f32 {
-    const v = @max(0, 1 - value * value);
-    return v * v;
+    const remaining = @max(0, 1 - value * value);
+    return remaining * remaining;
 }
 
-fn mix(a: [4]f32, b: [4]f32, amount: f32) [4]f32 {
+fn mix(from: [4]f32, to: [4]f32, amount: f32) [4]f32 {
     var result: [4]f32 = undefined;
-    for (&result, a, b) |*out, start, end| out.* = start + (end - start) * amount;
+    for (&result, from, to) |*out, start, end| out.* = start + (end - start) * amount;
     return result;
 }
 
@@ -145,6 +145,17 @@ fn snap(value: f32, min: f32, max: f32, step: f32) f32 {
     if (step <= 0) return clamped;
     const steps = @round((clamped - min) / step);
     return std.math.clamp(min + steps * step, min, max);
+}
+
+/// Commit the same snapped, constrained value for keyboard and numeric entry.
+pub fn setValue(widget: *Widget, value: f32) void {
+    const data = &widget.kind.slider;
+    if (data.disabled or !std.math.isFinite(value)) return;
+    const next = snap(value, data.min, data.max, data.step);
+    if (next == data.value) return;
+    data.value = next;
+    widget.markDirty();
+    data.on_change(data.owner, data.id, next);
 }
 
 pub fn beginDrag(widget: *Widget, pointer_x: f32) void {
@@ -319,19 +330,11 @@ pub fn stepFeedback(widget: *Widget, now_ms: i64) Step {
 }
 
 pub fn setFromPointer(widget: *Widget, pointer_x: f32) void {
-    switch (widget.kind) {
-        .slider => |*data| {
-            const w = widget.computed_width;
-            const t = if (w > 0) std.math.clamp((pointer_x - widget.computed_x) / w, 0, 1) else 0;
-            const raw = data.min + t * (data.max - data.min);
-            const value = snap(raw, data.min, data.max, data.step);
-            if (value == data.value) return;
-            data.value = value;
-            widget.markDirty();
-            data.on_change(data.owner, data.id, value);
-        },
-        else => {},
-    }
+    if (widget.kind != .slider) return;
+    const data = widget.kind.slider;
+    const w = widget.computed_width;
+    const fraction = if (w > 0) std.math.clamp((pointer_x - widget.computed_x) / w, 0, 1) else 0;
+    setValue(widget, data.min + fraction * (data.max - data.min));
 }
 
 test "setFromPointer maps position across the widget's own width" {

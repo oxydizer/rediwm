@@ -34,21 +34,21 @@ pub fn hide(self: *Self) void {
 }
 
 fn create(self: *Self, input: *Input, source: *Toplevel) void {
-    var storage: [@import("window_tabs.zig").max_tabs]@import("chrome_tabs.zig").Tab = undefined;
+    var storage: [@import("ui").tab_strip.max_tabs]@import("chrome_tabs.zig").Tab = undefined;
     const strip = source.tabStrip(&storage);
-    const title = for (strip.tabs) |t| {
-        if (t.id == source.tab_drag.id) break t.title;
+    const title = for (strip.tabs) |tab| {
+        if (tab.id == source.tab_drag.id) break tab.title;
     } else "";
     const scale = if (source.render_scale > 0) source.render_scale else 1;
     const buffer = PanelBuffer.create(width, height, scale) catch return;
     defer buffer.base.drop();
     const pal = ui.theme.shellPalette();
-    var r = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, scale);
-    r.palette = pal;
-    var bg = pal.window_bg;
-    bg[3] = 0.95;
-    r.fillRect(0, 0, width, height, .{ .color = bg, .radius = 10, .border_width = 1.5, .border_color = pal.accent });
-    r.drawText(14, 0, width - 28, height, .{
+    var renderer = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, scale);
+    renderer.palette = pal;
+    var fill = pal.window_bg;
+    fill[3] = 0.95;
+    renderer.fillRect(0, 0, width, height, .{ .color = fill, .radius = 10, .border_width = 1.5, .border_color = pal.accent });
+    renderer.drawText(14, 0, width - 28, height, .{
         .content = title,
         .font_size = ui.theme.global.taskbar_title_size,
         .color = pal.window_fg,

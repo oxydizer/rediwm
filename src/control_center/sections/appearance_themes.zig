@@ -16,8 +16,8 @@ const Section = @import("appearance.zig").Section;
 /// re-parses it through the normal load path — the same "log and fall back
 /// rather than crash" handling a malformed hand-edit would hit — then
 /// refreshes every taskbar (chip accent) and this panel.
-pub fn applyThemeChange(s: *Section) void {
-    applyThemeChangeImpl(s, false);
+pub fn applyThemeChange(self: *Section) void {
+    applyThemeChangeImpl(self, false);
 }
 
 /// Shared by every Appearance control. `taskbar_geometry` selects
@@ -27,8 +27,8 @@ pub fn applyThemeChange(s: *Section) void {
 /// items, so forcing a full taskbar raster on every one of those would waste
 /// a repaint pass on each slider tick; see `PxHandler`'s doc comment
 /// for which fields need the full path.
-pub fn applyThemeChangeImpl(s: *Section, taskbar_geometry: bool) void {
-    saveThemeChange(s.cc.server, taskbar_geometry);
+pub fn applyThemeChangeImpl(self: *Section, taskbar_geometry: bool) void {
+    saveThemeChange(self.cc.server, taskbar_geometry);
 }
 
 pub fn saveThemeChange(server: *Server, taskbar_geometry: bool) void {
@@ -49,9 +49,9 @@ pub fn saveThemeChange(server: *Server, taskbar_geometry: bool) void {
 }
 
 pub fn onChooseStartLogo(owner: ?*anyopaque, _: usize) void {
-    const s = section(owner);
-    const server = s.cc.server;
-    s.start_logo_error = null;
+    const self = section(owner);
+    const server = self.cc.server;
+    self.start_logo_error = null;
     folder_picker.startWithOptions(server, .{
         .title = i18n.tr("Choose Start button logo"),
         .accept_label = i18n.tr("Use logo"),
@@ -59,9 +59,9 @@ pub fn onChooseStartLogo(owner: ?*anyopaque, _: usize) void {
         .filters = &.{.{ .name = i18n.tr("PNG and SVG images"), .rules = &.{ .{ .kind = 0, .value = "*.png" }, .{ .kind = 0, .value = "*.svg" } } }},
     }, server, &onStartLogoChosen) catch |err| {
         std.log.warn("could not open the logo chooser: {}", .{err});
-        s.start_logo_error = i18n.tr("Could not open the file chooser.");
+        self.start_logo_error = i18n.tr("Could not open the file chooser.");
     };
-    s.cc.refresh();
+    self.cc.refresh();
 }
 
 pub fn onStartLogoChosen(owner: ?*anyopaque, path: ?[]const u8) void {
@@ -83,35 +83,35 @@ pub fn onStartLogoChosen(owner: ?*anyopaque, path: ?[]const u8) void {
 
 /// Hands the menu's size back to the output: 0 is "automatic".
 pub fn onAutoMenuSize(owner: ?*anyopaque, _: usize) void {
-    const s = section(owner);
+    const self = section(owner);
     theme.global.start_menu_width = 0;
     theme.global.start_menu_max_height = 0;
-    applyThemeChange(s);
+    applyThemeChange(self);
 }
 
 pub fn onResetStartLogo(owner: ?*anyopaque, _: usize) void {
-    const s = section(owner);
-    s.start_logo_error = null;
+    const self = section(owner);
+    self.start_logo_error = null;
     theme.global.start_button_icon = "";
-    applyThemeChange(s);
+    applyThemeChange(self);
 }
 
 pub fn refreshTheme(server: *@import("../../Server.zig"), taskbar_geometry: bool) void {
     @import("../../config_runtime/app_colors.zig").sync(server);
     server.saveLoginTheme();
     if (server.desktop) |desktop| desktop.themeChanged();
-    @import("ui").text.setPreferredFamilies(theme.global.font, theme.global.mono_font);
+    @import("ui").text.setFontPreferences(theme.global.font, theme.global.mono_font, theme.global.font_rendering);
     if (taskbar_geometry) server.refreshTaskbarsGeometry() else server.refreshTaskbars();
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         toplevel.refreshTheme();
         if (toplevel.isMaximized()) {
             if (toplevel.resolveTargetOutput()) |out| toplevel.setMaximizedOn(out);
         }
     }
-    if (server.input.open_start_menu) |sm| {
-        sm.buildTree();
-        sm.relayout();
+    if (server.input.open_start_menu) |menu| {
+        menu.buildTree();
+        menu.relayout();
     }
     if (server.input.open_control_center) |cc| cc.refresh();
 }
@@ -146,17 +146,17 @@ pub fn themeFileChosen(owner: ?*anyopaque, path: ?[]const u8) void {
     @import("../../config_runtime/theme_job.zig").start(server, &.{ "install", picked }, null, null) catch |err| themeFailure(server, err);
 }
 pub fn onReplaceTheme(owner: ?*anyopaque, _: usize) void {
-    const s = section(owner);
-    const path = s.theme_pending_path orelse return;
-    @import("../../config_runtime/theme_job.zig").start(s.cc.server, &.{ "install", path, "--replace" }, null, null) catch |err| themeFailure(s.cc.server, err);
+    const self = section(owner);
+    const path = self.theme_pending_path orelse return;
+    @import("../../config_runtime/theme_job.zig").start(self.cc.server, &.{ "install", path, "--replace" }, null, null) catch |err| themeFailure(self.cc.server, err);
 }
 pub fn onRemoveTheme(owner: ?*anyopaque, _: usize) void {
-    const s = section(owner);
-    const server = s.cc.server;
+    const self = section(owner);
+    const server = self.cc.server;
     const id = main.gpa.dupe(u8, server.config.theme_base) catch return;
     defer main.gpa.free(id);
     var permitted = false;
-    for (s.presets) |p| if (std.mem.eql(u8, p.id, id) and p.user_installed) {
+    for (self.presets) |preset| if (std.mem.eql(u8, preset.id, id) and preset.user_installed) {
         permitted = true;
     };
     if (!permitted) return;
@@ -182,17 +182,17 @@ pub fn exportFileChosen(owner: ?*anyopaque, path: ?[]const u8) void {
     @import("../../config_runtime/theme_job.zig").start(server, &.{ "share", id, server.config.path, server.wallpaper_source orelse "", theme.global.start_button_icon, picked }, null, null) catch |err| themeFailure(server, err);
 }
 pub fn onIconThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
-    const s = section(owner);
-    const labels = s.icon_theme_names;
+    const self = section(owner);
+    const labels = self.icon_theme_names;
     if (index >= labels.len) return;
-    setting_save.saveCompositor(main.gpa, s.cc.server.io, s.cc.server.config.path, "icon_theme", labels[index]) catch return;
-    @import("../../config_runtime/watcher.zig").reloadConfig(s.cc.server);
+    setting_save.saveCompositor(main.gpa, self.cc.server.io, self.cc.server.config.path, "icon_theme", labels[index]) catch return;
+    @import("../../config_runtime/watcher.zig").reloadConfig(self.cc.server);
 }
 
 pub fn onThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
-    const s = section(owner);
-    if (index >= s.presets.len) return;
-    @import("../../config_runtime/theme_pack.zig").apply(s.cc.server, s.presets[index].id) catch |err| {
+    const self = section(owner);
+    if (index >= self.presets.len) return;
+    @import("../../config_runtime/theme_pack.zig").apply(self.cc.server, self.presets[index].id) catch |err| {
         std.log.warn("apply theme pack: {s}", .{@errorName(err)});
     };
 }
@@ -201,13 +201,13 @@ pub fn onThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
 /// to the main theme). Only the bar changes: `theme.global` keeps whatever the
 /// theme row above chose, and so does the saved `[theme]` section.
 pub fn onTaskbarThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
-    const s = section(owner);
-    const server = s.cc.server;
+    const self = section(owner);
+    const server = self.cc.server;
     if (index == 0) {
         theme.taskbar_override = null;
     } else {
-        if (index > s.presets.len) return;
-        const preset = s.presets[index - 1];
+        if (index > self.presets.len) return;
+        const preset = self.presets[index - 1];
         // Only the colour tokens are kept, so nothing outlives this arena.
         var scratch: std.heap.ArenaAllocator = .init(main.gpa);
         defer scratch.deinit();

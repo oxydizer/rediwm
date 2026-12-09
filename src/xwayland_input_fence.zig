@@ -24,15 +24,15 @@ const marker = [5]u32{ 0x52656469, 0x574d5846, 0, 0, 0 };
 
 pub fn start(self: *Self, owner: *Xwayland) void {
     self.reset(owner);
-    const xw = owner.wlr_xwayland;
-    const client = (xw.server orelse return).client orelse return;
-    const conn = xw.getXwmConnection() orelse return;
+    const xwayland = owner.wlr_xwayland;
+    const client = (xwayland.server orelse return).client orelse return;
+    const conn = xwayland.getXwmConnection() orelse return;
     const screen = xcb.rootsIterator(xcb.getSetup(conn)).data;
     if (screen == null) return;
     self.root = screen.*.root;
     client.addDestroyListener(&self.client_destroy);
-    xw.data = owner;
-    xw.user_event_handler = handleEvent;
+    xwayland.data = owner;
+    xwayland.user_event_handler = handleEvent;
     // Put a marker behind each setup request. Its arrival means the preceding
     // reply is already in XCB, so the compositor never waits for the X server.
     self.phase = .extension;
@@ -95,8 +95,8 @@ fn flush(_: c_int, mask: wl.EventMask, owner: *Xwayland) c_int {
     return 0;
 }
 
-fn handleEvent(xw: *wlr.Xwayland, event: *xcb.Event) callconv(.c) bool {
-    const owner: *Xwayland = @ptrCast(@alignCast(xw.data orelse return false));
+fn handleEvent(xwayland: *wlr.Xwayland, event: *xcb.Event) callconv(.c) bool {
+    const owner: *Xwayland = @ptrCast(@alignCast(xwayland.data orelse return false));
     const self = &owner.input_fence;
     if (event.response_type == 0 and self.phase == .selection and event.full_sequence == self.select_sequence) {
         self.reset(owner);

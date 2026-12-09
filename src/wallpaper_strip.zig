@@ -36,7 +36,7 @@ pub const Strip = struct {
         const paths = try allocator.alloc([]u8, entries.len);
         var owned: usize = 0;
         errdefer {
-            for (paths[0..owned]) |p| allocator.free(p);
+            for (paths[0..owned]) |path| allocator.free(path);
             allocator.free(paths);
         }
         for (entries) |entry| {
@@ -56,10 +56,10 @@ pub const Strip = struct {
     /// Joins the worker: a decode in progress finishes first.
     pub fn deinit(self: *Strip) void {
         self.running.store(false, .seq_cst);
-        if (self.thread) |t| t.join();
+        if (self.thread) |thread| thread.join();
         for (self.thumbs) |maybe| if (maybe) |pixels| self.allocator.free(pixels);
         self.allocator.free(self.thumbs);
-        for (self.paths) |p| self.allocator.free(p);
+        for (self.paths) |path| self.allocator.free(path);
         self.allocator.free(self.paths);
         if (self.eventfd >= 0) _ = c.close(self.eventfd);
         self.allocator.destroy(self);

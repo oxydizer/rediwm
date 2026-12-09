@@ -10,6 +10,18 @@ const parseAnimMs = msg_cli.parseAnimMs;
 const FlagParser = msg_cli.FlagParser;
 const lookupTopCommand = msg_usage.lookupTopCommand;
 
+/// The `next`, `prev` or index that follows a layout command, consuming both.
+fn layoutArgument(cli: FlagParser) !protocol.LayoutTarget {
+    cli.idx.* += 1;
+    if (cli.idx.* >= cli.args.len) return error.InvalidArguments;
+    const value = std.mem.span(cli.args[cli.idx.*]);
+    const target = protocol.LayoutTarget.named(value) orelse protocol.LayoutTarget{
+        .index = std.fmt.parseInt(u32, value, 10) catch return error.InvalidArguments,
+    };
+    cli.idx.* += 1;
+    return target;
+}
+
 /// Parses the subcommand named by `arg` and its arguments into
 /// `cli.opts.command`, advancing `cli.idx`.
 pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
@@ -31,9 +43,9 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
                 var stdin_buf = std.ArrayList(u8).empty;
                 var in_chunk: [4096]u8 = undefined;
                 while (true) {
-                    const nr = std.posix.system.read(std.posix.STDIN_FILENO, &in_chunk, in_chunk.len);
-                    if (nr <= 0) break;
-                    try stdin_buf.appendSlice(allocator, in_chunk[0..@intCast(nr)]);
+                    const got = std.posix.system.read(std.posix.STDIN_FILENO, &in_chunk, in_chunk.len);
+                    if (got <= 0) break;
+                    try stdin_buf.appendSlice(allocator, in_chunk[0..@intCast(got)]);
                 }
                 opts.command = .{ .raw = stdin_buf.items };
             }
@@ -103,24 +115,12 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
             opts.command = .keyboard_layouts;
             arg_idx.* += 1;
         },
-        .switch_layout => {
-            arg_idx.* += 1;
-            if (arg_idx.* >= raw_args.len) return error.InvalidArguments;
-            const value = std.mem.span(raw_args[arg_idx.*]);
-            opts.command = .{ .switch_layout = if (std.ascii.eqlIgnoreCase(value, "next")) .next else if (std.ascii.eqlIgnoreCase(value, "prev")) .prev else .{ .index = std.fmt.parseInt(u32, value, 10) catch return error.InvalidArguments } };
-            arg_idx.* += 1;
-        },
+        .switch_layout => opts.command = .{ .switch_layout = try layoutArgument(cli) },
         .get_input_sources => {
             opts.command = .input_sources;
             arg_idx.* += 1;
         },
-        .switch_input_source => {
-            arg_idx.* += 1;
-            if (arg_idx.* >= raw_args.len) return error.InvalidArguments;
-            const value = std.mem.span(raw_args[arg_idx.*]);
-            opts.command = .{ .switch_input_source = if (std.ascii.eqlIgnoreCase(value, "next")) .next else if (std.ascii.eqlIgnoreCase(value, "prev")) .prev else .{ .index = std.fmt.parseInt(u32, value, 10) catch return error.InvalidArguments } };
-            arg_idx.* += 1;
-        },
+        .switch_input_source => opts.command = .{ .switch_input_source = try layoutArgument(cli) },
         .get_text_input => {
             opts.command = .text_input;
             arg_idx.* += 1;
@@ -454,7 +454,7 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
                 },
                 .move_window_to => {
                     const cmd = cli.command(.move_window_to, .{ .id, .x, .y, .output }, .{});
-                    const move = if (cmd) |c| c.move_window_to else null;
+                    const move = if (cmd) |command| command.move_window_to else null;
                     if (move == null or ((move.?.x == null or move.?.y == null) and move.?.output == null))
                         usageError("move-window-to requires --id <id> plus --x/--y or --output <output>");
                     opts.command = cmd;
@@ -465,11 +465,11 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
                     }
                     var argv_list = std.ArrayList([]const u8).empty;
                     while (arg_idx.* < raw_args.len) : (arg_idx.* += 1) {
-                        const a = std.mem.span(raw_args[arg_idx.*]);
-                        if (std.mem.eql(u8, a, "--json") and argv_list.items.len == 0) {
+                        const argument = std.mem.span(raw_args[arg_idx.*]);
+                        if (std.mem.eql(u8, argument, "--json") and argv_list.items.len == 0) {
                             opts.json = true;
                         } else {
-                            try argv_list.append(allocator, a);
+                            try argv_list.append(allocator, argument);
                         }
                     }
                     if (argv_list.items.len == 0) {

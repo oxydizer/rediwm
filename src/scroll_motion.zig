@@ -70,14 +70,14 @@ fn stripOf(server: *Server, id: u8) *scroll.Strip {
 
 /// Whether workspace `id`'s view is moved by hand or settling.
 pub fn active(server: *Server, id: u8) bool {
-    if (id == 0 or id > workspaces.count) return false;
+    if (id == 0 or id > workspaces.slot_count) return false;
     return current(server, id).active();
 }
 
 /// Whether a gesture or edge scrolling holds the view, or focus follows a
 /// release: a reveal would fight it.
 pub fn holdsView(server: *Server, id: u8) bool {
-    if (id == 0 or id > workspaces.count) return false;
+    if (id == 0 or id > workspaces.slot_count) return false;
     const motion = current(server, id);
     return motion.source != .none or motion.focusing or motion.edge != 0;
 }
@@ -85,7 +85,7 @@ pub fn holdsView(server: *Server, id: u8) bool {
 /// The view a released gesture is still settling on, when nothing else
 /// holds the view.
 pub fn settlingTo(server: *Server, id: u8) ?f64 {
-    if (id == 0 or id > workspaces.count) return null;
+    if (id == 0 or id > workspaces.slot_count) return null;
     const motion = current(server, id);
     if (motion.source != .none or motion.edge != 0 or !motion.snap.active()) return null;
     return motion.target;
@@ -103,7 +103,7 @@ pub fn stopSnap(server: *Server, id: u8) void {
 /// The scrolling workspace shown at layout point (x, y).
 pub fn workspaceAt(server: *Server, x: f64, y: f64) ?u8 {
     const output = Output.atLayout(server, x, y) orelse return null;
-    const id = output.workspace_id;
+    const id = @import("hybrid_zones.zig").at(output, x, y) orelse @import("world/panorama.zig").workspaceAt(server, x, y) orelse output.workspace_id;
     if (id == 0 or !scroll_tiling.scrolling(server, id)) return null;
     return id;
 }
@@ -111,7 +111,8 @@ pub fn workspaceAt(server: *Server, x: f64, y: f64) ?u8 {
 /// The part of a pointer motion (dx, dy) that runs along workspace `id`'s
 /// strip, as a view change: content follows the fingers.
 pub fn along(server: *Server, id: u8, dx: f64, dy: f64) f64 {
-    return -(if (stripOf(server, id).direction == .horizontal) dx else dy);
+    const scale = if (@import("hybrid_zones.zig").settings(&server.world.workspaces, id)) |zone| @as(f64, @floatFromInt(zone.zoom)) / 100 else 1;
+    return -(if (stripOf(server, id).direction == .horizontal) dx else dy) / scale;
 }
 
 pub fn begin(server: *Server, id: u8, source: Source) void {
@@ -201,7 +202,7 @@ fn focusShown(server: *Server, id: u8, snap: scroll.Snap) void {
 /// when the pointer nears either end of its display along the strip, faster
 /// the nearer it is; every other strip stops.
 pub fn dragEdge(server: *Server, x: f64, y: f64) void {
-    const target = workspaceAt(server, x, y);
+    const target = workspaceAt(server, server.input.cursor.x, server.input.cursor.y);
     for (&server.world.workspaces.tiler.motions, 1..) |*motion, index| {
         const id: u8 = @intCast(index);
         if (target != id) {
@@ -212,7 +213,9 @@ pub fn dragEdge(server: *Server, x: f64, y: f64) void {
         const horizontal = strip.direction == .horizontal;
         const box = strip.viewport;
         const length: f64 = @floatFromInt(if (horizontal) box.width else box.height);
-        const at = if (horizontal) x - @as(f64, @floatFromInt(box.x)) else y - @as(f64, @floatFromInt(box.y));
+        const out = server.world.workspaces.slots[id - 1].output orelse continue;
+        const point = if (@import("hybrid_zones.zig").view(out, id)) |zone_view| zone_view.source(x, y) else @import("camera.zig").Vec{ .x = x, .y = y };
+        const at = if (horizontal) point.x - @as(f64, @floatFromInt(box.x)) else point.y - @as(f64, @floatFromInt(box.y));
         const zone = std.math.clamp(length / 12, 32, 120);
         const depth: f64 = if (at < zone) -(zone - at) / zone else if (at > length - zone) (at - (length - zone)) / zone else 0;
         const speed = edge_speed * std.math.clamp(depth, -1, 1) * @abs(std.math.clamp(depth, -1, 1));
@@ -255,9 +258,9 @@ pub fn tick(server: *Server, now_ms: i64) bool {
         if (motion.source != .none and !live(server, id, motion.source)) end(server, id, true);
         const strip = stripOf(server, id);
         if (motion.edge != 0) {
-            const dt = std.math.clamp(@as(f64, @floatFromInt(now_ms - motion.edge_ms)) / 1000, 0, 0.05);
+            const elapsed = std.math.clamp(@as(f64, @floatFromInt(now_ms - motion.edge_ms)) / 1000, 0, 0.05);
             motion.edge_ms = now_ms;
-            const next = std.math.clamp(strip.view + motion.edge * dt, 0, strip.maxView());
+            const next = std.math.clamp(strip.view + motion.edge * elapsed, 0, strip.maxView());
             if (next != strip.view) {
                 strip.view = next;
                 motion.pending = true;

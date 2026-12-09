@@ -5,6 +5,7 @@ const Server = @import("../Server.zig");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
 const audio_mod = @import("../audio/pipewire.zig");
+const launch_policy = @import("../session/launch_policy.zig");
 const Output = @import("../Output.zig");
 const power_profiles_mod = @import("../power_profiles.zig");
 const notifications_mod = @import("../notifications/mod.zig");
@@ -16,7 +17,7 @@ pub fn terminate(server: *Server) void {
     if (server.shutting_down) return;
     server.shutting_down = true;
     log.info("terminating compositor session", .{});
-    if (server.layout_autosave) |as| as.saveNow();
+    if (server.layout_autosave) |autosave| autosave.saveNow();
     // Unwind the event callback before tearing down clients. deinit destroys
     // the owned Xwayland server first; disconnecting its Wayland client here
     // would trigger wlroots' crash recovery and start it again during logout.
@@ -53,16 +54,18 @@ pub fn deactivateSession(server: *Server) void {
     server.input.setDefaultCursor();
     @import("ui").input.reset();
 
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |out| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |out| {
         out.closeStartMenu();
         out.closePowerMenu();
+        if (out.volume_popup) |popup| popup.close();
         out.closeBattery();
         out.closeWifi();
+        out.closeTransfers();
     }
     if (server.input.open_control_center) |cc| cc.pointer_down = false;
 
-    if (server.layout_autosave) |as| as.saveNow();
+    if (server.layout_autosave) |autosave| autosave.saveNow();
 }
 
 pub fn reactivateSession(server: *Server) void {
@@ -72,10 +75,10 @@ pub fn reactivateSession(server: *Server) void {
     Output.syncLayout(server);
     server.input.refreshOutputScales();
 
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
-        if (server.scene_outputs.get(output.wlr_output)) |so| {
-            so.damageWhole();
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
+        if (server.scene_outputs.get(output.wlr_output)) |scene_output| {
+            scene_output.damageWhole();
         }
         output.wlr_output.scheduleFrame();
     }
@@ -104,9 +107,9 @@ pub fn handleSecurityContextDestroy(listener: *wl.Listener(void)) void {
 
 pub fn handleSecurityContextCommit(listener: *wl.Listener(*wlr.SecurityContextManagerV1.event.Commit), event: *wlr.SecurityContextManagerV1.event.Commit) void {
     _ = listener;
-    const engine = if (event.state.sandbox_engine) |s| std.mem.span(s) else "<unspecified>";
-    const app_id = if (event.state.app_id) |s| std.mem.span(s) else "<unspecified>";
-    const instance_id = if (event.state.instance_id) |s| std.mem.span(s) else "<unspecified>";
+    const engine = if (event.state.sandbox_engine) |sandbox_engine| std.mem.span(sandbox_engine) else "<unspecified>";
+    const app_id = if (event.state.app_id) |app_id_value| std.mem.span(app_id_value) else "<unspecified>";
+    const instance_id = if (event.state.instance_id) |instance_id_value| std.mem.span(instance_id_value) else "<unspecified>";
     log.info("security-context: commit engine='{s}' app_id='{s}' instance_id='{s}'", .{ engine, app_id, instance_id });
 }
 
@@ -128,6 +131,9 @@ pub fn startDesktopService(server: *Server, step: usize) bool {
                 log.warn("init: could not create notifications manager: {}", .{err});
                 break :blk null;
             };
+            if (server.renderer_fallback) {
+                if (server.notifications) |manager| _ = manager.postNotification("RediWM", 0, "video-display", @import("i18n").tr("Vulkan didn't start"), @import("i18n").tr("OpenGL ES 2.0 is in use."), &.{}, 1, false, true, 6000, "", null) catch {};
+            }
             // Outputs already took their initial battery snapshots before the
             // notification service started. Warn immediately when logging in low.
             var outputs = server.outputs.iterator(.forward);
@@ -148,7 +154,8 @@ pub fn startDesktopService(server: *Server, step: usize) bool {
             };
         },
         4 => {
-            server.audio = audio_mod.AudioManager.createAsync(@import("../main.zig").gpa) catch |err| blk: {
+            const bass_filter = launch_policy.wantsBassFilter(server.environ.getPosix("REDIWM_BASS_FILTER"), server.session != null);
+            server.audio = audio_mod.AudioManager.createAsync(@import("../main.zig").gpa, bass_filter) catch |err| blk: {
                 log.warn("init: PipeWire/PulseAudio not available, audio control disabled: {}", .{err});
                 break :blk null;
             };
@@ -166,6 +173,12 @@ pub fn startDesktopService(server: *Server, step: usize) bool {
         },
         5 => if (server.input_sources) |sources| sources.startServices(),
         6 => {
+            server.transfers = @import("../transfers/client.zig").Client.create(server) catch |err| blk: {
+                log.info("init: no Transfers panel: {}", .{err});
+                break :blk null;
+            };
+        },
+        7 => {
             if (@import("builtin").os.tag != .linux) return false;
             server.keyboard_backlight_watch = @import("../keyboard_backlight.zig").create(server, @import("../main.zig").gpa) catch null;
         },

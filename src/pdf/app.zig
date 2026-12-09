@@ -35,12 +35,12 @@ pub const Rect = struct {
     }
 };
 
-pub fn shellRect(r: Rect) shell_ui.Rect {
+pub fn shellRect(rect: Rect) shell_ui.Rect {
     return .{
-        .x = @floatCast(r.x),
-        .y = @floatCast(r.y),
-        .w = @floatCast(r.w),
-        .h = @floatCast(r.h),
+        .x = @floatCast(rect.x),
+        .y = @floatCast(rect.y),
+        .w = @floatCast(rect.w),
+        .h = @floatCast(rect.h),
     };
 }
 
@@ -111,8 +111,8 @@ pub const TileSpan = struct {
     }
 };
 
-pub fn tileClip(tk: cache.TileKey) layout.Rect {
-    return .{ .x = @floatFromInt(tk.x), .y = @floatFromInt(tk.y), .w = @floatFromInt(tk.w), .h = @floatFromInt(tk.h) };
+pub fn tileClip(tile_key: cache.TileKey) layout.Rect {
+    return .{ .x = @floatFromInt(tile_key.x), .y = @floatFromInt(tile_key.y), .w = @floatFromInt(tile_key.w), .h = @floatFromInt(tile_key.h) };
 }
 
 pub const Dialog = enum { none, information, password };
@@ -130,9 +130,9 @@ pub const PageContent = struct {
     links: []document.Link = &[_]document.Link{},
 
     pub fn deinit(self: *PageContent) void {
-        if (self.text) |t| a.free(t);
+        if (self.text) |text| a.free(text);
         a.free(self.text_rects);
-        for (self.links) |l| l.deinit(a);
+        for (self.links) |link| link.deinit(a);
         if (self.links.len > 0) a.free(self.links);
         self.* = undefined;
     }
@@ -189,9 +189,7 @@ pub const App = struct {
     drag_start_scroll_y: f64 = 0,
     drag_start_x: f64 = 0,
     drag_start_scroll_x: f64 = 0,
-    hbar_drag: scrollbar.Drag = .{},
-    hbar_appearance: scrollbar.Appearance = .{},
-    hbar_observed: f64 = 0,
+    scrollbars: std.EnumArray(scrollbar.Axis, app_scroll.BarState) = .initFill(.{}),
     px: f64 = 0,
     py: f64 = 0,
     hover: ?Action = null,
@@ -265,11 +263,11 @@ pub const App = struct {
         self.page_cache.deinit();
         self.thumb_cache.deinit();
 
-        if (self.doc_layout) |l| l.deinit();
-        if (self.sidebar_layout) |s| s.deinit();
-        if (self.path) |p| a.free(p);
-        if (self.selected_text) |t| a.free(t);
-        if (self.clipboard_text) |t| a.free(t);
+        if (self.doc_layout) |pages| pages.deinit();
+        if (self.sidebar_layout) |sidebar_layout| sidebar_layout.deinit();
+        if (self.path) |path| a.free(path);
+        if (self.selected_text) |owned| a.free(owned);
+        if (self.clipboard_text) |owned| a.free(owned);
 
         self.clearOutline();
         self.clearPageContents();
@@ -304,8 +302,8 @@ pub const App = struct {
     pub const updateEffectiveZoom = app_layout.updateEffectiveZoom;
 
     pub fn updateTitle(self: *App) void {
-        if (self.path) |p| {
-            const raw = std.fs.path.basename(p);
+        if (self.path) |path| {
+            const raw = std.fs.path.basename(path);
             const base = if (std.unicode.utf8ValidateSlice(raw)) raw else "Document.pdf";
             _ = i18n.fmtZ(&self.title, tr("{name} — PDF Viewer ({page}/{pages})"), .{ .name = base, .page = self.current_page + 1, .pages = self.n_pages }) catch {
                 _ = i18n.fmtZ(&self.title, tr("PDF Viewer"), .{}) catch unreachable;
@@ -337,15 +335,20 @@ pub const App = struct {
     // app_layout.zig
     pub const toolbarRect = app_layout.toolbarRect;
     pub const sidebarRect = app_layout.sidebarRect;
+    pub const canvasArea = app_layout.canvasArea;
     pub const canvasRect = app_layout.canvasRect;
     pub const contentWidth = app_layout.contentWidth;
     pub const maxScrollX = app_layout.maxScrollX;
+    pub const maxScrollY = app_layout.maxScrollY;
     pub const pageX = app_layout.pageX;
 
     pub const page_margin: f64 = 20.0;
 
     // app_scroll.zig
-    pub const hbar = app_scroll.hbar;
+    pub const scrollbarGeometry = app_scroll.scrollbarGeometry;
+    pub const scrollbarOffset = app_scroll.scrollbarOffset;
+    pub const seekScrollbar = app_scroll.seekScrollbar;
+    pub const setVerticalScroll = app_scroll.setVerticalScroll;
     pub const stepBar = app_scroll.stepBar;
     pub const barTimeout = app_scroll.barTimeout;
     pub const handleHorizontalScroll = app_scroll.handleHorizontalScroll;

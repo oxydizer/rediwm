@@ -73,9 +73,10 @@ def run():
                 configure('mini_map_hide_ms = 500\n')
                 navigate(0, 0)
                 x, y = map_box()
-                # At 100% zoom, the middle third is the current viewport.
-                map_scale = min(220/(3*w), 140/(3*h))
-                cx, cy = x+1.5*w*map_scale, y+1.5*h*map_scale
+                # The whole canvas fits at 60%. Its centre maps to the viewport centre at home.
+                canvas_w, canvas_h = w/.6, h/.6
+                map_scale = min(220/canvas_w, 140/canvas_h)
+                cx, cy = x+canvas_w*map_scale/2, y+canvas_h*map_scale/2
                 ipc.move_cursor(round(cx), round(cy))
                 time.sleep(.8)
                 assert present(cx, cy), 'hover did not hold map open'
@@ -95,20 +96,20 @@ def run():
                 # Clicking an empty cell recenters; moving no longer affects camera after release.
                 navigate(0, 0)
                 x, y = map_box()
-                target_x = round(x+.5*w*map_scale)
-                ipc.click_at(target_x, round(y+1.5*h*map_scale))
-                expected_x = max(-w, (target_x-x)/map_scale - 1.5*w)
+                target_x = round(x+.1*canvas_w*map_scale)
+                ipc.click_at(target_x, round(cy))
+                expected_x = max(-(canvas_w-w)/2, (target_x-x)/map_scale - canvas_w/2)
                 assert abs(cam()['x'] - expected_x) <= 1, cam()
                 stopped = cam()
                 ipc.move_cursor(20, 20)
                 assert cam()['x'] == stopped['x'], 'stale map grab'
                 # Zoom changes viewport size, not the world units represented by a map pixel.
                 ipc.action('set_zoom', {'percent':70})
-                navigate(0,0)
+                navigate(round(-w*(1/.7-1)/2), round(-h*(1/.7-1)/2))
                 x,y=map_box()
                 before=cam()
-                vx=round(x+(before['x']+w+w/.7/2)*map_scale)
-                vy=round(y+(before['y']+h+h/.7/2)*map_scale)
+                vx=round(x+(before['x']+(canvas_w-w)/2+w/.7/2)*map_scale)
+                vy=round(y+(before['y']+(canvas_h-h)/2+h/.7/2)*map_scale)
                 ipc.move_cursor(vx,vy)
                 ipc.pointer_button(272,True)
                 assert cam()['x']==before['x'], 'zoomed drag press jumped'
@@ -117,6 +118,8 @@ def run():
                 ipc.pointer_button(272,False)
                 ipc.move_cursor(20,20)
                 ipc.action('set_zoom', {'percent':100})
+                # The zoom OSD temporarily owns the bottom-centre map's space.
+                time.sleep(1.5)
                 # Settings and hot reload preserve all positions and cancel active grabs.
                 for position in ('bottom_left', 'bottom_center', 'bottom_right'):
                     configure(f'mini_map_position = "{position}"\nmini_map_hide_ms = 500\n')

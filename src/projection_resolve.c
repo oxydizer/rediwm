@@ -109,6 +109,7 @@ struct walk {
   double x, y;
   bool enabled, inert;
   uint64_t home_output;
+  struct wlr_box viewport;
   float surface_opacity;
   struct rediwm_xform t;
   const struct rediwm_clip *clip;
@@ -120,6 +121,12 @@ struct walk {
 static void apply_tree(struct rediwm_projection *p, struct tree_props *props, struct walk *w,
                        struct rediwm_clip *here, struct rediwm_shadow *cast) {
   if (!props) return;
+  // Each hybrid zone has a camera in the output layout. Source nodes keep
+  // their client and layout coordinates, including during pointer grabs.
+  if (props->viewport.width) {
+    w->viewport = props->viewport;
+    w->t = props->view;
+  }
   // Window zoom composes with the camera, around the frame origin.
   if (props->has_zoom) w->t = rediwm_xform_scale_about(w->t, props->zoom, w->x, w->y);
   if (props->has_scale) w->t = rediwm_xform_scale_about(w->t, props->scale, w->x, w->y);
@@ -175,6 +182,8 @@ static void resolve_leaf(struct rediwm_projection *p, struct group *g, struct re
   struct rediwm_item *item = &l->item;
   item->enabled = enabled;
   item->home_output = w->home_output;
+  item->pane = g->pane;
+  item->viewport = w->viewport;
   item->scale = w->t.scale;
   item->content = (struct rediwm_content){0};
   // Only write what changes: rewriting a NULL over a NULL on every leaf of every
@@ -323,6 +332,9 @@ void projection_resolve(struct rediwm_projection *p, double z, double cx, double
           detach(&l->paint);
         }
       }
+      const struct tree_props *props = node->props;
+      g->pane = props ? props->pane : 0;
+      g->home_output = props ? props->home_output : 0;
       struct walk w = base;
       // The fixed subtree is laid out as is; everything else follows the camera.
       if (world && fixed && node == &fixed->node) w.t = identity;

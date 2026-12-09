@@ -1,6 +1,16 @@
 const std = @import("std");
+pub const RenderingBackend = enum { auto, vulkan, gles2 };
 pub const PanModifier = enum { super, super_alt };
-pub const TaskbarPosition = enum { top, bottom };
+pub const TaskbarPosition = enum {
+    top,
+    bottom,
+    left,
+    right,
+
+    pub fn vertical(self: TaskbarPosition) bool {
+        return self == .left or self == .right;
+    }
+};
 pub const TaskbarAlignment = enum { left, center, right };
 pub const DockPosition = enum {
     top,
@@ -26,10 +36,10 @@ pub const AccelCurve = struct {
     max_speed: f32,
     lut: [lut_size]f32,
 
-    pub fn init(p1: [2]f32, p2: [2]f32, max_speed: f32) AccelCurve {
+    pub fn init(first_point: [2]f32, second_point: [2]f32, max_speed: f32) AccelCurve {
         var curve: AccelCurve = .{
-            .p1 = p1,
-            .p2 = p2,
+            .p1 = first_point,
+            .p2 = second_point,
             .max_speed = if (max_speed > 0 and std.math.isFinite(max_speed)) max_speed else 10.0,
             .lut = undefined,
         };
@@ -37,18 +47,18 @@ pub const AccelCurve = struct {
         return curve;
     }
 
-    pub fn sampleX(p1_x: f32, p2_x: f32, t: f32) f32 {
-        const one_minus_t = 1.0 - t;
-        return 3.0 * one_minus_t * one_minus_t * t * p1_x +
-            3.0 * one_minus_t * t * t * p2_x +
-            t * t * t;
+    pub fn sampleX(p1_x: f32, p2_x: f32, amount: f32) f32 {
+        const one_minus_t = 1.0 - amount;
+        return 3.0 * one_minus_t * one_minus_t * amount * p1_x +
+            3.0 * one_minus_t * amount * amount * p2_x +
+            amount * amount * amount;
     }
 
-    pub fn sampleY(p1_y: f32, p2_y: f32, t: f32) f32 {
-        const one_minus_t = 1.0 - t;
-        return 3.0 * one_minus_t * one_minus_t * t * p1_y +
-            3.0 * one_minus_t * t * t * p2_y +
-            t * t * t;
+    pub fn sampleY(p1_y: f32, p2_y: f32, amount: f32) f32 {
+        const one_minus_t = 1.0 - amount;
+        return 3.0 * one_minus_t * one_minus_t * amount * p1_y +
+            3.0 * one_minus_t * amount * amount * p2_y +
+            amount * amount * amount;
     }
 
     pub fn solveT(p1_x: f32, p2_x: f32, target_x: f32) f32 {
@@ -72,8 +82,8 @@ pub const AccelCurve = struct {
     pub fn computeLut(self: *AccelCurve) void {
         for (0..lut_size) |i| {
             const target_x = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(lut_size - 1));
-            const t = solveT(self.p1[0], self.p2[0], target_x);
-            const y = sampleY(self.p1[1], self.p2[1], t);
+            const parameter = solveT(self.p1[0], self.p2[0], target_x);
+            const y = sampleY(self.p1[1], self.p2[1], parameter);
             self.lut[i] = @max(0.0, y);
         }
     }
@@ -95,11 +105,27 @@ pub const AccelCurve = struct {
     }
 };
 
+pub const CanvasEdgeScrollSpeed = enum { slow, normal, fast };
 pub const FocusZoom = enum { keep, boost, camera };
 /// When focus scrolls a strip (niri's names): never centre the column, centre
 /// one wider than the screen, or always centre it.
 pub const ScrollCenter = enum { never, on_overflow, always };
-pub const SwitcherStyle = enum { linear, circular };
+pub const SwitcherStyle = enum { linear, circular, cover_flow };
+
+/// Taskbar window preview size (`effects/laser.zig` `presetSpec`).
+pub const PreviewSize = enum { compact, balanced, detailed, quarter_max };
+
+/// How a projected surface appears (`effects/laser_motion.zig`): grown out of
+/// its trigger, or revealed from the trigger's side by a scan line.
+pub const ProjectionOpening = enum { grow, scan_in };
+/// When the beam moves at rest: never, one pass after opening, a pass now
+/// and then, or passes back to back.
+pub const ProjectionMotion = enum { off, open_close, periodic, always };
+/// What a pass is: a scan line across the surface, a dot tracing its outline, or both.
+pub const ProjectionMotionStyle = enum { scan, trace, both };
+/// A popup's background material (`effects/popup_material.zig`): drifting
+/// smoke, frosted glass over the blurred backdrop, or clear air.
+pub const PopupMaterial = enum { smoke, frosted, clear };
 
 pub const MiniMapPosition = enum { bottom_right, bottom_center, bottom_left };
 

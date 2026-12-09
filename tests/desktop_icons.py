@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The compositor-drawn desktop: inotify, input, transfers and persistence on an isolated headless output."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import tomllib
 from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +19,7 @@ def difference(expected, actual):
     # after camera changes, including on an unmodified compositor.
     return diff.point(lambda value: 0 if value <= 1 else value) if os.getenv('REDIWM_TEST_RENDERER') == 'gles2' else diff
 
-def run():
+def run(new_file_only=False):
     with tempfile.TemporaryDirectory(prefix='rediwm-icons-') as directory:
         tmp = Path(directory)
         desktop = tmp / 'Desktop'
@@ -25,18 +27,25 @@ def run():
                    WLR_BACKENDS='headless', REDIWM_FILES_DEVICES='0', WLR_HEADLESS_OUTPUTS='1', WLR_RENDERER=os.getenv('REDIWM_TEST_RENDERER', 'gles2'),
                    REDIWM_SCALE='1', REDIWM_DESKTOP_BUILTINS="0", REDIWM_DESKTOP_DIR=str(desktop))
         config_path = tmp/'rediwm-config.toml'
-        config_path.write_text('[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\n')
+        config_path.write_text('[ipc]\nautomation = true\n\n[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\n')
         env['REDIWM_CONFIG'] = str(config_path)
         helpers=tmp/'bin';helpers.mkdir()
         files_marker=tmp/'opened-folder'
         real_files=tmp/'launch-real-files'
         files_helper=helpers/'rediwm-files'
-        files_helper.write_text('#!/bin/sh\nprintf "%s" "$1" > "'+str(files_marker)+'"\n'
+        files_helper.write_text('#!/bin/sh\n'
+            'if [ "$1" = "--service" ]; then exec "'+str(ROOT/'zig-out/bin/rediwm-files')+'" "$@"; fi\n'
+            'printf "%s" "$1" > "'+str(files_marker)+'"\n'
             'if [ -e "'+str(real_files)+'" ]; then exec "'+str(ROOT/'zig-out/bin/rediwm-files')+'" "$@"; fi\n')
         files_helper.chmod(0o755)
         # Keep Trash deterministic on /tmp mounts where gio rejects trashing.
         trash_failure = tmp/'fail-trash'
         trash_dir = tmp/'data/Trash/files'
+        # Native Empty Trash requires both owned directories on the same mount.
+        trash_dir.parent.mkdir(mode=0o700, parents=True)
+        trash_dir.mkdir(mode=0o700)
+        trash_info = trash_dir.parent/'info'
+        trash_info.mkdir(mode=0o700)
         gio_helper = helpers/'gio'
         gio_helper.write_text('#!/usr/bin/python3\n'
             'import pathlib, shutil, sys\n'
@@ -104,17 +113,53 @@ def run():
             background=capture('background')
             bottom_exclusion=action('outputs')['Outputs'][0]['bottom_exclusion']
             display=next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
+            def check_new_file(baseline):
+                layout = tmp/'config/rediwm-desktop/layout.toml'
+                click(600,300,273)
+                key(108)  # New File, using keyboard navigation in the menu.
+                key(28)
+                before_create = set(desktop.iterdir())
+                ghost = capture('new-file-ghost')
+                assert difference(baseline, ghost).crop((611,244,667,300)).getbbox(), 'new-file ghost absent from the menu cell'
+                action('type_text', {'text':'Menu Keyboard.txt'})
+                assert set(desktop.iterdir()) == before_create, 'new file was created before confirmation'
+                key(28)
+                created = desktop/'Menu Keyboard.txt'
+                wait_for(created.is_file, 'typing did not replace the default name')
+                assert created.stat().st_size == 0
+                position = f'path = {json.dumps(str(created))}\ncell_col = 6\ncell_row = 2'
+                wait_for(lambda: layout.exists() and position in layout.read_text(), 'new file did not keep its preview cell')
+                created.unlink()
+
+                click(600,300,273);click(750,345)
+                action('type_text', {'text':'Escape Cancel.txt'})
+                key(1)
+                assert set(desktop.iterdir()) == before_create, 'Escape created a file'
+                click(600,300,273);click(750,345)
+                action('type_text', {'text':'Click Cancel.txt'})
+                click(737,327)
+                assert set(desktop.iterdir()) == before_create, 'X created a file'
+                click(600,300,273);click(750,345)
+                click(709,327)
+                default_file = desktop/'New file'
+                wait_for(default_file.is_file, 'checkmark did not create the default file')
+                default_file.unlink()
+
             # Pixel comparisons isolate icons from transient navigation overlays.
             # The desktop starts and stops with its config section, like any reload.
             fixed_icons = True
             def set_desktop(enabled):
-                config_path.write_text('[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ndesktop_icons_fixed = %s\n[desktop]\nenabled = %s\n' % (str(fixed_icons).lower(), str(enabled).lower()))
+                config_path.write_text('[ipc]\nautomation = true\n\n[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ndesktop_icons_fixed = %s\n[desktop]\nenabled = %s\n' % (str(fixed_icons).lower(), str(enabled).lower()))
                 action('reload_config')
             set_desktop(True)
             wait_for(desktop.exists,'desktop directory not created')
             time.sleep(.5)
             empty=capture('empty')
             assert difference(background,empty).getbbox() is None, 'empty desktop is not transparent'
+            if new_file_only:
+                check_new_file(empty)
+                print('Desktop New File integration passed')
+                return
             # Controlled launcher does not open or modify anything outside the temporary fixture.
             launcher=desktop/'Launch.desktop'
             marker=tmp/'launched'
@@ -199,14 +244,7 @@ def run():
             hovered=capture('menu-hover')
             assert difference(menu,hovered).crop((600,300,800,540)).getbbox(), 'menu hover did not highlight a row'
             key(1)
-            click(600,300,273)
-            key(108)  # New File, using keyboard navigation in the menu.
-            key(28)
-            action('key',{'keycode':29,'pressed':True});key(30);action('key',{'keycode':29,'pressed':False})
-            action('type_text', {'text':'Menu Keyboard.txt'})
-            key(28)
-            wait_for(lambda: (desktop/'Menu Keyboard.txt').is_file(), 'context-menu keyboard action failed')
-            (desktop/'Menu Keyboard.txt').unlink()
+            check_new_file(restored)
             time.sleep(.4)
             key(1)
             # Reacquiring focus after Escape must allow keyboard activation.
@@ -301,8 +339,26 @@ def run():
             unselected=capture('unselected-files')
             move(1140,20);button(True);move(1255,246);time.sleep(.1);button(False)
             selected_files=capture('rubber-band')
-            for y in (30,142):
-                assert difference(unselected,selected_files).crop((1160,y,1180,y+10)).getbbox(), 'rubber band missed an icon'
+            # Sample the selection background, not the space left of the cell.
+            regions = {
+                'Alpha.txt': (1190,30,1205,40),
+                'Bravo.txt': (1190,142,1205,152),
+                'Folder': (1190,254,1205,264),
+            }
+            delta = difference(unselected,selected_files)
+            for name, region in regions.items():
+                assert delta.crop(region).getbbox(), f'rubber band missed {name}'
+            click(1000,400)
+            move(1140,20);button(True);move(1255,210);time.sleep(.1);button(False)
+            partial=capture('rubber-band-partial')
+            delta=difference(unselected,partial)
+            for name in ('Alpha.txt', 'Bravo.txt'):
+                assert delta.crop(regions[name]).getbbox(), f'rubber band missed {name}'
+            assert delta.crop(regions['Folder']).getbbox() is None, 'rubber band selected an excluded folder'
+            click(1000,400)
+            delta=difference(unselected,capture('rubber-band-cleared'))
+            for name, region in regions.items():
+                assert delta.crop(region).getbbox() is None, f'{name} remained highlighted'
             key(1)
             click(1200,60)
             before_rename=capture('before-rename')
@@ -347,36 +403,39 @@ def run():
             click(1200,280);time.sleep(.05);click(1200,280)
             wait_for(files_marker.exists,'folder did not open rediwm-files')
             assert files_marker.read_text()==str(desktop/'Folder')
-            # Create first, then select the entire name in the inline editor.
+            # Creation is deferred until the inline editor is confirmed.
+            before = set(desktop.iterdir())
             click(600,300,273);click(640,315)
-            wait_for(lambda: (desktop/'New Folder').is_dir(), 'New Folder was not created before renaming')
-            time.sleep(.3) # Let the worker snapshot reach the inline editor.
+            time.sleep(.3)
+            assert set(desktop.iterdir()) == before, 'folder created before confirmation'
             action('type_text',{'text':'Created Folder'});key(28)
             wait_for(lambda: (desktop/'Created Folder').is_dir(),'New Folder name was not selected or editor lost focus')
-            assert not (desktop/'New Folder').exists()
-            # Cancelling keeps the folder; collisions create a separate folder.
-            click(600,300,273);click(640,315)
-            wait_for(lambda: (desktop/'New Folder').is_dir(), 'second New Folder was not created')
+            assert set(desktop.iterdir()) == before | {desktop/'Created Folder'}
+            # Cancelling must leave the filesystem unchanged.
+            before = set(desktop.iterdir())
+            click(300,300,273);click(340,315)
             time.sleep(.3);key(1)
-            assert (desktop/'New Folder').is_dir(), 'Escape removed the created folder'
-            (desktop/'New Folder (2)').write_text('existing file')
-            click(600,300,273);click(640,315)
-            wait_for(lambda: (desktop/'New Folder (3)').is_dir(), 'New Folder did not skip existing names')
             time.sleep(.3)
+            assert set(desktop.iterdir()) == before, 'Escape left an unwanted folder'
+            # An existing default name must not be overwritten.
+            (desktop/'New folder').write_text('existing file')
+            before = set(desktop.iterdir())
+            click(300,450,273);click(340,448)
+            time.sleep(.3)
+            assert set(desktop.iterdir()) == before, 'folder created before confirmation'
             action('type_text',{'text':'Another Folder'});key(28)
-            wait_for(lambda: (desktop/'Another Folder').is_dir(), 'numbered folder name was not selected')
-            assert (desktop/'New Folder').is_dir()
-            assert (desktop/'New Folder (2)').read_text() == 'existing file'
-            assert not (desktop/'New Folder (3)').exists()
+            wait_for(lambda: (desktop/'Another Folder').is_dir(), 'custom folder creation failed')
+            assert (desktop/'New folder').read_text() == 'existing file'
+            assert set(desktop.iterdir()) == before | {desktop/'Another Folder'}
             # Add Application uses the shared Open With card: selecting a row
             # needs confirmation, and Cancel must not create a shortcut.
-            click(600,300,273);click(640,375)
+            click(800,150,273);click(840,235)
             action('type_text',{'text':'RediWM Test Fixture'})
             time.sleep(.8)
             assert not (desktop/'rediwm-test.desktop').exists()
             key(15);key(28) # Tab from the list to Cancel.
             assert not (desktop/'rediwm-test.desktop').exists(), 'Cancel added a launcher'
-            click(600,300,273);click(640,375)
+            click(800,150,273);click(840,235)
             action('type_text',{'text':'No such installed application'})
             key(28)
             assert not list(desktop.glob('*.desktop')), 'empty search added an application'
@@ -413,10 +472,49 @@ def run():
             action('move_window_to',{'id':window['id'],'x':200,'y':150})
             time.sleep(.3)
             move(240,240);button(True);time.sleep(.15);move(1000,400);time.sleep(.15);button(False)
-            wait_for(lambda: (desktop/original.name).is_symlink(),'file drop did not create a symlink')
-            assert (desktop/original.name).resolve()==original
-            wait_for(lambda: 'transfer-finished' in (tmp/'sender.log').read_text(),'offer was not finished')
-            (desktop/original.name).unlink()
+            destination = desktop/original.name
+            sender_log = tmp/'sender.log'
+
+            # External sources copy by default.
+            wait_for(lambda: destination.is_file(), 'external file drop did not copy the source')
+            assert not destination.is_symlink()
+            assert destination.read_text() == 'transfer fixture'
+            assert original.read_text() == 'transfer fixture'
+            wait_for(
+                lambda: sender_log.read_text().count('transfer-finished') >= 1,
+                'external copy offer was not finished',
+            )
+            destination.unlink()
+            time.sleep(.3)
+
+            # Ctrl+drag copies a fresh source file.
+            original.write_text('copy fixture')
+            move(240,240)
+            action('key', {'keycode':29,'pressed':True})
+            try:
+                button(True)
+                time.sleep(.15)
+                move(1000,400)
+                time.sleep(.15)
+                button(False)
+            finally:
+                action('key', {'keycode':29,'pressed':False})
+            wait_for(
+                lambda: destination.is_file(),
+                'Ctrl+drop did not copy the source',
+            )
+            wait_for(
+                lambda: sender_log.read_text().count('transfer-finished') >= 2,
+                'copy offer was not finished',
+            )
+            assert not destination.is_symlink()
+            assert destination.read_text() == 'copy fixture'
+            assert original.read_text() == 'copy fixture'
+            destination.unlink()
+
+            # Clipboard paste uses a separate source incarnation.
+            original.unlink()
+            original.write_text('clipboard fixture')
             time.sleep(.3)
             click(240,240,273) # source sets clipboard with the genuine input serial
             click(1000,400)
@@ -428,11 +526,79 @@ def run():
             key(108);key(108);key(108);key(28) # Paste follows the three creation actions.
             wait_for(lambda: (desktop/original.name).is_file(),'clipboard paste failed')
             assert not (desktop/original.name).is_symlink()
-            assert (desktop/original.name).read_text()=='transfer fixture'
+            assert (desktop/original.name).read_text()=='clipboard fixture'
+            assert original.read_text()=='clipboard fixture'
             # Crossing a normal window must not change desktop-local drag coordinates.
-            time.sleep(.4)
-            move(1200,60);button(True);time.sleep(.18);move(240,240);time.sleep(.1);button(False)
-            wait_for(lambda: 'cell_col = 10' in layout.read_text() and 'cell_row = 1' in layout.read_text(),'drag coordinates changed over a window')
+            # Clipboard paste places its icon near the paste point, not at the
+            # original top-right fixture cell. Use that icon's saved position.
+            def icon_cell(path):
+                if not layout.exists():
+                    return None
+                for icon in tomllib.loads(layout.read_text()).get('icons', []):
+                    if icon['path'] == str(path):
+                        return icon['cell_col'], icon['cell_row']
+                return None
+
+            wait_for(lambda: icon_cell(destination) is not None, 'pasted icon has no saved position')
+            before_col, before_row = icon_cell(destination)
+            columns = (1280 - 32) // 96
+            start_x = (2 * (columns - 1 - before_col) + 1) * 1280 // (2 * columns)
+            start_y = 12 + before_row * 112 + 56
+            assert start_x > 600, 'crossing fixture must start outside the client window'
+            assert 150 <= 240 < 410, 'crossing fixture must end inside the client window'
+            move(start_x,start_y);button(True);time.sleep(.18);move(240,240);time.sleep(.1);button(False)
+            wait_for(
+                lambda: icon_cell(destination) == (10, 2),
+                'drag crossing a window did not preserve desktop-local coordinates',
+            )
+            # Restart the fixture with the native transfer MIME marker.
+            sender.terminate()
+            sender.wait(timeout=3)
+            processes.remove(sender)
+            wait_for(lambda: not any(w['id'] == window['id'] for w in action('windows')['Windows']),
+                     'external sender window did not close')
+            native_source = tmp/'Native transfer.txt'
+            native_destination = desktop/native_source.name
+            native_log = tmp/'native-sender.log'
+            native_source.write_text('native move fixture')
+            with native_log.open('w') as log:
+                native_sender = subprocess.Popen(
+                    [str(sender_bin)],
+                    env=dict(env, WAYLAND_DISPLAY=display,
+                             REDIWM_TEST_TRANSFER=native_source.as_uri()+'\r\n',
+                             REDIWM_TEST_NATIVE_TRANSFER='1'),
+                    stdout=log, stderr=log)
+            processes.append(native_sender)
+            def native_windows():
+                return [w for w in action('windows')['Windows']
+                        if w['app_id'] == 'rediwm.desktop-transfer']
+            wait_for(native_windows, 'native sender window absent')
+            action('move_window_to', {'id':native_windows()[0]['id'], 'x':200, 'y':150})
+            time.sleep(.3)
+            move(240,240);button(True);time.sleep(.15);move(1000,400);time.sleep(.15);button(False)
+            wait_for(lambda: native_destination.is_file() and not native_source.exists(),
+                     'native default drop did not move source')
+            wait_for(lambda: native_log.read_text().count('transfer-finished') >= 1,
+                     'native move offer was not finished')
+            assert not native_destination.is_symlink()
+            assert native_destination.read_text() == 'native move fixture'
+            native_destination.unlink()
+            native_source.write_text('native copy fixture')
+            time.sleep(.6)
+            move(240,240)
+            action('key', {'keycode':29,'pressed':True})
+            try:
+                button(True);time.sleep(.15);move(1000,400);time.sleep(.15);button(False)
+            finally:
+                action('key', {'keycode':29,'pressed':False})
+            wait_for(lambda: native_destination.is_file(), 'native Ctrl+drop did not copy source')
+            wait_for(lambda: native_log.read_text().count('transfer-finished') >= 2,
+                     'native copy offer was not finished')
+            assert not native_destination.is_symlink()
+            assert native_destination.read_text() == native_source.read_text() == 'native copy fixture'
+            native_destination.unlink()
+            native_source.unlink()
+            time.sleep(.6)
             # Wallpaper is decoded in the worker and painted behind icons.
             wallpaper=tmp/'wallpaper.jpg'
             Image.new('RGB',(8,8),(24,48,72)).save(wallpaper)
@@ -455,7 +621,7 @@ def run():
             home=tmp/'home';home.mkdir()
             env.update(HOME=str(home), REDIWM_DESKTOP_BUILTINS='1')
             fixed_icons=True
-            config_path.write_text('[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ndesktop_icons_fixed = true\n[desktop]\nenabled = true\n')
+            config_path.write_text('[ipc]\nautomation = true\n\n[compositor]\ndefault_file_manager = "rediwm-fixture-files.desktop"\nmini_map_enabled = false\ndesktop_icons_fixed = true\n[desktop]\nenabled = true\n')
             start('rediwm')
             wait_for(lambda: list(tmp.glob('rediwm-*.sock')), 'built-in IPC unavailable')
             sock = socket.socket(socket.AF_UNIX)
@@ -481,8 +647,9 @@ def run():
             close_files()
             real_files.unlink()
             files_marker.unlink()
-            click(48,60,273);key(108);key(28)
-            wait_for(lambda: files_marker.exists() and files_marker.read_text()==str(home), 'Home menu should only offer Open')
+            # Home now offers Open and Properties; two Down presses wrap to Open.
+            click(48,60,273);key(108);key(108);key(28)
+            wait_for(lambda: files_marker.exists() and files_marker.read_text()==str(home), 'Home menu should wrap from Properties to Open')
             files_marker.unlink()
             click(48,172,273);key(108);key(108);key(108);key(28)
             wait_for(lambda: files_marker.exists() and files_marker.read_text()==str(trash_dir), 'Trash menu should wrap from Properties to Open')
@@ -506,6 +673,8 @@ def run():
             assert not difference(before_properties, capture('trash-properties-opened')).crop(card).getbbox(), 'Open left Trash Properties showing'
             (trash_dir/'report.txt').unlink()
             trashed_file=trash_dir/'empty-trash.txt';trashed_file.write_text('fixture')
+            metadata = trash_info/'empty-trash.txt.trashinfo'
+            metadata.write_text('[Trash Info]\nPath=/fixture/empty-trash.txt\nDeletionDate=2026-01-01T00:00:00\n')
             click(48,172,273);key(108);key(28)
             time.sleep(.2)
             assert trashed_file.exists(), 'Desktop emptied Trash before confirmation'
@@ -516,6 +685,7 @@ def run():
             assert trashed_file.exists(), 'Clicking Empty Trash bypassed confirmation'
             key(15);key(28)  # Tab reaches confirmation, without a deletion-mode checkbox.
             wait_for(lambda: not any(trash_dir.iterdir()), 'Empty Trash did not clear the scratch Trash')
+            assert not metadata.exists(), 'Empty Trash left matching metadata'
             assert home.is_dir() and trash_dir.is_dir(), 'built-in action removed its folder'
             reader.close();sock.close()
             print('Desktop icons, built-in menus, Empty Trash, deletion dialogs, Trash, permanent deletion, selection, launch, persistence, rename, folders, drag/drop, clipboard, JPEG wallpaper and IPC passed')
@@ -528,4 +698,7 @@ def run():
                 try:p.wait(timeout=3)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
 
-if __name__=='__main__':run()
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--new-file-only', action='store_true')
+    run(new_file_only=parser.parse_args().new_file_only)

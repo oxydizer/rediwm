@@ -4,15 +4,17 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
-#define REDIWM_RIBBON_VERTICES 128
+#define REDIWM_RIBBON_VERTICES 256
 struct rediwm_node;
 struct rediwm_tree;
 struct rediwm_ribbon {
     uint32_t count;
     float vertices[REDIWM_RIBBON_VERTICES][4];
     float color[4], core_color[4]; // straight RGBA, premultiplied by the shader
-    uint32_t edge; // 0: folded trail, 1: border halo, 2: textured minimize, 3: resize sheet, 4: drag sheet
+    uint32_t edge; // 0: folded trail, 1: border halo, 2: textured minimize, 3: resize sheet, 4: drag sheet, 5: laser projection beam
     float fade[2]; // opacity at the oldest/newest sample, separate from geometry
+    float motion[4]; // edge 5 only: scan crossings, trace position, pass strength (effects/laser.zig)
+    float collapse; // edge 5 only: curtain convergence
 };
 struct rediwm_buffer *rediwm_ribbon_create(struct rediwm_tree *parent);
 const struct rediwm_ribbon *rediwm_ribbon_get(struct rediwm_node *node);

@@ -42,8 +42,8 @@ pub fn geometry(widget: *const Widget) ?scrollbar.Geometry {
 }
 
 pub fn hitTestThumb(widget: *const Widget, x: f32, y: f32) bool {
-    const g = geometry(widget) orelse return false;
-    return g.overThumb(x, y);
+    const geo = geometry(widget) orelse return false;
+    return geo.overThumb(x, y);
 }
 
 fn visibleMain(widget: *const Widget) f32 {
@@ -56,7 +56,7 @@ fn visibleMain(widget: *const Widget) f32 {
 
 pub fn canScroll(widget: *const Widget, delta: f32) bool {
     const state = switch (widget.kind) {
-        .scroll_container => |s| s,
+        .scroll_container => |scroll_container| scroll_container,
         else => return false,
     };
     const offset = restingOffset(widget);
@@ -134,8 +134,8 @@ pub fn stepGlides(root: *Widget, now_ms: i64, quantum: f32) bool {
         .scroll_container => |*state| if (state.glide.active()) {
             const before = state.scroll_offset;
             if (anim.observeUnsettled(state.glide, now_ms)) {
-                const q = if (quantum > 0) quantum else 1;
-                setOffset(root, state, @round(state.glide.value(now_ms) / q) * q);
+                const step = if (quantum > 0) quantum else 1;
+                setOffset(root, state, @round(state.glide.value(now_ms) / step) * step);
                 pending = true;
             } else {
                 const rest = state.glide.to;
@@ -182,8 +182,8 @@ pub fn dragTo(widget: *Widget, pointer_main: f32) void {
     switch (widget.kind) {
         .scroll_container => |*state| {
             if (!state.drag.active) return;
-            const g = geometry(widget) orelse return;
-            setOffset(widget, state, state.drag.offsetFor(g, pointer_main));
+            const geo = geometry(widget) orelse return;
+            setOffset(widget, state, state.drag.offsetFor(geo, pointer_main));
         },
         else => {},
     }
@@ -201,12 +201,12 @@ pub const BarPress = enum { none, grabbed, paged };
 /// A primary press at (x, y): on the thumb it starts a drag, on the bar beside
 /// it it pages toward the pointer, anywhere else it is not the bar's.
 pub fn pressBar(widget: *Widget, x: f32, y: f32) BarPress {
-    const g = geometry(widget) orelse return .none;
+    const geo = geometry(widget) orelse return .none;
     const state = switch (widget.kind) {
         .scroll_container => |*state| state,
         else => return .none,
     };
-    const action = scrollbar.press(g, x, y, state.scroll_offset) orelse return .none;
+    const action = scrollbar.press(geo, x, y, state.scroll_offset) orelse return .none;
     switch (action) {
         .grab => {
             beginDrag(widget, pointerMain(widget, x, y));
@@ -233,10 +233,10 @@ pub const BarStep = struct {
 };
 
 /// Advances the scrollbar feedback of every container under `root` and repaints
-/// each whose drawn thumb changed. Sliders share the feedback (`slider.stepFeedback`)
-/// and switches slide their knob (`toggle.step`), so hosts drive all with this
-/// one call. Edge-triggered on what is painted, so an idle container, slider or
-/// switch costs nothing.
+/// each whose drawn thumb changed. Sliders share the feedback (`slider.stepFeedback`),
+/// switches slide their knob (`toggle.step`) and dropdowns glide their highlight
+/// (`select.stepHighlight`), so hosts drive all with this one call. Edge-triggered
+/// on what is painted, so an idle container, slider, switch or menu costs nothing.
 pub fn stepBars(root: *Widget, now_ms: i64) BarStep {
     var result: BarStep = .{};
     switch (root.kind) {
@@ -260,49 +260,28 @@ pub fn stepBars(root: *Widget, now_ms: i64) BarStep {
             result.deadline = step.deadline;
         },
         .toggle => result.active = toggle.step(root, now_ms),
-        .button => |*data| {
-            const t = theme.global;
-            const relief_enabled = t.button_relief != .flat and
-                t.relief_depth > 0 and
-                (t.relief_dark[3] > 0 or t.relief_light[3] > 0);
-            const eligible = data.variant == .secondary and relief_enabled and
-                data.state != .press and data.state != .disabled;
-
-            if (!eligible) {
-                const visible = data.hover_elevation.value(now_ms) != 0 or
-                    data.hover_elevation.to != 0;
-                if (data.hover_elevation.active()) {
-                    data.hover_elevation.cancel(0);
-                    if (visible) {
-                        root.markPaintDirty();
-                        anim.observeNoteChanged();
-                    }
-                }
-            } else {
-                const target: f32 = if (data.state == .hover) 1 else 0;
-                var retargeted = false;
-
-                if (data.hover_elevation.to != target) {
-                    data.hover_elevation.retargetTo(
-                        now_ms,
-                        target,
-                        anim.curveFor(.taskbar_hover),
-                    );
-                    retargeted = true;
-                }
-
-                if (retargeted or data.hover_elevation.active()) {
-                    if (data.hover_elevation.sampleChanged(
-                        now_ms,
-                        anim.rasterAlphaQuantum(),
-                    )) {
-                        root.markPaintDirty();
-                    }
-                    if (!data.hover_elevation.settled(now_ms)) {
-                        result.active = true;
-                    }
-                }
+        .select => {
+            const step = @import("select.zig").stepHighlight(root, now_ms);
+            if (step.changed) {
+                root.markPaintDirty();
+                anim.observeNoteChanged();
             }
+            if (step.active) {
+                result.active = true;
+                anim.observeNoteActive(now_ms, now_ms);
+            }
+        },
+        .button => |*data| {
+            const step = @import("../button_interaction.zig").stepElevation(&data.hover_elevation, now_ms, data.variant, .{
+                .pointer = data.state,
+                .selected = data.selected,
+                .focused = @import("../input.zig").isFocused(root),
+            }, theme.global);
+            if (step.changed) {
+                root.markPaintDirty();
+                anim.observeNoteChanged();
+            }
+            result.active = step.active;
         },
         else => {},
     }
@@ -392,6 +371,46 @@ test "secondary button hover elevation settles, skips flat relief and respects r
     try std.testing.expect(!step.pending());
     try std.testing.expect(!button.kind.button.hover_elevation.active());
     try std.testing.expectEqual(@as(f32, 0), button.kind.button.hover_elevation.value(6020));
+}
+
+test "an open dropdown keeps frames while its highlight glides" {
+    const saved = anim.currentSettings();
+    defer anim.applySettings(saved);
+    anim.applySettings(.{ .reduced_motion = .off });
+
+    var choice = Widget{
+        .computed_x = 8,
+        .computed_y = 8,
+        .computed_width = 120,
+        .computed_height = 32,
+        .kind = .{ .select = .{ .labels = &.{ "a", "b", "c" } } },
+    };
+    var root = Widget{
+        .computed_width = 200,
+        .computed_height = 400,
+        .kind = .container,
+        .children = (&choice)[0..1],
+    };
+    root.linkParents();
+    const select = @import("select.zig");
+    select.open(&choice);
+    try std.testing.expect(stepBars(&root, 1000).pending());
+    try std.testing.expectEqual(@as(f32, 0), choice.kind.select.glide.frame.alpha);
+    _ = stepBars(&root, 3000);
+    try std.testing.expectEqual(@as(f32, 1), choice.kind.select.glide.frame.alpha);
+    try std.testing.expectEqual(@as(f32, 0), choice.kind.select.glide.frame.pos);
+    try std.testing.expect(!stepBars(&root, 3010).pending());
+    select.highlight(&choice, 2);
+    try std.testing.expect(stepBars(&root, 3000).pending());
+    try std.testing.expect(stepBars(&root, 3060).pending());
+    const pos = choice.kind.select.glide.frame.pos;
+    try std.testing.expect(pos > 0 and pos < 2);
+
+    anim.applySettings(.{ .enabled = false, .reduced_motion = .off });
+    select.highlight(&choice, 0);
+    try std.testing.expect(!stepBars(&root, 4000).pending());
+    try std.testing.expectEqual(@as(f32, 0), choice.kind.select.glide.frame.pos);
+    try std.testing.expectEqual(@as(f32, 1), choice.kind.select.glide.frame.alpha);
 }
 
 pub fn ensureVisible(widget: *Widget, target_start: f32, target_extent: f32) void {

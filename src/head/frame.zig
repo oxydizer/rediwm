@@ -198,7 +198,10 @@ pub fn sendFrameDone(head: *Head) void {
     sendViewsFrameDone(head);
     var preview_time = timestamp();
     var outputs = head.outputs.iterator(.forward);
-    while (outputs.next()) |output| head.server.switcher.frameDone(output, &preview_time);
+    while (outputs.next()) |output| {
+        head.server.switcher.frameDone(output, &preview_time);
+        @import("../taskbar/preview.zig").frameDone(output, &preview_time);
+    }
 }
 
 /// Frame callbacks for the surfaces each monitor of the display shows.
@@ -268,12 +271,22 @@ pub fn runFrame(head: *Head) void {
         if (longest > stats.global_stats.anim_longest_ms) stats.global_stats.anim_longest_ms = longest;
     }
     outputs = head.outputs.iterator(.forward);
-    while (outputs.next()) |output| animating = output.tickEffects(now_ms) or animating;
+    var refresh_pointer = false;
+    while (outputs.next()) |output| {
+        const panorama = server.world.panorama.tick(output, now_ms);
+        refresh_pointer = refresh_pointer or panorama.refresh_pointer;
+        animating = output.tickEffects(now_ms) or panorama.active or animating;
+    }
     const projection_started = if (observing) stats.nowNs() else 0;
-    server.world.refreshBounds();
+    server.world.keepWindowsReachable();
     outputs = head.outputs.iterator(.forward);
-    while (outputs.next()) |output| animating = output.osd.tick(output, now_ms) or animating;
+    while (outputs.next()) |output| {
+        animating = output.osd.tick(output, now_ms) or animating;
+        animating = output.canvas_grid.tick(output, now_ms) or animating;
+        if (server.scene_outputs.get(output.wlr_output)) |view| @import("../output/wallpaper.zig").tickFog(output, view, now_ms);
+    }
     server.world.syncPresentation();
+    if (refresh_pointer) server.input.refreshPointer();
     if (observing) stats.global_stats.projection_cpu.record(stats.nowNs() -% projection_started);
     server.world.flushCameraEvent();
     outputs = head.outputs.iterator(.forward);
@@ -371,9 +384,16 @@ pub fn runFrame(head: *Head) void {
     } else if (late_plan == null) {
         var preview_time = timestamp();
         outputs = head.outputs.iterator(.forward);
-        while (outputs.next()) |output| server.switcher.frameDone(output, &preview_time);
+        while (outputs.next()) |output| {
+            server.switcher.frameDone(output, &preview_time);
+            @import("../taskbar/preview.zig").frameDone(output, &preview_time);
+        }
     }
     if (gpu_active) server.gpu_timer.?.end();
+    outputs = head.outputs.iterator(.forward);
+    while (outputs.next()) |output| {
+        if (server.scene_outputs.get(output.wlr_output)) |view| @import("../output/wallpaper.zig").armFog(output, view, now_ms);
+    }
     head.frame_seq +%= 1;
     if (server.ipc) |ipc| {
         outputs = head.outputs.iterator(.forward);

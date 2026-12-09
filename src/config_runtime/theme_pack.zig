@@ -30,12 +30,12 @@ fn select(server: *Server, id: []const u8, reset_overrides: bool) !void {
 
 pub fn wallpaperPath(server: *Server, a: std.mem.Allocator) ![]u8 {
     if (server.config.compositor.wallpaper.len == 0) {
-        if (server.config.theme_pack) |p| if (p.wallpaper.len > 0) {
+        if (server.config.theme_pack) |theme_pack| if (theme_pack.wallpaper.len > 0) {
             // Built-in presets have no root: their wallpaper is a bundled name.
-            if (p.root.len == 0) return @import("../wallpapers.zig").resolve(a, server.io, p.wallpaper);
-            const rel = try std.fs.path.join(a, &.{ "wallpapers", p.wallpaper });
+            if (theme_pack.root.len == 0) return @import("../wallpapers.zig").resolve(a, server.io, theme_pack.wallpaper);
+            const rel = try std.fs.path.join(a, &.{ "wallpapers", theme_pack.wallpaper });
             defer a.free(rel);
-            if (config.theme_pack.asset(a, server.io, p.root, rel)) |path| return @constCast(path) else |_| {}
+            if (config.theme_pack.asset(a, server.io, theme_pack.root, rel)) |path| return @constCast(path) else |_| {}
         };
     }
     return @import("../wallpapers.zig").resolve(a, server.io, server.config.compositor.wallpaper);
@@ -44,8 +44,8 @@ pub fn wallpaperPath(server: *Server, a: std.mem.Allocator) ![]u8 {
 pub fn configureIcons(server: *Server) void {
     var cfg = server.icon_theme_cfg;
     cfg.generation += 1;
-    cfg.override_root = if (server.config.theme_pack) |p| p.root else "";
-    cfg.theme_name = if (server.config.theme_pack) |p| (if (p.icon_theme.len > 0) p.icon_theme else server.config.compositor.icon_theme) else server.config.compositor.icon_theme;
+    cfg.override_root = if (server.config.theme_pack) |theme_pack| theme_pack.root else "";
+    cfg.theme_name = if (server.config.theme_pack) |theme_pack| (if (theme_pack.icon_theme.len > 0) theme_pack.icon_theme else server.config.compositor.icon_theme) else server.config.compositor.icon_theme;
     if (cfg.theme_name.len == 0) cfg.theme_name = server.environ.getPosix("REDIWM_ICON_THEME") orelse "Adwaita";
     if (server.icon_service) |svc| {
         defer server.icon_theme_cfg = svc.cfg;
@@ -54,6 +54,7 @@ pub fn configureIcons(server: *Server) void {
             return;
         };
         server.icon_theme_cfg = svc.cfg;
+        if (server.notifications) |manager| manager.iconThemeChanged();
         if (server.desktop) |desktop| desktop.app.worker.updateTheme(svc.cfg);
     }
 }

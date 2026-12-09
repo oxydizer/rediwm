@@ -9,7 +9,7 @@
 | Super+T / E / B | terminal / Files / browser |
 | Super+Q, Super+F, Super+M | close, fullscreen, maximize |
 | Super+Shift+arrows | tile halves and quarters |
-| Super+Shift+W | switch between Canvas and your last tiled mode |
+| Super+Shift+W | switch between your last stacking and tiled modes |
 | Super+arrows | slide to the neighbouring desktop |
 | Super+Ctrl+arrows | focus the window in that direction |
 | Alt+Tab | window switcher |
@@ -17,7 +17,9 @@
 | Super+Shift+=/-/0 | desktop zoom |
 | Super+A | canvas window overview |
 | Super+L | lock |
-| Ctrl+Shift+S, Print | region / full-screen screenshot |
+| Ctrl+Shift+S | open the screenshot and video capture picker |
+| Print | take a full-screen screenshot |
+| Ctrl+Shift+R | choose a region or monitor to record, or stop recording |
 | Super+Z | undo the last window move or resize |
 | Super+Shift+E | quit |
 | Super+Escape | take shortcuts back from a VM or remote desktop |
@@ -25,14 +27,44 @@
 Everything lives under `[keybinds]` in the config. Set a binding to `"noop"`
 to turn it off.
 
+Choose **Classic** in Settings → Desktop for a fixed desktop with overlapping
+windows. Classic and Canvas share window positions. Classic brings windows
+that are out of reach onto a display and uses a fixed 100% scale.
 Super+Shift+W (`toggle_desktop_mode`) saves the choice as `desktop_mode`.
-Switching back to Canvas restores window positions and zoom. Returning to
-Tiling or Scrolling restores the tiled layout.
+Returning from a tiled mode restores the stacking layout. Returning to Tiling
+or Scrolling restores the tiled layout.
 Existing configs with their own `[keybinds]` get it unless the key is taken.
 The taskbar's **Desktop mode** item (off by default; turn it on in Settings →
 Appearance) shows the current mode. Left-click it to switch modes, or
-right-click it to choose **Canvas**, **Tiling** or **Scrolling** from a menu. A checkmark
+right-click it to choose **Classic**, **Canvas**, **Tiling** or **Scrolling** from a menu. A checkmark
 shows which mode is active.
+
+### Hybrid zones
+
+In **Settings → Desktop → Hybrid zones**, choose **Top / bottom** or **Left / right**.
+The split belongs to the selected workspace. Enabling it from Classic or Canvas
+enters the tiled desktop so that the arrangement can travel with its workspace.
+Zone A starts as a scrolling strip at 70% zoom. Zone B starts with split tiles
+at 100% and holds the windows already on the workspace.
+
+Click a zone header to send new windows there. Select **Classic**, **Canvas**,
+**Tiling**, **Scrolling**, or **Master–stack** in the header. A narrow header
+has a button that cycles through the modes. On the smallest headers, click the
+zone letter to cycle. Master–stack places one window on
+the left and arranges the others vertically on the right. Classic allows
+overlapping windows, and Canvas also lets you pan with the usual canvas controls.
+
+Click the cog to the left of a zone’s zoom controls to open its wallpaper settings.
+Choose a PNG, JPEG or WebP image for that zone. Zone B shows the desktop
+wallpaper by default. **Use desktop wallpaper** clears either zone’s override.
+Wallpaper choices are saved with the workspace.
+
+Use the **−** and **+** buttons to zoom either zone from 50% to 150%.
+The header stays at desktop scale. Drag the divider to resize both zones, or
+drag a window by its titlebar across the divider to move it. Maximize fills the
+window’s zone. Fullscreen occupies the monitor. Pick **Single** in Settings
+to put the windows back together. Workspace saves include the split, zooms,
+canvas positions and window assignments.
 
 ### Scrolling
 
@@ -46,6 +78,17 @@ scrolls that display, and its windows and menus stop at the display edge.
 Floating windows stay in place.
 Settings → Desktop lets you change the initial column width, centring, and
 the layout of individual workspaces.
+
+### Floating windows
+
+Super+V floats the focused window or puts it back in the layout. The same
+choice is in the window menu: click the app icon at the left of a titlebar,
+or right-click the window's taskbar button (the way in for apps that draw
+their own titlebar). The menu can also save a choice for the whole app:
+**Always float this app** (Super+Shift+V) or **Always tile this app**, and
+**Forget choice for this app** removes it. A short notice confirms each one.
+Window rules still beat a saved choice; see
+[Floating windows](Configuration.md#floating-windows).
 
 On a portrait or rotated display the strip runs up and down instead: each
 column becomes a full-width row, and Up/Down take the role of Left/Right in
@@ -98,13 +141,26 @@ opening or closing push their neighbours aside smoothly.
 
 ## The canvas
 
-The desktop is one big canvas, `canvas_columns` x `canvas_rows` screens (3x3 by
-default). You pan around it and zoom out to see everything. Desktop zoom scales
+Swipe with three fingers on the touchpad to pan in any direction, including
+over windows. **Three-finger Canvas pan** is on by default in Settings → Input.
+It uses **Pan speed** and also works in Canvas zones. A fullscreen window
+pauses three-finger panning and mouse edge scrolling on its display.
+
+Set **Minimum canvas zoom** in Settings → Desktop. At 60%, a 1920×1080 display
+fits a 3200×1800 canvas. Zoom to 100% to work at normal size. Rest the pointer
+on an outer screen edge to pan in that direction. Accent-colored chevrons follow
+the pointer as you pan. At the limit, a striped band in the theme accent fades
+out over 700 ms. With reduced motion, the band stays still until you leave
+the edge. Holding the left mouse button lets you drag or select there. In the Canvas section of Desktop
+settings, **Edge scroll speed** offers Slow, Normal (default), and Fast.
+Desktop zoom scales
 all windows together around the pointer, up to 100%, and doesn't change their
 world positions. Desktop icons and the taskbar stay fixed on screen by default.
 The mini map shows where you are and hides itself after a moment.
 
-The volume/brightness OSD also shows the desktop zoom percentage.
+Zooming the canvas frames the active display with four accent-colored corner
+marks. A ruler above the bottom edge shows the live zoom percentage and marks
+each configured zoom step. Both fade after the zoom settles.
 
 Press **Super+A** to spread the canvas windows into separate live previews on
 the monitor under the pointer. Four windows form a 2×2 grid; five form two
@@ -154,6 +210,20 @@ With only one app open, Tab steps through its windows. Small outputs and rendere
 use the horizontal strip. Set `switcher_style = "linear"` to use the default
 horizontal strip.
 
+### Cover flow
+
+Choose **Cover flow** in the same setting, or `switcher_style = "cover_flow"`.
+Windows stand as live cards in a row on a glossy floor: the selected one faces
+you, and its neighbours turn their inner sides away, three to a side, each with
+a fading reflection. Card edges are antialiased at every angle. Tab and
+Shift+Tab, or ← and → while Alt is held, move along the row; click a card to
+pick it.
+
+On a scrolling desktop the row is the taskbar's: the same windows in the order
+of its chips, including chips you have dragged, and it starts on the focused
+window, so Tab moves to the chip on its right. Elsewhere the row is most
+recently used first, like the strip. Outputs smaller than 480×360 use the strip.
+
 ## Window switching zoom
 
 Settings > Appearance, or `[compositor] focus_zoom`. Controls what Alt+Tab,
@@ -163,26 +233,23 @@ directional focus and taskbar clicks do to the camera.
 | --- | --- |
 | `boost` (default) | the selected floating window goes to 100% on-screen size, then goes back when you switch away. Saved zoom and position are untouched |
 | `keep` | just pans |
-| `camera` | zooms the desktop to the window's depth and fades windows that would grow past full size. Desktop zoom then steps through window depths |
+| `camera` | zooms toward the window’s native size within the canvas zoom limits |
 
 Reveals ease over 320 ms. Animation speed and reduced motion apply. You can
 override the pan with `[animations.camera_reveal]`.
 
-## Window tabs
+## Title bar tabs
 
-Settings > Appearance > Window tabs lets you pick apps that get tabs, using
-RediWM chrome (XDG, KDE or X11 decorations). Open the app once and it shows up
-in the list.
+RediWM's own apps, such as Files and the Editor, show their tabs in the title
+bar. The app owns the tabs; RediWM only draws them. Windows of other apps are
+never grouped into tabs.
 
-- The **+** button opens another window as a tab in that frame. Normal
-  launches stay separate.
-- Each tab has its own close button. The outer close button closes the whole
-  group and respects app confirmation dialogs.
+- The **+** button asks the app for a new tab. Each tab has its own close
+  button, and a middle click on a tab also closes it.
 - Arrow buttons or scrolling over the strip switch tabs. Alt+scroll still
   zooms the window.
-- The app needs a desktop entry with a usable launch command. Launches that
-  only activate an existing window don't make a tab.
-- Saved in `[compositor] window_tab_apps`.
+- Drag a tab to reorder it, out of the window to open it in a window of its
+  own, or onto another window of the same app to move it there.
 
 ## Settings
 

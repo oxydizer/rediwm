@@ -144,13 +144,18 @@ The center group stays centered on the display when it fits, and shifts or
 narrows the window list to avoid the side groups.
 
 For example, `taskbar_items = ["left:start", "left:windows", "right:capture", "right:tray",
-"right:battery", "~right:wifi", "~right:wired", "-right:desktop_mode", "~right:input_source",
+"~right:transfers", "right:battery", "~right:wifi", "~right:wired", "-right:desktop_mode", "~right:input_source",
 "right:volume", "right:clock", "-right:power"]` is the default. The keyboard layout item
 (`input_source`) is described under "Keyboard layouts and input methods"; older
 lists gain it before Volume, automatic. The desktop mode item (`desktop_mode`)
-switches between Canvas and the last tiled mode like Super+Shift+W and shows the current
+switches between the last stacking and tiled modes like Super+Shift+W and shows the current
 mode; it is off by default, and older lists gain it hidden before the keyboard
-layout.
+layout. Transfers (`transfers`) is automatic: it shows while Files copies, moves,
+extracts or deletes, and while finished ones wait to be cleared; older lists gain
+it before the battery. Its ring fills with their combined progress, and turns to
+pause bars when all are paused. Its panel pauses, resumes and cancels each one
+(cancelling takes a second press), sends a conflict to Files to answer, and
+opens where a transfer went.
 Wi-Fi and Ethernet are automatic (the `~` prefix): Wi-Fi shows only when the
 machine has a wireless adapter, and Ethernet only while a cable is connected;
 Wi-Fi opens the network menu, Ethernet opens Settings → Network. Turning an item
@@ -180,27 +185,28 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `allow_tearing` | `false` | lets focused fullscreen clients request async presentation |
 | `late_render` | `false` | start each frame of a stream (dragging, scrolling, animation) as late as the display allows so input made just before a refresh still reaches it: roughly one refresh period less latency for continuous input, none for a single event. Needs a display that reports presentation times (DRM); VRR, tearing and nested sessions keep the normal path, and repeated missed deadlines pause it for a while |
 | `late_render_margin_ms` | `2.0` | 0.5 to 8, the least safety time kept before the refresh; it grows by itself after a miss |
-| `window_tab_apps` | `[]` | app IDs that get tabs |
-| `default_file_manager`, `default_terminal` | `""` | desktop IDs, empty means Files / auto terminal |
-| `taskbar_position` | `"bottom"` | `top` or `bottom` |
+| `default_file_manager`, `default_terminal` | `""` | Desktop IDs. When empty, RediWM uses Files and resolves the terminal from `$TERMINAL` or defaults to RediTerm. |
+| `taskbar_position` | `"bottom"` | `top`, `bottom`, `left` or `right` |
+| `taskbar_icons_only` | `false` | Window buttons show icons without titles |
 | `taskbar_auto_hide` | `false` | `true` hides the taskbar until the pointer reaches its edge, and frees its strip for windows; `false` reserves it |
 | `dock_position` | `"bottom"` | `top`, `bottom`, `left` or `right`; inside the usable area beside the taskbar |
 | `dock_auto_hide` | `false` | `true` hides the dock until the pointer reaches its edge, and frees its strip for windows; `false` reserves it |
 | `dock_opacity` | unset | 0.0 to 1.0, the dock background's alpha; unset keeps the theme's |
 | `dock_active_highlight` | `false` | `true` draws a rectangle behind the focused app's dock icon |
 | `dock_show_trash` | `true` | a Trash icon at the dock's far end that opens the trash in the default file manager |
-| `taskbar_items` | Start and window list left, tray/status items right, Power hidden | ordered `section:item` entries; prefix with `-` to hide an item |
+| `taskbar_items` | Start and window list left, tray/status items right, Power hidden | ordered `section:item` entries; prefix with `-` to hide an item. A side taskbar shows `left`, `center` and `right` as Top, Center and Bottom. |
 | `focus_follows_mouse` | `false` | |
-| `canvas_columns`, `canvas_rows` | `3`, `3` | 1 to 10 |
 | `mini_map_enabled` | `true` | also the position bar of a scrolling strip |
 | `mini_map_position` | `"bottom_right"` | `bottom_left`, `bottom_center`, `bottom_right` |
 | `mini_map_hide_ms` | `1500` | 500 to 10000; also how long the strip's position bar stays after it settles |
 | `desktop_icons_fixed` | `true` | |
 | `desktop_switch_ms` | `220` | Super+arrow slide, 100 to 3000 |
 | `zoom_steps` | `[1.0, 0.85, 0.70, 0.55, 0.40]` | |
-| `camera_zoom_min`, `camera_zoom_max` | `0.25`, `1.0` | |
+| `canvas_scroll_grid` | `true` | Show a faint 200 × 200 grid anchored to the Canvas. It fades out after panning stops. |
+| `canvas_edge_scroll_speed` | `"normal"` | Pointer at a Canvas edge: `slow` (1040), `normal` (2080) or `fast` (4160 logical pixels per second). |
+| `camera_zoom_min` | `0.60` | Canvas fit zoom, in steps of 0.01 up to 1.00. Each canvas dimension is the output layout dimension divided by this scale. Older configs with only `canvas_columns` and `canvas_rows` use the reciprocal of the larger screen count, rounded to a whole percent. |
 | `focus_zoom` | `"boost"` | `keep`, `boost`, `camera` |
-| `desktop_mode` | `"canvas"` | `canvas`, `tiling` (split tiles), or `scrolling` (columns on a strip; its direction is per display, `[[outputs]] scroll_direction`). Existing configs can still use `workspaces` for `tiling`. |
+| `desktop_mode` | `"canvas"` | `classic` (stacking on a fixed desktop), `canvas` (stacking with pan and zoom), `tiling` (split tiles), or `scrolling` (columns on a strip with per-display `scroll_direction`). Existing configs can still use `workspaces` for `tiling`. |
 | `scroll_column_width` | `0.5` | fraction of the viewport used for a new column, from 0.05 to 1 |
 | `scroll_column_widths` | `[0.333, 0.5, 0.667, 1.0]` | width presets for Super+W, up to eight fractions from 0.05 to 1 |
 | `scroll_center` | `"on_overflow"` | `never`, `on_overflow` (centre a column wider than the viewport), or `always` |
@@ -211,10 +217,23 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `drag_scale` | `1.002` | drag lift multiplier, `1.000`–`1.100`; adjustable in Appearance |
 | `files_single_click_open` | `true` | Files opens files and folders with one click on their icon in list or icons view |
 | `files_audio_player` | `true` | Files shows a play button on MP3, FLAC and WAV files and plays them in the background player (`rediwm-player`); a default application chosen in Open With takes precedence |
-| `switcher_style` | `"linear"` | `linear` keeps the horizontal Alt+Tab strip; `circular` arranges app previews around a circle and stacks windows from the same app |
+| `switcher_style` | `"linear"` | `linear` keeps the horizontal Alt+Tab strip; `circular` arranges app previews around a circle and stacks windows from the same app; `cover_flow` shows windows as turned cards in a row, in taskbar order on a scrolling desktop |
 | `switcher_opacity`, `inactive_opacity` | `1.0` | |
+| `taskbar_previews` | `true` | Hovering a taskbar window shows a live preview projected from its chip; click it to focus or restore the window |
+| `popup_projection`, `start_projection` | `true` | Taskbar popups (calendar, volume, network, battery, transfers) and the start menu grow out of their item in a beam of light instead of sliding in |
+| `preview_size` | `"balanced"` | `compact`, `balanced`, `detailed` or `quarter_max` |
+| `projection_surface_opacity` | `0.82` | 0.55–0.92, background of a projected surface; text stays opaque |
+| `projection_beam_intensity`, `projection_haze` | `1.0` | 0.08–1.0 and 0.0–1.0 |
+| `projection_drift_speed` | `0.75` | 0.2–2.0, how fast the smoke in the beam drifts |
+| `projection_duration_ms` | `225` | 140–360; reduced motion skips the animation |
+| `projection_sheen` | `true` | A slow optical sheen across the beam and rim |
+| `projection_blur` | `18` | 0–32 logical px backdrop blur behind a projected surface |
+| `projection_opening` | `"scan_in"` | `scan_in` reveals the surface at full size behind a scan line that runs out from the trigger; `grow` scales it up out of the trigger |
+| `projection_motion` | `"periodic"` | Beam passes after opening: `off`, `open_close` (one pass as it settles), `periodic` (now and then) or `always` (continuously); never with reduced motion |
+| `projection_motion_style` | `"scan"` | `scan` sweeps a line across the surface, `trace` runs a spot of light around its outline, `both` does both |
+| `projection_motion_period` | `5` | 1–20 seconds between passes; Appearance offers 2, 5 and 10 |
 | `switcher_circle_bg` | `false` | `circular` style only: paint a disc behind the switcher, coloured by the window chrome's own opacity (`chrome_opacity`) and darkness (`chrome_darkness`) settings |
-| `terminal_opacity` | unset | 0.0 to 1.0, background alpha of terminals RediWM launches: Foot, kitty, Alacritty, Ghostty and WezTerm (new windows only; text stays opaque). Konsole, GNOME Terminal and other VTE terminals take it only from their own profiles. Unset keeps the opacity of your own terminal configuration. Adjustable in Appearance |
+| `terminal_opacity` | unset | 0.0 to 1.0, background alpha of terminals RediWM launches: RediTerm, Foot, kitty, Alacritty, Ghostty and WezTerm (new windows only; text stays opaque). Konsole, GNOME Terminal and other VTE terminals take it only from their own profiles. Unset keeps the opacity of your own terminal configuration. Adjustable in Appearance |
 | `inactive_dim` | `true` | windows that are not the focus lose a little brightness and colour; fullscreen windows never dim. Settings, Appearance has the switch |
 | `inactive_dim_amount` | `0.08` | 0.0 to 0.5, the fraction of brightness and of colour an unfocused window loses |
 | `border_radius` | `10` | Legacy frame radius; `[theme].radius_lg` takes precedence. |
@@ -289,6 +308,17 @@ it does nothing. Translucent edges and glass look slightly different in linear
 light. `rediwm-msg outputs` shows `hdr`, `hdr_supported`, `hdr_linear`,
 `hdr_active` (the signal is on), `hdr_refused` and `sdr_white`. Settings
 offers the switch only on displays that take HDR10.
+
+The rediwm-dm login screen sends HDR10 where the account it shows last had
+it: on the same connector, monitor and display mode on which that account's
+desktop session actually committed the signal (an output the driver refused
+HDR on is not included). The desktop then starts on the signal the login
+screen already sends instead of switching it. The login screen still picks
+its display mode from `greeter.toml`, though: when that mode differs from the
+desktop's, it stays SDR and logging in changes the mode as before. For a
+transition without a modeset, give `greeter.toml` the desktop's resolution
+and refresh rate. Accounts whose session hasn't saved this yet use
+`greeter.toml`'s own `hdr` setting.
 
 ## Power and battery
 
@@ -391,6 +421,34 @@ rediwm-msg match-window-rules --app-id foo       # dry run
 
 `tag` comes from the client (xdg-toplevel-tag), so it's metadata, not trusted
 identity.
+
+## Floating windows
+
+In Tiling and Scrolling, a window floats when, in this order (the first
+that applies wins):
+
+1. you floated or tiled that window (Super+V or **Float**/**Tile** in its
+   window menu);
+2. it is a dialog or a fixed-size window;
+3. a `[[window_rules]]` rule sets `floating`;
+4. you chose **Always float this app** or **Always tile this app** for its
+   app (window menu, or `always_float_app` / `always_tile_app`);
+5. its app ID matches a glob in `[compositor] floating_apps`.
+
+```toml
+[compositor]
+floating_apps = ["pavucontrol", "*.Calculator"]
+
+[keybinds]
+"Super+Shift+v" = "always_float_app"   # the default
+"Super+Alt+v" = "forget_app_floating"
+```
+
+Saved app choices are not a list of names. Each app ID is stored as
+HMAC-SHA256 under a random key of yours, in `$XDG_STATE_HOME/rediwm/app_float`
+next to the key in `app_key` (both 0600). Settings never lists them.
+**Forget choice for this app** in a window's menu removes one; deleting
+`app_key` forgets them all.
 
 ## `[ipc]`
 

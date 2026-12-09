@@ -71,6 +71,10 @@ pub const springs = struct {
     // same feel as the window-button chip.
     pub const start_glide = titlebar_chip;
     pub const start_glide_fade = titlebar_chip_fade;
+    // The hover highlight following the pointer in app lists and grids
+    // (`ui/hover_glide.zig`, Files' toolbar chip): twice as fast as the
+    // start menu's (four times the stiffness, half the settle time).
+    pub const hover_glide = Spring{ .damping_ratio = 1.0, .stiffness = 1800, .epsilon = 1e-3 };
     pub const taskbar_flip = Spring{ .damping_ratio = 0.9, .stiffness = 700, .epsilon = 1e-3 };
     pub const toast_flip = taskbar_flip;
     pub const switcher_scroll = Spring{ .damping_ratio = 1.0, .stiffness = 1000, .epsilon = 1e-3 };
@@ -121,6 +125,7 @@ pub const Target = enum {
     titlebar_chip_fade,
     start_glide,
     start_glide_fade,
+    hover_glide,
     window_open,
     window_launch,
     window_close,
@@ -150,8 +155,8 @@ pub const TargetSpec = struct {
     curve: Curve,
     decay: Decay = .{},
 
-    pub fn eql(a: TargetSpec, b: TargetSpec) bool {
-        return curveEql(a.curve, b.curve) and a.decay.rate == b.decay.rate and a.decay.threshold == b.decay.threshold;
+    pub fn eql(first: TargetSpec, second: TargetSpec) bool {
+        return curveEql(first.curve, second.curve) and first.decay.rate == second.decay.rate and first.decay.threshold == second.decay.threshold;
     }
 };
 
@@ -162,9 +167,9 @@ pub const Settings = struct {
     reduced_motion: ReducedMotion = .auto,
     targets: [Target.count]TargetSpec = defaultTargets(),
 
-    pub fn eql(a: Settings, b: Settings) bool {
-        if (a.enabled != b.enabled or a.speed != b.speed or a.reduced_motion != b.reduced_motion) return false;
-        for (a.targets, b.targets) |left, right| {
+    pub fn eql(first: Settings, second: Settings) bool {
+        if (first.enabled != second.enabled or first.speed != second.speed or first.reduced_motion != second.reduced_motion) return false;
+        for (first.targets, second.targets) |left, right| {
             if (!left.eql(right)) return false;
         }
         return true;
@@ -180,6 +185,7 @@ pub fn defaultSpec(target: Target) TargetSpec {
         .titlebar_chip_fade => .{ .curve = .{ .spring = springs.titlebar_chip_fade } },
         .start_glide => .{ .curve = .{ .spring = springs.start_glide } },
         .start_glide_fade => .{ .curve = .{ .spring = springs.start_glide_fade } },
+        .hover_glide => .{ .curve = .{ .spring = springs.hover_glide } },
         .taskbar_press => .{ .curve = .{ .duration = .{ .ms = 90, .ease = .out_cubic } } },
         .taskbar_flip, .toast_flip => .{ .curve = .{ .spring = springs.taskbar_flip } },
         .switcher_scroll => .{ .curve = .{ .spring = springs.switcher_scroll } },
@@ -207,11 +213,11 @@ pub fn defaultSpec(target: Target) TargetSpec {
 }
 
 pub fn defaultTargets() [Target.count]TargetSpec {
-    var t: [Target.count]TargetSpec = undefined;
+    var target_spec: [Target.count]TargetSpec = undefined;
     inline for (std.meta.tags(Target)) |tag| {
-        t[@intFromEnum(tag)] = defaultSpec(tag);
+        target_spec[@intFromEnum(tag)] = defaultSpec(tag);
     }
-    return t;
+    return target_spec;
 }
 
 /// ε is in the target's own units (opacity fraction vs camera pixels).
@@ -223,13 +229,13 @@ pub fn epsilonBounds(target: Target) struct { min: f32, max: f32 } {
     };
 }
 
-pub fn curveEql(a: Curve, b: Curve) bool {
-    if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
-    return switch (a) {
+pub fn curveEql(first: Curve, second: Curve) bool {
+    if (std.meta.activeTag(first) != std.meta.activeTag(second)) return false;
+    return switch (first) {
         .off => true,
-        .duration => |d| d.ms == b.duration.ms and d.ease == b.duration.ease,
-        .spring => |s| s.damping_ratio == b.spring.damping_ratio and s.stiffness == b.spring.stiffness and s.epsilon == b.spring.epsilon,
-        .decay => |d| d.rate == b.decay.rate and d.threshold == b.decay.threshold,
+        .duration => |duration| duration.ms == second.duration.ms and duration.ease == second.duration.ease,
+        .spring => |spring| spring.damping_ratio == second.spring.damping_ratio and spring.stiffness == second.spring.stiffness and spring.epsilon == second.spring.epsilon,
+        .decay => |decay| decay.rate == second.decay.rate and decay.threshold == second.decay.threshold,
     };
 }
 
@@ -334,13 +340,13 @@ pub const Anim = struct {
     }
 
     pub fn initCurve(from: f32, to: f32, start_ms: i64, curve: Curve) Anim {
-        var a: Anim = .{
+        var first: Anim = .{
             .from = from,
             .to = to,
             .start_ms = start_ms,
         };
-        a.installCurve(curve);
-        return a;
+        first.installCurve(curve);
+        return first;
     }
 
     /// Retargets toward `target`, starting from wherever the animation
@@ -367,15 +373,15 @@ pub const Anim = struct {
         const from = self.value(now_ms);
         const sampled_v = self.velocity(now_ms);
         const rate = @max(speed_g, 0.001);
-        const v0 = sampled_v + add_velocity / rate;
-        self.commit(now_ms, from, target, v0, curve);
+        const velocity0 = sampled_v + add_velocity / rate;
+        self.commit(now_ms, from, target, velocity0, curve);
     }
 
     /// Install a new curve from an already-sampled `(from, to, v0)`. Used
     /// when config hot-reloads: the same-target no-op in `retargetWith`
     /// would otherwise ignore a stiffness change.
-    pub fn continueFrom(self: *Anim, now_ms: i64, from: f32, to: f32, v0: f32, curve: Curve) void {
-        self.commit(now_ms, from, to, v0, curve);
+    pub fn continueFrom(self: *Anim, now_ms: i64, from: f32, to: f32, velocity0: f32, curve: Curve) void {
+        self.commit(now_ms, from, to, velocity0, curve);
     }
 
     /// A one-shot pulse that starts already displaced and eases back to rest,
@@ -429,7 +435,7 @@ pub const Anim = struct {
     pub fn active(self: Anim) bool {
         return switch (self.curve) {
             .off => false,
-            .duration => |d| d.ms > 0,
+            .duration => |duration| duration.ms > 0,
             .spring, .decay => self.settle_ms > 0,
         };
     }
@@ -444,7 +450,7 @@ pub const Anim = struct {
 
     pub fn restingValue(self: Anim) f32 {
         return switch (self.curve) {
-            .decay => |d| decayResting(self.from, self.v0, d.rate),
+            .decay => |decay| decayResting(self.from, self.v0, decay.rate),
             else => self.to,
         };
     }
@@ -464,12 +470,12 @@ pub const Anim = struct {
     /// `settled()` separately answers "should I keep waking up". Never call
     /// it twice per frame for the same Anim — it mutates `last_quantised`.
     pub fn sampleChanged(self: *Anim, now_ms: i64, quantum: f32) bool {
-        const q: f32 = if (quantum > 0) quantum else 1;
+        const step: f32 = if (quantum > 0) quantum else 1;
         const done = self.settled(now_ms);
         const sampled = self.value(now_ms);
         // Resting values must not change buckets when another output uses a
         // different quantum, or idle multi-output frames would repaint forever.
-        const rounded = if (done) sampled else @round(sampled / q) * q;
+        const rounded = if (done) sampled else @round(sampled / step) * step;
         const prev = self.last_quantised;
         self.last_quantised = rounded;
         const finished = done and !self.last_sample_settled;
@@ -486,10 +492,10 @@ pub const Anim = struct {
         return changed;
     }
 
-    pub fn commit(self: *Anim, now_ms: i64, from: f32, to: f32, v0: f32, curve: Curve) void {
+    pub fn commit(self: *Anim, now_ms: i64, from: f32, to: f32, velocity0: f32, curve: Curve) void {
         self.from = from;
         self.to = to;
-        self.v0 = v0;
+        self.v0 = velocity0;
         self.start_ms = now_ms;
         self.last_quantised = std.math.nan(f32);
         self.installCurve(curve);
@@ -510,7 +516,7 @@ pub const Anim = struct {
         if (reduced_motion_g and self.property != .opacity) return true;
         return switch (self.curve) {
             .off => true,
-            .duration => |d| d.ms <= 0,
+            .duration => |duration| duration.ms <= 0,
             .spring, .decay => self.settle_ms <= 0,
         };
     }
@@ -537,7 +543,7 @@ pub const Anim = struct {
         const elapsed = self.elapsedEffective(now_ms);
         if (elapsed <= 0) {
             return switch (self.curve) {
-                .duration => |d| sampleDuration(self.from, self.to, 0, d.ms, d.ease),
+                .duration => |duration| sampleDuration(self.from, self.to, 0, duration.ms, duration.ease),
                 else => .{ .value = self.from, .velocity = self.v0 },
             };
         }
@@ -546,9 +552,9 @@ pub const Anim = struct {
         }
         return switch (self.curve) {
             .off => .{ .value = self.to, .velocity = 0 },
-            .duration => |d| sampleDuration(self.from, self.to, elapsed, d.ms, d.ease),
-            .spring => |s| sampleSpring(self.from, self.to, self.v0, s, elapsed / 1000.0),
-            .decay => |d| sampleDecay(self.from, self.v0, d, elapsed / 1000.0),
+            .duration => |duration| sampleDuration(self.from, self.to, elapsed, duration.ms, duration.ease),
+            .spring => |spring| sampleSpring(self.from, self.to, self.v0, spring, elapsed / 1000.0),
+            .decay => |decay| sampleDecay(self.from, self.v0, decay, elapsed / 1000.0),
         };
     }
 };
@@ -578,8 +584,8 @@ pub const VelocityTracker = struct {
     }
 
     pub fn velocity(self: VelocityTracker, now_ms: i64) f32 {
-        var n: usize = 0;
-        var t0: i64 = 0;
+        var count: usize = 0;
+        var start_ms: i64 = 0;
         var sum_t: f64 = 0;
         var sum_x: f64 = 0;
         var sum_tt: f64 = 0;
@@ -588,24 +594,24 @@ pub const VelocityTracker = struct {
 
         var i: u8 = 0;
         while (i < self.count) : (i += 1) {
-            const s = self.at(i);
-            if (now_ms - s.time_ms > 100) continue;
-            if (n == 0) t0 = s.time_ms;
-            const t = @as(f64, @floatFromInt(s.time_ms - t0)) / 1000.0;
-            const x: f64 = s.position;
-            sum_t += t;
+            const sample = self.at(i);
+            if (now_ms - sample.time_ms > 100) continue;
+            if (count == 0) start_ms = sample.time_ms;
+            const seconds = @as(f64, @floatFromInt(sample.time_ms - start_ms)) / 1000.0;
+            const x: f64 = sample.position;
+            sum_t += seconds;
             sum_x += x;
-            sum_tt += t * t;
-            sum_tx += t * x;
-            last_ms = s.time_ms;
-            n += 1;
+            sum_tt += seconds * seconds;
+            sum_tx += seconds * x;
+            last_ms = sample.time_ms;
+            count += 1;
         }
-        if (n < 2) return 0;
+        if (count < 2) return 0;
         if (now_ms - last_ms > 50) return 0;
-        const nf: f64 = @floatFromInt(n);
-        const denom = nf * sum_tt - sum_t * sum_t;
+        const count_float: f64 = @floatFromInt(count);
+        const denom = count_float * sum_tt - sum_t * sum_t;
         if (@abs(denom) < 1e-18) return 0;
-        return @floatCast((nf * sum_tx - sum_t * sum_x) / denom);
+        return @floatCast((count_float * sum_tx - sum_t * sum_x) / denom);
     }
 
     pub fn at(self: VelocityTracker, i: u8) Sample {
@@ -621,17 +627,17 @@ pub const VelocityTracker = struct {
 };
 
 /// Apple-style rubber band: maps a positive overshoot `x` into `(0, d)`.
-pub fn rubber(overshoot: f32, dimension: f32, c: f32) f32 {
-    if (overshoot <= 0 or dimension <= 0 or c <= 0) return 0;
+pub fn rubber(overshoot: f32, dimension: f32, coefficient: f32) f32 {
+    if (overshoot <= 0 or dimension <= 0 or coefficient <= 0) return 0;
     const x: f64 = overshoot;
-    const d: f64 = dimension;
-    const cc: f64 = c;
-    return @floatCast((1.0 - 1.0 / (x * cc / d + 1.0)) * d);
+    const size: f64 = dimension;
+    const cc: f64 = coefficient;
+    return @floatCast((1.0 - 1.0 / (x * cc / size + 1.0)) * size);
 }
 
-pub fn rubberClamp(value: f32, min: f32, max: f32, dimension: f32, c: f32) f32 {
-    if (value < min) return min - rubber(min - value, dimension, c);
-    if (value > max) return max + rubber(value - max, dimension, c);
+pub fn rubberClamp(value: f32, min: f32, max: f32, dimension: f32, coefficient: f32) f32 {
+    if (value < min) return min - rubber(min - value, dimension, coefficient);
+    if (value > max) return max + rubber(value - max, dimension, coefficient);
     return value;
 }
 
@@ -673,9 +679,9 @@ pub fn observeElapsed(start_ms: i64, now_ms: i64) void {
 /// `!settled`, recording the observation on the way. Use wherever a keep-awake
 /// decision reads `settled()` on an Anim that this frame never passes through
 /// `sampleChanged` — otherwise the frame is scheduled with nothing observed.
-pub fn observeUnsettled(a: Anim, now_ms: i64) bool {
-    if (a.settled(now_ms)) return false;
-    observeElapsed(a.start_ms, now_ms);
+pub fn observeUnsettled(first: Anim, now_ms: i64) bool {
+    if (first.settled(now_ms)) return false;
+    observeElapsed(first.start_ms, now_ms);
     return true;
 }
 
@@ -714,12 +720,7 @@ pub fn clockOverridden() bool {
 pub fn nowMs() i64 {
     if (override_ms) |ms| return ms;
     if (frame_ms) |ms| return ms;
-    var ts: std.posix.timespec = undefined;
-    switch (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts))) {
-        .SUCCESS => {},
-        else => return 0,
-    }
-    return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000);
+    return @import("platform").clock.monotonicMs();
 }
 
 pub fn setSpeed(new_speed: f32) void {
@@ -799,17 +800,17 @@ pub const LiveCapture = struct {
 pub fn captureIfLive(
     allocator: std.mem.Allocator,
     list: *std.ArrayList(LiveCapture),
-    a: *Anim,
+    first: *Anim,
     target: Target,
     now_ms: i64,
 ) !void {
-    if (!a.active() or a.settled(now_ms)) return;
+    if (!first.active() or first.settled(now_ms)) return;
     try list.append(allocator, .{
-        .ptr = a,
+        .ptr = first,
         .target = target,
-        .from = a.value(now_ms),
-        .to = a.to,
-        .v0 = a.velocity(now_ms),
+        .from = first.value(now_ms),
+        .to = first.to,
+        .v0 = first.velocity(now_ms),
     });
 }
 

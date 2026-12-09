@@ -1,6 +1,7 @@
 const std = @import("std");
-const c = @import("files/c.zig").api;
+const c = @import("c_gfx");
 const formats = @import("images/formats.zig");
+const App = @import("images/app.zig").App;
 const a = std.heap.c_allocator;
 
 pub fn main(init: std.process.Init) void {
@@ -21,7 +22,7 @@ fn run(init: std.process.Init) !void {
     }
     var paths: std.ArrayList([:0]const u8) = .empty;
     defer {
-        for (paths.items) |p| a.free(p);
+        for (paths.items) |path| a.free(path);
         paths.deinit(a);
     }
     var selected: usize = 0;
@@ -32,20 +33,20 @@ fn run(init: std.process.Init) !void {
         defer bytes.deinit(a);
         var buf: [8192]u8 = undefined;
         while (true) {
-            const n = c.read(0, &buf, buf.len);
-            if (n == 0) break;
-            if (n < 0) {
-                if (std.posix.errno(n) == .INTR) continue;
+            const got = c.read(0, &buf, buf.len);
+            if (got == 0) break;
+            if (got < 0) {
+                if (std.posix.errno(got) == .INTR) continue;
                 return error.ReadFailed;
             }
-            if (bytes.items.len + @as(usize, @intCast(n)) > 16 * 1024 * 1024) return error.ListTooLarge;
-            try bytes.appendSlice(a, buf[0..@intCast(n)]);
+            if (bytes.items.len + @as(usize, @intCast(got)) > 16 * 1024 * 1024) return error.ListTooLarge;
+            try bytes.appendSlice(a, buf[0..@intCast(got)]);
         }
         if (bytes.items.len == 0 or bytes.items[bytes.items.len - 1] != 0) return error.InvalidList;
-        var it = std.mem.splitScalar(u8, bytes.items[0 .. bytes.items.len - 1], 0);
-        while (it.next()) |p| {
-            if (p.len == 0 or !std.fs.path.isAbsolute(p)) return error.InvalidList;
-            try paths.append(a, try a.dupeSentinel(u8, p, 0));
+        var parts = std.mem.splitScalar(u8, bytes.items[0 .. bytes.items.len - 1], 0);
+        while (parts.next()) |path| {
+            if (path.len == 0 or !std.fs.path.isAbsolute(path)) return error.InvalidList;
+            try paths.append(a, try a.dupeSentinel(u8, path, 0));
         }
     } else {
         var first: usize = 1;
@@ -65,22 +66,22 @@ fn run(init: std.process.Init) !void {
                 while (c.readdir(directory)) |entry| {
                     const name = std.mem.sliceTo(entry.*.d_name[0..], 0);
                     if (name.len == 0 or name[0] == '.' or !formats.candidate(name)) continue;
-                    const p = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ dir, name }, 0);
-                    if (std.mem.eql(u8, p, target)) {
-                        a.free(p);
+                    const path_z = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ dir, name }, 0);
+                    if (std.mem.eql(u8, path_z, target)) {
+                        a.free(path_z);
                         continue;
                     }
                     if (entry.*.d_type != c.DT_REG) {
-                        var st: c.struct_stat = undefined;
-                        if (c.stat(p, &st) != 0 or (st.st_mode & c.S_IFMT) != c.S_IFREG) {
-                            a.free(p);
+                        var stat: c.struct_stat = undefined;
+                        if (c.stat(path_z, &stat) != 0 or (stat.st_mode & c.S_IFMT) != c.S_IFREG) {
+                            a.free(path_z);
                             continue;
                         }
                     }
-                    try paths.append(a, p);
+                    try paths.append(a, path_z);
                 }
                 std.mem.sort([:0]const u8, paths.items, {}, less);
-                for (paths.items, 0..) |p, i| if (std.mem.eql(u8, p, target)) {
+                for (paths.items, 0..) |path, i| if (std.mem.eql(u8, path, target)) {
                     selected = i;
                     break;
                 };
@@ -88,5 +89,17 @@ fn run(init: std.process.Init) !void {
         }
     }
     if (paths.items.len == 0 or selected >= paths.items.len) return error.InvalidSelection;
-    try @import("images/main.zig").run(init, paths.items, selected, std.mem.eql(u8, std.mem.span(args[1]), "--list-stdin"));
+    var app = try App.init(paths.items, selected);
+    defer app.deinit();
+    app.io = init.io;
+    // Files passes its list on stdin when it opens a preview.
+    app.return_focus = std.mem.eql(u8, std.mem.span(args[1]), "--list-stdin");
+    try @import("app_kit").window.run(App, &app, init, .{
+        .app_id = "rediwm-images",
+        .default_width = 1080,
+        .default_height = 640,
+        .min_width = 360,
+        .min_height = 240,
+        .server_decorations = init.minimal.environ.getPosix("REDIWM_IMAGES_FORCE_CSD") == null,
+    });
 }

@@ -8,6 +8,22 @@ App IDs and other protocol requests keep their upstream behavior. wlroots
 validates titles before emitting `set_title`, so RediWM's title listener cannot
 implement this policy itself.
 
+`0002-keep-max-bpc-when-it-has-no-effect.patch` stops the DRM backend from
+rewriting a connector's `max bpc` when the sink's EDID colour depth makes the
+change a no-op. Any `max bpc` change is a full modeset in the kernel, and
+wlroots writes 8 over the boot default of 12, so the first commit after boot
+power-cycled eDP panels: 1.1-1.3 s of the greeter's start on i915
+(`docs/greeter-readiness.md`). wlroots writes the property inside its atomic
+commit, so RediWM cannot avoid it itself. RediOS builds the same patch into
+its system wlroots (the redi overlay's `gui-libs/wlroots`); keep the copies
+identical.
+
+`0003-synchronize-vulkan-attachment-loads.patch` includes colour attachment
+loads and writes in the subpass dependencies of wlroots 0.20.2. The Khronos
+synchronization validator reports a read-after-write hazard on the attachment
+layout transition in wlroots' own pass when preparing textures for the Vulkan
+scene pass. The blending subpass also reads its input as an input attachment.
+
 `scripts/build-wlroots.sh` applies these patches to the checksummed wlroots
 release. Its build cache includes the patch contents. To enable the policy,
 including on systems that already package wlroots:

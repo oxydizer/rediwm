@@ -2,16 +2,18 @@
 //! child processes, file-change notification, the program's own path, where
 //! the system's helper programs live, who is on the other end of a unix socket,
 //! renaming without replacing, reading and examining directories,
-//! process attributes (no core dumps, no new privileges), wake descriptors and
-//! syscall filters.
+//! process attributes (no core dumps, no new privileges), wake descriptors,
+//! syscall filters and the monotonic clock.
 //! Callers never test the OS; `std.os.linux` is used only in here (see
 //! `AGENTS.md` beside this file). No compositor imports.
 pub const login_io = @import("login_io.zig");
 pub const login_process = @import("login_process.zig");
 pub const child = @import("child.zig");
+pub const clock = @import("clock.zig");
 pub const dirwalk = @import("dirwalk.zig");
 pub const exe = @import("exe.zig");
 pub const fs = @import("fs.zig");
+pub const mounts = @import("mounts.zig");
 pub const peer = @import("peer.zig");
 pub const process = @import("process.zig");
 pub const wake = @import("wake.zig");
@@ -31,6 +33,7 @@ test {
     _ = dirwalk;
     _ = exe;
     _ = fs;
+    _ = mounts;
     _ = peer;
     _ = process;
     _ = rfkill;

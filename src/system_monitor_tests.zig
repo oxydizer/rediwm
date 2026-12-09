@@ -45,6 +45,8 @@ test "monitor backend lists and describes this process and the machine" {
 
 test "monitor stat parsing preserves tricky names and rejects partial data" {
     const stat = linux.parseStat("123 (a ) strange\nname) S 1 2 3 4 5 6 7 8 9 10 100 50 0 0 20 0 1 0 987654 10000 42\n").?;
+    try std.testing.expectEqual(@as(i32, 2), stat.group);
+    try std.testing.expectEqual(@as(i32, 3), stat.session);
     try std.testing.expectEqual(@as(i32, 1), stat.ppid);
     try std.testing.expectEqualStrings("a ) strange\nname", stat.name);
     try std.testing.expectEqual(@as(u64, 150), stat.cpu);

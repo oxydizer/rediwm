@@ -78,11 +78,26 @@ under systemd (cold boot / logout back to the greeter):
 
 * The first atomic modeset blocks in the kernel for 1.24-1.34 s (five boots), against
   3-8 ms once the panel is already driven. wlroots' modesets are blocking.
+  Cause (found 2026-12-01 on an Intel-only ThinkPad, i915, 6.18): wlroots 0.20 writes
+  `max bpc` = 8 on every modeset (`backend/drm/atomic.c`, `pick_max_bpc`), and the
+  boot default is 12. Any `max bpc` change sets `connectors_changed` in
+  `drm_atomic_helper_check_modeset()`, and i915's fastset only clears `mode_changed`,
+  so the eDP panel is power-cycled (its PPS delays: 500 ms cycle + 200 up + 260
+  backlight off + 50 down). Setting only `max bpc` 8 to 12 takes 1168 ms on its own.
+  Dropping the write cut the cold-boot greeter from 2268 to 1152 ms. On an 8 bpc EDID
+  the value has no effect, so `patches/wlroots/0002-keep-max-bpc-when-it-has-no-effect.patch`
+  skips it there (2268 to 1212 ms with that library). A VM never shows this: there is
+  no panel and no `max bpc`.
 * The secondary NVIDIA GPU: glvnd loading its EGL vendor, then a multi-GPU renderer,
   about 450 / 150 ms, even with nothing connected to it.
 * `pam_systemd` waits for `user@UID.service`, which the greeter does not use: about
   400 / 130 ms. redinit masks it.
-* libinput opening every device: about 200 ms, in both cases.
+* libinput opening every device: about 200 ms, in both cases. Most of it is closing
+  the devices libinput rejects (7 of 19 on the ThinkPad). After logind's
+  `ReleaseDevice`, the greeter's `close()` is the last reference, and evdev's release
+  waits for an RCU grace period: 25-53 ms each (`CONFIG_HZ=250`, preempt RCU).
+  `/sys/kernel/rcu_expedited=1` (or `rcupdate.rcu_expedited=1`) cut backend start to
+  backend ready from about 400 to 96 ms, and the cold-boot greeter from 1152 to 845 ms.
 
 ## Comparing builds
 

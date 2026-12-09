@@ -88,7 +88,7 @@ const Api = struct {
 };
 
 fn span(value: ?[*:0]const u8) []const u8 {
-    return if (value) |v| std.mem.span(v) else "";
+    return if (value) |found| std.mem.span(found) else "";
 }
 
 /// Blocking: reads the whole default ruleset. Null without the library or
@@ -108,13 +108,13 @@ fn build(api: *const Api, context: *Context) !Catalog {
     errdefer catalog.deinit();
     const arena = catalog.arena.allocator();
     var list: std.ArrayList(Entry) = .empty;
-    var it = api.layout_first(context);
-    while (it) |layout| : (it = api.layout_next(layout)) {
+    var iterator = api.layout_first(context);
+    while (iterator) |layout| : (iterator = api.layout_next(layout)) {
         var languages: std.ArrayList(u8) = .empty;
         var code = api.iso639_first(layout);
-        while (code) |c| : (code = api.iso639_next(c)) {
+        while (code) |entry| : (code = api.iso639_next(entry)) {
             if (languages.items.len > 0) try languages.append(arena, ' ');
-            try languages.appendSlice(arena, span(api.iso639_code(c)));
+            try languages.appendSlice(arena, span(api.iso639_code(entry)));
         }
         try list.append(arena, .{
             .layout = try arena.dupe(u8, span(api.layout_name(layout))),

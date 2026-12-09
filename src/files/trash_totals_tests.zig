@@ -1,5 +1,5 @@
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const totals = @import("trash_totals.zig");
 const collect = totals.collect;
 

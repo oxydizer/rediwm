@@ -13,6 +13,7 @@ const theme = @import("../theme.zig");
 const sdf = @import("../sdf.zig");
 const text = @import("../text.zig");
 
+pub const TrackStripes = @import("scrollbar_track.zig").Stripes;
 pub const Axis = enum { vertical, horizontal };
 
 pub const Rect = struct {
@@ -21,8 +22,8 @@ pub const Rect = struct {
     w: f32,
     h: f32,
 
-    pub fn contains(r: Rect, x: f32, y: f32) bool {
-        return x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h;
+    pub fn contains(rect: Rect, x: f32, y: f32) bool {
+        return x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h;
     }
 };
 
@@ -46,8 +47,8 @@ fn along(axis: Axis, x: f32, y: f32) f32 {
     return if (axis == .vertical) y else x;
 }
 
-fn extent(axis: Axis, r: Rect) f32 {
-    return if (axis == .vertical) r.h else r.w;
+fn extent(axis: Axis, rect: Rect) f32 {
+    return if (axis == .vertical) rect.h else rect.w;
 }
 
 /// Where one bar is, shared by painting and pointer hit testing. `track` is the
@@ -82,12 +83,12 @@ pub const Geometry = struct {
         return .{ .axis = axis, .track = track, .thumb = thumb, .max_offset = max_offset, .page = viewport };
     }
 
-    pub fn overThumb(g: Geometry, x: f32, y: f32) bool {
-        return g.thumb.contains(x, y);
+    pub fn overThumb(geometry: Geometry, x: f32, y: f32) bool {
+        return geometry.thumb.contains(x, y);
     }
 
-    pub fn overTrack(g: Geometry, x: f32, y: f32) bool {
-        return g.track.contains(x, y);
+    pub fn overTrack(geometry: Geometry, x: f32, y: f32) bool {
+        return geometry.track.contains(x, y);
     }
 };
 
@@ -99,11 +100,11 @@ pub const Press = union(enum) {
 };
 
 /// What a press at (x, y) does, or null when it misses the bar.
-pub fn press(g: Geometry, x: f32, y: f32, offset: f32) ?Press {
-    if (!g.overTrack(x, y)) return null;
-    if (g.overThumb(x, y)) return .grab;
-    const before = along(g.axis, x, y) < along(g.axis, g.thumb.x, g.thumb.y);
-    return .{ .page = std.math.clamp(offset + (if (before) -g.page else g.page), 0, g.max_offset) };
+pub fn press(geometry: Geometry, x: f32, y: f32, offset: f32) ?Press {
+    if (!geometry.overTrack(x, y)) return null;
+    if (geometry.overThumb(x, y)) return .grab;
+    const before = along(geometry.axis, x, y) < along(geometry.axis, geometry.thumb.x, geometry.thumb.y);
+    return .{ .page = std.math.clamp(offset + (if (before) -geometry.page else geometry.page), 0, geometry.max_offset) };
 }
 
 /// A thumb being dragged. The pointer's travel maps through the thumb's travel
@@ -113,29 +114,29 @@ pub const Drag = struct {
     pointer: f32 = 0,
     offset: f32 = 0,
 
-    pub fn begin(d: *Drag, g: Geometry, x: f32, y: f32, offset: f32) void {
-        d.* = .{ .active = true, .pointer = along(g.axis, x, y), .offset = offset };
+    pub fn begin(drag: *Drag, geometry: Geometry, x: f32, y: f32, offset: f32) void {
+        drag.* = .{ .active = true, .pointer = along(geometry.axis, x, y), .offset = offset };
     }
 
     /// Starts from a pointer already reduced to its position along the axis.
-    pub fn beginAt(d: *Drag, pointer: f32, offset: f32) void {
-        d.* = .{ .active = true, .pointer = pointer, .offset = offset };
+    pub fn beginAt(drag: *Drag, pointer: f32, offset: f32) void {
+        drag.* = .{ .active = true, .pointer = pointer, .offset = offset };
     }
 
-    pub fn end(d: *Drag) void {
-        d.active = false;
+    pub fn end(drag: *Drag) void {
+        drag.active = false;
     }
 
     /// The scroll offset for the pointer at (x, y), outside the bar or not.
-    pub fn offsetAt(d: Drag, g: Geometry, x: f32, y: f32) f32 {
-        return d.offsetFor(g, along(g.axis, x, y));
+    pub fn offsetAt(drag: Drag, geometry: Geometry, x: f32, y: f32) f32 {
+        return drag.offsetFor(geometry, along(geometry.axis, x, y));
     }
 
     /// The same for a pointer already reduced to its position along the axis.
-    pub fn offsetFor(d: Drag, g: Geometry, pointer: f32) f32 {
-        const travel = extent(g.axis, g.track) - extent(g.axis, g.thumb);
-        if (travel <= 0) return d.offset;
-        return std.math.clamp(d.offset + (pointer - d.pointer) * g.max_offset / travel, 0, g.max_offset);
+    pub fn offsetFor(drag: Drag, geometry: Geometry, pointer: f32) f32 {
+        const travel = extent(geometry.axis, geometry.track) - extent(geometry.axis, geometry.thumb);
+        if (travel <= 0) return drag.offset;
+        return std.math.clamp(drag.offset + (pointer - drag.pointer) * geometry.max_offset / travel, 0, geometry.max_offset);
     }
 };
 
@@ -167,11 +168,11 @@ pub const Look = struct {
 /// The thumb for `state`: centred in the gutter across its thickness, as wide
 /// as `configured` (`scrollbar_width`) makes it right now, tinted toward the
 /// palette's accent.
-pub fn look(g: Geometry, state: Appearance, configured: f32, palette: theme.Theme) Look {
-    const gutter_thickness = if (g.axis == .vertical) g.track.w else g.track.h;
+pub fn look(geometry: Geometry, state: Appearance, configured: f32, palette: theme.Theme) Look {
+    const gutter_thickness = if (geometry.axis == .vertical) geometry.track.w else geometry.track.h;
     const thickness = @min(state.width(configured), @max(0, gutter_thickness - 2));
-    var rect = g.thumb;
-    if (g.axis == .vertical) {
+    var rect = geometry.thumb;
+    if (geometry.axis == .vertical) {
         rect.x += (rect.w - thickness) / 2;
         rect.w = thickness;
     } else {
@@ -189,8 +190,8 @@ pub fn look(g: Geometry, state: Appearance, configured: f32, palette: theme.Them
     const track_thickness: f32 = @max(0, gutter_thickness - 2);
     var track_color = palette.relief_dark;
     track_color[3] = std.math.clamp(track_color[3] * 0.75, 0.12, 0.5);
-    var track_rect = g.track;
-    if (g.axis == .vertical) {
+    var track_rect = geometry.track;
+    if (geometry.axis == .vertical) {
         track_rect.x += (track_rect.w - track_thickness) / 2;
         track_rect.w = track_thickness;
     } else {
@@ -199,105 +200,105 @@ pub fn look(g: Geometry, state: Appearance, configured: f32, palette: theme.Them
     }
     // Nested corners: the groove's radius is the thumb's plus the margin between.
     const track_radius = @min(cornerRadius(track_thickness) + 1.5, track_thickness / 2);
-    return .{ .stripe_period = palette.scrollbar_track_stripe_period, .stripe_width = palette.scrollbar_track_stripe_width, .stripe_slope = palette.scrollbar_track_stripe_slope, .track_fill = palette.scrollbar_track, .track_stripe = palette.scrollbar_track_stripe, .track = track_rect, .track_radius = track_radius, .track_color = track_color, .track_relief = palette.scrollbar_track_relief, .thumb_relief = palette.scrollbar_thumb_relief, .rect = rect, .radius = cornerRadius(thickness), .color = color, .axis = g.axis, .highlight = highlight, .shine = state.shine, .glow = @max(palette.scrollbar_glow, 0) };
+    return .{ .stripe_period = palette.scrollbar_track_stripe_period, .stripe_width = palette.scrollbar_track_stripe_width, .stripe_slope = palette.scrollbar_track_stripe_slope, .track_fill = palette.scrollbar_track, .track_stripe = palette.scrollbar_track_stripe, .track = track_rect, .track_radius = track_radius, .track_color = track_color, .track_relief = palette.scrollbar_track_relief, .thumb_relief = palette.scrollbar_thumb_relief, .rect = rect, .radius = cornerRadius(thickness), .color = color, .axis = geometry.axis, .highlight = highlight, .shine = state.shine, .glow = @max(palette.scrollbar_glow, 0) };
 }
 
 /// Whether `l`'s thumb gets the lit-edge raster. A flat thumb (`scrollbar_glow`
 /// of 0) or an unlit one is a plain rounded fill, in the widget tree and Cairo alike.
-pub fn lit(l: Look) bool {
-    return l.shine > 0 and l.glow > 0;
+pub fn lit(style: Look) bool {
+    return style.shine > 0 and style.glow > 0;
 }
 
-pub fn hasTrack(l: Look) bool {
-    return l.track_relief != .flat or l.track_fill[3] > 0 or (l.track_stripe[3] > 0 and l.stripe_period > 0 and l.stripe_width > 0);
+pub fn hasTrack(style: Look) bool {
+    return style.track_relief != .flat or style.track_fill[3] > 0 or (style.track_stripe[3] > 0 and style.stripe_period > 0 and style.stripe_width > 0);
 }
 
 /// The optional painted track and groove. It stays
 /// inside the track's own box, so the gutter's damage covers it.
-pub fn paintTrack(r: *@import("../paint.zig").Renderer, l: Look) void {
-    if (!hasTrack(l) or l.track.w <= 0 or l.track.h <= 0) return;
-    @import("scrollbar_track.zig").paint(r, l);
-    if (l.track_relief == .flat) return;
-    r.fillRect(l.track.x, l.track.y, l.track.w, l.track.h, .{
-        .color = l.track_color,
-        .radius = l.track_radius,
-        .relief = l.track_relief,
+pub fn paintTrack(renderer: *@import("../paint.zig").Renderer, style: Look) void {
+    if (!hasTrack(style) or style.track.w <= 0 or style.track.h <= 0) return;
+    @import("scrollbar_track.zig").paint(renderer, style);
+    if (style.track_relief == .flat) return;
+    renderer.fillRect(style.track.x, style.track.y, style.track.w, style.track.h, .{
+        .color = style.track_color,
+        .radius = style.track_radius,
+        .relief = style.track_relief,
     });
 }
 
 /// The groove, then the thumb. Cairo clients use this same painter through
 /// `ui/cairo.zig`'s `drawScrollbar`.
-pub fn paint(r: *@import("../paint.zig").Renderer, l: Look) void {
-    paintTrack(r, l);
-    paintThumb(r, l);
+pub fn paint(renderer: *@import("../paint.zig").Renderer, style: Look) void {
+    paintTrack(renderer, style);
+    paintThumb(renderer, style);
 }
 
 /// The light stays inside the thumb, so ordinary scrollbar damage erases it.
-pub fn paintThumb(r: *@import("../paint.zig").Renderer, l: Look) void {
-    if (!lit(l)) {
-        r.fillRect(l.rect.x, l.rect.y, l.rect.w, l.rect.h, .{ .color = l.color, .radius = l.radius });
-        paintThumbRelief(r, l);
+pub fn paintThumb(renderer: *@import("../paint.zig").Renderer, style: Look) void {
+    if (!lit(style)) {
+        renderer.fillRect(style.rect.x, style.rect.y, style.rect.w, style.rect.h, .{ .color = style.color, .radius = style.radius });
+        paintThumbRelief(renderer, style);
         return;
     }
-    const box = l.rect;
+    const box = style.rect;
     if (box.w <= 0 or box.h <= 0) return;
-    const s = r.scale;
-    var left = box.x * s;
-    var top = box.y * s;
-    var right = (box.x + box.w) * s;
-    var bottom = (box.y + box.h) * s;
-    if (r.effectiveClip()) |clip| {
-        left = @max(left, clip.x * s);
-        top = @max(top, clip.y * s);
-        right = @min(right, (clip.x + clip.w) * s);
-        bottom = @min(bottom, (clip.y + clip.h) * s);
+    const scale = renderer.scale;
+    var left = box.x * scale;
+    var top = box.y * scale;
+    var right = (box.x + box.w) * scale;
+    var bottom = (box.y + box.h) * scale;
+    if (renderer.effectiveClip()) |clip| {
+        left = @max(left, clip.x * scale);
+        top = @max(top, clip.y * scale);
+        right = @min(right, (clip.x + clip.w) * scale);
+        bottom = @min(bottom, (clip.y + clip.h) * scale);
     }
     const x0: i32 = @intFromFloat(@floor(@max(0, left)));
     const y0: i32 = @intFromFloat(@floor(@max(0, top)));
-    const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.width)), right)));
-    const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.height)), bottom)));
-    r.clean = false;
+    const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.width)), right)));
+    const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.height)), bottom)));
+    renderer.clean = false;
     var py = y0;
     while (py < y1) : (py += 1) {
-        const y = (@as(f32, @floatFromInt(py)) + 0.5) / s - box.y;
+        const y = (@as(f32, @floatFromInt(py)) + 0.5) / scale - box.y;
         var px = x0;
         while (px < x1) : (px += 1) {
-            const x = (@as(f32, @floatFromInt(px)) + 0.5) / s - box.x;
-            const distance = sdf.sdRoundedBox(x, y, 0, 0, box.w, box.h, l.radius);
-            const coverage = sdf.coverage(distance * s);
+            const x = (@as(f32, @floatFromInt(px)) + 0.5) / scale - box.x;
+            const distance = sdf.sdRoundedBox(x, y, 0, 0, box.w, box.h, style.radius);
+            const coverage = sdf.coverage(distance * scale);
             if (coverage <= 0) continue;
-            const length = if (l.axis == .vertical) box.h else box.w;
-            const thickness = if (l.axis == .vertical) box.w else box.h;
-            const u = (if (l.axis == .vertical) y else x) / length;
-            const v = (if (l.axis == .vertical) x else y) / thickness;
-            const along_light = (u - 0.38) / 0.62;
+            const length = if (style.axis == .vertical) box.h else box.w;
+            const thickness = if (style.axis == .vertical) box.w else box.h;
+            const along_fraction = (if (style.axis == .vertical) y else x) / length;
+            const across_fraction = (if (style.axis == .vertical) x else y) / thickness;
+            const along_light = (along_fraction - 0.38) / 0.62;
             const falloff = @max(0, 1 - along_light * along_light);
             const light = falloff * falloff;
             const edge = 1 - std.math.clamp(-distance / 1.1, 0, 1);
-            const face = @max(0, 1 - @abs(v - 0.30) / 0.65);
-            const strength = @min(1, l.shine * l.glow * l.highlight[3] * light * (0.24 * face + 0.68 * edge));
-            var color = l.color;
-            for (color[0..3], l.highlight[0..3]) |*channel, target| channel.* += (target - channel.*) * strength;
-            text.blendPixel(&r.pixels[@intCast(py * r.width + px)], .{ .r = color[0], .g = color[1], .b = color[2], .a = color[3] }, coverage);
+            const face = @max(0, 1 - @abs(across_fraction - 0.30) / 0.65);
+            const strength = @min(1, style.shine * style.glow * style.highlight[3] * light * (0.24 * face + 0.68 * edge));
+            var color = style.color;
+            for (color[0..3], style.highlight[0..3]) |*channel, target| channel.* += (target - channel.*) * strength;
+            text.blendPixel(&renderer.pixels[@intCast(py * renderer.width + px)], .{ .r = color[0], .g = color[1], .b = color[2], .a = color[3] }, coverage);
         }
     }
-    paintThumbRelief(r, l);
+    paintThumbRelief(renderer, style);
 }
 
-fn paintThumbRelief(r: *@import("../paint.zig").Renderer, l: Look) void {
-    r.paintShapeRelief(l.thumb_relief, .{
-        .x = l.rect.x,
-        .y = l.rect.y,
-        .w = l.rect.w,
-        .h = l.rect.h,
-        .radius = l.radius,
+fn paintThumbRelief(renderer: *@import("../paint.zig").Renderer, style: Look) void {
+    renderer.paintShapeRelief(style.thumb_relief, .{
+        .x = style.rect.x,
+        .y = style.rect.y,
+        .w = style.rect.w,
+        .h = style.rect.h,
+        .radius = style.radius,
     }, .{
         .within = .{
-            .x = l.track.x,
-            .y = l.track.y,
-            .w = l.track.w,
-            .h = l.track.h,
-            .radius = l.track_radius,
+            .x = style.track.x,
+            .y = style.track.y,
+            .w = style.track.w,
+            .h = style.track.h,
+            .radius = style.track_radius,
         },
     });
 }

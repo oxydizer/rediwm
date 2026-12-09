@@ -71,8 +71,8 @@ pub fn parseAllowField(
     if (trimmed[0] == '[') {
         // Array of strings, e.g. ["capture", "windows"]
         const inner = if (trimmed[trimmed.len - 1] == ']') trimmed[1 .. trimmed.len - 1] else trimmed[1..];
-        var it = std.mem.splitScalar(u8, inner, ',');
-        while (it.next()) |item| {
+        var parts = std.mem.splitScalar(u8, inner, ',');
+        while (parts.next()) |item| {
             const raw = stripQuotes(item);
             if (raw.len == 0) continue;
             if (parseGroup(raw)) |group| {

@@ -30,10 +30,10 @@ pub fn parseSavedLine(line: []const u8) ?struct { desktop_id: []const u8, size: 
     const trimmed = std.mem.trim(u8, line, " \t\r");
     if (trimmed.len == 0 or trimmed[0] == '#') return null;
 
-    var it = std.mem.splitScalar(u8, trimmed, '\t');
-    const id = it.next() orelse return null;
-    const w_str = it.next() orelse return null;
-    const h_str = it.next() orelse return null;
+    var parts = std.mem.splitScalar(u8, trimmed, '\t');
+    const id = parts.next() orelse return null;
+    const w_str = parts.next() orelse return null;
+    const h_str = parts.next() orelse return null;
 
     const w = std.fmt.parseInt(i32, w_str, 10) catch return null;
     const h = std.fmt.parseInt(i32, h_str, 10) catch return null;
@@ -89,18 +89,18 @@ pub fn save(io: Io, environ: std.process.Environ, desktop_id: []const u8, width:
         if (trimmed.len == 0) continue;
         if (parseSavedLine(trimmed)) |parsed| {
             if (std.mem.eql(u8, parsed.desktop_id, desktop_id)) {
-                const s = std.fmt.allocPrint(a, "{s}\t{d}\t{d}\n", .{ desktop_id, width, height }) catch return;
-                out.appendSlice(a, s) catch return;
+                const entry_text = std.fmt.allocPrint(a, "{s}\t{d}\t{d}\n", .{ desktop_id, width, height }) catch return;
+                out.appendSlice(a, entry_text) catch return;
                 replaced = true;
                 continue;
             }
         }
-        const s = std.fmt.allocPrint(a, "{s}\n", .{trimmed}) catch return;
-        out.appendSlice(a, s) catch return;
+        const entry_text = std.fmt.allocPrint(a, "{s}\n", .{trimmed}) catch return;
+        out.appendSlice(a, entry_text) catch return;
     }
     if (!replaced) {
-        const s = std.fmt.allocPrint(a, "{s}\t{d}\t{d}\n", .{ desktop_id, width, height }) catch return;
-        out.appendSlice(a, s) catch return;
+        const entry_text = std.fmt.allocPrint(a, "{s}\t{d}\t{d}\n", .{ desktop_id, width, height }) catch return;
+        out.appendSlice(a, entry_text) catch return;
     }
 
     const tmp_path = std.fmt.allocPrint(a, "{s}.tmp", .{file_path}) catch return;

@@ -10,9 +10,10 @@ const workspaces = @import("../workspaces.zig");
 
 pub fn window(output: *Output) ?*Toplevel {
     const server = output.server;
+    if (server.world.panorama.output == output) return null;
     const focused = server.input.seat.keyboard_state.focused_surface orelse return null;
     const top = Toplevel.fromSurface(server, focused) orelse return null;
-    if (!top.in_world or top.minimized or top.tab_hidden or top.currentOutput() != output) return null;
+    if (!top.in_world or top.minimized or top.currentOutput() != output) return null;
     if (top.isFullscreen() or coversOutput(top, output)) return top;
     return null;
 }
@@ -21,7 +22,7 @@ pub fn window(output: *Output) ?*Toplevel {
 /// asked, before the client acks) or a borderless window filling its output.
 pub fn inFront(server: *Server) ?*Toplevel {
     const top = server.world.toplevels.first() orelse return null;
-    if (!top.in_world or top.minimized or top.tab_hidden or !workspaces.visible(top)) return null;
+    if (!top.in_world or top.minimized or !workspaces.visible(top)) return null;
     const keyboard = server.input.seat.keyboard_state.focused_surface orelse return null;
     if (Toplevel.fromSurface(server, keyboard) != top) return null;
     if (top.fullscreen) return top;
@@ -32,15 +33,15 @@ pub fn inFront(server: *Server) ?*Toplevel {
 /// Borderless windowed, the default of many games: an undecorated window the
 /// client placed itself (not maximized or tiled) whose frame is the output.
 fn coversOutput(top: *Toplevel, output: *Output) bool {
-    if (top.hasServerDecorations() or top.isMaximized() or top.forcedGeometry() != null) return false;
+    if (@import("../hybrid_zones.zig").forWindow(top) != null or top.hasServerDecorations() or top.isMaximized() or top.forcedGeometry() != null) return false;
     var box: wlr.Box = undefined;
     output.server.output_layout.getBox(output.wlr_output, &box);
     if (box.width <= 0 or box.height <= 0) return false;
     const world = &output.server.world;
-    const a = top.frameWorld(0, 0);
-    const b = top.frameWorld(@floatFromInt(top.chrome_width), @floatFromInt(top.chrome_height));
-    const start = world.toLayout(a.x, a.y);
-    const end = world.toLayout(b.x, b.y);
+    const origin = top.frameWorld(0, 0);
+    const corner = top.frameWorld(@floatFromInt(top.chrome_width), @floatFromInt(top.chrome_height));
+    const start = world.toLayout(origin.x, origin.y);
+    const end = world.toLayout(corner.x, corner.y);
     return near(start.x, box.x) and near(start.y, box.y) and
         near(end.x, box.x + box.width) and near(end.y, box.y + box.height);
 }

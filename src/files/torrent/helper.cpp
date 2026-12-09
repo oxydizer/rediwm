@@ -4,10 +4,11 @@
 // The parts: this file holds the engine, its alerts and the main loop;
 // helper_transfers.cpp adds, configures, persists and restores transfers;
 // helper_peers.cpp publishes snapshots to the Files windows that subscribe
-// and takes their commands; helper_tray.cpp is the StatusNotifierItem and
-// its menu. helper.hpp has what they share.
+// and takes their commands; helper_session.cpp places app scopes and opens
+// the session bus for notifications. helper.hpp has what they share. There
+// is no tray icon: Files mirrors downloads as jobs, and the shell's Transfers
+// panel shows them.
 #include "helper.hpp"
-#include "../../platform/self_exe.h"
 
 namespace helper {
 
@@ -34,8 +35,11 @@ void create_engine() {
                        lt::alert_category::port_mapping);
   settings.set_int(lt::settings_pack::connections_limit, 100);
   settings.set_int(lt::settings_pack::upload_rate_limit, 1024 * 1024);
-  settings.set_bool(lt::settings_pack::enable_dht, false);
-  settings.set_bool(lt::settings_pack::enable_lsd, false);
+  // Peers from the DHT and the local network from the start: a magnet
+  // without live trackers has no other way to its file list, and a torrent
+  // added before the DHT ran would wait for the next announce round.
+  settings.set_bool(lt::settings_pack::enable_dht, true);
+  settings.set_bool(lt::settings_pack::enable_lsd, true);
   settings.set_bool(lt::settings_pack::enable_upnp, false);
   settings.set_bool(lt::settings_pack::enable_natpmp, false);
   session = std::make_unique<lt::session>(settings);
@@ -88,8 +92,8 @@ static void sleep_engine() {
   if (!session)
     return;
   for (auto &[id, t] : transfers) {
-    t.cached = t.status();
-    t.cached_info = t.info();
+    if (t.handle.is_valid())
+      t.cache_transfer();
     t.handle = {};
   }
   session->set_alert_notify({});
@@ -97,15 +101,85 @@ static void sleep_engine() {
 }
 static bool active() {
   for (auto &[id, t] : transfers)
-    if (!(t.status().flags & lt::torrent_flags::paused) || t.moving ||
-        t.configuring)
+    if (t.deletion_active() ||
+        (!t.deleting() &&
+         (!(t.status().flags & lt::torrent_flags::paused) ||
+          t.moving || t.configuring)))
       return true;
   return false;
 }
-static void maintain() {
-  if (!session)
+void advance_deletion(Transfer &t) {
+  if (t.deletion_phase != DeletionPhase::waiting_storage)
     return;
+
+  t.resume_after_publish = false;
+  t.start_after_priority = false;
+
+  // A submitted storage move must settle before capturing its path.
+  if (t.storage_move_submitted || t.configuring)
+    return;
+
+  // Publication awaiting pause has not moved anything yet.
+  t.moving = false;
+
+  if (!t.handle.is_valid())
+    throw std::runtime_error("Torrent handle unavailable for deletion");
+
+  if (t.deletion_mode == DeletionMode::none)
+    throw std::runtime_error("Missing torrent deletion mode");
+
+  // Commit intent before detaching the torrent.
+  persist(t);
+
+  if (t.handle.status().flags & lt::torrent_flags::paused) {
+    // An already paused torrent may not emit another pause alert.
+    t.deletion_phase = DeletionPhase::waiting_flush;
+    t.handle.flush_cache();
+  } else {
+    t.deletion_phase = DeletionPhase::waiting_pause;
+    t.handle.pause();
+  }
+}
+
+static void maintain() {
+  std::vector<std::string> completed;
   for (auto &[id, t] : transfers) {
+    if (t.deleting()) {
+      try {
+        if (t.deletion_phase == DeletionPhase::ready &&
+            !t.deletion_probe &&
+            deletion_workers.empty()) {
+          authorize_deletion_cleanup(t);
+          auto snapshot = t;
+          deletion_workers.emplace(
+              id, std::async(std::launch::async,
+                             [snapshot = std::move(snapshot)] {
+                               execute_deletion_cleanup(snapshot);
+                             }));
+          t.deletion_phase = DeletionPhase::cleaning;
+        } else if (t.deletion_phase == DeletionPhase::cleaning) {
+          auto worker = deletion_workers.find(id);
+          if (worker == deletion_workers.end())
+            throw std::runtime_error("Missing torrent cleanup worker");
+          if (worker->second.wait_for(std::chrono::seconds(0)) ==
+              std::future_status::ready) {
+            auto result = std::move(worker->second);
+            deletion_workers.erase(worker);
+            result.get();
+            finish_deletion_registration(t);
+            completed.push_back(id);
+          }
+        } else {
+          advance_deletion(t);
+        }
+      } catch (std::exception const &e) {
+        t.error = e.what();
+        t.deletion_phase = DeletionPhase::failed;
+      }
+      continue;
+    }
+    if (!session)
+      continue;
     auto s = t.status();
     if (!t.pending && s.is_finished && !t.published && !t.moving &&
         t.error.empty()) {
@@ -125,12 +199,15 @@ static void maintain() {
       request_save(t);
     }
   }
+  for (auto const &id : completed)
+    transfers.erase(id);
 }
 static gboolean tick(gpointer) {
   ++ticks;
   if (ticks % 30 == 0)
     for (auto &[id, t] : transfers)
-      if (t.handle.is_valid() && t.handle.need_save_resume_data())
+      if (!t.deleting() && t.handle.is_valid() &&
+          t.handle.need_save_resume_data())
         request_save(t);
   maintain();
   publish();
@@ -142,26 +219,28 @@ static gboolean tick(gpointer) {
   return G_SOURCE_CONTINUE;
 }
 void schedule() {
-  if (session && active()) {
-    lt::settings_pack settings;
-    settings.set_bool(lt::settings_pack::enable_dht, true);
-    settings.set_bool(lt::settings_pack::enable_lsd, true);
-    session->apply_settings(settings);
-  }
   if (!active() && saves.empty())
     sleep_engine();
   if (active() && !ticker)
     ticker = g_timeout_add_seconds(1, tick, nullptr);
-  if (quitting && saves.empty())
+  bool deleting = false;
+  for (auto const &[id, t] : transfers)
+    if (t.deletion_active() && !t.deletion_probe) {
+      deleting = true;
+      break;
+    }
+  if (quitting && saves.empty() && deletion_workers.empty() && !deleting)
     g_main_loop_quit(loop);
   // Let a concurrently opening Files window finish its connection before
   // retiring a stopped session. This is one deadline, never an idle poll.
-  if (!starting && !active() && peers.empty() && saves.empty() && !idle_exit)
+  if (!starting && !active() && peers.empty() && saves.empty() &&
+      deletion_workers.empty() && !idle_exit)
     idle_exit = g_timeout_add(
         250,
         [](gpointer) -> gboolean {
           idle_exit = 0;
-          if (!active() && peers.empty() && saves.empty())
+          if (!active() && peers.empty() && saves.empty() &&
+              deletion_workers.empty())
             g_main_loop_quit(loop);
           return G_SOURCE_REMOVE;
         },
@@ -189,10 +268,43 @@ static gboolean alerts(gint, GIOCondition, gpointer) {
     if (!t)
       continue;
     try {
+      if (t->deletion_phase == DeletionPhase::waiting_disk &&
+          lt::alert_cast<lt::torrent_removed_alert>(alert)) {
+        saves.erase(t->id);
+        t->deletion_phase = DeletionPhase::ready;
+        t->handle = {};
+        continue;
+      }
+
+      if (t->deletion_phase == DeletionPhase::waiting_pause &&
+          lt::alert_cast<lt::torrent_paused_alert>(alert)) {
+        t->deletion_phase = DeletionPhase::waiting_flush;
+        t->handle.flush_cache();
+        continue;
+      }
+
+      if (t->deletion_phase == DeletionPhase::waiting_flush &&
+          lt::alert_cast<lt::cache_flushed_alert>(alert)) {
+        if (!(t->handle.status().flags & lt::torrent_flags::paused))
+          throw std::runtime_error("Torrent resumed during deletion");
+        // Record exactly what this transfer owns before detaching it.
+        // Cleanup and crash recovery must never infer ownership from a
+        // directory listing.
+        persist_deletion_manifest(*t);
+        t->cache_transfer();
+        t->cached.flags |= lt::torrent_flags::paused;
+        t->deletion_phase = DeletionPhase::waiting_disk;
+        session->remove_torrent(t->handle);
+        continue;
+      }
+
       if (auto a = lt::alert_cast<lt::save_resume_data_alert>(alert)) {
-        auto bytes = lt::write_resume_data_buf(a->params);
-        atomic_write(state_dir + "/" + t->id + ".resume",
-                     std::string(bytes.data(), bytes.size()));
+        if (t->deletion_phase != DeletionPhase::waiting_disk &&
+            t->deletion_phase != DeletionPhase::ready) {
+          auto bytes = lt::write_resume_data_buf(a->params);
+          atomic_write(state_dir + "/" + t->id + ".resume",
+                       std::string(bytes.data(), bytes.size()));
+        }
         saved(t->id);
       }
       if (lt::alert_cast<lt::save_resume_data_failed_alert>(alert))
@@ -201,7 +313,8 @@ static gboolean alerts(gint, GIOCondition, gpointer) {
           t->handle.get_file_priorities() == t->requested_priorities) {
         finish_configuration(*t);
       }
-      if (t->pending && lt::alert_cast<lt::metadata_received_alert>(alert)) {
+      if (!t->deleting() && t->pending &&
+          lt::alert_cast<lt::metadata_received_alert>(alert)) {
         t->handle.pause();
         validate(*t->info());
         if (snapshot().size() > max_packet - 4096)
@@ -209,18 +322,24 @@ static gboolean alerts(gint, GIOCondition, gpointer) {
               "File list exceeds the session metadata limit");
         request_save(*t);
       }
-      if (t->moving && lt::alert_cast<lt::torrent_paused_alert>(alert))
+      if (!t->deleting() && t->moving &&
+          lt::alert_cast<lt::torrent_paused_alert>(alert))
         publish_storage(*t);
       if (lt::alert_cast<lt::storage_moved_alert>(alert)) {
         t->moving = false;
+        t->storage_move_submitted = false;
         t->published = true;
+        if (t->deleting()) {
+          t->resume_after_publish = false;
+          continue;
+        }
         if (t->resume_after_publish)
           t->handle.resume();
         persist(*t);
         request_save(*t);
-        if (bus)
+        if (auto session = session_bus())
           g_dbus_connection_call(
-              bus, "org.freedesktop.Notifications",
+              session, "org.freedesktop.Notifications",
               "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
               "Notify",
               g_variant_new(
@@ -233,13 +352,21 @@ static gboolean alerts(gint, GIOCondition, gpointer) {
       }
       if (auto a = lt::alert_cast<lt::storage_moved_failed_alert>(alert)) {
         t->moving = false;
+        t->storage_move_submitted = false;
         t->error = "Could not publish download: " + a->error.message();
+        if (t->deleting()) {
+          t->deletion_phase = DeletionPhase::failed;
+          continue;
+        }
         t->handle.pause();
         request_save(*t);
       }
     } catch (std::exception const &e) {
       t->error = e.what();
-      t->handle.pause();
+      if (t->deleting())
+        t->deletion_phase = DeletionPhase::failed;
+      if (t->handle.is_valid())
+        t->handle.pause();
       saved(t->id);
     }
   }
@@ -251,11 +378,14 @@ static gboolean alerts(gint, GIOCondition, gpointer) {
 static gboolean stop(gpointer) {
   quitting = true;
   for (auto &[id, t] : transfers)
-    request_save(t);
+    if (!t.deleting())
+      request_save(t);
   schedule();
   g_timeout_add_seconds(
       5,
       [](gpointer) -> gboolean {
+        if (!deletion_workers.empty())
+          return G_SOURCE_CONTINUE;
         g_main_loop_quit(loop);
         return G_SOURCE_REMOVE;
       },
@@ -308,10 +438,6 @@ int main(int argc, char **argv) {
     if (lstat(state_dir.c_str(), &state_stat) || !S_ISDIR(state_stat.st_mode) ||
         state_stat.st_uid != getuid() || (state_stat.st_mode & 077))
       throw std::runtime_error("Transfer state directory is not private");
-    char self[4096];
-    if (rediwm_self_exe(self, sizeof self) < 0)
-      throw std::runtime_error("Cannot locate the Files executable");
-    executable = (fs::path(self).parent_path() / "rediwm-files").string();
     // Scope policy is supplied by the Files launcher, which uses the same
     // native/nested rules as its other user-app launches.
     use_scopes = argc > 1 && !strcmp(argv[1], "--scope");

@@ -12,6 +12,7 @@ pub const min_width: i32 = 420;
 
 pub const Spec = struct {
     height: i32,
+    min_length: i32 = min_width,
     /// Logical px between the bar and the output edge it sits on.
     edge_gap: i32 = 0,
     /// Percent of the output's width.
@@ -27,10 +28,14 @@ pub const Placement = struct {
     reserved: i32,
 };
 
+pub fn transpose(box: wlr.Box) wlr.Box {
+    return .{ .x = box.y, .y = box.x, .width = box.height, .height = box.width };
+}
+
 pub fn place(output: wlr.Box, spec: Spec) Placement {
     const percent = std.math.clamp(spec.length, 20, 100);
     const wanted: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(output.width)) * percent / 100));
-    const width = std.math.clamp(wanted, @min(output.width, min_width), output.width);
+    const width = std.math.clamp(wanted, @min(output.width, spec.min_length), output.width);
     const gap = std.math.clamp(spec.edge_gap, 0, @max(0, output.height - spec.height));
     return .{
         .box = .{
@@ -75,6 +80,7 @@ pub const Look = struct {
     outline: f32,
     flush: bool,
     top: bool,
+    side: ?@import("config").types.TaskbarPosition = null,
 };
 
 /// One pixel of the bar's background at logical `px`, `py` of its raster.
@@ -82,13 +88,17 @@ pub const Look = struct {
 /// composited over the fill, never replacing it: both are translucent.
 pub fn background(comptime C: type, look: Look, px: f32, py: f32, scale: f32, fill: C, outline: C) C {
     if (look.flush) {
-        const edge = if (look.top) py >= look.height - look.outline else py < look.outline;
+        const edge = if (look.side) |side| switch (side) {
+            .left => px >= look.width - look.outline,
+            .right => px < look.outline,
+            else => unreachable,
+        } else if (look.top) py >= look.height - look.outline else py < look.outline;
         return if (edge) outline.over(fill) else fill;
     }
     const covered = coverage(sdf.sdRoundedBox(px, py, 0, 0, look.width, look.height, look.radius), scale);
     if (covered <= 0) return fill.scaled(0);
-    const o = look.outline;
-    const inside = if (o <= 0) 1 else coverage(sdf.sdRoundedBox(px, py, o, o, look.width - 2 * o, look.height - 2 * o, @max(0, look.radius - o)), scale);
+    const outline_px = look.outline;
+    const inside = if (outline_px <= 0) 1 else coverage(sdf.sdRoundedBox(px, py, outline_px, outline_px, look.width - 2 * outline_px, look.height - 2 * outline_px, @max(0, look.radius - outline_px)), scale);
     return outline.scaled(1 - inside).over(fill).scaled(covered);
 }
 
@@ -173,25 +183,25 @@ pub fn paintPolygon(comptime C: type, raster: Raster, poly: window_shape.Resolve
         var crossings: [max_edges]f64 = undefined;
         var crossing_count: usize = 0;
         for (0..poly.count) |i| {
-            const a = poly.points[i];
-            const b = poly.points[(i + 1) % poly.count];
-            if ((a[1] <= py) != (b[1] <= py)) {
-                crossings[crossing_count] = a[0] + (py - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+            const from = poly.points[i];
+            const to = poly.points[(i + 1) % poly.count];
+            if ((from[1] <= py) != (to[1] <= py)) {
+                crossings[crossing_count] = from[0] + (py - from[1]) * (to[0] - from[0]) / (to[1] - from[1]);
                 crossing_count += 1;
             }
-            if (@max(a[1], b[1]) < py - reach or @min(a[1], b[1]) > py + reach) continue;
+            if (@max(from[1], to[1]) < py - reach or @min(from[1], to[1]) > py + reach) continue;
             // The part of the edge within reach of this row, and the columns it spans.
-            var t0: f64 = 0;
-            var t1: f64 = 1;
-            const dy = b[1] - a[1];
+            var enter: f64 = 0;
+            var leave: f64 = 1;
+            const dy = to[1] - from[1];
             if (dy != 0) {
-                const u = (py - reach - a[1]) / dy;
-                const v = (py + reach - a[1]) / dy;
-                t0 = std.math.clamp(@min(u, v), 0, 1);
-                t1 = std.math.clamp(@max(u, v), 0, 1);
+                const at_low = (py - reach - from[1]) / dy;
+                const at_high = (py + reach - from[1]) / dy;
+                enter = std.math.clamp(@min(at_low, at_high), 0, 1);
+                leave = std.math.clamp(@max(at_low, at_high), 0, 1);
             }
-            const x0 = a[0] + t0 * (b[0] - a[0]);
-            const x1 = a[0] + t1 * (b[0] - a[0]);
+            const x0 = from[0] + enter * (to[0] - from[0]);
+            const x1 = from[0] + leave * (to[0] - from[0]);
             active[active_count] = @intCast(i);
             near[active_count] = .{
                 std.math.clamp(@as(i32, @intFromFloat(@floor((@min(x0, x1) - reach) * scale))), 0, width),
@@ -207,8 +217,8 @@ pub fn paintPolygon(comptime C: type, raster: Raster, poly: window_shape.Resolve
         }
         // The near stretches, merged left to right.
         std.mem.sort([2]i32, near[0..active_count], {}, struct {
-            fn less(_: void, a: [2]i32, b: [2]i32) bool {
-                return a[0] < b[0];
+            fn less(_: void, left: [2]i32, right: [2]i32) bool {
+                return left[0] < right[0];
             }
         }.less);
         var cursor: i32 = 0;
@@ -223,9 +233,9 @@ pub fn paintPolygon(comptime C: type, raster: Raster, poly: window_shape.Resolve
             flatRun(row, cursor, start, bounds[0..crossing_count], fill_px);
             for (@as(usize, @intCast(start))..@as(usize, @intCast(end))) |x| {
                 const px = (@as(f64, @floatFromInt(x)) + 0.5) / scale;
-                var d2: f64 = std.math.inf(f64);
-                for (active[0..active_count]) |edge| d2 = @min(d2, segmentDistanceSquared(poly.points[edge], poly.points[(edge + 1) % poly.count], px, py));
-                const distance: f64 = if (insideAt(bounds[0..crossing_count], @intCast(x))) -@sqrt(d2) else @sqrt(d2);
+                var nearest_squared: f64 = std.math.inf(f64);
+                for (active[0..active_count]) |edge| nearest_squared = @min(nearest_squared, segmentDistanceSquared(poly.points[edge], poly.points[(edge + 1) % poly.count], px, py));
+                const distance: f64 = if (insideAt(bounds[0..crossing_count], @intCast(x))) -@sqrt(nearest_squared) else @sqrt(nearest_squared);
                 row[x] = edgePixel(C, distance, scale, outline_width, fill, outline);
             }
             cursor = end;
@@ -237,7 +247,7 @@ pub fn paintPolygon(comptime C: type, raster: Raster, poly: window_shape.Resolve
 /// Whether column `x` is inside: an odd number of the row's crossings lie left of it.
 fn insideAt(bounds: []const i32, x: i32) bool {
     var count: usize = 0;
-    for (bounds) |b| count += @intFromBool(b <= x);
+    for (bounds) |bound| count += @intFromBool(bound <= x);
     return count % 2 == 1;
 }
 
@@ -255,11 +265,11 @@ fn flatRun(row: []u32, from: i32, to: i32, bounds: []const i32, fill_px: u32) vo
     }
 }
 
-fn segmentDistanceSquared(a: [2]f64, b: [2]f64, px: f64, py: f64) f64 {
-    const ex = b[0] - a[0];
-    const ey = b[1] - a[1];
-    const wx = px - a[0];
-    const wy = py - a[1];
+fn segmentDistanceSquared(from: [2]f64, to: [2]f64, px: f64, py: f64) f64 {
+    const ex = to[0] - from[0];
+    const ey = to[1] - from[1];
+    const wx = px - from[0];
+    const wy = py - from[1];
     const h = std.math.clamp((wx * ex + wy * ey) / @max(ex * ex + ey * ey, 1e-4), 0, 1);
     const bx = wx - ex * h;
     const by = wy - ey * h;

@@ -2,12 +2,14 @@
 const std = @import("std");
 const platform = @import("platform");
 const ClientCursor = @import("ui").client_cursor;
+const Outputs = @import("app_kit").Outputs;
+const BufferPool = @import("app_kit").window_buffer.Pool;
 const ClientTabs = @import("ui").client_tabs;
 const client_tabs = @import("client_tabs.zig");
 const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const key_repeat = @import("ui").key_repeat;
 const shell_ui = @import("ui").cairo;
@@ -21,28 +23,15 @@ const client_lifecycle = @import("client_lifecycle.zig");
 const a = std.heap.c_allocator;
 
 // The fallback client-side header owns the menu and window controls.
-pub const RESIZE_MARGIN: f64 = 6;
 
 const DecorationMode = enum { unknown, client_side, server_side };
-
-pub const OutputInfo = struct {
-    client: *Client,
-    proxy: *wl.Output,
-    name: u32,
-    scale: i32 = 1,
-    logical: ?*zxdg.OutputV1 = null,
-    logical_width: i32 = 0,
-    logical_height: i32 = 0,
-};
 
 pub const Client = struct {
     display: *wl.Display,
     registry: ?*wl.Registry = null,
     compositor: ?*wl.Compositor = null,
     shm: ?*wl.Shm = null,
-    output_manager: ?*zxdg.OutputManagerV1 = null,
-    outputs: std.ArrayList(*OutputInfo) = .empty,
-    entered_outputs: std.ArrayList(*OutputInfo) = .empty,
+    outputs: Outputs = .{},
     scale: i32 = 1,
     seat: ?*wl.Seat = null,
     pointer: ?*wl.Pointer = null,
@@ -58,20 +47,15 @@ pub const Client = struct {
     decoration_mode: DecorationMode = .unknown,
     pointer_x: f64 = 0,
     pointer_y: f64 = 0,
-    cursor_shape: ClientCursor = .{},
+    cursor: ClientCursor = .{},
     tabs: ClientTabs = .{},
-    cursor_surface: *wl.Surface = undefined,
-    cursor_theme: ?*wl.CursorTheme = null,
-    cursor_serial: u32 = 0,
-    cursor_name: [*:0]const u8 = "",
     inside: bool = false,
     configured: bool = false,
     maximized: bool = false,
     fullscreen: bool = false,
     last_title_click: i64 = 0,
     running: bool = true,
-    outstanding: usize = 0,
-    buffers: [2]?*Buffer = @splat(null),
+    buffers: BufferPool = .{ .name = "rediwm-editor" },
     applied_scale: i32 = 0,
     /// Pending `wl_surface.frame` callback of the last commit. Glow-only
     /// frames wait for it, so they follow the display, not the pointer rate.
@@ -92,9 +76,7 @@ pub const Client = struct {
     pub const destroy = client_lifecycle.destroy;
     pub const registryEvent = client_window.registryEvent;
     pub const close = client_window.close;
-    pub const logicalOutputEvent = client_window.logicalOutputEvent;
     pub const recomputeScale = client_window.recomputeScale;
-    pub const removeEnteredOutput = client_window.removeEnteredOutput;
     pub const surfaceEvent = client_window.surfaceEvent;
     pub const xdgSurfaceEvent = client_window.xdgSurfaceEvent;
     pub const wantsCsd = client_window.wantsCsd;
@@ -117,73 +99,8 @@ pub const Client = struct {
     pub const keyboardEvent = client_input.keyboardEvent;
     pub const setCursor = client_input.setCursor;
 
-    pub const acquireBuffer = client_render.acquireBuffer;
     pub const render = client_render.render;
     pub const renderTitlebar = client_render.renderTitlebar;
-};
-
-pub const Buffer = struct {
-    client: *Client,
-    wl_buffer: *wl.Buffer,
-    image: *c.cairo_surface_t,
-    memory: *anyopaque,
-    len: usize,
-    w: i32,
-    h: i32,
-    busy: bool = false,
-
-    pub fn create(client: *Client, w: i32, h: i32) !*Buffer {
-        if (w <= 0 or h <= 0 or w > 16384 or h > 16384) return error.InvalidSize;
-        const len: usize = @intCast(w * h * 4);
-        const fd = c.memfd_create("rediwm-editor", c.MFD_CLOEXEC);
-        if (fd < 0) return error.ShmFailed;
-        defer _ = c.close(fd);
-
-        if (c.ftruncate(fd, @intCast(len)) != 0) return error.ShmFailed;
-        const memory = c.mmap(null, len, c.PROT_READ | c.PROT_WRITE, c.MAP_SHARED, fd, 0);
-        if (memory == c.MAP_FAILED) return error.ShmFailed;
-        errdefer _ = c.munmap(memory, len);
-
-        const pool = try client.shm.?.createPool(fd, @intCast(len));
-        defer pool.destroy();
-
-        const buffer = try pool.createBuffer(0, w, h, w * 4, .argb8888);
-        errdefer buffer.destroy();
-
-        const image = c.cairo_image_surface_create_for_data(
-            @ptrCast(memory),
-            c.CAIRO_FORMAT_ARGB32,
-            w,
-            h,
-            w * 4,
-        ) orelse return error.CairoFailed;
-        errdefer c.cairo_surface_destroy(image);
-        if (c.cairo_surface_status(image) != c.CAIRO_STATUS_SUCCESS) return error.CairoFailed;
-
-        const self = try a.create(Buffer);
-        self.* = .{
-            .client = client,
-            .wl_buffer = buffer,
-            .image = image,
-            .memory = memory.?,
-            .len = len,
-            .w = w,
-            .h = h,
-        };
-        buffer.setListener(*Buffer, released, self);
-        return self;
-    }
-
-    fn released(_: *wl.Buffer, _: wl.Buffer.Event, self: *Buffer) void {
-        self.busy = false;
-        self.client.outstanding -= 1;
-    }
-    pub fn destroy(self: *Buffer) void {
-        self.wl_buffer.destroy();
-        c.cairo_surface_destroy(self.image);
-        _ = c.munmap(self.memory, self.len);
-        a.destroy(self);
-    }
 };
 
 /// What every window of the process shares when it is created.
@@ -196,7 +113,10 @@ pub var open_windows: std.ArrayList(*Client) = .empty;
 
 pub const Setup = struct { io: std.Io, environ: std.process.Environ, force_csd: bool };
 
-pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@import("instance.zig").Instance, initial_token: []const u8) !void {
+/// The first file is opened side by side with `other` (`--compare`).
+pub const Comparing = struct { other: []const u8, label: []const u8 };
+
+pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@import("instance.zig").Instance, initial_token: []const u8, comparing: ?Comparing) !void {
     platform.process.ignoreBrokenPipes();
     const force_csd = init.minimal.environ.getPosix("REDIWM_EDITOR_FORCE_CSD") != null;
     @import("app_kit").settings.loadTheme(init.gpa, init.io, init.minimal.environ);
@@ -225,7 +145,13 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
     }
     // The first window owns the drafts; it is also where the instance socket's
     // requests and the activation token go.
-    try windows.append(a, try Client.create(display, setup, true, paths));
+    if (comparing) |cmp| {
+        // The compare's file is opened by the compare itself, after the rest.
+        try windows.append(a, try Client.create(display, setup, true, paths[1..]));
+        const first = std.Io.Dir.cwd().realPathFileAlloc(init.io, paths[0], a) catch try a.dupe(u8, paths[0]);
+        defer a.free(first);
+        windows.items[0].app.openComparing(first, cmp.other, if (cmp.label.len > 0) cmp.label else std.fs.path.basename(cmp.other));
+    } else try windows.append(a, try Client.create(display, setup, true, paths));
 
     var pending_token = try a.dupeSentinel(u8, initial_token, 0);
     defer a.free(pending_token);
@@ -316,6 +242,7 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
                 timeout = if (timeout < 0) ms else @min(timeout, ms);
             }
             if (window.app.barTimeout(poll_now)) |wait| timeout = if (timeout < 0) @intCast(wait) else @min(timeout, @as(c_int, @intCast(wait)));
+            if (window.app.menusAnimating(poll_now)) timeout = if (timeout < 0) 16 else @min(timeout, 16);
             timeout = window.app.caret.timeout(poll_now, window.clipboard.timeout(timeout));
         }
         if (windows.items[0].app.draftTimeout(poll_now)) |wait| {
@@ -342,7 +269,9 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
                     for (windows.items) |window| {
                         if (window.app.focused) target = window;
                     }
-                    if (req.path.len == 0) target.app.newTab() catch {} else if (std.fs.path.isAbsolute(req.path) and std.mem.indexOfScalar(u8, req.path, 0) == null) target.app.open(req.path);
+                    const valid = std.fs.path.isAbsolute(req.path) and std.mem.indexOfScalar(u8, req.path, 0) == null;
+                    const compares = req.compare.len > 0 and std.fs.path.isAbsolute(req.compare) and std.mem.indexOfScalar(u8, req.compare, 0) == null;
+                    if (req.path.len == 0) target.app.newTab() catch {} else if (valid and compares) target.app.openComparing(req.path, req.compare, if (req.compare_label.len > 0) req.compare_label else std.fs.path.basename(req.compare)) else if (valid) target.app.open(req.path);
                     if (req.token.len > 0 and std.mem.indexOfScalar(u8, req.token, 0) == null) {
                         const owned = try a.dupeSentinel(u8, req.token, 0);
                         a.free(pending_token);

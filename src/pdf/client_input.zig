@@ -2,20 +2,18 @@
 
 const std = @import("std");
 const wl = @import("wayland").client.wl;
-const xdg = @import("wayland").client.xdg;
 const c = @import("c.zig");
 const key_repeat = @import("ui").key_repeat;
 const main_mod = @import("main.zig");
 const Client = main_mod.Client;
-const RESIZE_MARGIN = main_mod.RESIZE_MARGIN;
+const ClientCursor = @import("ui").client_cursor;
 
 pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void {
     switch (event) {
         .enter => |ev| {
-            self.cursor_serial = ev.serial;
+            self.cursor.entered(ev.serial);
             self.input_serial = ev.serial;
             self.inside = true;
-            self.cursor_name = "";
             self.handlePointerMotion(ev.surface_x.toDouble(), ev.surface_y.toDouble());
         },
         .leave => {
@@ -77,41 +75,14 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
     }
 }
 
-pub fn edgeAt(x: f64, y: f64, w: f64, h: f64) ?xdg.Toplevel.ResizeEdge {
-    const left = x <= RESIZE_MARGIN;
-    const right = x >= w - RESIZE_MARGIN;
-    const top = y <= RESIZE_MARGIN;
-    const bottom = y >= h - RESIZE_MARGIN;
-    if (top and left) return .top_left;
-    if (top and right) return .top_right;
-    if (bottom and left) return .bottom_left;
-    if (bottom and right) return .bottom_right;
-    if (top) return .top;
-    if (bottom) return .bottom;
-    if (left) return .left;
-    if (right) return .right;
-    return null;
-}
-
 pub fn updateCursor(self: *Client) void {
     if (!self.inside) return;
     const tbh_f: f64 = @floatFromInt(self.titlebarHeight());
     const w_f: f64 = @floatFromInt(self.app.w);
     const h_f: f64 = @as(f64, @floatFromInt(self.app.h)) + tbh_f;
     if (self.wantsCsd()) {
-        if (edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
-            self.setCursor(switch (edge) {
-                .top => "n-resize",
-                .bottom => "s-resize",
-                .left => "w-resize",
-                .right => "e-resize",
-                .top_left => "nw-resize",
-                .top_right => "ne-resize",
-                .bottom_left => "sw-resize",
-                .bottom_right => "se-resize",
-                .none => "default",
-                else => "default",
-            });
+        if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
+            self.setCursor(ClientCursor.nameForEdge(edge));
             return;
         }
     }
@@ -132,7 +103,7 @@ pub fn handlePointerButton(self: *Client, button: u32, pressed: bool) void {
         const tbh_f: f64 = @floatFromInt(self.titlebarHeight());
         const w_f: f64 = @floatFromInt(self.app.w);
         const h_f: f64 = @as(f64, @floatFromInt(self.app.h)) + tbh_f;
-        if (edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
+        if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
             if (self.seat) |seat| self.xdg_toplevel.resize(seat, self.input_serial, edge);
             return;
         }
@@ -158,7 +129,7 @@ pub fn deliverKey(self: *Client, key: u32) void {
     const state = self.xkb_state orelse return;
     const sym = c.api.xkb_state_key_get_one_sym(state, key + 8);
     var buf: [64]u8 = undefined;
-    const n = c.api.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
+    const length = c.api.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
     // Dead keys have no text of their own: sequences resolve here, and a
     // shortcut modifier abandons a half-typed one.
     if (!self.app.ctrl and !self.app.alt) {
@@ -168,15 +139,15 @@ pub fn deliverKey(self: *Client, key: u32) void {
             return;
         }
     } else self.compose.reset();
-    self.app.handleKey(sym, buf[0..@intCast(std.math.clamp(n, 0, 63))]);
+    self.app.handleKey(sym, buf[0..@intCast(std.math.clamp(length, 0, 63))]);
 }
 
 pub fn appRepeats(self: *Client, key: u32) bool {
     if (self.compose.consumed) return false;
     const state = self.xkb_state orelse return false;
     var buf: [64]u8 = undefined;
-    const n = c.api.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
-    return self.app.keyRepeats(c.api.xkb_state_key_get_one_sym(state, key + 8), buf[0..@intCast(std.math.clamp(n, 0, 63))]);
+    const length = c.api.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
+    return self.app.keyRepeats(c.api.xkb_state_key_get_one_sym(state, key + 8), buf[0..@intCast(std.math.clamp(length, 0, 63))]);
 }
 
 pub fn repeatDue(self: *Client) void {
@@ -244,21 +215,5 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
 
 pub fn setCursor(self: *Client, name: [*:0]const u8) void {
     if (!self.inside) return;
-    if (std.mem.eql(u8, std.mem.span(self.cursor_name), std.mem.span(name))) return;
-    const pointer = self.pointer orelse return;
-    if (self.cursor_shape.set(pointer, self.cursor_serial, std.mem.span(name))) {
-        self.cursor_name = name;
-        return;
-    }
-    const theme_ptr = self.cursor_theme orelse return;
-    const cursor = theme_ptr.getCursor(name) orelse theme_ptr.getCursor("default") orelse theme_ptr.getCursor("left_ptr") orelse return;
-    if (cursor.image_count == 0) return;
-    const img = cursor.images[0];
-    const buffer = img.getBuffer() catch return;
-
-    pointer.setCursor(self.cursor_serial, self.cursor_surface, @intCast(img.hotspot_x), @intCast(img.hotspot_y));
-    self.cursor_surface.attach(buffer, 0, 0);
-    self.cursor_surface.damage(0, 0, @intCast(img.width), @intCast(img.height));
-    self.cursor_surface.commit();
-    self.cursor_name = name;
+    if (self.pointer) |pointer| self.cursor.show(pointer, name);
 }

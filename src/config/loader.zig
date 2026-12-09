@@ -8,6 +8,7 @@ const xkb = @import("xkbcommon");
 const theme_mod = @import("ui").theme;
 const Theme = theme_mod.Theme;
 const keybinds = @import("keybinds.zig");
+const shortcut_slots_mod = @import("shortcut_slots.zig");
 const Action = keybinds.Action;
 const Keybind = keybinds.Keybind;
 const default_file = @import("default.zig");
@@ -107,9 +108,9 @@ pub const InputConfig = struct {
     accel_p1: [2]f32 = .{ 0.0, 0.0 },
     accel_p2: [2]f32 = .{ 0.15, 1.0 },
     accel_max_speed: f32 = 10.0,
-    // Multiplies camera-pan distance for modifier-drag and middle-drag panning;
-    // 1.0 keeps the canvas glued 1:1 under the cursor (see Input.startPan).
+    // Multiplies camera-pan distance. At 1.0 the canvas follows the pointer or fingers 1:1.
     pan_speed: f32 = 2.0,
+    canvas_three_finger_pan: bool = true,
     // Modifiers that, held while the pointer moves, pan the canvas
     // (`Input.isPanModifierHeld`). Super+Alt+wheel zooms the whole desktop
     // whichever is chosen.
@@ -173,9 +174,10 @@ pub const RegionConfig = struct {
 
 pub const TaskbarItems = @import("taskbar_items.zig").Config;
 
-/// Canvas pans one shared view; the two tiled modes give each display its own
-/// workspaces, laid out as split tiles or a scrolling strip by default.
+/// Classic and Canvas stack windows in one shared view. The tiled modes give
+/// each display workspaces laid out as split tiles or as a scrolling strip.
 pub const DesktopMode = enum {
+    classic,
     canvas,
     tiling,
     scrolling,
@@ -186,7 +188,7 @@ pub const DesktopMode = enum {
     }
 
     pub fn tiled(mode: DesktopMode) bool {
-        return mode != .canvas;
+        return mode == .tiling or mode == .scrolling;
     }
 };
 pub const dock_height_min: u32 = 48;
@@ -196,6 +198,13 @@ pub const dock_hover_zoom_max: f32 = 1.5;
 
 pub const CompositorConfig = struct {
     desktop_mode: DesktopMode = .canvas,
+    workspace_window_chrome: bool = true,
+    panorama_angle: u32 = 65,
+    panorama_width: u32 = 22,
+    panorama_peripheral_height: u32 = 40,
+    panorama_height: u32 = 90,
+    panorama_zoom: u32 = 110,
+    panorama_peripheral_zoom: u32 = 110,
     floating_apps: []const []const u8 = &.{},
     default_file_manager: []const u8 = "",
     default_terminal: []const u8 = "",
@@ -214,12 +223,11 @@ pub const CompositorConfig = struct {
     dock_pinned_apps: []const []const u8 = &.{},
     taskbar_items: TaskbarItems = .{},
     taskbar_position: types.TaskbarPosition = .bottom,
+    taskbar_icons_only: bool = false,
     taskbar_auto_hide: bool = false,
     taskbar_alignment: types.TaskbarAlignment = .center,
-    /// App identities opted into compositor tabs. Only + launches join a group.
-    window_tab_apps: []const []const u8 = &.{},
     focus_follows_mouse: bool = false,
-    // Legacy pixel settings remain parseable; canvas dimensions now use screens.
+    // Legacy screen counts supply a zoom floor when camera_zoom_min is absent.
     canvas_columns: u32 = 3,
     canvas_rows: u32 = 3,
     // Super+arrow desktop slide; see `anim.desktopSwitchCurve`.
@@ -233,7 +241,9 @@ pub const CompositorConfig = struct {
     zoom_steps: [max_zoom_steps]f32 = .{ 1.0, 0.85, 0.70, 0.55, 0, 0, 0, 0 },
     zoom_step_count: u8 = 4,
     zoom_percents: []const u8 = &default_zoom_percents,
-    camera_zoom_min: f32 = 0.25,
+    camera_zoom_min: f32 = 0.60,
+    canvas_scroll_grid: bool = true,
+    canvas_edge_scroll_speed: types.CanvasEdgeScrollSpeed = .normal,
     camera_zoom_max: f32 = 1.0,
     /// How explicit window switching brings a small window into focus.
     focus_zoom: types.FocusZoom = .boost,
@@ -259,6 +269,11 @@ pub const CompositorConfig = struct {
     /// Files plays audio files in the built-in player (rediwm-player), with a
     /// play button on audio rows, unless an explicit default application is set.
     files_audio_player: bool = true,
+    /// Files lists folders ahead of files in folders whose view was not
+    /// changed in Files (`files/folder_views.zig`).
+    files_folders_first: bool = true,
+    /// Files measures visible folders on supported local drives.
+    files_auto_folder_sizes: bool = false,
     inactive_opacity: f32 = 1.0,
     /// Background alpha handed to Foot, kitty, Alacritty, Ghostty and WezTerm at launch (`config/terminal_theme.zig`).
     /// Unset keeps the `alpha` of the user's own Foot configuration.
@@ -273,7 +288,40 @@ pub const CompositorConfig = struct {
     /// Circular style only: paint a disc behind it, coloured by the window
     /// chrome's own opacity and darkness settings.
     switcher_circle_bg: bool = false,
+    /// Laser projection (`effects/laser.zig`): live window previews over
+    /// taskbar chips, and taskbar popups and the start menu growing out of
+    /// their trigger in a beam of light.
+    taskbar_previews: bool = true,
+    popup_projection: bool = true,
+    start_projection: bool = true,
+    preview_size: types.PreviewSize = .balanced,
+    /// Background opacity of a projected surface; its text stays opaque.
+    projection_surface_opacity: f32 = 0.82,
+    projection_beams: bool = true,
+    projection_beam_intensity: f32 = 1.0,
+    projection_haze: f32 = 1.0,
+    projection_drift_speed: f32 = 0.75,
+    projection_duration_ms: u32 = 225,
+    projection_sheen: bool = true,
+    /// Backdrop blur behind a projected surface, logical px; 0 turns it off.
+    projection_blur: f32 = 18,
+    projection_opening: types.ProjectionOpening = .scan_in,
+    projection_motion: types.ProjectionMotion = .periodic,
+    projection_motion_style: types.ProjectionMotionStyle = .scan,
+    /// Seconds from one pass to the next (always: the length of one pass).
+    projection_motion_period: f32 = 5,
+    /// The laser also projects the control under the pointer on a settled,
+    /// projected surface. Needs the projection; materials do not.
+    projection_widget_focus: bool = true,
+    /// Popup background materials (`effects/popup_material.zig`): shader
+    /// backgrounds behind the Start menu and taskbar popups' controls, with
+    /// or without the laser projection. Off keeps the theme's background.
+    popup_material_enabled: bool = false,
+    popup_material: types.PopupMaterial = .smoke,
+    popup_material_intensity: f32 = 0.65,
+    popup_material_animated: bool = true,
     border_radius: u32 = 10,
+    renderer: types.RenderingBackend = .auto,
     allow_tearing: bool = false,
     /// Start frames as late as the display allows instead of right after
     /// each vblank (`head/late_render.zig`).
@@ -304,6 +352,10 @@ pub const CompositorConfig = struct {
     /// Lock before the system sleeps, however sleep was requested; logind
     /// waits until the lock is on screen (`session/power.zig`).
     lock_on_suspend: bool = true,
+
+    pub fn minimumZoomPercent(self: CompositorConfig) u8 {
+        return @intFromFloat(std.math.clamp(@round(self.camera_zoom_min * 100), 1, 100));
+    }
 
     pub fn windowGap(self: CompositorConfig) u32 {
         return self.window_gap orelse if (self.desktop_mode.tiled()) 8 else 0;
@@ -425,6 +477,9 @@ pub const Config = struct {
     screen_layouts: @import("loader_screens.zig").Layouts = .empty,
     keybinds: []Keybind = &.{},
     workspace_keybinds: []Keybind = &.{},
+    shortcut_slots: shortcut_slots_mod.Table = .{},
+    workspace_shortcut_slots: shortcut_slots_mod.Table = .{},
+    shortcut_commands: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
     workspace_lookup: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     lookup: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     autostart: [][]const u8 = &.{},
@@ -449,6 +504,13 @@ pub const Config = struct {
 
     pub fn activeKeybinds(self: *const Config) []Keybind {
         return if (self.compositor.desktop_mode.tiled()) self.workspace_keybinds else self.keybinds;
+    }
+
+    pub fn storedShortcutSlots(self: *const Config, action: Action) ?shortcut_slots_mod.Slots {
+        return (if (self.compositor.desktop_mode.tiled())
+            self.workspace_shortcut_slots
+        else
+            self.shortcut_slots).get(action);
     }
 
     pub fn sandboxAllowGroups(self: *const Config, app_id: ?[]const u8, engine: ?[]const u8) sandbox_allow.GroupSet {
@@ -532,18 +594,18 @@ pub fn loadFromBytes(
     if (cfg.theme_base.len > 0) {
         const a = cfg.arena.allocator();
         cfg.theme_pack = @import("theme_pack.zig").find(a, io, environ, path, cfg.theme_base) catch null;
-        if (cfg.theme_pack) |p| {
-            cfg.theme_defaults = p.tokens;
-            cfg.theme = p.tokens;
+        if (cfg.theme_pack) |pack| {
+            cfg.theme_defaults = pack.tokens;
+            cfg.theme = pack.tokens;
             try theme_mod.overlay(a, &cfg.theme, bytes);
-            if (cfg.taskbar_theme == null) cfg.taskbar_theme = p.taskbar;
-            p.layout.apply(&cfg.compositor);
-            if (p.color_scheme) |dark| cfg.compositor.dark_mode = dark;
-            if (p.cursor_theme.len > 0) {
-                cfg.input.cursor_theme = if (std.mem.eql(u8, p.cursor_theme, "pack"))
-                    try std.fmt.allocPrint(a, "rediwm-{s}-cursors", .{p.id})
+            if (cfg.taskbar_theme == null) cfg.taskbar_theme = pack.taskbar;
+            pack.layout.apply(&cfg.compositor);
+            if (pack.color_scheme) |dark| cfg.compositor.dark_mode = dark;
+            if (pack.cursor_theme.len > 0) {
+                cfg.input.cursor_theme = if (std.mem.eql(u8, pack.cursor_theme, "pack"))
+                    try std.fmt.allocPrint(a, "rediwm-{s}-cursors", .{pack.id})
                 else
-                    p.cursor_theme;
+                    pack.cursor_theme;
             }
         } else log.warn("theme pack '{s}' is missing or invalid; using defaults", .{cfg.theme_base});
     }
@@ -563,9 +625,9 @@ pub fn loadFromBytes(
                 section = line;
                 continue;
             }
-            const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-            const key = std.mem.trim(u8, line[0..eq], " \t");
-            const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+            const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+            const key = std.mem.trim(u8, line[0..equals], " \t");
+            const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
             if (std.mem.eql(u8, section, "[compositor]") and std.mem.eql(u8, key, "dark_mode")) cfg.compositor.dark_mode = std.mem.eql(u8, value, "true");
             if (std.mem.eql(u8, section, "[compositor]")) {
                 inline for (@import("theme_pack.zig").Layout.keys) |layout_key| {
@@ -592,10 +654,10 @@ pub const rebuildLookup = loader_parse.rebuildLookup;
 pub const finishCompositor = loader_parse.finishCompositor;
 pub const fail = loader_parse.fail;
 
-pub fn overlayThemeFile(allocator: Allocator, io: Io, t: *Theme, path: []const u8) !void {
+pub fn overlayThemeFile(allocator: Allocator, io: Io, theme: *Theme, path: []const u8) !void {
     const bytes = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
     defer allocator.free(bytes);
-    try theme_mod.overlay(allocator, t, bytes);
+    try theme_mod.overlay(allocator, theme, bytes);
 }
 
 pub fn fileExists(io: Io, path: []const u8) bool {

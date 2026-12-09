@@ -16,6 +16,7 @@ import time
 ROOT = Path(__file__).resolve().parent.parent
 AUTOSTART_CONFIG = """[compositor]
 xwayland = true
+renderer = "vulkan"
 
 [[autostart]]
 cmd = "touch {marker}"
@@ -47,7 +48,7 @@ def run(with_dm):
             XDG_RUNTIME_DIR=str(tmp),
             WLR_BACKENDS="headless",
             WLR_HEADLESS_OUTPUTS="2",
-            WLR_RENDERER="gles2",
+            WLR_RENDERER="vulkan",
             REDIWM_SCALE="1",
             DBUS_SYSTEM_BUS_ADDRESS="unix:path=/nonexistent-rediwm-test-system-bus",
             DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent-rediwm-test-session-bus",
@@ -73,6 +74,7 @@ def run(with_dm):
             wait_for(log_path, "greeter: ")
             time.sleep(1)
             assert process.poll() is None, log_path.read_text()
+            assert "owned gles2 output pass" in log_path.read_text()
             output = log_path.read_text(errors="replace")
             names = sorted(p.name for p in tmp.iterdir())
             assert not any(n.startswith("rediwm-") and n.endswith(".sock") for n in names), names

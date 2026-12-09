@@ -43,3 +43,15 @@ pub fn isNested(view: EnvView) bool {
     return std.mem.indexOf(u8, backends, "wayland") != null or
         std.mem.indexOf(u8, backends, "headless") != null;
 }
+
+/// Whether this compositor adds the bass filter to the sound server. The filter
+/// is a smart-filter sink that WirePlumber puts in every stream's path, and
+/// removing it makes WirePlumber pause the players that were feeding it
+/// (linking.pause-playback). So only a compositor holding a seat session adds
+/// one: a nested or headless one shares its host's sound server. `flag` is
+/// REDIWM_BASS_FILTER, which overrides this for tests with a private server.
+pub fn wantsBassFilter(flag: ?[]const u8, seat_session: bool) bool {
+    if (isTruthy(flag)) return true;
+    if (isFalsy(flag)) return false;
+    return seat_session;
+}

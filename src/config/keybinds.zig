@@ -17,7 +17,7 @@ const xkb = @import("xkbcommon");
 
 const log = std.log.scoped(.config);
 
-pub const TilingAction = enum { toggle_floating, toggle_split, toggle_workspace_tiling, swap_left, swap_right, swap_up, swap_down, resize_split_left, resize_split_right, resize_split_up, resize_split_down, consume_left, consume_right, cycle_column_width };
+pub const TilingAction = enum { toggle_floating, toggle_split, toggle_workspace_tiling, swap_left, swap_right, swap_up, swap_down, resize_split_left, resize_split_right, resize_split_up, resize_split_down, consume_left, consume_right, cycle_column_width, always_float_app, always_tile_app, forget_app_floating };
 
 pub const Action = union(enum) {
     toggle_floating,
@@ -38,12 +38,17 @@ pub const Action = union(enum) {
     consume_right,
     /// Scrolling: the focused column's next preset width.
     cycle_column_width,
+    /// Save a choice for the focused window's app: its windows open floating
+    /// (or tiled) from now on. `forget_app_floating` removes the choice.
+    always_float_app,
+    always_tile_app,
+    forget_app_floating,
     noop,
     workspace: u8,
     move_to_workspace: u8,
     workspace_next,
     workspace_prev,
-    /// Canvas to the tiled mode used last (Tiling or Scrolling) or back,
+    /// Switch between the stacking and tiled modes used last,
     /// saved to `desktop_mode`. Both presets carry it, so the same key always
     /// switches back.
     toggle_desktop_mode,
@@ -74,6 +79,7 @@ pub const Action = union(enum) {
     zoom_out,
     zoom_reset,
     toggle_overview,
+    toggle_panorama,
     camera_zoom_in,
     camera_zoom_out,
     camera_zoom_reset,
@@ -98,12 +104,14 @@ pub const Action = union(enum) {
     restart_shell,
     screenshot_region,
     screenshot_output,
+    record_screen,
     save_layout: []const u8,
     restore_layout: []const u8,
     undo,
     /// Takes bindings back from a client inhibiting shortcuts; otherwise
     /// the key reaches clients.
     restore_shortcuts,
+    custom_command: []const u8,
 };
 
 /// Only these built-in device controls bypass menus and the session lock.
@@ -111,6 +119,22 @@ pub fn isHardwareAction(action: Action) bool {
     return switch (action) {
         .volume_up, .volume_down, .volume_mute, .mic_mute, .brightness_up, .brightness_down => true,
         else => false,
+    };
+}
+
+pub const launcher_actions = [_]Action{
+    .{ .spawn = "default-terminal" },
+    .{ .spawn = "default-file-manager" },
+    .{ .spawn = "firefox" },
+};
+
+pub fn isBuiltIn(action: Action) bool {
+    return switch (action) {
+        .noop, .custom_command => false,
+        .spawn => for (launcher_actions) |launcher| {
+            if (actionEql(launcher, action)) break true;
+        } else false,
+        else => true,
     };
 }
 
@@ -131,6 +155,7 @@ pub const Keybind = struct {
     modifiers: ModifierMask = .{},
     sym: xkb.Keysym,
     action: Action,
+    inherited: bool = false,
 };
 
 pub fn parseAction(str: []const u8, allocator: Allocator) !Action {
@@ -170,14 +195,17 @@ pub fn parseAction(str: []const u8, allocator: Allocator) !Action {
                         log.warn(field_name ++ " requires " ++ argumentHelp(field_name, "an argument"), .{});
                         return error.UnknownAction;
                     }
+                    if (comptime std.mem.eql(u8, field_name, "custom_command")) {
+                        if (!@import("shortcut_command_table.zig").validId(arg)) return error.UnknownAction;
+                    }
                     break :blk @unionInit(Action, field_name, try allocator.dupe(u8, arg));
                 },
                 u8 => blk: {
-                    const n = std.fmt.parseInt(u8, arg, 10) catch {
+                    const number = std.fmt.parseInt(u8, arg, 10) catch {
                         log.warn(field_name ++ " requires " ++ argumentHelp(field_name, "an integer 0-255") ++ ", got '{s}'", .{arg});
                         return error.UnknownAction;
                     };
-                    break :blk @unionInit(Action, field_name, n);
+                    break :blk @unionInit(Action, field_name, number);
                 },
                 else => @compileError("no action parser for " ++ field_name ++ ": " ++ @typeName(@FieldType(Action, field_name))),
             };
@@ -198,8 +226,8 @@ pub fn parseKeybind(key_str: []const u8) !struct { modifiers: ModifierMask, sym:
     if (last.len == 0) return error.InvalidKeybind;
 
     if (last_plus) |end| {
-        var it = std.mem.splitScalar(u8, trimmed[0..end], '+');
-        while (it.next()) |raw| {
+        var parts = std.mem.splitScalar(u8, trimmed[0..end], '+');
+        while (parts.next()) |raw| {
             const tok = std.mem.trim(u8, raw, " \t");
             if (tok.len == 0) return error.InvalidKeybind;
             if (eqlIgnoreCase(tok, "super") or eqlIgnoreCase(tok, "mod") or eqlIgnoreCase(tok, "logo")) {
@@ -272,6 +300,7 @@ pub fn normalizeSym(sym: xkb.Keysym) xkb.Keysym {
 // Preserve the existing config diagnostics without duplicating the parser.
 const argument_help = .{
     .spawn = "a command",
+    .custom_command = "a command ID",
     .set_depth = "an integer 0-4",
     .save_layout = "a name",
     .restore_layout = "a name",
@@ -281,14 +310,14 @@ fn argumentHelp(comptime name: []const u8, comptime fallback: []const u8) []cons
     return if (@hasField(@TypeOf(argument_help), name)) @field(argument_help, name) else fallback;
 }
 
-pub fn actionEql(a: Action, b: Action) bool {
-    if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
+pub fn actionEql(action: Action, other: Action) bool {
+    if (std.meta.activeTag(action) != std.meta.activeTag(other)) return false;
     inline for (@typeInfo(Action).@"union".field_names) |field_name| {
-        if (std.meta.activeTag(a) == @field(std.meta.Tag(Action), field_name)) {
+        if (std.meta.activeTag(action) == @field(std.meta.Tag(Action), field_name)) {
             return switch (@FieldType(Action, field_name)) {
                 void => true,
-                []const u8 => std.mem.eql(u8, @field(a, field_name), @field(b, field_name)),
-                u8 => @field(a, field_name) == @field(b, field_name),
+                []const u8 => std.mem.eql(u8, @field(action, field_name), @field(other, field_name)),
+                u8 => @field(action, field_name) == @field(other, field_name),
                 else => @compileError("no action equality for " ++ field_name),
             };
         }
@@ -310,8 +339,8 @@ pub fn describeAction(action: Action, buf: []u8) []const u8 {
     unreachable;
 }
 
-fn eqlIgnoreCase(a: []const u8, b: []const u8) bool {
-    return std.ascii.eqlIgnoreCase(a, b);
+fn eqlIgnoreCase(first: []const u8, second: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(first, second);
 }
 
 test "force_shutdown is a deprecated alias for poweroff, not a separate action" {
@@ -379,7 +408,7 @@ test "every action round trips and compares its payload" {
     inline for (@typeInfo(Action).@"union".field_names) |field_name| {
         const original = @unionInit(Action, field_name, switch (@FieldType(Action, field_name)) {
             void => {},
-            []const u8 => "example with spaces",
+            []const u8 => if (std.mem.eql(u8, field_name, "custom_command")) "command-1" else "example with spaces",
             u8 => 4,
             else => @compileError("add an action fixture for " ++ field_name),
         });
@@ -400,7 +429,7 @@ test "every action round trips and compares its payload" {
     try std.testing.expect(!actionEql(.close_window, .quit));
     // Depth clamping belongs to execution; parsing has always accepted all u8s.
     try std.testing.expectEqual(@as(u8, 255), (try parseAction("set_depth 255", std.testing.allocator)).set_depth);
-    inline for (.{ "set_depth 256", "set_depth -1", "set_depth nope", "Close_window" }) |invalid| {
+    inline for (.{ "set_depth 256", "set_depth -1", "set_depth nope", "Close_window", "custom_command invalid id" }) |invalid| {
         try std.testing.expectError(error.UnknownAction, parseAction(invalid, std.testing.allocator));
     }
 }

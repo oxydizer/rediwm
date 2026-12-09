@@ -47,7 +47,7 @@ pub fn runWorker(ctrl_fd: c_int, greeter_fd: c_int, confdir: ?[]const u8, is_tes
     const init = try std.json.parseFromSliceLeaky(proto.Init, a, try proto.readFrame(ctrl_fd, &frame_buf), .{ .allocate = .alloc_always });
     const is_greeter = std.mem.eql(u8, init.class, "greeter");
     const user_z = try a.dupeSentinel(u8, init.user, 0);
-    const confdir_z: ?[*:0]const u8 = if (confdir) |cd| (try a.dupeSentinel(u8, cd, 0)).ptr else null;
+    const confdir_z: ?[*:0]const u8 = if (confdir) |value| (try a.dupeSentinel(u8, value, 0)).ptr else null;
 
     const pamh = rediwm_pam_start((try a.dupeSentinel(u8, init.service, 0)).ptr, user_z.ptr, confdir_z, ctrl_fd) orelse {
         report(ctrl_fd, .failed, "pam_start failed");
@@ -131,10 +131,10 @@ fn supervise(pid: linux.pid_t, signal_fd: i32) u32 {
                 .{ .fd = process.fd, .events = linux.POLL.IN, .revents = 0 },
                 .{ .fd = signal_fd, .events = linux.POLL.IN, .revents = 0 },
             };
-            const timeout: i32 = if (deadline) |d| @intCast(@max(0, d - monotonicMs())) else -1;
-            const rc = linux.poll(&fds, fds.len, timeout);
-            if (linux.errno(rc) == .INTR) continue;
-            if (linux.errno(rc) != .SUCCESS) break;
+            const timeout: i32 = if (deadline) |at| @intCast(@max(0, at - monotonicMs())) else -1;
+            const result = linux.poll(&fds, fds.len, timeout);
+            if (linux.errno(result) == .INTR) continue;
+            if (linux.errno(result) != .SUCCESS) break;
             if (fds[0].revents != 0) break;
             if (fds[1].revents != 0) {
                 var info: linux.signalfd_siginfo = undefined;
@@ -143,7 +143,7 @@ fn supervise(pid: linux.pid_t, signal_fd: i32) u32 {
                     signalGroup(pid, .TERM);
                     deadline = monotonicMs() + stop_grace_ms;
                 }
-            } else if (rc == 0 and !killed) {
+            } else if (result == 0 and !killed) {
                 signalGroup(pid, .KILL);
                 killed = true;
                 deadline = null;
@@ -161,27 +161,23 @@ fn signalGroup(pid: linux.pid_t, sig: linux.SIG) void {
     _ = linux.kill(pid, sig);
 }
 
-fn monotonicMs() i64 {
-    var ts: linux.timespec = undefined;
-    _ = linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000);
-}
+const monotonicMs = platform.clock.monotonicMs;
 
 const Account = struct { home: [:0]const u8, shell: [:0]const u8, uid: u32, gid: u32, found: bool };
 
 fn account(a: std.mem.Allocator, user_z: [:0]const u8) Account {
     var buf: [16384]u8 = undefined;
-    var pw: c.struct_passwd = undefined;
+    var passwd: c.struct_passwd = undefined;
     var res: ?*c.struct_passwd = null;
-    if (c.getpwnam_r(user_z.ptr, &pw, &buf, buf.len, &res) != 0 or res == null)
+    if (c.getpwnam_r(user_z.ptr, &passwd, &buf, buf.len, &res) != 0 or res == null)
         return .{ .home = "/", .shell = "/bin/sh", .uid = 0, .gid = 0, .found = false };
-    const home = if (pw.pw_dir) |d| std.mem.span(d) else "/";
-    const shell = if (pw.pw_shell) |s| std.mem.span(s) else "";
+    const home = if (passwd.pw_dir) |pw_dir| std.mem.span(pw_dir) else "/";
+    const shell = if (passwd.pw_shell) |pw_shell| std.mem.span(pw_shell) else "";
     return .{
         .home = a.dupeSentinel(u8, home, 0) catch "/",
         .shell = a.dupeSentinel(u8, if (shell.len > 0) shell else "/bin/sh", 0) catch "/bin/sh",
-        .uid = pw.pw_uid,
-        .gid = pw.pw_gid,
+        .uid = passwd.pw_uid,
+        .gid = passwd.pw_gid,
         .found = true,
     };
 }
@@ -235,7 +231,7 @@ fn execSession(
     var sig: u32 = 1;
     while (sig < 65) : (sig += 1) switch (@as(linux.SIG, @enumFromInt(sig))) {
         .KILL, .STOP => {},
-        else => |s| _ = linux.sigaction(s, &default, null),
+        else => |signal| _ = linux.sigaction(signal, &default, null),
     };
     const empty = linux.sigemptyset();
     _ = linux.sigprocmask(linux.SIG.SETMASK, &empty, null);

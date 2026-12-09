@@ -26,15 +26,16 @@ pub fn restoreGeometryNow(toplevel: *Toplevel, saved: RestoreGeometry) void {
     toplevel.finishSizeAnimation();
     var x = saved.x;
     var y = saved.y;
-    if (@import("../workspaces.zig").outputFor(toplevel)) |output| {
+    const zone = @import("../hybrid_zones.zig").settings(&toplevel.server.world.workspaces, toplevel.workspace_id);
+    if (zone == null or zone.?.mode != .canvas) if (@import("../workspaces.zig").outputFor(toplevel)) |output| {
         // A restore may have been captured before transfer or hot-unplug.
         // Keep its titlebar on the workspace's current output.
-        const usable = output.usableBox();
+        const usable = if (@import("../hybrid_zones.zig").forWindow(toplevel)) |zone_view| zone_view.logical else output.usableBox();
         const width = saved.width +| (2 * toplevel.borderWidth());
         const height = saved.height +| toplevel.titlebarHeight() +| toplevel.footerHeight();
         x = std.math.clamp(x, usable.x, usable.x + @max(0, usable.width - width));
         y = std.math.clamp(y, usable.y, usable.y + @max(0, usable.height - height));
-    }
+    };
     toplevel.setPosition(x, y);
     _ = toplevel.requestSize(saved.width, saved.height);
 }
@@ -52,6 +53,7 @@ pub fn forcedGeometry(toplevel: *const Toplevel) ?RestoreGeometry {
 
 pub fn applyForcedGeometry(toplevel: *Toplevel) c_int {
     const forced = toplevel.forcedGeometry() orelse return 0;
+    const restoring = toplevel.pending_restore != null;
     if (toplevel.minimized and toplevel.backend == .xdg) {
         // The size went out with the change that armed this timer; repeating
         // it would configure a minimized window, which Wine reads as a restore
@@ -68,6 +70,7 @@ pub fn applyForcedGeometry(toplevel: *Toplevel) c_int {
         toplevel.setPositionAnimated(forced.x, forced.y);
     }
     toplevel.pending_restore = null;
+    if (restoring) @import("../workspaces.zig").keepClassicWindowVisible(toplevel);
     return 0;
 }
 
@@ -94,16 +97,16 @@ pub fn currentIdentity(toplevel: *Toplevel) window_rules.WindowIdentity {
     return switch (toplevel.backend) {
         .xdg => |*adapter| .{
             .tag = @import("../extra_protocols.zig").tag(toplevel.surface(), false) orelse "",
-            .app_id = if (adapter.xdg_toplevel.app_id) |s| std.mem.span(s) else "",
-            .title = if (adapter.xdg_toplevel.title) |s| std.mem.span(s) else "",
+            .app_id = if (adapter.xdg_toplevel.app_id) |name| std.mem.span(name) else "",
+            .title = if (adapter.xdg_toplevel.title) |name| std.mem.span(name) else "",
             .backend = .xdg,
             .dialog = toplevel.parentWindow() != null or adapter.xdg_toplevel.parent != null,
         },
         .xwayland => |*adapter| .{
             .app_id = "",
-            .title = if (adapter.xsurface.title) |s| std.mem.span(s) else "",
-            .x11_class = if (adapter.xsurface.class) |s| std.mem.span(s) else "",
-            .x11_instance = if (adapter.xsurface.instance) |s| std.mem.span(s) else "",
+            .title = if (adapter.xsurface.title) |name| std.mem.span(name) else "",
+            .x11_class = if (adapter.xsurface.class) |name| std.mem.span(name) else "",
+            .x11_instance = if (adapter.xsurface.instance) |name| std.mem.span(name) else "",
             .backend = .xwayland,
             .dialog = toplevel.parentWindow() != null or adapter.xsurface.parent != null,
         },
@@ -113,9 +116,9 @@ pub fn currentIdentity(toplevel: *Toplevel) window_rules.WindowIdentity {
             .backend = .xdg,
             .dialog = false,
         },
-        .placeholder => |*ph| .{
-            .app_id = ph.app_id,
-            .title = ph.name,
+        .placeholder => |*placeholder| .{
+            .app_id = placeholder.app_id,
+            .title = placeholder.name,
             .backend = .xdg,
             .dialog = false,
         },
@@ -164,41 +167,43 @@ pub fn pickInitialPlacement(
     w: i32,
     h: i32,
 ) RestoreGeometry {
-    const usable = output.usableBox();
+    const zones = @import("../hybrid_zones.zig");
+    const id = if (parent) |owner| owner.workspace_id else zones.active(&server.world.workspaces, output.workspace_id);
+    const usable = if (zones.view(output, id)) |view_zone| view_zone.logical else output.usableBox();
     var rx: i32 = undefined;
     var ry: i32 = undefined;
 
     if (open_rules.center orelse false) {
         const lx = usable.x + @divTrunc(usable.width - w, 2);
         const ly = usable.y + @divTrunc(usable.height - h, 2);
-        const pt = server.world.toWorld(@floatFromInt(lx), @floatFromInt(ly));
-        rx = @intFromFloat(@round(pt.x));
-        ry = @intFromFloat(@round(pt.y));
+        const point = server.world.toWorld(@floatFromInt(lx), @floatFromInt(ly));
+        rx = @intFromFloat(@round(point.x));
+        ry = @intFromFloat(@round(point.y));
     } else if (open_rules.x != null or open_rules.y != null) {
         const lx = usable.x + (open_rules.x orelse 0);
         const ly = usable.y + (open_rules.y orelse 0);
-        const pt = server.world.toWorld(@floatFromInt(lx), @floatFromInt(ly));
-        rx = @intFromFloat(@round(pt.x));
-        ry = @intFromFloat(@round(pt.y));
-    } else if (parent) |p| {
+        const point = server.world.toWorld(@floatFromInt(lx), @floatFromInt(ly));
+        rx = @intFromFloat(@round(point.x));
+        ry = @intFromFloat(@round(point.y));
+    } else if (parent) |owner| {
         if (modal) {
             // Over the middle of the owner it holds, kept on the owner's screen.
-            const pw: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(p.chrome_width)) * p.zoom()));
-            const ph: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(p.chrome_height)) * p.zoom()));
-            const screen = (p.currentOutput() orelse output).usableBox();
-            const lo = server.world.toWorld(@floatFromInt(screen.x), @floatFromInt(screen.y));
-            const hi = server.world.toWorld(@floatFromInt(screen.x + screen.width), @floatFromInt(screen.y + screen.height));
-            rx = clampSpan(p.x + @divTrunc(pw - w, 2), lo.x, hi.x, w);
-            ry = clampSpan(p.y + @divTrunc(ph - h, 2), lo.y, hi.y, h);
+            const pw: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(owner.chrome_width)) * owner.zoom()));
+            const ph: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(owner.chrome_height)) * owner.zoom()));
+            const screen = if (zones.forWindow(owner)) |owner_zone| owner_zone.logical else (owner.currentOutput() orelse output).usableBox();
+            const low = server.world.toWorld(@floatFromInt(screen.x), @floatFromInt(screen.y));
+            const high = server.world.toWorld(@floatFromInt(screen.x + screen.width), @floatFromInt(screen.y + screen.height));
+            rx = clampSpan(owner.x + @divTrunc(pw - w, 2), low.x, high.x, w);
+            ry = clampSpan(owner.y + @divTrunc(ph - h, 2), low.y, high.y, h);
         } else {
-            rx = p.x + 30;
-            ry = p.y + 30;
+            rx = owner.x + 30;
+            ry = owner.y + 30;
         }
     } else {
         const cascade = @mod(@as(i32, @intCast(server.world.toplevels.length())) * 30, 240);
-        const pt = server.world.toWorld(@floatFromInt(usable.x + 50 + cascade), @floatFromInt(usable.y + 50 + cascade));
-        rx = @intFromFloat(@round(pt.x));
-        ry = @intFromFloat(@round(pt.y));
+        const point = server.world.toWorld(@floatFromInt(usable.x + 50 + cascade), @floatFromInt(usable.y + 50 + cascade));
+        rx = @intFromFloat(@round(point.x));
+        ry = @intFromFloat(@round(point.y));
     }
 
     return .{ .x = rx, .y = ry, .width = w, .height = h };
@@ -206,9 +211,9 @@ pub fn pickInitialPlacement(
 
 /// `pos` moved so that `len` from it fits between `lo` and `hi`, or to `lo`
 /// when it cannot.
-fn clampSpan(pos: i32, lo: f64, hi: f64, len: i32) i32 {
-    const min: i32 = @intFromFloat(@round(lo));
-    const max: i32 = @max(min, @as(i32, @intFromFloat(@round(hi))) - len);
+fn clampSpan(pos: i32, low: f64, high: f64, len: i32) i32 {
+    const min: i32 = @intFromFloat(@round(low));
+    const max: i32 = @max(min, @as(i32, @intFromFloat(@round(high))) - len);
     return std.math.clamp(pos, min, max);
 }
 
@@ -223,7 +228,7 @@ pub fn setupInitialRestoreGeometry(toplevel: *Toplevel, output: *Output) void {
 pub fn configureInitialXdgState(toplevel: *Toplevel) void {
     defer toplevel.syncXdgEdges();
     const adapter = switch (toplevel.backend) {
-        .xdg => |*a| a,
+        .xdg => |*shell| shell,
         .xwayland, .placeholder, .shell => return,
     };
 
@@ -233,11 +238,11 @@ pub fn configureInitialXdgState(toplevel: *Toplevel) void {
         ph_top.backend.placeholder.matched = true;
         const is_dialog = toplevel.parentWindow() != null or adapter.xdg_toplevel.parent != null;
         if (!is_dialog) {
-            const ph = &ph_top.backend.placeholder;
+            const placeholder = &ph_top.backend.placeholder;
             if (ph_top.isMaximized()) {
                 _ = adapter.xdg_toplevel.setMaximized(true);
                 toplevel.maximized = true;
-                _ = adapter.xdg_toplevel.setSize(ph.client_width, ph.client_height);
+                _ = adapter.xdg_toplevel.setSize(placeholder.client_width, placeholder.client_height);
                 toplevel.maximize_target = ph_top.maximize_target;
                 toplevel.maximize_restore = ph_top.maximize_restore;
                 toplevel.placed = true;
@@ -245,13 +250,13 @@ pub fn configureInitialXdgState(toplevel: *Toplevel) void {
             } else if (ph_top.isFullscreen()) {
                 _ = adapter.xdg_toplevel.setFullscreen(true);
                 toplevel.fullscreen = true;
-                _ = adapter.xdg_toplevel.setSize(ph.client_width, ph.client_height);
+                _ = adapter.xdg_toplevel.setSize(placeholder.client_width, placeholder.client_height);
                 toplevel.fullscreen_target = ph_top.fullscreen_target;
                 toplevel.fullscreen_restore = ph_top.fullscreen_restore;
                 toplevel.placed = true;
                 return;
             } else {
-                _ = adapter.xdg_toplevel.setSize(ph.client_width, ph.client_height);
+                _ = adapter.xdg_toplevel.setSize(placeholder.client_width, placeholder.client_height);
                 toplevel.setPosition(ph_top.x, ph_top.y);
                 toplevel.placed = true;
                 return;
@@ -263,8 +268,8 @@ pub fn configureInitialXdgState(toplevel: *Toplevel) void {
     const rule_fs = toplevel.open_rules.fullscreen;
     const rule_max = toplevel.open_rules.maximized;
 
-    const want_fs = if (rule_fs) |v| v else adapter.xdg_toplevel.requested.fullscreen;
-    const want_max = if (want_fs) false else (if (rule_max) |v| v else adapter.xdg_toplevel.requested.maximized);
+    const want_fs = if (rule_fs) |value| value else adapter.xdg_toplevel.requested.fullscreen;
+    const want_max = if (want_fs) false else (if (rule_max) |value| value else adapter.xdg_toplevel.requested.maximized);
 
     if (want_fs) {
         _ = adapter.xdg_toplevel.setFullscreen(true);
@@ -280,7 +285,8 @@ pub fn configureInitialXdgState(toplevel: *Toplevel) void {
         _ = adapter.xdg_toplevel.setMaximized(true);
         toplevel.maximized = true;
         if (target_out) |out| {
-            const usable = out.usableBox();
+            const panorama = @import("../world/panorama.zig");
+            const usable = panorama.maximizeFor(toplevel, out);
             const footer = if (toplevel.hasServerDecorations()) chrome.frameBorder() else 0;
             const mw = usable.width - 2 * toplevel.borderWidth();
             const mh = usable.height - toplevel.titlebarHeight() - footer;

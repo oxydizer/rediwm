@@ -11,19 +11,19 @@ const A = std.mem.Allocator;
 pub fn writeAll(fd: c_int, bytes: []const u8) !void {
     var offset: usize = 0;
     while (offset < bytes.len) {
-        const n = c.write(fd, bytes.ptr + offset, bytes.len - offset);
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n <= 0) return error.WriteFailed;
-        offset += @intCast(n);
+        const written = c.write(fd, bytes.ptr + offset, bytes.len - offset);
+        if (written < 0 and std.posix.errno(written) == .INTR) continue;
+        if (written <= 0) return error.WriteFailed;
+        offset += @intCast(written);
     }
 }
 fn readAll(fd: c_int, bytes: []u8) !void {
     var offset: usize = 0;
     while (offset < bytes.len) {
-        const n = c.read(fd, bytes.ptr + offset, bytes.len - offset);
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n <= 0) return error.ReadFailed;
-        offset += @intCast(n);
+        const got = c.read(fd, bytes.ptr + offset, bytes.len - offset);
+        if (got < 0 and std.posix.errno(got) == .INTR) continue;
+        if (got <= 0) return error.ReadFailed;
+        offset += @intCast(got);
     }
 }
 pub fn askpass(env: std.process.Environ, prompt: []const u8) !void {
@@ -106,8 +106,8 @@ pub fn applyLabels(a: A, bytes: []const u8, inventory: *keys.model.Inventory) !v
 fn saveLabel(a: A, io: std.Io, env: std.process.Environ, req: Request) !void {
     const directory = try dataDir(a, env);
     try std.Io.Dir.cwd().createDirPath(io, directory);
-    const dz = try a.dupeSentinel(u8, directory, 0);
-    if (c.chmod(dz.ptr, 0o700) != 0) return error.WriteFailed;
+    const directory_z = try a.dupeSentinel(u8, directory, 0);
+    if (c.chmod(directory_z.ptr, 0o700) != 0) return error.WriteFailed;
     const old = try labels(a, env);
     var entries: std.ArrayList(Label) = .empty;
     for (old) |entry| if (!std.mem.eql(u8, entry.fingerprint, req.fingerprint)) try entries.append(a, entry);
@@ -124,11 +124,11 @@ fn saveLabel(a: A, io: std.Io, env: std.process.Environ, req: Request) !void {
     if (c.rename(temp.ptr, final.ptr) != 0) return error.WriteFailed;
 }
 fn writeNew(a: A, path: []const u8, bytes: []const u8, mode: c.mode_t) !void {
-    const z = try a.dupeSentinel(u8, path, 0);
-    const fd = c.open(z.ptr, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC | c.O_NOFOLLOW, mode);
+    const path_z = try a.dupeSentinel(u8, path, 0);
+    const fd = c.open(path_z.ptr, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC | c.O_NOFOLLOW, mode);
     if (fd < 0) return error.PathAlreadyExists;
     defer _ = c.close(fd);
-    errdefer _ = c.unlink(z.ptr);
+    errdefer _ = c.unlink(path_z.ptr);
     try writeAll(fd, bytes);
     if (c.fsync(fd) != 0) return error.WriteFailed;
 }
@@ -161,8 +161,8 @@ pub fn perform(a: A, io: std.Io, env: std.process.Environ, req: Request) !void {
         return writeNew(a, try std.fmt.allocPrint(a, "{s}.pub", .{path}), parsed.?.item.public_key, 0o644);
     }
     if (req.action == .permissions) {
-        const z = try a.dupeSentinel(u8, path, 0);
-        const fd = c.open(z.ptr, c.O_RDONLY | c.O_NOFOLLOW | c.O_CLOEXEC | c.O_NONBLOCK);
+        const path_z = try a.dupeSentinel(u8, path, 0);
+        const fd = c.open(path_z.ptr, c.O_RDONLY | c.O_NOFOLLOW | c.O_CLOEXEC | c.O_NONBLOCK);
         if (fd < 0) return error.UnreadableFile;
         defer _ = c.close(fd);
         if (c.fstat(fd, &stat) != 0 or stat.st_ino != original.?.ino or stat.st_dev != original.?.dev) return error.FileChanged;

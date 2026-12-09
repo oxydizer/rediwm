@@ -102,11 +102,11 @@ pub fn addTablet(self: *Self, device: *wlr.InputDevice) void {
         log.err("could not track a tablet", .{});
         return;
     };
-    const v2: ?*wlr.TabletV2Tablet = if (self.manager) |manager|
+    const tablet_v2: ?*wlr.TabletV2Tablet = if (self.manager) |manager|
         manager.createTabletV2Tablet(self.input.seat, device) catch null
     else
         null;
-    tablet.* = .{ .owner = self, .device = device, .v2 = v2 };
+    tablet.* = .{ .owner = self, .device = device, .v2 = tablet_v2 };
     device.events.destroy.add(&tablet.destroy);
     self.tablets.append(tablet);
     self.input.cursor.attachInputDevice(device);
@@ -118,11 +118,11 @@ pub fn addPad(self: *Self, device: *wlr.InputDevice) void {
         log.err("could not track a tablet pad", .{});
         return;
     };
-    const v2 = manager.createTabletV2TabletPad(self.input.seat, device) catch {
+    const pad_v2 = manager.createTabletV2TabletPad(self.input.seat, device) catch {
         gpa.destroy(pad);
         return;
     };
-    pad.* = .{ .owner = self, .v2 = v2 };
+    pad.* = .{ .owner = self, .v2 = pad_v2 };
     const wlr_pad = device.toTabletPad();
     device.events.destroy.add(&pad.destroy);
     wlr_pad.events.button.add(&pad.button);
@@ -156,26 +156,26 @@ fn releasePad(pad: *Pad) void {
 
 fn padButton(listener: *wl.Listener(*wlr.TabletPad.event.Button), event: *wlr.TabletPad.event.Button) void {
     const pad: *Pad = @fieldParentPtr("button", listener);
-    if (pad.owner.input.server.idle) |im| im.notifyActivity(.tablet);
+    if (pad.owner.input.server.idle) |idle| idle.notifyActivity(.tablet);
     _ = pad.v2.notifyMode(event.group, event.mode, event.time_msec);
     pad.v2.notifyButton(event.button, event.time_msec, event.state);
 }
 
 fn padRing(listener: *wl.Listener(*wlr.TabletPad.event.Ring), event: *wlr.TabletPad.event.Ring) void {
     const pad: *Pad = @fieldParentPtr("ring", listener);
-    if (pad.owner.input.server.idle) |im| im.notifyActivity(.tablet);
+    if (pad.owner.input.server.idle) |idle| idle.notifyActivity(.tablet);
     pad.v2.notifyRing(event.ring, event.position, event.source == .finger, event.time_msec);
 }
 
 fn padStrip(listener: *wl.Listener(*wlr.TabletPad.event.Strip), event: *wlr.TabletPad.event.Strip) void {
     const pad: *Pad = @fieldParentPtr("strip", listener);
-    if (pad.owner.input.server.idle) |im| im.notifyActivity(.tablet);
+    if (pad.owner.input.server.idle) |idle| idle.notifyActivity(.tablet);
     pad.v2.notifyStrip(event.strip, event.position, event.source == .finger, event.time_msec);
 }
 
 fn findTablet(self: *Self, device: *wlr.InputDevice) ?*Tablet {
-    var it = self.tablets.iterator(.forward);
-    while (it.next()) |tablet| if (tablet.device == device) return tablet;
+    var iterator = self.tablets.iterator(.forward);
+    while (iterator.next()) |tablet| if (tablet.device == device) return tablet;
     return null;
 }
 
@@ -190,7 +190,7 @@ fn toolFor(self: *Self, wlr_tool: *wlr.TabletTool) ?*Tool {
     if (self.manager) |manager| {
         tool.v2 = manager.createTabletV2TabletTool(self.input.seat, wlr_tool) catch null;
     }
-    if (tool.v2) |v2| v2.events.set_cursor.add(&tool.set_cursor) else tool.set_cursor.link.init();
+    if (tool.v2) |tool_v2| tool_v2.events.set_cursor.add(&tool.set_cursor) else tool.set_cursor.link.init();
     return tool;
 }
 
@@ -211,17 +211,14 @@ fn setCursor(listener: *wl.Listener(*wlr.TabletV2TabletTool.event.SetCursor), ev
     if (tool.route != .client or input.server.locker != null or input.server.polkit_dialog != null) return;
     const focused = (tool.v2 orelse return).focused_surface orelse return;
     if (event.seat_client.client != focused.resource.getClient()) return;
-    input.default_cursor_applied = false;
-    if (!input.cursor_held) input.cursor.setSurface(event.surface, event.hotspot_x, event.hotspot_y);
-    input.cursor_source = if (event.surface != null) .surface else .hidden;
-    input.cursor_name = null;
+    input.setClientCursor(event.surface, event.hotspot_x, event.hotspot_y);
 }
 
 fn handleAxis(listener: *wl.Listener(*wlr.Tablet.event.Axis), event: *wlr.Tablet.event.Axis) void {
     const self: *Self = @fieldParentPtr("axis", listener);
     const tool = self.toolFor(event.tool) orelse return;
     const tablet = self.findTablet(&event.tablet.base) orelse return;
-    if (self.input.server.idle) |im| im.notifyActivity(.tablet);
+    if (self.input.server.idle) |idle| idle.notifyActivity(.tablet);
     const axes = event.updated_axes;
     if (axes.x or axes.y) {
         self.moveTool(tablet, tool, &event.tablet.base, if (axes.x) event.x else std.math.nan(f64), if (axes.y) event.y else std.math.nan(f64), event.dx, event.dy, event.time_msec);
@@ -229,13 +226,13 @@ fn handleAxis(listener: *wl.Listener(*wlr.Tablet.event.Axis), event: *wlr.Tablet
     if (axes.tilt_x) tool.tilt_x = event.tilt_x;
     if (axes.tilt_y) tool.tilt_y = event.tilt_y;
     if (tool.route != .client) return;
-    const v2 = tool.v2 orelse return;
-    if (axes.pressure) v2.notifyPressure(event.pressure);
-    if (axes.distance) v2.notifyDistance(event.distance);
-    if (axes.tilt_x or axes.tilt_y) v2.notifyTilt(tool.tilt_x, tool.tilt_y);
-    if (axes.rotation) v2.notifyRotation(event.rotation);
-    if (axes.slider) v2.notifySlider(event.slider);
-    if (axes.wheel) v2.notifyWheel(event.wheel_delta, 0);
+    const tool_v2 = tool.v2 orelse return;
+    if (axes.pressure) tool_v2.notifyPressure(event.pressure);
+    if (axes.distance) tool_v2.notifyDistance(event.distance);
+    if (axes.tilt_x or axes.tilt_y) tool_v2.notifyTilt(tool.tilt_x, tool.tilt_y);
+    if (axes.rotation) tool_v2.notifyRotation(event.rotation);
+    if (axes.slider) tool_v2.notifySlider(event.slider);
+    if (axes.wheel) tool_v2.notifyWheel(event.wheel_delta, 0);
 }
 
 fn handleProximity(listener: *wl.Listener(*wlr.Tablet.event.Proximity), event: *wlr.Tablet.event.Proximity) void {
@@ -248,7 +245,7 @@ fn handleProximity(listener: *wl.Listener(*wlr.Tablet.event.Proximity), event: *
         tool.route = .none;
         return;
     }
-    if (self.input.server.idle) |im| im.notifyActivity(.tablet);
+    if (self.input.server.idle) |idle| idle.notifyActivity(.tablet);
     if (tool.relative()) {
         self.moveTool(tablet, tool, &event.tablet.base, std.math.nan(f64), std.math.nan(f64), 0, 0, event.time_msec);
     } else {
@@ -262,20 +259,20 @@ fn handleTip(listener: *wl.Listener(*wlr.Tablet.event.Tip), event: *wlr.Tablet.e
     const tool = self.toolFor(event.tool) orelse return;
     const tablet = self.findTablet(&event.tablet.base) orelse return;
     if (event.state == .down) {
-        if (input.server.idle) |im| {
-            if (im.isBlanked()) {
-                im.notifyActivity(.tablet);
+        if (input.server.idle) |idle| {
+            if (idle.isBlanked()) {
+                idle.notifyActivity(.tablet);
                 tool.tip_swallowed = true;
                 return;
             }
-            im.notifyActivity(.tablet);
+            idle.notifyActivity(.tablet);
         }
         if (tool.route == .none) self.moveTool(tablet, tool, &event.tablet.base, event.x, event.y, 0, 0, event.time_msec);
         tool.tip_down = true;
         switch (tool.route) {
             .client => {
                 input.focusForPress(scene_data.hitTest(input.server, input.cursor.x, input.cursor.y));
-                if (tool.v2) |v2| v2.notifyDown();
+                if (tool.v2) |tool_v2| tool_v2.notifyDown();
             },
             else => {
                 tool.route = .pointer;
@@ -294,7 +291,7 @@ fn handleTip(listener: *wl.Listener(*wlr.Tablet.event.Tip), event: *wlr.Tablet.e
     tool.tip_down = false;
     switch (tool.route) {
         .client => {
-            if (tool.v2) |v2| v2.notifyUp();
+            if (tool.v2) |tool_v2| tool_v2.notifyUp();
             // Lifted over another surface: hand the tool to it now.
             self.moveTool(tablet, tool, &event.tablet.base, std.math.nan(f64), std.math.nan(f64), 0, 0, event.time_msec);
         },
@@ -310,9 +307,9 @@ fn handleButton(listener: *wl.Listener(*wlr.Tablet.event.Button), event: *wlr.Ta
     const self: *Self = @fieldParentPtr("button", listener);
     const input = self.input;
     const tool = self.toolFor(event.tool) orelse return;
-    if (input.server.idle) |im| im.notifyActivity(.tablet);
+    if (input.server.idle) |idle| idle.notifyActivity(.tablet);
     if (tool.route == .client) {
-        if (tool.v2) |v2| v2.notifyButton(event.button, event.state);
+        if (tool.v2) |tool_v2| tool_v2.notifyButton(event.button, event.state);
         return;
     }
     const bit: u2 = switch (event.button) {
@@ -352,7 +349,7 @@ fn moveTool(self: *Self, tablet: *Tablet, tool: *Tool, device: *wlr.InputDevice,
         _ = input.cursor.warpClosest(device, lx, ly);
         if (tool.anchor) |anchor| {
             const local = anchor.local(input, input.cursor.x, input.cursor.y);
-            if (tool.v2) |v2| v2.notifyMotion(local.x, local.y);
+            if (tool.v2) |tool_v2| tool_v2.notifyMotion(local.x, local.y);
         }
         return;
     }
@@ -366,13 +363,13 @@ fn moveTool(self: *Self, tablet: *Tablet, tool: *Tool, device: *wlr.InputDevice,
         const hit = scene_data.hitTest(input.server, lx, ly);
         if (input.clientTarget(hit, lx, ly)) |target| {
             if (target.surface.acceptsTabletV2(tablet.v2.?)) {
-                const v2 = tool.v2.?;
+                const tool_v2 = tool.v2.?;
                 // The pen, not the emulated pointer, is on this client now.
                 if (tool.route == .pointer) input.seat.pointerClearFocus();
                 _ = input.cursor.warpClosest(device, lx, ly);
-                const entering = v2.focused_surface != target.surface;
-                v2.notifyProximityIn(tablet.v2.?, target.surface);
-                v2.notifyMotion(target.sx, target.sy);
+                const entering = tool_v2.focused_surface != target.surface;
+                tool_v2.notifyProximityIn(tablet.v2.?, target.surface);
+                tool_v2.notifyMotion(target.sx, target.sy);
                 if (entering) {
                     var pads = self.pads.iterator(.forward);
                     while (pads.next()) |pad| _ = pad.v2.notifyEnter(tablet.v2.?, target.surface);
@@ -394,9 +391,9 @@ fn leaveClient(self: *Self, tool: *Tool) void {
     if (tool.route != .client) return;
     tool.route = .none;
     tool.anchor = null;
-    if (tool.v2) |v2| {
-        if (tool.tip_down) v2.notifyUp();
-        v2.notifyProximityOut();
+    if (tool.v2) |tool_v2| {
+        if (tool.tip_down) tool_v2.notifyUp();
+        tool_v2.notifyProximityOut();
     }
     tool.tip_down = false;
     // The client's tablet cursor is no longer its to show.

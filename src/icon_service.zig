@@ -4,15 +4,10 @@
 // (as every consumer used to) stalls input/rendering on a cold lookup. This
 // module puts one worker thread between them and the compositor.
 //
-// Ownership split: only this module's worker thread calls into
-// `icon_cache`/`icon_theme` from now on, and it calls `icon_cache.lookup`
-// directly rather than the memoizing `icon_cache.get` — this module is now
-// the *only* place in the compositor process that caches a decoded raster,
-// which is what makes eviction below safe. (`icon_cache.get`'s own `cache`
-// still exists and is still used by the separate `files`/`desktop` helper
-// processes, each in their own address space with no eviction of their
-// own — out of scope here.) `published`/`id_to_key` below are the
-// compositor thread's own state and are never touched by the worker.
+// The worker calls icon_cache.lookup for owned pixels. The compositor thread
+// publishes them and evicts unpinned entries. A pin keeps a raster readable
+// even after a theme reload removes its name from the current cache. The
+// synchronous cache used by Files and Desktop owns its own rasters.
 //
 // Queue mechanics mirror `screenshot/worker.zig`'s `WorkerPool`: one
 // mutex+cond-guarded job queue (worker waits on the cond instead of
@@ -66,6 +61,11 @@ const Published = struct {
     last_used: u64 = 0, // IconService.touch_clock reading as of the last touch; smaller = evict first
 };
 
+const IconId = union(enum) {
+    published: []const u8,
+    retired: struct { pixels: []const u32, refcount: u32 },
+};
+
 const Job = struct {
     key: []const u8, // owned by `in_flight` until published; see `enqueue`/`publish`
     epoch: u64 = 0, // `installed_epoch` when queued; see `refreshInstalled`
@@ -99,6 +99,8 @@ pub const IconService = struct {
     pub const speculative_budget_bytes: usize = 32 << 20;
 
     allocator: Allocator,
+    // Must match the allocator used by the decoder.
+    pixel_allocator: Allocator = icon_cache.gpa,
     cfg: icon_theme.Config,
     io: Io,
 
@@ -115,12 +117,17 @@ pub const IconService = struct {
 
     // Compositor-thread only.
     published: std.StringHashMapUnmanaged(Published) = .empty,
-    id_to_key: std.AutoHashMapUnmanaged(u64, []const u8) = .empty,
+    ids: std.AutoHashMapUnmanaged(u64, IconId) = .empty,
     next_id: u64 = 1,
     owns_config: bool = false,
     unpinned_bytes: usize = 0, // sum of .bytes over published entries with refcount == 0
     touch_clock: u64 = 0,
     installed_epoch: u64 = 0, // bumped by `refreshInstalled`
+
+    pub const testing = if (@import("builtin").is_test) struct {
+        pub const publish = IconService.publish;
+        pub const freeFieldsForTest = IconService.freeFieldsForTest;
+    } else struct {};
 
     pub fn create(allocator: Allocator, cfg: icon_theme.Config, io: Io) !*IconService {
         const self = try allocator.create(IconService);
@@ -153,12 +160,12 @@ pub const IconService = struct {
         self.dropQueuedLocked(&self.job_queue_speculative);
         self.broadcast();
         self.unlock();
-        if (self.thread) |t| t.join();
+        if (self.thread) |thread| thread.join();
 
         if (self.eventfd >= 0) _ = c.close(self.eventfd);
 
         for (self.result_queue.items) |res| {
-            if (res.decoded == .ready) icon_cache.gpa.free(res.decoded.ready.pixels);
+            if (res.decoded == .ready) self.pixel_allocator.free(res.decoded.ready.pixels);
         }
         self.result_queue.deinit(self.allocator);
         self.job_queue_essential.deinit(self.allocator);
@@ -170,7 +177,7 @@ pub const IconService = struct {
 
         self.freeAllPublished();
         self.published.deinit(self.allocator);
-        self.id_to_key.deinit(self.allocator);
+        self.ids.deinit(self.allocator);
 
         if (self.owns_config) {
             self.allocator.free(self.cfg.theme_name);
@@ -184,7 +191,7 @@ pub const IconService = struct {
     /// wrong here).
     fn freeFieldsForTest(self: *IconService) void {
         for (self.result_queue.items) |res| {
-            if (res.decoded == .ready) icon_cache.gpa.free(res.decoded.ready.pixels);
+            if (res.decoded == .ready) self.pixel_allocator.free(res.decoded.ready.pixels);
         }
         self.result_queue.deinit(self.allocator);
         self.job_queue_essential.deinit(self.allocator);
@@ -196,21 +203,14 @@ pub const IconService = struct {
 
         self.freeAllPublished();
         self.published.deinit(self.allocator);
-        self.id_to_key.deinit(self.allocator);
+        self.ids.deinit(self.allocator);
     }
 
-    // Frees every published raster and its key, then empties (but keeps
-    // using) `published`/`id_to_key`. Shared by `deinit`, `freeFieldsForTest`,
-    // and `invalidateAll` so the free-every-raster logic lives in one place.
     fn freeAllPublished(self: *IconService) void {
-        var it = self.published.iterator();
-        while (it.next()) |e| {
-            if (e.value_ptr.entry) |entry| icon_cache.gpa.free(entry.pixels);
-            self.allocator.free(e.key_ptr.*);
-        }
-        self.published.clearRetainingCapacity();
-        self.id_to_key.clearRetainingCapacity();
-        self.unpinned_bytes = 0;
+        self.invalidateAll();
+        var ids = self.ids.valueIterator();
+        while (ids.next()) |id| self.pixel_allocator.free(id.retired.pixels);
+        self.ids.clearRetainingCapacity();
     }
 
     fn lock(self: *IconService) void {
@@ -246,10 +246,10 @@ pub const IconService = struct {
         var buf: [512]u8 = undefined;
         const key = formatKey(&buf, size_px, name) orelse return .missing;
 
-        if (self.published.getPtr(key)) |p| {
-            p.last_used = self.nextTouch();
+        if (self.published.getPtr(key)) |entry| {
+            entry.last_used = self.nextTouch();
             stats.recordIconCacheHit();
-            return if (p.entry) |e| .{ .ready = e } else .missing;
+            return if (entry.entry) |entry_value| .{ .ready = entry_value } else .missing;
         }
         stats.recordIconCacheMiss();
         self.enqueue(key, .essential);
@@ -289,23 +289,13 @@ pub const IconService = struct {
     // `self.mutex`.
     fn dropQueuedLocked(self: *IconService, queue: *std.ArrayList(Job)) void {
         for (queue.items) |job| {
-            if (self.in_flight.fetchRemove(job.key)) |kv| self.allocator.free(kv.key);
+            if (self.in_flight.fetchRemove(job.key)) |removed| self.allocator.free(removed.key);
         }
         queue.clearRetainingCapacity();
     }
 
-    /// Compositor-thread only. Drops every published entry (pinned or not)
-    /// so the next `request`/`prefetch` for it triggers a fresh decode —
-    /// for an explicit refresh, or a future icon-theme-change hook (step 9).
-    /// Nothing today calls this automatically: this compositor has no
-    /// runtime icon-theme reload path, only a one-time startup config.
-    /// Safe to call with entries currently pinned by a visible
-    /// titlebar/chip/logo: `acquire`/`release` already tolerate a
-    /// since-evicted id as a no-op (see their tests), so the stale id each
-    /// consumer is still holding just becomes inert until its next
-    /// `syncChrome`/repaint re-requests and re-pins the fresh entry.
-    /// Stop the single decoder before changing its paths or index cache. The
-    /// eventfd and published IDs survive, so hosts keep their subscriptions.
+    /// Stop and drain the decoder before switching themes. Consumers can
+    /// keep using pinned rasters until they publish replacements.
     pub fn reconfigure(self: *IconService, cfg: icon_theme.Config) !void {
         var transferred = false;
         const name = try self.allocator.dupe(u8, cfg.theme_name);
@@ -318,10 +308,10 @@ pub const IconService = struct {
         self.dropQueuedLocked(&self.job_queue_speculative);
         self.broadcast();
         self.unlock();
-        if (self.thread) |t| t.join();
+        if (self.thread) |thread| thread.join();
         self.thread = null;
         self.drainCompletions();
-        self.freeAllPublished();
+        self.invalidateAll();
         icon_theme.forgetParsedThemes(icon_cache.gpa);
         if (self.owns_config) {
             self.allocator.free(self.cfg.theme_name);
@@ -339,8 +329,27 @@ pub const IconService = struct {
         };
     }
 
+    /// Forget published names and reclaim unpinned rasters. Reuse the ID
+    /// records for pinned rasters so this transition needs no allocation.
     pub fn invalidateAll(self: *IconService) void {
-        self.freeAllPublished();
+        var iterator = self.published.iterator();
+        while (iterator.next()) |record| {
+            const published = record.value_ptr.*;
+            if (published.entry) |entry| {
+                if (published.refcount == 0) {
+                    _ = self.ids.remove(entry.id);
+                    self.pixel_allocator.free(entry.pixels);
+                } else {
+                    self.ids.getPtr(entry.id).?.* = .{ .retired = .{
+                        .pixels = entry.pixels,
+                        .refcount = published.refcount,
+                    } };
+                }
+            }
+            self.allocator.free(record.key_ptr.*);
+        }
+        self.published.clearRetainingCapacity();
+        self.unpinned_bytes = 0;
     }
 
     /// Compositor-thread only. Icons may have been installed or removed
@@ -352,36 +361,49 @@ pub const IconService = struct {
         self.installed_epoch += 1;
         var misses: std.ArrayList([]const u8) = .empty;
         defer misses.deinit(self.allocator);
-        var it = self.published.iterator();
-        while (it.next()) |e| {
-            if (e.value_ptr.entry == null) misses.append(self.allocator, e.key_ptr.*) catch break;
+        var iterator = self.published.iterator();
+        while (iterator.next()) |item| {
+            if (item.value_ptr.entry == null) misses.append(self.allocator, item.key_ptr.*) catch break;
         }
         for (misses.items) |key| self.evictKey(key);
     }
 
-    /// Compositor-thread only. Bumps the refcount of a still-published
-    /// entry (a no-op if it's already gone — evicted, or a stale id from
-    /// `invalidateAll`); moves its bytes out of the evictable pool while
-    /// pinned.
+    /// Pin a raster across eviction and theme changes. A released ID that
+    /// no longer has a raster is ignored.
     pub fn acquire(self: *IconService, id: u64) void {
-        const key = self.id_to_key.get(id) orelse return;
-        const p = self.published.getPtr(key) orelse return;
-        if (p.refcount == 0) self.unpinned_bytes -= p.bytes;
-        p.refcount +|= 1;
+        const record = self.ids.getPtr(id) orelse return;
+        switch (record.*) {
+            .published => |key| {
+                const entry = self.published.getPtr(key).?;
+                if (entry.refcount == 0) self.unpinned_bytes -= entry.bytes;
+                entry.refcount +|= 1;
+            },
+            .retired => |*raster| raster.refcount +|= 1,
+        }
     }
 
-    /// Compositor-thread only. Counterpart to `acquire`. Once unpinned
-    /// again, the entry re-enters the evictable pool and an over-budget
-    /// cache evicts immediately rather than waiting for the next decode.
+    /// Active rasters re-enter the LRU on their final release. Retired
+    /// rasters have no current lookup key and are reclaimed immediately.
     pub fn release(self: *IconService, id: u64) void {
-        const key = self.id_to_key.get(id) orelse return;
-        const p = self.published.getPtr(key) orelse return;
-        if (p.refcount == 0) return;
-        p.refcount -= 1;
-        if (p.refcount == 0) {
-            p.last_used = self.nextTouch();
-            self.unpinned_bytes += p.bytes;
-            self.evictOverBudget();
+        const record = self.ids.getPtr(id) orelse return;
+        switch (record.*) {
+            .published => |key| {
+                const entry = self.published.getPtr(key).?;
+                if (entry.refcount == 0) return;
+                entry.refcount -= 1;
+                if (entry.refcount == 0) {
+                    entry.last_used = self.nextTouch();
+                    self.unpinned_bytes += entry.bytes;
+                    self.evictOverBudget();
+                }
+            },
+            .retired => |*raster| {
+                raster.refcount -= 1;
+                if (raster.refcount == 0) {
+                    self.pixel_allocator.free(raster.pixels);
+                    _ = self.ids.remove(id);
+                }
+            },
         }
     }
 
@@ -416,7 +438,7 @@ pub const IconService = struct {
             // never published.
             const removed_entry = removed orelse {
                 log.err("drainCompletions: completed key missing from in_flight: {s}", .{res.key});
-                if (res.decoded == .ready) icon_cache.gpa.free(res.decoded.ready.pixels);
+                if (res.decoded == .ready) self.pixel_allocator.free(res.decoded.ready.pixels);
                 continue;
             };
             // A miss from before `refreshInstalled` may be the very icon that
@@ -463,37 +485,38 @@ pub const IconService = struct {
                 self.insertPublished(owned_key, null, 0);
                 stats.recordIconDecode(decode_ns, 0);
             },
-            .ready => |d| {
-                const bytes = d.pixels.len * @sizeOf(u32);
-                self.insertPublished(owned_key, .{ .pixels = d.pixels, .size = d.size }, bytes);
+            .ready => |done| {
+                const bytes = done.pixels.len * @sizeOf(u32);
+                self.insertPublished(owned_key, done, bytes);
                 stats.recordIconDecode(decode_ns, bytes);
             },
         }
     }
 
-    const RawEntry = struct { pixels: []const u32, size: i32 };
-
-    fn insertPublished(self: *IconService, owned_key: []const u8, raw: ?RawEntry, bytes: usize) void {
-        const gop = self.published.getOrPut(self.allocator, owned_key) catch {
+    fn insertPublished(self: *IconService, owned_key: []const u8, raw: ?icon_cache.Entry, bytes: usize) void {
+        var committed = false;
+        defer if (!committed) {
             self.allocator.free(owned_key);
-            return;
+            if (raw) |raster| self.pixel_allocator.free(raster.pixels);
         };
-        if (gop.found_existing) {
-            // `in_flight` dedups concurrent requests for the same key, so
-            // this shouldn't happen; guard anyway rather than leak the key.
-            self.allocator.free(owned_key);
-            return;
-        }
+        if (self.published.contains(owned_key)) return;
+        self.published.ensureUnusedCapacity(self.allocator, 1) catch return;
+        if (raw != null) self.ids.ensureUnusedCapacity(self.allocator, 1) catch return;
 
-        var entry: ?Entry = null;
-        if (raw) |r| {
+        const entry: ?Entry = if (raw) |raster| blk: {
             const id = self.next_id;
             self.next_id += 1;
-            entry = Entry{ .id = id, .pixels = r.pixels, .size = r.size };
-        }
-        gop.value_ptr.* = .{ .entry = entry, .bytes = bytes, .last_used = self.nextTouch() };
+            self.ids.putAssumeCapacityNoClobber(id, .{ .published = owned_key });
+            break :blk .{ .id = id, .pixels = raster.pixels, .size = raster.size };
+        } else null;
+
+        self.published.putAssumeCapacityNoClobber(owned_key, .{
+            .entry = entry,
+            .bytes = bytes,
+            .last_used = self.nextTouch(),
+        });
         self.unpinned_bytes += bytes;
-        if (entry) |e| self.id_to_key.put(self.allocator, e.id, gop.key_ptr.*) catch {};
+        committed = true;
         self.evictOverBudget();
     }
 
@@ -508,12 +531,12 @@ pub const IconService = struct {
         while (self.unpinned_bytes > speculative_budget_bytes) {
             var victim: ?[]const u8 = null;
             var victim_last_used: u64 = std.math.maxInt(u64);
-            var it = self.published.iterator();
-            while (it.next()) |e| {
-                if (e.value_ptr.refcount != 0 or e.value_ptr.bytes == 0) continue;
-                if (e.value_ptr.last_used < victim_last_used) {
-                    victim_last_used = e.value_ptr.last_used;
-                    victim = e.key_ptr.*;
+            var iterator = self.published.iterator();
+            while (iterator.next()) |item| {
+                if (item.value_ptr.refcount != 0 or item.value_ptr.bytes == 0) continue;
+                if (item.value_ptr.last_used < victim_last_used) {
+                    victim_last_used = item.value_ptr.last_used;
+                    victim = item.key_ptr.*;
                 }
             }
             const key = victim orelse return; // nothing left that's safe to evict
@@ -522,13 +545,13 @@ pub const IconService = struct {
     }
 
     fn evictKey(self: *IconService, key: []const u8) void {
-        const kv = self.published.fetchRemove(key) orelse return;
-        if (kv.value.entry) |e| {
-            icon_cache.gpa.free(e.pixels);
-            _ = self.id_to_key.remove(e.id);
+        const removed = self.published.fetchRemove(key) orelse return;
+        if (removed.value.entry) |entry| {
+            self.pixel_allocator.free(entry.pixels);
+            _ = self.ids.remove(entry.id);
         }
-        self.unpinned_bytes -= kv.value.bytes;
-        self.allocator.free(kv.key);
+        self.unpinned_bytes -= removed.value.bytes;
+        self.allocator.free(removed.key);
     }
 
     fn resolveOne(cfg: icon_theme.Config, io: Io, key: []const u8) Decoded {
@@ -539,7 +562,7 @@ pub const IconService = struct {
             log.warn("resolveOne: transient icon lookup failure for '{s}': {}", .{ name, err });
             return .failed;
         };
-        return if (result) |e| .{ .ready = e } else .missing;
+        return if (result) |entry| .{ .ready = entry } else .missing;
     }
 
     fn run(self: *IconService) void {
@@ -560,13 +583,15 @@ pub const IconService = struct {
                 self.job_queue_speculative.orderedRemove(0);
             self.unlock();
 
-            const t0 = stats.nowNs();
+            const started = stats.nowNs();
             const decoded = resolveOne(self.cfg, self.io, job.key);
-            const decode_ns = stats.nowNs() -% t0;
+            const decode_ns = stats.nowNs() -% started;
 
             self.lock();
             self.result_queue.append(self.allocator, .{ .key = job.key, .decoded = decoded, .decode_ns = decode_ns, .epoch = job.epoch }) catch |err| {
                 log.err("run: could not queue icon result: {}", .{err});
+                if (decoded == .ready) self.pixel_allocator.free(decoded.ready.pixels);
+                if (self.in_flight.fetchRemove(job.key)) |entry| self.allocator.free(entry.key);
             };
             self.unlock();
 
@@ -576,272 +601,6 @@ pub const IconService = struct {
     }
 };
 
-fn testEntry(pixels: []const u32, size: i32) icon_cache.Entry {
-    return .{ .pixels = icon_cache.gpa.dupe(u32, pixels) catch unreachable, .size = size };
-}
-
-test "request returns pending on first miss, then ready after a manual publish" {
-    var svc: IconService = .{
-        .allocator = std.testing.allocator,
-        .cfg = .{ .theme_name = "", .base_dirs = &.{} },
-        .io = undefined,
-    };
-    defer svc.freeFieldsForTest();
-
-    try std.testing.expectEqual(.pending, svc.request("firefox", 48));
-    try std.testing.expectEqual(@as(usize, 1), svc.job_queue_essential.items.len);
-    try std.testing.expect(svc.in_flight.contains("48:firefox"));
-
-    // A second request for the same key while still pending must not queue
-    // a second decode.
-    try std.testing.expectEqual(.pending, svc.request("firefox", 48));
-    try std.testing.expectEqual(@as(usize, 1), svc.job_queue_essential.items.len);
-
-    const job = svc.job_queue_essential.orderedRemove(0);
-    const removed = svc.in_flight.fetchRemove(job.key).?;
-    svc.publish(removed.key, .{ .ready = testEntry(&.{0xffaabbcc}, 1) }, 0);
-
-    const ready = svc.request("firefox", 48);
-    try std.testing.expect(ready == .ready);
-    try std.testing.expectEqual(@as(i32, 1), ready.ready.size);
-}
-
-test "publish with a missing result caches a permanent miss" {
-    var svc: IconService = .{
-        .allocator = std.testing.allocator,
-        .cfg = .{ .theme_name = "", .base_dirs = &.{} },
-        .io = undefined,
-    };
-    defer svc.freeFieldsForTest();
-
-    _ = svc.request("nonexistent", 32);
-    const job = svc.job_queue_essential.orderedRemove(0);
-    const removed = svc.in_flight.fetchRemove(job.key).?;
-    svc.publish(removed.key, .missing, 0);
-
-    try std.testing.expectEqual(.missing, svc.request("nonexistent", 32));
-    // A repeated miss must not requeue a decode.
-    try std.testing.expectEqual(@as(usize, 0), svc.job_queue_essential.items.len);
-}
-
-test "publish with a failed (transient) result does not cache a permanent miss" {
-    var svc: IconService = .{
-        .allocator = std.testing.allocator,
-        .cfg = .{ .theme_name = "", .base_dirs = &.{} },
-        .io = undefined,
-    };
-    defer svc.freeFieldsForTest();
-
-    _ = svc.request("flaky", 32);
-    const job = svc.job_queue_essential.orderedRemove(0);
-    const removed = svc.in_flight.fetchRemove(job.key).?;
-    svc.publish(removed.key, .failed, 0);
-
-    try std.testing.expect(!svc.published.contains("32:flaky"));
-    // A later request must retry the decode rather than stay `.missing` forever.
-    try std.testing.expectEqual(.pending, svc.request("flaky", 32));
-    try std.testing.expectEqual(@as(usize, 1), svc.job_queue_essential.items.len);
-}
-
-test "acquire/release track refcount by stable id, not by pointer" {
-    var svc: IconService = .{
-        .allocator = std.testing.allocator,
-        .cfg = .{ .theme_name = "", .base_dirs = &.{} },
-        .io = undefined,
-    };
-    defer svc.freeFieldsForTest();
-
-    _ = svc.request("terminal", 24);
-    const job = svc.job_queue_essential.orderedRemove(0);
-    const removed = svc.in_flight.fetchRemove(job.key).?;
-    svc.publish(removed.key, .{ .ready = testEntry(&.{0xff112233}, 1) }, 0);
-
-    const looked_up = svc.request("terminal", 24);
-    const id = looked_up.ready.id;
-
-    svc.acquire(id);
-    svc.acquire(id);
-    try std.testing.expectEqual(@as(u32, 2), svc.published.get("24:terminal").?.refcount);
-
-    svc.release(id);
-    try std.testing.expectEqual(@as(u32, 1), svc.published.get("24:terminal").?.refcount);
-
-    // Releasing an id that isn't published (never acquired, or a stale id
-    // from eviction/invalidateAll) must not underflow or crash.
-    svc.release(999);
-    svc.release(id);
-    svc.release(id);
-    try std.testing.expectEqual(@as(u32, 0), svc.published.get("24:terminal").?.refcount);
-}
-
-test "request() enqueues essential priority; prefetch() enqueues speculative and defers to it" {
-    var svc: IconService = .{
-        .allocator = std.testing.allocator,
-        .cfg = .{ .theme_name = "", .base_dirs = &.{} },
-        .io = undefined,
-    };
-    defer svc.freeFieldsForTest();
-
-    svc.prefetch("later", 32);
-    try std.testing.expectEqual(@as(usize, 1), svc.job_queue_speculative.items.len);
-    try std.testing.expectEqual(@as(usize, 0), svc.job_queue_essential.items.len);
-
-    _ = svc.request("now", 32);
-    try std.testing.expectEqual(@as(usize, 1), svc.job_queue_essential.items.len);
-
-    // Essential work is popped first regardless of arrival order.
-    svc.lock();
-    const first = if (svc.job_queue_essential.items.len != 0)
-        svc.job_queue_essential.items[0]
-    else
-        svc.job_queue_speculative.items[0];
-    svc.unlock();
-    try std.testing.expectEqualStrings("32:now", first.key);
-}
-
-test "prefetch is a no-op once already published, and stops once over budget" {
-    var svc: IconService = .{
-        .allocator = std.testing.allocator,
-        .cfg = .{ .theme_name = "", .base_dirs = &.{} },
-        .io = undefined,
-    };
-    defer svc.freeFieldsForTest();
-
-    _ = svc.request("known", 32);
-    const job = svc.job_queue_essential.orderedRemove(0);
-    const removed = svc.in_flight.fetchRemove(job.key).?;
-    svc.publish(removed.key, .missing, 0);
-
-    svc.prefetch("known", 32); // already resolved (missing): nothing to do
-    try std.testing.expectEqual(@as(usize, 0), svc.job_queue_speculative.items.len);
-
-    svc.unpinned_bytes = IconService.speculative_budget_bytes;
-    svc.prefetch("too-late", 32);
-    try std.testing.expectEqual(@as(usize, 0), svc.job_queue_speculative.items.len);
-    try std.testing.expect(!svc.in_flight.contains("32:too-late"));
-}
-
-test "cancelSpeculative drops only queued (not yet started) speculative jobs" {
-    var svc: IconService = .{
-        .allocator = std.testing.allocator,
-        .cfg = .{ .theme_name = "", .base_dirs = &.{} },
-        .io = undefined,
-    };
-    defer svc.freeFieldsForTest();
-
-    svc.prefetch("stale-a", 32);
-    svc.prefetch("stale-b", 32);
-    _ = svc.request("still-essential", 32);
-    try std.testing.expectEqual(@as(usize, 2), svc.job_queue_speculative.items.len);
-
-    svc.cancelSpeculative();
-
-    try std.testing.expectEqual(@as(usize, 0), svc.job_queue_speculative.items.len);
-    try std.testing.expect(!svc.in_flight.contains("32:stale-a"));
-    try std.testing.expect(!svc.in_flight.contains("32:stale-b"));
-    // The essential job is untouched by cancelling speculative work.
-    try std.testing.expectEqual(@as(usize, 1), svc.job_queue_essential.items.len);
-    try std.testing.expect(svc.in_flight.contains("32:still-essential"));
-}
-
-test "eviction reclaims the least-recently-touched unpinned entry once over budget, never a pinned one" {
-    var svc: IconService = .{
-        .allocator = std.testing.allocator,
-        .cfg = .{ .theme_name = "", .base_dirs = &.{} },
-        .io = undefined,
-    };
-    defer svc.freeFieldsForTest();
-
-    const one_meg = 1 << 20;
-    const px_count = one_meg / @sizeOf(u32);
-    const pixels = try std.testing.allocator.alloc(u32, px_count);
-    defer std.testing.allocator.free(pixels);
-    @memset(pixels, 0xffaabbcc);
-
-    // "pinned" is touched (and acquired) first so it's the oldest by
-    // last_used, yet must survive eviction because it's pinned.
-    _ = svc.request("pinned", 16);
-    {
-        const job = svc.job_queue_essential.orderedRemove(0);
-        const removed = svc.in_flight.fetchRemove(job.key).?;
-        svc.publish(removed.key, .{ .ready = testEntry(pixels, 16) }, 0);
-    }
-    const pinned_id = svc.request("pinned", 16).ready.id;
-    svc.acquire(pinned_id);
-
-    // Publish enough additional unpinned 1 MiB rasters to push unpinned
-    // bytes over the 32 MiB budget; the oldest-touched unpinned one (the
-    // first published below, "eldest") must be the one reclaimed.
-    var i: usize = 0;
-    while (i < 33) : (i += 1) {
-        var name_buf: [32]u8 = undefined;
-        const name = std.fmt.bufPrint(&name_buf, "unpinned-{d}", .{i}) catch unreachable;
-        _ = svc.request(name, 16);
-        const job = svc.job_queue_essential.orderedRemove(0);
-        const removed = svc.in_flight.fetchRemove(job.key).?;
-        svc.publish(removed.key, .{ .ready = testEntry(pixels, 16) }, 0);
-    }
-
-    try std.testing.expect(svc.unpinned_bytes <= IconService.speculative_budget_bytes);
-    try std.testing.expect(!svc.published.contains("16:unpinned-0"));
-    try std.testing.expect(svc.published.contains("16:unpinned-32"));
-    try std.testing.expect(svc.published.contains("16:pinned"));
-    try std.testing.expectEqual(@as(u32, 1), svc.published.get("16:pinned").?.refcount);
-
-    svc.release(pinned_id);
-}
-
-test "invalidateAll drops every published entry, pinned or not, without crashing a stale acquire/release" {
-    var svc: IconService = .{
-        .allocator = std.testing.allocator,
-        .cfg = .{ .theme_name = "", .base_dirs = &.{} },
-        .io = undefined,
-    };
-    defer svc.freeFieldsForTest();
-
-    _ = svc.request("app", 32);
-    const job = svc.job_queue_essential.orderedRemove(0);
-    const removed = svc.in_flight.fetchRemove(job.key).?;
-    svc.publish(removed.key, .{ .ready = testEntry(&.{0xffaabbcc}, 1) }, 0);
-    const id = svc.request("app", 32).ready.id;
-    svc.acquire(id);
-
-    svc.invalidateAll();
-
-    try std.testing.expectEqual(@as(usize, 0), svc.published.count());
-    try std.testing.expectEqual(@as(usize, 0), svc.unpinned_bytes);
-    // A consumer still holding the pre-invalidation id must not crash.
-    svc.release(id);
-    try std.testing.expectEqual(.pending, svc.request("app", 32));
-}
-
-test "drainCompletions drops a stale completion whose in-flight record is already gone" {
-    var svc: IconService = .{
-        .allocator = std.testing.allocator,
-        .cfg = .{ .theme_name = "", .base_dirs = &.{} },
-        .io = undefined,
-    };
-    defer svc.freeFieldsForTest();
-
-    // Simulate a completion arriving for a key nothing is tracking anymore
-    // (e.g. raced a cancel): not owned by `in_flight`, so `result_queue`'s
-    // key here is a borrowed literal, never freed by drainCompletions.
-    svc.result_queue.append(svc.allocator, .{ .key = "99:ghost", .decoded = .{ .ready = testEntry(&.{0xdeadbeef}, 1) }, .decode_ns = 0 }) catch unreachable;
-
-    svc.lock();
-    const before = svc.result_queue.items.len;
-    svc.unlock();
-    try std.testing.expectEqual(@as(usize, 1), before);
-
-    // Exercise the same fallback path `drainCompletions` uses, without the
-    // real eventfd plumbing: pop it and route it through the same
-    // stale-key handling.
-    svc.lock();
-    const res = svc.result_queue.orderedRemove(0);
-    svc.unlock();
-    const removed = svc.in_flight.fetchRemove(res.key);
-    try std.testing.expectEqual(@as(?std.StringHashMapUnmanaged(void).KV, null), removed);
-    if (res.decoded == .ready) icon_cache.gpa.free(res.decoded.ready.pixels);
-
-    try std.testing.expectEqual(@as(usize, 0), svc.published.count());
+test {
+    _ = @import("icon_service_tests.zig");
 }

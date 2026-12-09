@@ -66,8 +66,8 @@ pub fn apply(map: *Map, spec: Spec) !void {
     if (spec.app_scopes) |enabled| try map.put("REDIWM_APP_SCOPES", if (enabled) "1" else "0");
     switch (spec.input_method) {
         .none => {},
-        inline .fcitx, .ibus => |im| {
-            const module = @tagName(im);
+        inline .fcitx, .ibus => |method| {
+            const module = @tagName(method);
             try map.put("XMODIFIERS", "@im=" ++ module);
             try map.put("QT_IM_MODULE", module);
             try map.put("QT_IM_MODULES", "wayland;" ++ module);

@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const recent = @import("recent.zig");
 const shell_key_repeat = @import("ui").key_repeat;
 const fold = @import("ui").fold;
@@ -24,7 +24,12 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
         c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right => true,
         else => false,
     }, utf8);
-    if (self.dialog) |dlg| return if (dlg.kind == .open_with) vertical else dlg.kind != .properties and dlg.kind != .trash_properties and dlg.kind != .trash_confirm and dlg.kind != .conflict and dlg.kind != .terminal_close and typing;
+    if (self.dialog) |dlg| return if (dlg.kind == .open_with)
+        vertical or (dlg.applications.?.focus == .search and typing)
+    else if (dlg.kind == .git_commit)
+        typing or vertical or sym == c.XKB_KEY_Return
+    else
+        dlg.kind != .properties and dlg.kind != .trash_properties and dlg.kind != .trash_confirm and dlg.kind != .conflict and dlg.kind != .terminal_close and dlg.kind != .quit_jobs and dlg.kind != .git_switch and typing;
     if (self.menu != null) return vertical;
     if (self.focus == .search or self.focus == .location_bar or self.focus == .filename) return typing;
     return vertical or sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right or
@@ -33,16 +38,16 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
 
 const type_select_timeout_ms: i64 = 1000;
 
-fn sameFoldedText(a: []const u8, b: []const u8) bool {
+fn sameFoldedText(first: []const u8, second: []const u8) bool {
     const options: fold.Options = .{ .turkish = @import("i18n").isTurkish() };
-    return fold.startsWith(a, b, options) and fold.startsWith(b, a, options);
+    return fold.startsWith(first, second, options) and fold.startsWith(second, first, options);
 }
 
 /// Select a matching visible name without opening it. The timestamp parameter
 /// keeps timeout and cycling behavior deterministic in tests.
 pub fn typeSelectAt(self: *App, utf8: []const u8, now_ms: i64) bool {
     if (utf8.len == 0 or self.focus != .file_view or self.ctrl or self.alt or
-        self.transfer_view.active or self.items.items.len == 0)
+        self.items.items.len == 0)
     {
         return false;
     }
@@ -97,7 +102,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     if (@import("app_audio_playlist.zig").key(self, sym)) return;
     self.cancelWheel();
     if (sym == c.XKB_KEY_Escape and self.selection_band != null) {
-        for (self.items.items) |*it| it.selected = it.selected_before_band;
+        for (self.items.items) |*item| item.selected = item.selected_before_band;
         self.cancelDrag();
         return;
     }
@@ -113,8 +118,15 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     }
 
     if (self.menu != null) {
-        const count = self.menuLabels().len;
-        if (sym == c.XKB_KEY_Escape) self.menu = null else if (sym == c.XKB_KEY_Down) self.menu_selected = (self.menu_selected + 1) % count else if (sym == c.XKB_KEY_Up) self.menu_selected = (self.menu_selected + count - 1) % count else if (sym == c.XKB_KEY_Return) self.runMenu(self.menu_selected);
+        const count = self.validatedMenuCount();
+        if (count == 0) return;
+        switch (sym) {
+            c.XKB_KEY_Escape => self.dismissMenu(),
+            c.XKB_KEY_Down => self.menu_selected = (self.menu_selected + 1) % count,
+            c.XKB_KEY_Up => self.menu_selected = (self.menu_selected + count - 1) % count,
+            c.XKB_KEY_Return => self.runMenu(self.menu_selected),
+            else => {},
+        }
         self.invalidate();
         return;
     }
@@ -123,9 +135,17 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
         self.terminalKey(sym, utf8);
         return;
     }
-    if (self.transfer_view.active) {
-        if (self.ctrl and (sym == c.XKB_KEY_l or sym == c.XKB_KEY_L)) self.leaveTransfers() else {
-            self.transferPaneKey(sym);
+    if (self.ctrl and self.tabs_visible) {
+        if (sym == c.XKB_KEY_t or sym == c.XKB_KEY_T) {
+            self.newTab();
+            return;
+        }
+        if (sym == c.XKB_KEY_w or sym == c.XKB_KEY_W) {
+            self.closeTab(self.tab_selected);
+            return;
+        }
+        if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
+            self.stepTabs(sym == c.XKB_KEY_Tab and !self.shift);
             return;
         }
     }
@@ -160,8 +180,10 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     }
 
     if (!self.ctrl and !self.alt and sym == c.XKB_KEY_space) {
-        if (self.focused_index) |index| if (self.torrentForItem(index)) |t| {
-            self.toggleTorrent(t);
+        // Inside a torrent, Space ticks what is selected.
+        if (@import("app_torrent_browse.zig").toggleSelected(self)) return;
+        if (self.focused_index) |index| if (self.torrentForItem(index)) |transfer| {
+            self.toggleTorrent(transfer);
             return;
         };
     }
@@ -186,7 +208,10 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
 
     // Ctrl shortcuts
     if (self.ctrl) {
-        if (self.shift and (sym == c.XKB_KEY_n or sym == c.XKB_KEY_N)) {
+        if (self.shift and !self.alt and self.focus == .file_view and (sym == c.XKB_KEY_i or sym == c.XKB_KEY_I)) {
+            self.applyBulkSelection(.invert);
+            return;
+        } else if (self.shift and (sym == c.XKB_KEY_n or sym == c.XKB_KEY_N)) {
             self.openNewFolderDialog();
             return;
         } else if (sym == c.XKB_KEY_n or sym == c.XKB_KEY_N) {
@@ -213,8 +238,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
             self.toggleHidden();
             return;
         } else if (sym == c.XKB_KEY_a or sym == c.XKB_KEY_A) {
-            for (self.items.items) |*it| it.selected = true;
-            self.invalidate();
+            self.applyBulkSelection(.all);
             return;
         }
     }
@@ -242,16 +266,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
             self.runHeader(.search);
             return;
         }
-        if (self.job_runner) |runner| {
-            const prog = runner.pollProgress();
-            if (prog.state == .running or prog.state == .waiting_conflict) {
-                runner.cancel();
-                self.setStatusNotice(@import("i18n").tr("Cancelling operation..."), false);
-                self.invalidate();
-                return;
-            }
-        }
-        for (self.items.items) |*it| it.selected = false;
+        for (self.items.items) |*item| item.selected = false;
         self.selection_anchor = null;
         self.focused_index = null;
         self.invalidate();
@@ -294,16 +309,44 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     }
 }
 
+pub fn canBulkSelect(self: *App) bool {
+    if (self.chooser) |chooser| if (!chooser.multiple) return false;
+    if (self.recursive_search_active or @import("app_torrent_browse.zig").active(self)) return true;
+    // A refresh keeps the old rows on screen, including rows from before a
+    // change to Show Hidden. Wait for the current projection before selecting.
+    if (self.snapshot) |snapshot| {
+        if (snapshot.request_id < self.active_request_id) return false;
+    }
+    if (self.changedOnly() and self.git_result.?.request_id < self.active_request_id) return false;
+    return true;
+}
+
+pub fn applyBulkSelection(self: *App, operation: enum { all, invert }) void {
+    if (!self.canBulkSelect()) return;
+    const torrent = @import("app_torrent_browse.zig").active(self);
+    const git = self.repository() != null and self.git_result.?.request_id >= self.active_request_id;
+    var changed = false;
+    for (self.items.items) |*item| {
+        // Torrent members and Git deletions are actionable in their own views.
+        if (item.transfer_stub or (item.missing and !torrent and !(git and !item.transfer_ghost))) continue;
+        const selected = operation == .all or !item.selected;
+        changed = changed or item.selected != selected;
+        item.selected = selected;
+    }
+    // Focus and the range anchor are row positions independent of selection.
+    if (changed) self.invalidate();
+}
+
 pub fn selectIndex(self: *App, index: usize) void {
     if (self.shift and (self.chooser == null or self.chooser.?.multiple)) {
         const anchor = self.selection_anchor orelse self.focused_index orelse index;
         self.selection_anchor = anchor;
-        for (self.items.items, 0..) |*it, i| {
+        for (self.items.items, 0..) |*item, i| {
             const in_range = i >= @min(anchor, index) and i <= @max(anchor, index);
-            it.selected = in_range or (self.ctrl and it.selected);
+            item.selected = in_range or (self.ctrl and item.selected);
         }
     } else if (!self.ctrl or (self.chooser != null and !self.chooser.?.multiple)) {
-        for (self.items.items, 0..) |*it, i| it.selected = i == index;
+        for (self.items.items, 0..) |*item, i| item.selected = i == index;
         self.selection_anchor = index;
     }
     self.focused_index = index;
@@ -349,7 +392,9 @@ pub fn handleLocationKey(self: *App, sym: u32, utf8: []const u8) void {
 
 pub fn activeEditor(self: *App) ?*Editor {
     if (self.dialog) |*dlg| return switch (dlg.kind) {
-        .new_folder, .new_file, .new_branch, .rename, .torrent_source, .torrent_destination => &dlg.edit,
+        .new_folder, .new_folder_from_selection, .new_file, .new_branch, .rename, .bookmark_label, .torrent_source, .torrent_destination, .create_archive => &dlg.edit,
+        .open_with => if (dlg.applications.?.focus == .search and self.h >= open_with.minimumContentHeight()) &dlg.applications.?.search_edit else null,
+        .git_commit => if (dlg.git_commit.?.busy) null else &dlg.git_commit.?.message,
         else => null,
     };
     return switch (self.focus) {
@@ -361,6 +406,7 @@ pub fn activeEditor(self: *App) ?*Editor {
 }
 
 pub fn editKey(self: *App, edit: *Editor, sym: u32, utf8: []const u8) void {
+    const revision = edit.text_revision;
     if (self.ctrl and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C or sym == c.XKB_KEY_x or sym == c.XKB_KEY_X)) {
         const sel = edit.selection();
         if (sel[0] != sel[1]) {
@@ -375,6 +421,7 @@ pub fn editKey(self: *App, edit: *Editor, sym: u32, utf8: []const u8) void {
     } else if (self.ctrl and (sym == c.XKB_KEY_v or sym == c.XKB_KEY_V)) {
         self.text_paste_requested = true;
     } else edit.key(self.allocator, sym, utf8, self.ctrl, self.shift, self.alt);
+    if (self.dialog) |*dlg| if (dlg.applications) |*picker| picker.queryChanged(revision);
     self.invalidate();
 }
 
@@ -383,17 +430,34 @@ pub fn pasteText(self: *App, bytes: []const u8) void {
         if (self.terminal.session) |session| {
             if (!@import("terminal/model.zig").c.ft_paste(session, bytes.ptr, bytes.len)) self.setStatusNotice("Terminal paste exceeds the available input queue", true);
             self.terminal.selection = null;
+            self.terminal.selection_drag.cancel();
             self.terminalDamage();
         }
         return;
     }
     const edit = self.activeEditor() orelse return;
     if (self.focus == .filename) self.overwrite_pending = false;
-    edit.insert(self.allocator, bytes) catch {
+    const revision = edit.text_revision;
+    // A multi-line field takes Windows and old Mac line breaks as '\n'.
+    var normalized: std.ArrayList(u8) = .empty;
+    defer normalized.deinit(self.allocator);
+    const text = if (edit.multiline and std.mem.indexOfScalar(u8, bytes, '\r') != null) lines: {
+        normalized.ensureTotalCapacity(self.allocator, bytes.len) catch return;
+        var i: usize = 0;
+        while (i < bytes.len) : (i += 1) {
+            if (bytes[i] == '\r') {
+                normalized.appendAssumeCapacity('\n');
+                if (i + 1 < bytes.len and bytes[i + 1] == '\n') i += 1;
+            } else normalized.appendAssumeCapacity(bytes[i]);
+        }
+        break :lines normalized.items;
+    } else bytes;
+    edit.insert(self.allocator, text) catch {
         self.setStatusNotice(@import("i18n").tr("Clipboard text is invalid or too long"), true);
         return;
     };
     self.edit_revision += 1;
+    if (self.dialog) |*dlg| if (dlg.applications) |*picker| picker.queryChanged(revision);
     if (self.focus == .search and self.dialog == null) self.rebuildView();
     self.invalidate();
 }

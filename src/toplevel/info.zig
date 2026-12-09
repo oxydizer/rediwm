@@ -25,8 +25,8 @@ pub fn fromSurface(server: *Server, candidate: *wlr.Surface) ?*Toplevel {
     var current: *wlr.Surface = candidate;
     var guard: usize = 0;
     while (guard < 32) : (guard += 1) {
-        var it = server.world.toplevels.iterator(.forward);
-        while (it.next()) |toplevel| {
+        var iterator = server.world.toplevels.iterator(.forward);
+        while (iterator.next()) |toplevel| {
             if (toplevel.surface()) |owned| {
                 if (owned == current) return toplevel;
             }
@@ -41,17 +41,17 @@ pub fn fromSurface(server: *Server, candidate: *wlr.Surface) ?*Toplevel {
                 }
             }
         }
-        if (wlr.XwaylandSurface.tryFromWlrSurface(current)) |xs| {
+        if (wlr.XwaylandSurface.tryFromWlrSurface(current)) |xwayland_surface_value| {
             var xit = server.world.toplevels.iterator(.forward);
             while (xit.next()) |toplevel| {
                 switch (toplevel.backend) {
-                    .xwayland => |*adapter| if (adapter.xsurface == xs) return toplevel,
+                    .xwayland => |*adapter| if (adapter.xsurface == xwayland_surface_value) return toplevel,
                     .xdg, .placeholder, .shell => {},
                 }
             }
-            if (xs.parent) |parent| {
-                if (parent.surface) |ps| {
-                    current = ps;
+            if (xwayland_surface_value.parent) |parent| {
+                if (parent.surface) |parent_surface| {
+                    current = parent_surface;
                     continue;
                 }
             }
@@ -89,7 +89,7 @@ pub fn titlePtr(toplevel: *const Toplevel) ?[*:0]const u8 {
     return switch (toplevel.backend) {
         .xdg => |*adapter| adapter.xdg_toplevel.title,
         .xwayland => |*adapter| adapter.xsurface.title,
-        .placeholder => |*ph| ph.name.ptr,
+        .placeholder => |*placeholder| placeholder.name.ptr,
         .shell => |shell| if (shell.welcome) @import("i18n").trZ("Welcome to RediWM").ptr else @import("i18n").trZ("RediWM Settings").ptr,
     };
 }
@@ -107,7 +107,7 @@ pub fn appIdPtr(toplevel: *const Toplevel) ?[*:0]const u8 {
     return switch (toplevel.backend) {
         .xdg => |*adapter| adapter.xdg_toplevel.app_id,
         .xwayland => |*adapter| adapter.xsurface.class orelse adapter.xsurface.instance,
-        .placeholder => |*ph| ph.app_id.ptr,
+        .placeholder => |*placeholder| placeholder.app_id.ptr,
         .shell => |shell| if (shell.welcome) welcome_app_id.ptr else settings_app_id.ptr,
     };
 }
@@ -124,9 +124,9 @@ pub fn clientSurfaceGeometry(toplevel: *const Toplevel) wlr.Box {
     return switch (toplevel.backend) {
         .xdg => |*adapter| adapter.xdg_toplevel.base.geometry,
         .xwayland => |*adapter| blk: {
-            if (adapter.xsurface.surface) |s| {
-                if (s.current.width > 0 and s.current.height > 0) {
-                    break :blk .{ .x = 0, .y = 0, .width = s.current.width, .height = s.current.height };
+            if (adapter.xsurface.surface) |surface_value| {
+                if (surface_value.current.width > 0 and surface_value.current.height > 0) {
+                    break :blk .{ .x = 0, .y = 0, .width = surface_value.current.width, .height = surface_value.current.height };
                 }
             }
             break :blk .{
@@ -136,27 +136,27 @@ pub fn clientSurfaceGeometry(toplevel: *const Toplevel) wlr.Box {
                 .height = @intCast(adapter.xsurface.height),
             };
         },
-        .placeholder => |*ph| .{
+        .placeholder => |*placeholder| .{
             .x = 0,
             .y = 0,
-            .width = ph.client_width,
-            .height = ph.client_height,
+            .width = placeholder.client_width,
+            .height = placeholder.client_height,
         },
-        .shell => |*sw| .{
+        .shell => |*shell| .{
             .x = 0,
             .y = 0,
-            .width = sw.client_width,
-            .height = sw.client_height,
+            .width = shell.client_width,
+            .height = shell.client_height,
         },
     };
 }
 
 pub fn clientGeometry(toplevel: *const Toplevel) wlr.Box {
     var geom = toplevel.clientSurfaceGeometry();
-    const n = toplevel.surfaceScale();
-    if (n > 1) {
-        if (geom.width > 0) geom.width = xscale.worldLength(geom.width, n);
-        if (geom.height > 0) geom.height = xscale.worldLength(geom.height, n);
+    const factor = toplevel.surfaceScale();
+    if (factor > 1) {
+        if (geom.width > 0) geom.width = xscale.worldLength(geom.width, factor);
+        if (geom.height > 0) geom.height = xscale.worldLength(geom.height, factor);
     }
     return geom;
 }
@@ -168,7 +168,7 @@ pub fn clientPid(toplevel: *const Toplevel) ?i32 {
             return owned.resource.getClient().getCredentials().pid;
         },
         .xwayland => |*adapter| adapter.xsurface.pid,
-        .placeholder => |*ph| ph.pid,
+        .placeholder => |*placeholder| placeholder.pid,
         .shell => null,
     };
 }
@@ -188,9 +188,9 @@ pub fn sandboxInfo(toplevel: *const Toplevel) ?protocol.WindowSandboxData {
     const sc_mgr = toplevel.server.security_context orelse return null;
     const state = sc_mgr.lookupClient(client) orelse return null;
     return .{
-        .engine = if (state.sandbox_engine) |s| std.mem.span(s) else null,
-        .app_id = if (state.app_id) |s| std.mem.span(s) else null,
-        .instance_id = if (state.instance_id) |s| std.mem.span(s) else null,
+        .engine = if (state.sandbox_engine) |sandbox_engine| std.mem.span(sandbox_engine) else null,
+        .app_id = if (state.app_id) |app_id| std.mem.span(app_id) else null,
+        .instance_id = if (state.instance_id) |instance_id| std.mem.span(instance_id) else null,
     };
 }
 
@@ -252,8 +252,8 @@ pub fn parentWindow(toplevel: *Toplevel) ?*Toplevel {
     switch (toplevel.backend) {
         .xdg => |*adapter| {
             const parent_xdg = adapter.xdg_toplevel.parent orelse return null;
-            var it = toplevel.server.world.toplevels.iterator(.forward);
-            while (it.next()) |other| {
+            var iterator = toplevel.server.world.toplevels.iterator(.forward);
+            while (iterator.next()) |other| {
                 switch (other.backend) {
                     .xdg => |*other_adapter| {
                         if (other_adapter.xdg_toplevel == parent_xdg) return other;
@@ -265,8 +265,8 @@ pub fn parentWindow(toplevel: *Toplevel) ?*Toplevel {
         },
         .xwayland => |*adapter| {
             const parent_xs = adapter.xsurface.parent orelse return null;
-            var it = toplevel.server.world.toplevels.iterator(.forward);
-            while (it.next()) |other| {
+            var iterator = toplevel.server.world.toplevels.iterator(.forward);
+            while (iterator.next()) |other| {
                 switch (other.backend) {
                     .xwayland => |*other_adapter| {
                         if (other_adapter.xsurface == parent_xs) return other;
@@ -310,15 +310,15 @@ pub fn sizeConstraints(toplevel: *const Toplevel) resize.SizeConstraints {
                 @ptrCast(@alignCast(ptr))
             else
                 null;
-            var c = xwayland_surface.sizeConstraintsOf(hints);
-            const n = toplevel.surfaceScale();
-            if (n > 1) {
-                if (c.min_width > 0) c.min_width = xscale.worldLength(c.min_width, n);
-                if (c.min_height > 0) c.min_height = xscale.worldLength(c.min_height, n);
-                if (c.max_width > 0) c.max_width = xscale.worldFloor(c.max_width, n);
-                if (c.max_height > 0) c.max_height = xscale.worldFloor(c.max_height, n);
+            var constraints = xwayland_surface.sizeConstraintsOf(hints);
+            const factor = toplevel.surfaceScale();
+            if (factor > 1) {
+                if (constraints.min_width > 0) constraints.min_width = xscale.worldLength(constraints.min_width, factor);
+                if (constraints.min_height > 0) constraints.min_height = xscale.worldLength(constraints.min_height, factor);
+                if (constraints.max_width > 0) constraints.max_width = xscale.worldFloor(constraints.max_width, factor);
+                if (constraints.max_height > 0) constraints.max_height = xscale.worldFloor(constraints.max_height, factor);
             }
-            return c;
+            return constraints;
         },
         .placeholder => return .{
             .min_width = 100,
@@ -327,10 +327,10 @@ pub fn sizeConstraints(toplevel: *const Toplevel) resize.SizeConstraints {
             .max_height = 0,
             .control_min_width = 100,
         },
-        .shell => |sw| return .{
-            .min_width = if (sw.control_center) |cc| cc.minimumWidth() else ControlCenter.min_width,
+        .shell => |shell| return .{
+            .min_width = if (shell.control_center) |cc| cc.minimumWidth() else ControlCenter.min_width,
             .max_width = 0,
-            .min_height = if (sw.control_center) |cc| cc.minimumHeight() else ControlCenter.min_height,
+            .min_height = if (shell.control_center) |cc| cc.minimumHeight() else ControlCenter.min_height,
             .max_height = 0,
             .control_min_width = 100,
         },
@@ -378,7 +378,7 @@ pub fn chromeAcceptsInput(buffer: *sn.Buffer, sx: *f64, sy: *f64) callconv(.c) b
     const data = scene_data.SceneData.fromNode(&buffer.node) orelse return false;
     if (data.role == .chrome and data.role.chrome.closing) return false;
     const toplevel = switch (data.role) {
-        .chrome => |t| t,
+        .chrome => |value| value,
         else => return false,
     };
     var ox: i32 = 0;
@@ -388,7 +388,7 @@ pub fn chromeAcceptsInput(buffer: *sn.Buffer, sx: *f64, sy: *f64) callconv(.c) b
     var fy: i32 = 0;
     _ = toplevel.frame_tree.node.coords(&fx, &fy);
     const local = geometry.toLocal(@as(f64, @floatFromInt(ox)) + sx.*, @as(f64, @floatFromInt(oy)) + sy.*, fx, fy);
-    const has_control = toplevel.controlAt(local.x, local.y) != null or toplevel.tabAt(local.x, local.y) != .none;
+    const has_control = toplevel.controlAt(local.x, local.y) != null or toplevel.tabAt(local.x, local.y) != .none or toplevel.iconAt(local.x, local.y);
     if (resize.detectResizeEdges(local.x, local.y, toplevel.chrome_width, toplevel.chrome_height, toplevel.titlebarHeight(), chrome.frameBorder(), chrome.frameBorder(), has_control) != null) {
         return true;
     }

@@ -27,8 +27,12 @@ pub const SceneData = struct {
         taskbar: *Taskbar,
         dock: *@import("Dock.zig"),
         calendar: *@import("calendar.zig").Calendar,
+        volume_popup: *@import("volume_popup.zig").Popup,
         battery_popup: *@import("battery_popup.zig").Popup,
         wifi_popup: *@import("network/popup.zig").Popup,
+        transfers_popup: *@import("transfers/popup.zig").Popup,
+        /// Live window preview over a taskbar chip.
+        taskbar_preview: *@import("taskbar/preview.zig"),
         /// Control center panel opened from the taskbar's R button.
         control_center: *ControlCenter,
         /// Start menu panel opened from the taskbar's start button.
@@ -39,6 +43,7 @@ pub const SceneData = struct {
         toast: *@import("notifications/toast.zig").Toast,
         /// Override-redirect X11 window (menu/tooltip). No chrome.
         xwayland_unmanaged: *@import("xwayland_unmanaged.zig"),
+        zone_control: @import("zone_headers.zig").Target,
         mini_map: *@import("mini_map.zig"),
         /// A tile of the compositor-drawn desktop.
         desktop: *@import("desktop/embedded.zig").Desktop,
@@ -55,9 +60,9 @@ pub const SceneData = struct {
 
     pub fn fromNodeOrParents(node: *sn.Node) ?*SceneData {
         var current: ?*sn.Node = node;
-        while (current) |n| {
-            if (fromNode(n)) |data| return data;
-            current = if (n.parent) |tree| &tree.node else null;
+        while (current) |at| {
+            if (fromNode(at)) |data| return data;
+            current = if (at.parent) |tree| &tree.node else null;
         }
         return null;
     }
@@ -72,14 +77,18 @@ pub const Hit = union(enum) {
     taskbar: TaskbarHit,
     dock: struct { dock: *@import("Dock.zig"), sx: f64, sy: f64 },
     wifi_popup: struct { popup: *@import("network/popup.zig").Popup, sx: f64, sy: f64 },
+    transfers_popup: struct { popup: *@import("transfers/popup.zig").Popup, sx: f64, sy: f64 },
+    volume_popup: struct { popup: *@import("volume_popup.zig").Popup, sx: f64, sy: f64 },
     battery_popup: struct { popup: *@import("battery_popup.zig").Popup, sx: f64, sy: f64 },
     calendar: struct { calendar: *@import("calendar.zig").Calendar, sx: f64, sy: f64 },
+    taskbar_preview: *@import("taskbar/preview.zig"),
     control_center: ControlCenterHit,
     start_menu: StartMenuHit,
     power_menu: PowerMenuHit,
     toast: ToastHit,
     xwayland_unmanaged: UnmanagedHit,
     mini_map: *@import("mini_map.zig"),
+    zone_control: @import("zone_headers.zig").Target,
     /// Desktop-local logical coordinates, already mapped through the camera.
     desktop: struct { desktop: *@import("desktop/embedded.zig").Desktop, x: f64, y: f64 },
 
@@ -147,15 +156,24 @@ pub fn toNodeLocal(node: *sn.Node, lx: f64, ly: f64) geometry.Vec2 {
 fn shellHit(data: *SceneData, lx: f64, ly: f64) Hit {
     return switch (data.role) {
             .wifi_popup => |popup| blk: {
-                const local = toNodeLocal(&popup.buffer_node.node, lx, ly);
+                const local = popup.projector.localPoint(popup.buffer_node, lx, ly);
                 break :blk .{ .wifi_popup = .{ .popup = popup, .sx = local.x, .sy = local.y } };
             },
+            .transfers_popup => |popup| blk: {
+                const local = popup.projector.localPoint(popup.buffer_node, lx, ly);
+                break :blk .{ .transfers_popup = .{ .popup = popup, .sx = local.x, .sy = local.y } };
+            },
+            .volume_popup => |popup| blk: {
+                const local = popup.projector.localPoint(popup.buffer_node, lx, ly);
+                break :blk .{ .volume_popup = .{ .popup = popup, .sx = local.x, .sy = local.y } };
+            },
             .battery_popup => |popup| blk: {
-                const local = toNodeLocal(&popup.buffer_node.node, lx, ly);
+                const local = popup.projector.localPoint(popup.buffer_node, lx, ly);
                 break :blk .{ .battery_popup = .{ .popup = popup, .sx = local.x, .sy = local.y } };
             },
+            .taskbar_preview => |preview| .{ .taskbar_preview = preview },
             .calendar => |calendar| blk: {
-                const local = toNodeLocal(&calendar.buffer_node.node, lx, ly);
+                const local = calendar.projector.localPoint(calendar.buffer_node, lx, ly);
                 break :blk .{ .calendar = .{ .calendar = calendar, .sx = local.x, .sy = local.y } };
             },
             .dock => |dock| blk: {
@@ -175,17 +193,18 @@ fn shellHit(data: *SceneData, lx: f64, ly: f64) Hit {
                 break :blk .{ .control_center = .{ .cc = cc, .sx = local.x, .sy = local.y } };
             },
             .start_menu => |menu| blk: {
-                const local = toNodeLocal(&menu.buffer_node.node, lx, ly);
+                const local = menu.projector.localPoint(menu.buffer_node, lx, ly);
                 break :blk .{ .start_menu = .{ .menu = menu, .sx = local.x, .sy = local.y } };
             },
             .power_menu => |menu| blk: {
                 const local = toNodeLocal(&menu.buffer_node.node, lx, ly);
                 break :blk .{ .power_menu = .{ .menu = menu, .sx = local.x, .sy = local.y } };
             },
-            .toast => |t| blk: {
-                const local = toNodeLocal(&t.buffer_node.node, lx, ly);
-                break :blk .{ .toast = .{ .toast = t, .sx = local.x, .sy = local.y } };
+            .toast => |toast| blk: {
+                const local = toNodeLocal(&toast.buffer_node.node, lx, ly);
+                break :blk .{ .toast = .{ .toast = toast, .sx = local.x, .sy = local.y } };
             },
+            .zone_control => |target| .{ .zone_control = target },
             .mini_map => |map| .{ .mini_map = map },
             .desktop => |desktop| blk: {
                 const local = desktop.localPoint(lx, ly);
@@ -211,8 +230,8 @@ pub fn hitTest(server: *@import("Server.zig"), lx: f64, ly: f64) Hit {
     if (server.world.peekTarget()) |selected| {
         if (SceneData.fromNodeOrParents(hit.own)) |data| {
             const owner: ?*Toplevel = switch (data.role) {
-                .toplevel => |t| t,
-                .chrome => |t| t,
+                .toplevel => |toplevel| toplevel,
+                .chrome => |value| value,
                 else => null,
             };
             if (owner != null and owner != selected) {

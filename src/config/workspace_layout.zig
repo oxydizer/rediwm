@@ -13,6 +13,8 @@ pub const Canvas = struct {
 };
 pub const Reinsert = struct {
     anchor: u64,
+    /// Written by versions with compositor window tab groups: the anchor was a
+    /// group, which no window matches now.
     group: bool = false,
     axis: enum { horizontal, vertical } = .horizontal,
     ratio: f64 = 0.5,
@@ -26,8 +28,6 @@ pub const Window = struct {
     ordinal: usize = 0,
     workspace: u8,
     order: u64,
-    group: u64 = 0,
-    tab_active: bool = true,
     floating: bool = false,
     floating_override: ?bool = null,
     reinsert: ?Reinsert = null,
@@ -42,16 +42,18 @@ pub const Window = struct {
     minimized: bool = false,
     canvas: ?Canvas = null,
 };
-/// Preorder binary tree. A leaf stores a stable insertion or tab-group ID.
+/// Preorder binary tree. A leaf stores a window's stable insertion ID.
 pub const Node = struct {
     id: ?u64 = null,
+    /// Written by versions with compositor window tab groups: the leaf held a
+    /// group, which no window matches now.
     group: bool = false,
     axis: enum { horizontal, vertical } = .horizontal,
     ratio: f64 = 0.5,
 };
 /// A scrolling strip's column: its width as a fraction of the screen, and its
-/// members (stable insertion or tab-group IDs, as tree leaves) with their
-/// shares across it.
+/// members (stable insertion IDs, as tree leaves; `group` as in `Node`) with
+/// their shares across it.
 pub const ColumnMember = struct { id: u64, group: bool = false, weight: f64 = 1 };
 pub const Column = struct { width: f64 = 0.5, members: []const ColumnMember = &.{} };
 /// How a workspace arranges its windows.
@@ -67,7 +69,39 @@ pub const TiledMode = enum {
         return std.meta.stringToEnum(TiledMode, name) orelse error.InvalidEnumTag;
     }
 };
+pub const workspace_count = 32;
+pub const slot_count = 2 * workspace_count;
+pub const ZoneMode = enum { classic, canvas, tiling, scrolling, master_stack };
+pub const Zone = struct {
+    mode: ZoneMode,
+    wallpaper: ?[]const u8 = null,
+    zoom: u8 = 100,
+    pan_x: i32 = 0,
+    pan_y: i32 = 0,
+};
+pub const Zones = struct {
+    orientation: enum { rows, columns } = .rows,
+    first_percent: u8 = 30,
+    first_active: bool = false,
+    first: Zone = .{ .mode = .scrolling, .zoom = 70 },
+    second: Zone = .{ .mode = .tiling },
+
+    /// Live workspaces own their paths independently of the parsed snapshot.
+    pub fn clone(pair: Zones, a: std.mem.Allocator) !Zones {
+        var copy = pair;
+        if (pair.first.wallpaper) |path| copy.first.wallpaper = try a.dupe(u8, path);
+        errdefer if (copy.first.wallpaper) |path| a.free(path);
+        if (pair.second.wallpaper) |path| copy.second.wallpaper = try a.dupe(u8, path);
+        return copy;
+    }
+
+    pub fn deinit(pair: Zones, a: std.mem.Allocator) void {
+        if (pair.first.wallpaper) |path| a.free(path);
+        if (pair.second.wallpaper) |path| a.free(path);
+    }
+};
 pub const Workspace = struct {
+    zones: ?Zones = null,
     id: u8,
     /// Version 2 only: false is a floating workspace.
     automatic: ?bool = null,
@@ -92,26 +126,39 @@ pub const Saved = struct {
     windows: []const Window,
 };
 pub fn parse(a: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Saved) {
-    var parsed = try std.json.parseFromSlice(Saved, a, bytes, .{ .allocate = .alloc_always });
+    // Fields this version no longer writes (a window's tab group) are skipped,
+    // not a reason to lose the whole layout.
+    var parsed = try std.json.parseFromSlice(Saved, a, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     errdefer parsed.deinit();
-    const s = &parsed.value;
-    if (s.version != 2 and s.version != 3) return error.UnsupportedLayoutVersion;
-    if (s.version == 2) {
+    const saved = &parsed.value;
+    if (saved.version != 2 and saved.version != 3 and saved.version != 4) return error.UnsupportedLayoutVersion;
+    if (saved.version == 2) {
         // Version 2 knew only automatic tiling (now split) and floating.
-        const workspaces = try parsed.arena.allocator().dupe(Workspace, s.workspaces);
+        const workspaces = try parsed.arena.allocator().dupe(Workspace, saved.workspaces);
         for (workspaces) |*w| {
             if (w.automatic == false) w.layout = .floating;
             w.automatic = null;
         }
-        s.workspaces = workspaces;
+        saved.workspaces = workspaces;
     }
-    if (s.workspaces.len > 32 or s.windows.len > 4096) return error.InvalidLayout;
-    if (!std.math.isFinite(s.camera.offset_x) or !std.math.isFinite(s.camera.offset_y)) return error.InvalidLayout;
-    inline for (@typeInfo(Bounds).@"struct".field_names) |name| if (!std.math.isFinite(@field(s.bounds, name))) return error.InvalidLayout;
-    var seen: [32]bool = @splat(false);
-    for (s.workspaces) |w| {
-        if (w.id == 0 or w.id > 32 or seen[w.id - 1] or w.nodes.len > 8191) return error.InvalidLayout;
+    const limit: usize = if (saved.version == 4) slot_count else workspace_count;
+    if (saved.workspaces.len > limit or saved.windows.len > 4096) return error.InvalidLayout;
+    if (!std.math.isFinite(saved.camera.offset_x) or !std.math.isFinite(saved.camera.offset_y)) return error.InvalidLayout;
+    inline for (@typeInfo(Bounds).@"struct".field_names) |name| if (!std.math.isFinite(@field(saved.bounds, name))) return error.InvalidLayout;
+    var seen: [slot_count]bool = @splat(false);
+    var paired: [workspace_count]bool = @splat(false);
+    for (saved.workspaces) |w| {
+        if (w.id == 0 or w.id > limit or seen[w.id - 1] or w.nodes.len > 8191) return error.InvalidLayout;
         seen[w.id - 1] = true;
+        if (w.zones) |pair| {
+            if (saved.version != 4 or w.id > workspace_count or pair.first_percent < 15 or pair.first_percent > 85) return error.InvalidLayout;
+            paired[w.id - 1] = true;
+            for ([_]Zone{ pair.first, pair.second }) |zone| {
+                if (zone.wallpaper) |path| if (!std.fs.path.isAbsolute(path) or path.len > std.fs.max_path_bytes or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidLayout;
+                if (zone.zoom < 50 or zone.zoom > 150 or @abs(zone.pan_x) > 1 << 20 or @abs(zone.pan_y) > 1 << 20) return error.InvalidLayout;
+            }
+        }
+        if (w.id > workspace_count and w.visible) return error.InvalidLayout;
         for (w.nodes, 0..) |node, index| if (node.id) |id| {
             for (w.nodes[0..index]) |prior| if (prior.id == id and prior.group == node.group) return error.InvalidLayout;
         };
@@ -120,38 +167,39 @@ pub fn parse(a: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Saved) {
         if (cursor != w.nodes.len) return error.InvalidLayout;
         try validateColumns(w);
     }
-    for (s.windows, 0..) |w, i| {
-        if (w.workspace == 0 or w.workspace > 32 or !seen[w.workspace - 1] or w.order == 0 or w.order == std.math.maxInt(u64) or !validGeometry(w.geometry)) return error.InvalidLayout;
+    for (paired, seen[workspace_count..]) |has_pair, has_companion| if (has_pair != has_companion) return error.InvalidLayout;
+    for (saved.windows, 0..) |w, i| {
+        if (w.workspace == 0 or w.workspace > limit or !seen[w.workspace - 1] or w.order == 0 or w.order == std.math.maxInt(u64) or !validGeometry(w.geometry)) return error.InvalidLayout;
         if (w.app_id.len > 4096 or w.title.len > 16384) return error.InvalidLayout;
-        for (s.windows[0..i]) |previous| if (previous.order == w.order) return error.InvalidLayout;
-        if (w.reinsert) |r| if (r.anchor == 0 or !std.math.isFinite(r.ratio) or r.ratio < 0.05 or r.ratio > 0.95) return error.InvalidLayout;
-        if (w.auto_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
-        if (w.maximize_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
-        if (w.fullscreen_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
-        if (w.tile_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
-        if (w.canvas) |c| {
-            if (!validGeometry(c.geometry)) return error.InvalidLayout;
-            if (c.maximize_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
-            if (c.tile_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
-            if (c.fullscreen_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
+        for (saved.windows[0..i]) |previous| if (previous.order == w.order) return error.InvalidLayout;
+        if (w.reinsert) |reinsert| if (reinsert.anchor == 0 or !std.math.isFinite(reinsert.ratio) or reinsert.ratio < 0.05 or reinsert.ratio > 0.95) return error.InvalidLayout;
+        if (w.auto_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
+        if (w.maximize_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
+        if (w.fullscreen_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
+        if (w.tile_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
+        if (w.canvas) |canvas| {
+            if (!validGeometry(canvas.geometry)) return error.InvalidLayout;
+            if (canvas.maximize_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
+            if (canvas.tile_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
+            if (canvas.fullscreen_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
         }
     }
     return parsed;
 }
 fn validateColumns(w: Workspace) !void {
     if (w.columns.len > 4096 or !std.math.isFinite(w.view) or w.view < 0 or w.view > (1 << 28)) return error.InvalidLayout;
-    for (w.columns, 0..) |column, c| {
+    for (w.columns, 0..) |column, index| {
         if (!std.math.isFinite(column.width) or column.width < 0.05 or column.width > 1 or column.members.len == 0 or column.members.len > 4096) return error.InvalidLayout;
-        for (column.members, 0..) |m, i| {
-            if (m.id == 0 or !std.math.isFinite(m.weight) or m.weight < 0.05 or m.weight > 20) return error.InvalidLayout;
-            for (w.columns[0 .. c + 1], 0..) |earlier, e| for (earlier.members[0..if (e == c) i else earlier.members.len]) |prior| {
-                if (prior.id == m.id and prior.group == m.group) return error.InvalidLayout;
+        for (column.members, 0..) |member, i| {
+            if (member.id == 0 or !std.math.isFinite(member.weight) or member.weight < 0.05 or member.weight > 20) return error.InvalidLayout;
+            for (w.columns[0 .. index + 1], 0..) |earlier, earlier_index| for (earlier.members[0..if (earlier_index == index) i else earlier.members.len]) |prior| {
+                if (prior.id == member.id and prior.group == member.group) return error.InvalidLayout;
             };
         }
     }
 }
-fn validGeometry(g: Geometry) bool {
-    return g.width > 0 and g.height > 0 and g.width <= 65536 and g.height <= 65536 and @abs(@as(i64, g.x)) < (1 << 28) and @abs(@as(i64, g.y)) < (1 << 28);
+fn validGeometry(geometry: Geometry) bool {
+    return geometry.width > 0 and geometry.height > 0 and geometry.width <= 65536 and geometry.height <= 65536 and @abs(@as(i64, geometry.x)) < (1 << 28) and @abs(@as(i64, geometry.y)) < (1 << 28);
 }
 fn validateTree(nodes: []const Node, cursor: *usize, depth: usize) !void {
     if (cursor.* >= nodes.len or depth > 128) return error.InvalidLayout;
@@ -171,13 +219,35 @@ pub fn stringify(a: std.mem.Allocator, saved: Saved) ![]u8 {
     return std.json.Stringify.valueAlloc(a, saved, .{ .emit_null_optional_fields = false });
 }
 
+test "hybrid workspace snapshots require a bounded view and a companion slot" {
+    const a = std.testing.allocator;
+    const start = "{\"version\":4,\"windows\":[],\"workspaces\":[";
+    const primary = "{\"id\":1,\"zones\":{}}";
+    const companion = "{\"id\":33}";
+    try std.testing.expectError(error.InvalidLayout, parse(a, start ++ primary ++ "]}"));
+    try std.testing.expectError(error.InvalidLayout, parse(a, start ++ companion ++ "]}"));
+    try std.testing.expectError(error.InvalidLayout, parse(a, start ++ "{\"id\":1,\"zones\":{\"first\":{\"mode\":\"canvas\",\"zoom\":0}}}," ++ companion ++ "]}"));
+    var saved = try parse(a, start ++ companion ++ "," ++ primary ++ "]}");
+    defer saved.deinit();
+    try std.testing.expectEqual(@as(u8, 70), saved.value.workspaces[1].zones.?.first.zoom);
+}
+
 test "workspace saves reject unsupported versions and malformed trees" {
     const a = std.testing.allocator;
-    try std.testing.expectError(error.UnsupportedLayoutVersion, parse(a, "{\"version\":4,\"workspaces\":[],\"windows\":[]}"));
+    try std.testing.expectError(error.UnsupportedLayoutVersion, parse(a, "{\"version\":5,\"workspaces\":[],\"windows\":[]}"));
     try std.testing.expectError(error.InvalidLayout, parse(a, "{\"workspaces\":[{\"id\":1,\"nodes\":[{}]}],\"windows\":[]}"));
     var valid = try parse(a, "{\"workspaces\":[{\"id\":2,\"nodes\":[{}, {\"id\":1}, {\"id\":2}]}],\"windows\":[]}");
     defer valid.deinit();
     try std.testing.expectEqual(@as(usize, 3), valid.value.workspaces[0].nodes.len);
+}
+
+test "workspace saves from versions with window tab groups still load" {
+    const a = std.testing.allocator;
+    const window = "{\"app_id\":\"tab-app\",\"workspace\":1,\"order\":3,\"group\":7,\"tab_active\":false,\"geometry\":{\"x\":0,\"y\":0,\"width\":10,\"height\":10}}";
+    var saved = try parse(a, "{\"workspaces\":[{\"id\":1,\"nodes\":[{\"id\":7,\"group\":true}]}],\"windows\":[" ++ window ++ "]}");
+    defer saved.deinit();
+    try std.testing.expectEqual(@as(u64, 3), saved.value.windows[0].order);
+    try std.testing.expect(saved.value.workspaces[0].nodes[0].group);
 }
 
 test "version 2 automatic maps to the mode's layout or floating" {
@@ -232,9 +302,9 @@ pub fn parseLegacy(a: std.mem.Allocator, bytes: []const u8) ![]const LegacyWindo
             have = false;
             continue;
         }
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..equals], " \t");
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
         if (std.mem.eql(u8, key, "app_id")) {
             const unquoted = try @import("ui").theme.unquote(value);
             current.app_id = try a.dupe(u8, unquoted);

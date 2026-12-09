@@ -1,0 +1,402 @@
+//! The Transfers panel above its taskbar item, in the Wi-Fi popup's frame:
+//! a header with Pause all / Resume all, the last minute's total speed,
+//! the running jobs, the finished ones and a footer. Rows are painted in
+//! `popup_rows.zig`; this file keeps the state, input and frame.
+//!
+//! Cancel takes two presses: the first arms the row's button, which then
+//! reads "Cancel" in the danger colour; anything else disarms it. Finished
+//! jobs stay listed until "Clear" (the list is the panel's, not Files').
+const i18n = @import("i18n");
+const std = @import("std");
+const popup_style = @import("../popup_style.zig");
+const laser_scene = @import("../effects/laser_scene.zig");
+const material_scene = @import("../effects/material_scene.zig");
+const glass = @import("../glass.zig");
+const wlr = @import("wlroots");
+const sn = @import("../node.zig");
+const Output = @import("../Output.zig");
+const scene = @import("../scene_data.zig");
+const gpa = @import("../main.zig").gpa;
+const PanelBuffer = @import("../panel_buffer.zig").PanelBuffer;
+const paint = @import("ui").paint;
+const theme = @import("ui").theme;
+const scrollbar = @import("ui").widgets.scrollbar;
+const button = @import("ui").widgets.button;
+const Rect = @import("ui").widgets.field.Rect;
+const anim = @import("ui").anim;
+const present = @import("../panel_present.zig");
+const model_mod = @import("model.zig");
+const Client = @import("client.zig").Client;
+const rows = @import("popup_rows.zig");
+const glyphs = @import("glyphs.zig");
+
+pub const width: f32 = 400;
+pub const header: f32 = 64;
+pub const graph_height: f32 = 108;
+pub const footer: f32 = 60;
+const slide_distance: f32 = 20;
+const popup_tail: f32 = 12;
+
+// The bottom pointer occupies buffer space, not usable panel space.
+fn footerHeight(blur: bool, top: bool) f32 {
+    return footer + (if (!blur and !top) popup_tail else 0);
+}
+
+test "footer reserves the bottom pointer outside the controls" {
+    try std.testing.expectEqual(footer + popup_tail, footerHeight(false, false));
+    try std.testing.expectEqual(footer, footerHeight(false, true));
+    try std.testing.expectEqual(footer, footerHeight(true, false));
+    try std.testing.expectEqual(footer, footerHeight(true, true));
+}
+
+pub const Focus = enum { pause_all, row, pause, cancel, resolve, choose, stop_seeding, destination, done_row, dismiss_done, show, open_files, clear_done };
+pub const Hit = struct { box: Rect, focus: Focus, id: u64 = 0 };
+
+pub const Popup = struct {
+    output: *Output,
+    buffer_node: *sn.Buffer,
+    node_data: scene.SceneData = undefined,
+    glass_effect: ?*glass.Effect = null,
+    factor: f32 = 1,
+    height: f32 = 300,
+    footer_height: f32 = footer,
+    panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+    slide: anim.Anim = .{},
+    hits: [288]Hit = undefined,
+    hit_count: usize = 0,
+    hover: ?usize = null,
+    /// Keyboard focus, by kind and job.
+    focus: ?Focus = null,
+    focus_id: u64 = 0,
+    /// The expanded row, which shows its speed and destination.
+    selected: ?u64 = null,
+    /// The job whose cancel button waits for a second press.
+    armed_cancel: ?u64 = null,
+    scroll: f32 = 0,
+    content_height: f32 = 0,
+    list_top: f32 = header,
+    projector: laser_scene.Projector = .{},
+    /// The background material behind the controls (`effects/popup_material.zig`).
+    material: material_scene.Material = .{},
+
+    pub fn create(output: *Output) !*Popup {
+        const self = try gpa.create(Popup);
+        errdefer gpa.destroy(self);
+        const node = try output.server.overlay_tree.createSceneBuffer(null);
+        self.* = .{ .output = output, .buffer_node = node };
+        self.node_data = .{ .role = .{ .transfers_popup = self } };
+        scene.SceneData.attach(&self.node_data, &node.node);
+        node.setFilterMode(.bilinear);
+        self.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
+        // The newest running job opens expanded, so its speed shows at once.
+        if (self.client()) |found| {
+            var i = found.model.liveJobs().len;
+            while (i > 0) {
+                i -= 1;
+                const job = found.model.liveJobs()[i];
+                if (job.state == .running and !job.conflict) {
+                    self.selected = job.id;
+                    break;
+                }
+            }
+        }
+        if (trigger(output)) |trigger_box| _ = self.projector.begin(output, .popup, trigger_box, anim.nowMs());
+        self.refresh();
+        return self;
+    }
+
+    fn trigger(output: *Output) ?wlr.Box {
+        const bar = output.taskbar orelse return null;
+        return laser_scene.trayTrigger(bar.itemBox(.transfers) orelse return null, @import("../Taskbar.zig").trayHit());
+    }
+
+    pub fn destroy(self: *Popup) void {
+        if (self.output.server.input.open_transfers == self) self.output.server.input.open_transfers = null;
+        if (!self.projector.retire(self.buffer_node, self.glass_effect, &self.material, anim.nowMs())) {
+            self.projector.release();
+            self.material.release();
+            self.buffer_node.node.destroy();
+        }
+        gpa.destroy(self);
+    }
+
+    fn place(self: *Popup, now: i64) bool {
+        const moving = self.placeBuffer(now);
+        popup_style.syncMaterial(&self.material, self.output, self.buffer_node, self.panel_box, &self.projector);
+        return moving;
+    }
+
+    fn placeBuffer(self: *Popup, now: i64) bool {
+        if (self.projector.on()) return self.projector.present(self.buffer_node, self.panel_box, now);
+        present.applyTaskbarSlide(self.buffer_node, self.panel_box, self.slide.value(now), slide_distance, self.output.server.config.compositor.taskbar_position);
+        return !self.slide.settled(now);
+    }
+
+    pub fn client(self: *Popup) ?*Client {
+        return self.output.server.transfers;
+    }
+
+    pub fn tick(self: *Popup, now: i64) bool {
+        _ = self.slide.sampleChanged(now, anim.quantum_alpha);
+        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, popup_style.surfaceFor(self.output.server, self.projector.on()));
+        // The trigger can move after opening (taskbar relayout): the beam follows.
+        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+        const moving = self.place(now);
+        return moving;
+    }
+
+    /// The model changed: drop state that names jobs that are gone.
+    pub fn changed(self: *Popup) void {
+        if (self.client()) |found| {
+            if (self.armed_cancel) |id| if (found.model.find(id) == null) {
+                self.armed_cancel = null;
+            };
+        }
+        self.refresh();
+    }
+
+    pub fn motion(self: *Popup, sx: f64, sy: f64) void {
+        const next = self.hit(@floatCast(sx / self.factor), @floatCast(sy / self.factor));
+        if (next == self.hover) return;
+        self.hover = next;
+        self.refresh();
+    }
+
+    fn hit(self: *Popup, x: f32, y: f32) ?usize {
+        var i = self.hit_count;
+        while (i > 0) {
+            i -= 1;
+            const h = self.hits[i];
+            if (!fixed(h.focus) and (y < self.list_top or y >= self.height - self.footer_height)) continue;
+            if (x >= h.box.x and x < h.box.x + h.box.w and y >= h.box.y and y < h.box.y + h.box.h) return i;
+        }
+        return null;
+    }
+
+    /// Header and footer controls, outside the scrolled list.
+    fn fixed(focus: Focus) bool {
+        return focus == .pause_all or focus == .open_files or focus == .clear_done;
+    }
+
+    pub fn widgetAt(self: *Popup, sx: f64, sy: f64) ?[]const u8 {
+        const index = self.hit(@floatCast(sx / self.factor), @floatCast(sy / self.factor)) orelse return null;
+        return @tagName(self.hits[index].focus);
+    }
+
+    pub fn press(self: *Popup, sx: f64, sy: f64) void {
+        const index = self.hit(@floatCast(sx / self.factor), @floatCast(sy / self.factor)) orelse {
+            self.armed_cancel = null;
+            return self.refresh();
+        };
+        self.focus = null;
+        self.run(self.hits[index]);
+    }
+
+    pub fn scrollWheel(self: *Popup, delta: f32) void {
+        self.scroll = std.math.clamp(self.scroll + delta, 0, self.maxScroll());
+        self.hover = null;
+        self.refresh();
+    }
+
+    fn maxScroll(self: *const Popup) f32 {
+        return @max(0, self.content_height - (self.height - self.list_top - self.footer_height));
+    }
+
+    /// Tab and the arrows walk the controls in paint order.
+    pub fn navigate(self: *Popup, backwards: bool) void {
+        if (self.hit_count == 0) return;
+        var index: usize = if (backwards) 0 else self.hit_count - 1;
+        if (self.focus) |focus| for (self.hits[0..self.hit_count], 0..) |h, i| if (h.focus == focus and h.id == self.focus_id) {
+            index = i;
+            break;
+        };
+        index = (index + (if (backwards) self.hit_count - 1 else 1)) % self.hit_count;
+        const next = self.hits[index];
+        self.focus = next.focus;
+        self.focus_id = next.id;
+        if (!fixed(next.focus)) {
+            const bottom = self.height - self.footer_height;
+            if (next.box.y < self.list_top) self.scroll += next.box.y - self.list_top;
+            if (next.box.y + next.box.h > bottom) self.scroll += next.box.y + next.box.h - bottom;
+            self.scroll = std.math.clamp(self.scroll, 0, self.maxScroll());
+        }
+        self.refresh();
+    }
+
+    pub fn activate(self: *Popup) void {
+        const focus = self.focus orelse return;
+        for (self.hits[0..self.hit_count]) |h| if (h.focus == focus and h.id == self.focus_id) return self.run(h);
+    }
+
+    fn run(self: *Popup, h: Hit) void {
+        const found = self.client() orelse return;
+        if (h.focus != .cancel) self.armed_cancel = null;
+        switch (h.focus) {
+            .pause_all => {
+                const summary = found.model.summary();
+                const resuming = summary.all_paused;
+                for (found.model.liveJobs()) |job| {
+                    if (job.state.isTerminal() or job.state == .seeding or job.choose_files or job.kind == .extract) continue;
+                    if (resuming and job.state == .paused) found.control(.@"resume", job.id);
+                    if (!resuming and job.state != .paused) found.control(.pause, job.id);
+                }
+            },
+            .row => self.selected = if (self.selected == h.id) null else h.id,
+            .pause => if (found.model.find(h.id)) |job| found.control(if (job.state == .paused) .@"resume" else .pause, job.id),
+            .cancel => {
+                if (self.armed_cancel == h.id) {
+                    self.armed_cancel = null;
+                    found.control(.cancel, h.id);
+                } else self.armed_cancel = h.id;
+            },
+            .resolve => {
+                const job = found.model.find(h.id) orelse return;
+                const path = if (job.destination.len > 0) job.destination.slice() else home();
+                found.openWindow(path, job.id);
+                return self.output.closeTransfers();
+            },
+            // Files opens the download as a folder, to tick its files.
+            .choose => {
+                const job = found.model.find(h.id) orelse return;
+                const path = if (job.destination.len > 0) job.destination.slice() else home();
+                found.openWindow(path, job.id);
+                return self.output.closeTransfers();
+            },
+            // Stopping a seeding download is pausing it: it then completes.
+            .stop_seeding => found.control(.pause, h.id),
+            .destination => {
+                const job = found.model.find(h.id) orelse return;
+                if (job.destination.len == 0) return;
+                found.openWindow(job.destination.slice(), null);
+                return self.output.closeTransfers();
+            },
+            .done_row, .show => {
+                for (found.model.doneJobs()) |job| if (job.id == h.id and job.destination.len > 0) {
+                    found.openWindow(job.destination.slice(), null);
+                    return self.output.closeTransfers();
+                };
+            },
+            .open_files => {
+                found.openWindow(home(), null);
+                return self.output.closeTransfers();
+            },
+            .dismiss_done => {
+                self.hover = null;
+                self.focus = null;
+                if (found.model.liveJobs().len == 0 and found.model.doneJobs().len == 1 and found.model.doneJobs()[0].id == h.id)
+                    self.output.closeTransfers();
+                return found.dismissDone(h.id);
+            },
+            .clear_done => {
+                if (found.model.liveJobs().len == 0)
+                    self.output.closeTransfers();
+                return found.clearDone();
+            },
+        }
+        self.refresh();
+    }
+
+    pub fn addHit(self: *Popup, box: Rect, focus: Focus, id: u64) button.State {
+        const i = self.hit_count;
+        if (i == self.hits.len) return .{};
+        self.hits[i] = .{ .box = box, .focus = focus, .id = id };
+        self.hit_count += 1;
+        return .{ .focused = self.focus == focus and self.focus_id == id, .pointer = if (self.hover == i) .hover else .idle };
+    }
+
+    pub fn refresh(self: *Popup) void {
+        const bar = self.output.taskbar orelse return;
+        const anchor = bar.itemBox(.transfers) orelse return;
+        const side = bar.position.vertical();
+        const found = self.client() orelse return;
+        const model = &found.model;
+        var output_box: wlr.Box = undefined;
+        self.output.server.output_layout.getBox(self.output.wlr_output, &output_box);
+        if (side) output_box = self.output.taskbarPopupBounds();
+        const room = @as(f32, @floatFromInt(@max(1, output_box.height - @import("../Taskbar.zig").barHeight() - 24)));
+        self.factor = @min(1, @min(@as(f32, @floatFromInt(@max(1, output_box.width - 24))) / width, room / 240));
+        const live = model.liveJobs();
+        self.list_top = header + (if (live.len > 0) graph_height else 0);
+        self.content_height = rows.contentHeight(self, model);
+        const tokens = theme.shellPalette();
+        const top = self.output.server.config.compositor.taskbar_position == .top;
+        self.footer_height = footerHeight(tokens.popup_blur, top);
+        self.height = @min(self.list_top + self.content_height + self.footer_height, @max(240, room / self.factor));
+        self.scroll = std.math.clamp(self.scroll, 0, self.maxScroll());
+        const w: i32 = @intFromFloat(@round(width * self.factor));
+        const h: i32 = @intFromFloat(@round(self.height * self.factor));
+        const left = std.math.clamp(anchor.x + @divTrunc(anchor.width - w, 2), output_box.x + 12, @max(output_box.x + 12, output_box.x + output_box.width - w - 12));
+        self.panel_box = self.output.sideTaskbarPopup(anchor.y + @divTrunc(anchor.height, 2), w, h, 12) orelse
+            .{ .x = left, .y = self.output.taskbarPopupY(h, 12), .width = w, .height = h };
+        const scale = self.output.wlr_output.scale;
+        const buf = PanelBuffer.create(w, h, scale) catch return;
+        defer buf.base.drop();
+        var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
+        renderer.palette = tokens;
+        const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
+        const surface = popup_style.surfaceFor(self.output.server, self.projector.on());
+        popup_style.background(&renderer, buf, width, self.height, if (side) 0 else popup_tail, tip, top, surface);
+        self.hit_count = 0;
+        const summary = model.summary();
+        self.paintHeader(&renderer, summary);
+        if (live.len > 0) rows.paintTotal(&renderer, model);
+        renderer.clip = .{ .x = 8, .y = self.list_top, .w = width - 16, .h = self.height - self.list_top - self.footer_height };
+        rows.paintList(self, &renderer, model);
+        renderer.clip = null;
+        const viewport = self.height - self.list_top - self.footer_height;
+        const strip = scrollbar.gutter(theme.global.scrollbar_width);
+        if (scrollbar.Geometry.compute(.vertical, .{ .x = width - strip, .y = self.list_top, .w = strip, .h = viewport }, viewport, self.content_height, self.scroll)) |geometry|
+            scrollbar.paint(&renderer, scrollbar.look(geometry, .{}, theme.global.scrollbar_width, tokens));
+        self.paintFooter(&renderer, model);
+        self.buffer_node.setBuffer(&buf.base);
+        self.buffer_node.setDestSize(w, h);
+        if (trigger(self.output)) |trigger_box| self.projector.retrigger(trigger_box);
+        popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor, surface);
+        _ = self.place(anim.nowMs());
+        self.output.wlr_output.scheduleFrame();
+    }
+
+    pub fn paintHeader(self: *Popup, renderer: *paint.Renderer, summary: model_mod.Summary) void {
+        const palette = renderer.palette.?;
+        const title = i18n.tr("Transfers");
+        renderer.drawText(24, 14, 200, 38, .{ .content = title, .font_size = 21, .color = palette.window_fg, .weight = 700 });
+        const title_w = renderer.textWidth(.{ .content = title, .font_size = 21, .weight = 700, .color = palette.window_fg });
+        var count_buf: [64]u8 = undefined;
+        const count = if (summary.active == 0 and summary.seeding == 0)
+            i18n.tr("Idle")
+        else if (summary.active == 0)
+            i18n.fmt(&count_buf, i18n.tr("{count} seeding"), .{ .count = summary.seeding }) catch ""
+        else
+            i18n.fmt(&count_buf, i18n.tr("{count} active"), .{ .count = summary.active }) catch "";
+        renderer.drawText(24 + title_w + 10, 17, 140, 34, .{ .content = count, .font_size = 12, .color = palette.window_dim, .family = .mono });
+        if (summary.pausable > 0) {
+            const resume_all = summary.all_paused;
+            const box: Rect = .{ .x = width - 24 - 120, .y = 16, .w = 120, .h = 32 };
+            button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .label = if (resume_all) i18n.tr("Resume all") else i18n.tr("Pause all"), .leading_icon = if (resume_all) .play else .pause }, self.addHit(box, .pause_all, 0));
+        }
+        renderer.fillRect(20, header - 1, width - 40, 1, .{ .color = palette.border });
+    }
+
+    pub fn paintFooter(self: *Popup, renderer: *paint.Renderer, model: *const model_mod.Model) void {
+        const palette = renderer.palette.?;
+        const top = self.height - self.footer_height;
+        renderer.fillRect(20, top + 2, width - 40, 1, .{ .color = palette.border });
+        const files_box: Rect = .{ .x = 22, .y = top + 10, .w = 150, .h = 40 };
+        button.paint(renderer, files_box, .{ .variant = .ghost, .leading_icon = .folder, .label = i18n.tr("Open Files"), .alignment = .left }, self.addHit(files_box, .open_files, 0));
+        const done = model.doneJobs().len;
+        if (done == 0) return;
+        var label_buf: [64]u8 = undefined;
+        const label = i18n.fmt(&label_buf, i18n.tr("Clear finished ({count})"), .{ .count = done }) catch "";
+        const clear_box: Rect = .{ .x = width - 22 - 176, .y = top + 10, .w = 176, .h = 40 };
+        button.paint(renderer, clear_box, .{ .variant = .ghost, .leading_icon = .trash, .label = label }, self.addHit(clear_box, .clear_done, 0));
+    }
+};
+
+/// `$HOME`, where Files opens without a better place.
+pub fn home() []const u8 {
+    return if (std.c.getenv("HOME")) |value| std.mem.span(value) else "/";
+}
+
+comptime {
+    _ = glyphs;
+}

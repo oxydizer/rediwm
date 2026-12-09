@@ -124,7 +124,7 @@ src/polkit/agent.zig
 src/polkit/dialog.zig
 src/power_menu.zig
 src/power_profiles.zig
-src/share_picker/client.zig
+src/share_picker/app.zig
 src/share_picker/main.zig
 src/start_menu/StartMenu.zig
 src/start_menu/applications.zig
@@ -144,7 +144,6 @@ src/system_monitor/app.zig
 src/system_monitor/app_footer.zig
 src/system_monitor/app_summary.zig
 src/system_monitor/app_table.zig
-src/system_monitor/client.zig
 src/system_monitor_main.zig
 src/taskbar/battery.zig
 src/taskbar/window_menu.zig

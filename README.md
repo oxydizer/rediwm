@@ -1,58 +1,92 @@
 <a name="top"></a>
 <div align="center">
- 
-  <img src="https://github.com/user-attachments/assets/0c8ab1b7-32f7-4f7a-b5d5-715cccc6d0b9" alt="RediWM — One process. A whole desktop. A Wayland compositor with its shell and everyday apps built in, written in Zig." width="100%" />
+  <img src="https://github.com/user-attachments/assets/0c8ab1b7-32f7-4f7a-b5d5-715cccc6d0b9" alt="RediWM desktop environment" width="100%" />
+  <h3>A complete desktop. A lighter footprint.</h3>
+  <p>An independent Wayland desktop environment for Linux and FreeBSD.</p>
+  <a href="#installation"><img src="https://img.shields.io/badge/TRY_REDIWM-ED233E?style=for-the-badge&amp;logo=linux&amp;logoColor=white" alt="TRY REDIWM" /></a>
+  <a href="https://rediwm.redios.org/"><img src="https://img.shields.io/badge/BROWSER_DEMO-303640?style=for-the-badge" alt="BROWSER DEMO" /></a>
+  <a href="https://github.com/oxydizer/rediwm/discussions"><img src="https://img.shields.io/badge/JOIN_THE_DISCUSSION-303640?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="JOIN THE DISCUSSION" /></a>
   <br /><br />
-  <a href="#building-from-source"><img src="https://img.shields.io/badge/Zig-0.17-F7A41D?style=for-the-badge&amp;logo=zig&amp;logoColor=white&amp;labelColor=0B0E12" alt="Built with Zig 0.17" /></a>
-  <a href="https://gitlab.freedesktop.org/wlroots/wlroots"><img src="https://img.shields.io/badge/wlroots-0.20-ED233E?style=for-the-badge&amp;labelColor=0B0E12" alt="Powered by wlroots 0.20" /></a>
-  <a href="#features"><img src="https://img.shields.io/badge/Desktop-Wayland-ED233E?style=for-the-badge&amp;logo=wayland&amp;logoColor=white&amp;labelColor=0B0E12" alt="Wayland desktop" /></a>
-  <a href="#license"><img src="https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-303640?style=for-the-badge&amp;labelColor=0B0E12" alt="Licensed under MIT or Apache 2.0" /></a>
-  <br /><br />
-  <a href="#installation"><img src="https://img.shields.io/badge/GET_STARTED-ED233E?style=for-the-badge&amp;logo=linux&amp;logoColor=white" alt="Get started" /></a>
-  &nbsp;
-  <a href="#themes"><img src="https://img.shields.io/badge/EXPLORE_THE_DESKTOP-303640?style=for-the-badge" alt="Explore the desktop" /></a>
+  <a href="https://github.com/oxydizer/rediwm/stargazers"><img src="https://img.shields.io/github/stars/oxydizer/rediwm?style=flat-square&amp;logo=github&amp;color=ED233E" alt="GitHub stars" /></a>
+  <a href="#building-from-source"><img src="https://img.shields.io/badge/Zig-0.17-F7A41D?style=flat-square&amp;logo=zig&amp;logoColor=white&amp;labelColor=0B0E12" alt="Zig 0.17" /></a>
+  <a href="#features"><img src="https://img.shields.io/badge/Desktop-Wayland-ED233E?style=flat-square&amp;logo=wayland&amp;logoColor=white&amp;labelColor=0B0E12" alt="Wayland" /></a>
+  <a href="#installation"><img src="https://img.shields.io/badge/Linux-Supported-303640?style=flat-square&amp;logo=linux&amp;logoColor=white&amp;labelColor=0B0E12" alt="Linux" /></a>
+  <a href="#freebsd"><img src="https://img.shields.io/badge/FreeBSD-Supported-ED233E?style=flat-square&amp;logo=freebsd&amp;logoColor=white&amp;labelColor=0B0E12" alt="FreeBSD" /></a>
+  <a href="#architecture"><img src="https://img.shields.io/badge/Rendering-OpenGL_ES%20%7C%20Vulkan-303640?style=flat-square&amp;labelColor=0B0E12" alt="OpenGL ES and experimental Vulkan" /></a>
+  <a href="https://gitlab.freedesktop.org/wlroots/wlroots"><img src="https://img.shields.io/badge/wlroots-0.20-ED233E?style=flat-square&amp;labelColor=0B0E12" alt="wlroots 0.20" /></a>
+  <a href="#license"><img src="https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-303640?style=flat-square&amp;labelColor=0B0E12" alt="MIT or Apache 2.0" /></a>
   <br /><br />
   <a href="#features"><b>Features</b></a> &nbsp;·&nbsp;
-  <a href="#built-in-apps"><b>Built-in apps</b></a> &nbsp;·&nbsp;
+  <a href="#built-in-apps"><b>Applications</b></a> &nbsp;·&nbsp;
+  <a href="#themes"><b>Themes</b></a> &nbsp;·&nbsp;
+  <a href="#installation"><b>Install</b></a> &nbsp;·&nbsp;
+  <a href="#architecture"><b>Architecture</b></a> &nbsp;·&nbsp;
   <a href="#keyboard-shortcuts"><b>Shortcuts</b></a> &nbsp;·&nbsp;
   <a href="#configuration"><b>Configuration</b></a> &nbsp;·&nbsp;
   <a href="#ipc"><b>IPC</b></a> &nbsp;·&nbsp;
   <a href="#documentation"><b>Docs</b></a>
-  <br /><br />
 </div>
 
-**RediWM** is a [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) Wayland compositor that draws its **entire desktop shell in one process**: taskbar, start menu, settings, lock and login screens, notifications and on-screen displays.
+**RediWM** is an independent, open-source Wayland desktop environment built in Zig and C, with its own compositor, desktop shell, UI toolkit and suite of native applications.
 
-No separate bar to configure. No launcher to bolt on. No notification daemon to wire up. **Just one desktop, built together.**
+We're challenging the perception that lightweight desktops need to look dated or offer fewer features. RediWM brings fluid animations, distinctive themes, responsive interfaces and a complete everyday desktop together with a focus on low CPU and memory usage.
 
-https://github.com/user-attachments/assets/a9f8529d-19c4-4a45-a4be-95a184bde15f
+Use traditional floating windows, dynamic tiling, scrolling layouts or spatial navigation. Mix window management modes on the same monitor with Split Mode. The desktop adapts to how you work, rather than asking you to adapt to it.
+
+What began as a compositor grew into the desktop we wanted to use every day. From logging in to managing files, editing text, working in a terminal or watching a video, RediWM provides a cohesive experience without having to assemble a desktop from separate shell components.
+
+**Lightweight doesn't have to mean minimal.**
 
 <table width="100%">
   <tr>
     <td width="25%" align="center" valign="top"><h3>1–2s</h3><b>From start to desktop</b></td>
-    <td width="25%" align="center" valign="top"><h3>1 process</h3><b>Compositor + desktop shell</b></td>
     <td width="25%" align="center" valign="top"><h3>&lt; 200 MB</h3><b>Idle RAM usage</b></td>
     <td width="25%" align="center" valign="top"><h3>&lt; 1% CPU</h3><b>Idle CPU usage</b></td>
+    <td width="25%" align="center" valign="top"><h3>1 process</h3><b>Compositor + shell only</b></td>
+  </tr>
+</table>
+<p align="center"><sub>Project-reported measurements; results depend on hardware and configuration. Native applications run as separate processes.</sub></p>
+
+https://github.com/user-attachments/assets/a9f8529d-19c4-4a45-a4be-95a184bde15f
+
+<a name="features"></a>
+### Features
+
+- **Stacking:** freely arrange, resize and overlap windows in a traditional desktop layout.
+- **Tiling:** organise windows automatically for a more structured workflow.
+- **Scrolling:** move through a scrollable arrangement of windows.
+- **Split Mode:** use different window management modes on the same monitor.
+- **Spatial navigation:** pan and zoom the desktop, navigate neighbouring workspaces and explore them in Panorama Mode.
+- **Window interactions:** native window tabs, radial window switching, window zoom and custom animations.
+
+### Everyday desktop essentials
+
+<table width="100%">
+  <tr>
+    <td width="33%" valign="top"><h3>Desktop shell</h3>Taskbar, dock, launcher, desktop icons and graphical settings, designed together.</td>
+    <td width="34%" valign="top"><h3>Lock / Login</h3>PAM authentication, screen locking and the optional <code>rediwm-dm</code> display manager and greeter.</td>
+    <td width="33%" valign="top"><h3>Notifications</h3>Notification actions, images and do-not-disturb controls.</td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top"><h3>Sharp on HiDPI</h3>Native Xwayland scaling for sharp X11 applications on high-density displays.</td>
+    <td width="34%" valign="top"><h3>Night light</h3>Adjust the colour temperature of your display.</td>
+    <td width="33%" valign="top"><h3>Multi-monitor</h3>Use multiple displays within one desktop session.</td>
   </tr>
 </table>
 
-<hr />
-
-<a name="themes"></a>
-
-<table align="center" width="100%">
-  <tr>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/b4cbd48c-ccab-452e-8457-2d1b8c096def"><img src="https://github.com/user-attachments/assets/b4cbd48c-ccab-452e-8457-2d1b8c096def" alt="RediWM theme showcase 1" width="440" height="275" /></a></td>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/a65979e4-17d5-488d-8d0a-fc1a8d2d2c82"><img src="https://github.com/user-attachments/assets/a65979e4-17d5-488d-8d0a-fc1a8d2d2c82" alt="RediWM theme showcase 3" width="440" height="275" /></a></td>
-  </tr>
-  <tr>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/10f9becc-bcd9-4089-872b-4a03d1dba818"><img src="https://github.com/user-attachments/assets/10f9becc-bcd9-4089-872b-4a03d1dba818" alt="RediWM theme showcase 2" width="440" height="275" /></a></td>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/dd0cdae7-4c4d-401c-9624-80895897d0de"><img src="https://github.com/user-attachments/assets/dd0cdae7-4c4d-401c-9624-80895897d0de" alt="RediWM theme showcase 4" width="440" height="275" /></a></td>
-  </tr>
-</table>
+Keep using your favourite Wayland and Xwayland applications. RediWM also supports tools such as `wlr-randr`, `kanshi`, `swaylock`, `swayidle`, `grim`, `wf-recorder`, `wayvnc` and docks.
 
 <a name="built-in-apps"></a>
-### Built-in apps
+## 📦 Native applications
+
+RediWM comes with its own application suite, developed around a shared UI toolkit and visual language. These are standalone applications running in their own processes, not utilities embedded in the compositor.
+
+| Everyday tools | Media & documents | System & development |
+| :--- | :--- | :--- |
+| File manager | Video player | Git client |
+| Terminal emulator | Image viewer | Torrent client |
+| Text editor | PDF viewer | System monitor |
+| Calculator | | Settings |
 
 <table align="center" width="100%">
   <tr>
@@ -71,52 +105,50 @@ https://github.com/user-attachments/assets/a9f8529d-19c4-4a45-a4be-95a184bde15f
     <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/47c51bdd-2879-4e52-b5e5-0faf2b85ec05"><img src="https://github.com/user-attachments/assets/47c51bdd-2879-4e52-b5e5-0faf2b85ec05" alt="RediWM image and PDF viewer" width="440" /></a></td>
     <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/91b25a5d-140d-43ea-a33f-b8f1921e0288"><img src="https://github.com/user-attachments/assets/91b25a5d-140d-43ea-a33f-b8f1921e0288" alt="RediWM text editor" width="440" /></a></td>
   </tr>
-   <tr>
+  <tr>
     <th width="50%" align="center">System Monitor</th>
-    <th width="50%" align="center">Dock</th>
+    <th width="50%" align="center">Dock (desktop shell)</th>
   </tr>
   <tr>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/68664e4d-fd05-481c-af06-3f29740397cc"><img src="https://github.com/user-attachments/assets/68664e4d-fd05-481c-af06-3f29740397cc" alt="RediWM image and PDF viewer" width="440" /></a></td>
-    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/e9435010-4c3a-4424-bd56-c8a9e271ba11"><img src="https://github.com/user-attachments/assets/e9435010-4c3a-4424-bd56-c8a9e271ba11" alt="RediWM text editor" width="440" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/68664e4d-fd05-481c-af06-3f29740397cc"><img src="https://github.com/user-attachments/assets/68664e4d-fd05-481c-af06-3f29740397cc" alt="RediWM system monitor" width="440" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/e9435010-4c3a-4424-bd56-c8a9e271ba11"><img src="https://github.com/user-attachments/assets/e9435010-4c3a-4424-bd56-c8a9e271ba11" alt="RediWM dock" width="440" /></a></td>
   </tr>
 </table>
 
-<hr />
+<a name="themes"></a>
+## 🎨 Make it your desktop
 
-<a name="features"></a>
+Choose from a range of desktop themes, customise window decorations and animations, and adjust your desktop through graphical settings or configuration files. A lightweight desktop can still have personality.
 
-<table width="100%">
+<table align="center" width="100%">
   <tr>
-    <td width="33%" valign="top"><h3>Sharp on HiDPI</h3>Xwayland native scaling keeps X11 applications sharp on high-density displays.</td>
-    <td width="34%" valign="top"><h3>Lock / Login screen</h3>PAM-backed lock and login screens, with the optional <code>rediwm-dm</code> display manager.</td>
-    <td width="33%" valign="top"><h3>Your notifications</h3>A built-in notification daemon with actions, images and do-not-disturb rules.</td>
+    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/b4cbd48c-ccab-452e-8457-2d1b8c096def"><img src="https://github.com/user-attachments/assets/b4cbd48c-ccab-452e-8457-2d1b8c096def" alt="RediWM desktop theme 1" width="440" height="275" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/a65979e4-17d5-488d-8d0a-fc1a8d2d2c82"><img src="https://github.com/user-attachments/assets/a65979e4-17d5-488d-8d0a-fc1a8d2d2c82" alt="RediWM desktop theme 3" width="440" height="275" /></a></td>
   </tr>
   <tr>
-    <td width="33%" valign="top"><h3>Night light</h3>Adjust the display colour temperature with the built-in night light.</td>
-    <td width="34%" valign="top"><h3>Multi-monitor support</h3>Use multiple monitors in the same desktop session.</td>
-    <td width="33%" valign="top"><h3>Tiling / stacking layouts</h3>Arrange windows using tiling or stacking layouts.</td>
+    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/10f9becc-bcd9-4089-872b-4a03d1dba818"><img src="https://github.com/user-attachments/assets/10f9becc-bcd9-4089-872b-4a03d1dba818" alt="RediWM desktop theme 2" width="440" height="275" /></a></td>
+    <td width="50%" align="center" valign="middle"><a href="https://github.com/user-attachments/assets/dd0cdae7-4c4d-401c-9624-80895897d0de"><img src="https://github.com/user-attachments/assets/dd0cdae7-4c4d-401c-9624-80895897d0de" alt="RediWM desktop theme 4" width="440" height="275" /></a></td>
   </tr>
 </table>
-
-**Built-in shell and apps.** Taskbar, start menu, desktop icons, settings, file manager, image/PDF viewer and text editor. No separate Waybar, greeter, launcher or notification daemon is required.
-
-**Wayland tools.** Works with `wlr-randr`, `kanshi`, `swaylock`, `swayidle`, `grim`, `wf-recorder`, `wayvnc` and docks.
+<p align="center"><a href="https://rediwm.redios.org/"><b>Explore the themes and drag a window in your browser ↗</b></a></p>
 
 <a name="installation"></a>
 ## 🚀 Get RediWM
 
-### Linux installer
+**Arch, Artix, CachyOS and other Arch derivatives · Debian · Ubuntu · Fedora**
 
-**Arch and derivatives — including Artix and CachyOS — Debian, Ubuntu and Fedora:**
+Install a prebuilt release using the project installer:
 
 ```sh
 curl -fsSL https://rediwm.redios.org/install.sh | sh
 ```
 
-<details>
-<summary><b>🔐 Include the optional RediWM display manager</b></summary>
+You can [review the installer](https://rediwm.redios.org/install.sh) before running it. The RediWM display manager is optional.
 
-Install the prebuilt release together with **`rediwm-dm`**:
+**Want to try it first?** Explore the [interactive browser demo](https://rediwm.redios.org/) or [run RediWM nested](#building-from-source) in your existing Wayland session without replacing your current desktop.
+
+<details>
+<summary><b>Include the optional RediWM display manager</b></summary>
 
 ```sh
 curl -fsSL https://rediwm.redios.org/install.sh | sh -s -- --dm
@@ -124,20 +156,97 @@ curl -fsSL https://rediwm.redios.org/install.sh | sh -s -- --dm
 
 </details>
 
-### NixOS · x86_64
+<details>
+<summary><b>Arch Linux · Build a native package</b></summary>
 
-Use the [flake and NixOS module](docs/nix.md), **not the shell installer above**.
+A community-contributed [PKGBUILD](packaging/arch/PKGBUILD) is available directly from the repository, without requiring the AUR. From a checkout of RediWM:
 
-To build just the package, without configuring a login session:
+```sh
+cd packaging/arch
+makepkg -si
+```
+
+See [installation and packaging](docs/installation.md) for details.
+
+</details>
+
+<details>
+<summary><b>NixOS · x86_64</b></summary>
+
+Use the [flake and NixOS module](docs/nix.md) rather than the Linux shell installer. To build the package alone:
 
 ```sh
 nix build github:oxydizer/rediwm
 ```
 
-<a name="building-from-source"></a>
-### Build it yourself
+</details>
 
-Requires **Zig 0.17**, **wlroots 0.20**, and the development dependencies below.
+<a name="freebsd"></a>
+<details>
+<summary><b>FreeBSD · Community-maintained support</b></summary>
+
+RediWM runs on FreeBSD. A community contributor is maintaining the FreeBSD port, which is currently awaiting inclusion in the FreeBSD Ports collection. The Linux installer above is not intended for FreeBSD.
+
+See the [FreeBSD development notes](docs/plans/freebsd.md) or [join the community](https://github.com/oxydizer/rediwm/discussions) for current packaging and setup information.
+
+</details>
+
+[Build from source](#building-from-source) · [Installation and packaging](docs/installation.md) · [Latest releases](https://github.com/oxydizer/rediwm/releases) · [Ask the community](https://github.com/oxydizer/rediwm/discussions)
+
+RediWM is a young, actively developed desktop. Feedback on hardware compatibility, reliability and everyday use is welcome.
+
+<div align="center">
+  <p><b>Like the idea of a desktop built this way?</b><br />A ⭐ on GitHub helps other people discover RediWM, even if you're not ready to switch.</p>
+</div>
+
+<a name="architecture"></a>
+## 🛠️ Architecture
+
+RediWM is developed as an integrated desktop rather than a collection of independently configured shell services. Its architecture is designed to support visual consistency, efficient rendering and a responsive interface.
+
+| Component | Implementation |
+| :--- | :--- |
+| Core | Zig and C |
+| Desktop session | Compositor and desktop shell in one process |
+| Native applications | Independent application processes, with a shared UI toolkit |
+| Scene graph | Custom scene graph |
+| Rendering | OpenGL ES 2.0 (automatic/default selection); optional experimental Vulkan backend |
+| Wayland infrastructure | [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots), with reliance on it being progressively reduced |
+| Configuration | Graphical settings and live-reloaded TOML |
+| Automation | JSON IPC via `rediwm-msg` |
+| Platforms | Linux and FreeBSD |
+
+The integrated session does **not** mean all applications share the compositor's process. The file manager, terminal, calculator and other native applications run independently.
+
+See the [renderer measurements and qualification status](docs/plans/rendering-backend.md), [testing documentation](TESTING.md) and [security design](SECURITY.md) for technical details.
+
+Development is AI-assisted. Contributions, review, testing and feedback are welcome. Virtual displays are in development and are not presented as a released feature.
+
+<a name="community"></a>
+## 🤝 Help shape RediWM
+
+RediWM has grown through everyday use and community feedback. You can help without writing a line of Zig.
+
+| If you want to… | Where to go |
+| :--- | :--- |
+| Propose a feature or share an idea | [Ideas](https://github.com/oxydizer/rediwm/discussions/categories/ideas) |
+| Share your desktop, themes or configuration | [Show and tell](https://github.com/oxydizer/rediwm/discussions/categories/show-and-tell) |
+| Ask questions or get help | [Q&A](https://github.com/oxydizer/rediwm/discussions/categories/q-a) |
+| Report bugs or hardware compatibility problems | [Issues](https://github.com/oxydizer/rediwm/issues) |
+| Contribute code, documentation or packaging | [Pull requests](https://github.com/oxydizer/rediwm/pulls) |
+
+For bug reports, please include your operating system or distribution, GPU, RediWM version and reproduction steps where possible.
+
+<div align="center">
+  <a href="https://github.com/oxydizer/rediwm/discussions"><img src="https://img.shields.io/badge/JOIN_THE_DISCUSSION-ED233E?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="JOIN THE DISCUSSION" /></a>
+</div>
+
+---
+
+<a name="building-from-source"></a>
+## Build it yourself
+
+The build requires **Zig 0.17**, **wlroots 0.20**, Python 3 and the libraries listed below. To build with optional Vulkan support, install the Vulkan headers and loader and use a Vulkan-enabled build of wlroots. The standard build includes the SPIR-V binaries stored in the repository.
 
 <details>
 <summary><b>📦 Full dependency list</b></summary>
@@ -146,13 +255,23 @@ Wayland, wayland-protocols, xkbcommon, libxcb (including xcb-xinput), pixman, Fr
 
 </details>
 
+With the required dependencies installed:
+
 ```sh
-# Try it nested inside your current Wayland session
+git clone https://github.com/oxydizer/rediwm.git
+cd rediwm
+
+# Try it nested inside your current Wayland session (with foot installed)
 zig build run -- foot
 
 # Build for daily use and measurements
 zig build -Doptimize=ReleaseSafe
+```
 
+<details>
+<summary><b>Install the session from source</b></summary>
+
+```sh
 # Install the session and restart the running session
 sh scripts/install-session.sh
 
@@ -160,9 +279,9 @@ sh scripts/install-session.sh
 sh scripts/install-session.sh --no-restart --dm
 ```
 
-For custom prefixes and distribution packages, see [Installation layouts and packaging](docs/installation.md).
+</details>
 
-<hr />
+For alternative prefixes and distribution packages, refer to [installation layouts and packaging](docs/installation.md).
 
 <a name="keyboard-shortcuts"></a>
 ## ⌨️ Keyboard shortcuts
@@ -174,6 +293,7 @@ For custom prefixes and distribution packages, see [Installation layouts and pac
 | <kbd>Super</kbd> + <kbd>Q</kbd> / <kbd>F</kbd> / <kbd>M</kbd> | Close / fullscreen / maximise |
 | <kbd>Super</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Slide to the neighbouring desktop |
 | <kbd>Super</kbd> + <kbd>Ctrl</kbd> + <kbd>arrows</kbd> | Focus the window in that direction |
+| <kbd>Super</kbd> + <kbd>P</kbd> | Toggle Panorama Mode |
 | <kbd>Alt</kbd> + <kbd>Tab</kbd> | Switch windows |
 | <kbd>Super</kbd> + <kbd>1…5</kbd> or <kbd>=</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom a window |
 | <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>=</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom the desktop |
@@ -182,16 +302,20 @@ For custom prefixes and distribution packages, see [Installation layouts and pac
 | <kbd>Super</kbd> + <kbd>Z</kbd> | Undo the last window move or resize |
 | <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>E</kbd> | Quit RediWM |
 
-Canvas bindings live in `[keybinds]`; set one to `"noop"` to disable it.
+Configure canvas shortcuts in `[keybinds]`. Assign `"noop"` to disable a shortcut.
 
 <a name="configuration"></a>
 ## 🎛️ Configuration
+
+Personalise the desktop in Settings or edit its TOML configuration file:
 
 ```text
 $XDG_CONFIG_HOME/rediwm/config.toml
 ```
 
-RediWM writes commented defaults on first run and **reloads on save**. A parse error keeps the previous configuration active. Set `REDIWM_CONFIG` to override the path.
+RediWM creates documented defaults on first launch. Changes reload when the file is saved; invalid configurations leave the last successfully loaded settings in effect. Use `REDIWM_CONFIG` to select another configuration path.
+
+To select a renderer, go to **Settings → Displays → Graphics & Rendering**. The experimental Vulkan backend requires a new login session (`renderer = "vulkan"` in `[compositor]`). Automatic selection currently uses OpenGL ES 2.0. See [renderer measurements and qualification status](docs/plans/rendering-backend.md).
 
 <details>
 <summary><b>🗂️ Configuration sections</b></summary>
@@ -203,7 +327,7 @@ RediWM writes commented defaults on first run and **reloads on save**. A parse e
 <details>
 <summary><b>🪟 Per-window rules and a Picture-in-Picture example</b></summary>
 
-Window rules match by globs. For each property, the **last matching rule wins**.
+Window rules match using glob patterns. For each property, the last matching rule wins.
 
 ```toml
 [[window_rules]]
@@ -221,9 +345,9 @@ focus = false
 </details>
 
 <a name="ipc"></a>
-## 🔌 Scriptable
+## 🔌 Scriptable desktop
 
-Use **`rediwm-msg`** to talk to RediWM's JSON IPC:
+Inspect and automate the desktop using the JSON IPC and `rediwm-msg`:
 
 ```sh
 rediwm-msg outputs
@@ -238,12 +362,12 @@ display** in the screen-share picker. Capture tools can select the
 connector on `REDIWM_CAPTURE_DISPLAY`. Find the socket name with
 `rediwm-msg outputs --heads --json`. [Capture configuration](docs/plans/virtual-monitors.md#whole-display-capture)
 
-The socket is `$XDG_RUNTIME_DIR/rediwm-<WAYLAND_DISPLAY>.sock`, or the path specified by `REDIWM_SOCKET`, in a private directory only. The protocol reference is [`src/ipc/protocol.zig`](src/ipc/protocol.zig).
+The default socket path is `$XDG_RUNTIME_DIR/rediwm-<WAYLAND_DISPLAY>.sock`. Override it with `REDIWM_SOCKET`; its parent directory must remain private. See the [IPC protocol reference](src/ipc/protocol.zig).
 
 <details>
 <summary><b>📡 Wire format and request examples</b></summary>
 
-IPC v1 is UTF-8 JSON, with **one request and one response per newline**. Every request uses the envelope below; command names are case-sensitive `snake_case`.
+Version 1 of the IPC protocol exchanges newline-delimited UTF-8 JSON, with one request or response on each line. Command names are case-sensitive `snake_case`.
 
 ```json
 {"version":1,"id":1,"command":"windows"}
@@ -252,12 +376,10 @@ IPC v1 is UTF-8 JSON, with **one request and one response per newline**. Every r
 
 </details>
 
-**Automation is opt-in.** Synthetic input and pixel reads require `automation = true` in `[ipc]`, or `REDIWM_IPC_AUTOMATION=1`. **All IPC requests are refused while locked.**
-
-<hr />
+**Automation is opt-in.** Synthetic input and pixel reads require `automation = true` in `[ipc]` or `REDIWM_IPC_AUTOMATION=1`. All IPC requests are refused while the desktop is locked.
 
 <a name="documentation"></a>
-## 📚 Docs
+## 📚 Documentation
 
 | Explore | What is inside |
 | :--- | :--- |
@@ -265,26 +387,17 @@ IPC v1 is UTF-8 JSON, with **one request and one response per newline**. Every r
 | [Testing](TESTING.md) | Unit and headless integration tests |
 | [Installation and packaging](docs/installation.md) | Custom prefixes and distribution packages |
 | [NixOS](docs/nix.md) | Flake and NixOS module |
+| [FreeBSD](docs/plans/freebsd.md) | FreeBSD development notes |
+| [Rendering backends](docs/plans/rendering-backend.md) | Renderer qualification and measurements |
 | [D-Bus transport](src/dbus/README.md) | D-Bus integration |
 | [Polkit agent](src/polkit/README.md) | Polkit integration |
 | [IPC protocol](src/ipc/protocol.zig) | Command and message reference |
 
 ### Credits
 
-Typography by **Manrope** and **JetBrains Mono** (SIL OFL 1.1). Cursors by [phinger-cursors](https://github.com/phisch/phinger-cursors) (CC BY-SA 4.0).
+Fonts: **Manrope** and **JetBrains Mono** (SIL OFL 1.1). Cursor theme: [phinger-cursors](https://github.com/phisch/phinger-cursors) (CC BY-SA 4.0).
 
 <a name="license"></a>
 ### License
 
-RediWM's own code is dual-licensed under either the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT License](LICENSE-MIT).
-
-Bundled third-party assets retain their own licenses: fonts in `assets/fonts` under SIL OFL 1.1, and cursors in `assets/cursors` under CC BY-SA 4.0.
-
-<br />
-<div align="center">
-  <hr />
-  <h3>One process. Your whole desktop.</h3>
-  <p><b>RediWM</b> · Built in Zig · Powered by wlroots</p>
-  <a href="#top">↑ Back to the top</a>
-  <br /><br />
-</div>
+Original RediWM code is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Bundled fonts (`assets/fonts`) retain their SIL OFL 1.1 licence and bundled cursors (`assets/cursors`) retain CC BY-SA 4.0.

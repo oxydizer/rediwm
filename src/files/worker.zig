@@ -2,7 +2,7 @@ const std = @import("std");
 const tr = @import("i18n").tr;
 const archive = @import("archive.zig");
 const appimage = @import("appimage.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const platform = @import("platform");
 const theme = @import("../icon_theme.zig");
 const icons = @import("../icon_cache.zig");
@@ -12,6 +12,9 @@ const collation = @import("collation.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Item = struct {
+    /// lstat identity used to keep selection on the same directory entry.
+    entry_key: ?@import("sizetree.zig").Key = null,
+    directory_key: ?@import("sizetree.zig").Key = null,
     git_status: git.Status = .clean,
     git_lines: ?git.LineCounts = null,
     missing: bool = false,
@@ -46,21 +49,67 @@ const DirScan = struct {
     }
 };
 
+/// What a folder is to Git. `loading`: inside a repository whose scan has not
+/// answered yet; its result holds a provisional repository (the root, no
+/// branches or changes) so the window keeps its Git layout meanwhile.
+pub const GitState = enum { none, loading, repository, unavailable };
+
+/// The Git side of a listed folder. Published apart from the listing
+/// (`worker_git.zig` scans it on its own thread), so a slow repository never
+/// holds the folder back; the window merges the two by name.
+pub const GitResult = struct {
+    arena: std.heap.ArenaAllocator,
+    request_id: u64,
+    /// The listing's directory, spelled as the window asked for it.
+    dir: []const u8,
+    state: GitState = .none,
+    /// Null for `none` and `unavailable`.
+    repository: ?git.Repository = null,
+    /// For `unavailable`: why, and where the repository starts (found by
+    /// its `.git`), so the Git card can name it and say what to do.
+    unavailable: ?git.Unavailable = null,
+    root: []const u8 = "",
+    /// The folder may be written and is on a local disk, not a network or
+    /// FUSE mount. Only such folders are offered "Initialize Git repository".
+    writable_local: bool = false,
+    /// Every changed file below the folder, at any depth: the Git view's flat
+    /// list. Empty outside repositories.
+    changed: []Item = &.{},
+    /// More files changed than `max_changed_rows`; `changed` is cut short.
+    changed_truncated: bool = false,
+    /// Tracked files gone from the folder itself, one informational row each.
+    /// The window drops a row whose name the listing has.
+    missing: []Item = &.{},
+
+    pub fn create(request_id: u64, dir: []const u8) !*GitResult {
+        const self = try std.heap.c_allocator.create(GitResult);
+        self.* = .{ .arena = std.heap.ArenaAllocator.init(std.heap.c_allocator), .request_id = request_id, .dir = "" };
+        errdefer self.destroy();
+        self.dir = try self.arena.allocator().dupe(u8, dir);
+        return self;
+    }
+
+    pub fn destroy(self: *GitResult) void {
+        self.arena.deinit();
+        std.heap.c_allocator.destroy(self);
+    }
+};
+
 pub const Snapshot = struct {
     arena: std.heap.ArenaAllocator,
     request_id: u64,
     dir: []const u8,
     items: []Item,
     err_msg: ?[]const u8 = null,
-    repository: ?git.Repository = null,
-    /// Every changed file below the folder, at any depth: the Git view's flat
-    /// list. Empty outside repositories.
-    changed: []Item = &.{},
-    /// More files changed than `max_changed_rows`; `changed` is cut short.
-    changed_truncated: bool = false,
+    /// Published with this listing, when the window should replace its Git
+    /// result: entering a folder (`none`, or `loading` inside a repository).
+    /// Null on a rescan of the same repository folder, whose result stays
+    /// until `worker_git.zig` publishes the next. Owned until applied.
+    git: ?*GitResult = null,
     collation_name: []const u8 = "C",
 
     pub fn destroy(self: *Snapshot) void {
+        if (self.git) |git_value| git_value.destroy();
         self.arena.deinit();
         std.heap.c_allocator.destroy(self);
     }
@@ -90,12 +139,26 @@ pub const Worker = struct {
     show_hidden: bool = false,
     request_id: u64 = 1,
     pending_snapshot: ?*Snapshot = null,
-    opened_paths: std.ArrayList([]u8) = .empty,
+    /// The Git thread (`worker_git.zig`): its job slot, latest wins, and
+    /// what it publishes. Under `mutex`.
+    git_thread: ?std.Thread = null,
+    git_job: ?@import("worker_git.zig").Job = null,
+    git_wake: c_int = -1,
+    pending_git: ?*GitResult = null,
+    /// Paths the Git thread asks the worker to watch for its repository; the
+    /// worker owns the watcher. Null when nothing changed.
+    git_watch_request: ?[][]u8 = null,
+    history_actions: std.ArrayList(HistoryAction) = .empty,
     theme_installs: std.ArrayList([]u8) = .empty,
     theme_notice: ?[]u8 = null,
     application_pending: ?[]u8 = null,
     application_busy: bool = false,
     application_notice: ?appimage.Notice = null,
+    history_notice: ?HistoryNotice = null,
+    /// Whether the shared Recent history contains any entries.
+    recent_entries_available: std.atomic.Value(bool) = .init(true),
+    pending_auto_sizes: ?bool = null,
+    auto_sizes_saved: ?bool = null,
     /// Signalled after each request so the worker sleeps between them
     /// instead of polling on an 80 ms clock.
     wake: c_int = -1,
@@ -103,13 +166,24 @@ pub const Worker = struct {
     /// thread can block instead of polling for them.
     wake_main: c_int = -1,
 
+    const HistoryAction = union(enum) {
+        record: []u8,
+        forget: []u8,
+        clear,
+    };
+
+    pub const HistoryNotice = struct {
+        failed: bool,
+        clear: bool,
+    };
+
     pub fn init(allocator: Allocator, io: std.Io, environ: std.process.Environ, initial_dir: []const u8) !*Worker {
         const self = try allocator.create(Worker);
         errdefer allocator.destroy(self);
 
         const theme_cfg = try theme.resolveConfig(allocator, environ);
         errdefer {
-            for (theme_cfg.base_dirs) |d| allocator.free(d);
+            for (theme_cfg.base_dirs) |dir| allocator.free(dir);
             allocator.free(theme_cfg.base_dirs);
         }
 
@@ -131,28 +205,55 @@ pub const Worker = struct {
         self.wake_main = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
         if (self.wake_main < 0) return error.EventFdFailed;
         errdefer _ = c.close(self.wake_main);
+        self.git_wake = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
+        if (self.git_wake < 0) return error.EventFdFailed;
+        errdefer _ = c.close(self.git_wake);
 
+        if (@import("install_paths").git_integration) {
+            self.git_thread = try std.Thread.spawn(.{}, @import("worker_git.zig").run, .{self});
+        }
+        errdefer if (self.git_thread) |git_thread| {
+            self.stop.store(true, .release);
+            notify(self.git_wake);
+            git_thread.join();
+        };
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
     }
 
-    pub fn deinit(self: *Worker) void {
+    /// Asks the thread to stop and returns at once (`reaper.retire`).
+    pub fn requestStop(self: *Worker) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
         self.stop.store(true, .release);
+        _ = c.pthread_mutex_unlock(&self.mutex);
         self.signal();
-        if (self.thread) |t| t.join();
+        notify(self.git_wake);
+    }
+
+    pub fn deinit(self: *Worker) void {
+        self.requestStop();
+        if (self.thread) |thread| thread.join();
+        if (self.git_thread) |git_thread| git_thread.join();
         self.collate.deinit();
         _ = c.close(self.wake);
         _ = c.close(self.wake_main);
-        if (self.pending_snapshot) |s| s.destroy();
-        if (self.theme) |t| t.deinit();
-        for (self.opened_paths.items) |p| self.allocator.free(p);
-        self.opened_paths.deinit(self.allocator);
-        for (self.theme_installs.items) |p| self.allocator.free(p);
+        _ = c.close(self.git_wake);
+        if (self.pending_snapshot) |pending_snapshot| pending_snapshot.destroy();
+        if (self.pending_git) |pending_git| pending_git.destroy();
+        if (self.git_job) |*job| job.deinit(self.allocator);
+        if (self.git_watch_request) |paths| freePaths(self.allocator, paths);
+        if (self.theme) |theme_value| theme_value.deinit();
+        for (self.history_actions.items) |action| switch (action) {
+            .record, .forget => |path| self.allocator.free(path),
+            .clear => {},
+        };
+        self.history_actions.deinit(self.allocator);
+        for (self.theme_installs.items) |install| self.allocator.free(install);
         self.theme_installs.deinit(self.allocator);
-        if (self.theme_notice) |p| self.allocator.free(p);
-        if (self.application_pending) |p| self.allocator.free(p);
+        if (self.theme_notice) |notice| self.allocator.free(notice);
+        if (self.application_pending) |pending| self.allocator.free(pending);
 
-        for (self.theme_cfg.base_dirs) |d| self.allocator.free(d);
+        for (self.theme_cfg.base_dirs) |dir| self.allocator.free(dir);
         self.allocator.free(self.theme_cfg.base_dirs);
         self.allocator.free(self.current_dir);
         _ = c.pthread_mutex_destroy(&self.mutex);
@@ -196,15 +297,93 @@ pub const Worker = struct {
         notify(self.wake_main);
     }
 
+    pub fn saveAutoFolderSizes(self: *Worker, on: bool) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        self.pending_auto_sizes = on;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        self.signal();
+    }
+
+    fn writeAutoFolderSizes(self: *Worker, path: ?[]const u8) ?bool {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        const pending = self.pending_auto_sizes;
+        self.pending_auto_sizes = null;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        const on = pending orelse return null;
+        @import("config").setting_save.saveFilesAutoFolderSizes(self.allocator, self.io, path orelse "", on) catch |err| {
+            std.log.warn("could not save Files automatic folder sizes: {}", .{err});
+            return false;
+        };
+        return true;
+    }
+
     pub fn recordOpened(self: *Worker, path: []const u8) void {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
+        if (self.stop.load(.acquire)) return;
         const owned = self.allocator.dupe(u8, path) catch return;
-        self.opened_paths.append(self.allocator, owned) catch {
+        self.history_actions.append(self.allocator, .{ .record = owned }) catch {
             self.allocator.free(owned);
             return;
         };
         self.signal();
+    }
+
+    /// The caller retains its selection; the worker owns this copy.
+    pub fn forgetRecent(self: *Worker, target: []const u8) !void {
+        if (!std.fs.path.isAbsolute(target)) return error.InvalidPath;
+        const owned = try self.allocator.dupe(u8, target);
+        errdefer self.allocator.free(owned);
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        if (self.stop.load(.acquire)) return error.WorkerStopping;
+        try self.history_actions.append(self.allocator, .{ .forget = owned });
+        self.signal();
+    }
+
+    pub fn clearRecent(self: *Worker) !void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        if (self.stop.load(.acquire)) return error.WorkerStopping;
+        try self.history_actions.append(self.allocator, .clear);
+        self.signal();
+    }
+
+    pub fn takeHistoryNotice(self: *Worker) ?HistoryNotice {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const notice = self.history_notice;
+        self.history_notice = null;
+        return notice;
+    }
+
+    pub fn recentEntriesAvailable(self: *Worker) bool {
+        return self.recent_entries_available.load(.acquire);
+    }
+
+    fn refreshRecentAvailability(self: *Worker) void {
+        const entries = recent.read(self.allocator, self.io, self.environ) catch return;
+        defer {
+            for (entries) |entry| self.allocator.free(entry.path);
+            self.allocator.free(entries);
+        }
+        self.recent_entries_available.store(entries.len != 0, .release);
+        notify(self.wake_main);
+    }
+
+    fn finishHistory(self: *Worker, action: HistoryAction, failed: bool) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        mergeHistoryNotice(&self.history_notice, .{
+            .failed = failed,
+            .clear = action == .clear,
+        });
+        if (!failed) {
+            self.request_id += 1;
+            self.rescan_requested.store(true, .release);
+        }
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        if (!failed) self.signal();
+        notify(self.wake_main);
     }
 
     pub fn addApplication(self: *Worker, path: []const u8) !void {
@@ -273,11 +452,11 @@ pub const Worker = struct {
         return self.request_id;
     }
 
-    fn signal(self: *Worker) void {
+    pub fn signal(self: *Worker) void {
         notify(self.wake);
     }
 
-    fn notify(fd: c_int) void {
+    pub fn notify(fd: c_int) void {
         const one: u64 = 1;
         _ = c.write(fd, &one, @sizeOf(u64));
     }
@@ -286,6 +465,20 @@ pub const Worker = struct {
     pub fn drainMain(self: *Worker) void {
         var count: u64 = 0;
         _ = c.read(self.wake_main, &count, @sizeOf(u64));
+    }
+
+    /// The Git thread's latest result, for the window to merge.
+    pub fn takeGit(self: *Worker) ?*GitResult {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const result = self.pending_git;
+        self.pending_git = null;
+        return result;
+    }
+
+    pub fn freePaths(allocator: Allocator, paths: [][]u8) void {
+        for (paths) |path| allocator.free(path);
+        allocator.free(paths);
     }
 
     pub fn takeSnapshot(self: *Worker) ?*Snapshot {
@@ -298,6 +491,7 @@ pub const Worker = struct {
     }
 
     fn run(self: *Worker) void {
+        self.refreshRecentAvailability();
         var settings: @import("app_kit").settings.Settings = @import("app_kit").settings.Settings.init(self.allocator, self.environ) catch .{};
         defer settings.deinit(self.allocator);
         // Without file watching the watchers keep fd -1 and the loop polls.
@@ -311,54 +505,38 @@ pub const Worker = struct {
         var theme_changed = true;
 
         var watched_dir: ?[]u8 = null;
-        defer if (watched_dir) |d| self.allocator.free(d);
+        defer if (watched_dir) |dir| self.allocator.free(dir);
 
         var archive_cache: ArchiveCache = .{};
         defer archive_cache.clear(self.allocator);
         var dir_watch = platform.watch.none;
         var git_watches: [4]platform.watch.Watch = @splat(platform.watch.none);
+        // The folder the window's Git result belongs to.
+        var git_dir: ?[]u8 = null;
+        defer if (git_dir) |dir| self.allocator.free(dir);
 
         while (true) {
-            _ = c.pthread_mutex_lock(&self.mutex);
-            const installs = self.theme_installs;
-            self.theme_installs = .empty;
-            const opened = self.opened_paths;
-            self.opened_paths = .empty;
-            const application = self.application_pending;
-            self.application_pending = null;
-            _ = c.pthread_mutex_unlock(&self.mutex);
-            if (application) |path| {
-                defer self.allocator.free(path);
-                if (!self.stop.load(.acquire)) self.processApplication(path);
+            self.runQueued();
+            const stopping = self.stop.load(.acquire);
+            const saved = self.writeAutoFolderSizes(settings.config_path);
+            if (stopping) {
+                // Admission is closed. Drain any history commands accepted
+                // after the previous batch was detached.
+                self.runHistoryQueued();
+                break;
             }
-            for (installs.items) |p| {
-                self.processTheme(p);
-                self.allocator.free(p);
-            }
-            var install_storage = installs;
-            install_storage.deinit(self.allocator);
-            for (opened.items) |p| {
-                recent.record(self.allocator, self.io, self.environ, p) catch {};
-                self.allocator.free(p);
-            }
-            var opened_storage = opened;
-            opened_storage.deinit(self.allocator);
-            if (self.stop.load(.acquire)) break;
-            const update = if (theme_watcher.fd < 0) settings.poll(self.allocator, self.io) else if (theme_changed) settings.reload(self.allocator, self.io) else null;
+            const update = if (theme_changed or saved == true)
+                settings.reload(self.allocator, self.io)
+            else if (theme_watcher.fd < 0)
+                settings.poll(self.allocator, self.io)
+            else
+                null;
             theme_changed = false;
-            if (update) |t| {
-                const requested = collation.Locale.requested(t.region.formats, self.environ);
-                if (!std.mem.eql(u8, requested, self.collate.name())) {
-                    self.collate.deinit();
-                    self.collate = collation.Locale.fromPreferences(t.region.formats, self.environ);
-                    self.rescan_requested.store(true, .release);
-                }
+            if (update) |theme_update| self.applyTheme(theme_update, settings.animations);
+            if (saved) |ok| {
                 _ = c.pthread_mutex_lock(&self.mutex);
-                self.animation_settings = settings.animations;
-                if (self.theme) |old| old.deinit();
-                self.theme = t;
+                self.auto_sizes_saved = ok;
                 _ = c.pthread_mutex_unlock(&self.mutex);
-                self.scrollbar_width.store(@bitCast(t.value.scrollbar_width), .release);
                 notify(self.wake_main);
             }
             // Check if directory to watch changed
@@ -387,13 +565,13 @@ pub const Worker = struct {
                     dir_watcher.remove(dir_watch);
                     dir_watch = platform.watch.none;
                 }
-                if (watched_dir) |d| self.allocator.free(d);
+                if (watched_dir) |dir| self.allocator.free(dir);
                 watched_dir = self.allocator.dupe(u8, cur_dir) catch null;
 
                 if (dir_watcher.fd >= 0 and watched_dir != null) {
                     const recent_path = if (recent.isLocation(cur_dir)) recent.path(self.allocator, self.environ) catch null else null;
-                    defer if (recent_path) |p| self.allocator.free(p);
-                    const watch_path = if (recent_path) |p| std.fs.path.dirname(p).? else if (cur_archive_len > 0) std.fs.path.dirname(cur_dir[0..cur_archive_len]) orelse "/" else watched_dir.?;
+                    defer if (recent_path) |path| self.allocator.free(path);
+                    const watch_path = if (recent_path) |path| std.fs.path.dirname(path).? else if (cur_archive_len > 0) std.fs.path.dirname(cur_dir[0..cur_archive_len]) orelse "/" else watched_dir.?;
                     // A first-run data directory may not exist yet. Watch
                     // its nearest existing parent until it is created.
                     const found = if (recent_path != null) dir_watcher.addOrParent(watch_path, .listing) else dir_watcher.add(watch_path, .listing);
@@ -402,33 +580,9 @@ pub const Worker = struct {
             }
 
             if (dir_changed or self.rescan_requested.swap(false, .acq_rel)) {
-                const snap = if (cur_archive_len > 0) self.scanArchive(cur_dir, cur_archive_len, cur_show_hidden, cur_req_id, &archive_cache) else self.scan(cur_dir, cur_show_hidden, cur_req_id);
-                self.prepareCollation(snap) catch {
-                    snap.items = &.{};
-                    snap.changed = &.{};
-                    snap.err_msg = tr("Could not sort folder names");
-                };
-                // Register new watches before dropping old ones. Re-adding an
-                // existing path returns its descriptor and creates no events.
-                var next_watches: [4]platform.watch.Watch = @splat(platform.watch.none);
-                if (dir_watcher.fd >= 0) {
-                    if (snap.repository) |repo| {
-                        for (repo.watch_paths, 0..) |path, i| {
-                            next_watches[i] = dir_watcher.add(path, .{ .created = true, .deleted = true, .moved_from = true, .moved_to = true, .written = true }) orelse platform.watch.none;
-                        }
-                    }
-                    for (git_watches) |watch| {
-                        if (watch >= 0 and std.mem.indexOfScalar(platform.watch.Watch, &next_watches, watch) == null) dir_watcher.remove(watch);
-                    }
-                }
-                git_watches = next_watches;
-                _ = c.pthread_mutex_lock(&self.mutex);
-                const old = self.pending_snapshot;
-                self.pending_snapshot = snap;
-                _ = c.pthread_mutex_unlock(&self.mutex);
-                notify(self.wake_main);
-                if (old) |o| o.destroy();
+                self.publishScan(cur_dir, cur_show_hidden, cur_req_id, cur_archive_len, &archive_cache, &dir_watcher, &git_watches, &git_dir);
             }
+            self.takeGitWatches(&dir_watcher, &git_watches);
 
             if (dir_watcher.fd >= 0) {
                 var fds = [3]c.struct_pollfd{
@@ -457,7 +611,7 @@ pub const Worker = struct {
                         if (recent.isLocation(cur_dir)) {
                             // Re-establish the watch after creation or replacement
                             // of the data directory, without a periodic rescan.
-                            if (watched_dir) |d| self.allocator.free(d);
+                            if (watched_dir) |dir| self.allocator.free(dir);
                             watched_dir = null;
                         }
                     }
@@ -468,387 +622,199 @@ pub const Worker = struct {
         }
     }
 
-    const ArchiveCache = struct {
-        path: ?[]u8 = null,
-        stat: c.struct_stat = undefined,
-        index: ?archive.Index = null,
-        fn clear(self: *ArchiveCache, mem: Allocator) void {
-            if (self.path) |p| mem.free(p);
-            if (self.index) |*index| index.deinit();
-            self.* = .{};
+    /// Work other threads queued: an AppImage to register, themes to
+    /// install, opened files for Recent.
+    fn runQueued(self: *Worker) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        const installs = self.theme_installs;
+        self.theme_installs = .empty;
+        const application = self.application_pending;
+        self.application_pending = null;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        if (application) |path| {
+            defer self.allocator.free(path);
+            if (!self.stop.load(.acquire)) self.processApplication(path);
         }
-    };
+        for (installs.items) |install| {
+            self.processTheme(install);
+            self.allocator.free(install);
+        }
+        var install_storage = installs;
+        install_storage.deinit(self.allocator);
+        self.runHistoryQueued();
+    }
 
-    fn scanArchive(self: *Worker, path: []const u8, archive_len: usize, hidden: bool, request: u64, cache: *ArchiveCache) *Snapshot {
-        const snap = std.heap.c_allocator.create(Snapshot) catch @panic("OOM");
-        snap.* = .{ .arena = std.heap.ArenaAllocator.init(std.heap.c_allocator), .request_id = request, .dir = "", .items = &.{} };
-        self.fillArchive(snap, path, archive_len, hidden, cache) catch |err| {
+    /// Execute accepted history commands in submission order, even during
+    /// shutdown. Only this worker consumes the queue.
+    fn runHistoryQueued(self: *Worker) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        const history_actions = self.history_actions;
+        self.history_actions = .empty;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+
+        for (history_actions.items) |action| {
+            const result = switch (action) {
+                .record => |path| recent.record(self.allocator, self.io, self.environ, path),
+                .forget => |path| recent.forgetPath(self.allocator, self.io, self.environ, path),
+                .clear => recent.clear(self.allocator, self.io, self.environ),
+            };
+            if (result) |_| {
+                self.refreshRecentAvailability();
+            } else |_| {}
+            if (action != .record) {
+                self.finishHistory(action, if (result) |_| false else |_| true);
+            }
+            switch (action) {
+                .record, .forget => |path| self.allocator.free(path),
+                .clear => {},
+            }
+        }
+        var history_storage = history_actions;
+        history_storage.deinit(self.allocator);
+    }
+
+    /// A changed theme: the collation follows its formats locale.
+    fn applyTheme(self: *Worker, update: @import("app_kit").settings.ThemeUpdate, animations: @import("ui").anim.Settings) void {
+        const requested = collation.Locale.requested(update.region.formats, self.environ);
+        if (!std.mem.eql(u8, requested, self.collate.name())) {
+            self.collate.deinit();
+            self.collate = collation.Locale.fromPreferences(update.region.formats, self.environ);
+            self.rescan_requested.store(true, .release);
+        }
+        _ = c.pthread_mutex_lock(&self.mutex);
+        self.animation_settings = animations;
+        if (self.theme) |old| old.deinit();
+        self.theme = update;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        self.scrollbar_width.store(@bitCast(update.value.scrollbar_width), .release);
+        notify(self.wake_main);
+    }
+
+    /// Scans the folder (or archive) and publishes the snapshot at once. A
+    /// folder in a repository goes to the Git thread after it
+    /// (`worker_git.zig`); the window keeps its Git result on a rescan of the
+    /// same folder and gets a provisional one on entering it.
+    fn publishScan(
+        self: *Worker,
+        cur_dir: []const u8,
+        cur_show_hidden: bool,
+        cur_req_id: u64,
+        cur_archive_len: usize,
+        cache: *ArchiveCache,
+        dir_watcher: *platform.watch.Watcher,
+        git_watches: *[4]platform.watch.Watch,
+        git_dir: *?[]u8,
+    ) void {
+        const snap = if (cur_archive_len > 0) self.scanArchive(cur_dir, cur_archive_len, cur_show_hidden, cur_req_id, cache) else self.scan(cur_dir, cur_show_hidden, cur_req_id);
+        self.prepareCollation(snap) catch {
             snap.items = &.{};
-            snap.err_msg = archive.message(err);
+            snap.err_msg = tr("Could not sort folder names");
         };
-        return snap;
+        const folder = cur_archive_len == 0 and !recent.isLocation(cur_dir);
+        const entering = git_dir.* == null or !std.mem.eql(u8, git_dir.*.?, cur_dir);
+        var scan_git = false;
+        if (!folder) {
+            // Archives and Recent have no Git; a fresh `none` clears the window's.
+            snap.git = GitResult.create(cur_req_id, cur_dir) catch null;
+        } else if (worker_git.initial(cur_dir, cur_req_id)) |first| {
+            scan_git = first.state == .loading;
+            if (!scan_git or entering) snap.git = first else first.destroy();
+        }
+        if (!scan_git) {
+            worker_git.cancel(self);
+            self.watchGit(dir_watcher, git_watches, &.{});
+        }
+        if (git_dir.*) |dir| self.allocator.free(dir);
+        git_dir.* = self.allocator.dupe(u8, cur_dir) catch null;
+        _ = c.pthread_mutex_lock(&self.mutex);
+        const old = self.pending_snapshot;
+        // A rescan that replaces a listing the window has not taken keeps
+        // that listing's Git result: it is the window's first for the folder.
+        if (old) |previous| if (snap.git == null and previous.git != null and std.mem.eql(u8, previous.dir, snap.dir)) {
+            snap.git = previous.git;
+            previous.git = null;
+        };
+        self.pending_snapshot = snap;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        notify(self.wake_main);
+        if (old) |previous| previous.destroy();
+        if (scan_git) worker_git.queue(self, cur_req_id, cur_dir, cur_show_hidden, snap.collation_name);
     }
 
-    fn fillArchive(self: *Worker, snap: *Snapshot, path: []const u8, archive_len: usize, hidden: bool, cache: *ArchiveCache) !void {
-        const mem = snap.arena.allocator();
-        snap.dir = try mem.dupe(u8, path);
-        const source = path[0..archive_len];
-        const zsource = try mem.dupeSentinel(u8, source, 0);
-        var stat: c.struct_stat = undefined;
-        if (c.stat(zsource, &stat) != 0) return error.OpenArchiveFailed;
-        if (cache.path == null or !std.mem.eql(u8, cache.path.?, source) or
-            cache.stat.st_ino != stat.st_ino or cache.stat.st_dev != stat.st_dev or cache.stat.st_size != stat.st_size or
-            !std.meta.eql(cache.stat.st_mtim, stat.st_mtim) or !std.meta.eql(cache.stat.st_ctim, stat.st_ctim))
-        {
-            cache.clear(self.allocator);
-            var index = try archive.Index.read(self.allocator, source, &self.stop);
-            errdefer index.deinit();
-            cache.path = try self.allocator.dupe(u8, source);
-            cache.index = index;
-            cache.stat = stat;
-        }
-        const member_dir = if (path.len > archive_len) path[archive_len + 1 ..] else "";
-        var exists = member_dir.len == 0;
-        var items: std.ArrayList(Item) = .empty;
-        for (cache.index.?.entries) |entry| {
-            if (entry.directory and std.mem.eql(u8, entry.path, member_dir)) exists = true;
-            if (!std.mem.eql(u8, std.fs.path.dirname(entry.path) orelse "", member_dir)) continue;
-            const name = std.fs.path.basename(entry.path);
-            if (!hidden and std.mem.startsWith(u8, name, ".")) continue;
-            try items.append(mem, .{
-                .name = try mem.dupe(u8, name),
-                .path = try std.fmt.allocPrint(mem, "{s}/{s}", .{ source, entry.path }),
-                .is_dir = entry.directory,
-                .is_symlink = entry.link,
-                .is_broken = entry.link,
-                .bytes = entry.bytes,
-                .mtime = entry.mtime,
-                .icon_name = mimeIcon(name, entry.directory, entry.link, entry.link),
-            });
-        }
-        if (!exists) return error.MemberNotFound;
-        snap.items = try items.toOwnedSlice(mem);
-    }
-
-    fn scan(self: *Worker, dir_path: []const u8, show_hidden: bool, req_id: u64) *Snapshot {
-        const snap = std.heap.c_allocator.create(Snapshot) catch @panic("OOM");
-        snap.* = .{
-            .arena = std.heap.ArenaAllocator.init(std.heap.c_allocator),
-            .request_id = req_id,
-            .dir = "",
-            .items = &.{},
-            .err_msg = null,
-        };
-        const mem = snap.arena.allocator();
-        snap.dir = mem.dupe(u8, dir_path) catch {
-            snap.err_msg = tr("Out of memory");
-            return snap;
-        };
-
-        if (recent.isLocation(dir_path)) {
-            const entries = recent.read(mem, self.io, self.environ) catch {
-                snap.err_msg = tr("Could not read recent files");
-                return snap;
-            };
-            var list: std.ArrayList(Item) = .empty;
-            var owners: std.AutoHashMapUnmanaged(c.uid_t, []const u8) = .empty;
-            var associations: @import("associations.zig").Resolver = .{ .allocator = mem };
-            var seen: std.StringHashMapUnmanaged(void) = .empty;
-            for (entries) |entry| {
-                const name = std.fs.path.basename(entry.path);
-                if (!show_hidden and std.mem.startsWith(u8, name, ".")) continue;
-                if (seen.contains(entry.path)) continue;
-                var item = statItem(mem, &owners, &associations, name, entry.path) orelse continue;
-                if (item.is_dir or item.is_broken or (item.mode & c.S_IFMT != c.S_IFREG and !item.is_symlink)) continue;
-                item.opened = entry.opened;
-                seen.put(mem, entry.path, {}) catch continue;
-                if (item.is_dir) item.icon_name = theme.folderName(mem, self.io, self.environ, item.path);
-                list.append(mem, item) catch continue;
+    /// Moves the Git watches to `paths`: a repository's metadata, or nothing.
+    /// New watches are added before old ones go; re-adding a path returns its
+    /// descriptor and creates no events.
+    fn watchGit(self: *Worker, dir_watcher: *platform.watch.Watcher, git_watches: *[4]platform.watch.Watch, paths: []const []const u8) void {
+        _ = self;
+        var next_watches: [4]platform.watch.Watch = @splat(platform.watch.none);
+        if (dir_watcher.fd >= 0) {
+            for (paths[0..@min(paths.len, next_watches.len)], 0..) |path, i| {
+                next_watches[i] = dir_watcher.add(path, .{ .created = true, .deleted = true, .moved_from = true, .moved_to = true, .written = true }) orelse platform.watch.none;
             }
-            snap.items = list.toOwnedSlice(mem) catch &.{};
-            return snap;
-        }
-
-        var dir = std.Io.Dir.cwd().openDir(self.io, dir_path, .{ .iterate = true }) catch |err| {
-            snap.err_msg = switch (err) {
-                error.FileNotFound => tr("Folder not found"),
-                error.AccessDenied => tr("Permission denied"),
-                error.NotDir => tr("Not a directory"),
-                else => tr("Could not open folder"),
-            };
-            return snap;
-        };
-        defer dir.close(self.io);
-
-        const hidden_entries = if (show_hidden)
-            ""
-        else
-            dir.readFileAlloc(self.io, ".hidden", mem, .limited(1 << 20)) catch "";
-
-        var it = dir.iterate();
-        var list: std.ArrayList(Item) = .empty;
-        var owners: std.AutoHashMapUnmanaged(c.uid_t, []const u8) = .empty;
-        var associations: @import("associations.zig").Resolver = .{ .allocator = mem };
-
-        while (it.next(self.io) catch null) |entry| {
-            if (!show_hidden and (std.mem.startsWith(u8, entry.name, ".") or isHiddenEntry(hidden_entries, entry.name))) continue;
-            const full_path = std.fmt.allocPrintSentinel(mem, "{s}/{s}", .{ dir_path, entry.name }, 0) catch continue;
-            var item = statItem(mem, &owners, &associations, entry.name, full_path) orelse continue;
-            if (item.is_dir) item.icon_name = theme.folderName(mem, self.io, self.environ, item.path);
-            list.append(mem, item) catch continue;
-        }
-
-        // Temporarily disable Git integration while file operations are being completed.
-        const git_enabled = false;
-        snap.repository = if (git_enabled) git.scan(mem, self.io, self.environ, dir_path) catch null else null;
-        if (snap.repository) |repo| {
-            for (list.items) |*item| {
-                item.git_status = repo.status(item.name);
-                item.git_lines = repo.lines(item.name);
-            }
-            snap.changed = changedItems(mem, repo, dir_path, show_hidden, &owners, &associations, &snap.changed_truncated);
-            // Missing tracked files are informational rows, never file-operation targets.
-            const prefix = if (repo.directory.len > repo.root.len) repo.directory[repo.root.len + 1 ..] else "";
-            for (repo.changes) |change| {
-                if (change.status != .deleted) continue;
-                var name = change.path;
-                if (prefix.len > 0) {
-                    if (!std.mem.startsWith(u8, name, prefix) or name.len <= prefix.len or name[prefix.len] != '/') continue;
-                    name = name[prefix.len + 1 ..];
-                }
-                if (std.mem.indexOfScalar(u8, name, '/') != null or (!show_hidden and std.mem.startsWith(u8, name, "."))) continue;
-                var exists = false;
-                for (list.items) |item| {
-                    if (std.mem.eql(u8, item.name, name)) {
-                        exists = true;
-                        break;
-                    }
-                }
-                if (exists) continue;
-                list.append(mem, .{ .name = name, .path = std.fmt.allocPrint(mem, "{s}/{s}", .{ dir_path, name }) catch continue, .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = mimeIcon(name, false, false, false), .git_status = .deleted, .git_lines = repo.lines(name), .missing = true }) catch {};
+            for (git_watches.*) |watch| {
+                if (watch >= 0 and std.mem.indexOfScalar(platform.watch.Watch, &next_watches, watch) == null) dir_watcher.remove(watch);
             }
         }
-
-        snap.items = list.toOwnedSlice(mem) catch &.{};
-        return snap;
+        git_watches.* = next_watches;
     }
 
-    fn isHiddenEntry(contents: []const u8, name: []const u8) bool {
-        var lines = std.mem.splitScalar(u8, contents, '\n');
-        while (lines.next()) |line| {
-            const entry = std.mem.trimEnd(u8, line, "\r");
-            if (entry.len > 0 and std.mem.eql(u8, entry, name)) return true;
-        }
-        return false;
+    /// Watches the Git thread asked for since the last pass.
+    fn takeGitWatches(self: *Worker, dir_watcher: *platform.watch.Watcher, git_watches: *[4]platform.watch.Watch) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        const request = self.git_watch_request;
+        self.git_watch_request = null;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        const paths = request orelse return;
+        defer freePaths(self.allocator, paths);
+        self.watchGit(dir_watcher, git_watches, paths);
     }
 
-    fn prepareCollation(self: *Worker, snap: *Snapshot) !void {
-        const mem = snap.arena.allocator();
-        snap.collation_name = try mem.dupe(u8, self.collate.name());
-        for ([_][]Item{ snap.items, snap.changed }) |items| for (items) |*item| {
-            item.name_key = try self.collate.key(mem, item.name);
-            if (item.label.len > 0) item.label_key = try self.collate.key(mem, item.label);
-        };
-        // Freeze expensive libc transformations once, also for archive and
-        // Recent listings. UI re-sorts compare these byte keys only.
-        std.mem.sort(Item, snap.items, {}, struct {
-            fn less(_: void, a: Item, b: Item) bool {
-                if (a.is_dir != b.is_dir) return a.is_dir;
-                return collation.order(a.name_key.?, b.name_key.?, a.name, b.name, a.path, b.path) == .lt;
-            }
-        }.less);
-    }
+    const worker_git = @import("worker_git.zig");
+    const worker_scan = @import("worker_scan.zig");
+    const ArchiveCache = worker_scan.ArchiveCache;
+    const scanArchive = worker_scan.scanArchive;
+    const scan = worker_scan.scan;
+    const prepareCollation = worker_scan.prepareCollation;
 };
 
-/// Describes one directory entry, or null when it vanished or cannot be read.
-fn statItem(
-    mem: Allocator,
-    owners: *std.AutoHashMapUnmanaged(c.uid_t, []const u8),
-    associations: *@import("associations.zig").Resolver,
-    name: []const u8,
-    full_path: [:0]const u8,
-) ?Item {
-    var lstat_buf: c.struct_stat = undefined;
-    if (c.lstat(full_path, &lstat_buf) != 0) return null;
-
-    const is_symlink = (lstat_buf.st_mode & c.S_IFMT) == c.S_IFLNK;
-    var is_dir = false;
-    var is_broken = false;
-    var size = @as(i64, @intCast(lstat_buf.st_size));
-
-    if (is_symlink) {
-        var target_stat: c.struct_stat = undefined;
-        if (c.stat(full_path, &target_stat) == 0) {
-            is_dir = (target_stat.st_mode & c.S_IFMT) == c.S_IFDIR;
-            size = @as(i64, @intCast(target_stat.st_size));
-        } else {
-            is_broken = true;
-        }
-    } else {
-        is_dir = (lstat_buf.st_mode & c.S_IFMT) == c.S_IFDIR;
+/// Preserve an unread failure until the UI consumes it.
+fn mergeHistoryNotice(
+    pending: *?Worker.HistoryNotice,
+    next: Worker.HistoryNotice,
+) void {
+    if (pending.* == null or next.failed or !pending.*.?.failed) {
+        pending.* = next;
     }
-
-    return .{
-        .name = mem.dupe(u8, name) catch return null,
-        .path = full_path,
-        .is_dir = is_dir,
-        .is_symlink = is_symlink,
-        .is_broken = is_broken,
-        .bytes = size,
-        .mtime = @as(i64, @intCast(lstat_buf.st_mtim.tv_sec)),
-        .mode = lstat_buf.st_mode,
-        .owner_uid = lstat_buf.st_uid,
-        .owner = owners.get(lstat_buf.st_uid) orelse blk: {
-            const owner = ownerName(mem, lstat_buf.st_uid) catch return null;
-            owners.put(mem, lstat_buf.st_uid, owner) catch {};
-            break :blk owner;
-        },
-        .icon_name = mimeIcon(name, is_dir, is_symlink, is_broken),
-        .icon_candidates = if (is_dir or is_broken) &.{} else associations.candidates(full_path) catch &.{},
-    };
 }
 
-pub const max_changed_rows = 10_000;
+test "history notice preserves unread failures" {
+    var pending: ?Worker.HistoryNotice = null;
 
-fn hasHiddenComponent(path: []const u8) bool {
-    var parts = std.mem.splitScalar(u8, path, '/');
-    while (parts.next()) |part| {
-        if (std.mem.startsWith(u8, part, ".")) return true;
-    }
-    return false;
+    mergeHistoryNotice(&pending, .{ .failed = false, .clear = false });
+    mergeHistoryNotice(&pending, .{ .failed = false, .clear = true });
+    try std.testing.expectEqual(
+        Worker.HistoryNotice{ .failed = false, .clear = true },
+        pending.?,
+    );
+
+    mergeHistoryNotice(&pending, .{ .failed = true, .clear = false });
+    try std.testing.expectEqual(
+        Worker.HistoryNotice{ .failed = true, .clear = false },
+        pending.?,
+    );
+
+    mergeHistoryNotice(&pending, .{ .failed = false, .clear = true });
+    try std.testing.expectEqual(
+        Worker.HistoryNotice{ .failed = true, .clear = false },
+        pending.?,
+    );
+
+    mergeHistoryNotice(&pending, .{ .failed = true, .clear = true });
+    try std.testing.expectEqual(
+        Worker.HistoryNotice{ .failed = true, .clear = true },
+        pending.?,
+    );
 }
 
-/// One row per changed file under the folder, however deep. `label` is the
-/// path from the folder, so identical names in different places stay apart.
-fn changedItems(
-    mem: Allocator,
-    repo: git.Repository,
-    dir_path: []const u8,
-    show_hidden: bool,
-    owners: *std.AutoHashMapUnmanaged(c.uid_t, []const u8),
-    associations: *@import("associations.zig").Resolver,
-    truncated: *bool,
-) []Item {
-    const prefix = if (repo.directory.len > repo.root.len) repo.directory[repo.root.len + 1 ..] else "";
-    var list: std.ArrayList(Item) = .empty;
-    // Git can report one path twice, such as a staged deletion of a file that
-    // was then recreated; the rows merge like the folder listing's statuses.
-    var seen: std.StringHashMapUnmanaged(usize) = .empty;
-    for (repo.changes) |change| {
-        var rel = change.path;
-        if (prefix.len > 0) {
-            if (!std.mem.startsWith(u8, rel, prefix) or rel.len <= prefix.len or rel[prefix.len] != '/') continue;
-            rel = rel[prefix.len + 1 ..];
-        }
-        if (rel.len == 0 or (!show_hidden and hasHiddenComponent(rel))) continue;
-        if (seen.get(rel)) |i| {
-            const row = &list.items[i];
-            const status: git.Status = if (change.status == .deleted and !row.missing) .modified else change.status;
-            if (row.git_status == .conflict or status == .conflict) {
-                row.git_status = .conflict;
-            } else if (row.git_status != status) row.git_status = .modified;
-            row.git_lines = git.LineCounts.merge(row.git_lines, change.lines);
-            continue;
-        }
-        if (list.items.len >= max_changed_rows) {
-            truncated.* = true;
-            break;
-        }
-        const full_path = std.fmt.allocPrintSentinel(mem, "{s}/{s}", .{ dir_path, rel }, 0) catch continue;
-        const base = std.fs.path.basename(rel);
-        var item = statItem(mem, owners, associations, base, full_path) orelse blk: {
-            // Only a deletion may be absent from the disk; anything else vanished mid-scan.
-            if (change.status != .deleted) continue;
-            break :blk Item{ .name = base, .path = full_path, .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = mimeIcon(base, false, false, false), .missing = true };
-        };
-        item.label = rel;
-        item.git_status = if (item.missing) .deleted else if (change.status == .deleted) .modified else change.status;
-        item.git_lines = change.lines;
-        seen.put(mem, rel, list.items.len) catch {};
-        list.append(mem, item) catch continue;
-    }
-    return list.toOwnedSlice(mem) catch &.{};
-}
-
-pub fn mimeIcon(name: []const u8, is_dir: bool, is_symlink: bool, is_broken: bool) []const u8 {
-    _ = is_symlink;
-    if (is_broken) return "dialog-warning";
-    if (is_dir) return "folder";
-
-    const ext = std.fs.path.extension(name);
-    if (std.ascii.eqlIgnoreCase(ext, ".png") or std.ascii.eqlIgnoreCase(ext, ".jpg") or
-        std.ascii.eqlIgnoreCase(ext, ".jpeg") or std.ascii.eqlIgnoreCase(ext, ".svg") or
-        std.ascii.eqlIgnoreCase(ext, ".webp") or std.ascii.eqlIgnoreCase(ext, ".gif"))
-    {
-        return "image-x-generic";
-    }
-    if (std.ascii.eqlIgnoreCase(ext, ".pdf")) return "application-pdf";
-    if (std.ascii.eqlIgnoreCase(ext, ".mp3") or std.ascii.eqlIgnoreCase(ext, ".flac") or
-        std.ascii.eqlIgnoreCase(ext, ".wav") or std.ascii.eqlIgnoreCase(ext, ".ogg"))
-    {
-        return "audio-x-generic";
-    }
-    if (std.ascii.eqlIgnoreCase(ext, ".mp4") or std.ascii.eqlIgnoreCase(ext, ".mkv") or
-        std.ascii.eqlIgnoreCase(ext, ".webm") or std.ascii.eqlIgnoreCase(ext, ".avi"))
-    {
-        return "video-x-generic";
-    }
-    if (std.ascii.eqlIgnoreCase(ext, ".zip") or std.ascii.eqlIgnoreCase(ext, ".tar") or
-        std.ascii.eqlIgnoreCase(ext, ".gz") or std.ascii.eqlIgnoreCase(ext, ".xz") or
-        std.ascii.eqlIgnoreCase(ext, ".7z"))
-    {
-        return "package-x-generic";
-    }
-    if (std.ascii.eqlIgnoreCase(ext, ".sh") or std.ascii.eqlIgnoreCase(ext, ".bash") or
-        std.ascii.eqlIgnoreCase(ext, ".py") or std.ascii.eqlIgnoreCase(ext, ".zig") or
-        std.ascii.eqlIgnoreCase(ext, ".c") or std.ascii.eqlIgnoreCase(ext, ".h") or
-        std.ascii.eqlIgnoreCase(ext, ".cpp"))
-    {
-        return "text-x-script";
-    }
-    if (std.ascii.eqlIgnoreCase(ext, ".desktop")) return "application-x-executable";
-    return "text-x-generic";
-}
-
-// Resolve once per UID per snapshot, off the UI thread. Use the reentrant
-// lookup because other workers may also be consulting the account database.
-fn ownerName(mem: Allocator, uid: c.uid_t) ![]const u8 {
-    var size: usize = 1024;
-    while (size <= 1024 * 1024) : (size *= 2) {
-        const buffer = try mem.alloc(u8, size);
-        defer mem.free(buffer);
-        var entry: c.struct_passwd = undefined;
-        var result: ?*c.struct_passwd = null;
-        const err = c.getpwuid_r(uid, &entry, buffer.ptr, buffer.len, &result);
-        if (err == c.ERANGE) continue;
-        if (err == 0 and result != null) return mem.dupe(u8, std.mem.span(entry.pw_name));
-        break;
-    }
-    return std.fmt.allocPrint(mem, "{d}", .{uid});
-}
-
-test "Files .hidden entries match exact names" {
-    const contents = "secret.txt\nprivate folder\nnotes.txt\n";
-
-    try std.testing.expect(Worker.isHiddenEntry(contents, "secret.txt"));
-    try std.testing.expect(Worker.isHiddenEntry(contents, "private folder"));
-    try std.testing.expect(Worker.isHiddenEntry(contents, "notes.txt"));
-
-    try std.testing.expect(!Worker.isHiddenEntry(contents, "secret"));
-    try std.testing.expect(!Worker.isHiddenEntry(contents, "secret.txt.bak"));
-    try std.testing.expect(!Worker.isHiddenEntry(contents, "other.txt"));
-}
-
-test "Files .hidden entries support CRLF and ignore empty lines" {
-    const contents = "\r\nsecret.txt\r\n\r\nnotes.txt\r\n";
-
-    try std.testing.expect(Worker.isHiddenEntry(contents, "secret.txt"));
-    try std.testing.expect(Worker.isHiddenEntry(contents, "notes.txt"));
-    try std.testing.expect(!Worker.isHiddenEntry(contents, ""));
-    try std.testing.expect(!Worker.isHiddenEntry(contents, "other.txt"));
-}
-
-test "Files empty or missing .hidden content hides nothing" {
-    try std.testing.expect(!Worker.isHiddenEntry("", "file.txt"));
-    try std.testing.expect(!Worker.isHiddenEntry("\n\r\n", "file.txt"));
-}
+pub const max_changed_rows = @import("worker_scan.zig").max_changed_rows;
+pub const mimeIcon = @import("worker_scan.zig").mimeIcon;

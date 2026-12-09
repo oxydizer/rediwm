@@ -8,6 +8,7 @@
 #include <string.h>
 #include <wlr/backend/drm.h>
 #include <wlr/render/gles2.h>
+#include "scene_pass.h"
 #include <wlr/util/log.h>
 #include <wlr/types/wlr_alpha_modifier_v1.h>
 #include <wlr/types/wlr_color_management_v1.h>
@@ -35,10 +36,11 @@ struct rediwm_protocols {
   struct wlr_drm_lease_v1_manager *lease;
   struct wlr_ext_workspace_group_handle_v1 *group;
   struct wlr_ext_workspace_manager_v1 *workspaces;
-  struct wlr_ext_workspace_handle_v1 *canvas, *workspace[32];
+  struct wlr_ext_workspace_handle_v1 *stacking, *workspace[32];
   struct wl_listener workspace_commit;
   void (*activate_workspace)(void *, unsigned);
   bool workspace_mode;
+  bool classic_mode;
   struct wl_listener tag, description, lease_request, layout_add;
   struct wl_listener system_bell;
   struct wl_listener new_dialog;
@@ -182,15 +184,32 @@ static void workspace_commit(struct wl_listener *listener, void *data) {
     }
   }
 }
-void rediwm_workspace_mode(struct rediwm_protocols *p, bool enabled, void (*activate)(void *, unsigned)) {
+static bool create_stacking_workspace(struct rediwm_protocols *p) {
+  p->stacking = wlr_ext_workspace_handle_v1_create(p->workspaces,
+      p->classic_mode ? "rediwm-classic" : "rediwm-canvas", 0);
+  if (!p->stacking) return false;
+  wlr_ext_workspace_handle_v1_set_group(p->stacking, p->group);
+  wlr_ext_workspace_handle_v1_set_name(p->stacking, p->classic_mode ? "Classic" : "Canvas");
+  wlr_ext_workspace_handle_v1_set_active(p->stacking, true);
+  return true;
+}
+void rediwm_workspace_mode(struct rediwm_protocols *p, bool enabled, bool classic, void (*activate)(void *, unsigned)) {
   if (!p) return;
   p->activate_workspace = activate;
-  if (p->workspace_mode == enabled) return;
+  if (p->workspace_mode == enabled) {
+    if (!enabled && p->classic_mode != classic) {
+      p->classic_mode = classic;
+      if (p->stacking) wlr_ext_workspace_handle_v1_destroy(p->stacking);
+      create_stacking_workspace(p);
+    }
+    return;
+  }
   p->workspace_mode = enabled;
+  p->classic_mode = classic;
   struct workspace_output *o;
   if (enabled) {
-    if (p->canvas) wlr_ext_workspace_handle_v1_destroy(p->canvas);
-    p->canvas = NULL;
+    if (p->stacking) wlr_ext_workspace_handle_v1_destroy(p->stacking);
+    p->stacking = NULL;
     if (p->group) wlr_ext_workspace_group_handle_v1_destroy(p->group);
     p->group = NULL;
   } else {
@@ -204,12 +223,7 @@ void rediwm_workspace_mode(struct rediwm_protocols *p, bool enabled, void (*acti
       o->group = NULL;
       if (p->group) wlr_ext_workspace_group_handle_v1_output_enter(p->group, o->output);
     }
-    p->canvas = wlr_ext_workspace_handle_v1_create(p->workspaces, "rediwm-canvas", 0);
-    if (p->canvas) {
-      wlr_ext_workspace_handle_v1_set_group(p->canvas, p->group);
-      wlr_ext_workspace_handle_v1_set_name(p->canvas, "Canvas");
-      wlr_ext_workspace_handle_v1_set_active(p->canvas, true);
-    }
+    create_stacking_workspace(p);
   }
 }
 void rediwm_workspace_update(struct rediwm_protocols *p, unsigned id, const char *name, struct wlr_output *output, bool active) {
@@ -329,18 +343,28 @@ struct rediwm_protocols *rediwm_protocols_create(struct wl_display *display,
   p->description.notify = on_description; wl_signal_add(&tags->events.set_description, &p->description);
   const enum wp_color_representation_surface_v1_alpha_mode alpha =
       WP_COLOR_REPRESENTATION_SURFACE_V1_ALPHA_MODE_PREMULTIPLIED_ELECTRICAL;
-  const struct wlr_color_representation_v1_coeffs_and_range pairs[] = {
-      { WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_IDENTITY, WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL },
-#define YUV_RANGES(c) { WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_##c, WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL }, \
-                      { WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_##c, WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_LIMITED }
-      YUV_RANGES(BT601), YUV_RANGES(BT709), YUV_RANGES(BT2020),
-#undef YUV_RANGES
+  const struct { uint32_t encoding, coefficient; } video[] = {
+      { WLR_COLOR_ENCODING_BT601, WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT601 },
+      { WLR_COLOR_ENCODING_BT709, WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT709 },
+      { WLR_COLOR_ENCODING_BT2020, WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT2020 },
   };
+  struct wlr_color_representation_v1_coeffs_and_range pairs[1 + 2 * sizeof(video) / sizeof(video[0])] = {
+      { WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_IDENTITY, WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL },
+  };
+  uint32_t encodings = rediwm_renderer_is_vulkan(renderer) ? renderer->color_encodings :
+      wlr_gles2_renderer_check_ext(renderer, "GL_OES_EGL_image_external") ? UINT32_MAX : 0;
+  size_t pair_count = 1;
+  for (size_t i = 0; i < sizeof(video) / sizeof(video[0]); i++) {
+      if (!(encodings & video[i].encoding)) continue;
+      pairs[pair_count++] = (struct wlr_color_representation_v1_coeffs_and_range){
+          video[i].coefficient, WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL };
+      pairs[pair_count++] = (struct wlr_color_representation_v1_coeffs_and_range){
+          video[i].coefficient, WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_LIMITED };
+  }
   const struct wlr_color_representation_v1_options representation = {
       .supported_alpha_modes = &alpha, .supported_alpha_modes_len = 1,
       .supported_coeffs_and_ranges = pairs,
-      .supported_coeffs_and_ranges_len = wlr_gles2_renderer_check_ext(renderer, "GL_OES_EGL_image_external")
-          ? sizeof(pairs) / sizeof(pairs[0]) : 1,
+      .supported_coeffs_and_ranges_len = pair_count,
   };
   if (!wlr_color_representation_manager_v1_create(display, 1, &representation)) goto fail;
   const enum wp_color_manager_v1_transfer_function functions[] = {
@@ -371,12 +395,7 @@ struct rediwm_protocols *rediwm_protocols_create(struct wl_display *display,
   p->workspace_commit.notify = workspace_commit;
   wl_signal_add(&workspaces->events.commit, &p->workspace_commit);
   p->group = wlr_ext_workspace_group_handle_v1_create(workspaces, 0);
-  struct wlr_ext_workspace_handle_v1 *canvas = wlr_ext_workspace_handle_v1_create(workspaces, "rediwm-canvas", 0);
-  if (!p->group || !canvas) goto fail;
-  p->canvas = canvas;
-  wlr_ext_workspace_handle_v1_set_group(canvas, p->group);
-  wlr_ext_workspace_handle_v1_set_name(canvas, "Canvas");
-  wlr_ext_workspace_handle_v1_set_active(canvas, true);
+  if (!p->group || !create_stacking_workspace(p)) goto fail;
   p->layout_add.notify = output_added; wl_signal_add(&layout->events.add, &p->layout_add);
   struct wlr_output_layout_output *lo;
   wl_list_for_each(lo, &layout->outputs, link) output_added(&p->layout_add, lo);

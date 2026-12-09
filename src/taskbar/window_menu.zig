@@ -35,12 +35,23 @@ pub const Menu = struct {
     picker_root: ui.layout.Widget = .{ .kind = .container },
     tray_menu: TrayMenu = .none,
     anchor_x: i32 = 0,
+    /// The rows, fixed when the menu opens.
+    rows: [max_rows]Action = undefined,
+    row_count: usize = 0,
 
     const TrayMenu = union(enum) { none, sources: usize, desktop_mode };
     const padding = 6;
     const row_height = 32;
     const separator = 7;
+    const max_rows = 8;
     const Action = union(enum) {
+        /// This window only, as Super+V.
+        float_window,
+        tile_window,
+        /// A choice saved for the window's app (`auto_tiling.applyAppChoice`).
+        always_float_app,
+        always_tile_app,
+        forget_app,
         close,
         force_close,
         remove,
@@ -50,11 +61,17 @@ pub const Menu = struct {
 
         fn label(action: Action) []const u8 {
             return switch (action) {
+                .float_window => i18n.tr("Float"),
+                .tile_window => i18n.tr("Tile"),
+                .always_float_app => i18n.tr("Always float this app"),
+                .always_tile_app => i18n.tr("Always tile this app"),
+                .forget_app => i18n.tr("Forget choice for this app"),
                 .close => i18n.tr("Close"),
                 .force_close => i18n.tr("Force Close"),
                 .remove => i18n.tr("Remove from dock"),
                 .unpin => i18n.tr("Unpin from dock"),
                 .desktop_mode => |mode| switch (mode) {
+                    .classic => i18n.tr("Classic"),
                     .canvas => i18n.tr("Canvas"),
                     .tiling => i18n.tr("Tiling"),
                     .scrolling => i18n.tr("Scrolling"),
@@ -69,28 +86,84 @@ pub const Menu = struct {
     };
 
     fn actions(self: *const Menu) []const Action {
+        return self.rows[0..self.row_count];
+    }
+
+    fn add(self: *Menu, action: Action) void {
+        if (self.row_count == max_rows) return;
+        self.rows[self.row_count] = action;
+        self.row_count += 1;
+    }
+
+    fn fillRows(self: *Menu) void {
+        self.row_count = 0;
         if (self.tray_menu == .desktop_mode) {
-            if (self.output.?.isProxy()) return &.{
-                .{ .desktop_mode = .canvas },    .{ .workspace_layout = .floating },
-                .{ .workspace_layout = .split }, .{ .workspace_layout = .scrolling },
-            };
-            return &.{ .{ .desktop_mode = .canvas }, .{ .desktop_mode = .tiling }, .{ .desktop_mode = .scrolling } };
+            if (self.output.?.isProxy()) {
+                self.add(.{ .desktop_mode = .canvas });
+                for ([_]WorkspaceLayout{ .floating, .split, .scrolling }) |layout| self.add(.{ .workspace_layout = layout });
+                return;
+            }
+            for ([_]DesktopMode{ .classic, .canvas, .tiling, .scrolling }) |mode| self.add(.{ .desktop_mode = mode });
+            return;
         }
-        if (self.pinned) return if (self.target == null) &.{.unpin} else &.{ .close, .force_close, .unpin };
-        // Only a shortcut can be removed; a running app always stays.
-        if (self.shortcut != null and self.dock != null) return if (self.target == null) &.{.remove} else &.{ .close, .force_close, .remove };
-        return &.{ .close, .force_close };
+        if (self.target) |top| self.addFloatingRows(top);
+        if (self.target != null) {
+            self.add(.close);
+            self.add(.force_close);
+        }
+        if (self.pinned) {
+            self.add(.unpin);
+        } else if (self.shortcut != null and self.dock != null) {
+            // Only a shortcut can be removed; a running app always stays.
+            self.add(.remove);
+        }
+    }
+
+    /// Floating rows, where the window's workspace tiles. Dialogs and
+    /// fixed-size windows cannot tile, so they get no Float/Tile row.
+    fn addFloatingRows(self: *Menu, top: *Toplevel) void {
+        const tiling = @import("../auto_tiling.zig");
+        const spaces = &top.server.world.workspaces;
+        if (!spaces.active or top.workspace_id == 0 or !spaces.tiles(top.workspace_id)) return;
+        if (tiling.canToggleFloating(top)) self.add(if (tiling.floatsNow(top)) .tile_window else .float_window);
+        if (top.appId().len == 0 or top.server.greeter_mode) return;
+        const saved = tiling.savedChoice(top);
+        self.add(if (saved orelse false) .always_tile_app else .always_float_app);
+        if (saved != null) self.add(.forget_app);
+    }
+
+    fn hasFloatingRows(self: *const Menu) bool {
+        for (self.actions()) |action| switch (action) {
+            .float_window, .tile_window, .always_float_app, .always_tile_app, .forget_app => return true,
+            else => {},
+        };
+        return false;
     }
 
     pub fn open(self: *Menu, bar: *Taskbar, target: *Toplevel, x: i32) void {
         const output = Output.fromWlr(bar.wlr_output) orelse return;
-        self.openOn(output, bar, null, target, null, null, x, 0, &.{}, .none);
+        const anchor = @import("preview.zig").chipBox(bar, target);
+        const y = if (anchor) |box| box.y + @divTrunc(box.height, 2) else bar.box.y;
+        self.openOn(output, bar, null, target, null, null, x, y, &.{}, .none);
+    }
+
+    /// The window menu of a titlebar, under `anchor` (its app icon, in
+    /// layout coordinates); above it when there is no room below.
+    pub fn openWindow(self: *Menu, output: *Output, target: *Toplevel, anchor: wlr.Box) void {
+        self.openOn(output, null, null, target, null, null, anchor.x, 0, &.{}, .none);
+        if (self.node == null) return;
+        const bounds = output.dockAreaBox();
+        var y = anchor.y + anchor.height + 4;
+        if (y + self.box.height > bounds.y + bounds.height) y = anchor.y - self.box.height - 4;
+        self.box.x = std.math.clamp(anchor.x, bounds.x, @max(bounds.x, bounds.x + bounds.width - self.box.width));
+        self.box.y = std.math.clamp(y, bounds.y, @max(bounds.y, bounds.y + bounds.height - self.box.height));
+        self.paint();
     }
 
     pub fn openDesktopMode(self: *Menu, bar: *Taskbar) void {
         const output = Output.fromWlr(bar.wlr_output) orelse return;
         const box = bar.itemBox(.desktop_mode) orelse return;
-        self.openOn(output, bar, null, null, null, null, box.x + @divTrunc(box.width, 2), 0, &.{}, .desktop_mode);
+        self.openOn(output, bar, null, null, null, null, box.x + @divTrunc(box.width, 2), box.y + @divTrunc(box.height, 2), &.{}, .desktop_mode);
     }
 
     pub fn desktopModeChanged(self: *Menu) void {
@@ -105,7 +178,8 @@ pub const Menu = struct {
             self.close();
             return;
         }
-        self.openOn(output, bar, null, null, null, null, x + @divTrunc(Taskbar.trayHit(), 2), 0, &.{}, .{ .sources = sources.sources().len });
+        const anchor = bar.itemBox(.input_source) orelse return;
+        self.openOn(output, bar, null, null, null, null, x + @divTrunc(Taskbar.trayHit(), 2), anchor.y + @divTrunc(anchor.height, 2), &.{}, .{ .sources = sources.sources().len });
         self.anchor_x = x;
     }
 
@@ -113,7 +187,7 @@ pub const Menu = struct {
     pub fn sourcesChanged(self: *Menu) void {
         if (self.tray_menu != .sources or self.node == null) return;
         const bar = self.bar orelse return;
-        const count = if (bar.server.input_sources) |s| s.sources().len else 0;
+        const count = if (bar.server.input_sources) |sources| sources.sources().len else 0;
         if (count != self.tray_menu.sources) {
             // A new height; open again in place, keeping the keyboard selection.
             const selected = self.selected;
@@ -145,11 +219,11 @@ pub const Menu = struct {
         if (input.open_start_menu) |other| if (Output.fromWlr(other.wlr_output)) |out| out.closeStartMenu();
         if (input.open_power_menu) |other| if (Output.fromWlr(other.wlr_output)) |out| out.closePowerMenu();
         if (input.open_wifi) |other| other.output.closeWifi();
+        if (input.open_transfers) |other| other.output.closeTransfers();
         if (input.open_battery) |other| other.output.closeBattery();
         if (input.open_calendar) |other| other.output.closeCalendar();
         if (server.tray) |tray| tray.closeMenu();
-        const bounds = output.dockAreaBox();
-        const width = @min(if (ids.len > 0) @as(i32, 360) else if (tray_menu == .sources) @as(i32, 280) else 216, bounds.width);
+        const bounds = if (bar != null and dock == null) output.taskbarPopupBounds() else output.dockAreaBox();
         self.node = server.overlay_tree.createSceneBuffer(null) catch return;
         if (ids.len > 0) self.window_ids = gpa.dupe(u64, ids) catch {
             self.close();
@@ -165,9 +239,12 @@ pub const Menu = struct {
             @memcpy(self.pin_bytes[0..self.pin_len], id[0..self.pin_len]);
             self.pinned = true;
         }
-        const available_height = if (dock) |d| switch (d.position) {
-            .top => bounds.y + bounds.height - d.box.y - d.box.height - 4,
-            .bottom => d.box.y - bounds.y - 4,
+        self.fillRows();
+        const natural_width: i32 = if (ids.len > 0) 360 else if (tray_menu == .sources) 280 else if (self.hasFloatingRows()) 248 else 216;
+        const width = @min(natural_width, bounds.width);
+        const available_height = if (dock) |owner| switch (owner.position) {
+            .top => bounds.y + bounds.height - owner.box.y - owner.box.height - 4,
+            .bottom => owner.box.y - bounds.y - 4,
             .left, .right => bounds.height,
         } else bounds.height;
         const capacity: usize = @intCast(@max(1, @divTrunc(available_height - 2 * padding + self.rowGap(), self.rowHeight() + self.rowGap())));
@@ -176,15 +253,15 @@ pub const Menu = struct {
         const height = padding * 2 + self.rowHeight() * count + self.rowGap() * (count - 1);
         var menu_x = if (ids.len > 0 or tray_menu != .none) x - @divTrunc(width, 2) else x;
         var y = output.taskbarPopupY(height, 4);
-        if (dock) |d| switch (d.position) {
-            .top => y = d.box.y + d.box.height + 4,
-            .bottom => y = d.box.y - height - 4,
+        if (dock) |owner| switch (owner.position) {
+            .top => y = owner.box.y + owner.box.height + 4,
+            .bottom => y = owner.box.y - height - 4,
             .left => {
-                menu_x = d.box.x + d.box.width + 4;
+                menu_x = owner.box.x + owner.box.width + 4;
                 y = pointer_y;
             },
             .right => {
-                menu_x = d.box.x - width - 4;
+                menu_x = owner.box.x - width - 4;
                 y = pointer_y;
             },
         };
@@ -194,8 +271,9 @@ pub const Menu = struct {
             .width = width,
             .height = height,
         };
-        if (bar) |b| b.pointerLeave();
-        if (dock) |d| d.leave();
+        if (bar != null and dock == null) self.box = output.sideTaskbarPopup(pointer_y, width, height, 4) orelse self.box;
+        if (bar) |taskbar| taskbar.pointerLeave();
+        if (dock) |owner| owner.leave();
         input.hovered_taskbar = null;
         input.seat.pointerClearFocus();
         input.setDefaultCursor();
@@ -210,10 +288,10 @@ pub const Menu = struct {
         gpa.free(self.window_ids);
         self.picker_arena.deinit();
         self.* = .{};
-        if (was_sources) if (bar) |b| {
-            b.tray_dirty[@backingInt(Taskbar.TrayKind.input_source)] = true;
-            b.markDirty(Taskbar.paint_tray);
-            b.wlr_output.scheduleFrame();
+        if (was_sources) if (bar) |taskbar| {
+            taskbar.tray_dirty[@backingInt(Taskbar.TrayKind.input_source)] = true;
+            taskbar.markDirty(Taskbar.paint_tray);
+            taskbar.wlr_output.scheduleFrame();
         };
     }
 
@@ -273,7 +351,7 @@ pub const Menu = struct {
         const top = self.findWindow(self.window_ids[index]);
         // Shell windows can destroy themselves synchronously when closed.
         self.close();
-        if (top) |t| t.sendClose();
+        if (top) |window| window.sendClose();
     }
 
     pub fn press(self: *Menu, x: f64, y: f64, button: u32) void {
@@ -320,8 +398,8 @@ pub const Menu = struct {
 
     fn findWindow(self: *const Menu, id: u64) ?*Toplevel {
         const output = self.output orelse return null;
-        var it = output.server.world.toplevels.iterator(.forward);
-        while (it.next()) |top| if (top.id == id and top.in_world and !top.backend_gone and !top.closing) return top;
+        var iterator = output.server.world.toplevels.iterator(.forward);
+        while (iterator.next()) |top| if (top.id == id and top.in_world and !top.backend_gone and !top.closing) return top;
         return null;
     }
 
@@ -341,9 +419,9 @@ pub const Menu = struct {
             const output = self.output.?;
             // Closing the menu precedes focus callbacks and any dock rebuild.
             self.close();
-            if (top) |t| {
-                if (t.minimized) t.restore() else output.server.world.focus(t);
-                output.server.world.navigateTo(t, output);
+            if (top) |window| {
+                if (window.minimized) window.restore() else output.server.world.focus(window);
+                output.server.world.navigateTo(window, output);
             }
             return;
         }
@@ -358,10 +436,14 @@ pub const Menu = struct {
         // Shell windows can destroy themselves synchronously when closed.
         self.close();
         switch (action) {
-            .close => if (target) |t| t.sendClose(),
-            .force_close => if (target) |t| t.forceClose(),
-            .remove => if (dock) |d| if (shortcut) |s| d.removeShortcut(s),
-            .unpin => if (dock) |d| d.unpinApp(pin),
+            .float_window, .tile_window => if (target) |window| @import("../auto_tiling.zig").execute(server, window, .toggle_floating),
+            .always_float_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .always_float),
+            .always_tile_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .always_tile),
+            .forget_app => if (target) |window| @import("../auto_tiling.zig").applyAppChoice(server, window, .forget),
+            .close => if (target) |window| window.sendClose(),
+            .force_close => if (target) |window| window.forceClose(),
+            .remove => if (dock) |owner| if (shortcut) |entry| owner.removeShortcut(entry),
+            .unpin => if (dock) |owner| owner.unpinApp(pin),
             .desktop_mode => |mode| @import("../config_runtime/workspace_controls.zig").chooseMode(server, mode),
             .workspace_layout => |value| @import("../config_runtime/workspace_controls.zig").chooseMonitorLayout(output, value),
         }
@@ -375,10 +457,10 @@ pub const Menu = struct {
         defer buf.base.drop();
         var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
         const picker = self.window_ids.len > 0 or self.tray_menu == .desktop_mode;
-        const t = if (picker) ui.theme.shellPalette() else ui.theme.global;
-        renderer.palette = t;
+        const palette = if (picker) ui.theme.shellPalette() else ui.theme.global;
+        renderer.palette = palette;
         const width: f32 = @floatFromInt(self.box.width);
-        renderer.fillRect(0, 0, width, @floatFromInt(self.box.height), .{ .color = if (picker) t.start_menu_bg else t.window_bg, .radius = 12, .border_width = 1, .border_color = t.border });
+        renderer.fillRect(0, 0, width, @floatFromInt(self.box.height), .{ .color = if (picker) palette.start_menu_bg else palette.window_bg, .radius = 12, .border_width = 1, .border_color = palette.border });
         if (self.tray_menu == .sources) self.paintSources(&renderer) else if (self.window_ids.len > 0) self.paintWindows(&renderer) else for (self.actions(), 0..) |action, i| {
             const y: f32 = @floatFromInt(self.rowY(i));
             const workspaces = &output.server.world.workspaces;
@@ -387,7 +469,7 @@ pub const Menu = struct {
                 .workspace_layout => |value| workspaces.active and output.workspace_id != 0 and workspaces.layoutOf(output.workspace_id) == value,
                 else => false,
             };
-            if (i > 0 and self.tray_menu == .none) renderer.fillRect(12, y - 4, @max(0, width - 24), 1, .{ .color = t.border_soft });
+            if (i > 0 and self.tray_menu == .none) renderer.fillRect(12, y - 4, @max(0, width - 24), 1, .{ .color = palette.border_soft });
             const row: ui.layout.Widget = .{
                 .kind = .{ .row = .{ .state = if (self.selected == i) .hover else .idle, .selected = checked } },
                 .computed_x = padding,
@@ -397,8 +479,8 @@ pub const Menu = struct {
             };
             ui.paint.paint(&row, &renderer);
             const label_insets: f32 = if (self.tray_menu == .desktop_mode) 58 else 36;
-            renderer.drawText(18, y, @max(0, width - label_insets), row_height, .{ .content = action.label(), .font_size = t.font_size, .color = if (action == .force_close) t.danger else t.window_fg });
-            if (checked) renderer.drawIcon(width - 34, y + 8, 16, 16, .{ .id = .checkmark, .color = t.accent });
+            renderer.drawText(18, y, @max(0, width - label_insets), row_height, .{ .content = action.label(), .font_size = palette.font_size, .color = if (action == .force_close) palette.danger else palette.window_fg });
+            if (checked) renderer.drawIcon(width - 34, y + 8, 16, 16, .{ .id = .checkmark, .color = palette.accent });
         }
         node.setBuffer(&buf.base);
         node.setDestSize(self.box.width, self.box.height);
@@ -419,7 +501,7 @@ pub const Menu = struct {
         const list = manager.sources();
         const count = @min(list.len, self.tray_menu.sources);
         const active = manager.activeIndex();
-        const t = ui.theme.global;
+        const tokens = ui.theme.global;
         const width: f32 = @floatFromInt(self.box.width);
         const rows = a.alloc(ui.layout.Widget, count + 1) catch return;
         for (rows, 0..) |*row, index| {
@@ -433,20 +515,20 @@ pub const Menu = struct {
                 .computed_width = @max(0, width - 2 * padding),
                 .computed_height = row_height,
             };
-            if (index == count and count > 0) renderer.fillRect(12, y - 1, @max(0, width - 24), 1, .{ .color = t.border_soft });
+            if (index == count and count > 0) renderer.fillRect(12, y - 1, @max(0, width - 24), 1, .{ .color = tokens.border_soft });
             ui.paint.paint(row, renderer);
             if (!is_source) {
-                renderer.drawIcon(18, y + 8, 16, 16, .{ .id = .settings, .color = t.window_fg });
-                renderer.drawText(44, y, @max(0, width - 60), row_height, .{ .content = i18n.tr("Input settings…"), .font_size = t.font_size, .color = t.window_fg });
+                renderer.drawIcon(18, y + 8, 16, 16, .{ .id = .settings, .color = tokens.window_fg });
+                renderer.drawText(44, y, @max(0, width - 60), row_height, .{ .content = i18n.tr("Input settings…"), .font_size = tokens.font_size, .color = tokens.window_fg });
                 continue;
             }
             const source = list[index];
-            renderer.fillRect(16, y + 6, 36, row_height - 12, .{ .color = t.surface_hover, .radius = 5 });
-            const label_w: f32 = @floatFromInt(ui.text.measureWidth(source.label, .manrope_heavy, t.font_size - 1, output.wlr_output.scale) catch 0);
-            renderer.drawText(16 + @max(0, (36 - label_w) / 2), y, 36, row_height, .{ .content = source.label, .font_size = t.font_size - 1, .weight = 700, .color = t.window_fg });
+            renderer.fillRect(16, y + 6, 36, row_height - 12, .{ .color = tokens.surface_hover, .radius = 5 });
+            const label_w: f32 = @floatFromInt(ui.text.measureWidth(source.label, .manrope_heavy, tokens.font_size - 1, output.wlr_output.scale) catch 0);
+            renderer.drawText(16 + @max(0, (36 - label_w) / 2), y, 36, row_height, .{ .content = source.label, .font_size = tokens.font_size - 1, .weight = 700, .color = tokens.window_fg });
             const dim = source.kind == .fcitx and !manager.fcitxRunning();
-            renderer.drawText(62, y, @max(0, width - 100), row_height, .{ .content = source.name, .font_size = t.font_size, .color = if (dim) t.dim else t.window_fg });
-            if (active == index) renderer.drawIcon(width - 34, y + 8, 16, 16, .{ .id = .checkmark, .color = t.accent });
+            renderer.drawText(62, y, @max(0, width - 100), row_height, .{ .content = source.name, .font_size = tokens.font_size, .color = if (dim) tokens.dim else tokens.window_fg });
+            if (active == index) renderer.drawIcon(width - 34, y + 8, 16, 16, .{ .id = .checkmark, .color = tokens.accent });
         }
         self.picker_root = .{ .kind = .container, .computed_width = width, .computed_height = @floatFromInt(self.box.height), .children = rows };
     }
@@ -457,7 +539,7 @@ pub const Menu = struct {
         const a = self.picker_arena.allocator();
         const rows = a.alloc(ui.layout.Widget, self.visible_rows) catch return;
         const output = self.output.?;
-        const t = ui.theme.shellPalette();
+        const palette = ui.theme.shellPalette();
         const width: f32 = @floatFromInt(self.box.width);
         const focused = @import("../ipc/handlers.zig").findFocusedToplevel(output.server);
         for (rows, self.first_row..) |*row, index| {
@@ -469,7 +551,7 @@ pub const Menu = struct {
             const children = a.alloc(ui.layout.Widget, 2) catch return;
             const close_x = @max(padding, width - padding - 32);
             children[0] = .{
-                .kind = .{ .text = .{ .content = a.dupe(u8, top.title()) catch return, .font_size = t.font_size, .weight = 600, .color = t.window_fg } },
+                .kind = .{ .text = .{ .content = a.dupe(u8, top.title()) catch return, .font_size = palette.font_size, .weight = 600, .color = palette.window_fg } },
                 .computed_x = 50,
                 .computed_y = y,
                 .computed_width = @max(0, close_x - 58),
@@ -511,10 +593,10 @@ pub const Menu = struct {
                 .terminal => .terminal,
                 .settings => .settings,
                 else => .document,
-            } else .document, .color = t.window_fg });
+            } else .document, .color = palette.window_fg });
         }
         self.picker_root = .{ .kind = .container, .computed_width = width, .computed_height = @floatFromInt(self.box.height), .children = rows };
-        if (self.first_row > 0) renderer.drawIcon(width / 2 - 5, 1, 10, 5, .{ .id = .chevron_up, .color = t.window_fg });
-        if (self.first_row + self.visible_rows < self.window_ids.len) renderer.drawIcon(width / 2 - 5, @floatFromInt(self.box.height - 6), 10, 5, .{ .id = .chevron_down, .color = t.window_fg });
+        if (self.first_row > 0) renderer.drawIcon(width / 2 - 5, 1, 10, 5, .{ .id = .chevron_up, .color = palette.window_fg });
+        if (self.first_row + self.visible_rows < self.window_ids.len) renderer.drawIcon(width / 2 - 5, @floatFromInt(self.box.height - 6), 10, 5, .{ .id = .chevron_down, .color = palette.window_fg });
     }
 };

@@ -1,0 +1,1073 @@
+//! Process-owned orchestration for recursive Files searches.
+//!
+//! The UI thread owns this engine. Filesystem work is performed exclusively
+//! by search_worker.Pool. Results are returned to the UI in bounded batches.
+const std = @import("std");
+const sessions = @import("search_sessions.zig");
+const scheduler_mod = @import("search_scheduler.zig");
+const worker = @import("search_worker.zig");
+const Allocator = std.mem.Allocator;
+const c_api = @import("c_gfx");
+
+pub const default_workers = 2;
+pub const maximum_workers = 4;
+pub const work_capacity = 16;
+/// One Files window may use at most half the default worker count. This
+/// leaves capacity for another active window while still allowing a search
+/// to keep both default workers busy.
+pub const max_session_inflight: usize = 2;
+/// Drain at least one full pool capacity so coalesced eventfd wakes cannot
+/// leave already-completed results stranded without another notification.
+pub const max_results_per_drain = work_capacity;
+/// Total directory entries inspected by one search generation. The final
+/// worker batch is trimmed to this exact limit before it reaches the UI.
+pub const max_session_entries: usize = 6_000_000;
+/// A search that actively discovers work for two minutes is stopped rather
+/// than monopolizing the shared worker pool indefinitely. Paused user time is excluded.
+pub const max_session_duration_ms: u64 = 120_000;
+
+pub const ResultCallback = *const fn (?*anyopaque, worker.Result) void;
+
+pub const Engine = struct {
+    allocator: Allocator,
+    sessions: sessions.Service,
+    scheduler: scheduler_mod.Scheduler,
+    pool: worker.Pool,
+    leases: std.AutoHashMapUnmanaged(u64, sessions.SessionLease) = .empty,
+    session_inflight: std.AutoHashMapUnmanaged(u64, usize) = .empty,
+    session_scanned_entries: std.AutoHashMapUnmanaged(u64, usize) = .empty,
+    session_started_ns: std.AutoHashMapUnmanaged(u64, u64) = .empty,
+    session_paused_started_ns: std.AutoHashMapUnmanaged(u64, u64) = .empty,
+    session_paused_total_ns: std.AutoHashMapUnmanaged(u64, u64) = .empty,
+    entry_limit: usize = max_session_entries,
+    duration_limit_ms: u64 = max_session_duration_ms,
+    pending_directory: ?scheduler_mod.Directory = null,
+    pending_continuations: std.ArrayListUnmanaged(worker.Task) = .empty,
+    inflight: usize = 0,
+    capacity: usize = work_capacity,
+
+    pub fn init(allocator: Allocator) !Engine {
+        return .{
+            .allocator = allocator,
+            .sessions = sessions.Service.init(allocator),
+            .scheduler = scheduler_mod.Scheduler.init(allocator),
+            .pool = try worker.Pool.init(
+                allocator,
+                default_workers,
+                maximum_workers,
+                work_capacity,
+            ),
+        };
+    }
+
+    /// Stops all sessions before joining the process-owned pool.
+    pub fn deinit(self: *Engine) void {
+        var iterator = self.leases.iterator();
+        while (iterator.next()) |entry| {
+            self.sessions.cancel(entry.key_ptr.*);
+            self.scheduler.cancel(entry.key_ptr.*);
+        }
+
+        if (self.pending_directory) |*directory| {
+            directory.deinit(self.allocator);
+        }
+        for (self.pending_continuations.items) |*task| task.deinit(self.allocator);
+        self.pending_continuations.deinit(self.allocator);
+
+        // Outstanding workers retain their own cancellation leases.
+        // Joining here is safe: this is process shutdown, not window teardown.
+        self.pool.deinit();
+        self.scheduler.deinit();
+
+        iterator = self.leases.iterator();
+        while (iterator.next()) |entry| {
+            entry.value_ptr.release();
+        }
+        self.leases.deinit(self.allocator);
+        self.session_inflight.deinit(self.allocator);
+        self.session_scanned_entries.deinit(self.allocator);
+        self.session_started_ns.deinit(self.allocator);
+        self.session_paused_started_ns.deinit(self.allocator);
+        self.session_paused_total_ns.deinit(self.allocator);
+        self.sessions.deinit();
+        self.* = undefined;
+    }
+
+    /// Registers a Files window. IDs are never reused during this process.
+    pub fn createSession(self: *Engine) !u64 {
+        const id = try self.sessions.createSession();
+        self.session_inflight.put(self.allocator, id, 0) catch |err| {
+            self.sessions.closeSession(id);
+            return err;
+        };
+        self.session_scanned_entries.put(self.allocator, id, 0) catch |err| {
+            _ = self.session_inflight.fetchRemove(id);
+            self.sessions.closeSession(id);
+            return err;
+        };
+        self.session_started_ns.put(self.allocator, id, 0) catch |err| {
+            _ = self.session_scanned_entries.fetchRemove(id);
+            _ = self.session_inflight.fetchRemove(id);
+            self.sessions.closeSession(id);
+            return err;
+        };
+        self.session_paused_total_ns.put(self.allocator, id, 0) catch |err| {
+            _ = self.session_started_ns.fetchRemove(id);
+            _ = self.session_scanned_entries.fetchRemove(id);
+            _ = self.session_inflight.fetchRemove(id);
+            self.sessions.closeSession(id);
+            return err;
+        };
+        return id;
+    }
+
+    /// Starts a new generation and queues its root directory.
+    /// Replacing a query invalidates the previous generation immediately.
+    pub fn start(
+        self: *Engine,
+        session_id: u64,
+        root: []const u8,
+    ) !u64 {
+        var lease = try self.sessions.begin(session_id);
+        defer lease.release();
+
+        // Any failure after beginning a generation must leave the session
+        // cancelled rather than registered without runnable work.
+        errdefer self.cancel(session_id);
+
+        // The root path is immutable for this generation. Workers establish
+        // its filesystem identity once, then verify that identity whenever
+        // they reopen the root for a new directory task.
+        if (root.len == 0 or root[0] != '/') return error.InvalidSearchRoot;
+        const trimmed_root = std.mem.trimEnd(u8, root, "/");
+        const normalized_root = if (trimmed_root.len == 0) "/" else trimmed_root;
+        try lease.setRootPath(normalized_root);
+
+        _ = self.session_paused_started_ns.fetchRemove(session_id);
+        try self.scheduler.begin(lease);
+        try self.session_scanned_entries.put(self.allocator, session_id, 0);
+        try self.session_paused_total_ns.put(self.allocator, session_id, 0);
+        try self.session_started_ns.put(
+            self.allocator,
+            session_id,
+            monotonicNs(),
+        );
+
+        if (self.leases.fetchRemove(session_id)) |previous| {
+            var old = previous.value;
+            old.release();
+        }
+
+        {
+            var retained_lease = lease.retain();
+            errdefer retained_lease.release();
+            try self.leases.put(
+                self.allocator,
+                session_id,
+                retained_lease,
+            );
+            retained_lease = undefined;
+        }
+
+        _ = try self.scheduler.enqueueRoot(lease, normalized_root);
+        try self.pump();
+        return lease.generation;
+    }
+
+    /// Invalidates the active generation without waiting for workers.
+    pub fn cancel(self: *Engine, session_id: u64) void {
+        _ = self.session_paused_started_ns.fetchRemove(session_id);
+        self.sessions.cancel(session_id);
+        self.scheduler.cancel(session_id);
+
+        if (self.pending_directory) |*directory| {
+            if (directory.session_id == session_id) {
+                directory.deinit(self.allocator);
+                self.pending_directory = null;
+            }
+        }
+
+        var pending_index: usize = 0;
+        while (pending_index < self.pending_continuations.items.len) {
+            if (self.pending_continuations.items[pending_index].lease.id == session_id) {
+                var task = self.pending_continuations.orderedRemove(pending_index);
+                task.deinit(self.allocator);
+            } else {
+                pending_index += 1;
+            }
+        }
+
+        if (self.leases.fetchRemove(session_id)) |previous| {
+            var lease = previous.value;
+            lease.release();
+        }
+    }
+
+    /// Stops dispatching new work for a session without discarding queued
+    /// directories or worker continuations. Already-running workers finish
+    /// their bounded batches; their results remain available to the UI.
+    pub fn pauseSession(self: *Engine, session_id: u64) !void {
+        if (!self.session_inflight.contains(session_id)) return error.UnknownSession;
+        if (self.session_paused_started_ns.contains(session_id)) return;
+        const now_ns = monotonicNs();
+        try self.session_paused_started_ns.put(self.allocator, session_id, now_ns);
+    }
+
+    /// Resumes a paused session and immediately fills available worker slots.
+    /// Paused time is excluded from the session's active-work time budget.
+    pub fn resumeSession(self: *Engine, session_id: u64) void {
+        const paused_at = self.session_paused_started_ns.fetchRemove(session_id) orelse return;
+        const now_ns = monotonicNs();
+        if (self.session_paused_total_ns.getPtr(session_id)) |total| {
+            total.* +|= now_ns -| paused_at.value;
+        }
+        self.pump() catch {};
+    }
+
+    /// Closes a window and removes its session identity.
+    pub fn closeSession(self: *Engine, session_id: u64) void {
+        self.cancel(session_id);
+        self.sessions.closeSession(session_id);
+        _ = self.session_inflight.fetchRemove(session_id);
+        _ = self.session_scanned_entries.fetchRemove(session_id);
+        _ = self.session_started_ns.fetchRemove(session_id);
+        _ = self.session_paused_total_ns.fetchRemove(session_id);
+        _ = self.session_paused_started_ns.fetchRemove(session_id);
+    }
+
+    /// Dispatches queued directories while bounded worker capacity remains.
+    ///
+    /// A failed nonblocking submission retains the task for the next pump;
+    /// it never loses a directory or waits for a worker.
+    pub fn pump(self: *Engine) !void {
+        while (self.inflight < self.capacity) {
+            var continuation_index: usize = 0;
+            var submitted_continuation = false;
+            while (continuation_index < self.pending_continuations.items.len) {
+                const task = self.pending_continuations.items[continuation_index];
+                if (!self.sessions.accepts(task.lease)) {
+                    var stale = self.pending_continuations.orderedRemove(continuation_index);
+                    stale.deinit(self.allocator);
+                    continue;
+                }
+                if (!sessionCanDispatch(@ptrCast(self), task.lease.id)) {
+                    continuation_index += 1;
+                    continue;
+                }
+                if (!self.pool.trySubmit(task)) break;
+                _ = self.pending_continuations.orderedRemove(continuation_index);
+                self.inflight += 1;
+                self.markSubmitted(task.lease.id);
+                submitted_continuation = true;
+                break;
+            }
+            if (submitted_continuation) continue;
+
+            var directory = if (self.pending_directory) |pending| blk: {
+                if (sessionCanDispatch(@ptrCast(self), pending.session_id)) {
+                    self.pending_directory = null;
+                    break :blk pending;
+                }
+                break :blk self.scheduler.takeNextEligible(
+                    @ptrCast(self),
+                    sessionCanDispatch,
+                ) orelse return;
+            } else self.scheduler.takeNextEligible(
+                @ptrCast(self),
+                sessionCanDispatch,
+            ) orelse return;
+
+            const lease = self.leases.get(directory.session_id) orelse {
+                directory.deinit(self.allocator);
+                continue;
+            };
+
+            if (lease.generation != directory.generation or
+                !self.sessions.accepts(lease))
+            {
+                directory.deinit(self.allocator);
+                continue;
+            }
+
+            const task = worker.Task.initPath(
+                self.allocator,
+                lease,
+                directory.path,
+                directory.depth,
+            ) catch |err| {
+                // The scheduler has dispatched this path. Retain ownership
+                // locally so the next pump can retry without losing it.
+                self.pending_directory = directory;
+                return err;
+            };
+            directory.deinit(self.allocator);
+
+            if (!self.pool.trySubmit(task)) {
+                self.pending_continuations.append(self.allocator, task) catch {
+                    var dropped = task;
+                    dropped.deinit(self.allocator);
+                    return error.OutOfMemory;
+                };
+                return;
+            }
+
+            self.inflight += 1;
+            self.markSubmitted(task.lease.id);
+        }
+    }
+
+    /// Collects at most max_results completions.
+    ///
+    /// The callback receives ownership of each accepted Result and must
+    /// eventually call Result.deinit(). Stale generations are discarded.
+    pub fn drainResults(
+        self: *Engine,
+        max_results: usize,
+        context: ?*anyopaque,
+        callback: ResultCallback,
+    ) usize {
+        const limit = @min(max_results, max_results_per_drain);
+        var processed: usize = 0;
+
+        while (processed < limit) {
+            var result = self.pool.tryPopResult() orelse break;
+            self.inflight -= 1;
+            if (self.session_inflight.getPtr(result.lease.id)) |count| {
+                std.debug.assert(count.* > 0);
+                count.* -= 1;
+            }
+            processed += 1;
+
+            if (!self.sessions.accepts(result.lease)) {
+                result.deinit();
+                continue;
+            }
+
+            // Enforce a per-generation entry budget before fanning out more
+            // work or handing a large batch to the UI. The final batch is
+            // trimmed so the limit is exact, not one batch-size approximate.
+            const scanned = self.session_scanned_entries.getPtr(result.lease.id) orelse {
+                result.failed = true;
+                self.cancel(result.lease.id);
+                callback(context, result);
+                continue;
+            };
+            const remaining = self.entry_limit -| scanned.*;
+            if (result.batch.entries.items.len > remaining) {
+                for (result.batch.entries.items[remaining..]) |*entry| {
+                    entry.deinit(result.batch.allocator);
+                }
+                result.batch.entries.items.len = remaining;
+                result.truncated = true;
+                self.cancel(result.lease.id);
+            } else {
+                scanned.* += result.batch.entries.items.len;
+            }
+
+            // Enforce an active-work time budget as well as the entry budget.
+            // User think time while results are paused does not consume it. Keep
+            // the already discovered batch, but do not fan out any more work.
+            const started_ns = self.session_started_ns.get(result.lease.id) orelse 0;
+            const now_ns = monotonicNs();
+            const paused_total = self.session_paused_total_ns.get(result.lease.id) orelse 0;
+            const paused_current = if (self.session_paused_started_ns.get(result.lease.id)) |paused_at|
+                now_ns -| paused_at
+            else
+                0;
+            const active_elapsed = (now_ns -| started_ns) -| paused_total -| paused_current;
+            const duration_ns = self.duration_limit_ms * std.time.ns_per_ms;
+            if (!result.truncated and started_ns != 0 and active_elapsed > duration_ns) {
+                result.truncated = true;
+                self.cancel(result.lease.id);
+            }
+
+            // Discover child directories before transferring the batch to
+            // the UI. Directory count, depth and path limits are enforced by
+            // the scheduler. Any limit failure terminates this generation:
+            // partially enqueued work must never masquerade as a full search.
+            if (!result.truncated) {
+                if (result.directory_path) |directory_path| {
+                    _ = self.scheduler.enqueueChildren(
+                        result.lease,
+                        directory_path,
+                        result.depth,
+                        &result.batch,
+                    ) catch |err| blk: {
+                        // enqueueChildren returns the number added on success.
+                        // On failure, terminate the generation because some
+                        // children may already have been queued.
+                        switch (err) {
+                            error.SearchDepthLimit, error.SearchPathTooLong, error.SessionDirectoryLimit, error.ProcessDirectoryLimit, error.SessionQueueFull, error.QueueFull, error.SessionPathMemoryLimit, error.ProcessPathMemoryLimit, error.SessionQueueMemoryLimit, error.ProcessQueueMemoryLimit => result.truncated = true,
+                            else => result.failed = true,
+                        }
+                        self.cancel(result.lease.id);
+                        break :blk 0;
+                    };
+                }
+            }
+
+            // Detach the current directory cursor before transferring the
+            // result to the UI. The callback may pause or cancel this session,
+            // so dispatch the continuation only after it has run.
+            var continuation: ?worker.Task = null;
+            if (!result.truncated and !result.failed) {
+                continuation = result.takeContinuation() catch blk: {
+                    result.failed = true;
+                    self.cancel(result.lease.id);
+                    break :blk null;
+                };
+            }
+
+            callback(context, result);
+
+            if (continuation) |task| {
+                if (!self.sessions.accepts(task.lease)) {
+                    var stale = task;
+                    stale.deinit(self.allocator);
+                } else if (sessionCanDispatch(@ptrCast(self), task.lease.id) and
+                    self.pool.trySubmit(task))
+                {
+                    self.inflight += 1;
+                    self.markSubmitted(task.lease.id);
+                } else {
+                    self.pending_continuations.append(self.allocator, task) catch {
+                        var dropped = task;
+                        dropped.deinit(self.allocator);
+                        self.cancel(task.lease.id);
+                    };
+                }
+            }
+            self.pump() catch {};
+        }
+
+        self.pump() catch {};
+        return processed;
+    }
+
+    /// A session is finished when all queued, running and uncollected work
+    /// has drained. The caller must first drain worker completions.
+    pub fn isIdle(self: *Engine) bool {
+        return self.inflight == 0 and
+            self.scheduler.queuedCount() == 0 and
+            self.pending_directory == null and
+            self.pending_continuations.items.len == 0 and
+            self.pool.isIdle();
+    }
+
+    pub fn wakeFd(self: *const Engine) std.posix.fd_t {
+        return self.pool.wakeFd();
+    }
+
+    pub fn drainWake(self: *Engine) u64 {
+        return self.pool.drainWake();
+    }
+
+    pub fn grow(self: *Engine, stuck_after_ms: i64) usize {
+        return self.pool.grow(stuck_after_ms);
+    }
+
+    pub fn sessionIsIdle(self: *const Engine, session_id: u64) bool {
+        const inflight = self.session_inflight.get(session_id) orelse return false;
+        return inflight == 0 and
+            self.scheduler.sessionQueuedCount(session_id) == 0 and
+            (self.pending_directory == null or self.pending_directory.?.session_id != session_id) and
+            !hasPendingContinuation(self, session_id);
+    }
+
+    fn markSubmitted(self: *Engine, session_id: u64) void {
+        if (self.session_inflight.getPtr(session_id)) |count| count.* += 1;
+    }
+};
+
+fn hasPendingContinuation(self: *const Engine, session_id: u64) bool {
+    for (self.pending_continuations.items) |task| {
+        if (task.lease.id == session_id) return true;
+    }
+    return false;
+}
+
+fn sessionCanDispatch(raw: ?*anyopaque, session_id: u64) bool {
+    const self: *Engine = @ptrCast(@alignCast(raw.?));
+    if (self.session_paused_started_ns.contains(session_id)) return false;
+    const count = self.session_inflight.get(session_id) orelse return false;
+    return count < max_session_inflight;
+}
+
+const monotonicNs = @import("platform").clock.monotonicNs;
+
+const TestContext = struct {
+    results: usize = 0,
+    entries: usize = 0,
+    directories: usize = 0,
+    other: usize = 0,
+    failures: usize = 0,
+    truncated: bool = false,
+};
+
+fn collectTestResult(raw: ?*anyopaque, result: worker.Result) void {
+    const context: *TestContext = @ptrCast(@alignCast(raw.?));
+    context.results += 1;
+    if (result.failed) context.failures += 1;
+    if (result.truncated) context.truncated = true;
+
+    for (result.batch.entries.items) |entry| {
+        context.entries += 1;
+        switch (entry.kind) {
+            .directory => context.directories += 1,
+            .other => context.other += 1,
+            .unavailable => context.failures += 1,
+        }
+    }
+
+    var owned = result;
+    owned.deinit();
+}
+
+const PauseTestContext = struct {
+    engine: *Engine,
+    session_id: u64,
+    collected: TestContext = .{},
+    paused: bool = false,
+};
+
+fn pauseTestResult(raw: ?*anyopaque, result: worker.Result) void {
+    const context: *PauseTestContext = @ptrCast(@alignCast(raw.?));
+    context.engine.pauseSession(context.session_id) catch {
+        collectTestResult(@ptrCast(&context.collected), result);
+        return;
+    };
+    context.paused = true;
+    collectTestResult(@ptrCast(&context.collected), result);
+}
+
+fn createTestTree(allocator: Allocator) ![:0]u8 {
+    const c = @import("c_gfx");
+    var buffer: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_engine_XXXXXX\x00";
+    @memcpy(buffer[0..template.len], template);
+
+    const root_ptr = c.mkdtemp(@ptrCast(&buffer)) orelse
+        return error.MkdtempFailed;
+    const root = try allocator.dupeSentinel(u8, std.mem.span(root_ptr), 0);
+    errdefer allocator.free(root);
+
+    const child = try std.fmt.allocPrintSentinel(
+        allocator,
+        "{s}/nested",
+        .{root},
+        0,
+    );
+    defer allocator.free(child);
+
+    if (c.mkdir(child, 0o700) != 0) return error.DirectoryCreateFailed;
+
+    const paths = [_][]const u8{
+        "root.txt",
+        "nested/child.txt",
+    };
+
+    for (paths) |relative| {
+        const path = try std.fmt.allocPrintSentinel(
+            allocator,
+            "{s}/{s}",
+            .{ root, relative },
+            0,
+        );
+        defer allocator.free(path);
+
+        const fd = c.open(
+            path,
+            c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC,
+            @as(c_uint, 0o600),
+        );
+        if (fd < 0) return error.FileCreateFailed;
+        _ = c.close(fd);
+    }
+
+    return root;
+}
+
+fn destroyTestTree(allocator: Allocator, root: [:0]const u8) void {
+    const c = @import("c_gfx");
+
+    const paths = [_][]const u8{
+        "root.txt",
+        "nested/child.txt",
+        "nested",
+    };
+
+    for (paths) |relative| {
+        const path = std.fmt.allocPrintSentinel(
+            allocator,
+            "{s}/{s}",
+            .{ root, relative },
+            0,
+        ) catch continue;
+        defer allocator.free(path);
+
+        if (std.mem.eql(u8, relative, "nested")) {
+            _ = c.rmdir(path);
+        } else {
+            _ = c.unlink(path);
+        }
+    }
+
+    _ = c.rmdir(root);
+    allocator.free(root);
+}
+
+fn createWideTestTree(
+    allocator: Allocator,
+    child_count: usize,
+) ![:0]u8 {
+    const c = @import("c_gfx");
+    var buffer: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_wide_XXXXXX\x00";
+    @memcpy(buffer[0..template.len], template);
+
+    const root_ptr = c.mkdtemp(@ptrCast(&buffer)) orelse
+        return error.MkdtempFailed;
+    const root = try allocator.dupeSentinel(u8, std.mem.span(root_ptr), 0);
+
+    var created: usize = 0;
+    errdefer {
+        for (0..created) |i| {
+            const path = std.fmt.allocPrintSentinel(
+                allocator,
+                "{s}/child-{d}",
+                .{ root, i },
+                0,
+            ) catch continue;
+            defer allocator.free(path);
+            _ = c.rmdir(path);
+        }
+        _ = c.rmdir(root);
+        allocator.free(root);
+    }
+
+    for (0..child_count) |i| {
+        const path = try std.fmt.allocPrintSentinel(
+            allocator,
+            "{s}/child-{d}",
+            .{ root, i },
+            0,
+        );
+        defer allocator.free(path);
+
+        if (c.mkdir(path, 0o700) != 0)
+            return error.DirectoryCreateFailed;
+        created += 1;
+    }
+
+    return root;
+}
+
+fn destroyWideTestTree(
+    allocator: Allocator,
+    root: [:0]const u8,
+    child_count: usize,
+) void {
+    const c = @import("c_gfx");
+    for (0..child_count) |i| {
+        const path = std.fmt.allocPrintSentinel(
+            allocator,
+            "{s}/child-{d}",
+            .{ root, i },
+            0,
+        ) catch continue;
+        defer allocator.free(path);
+        _ = c.rmdir(path);
+    }
+    _ = c.rmdir(root);
+    allocator.free(root);
+}
+
+fn drainUntilIdle(
+    engine: *Engine,
+    context: *TestContext,
+) !void {
+    const start_ns = monotonicNs();
+
+    while (true) {
+        _ = engine.drainResults(
+            max_results_per_drain,
+            @ptrCast(context),
+            collectTestResult,
+        );
+
+        if (engine.isIdle()) return;
+
+        if (monotonicNs() - start_ns > 10 * std.time.ns_per_s)
+            return error.SearchTimedOut;
+
+        var delay: c_api.struct_timespec = .{
+            .tv_sec = 0,
+            .tv_nsec = 1_000_000,
+        };
+        _ = c_api.nanosleep(&delay, null);
+    }
+}
+
+test "search engine recursively traverses independent sessions" {
+    const allocator = std.testing.allocator;
+    const first_root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, first_root);
+    const second_root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, second_root);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const first_id = try engine.createSession();
+    const second_id = try engine.createSession();
+
+    _ = try engine.start(first_id, first_root);
+    _ = try engine.start(second_id, second_root);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    // Each tree produces one root batch and one nested-directory batch.
+    try std.testing.expectEqual(@as(usize, 4), context.results);
+    try std.testing.expectEqual(@as(usize, 6), context.entries);
+    try std.testing.expectEqual(@as(usize, 2), context.directories);
+    try std.testing.expectEqual(@as(usize, 4), context.other);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+}
+
+test "search engine cancellation discards late worker results" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    // Cancellation must not wait for the worker or deliver its result.
+    engine.cancel(session_id);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 0), context.results);
+    try std.testing.expectEqual(@as(usize, 0), context.entries);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "search engine replacement delivers only the latest generation" {
+    const allocator = std.testing.allocator;
+    const old_root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, old_root);
+    const new_root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, new_root);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    const old_generation = try engine.start(session_id, old_root);
+    const new_generation = try engine.start(session_id, new_root);
+
+    try std.testing.expect(new_generation > old_generation);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 2), context.results);
+    try std.testing.expectEqual(@as(usize, 3), context.entries);
+    try std.testing.expectEqual(@as(usize, 1), context.directories);
+    try std.testing.expectEqual(@as(usize, 2), context.other);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "search engine reports an inaccessible root and becomes idle" {
+    const allocator = std.testing.allocator;
+    const c = @import("c_gfx");
+
+    var buffer: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_missing_XXXXXX\x00";
+    @memcpy(buffer[0..template.len], template);
+    const base = c.mkdtemp(@ptrCast(&buffer)) orelse
+        return error.MkdtempFailed;
+    defer _ = c.rmdir(base);
+
+    const missing = try std.fmt.allocPrintSentinel(
+        allocator,
+        "{s}/missing",
+        .{std.mem.span(base)},
+        0,
+    );
+    defer allocator.free(missing);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, missing);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expectEqual(@as(usize, 0), context.entries);
+    try std.testing.expectEqual(@as(usize, 1), context.failures);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "search engine drains recursive work beyond pool capacity" {
+    const allocator = std.testing.allocator;
+    const child_count = 40;
+    const root = try createWideTestTree(allocator, child_count);
+    defer destroyWideTestTree(allocator, root, child_count);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    // One root batch plus one completion for every child directory.
+    try std.testing.expectEqual(child_count + 1, context.results);
+    try std.testing.expectEqual(child_count, context.entries);
+    try std.testing.expectEqual(child_count, context.directories);
+    try std.testing.expectEqual(@as(usize, 0), context.other);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "search engine cancellation discards recursive work under load" {
+    const allocator = std.testing.allocator;
+    const child_count = 40;
+    const root = try createWideTestTree(allocator, child_count);
+    defer destroyWideTestTree(allocator, root, child_count);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: TestContext = .{};
+
+    // Wait until the root result has been accepted. Processing it schedules
+    // child directories and fills the bounded worker queue.
+    const started = monotonicNs();
+
+    while (context.results == 0) {
+        _ = engine.drainResults(1, @ptrCast(&context), collectTestResult);
+
+        if (context.results != 0) break;
+
+        if (monotonicNs() - started > 10 * std.time.ns_per_s)
+            return error.SearchTimedOut;
+
+        var delay: c_api.struct_timespec = .{
+            .tv_sec = 0,
+            .tv_nsec = 1_000_000,
+        };
+        _ = c_api.nanosleep(&delay, null);
+    }
+
+    // The root has fanned out into child work. Cancellation must discard
+    // both queued directories and any worker results that arrive later.
+    engine.cancel(session_id);
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expectEqual(child_count, context.directories);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "search engine trims the final batch at the per-session entry limit" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    engine.entry_limit = 1;
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expectEqual(@as(usize, 1), context.entries);
+    try std.testing.expect(context.truncated);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "search engine stops a generation when its time budget expires" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    engine.duration_limit_ms = 0;
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expectEqual(@as(usize, 2), context.entries);
+    try std.testing.expect(context.truncated);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "closing a search session discards in-flight recursive completions" {
+    const allocator = std.testing.allocator;
+    const child_count = 40;
+    const root = try createWideTestTree(allocator, child_count);
+    defer destroyWideTestTree(allocator, root, child_count);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: TestContext = .{};
+    const started = monotonicNs();
+
+    while (context.results == 0) {
+        _ = engine.drainResults(1, @ptrCast(&context), collectTestResult);
+
+        if (context.results != 0) break;
+
+        if (monotonicNs() - started > 10 * std.time.ns_per_s)
+            return error.SearchTimedOut;
+
+        var delay: c_api.struct_timespec = .{
+            .tv_sec = 0,
+            .tv_nsec = 1_000_000,
+        };
+        _ = c_api.nanosleep(&delay, null);
+    }
+
+    // The root completion has queued and submitted child work. Closing the
+    // window must invalidate the session without waiting for those workers.
+    engine.closeSession(session_id);
+    try std.testing.expect(!engine.sessionIsIdle(session_id));
+
+    try drainUntilIdle(&engine, &context);
+
+    // Only the root completion was delivered; all late child completions
+    // were rejected after the session identity was removed.
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "search engine limits one session without starving another" {
+    const allocator = std.testing.allocator;
+    const first_root = try createWideTestTree(allocator, 40);
+    defer destroyWideTestTree(allocator, first_root, 40);
+    const second_root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, second_root);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const first_id = try engine.createSession();
+    const second_id = try engine.createSession();
+    _ = try engine.start(first_id, first_root);
+
+    var context: TestContext = .{};
+    const started = monotonicNs();
+    while (context.results == 0) {
+        _ = engine.drainResults(1, @ptrCast(&context), collectTestResult);
+        if (context.results != 0) break;
+        const now = monotonicNs();
+        if (now -| started > 10 * std.time.ns_per_s)
+            return error.SearchTimedOut;
+        var delay: c_api.struct_timespec = .{
+            .tv_sec = 0,
+            .tv_nsec = 1_000_000,
+        };
+        _ = c_api.nanosleep(&delay, null);
+    }
+
+    // The first search has many queued child directories, but may occupy no
+    // more than its two in-flight slots.
+    try std.testing.expectEqual(
+        max_session_inflight,
+        engine.session_inflight.get(first_id).?,
+    );
+
+    _ = try engine.start(second_id, second_root);
+
+    // The scheduler skips the saturated first session and dispatches the
+    // second session's root instead of letting the first fill the whole pool.
+    try std.testing.expectEqual(
+        max_session_inflight,
+        engine.session_inflight.get(first_id).?,
+    );
+    try std.testing.expectEqual(@as(usize, 1), engine.session_inflight.get(second_id).?);
+
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 43), context.results);
+    try std.testing.expectEqual(@as(usize, 43), context.entries);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "search engine pauses queued work and resumes it on demand" {
+    const allocator = std.testing.allocator;
+    const child_count = 40;
+    const root = try createWideTestTree(allocator, child_count);
+    defer destroyWideTestTree(allocator, root, child_count);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: PauseTestContext = .{
+        .engine = &engine,
+        .session_id = session_id,
+    };
+    const started = monotonicNs();
+    while (!context.paused) {
+        _ = engine.drainResults(1, @ptrCast(&context), pauseTestResult);
+        if (context.paused) break;
+        const now = monotonicNs();
+        if (now -| started > 10 * std.time.ns_per_s)
+            return error.SearchTimedOut;
+        var delay: c_api.struct_timespec = .{
+            .tv_sec = 0,
+            .tv_nsec = 1_000_000,
+        };
+        _ = c_api.nanosleep(&delay, null);
+    }
+
+    // The root result has queued child directories. Pausing prevents those
+    // queued tasks from consuming worker capacity.
+    try std.testing.expect(context.paused);
+    try std.testing.expectEqual(@as(usize, 0), engine.session_inflight.get(session_id).?);
+    try std.testing.expect(engine.scheduler.sessionQueuedCount(session_id) > 0);
+    try std.testing.expect(!engine.sessionIsIdle(session_id));
+
+    engine.resumeSession(session_id);
+    try drainUntilIdle(&engine, &context.collected);
+
+    try std.testing.expectEqual(child_count + 1, context.collected.results);
+    try std.testing.expectEqual(child_count, context.collected.entries);
+    try std.testing.expectEqual(@as(usize, 0), context.collected.failures);
+    try std.testing.expect(engine.isIdle());
+}

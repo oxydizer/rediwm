@@ -13,11 +13,11 @@ pub const ClipRect = struct {
     width: f32,
     height: f32,
 
-    pub fn intersect(a: ClipRect, b: ClipRect) ClipRect {
-        const x1 = @max(a.x, b.x);
-        const y1 = @max(a.y, b.y);
-        const x2 = @min(a.x + a.width, b.x + b.width);
-        const y2 = @min(a.y + a.height, b.y + b.height);
+    pub fn intersect(first: ClipRect, second: ClipRect) ClipRect {
+        const x1 = @max(first.x, second.x);
+        const y1 = @max(first.y, second.y);
+        const x2 = @min(first.x + first.width, second.x + second.width);
+        const y2 = @min(first.y + first.height, second.y + second.height);
         return .{
             .x = x1,
             .y = y1,
@@ -30,6 +30,19 @@ pub const ClipRect = struct {
 pub const PanelRoot = struct {
     root: *ui.layout.Widget,
     box: wlr.Box,
+    toplevel: ?*@import("../Toplevel.zig") = null,
+
+    pub fn walk(resolved: PanelRoot, widgets: *std.ArrayList(protocol.WidgetNodeData), allocator: std.mem.Allocator, name: []const u8) !void {
+        try @import("widget_tree.zig").walkWidgetTree(resolved.root, widgets, allocator, name, null, resolved.box.x, resolved.box.y, null);
+        const top = resolved.toplevel orelse return;
+        const panorama = @import("../world/panorama.zig");
+        if (panorama.membership(top) == .none and @import("../hybrid_zones.zig").forWindow(top) == null) return;
+        for (widgets.items) |*widget| {
+            const box = widget.global_box orelse continue;
+            const shown = panorama.layoutBoxFor(top, .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height });
+            widget.global_box = .{ .x = shown.x, .y = shown.y, .width = shown.width, .height = shown.height };
+        }
+    }
 };
 
 pub const PanelRegistryEntry = struct {
@@ -38,17 +51,17 @@ pub const PanelRegistryEntry = struct {
 };
 
 pub fn resolveStartMenu(out: *Output) ?PanelRoot {
-    const sm = out.start_menu orelse return null;
-    return .{ .root = &sm.root, .box = sm.panel_box };
+    const start_menu = out.start_menu orelse return null;
+    return .{ .root = &start_menu.root, .box = start_menu.panel_box };
 }
 
 pub fn resolveControlCenter(out: *Output) ?PanelRoot {
     const cc = out.server.input.open_control_center orelse return null;
-    return .{ .root = &cc.root, .box = cc.screenBox() };
+    return .{ .root = &cc.root, .box = cc.screenBox(), .toplevel = cc.toplevel };
 }
 
 pub fn controlCenterState(cc: *const ControlCenter, now: i64) protocol.PanelStateData {
-    const box = cc.screenBox();
+    const box = @import("../world/panorama.zig").layoutBoxFor(cc.toplevel, cc.screenBox());
     const toplevel = cc.toplevel;
     const opened = toplevel.map_motion.settled(now) and toplevel.map_opacity.settled(now);
     return .{
@@ -61,8 +74,8 @@ pub fn controlCenterState(cc: *const ControlCenter, now: i64) protocol.PanelStat
 }
 
 pub fn resolvePowerMenu(out: *Output) ?PanelRoot {
-    const pm = out.power_menu orelse return null;
-    return .{ .root = &pm.root, .box = pm.panel_box };
+    const power_menu = out.power_menu orelse return null;
+    return .{ .root = &power_menu.root, .box = power_menu.panel_box };
 }
 
 pub fn resolveDock(output: *Output) ?PanelRoot {

@@ -62,7 +62,7 @@ fn run(allocator: std.mem.Allocator, environ: std.process.Environ, installed: []
         return;
     }
     if (found.items.len != 1) {
-        for (found.items) |s| closeFd(s.fd);
+        for (found.items) |item| closeFd(item.fd);
         return error.MultipleSessions;
     }
     const session = found.items[0];
@@ -89,7 +89,7 @@ fn run(allocator: std.mem.Allocator, environ: std.process.Environ, installed: []
         } else |err| switch (err) {
             // Shutdown can close IPC before its buffered reply is flushed.
             error.Disconnected, error.TimedOut => {},
-            else => |e| return e,
+            else => |other| return other,
         }
     }
     try waitReady(arena, session, installed);
@@ -113,8 +113,8 @@ fn socketPaths(arena: std.mem.Allocator, environ: std.process.Environ, socket: ?
         try list.append(arena, try std.fmt.allocPrint(arena, "{s}/{s}", .{ runtime, name }));
     }
     std.mem.sort([]const u8, list.items, {}, struct {
-        fn less(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.lessThan(u8, a, b);
+        fn less(_: void, first: []const u8, second: []const u8) bool {
+            return std.mem.lessThan(u8, first, second);
         }
     }.less);
     return list.items;
@@ -126,9 +126,9 @@ fn connect(arena: std.mem.Allocator, path: []const u8, installed: []const u8) ?S
     const fd = c.socket(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.CLOEXEC, 0);
     if (fd < 0) return null;
     errdefer closeFd(fd);
-    const tv: std.posix.timeval = .{ .sec = io_timeout_s, .usec = 0 };
-    _ = c.setsockopt(fd, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, @ptrCast(&tv), @sizeOf(std.posix.timeval));
-    _ = c.setsockopt(fd, std.posix.SOL.SOCKET, std.posix.SO.SNDTIMEO, @ptrCast(&tv), @sizeOf(std.posix.timeval));
+    const timeout: std.posix.timeval = .{ .sec = io_timeout_s, .usec = 0 };
+    _ = c.setsockopt(fd, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, @ptrCast(&timeout), @sizeOf(std.posix.timeval));
+    _ = c.setsockopt(fd, std.posix.SOL.SOCKET, std.posix.SO.SNDTIMEO, @ptrCast(&timeout), @sizeOf(std.posix.timeval));
 
     var addr: std.posix.sockaddr.un = .{ .family = std.posix.AF.UNIX, .path = undefined };
     @memset(&addr.path, 0);
@@ -153,10 +153,10 @@ fn connect(arena: std.mem.Allocator, path: []const u8, installed: []const u8) ?S
 fn runsInstalled(arena: std.mem.Allocator, pid: i32, installed: []const u8) bool {
     const link = std.fmt.allocPrintSentinel(arena, "/proc/{d}/exe", .{pid}, 0) catch return false;
     var buf: [std.posix.PATH_MAX]u8 = undefined;
-    const n = c.readlink(link, &buf, buf.len);
-    if (n <= 0) return false;
+    const length = c.readlink(link, &buf, buf.len);
+    if (length <= 0) return false;
     const deleted = " (deleted)";
-    var exe: []const u8 = buf[0..@intCast(n)];
+    var exe: []const u8 = buf[0..@intCast(length)];
     if (std.mem.endsWith(u8, exe, deleted)) exe = exe[0 .. exe.len - deleted.len];
     return std.mem.eql(u8, exe, installed);
 }
@@ -165,22 +165,22 @@ fn runsInstalled(arena: std.mem.Allocator, pid: i32, installed: []const u8) bool
 fn request(arena: std.mem.Allocator, fd: c_int, line: []const u8) RequestError!std.json.ObjectMap {
     var sent: usize = 0;
     while (sent < line.len) {
-        const n = c.write(fd, line.ptr + sent, line.len - sent);
-        if (n < 0) return failure(std.posix.errno(n));
-        sent += @intCast(n);
+        const sent_now = c.write(fd, line.ptr + sent, line.len - sent);
+        if (sent_now < 0) return failure(std.posix.errno(sent_now));
+        sent += @intCast(sent_now);
     }
     var data: std.ArrayList(u8) = .empty;
     var chunk: [4096]u8 = undefined;
     while (std.mem.indexOfScalar(u8, data.items, '\n') == null) {
-        const n = c.read(fd, &chunk, chunk.len);
-        if (n < 0) return failure(std.posix.errno(n));
-        if (n == 0) return error.Disconnected;
-        try data.appendSlice(arena, chunk[0..@intCast(n)]);
+        const got = c.read(fd, &chunk, chunk.len);
+        if (got < 0) return failure(std.posix.errno(got));
+        if (got == 0) return error.Disconnected;
+        try data.appendSlice(arena, chunk[0..@intCast(got)]);
     }
     const first = data.items[0..std.mem.indexOfScalar(u8, data.items, '\n').?];
     const value = std.json.parseFromSliceLeaky(std.json.Value, arena, first, .{}) catch return error.BadReply;
     return switch (value) {
-        .object => |o| o,
+        .object => |object| object,
         else => error.BadReply,
     };
 }
@@ -194,15 +194,15 @@ fn failure(err: std.posix.E) RequestError {
 
 fn hasCapability(reply: std.json.ObjectMap, name: []const u8) bool {
     const ok = switch (reply.get("Ok") orelse return false) {
-        .object => |o| o,
+        .object => |object| object,
         else => return false,
     };
     const list = switch (ok.get("Capabilities") orelse return false) {
-        .array => |a| a,
+        .array => |array| array,
         else => return false,
     };
     for (list.items) |item| switch (item) {
-        .string => |s| if (std.mem.eql(u8, s, name)) return true,
+        .string => |string| if (std.mem.eql(u8, string, name)) return true,
         else => {},
     };
     return false;
@@ -235,15 +235,11 @@ fn fileId(path: [*:0]const u8) ?FileId {
     return .{ .dev = info.dev, .ino = info.ino };
 }
 
-fn nowMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    if (std.posix.errno(c.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts)) != .SUCCESS) return 0;
-    return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
-}
+const nowMs = platform.clock.monotonicMs;
 
 fn sleepMs(ms: u32) void {
-    var ts: std.posix.timespec = .{ .sec = 0, .nsec = @as(isize, ms) * 1_000_000 };
-    _ = c.nanosleep(&ts, null);
+    var pause: std.posix.timespec = .{ .sec = 0, .nsec = @as(isize, ms) * 1_000_000 };
+    _ = c.nanosleep(&pause, null);
 }
 
 /// Progress goes to stdout; only the final failure line uses stderr.

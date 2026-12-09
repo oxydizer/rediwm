@@ -21,7 +21,7 @@ pub fn valid(self: *App, cell: grid.Cell) bool {
 }
 
 pub fn occupied(self: *App, cell: grid.Cell, skip: ?usize) bool {
-    for (self.icons.items, 0..) |ic, i| if (skip != i and ic.cell.col == cell.col and ic.cell.row == cell.row and ic.removed == null) return true;
+    for (self.icons.items, 0..) |icon, i| if (skip != i and icon.cell.col == cell.col and icon.cell.row == cell.row and icon.removed == null) return true;
     return false;
 }
 
@@ -36,30 +36,39 @@ pub fn firstEmpty(self: *App) grid.Cell {
 
 pub fn resize(self: *App, w: i32, h: i32) void {
     var unmoved: [2]bool = @splat(false);
-    for (self.icons.items) |ic| if (ic.item.builtin != .none and ic.removed == null) {
-        const cell = self.defaultCell(ic.item.builtin);
-        unmoved[@intFromEnum(ic.item.builtin) - 1] = ic.cell.col == cell.col and ic.cell.row == cell.row;
+    for (self.icons.items) |icon| if (icon.item.builtin != .none and icon.removed == null) {
+        const cell = self.defaultCell(icon.item.builtin);
+        unmoved[@intFromEnum(icon.item.builtin) - 1] = icon.cell.col == cell.col and icon.cell.row == cell.row;
     };
     self.geometry.w = w;
     self.geometry.h = h;
-    for (self.icons.items) |*ic| if (ic.item.builtin != .none and unmoved[@intFromEnum(ic.item.builtin) - 1]) {
-        ic.cell = self.defaultCell(ic.item.builtin);
+    for (self.icons.items) |*icon| if (icon.item.builtin != .none and unmoved[@intFromEnum(icon.item.builtin) - 1]) {
+        icon.cell = self.defaultCell(icon.item.builtin);
     };
-    for (self.icons.items, 0..) |*ic, i| if (!self.valid(ic.cell) or self.occupied(ic.cell, i)) {
-        ic.cell = self.firstEmpty();
+    for (self.icons.items, 0..) |*icon, i| if (!self.valid(icon.cell) or self.occupied(icon.cell, i)) {
+        icon.cell = self.firstEmpty();
     };
     self.invalidate();
 }
 
 pub fn hit(self: *App, x: f64, y: f64) ?usize {
-    for (self.icons.items, 0..) |ic, i| if (ic.removed == null and self.geometry.rect(ic.cell).contains(x, y)) return i;
+    for (self.icons.items, 0..) |icon, i| if (icon.removed == null and self.geometry.rect(icon.cell).contains(x, y)) return i;
     return null;
 }
 
+/// Use the original menu cell even if the menu moved to fit the output.
+pub fn newFileCell(self: *App) grid.Cell {
+    return .{
+        .col = std.math.clamp(self.menu_cell.col, 0, self.geometry.cols() - 1),
+        .row = std.math.clamp(self.menu_cell.row, 0, self.geometry.rows() - 1),
+    };
+}
+
 pub fn renameGeometry(self: *App) ?rename.Geometry {
+    if (self.edit == .file or self.edit == .folder) return rename.Geometry.init(self.geometry.rect(self.newFileCell()), self.geometry);
     if (self.edit != .rename) return null;
-    for (self.icons.items) |ic| {
-        if (ic.selected and ic.removed == null) return rename.Geometry.init(self.geometry.rect(ic.cell), self.geometry);
+    for (self.icons.items) |icon| {
+        if (icon.selected and icon.removed == null) return rename.Geometry.init(self.geometry.rect(icon.cell), self.geometry);
     }
     return null;
 }

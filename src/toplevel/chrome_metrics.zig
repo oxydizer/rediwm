@@ -14,8 +14,11 @@ const xdg = @import("../xdg.zig");
 /// fullscreen is an edge-to-edge client surface with no window-manager
 /// chrome eating into it.
 pub fn hasServerDecorations(toplevel: *const Toplevel) bool {
-    if (toplevel.backend_gone) return false;
-    if (toplevel.isFullscreen()) return false;
+    return !toplevel.isFullscreen() and toplevel.hasWindowedDecorations();
+}
+
+pub fn hasWindowedDecorations(toplevel: *const Toplevel) bool {
+    if (toplevel.backend_gone or !windowChromeEnabled(toplevel)) return false;
     return switch (toplevel.backend) {
         .xdg => blk: {
             // KDE defines using both protocols as undefined; prefer XDG
@@ -30,6 +33,12 @@ pub fn hasServerDecorations(toplevel: *const Toplevel) bool {
     };
 }
 
+/// A borderless workspace changes frame geometry without renegotiating
+/// client-side decorations, which could put another titlebar in the window.
+fn windowChromeEnabled(toplevel: *const Toplevel) bool {
+    return toplevel.server.config.compositor.workspace_window_chrome or !toplevel.server.world.workspaces.active;
+}
+
 pub fn chromeDensity(toplevel: *const Toplevel) f32 {
     return switch (toplevel.backend) {
         .xwayland => 0.75,
@@ -38,7 +47,12 @@ pub fn chromeDensity(toplevel: *const Toplevel) f32 {
 }
 
 pub fn titlebarHeight(toplevel: *const Toplevel) i32 {
-    return if (toplevel.hasServerDecorations()) (chrome.Metrics{ .density = toplevel.chromeDensity() }).titlebarHeight() else 0;
+    return if (toplevel.hasServerDecorations()) toplevel.chromeMetrics().titlebarHeight() else 0;
+}
+
+pub fn chromeMetrics(toplevel: *const Toplevel) chrome.Metrics {
+    // Files shares the standard titlebar with the editor and terminal.
+    return .{ .density = toplevel.chromeDensity() };
 }
 
 pub fn borderWidth(toplevel: *const Toplevel) i32 {
@@ -46,7 +60,8 @@ pub fn borderWidth(toplevel: *const Toplevel) i32 {
 }
 
 pub fn hasWorkspaceFocusBorder(toplevel: *const Toplevel) bool {
-    return toplevel.server.world.workspaces.active and toplevel.activated and !toplevel.isFullscreen();
+    return toplevel.server.world.workspaces.active and toplevel.server.config.compositor.workspace_window_chrome and
+        toplevel.activated and !toplevel.isFullscreen();
 }
 
 pub fn borderColor(toplevel: *const Toplevel) col.Premul {
@@ -59,7 +74,7 @@ pub fn footerHeight(toplevel: *const Toplevel) i32 {
 }
 
 pub fn frameLocal(toplevel: *const Toplevel, lx: f64, ly: f64) geometry.Vec2 {
-    const point = toplevel.server.world.toWorld(lx, ly);
+    const point = @import("../world/panorama.zig").worldFor(toplevel, lx, ly);
     const lift = toplevel.dragLiftOffset();
     const local = geometry.toLocal(point.x, point.y, toplevel.x - lift.x, toplevel.y - lift.y);
     const scale = toplevel.worldScale() * toplevel.drag_lift_value;

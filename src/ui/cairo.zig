@@ -4,6 +4,8 @@
 // offscreen layer composited by Cairo, so its clip and transform still apply.
 // Contexts cross as `*anyopaque`, keeping cairo types out of the interface.
 const std = @import("std");
+const row_widget = @import("widgets/row.zig");
+const tooltip = @import("widgets/tooltip.zig");
 const c = @import("c_gfx");
 const paint = @import("paint.zig");
 const theme = @import("theme.zig");
@@ -33,9 +35,9 @@ pub fn statusSize() f32 {
 /// Device pixels per user unit (the matrix's x scale; no rotation or skew).
 pub fn scaleOf(cr_any: *anyopaque) f32 {
     const cr: *c.cairo_t = @ptrCast(cr_any);
-    var m: c.cairo_matrix_t = undefined;
-    c.cairo_get_matrix(cr, &m);
-    return @floatCast(@max(@abs(m.xx), 0.01));
+    var matrix: c.cairo_matrix_t = undefined;
+    c.cairo_get_matrix(cr, &matrix);
+    return @floatCast(@max(@abs(matrix.xx), 0.01));
 }
 
 fn fontOf(bold: bool) text.Font {
@@ -51,9 +53,9 @@ pub fn measureText(cr: *anyopaque, str: []const u8, size: f64, bold: bool) f64 {
 pub const FontMetrics = struct { ascent: f64, descent: f64 };
 
 pub fn fontMetrics(cr: *anyopaque, size: f64) FontMetrics {
-    const m = text.verticalMetrics(.manrope, @floatCast(size), scaleOf(cr)) catch
+    const metrics = text.verticalMetrics(.manrope, @floatCast(size), scaleOf(cr)) catch
         return .{ .ascent = size * 0.8, .descent = size * 0.2 };
-    return .{ .ascent = m.ascent, .descent = m.descent };
+    return .{ .ascent = metrics.ascent, .descent = metrics.descent };
 }
 
 /// Sets a straight-alpha theme colour as the context's source.
@@ -61,26 +63,13 @@ pub fn setSource(cr_any: *anyopaque, color: [4]f32) void {
     c.cairo_set_source_rgba(@ptrCast(cr_any), color[0], color[1], color[2], color[3]);
 }
 
-/// File and process rows share the same rounded hover/selection card.
 /// Keep double-precision geometry for Cairo's fractional raster positions.
 pub const ItemBox = struct { x: f64, y: f64, w: f64, h: f64 };
 
-pub fn drawItemHighlight(cr_any: *anyopaque, box: ItemBox, selected: bool, fill_alpha: f32, border_alpha: f32) void {
-    if (box.w <= 0 or box.h <= 0 or (fill_alpha <= 0 and border_alpha <= 0)) return;
-    const cr: *c.cairo_t = @ptrCast(cr_any);
-    @import("widgets/highlight.zig").path(cr, box.x, box.y, box.w, box.h, 6);
-    if (fill_alpha > 0) {
-        var fill = if (selected) theme.global.app_item_selected else theme.global.app_item_hover;
-        fill[3] *= fill_alpha;
-        setSource(cr, fill);
-        c.cairo_fill_preserve(cr);
-    }
-    var border = if (selected) theme.shellPalette().accent else theme.global.app_item_border;
-    border[3] *= border_alpha;
-    setSource(cr, border);
-    c.cairo_set_line_width(cr, 1);
-    c.cairo_stroke(cr);
-}
+/// Row looks live with the other row painting (`widgets/row.zig`).
+pub const drawItemHighlight = row_widget.drawItem;
+pub const drawSidebarHover = row_widget.drawSidebarHover;
+pub const drawSidebarSelected = row_widget.drawSidebarSelected;
 
 /// Paints the shared proximity glow inside a Cairo-rendered interactive
 /// surface. Pointer coordinates are in the caller's user space. `clip`, when
@@ -92,11 +81,22 @@ pub fn drawProximityGlow(
     pointer: ?Point,
     clip: ?Rect,
 ) void {
-    const p = pointer orelse return;
-    const t = &theme.global;
+    drawProximityGlowWithPalette(cr_any, box, radius, pointer, clip, theme.global);
+}
+
+pub fn drawProximityGlowWithPalette(
+    cr_any: *anyopaque,
+    box: Rect,
+    radius: f32,
+    pointer: ?Point,
+    clip: ?Rect,
+    palette: theme.Theme,
+) void {
+    const at = pointer orelse return;
+    const tokens = &palette;
     // Callers paint this for every card or row on every repaint, so every
     // reason it would paint nothing is settled before a layer is allocated.
-    if (!button.proximityGlowVisible(t.*)) return;
+    if (!button.proximityGlowVisible(tokens.*)) return;
     const cr: *c.cairo_t = @ptrCast(cr_any);
     const clipping = clip orelse box;
     var visible = button.intersectRect(box, clipping);
@@ -116,12 +116,12 @@ pub fn drawProximityGlow(
 
     const sample = button.sampleProximity(
         box,
-        @floatCast(p.x),
-        @floatCast(p.y),
+        @floatCast(at.x),
+        @floatCast(at.y),
         clipping,
     );
     if (sample.distance >= std.math.inf(f32)) return;
-    if (!button.proximityGlowLit(box.w, box.h, radius, sample.x, sample.y, t.border_glow_reach)) return;
+    if (!button.proximityGlowLit(box.w, box.h, radius, sample.x, sample.y, tokens.border_glow_reach)) return;
 
     // Keep the original box as the layer's coordinate system for both
     // complete and partial repaints. Cropping and rebasing the layer changes
@@ -133,6 +133,7 @@ pub fn drawProximityGlow(
         .w = visible.w,
         .h = visible.h,
     };
+    layer.renderer.palette = palette;
     button.paintProximityGlowAt(
         &layer.renderer,
         .{ .x = 0, .y = 0, .w = box.w, .h = box.h },
@@ -144,63 +145,10 @@ pub fn drawProximityGlow(
     layer.finish();
 }
 
-/// Sidebar hover: the theme's highlight outline filled at `alpha`.
-pub fn drawSidebarHover(cr_any: *anyopaque, box: Rect, alpha: f32) void {
-    if (box.w <= 0 or box.h <= 0 or alpha <= 0) return;
+/// Adds a rectangle with circular corners to the path, as its own sub-path.
+/// The radius is used as given: it must not exceed half of `w` or `h`.
+pub fn roundedPath(cr_any: *anyopaque, x: f64, y: f64, w: f64, h: f64, radius: f64) void {
     const cr: *c.cairo_t = @ptrCast(cr_any);
-    sidebarRowPath(cr, box);
-    var fill = theme.global.sidebarHover();
-    fill[3] *= alpha;
-    setSource(cr, fill);
-    c.cairo_fill(cr);
-}
-
-/// The selected sidebar row: its fill and an accent bar, or with
-/// `app_sidebar_selected_marker` an illuminated leading edge. Everything stays
-/// inside the row, so the row's own damage covers it.
-pub fn drawSidebarSelected(cr_any: *anyopaque, box: Rect) void {
-    if (box.w <= 0 or box.h <= 0) return;
-    const cr: *c.cairo_t = @ptrCast(cr_any);
-    c.cairo_save(cr);
-    defer c.cairo_restore(cr);
-    const x: f64 = box.x;
-    const y: f64 = box.y;
-    const w: f64 = box.w;
-    const h: f64 = box.h;
-    sidebarRowPath(cr, box);
-    setSource(cr, theme.global.sidebarSelected());
-    c.cairo_fill_preserve(cr);
-    c.cairo_clip(cr);
-    const accent = theme.shellPalette().accent;
-    const marker = theme.global.app_sidebar_selected_marker orelse {
-        c.cairo_new_path(cr);
-        const bar_h = @min(24, h);
-        roundedPath(cr, x, y + (h - bar_h) / 2, 3, bar_h, 1.5);
-        setSource(cr, accent);
-        c.cairo_fill(cr);
-        return;
-    };
-    const glow = c.cairo_pattern_create_linear(x, 0, x + @min(w, 28), 0) orelse return;
-    defer c.cairo_pattern_destroy(glow);
-    c.cairo_pattern_add_color_stop_rgba(glow, 0, accent[0], accent[1], accent[2], accent[3] * 0.85);
-    c.cairo_pattern_add_color_stop_rgba(glow, 0.25, accent[0], accent[1], accent[2], accent[3] * 0.40);
-    c.cairo_pattern_add_color_stop_rgba(glow, 1, accent[0], accent[1], accent[2], 0);
-    c.cairo_set_source(cr, glow);
-    c.cairo_paint(cr);
-    c.cairo_set_source_rgba(cr, marker[0], marker[1], marker[2], marker[3]);
-    c.cairo_set_line_width(cr, 3);
-    c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_ROUND);
-    c.cairo_move_to(cr, x + 2.5, y + 5);
-    c.cairo_line_to(cr, x + 2.5, y + h - 5);
-    c.cairo_stroke(cr);
-}
-
-fn sidebarRowPath(cr: *c.cairo_t, box: Rect) void {
-    const radius = @min(theme.global.app_sidebar_item_radius, @min(box.w, box.h) / 2);
-    @import("widgets/highlight.zig").path(cr, box.x, box.y, box.w, box.h, radius);
-}
-
-fn roundedPath(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64, radius: f64) void {
     c.cairo_new_sub_path(cr);
     c.cairo_arc(cr, x + w - radius, y + radius, radius, -std.math.pi / 2.0, 0);
     c.cairo_arc(cr, x + w - radius, y + h - radius, radius, 0, std.math.pi / 2.0);
@@ -238,12 +186,12 @@ pub fn drawScrollbarAt(cr_any: *anyopaque, look: scrollbar.Look, pointer: ?Point
     const bottom = if (needs_track_layer) @max(track.y + track.h, thumb.y + thumb.h) else thumb.y + thumb.h;
     if (right <= left or bottom <= top) return;
 
-    const s = scaleOf(cr);
+    const density = scaleOf(cr);
     var dx: f64 = left;
     var dy: f64 = top;
     c.cairo_user_to_device(cr, &dx, &dy);
-    const inset_x: f32 = @floatCast((dx - @floor(dx)) / s);
-    const inset_y: f32 = @floatCast((dy - @floor(dy)) / s);
+    const inset_x: f32 = @floatCast((dx - @floor(dx)) / density);
+    const inset_y: f32 = @floatCast((dy - @floor(dy)) / density);
 
     var layer = Layer.begin(cr, .{
         .x = left - inset_x,
@@ -260,7 +208,7 @@ pub fn drawScrollbarAt(cr_any: *anyopaque, look: scrollbar.Look, pointer: ?Point
 
     scrollbar.paintTrack(&layer.renderer, local);
 
-    if (pointer) |p| {
+    if (pointer) |at| {
         if (local.track_relief != .flat) {
             const groove: button.Rect = .{
                 .x = local.track.x,
@@ -270,8 +218,8 @@ pub fn drawScrollbarAt(cr_any: *anyopaque, look: scrollbar.Look, pointer: ?Point
             };
             const sample = button.sampleProximity(
                 groove,
-                @floatCast(p.x - left + inset_x),
-                @floatCast(p.y - top + inset_y),
+                @floatCast(at.x - left + inset_x),
+                @floatCast(at.y - top + inset_y),
                 groove,
             );
             button.paintProximityGlowAt(
@@ -295,6 +243,25 @@ pub fn drawText(cr_any: *anyopaque, str: []const u8, x: f64, y: f64, size: f64, 
     drawTextFont(cr_any, str, x, y, size, fontOf(bold));
 }
 
+/// `drawText` cut to `width`, ending in "…" when it does not all fit.
+pub fn drawEllipsis(cr_any: *anyopaque, str: []const u8, x: f64, y: f64, width: f64, size: f64, bold: bool) void {
+    if (width <= 0) return;
+    const cr: *c.cairo_t = @ptrCast(cr_any);
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    c.cairo_rectangle(cr, x, y - size * 1.5, width, size * 2);
+    c.cairo_clip(cr);
+    if (measureText(cr, str, size, bold) <= width) return drawText(cr, str, x, y, size, bold);
+    const dots = measureText(cr, "…", size, bold);
+    var end = str.len;
+    while (end > 0 and measureText(cr, str[0..end], size, bold) + dots > width) {
+        end -= 1;
+        while (end > 0 and str[end] & 0xc0 == 0x80) end -= 1;
+    }
+    drawText(cr, str[0..end], x, y, size, bold);
+    drawText(cr, "…", x + measureText(cr, str[0..end], size, bold), y, size, bold);
+}
+
 /// Explicit face for terminal cells; uses the same shaping/fallback and
 /// device-pixel placement as ordinary client text.
 pub fn drawTextFont(cr_any: *anyopaque, str: []const u8, x: f64, y: f64, size: f64, font: text.Font) void {
@@ -302,21 +269,33 @@ pub fn drawTextFont(cr_any: *anyopaque, str: []const u8, x: f64, y: f64, size: f
 }
 
 pub fn drawStyledText(cr_any: *anyopaque, str: []const u8, x: f64, y: f64, size: f64, font: text.Font, italic: bool) void {
+    drawStyledTextRaster(cr_any, str, x, y, size, font, italic);
+}
+
+fn drawStyledTextRaster(
+    cr_any: *anyopaque,
+    str: []const u8,
+    x: f64,
+    y: f64,
+    size: f64,
+    font: text.Font,
+    italic: bool,
+) void {
     // Spaces have no ink: skip the raster and the composite (blank terminal rows).
     if (std.mem.indexOfNone(u8, str, " ") == null) return;
     const cr: *c.cairo_t = @ptrCast(cr_any);
-    const s = scaleOf(cr);
+    const density = scaleOf(cr);
     const size_f: f32 = @floatCast(size);
-    const m = text.verticalMetrics(font, size_f, s) catch return;
-    const advance = text.measureWidthF(str, font, size_f, s) catch return;
+    const metrics = text.verticalMetrics(font, size_f, density) catch return;
+    const advance = text.measureWidthF(str, font, size_f, density) catch return;
     // Room for glyphs that overhang their pen box on either side.
     const pad: i32 = @max(2, @as(i32, @intFromFloat(@ceil(size_f / 4))));
     const w_logical: i32 = @as(i32, @intFromFloat(@ceil(advance))) + 2 * pad;
-    const h_logical: i32 = @as(i32, @intFromFloat(@ceil(m.ascent + m.descent))) + 2 * pad;
-    const w_dev: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(w_logical)) * s));
-    const h_dev: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(h_logical)) * s));
+    const h_logical: i32 = @as(i32, @intFromFloat(@ceil(metrics.ascent + metrics.descent))) + 2 * pad;
+    const w_dev: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(w_logical)) * density));
+    const h_dev: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(h_logical)) * density));
     if (w_dev <= 0 or h_dev <= 0 or w_dev > 16384 or h_dev > 4096) return;
-    const baseline: i32 = @intFromFloat(@round((@as(f32, @floatFromInt(pad)) + m.ascent) * s));
+    const baseline: i32 = @intFromFloat(@round((@as(f32, @floatFromInt(pad)) + metrics.ascent) * density));
 
     var red: f64 = 1;
     var green: f64 = 1;
@@ -327,23 +306,23 @@ pub fn drawStyledText(cr_any: *anyopaque, str: []const u8, x: f64, y: f64, size:
     const pixels = allocator.alloc(u32, @intCast(w_dev * h_dev)) catch return;
     defer allocator.free(pixels);
     @memset(pixels, 0);
-    text.drawOpts(pixels, w_dev, h_dev, str, .{ .r = @floatCast(red), .g = @floatCast(green), .b = @floatCast(blue), .a = @floatCast(alpha) }, s, font, size_f, .{
+    var dx = x;
+    var dy = y;
+    c.cairo_user_to_device(cr, &dx, &dy);
+    const pad_px: f64 = @round(@as(f32, @floatFromInt(pad)) * density);
+    const surface_x = @round(dx) - pad_px;
+    const options: text.DrawOptions = .{
         .rect = .{ .x = pad, .y = 0, .w = w_logical - pad, .h = h_logical },
         .clip = .{ .x = 0, .y = 0, .w = w_logical, .h = h_logical },
         .ellipsize = false,
         .baseline = baseline,
+        .device_pen_x = @floatCast(dx - surface_x),
         .italic = italic,
-    }) catch return;
+    };
+    text.drawOpts(pixels, w_dev, h_dev, str, .{ .r = @floatCast(red), .g = @floatCast(green), .b = @floatCast(blue), .a = @floatCast(alpha) }, density, font, size_f, options) catch return;
 
-    // Pen and baseline onto whole device pixels, so the raster lands 1:1.
-    // drawOpts started the pen at the rounded device pad (`text.devicePixels`),
-    // so the offset stays whole: a fractional one resamples every glyph
-    // through pixman's slow filtered path and blurs it.
-    var dx = x;
-    var dy = y;
-    c.cairo_user_to_device(cr, &dx, &dy);
-    const pen: f64 = @round(@as(f32, @floatFromInt(pad)) * s);
-    composite(cr, pixels, w_dev, h_dev, @round(dx) - pen, @round(dy) - @as(f64, @floatFromInt(baseline)));
+    // The glyph mask carries the fractional X. Composite its surface 1:1.
+    composite(cr, pixels, w_dev, h_dev, surface_x, @round(dy) - @as(f64, @floatFromInt(baseline)));
 }
 
 /// Adds the box from (`x0`, `y0`) to (`x1`, `y1`) in user space to the path,
@@ -389,8 +368,8 @@ pub const ClipRects = struct {
         // An empty clip has no rectangle array at all.
         const count: usize = @intCast(@max(0, list.*.num_rectangles));
         if (count == 0) return false;
-        for (list.*.rectangles[0..count]) |r| {
-            if (x < r.x + r.width and x + w > r.x and y < r.y + r.height and y + h > r.y) return true;
+        for (list.*.rectangles[0..count]) |rect| {
+            if (x < rect.x + rect.width and x + w > rect.x and y < rect.y + rect.height and y + h > rect.y) return true;
         }
         return false;
     }
@@ -416,6 +395,13 @@ pub fn clipTouches(cr_any: *anyopaque, box: Rect) bool {
     return box.w > 0 and box.h > 0 and box.x < x1 and box.x + box.w > x0 and box.y < y1 and box.y + box.h > y0;
 }
 
+/// The shared tooltip card (`widgets/tooltip.zig`) over `box`, in user space.
+pub fn drawTooltip(cr: *anyopaque, box: Rect, lines: []const []const u8, style: tooltip.Look) void {
+    var layer = Layer.begin(cr, box) orelse return;
+    tooltip.paint(&layer.renderer, layer.local(), lines, style, textSize());
+    layer.finish();
+}
+
 /// An offscreen buffer over `box` (user space), snapped to device pixels.
 /// Paint into `renderer` in box-local coordinates (`local()`), then `finish`
 /// composites it through the context's clip.
@@ -431,16 +417,16 @@ pub const Layer = struct {
 
     pub fn begin(cr_any: *anyopaque, box: Rect) ?Layer {
         const cr: *c.cairo_t = @ptrCast(cr_any);
-        const s = scaleOf(cr);
+        const density = scaleOf(cr);
         var dx: f64 = box.x;
         var dy: f64 = box.y;
         c.cairo_user_to_device(cr, &dx, &dy);
-        const w: i32 = @intFromFloat(@ceil(box.w * s));
-        const h: i32 = @intFromFloat(@ceil(box.h * s));
+        const w: i32 = @intFromFloat(@ceil(box.w * density));
+        const h: i32 = @intFromFloat(@ceil(box.h * density));
         if (w <= 0 or h <= 0 or w > 16384 or h > 16384) return null;
         const pixels = allocator.alloc(u32, @intCast(w * h)) catch return null;
         @memset(pixels, 0);
-        var renderer = paint.Renderer.init(pixels, w, h, s);
+        var renderer = paint.Renderer.init(pixels, w, h, density);
         renderer.palette = theme.shellPalette();
         return .{ .cr = cr, .pixels = pixels, .width = w, .height = h, .device_x = @round(dx), .device_y = @round(dy), .box = box, .renderer = renderer };
     }
@@ -725,4 +711,26 @@ pub fn drawProgressRing(cr_any: *anyopaque, box: ItemBox, fraction: f64, color: 
         c.cairo_arc(cr, x, y, radius, -std.math.pi / 2.0, -std.math.pi / 2.0 + 2 * std.math.pi * amount);
         c.cairo_stroke(cr);
     }
+}
+
+test "fractional Cairo pen uses the shared glyph mask on an integer-aligned surface" {
+    const w = 120;
+    const h = 50;
+    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, w, h).?;
+    defer c.cairo_surface_destroy(surface);
+    const cr = c.cairo_create(surface).?;
+    defer c.cairo_destroy(cr);
+    c.cairo_scale(cr, 1.5, 1.5);
+    c.cairo_set_source_rgb(cr, 1, 1, 1);
+    // The transformed pen lands at 15.75 and the baseline at 30.
+    drawText(cr, "Av", 10.5, 20, 14, false);
+    c.cairo_surface_flush(surface);
+    const data: [*]const u32 = @ptrCast(@alignCast(c.cairo_image_surface_get_data(surface)));
+    var expected: [w * h]u32 = @splat(0);
+    try text.drawOpts(&expected, w, h, "Av", .{ .r = 1, .g = 1, .b = 1, .a = 1 }, 1.5, .manrope, 14, .{
+        .rect = .{ .x = 0, .y = 0, .w = 80, .h = 33 },
+        .device_pen_x = 15.75,
+        .baseline = 30,
+    });
+    try std.testing.expectEqualSlices(u32, &expected, data[0..expected.len]);
 }

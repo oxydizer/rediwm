@@ -16,6 +16,7 @@ const Encode = @import("../scene_output.zig").Encode;
 const output_config = @import("config").output_config;
 const policy = @import("hdr_policy.zig");
 const edid_hdr = @import("edid_hdr.zig");
+const hdr_login = @import("../output/hdr_login.zig");
 const night_color = @import("../night_light/color.zig");
 const log = std.log.scoped(.output);
 
@@ -29,6 +30,9 @@ pub const State = struct {
     /// The EDID's HDR static metadata, read the first time the signal is wanted.
     edid: ?edid_hdr.Static = null,
     edid_read: bool = false,
+    /// What the last successful commit on a lit output carried, for the
+    /// login snapshot (`hdr_login.observe`).
+    evidence: ?hdr_login.Observed = null,
 };
 
 fn fourcc(code: *const [4]u8) u32 {
@@ -37,14 +41,50 @@ fn fourcc(code: *const [4]u8) u32 {
 const format_sdr = fourcc("XR24"); // DRM_FORMAT_XRGB8888, wlroots' default
 const formats_10bit = [_]u32{ fourcc("XR30"), fourcc("XB30") }; // XRGB2101010, XBGR2101010
 
-/// The configured mode for this output; HDR is opt-in.
+/// HDR is opt-in. With a shown account's published list, the greeter sends
+/// the signal only where that account's session committed it on the same
+/// monitor in the same mode (`hdr_login.greeterSetting`); otherwise it
+/// follows its own config.
+fn setting(head: *Head) hdr_login.Setting {
+    if (head.server.greeter_hdr) |published| return hdr_login.greeterSetting(published, facts(head));
+    const config = Output.configured(head.server, head.wlr_output) orelse return .{};
+    return .{ .mode = config.hdr, .sdr_white = config.sdr_white };
+}
+
+fn facts(head: *Head) hdr_login.Facts {
+    const out = head.wlr_output;
+    return .{ .name = std.mem.span(out.name), .identity = identity(out), .width = out.width, .height = out.height, .refresh_mhz = out.refresh };
+}
+
+fn identity(out: *wlr.Output) u64 {
+    const span = struct {
+        fn of(text: ?[*:0]u8) []const u8 {
+            return if (text) |value| std.mem.span(value) else "";
+        }
+    }.of;
+    return hdr_login.identity(span(out.make), span(out.model), span(out.serial));
+}
+
+/// After a successful commit in a desktop session: what the head now
+/// carries is the evidence the greeter may follow. Blanked or client-off
+/// outputs are not evidence.
+fn record(head: *Head) void {
+    const server = head.server;
+    if (server.greeter_mode or server.login_appearance_dir == null) return;
+    const now = facts(head);
+    const lit = (head.wlr_output.enabled and !head.idle_blanked and !head.user_disabled) and !head.power_off;
+    const seen: hdr_login.Observed = .{ .on = active(head), .identity = now.identity, .width = now.width, .height = now.height, .refresh_mhz = now.refresh_mhz };
+    if (hdr_login.observe(&head.hdr.evidence, lit, seen)) server.queueLoginHdr();
+}
+
+/// The configured mode for this head.
 pub fn mode(head: *Head) Mode {
-    return if (Output.configured(head.server, head.wlr_output)) |config| config.hdr else .off;
+    return setting(head).mode;
 }
 
 /// The configured SDR white level in nits.
 pub fn sdrWhite(head: *Head) f32 {
-    return if (Output.configured(head.server, head.wlr_output)) |config| config.sdr_white else output_config.sdr_white_default;
+    return setting(head).sdr_white;
 }
 
 /// The white level the signal uses: the setting, capped at the peak the
@@ -60,9 +100,9 @@ pub fn sdrWhiteSent(head: *Head) f32 {
 /// `HDR_OUTPUT_METADATA` properties; other backends leave them empty.
 pub fn supported(head: *Head) bool {
     const out = head.wlr_output;
-    const pq: u32 = @intCast(@backingInt(wlr.color.TransferFunction.st2084_pq));
+    const pq_value: u32 = @intCast(@backingInt(wlr.color.TransferFunction.st2084_pq));
     const bt2020: u32 = @intCast(@backingInt(wlr.color.NamedPrimaries.bt2020));
-    return out.supported_transfer_functions & pq != 0 and out.supported_primaries & bt2020 != 0;
+    return out.supported_transfer_functions & pq_value != 0 and out.supported_primaries & bt2020 != 0;
 }
 
 /// The output has committed an HDR image description.
@@ -83,9 +123,9 @@ pub fn refused(head: *Head) bool {
 /// The output pass should blend this output in linear light: HDR is on, and
 /// the output either can take HDR10 or is headless or nested, where the linear
 /// pass, encoded back to sRGB, is how phase 2 is checked without a test hook.
-/// A DRM display that cannot take HDR stays as it was. Never the greeter.
+/// A DRM display that cannot take HDR stays as it was.
 pub fn linearWanted(head: *Head) bool {
-    if (head.server.greeter_mode or mode(head) != .on) return false;
+    if (mode(head) != .on) return false;
     return !head.wlr_output.isDrm() or supported(head);
 }
 
@@ -171,6 +211,7 @@ fn imageDescription(head: *Head) wlr.Output.ImageDescription {
 /// A frame state was committed, or failed to. Only one that carries the
 /// switch `prepare` put on it counts; the next `prepare` decides again.
 pub fn committed(head: *Head, state: *const wlr.Output.State, success: bool) void {
+    if (success) record(head);
     const asked = head.hdr.policy.pending orelse return;
     if (!state.committed.image_description) return;
     policy.committed(&head.hdr.policy, success, active(head));
@@ -183,10 +224,6 @@ pub fn committed(head: *Head, state: *const wlr.Output.State, success: bool) voi
     } else if (!asked and !now) {
         log.info("output '{s}': HDR10 off", .{name});
     }
-    if (now != head.hdr.cursor_locked) {
-        head.wlr_output.lockSoftwareCursors(now);
-        head.hdr.cursor_locked = now;
-    }
     // A switch that did not take hands the gamma table back.
     if (now != asked) handOverGamma(head);
     sync(head);
@@ -196,6 +233,15 @@ pub fn committed(head: *Head, state: *const wlr.Output.State, success: bool) voi
 /// Each call is cheap; a change repaints the output.
 pub fn sync(head: *Head) void {
     const server = head.server;
+    // wlroots converts a hardware cursor using the transfer function's
+    // reference luminance. Our custom white level and night-light matrix
+    // require drawing it into the same linear image as the desktop.
+    const software = active(head) and (!server.renderer_hdr_cursor or
+        sdrWhiteSent(head) != output_config.sdr_white_default or server.night_light.outputTemperature(head) != 6500);
+    if (software != head.hdr.cursor_locked) {
+        head.wlr_output.lockSoftwareCursors(software);
+        head.hdr.cursor_locked = software;
+    }
     _ = server.output_renderer.setLinear(head.scene_target, linearWanted(head));
     _ = server.output_renderer.setEncode(head.scene_target, &encodeFor(head));
 }

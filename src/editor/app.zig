@@ -1,7 +1,7 @@
 const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const ui = @import("ui").cairo;
 const theme = @import("ui").theme;
 const scrollbar = @import("ui").widgets.scrollbar;
@@ -9,7 +9,6 @@ const button = @import("ui").widgets.button;
 const field = @import("ui").widgets.field;
 const dialog = @import("ui").widgets.dialog;
 const menu = @import("ui").context_menu;
-const p = @import("pango.zig");
 const caret_mod = @import("caret.zig");
 const reflow_mod = @import("reflow.zig");
 const input = @import("ui").input;
@@ -28,13 +27,9 @@ const app_drafts = @import("app_drafts.zig");
 const app_move = @import("app_move.zig");
 const app_recent = @import("app_recent.zig");
 const drafts = @import("drafts.zig");
+const editor_preferences = @import("preferences.zig");
 const a = std.heap.c_allocator;
-pub const top: f64 = 40;
 pub const status_h: f64 = 26;
-/// A tab is this wide while there is room; tabs share the strip down to
-/// `tab_min`, and beyond that the strip scrolls.
-pub const tab_max: f64 = 176;
-pub const tab_min: f64 = 112;
 const Status = struct {
     revision: usize = std.math.maxInt(usize),
     cursor: usize = 0,
@@ -43,8 +38,8 @@ const Status = struct {
 };
 /// Stand-in for the position of a cursor too far from the view to measure.
 pub const far: c_int = 1_000_000 * 1024;
-pub const Action = enum { new, new_window, open, open_recent, save, save_as, find, replace, wrap };
-pub const labels = [_]i18n.Message{ i18n.msg("New"), i18n.msg("New Window"), i18n.msg("Open"), i18n.msg("Open Recent"), i18n.msg("Save"), i18n.msg("Save As"), i18n.msg("Find"), i18n.msg("Replace"), i18n.msg("Word Wrap") };
+pub const Action = enum { new, new_window, open, open_recent, save, save_as, find, replace, wrap, line_numbers };
+pub const labels = [_]i18n.Message{ i18n.msg("New"), i18n.msg("New Window"), i18n.msg("Open"), i18n.msg("Open Recent"), i18n.msg("Save"), i18n.msg("Save As"), i18n.msg("Find"), i18n.msg("Replace"), i18n.msg("Word Wrap"), i18n.msg("Line Numbers") };
 /// The menu row whose submenu lists the recent files.
 pub const recent_row = @intFromEnum(Action.open_recent);
 pub const Tab = struct {
@@ -62,13 +57,16 @@ pub const Tab = struct {
     /// text it holds; null while the tab has none (see `drafts.zig`).
     draft_name: ?u64 = null,
     draft_rev: ?usize = null,
-    pub fn deinit(t: *Tab) void {
-        t.doc.deinit();
-        if (t.path) |path| a.free(path);
-        a.destroy(t);
+    /// Shown side by side with another version of its text (`compare.zig`).
+    compare: ?*@import("compare.zig").Compare = null,
+    pub fn deinit(tab: *Tab) void {
+        if (tab.compare) |cmp| cmp.deinit();
+        tab.doc.deinit();
+        if (tab.path) |path| a.free(path);
+        a.destroy(tab);
     }
-    pub fn name(t: *Tab) []const u8 {
-        return if (t.path) |path| std.fs.path.basename(path) else tr("Untitled");
+    pub fn name(tab: *Tab) []const u8 {
+        return if (tab.path) |path| std.fs.path.basename(path) else tr("Untitled");
     }
 };
 pub const App = struct {
@@ -76,8 +74,8 @@ pub const App = struct {
     selected: usize = 0,
     next_id: usize = 1,
     /// How far the tab strip is scrolled, in pixels.
-    tab_scroll: f64 = 0,
-    strip_seen: app_controls.Strip = .{},
+    /// The window's own tab strip, when the compositor cannot show the tabs.
+    strip: @import("ui").tab_strip = .{},
     w: i32 = 900,
     h: i32 = 620,
     scale: i32 = 1,
@@ -110,9 +108,11 @@ pub const App = struct {
     menu_open: bool = false,
     menu_selected: ?usize = null,
     menu_anchor: f64 = 0,
+    menu_glide: @import("ui").menu_glide.Glide = .{},
     /// The Open Recent submenu is showing; `sub_selected` is its highlighted row.
     sub_open: bool = false,
     sub_selected: ?usize = null,
+    sub_glide: @import("ui").menu_glide.Glide = .{},
     /// Paths for that submenu, newest first, reread each time the menu opens.
     recent: std.ArrayList([:0]u8) = .empty,
     environ: std.process.Environ = .empty,
@@ -122,6 +122,10 @@ pub const App = struct {
     strip_in_titlebar: bool = false,
     dragging: bool = false,
     drag_word: ?[2]usize = null,
+    /// A compare's old pane: a drag selecting in it, and the segments it
+    /// last drew (for clicks: `compare_view.oldIndexAt`).
+    old_dragging: bool = false,
+    old_rows: std.ArrayList(@import("compare_view.zig").OldRow) = .empty,
     last_text_click: ?struct { time: i64, x: f64, y: f64, tab: usize } = null,
     scroll_drag: scrollbar.Drag = .{},
     bar_appearance: scrollbar.Appearance = .{},
@@ -132,9 +136,16 @@ pub const App = struct {
     px: f64 = -1,
     py: f64 = -1,
     wrap: bool = true,
+    line_numbers: bool = false,
+    line_count_revision: usize = std.math.maxInt(usize),
+    line_count: usize = 1,
     io: std.Io,
     operation: ?*op.Operation = null,
     queue: std.ArrayList([:0]u8) = .empty,
+    /// What the current tab's compare pads rows with (`App.port`).
+    pad_context: @import("compare_view.zig").PadContext = undefined,
+    /// Compares waiting for their file's tab to load (`openComparing`).
+    pending_compares: std.ArrayList(@import("app_files.zig").PendingCompare) = .empty,
     close_tab: ?usize = null,
     close_all: bool = false,
     close_choice: usize = 2,
@@ -160,14 +171,30 @@ pub const App = struct {
         try self.newTab();
         return self;
     }
+    pub fn loadPreferences(self: *App) void {
+        const file = editor_preferences.Preferences.path(a, self.environ) catch return;
+        defer a.free(file);
+        self.line_numbers = editor_preferences.Preferences.load(a, self.io, file).line_numbers;
+    }
+    pub fn savePreferences(self: *App) void {
+        const file = editor_preferences.Preferences.path(a, self.environ) catch return;
+        defer a.free(file);
+        const preferences: editor_preferences.Preferences = .{
+            .line_numbers = self.line_numbers,
+        };
+        preferences.save(a, self.io, file) catch {};
+    }
     pub fn deinit(self: *App) void {
         self.deinitDrafts();
         self.deinitRecent();
         if (self.operation) |job| job.deinit();
-        for (self.tabs.items) |t| t.deinit();
+        for (self.tabs.items) |tab| tab.deinit();
         self.tabs.deinit(a);
         for (self.queue.items) |path| a.free(path);
         self.queue.deinit(a);
+        for (self.pending_compares.items) |*pending| pending.deinit();
+        self.pending_compares.deinit(a);
+        self.old_rows.deinit(a);
         self.query.deinit(a);
         self.replacement.deinit(a);
         self.clipboard.deinit(a);
@@ -189,26 +216,26 @@ pub const App = struct {
         return &self.current().doc;
     }
     pub fn findTab(self: *App, id: usize) ?usize {
-        for (self.tabs.items, 0..) |t, i| if (t.id == id) return i;
+        for (self.tabs.items, 0..) |tab, i| if (tab.id == id) return i;
         return null;
     }
     pub fn newTab(self: *App) !void {
         if (self.close_tab != null) return;
-        const t = try a.create(Tab);
-        errdefer a.destroy(t);
-        t.* = .{ .id = self.next_id };
+        const tab = try a.create(Tab);
+        errdefer a.destroy(tab);
+        tab.* = .{ .id = self.next_id };
         self.next_id += 1;
-        try self.tabs.append(a, t);
+        try self.tabs.append(a, tab);
         self.selected = self.tabs.items.len - 1;
         self.changed();
     }
     pub fn changed(self: *App) void {
         self.dirty = true;
         if (self.tabs.items.len == 0) return;
-        const t = self.current();
-        const name = if (std.unicode.utf8ValidateSlice(t.name())) t.name() else tr("Text file");
+        const tab = self.current();
+        const name = if (std.unicode.utf8ValidateSlice(tab.name())) tab.name() else tr("Text file");
         var title: [1024:0]u8 = undefined;
-        const value = i18n.fmtZ(&title, tr("{modified}{name} — Text Editor ({tab}/{tabs})"), .{ .modified = if (t.doc.modified()) "* " else "", .name = name, .tab = self.selected + 1, .tabs = self.tabs.items.len }) catch "";
+        const value = i18n.fmtZ(&title, tr("{modified}{name} — Text Editor ({tab}/{tabs})"), .{ .modified = if (tab.doc.modified()) "* " else "", .name = name, .tab = self.selected + 1, .tabs = self.tabs.items.len }) catch "";
         // Resizing and moving the caret do not change the window title. Avoid
         // sending a redundant set_title alongside every resize buffer commit.
         if (!std.mem.eql(u8, std.mem.span(self.getTitle()), value)) {
@@ -216,7 +243,6 @@ pub const App = struct {
             self.title[value.len] = 0;
             self.title_changed = true;
         }
-        self.revealTab();
     }
 
     pub const CaretState = app_paint.CaretState;
@@ -225,7 +251,6 @@ pub const App = struct {
     pub const stepReflow = app_paint.stepReflow;
     pub const caretDamage = app_paint.caretDamage;
     pub const paintCaret = app_paint.paintCaret;
-    pub const tabRight = app_paint.tabRight;
     pub const dismissMenu = app_paint.dismissMenu;
     pub const toggleMenu = app_paint.toggleMenu;
     pub const menuBox = app_paint.menuBox;
@@ -234,20 +259,15 @@ pub const App = struct {
     pub const paintMenu = app_paint.paintMenu;
     pub const paintButton = app_paint.paintButton;
     pub const paintIcon = app_controls.paintIcon;
-    pub const tabWidth = app_controls.tabWidth;
-    pub const tabX = app_controls.tabX;
-    pub const tabAt = app_controls.tabAt;
-    pub const tabScrollMax = app_controls.tabScrollMax;
-    pub const scrollTabs = app_controls.scrollTabs;
-    pub const revealTab = app_controls.revealTab;
-    pub const tabCloseBox = app_controls.tabCloseBox;
-    pub const newButtonBox = app_controls.newButtonBox;
-    pub const menuButtonBox = app_controls.menuButtonBox;
     pub const hoverTarget = app_controls.hoverTarget;
+    pub const stripTabs = app_controls.stripTabs;
+    pub const stripMotion = app_controls.stripMotion;
+    pub const stripAction = app_controls.stripAction;
     pub const buttonProximity = app_controls.buttonProximity;
     pub const proximityChanged = app_controls.proximityChanged;
     pub const render = app_paint.render;
     pub const paintLine = app_paint.paintLine;
+    pub const paintLineNumber = app_paint.paintLineNumber;
     pub const paintClose = app_paint.paintClose;
     pub fn getTitle(self: *App) [*:0]const u8 {
         return &self.title;
@@ -256,6 +276,7 @@ pub const App = struct {
     pub const message = app_files.message;
     pub const failure = app_files.failure;
     pub const open = app_files.open;
+    pub const openComparing = app_files.openComparing;
     pub const sync = app_files.sync;
     pub const choose = app_files.choose;
     pub const startSave = app_files.startSave;
@@ -287,10 +308,14 @@ pub const App = struct {
     pub const resize = app_view.resize;
     pub const viewTop = app_view.viewTop;
     pub const topInset = app_view.topInset;
+    pub const editorLayout = app_search.editorLayout;
     pub const openMenuAt = app_paint.openMenuAt;
+    pub const stepMenus = app_paint.stepMenus;
+    pub const menusAnimating = app_paint.menusAnimating;
     pub const viewHeight = app_view.viewHeight;
     pub const cancelDrag = app_view.cancelDrag;
     pub const cursorName = app_view.cursorName;
+    pub const textOriginX = app_view.textOriginX;
     pub const scrollbarGeometry = app_view.scrollbarGeometry;
     pub const scrollOffset = app_view.scrollOffset;
     pub const seekScroll = app_view.seekScroll;

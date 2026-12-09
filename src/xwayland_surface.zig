@@ -141,8 +141,8 @@ pub fn serverDecorations(self: *const Adapter) bool {
         .client => return false,
         .auto => {},
     };
-    const d = self.xsurface.decorations;
-    return !(d.no_title and d.no_border);
+    const decorations = self.xsurface.decorations;
+    return !(decorations.no_title and decorations.no_border);
 }
 
 /// Positions arrive in world coordinates multiplied by the X11 rendering
@@ -151,18 +151,18 @@ pub fn configure(self: *Adapter, x: i32, y: i32, width: i32, height: i32) void {
     const hints: ?*const SizeHints = if (self.xsurface.size_hints) |ptr| @ptrCast(@alignCast(ptr)) else null;
     const size = applySizeHints(width, height, hints);
     const xwayland = self.window.server.xwayland;
-    const root_x = if (xwayland) |xw| xw.root_x else 0;
-    const root_y = if (xwayland) |xw| xw.root_y else 0;
+    const root_x = if (xwayland) |found| found.root_x else 0;
+    const root_y = if (xwayland) |found| found.root_y else 0;
     self.xsurface.configure(clampPos(x - root_x), clampPos(y - root_y), clampSize(size.width), clampSize(size.height));
     self.awaiting_commit = true;
 }
 
-pub fn clampPos(v: i32) i16 {
-    return @intCast(std.math.clamp(v, std.math.minInt(i16), std.math.maxInt(i16)));
+pub fn clampPos(value: i32) i16 {
+    return @intCast(std.math.clamp(value, std.math.minInt(i16), std.math.maxInt(i16)));
 }
 
-pub fn clampSize(v: i32) u16 {
-    return @intCast(std.math.clamp(v, 1, @as(i32, std.math.maxInt(u16))));
+pub fn clampSize(value: i32) u16 {
+    return @intCast(std.math.clamp(value, 1, @as(i32, std.math.maxInt(u16))));
 }
 
 pub const ClientSize = struct { width: i32, height: i32 };
@@ -297,7 +297,7 @@ fn handleRequestConfigure(
     const toplevel = adapter.window;
     if (!toplevel.rules_resolved) toplevel.resolveInitialRules();
 
-    const n = toplevel.surfaceScale();
+    const factor = toplevel.surfaceScale();
     var x: i32 = toplevel.x;
     var y: i32 = toplevel.y;
     var width_x: i32 = if (event.mask & config_width != 0)
@@ -311,14 +311,14 @@ fn handleRequestConfigure(
 
     if (!toplevel.in_world) {
         const xwayland = toplevel.server.xwayland;
-        if (event.mask & config_x != 0) x = xscale.worldFloor(@as(i32, event.x) + (if (xwayland) |xw| xw.root_x else @as(i32, 0)), n);
-        if (event.mask & config_y != 0) y = xscale.worldFloor(@as(i32, event.y) + (if (xwayland) |xw| xw.root_y else @as(i32, 0)), n);
+        if (event.mask & config_x != 0) x = xscale.worldFloor(@as(i32, event.x) + (if (xwayland) |found| found.root_x else @as(i32, 0)), factor);
+        if (event.mask & config_y != 0) y = xscale.worldFloor(@as(i32, event.y) + (if (xwayland) |found| found.root_y else @as(i32, 0)), factor);
     }
-    if (toplevel.open_rules.width) |rw| width_x = xscale.surfaceLength(@as(i32, @intCast(rw)), n);
-    if (toplevel.open_rules.height) |rh| height_x = xscale.surfaceLength(@as(i32, @intCast(rh)), n);
+    if (toplevel.open_rules.width) |rw| width_x = xscale.surfaceLength(@as(i32, @intCast(rw)), factor);
+    if (toplevel.open_rules.height) |rh| height_x = xscale.surfaceLength(@as(i32, @intCast(rh)), factor);
     if (toplevel.forcedGeometry()) |forced| {
-        width_x = xscale.surfaceLength(forced.width, n);
-        height_x = xscale.surfaceLength(forced.height, n);
+        width_x = xscale.surfaceLength(forced.width, factor);
+        height_x = xscale.surfaceLength(forced.height, factor);
     }
     if (width_x <= 0) width_x = 1;
     if (height_x <= 0) height_x = 1;
@@ -335,11 +335,11 @@ fn handleRequestConfigure(
         if (toplevel.resolveTargetOutput()) |out| {
             const usable = out.usableBox();
             if (usable.width > 0 and usable.height > 0) {
-                if (width_x > xscale.surfaceLength(usable.width, n)) width_x = xscale.surfaceLength(usable.width, n);
-                if (height_x > xscale.surfaceLength(usable.height, n)) height_x = xscale.surfaceLength(usable.height, n);
+                if (width_x > xscale.surfaceLength(usable.width, factor)) width_x = xscale.surfaceLength(usable.width, factor);
+                if (height_x > xscale.surfaceLength(usable.height, factor)) height_x = xscale.surfaceLength(usable.height, factor);
 
-                const world_w = xscale.worldLength(width_x, n);
-                const world_h = xscale.worldLength(height_x, n);
+                const world_w = xscale.worldLength(width_x, factor);
+                const world_h = xscale.worldLength(height_x, factor);
                 const max_x = usable.x + @max(0, usable.width - world_w);
                 const max_y = usable.y + @max(0, usable.height - world_h);
                 x = std.math.clamp(x, usable.x, max_x);
@@ -348,8 +348,8 @@ fn handleRequestConfigure(
         }
     }
 
-    const conf_x = xscale.surfacePosition((x + toplevel.borderWidth()), n);
-    const conf_y = xscale.surfacePosition((y + toplevel.titlebarHeight()), n);
+    const conf_x = xscale.surfacePosition((x + toplevel.borderWidth()), factor);
+    const conf_y = xscale.surfacePosition((y + toplevel.titlebarHeight()), factor);
     adapter.configure(conf_x, conf_y, width_x, height_x);
     if (!toplevel.in_world and (x != 0 or y != 0)) {
         if (!toplevel.open_rules.hasPositionRule()) {

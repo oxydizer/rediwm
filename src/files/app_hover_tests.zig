@@ -3,7 +3,7 @@
 const std = @import("std");
 const App = @import("app.zig").App;
 const anim = @import("ui").anim;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const header = @import("header.zig");
 const ui_theme = @import("ui").theme;
 const clipDamage = @import("app_draw.zig").clipDamage;
@@ -19,6 +19,9 @@ test "retained hover repairs match complete Cairo rasters across isolated transi
     ui_theme.global.app_sidebar_selected_marker = .{ 1, 0.95, 0.84, 1 };
     ui_theme.global.app_sidebar_item_radius = 10;
     ui_theme.global.app_sidebar[3] = 0.5;
+    ui_theme.global.relief_depth = 3;
+    ui_theme.global.relief_softness = 3;
+    ui_theme.global.button_pressed_relief = .inset;
     const before = anim.currentSettings();
     defer anim.applySettings(before);
     anim.applySettings(.{ .reduced_motion = .off });
@@ -31,6 +34,7 @@ test "retained hover repairs match complete Cairo rasters across isolated transi
     defer points.deinit(std.testing.allocator);
 
     for ([_]bool{ false, true }) |list| {
+        ui_theme.global.button_relief = if (list) .inset else .raised;
         ui_theme.global.app_highlight_bevel = if (list) 7 else 0;
         app.list_view = list;
 
@@ -49,7 +53,7 @@ test "retained hover repairs match complete Cairo rasters across isolated transi
 
         // Exercise toolbar controls using their current geometry.
         for (std.meta.tags(header.Action)) |action| {
-            const rect = header.rect(app.w, app.inRepository(), action);
+            const rect = header.rect(app.w, action);
             if (rect.w <= 0 or rect.h <= 0) continue;
             try points.append(std.testing.allocator, .{
                 rect.x + rect.w / 2,
@@ -141,7 +145,7 @@ test "retained hover repairs match complete Cairo rasters across isolated transi
                     var mismatch_offset: ?usize = null;
                     for (actual, expected, 0..) |a, b, i| {
                         const delta = @abs(@as(i16, a) - @as(i16, b));
-                if (delta > 0) {
+                        if (delta > 0) {
                             mismatch_offset = i;
                             break;
                         }
@@ -178,6 +182,33 @@ test "retained hover repairs match complete Cairo rasters across isolated transi
             }
         }
     }
+}
+
+test "filename tooltip waits for a stable item hover and cancels on leave" {
+    var app = try testApp();
+    defer app.deinit();
+    app.loading = false;
+    try testItems(&app, 12);
+
+    const point = pointOnItem(&app, 0);
+    app.handleMotion(point[0], point[1]);
+    app.stepHover(1000);
+
+    try std.testing.expectEqual(@as(?usize, 0), app.filename_tip_index);
+    try std.testing.expectEqual(@as(?i64, 1450), app.filename_tip_deadline_ms);
+    try std.testing.expect(!app.filename_tip_visible);
+
+    app.stepHover(1449);
+    try std.testing.expect(!app.filename_tip_visible);
+    app.stepHover(1450);
+    try std.testing.expect(app.filename_tip_visible);
+    try std.testing.expect(app.filename_tip_deadline_ms == null);
+
+    app.handleMotion(-1, -1);
+    app.stepHover(1460);
+    try std.testing.expect(app.filename_tip_index == null);
+    try std.testing.expect(app.filename_tip_deadline_ms == null);
+    try std.testing.expect(!app.filename_tip_visible);
 }
 
 test "item hover glides between cells and rests without repaints or wakeups" {
@@ -275,7 +306,7 @@ test "sidebar hover glides between places and leaves the current one to its own 
     defer app.deinit();
     app.loading = false;
     app.dirty = false;
-    const places_card = app.sidebarLayout().cards[@intFromEnum(@import("app_model.zig").SidebarSection.places)];
+    const places_card = app.sidebarLayout().cards[@backingInt(@import("app_model.zig").SidebarSection.places)];
     const places_source_top = app.contentTop() - app.sidebar_scroll;
     const places_screen_offset: f64 = @floatFromInt(places_card.y + places_card.header_height - places_source_top);
     // Home is the current place (history starts at home_dir).
@@ -336,7 +367,7 @@ test "sidebar surface owns place hover and clears modal and departed targets" {
     defer app.deinit();
     app.loading = false;
 
-    const places_card = app.sidebarLayout().cards[@intFromEnum(@import("app_model.zig").SidebarSection.places)];
+    const places_card = app.sidebarLayout().cards[@backingInt(@import("app_model.zig").SidebarSection.places)];
     const places_source_top = app.contentTop() - app.sidebar_scroll;
     const places_screen_offset: f64 = @floatFromInt(places_card.y + places_card.header_height - places_source_top);
     app.handleMotion(70, @as(f64, @floatFromInt(app.placeY(1))) + 10 + places_screen_offset);
@@ -509,23 +540,18 @@ test "column surface owns list header hover and clears modal and departed target
     app.menu = .background;
     app.updateColumnSurface();
     try std.testing.expect(app.column_surface.hovered == null);
-
-    app.menu = null;
-    app.transfer_view.active = true;
-    app.updateColumnSurface();
-    try std.testing.expect(app.column_surface.hovered == null);
 }
 
 test "toolbar surface owns enabled hover targets and clears disabled and departed targets" {
     var app = try testApp();
     defer app.deinit();
 
-    const cut = header.rect(app.w, false, .cut);
+    const cut = header.rect(app.w, .cut);
     try std.testing.expect(!app.toolbarButtonEnabled(.cut));
     app.handleMotion(cut.x + cut.w / 2, cut.y + cut.h / 2);
     try std.testing.expect(app.toolbar_surface.hovered == null);
 
-    const refresh = header.rect(app.w, false, .refresh);
+    const refresh = header.rect(app.w, .refresh);
     app.handleMotion(refresh.x + refresh.w / 2, refresh.y + refresh.h / 2);
     try std.testing.expectEqual(@as(u64, @backingInt(header.Action.refresh)), app.toolbar_surface.hovered.?.id);
     try std.testing.expectEqual(refresh.x, app.hoveredToolbarButton().?.x);
@@ -539,7 +565,7 @@ test "toolbar proximity uses shared button geometry and damages in-button motion
     var app = try testApp();
     defer app.deinit();
 
-    const rect = header.rect(app.w, false, .refresh);
+    const rect = header.rect(app.w, .refresh);
     const x = rect.x + rect.w / 2;
     const y = rect.y + rect.h / 2;
 
@@ -559,7 +585,7 @@ test "toolbar proximity uses shared button geometry and damages in-button motion
     try std.testing.expect(app.paint_damage.?.contains(x, y));
 }
 
-test "dialog surface owns generic modal button hover targets" {
+test "generic modal button feedback follows the painted footer" {
     var app = try testApp();
     defer app.deinit();
 
@@ -579,13 +605,13 @@ test "dialog surface owns generic modal button hover targets" {
 
         app.mouse_x = dx + dw - 144;
         app.mouse_y = dy + 98;
-        app.updateDialogSurface();
-        try std.testing.expectEqual(@as(u64, 1), app.dialog_surface.hovered.?.id);
+        _ = @import("app_dialog_buttons.zig").step(&app, 1000);
+        try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[0].state.pointer);
         try std.testing.expectEqual(@as(usize, 1), app.hoverKey());
 
         app.mouse_x = dx + dw - 56;
-        app.updateDialogSurface();
-        try std.testing.expectEqual(@as(u64, 2), app.dialog_surface.hovered.?.id);
+        _ = @import("app_dialog_buttons.zig").step(&app, 1000);
+        try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[1].state.pointer);
         try std.testing.expectEqual(@as(usize, 2), app.hoverKey());
     }
 
@@ -598,27 +624,24 @@ test "dialog surface owns generic modal button hover targets" {
     for (0..3) |i| {
         app.mouse_x = dx + 16 + @as(f64, @floatFromInt(i)) * (button_w + 8) + button_w / 2;
         app.mouse_y = dy + 98;
-        app.updateDialogSurface();
-        try std.testing.expectEqual(@as(u64, @intCast(i + 1)), app.dialog_surface.hovered.?.id);
+        _ = @import("app_dialog_buttons.zig").step(&app, 1000);
+        try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[i].state.pointer);
         try std.testing.expectEqual(i + 1, app.hoverKey());
     }
 
-    // A specialized dialog keeps its own interaction path.
-    app.dialog = .{ .kind = .transfers, .title = "Transfers" };
-    app.updateDialogSurface();
-    try std.testing.expect(app.dialog_surface.hovered == null);
-
-    // Closing a dialog clears any retained dialog target.
-    app.dialog = .{ .kind = .terminal_close, .title = "Close terminal?" };
-    app.mouse_x = dx + dw - 144;
-    app.mouse_y = dy + 98;
-    app.updateDialogSurface();
-    try std.testing.expect(app.dialog_surface.hovered != null);
+    // The extra service checkbox moves the footer up by 16px. The
+    // top of the actual button is outside the old 130px dialog layout.
+    app.dialog.?.service_conflict = true;
+    const footer = @import("app_dialog_buttons.zig").Footer.init(&app);
+    const first = footer.box(0);
+    app.handleMotion(first.x + 10, first.y + 1);
+    try std.testing.expectEqual(@as(?usize, 0), footer.hit(app.mouse_x, app.mouse_y));
+    try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[0].state.pointer);
     app.closeDialog();
-    try std.testing.expect(app.dialog_surface.hovered == null);
+    try std.testing.expect(app.dialog == null);
 }
 
-test "dialog surface owns inline rename buttons and clears departed targets" {
+test "inline rename feedback clears departed targets" {
     var app = try testApp();
     defer app.deinit();
 
@@ -627,17 +650,17 @@ test "dialog surface owns inline rename buttons and clears departed targets" {
 
     app.mouse_x = card.confirm.x + card.confirm.w / 2;
     app.mouse_y = card.confirm.y + card.confirm.h / 2;
-    app.updateDialogSurface();
-    try std.testing.expectEqual(@as(u64, 1), app.dialog_surface.hovered.?.id);
+    _ = @import("app_dialog_buttons.zig").step(&app, 1000);
+    try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[0].state.pointer);
     try std.testing.expectEqual(@as(usize, 1), app.hoverKey());
 
     app.mouse_x = card.cancel.x + card.cancel.w / 2;
     app.mouse_y = card.cancel.y + card.cancel.h / 2;
-    app.updateDialogSurface();
-    try std.testing.expectEqual(@as(u64, 2), app.dialog_surface.hovered.?.id);
+    _ = @import("app_dialog_buttons.zig").step(&app, 1000);
+    try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[1].state.pointer);
     try std.testing.expectEqual(@as(usize, 2), app.hoverKey());
 
     app.handleMotion(-1, -1);
-    try std.testing.expect(app.dialog_surface.hovered == null);
+    try std.testing.expectEqual(.idle, app.dialog.?.buttons.footer[1].state.pointer);
     try std.testing.expectEqual(@as(usize, 0), app.hoverKey());
 }

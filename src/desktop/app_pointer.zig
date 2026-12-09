@@ -15,13 +15,13 @@ const ui_theme = @import("ui").theme;
 const widget_button = @import("ui").widgets.button;
 
 fn proximityDistance(self: *App, index: usize, x: f64, y: f64) f32 {
-    const r = self.iconRect(index);
+    const cell = self.iconRect(index);
     const sample = widget_button.sampleProximity(
         .{
-            .x = @floatFromInt(r.x),
-            .y = @floatFromInt(r.y),
-            .w = @floatFromInt(r.w),
-            .h = @floatFromInt(r.h),
+            .x = @floatFromInt(cell.x),
+            .y = @floatFromInt(cell.y),
+            .w = @floatFromInt(cell.w),
+            .h = @floatFromInt(cell.h),
         },
         @floatCast(x),
         @floatCast(y),
@@ -36,12 +36,12 @@ fn proximityDistance(self: *App, index: usize, x: f64, y: f64) f32 {
 }
 
 fn damageProximityAt(self: *App, x: f64, y: f64) void {
-    const t = ui_theme.global;
-    if (!widget_button.proximityGlowVisible(t)) return;
+    const tokens = ui_theme.global;
+    if (!widget_button.proximityGlowVisible(tokens)) return;
 
     for (self.icons.items, 0..) |_, i| {
         if (self.iconRect(i).contains(x, y)) continue;
-        if (proximityDistance(self, i, x, y) < t.border_glow_reach) {
+        if (proximityDistance(self, i, x, y) < tokens.border_glow_reach) {
             self.damageIcon(i);
         }
     }
@@ -64,15 +64,48 @@ pub fn motion(self: *App, x: f64, y: f64) void {
     self.syncCursor();
 }
 
+pub fn stepPromptButtons(self: *App, now: i64) bool {
+    const w = self.geometry.w;
+    const h = self.geometry.h - self.geometry.bottom;
+    const x = if (self.pointer_present) self.x else -1;
+    const y = if (self.pointer_present) self.y else -1;
+    const frame = switch (self.edit) {
+        .open_with, .add_app => if (self.applications) |*picker| picker.stepButtons(now, w, h, x, y) else return false,
+        .rename, .file, .folder => if (self.renameGeometry()) |geo| self.rename_editor.stepButtons(now, geo, x, y) else return false,
+        .trash => self.deletion.stepButtons(now, w, h, x, y),
+        .properties => if (self.properties_dialog.state) |*card| card.stepButtons(now, w, h, x, y) else return false,
+        .trash_properties => if (self.trash_card) |*card| card.stepButtons(now, w, h, x, y) else return false,
+        else => return false,
+    };
+    for (frame.damage.slice()) |rect| self.damageRect(.{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h });
+    return frame.active;
+}
+
 pub fn pointerMotion(self: *App, x: f64, y: f64) void {
-    if (self.edit == .add_app) {
+    if (self.edit == .properties) {
+        if (self.properties_dialog.state) |*card| {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
+            const old_hit = card.hit(w, h, self.x, self.y);
+            if (card.motion(w, h, x, y) or !std.meta.eql(old_hit, card.hit(w, h, x, y))) self.invalidate();
+        }
+        updateProximityPointer(self, x, y);
+        _ = stepPromptButtons(self, nowMs());
+        return;
+    }
+    if (self.edit == .add_app or self.edit == .open_with) {
         if (self.applications) |*picker| {
             const w = self.geometry.w;
             const h = self.geometry.h - self.geometry.bottom;
             const old_hit = picker.hit(w, h, self.x, self.y);
-            if (picker.motion(w, h, x, y) or old_hit != picker.hit(w, h, x, y)) self.invalidate();
+            if (picker.motion(w, h, x, y) or !std.meta.eql(old_hit, picker.hit(w, h, x, y))) self.invalidate();
+            if (picker.search_dragging and picker.focus == .search and x != self.x) {
+                picker.placeSearchCaret(w, h, self.picker_scale, x, true);
+                self.invalidate();
+            }
         }
         updateProximityPointer(self, x, y);
+        _ = stepPromptButtons(self, nowMs());
         return;
     }
     if (self.edit == .trash_properties) {
@@ -83,28 +116,31 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
             if (card.motion(w, h, x, y) or old_hit != card.hit(w, h, x, y)) self.invalidate();
         }
         updateProximityPointer(self, x, y);
+        _ = stepPromptButtons(self, nowMs());
         return;
     }
     if (self.edit == .trash) {
         if (self.deletion.motion(self.geometry.w, self.geometry.h - self.geometry.bottom, x, y)) self.invalidate();
-        const g = self.deletion.geometry(self.geometry.w, self.geometry.h - self.geometry.bottom);
-        const changed = g.target(self.x, self.y) != g.target(x, y);
+        const geo = self.deletion.geometry(self.geometry.w, self.geometry.h - self.geometry.bottom);
+        const changed = geo.target(self.x, self.y) != geo.target(x, y);
         updateProximityPointer(self, x, y);
+        _ = stepPromptButtons(self, nowMs());
         if (changed) self.invalidate();
         return;
     }
     const moved = self.x != x or self.y != y;
     if (moved) self.damageDrag();
     updateProximityPointer(self, x, y);
-    const hover = if (self.edit == .rename) null else self.hit(x, y);
+    const hover = if (self.editingName()) null else self.hit(x, y);
     if (self.hover != hover) {
         if (self.hover) |i| self.damageIcon(i);
         self.hover = hover;
         if (hover) |i| self.damageIcon(i);
     }
-    if (self.renameGeometry()) |g| {
-        if (self.rename_editor.selecting) self.rename_editor.point(g, x, true);
-        if (moved) self.damageRect(damage_mod.expand(g.panel, 2));
+    if (self.renameGeometry()) |geo| {
+        if (self.rename_editor.selecting) self.rename_editor.point(geo, x, true);
+        _ = stepPromptButtons(self, nowMs());
+        if (moved and self.rename_editor.selecting) self.damageRect(damage_mod.expand(geo.panel, 2));
         return;
     }
     if (self.menu) {
@@ -121,9 +157,9 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
         self.damageDrag();
     }
     if (self.rubber) {
-        const r = self.selectionRect();
-        for (self.icons.items) |*ic| {
-            ic.selected = ic.removed == null and r.intersects(self.geometry.rect(ic.cell));
+        const band = self.selectionRect();
+        for (self.icons.items) |*icon| {
+            icon.selected = icon.removed == null and band.intersects(self.geometry.rect(icon.cell));
         }
     }
     if (moved) {
@@ -136,10 +172,18 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
 
 pub fn leave(self: *App) void {
     if (self.pointer_present) damageProximityAt(self, self.x, self.y);
+    if (self.applications) |*picker| {
+        const hit = picker.hit(self.geometry.w, self.geometry.h - self.geometry.bottom, self.x, self.y);
+        if (hit == .row) if (self.promptRect()) |rect| self.damageRect(rect);
+    }
     self.pointer_present = false;
+    _ = stepPromptButtons(self, nowMs());
     self.deletion.placement.grab = null;
     if (self.trash_card) |*card| card.placement.grab = null;
-    if (self.applications) |*picker| picker.placement.grab = null;
+    if (self.applications) |*picker| {
+        picker.placement.grab = null;
+        picker.search_dragging = false;
+    }
     if (self.hover != null) {
         self.damageIcon(self.hover.?);
         self.hover = null;
@@ -151,34 +195,82 @@ pub fn selectionRect(self: *App) grid.Rect {
 }
 
 pub fn deselect(self: *App) void {
-    for (self.icons.items) |*ic| ic.selected = false;
+    for (self.icons.items) |*icon| icon.selected = false;
     self.invalidate();
 }
 
 pub fn button(self: *App, button_code: u32, pressed: bool) void {
+    const completing_lasso = !pressed and button_code == 272 and self.rubber;
     const was_menu = self.menu;
     const was_delete_dialog = self.edit == .trash or self.edit == .trash_properties;
-    const was_renaming = self.edit == .rename;
+    const was_editing_name = self.editingName();
     const menu_hit = was_menu and self.menu_layout.hit(self.x, self.y) != null;
     if (pressed) self.endLaunch();
     self.pointerButton(button_code, pressed);
     self.syncCursor();
     if (pressed) {
-        self.host.keyboard(self.hit(self.x, self.y) != null or self.menu or self.edit != .none or menu_hit or was_delete_dialog or was_renaming);
+        // An empty desktop click must accept keyboard shortcuts as well:
+        // clipboard paste has no selected-icon prerequisite.
+        self.host.keyboard(button_code == 272 or self.hit(self.x, self.y) != null or self.menu or self.edit != .none or menu_hit or was_delete_dialog or was_editing_name);
+    } else if (completing_lasso and !self.rubber) {
+        for (self.icons.items) |item| {
+            if (item.selected and item.removed == null) {
+                self.host.keyboard(true);
+                break;
+            }
+        }
     }
 }
 
 pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     self.invalidate();
-    if (self.edit == .add_app) {
+    if (self.edit == .properties) {
+        if (button_code != 272) return;
+        if (self.properties_dialog.state) |*card| {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
+            if (card.pointerButton(w, h, self.x, self.y, pressed)) return;
+            if (pressed) self.propertiesAction(card.click(w, h, self.x, self.y));
+        }
+        if (pressed and self.edit == .properties) {
+            if (self.promptRect()) |r| {
+                if (!r.contains(self.x, self.y)) self.propertiesAction(.close);
+            }
+        }
+        return;
+    }
+    if (self.edit == .add_app or self.edit == .open_with) {
         if (button_code == 272) {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
             if (self.applications) |*picker| {
-                const w = self.geometry.w;
-                const h = self.geometry.h - self.geometry.bottom;
+                if (!pressed) picker.search_dragging = false;
                 if (picker.pointerButton(w, h, self.x, self.y, pressed)) return;
                 if (pressed) {
-                    const action = picker.click(w, h, self.x, self.y);
-                    self.pickerAction(action);
+                    const bounds = picker.geometry(w, h).box;
+                    const outside = self.x < bounds.x or self.y < bounds.y or self.x >= bounds.x + bounds.w or self.y >= bounds.y + bounds.h;
+                    if (self.edit == .open_with and outside) {
+                        self.closePicker();
+                        self.edit = .none;
+                    } else {
+                        const search = picker.searchRect(w, h);
+                        if (search.contains(self.x, self.y)) {
+                            if (picker.focus != .search) picker.search_edit.scroll = 0;
+                            picker.focus = .search;
+                            picker.placeSearchCaret(w, h, self.picker_scale, self.x, self.shift);
+                            picker.search_dragging = true;
+                        } else {
+                            const action = picker.click(w, h, self.x, self.y);
+                            self.pickerAction(action);
+                        }
+                    }
+                }
+            } else if (self.edit == .open_with and pressed) {
+                const px = @divTrunc(w - 420, 2);
+                const py = @divTrunc(h - 120, 2);
+                if (self.x < px or self.y < py or self.x >= px + 420 or self.y >= py + 120) {
+                    self.closePicker();
+                    self.edit = .none;
                 }
             }
         }
@@ -194,20 +286,20 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
         return;
     }
     if (self.edit == .trash and button_code == 272 and self.deletion.pointerButton(self.geometry.w, self.geometry.h - self.geometry.bottom, self.x, self.y, pressed)) return;
-    if (self.renameGeometry()) |g| {
+    if (self.renameGeometry()) |geo| {
         if (button_code != 272) return;
         if (!pressed) {
             self.rename_editor.selecting = false;
             return;
         }
-        if (g.confirm.contains(self.x, self.y)) {
+        if (geo.confirm.contains(self.x, self.y)) {
             self.finishEdit();
-        } else if (g.cancel.contains(self.x, self.y)) {
+        } else if (geo.cancel.contains(self.x, self.y)) {
             self.edit = .none;
-        } else if (g.field.contains(self.x, self.y)) {
-            self.rename_editor.point(g, self.x, self.shift);
+        } else if (geo.field.contains(self.x, self.y)) {
+            self.rename_editor.point(geo, self.x, self.shift);
             self.rename_editor.selecting = true;
-        } else if (!g.panel.contains(self.x, self.y)) {
+        } else if (!geo.panel.contains(self.x, self.y)) {
             self.edit = .none;
         }
         return;
@@ -216,18 +308,32 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
         if (button_code != 272) return;
         if (self.dragging) {
             if (self.pressed) |index| {
-                const target = self.geometry.snap(self.x, self.y);
-                const old = self.icons.items[index].cell;
-                for (self.icons.items, 0..) |*ic, i| {
-                    if (i != index and ic.cell.col == target.col and ic.cell.row == target.row) ic.cell = old;
+                if (self.icons.items[index].removed != null) {
+                    self.pressed = null;
+                    self.dragging = false;
+                    self.down_ctrl = false;
+                    self.ctrl_unselect = false;
+                    self.last_icon = null;
+                    return;
                 }
-                self.icons.items[index].cell = target;
-                self.persist();
+                // Ctrl as it is at release (`app_transfer.dropDragged`).
+                self.dropDragged(index);
             }
             self.last_icon = null;
+        } else if (!self.down_ctrl) {
+            if (self.pressed) |index| {
+                self.deselect();
+                self.icons.items[index].selected = true;
+            }
+        } else if (self.ctrl_unselect) {
+            // Ctrl+click on a selected icon, no drag: now it leaves the
+            // selection.
+            if (self.pressed) |index| self.icons.items[index].selected = false;
         }
+        self.ctrl_unselect = false;
         self.pressed = null;
         self.dragging = false;
+        self.down_ctrl = false;
         self.rubber = false;
         return;
     }
@@ -235,20 +341,7 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
         if (button_code == 272) self.deleteAction(self.deletion.geometry(self.geometry.w, self.geometry.h - self.geometry.bottom).hit(self.x, self.y));
         return;
     }
-    if (self.edit != .none) {
-        if (button_code == 272 and self.edit == .open_with) {
-            const px = @divTrunc(self.geometry.w - 480, 2);
-            const py = @divTrunc(self.geometry.h - 360, 2);
-            if (self.x >= @as(f64, @floatFromInt(px)) and self.x < @as(f64, @floatFromInt(px + 480)) and self.y >= @as(f64, @floatFromInt(py + 64))) {
-                const row: usize = @intFromFloat(@floor((self.y - @as(f64, @floatFromInt(py + 64))) / 32));
-                if (row < 8) {
-                    self.choice = (self.choice / 8) * 8 + row;
-                    self.finishEdit();
-                }
-            }
-        }
-        return;
-    }
+    if (self.edit != .none) return;
     if (self.menu) {
         if (button_code == 272) {
             if (self.menu_layout.hit(self.x, self.y)) |row| self.menuAction(row);
@@ -259,6 +352,7 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     const hit_icon = self.hit(self.x, self.y);
     if (button_code == 273) {
         self.menu_icon = hit_icon;
+        self.menu_cell = self.geometry.snap(self.x, self.y);
         self.menu = true;
         self.menu_selected = 0;
         if (hit_icon) |i| {
@@ -280,12 +374,18 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     self.down_x = self.x;
     self.down_y = self.y;
     self.down_at = nowMs();
+    self.down_ctrl = self.ctrl;
     self.pressed = hit_icon;
     if (hit_icon) |i| {
         const was_selected = self.icons.items[i].selected;
-        if (!self.ctrl) self.deselect();
-        self.icons.items[i].selected = if (self.ctrl) !was_selected else true;
+        if (!self.ctrl and !was_selected) self.deselect();
+        // Ctrl on a selected icon unselects it at release, and only if it
+        // was a click: Ctrl+drag carries the whole selection.
+        self.ctrl_unselect = self.ctrl and was_selected;
+        self.icons.items[i].selected = true;
         if (!self.ctrl and self.last_icon == i and self.down_at - self.last_click <= 400) {
+            self.deselect();
+            self.icons.items[i].selected = true;
             self.openSelected();
             self.last_icon = null;
             self.pressed = null;
@@ -301,16 +401,16 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
 }
 
 pub fn openSelected(self: *App) void {
-    self.launch_token +%= 1;
+    _ = self.nextLaunchToken();
     self.launch_after_id = self.host.newestWindow();
     self.launched = null;
     var launching = false;
-    for (self.icons.items) |ic| if (ic.selected and ic.removed == null) {
-        if (ic.item.untrusted) {
+    for (self.icons.items) |icon| if (icon.selected and icon.removed == null) {
+        if (icon.item.untrusted) {
             self.notify("This launcher is not trusted. Right-click it and choose Allow Launching.", .{});
             continue;
         }
-        self.worker.enqueue(.{ .kind = .launch, .path = ic.item.path, .value = ic.item.exec, .terminal = ic.item.terminal, .folder = ic.item.folder, .token = self.launch_token });
+        self.worker.enqueue(.{ .kind = .launch, .path = icon.item.path, .value = icon.item.exec, .terminal = icon.item.terminal, .folder = icon.item.folder, .token = self.launch_token });
         launching = true;
     };
     if (!launching) return;
@@ -329,8 +429,14 @@ pub fn endLaunch(self: *App) void {
 
 pub fn wantedCursor(self: *App) host_mod.Cursor {
     if (self.dragging) return .grabbing;
-    if (self.renameGeometry()) |g| {
-        if (self.rename_editor.selecting or g.field.contains(self.x, self.y)) return .text;
+    if (self.edit == .open_with and self.pointer_present) {
+        if (self.applications) |*picker| {
+            const search = picker.searchRect(self.geometry.w, self.geometry.h - self.geometry.bottom);
+            if (picker.search_dragging or search.contains(self.x, self.y)) return .text;
+        }
+    }
+    if (self.renameGeometry()) |geo| {
+        if (self.rename_editor.selecting or geo.field.contains(self.x, self.y)) return .text;
     }
     return if (self.launching_until != 0) .busy else .normal;
 }

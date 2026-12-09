@@ -72,13 +72,13 @@ const sdr_white_labels = blk: {
     const final = labels;
     break :blk final;
 };
-const row_height: f32 = 40;
+const row_height = panel.metrics.control_height;
 const nl_temp_min: f32 = 1700;
 const nl_temp_max: f32 = 10000;
 
 pub const Section = struct {
+    rendering: @import("display_rendering.zig").Section = .{},
     cc: *panel.ControlCenter = undefined,
-    root: Widget = undefined,
     arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     resolutions: []modes.Choice = &.{},
     rates: []modes.Choice = &.{},
@@ -98,6 +98,9 @@ pub const Section = struct {
     monitor_names: [][]const u8 = &.{},
     initial_monitor: ?usize = null,
     xwayland_hint: Widget = undefined,
+    advanced: @import("../disclosure.zig").Section = .{},
+    advanced_rows: [4]Widget = undefined,
+    advanced_card_children: [1]Widget = undefined,
     xwayland_hint_buf: [192]u8 = undefined,
     failed: bool = false,
     save_failed: bool = false,
@@ -109,8 +112,8 @@ pub const Section = struct {
     nl_toggle_row_children: [2]Widget = undefined,
     nl_temp_header_children: [2]Widget = undefined,
     nl_temp_value_buf: [16]u8 = undefined,
-    nl_temp_slider: Widget = undefined,
-    nl_group_children: [3]Widget = undefined,
+    nl_temperature_children: [2]Widget = undefined,
+    nl_group_children: [2]Widget = undefined,
     tearing_label_children: [2]Widget = undefined,
     /// The HDR card: the switch, then the white level while HDR is on and a
     /// note, on displays that can take HDR.
@@ -160,17 +163,11 @@ fn transformIndex(transform: output_transform.Transform) usize {
     return @backingInt(transform);
 }
 
-pub fn labelWidget(text: []const u8) Widget {
-    const t = panel.palette();
-    return .{
-        .kind = .{ .text = .{ .content = text, .font_size = 13, .weight = 600, .color = t.fg } },
-        .width = .{ .flex = 1 },
-    };
-}
+pub const labelWidget = panel.settingLabel;
 
 pub fn valueWidget(text: []const u8) Widget {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = text, .font_size = 13, .color = t.dim } } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = text, .font_size = 13, .color = palette.dim } } };
 }
 
 fn setRow(out: *Section, index: usize, label: []const u8, comptime fmt: []const u8, args: anytype) void {
@@ -179,16 +176,7 @@ fn setRow(out: *Section, index: usize, label: []const u8, comptime fmt: []const 
     out.row_storage[index] = rowWidget(&out.row_children[index]);
 }
 
-pub fn rowWidget(children: *[2]Widget) Widget {
-    return .{
-        .kind = .container,
-        .direction = .row,
-        .justify = .space_between,
-        .@"align" = .center,
-        .height = .{ .fixed = row_height },
-        .children = children,
-    };
-}
+pub const rowWidget = panel.settingRow;
 
 pub fn build(out: *Section, cc: *panel.ControlCenter, selected: *wlr.Output) void {
     out.cc = cc;
@@ -237,6 +225,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter, selected: *wlr.Output) voi
     if (vrr_output) |output| buildAdaptiveSync(out, output);
     var shown: usize = 0;
     for (out.row_storage, 0..) |row, index| {
+        if (index == row_xwayland) continue;
         if (index == row_scroll_direction) {
             const output = vrr_output orelse continue;
             if (!scrollingInUse(out.cc)) continue;
@@ -248,18 +237,51 @@ pub fn build(out: *Section, cc: *panel.ControlCenter, selected: *wlr.Output) voi
     out.shown_row_count = shown;
     buildHdr(out, vrr_output);
     const vrr_note = if (vrr_output) |output| output.head.vrr.needs_modeset and vrr.mode(output.head) == .auto else false;
-    const pal = panel.palette();
     out.top_children = .{
-        .{ .kind = .{ .text = .{ .content = i18n.tr("DISPLAY"), .font_size = 12, .weight = 700, .color = pal.dim } } },
-        .{ .kind = .container, .direction = .column, .gap = 12, .children = out.shown_rows[0..shown] },
-        .{ .kind = .{ .text = .{ .content = if (out.failed) i18n.tr("Could not apply that display setting.") else if (out.save_failed) i18n.tr("Could not save the display setting.") else if (vrr_note) i18n.tr("This display changes variable refresh only with a mode switch: choose Always or Off.") else if (wlr_output.modes.empty()) i18n.tr("This output does not advertise editable display modes.") else i18n.tr("Changes are saved automatically. Scroll the lists for more modes."), .font_size = 12, .color = pal.dim } } },
+        panel.sectionTitle(i18n.tr("Display mode")),
+        .{ .kind = .container, .direction = .column, .gap = panel.metrics.row_gap, .children = out.shown_rows[0..shown] },
+        panel.description(if (out.failed) i18n.tr("Could not apply that display setting.") else if (out.save_failed) i18n.tr("Could not save the display setting.") else if (vrr_note) i18n.tr("This display changes variable refresh only with a mode switch: choose Always or Off.") else if (wlr_output.modes.empty()) i18n.tr("This output does not advertise editable display modes.") else ""),
     };
-    out.root = .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.top_children };
     buildNightLight(out);
     buildTearing(out);
+    out.rendering.build(out.cc);
     buildLid(out);
     buildArrangement(out, name);
     out.split_editor.build(cc, out.arena.allocator(), if (selected_output) |output| output.head else null);
+}
+
+pub fn appendPage(out: *Section, cc: *panel.ControlCenter) void {
+    if (out.has_arrangement) {
+        var arrangement_card = panel.card(&out.arrangement_children);
+        arrangement_card.grid_span = true;
+        arrangement_card.name = "displays";
+        cc.append(arrangement_card);
+    }
+    if (out.split_editor.row_count > 0) {
+        var split_card = panel.card(out.split_editor.rows[0..out.split_editor.row_count]);
+        split_card.name = "displays";
+        split_card.grid_span = true;
+        cc.append(split_card);
+    }
+    var display_card = panel.card(out.top_children[0..if (out.top_children[2].kind.text.content.len > 0) @as(usize, 3) else 2]);
+    display_card.name = "displays";
+    cc.append(display_card);
+    cc.append(panel.card(&out.nl_group_children));
+    cc.append(panel.card(out.hdr_rows[0..out.hdr_row_count]));
+
+    out.advanced_rows = .{
+        out.row_storage[row_xwayland],
+        panel.description(out.xwayland_hint.kind.text.content),
+        panel.settingRow(&out.tearing_group_children),
+        .{ .name = "rendering_backend", .kind = .container, .direction = .column, .gap = panel.metrics.row_gap, .children = &out.rendering.children },
+    };
+    out.advanced_card_children[0] = out.advanced.advanced(cc, .display_advanced, .{
+        .kind = .container, .direction = .column, .gap = panel.metrics.row_gap, .width = .{ .percent = 1 }, .children = &out.advanced_rows,
+    });
+    var advanced_card = panel.card(&out.advanced_card_children);
+    advanced_card.grid_span = true;
+    cc.append(advanced_card);
+    cc.append(.{ .name = "power_settings_link", .kind = .{ .button = .{ .label = i18n.tr("Power and lid settings"), .owner = cc, .id = @backingInt(panel.Page.power), .on_click = panel.pageClicked } }, .grid_span = true, .height = .{ .fixed = panel.metrics.control_height } });
 }
 
 fn buildLid(out: *Section) void {
@@ -270,7 +292,7 @@ fn buildLid(out: *Section) void {
     out.initial_lid = @backingInt(action);
     out.lid_row_children = .{
         labelWidget(i18n.tr("When the lid is closed")),
-        .{ .name = "lid_close", .kind = .{ .select = .{ .labels = panel.translatedLabels(&lid_labels), .selected = out.initial_lid } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } },
+        .{ .name = "lid_close", .kind = .{ .select = .{ .labels = panel.translatedLabels(&lid_labels), .selected = out.initial_lid } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } },
     };
     var hint = valueWidget(switch (action) {
         .display_off => i18n.tr("The built-in screen turns off while another display is connected."),
@@ -320,7 +342,7 @@ fn buildMonitors(out: *Section, selected_name: []const u8) void {
     if (out.initial_monitor == null) out.initial_monitor = 0;
     out.row_children[row_monitor] = .{
         labelWidget(i18n.tr("Monitor")),
-        .{ .name = "monitor", .kind = .{ .select = .{ .labels = out.monitor_labels, .selected = out.initial_monitor, .owner = out, .on_change = &onMonitorChanged } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } },
+        .{ .name = "monitor", .kind = .{ .select = .{ .labels = out.monitor_labels, .selected = out.initial_monitor, .owner = out, .on_change = &onMonitorChanged } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } },
     };
     out.row_storage[row_monitor] = .{
         .kind = .container,
@@ -360,7 +382,7 @@ fn buildScales(out: *Section, output: *wlr.Output) void {
         .selected = out.initial_scale,
         .placeholder = placeholder,
         .disabled = server.scale_override != null,
-    } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } };
+    } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } };
     const configured_xwayland = server.config.compositor.xwayland_scale;
     out.initial_xwayland_scale = if (configured_xwayland == 0) 0 else null;
     for (1..xwayland_labels.len) |index| {
@@ -372,7 +394,7 @@ fn buildScales(out: *Section, output: *wlr.Output) void {
         .selected = out.initial_xwayland_scale,
         .placeholder = xwayland_placeholder,
         .disabled = !server.config.compositor.xwayland,
-    } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } };
+    } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } };
     const hint = if (server.xwaylandScalePending()) |pending|
         i18n.fmt(&out.xwayland_hint_buf, i18n.tr("Xwayland: {active}× active. Restart the compositor to apply {pending}×."), .{ .active = server.xwaylandScale(), .pending = pending }) catch ""
     else
@@ -393,7 +415,7 @@ fn buildTransforms(out: *Section, current_transform: output_transform.Transform)
     out.row_children[row_transform][1] = .{ .name = "transform", .kind = .{ .select = .{
         .labels = panel.translatedLabels(&transform_labels),
         .selected = out.initial_transform,
-    } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } };
+    } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } };
 }
 
 pub fn pendingTransform(out: *Section) ?output_transform.Transform {
@@ -410,7 +432,7 @@ fn buildAdaptiveSync(out: *Section, output: *Output) void {
     out.row_children[row_adaptive_sync][1] = .{ .name = "adaptive_sync", .kind = .{ .select = .{
         .labels = panel.translatedLabels(&adaptive_sync_labels),
         .selected = out.initial_adaptive_sync,
-    } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } };
+    } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } };
 }
 
 pub fn pendingAdaptiveSync(out: *Section) ?vrr.Mode {
@@ -437,7 +459,7 @@ fn buildScrollDirection(out: *Section, output: *Output) void {
     out.row_children[row_scroll_direction] = .{ labelWidget(i18n.tr("Scrolling direction")), .{ .name = "scroll_direction", .kind = .{ .select = .{
         .labels = panel.translatedLabels(&scroll_direction_labels),
         .selected = out.initial_scroll_direction,
-    } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } } };
+    } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } } };
     out.row_storage[row_scroll_direction] = rowWidget(&out.row_children[row_scroll_direction]);
 }
 
@@ -462,13 +484,13 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
     out.hdr_row_children[1] = .{ .name = "hdr", .kind = .{ .select = .{
         .labels = panel.translatedLabels(&hdr_labels),
         .selected = out.initial_hdr,
-    } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } };
+    } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } };
     if (mode == .on) {
         out.initial_sdr_white = nearestSdrWhite(hdr.sdrWhite(output.head));
         out.sdr_white_row_children = .{ labelWidget(i18n.tr("SDR brightness")), .{ .name = "sdr_white", .kind = .{ .select = .{
             .labels = &sdr_white_labels,
             .selected = out.initial_sdr_white,
-        } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } } };
+        } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } } };
         out.hdr_rows[out.hdr_row_count] = rowWidget(&out.sdr_white_row_children);
         out.hdr_row_count += 1;
     }
@@ -528,35 +550,25 @@ pub fn pendingXwaylandScale(out: *Section) ?f64 {
 }
 
 fn buildNightLight(out: *Section) void {
-    const t = panel.palette();
-    const nl_cfg: @import("config").loader.NightLightConfig = out.cc.server.config.night_light;
-    out.nl_label_children = .{
-        .{ .kind = .{ .text = .{ .content = i18n.tr("Night light"), .font_size = 13, .weight = 600, .color = t.fg } } },
-        .{ .kind = .{ .text = .{ .content = i18n.tr("Reduce blue light with a warm tint"), .font_size = 12, .color = t.dim } } },
-    };
+    const nl_cfg = out.cc.server.config.night_light;
     out.nl_toggle_row_children = .{
-        .{ .kind = .container, .direction = .column, .gap = 2, .width = .{ .flex = 1 }, .children = &out.nl_label_children },
+        panel.rowText(&out.nl_label_children, i18n.tr("Night light"), i18n.tr("Reduce blue light with a warm tint")),
         .{ .name = "night_light", .kind = .{ .toggle = .{ .style = .settings, .on = nl_cfg.enabled, .owner = out, .on_change = &onNightLightToggled } } },
     };
-    const temp_str = std.fmt.bufPrint(&out.nl_temp_value_buf, "{d} K", .{nl_cfg.temperature}) catch "5000 K";
-    out.nl_temp_header_children = .{ labelWidget(i18n.tr("Color temperature")), ui_slider.valuePill(temp_str, 13, panel.palette().dim) };
-    const temp_header: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .children = &out.nl_temp_header_children };
-    out.nl_temp_slider = .{ .name = "night_light_temperature", .kind = .{ .slider = .{ .style = .settings, .value = @floatFromInt(nl_cfg.temperature), .min = nl_temp_min, .max = nl_temp_max, .step = 100, .owner = out, .on_change = &onNightLightTemperatureChanged } } };
+    out.nl_label_children[0] = panel.sectionTitle(i18n.tr("Night light"));
+    const temperature = std.fmt.bufPrint(&out.nl_temp_value_buf, "{d} K", .{nl_cfg.temperature}) catch "5000 K";
     out.nl_group_children = .{
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.nl_toggle_row_children },
-        temp_header,
-        out.nl_temp_slider,
+        panel.settingRow(&out.nl_toggle_row_children),
+        panel.sliderRow(&out.nl_temperature_children, &out.nl_temp_header_children, i18n.tr("Colour temperature"), .{
+            .name = "night_light_temperature",
+            .kind = .{ .slider = .{ .style = .settings, .disabled = !nl_cfg.enabled, .value = @floatFromInt(nl_cfg.temperature), .min = nl_temp_min, .max = nl_temp_max, .step = 100, .owner = out, .on_change = &onNightLightTemperatureChanged } },
+        }, temperature),
     };
 }
 
 fn buildTearing(out: *Section) void {
-    const t = panel.palette();
-    out.tearing_label_children = .{
-        .{ .kind = .{ .text = .{ .content = i18n.tr("Allow tearing in games"), .font_size = 13, .weight = 600, .color = t.fg } } },
-        .{ .kind = .{ .text = .{ .content = i18n.tr("Fullscreen games with VSync off show new frames at once; the picture may tear"), .font_size = 12, .color = t.dim } } },
-    };
     out.tearing_group_children = .{
-        .{ .kind = .container, .direction = .column, .gap = 2, .width = .{ .flex = 1 }, .children = &out.tearing_label_children },
+        panel.rowText(&out.tearing_label_children, i18n.tr("Allow tearing in games"), i18n.tr("Fullscreen games with VSync off show new frames at once; the picture may tear")),
         .{ .name = "allow_tearing", .kind = .{ .toggle = .{ .style = .settings, .on = out.cc.server.config.compositor.allow_tearing, .owner = out, .on_change = &onTearingToggled } } },
     };
 }
@@ -575,13 +587,15 @@ fn onTearingToggled(owner: ?*anyopaque, _: usize, on: bool) void {
 }
 
 fn onNightLightToggled(owner: ?*anyopaque, _: usize, on: bool) void {
-    const server = section(owner).cc.server;
+    const out = section(owner);
+    const server = out.cc.server;
     if (server.config.night_light.enabled == on) return;
     server.config.night_light.enabled = on;
     server.night_light.reconfigure(server.config.night_light);
     setting_save.saveNightLight(main.gpa, server.io, server.config.path, "enabled", on) catch |err| {
         std.log.warn("could not save night_light enabled: {}", .{err});
     };
+    out.cc.refresh();
 }
 
 fn onNightLightTemperatureChanged(owner: ?*anyopaque, _: usize, value: f32) void {
@@ -594,9 +608,9 @@ fn onNightLightTemperatureChanged(owner: ?*anyopaque, _: usize, value: f32) void
             std.log.warn("could not save night_light temperature: {}", .{err});
         };
     }
-    const s: *Section = @ptrCast(@alignCast(owner orelse return));
-    s.nl_temp_header_children[1].kind.text.content = std.fmt.bufPrint(&s.nl_temp_value_buf, "{d} K", .{temp}) catch "";
-    s.nl_temp_header_children[1].markDirty();
+    const self: *Section = @ptrCast(@alignCast(owner orelse return));
+    self.nl_temp_header_children[1].kind.text.content = std.fmt.bufPrint(&self.nl_temp_value_buf, "{d} K", .{temp}) catch "";
+    self.nl_temp_header_children[1].markDirty();
     if (server.input.open_control_center) |cc| cc.requestRepaint();
 }
 
@@ -604,8 +618,8 @@ fn onNightLightTemperatureChanged(owner: ?*anyopaque, _: usize, value: f32) void
 fn buildChoices(out: *Section, output: *wlr.Output) !void {
     const allocator = out.arena.allocator();
     var choices: std.ArrayList(modes.Choice) = .empty;
-    var it = output.modes.iterator(.forward);
-    while (it.next()) |mode| try choices.append(allocator, modes.Choice.fromMode(mode));
+    var iterator = output.modes.iterator(.forward);
+    while (iterator.next()) |mode| try choices.append(allocator, modes.Choice.fromMode(mode));
     try modes.appendCustom(allocator, &choices, output);
     const sorted = choices.items;
     const count = sorted.len;
@@ -613,50 +627,50 @@ fn buildChoices(out: *Section, output: *wlr.Output) !void {
     const rates = try allocator.alloc(modes.Choice, count);
     const resolution_labels = try allocator.alloc([]const u8, count);
     const rate_labels = try allocator.alloc([]const u8, count);
-    var nr: usize = 0;
-    var nf: usize = 0;
+    var resolution_count: usize = 0;
+    var rate_count: usize = 0;
     std.mem.sort(modes.Choice, sorted, {}, struct {
-        fn less(_: void, a: modes.Choice, b: modes.Choice) bool {
-            if (a.width != b.width) return a.width > b.width;
-            if (a.height != b.height) return a.height > b.height;
-            return a.refresh > b.refresh;
+        fn less(_: void, left: modes.Choice, right: modes.Choice) bool {
+            if (left.width != right.width) return left.width > right.width;
+            if (left.height != right.height) return left.height > right.height;
+            return left.refresh > right.refresh;
         }
     }.less);
     for (sorted) |mode| {
         var found = false;
-        for (resolutions[0..nr]) |existing| {
+        for (resolutions[0..resolution_count]) |existing| {
             if (existing.width == mode.width and existing.height == mode.height) {
                 found = true;
                 break;
             }
         }
         if (!found) {
-            resolutions[nr] = mode;
-            resolution_labels[nr] = try std.fmt.allocPrint(allocator, "{d} × {d}", .{ mode.width, mode.height });
-            if (mode.width == output.width and mode.height == output.height) out.initial_resolution = nr;
-            nr += 1;
+            resolutions[resolution_count] = mode;
+            resolution_labels[resolution_count] = try std.fmt.allocPrint(allocator, "{d} × {d}", .{ mode.width, mode.height });
+            if (mode.width == output.width and mode.height == output.height) out.initial_resolution = resolution_count;
+            resolution_count += 1;
         }
         if (mode.width != output.width or mode.height != output.height) continue;
         found = false;
-        for (rates[0..nf]) |existing| {
+        for (rates[0..rate_count]) |existing| {
             if (existing.refresh == mode.refresh) {
                 found = true;
                 break;
             }
         }
         if (!found) {
-            rates[nf] = mode;
-            rate_labels[nf] = try std.fmt.allocPrint(allocator, "{d:.3} Hz", .{@as(f64, @floatFromInt(mode.refresh)) / 1000});
-            if (mode.refresh == output.refresh) out.initial_rate = nf;
-            nf += 1;
+            rates[rate_count] = mode;
+            rate_labels[rate_count] = try std.fmt.allocPrint(allocator, "{d:.3} Hz", .{@as(f64, @floatFromInt(mode.refresh)) / 1000});
+            if (mode.refresh == output.refresh) out.initial_rate = rate_count;
+            rate_count += 1;
         }
     }
-    out.resolutions = resolutions[0..nr];
-    out.rates = rates[0..nf];
+    out.resolutions = resolutions[0..resolution_count];
+    out.rates = rates[0..rate_count];
     const current_resolution = out.row_children[row_resolution][1].kind.text.content;
     const current_rate = out.row_children[row_refresh][1].kind.text.content;
-    out.row_children[row_resolution][1] = .{ .name = "resolution", .kind = .{ .select = .{ .labels = resolution_labels[0..nr], .selected = out.initial_resolution, .placeholder = current_resolution, .disabled = nr == 0 } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } };
-    out.row_children[row_refresh][1] = .{ .name = "refresh_rate", .kind = .{ .select = .{ .labels = rate_labels[0..nf], .selected = out.initial_rate, .placeholder = current_rate, .disabled = nf == 0 } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } };
+    out.row_children[row_resolution][1] = .{ .name = "resolution", .kind = .{ .select = .{ .labels = resolution_labels[0..resolution_count], .selected = out.initial_resolution, .placeholder = current_resolution, .disabled = resolution_count == 0 } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } };
+    out.row_children[row_refresh][1] = .{ .name = "refresh_rate", .kind = .{ .select = .{ .labels = rate_labels[0..rate_count], .selected = out.initial_rate, .placeholder = current_rate, .disabled = rate_count == 0 } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } };
 }
 
 /// Called after dispatch, so committing a mode can safely rebuild this tree.
@@ -668,8 +682,8 @@ pub fn pendingMode(out: *Section, output: *wlr.Output) ?modes.Choice {
         // Preserve the current refresh if possible; otherwise use the closest
         // supported rate, preferring the higher rate on a tie.
         var best = chosen;
-        var it = output.modes.iterator(.forward);
-        while (it.next()) |mode| {
+        var iterator = output.modes.iterator(.forward);
+        while (iterator.next()) |mode| {
             if (mode.width != chosen.width or mode.height != chosen.height) continue;
             const distance = @abs(@as(i64, mode.refresh) - output.refresh);
             const best_distance = @abs(@as(i64, best.refresh) - output.refresh);

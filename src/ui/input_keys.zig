@@ -15,8 +15,8 @@ const KeyOutcome = input_mod.KeyOutcome;
 
 const type_select_timeout_ms: i64 = 1000;
 
-fn sameFolded(a: []const u8, b: []const u8) bool {
-    return fold.eql(a, b, .{ .turkish = @import("i18n").isTurkish() });
+fn sameFolded(first: []const u8, second: []const u8) bool {
+    return fold.eql(first, second, .{ .turkish = @import("i18n").isTurkish() });
 }
 
 fn typeSelect(self: *Dispatcher, widget: *Widget, chars: []const u8) void {
@@ -84,6 +84,46 @@ test "dropdown type-ahead accumulates multiple characters" {
 
 pub fn keyEvent(self: *Dispatcher, allocator: Allocator, key: Key, mods: Mods) !KeyOutcome {
     const widget = self.focused orelse return .{};
+    if (widget.kind == .slider) {
+        const data = widget.kind.slider;
+        const step = if (data.step > 0) data.step else (data.max - data.min) / 100;
+        const next = switch (key) {
+            .left, .down => data.value - step,
+            .right, .up => data.value + step,
+            .page_down => data.value - step * 10,
+            .page_up => data.value + step * 10,
+            .home => data.min,
+            .end => data.max,
+            else => return .{},
+        };
+        @import("widgets/slider.zig").setValue(widget, next);
+        return .{};
+    }
+    if (widget.kind == .segmented) {
+        const data = widget.kind.segmented;
+        const first = if (data.selected < data.labels.len) data.selected else 0;
+        const next = switch (key) {
+            .left, .up => first -| 1,
+            .right, .down => @min(first + 1, data.labels.len -| 1),
+            .home => 0,
+            .end => data.labels.len -| 1,
+            else => return .{},
+        };
+        @import("widgets/segmented.zig").select(widget, next);
+        return .{};
+    }
+    if (widget.kind == .stepper) {
+        const data = widget.kind.stepper;
+        const delta = switch (key) {
+            .left, .down => -data.step,
+            .right, .up => data.step,
+            .home => data.min - data.value,
+            .end => data.max - data.value,
+            else => return .{},
+        };
+        @import("widgets/stepper.zig").changeBy(widget, delta);
+        return .{};
+    }
     if (widget.kind == .select) {
         if (widget.kind.select.disabled) return .{};
         switch (key) {
@@ -106,14 +146,14 @@ pub fn keyEvent(self: *Dispatcher, allocator: Allocator, key: Key, mods: Mods) !
                     select_widget.open(widget);
                     return .{};
                 }
-                const d = widget.kind.select;
+                const select = widget.kind.select;
                 const next = switch (key) {
-                    .up => d.highlighted -| 1,
-                    .down => d.highlighted +| 1,
+                    .up => select.highlighted -| 1,
+                    .down => select.highlighted +| 1,
                     .home => 0,
-                    .end => d.labels.len -| 1,
-                    .page_up => d.highlighted -| select_widget.visibleCount(widget),
-                    else => d.highlighted +| select_widget.visibleCount(widget),
+                    .end => select.labels.len -| 1,
+                    .page_up => select.highlighted -| select_widget.visibleCount(widget),
+                    else => select.highlighted +| select_widget.visibleCount(widget),
                 };
                 select_widget.highlight(widget, next);
             },

@@ -46,8 +46,8 @@ pub const Job = struct {
     query: ?[:0]const u8 = null,
 
     pub fn deinit(self: *Job) void {
-        if (self.password) |p| freePassword(p);
-        if (self.query) |q| a.free(q);
+        if (self.password) |password| freePassword(password);
+        if (self.query) |query| a.free(query);
         self.* = undefined;
     }
 };
@@ -119,22 +119,22 @@ pub const Result = struct {
 
     pub fn deinit(self: *Result) void {
         switch (self.payload) {
-            .open_done => |od| {
-                if (od.outline) |items| {
-                    for (items) |it| it.deinit(a);
+            .open_done => |open_done| {
+                if (open_done.outline) |items| {
+                    for (items) |item| item.deinit(a);
                     a.free(items);
                 }
             },
-            .page_rendered => |pr| pr.rendered.deinit(),
-            .thumb_rendered => |tr| tr.rendered.deinit(),
-            .page_sizes_batch => |b| a.free(b.sizes),
-            .content_extracted => |ce| {
-                if (ce.text) |t| a.free(t);
-                a.free(ce.text_rects);
-                for (ce.links) |l| l.deinit(a);
-                a.free(ce.links);
+            .page_rendered => |page_rendered| page_rendered.rendered.deinit(),
+            .thumb_rendered => |thumb_rendered| thumb_rendered.rendered.deinit(),
+            .page_sizes_batch => |batch| a.free(batch.sizes),
+            .content_extracted => |content_extracted| {
+                if (content_extracted.text) |text| a.free(text);
+                a.free(content_extracted.text_rects);
+                for (content_extracted.links) |link| link.deinit(a);
+                a.free(content_extracted.links);
             },
-            .search_matches => |sm| a.free(sm.rects),
+            .search_matches => |search_matches| a.free(search_matches.rects),
             else => {},
         }
     }
@@ -189,10 +189,10 @@ pub const Worker = struct {
         _ = c.api.pthread_cond_signal(&self.cond);
         _ = c.api.pthread_mutex_unlock(&self.mutex);
 
-        if (self.thread) |t| t.join();
+        if (self.thread) |thread| thread.join();
 
         _ = c.api.pthread_mutex_lock(&self.mutex);
-        if (self.doc) |*d| d.deinit();
+        if (self.doc) |*doc| doc.deinit();
 
         for (&self.jobs) |*slot| {
             if (slot.*) |*job| {
@@ -222,8 +222,8 @@ pub const Worker = struct {
         self.generation = generation;
         self.clearPendingLocked();
 
-        const dup_pass = if (password) |p| blk: {
-            const copy = try std.heap.page_allocator.dupeSentinel(u8, p, 0);
+        const dup_pass = if (password) |value| blk: {
+            const copy = try std.heap.page_allocator.dupeSentinel(u8, value, 0);
             if (c.api.mlock(copy.ptr, copy.len + 1) != 0) {
                 std.crypto.secureZero(u8, copy);
                 std.heap.page_allocator.free(copy);
@@ -231,7 +231,7 @@ pub const Worker = struct {
             }
             break :blk copy;
         } else null;
-        errdefer if (dup_pass) |p| freePassword(p);
+        errdefer if (dup_pass) |value| freePassword(value);
 
         self.jobs[0] = .{
             .kind = .open,
@@ -297,13 +297,13 @@ pub const Worker = struct {
 
         if (generation != self.generation or self.job_count >= self.jobs.len) return;
 
-        const q = try a.dupeSentinel(u8, query, 0);
+        const query_z = try a.dupeSentinel(u8, query, 0);
         self.jobs[self.job_count] = .{
             .kind = .search,
             .priority = 4,
             .generation = generation,
             .page_index = page_index,
-            .query = q,
+            .query = query_z,
         };
         self.job_count += 1;
         _ = c.api.pthread_cond_signal(&self.cond);
@@ -318,13 +318,13 @@ pub const Worker = struct {
         var byte: [1]u8 = undefined;
         _ = c.api.read(self.fds[0], &byte, 1);
 
-        const r = self.results[self.res_head];
+        const results = self.results[self.res_head];
         self.results[self.res_head] = null;
         self.res_head = (self.res_head + 1) % self.results.len;
         self.res_count -= 1;
 
         _ = c.api.pthread_cond_signal(&self.cond);
-        return r;
+        return results;
     }
 
     fn clearPendingLocked(self: *Worker) void {
@@ -338,8 +338,8 @@ pub const Worker = struct {
 
         // Drain older results
         for (&self.results) |*slot| {
-            if (slot.*) |*r| {
-                r.deinit();
+            if (slot.*) |*result| {
+                result.deinit();
                 slot.* = null;
                 var byte: [1]u8 = undefined;
                 _ = c.api.read(self.fds[0], &byte, 1);
@@ -405,10 +405,10 @@ pub const Worker = struct {
 
         // Compact remaining
         var w: usize = 0;
-        for (0..self.job_count) |r| {
-            if (self.jobs[r]) |j| {
+        for (0..self.job_count) |index| {
+            if (self.jobs[index]) |j| {
                 self.jobs[w] = j;
-                if (w != r) self.jobs[r] = null;
+                if (w != index) self.jobs[index] = null;
                 w += 1;
             }
         }
@@ -438,7 +438,7 @@ pub const Worker = struct {
             switch (job.kind) {
                 .open => {
                     const pass = job.password;
-                    if (self.doc) |*d| d.deinit();
+                    if (self.doc) |*doc| doc.deinit();
                     self.doc = null;
 
                     // Release mutex during disk/library open
@@ -453,7 +453,7 @@ pub const Worker = struct {
                     _ = c.api.pthread_mutex_lock(&self.mutex);
 
                     if (self.stop or self.generation != current_gen) {
-                        if (new_doc) |*d| d.deinit();
+                        if (new_doc) |*opened| opened.deinit();
                         job.deinit();
                         continue;
                     }
@@ -463,11 +463,11 @@ pub const Worker = struct {
                             .generation = current_gen,
                             .payload = .{ .open_failed = .{ .err = err } },
                         });
-                    } else if (new_doc) |d| {
-                        self.doc = d;
-                        const count = d.pageCount();
-                        const sz0 = d.getPageSize(0) catch layout.PageSize{ .width = 612.0, .height = 792.0 };
-                        const outline = d.getOutline(a) catch null;
+                    } else if (new_doc) |opened| {
+                        self.doc = opened;
+                        const count = opened.pageCount();
+                        const sz0 = opened.getPageSize(0) catch layout.PageSize{ .width = 612.0, .height = 792.0 };
+                        const outline = opened.getOutline(a) catch null;
 
                         self.pushResultLocked(.{
                             .generation = current_gen,
@@ -501,24 +501,24 @@ pub const Worker = struct {
                     _ = c.api.pthread_mutex_unlock(&self.mutex);
 
                     const batch = a.alloc(layout.PageSize, count) catch null;
-                    if (batch) |b| {
+                    if (batch) |sizes| {
                         for (0..count) |i| {
-                            b[i] = doc.getPageSize(start + i) catch layout.PageSize{ .width = 612.0, .height = 792.0 };
+                            sizes[i] = doc.getPageSize(start + i) catch layout.PageSize{ .width = 612.0, .height = 792.0 };
                         }
                     }
 
                     _ = c.api.pthread_mutex_lock(&self.mutex);
 
                     if (self.stop or self.generation != current_gen) {
-                        if (batch) |b| a.free(b);
+                        if (batch) |sizes| a.free(sizes);
                         job.deinit();
                         continue;
                     }
 
-                    if (batch) |b| {
+                    if (batch) |sizes| {
                         self.pushResultLocked(.{
                             .generation = current_gen,
-                            .payload = .{ .page_sizes_batch = .{ .start = start, .sizes = b } },
+                            .payload = .{ .page_sizes_batch = .{ .start = start, .sizes = sizes } },
                         });
 
                         const next_start = start + count;
@@ -546,20 +546,20 @@ pub const Worker = struct {
                     _ = c.api.pthread_mutex_unlock(&self.mutex);
 
                     var render_err: ?anyerror = null;
-                    const rendered = doc.renderPage(p_idx, .{ .scale = scale, .rotation = rot, .clip = clip }, a) catch |e| blk: {
-                        render_err = e;
+                    const rendered = doc.renderPage(p_idx, .{ .scale = scale, .rotation = rot, .clip = clip }, a) catch |err| blk: {
+                        render_err = err;
                         break :blk null;
                     };
 
                     _ = c.api.pthread_mutex_lock(&self.mutex);
 
                     if (self.stop or self.generation != current_gen) {
-                        if (rendered) |r| r.deinit();
+                        if (rendered) |image| image.deinit();
                         job.deinit();
                         continue;
                     }
 
-                    if (rendered) |r| {
+                    if (rendered) |image| {
                         self.pushResultLocked(.{
                             .generation = current_gen,
                             .payload = .{ .page_rendered = .{
@@ -567,13 +567,13 @@ pub const Worker = struct {
                                 .scale = scale,
                                 .rotation = rot,
                                 .clip = clip,
-                                .rendered = r,
+                                .rendered = image,
                             } },
                         });
-                    } else if (render_err) |e| {
+                    } else if (render_err) |failure| {
                         self.pushResultLocked(.{
                             .generation = current_gen,
-                            .payload = .{ .page_failed = .{ .page_index = p_idx, .err = e } },
+                            .payload = .{ .page_failed = .{ .page_index = p_idx, .err = failure } },
                         });
                     }
                     job.deinit();
@@ -594,12 +594,12 @@ pub const Worker = struct {
                     _ = c.api.pthread_mutex_lock(&self.mutex);
 
                     if (self.stop or self.generation != current_gen) {
-                        if (rendered) |r| r.deinit();
+                        if (rendered) |image| image.deinit();
                         job.deinit();
                         continue;
                     }
 
-                    if (rendered) |r| {
+                    if (rendered) |image| {
                         self.pushResultLocked(.{
                             .generation = current_gen,
                             .payload = .{ .thumb_rendered = .{
@@ -607,7 +607,7 @@ pub const Worker = struct {
                                 .rotation = rot,
                                 .card_w = card_w,
                                 .card_h = card_h,
-                                .rendered = r,
+                                .rendered = image,
                             } },
                         });
                     }
@@ -627,28 +627,28 @@ pub const Worker = struct {
                     _ = c.api.pthread_mutex_lock(&self.mutex);
 
                     if (self.stop or self.generation != current_gen) {
-                        if (text) |t| a.free(t);
+                        if (text) |value| a.free(value);
                         a.free(text_rects);
-                        if (links) |ls| {
-                            for (ls) |l| l.deinit(a);
-                            a.free(ls);
+                        if (links) |found_links| {
+                            for (found_links) |link| link.deinit(a);
+                            a.free(found_links);
                         }
                         job.deinit();
                         continue;
                     }
 
-                    if (links) |ls| {
+                    if (links) |found_links| {
                         self.pushResultLocked(.{
                             .generation = current_gen,
                             .payload = .{ .content_extracted = .{
                                 .page_index = p_idx,
                                 .text = text,
                                 .text_rects = text_rects,
-                                .links = ls,
+                                .links = found_links,
                             } },
                         });
                     } else {
-                        if (text) |t| a.free(t);
+                        if (text) |value| a.free(value);
                         a.free(text_rects);
                     }
                     job.deinit();
@@ -666,17 +666,17 @@ pub const Worker = struct {
                     _ = c.api.pthread_mutex_lock(&self.mutex);
 
                     if (self.stop or self.generation != current_gen) {
-                        if (rects) |rs| a.free(rs);
+                        if (rects) |found_rects| a.free(found_rects);
                         job.deinit();
                         continue;
                     }
 
-                    if (rects) |rs| {
+                    if (rects) |found_rects| {
                         self.pushResultLocked(.{
                             .generation = current_gen,
                             .payload = .{ .search_matches = .{
                                 .page_index = p_idx,
-                                .rects = rs,
+                                .rects = found_rects,
                             } },
                         });
                     }

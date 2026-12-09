@@ -24,12 +24,12 @@ pub const Lift = struct { id: u64, above: ?u64 };
 
 /// Grid rectangle plus magnification, in layout coordinates.
 pub fn rect(card: *const cards_mod.Card, now: i64) layout.Rect {
-    const f: f64 = card.magnify.value(now);
+    const magnify: f64 = card.magnify.value(now);
     return .{
         .x = card.target.x + card.shift_x.value(now),
         .y = card.target.y + card.shift_y.value(now),
-        .width = card.target.width * f,
-        .height = card.target.height * f,
+        .width = card.target.width * magnify,
+        .height = card.target.height * magnify,
     };
 }
 
@@ -107,8 +107,8 @@ fn lift(self: *Self, top: *Top) void {
     const parent = node.parent orelse return;
     var above: ?u64 = null;
     var found = false;
-    var it = parent.children.iterator(.forward);
-    while (it.next()) |sibling| {
+    var iterator = parent.children.iterator(.forward);
+    while (iterator.next()) |sibling| {
         if (sibling == node) {
             found = true;
             continue;
@@ -126,8 +126,8 @@ fn lift(self: *Self, top: *Top) void {
 }
 
 fn byId(world: *World, id: u64) ?*Top {
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |top| if (top.id == id) return top;
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| if (top.id == id) return top;
     return null;
 }
 
@@ -139,25 +139,25 @@ fn settle(card: *cards_mod.Card, factor: f64, dx: f64, dy: f64) void {
     card.shift_y.retargetTo(now, @floatCast(dy), curve);
 }
 
-fn scaled(r: layout.Rect, factor: f64) layout.Rect {
-    const w = r.width * factor;
-    const h = r.height * factor;
-    return .{ .x = r.x + (r.width - w) / 2, .y = r.y + (r.height - h) / 2, .width = w, .height = h };
+fn scaled(area: layout.Rect, factor: f64) layout.Rect {
+    const w = area.width * factor;
+    const h = area.height * factor;
+    return .{ .x = area.x + (area.width - w) / 2, .y = area.y + (area.height - h) / 2, .width = w, .height = h };
 }
 
 /// Keep a preview that fits inside the output; one larger than the output
 /// covers it on that axis instead of leaving a gap at an edge.
-fn fit(self: *const Self, r: layout.Rect) layout.Rect {
+fn fit(self: *const Self, preview: layout.Rect) layout.Rect {
     const area = self.output.?.usableBox();
-    var out = r;
-    out.x = axis(r.x, r.width, @floatFromInt(area.x), @floatFromInt(area.width));
-    out.y = axis(r.y, r.height, @floatFromInt(area.y), @floatFromInt(area.height));
+    var out = preview;
+    out.x = axis(preview.x, preview.width, @floatFromInt(area.x), @floatFromInt(area.width));
+    out.y = axis(preview.y, preview.height, @floatFromInt(area.y), @floatFromInt(area.height));
     return out;
 }
 
-fn axis(start: f64, size: f64, lo: f64, span: f64) f64 {
+fn axis(start: f64, size: f64, low: f64, span: f64) f64 {
     return if (size <= span)
-        std.math.clamp(start, lo, lo + span - size)
+        std.math.clamp(start, low, low + span - size)
     else
-        std.math.clamp(start, lo + span - size, lo);
+        std.math.clamp(start, low + span - size, low);
 }

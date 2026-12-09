@@ -5,6 +5,22 @@ Settings is an ordinary window with a compositor-drawn body (`Backend.shell`).
 `relayout.zig` and `paint.zig` its methods; `panel.zig` the shared widget
 helpers (and `panel.ControlCenter`); `sections/` one file per page.
 
+* Use `panel.pageGrid`, `card` and `settingRow` for settings content.
+  Grid children remain in reading order and `grid_span` gives a card the
+  full content width. The shared measure and arrange passes use logical
+  pixels and retain the tree, including focused controls, during reflow.
+  `ui.theme.settings` owns the geometry metrics and the existing theme
+  roles own colours and visual overrides.
+* Put technical options in `disclosure.Section`. Keep their existing
+  search index targets: the disclosure checks its children for the
+  destination before the page is laid out. The sidebar has its own scroll
+  state, and `settings_content` names the page viewport for automation.
+* `panel.sliderRow` places the track and readout together. For editable
+  values, `number.Editor` uses the shared text field and slider snapping.
+  A setting row narrower than its fixed control caps that control to the
+  row; the preferred width comes back when the row is wider again.
+  Enter applies, Escape discards, and moving away restores the saved value.
+
 * The body paints into `scene_tree` at `render_scale` and presents with
   `presentOwned`. 15 s after its last paint, `releaseIdlePixels` frees the
   `Background` repair images and the panel buffer pool (about 27 MB at a
@@ -13,8 +29,9 @@ helpers (and `panel.ControlCenter`); `sections/` one file per page.
   focus, desktop unfocused" (`hasKeyboardFocus`). `World.focusSurface`
   deactivates a previous `.shell` window and calls `Desktop.yieldKeyboard`;
   `findFocusedToplevel` returns it.
-* Compositor bindings run before it gets keys. Pointer coordinates come from
-  `localPoint`.
+* Focused editable fields take text, Compose and editing keys before
+  configurable bindings. The recorder takes keys before field editing.
+  Pointer coordinates come from `localPoint`.
 * `close()` frees the content and `Toplevel.destroy`s the window (which may
   animate from a snapshot): clear `backend.shell.control_center` and the
   node's scene data first, and never close from inside a widget callback.

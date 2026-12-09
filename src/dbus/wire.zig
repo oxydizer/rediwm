@@ -16,9 +16,9 @@ pub const Writer = struct {
         if (data.len > max_message - self.bytes.items.len) return error.TooLarge;
         try self.bytes.appendSlice(self.allocator, data);
     }
-    pub fn alignTo(self: *Writer, n: usize) !void {
+    pub fn alignTo(self: *Writer, size: usize) !void {
         const zeros = @as([8]u8, @splat(0));
-        try self.raw(zeros[0..padding(self.bytes.items.len, n)]);
+        try self.raw(zeros[0..padding(self.bytes.items.len, size)]);
     }
     pub fn byte(self: *Writer, value: u8) !void {
         try self.raw(&.{value});
@@ -85,14 +85,14 @@ pub const Reader = struct {
     bytes: []const u8,
     offset: usize = 0,
     endian: std.lang.Endian = .little,
-    pub fn take(self: *Reader, n: usize) Error![]const u8 {
-        if (self.offset > self.bytes.len or n > self.bytes.len - self.offset) return error.Truncated;
-        const value = self.bytes[self.offset..][0..n];
-        self.offset += n;
+    pub fn take(self: *Reader, count: usize) Error![]const u8 {
+        if (self.offset > self.bytes.len or count > self.bytes.len - self.offset) return error.Truncated;
+        const value = self.bytes[self.offset..][0..count];
+        self.offset += count;
         return value;
     }
-    pub fn alignTo(self: *Reader, n: usize) Error!void {
-        for (try self.take(padding(self.offset, n))) |ch| if (ch != 0) return error.InvalidMessage;
+    pub fn alignTo(self: *Reader, size: usize) Error!void {
+        for (try self.take(padding(self.offset, size))) |zero| if (zero != 0) return error.InvalidMessage;
     }
     pub fn byte(self: *Reader) Error!u8 {
         return (try self.take(1))[0];
@@ -211,51 +211,51 @@ pub const Reader = struct {
         }
     }
 };
-fn padding(offset: usize, n: usize) usize {
-    std.debug.assert(n == 1 or n == 2 or n == 4 or n == 8);
-    return (n - offset % n) % n;
+fn padding(offset: usize, size: usize) usize {
+    std.debug.assert(size == 1 or size == 2 or size == 4 or size == 8);
+    return (size - offset % size) % size;
 }
-fn validString(s: []const u8) bool {
-    return std.mem.indexOfScalar(u8, s, 0) == null and std.unicode.utf8ValidateSlice(s);
+fn validString(text: []const u8) bool {
+    return std.mem.indexOfScalar(u8, text, 0) == null and std.unicode.utf8ValidateSlice(text);
 }
-pub fn validPath(s: []const u8) bool {
-    if (s.len == 0 or s[0] != '/') return false;
-    if (s.len == 1) return true;
-    var parts = std.mem.splitScalar(u8, s[1..], '/');
+pub fn validPath(path: []const u8) bool {
+    if (path.len == 0 or path[0] != '/') return false;
+    if (path.len == 1) return true;
+    var parts = std.mem.splitScalar(u8, path[1..], '/');
     while (parts.next()) |part| {
         if (part.len == 0) return false;
-        for (part) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '_') return false;
+        for (part) |char| if (!std.ascii.isAlphanumeric(char) and char != '_') return false;
     }
     return true;
 }
-fn alignment(ch: u8) usize {
-    return switch (ch) {
+fn alignment(code: u8) usize {
+    return switch (code) {
         'y', 'g', 'v' => 1,
         'n', 'q' => 2,
         'x', 't', 'd', '(', '{' => 8,
         else => 4,
     };
 }
-fn basic(ch: u8) bool {
-    return std.mem.indexOfScalar(u8, "ybnqiuxtdsogh", ch) != null;
+fn basic(code: u8) bool {
+    return std.mem.indexOfScalar(u8, "ybnqiuxtdsogh", code) != null;
 }
 fn typeEnd(sig: []const u8, pos: *usize, arrays: usize, structs: usize, dict: bool) Error!void {
     if (pos.* >= sig.len or arrays > 32 or structs > 32) return error.InvalidSignature;
-    const ch = sig[pos.*];
+    const code = sig[pos.*];
     pos.* += 1;
-    if (basic(ch) or ch == 'v') return;
-    switch (ch) {
+    if (basic(code) or code == 'v') return;
+    switch (code) {
         'a' => try typeEnd(sig, pos, arrays + 1, structs, true),
         '(', '{' => {
-            if (ch == '{' and !dict) return error.InvalidSignature;
-            const close: u8 = if (ch == '(') ')' else '}';
+            if (code == '{' and !dict) return error.InvalidSignature;
+            const close: u8 = if (code == '(') ')' else '}';
             var count: usize = 0;
             while (pos.* < sig.len and sig[pos.*] != close) {
-                if (ch == '{' and count == 0 and !basic(sig[pos.*])) return error.InvalidSignature;
+                if (code == '{' and count == 0 and !basic(sig[pos.*])) return error.InvalidSignature;
                 try typeEnd(sig, pos, arrays, structs + 1, false);
                 count += 1;
             }
-            if (pos.* == sig.len or count == 0 or (ch == '{' and count != 2)) return error.InvalidSignature;
+            if (pos.* == sig.len or count == 0 or (code == '{' and count != 2)) return error.InvalidSignature;
             pos.* += 1;
         },
         else => return error.InvalidSignature,
@@ -297,10 +297,10 @@ pub const Message = struct {
 pub fn frameLength(bytes: []const u8) Error!?usize {
     if (bytes.len < 16) return null;
     if ((bytes[0] != 'l' and bytes[0] != 'B') or bytes[1] == 0 or bytes[3] != 1) return error.InvalidMessage;
-    var r: Reader = .{ .bytes = bytes, .offset = 4, .endian = if (bytes[0] == 'l') .little else .big };
-    const body = try r.uint32();
-    if (try r.uint32() == 0) return error.InvalidMessage;
-    const fields = try r.uint32();
+    var reader: Reader = .{ .bytes = bytes, .offset = 4, .endian = if (bytes[0] == 'l') .little else .big };
+    const body = try reader.uint32();
+    if (try reader.uint32() == 0) return error.InvalidMessage;
+    const fields = try reader.uint32();
     if (fields > max_array) return error.TooLarge;
     const header = 16 + @as(usize, fields) + padding(fields, 8);
     if (body > max_message - header) return error.TooLarge;
@@ -313,9 +313,9 @@ pub fn decode(bytes: []const u8) Error!Message {
 pub fn decodeWithFds(bytes: []const u8, fds: []const std.posix.fd_t) Error!Message {
     const len = (try frameLength(bytes)) orelse return error.Truncated;
     if (len != bytes.len) return if (len > bytes.len) error.Truncated else error.InvalidMessage;
-    var r: Reader = .{ .bytes = bytes, .offset = 8, .endian = if (bytes[0] == 'l') .little else .big };
-    const serial = try r.uint32();
-    var fields = try r.array(8);
+    var reader: Reader = .{ .bytes = bytes, .offset = 8, .endian = if (bytes[0] == 'l') .little else .big };
+    const serial = try reader.uint32();
+    var fields = try reader.array(8);
     var h: Headers = .{};
     var fd_count: u32 = 0;
     var seen = @as([256]bool, @splat(false));
@@ -339,9 +339,9 @@ pub fn decodeWithFds(bytes: []const u8, fds: []const std.posix.fd_t) Error!Messa
             3 => h.member = try fields.string(),
             4 => h.error_name = try fields.string(),
             5 => {
-                const v = try fields.uint32();
-                if (v == 0) return error.InvalidMessage;
-                h.reply_serial = v;
+                const value = try fields.uint32();
+                if (value == 0) return error.InvalidMessage;
+                h.reply_serial = value;
             },
             6 => h.destination = try fields.string(),
             7 => h.sender = try fields.string(),
@@ -354,11 +354,11 @@ pub fn decodeWithFds(bytes: []const u8, fds: []const std.posix.fd_t) Error!Messa
         }
     }
     if (fd_count != fds.len) return error.InvalidMessage;
-    r.fds = fds;
-    try r.alignTo(8);
+    reader.fds = fds;
+    try reader.alignTo(8);
     const kind: Kind = @enumFromInt(bytes[1]);
     try required(kind, h);
-    var body = r;
+    var body = reader;
     var pos: usize = 0;
     while (pos < h.signature.len) {
         const start = pos;
@@ -366,14 +366,14 @@ pub fn decodeWithFds(bytes: []const u8, fds: []const std.posix.fd_t) Error!Messa
         try body.skip(h.signature[start..pos]);
     }
     try body.done();
-    return .{ .kind = kind, .flags = bytes[2], .serial = serial, .headers = h, .body = r };
+    return .{ .kind = kind, .flags = bytes[2], .serial = serial, .headers = h, .body = reader };
 }
 fn required(kind: Kind, h: Headers) Error!void {
-    if (h.interface) |v| if (!validName(v, .interface)) return error.InvalidMessage;
-    if (h.error_name) |v| if (!validName(v, .interface)) return error.InvalidMessage;
-    if (h.member) |v| if (!validName(v, .member)) return error.InvalidMessage;
-    if (h.destination) |v| if (!validName(v, .bus)) return error.InvalidMessage;
-    if (h.sender) |v| if (!validName(v, .bus)) return error.InvalidMessage;
+    if (h.interface) |name| if (!validName(name, .interface)) return error.InvalidMessage;
+    if (h.error_name) |name| if (!validName(name, .interface)) return error.InvalidMessage;
+    if (h.member) |name| if (!validName(name, .member)) return error.InvalidMessage;
+    if (h.destination) |name| if (!validName(name, .bus)) return error.InvalidMessage;
+    if (h.sender) |name| if (!validName(name, .bus)) return error.InvalidMessage;
     const ok = switch (kind) {
         .method_call => h.path != null and h.member != null,
         .method_return => h.reply_serial != null,
@@ -401,15 +401,15 @@ pub fn encode(allocator: std.mem.Allocator, kind: Kind, flags: u8, serial: u32, 
                 try w.variant("g");
                 try w.signature(value);
             }
-        } else if (value) |v| {
+        } else if (value) |argument| {
             try w.alignTo(8);
             try w.byte(code);
             if (comptime code == 5) {
                 try w.variant("u");
-                try w.uint32(v);
+                try w.uint32(argument);
             } else {
                 try w.variant(if (code == 1) "o" else "s");
-                if (comptime code == 1) try w.objectPath(v) else try w.string(v);
+                if (comptime code == 1) try w.objectPath(argument) else try w.string(argument);
             }
         }
     }
@@ -528,6 +528,10 @@ test "malformed signatures, lengths, booleans, paths and padding" {
     try std.testing.expectError(error.TooLarge, frameLength(&oversized));
 }
 
+pub fn validUniqueName(value: []const u8) bool {
+    return value.len != 0 and value[0] == ':' and validName(value, .bus);
+}
+
 fn validName(value: []const u8, kind: enum { interface, member, bus }) bool {
     if (value.len == 0 or value.len > 255) return false;
     const unique = kind == .bus and value[0] == ':';
@@ -537,7 +541,7 @@ fn validName(value: []const u8, kind: enum { interface, member, bus }) bool {
     var parts = std.mem.splitScalar(u8, text, '.');
     while (parts.next()) |part| {
         if (part.len == 0 or (!unique and std.ascii.isDigit(part[0]))) return false;
-        for (part) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '_' and !(kind == .bus and ch == '-')) return false;
+        for (part) |char| if (!std.ascii.isAlphanumeric(char) and char != '_' and !(kind == .bus and char == '-')) return false;
     }
     return true;
 }

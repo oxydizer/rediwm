@@ -93,6 +93,7 @@ node: ?*sn.Buffer = null,
 glass_anchor: ?*sn.Buffer = null,
 tooltip: ?*sn.Buffer = null,
 glass_effect: ?*glass.Effect = null,
+tooltip_glass_effect: ?*glass.Effect = null,
 /// The glass corner radius of the last paint; its opacity follows `reveal`.
 glass_radius: f32 = 0,
 data: SceneData = undefined,
@@ -159,6 +160,8 @@ pub fn deinit(self: *Self) void {
     if (self.tip_timer) |timer| timer.remove();
     if (self.output) |output| if (output.server.input.window_menu.dock == self) output.server.input.window_menu.close();
     self.dispatcher.reset();
+    glass.Effect.detach(self.tooltip_glass_effect);
+    self.tooltip_glass_effect = null;
     if (self.tree) |tree| tree.node.destroy();
     self.arena.deinit();
     self.pin_arena.deinit();
@@ -188,6 +191,7 @@ fn ensureNodes(self: *Self, output: *Output) !void {
     self.glass_anchor = anchor;
     self.tooltip = tooltip;
     self.glass_effect = glass.Engine.attach(output.server.glass_engine, anchor, &anchor.node, .taskbar);
+    self.tooltip_glass_effect = glass.Engine.attach(output.server.glass_engine, tooltip, &tooltip.node, .taskbar);
     // A dock that auto-hides starts away; one that does not, in place.
     self.reveal.cancel(if (output.server.config.compositor.dock_auto_hide) 0 else 1);
 }
@@ -214,7 +218,7 @@ pub fn tick(self: *Self, output: *Output, now_ms: i64) bool {
     const focused = @import("ipc/handlers.zig").findFocusedToplevel(server);
     // The dock sits beside the taskbar, not beside its own reserved strip.
     const area = output.dockAreaBox();
-    const m: Metrics = .{ .height = @intCast(server.config.compositor.dock_height) };
+    const sizes: Metrics = .{ .height = @intCast(server.config.compositor.dock_height) };
     const position = server.config.compositor.dock_position;
     const visible = server.locker == null and fits(&server.config.compositor, area) and
         !(if (focused) |top| top.fullscreen and top.currentOutput() == output else false);
@@ -246,11 +250,11 @@ pub fn tick(self: *Self, output: *Output, now_ms: i64) bool {
     const fixed_count = self.fixedCount();
     const available_length = if (position.vertical()) area.height else area.width;
     if (self.scale != output.wlr_output.scale) self.dirty = true;
-    if (self.position != position or self.metrics().height != m.height) self.dirty = true;
+    if (self.position != position or self.metrics().height != sizes.height) self.dirty = true;
     // Output geometry can change without a window or theme notification.
-    const capacity: usize = @intCast(@min(max_items - fixed_count, @max(0, @divTrunc(available_length - m.padding() * 2 - 16, m.itemStep()) - @as(i32, @intCast(fixed_count)))));
+    const capacity: usize = @intCast(@min(max_items - fixed_count, @max(0, @divTrunc(available_length - sizes.padding() * 2 - 16, sizes.itemStep()) - @as(i32, @intCast(fixed_count)))));
     const wanted = @min(capacity, self.windows) + fixed_count;
-    if ((if (position.vertical()) self.box.height else self.box.width) != @as(i32, @intCast(wanted)) * m.itemStep() + m.padding() * 2) self.dirty = true;
+    if ((if (position.vertical()) self.box.height else self.box.width) != @as(i32, @intCast(wanted)) * sizes.itemStep() + sizes.padding() * 2) self.dirty = true;
     const rebuilt = self.dirty;
     if (rebuilt) self.rebuild(capacity, area) catch return false;
     self.tree.?.node.setEnabled(self.count > 0);

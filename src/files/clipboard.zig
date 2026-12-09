@@ -1,6 +1,59 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+/// A temporary directory whose real paths are advertised by a clipboard or
+/// drag source, or opened in another program. The I/O service owns the
+/// folder; the window holds it as a resource (stage S4) and gives it back
+/// when its source's Wayland lifetime ends, and the service deletes it on a
+/// worker. Nothing here touches the filesystem.
+pub const StagingLease = struct {
+    allocator: Allocator,
+    path: []u8,
+    /// The window-owned service resource.
+    resource_id: u64,
+    /// Gives the resource back (`app_service.disposeResource`).
+    dispose: *const fn (context: *anyopaque, resource_id: u64) void,
+    context: *anyopaque,
+
+    pub fn deinit(self: *StagingLease) void {
+        self.dispose(self.context, self.resource_id);
+        self.allocator.free(self.path);
+        self.* = undefined;
+    }
+};
+
+/// Transfers a staging lease to a new owner, clearing the previous owner.
+pub fn takeStagingLease(owner: *?StagingLease) ?StagingLease {
+    const lease = owner.* orelse return null;
+    owner.* = null;
+    return lease;
+}
+
+test "taking a staging lease clears the previous owner, and its end gives the resource back" {
+    const allocator = std.testing.allocator;
+    const Disposed = struct {
+        var id: u64 = 0;
+        fn dispose(_: *anyopaque, resource_id: u64) void {
+            id = resource_id;
+        }
+    };
+    var context: u8 = 0;
+    var app_lease: ?StagingLease = .{
+        .allocator = allocator,
+        .path = try allocator.dupe(u8, "/tmp/clipboard-staging-test"),
+        .resource_id = 7,
+        .dispose = Disposed.dispose,
+        .context = &context,
+    };
+    var source_lease = takeStagingLease(&app_lease);
+
+    try std.testing.expect(app_lease == null);
+    try std.testing.expect(source_lease != null);
+    try std.testing.expectEqualStrings("/tmp/clipboard-staging-test", source_lease.?.path);
+    source_lease.?.deinit();
+    try std.testing.expectEqual(@as(u64, 7), Disposed.id);
+}
+
 pub const ClipboardMode = enum {
     copy,
     cut,
@@ -11,7 +64,7 @@ pub const DecodedUris = struct {
     paths: [][]const u8,
 
     pub fn deinit(self: DecodedUris, allocator: Allocator) void {
-        for (self.paths) |p| allocator.free(p);
+        for (self.paths) |path| allocator.free(path);
         allocator.free(self.paths);
     }
 };
@@ -32,14 +85,14 @@ pub fn decodeLocalPath(allocator: Allocator, uri: []const u8) ![]const u8 {
 
     var i: usize = 0;
     while (i < raw.len) : (i += 1) {
-        var ch = raw[i];
-        if (ch == '%') {
+        var char = raw[i];
+        if (char == '%') {
             if (i + 2 >= raw.len) return error.InvalidEscape;
-            ch = std.fmt.parseInt(u8, raw[i + 1 .. i + 3], 16) catch return error.InvalidEscape;
+            char = std.fmt.parseInt(u8, raw[i + 1 .. i + 3], 16) catch return error.InvalidEscape;
             i += 2;
         }
-        if (ch == 0) return error.InvalidPath;
-        try result.append(allocator, ch);
+        if (char == 0) return error.InvalidPath;
+        try result.append(allocator, char);
     }
     return result.toOwnedSlice(allocator);
 }
@@ -52,11 +105,11 @@ pub fn encodeLocalUri(allocator: Allocator, path: []const u8) ![]u8 {
     const hex = "0123456789ABCDEF";
     try out.appendSlice(allocator, "file://");
 
-    for (path) |ch| {
-        if (std.ascii.isAlphanumeric(ch) or ch == '/' or ch == '-' or ch == '_' or ch == '.' or ch == '~') {
-            try out.append(allocator, ch);
+    for (path) |char| {
+        if (std.ascii.isAlphanumeric(char) or char == '/' or char == '-' or char == '_' or char == '.' or char == '~') {
+            try out.append(allocator, char);
         } else {
-            try out.appendSlice(allocator, &.{ '%', hex[ch >> 4], hex[ch & 15] });
+            try out.appendSlice(allocator, &.{ '%', hex[char >> 4], hex[char & 15] });
         }
     }
     return out.toOwnedSlice(allocator);
@@ -106,7 +159,7 @@ pub fn decodeUris(allocator: Allocator, data: []const u8) !DecodedUris {
 
     var list: std.ArrayList([]const u8) = .empty;
     errdefer {
-        for (list.items) |p| allocator.free(p);
+        for (list.items) |item| allocator.free(item);
         list.deinit(allocator);
     }
 

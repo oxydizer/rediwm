@@ -26,14 +26,45 @@ pub const ActionPair = struct {
     label: []const u8,
 };
 
-pub const Toast = struct {
-    arena: std.heap.ArenaAllocator,
-    id: u32,
+pub const Content = struct {
     app_name: []const u8,
     app_icon: []const u8,
     summary: []const u8,
     body: []const u8,
-    actions: []ActionPair,
+    actions: []const ActionPair,
+    image: ?image_mod.DecodedImage = null,
+
+    fn copy(self: Content, allocator: std.mem.Allocator) !Content {
+        const actions = try allocator.alloc(ActionPair, self.actions.len);
+        for (self.actions, actions) |act, *owned| {
+            owned.* = .{
+                .key = try allocator.dupe(u8, act.key),
+                .label = try allocator.dupe(u8, act.label),
+            };
+        }
+        return .{
+            .app_name = try allocator.dupe(u8, self.app_name),
+            .app_icon = try allocator.dupe(u8, self.app_icon),
+            .summary = try allocator.dupe(u8, self.summary),
+            .body = try allocator.dupe(u8, self.body),
+            .actions = actions,
+            .image = self.image,
+        };
+    }
+};
+
+const Tree = struct {
+    arena: std.heap.ArenaAllocator,
+    root: Widget,
+    age: *Widget,
+    icon: *Widget,
+};
+
+pub const Toast = struct {
+    arena: std.heap.ArenaAllocator,
+    tree_arena: std.heap.ArenaAllocator,
+    id: u32,
+    content: Content,
     urgency: u8, // 0 = low, 1 = normal, 2 = critical
     resident: bool,
     transient: bool,
@@ -43,9 +74,8 @@ pub const Toast = struct {
     paused: bool = false,
     hovered: bool = false,
 
-    image: ?image_mod.DecodedImage = null,
-    icon_id: ?u64 = null,
     icon_entry: ?icon_service_mod.Entry = null,
+    icon_pending: bool = false,
 
     buffer_node: *sn.Buffer,
     glass_effect: ?*glass.Effect = null,
@@ -60,6 +90,7 @@ pub const Toast = struct {
     age_buffer: [96]u8 = undefined,
     age_minute: i64 = -1,
     age_widget: ?*Widget = null,
+    icon_widget: *Widget = undefined,
     height: f32 = 0,
 
     closing: bool = false,
@@ -78,17 +109,12 @@ pub const Toast = struct {
         parent_tree: *sn.Tree,
         manager_ptr: *anyopaque,
         id: u32,
-        app_name: []const u8,
-        app_icon: []const u8,
-        summary: []const u8,
-        body: []const u8,
-        actions: []const ActionPair,
+        content: Content,
         urgency: u8,
         resident: bool,
         transient: bool,
         expire_timeout_ms: i32,
         now_ms: i64,
-        image: ?image_mod.DecodedImage,
     ) !*Toast {
         const toast = try allocator.create(Toast);
         errdefer allocator.destroy(toast);
@@ -98,120 +124,117 @@ pub const Toast = struct {
         node.setFilterMode(.bilinear);
 
         toast.* = .{
-            .arena = undefined,
+            .arena = .init(allocator),
+            .tree_arena = .init(allocator),
             .id = id,
-            .app_name = "",
-            .app_icon = "",
-            .summary = "",
-            .body = "",
-            .actions = &.{},
+            .content = undefined,
             .urgency = urgency,
             .resident = resident,
             .transient = transient,
             .expire_timeout_ms = expire_timeout_ms,
             .created_at_ms = now_ms,
-            .expire_at_ms = if (urgency == 2 or expire_timeout_ms == 0)
-                null
-            else if (expire_timeout_ms > 0)
-                now_ms + expire_timeout_ms
-            else
-                now_ms + 5000,
-            .image = image,
+            .expire_at_ms = expiry(urgency, expire_timeout_ms, now_ms),
             .buffer_node = node,
             .manager_ptr = manager_ptr,
         };
 
-        toast.arena = std.heap.ArenaAllocator.init(allocator);
         errdefer toast.arena.deinit();
-        const a = toast.arena.allocator();
-
-        toast.app_name = try a.dupe(u8, app_name);
-        toast.app_icon = try a.dupe(u8, app_icon);
-        toast.summary = try a.dupe(u8, summary);
-        toast.body = try a.dupe(u8, body);
-        toast.actions = try a.alloc(ActionPair, actions.len);
-
-        for (actions, 0..) |act, i| {
-            toast.actions[i] = .{
-                .key = try a.dupe(u8, act.key),
-                .label = try a.dupe(u8, act.label),
-            };
-        }
+        toast.content = try content.copy(toast.arena.allocator());
 
         toast.node_data = .{ .role = .{ .toast = toast } };
         scene_data.SceneData.attach(&toast.node_data, &node.node);
 
         toast.slide = .initCurve(0, 1, now_ms, anim.curveFor(.toast_slide));
 
-        try toast.buildTree();
+        try toast.buildTree(toast.width);
         return toast;
     }
 
     pub fn deinit(toast: *Toast, allocator: std.mem.Allocator) void {
-        ui.input.reset();
+        if (ui.input.current.tree == &toast.root) ui.input.reset();
         toast.background.deinit(allocator);
         toast.buffer_node.node.destroy();
-        if (toast.image) |*img| img.deinit(allocator);
+        toast.tree_arena.deinit();
+        if (toast.content.image) |*img| img.deinit(allocator);
         toast.arena.deinit();
         allocator.destroy(toast);
     }
 
     pub fn updateContent(
         toast: *Toast,
-        app_name: []const u8,
-        app_icon: []const u8,
-        summary: []const u8,
-        body: []const u8,
-        actions: []const ActionPair,
+        content: Content,
         urgency: u8,
         resident: bool,
         transient: bool,
         expire_timeout_ms: i32,
         now_ms: i64,
-        image: ?image_mod.DecodedImage,
     ) !void {
-        const a = toast.arena.allocator();
-        toast.app_name = try a.dupe(u8, app_name);
-        toast.app_icon = try a.dupe(u8, app_icon);
-        toast.summary = try a.dupe(u8, summary);
-        toast.body = try a.dupe(u8, body);
-        toast.actions = try a.alloc(ActionPair, actions.len);
-        for (actions, 0..) |act, i| {
-            toast.actions[i] = .{
-                .key = try a.dupe(u8, act.key),
-                .label = try a.dupe(u8, act.label),
-            };
-        }
+        var arena: std.heap.ArenaAllocator = .init(toast.arena.child_allocator);
+        errdefer arena.deinit();
+        const owned = try content.copy(arena.allocator());
+        const tree = try toast.prepareTree(owned, null, urgency, toast.width);
+
+        toast.installTree(tree, toast.width);
+        if (toast.content.image) |*previous| previous.deinit(toast.arena.child_allocator);
+        toast.arena.deinit();
+        toast.arena = arena;
+        toast.content = owned;
+        toast.icon_entry = null;
+        toast.icon_pending = false;
         toast.urgency = urgency;
         toast.resident = resident;
         toast.transient = transient;
         toast.expire_timeout_ms = expire_timeout_ms;
         toast.created_at_ms = now_ms;
-        toast.expire_at_ms = if (urgency == 2 or expire_timeout_ms == 0)
-            null
-        else if (expire_timeout_ms > 0)
-            now_ms + expire_timeout_ms
-        else
-            now_ms + 5000;
+        toast.expire_at_ms = expiry(urgency, expire_timeout_ms, now_ms);
+    }
 
-        if (toast.image) |*prev| prev.deinit(toast.arena.child_allocator);
-        toast.image = image;
+    fn expiry(urgency: u8, timeout_ms: i32, now_ms: i64) ?i64 {
+        if (urgency == 2 or timeout_ms == 0) return null;
+        return now_ms + if (timeout_ms > 0) timeout_ms else 5000;
+    }
 
-        try toast.buildTree();
+    pub fn setIcon(toast: *Toast, icon: ?icon_service_mod.Entry) void {
+        toast.icon_entry = icon;
+        const image = &toast.icon_widget.kind.image;
+        image.pixels = if (icon) |entry| entry.pixels else null;
+        image.width = if (icon) |entry| entry.size else 0;
+        image.height = image.width;
+        toast.icon_widget.markPaintDirty();
         toast.dirty = true;
     }
 
-    pub fn buildTree(toast: *Toast) !void {
-        const a = toast.arena.allocator();
-        const t = theme.global;
+    pub fn buildTree(toast: *Toast, width: f32) !void {
+        const tree = try toast.prepareTree(toast.content, toast.icon_entry, toast.urgency, width);
+        toast.installTree(tree, width);
+    }
+
+    fn installTree(toast: *Toast, next: Tree, width: f32) void {
+        if (ui.input.current.tree == &toast.root) ui.input.reset();
+        toast.tree_arena.deinit();
+        toast.tree_arena = next.arena;
+        toast.root = next.root;
+        toast.root.linkParents();
+        toast.width = width;
+        toast.age_widget = next.age;
+        toast.age_minute = -1;
+        toast.icon_widget = next.icon;
+        toast.dirty = true;
+    }
+
+    fn prepareTree(toast: *Toast, data: Content, icon: ?icon_service_mod.Entry, urgency: u8, width: f32) !Tree {
+        var arena: std.heap.ArenaAllocator = .init(toast.arena.child_allocator);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+        const tokens = theme.global;
 
         // A generous icon tile beside the text, like the other charcoal shell panels.
         const tile_children = try a.alloc(Widget, 1);
         tile_children[0] = .{
             .kind = .{ .image = .{
-                .pixels = if (toast.image) |img| img.pixels else if (toast.icon_entry) |entry| entry.pixels else null,
-                .width = if (toast.image) |img| img.width else if (toast.icon_entry) |entry| entry.size else 0,
-                .height = if (toast.image) |img| img.height else if (toast.icon_entry) |entry| entry.size else 0,
+                .pixels = if (data.image) |img| img.pixels else if (icon) |entry| entry.pixels else null,
+                .width = if (data.image) |img| img.width else if (icon) |entry| entry.size else 0,
+                .height = if (data.image) |img| img.height else if (icon) |entry| entry.size else 0,
                 .radius = 6,
                 .fallback_icon = .notification,
             } },
@@ -221,19 +244,17 @@ pub const Toast = struct {
         const header = try a.alloc(Widget, 3);
         header[0] = .{
             .kind = .{ .text = .{
-                .content = if (toast.summary.len > 0) toast.summary else if (toast.app_name.len > 0) toast.app_name else i18n.tr("Notification"),
+                .content = if (data.summary.len > 0) data.summary else if (data.app_name.len > 0) data.app_name else i18n.tr("Notification"),
                 .font_size = 15,
                 .weight = 600,
-                .color = t.notification_fg orelse t.window_fg,
+                .color = tokens.notification_fg orelse tokens.window_fg,
             } },
             .width = .{ .flex = 1 },
         };
         header[1] = .{
-            .kind = .{ .text = .{ .content = i18n.tr("now"), .font_size = 11, .color = t.notification_dim orelse t.window_dim } },
+            .kind = .{ .text = .{ .content = i18n.tr("now"), .font_size = 11, .color = tokens.notification_dim orelse tokens.window_dim } },
             .width = .{ .fixed = 52 },
         };
-        toast.age_widget = &header[1];
-        toast.age_minute = -1;
         header[2] = .{
             .kind = .{ .button = .{
                 .variant = .chrome,
@@ -245,9 +266,9 @@ pub const Toast = struct {
             .width = .{ .fixed = 24 },
             .height = .{ .fixed = 24 },
         };
-        const lines = try wrapTextLines(a, toast.body, @max(1, toast.width - 104), 13);
+        const lines = try wrapTextLines(a, data.body, @max(1, width - 104), 13);
         var action_count: usize = 0;
-        for (toast.actions) |act| {
+        for (data.actions) |act| {
             if (!std.mem.eql(u8, act.key, "default")) action_count += 1;
         }
         const content = try a.alloc(Widget, 1 + lines.len + @as(usize, if (action_count > 0) 1 else 0));
@@ -261,14 +282,14 @@ pub const Toast = struct {
         };
         for (lines, 0..) |line, i| {
             content[i + 1] = .{
-                .kind = .{ .text = .{ .content = line, .font_size = 13, .color = t.notification_dim orelse t.window_dim } },
+                .kind = .{ .text = .{ .content = line, .font_size = 13, .color = tokens.notification_dim orelse tokens.window_dim } },
                 .width = .{ .percent = 1 },
             };
         }
         if (action_count > 0) {
             const buttons = try a.alloc(Widget, action_count);
             var j: usize = 0;
-            for (toast.actions, 0..) |act, i| {
+            for (data.actions, 0..) |act, i| {
                 if (std.mem.eql(u8, act.key, "default")) continue;
                 buttons[j] = .{
                     .kind = .{ .button = .{ .label = act.label, .owner = toast, .id = i, .on_click = handleActionClick } },
@@ -286,7 +307,7 @@ pub const Toast = struct {
         }
         const root_children = try a.alloc(Widget, 2);
         root_children[0] = .{
-            .kind = .{ .rect = .{ .color = t.notification_icon_bg orelse t.surface, .radius = 10 } },
+            .kind = .{ .rect = .{ .color = tokens.notification_icon_bg orelse tokens.surface, .radius = 10 } },
             .padding = ui.layout.Edges.all(8),
             .width = .{ .fixed = 56 },
             .height = .{ .fixed = 56 },
@@ -300,26 +321,26 @@ pub const Toast = struct {
             .children = content,
         };
 
-        const border_col = if (toast.urgency == 2)
+        const border_col = if (urgency == 2)
             [4]f32{ 0.95, 0.25, 0.25, 0.95 } // Urgent red
         else
-            t.notification_border orelse t.border;
+            tokens.notification_border orelse tokens.border;
 
-        toast.root = .{
+        const root: Widget = .{
             .kind = .{ .rect = .{
-                .color = t.notification_bg orelse t.window_bg,
-                .radius = t.notification_radius,
-                .border_width = if (toast.urgency == 2) 2 else 1,
+                .color = tokens.notification_bg orelse tokens.window_bg,
+                .radius = tokens.notification_radius,
+                .border_width = if (urgency == 2) 2 else 1,
                 .border_color = border_col,
             } },
             .direction = .row,
             .padding = ui.layout.Edges.all(16),
             .@"align" = .center,
             .gap = 16,
-            .width = .{ .fixed = toast.width },
+            .width = .{ .fixed = width },
             .children = root_children,
         };
-        toast.root.linkParents();
+        return .{ .arena = arena, .root = root, .age = &header[1], .icon = &tile_children[0] };
     }
 
     pub fn updateAge(toast: *Toast, now_ms: i64) void {
@@ -343,8 +364,8 @@ pub const Toast = struct {
     }
 
     pub fn renderX(toast: Toast, now_ms: i64) f32 {
-        const t = toast.slide.value(now_ms);
-        return toast.target_x + (1 - t) * slide_distance;
+        const progress = toast.slide.value(now_ms);
+        return toast.target_x + (1 - progress) * slide_distance;
     }
 
     pub fn renderY(toast: Toast, now_ms: i64) f32 {
@@ -439,7 +460,7 @@ pub const Toast = struct {
     }
 
     fn findAction(toast: Toast, key: []const u8) ?[]const u8 {
-        for (toast.actions) |act| {
+        for (toast.content.actions) |act| {
             if (std.mem.eql(u8, act.key, key)) return act.key;
         }
         return null;
@@ -469,8 +490,8 @@ fn handleCloseClick(owner: ?*anyopaque, _: usize) void {
 fn handleActionClick(owner: ?*anyopaque, action_idx: usize) void {
     const toast: *Toast = @ptrCast(@alignCast(owner orelse return));
     toast.button_clicked = true;
-    if (action_idx < toast.actions.len) {
-        toast.dispatchAction(toast.actions[action_idx].key);
+    if (action_idx < toast.content.actions.len) {
+        toast.dispatchAction(toast.content.actions[action_idx].key);
     }
 }
 

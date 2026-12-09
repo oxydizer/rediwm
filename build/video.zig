@@ -32,7 +32,12 @@ fn executable(ctx: Context, fixture: bool) *std.Build.Step.Compile {
     return video;
 }
 
-pub fn add(ctx: Context) *std.Build.Step.Compile {
+pub const Video = struct {
+    executable: *std.Build.Step.Compile,
+    install_step: *std.Build.Step,
+};
+
+pub fn add(ctx: Context) Video {
     const b = ctx.b;
     const video = executable(ctx, false);
     const install = b.addInstallArtifact(video, .{});
@@ -44,15 +49,22 @@ pub fn add(ctx: Context) *std.Build.Step.Compile {
     const icon_256 = b.addInstallFileWithDir(b.path("assets/icons/redi-video-icon-256.png"), .prefix, "share/icons/hicolor/256x256/apps/redi-video-icon.png");
     const icon_512 = b.addInstallFileWithDir(b.path("assets/icons/redi-video-icon-512.png"), .prefix, "share/icons/hicolor/512x512/apps/redi-video-icon.png");
     const step = b.step("video", "Build the video player");
-    inline for (.{ &install.step, &entry.step, &defaults.step, &icon_256.step, &icon_512.step }) |s| {
-        b.getInstallStep().dependOn(s);
-        step.dependOn(s);
+    inline for (.{ &install.step, &entry.step, &defaults.step, &icon_256.step, &icon_512.step }) |dependency| {
+        b.getInstallStep().dependOn(dependency);
+        step.dependOn(dependency);
     }
-    return video;
+    return .{
+        .executable = video,
+        .install_step = &install.step,
+    };
 }
 
 /// `src/video_tests.zig`, run by `zig build test`.
-pub fn addTests(ctx: Context, test_step: *std.Build.Step) void {
+pub fn addTests(
+    ctx: Context,
+    test_step: *std.Build.Step,
+    video_executable: *std.Build.Step.Compile,
+) void {
     const b = ctx.b;
     const tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/video_tests.zig"),
@@ -74,4 +86,14 @@ pub fn addTests(ctx: Context, test_step: *std.Build.Step) void {
     const run_tests = b.addRunArtifact(tests);
     test_step.dependOn(&run_tests.step);
     b.step("test-video", "Run the video player's unit tests").dependOn(&run_tests.step);
+
+    const thumbnail_integration = b.addSystemCommand(&.{"python3"});
+    thumbnail_integration.addFileArg(b.path("tests/video_thumbnail.py"));
+    thumbnail_integration.addArtifactArg(video_executable);
+    const thumbnail_step = b.step(
+        "test-video-thumbnails",
+        "Test headless video thumbnail extraction and metadata fallbacks",
+    );
+    thumbnail_step.dependOn(&thumbnail_integration.step);
+    test_step.dependOn(&thumbnail_integration.step);
 }

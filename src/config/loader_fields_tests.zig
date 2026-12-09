@@ -209,7 +209,7 @@ test "switcher style defaults to linear and accepts only supported layouts" {
     var defaults = try parse(std.testing.allocator, "", "mem");
     defer defaults.deinit();
     try std.testing.expectEqual(types.SwitcherStyle.linear, defaults.compositor.switcher_style);
-    inline for (.{ "linear", "circular" }) |style| {
+    inline for (.{ "linear", "circular", "cover_flow" }) |style| {
         var cfg = try parse(std.testing.allocator, "[compositor]\nswitcher_style = \"" ++ style ++ "\"\n", "mem");
         defer cfg.deinit();
         try std.testing.expectEqualStrings(style, @tagName(cfg.compositor.switcher_style));
@@ -367,4 +367,74 @@ test "night_light config parsing and defaults" {
     try std.testing.expectEqual(@as(u16, 22 * 60), snapshot.start);
     try std.testing.expectEqual(@as(u16, 6 * 60 + 30), snapshot.end);
     try std.testing.expectEqual(@as(u16, 45), snapshot.transition_minutes);
+}
+
+test "laser projection settings default on and keep to their ranges" {
+    var defaults = try parse(std.testing.allocator, "", "mem");
+    defer defaults.deinit();
+    const c = defaults.compositor;
+    try std.testing.expect(c.taskbar_previews and c.popup_projection and c.start_projection and c.projection_sheen);
+    try std.testing.expectEqual(types.PreviewSize.balanced, c.preview_size);
+    try std.testing.expectEqual(@as(f32, 0.82), c.projection_surface_opacity);
+    try std.testing.expectEqual(@as(f32, 1), c.projection_beam_intensity);
+    try std.testing.expectEqual(@as(f32, 1), c.projection_haze);
+    try std.testing.expectEqual(@as(f32, 0.75), c.projection_drift_speed);
+    try std.testing.expectEqual(@as(u32, 225), c.projection_duration_ms);
+    try std.testing.expectEqual(@as(f32, 18), c.projection_blur);
+    try std.testing.expectEqual(types.ProjectionOpening.scan_in, c.projection_opening);
+    try std.testing.expectEqual(types.ProjectionMotion.periodic, c.projection_motion);
+    try std.testing.expectEqual(types.ProjectionMotionStyle.scan, c.projection_motion_style);
+    try std.testing.expectEqual(@as(f32, 5), c.projection_motion_period);
+    try std.testing.expect(!c.popup_material_enabled and c.popup_material_animated);
+    try std.testing.expect(c.projection_widget_focus);
+    try std.testing.expectEqual(types.PopupMaterial.smoke, c.popup_material);
+    try std.testing.expectEqual(@as(f32, 0.65), c.popup_material_intensity);
+    var cfg = try parse(std.testing.allocator,
+        \\[compositor]
+        \\taskbar_previews = false
+        \\preview_size = "quarter_max"
+        \\projection_surface_opacity = 0.6
+        \\projection_duration_ms = 300
+        \\projection_blur = 0
+    , "mem");
+    defer cfg.deinit();
+    try std.testing.expect(!cfg.compositor.taskbar_previews);
+    try std.testing.expectEqual(types.PreviewSize.quarter_max, cfg.compositor.preview_size);
+    try std.testing.expectEqual(@as(f32, 0.6), cfg.compositor.projection_surface_opacity);
+    try std.testing.expectEqual(@as(u32, 300), cfg.compositor.projection_duration_ms);
+    try std.testing.expectEqual(@as(f32, 0), cfg.compositor.projection_blur);
+    const a = std.testing.allocator;
+    var bad = defaults.compositor;
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_surface_opacity", "0.95"));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_beam_intensity", "0.01"));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_drift_speed", "3"));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_duration_ms", "100"));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_blur", "40"));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "preview_size", "\"huge\""));
+    try applyCompositorKey(&bad, a, "projection_motion", "\"always\"");
+    try std.testing.expectEqual(types.ProjectionMotion.always, bad.projection_motion);
+    try applyCompositorKey(&bad, a, "projection_motion_style", "\"both\"");
+    try applyCompositorKey(&bad, a, "projection_opening", "\"grow\"");
+    try applyCompositorKey(&bad, a, "projection_motion_period", "10");
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_motion_period", "30"));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "projection_motion", "\"sometimes\""));
+    try applyCompositorKey(&bad, a, "popup_material_enabled", "true");
+    try applyCompositorKey(&bad, a, "popup_material", "\"frosted\"");
+    try applyCompositorKey(&bad, a, "popup_material_intensity", "0.3");
+    try applyCompositorKey(&bad, a, "popup_material_animated", "false");
+    try std.testing.expect(bad.popup_material_enabled and !bad.popup_material_animated);
+    try std.testing.expectEqual(types.PopupMaterial.frosted, bad.popup_material);
+    try std.testing.expectEqual(@as(f32, 0.3), bad.popup_material_intensity);
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "popup_material", "\"plasma\""));
+    try std.testing.expectError(error.InvalidValue, applyCompositorKey(&bad, a, "popup_material_intensity", "1.5"));
+}
+
+test "projection beams default on and can be disabled independently" {
+    var config: CompositorConfig = .{};
+    try std.testing.expect(config.projection_beams);
+    try applyCompositorKey(&config, std.testing.allocator, "projection_beams", "false");
+    try std.testing.expect(!config.projection_beams);
+    try std.testing.expect(config.popup_projection and config.start_projection);
+    try applyCompositorKey(&config, std.testing.allocator, "projection_beams", "true");
+    try std.testing.expect(config.projection_beams);
 }

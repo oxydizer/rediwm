@@ -205,11 +205,11 @@ pub fn recordPresentedFrame(commit_ns: u64, refresh_mHz: i32) void {
     const now = nowNs();
     if (global_stats.first_commit_ns == 0) global_stats.first_commit_ns = now;
     if (global_stats.last_commit_ns != 0) {
-        const dt = now -% global_stats.last_commit_ns;
+        const elapsed = now -% global_stats.last_commit_ns;
         const period_ns = refreshPeriodNs(refresh_mHz);
         // Count skipped vsyncs during a presenting burst, not idle gaps.
-        if (period_ns > 0 and dt > period_ns + period_ns / 2 and dt < period_ns * 32) {
-            global_stats.missed_frames +%= @divTrunc(dt, period_ns) - 1;
+        if (period_ns > 0 and elapsed > period_ns + period_ns / 2 and elapsed < period_ns * 32) {
+            global_stats.missed_frames +%= @divTrunc(elapsed, period_ns) - 1;
         }
     }
     global_stats.last_commit_ns = now;
@@ -222,16 +222,7 @@ pub fn recordFailedCommit() void {
     global_stats.output_failed_commits +%= 1;
 }
 
-pub fn nowNs() u64 {
-    var ts: std.posix.timespec = undefined;
-    switch (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts))) {
-        .SUCCESS => {},
-        else => return 0,
-    }
-    const sec: u64 = @intCast(@max(ts.sec, 0));
-    const nsec: u64 = @intCast(@max(ts.nsec, 0));
-    return sec *% 1_000_000_000 +% nsec;
-}
+pub const nowNs = @import("platform").clock.monotonicNs;
 
 pub fn recordTitlebarPaint() void {
     global_stats.titlebar_paints +%= 1;

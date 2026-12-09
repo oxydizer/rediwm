@@ -132,8 +132,8 @@ pub const ClientLock = struct {
     /// Output teardown runs before wlroots destroys the lock surfaces on it;
     /// their scene trees go with the output's lock view.
     pub fn forgetOutput(self: *ClientLock, output: *Output) void {
-        var it = self.surfaces.iterator(.forward);
-        while (it.next()) |surface| {
+        var iterator = self.surfaces.iterator(.forward);
+        while (iterator.next()) |surface| {
             if (surface.output == output) {
                 surface.output = null;
                 surface.tree = null;
@@ -143,8 +143,8 @@ pub const ClientLock = struct {
     }
 
     fn surfaceOn(self: *ClientLock, output: *Output) ?*Surface {
-        var it = self.surfaces.iterator(.forward);
-        while (it.next()) |surface| {
+        var iterator = self.surfaces.iterator(.forward);
+        while (iterator.next()) |surface| {
             if (surface.output == output) return surface;
         }
         return null;
@@ -207,8 +207,8 @@ pub const ClientLock = struct {
         const seat = self.lock.server.input.seat;
         if (state == .pressed) {
             const hovered = seat.pointer_state.focused_surface;
-            var it = self.surfaces.iterator(.forward);
-            while (it.next()) |surface| {
+            var iterator = self.surfaces.iterator(.forward);
+            while (iterator.next()) |surface| {
                 if (hovered != null and wlr.Surface.getRootSurface(hovered.?) == surface.lock_surface.surface) {
                     self.focus(surface);
                     break;

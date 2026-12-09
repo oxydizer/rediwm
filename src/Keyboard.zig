@@ -26,14 +26,17 @@ layout_idx: ?u32 = null,
 
 consuming_escape: bool = false,
 polkit_consumed: [768]bool = @splat(false),
-tray_consumed: [768]bool = @splat(false),
-battery_consumed: [768]bool = @splat(false),
+/// Presses the window menu or a tray menu took; their releases stop there too.
+menu_consumed: [768]bool = @splat(false),
+/// The same for the Wi-Fi, Transfers and Battery popups.
+popup_consumed: [768]bool = @splat(false),
 screenshot_consumed: [768]bool = @splat(false),
 switcher_consumed: [768]bool = @splat(false),
 switcher_timer: ?*wl.EventSource = null,
 switcher_code: ?u32 = null,
 shortcut_consumed: [768]bool = @splat(false),
 hardware_consumed: [768]bool = @splat(false),
+media_consumed: [768]bool = @splat(false),
 mode_consumed: [768]bool = @splat(false),
 repeat_timer: ?*wl.EventSource = null,
 repeat_code: ?u32 = null,
@@ -94,6 +97,9 @@ fn createInternal(server: *Server, device: *wlr.InputDevice, synthetic: bool) !v
 
 fn handleKeymap(listener: *wl.Listener(*wlr.Keyboard), _: *wlr.Keyboard) void {
     const keyboard: *Keyboard = @fieldParentPtr("keymap", listener);
+    if (keyboard.server.input.start_key) |key| {
+        if (key.keyboard == keyboard) keyboard.server.input.start_key = null;
+    }
     @import("input/layouts.zig").changed(keyboard, true);
 }
 
@@ -121,6 +127,15 @@ fn handleModifiers(listener: *wl.Listener(*wlr.Keyboard), wlr_keyboard: *wlr.Key
     const seat = keyboard.server.input.seat;
     seat.setKeyboard(wlr_keyboard);
     @import("input/drag.zig").updateDragAction(seat, mods.ctrl);
+    // Compositor-owned desktop targets have no client data offer.
+    // Refresh their negotiated action even while the pointer is stationary.
+    if (seat.drag != null and keyboard.server.locker == null) {
+        const input = &keyboard.server.input;
+        switch (@import("scene_data.zig").hitTest(keyboard.server, input.cursor.x, input.cursor.y)) {
+            .desktop => |res| res.desktop.dragHover(),
+            else => {},
+        }
+    }
     // wlroots' DnD keyboard grab does not forward modifier events.
     // Keep the focused source client synchronized while the drag is active.
     if (seat.drag != null) seat.keyboardSendModifiers(&wlr_keyboard.modifiers);
@@ -165,9 +180,9 @@ fn handleModifiers(listener: *wl.Listener(*wlr.Keyboard), wlr_keyboard: *wlr.Key
 pub fn switchVt(keyboard: *Keyboard, syms: []const xkb.Keysym) bool {
     const session = keyboard.server.session orelse return false;
     for (syms) |sym| {
-        const value = @intFromEnum(sym);
-        const first = @intFromEnum(xkb.Keysym.XF86Switch_VT_1);
-        if (value < first or value > @intFromEnum(xkb.Keysym.XF86Switch_VT_12)) continue;
+        const value = @backingInt(sym);
+        const first = @backingInt(xkb.Keysym.XF86Switch_VT_1);
+        if (value < first or value > @backingInt(xkb.Keysym.XF86Switch_VT_12)) continue;
         session.changeVt(value - first + 1) catch log.warn("could not switch to VT {d}", .{value - first + 1});
         return true;
     }
@@ -222,6 +237,7 @@ pub const ShellTarget = keyboard_shell.ShellTarget;
 pub const composeShell = keyboard_shell.composeShell;
 const ShellRepeat = keyboard_shell.ShellRepeat;
 pub const currentShellTarget = keyboard_shell.currentShellTarget;
+pub const offerControlCenterText = keyboard_shell.offerControlCenterText;
 pub const shellKeyRepeats = keyboard_shell.shellKeyRepeats;
 pub const deliverShell = keyboard_shell.deliverShell;
 pub const deliverStartMenu = keyboard_shell.deliverStartMenu;

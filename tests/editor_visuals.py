@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Editor caret timing, selection highlighting and title glyphs across resizes."""
+"""Editor caret geometry and timing, selection highlighting and title glyphs."""
 import os
 from pathlib import Path
 import subprocess
@@ -128,23 +128,27 @@ def run():
                     time.sleep(.3)
                 # Cross the close button boundary within the old coarse hover
                 # bucket, then leave the client entirely: both must repaint.
-                box=ipc.get_window_debug(win['id'])['client_box']
+                # The strip is the shared one in either place: the titlebar, or
+                # the window's own under its client-side header. Its first close
+                # button spans x 191..213, y 12..34 from the strip's origin.
+                debug=ipc.get_window_debug(win['id'])
                 header=46 if csd else 0
+                box=debug['client_box'] if csd else debug['chrome_box']
                 def hover_image(x, y):
-                    ipc.move_cursor(round(box['x']+x), round(box['y']+y))
+                    ipc.move_cursor(round(box['x']+x), round(box['y']+header+y))
                     time.sleep(.15)
                     shot=capture()
                     factor=shot.width/ipc.get_outputs()[0]['logical_width']
                     return shot.crop(tuple(round(v*factor) for v in (
-                        box['x']+140, box['y']+header+2,
-                        box['x']+174, box['y']+header+36)))
+                        box['x']+186, box['y']+header+8,
+                        box['x']+218, box['y']+header+38)))
                 # The pointer glow lights controls within border_glow_reach (56 px)
                 # of the pointer, so the resting image is taken well outside it.
-                idle_close=hover_image(300, header+200)
-                near_close=hover_image(130, header+19)
-                hover_close=hover_image(145, header+19)
+                idle_close=hover_image(300, 200)
+                near_close=hover_image(170, 23)
+                hover_close=hover_image(202, 23)
                 assert ImageChops.difference(near_close, hover_close).getbbox(), 'close-tab hover did not repaint'
-                left_close=hover_image(-30, -30)
+                left_close=hover_image(-30, -header-30)
                 assert not ImageChops.difference(idle_close, left_close).getbbox(), 'close-tab hover stuck after pointer leave'
                 print('close-tab hover appears and clears on pointer leave',flush=True)
 
@@ -193,6 +197,7 @@ def run():
                 ipc.focus_window(win['id'])
                 time.sleep(.1)
                 assert window()['is_focused'], 'editor lost keyboard focus'
+
                 ipc.action('key',{'keycode':106,'pressed':True})
                 ipc.action('key',{'keycode':106,'pressed':False})
                 time.sleep(.08)

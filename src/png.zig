@@ -141,12 +141,12 @@ fn unfilter(filter: u8, row: []u8, previous: []const u8, bpp: usize) !void {
     }
 }
 
-fn paeth(a: u8, b: u8, c: u8) u8 {
-    const estimate = @as(i16, a) + @as(i16, b) - @as(i16, c);
-    const da = @abs(estimate - @as(i16, a));
-    const db = @abs(estimate - @as(i16, b));
-    const dc = @abs(estimate - @as(i16, c));
-    if (da <= db and da <= dc) return a;
-    if (db <= dc) return b;
-    return c;
+fn paeth(left: u8, above: u8, upper_left: u8) u8 {
+    const estimate = @as(i16, left) + @as(i16, above) - @as(i16, upper_left);
+    const from_left = @abs(estimate - @as(i16, left));
+    const from_above = @abs(estimate - @as(i16, above));
+    const from_upper_left = @abs(estimate - @as(i16, upper_left));
+    if (from_left <= from_above and from_left <= from_upper_left) return left;
+    if (from_above <= from_upper_left) return above;
+    return upper_left;
 }

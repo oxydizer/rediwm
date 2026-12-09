@@ -46,7 +46,7 @@ pub const WaitManager = struct {
 
     pub fn deinit(mgr: *WaitManager) void {
         for (mgr.entries.items) |entry| {
-            if (entry.timer_source) |ts| ts.remove();
+            if (entry.timer_source) |timer_source| timer_source.remove();
             mgr.freeEntry(entry);
         }
         mgr.entries.deinit(mgr.allocator);
@@ -56,62 +56,57 @@ pub const WaitManager = struct {
     fn freeEntry(mgr: *WaitManager, entry: *WaitEntry) void {
         switch (entry.kind) {
             .condition => |cond| switch (cond) {
-                .window_mapped => |p| {
-                    if (p.app_id) |a| mgr.allocator.free(a);
-                    if (p.title) |t| mgr.allocator.free(t);
+                .window_mapped => |args| {
+                    if (args.app_id) |app_id| mgr.allocator.free(app_id);
+                    if (args.title) |title| mgr.allocator.free(title);
                 },
-                .output_frame => |p| {
-                    if (p.output) |o| mgr.allocator.free(o);
+                .output_frame => |args| {
+                    if (args.output) |output| mgr.allocator.free(output);
                 },
-                .notification_count => |p| {
-                    if (p.app_name) |a| mgr.allocator.free(a);
-                    if (p.summary) |s| mgr.allocator.free(s);
+                .notification_count => |args| {
+                    if (args.app_name) |app_name| mgr.allocator.free(app_name);
+                    if (args.summary) |summary| mgr.allocator.free(summary);
                 },
-                .notification_action => |p| {
-                    if (p.action_key) |k| mgr.allocator.free(k);
+                .notification_action => |args| {
+                    if (args.action_key) |k| mgr.allocator.free(k);
                 },
-                .launch_started => |p| {
-                    if (p.desktop_id) |d| mgr.allocator.free(d);
+                .launch_started => |args| {
+                    if (args.desktop_id) |desktop_id| mgr.allocator.free(desktop_id);
                 },
-                .launch_matched => |p| {
-                    if (p.desktop_id) |d| mgr.allocator.free(d);
+                .launch_matched => |args| {
+                    if (args.desktop_id) |desktop_id| mgr.allocator.free(desktop_id);
                 },
-                .launch_timeout => |p| {
-                    if (p.desktop_id) |d| mgr.allocator.free(d);
+                .launch_timeout => |args| {
+                    if (args.desktop_id) |desktop_id| mgr.allocator.free(desktop_id);
                 },
-                .widget_present => |p| {
-                    mgr.allocator.free(p.path);
+                .widget_present => |args| {
+                    mgr.allocator.free(args.path);
                 },
-                .widget_absent => |p| {
-                    mgr.allocator.free(p.path);
+                .widget_absent => |args| {
+                    mgr.allocator.free(args.path);
                 },
-                .widget_state => |p| {
-                    mgr.allocator.free(p.path);
-                    mgr.allocator.free(p.field);
-                    protocol.freeWidgetStateValue(mgr.allocator, p.equals);
+                .widget_state => |args| {
+                    mgr.allocator.free(args.path);
+                    mgr.allocator.free(args.field);
+                    protocol.freeWidgetStateValue(mgr.allocator, args.equals);
                 },
-                .panel_settled => |p| {
-                    mgr.allocator.free(p.panel);
+                .panel_settled => |args| {
+                    mgr.allocator.free(args.panel);
                 },
                 else => {},
             },
             .frame => |opt_out| {
-                if (opt_out) |o| mgr.allocator.free(o);
+                if (opt_out) |owned| mgr.allocator.free(owned);
             },
         }
-        if (entry.request_id) |rid| {
-            switch (rid) {
-                .string => |s| mgr.allocator.free(s),
-                .integer => {},
-            }
-        }
+        if (entry.request_id) |rid| rid.free(mgr.allocator);
         mgr.allocator.destroy(entry);
     }
 
     pub fn clientCount(mgr: *WaitManager, client_id: u64) usize {
         var count: usize = 0;
-        for (mgr.entries.items) |e| {
-            if (e.client_id == client_id) count += 1;
+        for (mgr.entries.items) |entry| {
+            if (entry.client_id == client_id) count += 1;
         }
         return count;
     }
@@ -121,7 +116,7 @@ pub const WaitManager = struct {
         while (i < mgr.entries.items.len) {
             const entry = mgr.entries.items[i];
             if (entry.client_id == client_id) {
-                if (entry.timer_source) |ts| ts.remove();
+                if (entry.timer_source) |timer_source| timer_source.remove();
                 _ = mgr.entries.orderedRemove(i);
                 mgr.freeEntry(entry);
             } else {
@@ -134,10 +129,10 @@ pub const WaitManager = struct {
     /// registered beforehand cannot report state changes behind the lock.
     pub fn failAll(mgr: *WaitManager, reason: []const u8) void {
         while (mgr.entries.pop()) |entry| {
-            if (entry.timer_source) |ts| ts.remove();
+            if (entry.timer_source) |timer_source| timer_source.remove();
             if (mgr.server.ipc) |ipc| if (ipc.findClientById(entry.client_id)) |client| {
-                const bw = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
-                protocol.stringifyResponseWithId(entry.request_id, .{ .err = reason }, bw) catch {};
+                const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
+                protocol.stringifyResponseWithId(entry.request_id, .{ .err = reason }, buffer_writer) catch {};
                 client.updateFdInterest() catch {};
             };
             mgr.freeEntry(entry);
@@ -184,7 +179,7 @@ pub const WaitManager = struct {
         errdefer mgr.freeEntry(entry);
         const owned_condition = try mgr.cloneCondition(condition);
         entry.kind = .{ .condition = owned_condition };
-        const owned_request_id = if (request_id) |rid| try mgr.cloneRequestId(rid) else null;
+        const owned_request_id = if (request_id) |rid| try rid.clone(mgr.allocator) else null;
         entry.request_id = owned_request_id;
         mgr.next_wait_id += 1;
 
@@ -236,9 +231,9 @@ pub const WaitManager = struct {
             .manager = mgr,
         };
         errdefer mgr.freeEntry(entry);
-        const owned_output = if (output_name) |o| try mgr.allocator.dupe(u8, o) else null;
+        const owned_output = if (output_name) |name| try mgr.allocator.dupe(u8, name) else null;
         entry.kind = .{ .frame = owned_output };
-        const owned_request_id = if (request_id) |rid| try mgr.cloneRequestId(rid) else null;
+        const owned_request_id = if (request_id) |rid| try rid.clone(mgr.allocator) else null;
         entry.request_id = owned_request_id;
         mgr.next_wait_id += 1;
 
@@ -283,7 +278,7 @@ pub const WaitManager = struct {
 
             if (satisfied) {
                 _ = mgr.entries.orderedRemove(i);
-                if (entry.timer_source) |ts| ts.remove();
+                if (entry.timer_source) |timer_source| timer_source.remove();
 
                 mgr.notifySuccess(entry, now, out_name);
                 mgr.freeEntry(entry);
@@ -308,7 +303,7 @@ pub const WaitManager = struct {
             }
             if (satisfied) {
                 _ = mgr.entries.orderedRemove(i);
-                if (entry.timer_source) |ts| ts.remove();
+                if (entry.timer_source) |timer_source| timer_source.remove();
                 mgr.notifySuccess(entry, now, desktop_id);
                 mgr.freeEntry(entry);
             } else {
@@ -324,19 +319,19 @@ pub const WaitManager = struct {
             const entry = mgr.entries.items[i];
             var satisfied = false;
             if (entry.kind == .condition and entry.kind.condition == .launch_matched) {
-                const p = entry.kind.condition.launch_matched;
+                const args = entry.kind.condition.launch_matched;
                 var match = true;
-                if (p.desktop_id) |target| {
+                if (args.desktop_id) |target| {
                     if (!std.mem.eql(u8, target, desktop_id)) match = false;
                 }
-                if (p.window_id) |wid| {
+                if (args.window_id) |wid| {
                     if (wid != window_id) match = false;
                 }
                 if (match) satisfied = true;
             }
             if (satisfied) {
                 _ = mgr.entries.orderedRemove(i);
-                if (entry.timer_source) |ts| ts.remove();
+                if (entry.timer_source) |timer_source| timer_source.remove();
                 mgr.notifySuccess(entry, now, desktop_id);
                 mgr.freeEntry(entry);
             } else {
@@ -360,7 +355,7 @@ pub const WaitManager = struct {
             }
             if (satisfied) {
                 _ = mgr.entries.orderedRemove(i);
-                if (entry.timer_source) |ts| ts.remove();
+                if (entry.timer_source) |timer_source| timer_source.remove();
                 mgr.notifySuccess(entry, now, desktop_id);
                 mgr.freeEntry(entry);
             } else {
@@ -391,7 +386,7 @@ pub const WaitManager = struct {
 
             if (satisfied) {
                 _ = mgr.entries.orderedRemove(i);
-                if (entry.timer_source) |ts| ts.remove();
+                if (entry.timer_source) |timer_source| timer_source.remove();
 
                 mgr.notifySuccess(entry, now, "");
                 mgr.freeEntry(entry);
@@ -407,7 +402,6 @@ pub const WaitManager = struct {
 
     const isConditionMet = wait_conditions.isConditionMet;
     const cloneCondition = wait_conditions.cloneCondition;
-    const cloneRequestId = wait_conditions.cloneRequestId;
 };
 
 fn handleWaitTimer(entry: *WaitEntry) c_int {
@@ -422,7 +416,7 @@ fn handleWaitTimer(entry: *WaitEntry) c_int {
 
     if (found_idx) |idx| {
         _ = mgr.entries.orderedRemove(idx);
-        if (entry.timer_source) |ts| ts.remove();
+        if (entry.timer_source) |timer_source| timer_source.remove();
         entry.timer_source = null;
 
         const now = anim.nowMs();

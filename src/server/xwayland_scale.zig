@@ -12,8 +12,8 @@ pub fn computeXwaylandScale(server: *Server) f64 {
     if (!server.config.compositor.xwayland_native_scaling) return 1;
     var factor: f64 = 1;
     var have_output = false;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (output.isLogicallyEnabled() and output.wlr_output.enabled) {
             have_output = true;
             factor = @max(factor, @as(f64, @ceil(output.wlr_output.scale)));
@@ -26,7 +26,7 @@ pub fn computeXwaylandScale(server: *Server) f64 {
 }
 
 pub fn xwaylandScale(server: *Server) f64 {
-    if (server.xwayland) |xw| return xw.scale;
+    if (server.xwayland) |xwayland| return xwayland.scale;
     return server.computeXwaylandScale();
 }
 

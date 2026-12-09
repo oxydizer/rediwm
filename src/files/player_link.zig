@@ -3,11 +3,33 @@
 const std = @import("std");
 const c = @import("c_player_link");
 
+/// MPRIS LoopStatus: off, repeat one, repeat all.
+/// Values are player_link.h's PL_LOOP_*.
+pub const Loop = enum(u2) {
+    none = 0,
+    track = 1,
+    playlist = 2,
+
+    /// The toolbar's order: off, all, one, then off again.
+    pub fn following(self: Loop) Loop {
+        return switch (self) {
+            .none => .playlist,
+            .playlist => .track,
+            .track => .none,
+        };
+    }
+};
+
 pub const State = struct {
     /// No player, playing or paused.
     status: enum { none, playing, paused } = .none,
     /// The current track's file name.
     path: [1024]u8 = @splat(0),
+    /// Its MPRIS track ID.
+    track_id: [128]u8 = @splat(0),
+    can_next: bool = false,
+    can_previous: bool = false,
+    loop: Loop = .none,
     position_us: i64 = 0,
     length_us: i64 = 0,
     /// CLOCK_MONOTONIC milliseconds of the position reading (`app_draw.nowMs`'s clock).
@@ -15,6 +37,10 @@ pub const State = struct {
 
     pub fn file(self: *const State) []const u8 {
         return std.mem.sliceTo(&self.path, 0);
+    }
+
+    pub fn trackId(self: *const State) []const u8 {
+        return std.mem.sliceTo(&self.track_id, 0);
     }
 
     pub fn isTrack(self: *const State, path: []const u8) bool {
@@ -41,6 +67,10 @@ pub const Playlist = struct {
     }
     pub fn path(self: Playlist, index: usize) []const u8 {
         return std.mem.span(c.pl_playlist_path(self.handle, @intCast(index)));
+    }
+    /// The entry's MPRIS track ID, for `Link.goTo`.
+    pub fn id(self: Playlist, index: usize) [:0]const u8 {
+        return std.mem.span(c.pl_playlist_id(self.handle, @intCast(index)));
     }
 };
 
@@ -75,6 +105,14 @@ pub const Link = struct {
                 else => .none,
             },
             .path = @bitCast(raw.path[0..1024].*),
+            .track_id = @bitCast(raw.track_id[0..128].*),
+            .can_next = raw.can_next != 0,
+            .can_previous = raw.can_previous != 0,
+            .loop = switch (raw.loop) {
+                c.PL_LOOP_TRACK => .track,
+                c.PL_LOOP_PLAYLIST => .playlist,
+                else => .none,
+            },
             .position_us = raw.position_us,
             .length_us = raw.length_us,
             .stamp_ms = raw.stamp_ms,
@@ -101,5 +139,22 @@ pub const Link = struct {
 
     pub fn playPause(self: Link) void {
         c.pl_play_pause(self.handle);
+    }
+
+    pub fn next(self: Link) void {
+        c.pl_next(self.handle);
+    }
+
+    pub fn previous(self: Link) void {
+        c.pl_previous(self.handle);
+    }
+
+    /// Plays the queue entry with this track ID.
+    pub fn goTo(self: Link, track_id: [:0]const u8) void {
+        c.pl_go_to(self.handle, track_id.ptr);
+    }
+
+    pub fn setLoop(self: Link, loop: Loop) void {
+        c.pl_set_loop(self.handle, @intFromEnum(loop));
     }
 };

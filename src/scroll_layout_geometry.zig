@@ -14,27 +14,27 @@ fn coverBox(strip: *const Strip, cover: auto.Cover) Box {
     return if (cover == .fullscreen) strip.fullscreen_box orelse strip.viewport else strip.viewport;
 }
 
-pub fn expelOverflow(strip: *Strip, allocator: Allocator) !void {
+pub fn expelOverflow(strip: *Strip, allocator: Allocator, order: enum { admission, strip_order }) !void {
     const axes = Axes.of(strip.direction);
     var moved = false;
-    var c: usize = 0;
-    while (c < strip.columns.items.len) : (c += 1) {
+    var index: usize = 0;
+    while (index < strip.columns.items.len) : (index += 1) {
         while (true) {
-            const column = &strip.columns.items[c];
+            const column = &strip.columns.items[index];
             if (column.stackCount() < 2) break;
             var needed: i32 = -strip.gap;
             var newest: ?usize = null;
             for (column.cells.items, 0..) |cell, i| if (cell.member.active and cell.member.cover == .none) {
                 needed +|= axes.minCross(cell.member) +| strip.gap;
-                if (newest == null or cell.member.order > column.cells.items[newest.?].member.order) newest = i;
+                if (order == .strip_order or newest == null or cell.member.order > column.cells.items[newest.?].member.order) newest = i;
             };
             if (needed <= strip.crossExtent()) break;
             const cell = column.cells.items[newest.?];
             var lone: Column = .{ .width = column.width };
             errdefer lone.deinit(allocator);
-            try lone.cells.append(allocator, .{ .member = cell.member });
-            try strip.columns.insert(allocator, c + 1, lone);
-            _ = strip.columns.items[c].cells.orderedRemove(newest.?);
+            if (order == .strip_order) try lone.cells.appendSlice(allocator, column.cells.items[newest.?..]) else try lone.cells.append(allocator, .{ .member = cell.member });
+            try strip.columns.insert(allocator, index + 1, lone);
+            if (order == .strip_order) strip.columns.items[index].cells.shrinkRetainingCapacity(newest.?) else _ = strip.columns.items[index].cells.orderedRemove(newest.?);
             moved = true;
         }
     }
@@ -47,14 +47,15 @@ pub fn expelOverflow(strip: *Strip, allocator: Allocator) !void {
 /// of it, so the same stretch of the strip stays in view.
 pub fn arrange(strip: *Strip, viewport: Box, requested_gap: u32, direction: Direction) void {
     const axes = Axes.of(direction);
-    const old_span = strip.content + strip.gap;
+    const old_span = strip.column_span;
     strip.viewport = viewport;
     strip.direction = direction;
     strip.gap = @intCast(@min(requested_gap, @as(u32, @intCast(@max(0, @divTrunc(@min(viewport.width, viewport.height) - 1, 2))))));
     strip.content = @max(0, axes.mainLen(viewport) - 2 * strip.gap);
-    const span = strip.content + strip.gap;
+    const span = @as(f64, @floatFromInt(strip.content + strip.gap)) * strip.width_scale;
+    strip.column_span = span;
     if (old_span > 0 and span > 0 and span != old_span) {
-        const scaled = strip.view * @as(f64, @floatFromInt(span)) / @as(f64, @floatFromInt(old_span));
+        const scaled = strip.view * span / old_span;
         // Unrounded, so going back restores the view; snap the float noise.
         strip.view = if (@abs(scaled - @round(scaled)) < 1e-6) @round(scaled) else scaled;
     }

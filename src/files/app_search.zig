@@ -1,0 +1,483 @@
+//! Recursive-search lifecycle and progressive result projection for Files.
+const std = @import("std");
+const fold = @import("ui").fold;
+const tr = @import("i18n").tr;
+const App = @import("app.zig").App;
+const search_worker = @import("search_worker.zig");
+
+pub const initial_result_limit: usize = 512;
+pub const additional_result_limit: usize = 512;
+pub const max_result_memory_bytes: usize = 64 * 1024 * 1024;
+
+pub fn sync(self: *App) void {
+    const recursive_scope = if (self.search_scope) |store|
+        store.get() == .recursive
+    else
+        false;
+    const root = self.history.current;
+    const eligible = recursive_scope and self.search_visible and
+        self.search.text.items.len != 0 and self.chooser == null and
+        !self.isRecent() and self.history.archive_len == 0 and
+        !self.history.torrent and self.transfer_browse_root == null and
+        !@import("app_torrent_browse.zig").active(self) and
+        std.fs.path.isAbsolute(root) and self.search_engine != null and
+        self.search_session_id != 0;
+
+    if (!eligible) {
+        if (self.recursive_search_active or self.recursive_results.items.len != 0) {
+            if (self.search_engine) |engine| {
+                if (self.search_session_id != 0) engine.cancel(self.search_session_id);
+            }
+            clearResults(self);
+            clearIdentity(self);
+            self.recursive_search_active = false;
+            self.recursive_search_running = false;
+            self.recursive_search_dirty = false;
+            self.recursive_search_truncated = false;
+            self.recursive_search_failed = false;
+            self.recursive_search_paused = false;
+            self.loading = false;
+            self.scan_notice_shown = false;
+            if (self.snapshot != null or @import("app_torrent_browse.zig").active(self)) {
+                self.rebuildView();
+            } else {
+                self.items.clearRetainingCapacity();
+                self.invalidate();
+            }
+        }
+        return;
+    }
+
+    if (self.recursive_search_active and
+        self.recursive_query != null and self.recursive_root != null and
+        std.mem.eql(u8, self.recursive_query.?, self.search.text.items) and
+        std.mem.eql(u8, self.recursive_root.?, root))
+    {
+        return;
+    }
+
+    const engine = self.search_engine.?;
+
+    // Invalidate the previous generation before allocating replacement
+    // state. If either allocation fails, the old query must not continue
+    // publishing results for text that is no longer in the search field.
+    engine.cancel(self.search_session_id);
+    clearResults(self);
+    clearIdentity(self);
+    self.recursive_search_active = false;
+    self.recursive_search_running = false;
+    self.recursive_search_dirty = false;
+    self.recursive_search_truncated = false;
+    self.recursive_search_failed = false;
+    self.recursive_search_paused = false;
+    self.recursive_result_limit = initial_result_limit;
+    self.recursive_result_bytes = 0;
+    self.recursive_next_projection_count = 32;
+    self.loading = false;
+    self.scan_notice_shown = false;
+
+    const query = self.allocator.dupe(u8, self.search.text.items) catch {
+        self.setStatusNotice(tr("Could not start recursive search"), true);
+        rebuildCurrentListing(self);
+        return;
+    };
+    const owned_root = self.allocator.dupe(u8, root) catch {
+        self.allocator.free(query);
+        self.setStatusNotice(tr("Could not start recursive search"), true);
+        rebuildCurrentListing(self);
+        return;
+    };
+
+    const generation = engine.start(self.search_session_id, root) catch {
+        self.allocator.free(query);
+        self.allocator.free(owned_root);
+        self.loading = false;
+        self.setStatusNotice(tr("Could not start recursive search"), true);
+        rebuildCurrentListing(self);
+        return;
+    };
+
+    self.recursive_query = query;
+    self.recursive_root = owned_root;
+    self.recursive_generation = generation;
+    self.recursive_search_active = true;
+    self.recursive_search_running = true;
+    self.loading = true;
+    self.loading_since = @import("app_draw.zig").nowMs();
+    self.scan_notice_shown = false;
+    self.recursive_search_dirty = true;
+    if (self.selection_band == null and self.drag_origin == null and
+        !self.wheel_glide.active())
+    {
+        self.recursive_search_dirty = false;
+        self.rebuildView();
+    }
+}
+
+pub fn acceptResult(self: *App, result: search_worker.Result) void {
+    var owned = result;
+    defer owned.deinit();
+
+    if (!self.recursive_search_active or
+        owned.lease.id != self.search_session_id or
+        owned.lease.generation != self.recursive_generation)
+        return;
+
+    if (owned.failed) self.recursive_search_failed = true;
+    if (owned.truncated) self.recursive_search_truncated = true;
+    const directory = owned.directory_path orelse return;
+    const root = self.recursive_root orelse return;
+    const query = self.recursive_query orelse return;
+
+    var added = false;
+    for (owned.batch.entries.items) |entry| {
+        if (entry.kind == .unavailable) {
+            // Metadata lookup can race with deletion or fail because of
+            // permissions. The entry cannot be matched or traversed safely,
+            // so report a partial search instead of silently claiming success.
+            self.recursive_search_failed = true;
+            continue;
+        }
+        const relative_dir = if (std.mem.eql(u8, directory, root))
+            ""
+        else if (std.mem.eql(u8, root, "/"))
+            directory[1..]
+        else if (directory.len > root.len and
+            std.mem.startsWith(u8, directory, root) and
+            directory[root.len] == '/')
+            directory[root.len + 1 ..]
+        else
+            continue;
+
+        if (!fold.contains(entry.name, query, .{ .turkish = @import("i18n").isTurkish() }))
+            continue;
+
+        const label = if (relative_dir.len == 0)
+            self.allocator.dupe(u8, entry.name) catch {
+                self.recursive_search_failed = true;
+                continue;
+            }
+        else
+            std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ relative_dir, entry.name }) catch {
+                self.recursive_search_failed = true;
+                continue;
+            };
+
+        const separator: []const u8 = if (std.mem.endsWith(u8, directory, "/")) "" else "/";
+        const result_bytes = @sizeOf(@import("worker.zig").Item) +
+            entry.name.len + label.len + directory.len + separator.len + entry.name.len + 3;
+        if (result_bytes > max_result_memory_bytes -| self.recursive_result_bytes) {
+            self.allocator.free(label);
+            self.recursive_search_truncated = true;
+            self.search_engine.?.cancel(self.search_session_id);
+            self.recursive_search_running = false;
+            self.recursive_search_paused = false;
+            self.loading = false;
+            break;
+        }
+        const path = std.fmt.allocPrintSentinel(
+            self.allocator,
+            "{s}{s}{s}",
+            .{ directory, separator, entry.name },
+            0,
+        ) catch {
+            self.allocator.free(label);
+            self.recursive_search_failed = true;
+            continue;
+        };
+        const name = self.allocator.dupe(u8, entry.name) catch {
+            self.allocator.free(label);
+            freeSentinel(self.allocator, path);
+            self.recursive_search_failed = true;
+            continue;
+        };
+
+        self.recursive_results.append(self.allocator, .{
+            .name = name,
+            .label = label,
+            .path = path,
+            .is_dir = entry.kind == .directory,
+            .is_symlink = entry.is_symlink,
+            .is_broken = false,
+            .bytes = @intCast(@min(
+                entry.metadata.size,
+                @as(u64, @intCast(std.math.maxInt(i64))),
+            )),
+            .mtime = entry.metadata.mtime_sec,
+            .mode = @intCast(entry.metadata.mode),
+            .icon_name = "",
+        }) catch {
+            self.allocator.free(name);
+            self.allocator.free(label);
+            freeSentinel(self.allocator, path);
+            self.recursive_search_failed = true;
+            continue;
+        };
+        self.recursive_result_bytes += result_bytes;
+        added = true;
+    }
+
+    if (added) {
+        if (self.recursive_results.items.len >= self.recursive_next_projection_count) {
+            self.loading = false;
+            self.scan_notice_shown = false;
+            self.recursive_search_dirty = true;
+        }
+        if (!self.recursive_search_paused and self.recursive_search_running and
+            self.recursive_results.items.len >= self.recursive_result_limit)
+        {
+            self.search_engine.?.pauseSession(self.search_session_id) catch return;
+            self.recursive_search_paused = true;
+        }
+    }
+}
+
+pub fn finish(self: *App) void {
+    if (!self.recursive_search_active) return;
+    if (!self.recursive_search_running and !self.recursive_search_truncated) return;
+    self.recursive_search_running = false;
+    self.recursive_search_paused = false;
+    self.loading = false;
+    self.scan_notice_shown = false;
+    if (self.recursive_search_truncated) {
+        self.setStatusNotice(tr("Search reached a safety limit; results may be incomplete"), true);
+    } else if (self.recursive_search_failed) {
+        self.setStatusNotice(tr("Some folders could not be searched"), true);
+    }
+    self.recursive_search_dirty = true;
+    self.invalidate();
+}
+
+pub fn deinit(self: *App) void {
+    if (self.search_engine) |engine| {
+        if (self.search_session_id != 0) engine.closeSession(self.search_session_id);
+    }
+    clearResults(self);
+    self.recursive_results.deinit(self.allocator);
+    clearIdentity(self);
+    self.recursive_search_active = false;
+    self.recursive_search_running = false;
+    self.recursive_search_paused = false;
+}
+
+/// Resume recursive traversal when the user approaches the end of the
+/// currently projected results. The engine retains queued directories and
+/// open worker continuations while paused.
+pub fn requestMoreIfNearEnd(self: *App) void {
+    if (!self.recursive_search_active or !self.recursive_search_running or
+        !self.recursive_search_paused)
+        return;
+
+    const viewport = @max(1, self.contentBottom() - self.viewTop());
+    const lookahead = @max(viewport * 2, self.rowHeight() * 32);
+    if (self.maxScroll() - self.scroll_y > lookahead) return;
+
+    self.recursive_result_limit = self.recursive_results.items.len + additional_result_limit;
+    self.recursive_search_paused = false;
+    if (self.search_engine) |engine| engine.resumeSession(self.search_session_id);
+}
+
+fn rebuildCurrentListing(self: *App) void {
+    if (self.snapshot != null) {
+        self.rebuildView();
+    } else {
+        self.items.clearRetainingCapacity();
+        self.invalidate();
+    }
+}
+
+fn clearResults(self: *App) void {
+    for (self.recursive_results.items) |item| {
+        self.allocator.free(item.name);
+        self.allocator.free(item.label);
+        freeSentinel(self.allocator, item.path);
+    }
+    self.recursive_results.clearRetainingCapacity();
+    self.recursive_result_bytes = 0;
+}
+
+/// allocPrintSentinel allocates one byte beyond the visible slice length.
+/// Preserve that allocation size when freeing paths stored as []const u8.
+fn freeSentinel(allocator: std.mem.Allocator, value: []const u8) void {
+    allocator.free(value.ptr[0 .. value.len + 1]);
+}
+
+fn clearIdentity(self: *App) void {
+    if (self.recursive_query) |query| self.allocator.free(query);
+    if (self.recursive_root) |root| self.allocator.free(root);
+    self.recursive_query = null;
+    self.recursive_root = null;
+    self.recursive_generation = 0;
+}
+
+test "recursive search includes hidden entries and reports unavailable metadata" {
+    const allocator = std.testing.allocator;
+    var service = @import("search_sessions.zig").Service.init(allocator);
+    defer service.deinit();
+    const session_id = try service.createSession();
+    var lease = try service.begin(session_id);
+    defer lease.release();
+
+    var app: App = undefined;
+    app.allocator = allocator;
+    app.search_session_id = session_id;
+    app.recursive_generation = lease.generation;
+    app.recursive_search_active = true;
+    app.recursive_search_running = true;
+    app.recursive_search_paused = false;
+    app.recursive_search_failed = false;
+    app.recursive_search_truncated = false;
+    app.recursive_search_dirty = false;
+    app.recursive_result_limit = initial_result_limit;
+    app.recursive_result_bytes = 0;
+    app.recursive_next_projection_count = 2;
+    app.loading = true;
+    app.scan_notice_shown = true;
+    app.show_hidden = false;
+    app.recursive_results = .empty;
+    app.recursive_query = try allocator.dupe(u8, "needle");
+    app.recursive_root = try allocator.dupe(u8, "/root");
+
+    defer {
+        clearResults(&app);
+        app.recursive_results.deinit(allocator);
+        clearIdentity(&app);
+    }
+
+    const discovery = @import("io_discovery.zig");
+    var batch: discovery.SearchBatch = .{ .allocator = allocator };
+    try batch.entries.append(allocator, .{
+        .name = try allocator.dupe(u8, ".needle-file"),
+        .kind = .other,
+    });
+    try batch.entries.append(allocator, .{
+        .name = try allocator.dupe(u8, "needle-child"),
+        .kind = .other,
+    });
+    try batch.entries.append(allocator, .{
+        .name = try allocator.dupe(u8, "needle-unavailable"),
+        .kind = .unavailable,
+    });
+
+    acceptResult(&app, .{
+        .allocator = allocator,
+        .lease = lease.retain(),
+        .batch = batch,
+        .directory_path = try allocator.dupeSentinel(u8, "/root/.hidden", 0),
+    });
+
+    try std.testing.expectEqual(@as(usize, 2), app.recursive_results.items.len);
+    try std.testing.expectEqualStrings(".hidden/.needle-file", app.recursive_results.items[0].label);
+    try std.testing.expectEqualStrings(".hidden/needle-child", app.recursive_results.items[1].label);
+    try std.testing.expect(app.recursive_search_dirty);
+    try std.testing.expect(app.recursive_search_failed);
+}
+
+test "recursive search matches entry names, not containing directory names" {
+    const allocator = std.testing.allocator;
+    var service = @import("search_sessions.zig").Service.init(allocator);
+    defer service.deinit();
+    const session_id = try service.createSession();
+    var lease = try service.begin(session_id);
+    defer lease.release();
+
+    var app: App = undefined;
+    app.allocator = allocator;
+    app.search_session_id = session_id;
+    app.recursive_generation = lease.generation;
+    app.recursive_search_active = true;
+    app.recursive_search_running = true;
+    app.recursive_search_paused = false;
+    app.recursive_search_failed = false;
+    app.recursive_search_truncated = false;
+    app.recursive_search_dirty = false;
+    app.recursive_result_limit = initial_result_limit;
+    app.recursive_result_bytes = 0;
+    app.recursive_next_projection_count = 32;
+    app.recursive_results = .empty;
+    app.recursive_query = try allocator.dupe(u8, "needle");
+    app.recursive_root = try allocator.dupe(u8, "/root");
+
+    defer {
+        clearResults(&app);
+        app.recursive_results.deinit(allocator);
+        clearIdentity(&app);
+    }
+
+    const discovery = @import("io_discovery.zig");
+    var batch: discovery.SearchBatch = .{ .allocator = allocator };
+    try batch.entries.append(allocator, .{
+        .name = try allocator.dupe(u8, "ordinary-file.txt"),
+        .kind = .other,
+    });
+
+    acceptResult(&app, .{
+        .allocator = allocator,
+        .lease = lease.retain(),
+        .batch = batch,
+        .directory_path = try allocator.dupeSentinel(u8, "/root/needle-folder", 0),
+    });
+
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
+    try std.testing.expect(!app.recursive_search_dirty);
+    try std.testing.expect(!app.recursive_search_failed);
+}
+
+test "recursive search retains more than five thousand matches within its memory budget" {
+    const allocator = std.testing.allocator;
+    var service = @import("search_sessions.zig").Service.init(allocator);
+    defer service.deinit();
+    const session_id = try service.createSession();
+    var lease = try service.begin(session_id);
+    defer lease.release();
+
+    var app: App = undefined;
+    app.allocator = allocator;
+    app.search_session_id = session_id;
+    app.recursive_generation = lease.generation;
+    app.recursive_search_active = true;
+    app.recursive_search_running = false;
+    app.recursive_search_paused = false;
+    app.recursive_search_failed = false;
+    app.recursive_search_truncated = false;
+    app.recursive_search_dirty = false;
+    app.recursive_result_limit = initial_result_limit;
+    app.recursive_result_bytes = 0;
+    app.recursive_next_projection_count = 32;
+    app.loading = true;
+    app.scan_notice_shown = true;
+    app.recursive_results = .empty;
+    app.recursive_query = try allocator.dupe(u8, "needle");
+    app.recursive_root = try allocator.dupe(u8, "/root");
+
+    defer {
+        clearResults(&app);
+        app.recursive_results.deinit(allocator);
+        clearIdentity(&app);
+    }
+
+    var batch: @import("io_discovery.zig").SearchBatch = .{ .allocator = allocator };
+    errdefer batch.deinit();
+    for (0..5001) |index| {
+        const name = try std.fmt.allocPrint(allocator, "needle-{d}.txt", .{index});
+        batch.entries.append(allocator, .{
+            .name = name,
+            .kind = .other,
+        }) catch |err| {
+            allocator.free(name);
+            return err;
+        };
+    }
+
+    acceptResult(&app, .{
+        .allocator = allocator,
+        .lease = lease.retain(),
+        .batch = batch,
+        .directory_path = try allocator.dupeSentinel(u8, "/root", 0),
+    });
+
+    try std.testing.expectEqual(@as(usize, 5001), app.recursive_results.items.len);
+    try std.testing.expect(app.recursive_result_bytes < max_result_memory_bytes);
+    try std.testing.expect(!app.recursive_search_truncated);
+    try std.testing.expect(app.recursive_search_dirty);
+}

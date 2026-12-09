@@ -12,6 +12,7 @@ const Output = @import("../Output.zig");
 const game = @import("../output/game.zig");
 const toast_mod = @import("toast.zig");
 const image_mod = @import("image.zig");
+const dbus_handlers = @import("dbus_handlers.zig");
 const window_rules = @import("config").window_rules;
 const protocol = @import("../ipc/protocol.zig");
 const ipc_events = @import("../ipc/events.zig");
@@ -72,7 +73,7 @@ pub const Manager = struct {
         mgr.timer = try server.wl_server.getEventLoop().addTimer(*Manager, onTimer, mgr);
 
         const env_view = activation.viewFromEnviron(server.environ);
-        const force_dbus = if (server.environ.getPosix("REDIWM_FORCE_DBUS")) |v| !std.mem.eql(u8, v, "0") else false;
+        const force_dbus = if (server.environ.getPosix("REDIWM_FORCE_DBUS")) |value| !std.mem.eql(u8, value, "0") else false;
         const should_connect = force_dbus or activation.shouldPublish(env_view);
 
         if (should_connect) {
@@ -91,10 +92,10 @@ pub const Manager = struct {
         const conn = try dbus.Connection.openSession(self.allocator, loop, self.server.environ);
         self.conn = conn;
 
-        try conn.register(.{ .path = bus_path, .interface = bus_interface, .member = "GetCapabilities", .owner = self, .callback = handleGetCapabilities });
-        try conn.register(.{ .path = bus_path, .interface = bus_interface, .member = "GetServerInformation", .owner = self, .callback = handleGetServerInformation });
-        try conn.register(.{ .path = bus_path, .interface = bus_interface, .member = "Notify", .owner = self, .callback = handleNotify });
-        try conn.register(.{ .path = bus_path, .interface = bus_interface, .member = "CloseNotification", .owner = self, .callback = handleCloseNotification });
+        try conn.register(.{ .path = bus_path, .interface = bus_interface, .member = "GetCapabilities", .owner = self, .callback = dbus_handlers.handleGetCapabilities });
+        try conn.register(.{ .path = bus_path, .interface = bus_interface, .member = "GetServerInformation", .owner = self, .callback = dbus_handlers.handleGetServerInformation });
+        try conn.register(.{ .path = bus_path, .interface = bus_interface, .member = "Notify", .owner = self, .callback = dbus_handlers.handleNotify });
+        try conn.register(.{ .path = bus_path, .interface = bus_interface, .member = "CloseNotification", .owner = self, .callback = dbus_handlers.handleCloseNotification });
         try settings_portal.register(conn, self.server);
         try @import("../session/file_manager_service.zig").register(conn, self.server);
         try @import("../session/screensaver_service.zig").register(conn, self.server);
@@ -107,9 +108,8 @@ pub const Manager = struct {
         if (self.file_chooser) |chooser| chooser.destroy();
         if (self.timer) |timer| timer.remove();
         self.server.input.clearToastHover();
-        for (self.toasts.items) |t| {
-            if (t.icon_id) |id| self.server.iconRelease(id);
-            t.deinit(self.allocator);
+        for (self.toasts.items) |toast| {
+            self.destroyToast(toast);
         }
         self.toasts.deinit(self.allocator);
 
@@ -121,13 +121,14 @@ pub const Manager = struct {
         }
         self.history.deinit(self.allocator);
 
-        if (self.conn) |c| {
-            c.destroy();
+        if (self.conn) |conn| {
+            conn.destroy();
             self.conn = null;
         }
         self.allocator.destroy(self);
     }
 
+    /// Consumes the supplied image on every exit, including suppression.
     pub fn postNotification(
         self: *Manager,
         app_name: []const u8,
@@ -143,6 +144,16 @@ pub const Manager = struct {
         desktop_entry: []const u8,
         image: ?image_mod.DecodedImage,
     ) !u32 {
+        var owned_image = image;
+        defer if (owned_image) |*decoded| decoded.deinit(self.allocator);
+        const content: toast_mod.Content = .{
+            .app_name = app_name,
+            .app_icon = app_icon,
+            .summary = summary,
+            .body = body,
+            .actions = actions,
+            .image = image,
+        };
         const now_ms = anim.nowMs();
         var urgency = urgency_arg;
         var muted = false;
@@ -168,9 +179,9 @@ pub const Manager = struct {
                 }
             }
             if (matched) {
-                if (rule.mute) |m| muted = m;
-                if (rule.urgency) |u| urgency = u;
-                if (rule.dnd_bypass) |b| dnd_bypass = b;
+                if (rule.mute) |mute| muted = mute;
+                if (rule.urgency) |urgency_value| urgency = urgency_value;
+                if (rule.dnd_bypass) |dnd_bypass_value| dnd_bypass = dnd_bypass_value;
             }
         }
 
@@ -182,26 +193,13 @@ pub const Manager = struct {
         // In-place update for replaces_id
         if (replaces_id != 0) {
             if (self.findToast(replaces_id)) |existing| {
-                try existing.updateContent(
-                    app_name,
-                    app_icon,
-                    summary,
-                    body,
-                    actions,
-                    urgency,
-                    resident,
-                    transient,
-                    expire_timeout,
-                    now_ms,
-                    image,
-                );
-                if (existing.icon_id) |icon_id| self.server.iconRelease(icon_id);
-                existing.icon_id = null;
-                existing.icon_entry = null;
+                const old_icon = existing.icon_entry;
+                try existing.updateContent(content, urgency, resident, transient, expire_timeout, now_ms);
+                owned_image = null;
+                if (old_icon) |entry| self.server.iconRelease(entry.id);
                 self.resolveIcon(existing);
-                try existing.buildTree();
                 self.relayoutStack(now_ms);
-                self.broadcastShown(existing.id, app_name, summary, urgency);
+                self.broadcastShown(existing.id, existing.content.app_name, existing.content.summary, urgency);
                 self.server.scheduleFrames();
                 return replaces_id;
             }
@@ -211,51 +209,32 @@ pub const Manager = struct {
         self.next_id +%= 1;
         if (self.next_id == 0) self.next_id = 1;
 
-        // Add to history
-        try self.addHistory(id, app_name, summary, body, app_icon, urgency, now_ms);
+        if (!should_show_toast) {
+            try self.addHistory(id, content, urgency, now_ms);
+            return id;
+        }
 
-        if (should_show_toast) {
-            // If at max visible, begin closing oldest non-critical toast
-            if (self.toasts.items.len >= self.max_visible) {
-                for (self.toasts.items) |t| {
-                    if (t.urgency != 2 and !t.closing) {
-                        t.beginClose(now_ms, 1);
-                        break;
-                    }
+        try self.toasts.ensureUnusedCapacity(self.allocator, 1);
+        const toast = try Toast.create(self.allocator, self.server.overlay_tree, self, id, content, urgency, resident, transient, expire_timeout, now_ms);
+        owned_image = null;
+        errdefer self.destroyToast(toast);
+        try self.addHistory(id, content, urgency, now_ms);
+
+        if (self.toasts.items.len >= self.max_visible) {
+            for (self.toasts.items) |other| {
+                if (other.urgency != 2 and !other.closing) {
+                    other.beginClose(now_ms, 1);
+                    break;
                 }
             }
-
-            const toast = try Toast.create(
-                self.allocator,
-                self.server.overlay_tree,
-                self,
-                id,
-                app_name,
-                app_icon,
-                summary,
-                body,
-                actions,
-                urgency,
-                resident,
-                transient,
-                expire_timeout,
-                now_ms,
-                image,
-            );
-
-            self.resolveIcon(toast);
-
-            try self.toasts.append(self.allocator, toast);
-
-            // Lock screen policy: suppress while locked
-            if (self.server.locker != null) {
-                toast.buffer_node.node.setEnabled(false);
-            }
-
-            self.relayoutStack(now_ms);
-            self.broadcastShown(id, app_name, summary, urgency);
-            self.server.scheduleFrames();
         }
+        self.toasts.appendAssumeCapacity(toast);
+        self.resolveIcon(toast);
+
+        if (self.server.locker != null) toast.buffer_node.node.setEnabled(false);
+        self.relayoutStack(now_ms);
+        self.broadcastShown(id, app_name, summary, urgency);
+        self.server.scheduleFrames();
 
         return id;
     }
@@ -270,31 +249,49 @@ pub const Manager = struct {
 
     pub fn themeChanged(self: *Manager) void {
         for (self.toasts.items) |toast| {
-            toast.buildTree() catch continue;
+            toast.buildTree(toast.width) catch continue;
             toast.dirty = true;
         }
         self.relayoutStack(anim.nowMs());
     }
 
+    fn destroyToast(self: *Manager, toast: *Toast) void {
+        const icon = toast.icon_entry;
+        toast.deinit(self.allocator);
+        if (icon) |entry| self.server.iconRelease(entry.id);
+    }
+
     fn resolveIcon(self: *Manager, toast: *Toast) void {
-        if (toast.image != null or toast.icon_entry != null or toast.app_icon.len == 0) return;
+        if (toast.content.image != null or toast.content.app_icon.len == 0) return;
+        const previous = toast.icon_entry;
+        if (previous != null and !toast.icon_pending) return;
+
         const output = self.server.getDefaultOutput();
         const scale = if (output) |out| out.wlr_output.scale else 1;
-        switch (self.server.iconLookup(toast.app_icon, @intFromFloat(@ceil(40 * scale)))) {
-            .ready => |entry| {
-                toast.icon_entry = entry;
-                toast.icon_id = entry.id;
-                self.server.iconAcquire(entry.id);
-                toast.buildTree() catch {};
-                toast.relayout(toast.width);
-                toast.dirty = true;
-            },
-            .pending, .missing => {},
-        }
+        const lookup = self.server.iconLookup(toast.content.app_icon, @intFromFloat(@ceil(40 * scale)));
+        toast.icon_pending = lookup == .pending;
+        if (toast.icon_pending) return;
+        const next = if (lookup == .ready) lookup.ready else null;
+        const old_id: ?u64 = if (previous) |entry| entry.id else null;
+        const new_id: ?u64 = if (next) |entry| entry.id else null;
+        if (old_id == new_id) return;
+
+        if (new_id) |id| self.server.iconAcquire(id);
+        toast.setIcon(next);
+        if (old_id) |id| self.server.iconRelease(id);
     }
 
     pub fn iconsReady(self: *Manager) void {
         for (self.toasts.items) |toast| self.resolveIcon(toast);
+    }
+
+    /// Keep a retired icon pinned until the new theme supplies a replacement.
+    pub fn iconThemeChanged(self: *Manager) void {
+        for (self.toasts.items) |toast| {
+            if (toast.content.image != null or toast.content.app_icon.len == 0) continue;
+            toast.icon_pending = true;
+            self.resolveIcon(toast);
+        }
     }
 
     pub fn closeNotification(self: *Manager, id: u32, reason: u32) void {
@@ -321,8 +318,8 @@ pub const Manager = struct {
     }
 
     pub fn findToast(self: *Manager, id: u32) ?*Toast {
-        for (self.toasts.items) |t| {
-            if (t.id == id) return t;
+        for (self.toasts.items) |toast| {
+            if (toast.id == id) return toast;
         }
         return null;
     }
@@ -334,16 +331,13 @@ pub const Manager = struct {
         const margin: f32 = 20;
         const gap: f32 = 10;
 
-        const target_x = @as(f32, @floatFromInt(box.x + box.width)) - toast_width - margin;
+        const right = @as(f32, @floatFromInt(box.x + box.width)) - margin;
         var cur_y = @as(f32, @floatFromInt(box.y)) + margin;
 
         for (self.toasts.items) |toast| {
-            toast.target_x = target_x;
-            if (toast.width != toast_width) {
-                toast.width = toast_width;
-                toast.buildTree() catch {};
-            }
-            toast.relayout(toast_width);
+            if (toast.width != toast_width) toast.buildTree(toast_width) catch {};
+            toast.target_x = right - toast.width;
+            toast.relayout(toast.width);
 
             const old_render_y = toast.renderY(now_ms);
             toast.target_y = cur_y;
@@ -403,8 +397,7 @@ pub const Manager = struct {
                 self.broadcastClosed(toast.id, toast.close_reason);
 
                 if (self.server.input.hovered_toast == toast) self.server.input.clearToastHover();
-                if (toast.icon_id) |icon_id| self.server.iconRelease(icon_id);
-                toast.deinit(self.allocator);
+                self.destroyToast(toast);
             } else {
                 i += 1;
             }
@@ -427,12 +420,12 @@ pub const Manager = struct {
 
             const rx = toast.renderX(now_ms);
             const ry = toast.renderY(now_ms);
-            const op = toast.opacity(now_ms);
-            toast.configureGlass(self.server.glass_engine, if (is_locked) 0 else op);
+            const alpha = toast.opacity(now_ms);
+            toast.configureGlass(self.server.glass_engine, if (is_locked) 0 else alpha);
 
             toast.buffer_node.node.setPosition(@intFromFloat(@round(rx)), @intFromFloat(@round(ry)));
-            toast.buffer_node.setOpacity(op);
-            toast.buffer_node.node.setEnabled(op > 0 and !is_locked);
+            toast.buffer_node.setOpacity(alpha);
+            toast.buffer_node.node.setEnabled(alpha > 0 and !is_locked);
 
             _ = toast.slide.sampleChanged(now_ms, anim.quantum_alpha);
             _ = toast.flip.sampleChanged(now_ms, anim.quantum_px);
@@ -465,9 +458,9 @@ pub const Manager = struct {
         if (enabled) {
             // Dismiss all non-critical visible toasts
             const now_ms = anim.nowMs();
-            for (self.toasts.items) |t| {
-                if (t.urgency != 2) {
-                    t.beginClose(now_ms, 2);
+            for (self.toasts.items) |toast| {
+                if (toast.urgency != 2) {
+                    toast.beginClose(now_ms, 2);
                 }
             }
             self.server.scheduleFrames();
@@ -477,8 +470,8 @@ pub const Manager = struct {
     pub fn clearNotifications(self: *Manager, which: []const u8) void {
         const now_ms = anim.nowMs();
         if (std.mem.eql(u8, which, "active") or std.mem.eql(u8, which, "all")) {
-            for (self.toasts.items) |t| {
-                t.beginClose(now_ms, 2);
+            for (self.toasts.items) |toast| {
+                toast.beginClose(now_ms, 2);
             }
             self.server.scheduleFrames();
         }
@@ -493,20 +486,30 @@ pub const Manager = struct {
         }
     }
 
-    fn addHistory(self: *Manager, id: u32, app_name: []const u8, summary: []const u8, body: []const u8, app_icon: []const u8, urgency: u8, time_ms: i64) !void {
-        if (self.history.items.len >= 50) {
+    fn addHistory(self: *Manager, id: u32, content: toast_mod.Content, urgency: u8, time_ms: i64) !void {
+        const full = self.history.items.len >= 50;
+        if (!full) try self.history.ensureUnusedCapacity(self.allocator, 1);
+        const app_name = try self.allocator.dupe(u8, content.app_name);
+        errdefer self.allocator.free(app_name);
+        const summary = try self.allocator.dupe(u8, content.summary);
+        errdefer self.allocator.free(summary);
+        const body = try self.allocator.dupe(u8, content.body);
+        errdefer self.allocator.free(body);
+        const app_icon = try self.allocator.dupe(u8, content.app_icon);
+
+        if (full) {
             const old = self.history.orderedRemove(0);
             self.allocator.free(old.app_name);
             self.allocator.free(old.summary);
             self.allocator.free(old.body);
             self.allocator.free(old.app_icon);
         }
-        try self.history.append(self.allocator, .{
+        self.history.appendAssumeCapacity(.{
             .id = id,
-            .app_name = try self.allocator.dupe(u8, app_name),
-            .summary = try self.allocator.dupe(u8, summary),
-            .body = try self.allocator.dupe(u8, body),
-            .app_icon = try self.allocator.dupe(u8, app_icon),
+            .app_name = app_name,
+            .summary = summary,
+            .body = body,
+            .app_icon = app_icon,
             .urgency = urgency,
             .time_ms = time_ms,
         });
@@ -557,19 +560,19 @@ pub const Manager = struct {
 
     pub fn getNotificationsResult(self: *Manager, allocator: std.mem.Allocator) !protocol.GetNotificationsResult {
         const toasts_list = try allocator.alloc(protocol.ToastData, self.toasts.items.len);
-        for (self.toasts.items, 0..) |t, i| {
+        for (self.toasts.items, 0..) |toast, i| {
             toasts_list[i] = .{
-                .id = t.id,
-                .app_name = t.app_name,
-                .summary = t.summary,
-                .body = t.body,
-                .app_icon = t.app_icon,
-                .urgency = t.urgency,
-                .resident = t.resident,
-                .transient = t.transient,
-                .expire_at_ms = t.expire_at_ms,
-                .paused = t.paused,
-                .closing = t.closing,
+                .id = toast.id,
+                .app_name = toast.content.app_name,
+                .summary = toast.content.summary,
+                .body = toast.content.body,
+                .app_icon = toast.content.app_icon,
+                .urgency = toast.urgency,
+                .resident = toast.resident,
+                .transient = toast.transient,
+                .expire_at_ms = toast.expire_at_ms,
+                .paused = toast.paused,
+                .closing = toast.closing,
             };
         }
 
@@ -652,152 +655,12 @@ fn onRequestName(_: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Fa
         return;
     };
     if (msg.kind == .method_return) {
-        var r = msg.body;
-        const code = r.uint32() catch 0;
+        var body = msg.body;
+        const code = body.uint32() catch 0;
         if (code == 1 or code == 4) {
             log.info("notifications: acquired {s}", .{bus_interface});
         } else {
             log.warn("notifications: bus name {s} already owned (code {d})", .{ bus_interface, code });
         }
     }
-}
-
-fn handleGetCapabilities(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) anyerror!void {
-    const mgr: *Manager = @ptrCast(@alignCast(owner orelse return error.NoOwner));
-    var body: wire.Writer = .{ .allocator = mgr.allocator };
-    defer body.deinit();
-
-    const arr = try body.beginArray(4);
-    try body.string("body");
-    try body.string("actions");
-    try body.string("icon-static");
-    try body.string("persistence");
-    try body.endArray(arr);
-
-    try conn.reply(request, "as", &body);
-}
-
-fn handleGetServerInformation(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) anyerror!void {
-    const mgr: *Manager = @ptrCast(@alignCast(owner orelse return error.NoOwner));
-    var body: wire.Writer = .{ .allocator = mgr.allocator };
-    defer body.deinit();
-
-    try body.string("rediwm");
-    try body.string("rediwm");
-    try body.string("0.1.0");
-    try body.string("1.2");
-
-    try conn.reply(request, "ssss", &body);
-}
-
-fn handleNotify(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) anyerror!void {
-    const mgr: *Manager = @ptrCast(@alignCast(owner orelse return error.NoOwner));
-    var r = request.body;
-
-    const app_name = try r.string();
-    const replaces_id = try r.uint32();
-    const app_icon = try r.string();
-    const summary = try r.string();
-    const body_text = try r.string();
-
-    // actions: as
-    var actions_reader = try r.array(4);
-    var actions_list: std.ArrayList(ActionPair) = .empty;
-    defer actions_list.deinit(mgr.allocator);
-
-    while (actions_reader.offset < actions_reader.bytes.len) {
-        const key = try actions_reader.string();
-        const label = if (actions_reader.offset < actions_reader.bytes.len)
-            try actions_reader.string()
-        else
-            "";
-        try actions_list.append(mgr.allocator, .{ .key = key, .label = label });
-    }
-
-    // hints: a{sv}
-    var hints_reader = try r.array(8);
-    var urgency: u8 = 1;
-    var resident: bool = false;
-    var transient: bool = false;
-    var desktop_entry: []const u8 = "";
-    var image_data: ?image_mod.DecodedImage = null;
-
-    while (hints_reader.offset < hints_reader.bytes.len) {
-        try hints_reader.alignTo(8);
-        const key = try hints_reader.string();
-        const val_sig = try hints_reader.variant();
-
-        if (std.mem.eql(u8, key, "urgency")) {
-            if (std.mem.eql(u8, val_sig, "y")) {
-                urgency = try hints_reader.byte();
-            } else if (std.mem.eql(u8, val_sig, "u") or std.mem.eql(u8, val_sig, "i")) {
-                const u = try hints_reader.uint32();
-                urgency = @intCast(@min(u, 2));
-            } else {
-                try hints_reader.skip(val_sig);
-            }
-        } else if (std.mem.eql(u8, key, "resident")) {
-            if (std.mem.eql(u8, val_sig, "b")) {
-                resident = try hints_reader.boolean();
-            } else {
-                try hints_reader.skip(val_sig);
-            }
-        } else if (std.mem.eql(u8, key, "transient")) {
-            if (std.mem.eql(u8, val_sig, "b")) {
-                transient = try hints_reader.boolean();
-            } else {
-                try hints_reader.skip(val_sig);
-            }
-        } else if (std.mem.eql(u8, key, "desktop-entry")) {
-            if (std.mem.eql(u8, val_sig, "s")) {
-                desktop_entry = try hints_reader.string();
-            } else {
-                try hints_reader.skip(val_sig);
-            }
-        } else if (std.mem.eql(u8, key, "image-data") or std.mem.eql(u8, key, "image_data")) {
-            if (std.mem.eql(u8, val_sig, "(iiibiiay)")) {
-                image_data = image_mod.decodeImageData(&hints_reader, mgr.allocator) catch null;
-            } else {
-                try hints_reader.skip(val_sig);
-            }
-        } else {
-            try hints_reader.skip(val_sig);
-        }
-    }
-
-    const expire_timeout = try r.int(i32);
-    try r.done();
-
-    const id = try mgr.postNotification(
-        app_name,
-        replaces_id,
-        app_icon,
-        summary,
-        body_text,
-        actions_list.items,
-        urgency,
-        resident,
-        transient,
-        expire_timeout,
-        desktop_entry,
-        image_data,
-    );
-
-    var reply_body: wire.Writer = .{ .allocator = mgr.allocator };
-    defer reply_body.deinit();
-    try reply_body.uint32(id);
-    try conn.reply(request, "u", &reply_body);
-}
-
-fn handleCloseNotification(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) anyerror!void {
-    const mgr: *Manager = @ptrCast(@alignCast(owner orelse return error.NoOwner));
-    var r = request.body;
-    const id = try r.uint32();
-    try r.done();
-
-    mgr.closeNotification(id, 3); // 3 = closed by call to CloseNotification
-
-    var reply_body: wire.Writer = .{ .allocator = mgr.allocator };
-    defer reply_body.deinit();
-    try conn.reply(request, "", &reply_body);
 }

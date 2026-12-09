@@ -1,6 +1,5 @@
 #define _GNU_SOURCE
-#include "engine.h"
-#include <vterm.h>
+#include "engine_internal.h"
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 #include <errno.h>
@@ -16,7 +15,6 @@
 #include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
-#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +23,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <termios.h>
 #ifdef __linux__
 #include "../../platform/child.h"
 #else
@@ -40,46 +39,10 @@ static inline void rediwm_child_close(int handle) { (void)handle; }
 #endif
 
 extern char **environ;
-enum { HISTORY_LINES=4096, HISTORY_BYTES=8*1024*1024, OUTPUT_BYTES=1024*1024,
-    READ_BUDGET=64*1024, GRID_MAX=512 };
-struct line { VTermScreenCell *cells; int cols; bool wrapped; };
+enum { READ_BUDGET=64*1024 };
 struct allocation {
     struct allocation *next, *previous;
     union { long double value; void *pointer; } alignment;
-};
-struct ft_terminal {
-    FT_Allocator allocator;
-    struct allocation *allocations;
-    jmp_buf allocation_failure;
-    VTerm *vt;
-    VTermScreen *screen;
-    VTermState *state;
-    int master, channel, process;
-    pid_t pid;
-    bool exited, eof, changed, cursor_visible, reverse, alternate;
-    int exit_status, rows, cols, mouse, cursor_shape;
-    VTermPos cursor;
-    struct line history[HISTORY_LINES];
-    int first, count, offset;
-    int64_t line;
-    size_t history_bytes;
-    char output[OUTPUT_BYTES];
-    size_t out_start, out_len;
-    struct ft_request request;
-    bool request_queued;
-    uint64_t serial;
-    struct ft_status status;
-    const char *error;
-    /* OSC 0/2 window title, assembled from fragments; only RediTerm shows it. */
-    char title[256], title_next[256];
-    size_t title_len;
-    /* Enough for an OSC 4 query containing all 256 palette indices. */
-    char color_query[1536];
-    size_t color_query_len;
-    VTermColor cursor_color;
-    /* View rows to repaint since ft_take_damage, or all of them. */
-    unsigned char dirty_rows[GRID_MAX];
-    bool dirty_all;
 };
 
 static void mark_all(FT *t) { t->dirty_all=true; t->changed=true; }
@@ -92,6 +55,7 @@ static void mark_rows(FT *t, int start, int end) {
     if (end>t->rows) end=t->rows;
     for (int row=start;row<end;row++) t->dirty_rows[row]=1;
 }
+void ft_mark_rows(FT *t, int start, int end) { mark_rows(t, start, end); }
 static int damage(VTermRect rect, void *user) { mark_rows(user,rect.start_row,rect.end_row); return 1; }
 static int cursor(VTermPos pos, VTermPos old, int visible, void *user) {
     FT *t=user; t->cursor=pos; t->cursor_visible=visible;
@@ -103,7 +67,11 @@ static int property(VTermProp prop, VTermValue *val, void *user) {
     case VTERM_PROP_CURSORVISIBLE: t->cursor_visible=val->boolean; mark_rows(t,t->cursor.row,t->cursor.row+1); break;
     case VTERM_PROP_CURSORSHAPE: t->cursor_shape=val->number; mark_rows(t,t->cursor.row,t->cursor.row+1); break;
     case VTERM_PROP_REVERSE: t->reverse=val->boolean; mark_all(t); break;
-    case VTERM_PROP_ALTSCREEN: t->alternate=val->boolean; t->offset=0; mark_all(t); break;
+    case VTERM_PROP_ALTSCREEN:
+        t->alternate=val->boolean; t->offset=0;
+        ft_graphics_set_alt(t, t->alternate);
+        mark_all(t);
+        break;
     case VTERM_PROP_MOUSE: t->mouse=val->number; break;
     case VTERM_PROP_TITLE: {
         /* Stored only; the host decides whether to show it. Control bytes
@@ -117,54 +85,19 @@ static int property(VTermProp prop, VTermValue *val, void *user) {
         if (frag.final) { memcpy(t->title,t->title_next,t->title_len); t->title[t->title_len]=0; }
         break;
     }
-    default: break; /* Icon names, OSC 7/8/52: no desktop side effects. */
+    default: break; /* Icon names and other properties have no desktop side effects. */
     }
     t->changed=true; return 1;
 }
-static void drop_oldest(FT *t) {
-    struct line *line=&t->history[t->first];
-    t->history_bytes-=(size_t)line->cols*sizeof *line->cells;
-    free(line->cells); *line=(struct line){0};
-    t->first=(t->first+1)%HISTORY_LINES; t->count--;
-}
-static int pushline(int cols, const VTermScreenCell *cells, void *user) {
-    FT *t=user;
-    size_t bytes=(size_t)cols*sizeof *cells;
-    if (bytes>HISTORY_BYTES) return 0;
-    VTermScreenCell *copy=malloc(bytes);
-    if (!copy) return 0; /* Output continues; old history remains valid. */
-    memcpy(copy,cells,bytes);
-    for (int col=0;col<cols;col++) copy[col].attrs.reverse^=t->reverse;
-    while (t->count==HISTORY_LINES || t->history_bytes+bytes>HISTORY_BYTES) drop_oldest(t);
-    const VTermLineInfo *next=t->rows>1 ? vterm_state_get_lineinfo(t->state,1) : NULL;
-    t->history[(t->first+t->count)%HISTORY_LINES]=(struct line){copy,cols,next && next->continuation};
-    t->count++; t->history_bytes+=bytes;
-    t->line++;
-    if (t->offset) { t->offset=t->offset<t->count ? t->offset+1 : t->count; t->dirty_all=true; }
-    t->changed=true; return 1;
-}
-static int popline(int cols, VTermScreenCell *cells, void *user) {
-    FT *t=user;
-    if (!t->count) return 0;
-    struct line *line=&t->history[(t->first+t->count-1)%HISTORY_LINES];
-    memset(cells,0,(size_t)cols*sizeof *cells);
-    VTermColor fg,bg;
-    vterm_state_get_default_colors(t->state,&fg,&bg);
-    for (int col=0;col<cols;col++) { cells[col].width=1; cells[col].fg=fg; cells[col].bg=bg; }
-    memcpy(cells,line->cells,(size_t)(cols<line->cols ? cols : line->cols)*sizeof *cells);
-    for (int col=0;col<cols;col++) cells[col].attrs.reverse^=t->reverse;
-    t->history_bytes-=(size_t)line->cols*sizeof *line->cells;
-    free(line->cells); *line=(struct line){0}; t->count--;
-    t->line--;
-    if (t->offset>t->count) t->offset=t->count;
-    mark_all(t); return 1;
-}
 static int clear_history(void *user) {
-    FT *t=user; while(t->count) drop_oldest(t); t->offset=0; mark_all(t); return 1;
+    FT *t=user;
+    ft_screen_clear_history(t);
+    ft_graphics_prune(t);
+    mark_all(t);
+    return 1;
 }
 static const VTermScreenCallbacks callbacks={
-    .damage=damage, .movecursor=cursor, .settermprop=property,
-    .sb_pushline=pushline, .sb_popline=popline, .sb_clear=clear_history,
+    .damage=damage, .movecursor=cursor, .settermprop=property, .sb_clear=clear_history,
 };
 static void *system_alloc(void *owner, size_t bytes) { (void)owner; return malloc(bytes); }
 static void system_free(void *owner, void *pointer) { (void)owner; free(pointer); }
@@ -194,9 +127,12 @@ static void allocation_failed(FT *t) {
      * through its own object graph. Our allocation ledger owns every block. */
     while (t->allocations) terminal_free(t->allocations+1,t);
     t->vt=NULL; t->state=NULL; t->screen=NULL;
+    t->history=(struct ft_history){0}; t->offset=0;
+    t->sync_active=false;
     t->error="Terminal ran out of memory"; mark_all(t);
     ft_close(t,true);
 }
+void ft_reply(FT *t, const char *bytes, size_t len);
 static bool enqueue(FT *t, const char *bytes, size_t len) {
     if (len>OUTPUT_BYTES-t->out_len) { t->error="Terminal input queue is full"; return false; }
     if (t->out_start+t->out_len+len>OUTPUT_BYTES) {
@@ -205,66 +141,8 @@ static bool enqueue(FT *t, const char *bytes, size_t len) {
     memcpy(t->output+t->out_start+t->out_len,bytes,len); t->out_len+=len; return true;
 }
 static void output(const char *bytes, size_t len, void *user) { (void)enqueue(user,bytes,len); }
+void ft_reply(FT *t, const char *bytes, size_t len) { if (t && bytes && len) (void)enqueue(t, bytes, len); }
 
-static VTermColor indexed_color(const FT *t, unsigned index) {
-    VTermColor color;
-    if (index<16) {
-        vterm_state_get_palette_color(t->state,(int)index,&color);
-    } else if (index<232) {
-        /* libvterm's built-in table differs from xterm-256color. */
-        static const uint8_t levels[]={0,95,135,175,215,255};
-        index-=16;
-        vterm_color_rgb(&color,levels[index/36],levels[index/6%6],levels[index%6]);
-    } else {
-        uint8_t gray=8+10*(index-232);
-        vterm_color_rgb(&color,gray,gray,gray);
-    }
-    return color;
-}
-
-static void color_reply(FT *t, int command, int index, VTermColor color) {
-    char prefix[16], reply[48];
-    if (index>=0) snprintf(prefix,sizeof prefix,"4;%d",index);
-    else snprintf(prefix,sizeof prefix,"%d",command);
-    int len=snprintf(reply,sizeof reply,"\033]%s;rgb:%04x/%04x/%04x\033\\",prefix,
-        color.rgb.red*257u,color.rgb.green*257u,color.rgb.blue*257u);
-    if (len>0 && (size_t)len<sizeof reply) (void)enqueue(t,reply,(size_t)len);
-}
-
-static int osc_color(int command, VTermStringFragment fragment, void *user) {
-    if (command!=4 && (command<10 || command>12)) return 0;
-    FT *t=user;
-    if (fragment.initial) t->color_query_len=0;
-    if (t->color_query_len>=sizeof t->color_query ||
-        fragment.len>=sizeof t->color_query-t->color_query_len) {
-        t->color_query_len=sizeof t->color_query;
-        return 1;
-    }
-    if (fragment.len) memcpy(t->color_query+t->color_query_len,fragment.str,fragment.len);
-    t->color_query_len+=fragment.len;
-    if (!fragment.final) return 1;
-
-    /* Report the theme's colors. OSC color setters do not change the theme. */
-    t->color_query[t->color_query_len]=0;
-    char *rest=t->color_query;
-    if (command==4) {
-        char *slot, *spec;
-        while ((slot=strsep(&rest,";")) && (spec=strsep(&rest,";"))) {
-            if (!*slot || strspn(slot,"0123456789")!=strlen(slot) || strcmp(spec,"?")) continue;
-            unsigned long index=strtoul(slot,NULL,10);
-            if (index<256) color_reply(t,4,(int)index,indexed_color(t,(unsigned)index));
-        }
-    } else {
-        VTermColor colors[3];
-        vterm_state_get_default_colors(t->state,&colors[0],&colors[1]);
-        colors[2]=t->cursor_color;
-        for (int slot=command; slot<=12 && rest; slot++) {
-            if (!strcmp(strsep(&rest,";"),"?")) color_reply(t,slot,-1,colors[slot-10]);
-        }
-    }
-    return 1;
-}
-static const VTermStateFallbacks fallbacks={.osc=osc_color};
 
 FT *ft_new(int rows, int cols) {
     return ft_new_alloc(rows,cols,NULL);
@@ -286,11 +164,9 @@ FT *ft_new_alloc(int rows, int cols, const FT_Allocator *allocator) {
     t->screen=vterm_obtain_screen(t->vt);
     vterm_output_set_callback(t->vt,output,t);
     vterm_screen_set_callbacks(t->screen,&callbacks,t);
-    vterm_screen_set_unrecognised_fallbacks(t->screen,&fallbacks,t);
+    vterm_screen_set_unrecognised_fallbacks(t->screen,&ft_sequence_fallbacks,t);
     vterm_screen_enable_altscreen(t->screen,1);
-    /* Physical rows remain stable in history. Screen/history resize clips and
-     * pads, never silently reflows selections or joins unrelated commands. */
-    vterm_screen_enable_reflow(t->screen,false);
+    ft_screen_enable_reflow(t->screen);
     /* One rect per row, so a status line and the prompt stay apart. */
     vterm_screen_set_damage_merge(t->screen,VTERM_DAMAGE_ROW);
     vterm_screen_reset(t->screen,1);
@@ -301,11 +177,27 @@ static bool valid_shell(const char *path) {
     struct stat st;
     return path && path[0]=='/' && !stat(path,&st) && S_ISREG(st.st_mode) && !access(path,X_OK);
 }
+static struct winsize terminal_winsize(const FT *t) {
+    struct winsize size={.ws_row=(unsigned short)t->rows,.ws_col=(unsigned short)t->cols};
+    if (t->cell_px_w>0 && t->cell_px_h>0) {
+        int w=t->cols*t->cell_px_w, h=t->rows*t->cell_px_h;
+        if (w>65535) w=65535;
+        if (h>65535) h=65535;
+        size.ws_xpixel=(unsigned short)w;
+        size.ws_ypixel=(unsigned short)h;
+    }
+    return size;
+}
+static void apply_winsize(FT *t) {
+    if (t->master<0) return;
+    struct winsize size=terminal_winsize(t);
+    (void)ioctl(t->master,TIOCSWINSZ,&size);
+}
 /* Spawns the helper on a new PTY and integration channel. args[0] is the
  * helper; the rest is its command line (see child.c). */
 static int spawn(FT *t, const char *helper, char *const args[]) {
     int master=-1, slave=-1, pair[2]={-1,-1};
-    struct winsize size={.ws_row=(unsigned short)t->rows,.ws_col=(unsigned short)t->cols};
+    struct winsize size=terminal_winsize(t);
     if (openpty(&master,&slave,NULL,NULL,&size)) goto failed;
     if (fcntl(master,F_SETFD,FD_CLOEXEC) || fcntl(slave,F_SETFD,FD_CLOEXEC) ||
         fcntl(master,F_SETFL,O_NONBLOCK) || socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC|SOCK_NONBLOCK,0,pair)) goto failed;
@@ -333,13 +225,13 @@ failed:
     if (pair[1]>=0) close(pair[1]);
     t->pid=0; t->error="Could not launch terminal"; return -1;
 }
-int ft_start(FT *t, const char *helper, const char *plugin, const char *directory, bool scope) {
+static int start_shell(FT *t, const char *helper, const char *plugin, const char *directory, const char *launch_mode) {
     if (t->pid) return -1;
 #ifndef __linux__
     /* The shell channel authenticates each message with SCM_CREDENTIALS and
      * teardown walks /proc; neither exists here yet, and a terminal without
      * them would be one the Files process cannot vouch for. */
-    (void)helper; (void)plugin; (void)directory; (void)scope;
+    (void)helper; (void)plugin; (void)directory; (void)launch_mode;
     t->error="The terminal is not available on this system yet";
     return -1;
 #endif
@@ -349,10 +241,19 @@ int ft_start(FT *t, const char *helper, const char *plugin, const char *director
         if (!getpwuid_r(getuid(),&account,account_buf,sizeof account_buf,&found) && found && valid_shell(found->pw_shell)) shell=found->pw_shell;
         else shell="/bin/sh";
     }
-    char *const args[]={(char *)helper,scope ? "1" : "0",(char *)directory,(char *)shell,(char *)plugin,NULL};
+    struct stat st;
+    if (!stat(shell,&st)) {
+        t->shell_device=st.st_dev;
+        t->shell_inode=st.st_ino;
+    }
+    char *const args[] = {(char *)helper, (char *)launch_mode, (char *)directory, (char *)shell, (char *)plugin, NULL};
     return spawn(t,helper,args);
 }
-int ft_start_command(FT *t, const char *helper, const char *directory, char *const argv[]) {
+int ft_start(FT *t, const char *helper, const char *plugin, const char *directory, bool scope) {
+    return start_shell(t, helper, plugin, directory, scope ? "1" : "0");
+}
+int ft_start_rediterm(FT *t, const char *helper, const char *directory, const char *integration, char *const argv[]) {
+    if (!argv) return start_shell(t, helper, integration ? integration : "", directory, "--rediterm");
     if (t->pid) return -1;
 #ifndef __linux__
     (void)helper; (void)directory; (void)argv;
@@ -360,11 +261,11 @@ int ft_start_command(FT *t, const char *helper, const char *directory, char *con
     return -1;
 #endif
     size_t count=0;
-    while (argv && argv[count]) count++;
+    while (argv[count]) count++;
     if (!count || count>4096) { t->error="No command to run"; return -1; }
     char **args=calloc(count+5,sizeof *args);
     if (!args) { t->error="Could not launch terminal"; return -1; }
-    args[0]=(char *)helper; args[1]="0"; args[2]=(char *)directory; args[3]="--command";
+    args[0]=(char *)helper; args[1]="--rediterm"; args[2]=(char *)directory; args[3]="--command";
     memcpy(args+4,argv,count*sizeof *args);
     int rc=spawn(t,helper,args);
     free(args);
@@ -376,11 +277,14 @@ void ft_resize(FT *t, int rows, int cols) {
     if (setjmp(t->allocation_failure)) { allocation_failed(t); return; }
     t->rows=rows; t->cols=cols;
     vterm_set_size(t->vt,rows,cols); vterm_screen_flush_damage(t->screen);
-    if (t->master>=0) {
-        struct winsize size={.ws_row=(unsigned short)rows,.ws_col=(unsigned short)cols};
-        (void)ioctl(t->master,TIOCSWINSZ,&size);
-    }
+    apply_winsize(t);
     mark_all(t);
+}
+void ft_cell_pixels(FT *t, int width, int height) {
+    if (!t || width<1 || height<1 || width>512 || height>512) return;
+    if (t->cell_px_w==width && t->cell_px_h==height) return;
+    t->cell_px_w=width; t->cell_px_h=height;
+    apply_winsize(t);
 }
 void ft_feed(FT *t, const char *bytes, size_t len) {
     if (!t->vt) return;
@@ -454,7 +358,7 @@ void ft_io(FT *t, bool read_pty, bool write_pty, bool channel, bool exited) {
             ssize_t n=read(t->master,bytes,sizeof bytes);
             if (n<0 && errno==EINTR) continue;
             if (n<0 && errno==EAGAIN) break;
-            if (n<=0) { close(t->master); t->master=-1; t->eof=true; t->out_len=0; t->changed=true; break; }
+            if (n<=0) { close(t->master); t->master=-1; t->eof=true; t->out_len=0; t->changed=true; t->sync_active=false; break; }
             used+=(size_t)n; ft_feed(t,bytes,(size_t)n);
         }
     }
@@ -468,11 +372,19 @@ void ft_io(FT *t, bool read_pty, bool write_pty, bool channel, bool exited) {
         pid_t rc=waitpid(t->pid,&status,WNOHANG);
         if (rc==t->pid || (rc<0 && errno==ECHILD)) {
             t->exited=true; t->exit_status=WIFEXITED(status) ? WEXITSTATUS(status) : 128+WTERMSIG(status);
+            if (t->process>=0) rediwm_child_close(t->process);
+            t->process=-1;
             t->changed=true;
+            t->sync_active=false;
         }
     }
 }
-bool ft_changed(FT *t) { bool changed=t->changed; t->changed=false; return changed; }
+bool ft_changed(FT *t) {
+    if (t->sync_active) return false;
+    bool changed=t->changed;
+    t->changed=false;
+    return changed;
+}
 bool ft_take_damage(FT *t, unsigned char *rows, int count) {
     bool all=t->dirty_all;
     for (int row=0;row<count;row++) rows[row]=row<t->rows && row<GRID_MAX && t->dirty_rows[row];
@@ -480,6 +392,17 @@ bool ft_take_damage(FT *t, unsigned char *rows, int count) {
     return all;
 }
 bool ft_running(const FT *t) { return t->pid>0 && !t->exited; }
+int ft_foreground_group(const FT *t) {
+    if (!ft_running(t) || t->master<0) return 0;
+    pid_t group=tcgetpgrp(t->master);
+    return group>0 ? group : 0;
+}
+/* Read through the master, which reports the program's side of the PTY. */
+bool ft_line_input(const FT *t) {
+    struct termios mode;
+    if (!ft_running(t) || t->master<0 || tcgetattr(t->master,&mode)) return false;
+    return (mode.c_lflag&(ICANON|ECHO))==(ICANON|ECHO);
+}
 /* Whether closing would end work: a foreground job on the PTY, or any other
  * process of the session (background jobs, nested shells, ssh). An idle shell
  * at its prompt is not work. Read from the kernel at the moment of asking, so
@@ -500,9 +423,24 @@ bool ft_active(const FT *t) {
     closedir(proc);
     return active;
 }
+int ft_leader_pid(const FT *t) { return t->pid; }
+bool ft_matches_shell(const FT *t, const char *executable) {
+    struct stat st;
+    return t->shell_inode && !stat(executable,&st) &&
+        st.st_dev==t->shell_device && st.st_ino==t->shell_inode;
+}
 bool ft_exited(const FT *t) { return t->exited; }
 int ft_exit_status(const FT *t) { return t->exit_status; }
 const char *ft_error(const FT *t) { return t->error; }
+const char *ft_directory_uri(const FT *t) { return t->directory_uri[0] ? t->directory_uri : NULL; }
+void ft_set_osc52(FT *t, FT_OscFragment receiver, void *user) {
+    t->osc52=receiver;
+    t->osc52_user=user;
+}
+void ft_set_osc133(FT *t, FT_OscFragment receiver, void *user) {
+    t->osc133=receiver;
+    t->osc133_user=user;
+}
 void ft_close(FT *t, bool force) {
     if (t->pid>0 && !t->exited) {
         int signal=force ? SIGKILL : SIGHUP;
@@ -518,9 +456,10 @@ void ft_free(FT *t) {
     if (t->master>=0) close(t->master);
     if (t->channel>=0) close(t->channel);
     if (t->process>=0) rediwm_child_close(t->process);
-    while(t->count) drop_oldest(t);
     if (t->vt) vterm_free(t->vt);
     while (t->allocations) terminal_free(t->allocations+1,t);
+    ft_free_links(t);
+    ft_graphics_free(t);
     t->allocator.free(t->allocator.owner,t);
 }
 int ft_follow(FT *t, const char *directory) {
@@ -546,18 +485,13 @@ bool ft_cell(FT *t, int row, int col, FT_Cell *cell) {
 int64_t ft_line(const FT *t) { return t->line; }
 bool ft_cell_at(FT *t, int64_t line_number, int col, FT_Cell *cell) {
     if (!t->vt) return false;
-    if (line_number<t->line-t->count || line_number>=t->line+t->rows || col<0 || col>=t->cols) return false;
+    int count=t->history.count;
+    if (line_number<t->line-count || line_number>=t->line+t->rows || col<0 || col>=t->cols) return false;
     VTermScreenCell source={0};
-    int pos=t->count+(int)(line_number-t->line);
-    if (pos<t->count) {
-        const struct line *line=&t->history[(t->first+pos)%HISTORY_LINES];
-        if (col<line->cols) source=line->cells[col];
-        else {
-            source.width=1;
-            vterm_state_get_default_colors(t->state,&source.fg,&source.bg);
-        }
-        source.attrs.reverse^=t->reverse;
-    } else if (!vterm_screen_get_cell(t->screen,(VTermPos){pos-t->count,col},&source)) return false;
+    int pos=count+(int)(line_number-t->line);
+    if (pos<count) {
+        if (!ft_screen_history_cell(t,pos,col,&source)) return false;
+    } else if (!vterm_screen_get_cell(t->screen,(VTermPos){pos-count,col},&source)) return false;
     memset(cell,0,sizeof *cell);
     memcpy(cell->chars,source.chars,sizeof cell->chars);
     cell->width=source.width;
@@ -565,10 +499,26 @@ bool ft_cell_at(FT *t, int64_t line_number, int col, FT_Cell *cell) {
     cell->attrs=(source.attrs.bold ? FT_BOLD : 0) | (source.attrs.italic ? FT_ITALIC : 0) |
         (source.attrs.underline ? FT_UNDERLINE : 0) | (source.attrs.strike ? FT_STRIKE : 0) |
         (source.attrs.reverse ? FT_REVERSE : 0) | (source.attrs.conceal ? FT_CONCEAL : 0);
+    if (source.attrs.underline==VTERM_UNDERLINE_DOUBLE) cell->attrs|=FT_UNDERLINE_DOUBLE;
+    else if (source.attrs.underline==VTERM_UNDERLINE_CURLY) cell->attrs|=FT_UNDERLINE_CURLY;
+    if (source.attrs.underline) {
+        struct ft_underline underline=ft_screen_underline(t,line_number,col);
+        if (underline.pattern==4) cell->attrs|=FT_UNDERLINE_DOTTED;
+        else if (underline.pattern==5) cell->attrs|=FT_UNDERLINE_DASHED;
+        if (underline.color_set) {
+            VTermColor color=underline.color;
+            if (VTERM_COLOR_IS_INDEXED(&color)) color=indexed_color(t,color.indexed.idx);
+            cell->attrs|=FT_UNDERLINE_COLOR;
+            cell->ul[0]=color.rgb.red; cell->ul[1]=color.rgb.green; cell->ul[2]=color.rgb.blue;
+        }
+    }
     VTermColor default_fg,default_bg;
     vterm_state_get_default_colors(t->state,&default_fg,&default_bg);
     if (VTERM_COLOR_IS_DEFAULT_FG(&source.fg)) source.fg=default_fg;
-    if (VTERM_COLOR_IS_DEFAULT_BG(&source.bg)) source.bg=default_bg;
+    if (VTERM_COLOR_IS_DEFAULT_BG(&source.bg)) {
+        cell->attrs|=FT_BG_DEFAULT;
+        source.bg=default_bg;
+    }
     if (VTERM_COLOR_IS_INDEXED(&source.fg)) source.fg=indexed_color(t,source.fg.indexed.idx);
     if (VTERM_COLOR_IS_INDEXED(&source.bg)) source.bg=indexed_color(t,source.bg.indexed.idx);
     cell->fg[0]=source.fg.rgb.red; cell->fg[1]=source.fg.rgb.green; cell->fg[2]=source.fg.rgb.blue;
@@ -580,49 +530,78 @@ bool ft_wrapped(FT *t, int row) {
 }
 bool ft_wrapped_at(FT *t, int64_t line_number) {
     if (!t->vt) return false;
-    if (line_number<t->line-t->count || line_number>=t->line+t->rows) return false;
-    int pos=t->count+(int)(line_number-t->line);
-    if (pos<t->count) return t->history[(t->first+pos)%HISTORY_LINES].wrapped;
-    int next=pos-t->count+1;
-    const VTermLineInfo *info=next<t->rows ? vterm_state_get_lineinfo(t->state,next) : NULL;
+    int count=t->history.count;
+    if (line_number<t->line-count || line_number>=t->line+t->rows) return false;
+    int next=count+(int)(line_number-t->line)+1;
+    if (next<count) return ft_screen_history_continuation(t,next);
+    const VTermLineInfo *info=next-count<t->rows ? vterm_state_get_lineinfo(t->state,next-count) : NULL;
     return info && info->continuation;
 }
-int ft_history(const FT *t) { return t->count; }
-size_t ft_history_bytes(const FT *t) { return t->history_bytes; }
+int ft_history(const FT *t) { return t->history.count; }
 int ft_offset(const FT *t) { return t->offset; }
 void ft_scroll(FT *t, int lines) {
     if (t->alternate) return;
     int offset=t->offset+lines;
     if (offset<0) offset=0;
-    if (offset>t->count) offset=t->count;
+    if (offset>t->history.count) offset=t->history.count;
     if (offset!=t->offset) { t->offset=offset; mark_all(t); }
 }
+static int control_byte(uint32_t ch) {
+    if ((ch>='a' && ch<='z') || (ch>='A' && ch<='Z')) return ch&0x1f;
+    switch (ch) {
+    case ' ': case '@': return 0;
+    case '[': return 0x1b;
+    case '\\': return 0x1c;
+    case ']': return 0x1d;
+    case '^': return 0x1e;
+    case '/': case '_': return 0x1f;
+    case '?': return 0x7f;
+    default: return -1;
+    }
+}
+
 void ft_key(FT *t, uint32_t sym, const char *text, size_t len, int modifiers) {
     if (!t->vt) return;
     if (t->offset) { t->offset=0; mark_all(t); }
+    uint32_t ch=0;
+    if (modifiers&(VTERM_MOD_CTRL|VTERM_MOD_ALT)) ch=xkb_keysym_to_utf32(sym);
+    if (modifiers&VTERM_MOD_CTRL) {
+        if (sym==XKB_KEY_BackSpace) {
+            /* Readline binds Meta-Backspace to backward-kill-word. */
+            (void)enqueue(t,"\x1b\x7f",2);
+            return;
+        }
+        int byte=control_byte(ch);
+        if (byte>=0) {
+            /* Send legacy C0 and DEL bytes where libvterm can use CSI u. */
+            char bytes[]={0x1b,(char)byte};
+            bool alt=modifiers&VTERM_MOD_ALT;
+            (void)enqueue(t,bytes+!alt,alt ? 2 : 1);
+            return;
+        }
+    }
     VTermKey key=VTERM_KEY_NONE;
     switch (sym) {
     case XKB_KEY_Return: case XKB_KEY_KP_Enter: key=VTERM_KEY_ENTER; break;
     case XKB_KEY_Tab: case XKB_KEY_ISO_Left_Tab: key=VTERM_KEY_TAB; break;
     case XKB_KEY_BackSpace: key=VTERM_KEY_BACKSPACE; break;
     case XKB_KEY_Escape: key=VTERM_KEY_ESCAPE; break;
-    case XKB_KEY_Up: key=VTERM_KEY_UP; break;
-    case XKB_KEY_Down: key=VTERM_KEY_DOWN; break;
-    case XKB_KEY_Left: key=VTERM_KEY_LEFT; break;
-    case XKB_KEY_Right: key=VTERM_KEY_RIGHT; break;
-    case XKB_KEY_Insert: key=VTERM_KEY_INS; break;
-    case XKB_KEY_Delete: key=VTERM_KEY_DEL; break;
-    case XKB_KEY_Home: key=VTERM_KEY_HOME; break;
-    case XKB_KEY_End: key=VTERM_KEY_END; break;
-    case XKB_KEY_Page_Up: key=VTERM_KEY_PAGEUP; break;
-    case XKB_KEY_Page_Down: key=VTERM_KEY_PAGEDOWN; break;
+    case XKB_KEY_Up: case XKB_KEY_KP_Up: key=VTERM_KEY_UP; break;
+    case XKB_KEY_Down: case XKB_KEY_KP_Down: key=VTERM_KEY_DOWN; break;
+    case XKB_KEY_Left: case XKB_KEY_KP_Left: key=VTERM_KEY_LEFT; break;
+    case XKB_KEY_Right: case XKB_KEY_KP_Right: key=VTERM_KEY_RIGHT; break;
+    case XKB_KEY_Insert: case XKB_KEY_KP_Insert: key=VTERM_KEY_INS; break;
+    case XKB_KEY_Delete: case XKB_KEY_KP_Delete: key=VTERM_KEY_DEL; break;
+    case XKB_KEY_Home: case XKB_KEY_KP_Home: key=VTERM_KEY_HOME; break;
+    case XKB_KEY_End: case XKB_KEY_KP_End: key=VTERM_KEY_END; break;
+    case XKB_KEY_Page_Up: case XKB_KEY_KP_Page_Up: key=VTERM_KEY_PAGEUP; break;
+    case XKB_KEY_Page_Down: case XKB_KEY_KP_Page_Down: key=VTERM_KEY_PAGEDOWN; break;
     default:
         if (sym>=XKB_KEY_F1 && sym<=XKB_KEY_F35) key=VTERM_KEY_FUNCTION(sym-XKB_KEY_F1+1);
         break;
     }
     if (key!=VTERM_KEY_NONE) vterm_keyboard_key(t->vt,key,modifiers);
     else if (modifiers&(VTERM_MOD_CTRL|VTERM_MOD_ALT)) {
-        uint32_t ch=xkb_keysym_to_utf32(sym);
         if (ch) vterm_keyboard_unichar(t->vt,ch,modifiers);
     } else {
         /* XKB/compose and IME commits are valid UTF-8. Decode with an explicit
@@ -676,9 +655,12 @@ void ft_focus(FT *t, bool focused) {
 }
 bool ft_cursor(const FT *t, int *row, int *col, int *shape) {
     *row=t->cursor.row; *col=t->cursor.col; *shape=t->cursor_shape;
-    return t->cursor_visible && !t->offset;
+    return !t->exited && t->cursor_visible && !t->offset;
 }
 const char *ft_title(const FT *t) { return t->title; }
+FT_Progress ft_progress(const FT *t) {
+    return t->eof || t->exited || !t->progress.state ? (FT_Progress){0,-1} : t->progress;
+}
 bool ft_alternate(const FT *t) { return t->alternate; }
 int ft_rows(const FT *t) { return t->rows; }
 int ft_cols(const FT *t) { return t->cols; }

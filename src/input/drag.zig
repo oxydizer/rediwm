@@ -94,6 +94,15 @@ pub fn finishTilingGrab(input: *Input, commit: bool) void {
 }
 
 pub fn cancelDrag(input: *Input) bool {
+    if (@import("../zone_headers.zig").drag(input.server, false, true)) return true;
+    if (input.cursor_mode == .move and input.tiling_grab == null) if (input.grabbed_toplevel) |top| {
+        if (@import("../hybrid_zones.zig").forWindow(top) != null) {
+            if (input.move_snap.origin) |origin| top.restoreGeometryNow(origin);
+            input.endMove(false);
+            input.processCursorMotion(0);
+            return true;
+        }
+    };
     if (input.dock_drag.active()) {
         input.dock_drag.cancel(input);
         return true;

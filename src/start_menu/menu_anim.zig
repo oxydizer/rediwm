@@ -14,6 +14,8 @@ const StartMenu = @import("StartMenu.zig");
 const onRowClick = StartMenu.onRowClick;
 
 pub fn tick(menu: *StartMenu, now_ms: i64) bool {
+    @import("menu_windows.zig").refreshIfChanged(menu);
+    @import("menu_pointer.zig").syncFocus(menu, now_ms);
     // Before the caret check: this is what promotes `.opening` to `.open`
     // once the slide settles, and the caret only blinks while open.
     menu.applyPresentation(now_ms);
@@ -47,6 +49,9 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
     if (menu.stepHighlights(now_ms)) menu.dirty = true;
     if (menu.dirty) {
         menu.paintContent();
+        // Painting publishes the buffer at its natural size.
+        // Restore the projected geometry before rendering this frame.
+        if (menu.projector.on()) menu.applyPresentation(now_ms);
         // A blink phase flip or caret glide repaints without touching any
         // curve, so `sampleChanged` never sees it.
         anim.observeNoteChanged();
@@ -55,7 +60,7 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
     // The blink is a phase timer, not an Anim: it holds the output awake
     // for the whole timeout window and would otherwise report nothing.
     if (caret.animating) anim.observeNoteActive(menu.dispatcher.caret.last_edit_ms, now_ms);
-    const animating = !menu.slide.settled(now_ms) or caret.animating or menu.scroll_gliding or menu.bars.pending() or
+    const animating = !menu.slide.settled(now_ms) or !menu.projector.settled(now_ms) or caret.animating or menu.scroll_gliding or menu.bars.pending() or
         !menu.sel_pos.settled(now_ms) or !menu.hover_pos.settled(now_ms) or !menu.hover_alpha.settled(now_ms);
     // A frozen test clock must not spin the output; the fixture advances
     // time and schedules the next frame itself. A failed paint stays dirty
@@ -69,10 +74,10 @@ pub fn tick(menu: *StartMenu, now_ms: i64) bool {
 /// `Anim.sampleChanged`: a jump of a pinned test clock must not repaint an
 /// idle list.
 pub fn stepHighlights(menu: *StartMenu, now_ms: i64) bool {
-    const q = anim.rasterPixelQuantum(menu.wlr_output.scale) / row_pitch;
+    const quantum = anim.rasterPixelQuantum(menu.wlr_output.scale) / row_pitch;
     const next: Highlights = .{
-        .sel = quantised(menu.sel_pos, now_ms, q),
-        .hover = quantised(menu.hover_pos, now_ms, q),
+        .sel = quantised(menu.sel_pos, now_ms, quantum),
+        .hover = quantised(menu.hover_pos, now_ms, quantum),
         .hover_alpha = quantised(menu.hover_alpha, now_ms, anim.rasterAlphaQuantum()),
     };
     if (std.meta.eql(next, menu.hl)) return false;
@@ -82,9 +87,9 @@ pub fn stepHighlights(menu: *StartMenu, now_ms: i64) bool {
 }
 
 /// In flight, snapped to `quantum`; at rest, the exact endpoint.
-pub fn quantised(a: Anim, now_ms: i64, quantum: f32) f32 {
-    const v = a.value(now_ms);
-    return if (a.settled(now_ms)) v else @round(v / quantum) * quantum;
+pub fn quantised(animation: Anim, now_ms: i64, quantum: f32) f32 {
+    const value = animation.value(now_ms);
+    return if (animation.settled(now_ms)) value else @round(value / quantum) * quantum;
 }
 
 pub fn resultsScroll(menu: *StartMenu) ?*Widget {
@@ -106,8 +111,8 @@ pub fn setHoverRow(menu: *StartMenu, row: ?usize) void {
     if (menu.hover_row == row) return;
     menu.hover_row = row;
     const now_ms = anim.nowMs();
-    if (row) |r| {
-        const pos: f32 = @floatFromInt(r);
+    if (row) |index| {
+        const pos: f32 = @floatFromInt(index);
         // Appear in place; only glide if the highlight is still visible.
         if (menu.hover_alpha.value(now_ms) <= 0.01) {
             menu.hover_pos.cancel(pos);
@@ -133,34 +138,34 @@ pub fn syncHoverRow(menu: *StartMenu) void {
 /// fractional row positions so they can sit between two rows mid-glide.
 pub fn paintHighlights(owner: ?*anyopaque, scroll: *const Widget, renderer: *ui.paint.Renderer) void {
     const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
-    const t = renderer.palette orelse theme.global;
+    const palette = renderer.palette orelse theme.global;
     if (scroll.children.len == 0) return;
-    if (menu.mode == .launcher) {
-        for (scroll.children) |*row| renderer.fillRect(row.computed_x + 8, row.computed_y + row.computed_height + 1, @max(0, row.computed_width - 16), 1, .{ .color = t.border_soft });
-    }
+    // The start menu's rows are the results, one each; a note stands in for none.
+    // The single-column list's rows are its children, one per entry.
+    if (menu.drill != null or scroll.children.len != menu.list.len) return;
     // Fades out as it reaches the selected row, which draws its own fill.
     const apart = std.math.clamp(@abs(menu.hl.hover - menu.hl.sel), 0, 1);
     const hover_alpha = std.math.clamp(menu.hl.hover_alpha, 0, 1) * apart;
     if (hover_alpha > 0) {
         const box = rowBox(scroll, menu.hl.hover);
         renderer.fillRect(box.x, box.y, box.w, box.h, .{
-            .color = scaleAlpha(t.surface_hover, hover_alpha),
-            .radius = t.radius,
+            .color = scaleAlpha(palette.surface_hover, hover_alpha),
+            .radius = palette.radius,
             .border_width = 1,
-            .border_color = scaleAlpha(t.border_soft, hover_alpha),
+            .border_color = scaleAlpha(palette.border_soft, hover_alpha),
         });
     }
-    if (menu.model.results.len == 0 or menu.card_selection != null) return;
+    if (menu.list.len == 0 or menu.card_selection != null) return;
     const box = rowBox(scroll, menu.hl.sel);
     renderer.fillRect(box.x, box.y, box.w, box.h, .{
-        .color = t.start_menu_selected_bg,
-        .radius = t.radius,
+        .color = palette.start_menu_selected_bg,
+        .radius = palette.radius,
         .border_width = 1,
-        .border_color = t.start_menu_selected_border,
+        .border_color = palette.start_menu_selected_border,
     });
     const marker_h = @max(10, box.h - 18);
     renderer.fillRect(box.x + 3, box.y + (box.h - marker_h) / 2, 3, marker_h, .{
-        .color = t.start_menu_selected_marker,
+        .color = palette.start_menu_selected_marker,
         .radius = 1.5,
     });
 }
@@ -172,16 +177,16 @@ pub const RowBox = struct { x: f32, y: f32, w: f32, h: f32 };
 pub fn rowBox(scroll: *const Widget, pos: f32) RowBox {
     const last: f32 = @floatFromInt(scroll.children.len - 1);
     const clamped = std.math.clamp(pos, 0, last);
-    const lo: usize = @intFromFloat(@floor(clamped));
-    const hi = @min(lo + 1, scroll.children.len - 1);
-    const f = clamped - @as(f32, @floatFromInt(lo));
-    const a = &scroll.children[lo];
-    const b = &scroll.children[hi];
+    const low: usize = @intFromFloat(@floor(clamped));
+    const high = @min(low + 1, scroll.children.len - 1);
+    const fraction = clamped - @as(f32, @floatFromInt(low));
+    const lower = &scroll.children[low];
+    const upper = &scroll.children[high];
     return .{
-        .x = a.computed_x,
-        .y = a.computed_y + (b.computed_y - a.computed_y) * f,
-        .w = a.computed_width,
-        .h = a.computed_height,
+        .x = lower.computed_x,
+        .y = lower.computed_y + (upper.computed_y - lower.computed_y) * fraction,
+        .w = lower.computed_width,
+        .h = lower.computed_height,
     };
 }
 

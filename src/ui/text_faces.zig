@@ -9,8 +9,7 @@ const c = text.c;
 const Font = text.Font;
 const Face = text.Face;
 const size_slots = text.size_slots;
-const load_flags = text.load_flags;
-const color_load_flags = text.color_load_flags;
+const faceLoadFlags = text.faceLoadFlags;
 const font_count = text.font_count;
 const no_face = text.no_face;
 const preferredSans = text.preferredSans;
@@ -36,9 +35,9 @@ pub fn ensureFaceTable() void {
 }
 
 pub fn chainAppend(font: Font, id: u32) void {
-    const ch = &text.chains[@intFromEnum(font)];
-    for (ch.items) |existing| if (existing == id) return;
-    ch.append(gpa, id) catch {};
+    const chains = &text.chains[@intFromEnum(font)];
+    for (chains.items) |existing| if (existing == id) return;
+    chains.append(gpa, id) catch {};
 }
 
 pub fn ensureChain(font: Font) void {
@@ -66,10 +65,10 @@ pub fn primaryId(font: Font) u32 {
 }
 
 pub fn internFileFace(cand: font_fallback.Candidate, weight: u32) u32 {
-    for (text.faces.items, 0..) |f, i| {
-        switch (f.source) {
+    for (text.faces.items, 0..) |face, i| {
+        switch (face.source) {
             .file => |file| {
-                if (file.index == cand.index and f.weight == weight and std.mem.eql(u8, file.path, cand.path)) {
+                if (file.index == cand.index and face.weight == weight and std.mem.eql(u8, file.path, cand.path)) {
                     cand.deinit(gpa);
                     return @intCast(i);
                 }
@@ -129,14 +128,15 @@ pub fn ensureLoaded(id: u32) !*Face {
         } else return error.FontSizeFailed;
     }
     face.set_size = 64;
-    const flags: c_int = if (face.color) color_load_flags else load_flags;
+    const flags = faceLoadFlags(face, 64);
+    face.flags = flags;
     // Initialize the variable font's lazy metrics before hb-ft caches its
     // first advance. Otherwise Manrope's first shaped glyph can get a
     // rounded fallback advance while later calls get fractional metrics.
     _ = c.FT_Load_Glyph(face.ft_face, 0, flags);
     const hb_font = c.hb_ft_font_create_referenced(face.ft_face) orelse return error.HarfBuzzFontFailed;
     c.hb_ft_font_set_load_flags(hb_font, flags);
-    face.sizes[0] = .{ .size = 64, .ft_size = face.ft_face.*.size, .hb_font = hb_font, .used = 0 };
+    face.sizes[0] = .{ .size = 64, .flags = flags, .ft_size = face.ft_face.*.size, .hb_font = hb_font, .used = 0 };
     face.size_count = 1;
     face.hb_font = hb_font;
     return face;
@@ -147,41 +147,41 @@ pub fn ensureFace(font: Font) !*Face {
     return ensureLoaded(@intFromEnum(font));
 }
 
-pub fn faceHasChar(id: u32, cp: u32) bool {
+pub fn faceHasChar(id: u32, codepoint: u32) bool {
     ensureFaceTable();
     if (id >= text.faces.items.len) return false;
     const face = &text.faces.items[id];
     if (face.dead) return false;
     const loaded = ensureLoaded(id) catch return false;
-    return c.FT_Get_Char_Index(loaded.ft_face, cp) != 0;
+    return c.FT_Get_Char_Index(loaded.ft_face, codepoint) != 0;
 }
 
-pub fn findAndIntern(font: Font, cp: u32, color: bool) ?u32 {
-    const cand = font_fallback.findCovering(gpa, genericFamilyZ(font), bundledWeight(font), cp, color) orelse return null;
+pub fn findAndIntern(font: Font, codepoint: u32, color: bool) ?u32 {
+    const cand = font_fallback.findCovering(gpa, genericFamilyZ(font), bundledWeight(font), codepoint, color) orelse return null;
     return internFileFace(cand, bundledWeight(font));
 }
 
-pub fn resolveChar(font: Font, cp: u32, want_color: bool) u32 {
+pub fn resolveChar(font: Font, codepoint: u32, want_color: bool) u32 {
     const primary = primaryId(font);
     if (want_color) {
-        if (text.coverage.get(coverageKey(cp, true))) |id| {
+        if (text.coverage.get(coverageKey(codepoint, true))) |id| {
             if (id != no_face) return id;
-        } else if (findAndIntern(font, cp, true)) |id| {
-            text.coverage.put(gpa, coverageKey(cp, true), id) catch {};
+        } else if (findAndIntern(font, codepoint, true)) |id| {
+            text.coverage.put(gpa, coverageKey(codepoint, true), id) catch {};
             return id;
         } else {
-            text.coverage.put(gpa, coverageKey(cp, true), no_face) catch {};
+            text.coverage.put(gpa, coverageKey(codepoint, true), no_face) catch {};
         }
     }
-    if (faceHasChar(primary, cp)) return primary;
-    if (text.coverage.get(coverageKey(cp, false))) |id| {
+    if (faceHasChar(primary, codepoint)) return primary;
+    if (text.coverage.get(coverageKey(codepoint, false))) |id| {
         return if (id == no_face) primary else id;
     }
-    if (findAndIntern(font, cp, false)) |id| {
-        text.coverage.put(gpa, coverageKey(cp, false), id) catch {};
+    if (findAndIntern(font, codepoint, false)) |id| {
+        text.coverage.put(gpa, coverageKey(codepoint, false), id) catch {};
         return id;
     }
-    text.coverage.put(gpa, coverageKey(cp, false), no_face) catch {};
+    text.coverage.put(gpa, coverageKey(codepoint, false), no_face) catch {};
     return primary;
 }
 
@@ -210,12 +210,14 @@ pub fn selectWeight(face: c.FT_Face, target_weight: u32) void {
 
 pub fn applySize(face: *Face, size: c.FT_F26Dot6) !void {
     if (face.set_size == size and face.hb_font != null) return;
+    const flags = faceLoadFlags(face, size);
     text.size_clock +%= 1;
-    for (face.sizes[0..face.size_count]) |*slot| if (slot.size == size) {
+    for (face.sizes[0..face.size_count]) |*slot| if (slot.size == size and slot.flags == flags) {
         if (c.FT_Activate_Size(slot.ft_size) != 0) return error.FontSizeFailed;
         slot.used = text.size_clock;
         face.hb_font = slot.hb_font;
         face.set_size = size;
+        face.flags = flags;
         return;
     };
 
@@ -228,7 +230,6 @@ pub fn applySize(face: *Face, size: c.FT_F26Dot6) !void {
     }
     if (c.FT_Activate_Size(ft_size) != 0) return error.FontSizeFailed;
     try setCharSize(face, size);
-    const flags: c_int = if (face.color) color_load_flags else load_flags;
     // Same lazy-metrics warmup as ensureLoaded, at the size we will shape.
     _ = c.FT_Load_Glyph(face.ft_face, 0, flags);
     const hb_font = c.hb_ft_font_create_referenced(face.ft_face) orelse return error.HarfBuzzFontFailed;
@@ -247,7 +248,8 @@ pub fn applySize(face: *Face, size: c.FT_F26Dot6) !void {
         _ = c.FT_Done_Size(face.sizes[oldest].ft_size);
         break :blk oldest;
     };
-    face.sizes[slot_index] = .{ .size = size, .ft_size = ft_size, .hb_font = hb_font, .used = text.size_clock };
+    face.flags = flags;
+    face.sizes[slot_index] = .{ .size = size, .flags = flags, .ft_size = ft_size, .hb_font = hb_font, .used = text.size_clock };
     face.hb_font = hb_font;
     face.set_size = size;
 }
@@ -258,8 +260,8 @@ pub fn setCharSize(face: *Face, size: c.FT_F26Dot6) !void {
             var best: i32 = 0;
             var best_diff: i32 = std.math.maxInt(i32);
             const want: i32 = @intCast(@divTrunc(size, 64));
-            const n: usize = @intCast(face.ft_face.*.num_fixed_sizes);
-            for (0..n) |i| {
+            const count: usize = @intCast(face.ft_face.*.num_fixed_sizes);
+            for (0..count) |i| {
                 const h: i32 = face.ft_face.*.available_sizes[i].height;
                 const diff: i32 = @intCast(@abs(h - want));
                 if (diff < best_diff) {

@@ -5,8 +5,6 @@ const text = @import("text.zig");
 const c = text.c;
 const Color = text.Color;
 const Face = text.Face;
-const load_flags = text.load_flags;
-const color_load_flags = text.color_load_flags;
 const GlyphKey = text.GlyphKey;
 const CachedGlyph = text.CachedGlyph;
 
@@ -50,14 +48,14 @@ pub fn scaleBgra(src: []const u8, src_w: i32, src_h: i32, dst_w: i32, dst_h: i32
             const x1: usize = @min(x0 + 1, sw - 1);
             const fx = sx - @as(f32, @floatFromInt(x0));
             const dst_i = (y * dw + x) * 4;
-            var ch: usize = 0;
-            while (ch < 4) : (ch += 1) {
-                const s00 = @as(f32, @floatFromInt(src[(y0 * sw + x0) * 4 + ch]));
-                const s10 = @as(f32, @floatFromInt(src[(y0 * sw + x1) * 4 + ch]));
-                const s01 = @as(f32, @floatFromInt(src[(y1 * sw + x0) * 4 + ch]));
-                const s11 = @as(f32, @floatFromInt(src[(y1 * sw + x1) * 4 + ch]));
-                const v = s00 * (1 - fx) * (1 - fy) + s10 * fx * (1 - fy) + s01 * (1 - fx) * fy + s11 * fx * fy;
-                dst[dst_i + ch] = @intFromFloat(@max(0, @min(v + 0.5, 255)));
+            var channel: usize = 0;
+            while (channel < 4) : (channel += 1) {
+                const s00 = @as(f32, @floatFromInt(src[(y0 * sw + x0) * 4 + channel]));
+                const s10 = @as(f32, @floatFromInt(src[(y0 * sw + x1) * 4 + channel]));
+                const s01 = @as(f32, @floatFromInt(src[(y1 * sw + x0) * 4 + channel]));
+                const s11 = @as(f32, @floatFromInt(src[(y1 * sw + x1) * 4 + channel]));
+                const value = s00 * (1 - fx) * (1 - fy) + s10 * fx * (1 - fy) + s01 * (1 - fx) * fy + s11 * fx * fy;
+                dst[dst_i + channel] = @intFromFloat(@max(0, @min(value + 0.5, 255)));
             }
         }
     }
@@ -65,17 +63,23 @@ pub fn scaleBgra(src: []const u8, src_w: i32, src_h: i32, dst_w: i32, dst_h: i32
 }
 
 pub fn glyphBitmap(face: *Face, face_id: u32, index: u32, italic: bool) ?CachedGlyph {
+    return glyphBitmapAt(face, face_id, index, italic, 0);
+}
+
+/// On a cache miss FreeType translates the hinted outline by 0, 1/4, 1/2
+/// or 3/4 of a device pixel before computing grayscale coverage.
+pub fn glyphBitmapAt(face: *Face, face_id: u32, index: u32, italic: bool, phase: u2) ?CachedGlyph {
     const slant = italic and !face.color;
-    const key = GlyphKey{ .face = face_id, .size = face.set_size, .index = index, .italic = slant };
+    const key = GlyphKey{ .face = face_id, .size = face.set_size, .index = index, .italic = slant, .phase = phase };
     if (text.glyph_cache.get(key)) |cached| return cached;
 
     // Manrope has no italic face. Slant the outline after hinting, keeping
     // advances and baselines intact, and restore the shared face immediately.
     var matrix: c.FT_Matrix = .{ .xx = 65536, .xy = 13930, .yx = 0, .yy = 65536 };
-    if (slant) c.FT_Set_Transform(face.ft_face, &matrix, null);
-    defer if (slant) c.FT_Set_Transform(face.ft_face, null, null);
-    const flags: c_int = if (face.color) color_load_flags else load_flags;
-    if (c.FT_Load_Glyph(face.ft_face, index, flags) != 0) return null;
+    var delta: c.FT_Vector = .{ .x = @as(c.FT_Pos, phase) * 16, .y = 0 };
+    if (slant or phase != 0) c.FT_Set_Transform(face.ft_face, if (slant) &matrix else null, &delta);
+    defer if (slant or phase != 0) c.FT_Set_Transform(face.ft_face, null, null);
+    if (c.FT_Load_Glyph(face.ft_face, index, face.flags) != 0) return null;
     if (c.FT_Render_Glyph(face.ft_face.*.glyph, c.FT_RENDER_MODE_NORMAL) != 0) return null;
 
     const glyph_slot = face.ft_face.*.glyph;
@@ -151,6 +155,10 @@ pub fn blendBitmap(
     const x_end = @min(@min(clip_x1, width), origin_x + glyph.cols);
     const y_end = @min(@min(clip_y1, height), origin_y + glyph.rows);
 
+    // Opaque interiors are common at larger sizes. Avoid reading the
+    // destination and doing four blends for a pixel we will overwrite.
+    const is_opaque = color.a == 1;
+    const solid = if (is_opaque) (0xff000000 | (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b)) else 0;
     var py = y_start;
     while (py < y_end) : (py += 1) {
         const source_row: usize = @intCast((py - origin_y) * glyph.cols);
@@ -158,7 +166,12 @@ pub fn blendBitmap(
         while (px < x_end) : (px += 1) {
             const value = glyph.pixels[source_row + @as(usize, @intCast(px - origin_x))];
             if (value == 0) continue;
-            blendPixel(&pixels[@intCast(py * width + px)], color, @as(f32, @floatFromInt(value)) / 255.0);
+            const dst = &pixels[@intCast(py * width + px)];
+            if (is_opaque and value == 255) {
+                dst.* = solid;
+            } else {
+                blendPixel(dst, color, @as(f32, @floatFromInt(value)) / 255.0);
+            }
         }
     }
 }
@@ -217,18 +230,18 @@ pub fn blendColorPixel(destination: *u32, src_r: u8, src_g: u8, src_b: u8, src_a
 }
 
 pub inline fn blendPixel(destination: *u32, color: Color, coverage_a: f32) void {
-    const value = destination.*;
-    const sa = color.a * coverage_a;
-    const inverse = 1.0 - sa;
-    const da = @as(f32, @floatFromInt((value >> 24) & 0xff)) / 255.0;
-    const dr = @as(f32, @floatFromInt((value >> 16) & 0xff)) / 255.0;
-    const dg = @as(f32, @floatFromInt((value >> 8) & 0xff)) / 255.0;
-    const db = @as(f32, @floatFromInt(value & 0xff)) / 255.0;
-    const a = sa + da * inverse;
-    const r = color.r * sa + dr * inverse;
-    const g = color.g * sa + dg * inverse;
-    const b = color.b * sa + db * inverse;
-    destination.* = (byte(a) << 24) | (byte(r) << 16) | (byte(g) << 8) | byte(b);
+    // Blend all four channels together, preserving the scalar premultiplied
+    // arithmetic and rounding (including for translucent ink).
+    const F = @Vector(4, f32);
+    const B = @Vector(4, u8);
+    const little = @import("builtin").cpu.arch.endian() == .little;
+    const ink: F = if (little) .{ color.b, color.g, color.r, 1 } else .{ 1, color.r, color.g, color.b };
+    const dst: F = @floatFromInt(@as(B, @bitCast(destination.*)));
+    const a = color.a * coverage_a;
+    const unit: F = @splat(255);
+    const result = ink * @as(F, @splat(a)) + (dst / unit) * @as(F, @splat(1 - a));
+    const bounded = @max(@as(F, @splat(0)), @min(result, @as(F, @splat(1))));
+    destination.* = @bitCast(@as(B, @intFromFloat(bounded * unit + @as(F, @splat(0.5)))));
 }
 
 // Rounds like @round for the [0,1] inputs this takes, without the call into

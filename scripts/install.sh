@@ -231,12 +231,16 @@ if [ "$FAMILY" = debian ] || [ "$DEPS_ONLY" = yes ] || [ "${REDIWM_PRIVATE_WLROO
 fi
 
 log "Installing dependencies (needs sudo)..."
+# Use the FFmpeg provider configured in the RPM repositories.
+video_deps_rpm="pkgconfig(libavformat) pkgconfig(libavcodec) pkgconfig(libavutil) \
+    pkgconfig(libswscale) pkgconfig(libswresample) libva-devel"
 # Match rediwm-portals.conf: wlr provides ScreenCast; gtk handles fallback portals.
 case "$FAMILY" in
     arch)
-        deps="wayland wayland-protocols pixman libxkbcommon \
+        deps="python vulkan-headers vulkan-icd-loader wayland wayland-protocols pixman libxkbcommon \
             freetype2 harfbuzz fontconfig librsvg cairo pango libinput poppler-glib \
             libarchive libwebp libpng libjpeg-turbo libpulse pipewire pam libcups mesa pkgconf git readline gcc boost libtorrent-rasterbar json-glib \
+            ffmpeg libva \
             xorg-xwayland xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk"
         if [ "$PRIVATE_WLROOTS" = no ]; then
             deps="wlroots0.20 $deps"
@@ -245,13 +249,13 @@ case "$FAMILY" in
             # wayland/libdrm/xkbcommon/pixman/libdisplay-info only if the
             # system's are too old. Not the system wlroots: the build must use
             # the private one.
-            deps="$deps base-devel meson ninja patchelf libdrm libglvnd \
+            deps="$deps base-devel meson ninja glslang patchelf libdrm libglvnd \
                 seatd lcms2 hwdata libxcb xcb-util-wm xcb-util-renderutil xcb-util-errors \
                 curl"
         fi
         ;;
     debian)
-        deps="build-essential meson ninja-build pkg-config git curl ca-certificates xz-utils \
+        deps="python3 libvulkan-dev glslang-tools build-essential meson ninja-build pkg-config git curl ca-certificates xz-utils \
             bison libexpat1-dev libffi-dev hwdata patchelf \
             libwayland-dev wayland-protocols libdrm-dev libxkbcommon-dev xkb-data libpixman-1-dev \
             libdisplay-info-dev libegl-dev libgles-dev libgbm-dev libinput-dev libseat-dev libudev-dev liblcms2-dev \
@@ -260,40 +264,41 @@ case "$FAMILY" in
             libxcb-render-util0-dev libxcb-shm0-dev libxcb-xinput-dev xwayland \
             libfreetype-dev libharfbuzz-dev libfontconfig-dev librsvg2-dev libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev \
             libglib2.0-dev libarchive-dev libwebp-dev libpng-dev libjpeg-dev libpulse-dev libpipewire-0.3-dev libpam0g-dev libaudit-dev libcups2-dev libgnutls28-dev libavahi-client-dev libpoppler-glib-dev libreadline-dev libtorrent-rasterbar-dev libjson-glib-dev \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev libva-dev \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk"
         ;;
     fedora)
-        deps="wayland-devel wayland-protocols-devel pixman-devel libxkbcommon-devel \
+        deps="python3 vulkan-loader-devel vulkan-headers wayland-devel wayland-protocols-devel pixman-devel libxkbcommon-devel \
             freetype-devel harfbuzz-devel fontconfig-devel librsvg2-devel cairo-devel pango-devel libinput-devel \
             libarchive-devel libwebp-devel libpng-devel libjpeg-turbo-devel pulseaudio-libs-devel pipewire-devel pam-devel cups-devel poppler-glib-devel \
             mesa-libEGL-devel mesa-libGLES-devel glibc-devel readline-devel gcc-c++ json-glib-devel \
-            pkgconf-pkg-config git rb_libtorrent-devel \
+            pkgconf-pkg-config git rb_libtorrent-devel $video_deps_rpm \
             xorg-x11-server-Xwayland \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk"
         if [ "$PRIVATE_WLROOTS" = no ]; then
             deps="wlroots-devel $deps"
         else
-            deps="$deps gcc meson ninja-build patchelf patch binutils curl \
+            deps="$deps gcc meson ninja-build glslang patchelf patch binutils curl \
                 libdrm-devel mesa-libgbm-devel libseat-devel systemd-devel lcms2-devel hwdata-devel \
                 libxcb-devel xcb-util-wm-devel xcb-util-renderutil-devel xcb-util-errors-devel \
                 expat-devel libffi-devel xorg-x11-server-Xwayland-devel"
         fi
         ;;
     opensuse)
-        deps="wlroots-devel wayland-devel wayland-protocols-devel libpixman-1-0-devel libxkbcommon-devel \
+        deps="python3 vulkan-devel wlroots-devel wayland-devel wayland-protocols-devel libpixman-1-0-devel libxkbcommon-devel \
             freetype2-devel harfbuzz-devel fontconfig-devel librsvg-devel cairo-devel pango-devel libinput-devel \
             libarchive-devel libwebp-devel libpng16-devel libjpeg8-devel libpulse-devel pipewire-devel pam-devel cups-devel libpoppler-glib-devel \
             Mesa-libEGL-devel Mesa-libGLESv2-devel glibc-devel readline-devel gcc-c++ json-glib-devel \
-            pkg-config git libtorrent-rasterbar-devel \
+            pkg-config git libtorrent-rasterbar-devel $video_deps_rpm \
             xwayland \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk"
         ;;
     gentoo)
-        deps="gui-libs/wlroots dev-libs/wayland dev-libs/wayland-protocols x11-libs/pixman x11-libs/libxkbcommon \
+        deps="dev-lang/python media-libs/vulkan-loader dev-util/vulkan-headers gui-libs/wlroots dev-libs/wayland dev-libs/wayland-protocols x11-libs/pixman x11-libs/libxkbcommon \
             media-libs/freetype media-libs/harfbuzz media-libs/fontconfig gnome-base/librsvg x11-libs/cairo x11-libs/pango dev-libs/libinput \
             app-arch/libarchive media-libs/libwebp media-libs/libpng media-libs/libjpeg-turbo media-libs/libpulse media-video/pipewire sys-libs/pam net-print/cups \
             media-libs/mesa sys-libs/readline net-libs/libtorrent-rasterbar dev-libs/json-glib sys-devel/gcc \
-            virtual/pkgconfig dev-vcs/git \
+            virtual/pkgconfig dev-vcs/git media-video/ffmpeg media-libs/libva \
             x11-base/xwayland \
             sys-apps/xdg-desktop-portal gui-libs/xdg-desktop-portal-wlr sys-apps/xdg-desktop-portal-gtk"
         ;;

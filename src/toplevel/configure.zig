@@ -26,25 +26,25 @@ pub fn requestSize(toplevel: *Toplevel, width: i32, height: i32) ConfigureWait {
     return switch (toplevel.backend) {
         .xdg => |*adapter| .{ .xdg_serial = adapter.xdg_toplevel.setSize(width, height) },
         .xwayland => |*adapter| blk: {
-            const n = toplevel.surfaceScale();
+            const factor = toplevel.surfaceScale();
             adapter.configure(
-                xscale.surfacePosition((toplevel.x + toplevel.borderWidth()), n),
-                xscale.surfacePosition((toplevel.y + toplevel.titlebarHeight()), n),
-                xscale.surfaceLength(width, n),
-                xscale.surfaceLength(height, n),
+                xscale.surfacePosition((toplevel.x + toplevel.borderWidth()), factor),
+                xscale.surfacePosition((toplevel.y + toplevel.titlebarHeight()), factor),
+                xscale.surfaceLength(width, factor),
+                xscale.surfaceLength(height, factor),
             );
             break :blk .x11_commit;
         },
-        .placeholder => |*ph| {
-            ph.client_width = width;
-            ph.client_height = height;
+        .placeholder => |*placeholder| {
+            placeholder.client_width = width;
+            placeholder.client_height = height;
             toplevel.syncChrome(true, nowMs()) catch {};
             return .none;
         },
-        .shell => |*sw| {
-            sw.client_width = @max(if (sw.control_center) |cc| cc.minimumWidth() else 1, width);
-            sw.client_height = @max(if (sw.control_center) |cc| cc.minimumHeight() else 1, height);
-            if (sw.control_center) |cc| cc.resize(sw.client_width, sw.client_height);
+        .shell => |*shell| {
+            shell.client_width = @max(if (shell.control_center) |cc| cc.minimumWidth() else 1, width);
+            shell.client_height = @max(if (shell.control_center) |cc| cc.minimumHeight() else 1, height);
+            if (shell.control_center) |cc| cc.resize(shell.client_width, shell.client_height);
             toplevel.positionDuringResize();
             // Shell windows have no client commit to update their shadow.
             toplevel.syncChrome(true, nowMs()) catch {};
@@ -90,14 +90,14 @@ pub fn backendName(toplevel: *const Toplevel) []const u8 {
 pub fn x11Class(toplevel: *const Toplevel) ?[]const u8 {
     return switch (toplevel.backend) {
         .xdg, .placeholder, .shell => null,
-        .xwayland => |*adapter| if (adapter.xsurface.class) |c| std.mem.span(c) else null,
+        .xwayland => |*adapter| if (adapter.xsurface.class) |class| std.mem.span(class) else null,
     };
 }
 
 pub fn x11Instance(toplevel: *const Toplevel) ?[]const u8 {
     return switch (toplevel.backend) {
         .xdg, .placeholder, .shell => null,
-        .xwayland => |*adapter| if (adapter.xsurface.instance) |c| std.mem.span(c) else null,
+        .xwayland => |*adapter| if (adapter.xsurface.instance) |class| std.mem.span(class) else null,
     };
 }
 
@@ -170,13 +170,13 @@ pub fn shapeKey(toplevel: *const Toplevel) u64 {
 /// all lay out against the frame less these.
 pub fn controlInsets(toplevel: *const Toplevel) window_shape.Insets {
     const polygon = toplevel.shapePolygon(toplevel.chrome_width, toplevel.chrome_height) orelse return .{};
-    const density = toplevel.chromeDensity();
+    const metrics = toplevel.chromeMetrics();
     const bar: f64 = @floatFromInt(toplevel.titlebarHeight());
-    const band: f64 = @floatFromInt((chrome.Metrics{ .density = density }).length(34));
+    const band: f64 = @floatFromInt(metrics.length(34));
     var insets = window_shape.rowInsets(polygon, @floatFromInt(toplevel.chrome_width), @max(0, (bar - band) / 2), @min(bar, (bar + band) / 2));
     if (theme.global.chrome_control_offset_y == 0) return insets;
     // The icon stays centred while controls may sit lower under a cut corner.
-    const control = chrome.controlRectScaled(toplevel.chrome_width, .close, density);
+    const control = chrome.controlRectFor(toplevel.chrome_width, .close, metrics);
     insets.right = window_shape.rowInsets(polygon, @floatFromInt(toplevel.chrome_width), @floatFromInt(control.y), @floatFromInt(control.y + control.h)).right;
     return insets;
 }

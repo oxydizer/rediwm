@@ -7,7 +7,7 @@
 const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const icons = @import("../icon_cache.zig");
 const icon_theme = @import("../icon_theme.zig");
 const ui = @import("ui");
@@ -18,6 +18,7 @@ const dialog = ui.widgets.dialog;
 const button = ui.widgets.button;
 const card = @import("properties_card.zig");
 const totals = @import("trash_totals.zig");
+const reaper_mod = @import("reaper.zig");
 const formatSize = @import("app_draw.zig").formatSize;
 const Rect = shell_ui.Rect;
 const a = std.heap.c_allocator;
@@ -56,6 +57,7 @@ fn contains(rect: Rect, x: f32, y: f32) bool {
 }
 
 pub const State = struct {
+    buttons: card.Buttons = .{},
     placement: dialog.Placement = .{},
     /// The Trash's `files` directory, shown as its location.
     path: []const u8 = "",
@@ -73,7 +75,15 @@ pub const State = struct {
     }
 
     pub fn deinit(self: *State) void {
-        if (self.task) |task| task.destroy();
+        self.release(null);
+    }
+
+    /// Like `deinit`, but a count still running is finished on `reaper`
+    /// instead of joined here. The host's wake fd must stay open until it is:
+    /// Files hands its listing worker (which owns that fd) to the same reaper
+    /// later.
+    pub fn release(self: *State, reaper: ?*reaper_mod.Reaper) void {
+        if (self.task) |task| reaper_mod.retire(reaper, task, totals.Task.destroy);
         a.free(self.path);
         self.* = .{};
     }
@@ -89,9 +99,9 @@ pub const State = struct {
     }
 
     pub fn geometry(self: *const State, w: i32, h: i32) Geometry {
-        var g = Geometry.init(w, h);
-        g.box = self.placement.box(g.box, w, h);
-        return g;
+        var geo = Geometry.init(w, h);
+        geo.box = self.placement.box(geo.box, w, h);
+        return geo;
     }
 
     pub fn pointerButton(self: *State, w: i32, h: i32, x: f64, y: f64, pressed: bool) bool {
@@ -102,13 +112,17 @@ pub const State = struct {
         return self.placement.motion(Geometry.init(w, h).box, w, h, x, y);
     }
 
+    pub fn stepButtons(self: *State, now: i64, w: i32, h: i32, x: f64, y: f64) @import("ui").button_interaction.Frame {
+        return self.buttons.step(now, self.geometry(w, h), x, y, contentShift(), true, self.keyboard_focus and self.focus == .close, self.keyboard_focus and self.focus == .open);
+    }
+
     pub fn hit(self: *const State, w: i32, h: i32, x: f64, y: f64) Target {
-        const g = self.geometry(w, h);
-        const px: f32 = @floatCast(x - g.box.x);
-        const py: f32 = @floatCast(y - g.box.y);
-        if (contains(g.close, px, py)) return .close;
-        if (py < 49 + contentShift() or py >= g.box.h - 8) return .none;
-        if (contains(g.open, px, py)) return .open;
+        const geo = self.geometry(w, h);
+        const px: f32 = @floatCast(x - geo.box.x);
+        const py: f32 = @floatCast(y - geo.box.y);
+        if (contains(geo.close, px, py)) return .close;
+        if (py < 49 + contentShift() or py >= geo.box.h - 8) return .none;
+        if (contains(geo.open, px, py)) return .open;
         return .none;
     }
 
@@ -134,63 +148,62 @@ pub const State = struct {
     }
 
     /// Dims the host window behind the card, then draws it.
-    pub fn draw(self: *const State, ctx: anytype, w: i32, h: i32, mx: f64, my: f64, background: ?[4]f32, cfg: icon_theme.Config, io: std.Io) void {
+    pub fn draw(self: *const State, ctx: anytype, w: i32, h: i32, background: ?[4]f32, cfg: icon_theme.Config, io: std.Io) void {
         const cr: *c.cairo_t = @ptrCast(ctx);
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
         shell_ui.setSource(cr, dialog.backdropColor());
         c.cairo_paint(cr);
-        self.drawWindow(ctx, w, h, mx, my, background, cfg, io);
+        self.drawWindow(ctx, w, h, background, cfg, io);
     }
 
     /// Floating compositor prompts have no app-sized backdrop to dim.
-    pub fn drawWindow(self: *const State, ctx: anytype, w: i32, h: i32, mx: f64, my: f64, background: ?[4]f32, cfg: icon_theme.Config, io: std.Io) void {
+    pub fn drawWindow(self: *const State, ctx: anytype, w: i32, h: i32, background: ?[4]f32, cfg: icon_theme.Config, io: std.Io) void {
         const cr: *c.cairo_t = @ptrCast(ctx);
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
-        const g = self.geometry(w, h);
-        var layer = shell_ui.Layer.begin(cr, g.box) orelse return;
+        const geo = self.geometry(w, h);
+        var layer = shell_ui.Layer.begin(cr, geo.box) orelse return;
         defer layer.finish();
-        const r = &layer.renderer;
+        const renderer = &layer.renderer;
         var palette = theme.shellPalette();
         palette.font_size = shell_ui.textSize();
         palette.button_font_size = shell_ui.textSize();
-        r.palette = palette;
-        dialog.paintWindowFrame(r, layer.local(), background);
-        dialog.paintWindowTitle(r, layer.local(), tr("Properties"), .trash_can, null);
-        const hover = self.hit(w, h, mx, my);
-        button.paint(r, g.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .focused = self.keyboard_focus and self.focus == .close, .pointer = if (hover == .close) .hover else .idle });
+        renderer.palette = palette;
+        dialog.paintWindowFrame(renderer, layer.local(), background);
+        dialog.paintWindowTitle(renderer, layer.local(), tr("Properties"), .trash_can, null);
+        button.paint(renderer, geo.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, self.buttons.close.state);
         // The body is the app surface: it takes the app's foreground, not the dark chrome's.
         palette.fg = theme.global.forApp().window_fg;
-        r.palette = palette;
-        r.clip = .{ .x = 12, .y = 49 + contentShift(), .w = g.box.w - 24, .h = g.box.h - 59 - contentShift() };
-        const s = -contentShift();
+        renderer.palette = palette;
+        renderer.clip = card.bodyClip(geo.box, contentShift());
+        const shift = -contentShift();
         // The same artwork the desktop and sidebar show: a pack's, else the glyph.
         const art = icons.getPack(cfg, io, "user-trash", @intFromFloat(44 * shell_ui.scaleOf(cr)));
-        card.paintIdentity(r, g.box.w, s, .{
-            .image = if (art) |im| .{ .pixels = im.pixels, .width = @intCast(im.size), .height = @intCast(im.size) } else null,
+        card.paintIdentity(renderer, geo.box.w, shift, .{
+            .image = if (art) |image| .{ .pixels = image.pixels, .width = @intCast(image.size), .height = @intCast(image.size) } else null,
             .glyph = .trash_can,
             .name = tr("Trash"),
             .kind = tr("Deleted files and folders"),
         });
-        card.paintOpen(r, g.box.w, s, tr("Open"), self.keyboard_focus and self.focus == .open, hover == .open);
+        card.paintOpen(renderer, geo.open, tr("Open"), self.buttons.open.state);
         var items_buf: [64]u8 = undefined;
         var size_buf: [128]u8 = undefined;
         var short_buf: [32]u8 = undefined;
         var items: []const u8 = tr("Calculating…");
         var size: []const u8 = items;
-        if (self.totals) |t| {
-            items = i18n.fmt(&items_buf, i18n.trn("{count} item", "{count} items", t.items), .{ .count = t.items }) catch "—";
-            const short = formatSize(t.bytes, &short_buf);
-            const bytes: u64 = @intCast(@max(0, t.bytes));
-            size = (if (t.partial)
+        if (self.totals) |totals_value| {
+            items = i18n.fmt(&items_buf, i18n.trn("{count} item", "{count} items", totals_value.items), .{ .count = totals_value.items }) catch "—";
+            const short = formatSize(totals_value.bytes, &short_buf);
+            const bytes: u64 = @intCast(@max(0, totals_value.bytes));
+            size = (if (totals_value.partial)
                 i18n.fmt(&size_buf, tr("At least {size}"), .{ .size = short })
             else
                 i18n.fmt(&size_buf, i18n.trn("{size} ({bytes} byte)", "{size} ({bytes} bytes)", bytes), .{ .size = short, .bytes = bytes })) catch "—";
         }
         const labels = [field_count][]const u8{ tr("Items"), tr("Size"), tr("Location") };
         const values = [field_count][]const u8{ items, size, self.path };
-        card.paintFields(r, g.box.w, s, &labels, &values);
+        card.paintFields(renderer, geo.box.w, shift, &labels, &values);
     }
 };
 

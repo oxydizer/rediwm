@@ -30,8 +30,8 @@ pub fn refreshTheme(toplevel: *Toplevel) void {
     else
         false;
     switch (toplevel.backend) {
-        .placeholder => |*ph| col.setRect(ph.body_rect, col.Straight.fromRgba(theme.global.window_bg).premultiply()),
-        .shell => |*sw| if (sw.control_center) |cc| cc.requestRepaint(),
+        .placeholder => |*placeholder| col.setRect(placeholder.body_rect, col.Straight.fromRgba(theme.global.window_bg).premultiply()),
+        .shell => |*shell| if (shell.control_center) |cc| cc.requestRepaint(),
         else => {},
     }
     syncChrome(toplevel, true, nowMs()) catch |err| {
@@ -51,11 +51,11 @@ pub fn refreshTheme(toplevel: *Toplevel) void {
 /// No-op when the icon didn't change (the common case: most `syncChrome`
 /// calls are unrelated commits/hover changes on an already-resolved icon).
 pub fn updateHeldIcon(toplevel: *Toplevel, new_icon: ?icon_service.Entry) void {
-    const old_id: ?u64 = if (toplevel.last_titlebar) |prev| (if (prev.icon) |e| e.id else null) else null;
-    const new_id: ?u64 = if (new_icon) |e| e.id else null;
+    const old_id: ?u64 = if (toplevel.last_titlebar) |prev| (if (prev.icon) |entry| entry.id else null) else null;
+    const new_id: ?u64 = if (new_icon) |entry| entry.id else null;
     if (old_id == new_id) return;
-    if (old_id) |id| toplevel.server.iconRelease(id);
     if (new_id) |id| toplevel.server.iconAcquire(id);
+    if (old_id) |id| toplevel.server.iconRelease(id);
 }
 
 /// Releases whatever icon handle this titlebar currently holds, if any.
@@ -63,7 +63,7 @@ pub fn updateHeldIcon(toplevel: *Toplevel, new_icon: ?icon_service.Entry) void {
 /// `updateHeldIcon` path (window destroyed, decorations turned off).
 pub fn releaseIcon(toplevel: *Toplevel) void {
     if (toplevel.last_titlebar) |prev| {
-        if (prev.icon) |e| toplevel.server.iconRelease(e.id);
+        if (prev.icon) |entry| toplevel.server.iconRelease(entry.id);
     }
 }
 
@@ -80,15 +80,15 @@ pub fn syncOutputScale(toplevel: *Toplevel) void {
     }
     var scale: f32 = 0;
     const home = @import("../workspaces.zig").outputFor(toplevel);
-    var it = toplevel.server.outputs.iterator(.forward);
-    while (it.next()) |out| {
+    var iterator = toplevel.server.outputs.iterator(.forward);
+    while (iterator.next()) |out| {
         if (home != null and out != home) continue;
         if (!out.isLogicallyEnabled()) continue;
-        const b = out.cached_box;
-        if (origin.x < @as(f64, @floatFromInt(b.x)) + @as(f64, @floatFromInt(b.width)) and
-            origin.y < @as(f64, @floatFromInt(b.y)) + @as(f64, @floatFromInt(b.height)) and
-            origin.x + width > @as(f64, @floatFromInt(b.x)) and
-            origin.y + height > @as(f64, @floatFromInt(b.y)))
+        const box = out.cached_box;
+        if (origin.x < @as(f64, @floatFromInt(box.x)) + @as(f64, @floatFromInt(box.width)) and
+            origin.y < @as(f64, @floatFromInt(box.y)) + @as(f64, @floatFromInt(box.height)) and
+            origin.x + width > @as(f64, @floatFromInt(box.x)) and
+            origin.y + height > @as(f64, @floatFromInt(box.y)))
         {
             scale = @max(scale, out.wlr_output.scale);
         }
@@ -152,18 +152,21 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     const height = animated.h;
     const window_title = toplevel.title();
     const app_id = toplevel.appId();
-    const icon_lookup = toplevel.server.iconLookup(app_id, geometry.devicePixels((chrome.Metrics{ .density = toplevel.chromeDensity() }).iconSize(), toplevel.render_scale));
+    const icon_lookup = toplevel.server.iconLookup(app_id, geometry.devicePixels(toplevel.chromeMetrics().iconSize(), toplevel.render_scale));
     const icon: ?icon_service.Entry = switch (icon_lookup) {
-        .ready => |e| e,
-        .pending, .missing => null,
+        .ready => |ready| ready,
+        .pending => null,
+        // Every server-decorated window shows an icon: it opens the window menu.
+        .missing => fallbackIcon(geometry.devicePixels(toplevel.chromeMetrics().iconSize(), toplevel.render_scale)),
     };
-    toplevel.updateHeldIcon(icon);
     const hover = toplevel.hover_anim.value(now_ms);
     const chip_alpha = toplevel.chip_alpha.value(now_ms);
-    // Only a grouped window or one with published tabs has a strip. Others skip the 4 KiB scratch, which
+    // Only a window with published tabs has a strip. Others skip the 4 KiB scratch, which
     // ReleaseSafe would fill on every client commit.
-    const tab_storage = if (toplevel.hasTabStrip()) try gpa.create([@import("../window_tabs.zig").max_tabs]@import("../chrome_tabs.zig").Tab) else null;
+    const tab_storage = if (toplevel.hasTabStrip()) try gpa.create([@import("ui").tab_strip.max_tabs]@import("../chrome_tabs.zig").Tab) else null;
     defer if (tab_storage) |storage| gpa.destroy(storage);
+    toplevel.chrome_width = width;
+    toplevel.chrome_height = height;
     var state: chrome.ChromeState = .{
         .tabs = toplevel.tabStrip(tab_storage),
         .active = toplevel.activated,
@@ -178,27 +181,26 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         .chip_alpha = chip_alpha,
         .icon = icon,
     };
-    toplevel.last_painted_hover = hover;
-    toplevel.chrome_width = width;
-    toplevel.chrome_height = height;
     const insets = toplevel.controlInsets();
     state.inset_left = insets.left;
     state.inset_right = insets.right;
     state.outline = toplevel.shapePolygon(width, height);
+    if (state.tabs.tabs.len > 0) {
+        const tabs = @import("../chrome_tabs.zig");
+        const strip_geometry = tabs.geometry(state.controlsWidth(width), state.density, state.tabs);
+        if (state.tabs.hasSpinner(strip_geometry)) state.tabs.spinner_phase = @import("ui").widgets.progress_ring.frame(now_ms);
+    }
 
     const title_memo = chrome.TitlebarMemo.capture(width, toplevel.titlePtr(), state);
     const skip_titlebar = if (toplevel.last_titlebar) |prev| prev.eql(title_memo) or toplevel.stretchesTitlebar(prev, title_memo, now_ms) else false;
     if (!skip_titlebar) {
-        const titlebar = if (toplevel.cached_titlebar != null and toplevel.last_titlebar != null and toplevel.last_titlebar.?.reusableFor(title_memo))
-            try chrome.ChromeBuffer.createUpdated(toplevel.cached_titlebar.?, state, toplevel.last_titlebar.?.title_ptr != title_memo.title_ptr)
+        const rendered = if (toplevel.cached_titlebar != null and toplevel.last_titlebar != null and toplevel.last_titlebar.?.reusableFor(title_memo))
+            chrome.ChromeBuffer.createUpdated(toplevel.cached_titlebar.?, state, toplevel.last_titlebar.?.title_ptr != title_memo.title_ptr)
         else
-            try chrome.ChromeBuffer.create(width, state);
-        toplevel.titlebar_buffer.setBuffer(&titlebar.base);
-        if (toplevel.cached_titlebar) |previous| previous.base.drop();
-        toplevel.cached_titlebar = titlebar;
-        stats.recordTitlebarPaint();
-        toplevel.last_titlebar = title_memo;
+            chrome.ChromeBuffer.create(width, state);
+        try publishTitlebar(toplevel, title_memo, rendered);
     }
+    toplevel.last_painted_hover = hover;
 
     toplevel.titlebar_buffer.setDestSize(width, toplevel.titlebarHeight());
     glass.Effect.configure(toplevel.glass_effect, radius, 1);
@@ -213,10 +215,25 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     // wlr_scene_xdg_surface_create origin is the geometry top-left.
     toplevel.content_tree.node.setPosition(chrome.frameBorder(), toplevel.titlebarHeight());
     switch (toplevel.backend) {
-        .placeholder => |*ph| ph.body_rect.setSize(geometry_box.width, geometry_box.height),
+        .placeholder => |*placeholder| placeholder.body_rect.setSize(geometry_box.width, geometry_box.height),
         else => {},
     }
     applySizeClip(toplevel);
+}
+
+fn publishTitlebar(toplevel: *Toplevel, memo: chrome.TitlebarMemo, rendered: anyerror!*chrome.ChromeBuffer) !void {
+    const titlebar = try rendered;
+    toplevel.titlebar_buffer.setBuffer(&titlebar.base);
+    if (toplevel.cached_titlebar) |previous| previous.base.drop();
+    toplevel.cached_titlebar = titlebar;
+    // The old memo owns its pin until the new buffer is ready to publish.
+    toplevel.updateHeldIcon(memo.icon);
+    toplevel.last_titlebar = memo;
+    stats.recordTitlebarPaint();
+}
+
+test "titlebar lifecycle preserves the old icon pin and memo on a failed render" {
+    try @import("chrome_sync_tests.zig").publicationFailure(publishTitlebar);
 }
 
 pub fn syncSidebarGlass(toplevel: *Toplevel, width: i32, height: i32) void {
@@ -287,9 +304,9 @@ pub fn visualChromeSize(toplevel: *Toplevel, now_ms: i64, natural_w: i32, natura
 // buffer, carries only its footprint, the window's opacity and input. Called
 // where geometry or theme may have changed, never on a hover repaint.
 pub fn syncShadow(toplevel: *Toplevel, width: i32, height: i32, radius: f32) !void {
-    const t = theme.global;
-    if (t.window_shape.len > 0) _ = chrome.polygonsReady();
-    const disabled = !chrome.shapes or toplevel.isMaximized() or t.shadow[3] <= 0 or t.shadow_size <= 0;
+    const tokens = theme.global;
+    if (tokens.window_shape.len > 0) _ = chrome.polygonsReady();
+    const disabled = !chrome.shapes or toplevel.isMaximized() or tokens.shadow[3] <= 0 or tokens.shadow_size <= 0;
     const memo = chrome.ShadowMemo.capture(width, height, radius, toplevel.render_scale, disabled, toplevel.shapeKey());
 
     if (disabled) {
@@ -304,19 +321,19 @@ pub fn syncShadow(toplevel: *Toplevel, width: i32, height: i32, radius: f32) !vo
         if (prev.eql(memo)) return;
     }
 
-    const margin: i32 = @intFromFloat(@ceil(t.shadow_size));
-    const offset_y: i32 = @intFromFloat(t.shadow_offset_y);
+    const margin: i32 = @intFromFloat(@ceil(tokens.shadow_size));
+    const offset_y: i32 = @intFromFloat(tokens.shadow_offset_y);
     toplevel.shadow_node.node.setPosition(-margin, -margin + offset_y);
     toplevel.shadow_node.setDestSize(width + 2 * margin, height + 2 * margin);
-    const r: f64 = radius;
+    const corner: f64 = radius;
     var spec: projection.ShadowSpec = .{
         .width = width,
         .height = height,
-        .radii = .{ r, r, r, r },
+        .radii = .{ corner, corner, corner, corner },
         .offset_x = 0,
         .offset_y = @floatFromInt(offset_y),
-        .softness = t.shadow_size,
-        .color = col.Straight.fromRgba(t.shadow).premultiply().rgba,
+        .softness = tokens.shadow_size,
+        .color = col.Straight.fromRgba(tokens.shadow).premultiply().rgba,
     };
     if (toplevel.shapePolygon(width, height)) |polygon| {
         spec.poly_count = @intCast(polygon.count);
@@ -363,15 +380,15 @@ pub fn applyShape(toplevel: *Toplevel) void {
         spec.poly = polygon.points;
         spec.radii = @splat(0);
     }
-    const t = theme.global;
+    const tokens = theme.global;
     const glow = toplevel.glow_anim.value(nowMs()) * toplevel.shape_opacity;
-    if (t.border_glow_enabled and glow * t.border_glow[3] >= 0.004) {
+    if (tokens.border_glow_enabled and glow * tokens.border_glow[3] >= 0.004) {
         const density = toplevel.chromeDensity();
         spec.glow_x = toplevel.glow_x;
         spec.glow_y = toplevel.glow_y;
-        spec.glow_radius = @max(0.5 * t.border_glow_length * density, 1);
-        spec.glow_depth = @max(t.border_glow_depth * density, 0);
-        spec.glow_color = col.Straight.fromRgba(t.border_glow).premultiply().scale(glow).rgba;
+        spec.glow_radius = @max(0.5 * tokens.border_glow_length * density, 1);
+        spec.glow_depth = @max(tokens.border_glow_depth * density, 0);
+        spec.glow_color = col.Straight.fromRgba(tokens.border_glow).premultiply().scale(glow).rgba;
     }
     if (!projection.setTreeClip(node, spec)) {
         log.warn("could not set the window shape ({d}x{d})", .{ toplevel.chrome_width, toplevel.chrome_height });
@@ -408,4 +425,37 @@ pub fn syncBorders(toplevel: *Toplevel, width: i32, height: i32) void {
     toplevel.frame_fills[1].setSize(edge, body_height);
     toplevel.frame_fills[2].node.setPosition(0, height - edge);
     toplevel.frame_fills[2].setSize(width, edge);
+}
+
+/// A generic application glyph for windows whose app has no icon, drawn
+/// in the title colour. A few sizes and colours are kept (outputs of
+/// different scales); the pixels outlive every titlebar raster.
+const fallback_slots = 4;
+const fallback_max_size = 128;
+var fallback_pixels: [fallback_slots][fallback_max_size * fallback_max_size]u32 = undefined;
+var fallback_keys: [fallback_slots]u64 = @splat(0);
+var fallback_next: usize = 0;
+/// Above the icon service's ids, which count up from 1.
+const fallback_id_bit: u64 = 1 << 63;
+
+fn fallbackIcon(size: i32) ?icon_service.Entry {
+    if (size <= 0 or size > fallback_max_size) return null;
+    const color = theme.global.window_fg;
+    var hasher = std.hash.Wyhash.init(0);
+    hasher.update(std.mem.asBytes(&size));
+    hasher.update(std.mem.asBytes(&color));
+    const key = hasher.final() | fallback_id_bit;
+    const pixel_count: usize = @intCast(size * size);
+    for (fallback_keys, 0..) |slot_key, slot| {
+        if (slot_key == key) return .{ .id = key, .pixels = fallback_pixels[slot][0..pixel_count], .size = size };
+    }
+    const slot = fallback_next;
+    fallback_next = (fallback_next + 1) % fallback_slots;
+    const pixels = fallback_pixels[slot][0..pixel_count];
+    @memset(pixels, 0);
+    var renderer = @import("ui").paint.Renderer.init(pixels, size, size, 1);
+    const side: f32 = @floatFromInt(size);
+    renderer.drawIcon(0, 0, side, side, .{ .id = .generic, .color = color });
+    fallback_keys[slot] = key;
+    return .{ .id = key, .pixels = pixels, .size = size };
 }

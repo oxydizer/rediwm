@@ -8,6 +8,8 @@ struct collect_output {
     struct rediwm_scene_output *out;
     struct wlr_box logical;
     pixman_region32_t covered;
+    pixman_region32_t panorama_source;
+    pixman_region32_t panes[3];
 };
 struct collector {
     struct rediwm_output_renderer *renderer;
@@ -43,10 +45,16 @@ static bool same_clip(const struct rediwm_clip *a, const struct rediwm_clip *b) 
         a->edges.y2 != b->edges.y2 || a->border != b->border) return false;
     return rediwm_clip_outline_equal(a, b);
 }
-static bool collect_item(const struct rediwm_item *item, struct rediwm_node *transport, void *data) {
-    struct collector *collector = data;
+static bool collect_item(const struct rediwm_item *item, struct rediwm_node *transport,
+        struct collector *collector) {
     struct rediwm_output_renderer *r = collector->renderer;
-    if (!item->enabled) { return true; }
+    if (!item->enabled) return true;
+    const bool pane = rediwm_pane_is_view(item->pane);
+    // A cover-flow card's window, composed into the card's texture. Cards
+    // overlap one another, so they neither hide nor are hidden.
+    const bool card = rediwm_pane_is_card(item->pane);
+    const bool desktop = item->pane == REDIWM_PANE_DESKTOP;
+    if ((pane || card) && item->kind == REDIWM_ITEM_EFFECT) return true;
     struct rediwm_snap s = rediwm_edges_snap(item->edges);
     if (s.width <= 0 || s.height <= 0) { return true; }
     struct wlr_box box = {s.x, s.y, s.width, s.height}, intersection;
@@ -59,12 +67,20 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
     for (size_t i = 0; i < collector->count; i++) {
         struct collect_output *co = &collector->outputs[i];
         struct wlr_box part;
+        if (pane && !co->out->panorama.source.width) continue;
+        if (card && (uint32_t)(item->pane - REDIWM_PANE_CARD) >= co->out->cover_flow.count) continue;
+        const struct wlr_box *viewport = card ? &co->out->cover_flow.cards[item->pane - REDIWM_PANE_CARD].capture :
+            pane ? &co->out->panorama.panes[item->pane - 1].capture : &co->logical;
+        pixman_region32_t *covered = card ? NULL : pane ? &co->panes[item->pane - 1] : &co->covered;
         if ((item->home_output && co->out->serial != item->home_output) ||
-                !wlr_box_intersection(&part, &box, &co->logical)) continue;
+                !wlr_box_intersection(&part, &box, viewport)) continue;
+        if (item->viewport.width && !wlr_box_intersection(&part, &part, &item->viewport)) continue;
         overlaps |= 1ull << i;
         pixman_region32_t shown;
         pixman_region32_init_rect(&shown, part.x, part.y, part.width, part.height);
-        pixman_region32_subtract(&shown, &shown, &co->covered);
+        if (desktop && co->out->panorama.source.width)
+            pixman_region32_subtract(&shown, &shown, &co->panorama_source);
+        if (covered) pixman_region32_subtract(&shown, &shown, covered);
         rediwm_projection_note_output(r->projection, transport, co->out, &shown);
         if (i == 0) {
             here = true;
@@ -83,7 +99,8 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
     struct rediwm_glass_info glass = {0};
     bool skip = false;
     if (item->kind == REDIWM_ITEM_RECT) {
-        skip = item->content.color[3] == 0;
+        skip = item->content.color[3] == 0 && item->pane != REDIWM_PANE_BACKGROUND &&
+            item->pane != REDIWM_PANE_CARDS;
     } else if (item->kind == REDIWM_ITEM_EFFECT) {
         // Glass is drawn here (stage 5c); without the blur program there is none,
         // and the surface's own tint shows, as glass.c's fallback did.
@@ -137,6 +154,8 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
         }
     }
     if (full) pixman_region32_union_rect(&e->opaque, &e->opaque, s.x, s.y, s.width, s.height);
+    if (item->viewport.width) pixman_region32_intersect_rect(&e->opaque, &e->opaque,
+        item->viewport.x, item->viewport.y, item->viewport.width, item->viewport.height);
     if (item->clip) {
         // The corners are transparent and the ring is drawn by the shape: only
         // the interior may hide what is below or skip blending.
@@ -148,9 +167,18 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
         }
         pixman_region32_intersect(&e->opaque, &e->opaque, &collector->cover);
     }
-    for (size_t i = 0; i < collector->count; i++) if (overlaps & (1ull << i)) {
-        pixman_region32_t *covered = &collector->outputs[i].covered;
-        pixman_region32_union(covered, covered, &e->opaque);
+    for (size_t i = 0; i < collector->count; i++) if (!card && (overlaps & (1ull << i))) {
+        struct collect_output *co = &collector->outputs[i];
+        pixman_region32_t *covered = pane ? &co->panes[item->pane - 1] : &co->covered;
+        if (desktop && co->out->panorama.source.width) {
+            pixman_region32_t ordinary;
+            pixman_region32_init(&ordinary);
+            pixman_region32_subtract(&ordinary, &e->opaque, &co->panorama_source);
+            pixman_region32_union(covered, covered, &ordinary);
+            pixman_region32_fini(&ordinary);
+        } else {
+            pixman_region32_union(covered, covered, &e->opaque);
+        }
     }
     if (!draw) {
         // Only what it hides, for the feedback of what is below.
@@ -160,6 +188,21 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
     }
     return true;
 }
+
+static bool collect_frame_item(const struct rediwm_item *item, struct rediwm_node *transport, void *data) {
+    struct collector *collector = data;
+    struct rediwm_scene_output *out = collector->outputs[0].out;
+    if (item->pane == REDIWM_PANE_DESKTOP && out->panorama.source.width) {
+        // Project the desktop icons and their overlays into the center pane.
+        // Their ordinary draws cover other outputs and the area under the dock.
+        struct rediwm_item center = *item;
+        center.pane = REDIWM_PANE_CENTER;
+        center.home_output = out->serial;
+        if (!collect_item(&center, transport, collector)) return false;
+    }
+    return collect_item(item, transport, collector);
+}
+
 bool scene_output_collect_frame(struct rediwm_output_renderer *r, struct rediwm_scene_output *out,
         const struct output_view *v, pixman_region32_t *covered) {
     struct collector collector = {.renderer = r, .view = v, .count = 1,
@@ -172,17 +215,32 @@ bool scene_output_collect_frame(struct rediwm_output_renderer *r, struct rediwm_
         co->logical = (struct wlr_box){.x = peer->x, .y = peer->y};
         wlr_output_effective_resolution(peer->output, &co->logical.width, &co->logical.height);
     }
-    for (size_t i = 0; i < collector.count; i++) pixman_region32_init(&collector.outputs[i].covered);
+    for (size_t i = 0; i < collector.count; i++) {
+        struct collect_output *co = &collector.outputs[i];
+        pixman_region32_init(&co->covered);
+        if (co->out->panorama.source.width) {
+            const struct wlr_box *source = &co->out->panorama.source;
+            pixman_region32_init_rect(&co->panorama_source, source->x, source->y, source->width, source->height);
+            for (int j = 0; j < 3; j++) pixman_region32_init(&co->panes[j]);
+        }
+    }
     pixman_region32_init(&collector.reads);
     rediwm_projection_feedback_begin(r->projection);
-    bool ok = rediwm_projection_for_each_item(r->projection, true, collect_item, &collector);
+    bool ok = rediwm_projection_for_each_item(r->projection, true, collect_frame_item, &collector);
     if (ok) {
         rediwm_projection_feedback_end(r->projection);
         pixman_region32_copy(covered, &collector.outputs[0].covered);
     }
     if (collector.has_cover) pixman_region32_fini(&collector.cover);
     pixman_region32_fini(&collector.reads);
-    for (size_t i = 0; i < collector.count; i++) pixman_region32_fini(&collector.outputs[i].covered);
+    for (size_t i = 0; i < collector.count; i++) {
+        struct collect_output *co = &collector.outputs[i];
+        pixman_region32_fini(&co->covered);
+        if (co->out->panorama.source.width) {
+            pixman_region32_fini(&co->panorama_source);
+            for (int j = 0; j < 3; j++) pixman_region32_fini(&co->panes[j]);
+        }
+    }
     return ok;
 }
 void scene_output_clear_entries(struct rediwm_output_renderer *r) {

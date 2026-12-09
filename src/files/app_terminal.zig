@@ -1,11 +1,15 @@
 //! Files terminal controller. All terminal state stays in this client process.
 const std = @import("std");
+const io_thread_guard = @import("io_thread_guard.zig");
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const App = @import("app.zig").App;
 const model = @import("terminal/model.zig");
+const selection_input = @import("terminal/selection.zig");
+const history_bar = @import("terminal/history_bar.zig");
+const links = @import("terminal/links.zig");
 const tc = model.c;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const platform = @import("platform");
 const ui = @import("ui");
 const Rect = @import("header.zig").Rect;
@@ -39,28 +43,7 @@ pub fn terminalDropAt(self: *App, x: f64, y: f64) bool {
     return tc.ft_running(session) and self.terminalBody().contains(x, y);
 }
 
-/// Quote each absolute path as one shell word, with a trailing argument gap.
-/// Control bytes cannot survive the terminal's paste filtering unchanged.
-pub fn quotePaths(allocator: std.mem.Allocator, paths: []const []const u8) ![]u8 {
-    var bytes: std.ArrayList(u8) = .empty;
-    defer bytes.deinit(allocator);
-    for (paths) |path| {
-        if (!std.fs.path.isAbsolute(path)) return error.InvalidPath;
-        var size: usize = 3;
-        for (path) |ch| {
-            if (ch < 32 or ch == 127) return error.ControlCharacter;
-            size += if (ch == '\'') @as(usize, 4) else 1;
-            if (size > @import("transfer.zig").limit) return error.TooLong;
-        }
-        if (bytes.items.len > @import("transfer.zig").limit - size) return error.TooLong;
-        try bytes.append(allocator, '\'');
-        for (path) |ch| {
-            if (ch == '\'') try bytes.appendSlice(allocator, "'\\''") else try bytes.append(allocator, ch);
-        }
-        try bytes.appendSlice(allocator, "' ");
-    }
-    return bytes.toOwnedSlice(allocator);
-}
+pub const quotePaths = @import("terminal/paths.zig").quotePaths;
 
 pub fn terminalDropPaths(self: *App, paths: []const []const u8) void {
     if (self.dialog != null or self.menu != null or !self.terminal.visible or self.terminal.close_at != null) return;
@@ -97,7 +80,7 @@ pub fn terminalHit(self: *App, x: f64, y: f64) ?usize {
     return null;
 }
 pub fn terminalRestartable(self: *App) bool {
-    return if (self.terminal.session) |s| !tc.ft_running(s) and (tc.ft_exited(s) or tc.ft_error(s) != null) else self.terminal.error_message != null;
+    return if (self.terminal.session) |session| !tc.ft_running(session) and (tc.ft_exited(session) or tc.ft_error(session) != null) else self.terminal.error_message != null;
 }
 pub fn terminalDivider(self: *App) ?splitter.Geometry {
     const rect = self.terminalRect();
@@ -109,6 +92,8 @@ pub fn overTerminalDivider(self: *App, x: f64, y: f64) bool {
     return if (self.terminalDivider()) |divider| divider.contains(x, y) else false;
 }
 
+/// The terminal follows the folder shown. The service resolves it; the
+/// reply applies only if the view has not moved on meanwhile.
 fn rememberDirectory(self: *App) void {
     if (self.terminal.navigation == self.navigation_count) return;
     self.terminal.navigation = self.navigation_count;
@@ -117,30 +102,13 @@ fn rememberDirectory(self: *App) void {
         const current = self.history.current;
         if (std.mem.eql(u8, current, trash) or (std.mem.startsWith(u8, current, trash) and current.len > trash.len and current[trash.len] == '/')) return;
     }
-    const path_z = self.allocator.dupeSentinel(u8, self.history.current, 0) catch return;
-    defer self.allocator.free(path_z);
-    var path_buf: [4096]u8 = undefined;
-    const real = c.realpath(path_z, &path_buf) orelse return;
-    var stat: c.struct_stat = undefined;
-    if (c.stat(real, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFDIR) return;
-    const resolved = std.mem.span(real);
-    if (self.terminal.directory) |old| if (std.mem.eql(u8, old, resolved)) return;
-    const owned = self.allocator.dupeSentinel(u8, resolved, 0) catch return;
-    if (self.terminal.directory) |old| self.allocator.free(old);
-    self.terminal.directory = owned;
-    if (self.terminal.session) |session| _ = tc.ft_follow(session, owned);
+    _ = @import("app_requests.zig").send(self, .{ .canonical = .{ .paths = &.{self.history.current} } }, .{ .terminal_directory = .{ .navigation = self.navigation_count } });
 }
 
 /// Client processes necessarily have WAYLAND_DISPLAY. Only a native login
 /// (or an explicit override) places a scope; isolated/nested tests never do.
 pub fn terminalScopes(self: *App) bool {
-    const policy = @import("../session/launch_policy.zig");
-    const flag = self.environ.getPosix("REDIWM_APP_SCOPES");
-    if (policy.isTruthy(flag)) return true;
-    if (policy.isFalsy(flag)) return false;
-    var view = policy.viewFromEnviron(self.environ);
-    view.host_display = null;
-    return policy.isTruthy(view.login_session) and !policy.isNested(view);
+    return links.scopes(self.environ);
 }
 pub fn terminalHelper(self: *App, name: []const u8, buffer: []u8) ![:0]u8 {
     _ = self;
@@ -157,6 +125,7 @@ pub fn terminalStart(self: *App) void {
     self.edit_revision += 1;
     self.terminal.error_message = null;
     self.terminal.selection = null;
+    self.terminal.selection_drag.cancel();
     const session = tc.ft_new(12, 80) orelse {
         self.terminal.error_message = tr("Could not allocate terminal");
         self.invalidate();
@@ -177,6 +146,8 @@ pub fn terminalStart(self: *App) void {
         return;
     };
     const plugin = self.terminalHelper("../lib/rediwm/files-bash.so", &plugin_buf) catch "";
+    const metrics = @import("terminal/paint.zig").Metrics.measure(@floatFromInt(self.scale));
+    metrics.reportCellPixels(session, @floatFromInt(self.scale));
     _ = tc.ft_start(session, helper, plugin, directory, self.terminalScopes());
     self.invalidate();
 }
@@ -203,7 +174,10 @@ pub fn terminalStep(self: *App, now: i64) void {
     if (self.chooser != null) return;
     rememberDirectory(self);
     const target = if (self.terminal.visible) @min(self.terminal.requested_height, self.terminalMaximum()) else 0;
-    if (target == 0 and self.focus == .terminal) self.focus = .file_view;
+    if (target == 0) {
+        if (self.focus == .terminal) self.focus = .file_view;
+    }
+    if (target == 0 or self.dialog != null or self.menu != null) self.terminal.selection_drag.cancel();
     if (self.terminal.glide.to != @as(f32, @floatFromInt(target))) self.terminal.glide.retargetTo(now, @floatFromInt(target), ui.anim.curveFor(.panel_slide));
     const pixels: i32 = if (self.terminal.glide.settled(now)) target else @intFromFloat(@round(self.terminal.glide.value(now)));
     if (pixels != self.terminal.pixels) {
@@ -225,8 +199,16 @@ pub fn terminalStep(self: *App, now: i64) void {
         const cols: i32 = @intFromFloat(@floor(body.w / self.terminal.cell_w));
         if (self.terminal.visible and rows > 0 and cols >= 2) {
             const old_cols = tc.ft_cols(session);
+            metrics.reportCellPixels(session, @floatFromInt(self.scale));
             tc.ft_resize(session, @min(512, rows), @min(512, cols));
-            if (old_cols != tc.ft_cols(session)) self.terminal.selection = null;
+            if (old_cols != tc.ft_cols(session)) {
+                self.terminal.selection = null;
+                self.terminal.selection_drag.cancel();
+            }
+        }
+        if (self.terminal.selection_drag.step(session, selectionGrid(self, session), self.mouse_x, self.mouse_y, now)) |selection| {
+            self.terminal.selection = selection;
+            self.terminalDamage();
         }
         const focused = self.terminal.visible and self.focus == .terminal and self.dialog == null and self.menu == null and self.terminal.window_focused;
         if (focused != self.terminal.focused) {
@@ -240,7 +222,7 @@ pub fn terminalStep(self: *App, now: i64) void {
             self.terminalDamage();
         }
         const bar = self.terminalScrollbar();
-        const hovered = if (bar) |b| self.dialog == null and b.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
+        const hovered = if (bar) |thumb_bar| self.dialog == null and thumb_bar.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
         if (self.terminal.bar.step(now, self.terminal.observed_offset != tc.ft_offset(session), hovered, self.terminal.scroll_drag.active, self.terminal.visible and bar != null)) self.terminalDamage();
         self.terminal.observed_offset = tc.ft_offset(session);
         if (tc.ft_changed(session)) terminalChanged(self, session);
@@ -270,7 +252,7 @@ fn terminalChanged(self: *App, session: *tc.FT) void {
     if (label != self.terminal.painted_label) self.addDamage(.{ .x = rect.x, .y = rect.y, .w = rect.w, .h = header_height });
     const body = self.terminalBody();
     if (history != self.terminal.observed_history) self.addDamage(.{ .x = body.x + body.w, .y = body.y - 1, .w = rect.x + rect.w - body.x - body.w, .h = body.h + 2 });
-    const ch = self.terminal.cell_h;
+    const cell_h = self.terminal.cell_h;
     var row: usize = 0;
     while (row < count) {
         if (rows[row] == 0) {
@@ -279,8 +261,8 @@ fn terminalChanged(self: *App, session: *tc.FT) void {
         }
         const first = row;
         while (row < count and rows[row] != 0) row += 1;
-        const top = body.y + @as(f64, @floatFromInt(first)) * ch;
-        self.addDamage(.{ .x = body.x - 1, .y = top - 1, .w = body.w + 2, .h = @as(f64, @floatFromInt(row - first)) * ch + 2 });
+        const top = body.y + @as(f64, @floatFromInt(first)) * cell_h;
+        self.addDamage(.{ .x = body.x - 1, .y = top - 1, .w = body.w + 2, .h = @as(f64, @floatFromInt(row - first)) * cell_h + 2 });
     }
 }
 pub fn terminalDamage(self: *App) void {
@@ -295,8 +277,7 @@ pub fn terminalDamage(self: *App) void {
 pub fn terminalScrollbar(self: *App) ?scrollbar.Geometry {
     const session = self.terminal.session orelse return null;
     const body = self.terminalBody();
-    if (body.h <= 0) return null;
-    return scrollbar.Geometry.compute(.vertical, .{ .x = @floatCast(body.x + body.w + 4), .y = @floatCast(body.y), .w = @floatFromInt(self.scrollbarGutter()), .h = @floatCast(body.h) }, @floatFromInt(tc.ft_rows(session)), @floatFromInt(tc.ft_rows(session) + tc.ft_history(session)), @floatFromInt(tc.ft_history(session) - tc.ft_offset(session)));
+    return history_bar.geometry(session, .{ .x = @floatCast(body.x + body.w + 4), .y = @floatCast(body.y), .w = @floatFromInt(self.scrollbarGutter()), .h = @floatCast(body.h) });
 }
 pub fn terminalKey(self: *App, sym: u32, utf8: []const u8) void {
     // Modifier presses carry no terminal input. In particular, Ctrl+Shift
@@ -352,10 +333,20 @@ pub fn terminalCopy(self: *App) void {
     self.clipboard_revision += 1;
 }
 
+fn selectionGrid(self: *App, session: *tc.FT) selection_input.Grid {
+    const body = self.terminalBody();
+    return .{
+        .x = body.x,
+        .y = body.y,
+        .cell_w = self.terminal.cell_w,
+        .cell_h = self.terminal.cell_h,
+        .height = @min(body.h, @as(f64, @floatFromInt(tc.ft_rows(session))) * self.terminal.cell_h),
+    };
+}
+
 fn pointAt(self: *App, x: f64, y: f64) model.Point {
     const session = self.terminal.session.?;
-    const body = self.terminalBody();
-    return .{ .line = tc.ft_line(session) - tc.ft_offset(session) + @as(i32, @intFromFloat(std.math.clamp(@floor((y - body.y) / self.terminal.cell_h), 0, @as(f64, @floatFromInt(tc.ft_rows(session) - 1))))), .col = @intFromFloat(std.math.clamp(@floor((x - body.x) / self.terminal.cell_w), 0, @as(f64, @floatFromInt(tc.ft_cols(session))))) };
+    return selectionGrid(self, session).point(session, x, y);
 }
 pub fn terminalMotion(self: *App, x: f64, y: f64) bool {
     if (self.dialog != null or self.menu != null) return false;
@@ -370,20 +361,19 @@ pub fn terminalMotion(self: *App, x: f64, y: f64) bool {
     const session = self.terminal.session orelse return false;
     if (self.terminal.scroll_drag.active) {
         if (self.terminalScrollbar()) |bar| {
-            const offset: i32 = @intFromFloat(@round(self.terminal.scroll_drag.offsetAt(bar, @floatCast(x), @floatCast(y))));
-            tc.ft_scroll(session, tc.ft_history(session) - offset - tc.ft_offset(session));
+            history_bar.setOffset(session, self.terminal.scroll_drag.offsetAt(bar, @floatCast(x), @floatCast(y)));
         }
         self.terminalDamage();
         return true;
     }
-    if (self.terminal.selecting) {
-        if (self.terminal.selection) |*selection| selection.end = pointAt(self, x, y);
+    if (self.terminal.selection_drag.active) {
+        self.terminal.selection = self.terminal.selection_drag.move(session, selectionGrid(self, session), x, y, nowMs());
         self.terminalDamage();
         return true;
     }
     if (self.terminal.mouse_buttons != 0 or (self.terminalHeight() > 0 and self.terminalBody().contains(x, y) and !self.shift and tc.ft_mouse_mode(session) != 0)) {
-        const p = pointAt(self, x, y);
-        tc.ft_mouse(session, @intCast(p.line - tc.ft_line(session) + tc.ft_offset(session)), p.col, 0, false, self.terminalModifiers());
+        const point = pointAt(self, x, y);
+        tc.ft_mouse(session, @intCast(point.line - tc.ft_line(session) + tc.ft_offset(session)), point.col, 0, false, self.terminalModifiers());
         if (self.terminal.mouse_buttons != 0) return true;
     }
     return false;
@@ -401,16 +391,19 @@ pub fn terminalButton(self: *App, button: u32, pressed: bool) bool {
     const mouse_bit: u8 = if (mouse_button > 0) @as(u8, 1) << @intCast(mouse_button - 1) else 0;
     if (!pressed and self.terminal.mouse_buttons & mouse_bit != 0) {
         if (self.terminal.session) |session| {
-            const p = pointAt(self, x, y);
-            tc.ft_mouse(session, @intCast(p.line - tc.ft_line(session) + tc.ft_offset(session)), p.col, mouse_button, false, self.terminalModifiers());
+            const point = pointAt(self, x, y);
+            tc.ft_mouse(session, @intCast(point.line - tc.ft_line(session) + tc.ft_offset(session)), point.col, mouse_button, false, self.terminalModifiers());
         }
         self.terminal.mouse_buttons &= ~mouse_bit;
         return true;
     }
-    if (!pressed and (self.terminal.resize != null or self.terminal.selecting or self.terminal.scroll_drag.active)) {
+    if (!pressed and button == 0x110 and (self.terminal.resize != null or self.terminal.selection_drag.active or self.terminal.scroll_drag.active)) {
         if (self.terminal.resize != null) self.savePreferences();
         self.terminal.resize = null;
-        self.terminal.selecting = false;
+        if (self.terminal.selection_drag.active) {
+            self.terminal.selection_drag.finish();
+            self.terminal.primary_copy_requested = true;
+        }
         self.terminal.scroll_drag.end();
         self.terminalDamage();
         return true;
@@ -437,7 +430,7 @@ pub fn terminalButton(self: *App, button: u32, pressed: bool) bool {
         self.terminalDamage();
     }
     const session = self.terminal.session orelse return true;
-    if (!self.terminalBody().contains(x, y) and !self.terminal.selecting) {
+    if (!self.terminalBody().contains(x, y) and !self.terminal.selection_drag.active) {
         if (self.terminalScrollbar()) |bar| {
             if (pressed and button == 0x110) if (scrollbar.press(bar, @floatCast(x), @floatCast(y), @floatFromInt(tc.ft_history(session) - tc.ft_offset(session)))) |action| switch (action) {
                 .grab => self.terminal.scroll_drag.begin(bar, @floatCast(x), @floatCast(y), @floatFromInt(tc.ft_history(session) - tc.ft_offset(session))),
@@ -446,21 +439,38 @@ pub fn terminalButton(self: *App, button: u32, pressed: bool) bool {
         }
         return true;
     }
-    const p = pointAt(self, x, y);
+    const point = pointAt(self, x, y);
+    if (button == 0x110 and pressed) {
+        var buffer: [links.buffer_size]u8 = undefined;
+        if (terminalLink(self, x, y, &buffer)) |uri| {
+            links.launch(self.allocator, self.io, self.terminal.directory orelse self.home_dir, self.terminalScopes(), &self.children, uri) catch
+                self.setStatusNotice(tr("Could not open link"), true);
+            return true;
+        }
+    }
     if (!self.shift and tc.ft_mouse_mode(session) != 0) {
-        tc.ft_mouse(session, @intCast(p.line - tc.ft_line(session) + tc.ft_offset(session)), p.col, mouse_button, pressed, self.terminalModifiers());
+        tc.ft_mouse(session, @intCast(point.line - tc.ft_line(session) + tc.ft_offset(session)), point.col, mouse_button, pressed, self.terminalModifiers());
         if (pressed) self.terminal.mouse_buttons |= mouse_bit;
-    } else if (button == 0x110 and pressed) {
-        self.terminal.selection = .{ .anchor = p, .end = p };
-        self.terminal.selecting = true;
+    } else if (pressed) {
+        if (button == 0x110) {
+            self.terminal.selection = self.terminal.selection_drag.begin(session, self.terminal.selection, point, x, y, self.shift, nowMs());
+        } else if (button == 0x112) self.terminal.primary_paste_requested = true;
     }
     return true;
 }
+pub fn terminalLink(self: *App, x: f64, y: f64, buffer: *[links.buffer_size]u8) ?[]const u8 {
+    if (!self.ctrl or !self.terminalBody().contains(x, y)) return null;
+    const session = self.terminal.session orelse return null;
+    if (!self.shift and tc.ft_mouse_mode(session) != 0) return null;
+    return links.at(session, pointAt(self, x, y), buffer);
+}
+
 pub fn terminalCancelPointer(self: *App) void {
+    self.terminal.selection_drag.cancel();
     if (self.terminal.mouse_buttons != 0) if (self.terminal.session) |session| {
-        const p = pointAt(self, self.mouse_x, self.mouse_y);
+        const point = pointAt(self, self.mouse_x, self.mouse_y);
         for (0..3) |index| {
-            if (self.terminal.mouse_buttons & (@as(u8, 1) << @intCast(index)) != 0) tc.ft_mouse(session, @intCast(p.line - tc.ft_line(session) + tc.ft_offset(session)), p.col, @intCast(index + 1), false, self.terminalModifiers());
+            if (self.terminal.mouse_buttons & (@as(u8, 1) << @intCast(index)) != 0) tc.ft_mouse(session, @intCast(point.line - tc.ft_line(session) + tc.ft_offset(session)), point.col, @intCast(index + 1), false, self.terminalModifiers());
         }
     };
     self.terminal.mouse_buttons = 0;
@@ -470,8 +480,8 @@ pub fn terminalWheel(self: *App, delta: f64) bool {
     if (self.terminal.session) |session| {
         const lines: i32 = @intFromFloat(@max(1, @ceil(@abs(delta) / 33)));
         if (!self.shift and tc.ft_mouse_mode(session) != 0) {
-            const p = pointAt(self, self.mouse_x, self.mouse_y);
-            for (0..@intCast(@min(lines, 16))) |_| tc.ft_mouse(session, @intCast(p.line - tc.ft_line(session) + tc.ft_offset(session)), p.col, if (delta < 0) 4 else 5, true, self.terminalModifiers());
+            const point = pointAt(self, self.mouse_x, self.mouse_y);
+            for (0..@intCast(@min(lines, 16))) |_| tc.ft_mouse(session, @intCast(point.line - tc.ft_line(session) + tc.ft_offset(session)), point.col, if (delta < 0) 4 else 5, true, self.terminalModifiers());
         } else tc.ft_scroll(session, if (delta < 0) lines else -lines);
         self.terminalDamage();
     }

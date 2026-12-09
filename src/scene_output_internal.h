@@ -91,6 +91,7 @@ struct entry {
     struct wlr_box box; // snap of item edges in layout space
     pixman_region32_t visible, opaque;
     bool sampled;
+    const struct rediwm_backdrop *wallpaper_blur; // main wallpaper on the Panorama output
     // Effects only: what glass registered, the box the blur reads (layout, the
     // target's grown by three sigma), the surface drawn over it, and whether
     // this frame takes a new blur.
@@ -110,6 +111,17 @@ struct rediwm_output_renderer {
     struct wl_list outputs;  // output_state
     struct rediwm_projection *projection; // of the frame being built
     bool has_backdrops;
+    // Only one output can show Panorama. Wallpaper nodes are replaced on reload,
+    // so a leaf ID and its mapping identify the pixels across pane animations.
+    struct {
+        struct rediwm_backdrop *image;
+        uint64_t leaf;
+        struct wlr_box dst, region;
+        struct wlr_fbox crop;
+        float scale;
+        enum wl_output_transform transform;
+        bool linear;
+    } panorama_wallpaper;
 };
 // Stage 3 parity deliberately retains the legacy layout snap, then snaps
 // output-scaled edges. Removing that first snap is a geometry change, not a
@@ -155,5 +167,17 @@ bool scene_output_decide_effects(struct rediwm_output_renderer *r, struct output
 bool scene_output_configure_swapchain(struct rediwm_scene_output *out, const struct wlr_output_state *state);
 bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e, struct rediwm_scene_output *out,
     struct wlr_render_pass *pass, const struct output_view *v, pixman_region32_t *damage, bool backdrop);
+
+bool scene_output_render_frame(struct rediwm_output_renderer *, struct rediwm_scene_output *,
+    struct wlr_render_pass *, const struct output_view *, pixman_region32_t *damage);
+bool scene_output_prepare_panorama_wallpaper(struct rediwm_output_renderer *, struct rediwm_scene_output *,
+    struct wlr_render_pass *, const struct output_view *, const struct rediwm_node *, bool linear);
+struct wlr_box scene_output_panorama_bounds(struct wlr_box source, const struct output_view *);
+// A layout point in the output's device pixels, transform included (scene_output_panorama.c).
+void scene_output_point(const struct output_view *v, double x, double y, float point[2]);
+// The cover flow's cards, deepest first, at the place of the shade behind them
+// in the paint order (scene_output_cover_flow.c).
+bool scene_output_render_cards(struct rediwm_output_renderer *, struct rediwm_scene_output *,
+    struct wlr_render_pass *, const struct output_view *, pixman_region32_t *damage);
 
 #endif

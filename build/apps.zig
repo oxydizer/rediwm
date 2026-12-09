@@ -23,7 +23,7 @@ pub const Apps = struct {
 /// Files (with its terminal and transfers helpers), Images, System Monitor,
 /// Calculator, RediTerm, the text editor, the PDF viewer and the share picker, with
 /// their desktop entries and build steps.
-pub fn add(ctx: Context) Apps {
+pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
@@ -70,6 +70,7 @@ pub fn add(ctx: Context) Apps {
     // builds everything, this only adds a narrower entry point.
     const files_step = b.step("files", "Build the standalone Files and image viewer clients");
     files_step.dependOn(&install_files.step);
+    files_step.dependOn(video_install_step);
     if (ctx.transfers) {
         // Use the system C++ ABI, matching the distro's libtorrent-rasterbar.
         const torrents = b.addSystemCommand(&.{ "sh", "-c", "exec c++ -std=c++17 -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-missing-field-initializers $(pkg-config --cflags libtorrent-rasterbar gio-unix-2.0 json-glib-1.0) \"$@\" $(pkg-config --libs libtorrent-rasterbar gio-unix-2.0 json-glib-1.0)", "build-transfers" });
@@ -82,9 +83,8 @@ pub fn add(ctx: Context) Apps {
             torrents.addArg("-U_FORTIFY_SOURCE");
             torrents.addArg("-D_FORTIFY_SOURCE=3");
         }
-        inline for (.{ "helper.cpp", "helper_transfers.cpp", "helper_peers.cpp", "helper_tray.cpp" }) |part| torrents.addFileArg(b.path("src/files/torrent/" ++ part));
+        inline for (.{ "helper.cpp", "helper_transfers.cpp", "helper_peers.cpp", "helper_session.cpp" }) |part| torrents.addFileArg(b.path("src/files/torrent/" ++ part));
         torrents.addFileInput(b.path("src/files/torrent/helper.hpp"));
-        torrents.addFileInput(b.path("src/platform/self_exe.h"));
         torrents.addFileInput(b.path("src/platform/peer.h"));
         torrents.addArg("-o");
         const torrent_binary = torrents.addOutputFileArg("rediwm-transfers");
@@ -101,6 +101,11 @@ pub fn add(ctx: Context) Apps {
         const torrent_engine_test = b.addSystemCommand(&.{ "python3", "tests/files_torrents.py" });
         torrent_engine_test.step.dependOn(b.getInstallStep());
         test_torrents.dependOn(&torrent_engine_test.step);
+        // A torrent opened as a folder in a headless session.
+        const torrent_browse_test = b.addSystemCommand(&.{ "python3", "tests/files_torrent_browse.py" });
+        torrent_browse_test.step.dependOn(b.getInstallStep());
+        torrent_browse_test.step.dependOn(&torrent_engine_test.step);
+        test_torrents.dependOn(&torrent_browse_test.step);
     }
     files_step.dependOn(&install_files_desktop_entry.step);
     files_step.dependOn(&terminal_license.step);
@@ -193,6 +198,17 @@ pub fn add(ctx: Context) Apps {
     inline for (.{ &install_rediterm.step, &rediterm_entry.step, &rediterm_icon.step, &install_terminal.step, &terminal_license.step }) |step| {
         b.getInstallStep().dependOn(step);
         rediterm_step.dependOn(step);
+    }
+    // Shell integration for Bash and zsh, found through $ORIGIN/../share/rediwm.
+    // zsh reads it through ZDOTDIR, so its entry file is named .zshenv there.
+    inline for (.{
+        .{ "bash/rediterm.bash", "bash/rediterm.bash" },
+        .{ "zsh/zshenv", "zsh/.zshenv" },
+        .{ "zsh/rediterm.zsh", "zsh/rediterm.zsh" },
+    }) |file| {
+        const install = b.addInstallFileWithDir(b.path("data/shell-integration/" ++ file[0]), .prefix, "share/rediwm/shell-integration/" ++ file[1]);
+        b.getInstallStep().dependOn(&install.step);
+        rediterm_step.dependOn(&install.step);
     }
 
     const editor = b.addExecutable(.{

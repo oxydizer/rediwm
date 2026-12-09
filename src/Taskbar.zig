@@ -15,7 +15,7 @@ const wlr = @import("wlroots");
 const sn = @import("node.zig");
 const col = @import("color.zig");
 
-const c_time = @import("taskbar/c_time.zig").c;
+const c_time = @import("c");
 
 const gpa = @import("main.zig").gpa;
 const anim = @import("ui").anim;
@@ -74,6 +74,7 @@ pub const rightPad = taskbar_metrics.rightPad;
 pub const startButtonBox = taskbar_metrics.startButtonBox;
 pub const startIconSize = taskbar_metrics.startIconSize;
 pub const firstChipX = taskbar_metrics.firstChipX;
+pub const chipRasterPad = taskbar_metrics.chipRasterPad;
 
 /// Logical px between the bar and the output edge it sits on, kept small
 /// enough that a bad theme can't push the bar off the screen.
@@ -141,9 +142,12 @@ battery_dirty: bool = true,
 battery_shimmer: battery_highlight.Highlight = .{},
 node_data: scene_data.SceneData = undefined,
 timer: *wl.EventSource,
+position: @import("config").types.TaskbarPosition = .bottom,
+icons_only: bool = false,
+window_scroll: usize = 0,
+window_scroll_delta: f32 = 0,
 box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = default_bar_height },
-// The strip it claims from the output edge, as last laid out: `box.height`
-// plus the gap. Beside a short bar the strip stays whole.
+// The strip it claims from the output edge, including the gap. Beside a short bar the strip stays whole.
 reserved: i32 = default_bar_height,
 // The original look: edge to edge, on the output's edge, square.
 flush: bool = true,
@@ -159,6 +163,8 @@ clock_dirty: bool = true,
 tray_dirty: [tray_count]bool = @splat(true),
 capture_dirty: bool = true,
 capture_sessions: usize = 0,
+recording_seconds: ?u64 = null,
+recording_saving: bool = false,
 
 start: start_button.State = .{},
 start_logo: ?icon_service.Entry = null,
@@ -166,12 +172,15 @@ chips: std.ArrayList(ChipState) = .empty,
 // Stable window IDs in taskbar presentation order. This is deliberately
 // independent of `world.toplevels`, which remains the focus/raise stack.
 chip_order: std.ArrayList(u64) = .empty,
-tray: [tray_count]TrayState = .{ .{ .kind = .volume }, .{ .kind = .wifi }, .{ .kind = .power }, .{ .kind = .wired }, .{ .kind = .input_source }, .{ .kind = .desktop_mode } },
+tray: [tray_count]TrayState = .{ .{ .kind = .volume }, .{ .kind = .wifi }, .{ .kind = .power }, .{ .kind = .wired }, .{ .kind = .input_source }, .{ .kind = .desktop_mode }, .{ .kind = .transfers } },
 // Touchpad scrolling over the input source item, gathered into steps.
 source_scroll: f32 = 0,
 capture_hover: Anim = .{},
 capture_press: Anim = .{ .to = 1 },
 hover_target: Target = .none,
+// Where the pointer is over the bar (bar-local logical px), null when it is
+// elsewhere: the chips' proximity glow follows it (`syncProximity`).
+pointer: ?[2]f32 = null,
 
 // Auto-hide. `pointer_near` is where the pointer wants the bar (at the edge,
 // or on it once shown); `shown` is what the reveal heads for, which follows
@@ -223,6 +232,7 @@ clock_width: MeasuredWidth = .{},
 clock_digit: MeasuredWidth = .{},
 clock_style: u8 = 0,
 capture_width: MeasuredWidth = .{},
+recording_width: MeasuredWidth = .{},
 
 const taskbar_types = @import("taskbar/types.zig");
 pub const MeasuredWidth = taskbar_types.MeasuredWidth;
@@ -236,31 +246,30 @@ pub const TileStyle = taskbar_types.TileStyle;
 pub const BarBuffer = taskbar_types.BarBuffer;
 pub const TitleBackground = taskbar_types.TitleBackground;
 pub const ChipPaint = taskbar_types.ChipPaint;
-pub const ChipFlat = taskbar_types.ChipFlat;
 
 // New kinds come last so the IPC tray indices of the others stay put.
-pub const TrayKind = enum { volume, wifi, power, wired, input_source, desktop_mode };
+pub const TrayKind = enum { volume, wifi, power, wired, input_source, desktop_mode, transfers };
 pub const tray_count = @typeInfo(TrayKind).@"enum".field_names.len;
 
 pub const AppKind = enum { file_explorer, notes, terminal, settings, text_doc, browser, other };
 
 pub const Target = union(enum) { none, clock, battery, start_button, chip: *Toplevel, tray: usize, capture_indicator };
 
-pub fn targetEql(a: Target, b: Target) bool {
-    return switch (a) {
-        .none => b == .none,
-        .clock => b == .clock,
-        .battery => b == .battery,
-        .start_button => b == .start_button,
-        .chip => |t| switch (b) {
-            .chip => |t2| t == t2,
+pub fn targetEql(first: Target, second: Target) bool {
+    return switch (first) {
+        .none => second == .none,
+        .clock => second == .clock,
+        .battery => second == .battery,
+        .start_button => second == .start_button,
+        .chip => |chip| switch (second) {
+            .chip => |other| chip == other,
             else => false,
         },
-        .tray => |i| switch (b) {
+        .tray => |i| switch (second) {
             .tray => |other| i == other,
             else => false,
         },
-        .capture_indicator => b == .capture_indicator,
+        .capture_indicator => second == .capture_indicator,
     };
 }
 
@@ -278,8 +287,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
     const app_tray_node = try tree.createSceneBuffer(null);
     const capture_node = try tree.createSceneBuffer(null);
     const battery_node = try tree.createSceneBuffer(null);
-    // Preserve glyph coverage when fractional-scale destination rounding
-    // makes the scene box differ from the raster by a device pixel.
+    // Parts match their resting device boxes. Filter during slide animations.
     buffer_node.setFilterMode(.bilinear);
     const glass_effect = glass.Engine.attach(server.glass_engine, buffer_node, &buffer_node.node, .taskbar);
 
@@ -300,6 +308,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
         .network_presence = presence: {
             var presence: taskbar_items.Presence = if (server.network) |network| network.presence() else .{};
             presence.input_sources = if (server.input_sources) |sources| sources.switchable() else false;
+            presence.transfers = if (server.transfers) |client| client.model.present() else false;
             break :presence presence;
         },
         .clock_minute = @divFloor(c_time.time(null), 60),
@@ -335,10 +344,10 @@ pub fn destroy(bar: *Taskbar) void {
     if (bar.blink_timer) |timer| timer.remove();
     if (bar.reveal_timer) |timer| timer.remove();
     if (bar.clock_locale) |locale| c_time.freelocale(locale);
-    if (bar.start_logo) |e| bar.server.iconRelease(e.id);
+    if (bar.start_logo) |entry| bar.server.iconRelease(entry.id);
     for (bar.chips.items) |*chip| {
         chip.releaseRasters();
-        if (chip.icon) |e| bar.server.iconRelease(e.id);
+        if (chip.icon) |entry| bar.server.iconRelease(entry.id);
     }
     bar.chips.deinit(gpa);
     bar.chip_order.deinit(gpa);
@@ -385,6 +394,7 @@ pub fn applyNetwork(bar: *Taskbar, offline: bool) void {
 pub fn applyNetworkPresence(bar: *Taskbar, network: taskbar_items.Presence) void {
     var next = network;
     next.input_sources = bar.network_presence.input_sources;
+    next.transfers = bar.network_presence.transfers;
     if (std.meta.eql(next, bar.network_presence)) return;
     bar.network_presence = next;
     _ = bar.reconcile(nowMs());
@@ -415,6 +425,23 @@ pub fn applyInputSource(bar: *Taskbar, presence_changed: bool) void {
     bar.wlr_output.scheduleFrame();
 }
 
+/// Files' transfers changed (`transfers/hooks.zig`). Only the icon repaints
+/// unless the item appears or goes, which moves its neighbours.
+pub fn applyTransfers(bar: *Taskbar, present: bool) void {
+    if (present != bar.network_presence.transfers) {
+        bar.network_presence.transfers = present;
+        _ = bar.reconcile(nowMs());
+        bar.tray_dirty = @splat(true);
+        bar.clock_dirty = true;
+        bar.capture_dirty = true;
+        bar.markDirty(paint_tray | paint_clock | paint_capture);
+    } else {
+        bar.tray_dirty[@backingInt(TrayKind.transfers)] = true;
+        bar.markDirty(paint_tray);
+    }
+    bar.wlr_output.scheduleFrame();
+}
+
 /// The desktop mode changed (`workspaces.setMode`): only the desktop
 /// mode item's icon shows it.
 pub fn applyDesktopMode(bar: *Taskbar) void {
@@ -423,9 +450,9 @@ pub fn applyDesktopMode(bar: *Taskbar) void {
     bar.wlr_output.scheduleFrame();
 }
 
-pub fn displayMode(bar: *const Taskbar) enum { canvas, floating, tiling, scrolling } {
+pub fn displayMode(bar: *const Taskbar) enum { classic, canvas, floating, tiling, scrolling } {
     const manager = &bar.server.world.workspaces;
-    if (!manager.active) return .canvas;
+    if (!manager.active) return if (manager.mode == .classic) .classic else .canvas;
     if (Output.fromWlr(bar.wlr_output)) |output| {
         if (output.isProxy() and output.workspace_id != 0) return switch (manager.layoutOf(output.workspace_id)) {
             .floating => .floating,
@@ -557,6 +584,12 @@ pub const capturing = taskbar_layout.capturing;
 pub const captureWidth = taskbar_layout.captureWidth;
 pub const captureLabelWidth = taskbar_layout.captureLabelWidth;
 pub const captureX = taskbar_layout.captureX;
+pub const itemLocalBox = taskbar_layout.itemLocalBox;
+pub const chipLocalBox = taskbar_layout.chipLocalBox;
+pub const chipVisible = taskbar_layout.chipVisible;
+pub const partHeight = taskbar_layout.partHeight;
+pub const scrollRows = taskbar_layout.scrollRows;
+pub const appTrayColumns = taskbar_app_tray.appTrayColumns;
 pub const captureIndicatorBox = taskbar_layout.captureIndicatorBox;
 pub const sharedChipWidth = taskbar_layout.sharedChipWidth;
 
@@ -569,12 +602,13 @@ pub const taskbarOrderLessThan = taskbar_reconcile.taskbarOrderLessThan;
 pub const chipOrderIndex = taskbar_reconcile.chipOrderIndex;
 pub const moveChipOrder = taskbar_reconcile.moveChipOrder;
 pub const reconcile = taskbar_reconcile.reconcile;
+pub const lists = taskbar_reconcile.lists;
+pub const sortWindows = taskbar_reconcile.sortWindows;
 
 // taskbar/tick.zig
 pub const tick = taskbar_tick.tick;
 pub const captureAnimations = taskbar_tick.captureAnimations;
 pub const appendAnimations = taskbar_tick.appendAnimations;
-pub const appendLive = taskbar_tick.appendLive;
 pub const trayPositions = taskbar_tick.trayPositions;
 
 // taskbar/pointer.zig
@@ -584,11 +618,13 @@ pub const pointerLeave = taskbar_pointer.pointerLeave;
 pub const setHover = taskbar_pointer.setHover;
 pub const pointerPress = taskbar_pointer.pointerPress;
 pub const pointerPressChip = taskbar_pointer.pointerPressChip;
+pub const scrollFocus = taskbar_pointer.scrollFocus;
 pub const dragMove = taskbar_pointer.dragMove;
 pub const ChipSlot = taskbar_pointer.ChipSlot;
 pub const InsertionTarget = taskbar_pointer.InsertionTarget;
 pub const insertionTarget = taskbar_pointer.insertionTarget;
 pub const scrollVolume = taskbar_pointer.scrollVolume;
+pub const syncProximity = taskbar_pointer.syncProximity;
 
 // taskbar/reveal.zig
 pub const syncReveal = taskbar_reveal.syncReveal;
@@ -622,12 +658,10 @@ pub const sampleIcon = taskbar_paint.sampleIcon;
 pub const paintPartPixel = taskbar_paint.paintPartPixel;
 pub const paintBatteryPixel = taskbar_paint.paintBatteryPixel;
 pub const paintCapturePixel = taskbar_paint.paintCapturePixel;
-pub const chipPixelArgb = taskbar_paint.chipPixelArgb;
-pub const paintChipPixel = taskbar_paint.paintChipPixel;
+pub const paintChip = taskbar_paint.paintChip;
 pub const paintTrayPixel = taskbar_paint.paintTrayPixel;
 
 // taskbar/chip_text.zig
-pub const fillChipColumns = taskbar_chip_text.fillChipColumns;
 pub const chipTitleRect = taskbar_chip_text.chipTitleRect;
 pub const chipTitleColor = taskbar_chip_text.chipTitleColor;
 pub const drawChipTitle = taskbar_chip_text.drawChipTitle;
@@ -650,4 +684,5 @@ pub const renderAppTray = taskbar_app_tray.renderAppTray;
 
 test {
     _ = @import("taskbar/tests.zig");
+    _ = @import("taskbar/chip_button.zig");
 }

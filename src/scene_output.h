@@ -5,6 +5,8 @@ struct rediwm_node;
 struct rediwm_buffer;
 struct rediwm_read_fence;
 struct wlr_renderer;
+struct wlr_allocator;
+struct wl_event_loop;
 struct rediwm_scene_output;
 struct rediwm_scene_target;
 struct wlr_output_state;
@@ -13,7 +15,7 @@ struct rediwm_output_renderer;
 struct wlr_render_pass;
 struct wlr_buffer;
 struct wlr_buffer_pass_options;
-struct rediwm_output_renderer *rediwm_output_renderer_create(struct wlr_renderer *);
+struct rediwm_output_renderer *rediwm_output_renderer_create(struct wlr_renderer *, struct wlr_allocator *, struct wl_event_loop *);
 // Builds the programs that draw rounded shapes (see scene_pass.h); false if they
 // did not build, in which case no window may be given a shape.
 bool rediwm_output_renderer_enable_shapes(struct rediwm_output_renderer *);
@@ -23,6 +25,8 @@ bool rediwm_output_renderer_enable_external(struct rediwm_output_renderer *);
 bool rediwm_output_renderer_enable_polygons(struct rediwm_output_renderer *);
 // Glass in the pass (stage 5c); requires shapes. False: glass is the surface's own tint.
 bool rediwm_output_renderer_enable_backdrops(struct rediwm_output_renderer *);
+void rediwm_output_renderer_release_panorama(struct rediwm_output_renderer *);
+void rediwm_output_renderer_release_cover_flow(struct rediwm_output_renderer *);
 void rediwm_output_renderer_destroy(struct rediwm_output_renderer *);
 // Node-subset capture uses the same drawing backend with its own swapchain
 // and ReadFence; it must not inherit output culling or screen geometry.
@@ -30,7 +34,7 @@ struct wlr_render_pass *rediwm_output_begin_pass(struct rediwm_output_renderer *
     struct wlr_buffer *, const struct wlr_buffer_pass_options *);
 // Builds a display's frame, every view on it, but never commits.
 bool rediwm_scene_target_build_state(struct rediwm_output_renderer *,
-    struct rediwm_projection *, struct rediwm_scene_target *, struct wlr_output_state *);
+    struct rediwm_projection *, struct rediwm_scene_target *, struct wlr_output_state *, const struct rediwm_node *panorama_wallpaper);
 // Black over everything the output pass draws except the software cursor, at this
 // alpha (0 = none, 1 = black), for the session's fade in and the greeter's fade
 // out. A change repaints the whole output but re-blurs no glass: the veil lies

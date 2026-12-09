@@ -61,8 +61,8 @@ pub const Controls = struct {
 
     /// The block's height in design units; 0 with no rows.
     pub fn height(self: *const Controls) f32 {
-        const n: f32 = @floatFromInt(self.rows());
-        return if (n == 0) 0 else n * row_h + (n - 1) * row_gap;
+        const count: f32 = @floatFromInt(self.rows());
+        return if (count == 0) 0 else count * row_h + (count - 1) * row_gap;
     }
 
     fn slot(self: *const Controls, kind: Kind) ?usize {
@@ -143,16 +143,16 @@ pub const Controls = struct {
     pub fn dragTo(self: *Controls, server: *Server, x: f32) void {
         const drag = self.drag orelse return;
         if (drag.width <= 0) return;
-        const t = std.math.clamp((x - drag.left) / drag.width, 0, 1);
+        const fraction = std.math.clamp((x - drag.left) / drag.width, 0, 1);
         switch (drag.kind) {
             .volume => {
-                const value = @round(t * 100) / 100;
+                const value = @round(fraction * 100) / 100;
                 if (value == self.volume) return;
                 self.volume = value;
                 if (server.audio) |mgr| mgr.setMasterVolume(value);
             },
             .brightness => {
-                const value = std.math.clamp(@round(t * 100) / 100, brightness_min, 1);
+                const value = std.math.clamp(@round(fraction * 100) / 100, brightness_min, 1);
                 if (value == self.brightness) return;
                 self.brightness = value;
                 server.brightness.set(server, value);
@@ -170,8 +170,8 @@ pub const Controls = struct {
 
     /// Draws the block with its top-left at the renderer's origin, which
     /// the caller has zoomed to design units with the shell palette set.
-    pub fn paint(self: *const Controls, r: *ui.paint.Renderer) void {
-        const t = r.palette orelse ui.theme.global;
+    pub fn paint(self: *const Controls, renderer: *ui.paint.Renderer) void {
+        const palette = renderer.palette orelse ui.theme.global;
         for ([_]Kind{ .volume, .brightness }) |kind| {
             if (self.active != kind) continue;
             const i = self.slot(kind) orelse continue;
@@ -179,10 +179,10 @@ pub const Controls = struct {
             const value = if (kind == .volume) self.volume else self.brightness;
             const muted = kind == .volume and (self.muted or self.volume <= 0);
             const icon: ui.layout.IconId = switch (kind) {
-                .volume => if (muted) .volume_muted else if (value < 0.4) .volume_low else .volume,
+                .volume => ui.layout.volumeIcon(value, self.muted),
                 .brightness => .brightness,
             };
-            r.drawIcon(0, top + (row_h - icon_size) / 2, icon_size, icon_size, .{ .id = icon, .color = if (muted) t.accent else t.window_fg });
+            renderer.drawIcon(0, top + (row_h - icon_size) / 2, icon_size, icon_size, .{ .id = icon, .color = if (muted) palette.accent else palette.window_fg });
             const engaged = self.hover == kind or self.draggingKind(kind);
             var data = ui.layout.SliderData{
                 .value = value,
@@ -201,15 +201,15 @@ pub const Controls = struct {
                 .computed_width = track_w,
                 .computed_height = row_h,
             };
-            ui.paint.paintSlider(&widget, data, r);
+            ui.paint.paintSlider(&widget, data, renderer);
             var buf: [8]u8 = undefined;
             const readout = std.fmt.bufPrint(&buf, "{d}%", .{@as(i32, @intFromFloat(@round(value * 100)))}) catch "";
             const size: f32 = 14;
             const x = ui.paint.centeredTextX(readout_x, readout_w, readout, size);
-            r.drawText(x, top, readout_x + readout_w - x, row_h, .{
+            renderer.drawText(x, top, readout_x + readout_w - x, row_h, .{
                 .content = readout,
                 .font_size = size,
-                .color = if (engaged) t.window_fg else .{ t.window_fg[0], t.window_fg[1], t.window_fg[2], 0.66 * t.window_fg[3] },
+                .color = if (engaged) palette.window_fg else .{ palette.window_fg[0], palette.window_fg[1], palette.window_fg[2], 0.66 * palette.window_fg[3] },
             });
         }
     }

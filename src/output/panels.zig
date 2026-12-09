@@ -14,10 +14,11 @@ const log = std.log.scoped(.output);
 /// way. The single entry point for the start button's click handler.
 pub fn toggleStartMenu(output: *Output) void {
     if (output.server.input.open_wifi) |popup| popup.output.closeWifi();
+    if (output.server.input.open_transfers) |popup| popup.output.closeTransfers();
     if (output.server.input.open_battery) |popup| popup.output.closeBattery();
     if (output.server.input.open_calendar) |calendar| calendar.output.closeCalendar();
-    if (output.start_menu) |sm| {
-        if (sm.state != .closing) {
+    if (output.start_menu) |start_menu| {
+        if (start_menu.state != .closing) {
             output.closeStartMenu();
             return;
         }
@@ -39,8 +40,8 @@ pub fn openStartMenu(output: *Output) void {
 
 /// The keyboard launcher shares catalogue, focus and lifetime with Start.
 pub fn toggleAppLauncher(output: *Output) void {
-    if (output.start_menu) |sm| {
-        if (sm.mode == .launcher and sm.state != .closing) {
+    if (output.start_menu) |start_menu| {
+        if (start_menu.mode == .launcher and start_menu.state != .closing) {
             output.closeStartMenu();
             return;
         }
@@ -51,6 +52,7 @@ pub fn toggleAppLauncher(output: *Output) void {
 pub fn openMenu(output: *Output, mode: StartMenu.Mode) void {
     output.server.input.window_menu.close();
     if (output.server.input.open_wifi) |popup| popup.output.closeWifi();
+    if (output.server.input.open_transfers) |popup| popup.output.closeTransfers();
     if (output.server.input.open_battery) |popup| popup.output.closeBattery();
     if (output.server.input.open_calendar) |calendar| calendar.output.closeCalendar();
     if (output.server.input.open_start_menu) |other| {
@@ -58,13 +60,13 @@ pub fn openMenu(output: *Output, mode: StartMenu.Mode) void {
             if (Output.fromWlr(other.wlr_output)) |owner| owner.closeStartMenu();
         }
     }
-    if (output.start_menu) |sm| {
-        if (sm.mode != mode) {
-            sm.mode = mode;
-            sm.buildTree();
-            sm.relayout();
-        } else if (sm.state != .closing) return;
-        sm.reopen();
+    if (output.start_menu) |start_menu| {
+        if (start_menu.mode != mode) {
+            start_menu.mode = mode;
+            start_menu.buildTree();
+            start_menu.relayout();
+        } else if (start_menu.state != .closing) return;
+        start_menu.reopen();
     } else {
         if (output.power_menu != null) output.closePowerMenu();
         output.start_menu = StartMenu.createMode(output.server, output.wlr_output, mode) catch |err| blk: {
@@ -73,7 +75,7 @@ pub fn openMenu(output: *Output, mode: StartMenu.Mode) void {
         };
     }
     output.server.input.open_start_menu = output.start_menu;
-    if (output.start_menu) |sm| sm.buffer_node.node.raiseToTop();
+    if (output.start_menu) |start_menu| start_menu.buffer_node.node.raiseToTop();
     if (output.taskbar) |bar| {
         bar.start.open = true;
         bar.start.open_amt.retargetTo(Taskbar.nowMs(), 1, anim.curveFor(.start_button));
@@ -84,10 +86,10 @@ pub fn openMenu(output: *Output, mode: StartMenu.Mode) void {
 }
 
 pub fn closeStartMenu(output: *Output) void {
-    const sm = output.start_menu orelse return;
+    const start_menu = output.start_menu orelse return;
     output.server.input.dock_drag.cancel(&output.server.input);
-    sm.beginClose();
-    if (output.server.input.open_start_menu == sm) {
+    start_menu.beginClose();
+    if (output.server.input.open_start_menu == start_menu) {
         output.server.input.open_start_menu = null;
     }
     if (output.taskbar) |bar| {
@@ -100,7 +102,7 @@ pub fn closeStartMenu(output: *Output) void {
 }
 
 pub fn syncStartMenu(output: *Output) void {
-    if (output.start_menu) |sm| sm.relayout();
+    if (output.start_menu) |start_menu| start_menu.relayout();
 }
 
 /// Opens or raises settings, reversing an in-flight close if needed.
@@ -108,6 +110,7 @@ pub fn syncStartMenu(output: *Output) void {
 /// existing one wherever it is. It keeps its page, position and size.
 pub fn toggleControlCenter(output: *Output) void {
     if (output.server.input.open_wifi) |popup| popup.output.closeWifi();
+    if (output.server.input.open_transfers) |popup| popup.output.closeTransfers();
     if (output.server.input.open_battery) |popup| popup.output.closeBattery();
     if (output.server.input.open_calendar) |calendar| calendar.output.closeCalendar();
     if (output.start_menu != null) output.closeStartMenu();
@@ -148,6 +151,7 @@ pub fn closeControlCenter(output: *Output) void {
 pub fn openPowerMenu(output: *Output) void {
     output.server.input.window_menu.close();
     if (output.server.input.open_wifi) |popup| popup.output.closeWifi();
+    if (output.server.input.open_transfers) |popup| popup.output.closeTransfers();
     if (output.server.input.open_battery) |popup| popup.output.closeBattery();
     if (output.server.input.open_calendar) |calendar| calendar.output.closeCalendar();
     if (output.power_menu != null) return;
@@ -162,9 +166,9 @@ pub fn openPowerMenu(output: *Output) void {
 }
 
 pub fn closePowerMenu(output: *Output) void {
-    const pm = output.power_menu orelse return;
-    pm.beginClose();
-    if (output.server.input.open_power_menu == pm) {
+    const power_menu = output.power_menu orelse return;
+    power_menu.beginClose();
+    if (output.server.input.open_power_menu == power_menu) {
         output.server.input.open_power_menu = null;
     }
     output.wlr_output.scheduleFrame();
@@ -173,7 +177,7 @@ pub fn closePowerMenu(output: *Output) void {
 
 pub fn syncPowerMenu(output: *Output) void {
     if (output.server.polkit_dialog) |dialog| dialog.relayout();
-    if (output.power_menu) |pm| pm.relayout();
+    if (output.power_menu) |power_menu| power_menu.relayout();
 }
 
 pub fn closeCalendar(output: *Output) void {
@@ -186,6 +190,7 @@ pub fn closeCalendar(output: *Output) void {
 pub fn toggleCalendar(output: *Output) void {
     output.server.input.window_menu.close();
     if (output.server.input.open_wifi) |popup| popup.output.closeWifi();
+    if (output.server.input.open_transfers) |popup| popup.output.closeTransfers();
     if (output.server.input.open_battery) |popup| popup.output.closeBattery();
     if (output.calendar != null) {
         output.closeCalendar();
@@ -208,6 +213,7 @@ pub fn closeBattery(output: *Output) void {
 pub fn toggleBattery(output: *Output) void {
     output.server.input.window_menu.close();
     if (output.server.input.open_wifi) |popup| popup.output.closeWifi();
+    if (output.server.input.open_transfers) |popup| popup.output.closeTransfers();
     if (output.battery_popup != null) {
         output.closeBattery();
         return;
@@ -234,6 +240,7 @@ pub fn toggleWifi(output: *Output) void {
         return;
     }
     if (output.server.input.open_wifi) |other| other.output.closeWifi();
+    if (output.server.input.open_transfers) |other| other.output.closeTransfers();
     if (output.server.input.open_battery) |other| other.output.closeBattery();
     if (output.server.input.open_calendar) |other| other.output.closeCalendar();
     if (output.server.input.open_start_menu) |other| if (Output.fromWlr(other.wlr_output)) |out| out.closeStartMenu();
@@ -242,4 +249,28 @@ pub fn toggleWifi(output: *Output) void {
     output.wifi_popup = @import("../network/popup.zig").Popup.create(output) catch return;
     output.server.input.open_wifi = output.wifi_popup;
     if (output.server.network) |manager| manager.opened();
+}
+
+pub fn closeTransfers(output: *Output) void {
+    const popup = output.transfers_popup orelse return;
+    output.transfers_popup = null;
+    popup.destroy();
+    output.wlr_output.scheduleFrame();
+}
+
+pub fn toggleTransfers(output: *Output) void {
+    output.server.input.window_menu.close();
+    if (output.transfers_popup != null) {
+        output.closeTransfers();
+        return;
+    }
+    if (output.server.input.open_transfers) |other| other.output.closeTransfers();
+    if (output.server.input.open_wifi) |other| other.output.closeWifi();
+    if (output.server.input.open_battery) |other| other.output.closeBattery();
+    if (output.server.input.open_calendar) |other| other.output.closeCalendar();
+    if (output.server.input.open_start_menu) |other| if (Output.fromWlr(other.wlr_output)) |out| out.closeStartMenu();
+    if (output.server.input.open_power_menu) |other| if (Output.fromWlr(other.wlr_output)) |out| out.closePowerMenu();
+    if (output.server.tray) |tray| tray.closeMenu();
+    output.transfers_popup = @import("../transfers/popup.zig").Popup.create(output) catch return;
+    output.server.input.open_transfers = output.transfers_popup;
 }

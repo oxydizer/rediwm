@@ -1,0 +1,6 @@
+// type, name, array count, shader stages, GLES precision
+UNIFORM(sampler2D, tex, 1, frag, default)
+UNIFORM(vec2, step_uv, 1, frag, default)
+UNIFORM(vec2, src_scale, 1, frag, default)
+UNIFORM(float, sigma, 1, frag, default)
+UNIFORM(vec4, limits, 1, frag, default)

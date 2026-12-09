@@ -4,7 +4,12 @@ const std = @import("std");
 const App = @import("app.zig").App;
 const scrollbar = @import("ui").widgets.scrollbar;
 const anim = @import("ui").anim;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
+const io_coordinator = @import("io_coordinator.zig");
+const io_service = @import("io_service.zig");
+const io_resource_ledger = @import("io_resource_ledger.zig");
+const app_model = @import("app_model.zig");
+const app_dialogs = @import("app_dialogs.zig");
 const worker_mod = @import("worker.zig");
 const history_mod = @import("history.zig");
 const recent = @import("recent.zig");
@@ -21,11 +26,25 @@ const pin_base = App.pin_base;
 const MenuKind = @import("app_model.zig").MenuKind;
 const FileAction = @import("app_model.zig").FileAction;
 const Sort = @import("app_model.zig").Sort;
-const SizeState = @import("app_model.zig").SizeState;
 const ViewItem = @import("app_model.zig").ViewItem;
 const nowMs = @import("app_draw.zig").nowMs;
 const clipDamage = @import("app_draw.zig").clipDamage;
 const measureText = @import("app_draw.zig").measureText;
+
+test "conflict shortcuts require Alt and respect available actions" {
+    const shortcut = app_dialogs.conflictShortcut;
+
+    try std.testing.expectEqual(@as(?app_dialogs.ConflictAction, null), shortcut(c.XKB_KEY_s, false, true));
+    try std.testing.expectEqual(@as(?app_dialogs.ConflictAction, null), shortcut(c.XKB_KEY_m, false, true));
+    try std.testing.expectEqual(@as(?app_dialogs.ConflictAction, null), shortcut(c.XKB_KEY_r, false, true));
+    try std.testing.expectEqual(@as(?app_dialogs.ConflictAction, null), shortcut(c.XKB_KEY_c, false, true));
+
+    try std.testing.expectEqual(@as(?app_dialogs.ConflictAction, .skip), shortcut(c.XKB_KEY_s, true, true));
+    try std.testing.expectEqual(@as(?app_dialogs.ConflictAction, .merge), shortcut(c.XKB_KEY_m, true, true));
+    try std.testing.expectEqual(@as(?app_dialogs.ConflictAction, .rename), shortcut(c.XKB_KEY_r, true, true));
+    try std.testing.expectEqual(@as(?app_dialogs.ConflictAction, .cancel), shortcut(c.XKB_KEY_c, true, true));
+    try std.testing.expectEqual(@as(?app_dialogs.ConflictAction, null), shortcut(c.XKB_KEY_m, true, false));
+}
 
 test "grid hit testing respects gutters, scrolling and responsive columns" {
     var app = App{
@@ -37,7 +56,6 @@ test "grid hit testing respects gutters, scrolling and responsive columns" {
         .history = .{ .allocator = std.testing.allocator, .current = "/" },
         .home_dir = "/",
         .items_arena = undefined,
-        .transfer_tree_state = @import("app_transfer_tree.zig").State.init(std.testing.allocator),
     };
     app.w = 960;
     app.h = 640;
@@ -46,21 +64,84 @@ test "grid hit testing respects gutters, scrolling and responsive columns" {
     var items: [20]ViewItem = undefined;
     app.items = .fromOwnedSlice(&items);
     try std.testing.expectEqual(@as(i32, 3), app.columns());
-    try std.testing.expectEqual(@as(?usize, 0), app.itemAt(250, 158));
-    try std.testing.expectEqual(@as(?usize, 1), app.itemAt(490, 158));
-    try std.testing.expectEqual(@as(?usize, 3), app.itemAt(250, 308));
-    try std.testing.expectEqual(@as(?usize, null), app.itemAt(220, 158));
-    try std.testing.expectEqual(@as(?usize, null), app.itemAt(450, 158));
-    try std.testing.expectEqual(@as(?usize, null), app.itemAt(250, 248));
-    app.scroll_y = 156;
-    try std.testing.expectEqual(@as(?usize, 3), app.itemAt(250, 158));
+    try std.testing.expectEqual(@as(i32, 82), app.contentTop());
+    const top = @as(f64, @floatFromInt(app.viewTop() + app.itemInset()));
+    try std.testing.expectEqual(@as(?usize, 0), app.itemAt(250, top + 26));
+    try std.testing.expectEqual(@as(?usize, 1), app.itemAt(490, top + 26));
+    // Cards are 72 px tall on an 80 px pitch.
+    try std.testing.expectEqual(@as(?usize, 3), app.itemAt(250, top + 108));
+    try std.testing.expectEqual(@as(?usize, null), app.itemAt(220, top + 26));
+    try std.testing.expectEqual(@as(?usize, null), app.itemAt(450, top + 26));
+    try std.testing.expectEqual(@as(?usize, null), app.itemAt(250, top + 76));
+    app.scroll_y = 80;
+    try std.testing.expectEqual(@as(?usize, 3), app.itemAt(250, top + 26));
+    app.scroll_y = 0;
     app.revealIndex(19);
-    try std.testing.expect(app.scroll_y > 156);
+    try std.testing.expect(app.scroll_y > 0);
     app.resize(360, 240);
     try std.testing.expectEqual(@as(i32, 0), app.sidebarWidth());
     try std.testing.expectEqual(@as(i32, 1), app.columns());
     app.scroll_y = 0;
     try std.testing.expectEqual(@as(?usize, 0), app.itemAt(30, 180));
+    try std.testing.expectEqual(@as(i32, 122), app.contentTop());
+    app.list_view = true;
+    try std.testing.expectEqual(app.contentTop() + 30, app.viewTop());
+    try std.testing.expectEqual(@as(i32, 32), app.rowHeight());
+}
+
+test "large recursive search projections preserve listing allocator ownership" {
+    const allocator = std.heap.c_allocator;
+    var source = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer source.deinit();
+    const mem = source.allocator();
+
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/" },
+        .home_dir = "/",
+        .items_arena = std.heap.ArenaAllocator.init(allocator),
+        .recursive_search_active = true,
+    };
+    defer app.items_arena.deinit();
+    defer app.items.deinit(app.listingAllocator());
+    defer app.search.text.deinit(allocator);
+    defer app.recursive_results.deinit(allocator);
+
+    for (0..5001) |i| {
+        const name = try std.fmt.allocPrint(mem, "needle-{d}.txt", .{i});
+        const path = try std.fmt.allocPrint(mem, "/root/{s}", .{name});
+        try app.recursive_results.append(allocator, .{
+            .name = name,
+            .label = name,
+            .path = path,
+            .is_dir = false,
+            .is_symlink = false,
+            .is_broken = false,
+            .bytes = 0,
+            .mtime = 0,
+            .icon_name = "",
+        });
+    }
+
+    for ([_][]const u8{ "n", "ne", "needle", "needle-1", "needle" }) |query| {
+        app.search.text.clearRetainingCapacity();
+        try app.search.text.appendSlice(allocator, query);
+        app.rebuildView();
+        if (!std.mem.eql(u8, query, "needle-1")) {
+            try std.testing.expectEqual(@as(usize, 5001), app.items.items.len);
+            try std.testing.expect(app.items.capacity * @sizeOf(ViewItem) >= 256 * 1024);
+        } else {
+            try std.testing.expectEqual(@as(usize, 1111), app.items.items.len);
+        }
+    }
+
+    app.recursive_results.clearRetainingCapacity();
+    app.rebuildView();
+    try std.testing.expectEqual(@as(usize, 0), app.items.items.len);
 }
 
 test "search and sorting preserve visible selection across snapshot rebuilds" {
@@ -81,10 +162,7 @@ test "search and sorting preserve visible selection across snapshot rebuilds" {
         .home_dir = "/",
         .items_arena = std.heap.ArenaAllocator.init(allocator),
         .snapshot = &snap,
-        .folder_sizes = std.StringHashMap(SizeState).init(allocator),
-        .transfer_tree_state = @import("app_transfer_tree.zig").State.init(allocator),
     };
-    defer app.folder_sizes.deinit();
     defer app.items_arena.deinit();
     defer app.items.deinit(allocator);
     defer app.search.text.deinit(allocator);
@@ -93,15 +171,20 @@ test "search and sorting preserve visible selection across snapshot rebuilds" {
     app.items.items[1].selected = true;
     app.focused_index = 1;
     app.selection_anchor = 1;
+    app.last_click_index = 2;
+    app.last_click_time = 1234;
     app.sort_mode = .size;
     app.rebuildView();
     try std.testing.expectEqualStrings("zeta.txt", app.items.items[1].name);
     try std.testing.expectEqual(@as(?usize, 2), app.focused_index);
     try std.testing.expect(app.items.items[2].selected);
+    try std.testing.expectEqual(@as(?usize, 1), app.last_click_index);
+    try std.testing.expectEqual(@as(i64, 1234), app.last_click_time);
     try app.search.text.appendSlice(allocator, "ALPHA");
     app.rebuildView();
     try std.testing.expectEqual(@as(usize, 1), app.items.items.len);
     try std.testing.expect(app.items.items[0].selected);
+    try std.testing.expectEqual(@as(?usize, null), app.last_click_index);
     app.folders_only = true;
     app.rebuildView();
     try std.testing.expectEqual(@as(usize, 0), app.items.items.len);
@@ -121,7 +204,7 @@ test "search and sorting preserve visible selection across snapshot rebuilds" {
 
 test "Unicode folder filtering and sorting retain folder size and date rules" {
     const listing = @import("app_listing.zig");
-    var app: App = .{ .allocator = std.testing.allocator, .io = undefined, .environ = undefined, .theme_cfg = undefined, .worker = undefined, .history = .{ .allocator = std.testing.allocator, .current = "/" }, .home_dir = "/", .items_arena = undefined, .transfer_tree_state = @import("app_transfer_tree.zig").State.init(std.testing.allocator) };
+    var app: App = .{ .allocator = std.testing.allocator, .io = undefined, .environ = undefined, .theme_cfg = undefined, .worker = undefined, .history = .{ .allocator = std.testing.allocator, .current = "/" }, .home_dir = "/", .items_arena = undefined };
     defer app.search.text.deinit(app.allocator);
     const source: worker_mod.Item = .{ .name = "CÁMARA — Терминал", .path = "/name", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 10, .mtime = 20, .icon_name = "" };
     for ([_][]const u8{ "camara", "Cámara", "терм", "ТЕРМ" }) |query| {
@@ -157,7 +240,6 @@ test "context menu stays inside the client and keyboard activation closes it" {
         .history = .{ .allocator = std.testing.allocator, .current = "/" },
         .home_dir = "/",
         .items_arena = undefined,
-        .transfer_tree_state = @import("app_transfer_tree.zig").State.init(std.testing.allocator),
     };
     app.w = 360;
     for ([_]i32{ 240, 600 }) |height| {
@@ -193,8 +275,6 @@ pub fn testApp() !App {
         .history = try history_mod.History.init(std.testing.allocator, "/tmp"),
         .home_dir = "/tmp",
         .items_arena = std.heap.ArenaAllocator.init(std.testing.allocator),
-        .folder_sizes = std.StringHashMap(SizeState).init(std.testing.allocator),
-        .transfer_tree_state = @import("app_transfer_tree.zig").State.init(std.testing.allocator),
     };
 }
 
@@ -249,7 +329,8 @@ test "transfer ghosts have no file actions or folder-size affordance" {
     try std.testing.expect(app.sizeButtonRect(0) == null);
 
     app.toggleFolderSize(0);
-    try std.testing.expectEqual(@as(usize, 0), app.folder_sizes.count());
+    try std.testing.expect(!app.folderSizeClickable(app.items.items[0]));
+    try std.testing.expect(app.folderSizeInfo(app.items.items[0]).status == .unknown);
     try std.testing.expect(app.dirsize_pool == null);
 
     // A completed manifest entry is no longer a ghost and remains actionable.
@@ -268,6 +349,60 @@ test "transfer ghosts have no file actions or folder-size affordance" {
     try std.testing.expect(app.fileActions().len > 0);
     app.openMenu(.file, 20, 20);
     try std.testing.expectEqual(@as(?MenuKind, .file), app.menu);
+}
+
+test "archive member context menu offers export for files and directory subtrees" {
+    var app = try testApp();
+    defer app.deinit();
+    try app.history.navigateLocation("/tmp/package.zip/nested", "/tmp/package.zip".len);
+
+    const mem = app.items_arena.allocator();
+    try app.items.append(app.allocator, .{
+        .name = try mem.dupe(u8, "payload.txt"),
+        .path = try mem.dupe(u8, "/tmp/package.zip/nested/payload.txt"),
+        .is_dir = false,
+        .is_symlink = false,
+        .is_broken = false,
+        .bytes = 7,
+        .mtime = 0,
+        .icon_name = "text-x-generic",
+        .selected = true,
+    });
+
+    try std.testing.expect(app.hasSelectedArchiveMembers());
+    try std.testing.expectEqualSlices(FileAction, &.{ .open, .open_with, .copy, .extract_to }, app.fileActions());
+
+    app.items.items[0].is_symlink = true;
+    try std.testing.expect(!app.hasSelectedArchiveMembers());
+    try std.testing.expectEqualSlices(FileAction, &.{.open}, app.fileActions());
+
+    app.items.items[0].is_symlink = false;
+    app.items.items[0].is_dir = true;
+    try std.testing.expect(app.hasSelectedArchiveMembers());
+    try std.testing.expectEqualSlices(
+        FileAction,
+        &.{ .open, .copy, .extract_to },
+        app.fileActions(),
+    );
+
+    const mem2 = app.items_arena.allocator();
+    try app.items.append(app.allocator, .{
+        .name = try mem2.dupe(u8, "other.txt"),
+        .path = try mem2.dupe(u8, "/tmp/package.zip/other.txt"),
+        .is_dir = false,
+        .is_symlink = false,
+        .is_broken = false,
+        .bytes = 5,
+        .mtime = 0,
+        .icon_name = "text-x-generic",
+        .selected = true,
+    });
+    try std.testing.expect(app.hasSelectedArchiveMembers());
+    try std.testing.expectEqualSlices(
+        FileAction,
+        &.{ .open, .copy, .extract_to },
+        app.fileActions(),
+    );
 }
 
 test "terminal drawer shares viewport geometry and preserves its preferred height" {
@@ -355,6 +490,9 @@ test "address search and dialog share selection editing without file shortcuts" 
     defer app.deinit();
     try app.location.set(app.allocator, "/tmp/été");
     app.focus = .location_bar;
+    const field = header.field(app.w);
+    try std.testing.expectEqual(field, app.editorRect());
+    try std.testing.expectEqual(field.x + 10, app.editorTextArea().x);
     app.ctrl = true;
     app.handleKey(c.XKB_KEY_a, "a");
     app.handleKey(c.XKB_KEY_c, "c");
@@ -407,10 +545,10 @@ test "pointer caret selection and long-path scrolling at both raster scales" {
         app.renderEditor(cr, &app.location, header.field(app.w), true, false);
         try std.testing.expect(app.location.scroll > 0);
         app.location.scroll = 0;
-        app.placeCaret(App.textArea(header.field(app.w), false).x, false);
+        app.placeCaret(app.editorTextArea().x, false);
         try std.testing.expectEqual(@as(usize, 0), app.location.cursor);
-        const pen = measureText(cr, "/tmp/", App.fieldFontSize(), false);
-        app.placeCaret(App.textArea(header.field(app.w), false).x + pen, true);
+        const pen = measureText(cr, "/tmp/", app.fieldFontSize(&app.location), false);
+        app.placeCaret(app.editorTextArea().x + pen, true);
         const sel = app.location.selection();
         try std.testing.expectEqualStrings("/tmp/", app.location.text.items[sel[0]..sel[1]]);
         app.location.move(app.location.text.items.len, false);
@@ -582,6 +720,8 @@ pub fn pointOnItem(app: *App, idx: usize) [2]f64 {
 
 test {
     _ = @import("app_pointer_tests.zig");
+    _ = @import("app_menu_tests.zig");
+    _ = @import("app_selection_tests.zig");
 }
 
 test {
@@ -590,8 +730,274 @@ test {
 
 test {
     _ = @import("app_views_tests.zig");
+    _ = @import("app_git_tests.zig");
 }
 
 test {
     _ = @import("app_trash_tests.zig");
+}
+
+test {
+    _ = @import("app_transfers_tests.zig");
+}
+
+test {
+    _ = @import("app_archives_tests.zig");
+    _ = @import("app_breadcrumb_tests.zig");
+    _ = @import("app_torrent_browse_tests.zig");
+}
+
+test "Enter on a text file opens the bundled editor, like audio and the player" {
+    var app = try testApp();
+    defer app.deinit();
+    const associations = @import("associations.zig");
+    // A default the user chose for text wins; there is nothing to check then.
+    if (associations.hasExplicitDefault("/tmp/notes.txt", "rediwm-editor.desktop")) return error.SkipZigTest;
+    try std.testing.expect(app.openFile("/tmp/notes.txt"));
+    try std.testing.expectEqualStrings("/tmp/notes.txt", app.editor_path.?);
+    // One at a time: the window launches it when it has an activation token.
+    try std.testing.expect(!app.openFile("/tmp/other.md"));
+}
+
+test "View changes hands the editor the file and its committed version" {
+    var app = try testApp();
+    defer app.deinit();
+    const opening = @import("app_opening.zig");
+    try std.testing.expect(opening.openInEditorComparing(&app, "/repo/a.txt", "/run/user/1/rediwm-files-compare-x", "main (abc1234)"));
+    try std.testing.expectEqualStrings("/repo/a.txt", app.editor_path.?);
+    try std.testing.expectEqualStrings("/run/user/1/rediwm-files-compare-x", app.editor_compare.?.file);
+    try std.testing.expectEqualStrings("main (abc1234)", app.editor_compare.?.label);
+    // One launch at a time: the caller keeps (and removes) the second file.
+    try std.testing.expect(!opening.openInEditorComparing(&app, "/repo/b.txt", "/run/user/1/rediwm-files-compare-y", "main"));
+}
+
+// Keep the request allocation alive while checking aliasing. This detects the
+// lifetime violation deterministically without reading freed memory.
+test "startup reveal owns the endpoint selection before request retirement" {
+    const allocator = std.testing.allocator;
+    var request = @import("io_endpoint.zig").OpenRequest{
+        .dir = try allocator.dupe(u8, "/downloads"),
+    };
+    defer request.deinit(allocator);
+    request.select = try allocator.dupe(u8, "/downloads/sample.txt");
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+    };
+    app.selectOnLoad(request.select.?);
+    defer @import("app_listing.zig").cancelInitialSelection(&app);
+    const pending = app.initial_selection orelse return error.MissingPendingSelection;
+    try std.testing.expect(pending.ptr != request.select.?.ptr);
+    @memset(request.select.?, 'x');
+    try std.testing.expectEqualStrings("/downloads/sample.txt", pending);
+}
+
+test "startup reveal replacement and cancellation release owned paths" {
+    const allocator = std.testing.allocator;
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+        .show_hidden = true,
+    };
+    const listing = @import("app_listing.zig");
+    defer listing.cancelInitialSelection(&app);
+    app.selectOnLoad("/downloads/first.txt");
+    app.selectOnLoad("/downloads/.second.txt");
+    try std.testing.expectEqualStrings("/downloads/.second.txt", app.initial_selection.?);
+    try std.testing.expect(app.show_hidden);
+    listing.cancelInitialSelection(&app);
+    listing.cancelInitialSelection(&app);
+    try std.testing.expect(app.initial_selection == null);
+}
+
+test "startup reveal allocation failure preserves existing request" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 1 });
+    const allocator = failing.allocator();
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+    };
+    defer @import("app_listing.zig").cancelInitialSelection(&app);
+    app.selectOnLoad("/downloads/first.txt");
+    try std.testing.expect(app.initial_selection != null);
+    app.selectOnLoad("/downloads/second.txt");
+    try std.testing.expectEqualStrings("/downloads/first.txt", app.initial_selection.?);
+}
+
+test "startup reveal ignores stale and unrelated listings until current parent arrives" {
+    var app = App{
+        .allocator = std.testing.allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = std.testing.allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+        .active_request_id = 7,
+        .w = 960,
+        .h = 640,
+    };
+    const listing = @import("app_listing.zig");
+    defer listing.cancelInitialSelection(&app);
+    var rows = [_]ViewItem{
+        .{ .name = "other.txt", .path = "/downloads/other.txt", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "" },
+        .{ .name = "sample.txt", .path = "/downloads/sample.txt", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "" },
+    };
+    app.items = .fromOwnedSlice(&rows);
+    app.selectOnLoad("/downloads/sample.txt");
+    listing.applyInitialSelection(&app, "/downloads", 6);
+    try std.testing.expect(app.initial_selection != null);
+    listing.applyInitialSelection(&app, "/elsewhere", 7);
+    try std.testing.expect(app.initial_selection != null);
+    listing.applyInitialSelection(&app, "/downloads", 7);
+    try std.testing.expect(app.initial_selection == null);
+    try std.testing.expect(rows[1].selected);
+    try std.testing.expect(!rows[0].selected);
+    try std.testing.expectEqual(@as(?usize, 1), app.focused_index);
+    try std.testing.expectEqual(@as(?usize, 1), app.selection_anchor);
+}
+
+test "startup reveal never selects a missing placeholder" {
+    var app = App{
+        .allocator = std.testing.allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = std.testing.allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+        .active_request_id = 1,
+    };
+    const listing = @import("app_listing.zig");
+    defer listing.cancelInitialSelection(&app);
+    var rows = [_]ViewItem{
+        .{ .name = "missing.txt", .path = "/downloads/missing.txt", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "", .missing = true },
+    };
+    app.items = .fromOwnedSlice(&rows);
+    app.selectOnLoad("/downloads/missing.txt");
+    listing.applyInitialSelection(&app, "/downloads", 1);
+    try std.testing.expect(!rows[0].selected);
+    try std.testing.expect(app.initial_selection == null);
+}
+
+test "startup reveal scrolls an offscreen target in grid and list layouts" {
+    const listing = @import("app_listing.zig");
+    inline for (.{ false, true }) |details| {
+        var app = App{
+            .allocator = std.testing.allocator,
+            .io = undefined,
+            .environ = undefined,
+            .theme_cfg = undefined,
+            .worker = undefined,
+            .history = .{ .allocator = std.testing.allocator, .current = "/downloads" },
+            .home_dir = "/",
+            .items_arena = undefined,
+            .w = 360,
+            .h = 240,
+            .list_view = details,
+        };
+        defer listing.cancelInitialSelection(&app);
+        var rows: [40]ViewItem = undefined;
+        for (&rows, 0..) |*row, idx| {
+            row.* = .{
+                .name = "sample.txt",
+                .path = if (idx == 39) "/downloads/target.txt" else "/downloads/sample.txt",
+                .is_dir = false,
+                .is_symlink = false,
+                .is_broken = false,
+                .bytes = 0,
+                .mtime = 0,
+                .icon_name = "",
+            };
+        }
+        app.items = .fromOwnedSlice(&rows);
+        app.selectOnLoad("/downloads/target.txt");
+        listing.applyInitialSelection(&app, "/downloads", 1);
+        try std.testing.expect(rows[39].selected);
+        try std.testing.expectEqual(@as(?usize, 39), app.focused_index);
+        try std.testing.expect(app.scroll_y > 0);
+        try std.testing.expect(app.initial_selection == null);
+    }
+}
+
+test "grouped startup reveal owns and selects all requested items" {
+    const allocator = std.testing.allocator;
+    const listing = @import("app_listing.zig");
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+        .w = 960,
+        .h = 640,
+        .show_hidden = true,
+    };
+    defer listing.cancelInitialSelection(&app);
+    var rows = [_]ViewItem{
+        .{ .name = "other", .path = "/downloads/other", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "", .selected = true },
+        .{ .name = "first", .path = "/downloads/first", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "" },
+        .{ .name = ".second", .path = "/downloads/.second", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "" },
+    };
+    app.items = .fromOwnedSlice(&rows);
+    const supplied = try allocator.dupe(u8, "/downloads/first");
+    defer allocator.free(supplied);
+    try app.selectManyOnLoad(&.{ supplied, "/downloads/.second" });
+    try std.testing.expect(app.show_hidden);
+    try std.testing.expect(app.initial_selection == null);
+    try std.testing.expect(app.initial_selections.items[0].ptr != supplied.ptr);
+    @memset(supplied, 'x');
+    try std.testing.expectEqualStrings("/downloads/first", app.initial_selections.items[0]);
+    listing.applyInitialSelection(&app, "/downloads", 1);
+    try std.testing.expect(!rows[0].selected);
+    try std.testing.expect(rows[1].selected);
+    try std.testing.expect(rows[2].selected);
+    try std.testing.expectEqual(@as(?usize, 1), app.focused_index);
+    try std.testing.expectEqual(@as(usize, 0), app.initial_selections.items.len);
+}
+
+test "grouped startup reveal rejects unrelated folders without losing existing selection" {
+    const allocator = std.testing.allocator;
+    const listing = @import("app_listing.zig");
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/downloads" },
+        .home_dir = "/",
+        .items_arena = undefined,
+    };
+    defer listing.cancelInitialSelection(&app);
+    app.selectOnLoad("/downloads/original");
+    try std.testing.expectError(error.InvalidSelectionParent,
+        app.selectManyOnLoad(&.{ "/downloads/a", "/other/b" }));
+    try std.testing.expectEqualStrings("/downloads/original", app.initial_selection.?);
+    const too_many: [17][]const u8 = @splat("/downloads/file");
+    try std.testing.expectError(error.InvalidSelectionCount, app.selectManyOnLoad(&too_many));
+    try std.testing.expectEqualStrings("/downloads/original", app.initial_selection.?);
 }

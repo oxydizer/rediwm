@@ -33,9 +33,9 @@ pub fn update(input: *Input, source: *Toplevel) void {
             input.tab_drop_target = null;
         }
     }
-    if (found) |f| {
-        f.toplevel.setTabDrop(f.index);
-        input.tab_drop_target = f.toplevel;
+    if (found) |drop| {
+        drop.toplevel.setTabDrop(drop.index);
+        input.tab_drop_target = drop.toplevel;
     }
 }
 

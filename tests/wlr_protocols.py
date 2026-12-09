@@ -8,6 +8,7 @@ import select
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -403,9 +404,33 @@ def system_bell(tmp):
         result = s.ipc.action("play_sound", {"event": "bell"})
         assert result["event"] == "bell" and result["pid"] > 0, result
         wait_for(lambda: calls.read_text().splitlines() == [str(sound)] * 4, "IPC sound did not play")
+
+        # The terminal's OSC uses BEL as its terminator. Only the later plain
+        # BELs should ring, even when the PTY command exits immediately.
+        trigger = tmp / "ring-terminal"
+        script = r"""
+import os
+from pathlib import Path
+import sys
+import time
+
+os.write(1, b"\x1b]2;Bell probe ready\x07")
+while not Path(sys.argv[1]).exists():
+    time.sleep(0.01)
+os.write(1, b"\x07" * 12)
+"""
+        terminal = s.spawn(str(ROOT / "zig-out/bin/rediwm-terminal"), "-e", sys.executable, "-c", script, str(trigger))
+        wait_for(lambda: (s.window("rediwm-terminal") or {}).get("title") == "Bell probe ready",
+                 "terminal bell probe did not map")
+        time.sleep(0.35)
+        assert calls.read_text().splitlines() == [str(sound)] * 4, "the OSC terminator rang"
+        trigger.touch()
+        wait_for(lambda: len(calls.read_text().splitlines()) >= 5, "RediTerm BEL did not ring the system bell")
+        assert terminal.wait(timeout=5) == 0
+        assert calls.read_text().splitlines() == [str(sound)] * 5, "the terminal burst rang more than once"
     finally:
         s.close()
-    print("PASS: xdg-system-bell playback, burst coalescing, mute and session lock")
+    print("PASS: xdg-system-bell playback, burst coalescing, mute, session lock and RediTerm BEL")
 
 
 def xdg_foreign(tmp):

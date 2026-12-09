@@ -34,7 +34,7 @@ def run():
                 widgets = {w["path"]: w for w in ipc.get_widget_tree("start_menu")["widgets"] if w["path"]}
                 ipc.move_cursor(*centre(widgets["start_menu/search/search_input"]["global_box"]))
                 assert state() == ("theme", "text"), ipc.get_input_state()
-                ipc.move_cursor(*centre(widgets["start_menu/categories/all"]["global_box"]))
+                ipc.move_cursor(*centre(widgets["start_menu/footer/views/view_all"]["global_box"]))
                 assert state() == ("default", "default"), ipc.get_input_state()
                 ipc.close_panel("start_menu")
                 wait_for(lambda: ipc.hit_test(*centre(widgets["start_menu/search/search_input"]["global_box"]))

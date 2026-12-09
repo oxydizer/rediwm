@@ -21,7 +21,7 @@ pub const Encode = extern struct {
 pub const Renderer = opaque {
     extern fn rediwm_output_renderer_set_ribbons(renderer: *Renderer, enabled: bool) bool;
     pub const setRibbons = rediwm_output_renderer_set_ribbons;
-    extern fn rediwm_output_renderer_create(renderer: *wlr.Renderer) ?*Renderer;
+    extern fn rediwm_output_renderer_create(renderer: *wlr.Renderer, allocator: *wlr.Allocator, loop: *@import("wayland").server.wl.EventLoop) ?*Renderer;
     pub const create = rediwm_output_renderer_create;
     extern fn rediwm_output_renderer_enable_shapes(renderer: *Renderer) bool;
     pub const enableShapes = rediwm_output_renderer_enable_shapes;
@@ -31,9 +31,14 @@ pub const Renderer = opaque {
     pub const enablePolygons = rediwm_output_renderer_enable_polygons;
     extern fn rediwm_output_renderer_enable_backdrops(renderer: *Renderer) bool;
     pub const enableBackdrops = rediwm_output_renderer_enable_backdrops;
+    extern fn rediwm_output_renderer_release_panorama(renderer: *Renderer) void;
+    pub const releasePanorama = rediwm_output_renderer_release_panorama;
+    extern fn rediwm_output_renderer_release_cover_flow(renderer: *Renderer) void;
+    /// Frees the cover-flow card texture once the switcher has closed.
+    pub const releaseCoverFlow = rediwm_output_renderer_release_cover_flow;
     extern fn rediwm_output_renderer_destroy(renderer: ?*Renderer) void;
     pub const destroy = rediwm_output_renderer_destroy;
-    extern fn rediwm_scene_target_build_state(renderer: *Renderer, projection: *Projection, target: *SceneTarget, state: *wlr.Output.State) bool;
+    extern fn rediwm_scene_target_build_state(renderer: *Renderer, projection: *Projection, target: *SceneTarget, state: *wlr.Output.State, panorama_wallpaper: ?*const @import("node.zig").Node) bool;
     pub const buildState = rediwm_scene_target_build_state;
     extern fn rediwm_output_begin_pass(renderer: *Renderer, buffer: *wlr.Buffer, options: ?*const wlr.Renderer.BufferPassOptions) ?*wlr.RenderPass;
     pub const beginPass = rediwm_output_begin_pass;

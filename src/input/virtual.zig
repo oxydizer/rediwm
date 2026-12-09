@@ -79,13 +79,13 @@ pub const SyntheticKeyboard = struct {
         var k: xkb.Keycode = min_k;
         while (k <= max_k) : (k += 1) {
             const num_layouts = keymap.numLayoutsForKey(k);
-            var g: u32 = 0;
-            while (g < num_layouts) : (g += 1) {
-                const num_levels = keymap.numLevelsForKey(k, g);
-                var l: u32 = 0;
-                while (l < num_levels) : (l += 1) {
-                    const syms = keymap.keyGetSymsByLevel(k, g, l);
-                    const shift = (l > 0);
+            var group: u32 = 0;
+            while (group < num_layouts) : (group += 1) {
+                const num_levels = keymap.numLevelsForKey(k, group);
+                var level: u32 = 0;
+                while (level < num_levels) : (level += 1) {
+                    const syms = keymap.keyGetSymsByLevel(k, group, level);
+                    const shift = (level > 0);
                     for (syms) |sym| {
                         if (k >= 8) {
                             const evdev_code = k - 8;
@@ -102,8 +102,8 @@ pub const SyntheticKeyboard = struct {
         }
     }
 
-    pub fn lookupChar(synthetic: *SyntheticKeyboard, c: u8) ?KeyInfo {
-        const sym = xkb.Keysym.fromUTF32(c);
+    pub fn lookupChar(synthetic: *SyntheticKeyboard, char: u8) ?KeyInfo {
+        const sym = xkb.Keysym.fromUTF32(char);
         if (@intFromEnum(sym) == 0) return null;
         return synthetic.sym_map.get(sym);
     }
@@ -135,8 +135,8 @@ pub const SyntheticKeyboard = struct {
     }
 
     pub fn sendShiftModifier(synthetic: *SyntheticKeyboard, active: bool) void {
-        if (synthetic.wlr_kbd.keymap) |km| {
-            const shift_idx = km.modGetIndex("Shift");
+        if (synthetic.wlr_kbd.keymap) |keymap| {
+            const shift_idx = keymap.modGetIndex("Shift");
             const shift_mask: u32 = if (shift_idx != xkb.mod_invalid) (@as(u32, 1) << @intCast(shift_idx)) else 1;
             const depressed = if (active) shift_mask else 0;
             synthetic.wlr_kbd.notifyModifiers(.{
@@ -192,8 +192,8 @@ pub const VirtualInput = struct {
     active_sequence: ?*Sequence = null,
 
     pub fn create(server: *Server, allocator: std.mem.Allocator) !*VirtualInput {
-        const vi = try allocator.create(VirtualInput);
-        errdefer allocator.destroy(vi);
+        const virtual_input = try allocator.create(VirtualInput);
+        errdefer allocator.destroy(virtual_input);
 
         const kbd = try SyntheticKeyboard.create(server, allocator);
         errdefer kbd.destroy();
@@ -205,63 +205,63 @@ pub const VirtualInput = struct {
         // capabilities. Clients must still bind the synthetic keyboard/pointer.
         server.input.seat.setCapabilities(.{ .keyboard = true, .pointer = true });
 
-        vi.* = .{
+        virtual_input.* = .{
             .server = server,
             .allocator = allocator,
             .keyboard = kbd,
             .pointer = ptr,
         };
 
-        return vi;
+        return virtual_input;
     }
 
-    pub fn destroy(vi: *VirtualInput) void {
-        if (vi.active_sequence) |seq| {
-            vi.cancelSequence(seq);
+    pub fn destroy(virtual_input: *VirtualInput) void {
+        if (virtual_input.active_sequence) |seq| {
+            virtual_input.cancelSequence(seq);
         }
-        vi.keyboard.destroy();
-        vi.pointer.destroy();
-        vi.allocator.destroy(vi);
+        virtual_input.keyboard.destroy();
+        virtual_input.pointer.destroy();
+        virtual_input.allocator.destroy(virtual_input);
     }
 
-    pub fn startSequence(vi: *VirtualInput, seq: *Sequence) !void {
-        if (vi.active_sequence != null) return error.Busy;
-        vi.active_sequence = seq;
-        errdefer vi.active_sequence = null;
+    pub fn startSequence(virtual_input: *VirtualInput, seq: *Sequence) !void {
+        if (virtual_input.active_sequence != null) return error.Busy;
+        virtual_input.active_sequence = seq;
+        errdefer virtual_input.active_sequence = null;
 
-        const event_loop = vi.server.wl_server.getEventLoop();
+        const event_loop = virtual_input.server.wl_server.getEventLoop();
         const source = try event_loop.addTimer(
             *VirtualInput,
             handleSequenceTimer,
-            vi,
+            virtual_input,
         );
         seq.timer_source = source;
         source.timerUpdate(1) catch {};
     }
 
-    pub fn cancelSequence(vi: *VirtualInput, seq: *Sequence) void {
+    pub fn cancelSequence(virtual_input: *VirtualInput, seq: *Sequence) void {
         if (seq.timer_source) |source| {
             source.remove();
             seq.timer_source = null;
         }
-        seq.steps.deinit(vi.allocator);
+        seq.steps.deinit(virtual_input.allocator);
         if (seq.request_id) |rid| {
             switch (rid) {
-                .string => |s| vi.allocator.free(s),
+                .string => |string| virtual_input.allocator.free(string),
                 .integer => {},
             }
         }
-        if (vi.active_sequence == seq) {
-            vi.active_sequence = null;
+        if (virtual_input.active_sequence == seq) {
+            virtual_input.active_sequence = null;
         }
-        vi.allocator.destroy(seq);
+        virtual_input.allocator.destroy(seq);
     }
 
-    fn handleSequenceTimer(vi: *VirtualInput) c_int {
-        const seq = vi.active_sequence orelse return 0;
-        if (vi.server.locker != null or vi.server.polkit_dialog != null) {
-            if (seq.on_complete) |done| done(vi, seq, "SessionLocked");
-            vi.cancelSequence(seq);
+    fn handleSequenceTimer(virtual_input: *VirtualInput) c_int {
+        const seq = virtual_input.active_sequence orelse return 0;
+        if (virtual_input.server.locker != null or virtual_input.server.polkit_dialog != null) {
+            if (seq.on_complete) |done| done(virtual_input, seq, "SessionLocked");
+            virtual_input.cancelSequence(seq);
             return 0;
         }
         const now = nowMs();
@@ -271,21 +271,21 @@ pub const VirtualInput = struct {
             seq.current_index += 1;
 
             switch (step) {
-                .move_cursor => |m| {
-                    vi.server.input.warpCursor(m.x, m.y, now);
+                .move_cursor => |move_cursor| {
+                    virtual_input.server.input.warpCursor(move_cursor.x, move_cursor.y, now);
                 },
-                .pointer_button => |b| {
-                    vi.pointer.sendButton(now, b.button, b.state);
+                .pointer_button => |pointer_button| {
+                    virtual_input.pointer.sendButton(now, pointer_button.button, pointer_button.state);
                 },
                 .key => |k| {
-                    vi.keyboard.sendKey(now, k.keycode, k.state);
+                    virtual_input.keyboard.sendKey(now, k.keycode, k.state);
                 },
-                .shift_modifier => |s| {
-                    vi.keyboard.sendShiftModifier(s.active);
+                .shift_modifier => |shift_modifier| {
+                    virtual_input.keyboard.sendShiftModifier(shift_modifier.active);
                 },
-                .axis => |a| {
-                    vi.server.input.processAxis(now, a.orientation, a.delta, 0, .continuous, .identical);
-                    vi.server.input.seat.pointerNotifyFrame();
+                .axis => |axis| {
+                    virtual_input.server.input.processAxis(now, axis.orientation, axis.delta, 0, .continuous, .identical);
+                    virtual_input.server.input.seat.pointerNotifyFrame();
                 },
             }
 
@@ -300,34 +300,30 @@ pub const VirtualInput = struct {
         // Sequence finished
         const on_complete = seq.on_complete;
         const target_seq = seq;
-        vi.active_sequence = null;
+        virtual_input.active_sequence = null;
         if (seq.timer_source) |source| {
             source.remove();
             target_seq.timer_source = null;
         }
 
         if (on_complete) |func| {
-            func(vi, target_seq, null);
+            func(virtual_input, target_seq, null);
         }
 
-        target_seq.steps.deinit(vi.allocator);
+        target_seq.steps.deinit(virtual_input.allocator);
         if (target_seq.request_id) |rid| {
             switch (rid) {
-                .string => |s| vi.allocator.free(s),
+                .string => |string| virtual_input.allocator.free(string),
                 .integer => {},
             }
         }
-        vi.allocator.destroy(target_seq);
+        virtual_input.allocator.destroy(target_seq);
 
         return 0;
     }
 
     pub fn nowMs() u32 {
-        // The OS's own constant: 1 is CLOCK_MONOTONIC on Linux but CLOCK_VIRTUAL
-        // (process CPU time) on FreeBSD.
-        var ts: std.posix.timespec = undefined;
-        if (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts)) != .SUCCESS) return 0;
-        const ms: u64 = @intCast(@as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000));
+        const ms: u64 = @intCast(@import("platform").clock.monotonicMs());
         return @truncate(ms);
     }
 };

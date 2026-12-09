@@ -9,7 +9,7 @@ const tr = i18n.tr;
 const ui = @import("ui");
 const cairo = ui.cairo;
 const theme = ui.theme;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const app = @import("app.zig");
 const App = app.App;
 const Rect = cairo.Rect;
@@ -28,14 +28,14 @@ pub const collapse_room: f32 = collapse_size + 22;
 fn boxes(self: *const App) [2]Rect {
     const full = @as(f32, @floatFromInt(self.w)) - 32;
     const half = (full - 16) / 2;
-    const t = std.math.clamp(self.card_t, 0, 1);
-    const grow = (full - half) * t;
+    const progress = std.math.clamp(self.card_t, 0, 1);
+    const grow = (full - half) * progress;
     var out: [2]Rect = undefined;
     if (self.card == 0) {
         out[0] = .{ .x = 16, .y = top, .w = half + grow, .h = card_h };
         out[1] = .{ .x = 32 + half + grow, .y = top, .w = half, .h = card_h };
     } else {
-        out[1] = .{ .x = 32 + half - (16 + half) * t, .y = top, .w = half + grow, .h = card_h };
+        out[1] = .{ .x = 32 + half - (16 + half) * progress, .y = top, .w = half + grow, .h = card_h };
         out[0] = .{ .x = out[1].x - 16 - half, .y = top, .w = half, .h = card_h };
     }
     return out;
@@ -55,9 +55,9 @@ pub fn layout(self: *App) void {
 }
 
 fn place(widget: *ui.layout.Widget, box: ?Rect) void {
-    const b = box orelse Rect{ .x = -1, .y = -1, .w = 0, .h = 0 };
-    ui.measure.measure(widget, b.w, b.h);
-    ui.arrange.arrange(widget, b.x, b.y, b.w, b.h);
+    const bounds = box orelse Rect{ .x = -1, .y = -1, .w = 0, .h = 0 };
+    ui.measure.measure(widget, bounds.w, bounds.h);
+    ui.arrange.arrange(widget, bounds.x, bounds.y, bounds.w, bounds.h);
 }
 
 pub fn paint(self: *App, cr: *c.cairo_t) void {
@@ -66,17 +66,17 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
     defer c.cairo_restore(cr);
     c.cairo_rectangle(cr, 16, top, full, card_h);
     c.cairo_clip(cr);
-    const t = std.math.clamp(self.card_t, 0, 1);
+    const progress = std.math.clamp(self.card_t, 0, 1);
     for (boxes(self), 0..) |box, index| {
-        const leaving = t > 0 and index != self.card;
-        if (leaving and t >= 1) continue;
+        const leaving = progress > 0 and index != self.card;
+        if (leaving and progress >= 1) continue;
         const group = leaving;
         if (group) c.cairo_push_group(cr);
         paintFrame(self, cr, index, box);
-        if (index == self.card and t > 0) {
+        if (index == self.card and progress > 0) {
             // Cross-fade through the midpoint: compact content out, expanded in.
-            const expanded = t >= 0.5;
-            const alpha = if (expanded) 2 * t - 1 else 1 - 2 * t;
+            const expanded = progress >= 0.5;
+            const alpha = if (expanded) 2 * progress - 1 else 1 - 2 * progress;
             if (alpha > 0) {
                 if (alpha < 1) c.cairo_push_group(cr);
                 if (!expanded) paintCompact(self, cr, index, box) else if (index == 0) cpu_view.paint(self, cr, box) else ram_view.paint(self, cr, box);
@@ -88,7 +88,7 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
         } else paintCompact(self, cr, index, box);
         if (group) {
             c.cairo_pop_group_to_source(cr);
-            c.cairo_paint_with_alpha(cr, 1 - t);
+            c.cairo_paint_with_alpha(cr, 1 - progress);
         }
     }
 }
@@ -128,18 +128,18 @@ pub fn paintBadge(cr: *c.cairo_t, index: usize, box: Rect, compact: bool) void {
 }
 
 pub fn cpuPercent(self: *const App) ?f64 {
-    return if (self.model.snapshot) |s| s.cpu_percent else null;
+    return if (self.model.snapshot) |snapshot| snapshot.cpu_percent else null;
 }
 
 pub fn memoryPercent(self: *const App) ?f64 {
-    const m = (self.model.snapshot orelse return null).memory orelse return null;
-    return if (m.total > 0) @as(f64, @floatFromInt(m.used())) * 100 / @as(f64, @floatFromInt(m.total)) else null;
+    const memory = (self.model.snapshot orelse return null).memory orelse return null;
+    return if (memory.total > 0) @as(f64, @floatFromInt(memory.used())) * 100 / @as(f64, @floatFromInt(memory.total)) else null;
 }
 
 /// The card's large current percentage.
 pub fn paintPercent(cr: *c.cairo_t, percent: ?f64, box: Rect, scale: f32) void {
     var buf: [32]u8 = undefined;
-    const text = if (percent) |p| std.fmt.bufPrint(&buf, "{d:.1}%", .{p}) catch "—" else "—";
+    const text = if (percent) |value| std.fmt.bufPrint(&buf, "{d:.1}%", .{value}) catch "—" else "—";
     label(cr, text, box, cairo.headingSize() * scale, true);
 }
 
@@ -147,7 +147,7 @@ fn paintCompact(self: *App, cr: *c.cairo_t, index: usize, box: Rect) void {
     const compact = box.w < 420;
     const info_width = std.math.clamp(box.w * 0.38, 200, 260);
     const snap = self.model.snapshot;
-    const mem = if (snap) |s| s.memory else null;
+    const mem = if (snap) |current| current.memory else null;
     const percent = if (index == 0) cpuPercent(self) else memoryPercent(self);
     paintBadge(cr, index, box, compact);
     const text_x = box.x + (if (compact) @as(f32, 48) else 62);
@@ -166,7 +166,7 @@ fn paintCompact(self: *App, cr: *c.cairo_t, index: usize, box: Rect) void {
     if (index == 0) {
         label(cr, cpuLine(self, &buf), details, cairo.textSize(), false);
     } else {
-        const text = if (mem) |m| app.bytesPair(&buf, m.used(), m.total) else "—";
+        const text = if (mem) |usage| app.bytesPair(&buf, usage.used(), usage.total) else "—";
         label(cr, text, details, cairo.textSize(), false);
         const meter: Rect = if (compact)
             .{ .x = box.x + 12, .y = box.y + 66, .w = box.w - 24, .h = 4 }
@@ -174,7 +174,7 @@ fn paintCompact(self: *App, cr: *c.cairo_t, index: usize, box: Rect) void {
             .{ .x = text_x, .y = box.y + 101, .w = text_w, .h = 8 };
         paintMeter(cr, meter, percent);
     }
-    const axis_w = axisWidth(cr, index, if (mem) |m| m.total else null);
+    const axis_w = axisWidth(cr, index, if (mem) |usage| usage.total else null);
     const graph: Rect = if (compact)
         .{ .x = box.x + 12, .y = box.y + 78, .w = box.w - 32 - axis_w, .h = 32 }
     else
@@ -185,14 +185,14 @@ fn paintCompact(self: *App, cr: *c.cairo_t, index: usize, box: Rect) void {
 /// "3.2 GHz · 16 CPUs", or just the count without a frequency.
 pub fn cpuLine(self: *const App, buf: []u8) []const u8 {
     var count_buf: [48]u8 = undefined;
-    const system = if (self.model.snapshot) |s| s.system else @import("proc.zig").System{};
-    const count = if (system.logical_cpus) |n| i18n.fmt(&count_buf, i18n.trn("{n} CPU", "{n} CPUs", n), .{ .n = n }) catch "—" else "—";
+    const system = if (self.model.snapshot) |snapshot| snapshot.system else @import("proc.zig").System{};
+    const count = if (system.logical_cpus) |logical_cpus| i18n.fmt(&count_buf, i18n.trn("{n} CPU", "{n} CPUs", logical_cpus), .{ .n = logical_cpus }) catch "—" else "—";
     return if (system.frequency_ghz) |ghz| std.fmt.bufPrint(buf, "{d:.1} GHz · {s}", .{ ghz, count }) catch "—" else std.fmt.bufPrint(buf, "{s}", .{count}) catch "—";
 }
 
 /// The 60-second history with its grid, axis and caption (not when compact).
 pub fn paintGraph(self: *const App, cr: *c.cairo_t, index: usize, graph: Rect, compact: bool) void {
-    const total = if (self.model.snapshot) |s| if (s.memory) |m| m.total else null else null;
+    const total = if (self.model.snapshot) |snapshot| if (snapshot.memory) |memory| memory.total else null else null;
     paintGrid(cr, graph, index, total, compact);
     paintHistory(self, cr, index, graph);
     if (!compact) label(cr, tr("60 seconds"), .{ .x = graph.x, .y = graph.y + graph.h + 2, .w = graph.w, .h = 16 }, cairo.statusSize(), false);
@@ -222,8 +222,8 @@ pub fn paintMeter(cr: *c.cairo_t, box: Rect, percent: ?f64) void {
 pub fn drawMeter(renderer: *ui.paint.Renderer, box: Rect, percent: ?f64) void {
     if (box.w <= 0 or box.h <= 0) return;
     renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = theme.global.app_divider, .radius = box.h / 2 });
-    const p = percent orelse return;
-    const width = box.w * @as(f32, @floatCast(std.math.clamp(p / 100, 0, 1)));
+    const value = percent orelse return;
+    const width = box.w * @as(f32, @floatCast(std.math.clamp(value / 100, 0, 1)));
     if (width > 0) renderer.fillRect(box.x, box.y, width, box.h, .{ .color = theme.shellPalette().accent, .radius = @min(width, box.h) / 2 });
 }
 

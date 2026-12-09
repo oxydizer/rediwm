@@ -39,6 +39,7 @@ pub const Wallpaper = struct {
     buffer: *wlr.Buffer,
     /// Without alpha: hides what is below, as the decoded image's format said.
     opaque_image: bool,
+    arctic_fog: bool = false,
 
     pub fn width(w: Wallpaper) i32 {
         return w.buffer.width;
@@ -61,8 +62,36 @@ pub const Wallpaper = struct {
         } else node.setOpaqueRegion(null);
     }
 
+    /// Fills the box with a centered crop while preserving the aspect ratio.
+    pub fn attachCover(w: Wallpaper, node: *sn.Buffer, box: wlr.Box) void {
+        node.node.setPosition(box.x, box.y);
+        w.attach(node, box.width, box.height);
+        const image_width: f64 = @floatFromInt(w.width());
+        const image_height: f64 = @floatFromInt(w.height());
+        const dest_width: f64 = @floatFromInt(box.width);
+        const dest_height: f64 = @floatFromInt(box.height);
+        const scale = @max(dest_width / image_width, dest_height / image_height);
+        const source_width = @min(dest_width / scale, image_width);
+        const source_height = @min(dest_height / scale, image_height);
+        node.setSourceBox(&.{
+            .x = (image_width - source_width) / 2,
+            .y = (image_height - source_height) / 2,
+            .width = source_width,
+            .height = source_height,
+        });
+    }
+
     pub fn release(w: Wallpaper) void {
         w.buffer.unlock();
+    }
+
+    pub fn fromDecoded(server: *Server, decoded: png.Image) ?Wallpaper {
+        const image = ImageBuffer.createFromDecoded(decoded) catch |err| {
+            log.warn("wallpaper upload: {}", .{err});
+            decoded.deinit(@import("../main.zig").gpa);
+            return null;
+        };
+        return fromImage(server, image);
     }
 
     /// Uploads `image` and drops it (freeing its pixels).
@@ -76,25 +105,28 @@ pub const Wallpaper = struct {
     }
 };
 
-pub fn applyDecodedWallpaper(server: *Server, decoded: png.Image) void {
-    const image = ImageBuffer.createFromDecoded(decoded) catch |err| {
-        log.warn("applyDecodedWallpaper: {}", .{err});
-        decoded.deinit(@import("../main.zig").gpa);
+fn applyDecodedWallpaper(server: *Server, decoded: png.Image, path: []const u8) void {
+    var shown = Wallpaper.fromDecoded(server, decoded) orelse {
         startup.markWallpaperFailed();
         return;
     };
-    // The upload copies the pixels; dropping the image frees them.
-    const shown = Wallpaper.fromImage(server, image) orelse {
-        startup.markWallpaperFailed();
-        return;
-    };
+    shown.arctic_fog = isArcticMountains(server, path);
     const old = server.wallpaper;
     server.wallpaper = shown;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         output.replaceWallpaper(server.wallpaper.?);
     }
+    server.world.panorama.syncWallpaper(server);
     if (old) |prev| prev.release();
+}
+
+fn isArcticMountains(server: *Server, path: []const u8) bool {
+    if (server.greeter_mode or !std.mem.eql(u8, std.fs.path.basename(path), "arctic-mountains.webp")) return false;
+    const allocator = @import("../main.zig").gpa;
+    const dir = wallpapers.bundledDir(allocator, server.io) catch return false;
+    defer allocator.free(dir);
+    return std.mem.eql(u8, dir, std.fs.path.dirname(path) orelse "");
 }
 
 pub fn handleCatalogWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int {
@@ -106,10 +138,10 @@ pub fn handleCatalogWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int {
     // moving the entries in), which the cached theme index has not seen.
     server.iconRefreshInstalled();
     if (server.input.open_control_center) |cc| cc.refresh();
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         output.dock.invalidate();
-        if (output.start_menu) |sm| sm.refreshCatalog();
+        if (output.start_menu) |start_menu| start_menu.refreshCatalog();
     }
     server.startup_warmup.onCatalogReady(server);
     if (server.ipc) |ipc| ipc.wait_mgr.checkAll();
@@ -148,16 +180,16 @@ pub fn loadWallpaper(server: *Server, delay_ns: u64) void {
 
     // A missing or broken choice falls back to the bundled image.
     const default = wallpapers.resolve(gpa, server.io, "") catch null;
-    defer if (default) |d| gpa.free(d);
+    defer if (default) |value| gpa.free(value);
     var candidates: [2][]const u8 = .{ path, undefined };
     var count: usize = 1;
-    if (default) |d| {
-        if (!std.mem.eql(u8, d, path)) {
-            candidates[1] = d;
+    if (default) |value| {
+        if (!std.mem.eql(u8, value, path)) {
+            candidates[1] = value;
             count = 2;
         }
     }
-    const loader = wallpaper_load.Loader.start(gpa, server.io, candidates[0..count], delay_ns, server.login_appearance_dir) catch |err| {
+    const loader = wallpaper_load.Loader.start(gpa, server.io, candidates[0..count], .{ .delay_ns = delay_ns, .login_appearance_dir = server.login_appearance_dir }) catch |err| {
         server.wallpaper_failed = true;
         log.warn("wallpaper decode worker failed: {}", .{err});
         server.forgetWallpaperSource();
@@ -197,7 +229,7 @@ pub fn handleWallpaperWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int
         if (server.wallpaper_displayed_path) |path| gpa.free(path);
         server.wallpaper_displayed_path = gpa.dupe(u8, loader.paths[result.path_index]) catch null;
         server.wallpaper_failed = result.path_index != 0;
-        applyDecodedWallpaper(server, result.image);
+        applyDecodedWallpaper(server, result.image, loader.paths[result.path_index]);
         if (server.wallpaper_thumb) |old| old.deinit(gpa);
         server.wallpaper_thumb = result.thumb;
     } else if (loader.takeFailed()) {
@@ -232,7 +264,8 @@ pub fn handleIconWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int {
     while (output_it.next()) |output| {
         if (output.taskbar) |bar| bar.notifyToplevelsChanged();
         output.dock.invalidate();
-        if (output.start_menu) |sm| sm.iconsReady();
+        if (output.start_menu) |start_menu| start_menu.iconsReady();
+        if (output.volume_popup) |popup| popup.requestPaint();
     }
     if (server.notifications) |mgr| mgr.iconsReady();
     server.input.window_menu.iconsReady();

@@ -36,7 +36,7 @@ pub fn configuredScale(server: *Server, out: *wlr.Output) f32 {
 }
 
 pub fn scaleForMode(server: *Server, out: *wlr.Output, mode: ?*wlr.Output.Mode) f32 {
-    return scaleForDimensions(server, out, if (mode) |m| m.width else out.width, if (mode) |m| m.height else out.height);
+    return scaleForDimensions(server, out, if (mode) |chosen| chosen.width else out.width, if (mode) |chosen| chosen.height else out.height);
 }
 
 pub fn scaleForDimensions(server: *Server, out: *wlr.Output, width: i32, height: i32) f32 {
@@ -75,8 +75,8 @@ pub fn configuredMode(server: *Server, out: *wlr.Output) ?@import("../output_mod
 
 pub fn resolveDisplayMode(out: *wlr.Output, width: i32, height: i32, refresh: ?i32) ?@import("../output_modes.zig").Choice {
     var best: ?*wlr.Output.Mode = null;
-    var it = out.modes.iterator(.forward);
-    while (it.next()) |mode| {
+    var iterator = out.modes.iterator(.forward);
+    while (iterator.next()) |mode| {
         if (mode.width != width or mode.height != height) continue;
         if (refresh) |rate| {
             if (mode.refresh == rate) return @import("../output_modes.zig").Choice.fromMode(mode);

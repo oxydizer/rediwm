@@ -1,0 +1,94 @@
+backend/drm: keep "max bpc" when changing it has no effect
+
+Any change to the connector's "max bpc" makes the kernel do a full modeset
+(drm_atomic_helper_check_modeset() sets connectors_changed, which i915's
+fastset does not clear). wlroots writes 8 on every modeset for 8-bit
+formats, and the kernel's boot default is 12, so the first commit after the
+firmware handoff power-cycles an eDP panel: 1.1-1.3 s on i915 (ThinkPad,
+Tiger Lake, 6.18). The kernel caps the link depth at the sink's EDID depth,
+so when both values are at least that depth the output is identical.
+
+diff --git a/backend/drm/atomic.c b/backend/drm/atomic.c
+index faa535d..72dec68 100644
+--- a/backend/drm/atomic.c
++++ b/backend/drm/atomic.c
+@@ -291,6 +291,26 @@ static uint64_t pick_max_bpc(struct wlr_drm_connector *conn, struct wlr_drm_fb *
+ 	return target_bpc;
+ }
+ 
++/*
++ * Any change to "max bpc" is a full modeset: drm_atomic_helper_check_modeset()
++ * sets connectors_changed, which a driver fastset does not clear. On eDP that
++ * power-cycles a panel the firmware already lit (over a second on i915). The
++ * kernel caps the link depth at the sink's EDID depth, so while both the
++ * current and the wanted value are at least that depth the output is the same:
++ * keep the current value.
++ */
++static bool max_bpc_needs_update(struct wlr_drm_connector *conn, uint64_t target) {
++	uint64_t current;
++	if (!get_drm_prop(conn->backend->fd, conn->id, conn->props.max_bpc, &current)) {
++		return true;
++	}
++	if (current == target) {
++		return false;
++	}
++	uint64_t sink = conn->sink_bpc > 0 ? (uint64_t)conn->sink_bpc : 0;
++	return sink == 0 || current < sink || target < sink;
++}
++
+ static void destroy_blob(struct wlr_drm_backend *drm, uint32_t id) {
+ 	if (id == 0) {
+ 		return;
+@@ -508,7 +528,10 @@ static void atomic_connector_add(struct atomic *atom,
+ 			DRM_MODE_CONTENT_TYPE_GRAPHICS);
+ 	}
+ 	if (modeset && active && conn->props.max_bpc != 0 && conn->max_bpc_bounds[1] != 0) {
+-		atomic_add(atom, conn->id, conn->props.max_bpc, pick_max_bpc(conn, state->primary_fb));
++		uint64_t max_bpc = pick_max_bpc(conn, state->primary_fb);
++		if (max_bpc_needs_update(conn, max_bpc)) {
++			atomic_add(atom, conn->id, conn->props.max_bpc, max_bpc);
++		}
+ 	}
+ 	if (conn->props.colorspace != 0) {
+ 		atomic_add(atom, conn->id, conn->props.colorspace, state->colorspace);
+diff --git a/backend/drm/drm.c b/backend/drm/drm.c
+index bd29872..d3af766 100644
+--- a/backend/drm/drm.c
++++ b/backend/drm/drm.c
+@@ -1722,6 +1722,7 @@ static bool connect_drm_connector(struct wlr_drm_connector *wlr_conn,
+ 	}
+ 
+ 	memset(wlr_conn->max_bpc_bounds, 0, sizeof(wlr_conn->max_bpc_bounds));
++	wlr_conn->sink_bpc = 0;
+ 	if (wlr_conn->props.max_bpc != 0) {
+ 		if (!introspect_drm_prop_range(drm->fd, wlr_conn->props.max_bpc,
+ 				&wlr_conn->max_bpc_bounds[0], &wlr_conn->max_bpc_bounds[1])) {
+diff --git a/backend/drm/util.c b/backend/drm/util.c
+index 1e0307d..469c460 100644
+--- a/backend/drm/util.c
++++ b/backend/drm/util.c
+@@ -83,6 +83,11 @@ void parse_edid(struct wlr_drm_connector *conn, size_t len, const uint8_t *data)
+ 	output->model = di_info_get_model(info);
+ 	output->serial = di_info_get_serial(info);
+ 
++	const struct di_edid_video_input_digital *digital = di_edid_get_video_input_digital(edid);
++	if (digital != NULL) {
++		conn->sink_bpc = digital->color_bit_depth;
++	}
++
+ 	const struct di_color_primaries *color_characteristics = di_info_get_default_color_primaries(info);
+ 	if (color_characteristics->has_primaries) {
+ 		output->default_primaries_value = (struct wlr_color_primaries) {
+diff --git a/include/backend/drm/drm.h b/include/backend/drm/drm.h
+index a8c5e07..d1dc38c 100644
+--- a/include/backend/drm/drm.h
++++ b/include/backend/drm/drm.h
+@@ -199,6 +199,8 @@ struct wlr_drm_connector {
+ 	drmModeConnection status;
+ 	uint32_t id;
+ 	uint64_t max_bpc_bounds[2];
++	// Colour depth from the EDID's digital input field, zero if unknown.
++	int sink_bpc;
+ 	struct wlr_drm_lease *lease;
+ 
+ 	struct wlr_drm_crtc *crtc;

@@ -61,7 +61,7 @@ pub const Manager = struct {
         for (mgr.pending_jobs.items) |*job| {
             mgr.allocator.free(job.output_name);
             mgr.allocator.free(job.capture_mode);
-            if (job.path) |p| mgr.allocator.free(p);
+            if (job.path) |path| mgr.allocator.free(path);
         }
         mgr.pending_jobs.deinit(mgr.allocator);
         global_mgr = null;
@@ -85,7 +85,7 @@ pub const Manager = struct {
                 const job = mgr.pending_jobs.orderedRemove(idx);
                 mgr.allocator.free(job.output_name);
                 mgr.allocator.free(job.capture_mode);
-                if (job.path) |p| mgr.allocator.free(p);
+                if (job.path) |path| mgr.allocator.free(path);
             } else {
                 idx += 1;
             }
@@ -162,12 +162,12 @@ pub const Manager = struct {
             if (!toplevel.isMapped()) return .{ .err = "WindowNotVisible" };
 
             // Decorated frame geometry
-            const a = mgr.server.world.toLayout(@floatFromInt(toplevel.x), @floatFromInt(toplevel.y));
-            const b = mgr.server.world.toLayout(@floatFromInt(toplevel.x + toplevel.chrome_width), @floatFromInt(toplevel.y + toplevel.chrome_height));
-            const win_x: i32 = @intFromFloat(@round(a.x));
-            const win_y: i32 = @intFromFloat(@round(a.y));
-            const win_w: i32 = @as(i32, @intFromFloat(@round(b.x))) - win_x;
-            const win_h: i32 = @as(i32, @intFromFloat(@round(b.y))) - win_y;
+            const origin = mgr.server.world.toLayout(@floatFromInt(toplevel.x), @floatFromInt(toplevel.y));
+            const corner = mgr.server.world.toLayout(@floatFromInt(toplevel.x + toplevel.chrome_width), @floatFromInt(toplevel.y + toplevel.chrome_height));
+            const win_x: i32 = @intFromFloat(@round(origin.x));
+            const win_y: i32 = @intFromFloat(@round(origin.y));
+            const win_w: i32 = @as(i32, @intFromFloat(@round(corner.x))) - win_x;
+            const win_h: i32 = @as(i32, @intFromFloat(@round(corner.y))) - win_y;
 
             // Intersect with output logical box
             const ix = @max(win_x, out_box.x);
@@ -197,12 +197,12 @@ pub const Manager = struct {
             if (!toplevel.isMapped()) return .{ .err = "WindowNotVisible" };
 
             const shadow_margin: i32 = @intFromFloat(@ceil(@import("ui").theme.global.shadow_size));
-            const a = mgr.server.world.toLayout(@floatFromInt(toplevel.x), @floatFromInt(toplevel.y));
-            const b = mgr.server.world.toLayout(@floatFromInt(toplevel.x + toplevel.chrome_width), @floatFromInt(toplevel.y + toplevel.chrome_height));
-            const win_x: i32 = @as(i32, @intFromFloat(@round(a.x))) - shadow_margin;
-            const win_y: i32 = @as(i32, @intFromFloat(@round(a.y))) - shadow_margin;
-            const win_w: i32 = @as(i32, @intFromFloat(@round(b.x))) - @as(i32, @intFromFloat(@round(a.x))) + 2 * shadow_margin;
-            const win_h: i32 = @as(i32, @intFromFloat(@round(b.y))) - @as(i32, @intFromFloat(@round(a.y))) + 2 * shadow_margin + @as(i32, @intFromFloat(@ceil(@import("ui").theme.global.shadow_offset_y)));
+            const origin = mgr.server.world.toLayout(@floatFromInt(toplevel.x), @floatFromInt(toplevel.y));
+            const corner = mgr.server.world.toLayout(@floatFromInt(toplevel.x + toplevel.chrome_width), @floatFromInt(toplevel.y + toplevel.chrome_height));
+            const win_x: i32 = @as(i32, @intFromFloat(@round(origin.x))) - shadow_margin;
+            const win_y: i32 = @as(i32, @intFromFloat(@round(origin.y))) - shadow_margin;
+            const win_w: i32 = @as(i32, @intFromFloat(@round(corner.x))) - @as(i32, @intFromFloat(@round(origin.x))) + 2 * shadow_margin;
+            const win_h: i32 = @as(i32, @intFromFloat(@round(corner.y))) - @as(i32, @intFromFloat(@round(origin.y))) + 2 * shadow_margin + @as(i32, @intFromFloat(@ceil(@import("ui").theme.global.shadow_offset_y)));
 
             const ix = @max(win_x, out_box.x);
             const iy = @max(win_y, out_box.y);
@@ -222,15 +222,15 @@ pub const Manager = struct {
         }
 
         // Validate path if provided
-        if (params.path) |p| {
-            if (!std.fs.path.isAbsolute(p)) {
+        if (params.path) |path| {
+            if (!std.fs.path.isAbsolute(path)) {
                 return .{ .err = "InvalidPath: compositor path must be absolute" };
             }
 
             // Check if destination file exists
-            if (std.posix.openat(std.posix.AT.FDCWD, p, .{}, 0)) |fd| {
+            if (std.posix.openat(std.posix.AT.FDCWD, path, .{}, 0)) |fd| {
                 _ = std.posix.system.close(fd);
-                const msg = try std.fmt.allocPrint(mgr.allocator, "FileExists: {s}", .{p});
+                const msg = try std.fmt.allocPrint(mgr.allocator, "FileExists: {s}", .{path});
                 return .{ .err = msg };
             } else |_| {}
         }
@@ -245,7 +245,7 @@ pub const Manager = struct {
         const dup_mode = try mgr.allocator.dupe(u8, mode_str);
         errdefer mgr.allocator.free(dup_mode);
 
-        const dup_path = if (params.path) |p| try mgr.allocator.dupe(u8, p) else null;
+        const dup_path = if (params.path) |path| try mgr.allocator.dupe(u8, path) else null;
 
         try mgr.pending_jobs.append(mgr.allocator, .{
             .job_id = job_id,
@@ -312,16 +312,16 @@ pub const Manager = struct {
                 mgr.server.overlay_tree.node.setEnabled(false);
                 disabled_nodes.append(mgr.allocator, &mgr.server.overlay_tree.node) catch {};
             }
-            var it = mgr.server.world.toplevels.iterator(.forward);
-            while (it.next()) |tl| {
-                if (job.window_id != null and tl.id != job.window_id.?) {
-                    if (tl.frame_tree.node.enabled) {
-                        tl.frame_tree.node.setEnabled(false);
-                        disabled_nodes.append(mgr.allocator, &tl.frame_tree.node) catch {};
+            var iterator = mgr.server.world.toplevels.iterator(.forward);
+            while (iterator.next()) |window| {
+                if (job.window_id != null and window.id != job.window_id.?) {
+                    if (window.frame_tree.node.enabled) {
+                        window.frame_tree.node.setEnabled(false);
+                        disabled_nodes.append(mgr.allocator, &window.frame_tree.node) catch {};
                     }
-                    if (tl.shadow_tree.node.enabled) {
-                        tl.shadow_tree.node.setEnabled(false);
-                        disabled_nodes.append(mgr.allocator, &tl.shadow_tree.node) catch {};
+                    if (window.shadow_tree.node.enabled) {
+                        window.shadow_tree.node.setEnabled(false);
+                        disabled_nodes.append(mgr.allocator, &window.shadow_tree.node) catch {};
                     }
                 }
             }
@@ -362,18 +362,18 @@ pub const Manager = struct {
         var dev_h: u32 = buf_h;
 
         if (job.is_device_crop and job.device_crop != null) {
-            const dc = job.device_crop.?;
-            dev_x = if (dc.x < 0) 0 else @intCast(dc.x);
-            dev_y = if (dc.y < 0) 0 else @intCast(dc.y);
-            const dw: u32 = if (dc.width < 0) 0 else @intCast(dc.width);
-            const dh: u32 = if (dc.height < 0) 0 else @intCast(dc.height);
+            const device_crop = job.device_crop.?;
+            dev_x = if (device_crop.x < 0) 0 else @intCast(device_crop.x);
+            dev_y = if (device_crop.y < 0) 0 else @intCast(device_crop.y);
+            const dw: u32 = if (device_crop.width < 0) 0 else @intCast(device_crop.width);
+            const dh: u32 = if (device_crop.height < 0) 0 else @intCast(device_crop.height);
             dev_w = if (dev_x + dw > buf_w) (if (buf_w > dev_x) buf_w - dev_x else 0) else dw;
             dev_h = if (dev_y + dh > buf_h) (if (buf_h > dev_y) buf_h - dev_y else 0) else dh;
-        } else if (job.crop_box) |cb| {
-            const dx = @as(f32, @floatFromInt(cb.x)) * scale;
-            const dy = @as(f32, @floatFromInt(cb.y)) * scale;
-            const dw = @as(f32, @floatFromInt(cb.width)) * scale;
-            const dh = @as(f32, @floatFromInt(cb.height)) * scale;
+        } else if (job.crop_box) |crop_box| {
+            const dx = @as(f32, @floatFromInt(crop_box.x)) * scale;
+            const dy = @as(f32, @floatFromInt(crop_box.y)) * scale;
+            const dw = @as(f32, @floatFromInt(crop_box.width)) * scale;
+            const dh = @as(f32, @floatFromInt(crop_box.height)) * scale;
 
             dev_x = @as(u32, @intFromFloat(@round(dx)));
             dev_y = @as(u32, @intFromFloat(@round(dy)));
@@ -460,7 +460,7 @@ pub const Manager = struct {
         }
 
         // Optionally draw cursor
-        if (job.include_cursor and !is_isolated) {
+        if (job.include_cursor and !is_isolated and !mgr.server.input.cursorImageHidden()) {
             var out_box: wlr.Box = undefined;
             mgr.server.output_layout.getBox(job.output.wlr_output, &out_box);
             const cur_lx = mgr.server.input.cursor.x - @as(f64, @floatFromInt(out_box.x));
@@ -520,8 +520,8 @@ fn failJob(job: *PendingJob, err_msg: []const u8) void {
             .err_msg = mgr.allocator.dupe(u8, err_msg) catch null,
         };
         onWorkerComplete(res);
-        if (res.err_msg) |e| mgr.allocator.free(e);
-        if (job.path) |p| mgr.allocator.free(p);
+        if (res.err_msg) |err_msg_value| mgr.allocator.free(err_msg_value);
+        if (job.path) |path| mgr.allocator.free(path);
     }
 }
 
@@ -547,12 +547,12 @@ fn onWorkerComplete(res: worker.Result) void {
     const client_id = res.client_id.?;
     const client = ipc.findClientById(client_id) orelse return;
 
-    const bw = protocol.BufferWriter{ .list = &client.write_buf, .allocator = ipc.allocator };
+    const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = ipc.allocator };
 
     if (res.err_msg) |err_msg| {
-        protocol.stringifyResponseWithId(res.request_id, .{ .err = err_msg }, bw) catch {};
+        protocol.stringifyResponseWithId(res.request_id, .{ .err = err_msg }, buffer_writer) catch {};
     } else {
-        const sr = protocol.ScreenshotResult{
+        const screenshot_result = protocol.ScreenshotResult{
             .width = res.width,
             .height = res.height,
             .format = "png",
@@ -563,7 +563,7 @@ fn onWorkerComplete(res: worker.Result) void {
             .frame_seq = res.frame_seq,
             .crop_applied = res.crop_applied,
         };
-        protocol.stringifyResponseWithId(res.request_id, .{ .ok = .{ .screenshot = sr } }, bw) catch {};
+        protocol.stringifyResponseWithId(res.request_id, .{ .ok = .{ .screenshot = screenshot_result } }, buffer_writer) catch {};
     }
     client.updateFdInterest() catch {};
 }
@@ -591,13 +591,13 @@ fn drawCursor(pixels: []u32, width: u32, height: u32, cursor_x: i32, cursor_y: i
     for (arrow, 0..) |row, ry| {
         const py = cursor_y + @as(i32, @intCast(ry));
         if (py < 0 or py >= height) continue;
-        for (row, 0..) |ch, rx| {
+        for (row, 0..) |cell, rx| {
             const px = cursor_x + @as(i32, @intCast(rx));
             if (px < 0 or px >= width) continue;
             const idx = @as(usize, @intCast(py)) * width + @as(usize, @intCast(px));
-            if (ch == '*') {
+            if (cell == '*') {
                 pixels[idx] = 0xFF000000;
-            } else if (ch == 'O') {
+            } else if (cell == 'O') {
                 pixels[idx] = 0xFFFFFFFF;
             }
         }

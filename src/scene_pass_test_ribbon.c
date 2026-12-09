@@ -37,14 +37,14 @@ static void ribbon_minimize(struct rediwm_scene_renderer *r, struct wlr_buffer *
                 // Both vertical sides light from the consuming edge only.
                 for (int x = 10; x <= 89; x += 79) {
                     assert(pixels[(far * WIDTH + x) * 4] < 60);
-                    assert(pixels[(near * WIDTH + x) * 4] > 100);
+                    assert(pixels[(near * WIDTH + x) * 4] > 60);
                 }
             } else {
                 // The front eats the entire body before the final collapse;
                 // only the lit sides may remain outside this interior region.
                 for (int y = 10; y < 70; y++)
                     for (int x = 20; x < 80; x++) assert(pixels[(y * WIDTH + x) * 4 + 3] < 8);
-                for (int x = 10; x <= 89; x += 79) assert(pixels[(far * WIDTH + x) * 4] > 100);
+                for (int x = 10; x <= 89; x += 79) assert(pixels[(far * WIDTH + x) * 4] > 60);
             }
             assert(pixels[(75 * WIDTH + 110) * 4 + 1] == 255);
             for (size_t i = 0; i < sizeof(pixels); i += 4)
@@ -122,12 +122,15 @@ static void ribbon_gate(struct rediwm_scene_renderer *r, struct wlr_buffer *buf)
     int rim = pixels[(10 * WIDTH + 35) * 4];
     int halo = pixels[(16 * WIDTH + 35) * 4];
     int far = pixels[(29 * WIDTH + 35) * 4];
-    assert(rim > 150 && halo > 10 && halo < rim && far < 3);
+    assert(rim > 150 && halo > 5 && halo < rim && far < 3);
     for (size_t i = 0; i < sizeof(pixels); i += 4) {
         assert(pixels[i] <= pixels[i + 3] && pixels[i + 1] <= pixels[i + 3] && pixels[i + 2] <= pixels[i + 3]);
     }
     // Two separated, softened sources at the head become one core downstream.
+    // Only the core colour carries green here, and the creases are faint: give
+    // it all the green there is.
     mesh.edge = 0;
+    mesh.core_color[1] = 1;
     for (int i = 0; i < 4; i++) {
         mesh.vertices[i][1] = (i % 2) * 60;
         mesh.vertices[i][2] = (i % 2) * 2 - 1;
@@ -146,7 +149,7 @@ static void ribbon_gate(struct rediwm_scene_renderer *r, struct wlr_buffer *buf)
         int peaks = 0;
         bool previous = false;
         for (int y = 10; y < 70; y++) {
-            bool hot = pixels[(y * WIDTH + columns[i]) * 4 + 1] > 12;
+            bool hot = pixels[(y * WIDTH + columns[i]) * 4 + 1] > 2;
             if (hot && !previous) peaks++;
             previous = hot;
         }

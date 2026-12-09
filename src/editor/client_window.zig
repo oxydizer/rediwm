@@ -5,66 +5,40 @@ const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
 const ui_theme = @import("ui").theme;
-const a = std.heap.c_allocator;
 const main_mod = @import("main.zig");
 const Client = main_mod.Client;
-const OutputInfo = main_mod.OutputInfo;
 const pointerEvent = Client.pointerEvent;
 const keyboardEvent = Client.keyboardEvent;
 
 pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Client) void {
     switch (event) {
-        .global => |g| {
-            const iface = std.mem.span(g.interface);
-            self.cursor_shape.bind(registry, g.name, iface, g.version);
-            self.tabs.bind(registry, g.name, iface, g.version);
-            if (std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) self.ime.manager = registry.bind(g.name, @import("wayland").client.zwp.TextInputManagerV3, 1) catch null;
-            if (std.mem.eql(u8, iface, "wl_data_device_manager")) self.clipboard.manager = registry.bind(g.name, wl.DataDeviceManager, @min(g.version, 3)) catch null;
+        .global => |global| {
+            const iface = std.mem.span(global.interface);
+            self.cursor.bind(registry, global.name, iface, global.version);
+            self.tabs.bind(registry, global.name, iface, global.version);
+            if (std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) self.ime.manager = registry.bind(global.name, @import("wayland").client.zwp.TextInputManagerV3, 1) catch null;
+            if (std.mem.eql(u8, iface, "wl_data_device_manager")) self.clipboard.manager = registry.bind(global.name, wl.DataDeviceManager, @min(global.version, 3)) catch null;
             if (std.mem.eql(u8, iface, "wl_compositor")) {
-                self.compositor = registry.bind(g.name, wl.Compositor, @min(g.version, 5)) catch null;
+                self.compositor = registry.bind(global.name, wl.Compositor, @min(global.version, 5)) catch null;
             } else if (std.mem.eql(u8, iface, "wl_shm")) {
-                self.shm = registry.bind(g.name, wl.Shm, 1) catch null;
+                self.shm = registry.bind(global.name, wl.Shm, 1) catch null;
             } else if (std.mem.eql(u8, iface, "wl_output")) {
-                if (registry.bind(g.name, wl.Output, @min(g.version, 4)) catch null) |proxy| {
-                    const info = a.create(OutputInfo) catch {
-                        proxy.destroy();
-                        return;
-                    };
-                    info.* = .{ .client = self, .proxy = proxy, .name = g.name };
-                    self.outputs.append(a, info) catch {
-                        proxy.destroy();
-                        a.destroy(info);
-                        return;
-                    };
-                    proxy.setListener(*OutputInfo, outputEvent, info);
-                }
+                self.outputs.add(registry, global.name, global.version);
             } else if (std.mem.eql(u8, iface, "zxdg_output_manager_v1")) {
-                self.output_manager = registry.bind(g.name, zxdg.OutputManagerV1, @min(g.version, 3)) catch null;
+                self.outputs.setManager(registry, global.name, global.version);
             } else if (std.mem.eql(u8, iface, "wl_seat") and self.seat == null) {
-                self.seat = registry.bind(g.name, wl.Seat, @min(g.version, 7)) catch null;
+                self.seat = registry.bind(global.name, wl.Seat, @min(global.version, 7)) catch null;
                 if (self.seat) |seat| seat.setListener(*Client, seatEvent, self);
             } else if (std.mem.eql(u8, iface, "xdg_activation_v1")) {
-                self.activation = registry.bind(g.name, xdg.ActivationV1, 1) catch null;
+                self.activation = registry.bind(global.name, xdg.ActivationV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
-                self.wm_base = registry.bind(g.name, xdg.WmBase, @min(g.version, 2)) catch null;
-                if (self.wm_base) |wm| wm.setListener(*Client, wmBaseEvent, self);
+                self.wm_base = registry.bind(global.name, xdg.WmBase, @min(global.version, 2)) catch null;
+                if (self.wm_base) |wm_base| wm_base.setListener(*Client, wmBaseEvent, self);
             } else if (std.mem.eql(u8, iface, "zxdg_decoration_manager_v1")) {
-                self.decoration_manager = registry.bind(g.name, zxdg.DecorationManagerV1, 1) catch null;
+                self.decoration_manager = registry.bind(global.name, zxdg.DecorationManagerV1, 1) catch null;
             }
         },
-        .global_remove => |ev| {
-            for (self.outputs.items, 0..) |info, i| {
-                if (info.name == ev.name) {
-                    _ = self.outputs.swapRemove(i);
-                    self.removeEnteredOutput(info);
-                    if (info.logical) |logical| logical.destroy();
-                    info.proxy.destroy();
-                    a.destroy(info);
-                    self.recomputeScale();
-                    break;
-                }
-            }
-        },
+        .global_remove => |ev| self.outputs.remove(ev.name),
     }
 }
 
@@ -75,22 +49,8 @@ pub fn close(self: *Client) void {
 pub fn wmBaseEvent(_: *xdg.WmBase, event: xdg.WmBase.Event, self: *Client) void {
     switch (event) {
         .ping => |ev| {
-            if (self.wm_base) |wm| wm.pong(ev.serial);
+            if (self.wm_base) |wm_base| wm_base.pong(ev.serial);
         },
-    }
-}
-
-pub fn logicalOutputEvent(_: *zxdg.OutputV1, event: zxdg.OutputV1.Event, info: *OutputInfo) void {
-    if (event == .logical_size) {
-        info.logical_width = event.logical_size.width;
-        info.logical_height = event.logical_size.height;
-    }
-}
-
-pub fn outputEvent(_: *wl.Output, event: wl.Output.Event, info: *OutputInfo) void {
-    if (event == .scale) {
-        info.scale = std.math.clamp(event.scale.factor, 1, 4);
-        info.client.recomputeScale();
     }
 }
 
@@ -99,8 +59,7 @@ pub fn outputEvent(_: *wl.Output, event: wl.Output.Event, info: *OutputInfo) voi
 // usual Wayland client convention. Falls back to 1 before the first
 // wl_surface.enter is received.
 pub fn recomputeScale(self: *Client) void {
-    var new_scale: i32 = 1;
-    for (self.entered_outputs.items) |info| new_scale = @max(new_scale, info.scale);
+    const new_scale = self.outputs.current().scale;
     if (new_scale != self.scale) {
         self.scale = new_scale;
         self.app.scale = new_scale;
@@ -108,40 +67,13 @@ pub fn recomputeScale(self: *Client) void {
     }
 }
 
-pub fn removeEnteredOutput(self: *Client, info: *OutputInfo) void {
-    for (self.entered_outputs.items, 0..) |o, i| {
-        if (o == info) {
-            _ = self.entered_outputs.swapRemove(i);
-            return;
-        }
-    }
-}
-
 pub fn surfaceEvent(_: *wl.Surface, event: wl.Surface.Event, self: *Client) void {
     switch (event) {
         .enter => |ev| {
-            if (ev.output) |out| {
-                for (self.outputs.items) |info| {
-                    if (info.proxy == out) {
-                        self.entered_outputs.append(a, info) catch {};
-                        self.recomputeScale();
-                        break;
-                    }
-                }
-            }
+            if (ev.output) |out| self.outputs.enter(out);
             self.app.dirty = true;
         },
-        .leave => |ev| {
-            if (ev.output) |out| {
-                for (self.outputs.items) |info| {
-                    if (info.proxy == out) {
-                        self.removeEnteredOutput(info);
-                        self.recomputeScale();
-                        break;
-                    }
-                }
-            }
-        },
+        .leave => |ev| if (ev.output) |out| self.outputs.leave(out),
     }
 }
 
@@ -150,11 +82,11 @@ pub fn seatEvent(seat: *wl.Seat, event: wl.Seat.Event, self: *Client) void {
         .capabilities => |ev| {
             if (ev.capabilities.pointer and self.pointer == null) {
                 self.pointer = seat.getPointer() catch null;
-                if (self.pointer) |p| p.setListener(*Client, pointerEvent, self);
+                if (self.pointer) |pointer| pointer.setListener(*Client, pointerEvent, self);
             }
             if (!ev.capabilities.pointer) {
-                self.cursor_shape.clearPointer();
-                if (self.pointer) |p| p.release();
+                self.cursor.clearPointer();
+                if (self.pointer) |pointer| pointer.release();
                 self.pointer = null;
                 self.app.cancelDrag();
             }
@@ -225,11 +157,9 @@ pub fn xdgToplevelEvent(_: *xdg.Toplevel, event: xdg.Toplevel.Event, self: *Clie
             } else if (!self.configured) {
                 var width: i32 = 900;
                 var height: i32 = 500;
-                if (self.outputs.items.len > 0) {
-                    const output = self.outputs.items[0];
-                    if (output.logical_width > 0) width = std.math.clamp(output.logical_width - 160, 520, 900);
-                    if (output.logical_height > 0) height = std.math.clamp(output.logical_height - 200, 240, 640);
-                }
+                const output = self.outputs.firstLogicalSize();
+                if (output.w > 0) width = std.math.clamp(output.w - 160, 520, 900);
+                if (output.h > 0) height = std.math.clamp(output.h - 200, 240, 640);
                 self.app.resize(width, height);
             }
             self.xdg_toplevel.setMinSize(520, 240 + tbh);

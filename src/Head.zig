@@ -285,6 +285,7 @@ pub fn setIdleBlanked(head: *Head, requested: bool) bool {
         }
         var outputs = head.outputs.iterator(.forward);
         while (outputs.next()) |output| {
+            if (output.volume_popup) |popup| popup.close();
             if (head.server.switcher.output == output) head.server.switcher.cancel();
             output.osd.hide();
         }

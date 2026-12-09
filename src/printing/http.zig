@@ -1,30 +1,26 @@
 //! Bounded, cancellable HTTP/1.1 over Unix sockets or plain TCP. DNS, connect,
 //! upload and response share one deadline. No credentials or redirects.
 const std = @import("std");
-const c = @import("native.zig").c;
+const c = @import("c");
 pub const endpoint = @import("endpoint.zig");
 const A = std.mem.Allocator;
 const max_header = 16 * 1024;
 const max_body = 2 * 1024 * 1024;
 const deadline_ms = 3000;
 
-pub fn nowMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    if (c.clock_gettime(c.CLOCK_MONOTONIC, &ts) != 0) return 0;
-    return ts.tv_sec * 1000 + @divTrunc(ts.tv_nsec, 1_000_000);
-}
+pub const nowMs = @import("platform").clock.monotonicMs;
 
 fn ready(fd: c_int, events: c_short, cancel: c_int, deadline: i64) !void {
     while (true) {
         const remaining = deadline - nowMs();
         if (remaining <= 0) return error.Timeout;
         var fds = [_]c.struct_pollfd{ .{ .fd = fd, .events = events, .revents = 0 }, .{ .fd = cancel, .events = c.POLLIN, .revents = 0 } };
-        const n = c.poll(&fds, fds.len, @intCast(remaining));
-        if (n < 0) {
-            if (std.posix.errno(n) == .INTR) continue;
+        const polled = c.poll(&fds, fds.len, @intCast(remaining));
+        if (polled < 0) {
+            if (std.posix.errno(polled) == .INTR) continue;
             return error.ConnectionFailed;
         }
-        if (n == 0) return error.Timeout;
+        if (polled == 0) return error.Timeout;
         if (fds[1].revents != 0) return error.Cancelled;
         if (fds[0].revents != 0) return;
     }
@@ -34,14 +30,14 @@ fn sendAll(fd: c_int, bytes: []const u8, cancel: c_int, deadline: i64) !void {
     var offset: usize = 0;
     while (offset < bytes.len) {
         try ready(fd, c.POLLOUT, cancel, deadline);
-        const n = c.send(fd, bytes[offset..].ptr, bytes.len - offset, c.MSG_NOSIGNAL);
-        if (n < 0) {
-            const e = std.posix.errno(n);
-            if (e == .AGAIN or e == .INTR) continue;
+        const sent = c.send(fd, bytes[offset..].ptr, bytes.len - offset, c.MSG_NOSIGNAL);
+        if (sent < 0) {
+            const failure = std.posix.errno(sent);
+            if (failure == .AGAIN or failure == .INTR) continue;
             return error.ConnectionFailed;
         }
-        if (n == 0) return error.ConnectionFailed;
-        offset += @intCast(n);
+        if (sent == 0) return error.ConnectionFailed;
+        offset += @intCast(sent);
     }
 }
 
@@ -206,10 +202,10 @@ fn connectUnix(socket: []const u8, cancel: c_int, deadline: i64) !c_int {
     @memcpy(addr.sun_path[0..socket.len], socket);
     const result = std.c.connect(fd, @ptrCast(&addr), @intCast(@offsetOf(c.struct_sockaddr_un, "sun_path") + socket.len + 1));
     if (result < 0) {
-        const e = std.posix.errno(result);
-        if (e == .NOENT or e == .CONNREFUSED) return error.CupsUnavailable;
-        if (e == .ACCES) return error.NotAuthorized;
-        if (e != .INPROGRESS and e != .AGAIN) return error.ConnectionFailed;
+        const failure = std.posix.errno(result);
+        if (failure == .NOENT or failure == .CONNREFUSED) return error.CupsUnavailable;
+        if (failure == .ACCES) return error.NotAuthorized;
+        if (failure != .INPROGRESS and failure != .AGAIN) return error.ConnectionFailed;
         try connected(fd, cancel, deadline);
     }
     return fd;
@@ -303,15 +299,15 @@ fn response(a: A, fd: c_int, cancel: c_int, deadline: i64, info: ?*Info) ![]u8 {
     while (true) {
         try ready(fd, c.POLLIN, cancel, deadline);
         var scratch: [8192]u8 = undefined;
-        const n = c.recv(fd, &scratch, scratch.len, 0);
-        if (n < 0) {
-            const e = std.posix.errno(n);
-            if (e == .AGAIN or e == .INTR) continue;
+        const received = c.recv(fd, &scratch, scratch.len, 0);
+        if (received < 0) {
+            const failure = std.posix.errno(received);
+            if (failure == .AGAIN or failure == .INTR) continue;
             return error.ConnectionFailed;
         }
-        if (n > 0) {
-            if (bytes.items.len + @as(usize, @intCast(n)) > max_body + max_header) return error.ResponseTooLarge;
-            try bytes.appendSlice(a, scratch[0..@intCast(n)]);
+        if (received > 0) {
+            if (bytes.items.len + @as(usize, @intCast(received)) > max_body + max_header) return error.ResponseTooLarge;
+            try bytes.appendSlice(a, scratch[0..@intCast(received)]);
         }
         if (parsed == null) parsed = try header(bytes.items);
         if (parsed) |h| {
@@ -326,9 +322,9 @@ fn response(a: A, fd: c_int, cancel: c_int, deadline: i64, info: ?*Info) ![]u8 {
                 }
             } else if (h.length) |len| {
                 if (data.len >= len) return a.dupe(u8, data[0..len]);
-            } else if (n == 0) return a.dupe(u8, data);
+            } else if (received == 0) return a.dupe(u8, data);
         }
-        if (n == 0) return error.TruncatedResponse;
+        if (received == 0) return error.TruncatedResponse;
     }
 }
 

@@ -167,6 +167,7 @@ pub const Manager = struct {
     pub fn stopAll(mgr: *Manager) void {
         if (mgr.stop_idle) |idle| idle.remove();
         mgr.stop_idle = null;
+        mgr.server.recording.stop();
         // Destroy listeners remove every session belonging to that client.
         // No allocation: authentication must also stop capture under OOM.
         var count: usize = 0;
@@ -259,8 +260,8 @@ pub const Manager = struct {
         var clients: std.ArrayList(*wl.Client) = .empty;
         defer clients.deinit(gpa);
 
-        var it = mgr.sessions.iterator(.forward);
-        while (it.next()) |tracked| {
+        var iterator = mgr.sessions.iterator(.forward);
+        while (iterator.next()) |tracked| {
             const wid = tracked.window_id orelse continue;
             if (wid != window_id) continue;
             const client = tracked.resource.getClient();
@@ -332,10 +333,10 @@ pub const Manager = struct {
         var list: std.ArrayList(protocol.CaptureSessionData) = .empty;
         errdefer list.deinit(allocator);
 
-        var it = mgr.sessions.iterator(.forward);
-        while (it.next()) |tracked| {
+        var iterator = mgr.sessions.iterator(.forward);
+        while (iterator.next()) |tracked| {
             try list.append(allocator, .{
-                .output = if (tracked.output) |o| std.mem.span(o.name) else null,
+                .output = if (tracked.output) |output| std.mem.span(output.name) else null,
                 .window_id = tracked.window_id,
             });
         }
@@ -344,11 +345,7 @@ pub const Manager = struct {
 };
 
 /// Real time even while IPC pins the animation clock: the hold is a timer.
-fn monotonicMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    if (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts)) != .SUCCESS) return 0;
-    return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000);
-}
+const monotonicMs = @import("platform").clock.monotonicMs;
 
 /// wlroots sets `buffer` when the client requests a copy.
 fn copyRequested(frame: *wlr.ScreencopyFrameV1) bool {
@@ -358,9 +355,9 @@ fn copyRequested(frame: *wlr.ScreencopyFrameV1) bool {
 /// Resolves a session's source back to the window it captures, if any
 /// (`Session.create` calls this once, the same way it calls `toOutput()`).
 fn findWindowSource(manager: *Manager, source: *wlr.ExtImageCaptureSourceV1) ?*WindowCaptureSource {
-    var it = manager.window_sources.iterator(.forward);
-    while (it.next()) |ws| {
-        if (&ws.base == source) return ws;
+    var iterator = manager.window_sources.iterator(.forward);
+    while (iterator.next()) |candidate| {
+        if (&candidate.base == source) return candidate;
     }
     return null;
 }

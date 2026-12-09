@@ -46,30 +46,25 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     // a growth limit, not an allocation per client; keep it bounded at 1 MiB.
     wl_display_set_default_max_buffer_size(wl_server, 1024 * 1024);
 
+    var config_load_error: ?[]const u8 = null;
+    var loaded = (if (greeter) loadGreeterConfig(io, environ) else config_loader.loadDefault(@import("../main.zig").gpa, io, environ)) catch |err| blk: {
+        config_load_error = @errorName(err);
+        log.warn("config load failed: {}, using defaults", .{err});
+        break :blk config_loader.default(@import("../main.zig").gpa) catch return error.ServerCreateFailed;
+    };
+    errdefer loaded.deinit();
+
     var session: ?*wlr.Session = null;
     const backend = wlr.Backend.autocreate(wl_server.getEventLoop(), &session) catch return error.BackendCreateFailed;
     errdefer backend.destroy();
 
-    // glvnd loads its EGL vendors at the renderer's first EGL call.
-    const egl_limit = @import("../gl_vendor.zig").limitForRenderer(io, backend.getDrmFd(), session != null);
-    const renderer = wlr.Renderer.autocreate(backend) catch {
-        egl_limit.end();
-        log.err("init: no renderer (GLES2 is required; with several GPUs pick one with WLR_RENDER_DRM_DEVICE=/dev/dri/renderD*)", .{});
+    const selection = @import("renderer.zig").select(loaded.compositor.renderer, greeter, backend, wl_server.getEventLoop(), io, environ, session != null) catch |err| {
+        log.err("init: could not create renderer and output pass: {}", .{err});
         return error.RendererInitFailed;
     };
-    egl_limit.end();
-    errdefer renderer.destroy();
-    // The output pass is GLES2 only (docs/plans/scene-graph.md, renderer policy).
-    // A machine without a GPU runs Mesa's llvmpipe: WLR_RENDERER_ALLOW_SOFTWARE=1.
-    if (!renderer.isGles2()) {
-        log.err("init: RediWM needs the GLES2 renderer (set WLR_RENDERER=gles2; without a GPU also WLR_RENDERER_ALLOW_SOFTWARE=1)", .{});
-        return error.RendererInitFailed;
-    }
-    const renderer_name: []const u8 = if (renderer.isGles2()) "gles2" else if (renderer.isPixman()) "pixman" else "unknown";
-    startup.markRendererReady(renderer_name, scale orelse 1);
-
-    const wlr_allocator = wlr.Allocator.autocreate(backend, renderer) catch return error.AllocatorCreateFailed;
-    errdefer wlr_allocator.destroy();
+    errdefer selection.deinit();
+    const renderer = selection.renderer;
+    startup.markRendererReady(@import("renderer.zig").name(renderer), scale orelse 1);
 
     const output_layout = wlr.OutputLayout.create(wl_server) catch return error.OutputLayoutCreateFailed;
     errdefer output_layout.destroy();
@@ -85,18 +80,13 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     const desktop_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
     const world_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
     const world_desktop_tree = world_tree.createSceneTree() catch return error.SceneCreateFailed;
+    const projection = @import("../projection.zig");
+    if (!projection.setTreePane(&world_desktop_tree.node, .desktop)) return error.SceneCreateFailed;
     const taskbar_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
     const overlay_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
     const ime_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
     const lock_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
 
-    var config_load_error: ?[]const u8 = null;
-    var loaded = (if (greeter) loadGreeterConfig(io, environ) else config_loader.loadDefault(@import("../main.zig").gpa, io, environ)) catch |err| blk: {
-        config_load_error = @errorName(err);
-        log.warn("config load failed: {}, using defaults", .{err});
-        break :blk config_loader.default(@import("../main.zig").gpa) catch return error.ServerCreateFailed;
-    };
-    errdefer loaded.deinit();
     const locale_tag = @import("i18n").resolve(if (greeter) "" else loaded.region.language, environ);
     _ = @import("i18n").setLanguage(locale_tag);
     const catalog = applications.Catalog.init(@import("../main.zig").gpa, io, environ, !greeter, locale_tag) catch return error.ServerCreateFailed;
@@ -108,10 +98,10 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
         loaded.desktop.enabled = false;
         loaded.polkit.enable = false;
     }
-    if (!greeter) @import("ui").shell_icons.configure(io, if (loaded.theme_pack) |p| p.root else "");
+    if (!greeter) @import("ui").shell_icons.configure(io, if (loaded.theme_pack) |theme_pack| theme_pack.root else "");
     ui_theme.global = loaded.theme;
     ui_theme.taskbar_override = if (loaded.taskbar_theme) |chosen| ui_theme.taskbarTokens(chosen) else null;
-    @import("ui").text.setPreferredFamilies(ui_theme.global.font, ui_theme.global.mono_font);
+    @import("ui").text.setFontPreferences(ui_theme.global.font, ui_theme.global.mono_font, ui_theme.global.font_rendering);
     // Caret timings are process-wide UI-engine state, like the theme, and the
     // panels paint before any input device exists to carry them in.
     @import("ui").input.caret_config = .{
@@ -121,14 +111,18 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     };
     @import("ui").wheel.accel = config_loader.wheelAccel(loaded.input);
     @import("ui").anim.applySettings(loaded.animations);
-    @import("../camera.zig").zoom_levels = loaded.compositor.zoom_percents;
+    @import("../camera.zig").configureZoom(loaded.compositor);
     startup.markConfigReady(@intCast(loaded.autostart.len));
 
     server.* = .{
         .wl_server = wl_server,
         .backend = backend,
         .renderer = renderer,
-        .allocator = wlr_allocator,
+        .allocator = selection.allocator,
+        .output_renderer = selection.output,
+        .renderer_fallback = selection.fallback,
+        .renderer_hdr_cursor = selection.hdr_cursor,
+        .vulkan_available = if (!renderer.isGles2()) true else if (selection.fallback) false else null,
         .scene_outputs = scene_outputs,
         .nodes = nodes,
         .background_tree = background_tree,
@@ -149,12 +143,15 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
         .argv = argv,
         .theme_path = theme_path,
         .config = loaded,
+        .persisted_desktop_mode = loaded.compositor.desktop_mode,
         .config_reload_error = config_load_error,
         .start_menu_catalog = catalog,
         .session = session,
         .greeter_mode = greeter,
     };
 
+    if (!renderer.isGles2()) renderer.events.lost.add(&server.renderer_lost);
+    errdefer if (!renderer.isGles2()) server.renderer_lost.link.remove();
     try initSession(server, world_tree);
     @import("../config_runtime/app_colors.zig").sync(server);
 }
@@ -171,6 +168,7 @@ fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
     if (!greeter and session != null) server.login_appearance_dir = @import("../session/login_appearance.zig").writableDirectory(@import("../main.zig").gpa);
     errdefer if (server.login_appearance_dir) |dir| @import("../main.zig").gpa.free(dir);
     server.saveLoginTheme();
+    @import("../session/login_hdr.zig").start(server);
 
     if (!greeter) {
         const app_theme = @import("config").app_theme;
@@ -201,11 +199,9 @@ fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
     // has no glass and no clients, and each program it skips is a compile the
     // login screen would wait for (no shader cache there: main.zig).
     const want_glass = !greeter and environ.getPosix("REDIWM_NO_GLASS") == null;
-    server.output_renderer = scene_output_mod.Renderer.create(renderer) orelse return error.RendererInitFailed;
-    errdefer scene_output_mod.Renderer.destroy(server.output_renderer);
     @import("../effects/window_move.zig").configure(server);
     if (!greeter and !server.output_renderer.enableExternal()) return error.RendererInitFailed;
-    log.info("scene renderer: owned GLES2 output pass", .{});
+    log.info("scene renderer: owned {s} output pass", .{@import("renderer.zig").name(renderer)});
     // The window shapes: rounded clip, ring and shadow. Built here, before any
     // window exists. Without them windows are square, with no ring or shadow.
     if (server.output_renderer.enableShapes()) {
@@ -262,7 +258,7 @@ fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
         log.warn("init: could not create idle manager: {}", .{err});
         break :blk null;
     };
-    errdefer if (server.idle) |im| im.destroy();
+    errdefer if (server.idle) |idle| idle.destroy();
 
     try server.night_light.init(server, server.config.night_light);
     errdefer server.night_light.deinit();
@@ -309,6 +305,7 @@ fn initServices(server: *Server) CompositorError!void {
         log.warn("init: could not create workspace autosave: {}", .{err});
         break :blk null;
     };
+    if (!greeter) removeWindowTabApps(server);
 
     server.power_policy.init(server);
     errdefer server.power_policy.deinit();
@@ -435,8 +432,21 @@ fn initProtocols(server: *Server) CompositorError!void {
     const layer_shell = wlr.LayerShellV1.create(wl_server, 5) catch return error.CompositorCreateFailed;
     layer_shell.events.new_surface.add(&server.new_layer);
     server.backend.events.new_output.add(&server.new_output);
-    if (server.session) |s| {
-        s.events.active.add(&server.session_active);
+    if (server.session) |session| {
+        session.events.active.add(&server.session_active);
     }
     @import("../global_filter.zig").install(server);
+}
+
+/// Compositor window tabs, now removed, kept every app ID they saw in the
+/// state directory. Nothing reads that list any more.
+fn removeWindowTabApps(server: *Server) void {
+    const gpa = @import("../main.zig").gpa;
+    const dir = (@import("../window_sizes.zig").resolveStateDir(gpa, server.environ) catch return) orelse return;
+    defer gpa.free(dir);
+    inline for (.{ "window_tab_apps", "window_tab_apps.tmp" }) |name| {
+        const path = std.fmt.allocPrint(gpa, "{s}/" ++ name, .{dir}) catch return;
+        defer gpa.free(path);
+        std.Io.Dir.cwd().deleteFile(server.io, path) catch {};
+    }
 }

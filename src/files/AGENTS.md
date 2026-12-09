@@ -14,7 +14,12 @@ are free functions taking `self: *App` in `app_*.zig`, grouped by concern:
 `app_fileops`, `app_chooser`, `app_layout` (geometry), `app_folder_size`,
 `app_places` (sidebar rows, pins, devices), `app_sidebar_paint`,
 `app_git_sidebar`, `app_scroll`, `app_opening`, `app_pointer`,
-`app_keyboard`, `app_menu`, `app_paint`, `app_items`, `app_trash`. Shared enums and
+`app_buttons` (presses and releases: dialog, menu, chrome, file view), `app_keyboard`, `app_menu`, `app_paint`, `app_items`, `app_trash`,
+`app_service` and `app_requests` (the window's side of the I/O service:
+deletion jobs, and requests whose replies finish an action later),
+`app_transfers` (copies and moves), `app_archives` (extracting, opening a
+member, exporting members; the window holds handed-over staging as a service
+resource and gives it back through `StagingLease`). Shared enums and
 records are in `app_model.zig`, drawing helpers in `app_draw.zig`, tests in
 `app_tests.zig` (with `app_*_tests.zig` by area). A new method goes in its
 group file plus an alias line in `App`; a file that calls a sibling's
@@ -26,6 +31,115 @@ The window is `Client.zig` (Wayland globals, seat, buffers), re-exported by
 the portal's `wayland:` parent handle (xdg-foreign v2) and marks itself its
 modal dialog (xdg-dialog, portal `modal`) before the first commit
 (`attachToParent`); the imported object must live as long as the window.
+
+The process can hold several windows (`main.zig` `open_windows`, at most
+`max_windows`) on one Wayland connection, so the compositor sees one client and
+a folder tab can move between them. `client_lifecycle.zig` makes, steps, polls
+and destroys a window: each has its own `Client`, `App` and listing worker and
+shares the display, the process's I/O service and its reaper. A closing window
+never joins a thread: its listing worker, folder-size pool and Trash count
+are stopped and handed to `reaper.zig`, which joins them in order on
+its own thread (the listing worker goes last; the Trash count writes its wake
+fd). A new per-window helper thread gets a non-waiting `requestStop` and goes
+through `reaper.retire` too. Anything that
+touches a user path (stat, realpath, mkdir, rename, chmod, restore, delete) goes
+to the service as a job or a request; the window never waits for it. The seat reports every surface of the
+connection, so pointer, keyboard, text-input and drag events are filtered by
+surface (keys by `focused`). `app_tabs.zig` `take` and `adopt` move a tab, with
+its history, between windows; tear-off and drop requests reach the event loop as
+`App.tear_tab` and the strip's `drop_on`; "New Window" is `App.new_window`.
+
+## One process per display (S6)
+
+`io_endpoint.zig` (wire format in `io_endpoint_wire.zig`) makes Files single
+instance per Wayland display. `run` first `claim`s
+`$XDG_RUNTIME_DIR/files-io-<hash of WAYLAND_DISPLAY>.sock` under its `.lock`
+file: if a process answers, the launch is sent as an NDJSON `OpenWindow`
+(folder, file to select, `--torrent`, `XDG_ACTIVATION_TOKEN`)
+and this process exits; else it binds the socket and serves it on the endpoint
+thread. A chooser never claims: it answers on its own stdout. The endpoint thread never touches the Service, a window or the
+display; accepted launches go to the UI thread through a single-producer ring
+and a wake fd (`takeOpen`, `openRequested` in `main.zig`). With no window
+left, the process stays while the coordinator has work (`Service.isWorkIdle`,
+cleared by every queued command and set by the coordinator each pass), so a
+launch opens a window that shows the running jobs; when idle it stops serving
+first, opens what was accepted before that, then ends.
+
+The same socket serves the shell's Transfers panel (S6b):
+* `Subscribe` makes the connection an external consumer of the job table
+  (`io_endpoint_subscribers.zig`, `Service.registerExternal`, at most
+  `max_external_consumers`). It gets a `snapshot` event (live jobs, each with
+  its 1 Hz speed history), then `jobs` events with each changed record by
+  cursor (`removed` marks a retirement). The endpoint polls
+  `Service.externalWakeFd`, which every table write signals.
+* A subscriber that stops reading stops its own cursor: nothing is fetched
+  past 64 KiB unsent. A resync from the table becomes a fresh snapshot. More
+  than 1 MiB unsent, or 30 s without taking any, disconnects it.
+* `PauseJob`, `ResumeJob` and `CancelJob` (`job_id`) go through
+  `Service.sendControl` into a small external control queue, taken before the
+  windows' queues, routed with window id 0. They answer `JOB_NOT_FOUND` or
+  `INVALID_STATE` (ended) at once; otherwise the record shows the outcome.
+* Other RediWM components submit jobs here (contract:
+  `docs/plans/files-io-api.md` §3). `Hello` lists the operations, conflict
+  policies and limits. `SubmitJob` (copy, move, duplicate, trash, delete;
+  at most 1024 sources, lines up to 256 KiB in a buffer that grows on
+  demand) is checked in `io_endpoint_wire.zig` without touching the
+  filesystem and answered with the job id, which the Service assigns at
+  admission (`Service.takeJobId`, for windows' submits too). A connection
+  takes one external consumer slot on its first `Subscribe` or `SubmitJob`;
+  its id is the origin of the jobs it submits, never a window, so any
+  window may answer their conflicts. `Subscribe` with `scope: own` follows
+  only those jobs. Sandboxed peers may not submit (`platform.peer.sandboxed`,
+  fail closed).
+* A submitted transfer may carry a conflict policy (`skip`, `rename`,
+  `cancel`; windows always `ask`). The coordinator answers those conflicts
+  itself (`io_coordinator_policy.zig`); a rename asks a worker for a free
+  name with a `unique_name` request addressed to `policy_window_id`. Such a
+  conflict is never shown to a window and never cancelled for want of one.
+* The final record of a transfer a connection submitted carries `results`
+  (each source: done, skipped, failed or cancelled, and where it landed),
+  built by the coordinator when the job ends (`io_coordinator_results.zig`)
+  and kept by the Service (`io_job_results.Store`) until that connection
+  sends the record, once.
+* `rediwm-files --service` serves the endpoint with no window: it exits at
+  once if a process already serves (sending nothing), stays 10 s for a
+  first submitter, then while a connection that submitted is open or work
+  remains (`Endpoint.holdsSubmitters`). Submitters close when their jobs end.
+* An endpoint client's `ask` conflict is never cancelled for want of a
+  window: with none open, the process opens a window that shows only the
+  conflict dialog (`App.conflict_host`, `app_conflict_host.zig`,
+  `Service.conflictHostWanted`). It adopts the conflict like any window,
+  closes once nothing waits, and closing it answers Cancel. Draining still
+  cancels. It is raised with the newest `activation_token` a client
+  submitted with (`Service.takeHostActivation`).
+* The endpoint thread reaches only the Service: never the Manager, a window
+  or the display.
+
+## Listing storage
+
+Worker snapshots and the window's row arrays and arenas use
+`listing_memory.zig`. Allocations of at least 256 KiB use page mappings
+that are released with the listing. When adding rows, use
+`App.listingAllocator()` for the row array and the view's arena for row data.
+Navigation clears both before the new scan starts. A refresh keeps the old
+rows available until selection and focus have been transferred.
+
+## Folder views
+
+Grid or list, the sort and folders-first belong to the folder, not the window
+or tab (`folder_views.zig`, `app_folder_views.zig`). Entering a folder
+(`applyHistoryNav`) applies its remembered view; changing one of the three
+calls `recordFolderView`, which keeps only what differs from the defaults
+(grid/list and sort from `preferences.zig`, folders-first from the compositor
+config's `files_folders_first`, set in Control Center). One store per process
+is shared by every window; a window shows another's change in `sync`. The
+store's own thread writes `$XDG_STATE_HOME/rediwm/files-folder-views`; the
+UI never waits for it.
+
+Automatic folder sizes use the global `files_auto_folder_sizes` setting
+from Settings and the Files application menu. It defaults to off. Turning it
+off withdraws each window's automatic viewport demand. Explicit size requests
+and Properties keep their own demand.
 
 ## Terminal drawer
 
@@ -40,17 +154,70 @@ pinned library is compiled only into Files, RediTerm and tests.
 RediTerm (`src/rediterm/`, `rediwm-terminal`) is the same engine in its own
 window: `paint.zig` (cells, cursor, palette, metrics, selection text) serves
 both, and `engine.c`/`child.c` changes reach both. It starts the shell without
-the Bash plugin (no following), or `-e` argv through `ft_start_command`
-(`child.c --command`); it shows the OSC 0/2 title (`ft_title`), which Files
-ignores. `tests/terminal.py`.
+the Bash plugin (no following) or runs `-e` argv through `ft_start_rediterm`.
+Its Bash and zsh load `data/shell-integration/` (installed under
+`share/rediwm/shell-integration`, found from the executable's prefix): Bash
+through `--rcfile` (the script reads `~/.bashrc` first), zsh through a
+`ZDOTDIR` whose `.zshenv` restores the user's own before reading their files.
+They send OSC 133 A/B/C/D and OSC 7; fish does both itself.
+`REDITERM_SHELL_INTEGRATION=0` opts out. The scripts keep `$?` for the user's
+hooks and re-wrap a `PS1` that themes rebuild each prompt
+(`tests/terminal_shell_integration.py`).
+Both set `KITTY_WINDOW_ID=0` for Kitty graphics detection and keep
+`TERM=xterm-256color`. RediTerm shows the OSC 0/2 title (`ft_title`), which
+Files ignores. `tests/terminal.py`.
+New RediTerm tabs use the active tab's OSC 7 local directory, falling back to
+the foreground PTY process group's directory via `system_monitor/proc.zig`.
+OSC 52 forwards raw fragments only to an explicitly installed receiver.
+RediTerm's `--osc52-copy` decodes bounded UTF-8 writes from the focused active
+tab and publishes the clipboard. The Files drawer installs no receiver.
 RediTerm repaints only what changed (`App.frameDamage`): rows from
 `ft_take_damage` (libvterm damage merged per row; the whole view while
 scrolled back), the caret's old and new boxes (so a glide repaints two
 cells) and selection changes. Anything else it draws differently must set
 `App.damage`. Files still repaints on `ft_changed`. Partial repaints are
 checked against a forced full repaint by screenshot, at 1, 1.6 and 2.
+While a command runs, RediTerm's caret becomes a fill sweep
+(`rediterm/busy.zig`: foreground job, echoing line mode, normal screen, and a
+cursor at a line start or fresh output). It wakes at 15 fps only while
+sweeping; call `busy.input` from any new path that sends input.
+RediTerm opts in to DEC mode 2026. The app kit retains the last surface
+buffer while the active tab holds a batch. PTY parsing and replies continue.
+The first unpresented batch starts a 200 ms deadline, even when later batches
+arrive before the host presents.
+BEL is recorded separately from screen damage. RediTerm consumes that
+signal and asks the compositor to ring its themed system bell.
+OSC 133 A marks the next glyph on the normal screen (`ScreenPen.prompt` in
+`screen.patch`), so marks follow reflow and scrollback; C or D cancels a
+start that drew nothing. Ctrl+Shift+Up/Down (`ft_scroll_to_prompt`) put
+the previous or next mark on the top row and, past the last, return to the
+live screen. Without a mark, or on the alternate screen, the keys go to the
+program (`ft_prompt_jumps`). The fallbacks for sequences libvterm leaves to
+us (colour queries, OSC 7/8/9/52/133, APC, `CSI t`) are in
+`engine_sequences.c`. A new engine C file goes in both `build/support.zig`
+and `tests/files_terminal.py`, which compiles the engine itself.
+RediTerm's tab keys (Alt+1–9, Ctrl+(Shift+)Tab, Ctrl+(Shift+)Page Up/Down)
+belong to the tabs only with two or more; a single tab passes them to its
+program, and Ctrl+Tab is reserved from the compositor's window switcher
+(`client_tabs.reserveCycleShortcut`) only then.
+RediTerm speaks the kitty keyboard protocol (`engine_keys.c`); Files does
+not (`ft_keyboard_protocol_enable` is per session, and without it `CSI ? u`
+goes unanswered, so programs keep the legacy keys). Each screen has its own
+flag stack; `state.patch` hands `CSI < u` and `CSI = u` to the CSI fallback
+and clears the stacks on RIS. The app kit's optional `App.keyEvent` hook
+gives keycodes, releases and repeats; `rediterm/kitty_keys.zig` builds the
+event from XKB (unshifted and Shift levels, the US layout's key for
+alternate keys) and sends a release only for a press that reached that tab.
+Expected bytes in `keys_tests.zig` are kitty 0.51's own encoder output
+(`kitty +runpy` on `kitty.fast_data_types.encode_key_for_tty`). On purpose
+unlike kitty: an Escape release under event types alone is `CSI 27;1:3u`,
+not a bare ESC, and legacy Ctrl+digit presses keep libvterm's form.
+Ctrl+Shift+O (`rediterm/hints.zig`) labels the links on screen
+(`links.startingAt`), newest first; a label opens its link as Ctrl+click
+does, with Shift copies it.
 
-* Poll slots 19–21 are PTY, integration socket and pidfd. Parsing/writes have a
+* The PTY, integration socket and pidfd have their own poll slots
+  (`slot.terminal_*` in `client_lifecycle.zig`). Parsing/writes have a
   64 KiB budget per loop; POLLOUT is enabled only with queued work. Hidden
   sessions drain without terminal damage or blink timers.
 * Following is a Bash Readline editing safepoint, never text sent through the
@@ -63,12 +230,42 @@ checked against a forced full repaint by screenshot, at 1, 1.6 and 2.
   `ft_active` finds a foreground job or another session member (an idle shell
   is just hung up); bound asynchronous cleanup and retain the session leader until
   session members have been signaled through pidfds and it can be reaped.
-* Cell metrics use the exact shared mono advance. Paint non-ASCII/wide cells
+* Cell metrics use the exact shared mono advance at the UI text size. RediTerm
+  adds a window zoom in points on that size (Ctrl+= / Ctrl+- / Ctrl+0, one
+  point per step, held with key repeat, reset by Ctrl+0). New windows restore
+  the saved delta from the RediWM state directory's `terminal-font` file. A theme
+  text-size change keeps the delta. The Files drawer does not zoom. Ctrl+Shift+F searches
+  RediTerm's scrollback from a bar over the grid (Enter the next match,
+  Shift+Enter the previous); the Files drawer has no find bar, and the bar
+  does not resize the grid. Paint non-ASCII/wide cells
   separately so fallback shaping cannot move later cells. Preserve the
   caller's Cairo damage clip; `paintCells` skips rows and runs outside it
   (`ClipRects`) and snaps cell fills and clips to device pixels
   (`pixelRect`), which keeps the clip a pixel region (a fractional one is a
   slow mask). The test encoder drain exists only with FT_TEST.
+* Box drawing, block elements, shades, braille and Powerline separators
+  (U+2500–259F, U+2800–28FF, U+E0B0–E0BF) are shapes from `glyphs.zig`, not
+  font glyphs, in both terminals and under the block cursor. They work on
+  the cell's snapped device edges; line thickness comes from the unrounded
+  cell width, which every cell shares, so lines join without jogs at
+  fractional scales (`glyphs_tests.zig`).
+* Underlines: libvterm keeps single, double and curly styles. `pen.patch`
+  adds dotted and dashed (SGR 4:4 and 4:5) and underline colour (58/59),
+  stored in `FT.underline` and saved by DECSC. Putglyph copies these into
+  the patched `ScreenPen`, and `ft_cell` reports the style and optional
+  colour. Neovim sends undercurl and 58 only after DECRQSS `m` answers
+  `4:3`. `paintUnderline` draws in device pixels and anchors each pattern
+  to the grid so split runs and partial repaints keep the same phase.
+* Kitty graphics (`graphics.c`) are the same store in Files and RediTerm.
+  Direct `a=T`/`a=p` placements anchor to an absolute line and move the cursor
+  unless `C=1`. Native placements use device pixels. Fitted placements use
+  one transform across the cell rectangle to preserve aspect ratio.
+  `U=1` virtual placements draw where the cell is `U+10EEEE`;
+  omitted diacritics inherit from the cell to the left. Pixels stay while any
+  placement, including one in the scrollback, still references them. The byte
+  budget counts the in-progress payload and the decompression buffer together
+  with the decoded pixels. File, shared-memory and animation transfers are
+  refused. Cell size for `TIOCSWINSZ` comes from `ft_cell_pixels`.
 
 ## Text input
 
@@ -102,6 +299,13 @@ composition silently stops after a window switch.
   Open With, `mimeapps.list`, launching), so `xdg-open`, browsers and portals
   agree with Files. Only the content type is ours; GIO calls take it as a
   C string through `TypeZ`.
+* **Bundled apps first.** Enter opens text (`editor/formats.opensByDefault`)
+  in the bundled editor and plays audio in the bundled player unless the
+  user's own `mimeapps.list` names another app for the type
+  (`hasExplicitDefault`: GIO's default alone is whatever was installed first,
+  not a choice). PDFs use the bundled viewer unless GIO's default is another
+  app (`hasAlternativeDefault`). A failed launch reports GLib's reason
+  (`associations.Why`) in the status bar and the log.
 
 * **AppImages:** `appimage.zig` reads type-2 metadata through bounded,
   timed `unsquashfs` calls on the directory worker; never run AppRun or the
@@ -112,9 +316,11 @@ composition silently stops after a window switch.
 
 ## Trash
 
-* **Moving in stays on `gio trash`** (`ops.trashItems`, which knows the
-  per-volume rules) and so does Empty Trash (`gio trash --empty`, followed by
-  `trash.sweepOrphans`). Everything else on the home trash is native in
+* **Moving in stays on `gio trash`** (which knows the per-volume rules) and
+  so does Empty Trash (`gio trash --empty`, followed by `trash.sweepOrphans`).
+  Both, Delete and deleting from the Trash view are I/O service jobs
+  (`io_deletion.zig` on its workers, `app_service.zig` in the window): the
+  window never waits for `rm` or `gio`. Everything else on the home trash is native in
   `trash.zig`: restore, permanent delete, `.trashinfo` parsing and the
   `directorysizes` line. Tests build fixture trash directories, no `gio`.
 * **Home trash only.** Per-volume trashes (`$topdir/.Trash-$uid`) are neither
@@ -151,6 +357,61 @@ composition silently stops after a window switch.
 
 ## Git
 
+On by default; `-Dgit-integration=false` builds Files without it
+(`install_paths.git_integration`: `git.detect` returns `none`, and the toolbar
+has no split button).
+Git View is a Details mode, chosen from the View menu on the Details split
+button's chevron (`header.chevronHit`, `MenuKind.details`): `repository()` is
+the repository only in list view with `git_view` on; `foundRepository()` is it
+in any view and drives the Git sidebar card and New Branch in the New menu.
+The grid never shows Git. The card's rows (repository, then branches) share
+one rect for painting, light and hits (`gitRowRect`, `gitRowAt`). `detect`
+tells a folder outside any repository (`none`) from one inside a repository
+Files will not query (`unavailable`); only a `none` folder found writable
+and on a local disk (`GitResult.writable_local`) is offered "Initialize Git
+repository".
+
+Git is scanned apart from the listing (`worker_git.zig`): the listing worker
+publishes a folder at once and hands its Git scan to a thread of the window's
+own, one job slot, latest wins. A scan asks between Git processes whether it
+is still wanted and has one time budget for all of them (`git.Limits`); one
+that is cancelled or runs out never reads as `none`. Results reach the window
+as a `GitResult` (`Worker.takeGit`), merged by name in `rebuildView`: badges
+from `Repository.status`, deleted files as rows unless the listing has the
+name, the flat changed list. Entering a folder in a repository publishes a
+provisional `loading` result with the listing (the root found by `.git`, no
+branches or changes), so the Git layout holds until the scan answers; a
+rescan of the same folder keeps the window's result until the next arrives.
+The thread only asks for watches (`git_watch_request`); the listing worker
+owns the watcher. Ordinary folders get their `none` with the listing and no
+Git process runs.
+
+Operations (`git_ops.zig`: init, create and switch branches, commit selected
+files) are `io_requests` `.git` requests run on service workers; `app_git.zig`
+sends them, finishes them from the reply and owns Git View's context menu
+(commit first; no cut, copy, paste, rename or trash), the branch-switch
+question (`git_switch`, when tracked files would come along) and the commit
+dialog (`git_commit_dialog.zig` model and geometry, its message an `Editor`
+with `multiline` laid out by `ui.text_area`). Committing builds the commit
+in a temporary index from HEAD plus the selected paths' working-tree state,
+uses `commit-tree --no-gpg-sign` and a compare-and-swap `update-ref`, then
+resets only those paths in the real index: other staged work stays staged.
+No hooks run. One operation at a time per repository (`git_ops.Claim`); the
+root must be the top level; a commit names the branch its dialog showed and
+is refused if HEAD has gone elsewhere, or while another Git holds
+`index.lock`. Selected paths go through `--pathspec-from-file`, never argv,
+and may not lead through a symlinked folder, a submodule or a nested
+repository. A commit sweeps `rediwm-files-commit-*` folders over an hour
+old. Common Git failures (a lock, permissions, another owner) are reworded
+(`Output.failure`). "View changes" (`app_git.viewChanges`, one selected file) asks
+`git_ops.oldVersion` for the committed
+text (`cat-file blob`, no filters; binary and over 8 MiB refused), which
+writes it to a private `rediwm-files-compare-*` file under
+`$XDG_RUNTIME_DIR`, and opens the editor with `--compare` on it. The editor
+removes the file once read; the commit sweep removes any left over an hour.
+Tests: `git_ops_tests.zig` (real repositories),
+`app_git_tests.zig` (through the window, requests inline).
+
 `git.zig` never runs a repository's own programs: a folder's `.git` arrives
 with archives and USB sticks. Every command uses `safe_options` and `cleanEnv`
 (no fsmonitor, hooks, pager, transports or lazy fetches); `trustedRepository`
@@ -168,18 +429,19 @@ configuration is not checked).
   interlaced PNG, CMYK JPEG) falls back to `images/decode.zig` (`loadWith`
   with a box), which the viewer's `loader.zig` also re-exports. Re-measure
   before "simplifying" this.
-* **`thumbs.zig` alone owns the raster cache**: 2 nice'd workers, the queue
-  replaced on every `request` (scrolling cancels queued work), results handed
-  over under the mutex and an eventfd, LRU by bytes and entry count. Workers
-  never touch Cairo or Wayland. Keys are path plus the mtime and size the
-  *listing* reported; a stale file is dropped without an entry and retried
-  after the next rescan. Failures are remembered per file state. No timers:
-  idle stays at zero wakeups.
-* **App side:** `stepThumbs` re-requests only when the visible rows or
-  `view_revision` change; `drainThumbs` damages just the arrived icons through
-  `addDamage`. `itemIconRect` is the single source of icon geometry for
-  painting and damage. Thumbnails are drawn in `drawItemIcon` (grid 54, list
-  24, drag icon 32) from a bilinear-filtered 128 px raster.
+* **One thumbnail service per process** (`thumbs.zig`): two nice'd workers
+  and a single eventfd. The UI gathers current viewport requests from all
+  windows, queues visible rows before nearby prefetch, and reserves at most
+  12 MiB for retained pixels. It releases rasters when no viewport wants
+  them. Keys use path, mtime and size from the listing. Late results for
+  old viewports are discarded and stale file states wait for a rescan.
+  Workers never touch Cairo or Wayland, and idle needs no timers.
+* **App side:** `stepThumbs` updates demand when the visible rows, listing
+  or raster size change. The main loop drains results once and
+  `damageThumbs` damages the changed icons in each window via
+  `itemIconRect`. Images use a 64 px raster at 1× and 128 px at higher
+  scales. The same file can share one raster across both scales while
+  it is visible in both windows.
 * **Shared freedesktop cache** (`$XDG_CACHE_HOME/thumbnails/normal|large`):
   the name is the MD5 of the GLib-escaped `file://` URI, validated by
   `Thumb::MTime` (and `Thumb::Size` when present) against the *target's* stat.
@@ -252,29 +514,56 @@ control bytes are refused because terminal paste would alter them.
   drag start and on modifier changes. Pins, terminal drops and sources without
   the Files transfer marker use copy only.
 * After `drop` the offer leaves `drag_offer` (a `leave` would destroy it) and
-  is read through a nonblocking pipe (`drop_receiving`, poll slot 15).
+  is read through a nonblocking pipe (`drop_receiving`, `slot.drop_receive`).
   Snapshot the destination before reading.
 * Drops use the normal conflict/progress jobs without touching cut-clipboard
   state; reject a folder dropped into itself or a descendant, including
   through symlinks. Pins take their gap from `pin_drop`.
 * Ctrl-click deselection waits for release so Ctrl-drag keeps the selection.
 * The sidebar's Trash row (`trashDropAt`, `trash_drop` outline) takes
-  *move* only, like the dock's Trash: `trashDropped` runs `ops.trashItems`
+  *move* only, like the dock's Trash: `trashDropped` starts a `trash` job
   with no dialog and skips what is in the Trash already. Copy-only sources
   (Files' Trash view, most browsers) are refused. `tests/files_drag.py --trash`.
 
 ## BitTorrent transfers
 
-`app_torrents.zig` owns the sidebar, main-pane list, toolbar and detail dialog;
+`app_torrents.zig` owns the helper connection and adding a torrent or magnet
+(`enabled` turns torrents on or off as a whole); downloads show in the shell's
+Transfers panel, not in Files;
 `app_torrent_rows.zig` owns folder-row matching, controls and hover details; `torrents.zig` is a bounded,
-nonblocking SOCK_SEQPACKET subscriber (poll slot 22). `torrent/helper.cpp`
-owns libtorrent, persistent resume data, StatusNotifierItem and its D-Bus menu;
-its parts are `helper_transfers`, `helper_peers` and `helper_tray.cpp`, sharing
+nonblocking SOCK_SEQPACKET subscriber (`slot.torrents`). `torrent/helper.cpp`
+owns libtorrent and persistent resume data, and has no tray icon of its own;
+its parts are `helper_transfers`, `helper_peers` and `helper_session.cpp`, sharing
 `helper.hpp` (everything in `namespace helper`; new state shared between parts
 is an `inline` variable there, state of one part stays `static` in it).
 The helper survives Files closing; no torrent state belongs to a window.
 See `docs/files-torrents.md` for dependencies, storage and lifecycle.
 
+* **Downloads are jobs.** `io_torrent_bridge.zig` is the process's own
+  connection to the helper, on the UI thread (`main.zig`, the poll slot after
+  the endpoint's), mirroring each torrent into the job table as a `download`
+  with ids from `torrent_job_base`: fetching the list is `planning`, files to
+  choose `queued` with `choose_files`, a finished download that shares
+  `seeding`, a stopped one completes and retires. Windows' job models skip
+  downloads (they list torrents from their own connection); the endpoint's
+  subscribers, the shell's panel, see them. Pause, resume and cancel
+  (`remove`, keeping payload) of a download go to `Service.torrent_controls`
+  instead of the coordinator. It never starts the helper: it connects at
+  start and once a window has. With no window, the process stays headless
+  while the helper downloads or seeds (`Bridge.active`).
+
+* **A torrent is a folder.** `app_torrent_browse.zig` shows a torrent's
+  files as rows: the location is the `.torrent` path (a magnet's: its
+  destination folder plus the transfer id) with the folder inside after it,
+  and `History.torrent` marks that prefix the way `archive_len` marks an
+  archive's, so archive guards (no file operations, drags, folder sizes)
+  hold. Nothing is scanned: `inspect` lists a torrent file without adding
+  it, `files` a download's files with `wanted` and `done`, both replies to
+  the asking connection only (`torrents.Client.reply`). The tree logic is
+  `torrent_tree.zig`. A tick sends `select` (or `add` with `files`, the first
+  time); replies to `files` requests sent before a tick carry the old ticks
+  and are skipped for them (`Browse.stale`). Progress updates rows in place;
+  only a changed file list rebuilds them.
 * The socket is `files-transfers.sock`, deliberately outside `rediwm-*.sock`
   compositor discovery. Both ends check peer credentials; runtime/state are
   private. Use the system C++ compiler to match libtorrent's distro ABI.
@@ -294,7 +583,8 @@ See `docs/files-torrents.md` for dependencies, storage and lifecycle.
 * Idle releases the engine after pending resume writes drain. UI subscribers
   can remain attached without torrent worker timers. Last subscriber leaving
   exits a stopped helper; active downloads/seeding keep it alive.
-* `zig build test-files-torrents` uses a private bus, temporary state and a
+* `zig build test-files-torrents` (the helper, then `tests/files_torrent_browse.py`
+  driving Files in a headless session) uses a private bus, temporary state and a
   noninstalled loopback network shim. Never fetch public torrents in tests.
 
 ## Audio toolbar
@@ -303,20 +593,23 @@ See `docs/files-torrents.md` for dependencies, storage and lifecycle.
 in an extra row on narrow windows (`contentTop` includes it). It appears for
 playing and paused tracks, independently of the current folder; stopped/ended
 playback and file choosers have no bar. Controls are shared circular buttons
-(Previous, Play/Pause, Next, Stop, Playlist), the Settings slider through
-`ui.paint.paintSlider` (never the shaded variant directly) and MPRIS through
-`player_link`. Under 520 px the title and time stack above the slider in a
-40 px bar; wider bars put them on one row with the time in a value pill.
-Previous/Next step through the playlist snapshot with OpenUri (Previous
-restarts a track past 3 s) and are disabled at its ends. Playing progress and
-slider feedback schedule repaint deadlines. Hover keys 920–925 damage the bar.
-`tests/files_audio.py` covers toolbar seeking, Previous/Next, folder
-navigation, wide and narrow layouts, pause/resume and Stop.
+(Previous, Play/Pause, Next, Repeat, Stop, Playlist), the Settings slider
+through `ui.paint.paintSlider` (never the shaded variant directly) and MPRIS
+through `player_link`. Under 520 px the title and time stack above the slider
+in a 40 px bar; wider bars put them on one row with the time in a value pill.
+Previous/Next are the player's MPRIS `Previous`/`Next`, enabled from its
+`CanGoPrevious`/`CanGoNext`: Files never decides navigation itself, so it
+agrees with the volume popup, media keys and `playerctl`. Repeat cycles the
+player's `LoopStatus` (off, all, one) and is lit while on. Playing progress
+and slider feedback schedule repaint deadlines. Hover keys 920–926 damage the
+bar. `tests/files_audio.py` covers toolbar seeking, Previous/Next, Repeat,
+folder navigation, wide and narrow layouts, pause/resume and Stop.
 
-`app_audio_playlist.zig` owns the playlist popover (click, keyboard and scrolling).
-The link thread snapshots supported audio files beside the playing track, sorted
-by filename, once per playback folder. Browsing does not replace the snapshot;
-opening audio from another folder does. Immutable reference-counted snapshots
-cross the link mutex and are released by `stopAudio`; UI code never scans folders.
-The popover selects tracks through normal MPRIS OpenUri; it is not an automatic
-queue and does not change the player's end-of-track policy.
+`app_audio_playlist.zig` owns the playlist popover (click, keyboard and
+scrolling). Its rows are the player's queue, read by the link thread from the
+MPRIS TrackList (`Tracks`, then `GetTracksMetadata`, again on
+`TrackListReplaced`); the player keeps it in step with the playing track's
+folder. Immutable reference-counted lists cross the link mutex and are
+released by `stopAudio`; UI code never scans folders. A row plays through
+TrackList `GoTo`; audio opened from the listing goes through `OpenUri`, which
+moves the queue to that file's folder.

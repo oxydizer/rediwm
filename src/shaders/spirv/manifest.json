@@ -1,0 +1,109 @@
+{
+  "compiler": "Glslang Version: 11:16.6.0",
+  "stages": {
+    "blur.frag.spv": [
+      "78ac4d9defe9bed4c975625ff05143e52410b44bbc671e3d6daa337b242a9921",
+      "c38bd21b62e286ff677bfbe2940719b6d96f19154fba0edbdf915cf26121d777"
+    ],
+    "blur.vert.spv": [
+      "649a2854d91c32fcabe1909acd6c49f5c83107ff61336d9cefb15ef7af61176b",
+      "407677b5ad3a346f0f1ce0b7ad767a75faa1203a8017a3e6eb88fa878b0e65ac"
+    ],
+    "encode.frag.spv": [
+      "1e6fb99325984f17fb5614150d5549b6776aa2b35192d166b030af00857b93e7",
+      "cb9363e896764d01cf317c93df3717fca9ea529201e52f5a79458710fe82ac0a"
+    ],
+    "encode.vert.spv": [
+      "c49438347096c89374d315daa7cda8df222e7d73284b0343fee02ecef6db9abc",
+      "f0af9094a83fa3064678ee195253bc1920aeae321478a6cf4840e83d2fcba63c"
+    ],
+    "pane.frag.spv": [
+      "9317a20fba5fe2201b1e119fe20584186443192354d306163bcdff2a80d375b1",
+      "a17daedd2df0226a097aa3e2bebc896fc4b418889bd7fd4a95c85d7a5f956f35"
+    ],
+    "pane.vert.spv": [
+      "877818402f09333354a0168580224de3907b608e4b0ba77aab742696902785c1",
+      "e0f0e65ae2f805ee3aba930cb5990f3cba84c26b58c705060827bcfd3cef5669"
+    ],
+    "ribbon.frag.spv": [
+      "a22805f0532ecbdc0a9088ad4c3deffcb74530dd648df482640a8b6fbfb61d18",
+      "b0ca645cd2dba7845ba22f7ff99a5df0a73a9811023fa1327ea13b763e06bfe0"
+    ],
+    "ribbon.vert.spv": [
+      "db6227c4af8750ba0abae30b3278eec81c697fc1b913f6f9d4773c674a523ecc",
+      "5aa51969c83535dc1c838d717f62b3aa22422be5fe478037e5e4c8e18b309f9c"
+    ],
+    "ribbon_linear.frag.spv": [
+      "cc50e4936b2fe68541c29e1c19fd520270a233476589ab81eade5038a0ce8c8d",
+      "f7a5f645a1939b95c9cfcc90b2bfd3f7a5b838d09a384917f6098ca655d4b417"
+    ],
+    "ribbon_linear.vert.spv": [
+      "02231c727ce183496b418f58d778a8c3393eb091284e6512710f7148b6e6d4dc",
+      "5aa51969c83535dc1c838d717f62b3aa22422be5fe478037e5e4c8e18b309f9c"
+    ],
+    "shaped.frag.spv": [
+      "d00da60ab4e35ac30610e615ede899ebcc6d7fc46dbbd92f18d6462890bffa65",
+      "4d6f9d7736d8d8a8a14c53892e8916bb161a2581c08c2b59988eceea7fe0b1b3"
+    ],
+    "shaped.vert.spv": [
+      "1dac97b61353bd3d800066e1e54071f7736707986a5fc004c1e55be0ad1c583f",
+      "902ff39b674f4b6a75552158225c1141bbbe13cc516ef16a654f48748a038eb4"
+    ],
+    "shaped_client_color.frag.spv": [
+      "4c334c7a4763909696565620a1614986f44dd642b11dbdf34e41c9b22af697d2",
+      "522d5e8a54b54fe90fb5cdef48a4ecc3178ea371552b9aad6c5884b43a63cb44"
+    ],
+    "shaped_client_color.vert.spv": [
+      "035f1174188f4e1b89394693210c3ab340f90f53895cd4fbf412bacc57772cbb",
+      "902ff39b674f4b6a75552158225c1141bbbe13cc516ef16a654f48748a038eb4"
+    ],
+    "shaped_linear.frag.spv": [
+      "f384870eb576d682d199036f065c359e4f33064d7b2febcb372fef7bf7c346af",
+      "bb24695863f32d6d7038010f555a097e4af7bc099e22c9e38ec3534f501bd4b2"
+    ],
+    "shaped_linear.vert.spv": [
+      "b7832d997676e9180a325c5ddee8c5c2be9f1d74e01feb88fe8d266473c0d359",
+      "902ff39b674f4b6a75552158225c1141bbbe13cc516ef16a654f48748a038eb4"
+    ],
+    "shaped_linear_client_color.frag.spv": [
+      "a9c036887623fa9ee6b1e695ff61d7efaedd3b68afde965dc3b8c3855d17e0c1",
+      "19760b24165eb9c3861968d5bfdb3a6e8a8ff7d420caa3ec3e3fbb88a107c821"
+    ],
+    "shaped_linear_client_color.vert.spv": [
+      "52d8046a6a97582a782b8659b964ba7c87d51737c3d9929bf5d1f24327c38b11",
+      "902ff39b674f4b6a75552158225c1141bbbe13cc516ef16a654f48748a038eb4"
+    ],
+    "shaped_poly.frag.spv": [
+      "26e179ff8b12d3b6d6a6ec1e662e93fb96f7f205abaa7112ae9e246c089b9b1b",
+      "ea601b260e18f560a45c62ca0cacdf44d1da5a3466b080ae21132ae33fa9ec97"
+    ],
+    "shaped_poly.vert.spv": [
+      "376dc8c06cc76af931169fc74cba3cfec0ab05354b7036cf63010f05d5e78de4",
+      "902ff39b674f4b6a75552158225c1141bbbe13cc516ef16a654f48748a038eb4"
+    ],
+    "shaped_poly_client_color.frag.spv": [
+      "277c0130d8c4db052c5be875348b6e78a2af553ce3f5a825bf884c47499164ef",
+      "98cecef74410e8459a8fd19420db15714a24753e9eefea181820319c38297652"
+    ],
+    "shaped_poly_client_color.vert.spv": [
+      "1462762ca4046505be88bc8bd68120dfe0f2c75a37aa3ce1e5976e9a1c51407c",
+      "902ff39b674f4b6a75552158225c1141bbbe13cc516ef16a654f48748a038eb4"
+    ],
+    "shaped_poly_linear.frag.spv": [
+      "4024abe803a9a86744fd5f45ec48e40b52042f4ba88359bd57d156ffe96ce5e2",
+      "25c3b154d6d6da4c9a078bca82bd6addd852299bfecd8acf3772aae63668f4ac"
+    ],
+    "shaped_poly_linear.vert.spv": [
+      "87c73470151e0cec2ed81210ec284e8d2f147c7ce0bfd0b825d667d6d8bd33d0",
+      "902ff39b674f4b6a75552158225c1141bbbe13cc516ef16a654f48748a038eb4"
+    ],
+    "shaped_poly_linear_client_color.frag.spv": [
+      "b87133e214736b3dd7936c683030926daa4077cd8316e1a5a530aa9db46c2c83",
+      "b8dddb4d670d79875444e44141c4cc0f9d9f46166b870d6b66af50e73e699b83"
+    ],
+    "shaped_poly_linear_client_color.vert.spv": [
+      "074b205504b28771caae8ceb350511e37e0a60fe3d22f4ddbeed27e93769b58a",
+      "902ff39b674f4b6a75552158225c1141bbbe13cc516ef16a654f48748a038eb4"
+    ]
+  }
+}

@@ -4,32 +4,15 @@ const anim = @import("ui").anim;
 const Output = @import("../Output.zig");
 const ui = @import("ui");
 const StartMenu = @import("StartMenu.zig");
+const panel = @import("panel.zig");
 const onCardClick = StartMenu.onCardClick;
 
 pub fn onRowClick(owner: ?*anyopaque, id: usize) void {
-    if (owner) |o| {
-        const menu: *StartMenu = @ptrCast(@alignCast(o));
+    if (owner) |found| {
+        const menu: *StartMenu = @ptrCast(@alignCast(found));
         menu.model.selected_index = id;
-        menu.activateResult(id);
+        @import("menu_list.zig").activate(menu, id);
     }
-}
-
-pub fn onCategoryAll(owner: ?*anyopaque, _: usize) void {
-    const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
-    const snap = menu.server.start_menu_catalog.retainSnapshot();
-    defer snap.release();
-    menu.model.setCategorySnapshot(.all, snap) catch {};
-    menu.buildTree();
-    menu.requestRepaint();
-}
-
-pub fn onCategoryApps(owner: ?*anyopaque, _: usize) void {
-    const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
-    const snap = menu.server.start_menu_catalog.retainSnapshot();
-    defer snap.release();
-    menu.model.setCategorySnapshot(.apps, snap) catch {};
-    menu.buildTree();
-    menu.requestRepaint();
 }
 
 pub fn onSettingsButtonClick(owner: ?*anyopaque, _: usize) void {
@@ -48,10 +31,31 @@ pub fn onPowerButtonClick(owner: ?*anyopaque, _: usize) void {
     }
 }
 
+/// Project the control under the pointer from the start button
+/// (`laser_scene.Projector.focusWidget`): the eligible target by value, none
+/// over empty space, while a press or drag is held, or while the menu opens
+/// or closes. It answers as soon as the menu has grown open, without waiting
+/// for the outline to finish tracing. Runs on pointer events and every frame, so a rebuild, scroll or
+/// relayout moves the beams with the control.
+pub fn syncFocus(menu: *StartMenu, now_ms: i64) void {
+    if (!menu.projector.on()) return;
+    const d = &menu.dispatcher;
+    const held = d.pressed != null or d.slider_drag != null or d.scroll_drag != null;
+    // The projector holds it back until the menu has grown open.
+    const target = if (held or menu.state == .closing) null else if (menu.pointer_at) |at|
+        ui.input.projectionTarget(&menu.root, at[0], at[1], panel.menuPalette())
+    else
+        null;
+    menu.projector.focusWidget(target, now_ms);
+}
+
 pub fn pointerMotion(menu: *StartMenu, sx: f64, sy: f64) void {
     const revision = ui.layout.paint_revision;
+    menu.pointer_at = .{ @floatCast(sx), @floatCast(sy) };
     menu.dispatcher.pointerMotion(&menu.root, @floatCast(sx), @floatCast(sy));
+    syncFocus(menu, anim.nowMs());
     menu.syncHoverRow();
+    menu.syncHoverItem();
     // A click or a drag-select moves the caret, and the next
     // rebuild would otherwise put it back at the end.
     menu.syncQueryState();
@@ -62,8 +66,16 @@ pub fn pointerMotion(menu: *StartMenu, sx: f64, sy: f64) void {
 /// can be dragged to the dock. Valid until the results change.
 pub fn pressedApp(menu: *StartMenu) ?struct { id: []const u8, icon: ?[]const u8 } {
     const widget = menu.dispatcher.pressed orelse return null;
+    // A tile's id is its result index; a list row's is its position.
     const index = switch (widget.kind) {
-        .row => |data| if (data.owner == @as(?*anyopaque, menu) and (data.on_click == onRowClick or data.on_click == onCardClick)) data.id else return null,
+        .row => |data| if (data.owner != @as(?*anyopaque, menu))
+            return null
+        else if (data.on_click == onCardClick)
+            data.id
+        else if (data.on_click == onRowClick)
+            @import("menu_list.zig").appAt(menu, data.id) orelse return null
+        else
+            return null,
         else => return null,
     };
     if (index >= menu.model.results.len) return null;
@@ -83,6 +95,7 @@ pub fn cancelPress(menu: *StartMenu) void {
 
 pub fn pointerButtonDown(menu: *StartMenu, sx: f64, sy: f64) void {
     menu.dispatcher.pointerButtonDown(&menu.root, @floatCast(sx), @floatCast(sy));
+    syncFocus(menu, anim.nowMs());
     // A click or a drag-select moves the caret, and the next
     // rebuild would otherwise put it back at the end.
     menu.syncQueryState();
@@ -92,12 +105,16 @@ pub fn pointerButtonDown(menu: *StartMenu, sx: f64, sy: f64) void {
 /// The pointer is over something else: the scrollbar thumb stops being hovered.
 pub fn pointerLeave(menu: *StartMenu) void {
     const revision = ui.layout.paint_revision;
+    menu.pointer_at = null;
     menu.dispatcher.pointerLeave(&menu.root);
+    syncFocus(menu, anim.nowMs());
+    menu.clearHoverItem();
     if (revision != ui.layout.paint_revision) menu.requestWidgetRepaint();
 }
 
 pub fn pointerButtonUp(menu: *StartMenu, sx: f64, sy: f64) void {
     menu.dispatcher.pointerButtonUp(&menu.root, @floatCast(sx), @floatCast(sy));
+    syncFocus(menu, anim.nowMs());
     // A click or a drag-select moves the caret, and the next
     // rebuild would otherwise put it back at the end.
     menu.syncQueryState();

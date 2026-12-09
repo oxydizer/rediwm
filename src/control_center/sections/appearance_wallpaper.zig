@@ -38,7 +38,7 @@ pub fn stripFolder(arena: std.mem.Allocator, io: std.Io, configured: []const u8)
     const path = wallpapers.resolve(arena, io, configured) catch return null;
     const dir = std.fs.path.dirname(path) orelse return null;
     for ([_]?[]const u8{ wallpapers.userDir(arena) catch null, wallpapers.bundledDir(arena, io) catch null }) |own| {
-        if (own) |o| if (std.mem.eql(u8, o, dir)) return null;
+        if (own) |own_dir| if (std.mem.eql(u8, own_dir, dir)) return null;
     }
     return dir;
 }
@@ -60,7 +60,7 @@ pub fn stopStrip(out: *Section) void {
 
 pub fn deinit(out: *Section) void {
     stopStrip(out);
-    if (out.theme_pending_path) |p| main.gpa.free(p);
+    if (out.theme_pending_path) |theme_pending_path| main.gpa.free(theme_pending_path);
     out.theme_pending_path = null;
 }
 
@@ -103,13 +103,13 @@ pub fn buildWallpaper(out: *Section, arena: std.mem.Allocator) void {
     const pal = panel.palette();
     const server = out.cc.server;
     const ordinary = wallpapers.list(arena, server.io) catch &.{};
-    const pack_images = if (server.config.theme_pack) |p| (if (p.root.len > 0) wallpapers.listDir(arena, server.io, std.fs.path.join(arena, &.{ p.root, "wallpapers" }) catch "") catch &.{} else &.{}) else &.{};
+    const pack_images = if (server.config.theme_pack) |theme_pack| (if (theme_pack.root.len > 0) wallpapers.listDir(arena, server.io, std.fs.path.join(arena, &.{ theme_pack.root, "wallpapers" }) catch "") catch &.{} else &.{}) else &.{};
     out.wallpapers = std.mem.concat(arena, wallpapers.Entry, &.{ pack_images, ordinary }) catch ordinary;
     const configured = server.config.compositor.wallpaper;
     var labels: [][]const u8 = &.{};
-    if (arena.alloc([]const u8, out.wallpapers.len)) |l| {
-        for (out.wallpapers, l) |entry, *dst| dst.* = entry.label;
-        labels = l;
+    if (arena.alloc([]const u8, out.wallpapers.len)) |names| {
+        for (out.wallpapers, names) |entry, *dst| dst.* = entry.label;
+        labels = names;
     } else |_| {}
     out.wallpaper_row_children = .{
         labelWidget(i18n.tr("Image")),
@@ -158,38 +158,36 @@ pub fn buildWallpaper(out: *Section, arena: std.mem.Allocator) void {
     out.strip_built = true;
 
     const dir = wallpapers.userDir(arena) catch "";
-    const hint = if (folder) |f|
-        i18n.allocPrint(arena, i18n.tr("Images in {folder}"), .{ .folder = tildePath(arena, f) }) catch i18n.tr("Images in the chosen folder")
+    const hint = if (folder) |chosen|
+        i18n.allocPrint(arena, i18n.tr("Images in {folder}"), .{ .folder = tildePath(arena, chosen) }) catch i18n.tr("Images in the chosen folder")
     else
         i18n.allocPrint(arena, i18n.tr("Add your own images to {folder}"), .{ .folder = tildePath(arena, dir) }) catch i18n.tr("Add your own images");
     out.wallpaper_footer_children = .{
-        .{ .kind = .{ .text = .{ .content = hint, .font_size = theme.global.settings_description_size, .color = pal.dim } }, .width = .{ .flex = 1 } },
+        panel.description(hint),
         .{
             .name = "wallpaper_folder",
             .kind = .{ .button = .{ .label = i18n.tr("Choose folder"), .owner = out, .on_click = &onChooseWallpaperFolder, .state = if (folder_picker.running()) .disabled else .idle } },
             .width = .auto,
-            .min_width = 124,
-            .height = .{ .fixed = 30 },
         },
     };
-    out.wallpaper_children[0] = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.wallpaper_row_children };
-    out.wallpaper_children[2] = .{ .kind = .container, .direction = .row, .gap = 8, .@"align" = .center, .children = &out.wallpaper_footer_children };
+    out.wallpaper_children[0] = panel.settingRow(&out.wallpaper_row_children);
+    out.wallpaper_children[2] = panel.settingRow(&out.wallpaper_footer_children);
 }
 
 /// One scrolling row: each image with a tick box inside it, ticked for the
 /// wallpaper in use. A tile and its box both select it.
 pub fn buildStrip(out: *Section, arena: std.mem.Allocator, pal: theme.Theme, current_tile: ?usize, state: layout.ScrollState, bar: f32) Widget {
-    const n = out.strip_entries.len;
-    if (n == 0) {
+    const count = out.strip_entries.len;
+    if (count == 0) {
         const note = arena.alloc(Widget, 1) catch return .{ .kind = .container };
         note[0] = .{ .kind = .{ .text = .{ .content = i18n.tr("No images in this folder"), .font_size = theme.global.settings_description_size, .color = pal.dim } } };
         return .{ .name = "wallpaper_strip_empty", .kind = .container, .direction = .row, .children = note };
     }
-    const tiles = arena.alloc(Widget, n) catch return .{ .kind = .container };
-    const images = arena.alloc([1]Widget, n) catch return .{ .kind = .container };
-    const checks = arena.alloc([1]Widget, n) catch return .{ .kind = .container };
+    const tiles = arena.alloc(Widget, count) catch return .{ .kind = .container };
+    const images = arena.alloc([1]Widget, count) catch return .{ .kind = .container };
+    const checks = arena.alloc([1]Widget, count) catch return .{ .kind = .container };
     const none: [4]f32 = .{ 0, 0, 0, 0 };
-    for (0..n) |i| {
+    for (0..count) |i| {
         const is_current = current_tile == i;
         const ring: layout.RectStyle = .{ .color = none, .radius = 8, .border_width = 2, .border_color = pal.accent };
         const hover: layout.RectStyle = .{ .color = none, .radius = 8, .border_width = 2, .border_color = pal.border_soft };
@@ -252,12 +250,12 @@ pub fn onStripCheck(owner: ?*anyopaque, id: usize, _: bool) void {
     pickStripEntry(section(owner), id);
 }
 
-pub fn pickStripEntry(s: *Section, index: usize) void {
-    if (index >= s.strip_entries.len) return;
-    applyWallpaper(s, s.strip_entries[index]);
+pub fn pickStripEntry(self: *Section, index: usize) void {
+    if (index >= self.strip_entries.len) return;
+    applyWallpaper(self, self.strip_entries[index]);
     // Moves the tick, and re-ticks a box that was just unticked.
     {
-        const server = s.cc.server;
+        const server = self.cc.server;
         if (server.input.open_control_center) |cc| cc.refresh();
     }
 }
@@ -266,13 +264,13 @@ pub fn pickStripEntry(s: *Section, index: usize) void {
 /// wallpaper and loads nothing. The bundled default saves as "", so a moved
 /// install keeps finding it.
 pub fn onWallpaperPicked(owner: ?*anyopaque, _: usize, index: usize) void {
-    const s = section(owner);
-    if (index >= s.wallpapers.len) return;
-    applyWallpaper(section(owner), s.wallpapers[index]);
+    const self = section(owner);
+    if (index >= self.wallpapers.len) return;
+    applyWallpaper(section(owner), self.wallpapers[index]);
 }
 
-pub fn applyWallpaper(s: *Section, entry: wallpapers.Entry) void {
-    const server = s.cc.server;
+pub fn applyWallpaper(self: *Section, entry: wallpapers.Entry) void {
+    const server = self.cc.server;
     const value = if (entry.bundled and std.mem.eql(u8, entry.name, wallpapers.default_name)) "" else entry.name;
     if (std.mem.eql(u8, server.config.compositor.wallpaper, value)) return;
     // Config strings live in its arena, freed with it on the next reload.

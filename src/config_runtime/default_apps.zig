@@ -2,6 +2,17 @@
 const std = @import("std");
 const apps = @import("../start_menu/applications.zig");
 const launch = @import("../start_menu/launch.zig");
+pub const builtin_terminal = "rediwm-terminal";
+
+pub fn terminalOverride(env: std.process.Environ) ?[]const u8 {
+    const command = env.getPosix("TERMINAL") orelse return null;
+    return if (command.len > 0) command else null;
+}
+
+pub fn builtinTerminal(buf: []u8) []const u8 {
+    return @import("platform").exe.siblingOrName(buf, builtin_terminal);
+}
+
 pub const Kind = enum { file_manager, terminal };
 pub const Preferences = struct { file_manager: []const u8 = "", terminal: []const u8 = "" };
 
@@ -34,11 +45,11 @@ pub fn load(a: std.mem.Allocator, io: std.Io, env: std.process.Environ) Preferen
             continue;
         }
         if (!section) continue;
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..equals], " \t");
         inline for (.{ "file_manager", "terminal" }) |name| {
             if (std.mem.eql(u8, key, "default_" ++ name)) {
-                const value = theme.unquote(std.mem.trim(u8, line[eq + 1 ..], " \t")) catch continue :line_loop;
+                const value = theme.unquote(std.mem.trim(u8, line[equals + 1 ..], " \t")) catch continue :line_loop;
                 @field(result, name) = a.dupe(u8, value) catch "";
             }
         }
@@ -47,21 +58,26 @@ pub fn load(a: std.mem.Allocator, io: std.Io, env: std.process.Environ) Preferen
 }
 
 /// Terminal desktop Exec may include flags (and quoted paths). Keep its argv.
+pub fn terminalArgv(a: std.mem.Allocator, entry: ?*const apps.AppEntry, env: std.process.Environ) ![]const []const u8 {
+    if (entry) |found| return launch.parseExec(a, found.exec, found);
+    if (terminalOverride(env)) |command| return launch.parseExec(a, command, null);
+    var buf: [@import("platform").exe.max_path]u8 = undefined;
+    const argv = try a.alloc([]const u8, 1);
+    errdefer a.free(argv);
+    argv[0] = try a.dupe(u8, builtinTerminal(&buf));
+    return argv;
+}
+
 /// GNOME-family terminals use --; most others implement -e.
 pub fn terminalPrefix(a: std.mem.Allocator, entry: ?*const apps.AppEntry, env: std.process.Environ) ![]const []const u8 {
-    const argv = if (entry) |e| try launch.parseExec(a, e.exec, e) else blk: {
-        const fallback = try a.alloc([]const u8, 1);
-        errdefer a.free(fallback);
-        fallback[0] = try a.dupe(u8, env.getPosix("TERMINAL") orelse "foot");
-        break :blk fallback;
-    };
+    const argv = try terminalArgv(a, entry, env);
     errdefer {
         for (argv) |arg| a.free(arg);
         a.free(argv);
     }
     if (argv.len == 0) return error.EmptyCommand;
     const exe = std.fs.path.basename(argv[0]);
-    const id = if (entry) |e| e.id else "";
+    const id = if (entry) |found| found.id else "";
     const flag = if (std.mem.eql(u8, exe, "gnome-terminal") or std.mem.eql(u8, exe, "kgx") or
         std.mem.eql(u8, id, "org.gnome.Terminal.desktop") or std.mem.eql(u8, id, "org.gnome.Console.desktop"))
         "--"

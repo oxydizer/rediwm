@@ -150,21 +150,21 @@ pub fn Client(comptime Login: type) type {
                 var result: Env = .empty;
                 for (assignments) |entry| {
                     defer arena.free(entry);
-                    const eq = std.mem.indexOfScalar(u8, entry, '=') orelse continue;
-                    try result.put(arena, try arena.dupe(u8, entry[0..eq]), try arena.dupe(u8, entry[eq + 1 ..]));
+                    const equals = std.mem.indexOfScalar(u8, entry, '=') orelse continue;
+                    try result.put(arena, try arena.dupe(u8, entry[0..equals]), try arena.dupe(u8, entry[equals + 1 ..]));
                 }
                 return result;
             }
             var reply = try self.getProperty(.user, systemd1, "/org/freedesktop/systemd1", systemd1 ++ ".Manager", "Environment");
             defer reply.deinit(self.allocator);
-            var r = reply.reader();
-            if (!std.mem.eql(u8, try r.variant(), "as")) return error.InvalidReply;
-            var list = try r.array(4);
+            var reader = reply.reader();
+            if (!std.mem.eql(u8, try reader.variant(), "as")) return error.InvalidReply;
+            var list = try reader.array(4);
             var env: Env = .empty;
             while (list.offset < list.bytes.len) {
                 const assignment = try list.string();
-                const eq = std.mem.indexOfScalar(u8, assignment, '=') orelse continue;
-                try env.put(arena, try arena.dupe(u8, assignment[0..eq]), try arena.dupe(u8, assignment[eq + 1 ..]));
+                const equals = std.mem.indexOfScalar(u8, assignment, '=') orelse continue;
+                try env.put(arena, try arena.dupe(u8, assignment[0..equals]), try arena.dupe(u8, assignment[equals + 1 ..]));
             }
             return env;
         }
@@ -255,8 +255,8 @@ const Reply = struct {
         if (msg.kind == .error_reply) {
             self.error_name = try allocator.dupe(u8, msg.headers.error_name orelse "unknown error");
             if (std.mem.startsWith(u8, msg.headers.signature, "s")) {
-                var r = msg.body;
-                self.error_text = try allocator.dupe(u8, r.string() catch "");
+                var body = msg.body;
+                self.error_text = try allocator.dupe(u8, body.string() catch "");
             }
             return;
         }
@@ -275,8 +275,8 @@ const Reply = struct {
     }
 
     pub fn deinit(self: *Reply, allocator: std.mem.Allocator) void {
-        if (self.error_name) |v| allocator.free(v);
-        if (self.error_text) |v| allocator.free(v);
+        if (self.error_name) |value| allocator.free(value);
+        if (self.error_text) |value| allocator.free(value);
         allocator.free(self.signature);
         allocator.free(self.body);
         self.* = .{ .what = self.what };

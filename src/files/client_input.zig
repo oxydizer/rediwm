@@ -2,43 +2,55 @@
 
 const std = @import("std");
 const wl = @import("wayland").client.wl;
-const xdg = @import("wayland").client.xdg;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const key_repeat_mod = @import("ui").key_repeat;
 const main = @import("main.zig");
 const CSD_TITLEBAR_H = main.CSD_TITLEBAR_H;
-const RESIZE_MARGIN = main.RESIZE_MARGIN;
+const ClientCursor = @import("ui").client_cursor;
 const Client = @import("Client.zig");
 
 pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void {
     switch (event) {
         .enter => |ev| {
-            self.cursor_serial = ev.serial;
+            // The seat reports every surface of this connection; only this
+            // window's own count (another window of the process has its own client).
+            if (ev.surface != self.surface) return;
+            self.cursor.entered(ev.serial);
             self.input_serial = ev.serial;
             self.inside = true;
-            // Force the next setCursor to reassert the image: another
-            // surface may have changed the shared per-seat pointer
-            // cursor while we weren't hovered.
-            self.cursor_name = "";
             self.handlePointerMotion(ev.surface_x.toDouble(), ev.surface_y.toDouble());
         },
-        .leave => {
+        .leave => |ev| {
+            if (ev.surface != self.surface) return;
             self.inside = false;
+            self.left_button_held = false;
+            self.cancelPendingArchiveDrag();
             self.finger_navigation.reset();
             self.app.text_dragging = false;
             self.app.cancelDrag();
             self.app.handleMotion(-1, -1);
         },
         .motion => |ev| {
+            if (!self.inside) return;
             self.handlePointerMotion(ev.surface_x.toDouble(), ev.surface_y.toDouble());
         },
         .button => |ev| {
+            if (!self.inside) return;
             self.input_serial = ev.serial;
-            if (ev.button == 0x110 and ev.state == .pressed) self.drag_serial = ev.serial;
+            if (ev.button == 0x110) {
+                self.left_button_held = ev.state == .pressed;
+                if (ev.state == .pressed) {
+                    self.drag_serial = ev.serial;
+                } else {
+                    self.cancelPendingArchiveDrag();
+                }
+            }
             self.handlePointerButton(ev.button, ev.state == .pressed);
+            self.syncPrimary();
         },
         .axis => |ev| {
+            if (!self.inside) return;
             if (self.axis_source == .finger) {
                 self.finger_navigation.add(
                     ev.axis == .horizontal_scroll,
@@ -57,6 +69,7 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
             self.axis_source = ev.axis_source;
         },
         .axis_stop => |ev| {
+            if (!self.inside) return;
             if (self.axis_source == .finger) {
                 if (ev.axis == .horizontal_scroll) {
                     self.flushScroll();
@@ -76,12 +89,14 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
             }
         },
         .axis_discrete => |ev| {
+            if (!self.inside) return;
             if (ev.axis == .vertical_scroll) self.axis_notches = (self.axis_notches orelse 0) + @as(f64, @floatFromInt(ev.discrete)) else self.horizontal_notches = (self.horizontal_notches orelse 0) + @as(f64, @floatFromInt(ev.discrete));
         },
         .axis_value120 => |ev| {
+            if (!self.inside) return;
             if (ev.axis == .vertical_scroll) self.axis_notches = (self.axis_notches orelse 0) + @as(f64, @floatFromInt(ev.value120)) / 120.0 else self.horizontal_notches = (self.horizontal_notches orelse 0) + @as(f64, @floatFromInt(ev.value120)) / 120.0;
         },
-        .frame => self.flushScroll(),
+        .frame => if (self.inside) self.flushScroll(),
     }
 }
 
@@ -90,9 +105,9 @@ pub fn flushScroll(self: *Client) void {
         if (self.axis_delta != 0) self.app.handleScroll(self.axis_delta);
     } else if (self.axis_source == .wheel or self.axis_source == .wheel_tilt) {
         const pixels_per_notch = 100.0;
-        const pixels = if (self.axis_notches) |n| n * pixels_per_notch else self.axis_delta * (pixels_per_notch / 15.0);
+        const pixels = if (self.axis_notches) |notches| notches * pixels_per_notch else self.axis_delta * (pixels_per_notch / 15.0);
         self.app.handleWheel(pixels, app_mod.nowMs());
-        self.app.handleHorizontalScroll(if (self.horizontal_notches) |n| n * pixels_per_notch else self.horizontal_delta * (pixels_per_notch / 15.0));
+        self.app.handleHorizontalScroll(if (self.horizontal_notches) |notches| notches * pixels_per_notch else self.horizontal_delta * (pixels_per_notch / 15.0));
     } else {
         if (self.axis_delta != 0) self.app.handleScroll(self.axis_delta);
         self.app.handleHorizontalScroll(self.horizontal_delta);
@@ -101,37 +116,6 @@ pub fn flushScroll(self: *Client) void {
     self.horizontal_notches = null;
     self.axis_delta = 0;
     self.axis_notches = null;
-}
-
-pub fn edgeAt(x: f64, y: f64, w: f64, h: f64) ?xdg.Toplevel.ResizeEdge {
-    const left = x <= RESIZE_MARGIN;
-    const right = x >= w - RESIZE_MARGIN;
-    const top = y <= RESIZE_MARGIN;
-    const bottom = y >= h - RESIZE_MARGIN;
-    if (top and left) return .top_left;
-    if (top and right) return .top_right;
-    if (bottom and left) return .bottom_left;
-    if (bottom and right) return .bottom_right;
-    if (top) return .top;
-    if (bottom) return .bottom;
-    if (left) return .left;
-    if (right) return .right;
-    return null;
-}
-
-pub fn cursorNameForEdge(edge: xdg.Toplevel.ResizeEdge) [*:0]const u8 {
-    return switch (edge) {
-        .top => "n-resize",
-        .bottom => "s-resize",
-        .left => "w-resize",
-        .right => "e-resize",
-        .top_left => "nw-resize",
-        .top_right => "ne-resize",
-        .bottom_left => "sw-resize",
-        .bottom_right => "se-resize",
-        .none => "default",
-        else => "default",
-    };
 }
 
 // Only the CSD titlebar and its resize border are handled here; anything
@@ -163,8 +147,8 @@ pub fn refreshCursor(self: *Client) void {
     const y = self.pointer_y;
     const tbh: f64 = @floatFromInt(self.titlebarHeight());
     if (self.wantsCsd() and !self.app.text_dragging) {
-        if (edgeAt(x, y, @floatFromInt(self.app.w), @as(f64, @floatFromInt(self.app.h)) + tbh)) |edge| {
-            self.setCursor(cursorNameForEdge(edge));
+        if (ClientCursor.edgeAt(x, y, @floatFromInt(self.app.w), @as(f64, @floatFromInt(self.app.h)) + tbh)) |edge| {
+            self.setCursor(ClientCursor.nameForEdge(edge));
             return;
         }
     }
@@ -177,7 +161,7 @@ pub fn handlePointerButton(self: *Client, button: u32, pressed: bool) void {
         const tbh_f: f64 = @floatFromInt(self.titlebarHeight());
         const w_f: f64 = @floatFromInt(self.app.w);
         const h_f: f64 = @as(f64, @floatFromInt(self.app.h)) + tbh_f;
-        if (edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
+        if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
             if (self.seat) |seat| self.xdg_toplevel.resize(seat, self.input_serial, edge);
             return;
         }
@@ -198,12 +182,19 @@ pub fn handleTitlebarClick(self: *Client, w_f: f64, tbh_f: f64) void {
     if (self.seat) |seat| self.xdg_toplevel.move(seat, self.input_serial);
 }
 
+fn keysym(self: *Client, state: *c.xkb_state, keycode: u32) u32 {
+    const sym = c.xkb_state_key_get_one_sym(state, keycode);
+    const app = &self.app;
+    if (!app.ctrl or app.focus != .terminal or app.dialog != null or app.menu != null) return sym;
+    return @import("terminal/keymap.zig").controlSymbol(state, keycode, sym, app.shift);
+}
+
 /// One press of evdev `key` through the current XKB state.
 pub fn deliverKey(self: *Client, key: u32) void {
     const state = self.xkb_state orelse return;
-    const sym = c.xkb_state_key_get_one_sym(state, key + 8);
+    const sym = keysym(self, state, key + 8);
     var buf: [64]u8 = undefined;
-    const n = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
+    const length = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
     // Dead keys have no text of their own: sequences resolve here, and a
     // shortcut modifier abandons a half-typed one.
     if (!self.app.ctrl and !self.app.alt) {
@@ -213,15 +204,15 @@ pub fn deliverKey(self: *Client, key: u32) void {
             return;
         }
     } else self.compose.reset();
-    self.app.handleKey(sym, buf[0..@intCast(std.math.clamp(n, 0, 63))]);
+    self.app.handleKey(sym, buf[0..@intCast(std.math.clamp(length, 0, 63))]);
 }
 
 pub fn appRepeats(self: *Client, key: u32) bool {
     if (self.compose.consumed) return false;
     const state = self.xkb_state orelse return false;
     var buf: [64]u8 = undefined;
-    const n = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
-    return self.app.keyRepeats(c.xkb_state_key_get_one_sym(state, key + 8), buf[0..@intCast(std.math.clamp(n, 0, 63))]);
+    const length = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
+    return self.app.keyRepeats(keysym(self, state, key + 8), buf[0..@intCast(std.math.clamp(length, 0, 63))]);
 }
 
 /// A due repeat of the held key, if the app still takes it where its
@@ -234,12 +225,19 @@ pub fn repeatDue(self: *Client) void {
 
 pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) void {
     switch (event) {
-        .enter => {
+        .enter => |ev| {
+            if (ev.surface != self.surface) return;
+            self.focused = true;
             self.app.terminal.window_focused = true;
             self.app.refreshPins();
         },
-        .leave => {
+        .leave => |ev| {
+            if (ev.surface != self.surface) return;
+            self.focused = false;
             self.app.terminal.window_focused = false;
+            self.app.terminal.selection_drag.cancel();
+            self.primary.cancelPaste();
+            self.primary_paste_revision = null;
             self.key_repeat.stop();
             self.compose.reset();
             self.app.menu = null;
@@ -276,8 +274,14 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
                 _ = c.xkb_state_update_mask(state, ev.mods_depressed, ev.mods_latched, ev.mods_locked, 0, 0, ev.group);
                 self.app.ctrl = c.xkb_state_mod_name_is_active(state, "Control", c.XKB_STATE_MODS_EFFECTIVE) > 0;
                 self.app.shift = c.xkb_state_mod_name_is_active(state, "Shift", c.XKB_STATE_MODS_EFFECTIVE) > 0;
-                self.app.alt = c.xkb_state_mod_name_is_active(state, "Mod1", c.XKB_STATE_MODS_EFFECTIVE) > 0 or
+                const alt = c.xkb_state_mod_name_is_active(state, "Mod1", c.XKB_STATE_MODS_EFFECTIVE) > 0 or
                     c.xkb_state_mod_name_is_active(state, "Alt", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+                if (self.app.alt != alt) {
+                    self.app.alt = alt;
+                    if (self.app.dialog) |dlg| {
+                        if (dlg.kind == .conflict) self.app.invalidate();
+                    }
+                }
                 if (self.drag_offer != null) {
                     self.dragOver(
                         self.drag_x,
@@ -288,6 +292,8 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
             }
         },
         .key => |ev| {
+            // Keys arrive at every window's keyboard object; the focused one takes them.
+            if (!self.focused) return;
             self.input_serial = ev.serial;
             if (ev.state == .pressed) {
                 const state = self.xkb_state orelse return;
@@ -304,21 +310,5 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
 
 pub fn setCursor(self: *Client, name: [*:0]const u8) void {
     if (!self.inside) return;
-    if (std.mem.eql(u8, std.mem.span(self.cursor_name), std.mem.span(name))) return;
-    const pointer = self.pointer orelse return;
-    if (self.cursor_shape.set(pointer, self.cursor_serial, std.mem.span(name))) {
-        self.cursor_name = name;
-        return;
-    }
-    const theme_ptr = self.cursor_theme orelse return;
-    const cursor = theme_ptr.getCursor(name) orelse theme_ptr.getCursor("default") orelse theme_ptr.getCursor("left_ptr") orelse return;
-    if (cursor.image_count == 0) return;
-    const img = cursor.images[0];
-    const buffer = img.getBuffer() catch return;
-
-    pointer.setCursor(self.cursor_serial, self.cursor_surface, @intCast(img.hotspot_x), @intCast(img.hotspot_y));
-    self.cursor_surface.attach(buffer, 0, 0);
-    self.cursor_surface.damage(0, 0, @intCast(img.width), @intCast(img.height));
-    self.cursor_surface.commit();
-    self.cursor_name = name;
+    if (self.pointer) |pointer| self.cursor.show(pointer, name);
 }

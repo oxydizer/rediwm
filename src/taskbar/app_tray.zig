@@ -17,9 +17,22 @@ const buttonSize = Taskbar.buttonSize;
 const startButtonLeft = Taskbar.startButtonLeft;
 const rightPad = Taskbar.rightPad;
 
+pub fn appTrayColumns(bar: *Taskbar) usize {
+    return @intCast(@max(1, @divTrunc(bar.box.width, trayHit() + tray_gap)));
+}
+
 pub fn appTrayCount(bar: *Taskbar) usize {
     if (!bar.itemShown(.tray)) return 0;
     const mgr = bar.server.tray orelse return 0;
+    if (bar.position.vertical()) {
+        var fixed = 2 * Taskbar.barHeight();
+        for (@import("layout.zig").side_status_items) |item| {
+            if (bar.itemShown(item)) fixed += trayHit() + tray_gap;
+        }
+        if (bar.capturing()) fixed += trayHit() + tray_gap;
+        const spare_rows: usize = @intCast(@divTrunc(@max(0, bar.box.height - fixed - Taskbar.barHeight() - 20), trayHit() + tray_gap));
+        return @min(mgr.visibleCount(), spare_rows * bar.appTrayColumns());
+    }
     var fixed: f32 = @floatFromInt(rightPad() + startButtonLeft() + 80 + 5 * clock_gap);
     if (bar.itemShown(.start)) fixed += @floatFromInt(buttonSize());
     if (bar.itemShown(.battery)) fixed += battery_width;
@@ -38,15 +51,27 @@ pub fn appTrayLeft(bar: *Taskbar) f32 {
 }
 
 pub fn appTrayBox(bar: *Taskbar, index: usize) wlr.Box {
+    if (bar.position.vertical()) if (bar.itemBox(.tray)) |area| {
+        const columns = bar.appTrayColumns();
+        const pitch = trayHit() + tray_gap;
+        const width = @as(i32, @intCast(@min(columns, bar.appTrayCount() -| (index / columns) * columns))) * pitch - tray_gap;
+        return .{
+            .x = area.x + @divTrunc(area.width - width, 2) + @as(i32, @intCast(index % columns)) * pitch,
+            .y = area.y + @as(i32, @intCast(index / columns)) * pitch + @divTrunc(tray_gap, 2),
+            .width = trayHit(),
+            .height = trayHit(),
+        };
+    };
     return .{ .x = bar.box.x + @as(i32, @intFromFloat(bar.appTrayLeft())) + @as(i32, @intCast(index)) * (trayHit() + tray_gap), .y = bar.box.y + @divTrunc(bar.box.height - trayHit(), 2), .width = trayHit(), .height = trayHit() };
 }
 
 pub fn appTrayAt(bar: *Taskbar, sx: f64, sy: f64) ?usize {
+    if (bar.position.vertical() and bar.itemLocalBox(.tray) == null) return null;
     for (0..bar.appTrayCount()) |i| {
-        const b = bar.appTrayBox(i);
-        const x: f64 = @floatFromInt(b.x - bar.box.x);
-        const y: f64 = @floatFromInt(b.y - bar.box.y);
-        if (sx >= x and sx < x + @as(f64, @floatFromInt(b.width)) and sy >= y and sy < y + @as(f64, @floatFromInt(b.height))) return i;
+        const area = bar.appTrayBox(i);
+        const x: f64 = @floatFromInt(area.x - bar.box.x);
+        const y: f64 = @floatFromInt(area.y - bar.box.y);
+        if (sx >= x and sx < x + @as(f64, @floatFromInt(area.width)) and sy >= y and sy < y + @as(f64, @floatFromInt(area.height))) return i;
     }
     return null;
 }
@@ -57,13 +82,17 @@ pub fn renderAppTray(bar: *Taskbar) void {
         return;
     };
     const count = bar.appTrayCount();
-    bar.app_tray_node.node.setEnabled(count > 0);
-    const left: i32 = @intFromFloat(bar.appTrayLeft());
-    bar.app_tray_node.node.setPosition(left, 0);
-    if (count == 0 or (bar.app_tray_generation == mgr.generation and !bar.background_dirty)) return;
-    const width: i32 = @as(i32, @intCast(count)) * (trayHit() + tray_gap);
+    const area = bar.itemLocalBox(.tray);
+    bar.app_tray_node.node.setEnabled(count > 0 and area != null);
+    if (count == 0 or area == null) return;
+    const left: i32 = if (bar.position.vertical()) area.?.x else @intFromFloat(bar.appTrayLeft());
+    const top = area.?.y;
+    const width = area.?.width;
+    const height = area.?.height;
+    bar.app_tray_node.node.setPosition(left, top);
+    if (bar.app_tray_generation == mgr.generation and !bar.background_dirty) return;
     const scale = bar.wlr_output.scale;
-    const buf = BarBuffer.create(width, bar.box.height, scale) catch return;
+    const buf = BarBuffer.forPart(bar, left, top, width, height) catch return;
     defer buf.base.drop();
     @memset(buf.pixels, 0);
     const size: i32 = @min(22, trayHit() - 4);
@@ -101,26 +130,27 @@ pub fn renderAppTray(bar: *Taskbar) void {
             },
             else => {},
         };
-        const x = @as(i32, @intCast(i)) * (trayHit() + tray_gap) + @divTrunc(trayHit() - size, 2);
-        const y = @divTrunc(bar.box.height - size, 2);
+        const cell = bar.appTrayBox(i);
+        const x = cell.x - bar.box.x - left + @divTrunc(cell.width - size, 2);
+        const y = if (bar.position.vertical()) cell.y - bar.box.y - top + @divTrunc(cell.height - size, 2) else @divTrunc(height - size, 2);
         if (pixels.len == 0 or sw <= 0 or sh <= 0) {
             text.draw(buf.pixels, buf.width, buf.height, .{ .x = x, .y = y, .w = size, .h = size }, "●", Color.clock_time(), scale, .manrope, 16) catch {};
             continue;
         }
-        const dw: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(size)) * scale));
+        const device_width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(size)) * scale));
         const dx: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(x)) * scale));
         const dy: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(y)) * scale));
         var py: i32 = 0;
-        while (py < dw) : (py += 1) {
+        while (py < device_width) : (py += 1) {
             var px: i32 = 0;
-            while (px < dw) : (px += 1) {
-                const src: usize = @intCast(@divTrunc(py * sh, dw) * sw + @divTrunc(px * sw, dw));
+            while (px < device_width) : (px += 1) {
+                const src: usize = @intCast(@divTrunc(py * sh, device_width) * sw + @divTrunc(px * sw, device_width));
                 const dest: usize = @intCast((dy + py) * buf.width + dx + px);
                 buf.pixels[dest] = pixels[src];
             }
         }
     }
     bar.app_tray_node.setBuffer(&buf.base);
-    bar.app_tray_node.setDestSize(width, bar.box.height);
+    bar.app_tray_node.setDestSize(width, height);
     bar.app_tray_generation = mgr.generation;
 }

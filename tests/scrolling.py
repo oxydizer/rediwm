@@ -24,6 +24,7 @@ class Session:
             env_extra={**private, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent-scroll-bus",
                        "XDG_STATE_HOME": str(state or tmp / "state"), **(env_extra or {})})
         self.ipc = IPCClient(tmp, timeout=15).__enter__()
+        self.ipc.require_renderer()
         self.ipc.wait_for("wallpaper_presented", timeout_ms=10000)
         display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
         self.env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
@@ -309,6 +310,68 @@ def workspace_entry():
         finally:
             s.stop()
     print("PASS: snapped windows join a scrolling workspace and undo restores their snaps", flush=True)
+
+
+def floating_snap():
+    """Half snaps make columns, and quarter snaps add members to them."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-scroll-snap-") as directory:
+        tmp = Path(directory)
+        compile_fixture(tmp)
+        config = BASE.format(mode="scrolling") + '''floating_apps = ["snap-floating"]
+[keybinds.workspace]
+"Super+Shift+Right" = "tile_right"
+'''
+        s = Session(tmp, config)
+        try:
+            tiled = [s.launch("snap-" + name) for name in "abcde"]
+            floating = s.launch("snap-floating")
+            a, b, c, d, e = [s.window(window)["workspace_order"] for window in tiled]
+            f = s.window(floating)["workspace_order"]
+            original = [[a], [b], [c], [d], [e]]
+
+            def columns():
+                return [[m["id"] for m in column["members"]] for column in s.workspace(1)["columns"]]
+
+            def show_first_two():
+                s.ipc.focus_window(tiled[0])
+                s.settle_all()
+                assert s.shown(tiled[0]) and s.shown(tiled[1]) and not s.shown(tiled[2])
+
+            def drag_to(x, y):
+                fx, fy, fw, _ = s.frame(floating)
+                s.ipc.drag(fx + fw // 2, fy + 12, x, y)
+
+            out = s.ipc.get_outputs()[0]
+            left, top = out["x"], out["y"]
+            right = left + out["logical_width"] - 1
+            bottom = top + out["logical_height"] - 1
+            middle = top + out["logical_height"] // 2
+            show_first_two()
+            assert columns() == original
+            assert s.window(floating)["placement"] == "floating"
+
+            for x, y, expected, label in (
+                (left, middle, [[f], [a], [b], [c], [d], [e]], "left half inserts before A"),
+                (right, middle, [[a], [f], [b], [c], [d], [e]], "right half inserts after A"),
+                (left, top, [[f, a], [b], [c], [d], [e]], "upper-left quarter joins above A"),
+                (right, bottom, [[a], [b, f], [c], [d], [e]], "lower-right quarter joins below B"),
+            ):
+                drag_to(x, y)
+                wait_for(lambda: columns() == expected, label)
+                assert s.window(floating)["placement"] == "automatic"
+                s.ipc.action("tiling_action", {"action": "toggle_floating", "id": floating})
+                wait_for(lambda: columns() == original, "float restores the original column order")
+                show_first_two()
+
+            s.ipc.focus_window(floating)
+            s.chord("Right", shift=True)
+            wait_for(lambda: columns() == [[a], [f], [b], [c], [d], [e]], "keyboard right half inserts after A")
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: floating snaps join and create scrolling columns", flush=True)
 
 
 def keyboard_strip():
@@ -602,6 +665,274 @@ def strip_restart():
     print("PASS: restart keeps scrolling mode, columns, widths, weights and view", flush=True)
 
 
+def taskbar_reorder():
+    with tempfile.TemporaryDirectory(prefix="rediwm-taskbar-reorder-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        config = BASE.format(mode="scrolling") + 'floating_apps = ["reorder-float-a", "reorder-float-b", "reorder-float-c"]\n' + MOTION_OFF
+        s = Session(tmp, config)
+        try:
+            float_a = s.launch("reorder-float-a")
+            a, b, c = (s.launch(f"reorder-{name}") for name in "abc")
+            float_b = s.launch("reorder-float-b")
+            float_c = s.launch("reorder-float-c")
+            floats = [float_a, float_b, float_c]
+            assert all(s.window(wid)["placement"] == "floating" for wid in floats)
+            s.ipc.focus_window(c)
+
+            def chips():
+                return s.ipc.get_shell_state()["taskbars"][0]["chips"]
+
+            def chip_ids():
+                return [chip["window_id"] for chip in chips()]
+
+            def expect_order(order):
+                wait_for(lambda: chip_ids() == order + float_order, f"chip order {order + float_order}")
+                s.settle_all()
+                strip_ids = [member["id"] for column in s.workspace(1)["columns"] for member in column["members"]]
+                assert strip_ids == [s.window(wid)["workspace_order"] for wid in order], (order, strip_ids)
+                left, middle, right = (s.frame(wid)[0] for wid in order)
+                assert left < middle < right, (order, left, middle, right)
+                assert s.ipc.get_focused_window()["id"] == c
+
+            def drag(window, neighbor, quarter):
+                boxes = {chip["window_id"]: chip["box"] for chip in chips()}
+                source, target = boxes[window], boxes[neighbor]
+                y = source["y"] + source["height"] // 2
+                s.ipc.drag(source["x"] + source["width"] // 2, y,
+                           target["x"] + quarter * target["width"] // 4, y)
+
+            wait_for(lambda: chip_ids() == [a, b, c] + floats, "floats follow the strip")
+            drag(float_c, float_a, 1)
+            wait_for(lambda: chip_ids() == [a, b, c, float_c, float_a, float_b], "custom float order")
+            float_order = chip_ids()[3:]
+
+            expect_order([a, b, c])
+            assert not s.shown(a), s.frame(a)
+            drag(c, b, 1)
+            expect_order([a, c, b])
+            drag(a, b, 3)
+            expect_order([c, b, a])
+            s.chord("Right", shift=True)
+            expect_order([b, c, a])
+            s.chord("z")
+            expect_order([c, b, a])
+
+            # Undo keeps one operation, so verify another swap and undo separately.
+            s.ipc.action("tiling_action", {"action": "swap_right", "id": b})
+            expect_order([c, a, b])
+            assert not s.shown(b), s.frame(b)
+            s.chord("z")
+            expect_order([c, b, a])
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: taskbar drags, strip swaps and undo keep chips and windows in sync", flush=True)
+
+
+def taskbar_wheel_order():
+    """Wheel navigation follows live taskbar order after drag reorder and undo."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-taskbar-wheel-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        s = Session(tmp, BASE.format(mode="scrolling") + MOTION_OFF)
+        try:
+            ipc = s.ipc
+            ids = [s.launch(f"wheel-{name}") for name in "abcde"]
+            s.settle_all()
+
+            def chips():
+                return ipc.get_shell_state()["taskbars"][0]["chips"]
+
+            def chip_ids():
+                return [chip["window_id"] for chip in chips()]
+
+            def focused():
+                return ipc.get_focused_window()["id"]
+
+            def expect_focus(expected):
+                wait_for(lambda: focused() == expected, f"wheel focuses window {expected}")
+
+            def wheel(anchor, dy, expected):
+                box = next(chip["box"] for chip in chips() if chip["window_id"] == anchor)
+                ipc.move_cursor(
+                    box["x"] + box["width"] // 2,
+                    box["y"] + box["height"] // 2,
+                )
+                ipc.scroll(0, dy)
+                expect_focus(expected)
+
+            def drag_before(window, neighbor):
+                boxes = {chip["window_id"]: chip["box"] for chip in chips()}
+                source, target = boxes[window], boxes[neighbor]
+                y = source["y"] + source["height"] // 2
+                ipc.drag(
+                    source["x"] + source["width"] // 2,
+                    y,
+                    target["x"] + target["width"] // 4,
+                    y,
+                )
+
+            wait_for(lambda: chip_ids() == ids, "five taskbar chips in initial order")
+            ipc.focus_window(ids[0])
+
+            # Forward navigation follows A -> B -> C -> D -> E -> A.
+            for expected in ids[1:] + ids[:1]:
+                wheel(ids[0], 40, expected)
+
+            # Reverse navigation wraps A -> E -> D -> C -> B -> A.
+            for expected in list(reversed(ids[1:])) + ids[:1]:
+                wheel(ids[0], -40, expected)
+
+            # A single multi-notch event advances multiple chips in order.
+            ipc.focus_window(ids[0])
+            wheel(ids[0], 80, ids[2])
+            wheel(ids[0], -80, ids[0])
+
+            # Drag C before B, then E before B:
+            # A B C D E -> A C B D E -> A C E B D.
+            drag_before(ids[2], ids[1])
+            wait_for(lambda: chip_ids() == [ids[0], ids[2], ids[1], ids[3], ids[4]],
+                     "drag C before B")
+            drag_before(ids[4], ids[1])
+            reordered = [ids[0], ids[2], ids[4], ids[1], ids[3]]
+            wait_for(lambda: chip_ids() == reordered, "custom taskbar order")
+
+            ipc.focus_window(ids[0])
+            for expected in reordered[1:] + reordered[:1]:
+                wheel(ids[0], 40, expected)
+
+            for expected in list(reversed(reordered[1:])) + reordered[:1]:
+                wheel(ids[0], -40, expected)
+
+            # A strip swap changes the live chip order; undo restores it.
+            ipc.action("tiling_action", {"action": "swap_right", "id": ids[4]})
+            swapped = [ids[0], ids[2], ids[1], ids[4], ids[3]]
+            wait_for(lambda: chip_ids() == swapped, "strip swap updates taskbar order")
+
+            s.chord("z")
+            wait_for(lambda: chip_ids() == reordered, "undo restores taskbar order")
+
+            # Wheel navigation after undo must use the restored order.
+            ipc.focus_window(ids[0])
+            for expected in reordered[1:] + reordered[:1]:
+                wheel(ids[0], 40, expected)
+
+            # Multiple wheel events must advance from the newly focused chip,
+            # not reuse the original focused window's position.
+            ipc.focus_window(ids[0])
+            wheel(ids[0], 40, reordered[1])
+            wheel(ids[0], 40, reordered[2])
+            wheel(ids[0], 40, reordered[3])
+
+            # A minimized chip retains its position and is restored when
+            # reached by wheel navigation.
+            minimized = reordered[4]
+            predecessor = reordered[3]
+            ipc.minimize(minimized)
+            wait_for(lambda: s.window(minimized)["is_minimized"],
+                     "target window minimizes")
+            ipc.focus_window(predecessor)
+            wheel(ids[0], 40, minimized)
+            assert not s.window(minimized)["is_minimized"], "wheel restores minimized target"
+
+            # Closing a middle window must remove it from the live sequence.
+            removed = reordered[2]
+            removed_name = f"wheel-{chr(ord('a') + ids.index(removed))}"
+            s.close(removed_name)
+            wait_for(lambda: removed not in chip_ids(), "closed window leaves taskbar")
+            remaining = [wid for wid in reordered if wid != removed]
+
+            # A newly mapped window joins the current strip and is immediately
+            # reachable through its live taskbar position.
+            replacement = s.launch("wheel-f")
+            wait_for(lambda: replacement in chip_ids(), "new window joins taskbar")
+            live_order = chip_ids()
+            assert set(live_order) == set(remaining + [replacement]), live_order
+
+            ipc.focus_window(live_order[0])
+            for expected in live_order[1:] + live_order[:1]:
+                wheel(live_order[0], 40, expected)
+
+            assert s.process.poll() is None
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: taskbar wheel follows five-window order, drag reorder, strip swap and undo", flush=True)
+
+
+def cover_flow_order():
+    """The cover-flow switcher's row on a scrolling desktop is the taskbar's:
+    Tab steps to the chip on the right of the focused window, not to the
+    previously focused one, and follows a custom chip order."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-cover-flow-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        # Alt+Tab and Alt+Shift+Tab come from the workspace keybind defaults.
+        config = BASE.format(mode="scrolling") + 'switcher_style = "cover_flow"\n' + MOTION_OFF
+        s = Session(tmp, config)
+        try:
+            ipc = s.ipc
+            ids = [s.launch(f"flow-{name}") for name in "abcde"]
+            s.settle_all()
+
+            def chips():
+                return ipc.get_shell_state()["taskbars"][0]["chips"]
+
+            def chip_ids():
+                return [chip["window_id"] for chip in chips()]
+
+            def focused():
+                return ipc.get_focused_window()["id"]
+
+            def switch(*keys, reverse=False):
+                ipc.key(56, True)
+                if reverse: ipc.key(42, True)
+                for key in keys: ipc.key_down_up(key)
+                if reverse: ipc.key(42, False)
+                ipc.key(56, False)
+
+            def drag_before(window, neighbor):
+                boxes = {chip["window_id"]: chip["box"] for chip in chips()}
+                source, target = boxes[window], boxes[neighbor]
+                y = source["y"] + source["height"] // 2
+                ipc.drag(source["x"] + source["width"] // 2, y, target["x"] + target["width"] // 4, y)
+
+            wait_for(lambda: chip_ids() == ids, "five taskbar chips in initial order")
+            drag_before(ids[2], ids[1])
+            drag_before(ids[4], ids[1])
+            order = [ids[0], ids[2], ids[4], ids[1], ids[3]]
+            wait_for(lambda: chip_ids() == order, "custom taskbar order")
+
+            # MRU would go back to D; the taskbar has C right of A.
+            ipc.focus_window(order[4])
+            ipc.focus_window(order[0])
+            switch(15)
+            wait_for(lambda: focused() == order[1], "Tab takes the chip to the right")
+            switch(15, 15)
+            wait_for(lambda: focused() == order[3], "two Tabs go two chips right")
+            switch(15, reverse=True)
+            wait_for(lambda: focused() == order[2], "Shift+Tab goes left")
+            switch(15, 105)  # Tab then Left: back where it started
+            wait_for(lambda: focused() == order[2], "Left undoes a step")
+            ipc.focus_window(order[4])
+            switch(15)
+            wait_for(lambda: focused() == order[0], "the row wraps")
+            switch(15, 1)  # Escape keeps focus
+            assert focused() == order[0]
+            assert s.process.poll() is None
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: cover-flow switcher follows the taskbar order on a scrolling desktop", flush=True)
+
+
 if __name__ == "__main__":
     only = sys.argv[1] if len(sys.argv) > 1 else None
     if only in (None, "memory"): mode_memory()
@@ -609,6 +940,10 @@ if __name__ == "__main__":
     if only in (None, "entry-keys"): entry_keys()
     if only in (None, "workspace-entry"): workspace_entry()
     if only in (None, "keyboard"): keyboard_strip()
+    if only in (None, "floating-snap"): floating_snap()
+    if only in (None, "taskbar-reorder"): taskbar_reorder()
+    if only in (None, "taskbar-wheel"): taskbar_wheel_order()
+    if only in (None, "cover-flow"): cover_flow_order()
     if only in (None, "restart"): strip_restart()
     if only in (None, "outputs"):
         from scrolling_outputs import multi_output_strip

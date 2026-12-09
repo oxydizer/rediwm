@@ -200,10 +200,6 @@ msgstr "Drucker hinzufügen"
 msgid "Add to applications"
 msgstr "Zu Anwendungen hinzufügen"
 
-#: src/files/app_torrents.zig
-msgid "Add torrent…"
-msgstr "Torrent hinzufügen…"
-
 #: src/control_center/sections/users.zig
 msgid "Add user"
 msgstr "Benutzer hinzufügen"
@@ -227,14 +223,6 @@ msgstr "Zu Orten hinzugefügt"
 #: src/files/worker.zig
 msgid "Added to applications. Keep the AppImage in its current location."
 msgstr "Zu Anwendungen hinzugefügt. Lass das AppImage an seinem aktuellen Speicherort."
-
-#: src/files/app_places.zig
-msgid "Added {value} items to Places"
-msgstr "{value} Objekte zu Orten hinzugefügt"
-
-#: src/files/app_places.zig
-msgid "Added {value} to Places"
-msgstr "{value} zu Orten hinzugefügt"
 
 #: src/files/app_opening.zig
 msgid "Adding to applications…"
@@ -329,10 +317,6 @@ msgstr "Animationen"
 msgid "Another power action is already in progress."
 msgstr "Eine andere Energieaktion läuft bereits."
 
-#: src/control_center/sections/appearance_rows.zig
-msgid "App colors"
-msgstr "Anwendungsfarben"
-
 #: src/control_center/sections/sound.zig
 msgid "App streams"
 msgstr "Audioströme der Anwendungen"
@@ -396,10 +380,6 @@ msgstr "Anwendungsfarben werden angewendet…"
 #: src/printing/admin.zig
 msgid "Applying printer change; authorization may be required…"
 msgstr "Druckeränderung wird angewendet; eine Autorisierung kann erforderlich sein…"
-
-#: src/start_menu/menu_tree.zig
-msgid "Apps"
-msgstr "Apps"
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Apps and web pages"
@@ -538,8 +518,8 @@ msgid "Automatic"
 msgstr "Automatisch"
 
 #: src/control_center/sections/default_apps.zig
-msgid "Automatic ($TERMINAL / Foot)"
-msgstr "Automatisch ($TERMINAL / Foot)"
+msgid "Automatic ($TERMINAL / RediTerm)"
+msgstr "Automatisch ($TERMINAL / RediTerm)"
 
 #: src/control_center/search_index.zig
 msgid "Automatic login"
@@ -676,10 +656,6 @@ msgstr "Unten links"
 #: src/control_center/sections/desktop.zig
 msgid "Bottom right"
 msgstr "Unten rechts"
-
-#: src/files/git.zig
-msgid "Branch name cannot be empty"
-msgstr "Der Zweigname darf nicht leer sein"
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Brief placeholder while apps start"
@@ -829,10 +805,6 @@ msgstr "Kamerazoom zurücksetzen"
 msgid "Cancel"
 msgstr "Abbrechen"
 
-#: src/files/app_paint.zig
-msgid "Cancel (C)"
-msgstr "Abbrechen (C)"
-
 #: src/control_center/sections/bluetooth.zig
 msgid "Cancel Pairing"
 msgstr "Kopplung abbrechen"
@@ -852,18 +824,6 @@ msgstr "Test abbrechen"
 #: src/files/volumes.zig
 msgid "Cancelled"
 msgstr "Abgebrochen"
-
-#: src/files/ops.zig
-msgid "Cancelled. Extracted: {completed}. Skipped: {skipped}. Failed: {failed}. Remaining: {remaining}."
-msgstr "Abgebrochen. Entpackt: {completed}. Übersprungen: {skipped}. Fehlgeschlagen: {failed}. Verbleibend: {remaining}."
-
-#: src/files/ops.zig
-msgid "Cancelled. Transferred: {completed}. Skipped: {skipped}. Failed: {failed}. Remaining: {remaining}."
-msgstr "Abgebrochen. Übertragen: {completed}. Übersprungen: {skipped}. Fehlgeschlagen: {failed}. Verbleibend: {remaining}."
-
-#: src/files/app_keyboard.zig
-msgid "Cancelling operation..."
-msgstr "Vorgang wird abgebrochen…"
 
 #: src/calculator/model.zig
 msgid "Cannot divide by zero"
@@ -889,25 +849,9 @@ msgstr "Leinwand"
 msgid "Canvas & Focus"
 msgstr "Leinwand und Fokus"
 
-#: src/control_center/sections/desktop.zig
-msgid "Canvas Preview"
-msgstr "Leinwandvorschau"
-
-#: src/control_center/search_index.zig
-msgid "Canvas Size"
-msgstr "Leinwandgröße"
-
 #: src/control_center/search_index.zig
 msgid "Canvas pan speed"
 msgstr "Schwenkgeschwindigkeit der Leinwand"
-
-#: src/control_center/search_index.zig
-msgid "Canvas size"
-msgstr "Leinwandgröße"
-
-#: src/control_center/sections/shortcuts.zig
-msgid "Canvas · RediWM preset"
-msgstr "Leinwand · RediWM-Vorgabe"
 
 #: src/session/lock_view.zig
 msgid "Caps Lock is on"
@@ -964,10 +908,6 @@ msgstr "{old} in {name} ändern?"
 #: src/control_center/sections/portals.zig
 msgid "Changes apply next time you sign in."
 msgstr "Änderungen gelten ab der nächsten Anmeldung."
-
-#: src/control_center/sections/display.zig
-msgid "Changes are saved automatically. Scroll the lists for more modes."
-msgstr "Änderungen werden automatisch gespeichert. Scrolle in den Listen für weitere Modi."
 
 #: src/control_center/sections/users.zig
 msgid "Changes saved."
@@ -1041,10 +981,6 @@ msgstr "Prüfe Warteschlangenadresse und USB-Seriennummer; erneutes Anschließen
 msgid "Check the usblp driver and the queue's device path; node names can change after reconnection."
 msgstr "Prüfe den usblp-Treiber und den Gerätepfad der Warteschlange; Knotennamen können sich beim erneuten Anschließen ändern."
 
-#: src/control_center/sections/desktop.zig
-msgid "Checked apps open floating. Super+V can override placement for a window. Dialogs and fixed-size windows float automatically."
-msgstr "Markierte Anwendungen öffnen schwebend. Super+V ändert die Platzierung einzelner Fenster. Dialoge und Fenster mit fester Größe schweben automatisch."
-
 #: src/control_center/tree.zig
 msgid "Checking backlight…"
 msgstr "Hintergrundbeleuchtung wird geprüft…"
@@ -1081,7 +1017,7 @@ msgstr "Wähle eine Sprache von der Selbsttestseite oder probiere ein Muster. Ha
 msgid "Choose a path without quotes, backslashes or control characters."
 msgstr "Wähle einen Pfad ohne Anführungszeichen, Rückstriche oder Steuerzeichen."
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Choose a source. Escape cancels."
 msgstr "Wähle eine Quelle. Escape bricht ab."
 
@@ -1100,10 +1036,6 @@ msgstr "Andere Anwendung auswählen…"
 #: src/files/app_torrent_rows.zig
 msgid "Choose files"
 msgstr "Dateien auswählen"
-
-#: src/files/torrents.zig
-msgid "Choose files to download"
-msgstr "Dateien zum Herunterladen auswählen"
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "Choose file…"
@@ -1146,8 +1078,8 @@ msgid "Choose your window layout"
 msgstr "Wähle deine Fensteranordnung"
 
 #: src/control_center/welcome.zig
-msgid "Classic (stacking)"
-msgstr "Klassisch (überlappend)"
+msgid "Classic"
+msgstr "Klassisch"
 
 #: src/control_center/search.zig
 msgid "Clear search"
@@ -1214,7 +1146,7 @@ msgid "Collecting processes…"
 msgstr "Prozesse werden erfasst…"
 
 #: src/control_center/sections/display.zig
-msgid "Color temperature"
+msgid "Colour temperature"
 msgstr "Farbtemperatur"
 
 #: src/printing/options.zig
@@ -1228,10 +1160,6 @@ msgstr "Farbe: {colour}"
 #: src/files/app_torrent_rows.zig
 msgid "Complete"
 msgstr "Abgeschlossen"
-
-#: src/files/torrents.zig
-msgid "Complete · Stopped"
-msgstr "Abgeschlossen · Angehalten"
 
 #: src/printing/cups.zig
 msgid "Completed"
@@ -1543,9 +1471,35 @@ msgstr "Ergebnis der Ordnerauswahl konnte nicht gelesen werden"
 msgid "Could not read login accounts."
 msgstr "Anmeldekonten konnten nicht gelesen werden."
 
-#: src/files/properties.zig
-msgid "Could not read permissions"
-msgstr "Zugriffsrechte konnten nicht gelesen werden"
+msgid "Minimum canvas zoom"
+msgstr "Minimaler Canvas-Zoom"
+
+msgid "The whole canvas fits at minimum zoom. At 100%, move the pointer to a screen edge to pan."
+msgstr "Bei minimalem Zoom ist die gesamte Arbeitsfläche sichtbar. Bei 100 % lässt sich die Ansicht verschieben, indem du den Zeiger an einen Bildschirmrand bewegst."
+
+#: src/control_center/sections/users.zig
+msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
+msgstr "Dein Konto kann {path} nicht lesen. Die Datei sollte für alle Benutzer lesbar sein (Modus 644)."
+
+#: src/control_center/sections/users.zig
+msgid "Could not read {path}."
+msgstr "{path} konnte nicht gelesen werden."
+
+#: src/control_center/sections/users.zig
+msgid "Accounts may be missing or shown as read only."
+msgstr "Konten fehlen möglicherweise oder werden als schreibgeschützt angezeigt."
+
+#: src/control_center/sections/users.zig
+msgid "Administrator roles and group memberships may be wrong."
+msgstr "Administratorrollen und Gruppenmitgliedschaften sind möglicherweise falsch."
+
+#: src/control_center/sections/users.zig
+msgid "Some accounts may be missing."
+msgstr "Einige Konten fehlen möglicherweise."
+
+#: src/control_center/sections/users.zig
+msgid "Automatic login may not show its real setting. Choosing a user rewrites the file."
+msgstr "Die automatische Anmeldung zeigt möglicherweise nicht ihre tatsächliche Einstellung. Die Auswahl eines Benutzers schreibt die Datei neu."
 
 #: src/files/worker.zig
 msgid "Could not read recent files"
@@ -1572,10 +1526,6 @@ msgid "Could not request authentication. Check that polkit is running."
 msgstr "Authentifizierung konnte nicht angefordert werden. Prüfe, ob polkit läuft."
 
 #: src/files/app_trash.zig
-msgid "Could not restore the items in Trash"
-msgstr "Die Objekte im Papierkorb konnten nicht wiederhergestellt werden"
-
-#: src/files/app_trash.zig
 msgid "Could not restore the selected items"
 msgstr "Die ausgewählten Objekte konnten nicht wiederhergestellt werden"
 
@@ -1598,10 +1548,6 @@ msgstr "Orte konnten nicht gespeichert werden"
 #: src/control_center/sections/desktop.zig
 msgid "Could not save desktop mode."
 msgstr "Schreibtischmodus konnte nicht gespeichert werden."
-
-#: src/control_center/sections/desktop.zig
-msgid "Could not save floating apps."
-msgstr "Schwebende Anwendungen konnten nicht gespeichert werden."
 
 #: src/control_center/sections/portals.zig
 msgid "Could not save portal preferences. Check your configuration directory."
@@ -1751,10 +1697,6 @@ msgstr "Benutzer erstellen"
 msgid "Created"
 msgstr "Erstellt"
 
-#: src/files/app_dialogs.zig
-msgid "Created and switched to {name}"
-msgstr "{name} erstellt und ausgewählt"
-
 #: src/images/app.zig
 msgid "Crop"
 msgstr "Zuschneiden"
@@ -1812,10 +1754,6 @@ msgstr "Zum vorherigen vorhandenen Arbeitsbereich wechseln."
 #: src/battery_popup.zig
 msgid "Cycles"
 msgstr "Zyklen"
-
-#: src/control_center/sections/display.zig
-msgid "DISPLAY"
-msgstr "BILDSCHIRM"
 
 #: src/control_center/sections/network.zig
 msgid "DNS servers"
@@ -1981,10 +1919,6 @@ msgstr "Inaktive Fenster abdunkeln"
 msgid "Disable printer"
 msgstr "Drucker deaktivieren"
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Disable shortcut"
-msgstr "Tastenkürzel deaktivieren"
-
 #: src/control_center/sections/services.zig
 msgid "Disabled"
 msgstr "Deaktiviert"
@@ -2121,10 +2055,6 @@ msgstr "Herunterladen"
 msgid "Download to folder"
 msgstr "In Ordner herunterladen"
 
-#: src/files/torrents.zig
-msgid "Downloaded · Seeding"
-msgstr "Heruntergeladen · Wird verteilt"
-
 #: src/files/app_torrent_rows.zig
 msgid "Downloading"
 msgstr "Wird heruntergeladen"
@@ -2132,10 +2062,6 @@ msgstr "Wird heruntergeladen"
 #: src/files/app.zig
 msgid "Downloads"
 msgstr "Downloads"
-
-#: src/files/app_torrents.zig
-msgid "Downloads continue after closing Files."
-msgstr "Downloads laufen nach dem Schließen von Dateien weiter."
 
 #: src/printing/options.zig
 msgid "Draft"
@@ -2220,10 +2146,6 @@ msgstr "Restzeit: {value} Sek."
 #: src/control_center/sections/appearance_rows.zig
 msgid "Edge glow"
 msgstr "Kantenleuchten"
-
-#: src/control_center/sections/shortcuts.zig
-msgid "Edit shortcut"
-msgstr "Tastenkürzel bearbeiten"
 
 #: src/images/app_edit.zig
 msgid "Edits undone."
@@ -2381,10 +2303,6 @@ msgstr "Ethernet-Verbindung fehlgeschlagen. Prüfe Kabel und Verbindungseinstell
 msgid "Ethernet request failed. Check permissions and try again."
 msgstr "Ethernet-Anfrage fehlgeschlagen. Prüfe die Berechtigungen und versuche es erneut."
 
-#: src/control_center/panel.zig
-msgid "Everyday controls, all in one place."
-msgstr "Alltägliche Einstellungen an einem Ort."
-
 #: src/control_center/sections/network.zig
 msgid "Excellent"
 msgstr "Ausgezeichnet"
@@ -2392,10 +2310,6 @@ msgstr "Ausgezeichnet"
 #: src/files/properties.zig
 msgid "Execute"
 msgstr "Ausführen"
-
-#: src/control_center/sections/desktop.zig
-msgid "Existing windows outside a smaller canvas stay reachable."
-msgstr "Fenster außerhalb einer verkleinerten Leinwand bleiben erreichbar."
 
 #: src/system_monitor/app.zig
 msgid "Exited"
@@ -2412,10 +2326,6 @@ msgstr "Entpacken"
 #: src/files/app_model.zig
 msgid "Extract to…"
 msgstr "Entpacken nach…"
-
-#: src/files/ops.zig
-msgid "Extracted: {completed}. Skipped: {skipped}. Failed: {failed}. Remaining: {remaining}."
-msgstr "Entpackt: {completed}. Übersprungen: {skipped}. Fehlgeschlagen: {failed}. Verbleibend: {remaining}."
 
 #: src/files/archive.zig
 msgid "Extraction cancelled"
@@ -2557,10 +2467,6 @@ msgstr "Seite einpassen"
 msgid "Fit width"
 msgstr "Auf Breite einpassen"
 
-#: src/start_menu/menu_cards.zig
-msgid "Five applications already pinned"
-msgstr "Bereits fünf Anwendungen angeheftet"
-
 #: src/control_center/search_index.zig
 msgid "Fixed desktop icons"
 msgstr "Feste Schreibtischsymbole"
@@ -2584,10 +2490,6 @@ msgstr "Gespiegelt um 90°"
 #: src/control_center/sections/desktop.zig
 msgid "Floating"
 msgstr "Schwebend"
-
-#: src/control_center/search_index.zig
-msgid "Floating apps"
-msgstr "Schwebende Anwendungen"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Focus Down"
@@ -2709,10 +2611,6 @@ msgstr "Dieses Gerät vergessen? Kopple es zum erneuten Verbinden wieder."
 msgid "Formats Preview"
 msgstr "Formatvorschau"
 
-#: src/files/app_torrents.zig
-msgid "Forward"
-msgstr "Vorwärts"
-
 #: src/control_center/sections/region.zig
 msgid "Friday"
 msgstr "Freitag"
@@ -2765,13 +2663,13 @@ msgstr "Git-Ansicht"
 msgid "Good"
 msgstr "Gut"
 
-#: src/files/app_torrents.zig
-msgid "Grid"
-msgstr "Raster"
-
 #: src/files/properties.zig
 msgid "Group"
 msgstr "Gruppe"
+
+#: src/files/properties.zig
+msgid "On disk"
+msgstr "Auf dem Datenträger"
 
 #: src/control_center/sections/users.zig
 msgid "Groups"
@@ -2817,25 +2715,13 @@ msgstr "Hoch"
 msgid "Highlight active app"
 msgstr "Aktive Anwendung hervorheben"
 
-#: src/control_center/sections/desktop.zig
-msgid "Highlighted: bottom-left screen"
-msgstr "Hervorgehoben: Bildschirm unten links"
-
 #: src/desktop/watcher.zig
 msgid "Home"
 msgstr "Persönlicher Ordner"
 
 #: src/control_center/sections/desktop.zig
-msgid "Horizontal Pan"
-msgstr "Horizontal schwenken"
-
-#: src/control_center/sections/desktop.zig
 msgid "How long Super + arrow keys take to slide to the next desktop."
 msgstr "Dauer des Schreibtischwechsels mit Super und Pfeiltasten."
-
-#: src/control_center/sections/input.zig
-msgid "INPUT"
-msgstr "EINGABE"
 
 #: src/control_center/sections/printers_add.zig
 msgid "IPP Everywhere / AirPrint"
@@ -3189,10 +3075,6 @@ msgstr "Link-Zugriffsrechte können nicht geändert werden"
 msgid "Link speed"
 msgstr "Verbindungsgeschwindigkeit"
 
-#: src/files/app_torrents.zig
-msgid "List"
-msgstr "Liste"
-
 #: src/control_center/sections/printers_tools.zig
 msgid "Loaded paper height"
 msgstr "Höhe des eingelegten Papiers"
@@ -3284,10 +3166,6 @@ msgstr "Hauptbildschirm"
 #: src/control_center/sections/display.zig
 msgid "Make main display"
 msgstr "Als Hauptbildschirm festlegen"
-
-#: src/control_center/panel.zig
-msgid "Make your desktop your own."
-msgstr "Gestalte deinen Schreibtisch nach deinen Wünschen."
 
 #: src/control_center/panel.zig
 msgid "Make your mouse and keyboard feel right."
@@ -3593,10 +3471,6 @@ msgstr "Neuer Zweig"
 msgid "New File"
 msgstr "Neue Datei"
 
-#: src/desktop/app_paint.zig
-msgid "New File — Enter creates"
-msgstr "Neue Datei — Eingabe erstellt"
-
 #: src/files/app_dialogs.zig
 msgid "New File.txt"
 msgstr "Neue Datei.txt"
@@ -3604,10 +3478,6 @@ msgstr "Neue Datei.txt"
 #: src/desktop/app_actions.zig
 msgid "New Folder"
 msgstr "Neuer Ordner"
-
-#: src/files/app_git_sidebar.zig
-msgid "New branch"
-msgstr "Neuer Zweig"
 
 #: src/control_center/sections/users.zig
 msgid "New password"
@@ -3765,7 +3635,7 @@ msgstr "Keine Sitzungen installiert"
 msgid "No settings found"
 msgstr "Keine Einstellungen gefunden"
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "No sources available."
 msgstr "Keine Quellen verfügbar."
 
@@ -3784,10 +3654,6 @@ msgstr "Keine unterstützte Auflösung passt zu beiden Messungen. Prüfe Lineal 
 #: src/files/app_terminal.zig
 msgid "No terminal directory"
 msgstr "Kein Terminalordner"
-
-#: src/files/app_torrents.zig
-msgid "No transfers yet. Add a .torrent file or magnet link."
-msgstr "Noch keine Übertragungen. Füge eine .torrent-Datei oder einen Magnet-Link hinzu."
 
 #: src/control_center/sections/printers_add.zig
 msgid "No unambiguous automatic driver match. Choose a listed driver, check an IPP address, or explicitly choose a raw queue."
@@ -3889,10 +3755,6 @@ msgstr "Nicht unterstützt"
 msgid "Not supported by this display"
 msgstr "Von diesem Bildschirm nicht unterstützt"
 
-#: src/files/app_places.zig
-msgid "Nothing to add to Places"
-msgstr "Nichts zu Orten hinzuzufügen"
-
 #: src/notifications/toast.zig
 msgid "Notification"
 msgstr "Benachrichtigung"
@@ -3988,10 +3850,6 @@ msgstr "Öffnen mit…"
 #: src/control_center/sections/network.zig
 msgid "Open a browser to sign in"
 msgstr "Zur Anmeldung einen Browser öffnen"
-
-#: src/control_center/sections/desktop.zig
-msgid "Open an app to add it here. Advanced title, backend and glob matches use [[window_rules]] floating in your config."
-msgstr "Öffne eine Anwendung, um sie hier hinzuzufügen. Erweiterte Regeln für Titel, Backend und Platzhalter nutzen floating unter [[window_rules]] in deiner Konfiguration."
 
 #: src/pdf/app_keyboard.zig
 msgid "Open another PDF from Files in a new window."
@@ -4097,10 +3955,6 @@ msgstr "PNG- und SVG-Bilder"
 msgid "Pack or system default"
 msgstr "Themen- oder Systemstandard"
 
-#: src/control_center/sections/appearance_sections.zig
-msgid "Packs include colours and artwork. Personal edits are saved as overrides."
-msgstr "Pakete enthalten Farben und Grafiken. Eigene Änderungen werden als Überschreibungen gespeichert."
-
 #: src/pdf/app_paint.zig
 msgid "Pages"
 msgstr "Seiten"
@@ -4142,8 +3996,8 @@ msgid "Pan Up"
 msgstr "Nach oben schwenken"
 
 #: src/control_center/sections/desktop.zig
-msgid "Pan and zoom the canvas. Switching back restores your canvas positions and zoom."
-msgstr "Schwenke und zoome auf der Leinwand. Beim Zurückwechseln werden Positionen und Zoom wiederhergestellt."
+msgid "Pan and zoom the canvas."
+msgstr "Schwenke und zoome auf der Leinwand."
 
 #: src/control_center/sections/input.zig
 msgid "Pan speed"
@@ -4180,10 +4034,6 @@ msgstr "Passwort (für gespeichertes Passwort leer lassen)"
 #: src/pdf/app_paint.zig
 msgid "Password Required"
 msgstr "Passwort erforderlich"
-
-#: src/files/archive.zig
-msgid "Password-protected archives are not supported yet"
-msgstr "Passwortgeschützte Archive werden noch nicht unterstützt"
 
 #: src/desktop/app_actions.zig
 msgid "Paste"
@@ -4232,10 +4082,6 @@ msgstr "Zugriffsrechte aktualisiert"
 #: src/files/app.zig
 msgid "Pictures"
 msgstr "Bilder"
-
-#: src/start_menu/menu_cards.zig
-msgid "Pin application"
-msgstr "Anwendung anheften"
 
 #: src/start_menu/menu_cards.zig
 msgid "Pinned & Recent"
@@ -4497,10 +4343,6 @@ msgstr "Profile"
 msgid "Profiles appear after pairing"
 msgstr "Profile erscheinen nach dem Koppeln"
 
-#: src/files/app_layout.zig
-msgid "Progress"
-msgstr "Fortschritt"
-
 #: src/files/app.zig
 msgid "Projects"
 msgstr "Projekte"
@@ -4508,10 +4350,6 @@ msgstr "Projekte"
 #: src/desktop/app_actions.zig
 msgid "Properties"
 msgstr "Eigenschaften"
-
-#: src/desktop/app_paint.zig
-msgid "Properties — Escape closes"
-msgstr "Eigenschaften — Escape schließt"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Put the computer to sleep."
@@ -4568,10 +4406,6 @@ msgstr "Umbenennungsanfrage abgeschlossen. Prüfe die aktualisierten Warteschlan
 #: src/control_center/sections/printers_details.zig
 msgid "Queue: {name}"
 msgstr "Warteschlange: {name}"
-
-#: src/start_menu/menu_cards.zig
-msgid "Quick Launch"
-msgstr "Schnellstart"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Quit"
@@ -4709,21 +4543,9 @@ msgstr "Thema entfernen"
 msgid "Remove this printer"
 msgstr "Diesen Drucker entfernen"
 
-#: src/files/app_torrents.zig
-msgid "Remove · keep files"
-msgstr "Entfernen · Dateien behalten"
-
 #: src/desktop/app_actions.zig
 msgid "Rename"
 msgstr "Umbenennen"
-
-#: src/files/app_paint.zig
-msgid "Rename (R)"
-msgstr "Umbenennen (R)"
-
-#: src/desktop/app_paint.zig
-msgid "Rename — Enter saves, Escape cancels"
-msgstr "Umbenennen — Eingabe speichert, Escape bricht ab"
 
 #: src/files/app_dialogs.zig
 msgid "Renamed successfully"
@@ -4784,10 +4606,6 @@ msgstr "Reservierter Ordnername"
 #: src/control_center/search_index.zig
 msgid "Reset theme"
 msgstr "Thema zurücksetzen"
-
-#: src/control_center/sections/desktop.zig
-msgid "Reset to Default"
-msgstr "Auf Standard zurücksetzen"
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "Reset to default"
@@ -4947,6 +4765,10 @@ msgstr "Rund"
 msgid "Running"
 msgstr "Läuft"
 
+#: src/rediterm/close_prompt.zig
+msgid "Running jobs will end."
+msgstr "Laufende Prozesse werden beendet."
+
 #: src/control_center/sections/display.zig
 msgid "SDR brightness"
 msgstr "SDR-Helligkeit"
@@ -5091,14 +4913,6 @@ msgstr "Ordner wird eingelesen…"
 msgid "Screen capture appears while recording or sharing your screen. Keeping it enabled is recommended."
 msgstr "Die Bildschirmaufnahmeanzeige erscheint beim Aufzeichnen oder Teilen deines Bildschirms. Es wird empfohlen, sie aktiviert zu lassen."
 
-#: src/control_center/sections/desktop.zig
-msgid "Screens tall (1–10)"
-msgstr "Bildschirme hoch (1–10)"
-
-#: src/control_center/sections/desktop.zig
-msgid "Screens wide (1–10)"
-msgstr "Bildschirme breit (1–10)"
-
 #: src/screenshot/selector.zig
 msgid "Screenshot"
 msgstr "Bildschirmfoto"
@@ -5195,18 +5009,6 @@ msgstr "Sicherheit"
 msgid "See your position while navigating. Drag the highlighted view to pan."
 msgstr "Behalte beim Navigieren deine Position im Blick. Ziehe den hervorgehobenen Bereich zum Schwenken."
 
-#: src/files/app_torrents.zig
-msgid "Seed: ratio 1"
-msgstr "Verteilen: Verhältnis 1"
-
-#: src/files/app_torrents.zig
-msgid "Seed: ratio 2"
-msgstr "Verteilen: Verhältnis 2"
-
-#: src/files/app_torrents.zig
-msgid "Seed: stop at finish"
-msgstr "Verteilen: nach Abschluss stoppen"
-
 #: src/files/app_torrent_rows.zig
 msgid "Seeding"
 msgstr "Wird verteilt"
@@ -5230,10 +5032,6 @@ msgstr "Wähle eine vorhandene Warteschlange oder füge den Drucker erneut hinzu
 #: src/control_center/sections/printers_add.zig
 msgid "Select an installed USB backend from discovery, or enter a network address. This changes the connection for the selected queue."
 msgstr "Wähle ein installiertes USB-Backend aus den gefundenen Geräten oder gib eine Netzwerkadresse ein. Dies ändert die Verbindung der ausgewählten Warteschlange."
-
-#: src/files/app_dialogs.zig
-msgid "Select one item to view its properties"
-msgstr "Wähle ein einzelnes Objekt, um seine Eigenschaften anzuzeigen"
 
 #: src/files/open_with.zig
 msgid "Selected files"
@@ -5291,7 +5089,7 @@ msgstr "Einstellungen"
 msgid "Shadow"
 msgstr "Schatten"
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Share screen"
 msgstr "Bildschirm teilen"
 
@@ -5334,10 +5132,6 @@ msgstr "Vollständige Pfade anzeigen"
 #: src/files/app_menu.zig
 msgid "Show hidden files"
 msgstr "Versteckte Dateien anzeigen"
-
-#: src/files/app_torrents.zig
-msgid "Show in folder"
-msgstr "Im Ordner anzeigen"
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Show launch splash"
@@ -5398,10 +5192,6 @@ msgstr "An Bildschirm anpassen"
 #: src/control_center/sections/appearance_sections.zig
 msgid "Sized to fit your screen · move a slider to set your own"
 msgstr "An deinen Bildschirm angepasst · verschiebe einen Regler für eigene Werte"
-
-#: src/files/app_paint.zig
-msgid "Skip (S)"
-msgstr "Überspringen (S)"
 
 #: src/control_center/sections/display.zig
 msgid "Sleep"
@@ -5511,10 +5301,6 @@ msgstr "Symbolgröße der Starttaste"
 msgid "Start button logo"
 msgstr "Logo der Starttaste"
 
-#: src/files/app_torrents.zig
-msgid "Start download"
-msgstr "Download starten"
-
 #: src/control_center/sections/appearance_sections.zig
 msgid "Start menu"
 msgstr "Startmenü"
@@ -5596,10 +5382,6 @@ msgid "Sunday"
 msgstr "Sonntag"
 
 #: src/control_center/sections/shortcuts.zig
-msgid "Super+Q opens Terminal; Super+M opens Power. Arrows focus; numbers switch workspaces."
-msgstr "Super+Q öffnet das Terminal; Super+M öffnet Energie. Pfeile fokussieren; Zahlen wechseln Arbeitsbereiche."
-
-#: src/control_center/sections/shortcuts.zig
 msgid "Suspend"
 msgstr "In Bereitschaft versetzen"
 
@@ -5640,10 +5422,6 @@ msgid "Swap the focused tile up."
 msgstr "Die fokussierte Kachel nach oben tauschen."
 
 #: src/control_center/sections/shortcuts.zig
-msgid "Switch between Canvas and the last tiled mode."
-msgstr "Zwischen Leinwand und dem zuletzt verwendeten Kachelmodus wechseln."
-
-#: src/control_center/sections/shortcuts.zig
 msgid "Switch to the next power profile."
 msgstr "Zum nächsten Energieprofil wechseln."
 
@@ -5662,14 +5440,6 @@ msgstr "Zu Arbeitsbereich {n} wechseln."
 #: src/control_center/sections/shortcuts.zig
 msgid "Switch workspace."
 msgstr "Arbeitsbereich wechseln."
-
-#: src/files/app_dialogs.zig
-msgid "Switched branch"
-msgstr "Zweig gewechselt"
-
-#: src/files/app_dialogs.zig
-msgid "Switched to {name}"
-msgstr "Zu {name} gewechselt"
 
 #: src/files/properties.zig
 msgid "Symbolic link"
@@ -6111,10 +5881,6 @@ msgstr "Dieser Drucker gehört zu einer CUPS-Klasse. Verwalte seine Klassenzugeh
 msgid "This range has no selectable queue setting in the current driver."
 msgstr "Für diesen Bereich bietet der aktuelle Treiber keine wählbare Warteschlangeneinstellung."
 
-#: src/files/git.zig
-msgid "This repository runs its own programs; switch branches in a terminal"
-msgstr "Dieses Repository führt eigene Programme aus; wechsle Zweige im Terminal"
-
 #: src/network/manager.zig
 msgid "This security type needs a network configuration tool."
 msgstr "Dieser Sicherheitstyp benötigt ein Netzwerk-Konfigurationswerkzeug."
@@ -6122,10 +5888,6 @@ msgstr "Dieser Sicherheitstyp benötigt ein Netzwerk-Konfigurationswerkzeug."
 #: src/control_center/tree.zig
 msgid "This setting is unavailable on this device or in the current mode."
 msgstr "Diese Einstellung ist auf diesem Gerät oder im aktuellen Modus nicht verfügbar."
-
-#: src/files/app_torrents.zig
-msgid "This transfer is no longer available."
-msgstr "Diese Übertragung ist nicht mehr verfügbar."
 
 #: src/control_center/sections/region.zig
 msgid "Thursday"
@@ -6150,10 +5912,6 @@ msgstr "Nach oben einpassen"
 #: src/control_center/sections/desktop.zig
 msgid "Tiling"
 msgstr "Kachelung"
-
-#: src/control_center/sections/shortcuts.zig
-msgid "Tiling and Scrolling · Hyprland-style preset"
-msgstr "Kachelung und Scrollen · Hyprland-Vorgabe"
 
 #: src/control_center/sections/region.zig
 msgid "Time"
@@ -6219,29 +5977,13 @@ msgstr "Oben"
 msgid "Torrent file or magnet link"
 msgstr "Torrent-Datei oder Magnet-Link"
 
-#: src/files/app_torrents.zig
-msgid "Transfer"
-msgstr "Übertragung"
-
 #: src/files/torrents.zig
 msgid "Transfer request could not be sent. Please retry."
 msgstr "Übertragungsanfrage konnte nicht gesendet werden. Versuche es erneut."
 
-#: src/files/ops.zig
-msgid "Transferred: {completed}. Skipped: {skipped}. Failed: {failed}. Remaining: {remaining}."
-msgstr "Übertragen: {completed}. Übersprungen: {skipped}. Fehlgeschlagen: {failed}. Verbleibend: {remaining}."
-
 #: src/files/app.zig
 msgid "Transfers"
 msgstr "Übertragungen"
-
-#: src/files/torrents.zig
-msgid "Transfers disconnected. Reopen Transfers to reconnect."
-msgstr "Übertragungen wurde getrennt. Öffne Übertragungen erneut zum Verbinden."
-
-#: src/files/torrents.zig
-msgid "Transfers is disconnected. Reopen Transfers to reconnect."
-msgstr "Übertragungen ist getrennt. Öffne Übertragungen erneut zum Verbinden."
 
 #: src/control_center/sections/display.zig
 msgid "Transform"
@@ -6319,14 +6061,6 @@ msgstr "Beidseitig, kurze Kante"
 msgid "Type"
 msgstr "Typ"
 
-#: src/desktop/app_paint.zig
-msgid "Type to search applications — Enter chooses"
-msgstr "Zum Suchen von Anwendungen tippen — Eingabe wählt aus"
-
-#: src/start_menu/menu_tree.zig
-msgid "Type to search…"
-msgstr "Zum Suchen tippen…"
-
 #: src/files/app_menu.zig
 msgid "Type: A to Z"
 msgstr "Typ: A bis Z"
@@ -6399,14 +6133,6 @@ msgstr "Nicht verwaltet"
 msgid "Unpin"
 msgstr "Lösen"
 
-#: src/start_menu/menu_cards.zig
-msgid "Unpin an application first (five pins maximum)."
-msgstr "Löse zuerst eine Anwendung (höchstens fünf angeheftet)."
-
-#: src/start_menu/menu_cards.zig
-msgid "Unpin application"
-msgstr "Anwendung lösen"
-
 #: src/taskbar/window_menu.zig
 msgid "Unpin from dock"
 msgstr "Aus Dock lösen"
@@ -6431,25 +6157,9 @@ msgstr "Bild nicht unterstützt, Decoder fehlt oder Datei nicht verfügbar"
 msgid "Untitled"
 msgstr "Unbenannt"
 
-#: src/files/app_torrents.zig
-msgid "Up"
-msgstr "Nach oben"
-
 #: src/network/manager_actions.zig
 msgid "Updating Wi-Fi…"
 msgstr "WLAN wird aktualisiert…"
-
-#: src/files/app_layout.zig
-msgid "Upload"
-msgstr "Hochladen"
-
-#: src/files/app_torrents.zig
-msgid "Upload: 1 MiB/s"
-msgstr "Hochladen: 1 MiB/s"
-
-#: src/files/app_torrents.zig
-msgid "Upload: 128 KiB/s"
-msgstr "Hochladen: 128 KiB/s"
 
 #: src/power_menu.zig
 msgid "Uptime unavailable"
@@ -6519,10 +6229,6 @@ msgstr "Nutzt das Hauptthema. Wende es nach Änderungen erneut an; starte Anwend
 #: src/control_center/sections/display.zig
 msgid "Variable refresh rate"
 msgstr "Variable Bildwiederholrate"
-
-#: src/control_center/sections/desktop.zig
-msgid "Vertical Pan"
-msgstr "Vertikal schwenken"
 
 #: src/files/app.zig
 msgid "Videos"
@@ -6645,15 +6351,11 @@ msgid "Window and panel transitions"
 msgstr "Fenster- und Panelübergänge"
 
 #: src/control_center/sections/appearance_rows.zig
-msgid "Window chrome darkness"
+msgid "Titlebar darkness"
 msgstr "Dunkelheit der Fensterdekoration"
 
 #: src/control_center/sections/appearance_rows.zig
-msgid "Window chrome height"
-msgstr "Höhe der Fensterdekoration"
-
-#: src/control_center/sections/appearance_rows.zig
-msgid "Window chrome opacity"
+msgid "Titlebar opacity"
 msgstr "Deckkraft der Fensterdekoration"
 
 #: src/control_center/sections/appearance_rows.zig
@@ -6665,20 +6367,12 @@ msgid "Window control spacing"
 msgstr "Abstand zwischen Fensterknöpfen"
 
 #: src/control_center/search_index.zig
-msgid "Window darkness"
-msgstr "Fensterdunkelheit"
-
-#: src/control_center/search_index.zig
 msgid "Window item gap"
 msgstr "Abstand der Fenstereinträge"
 
 #: src/control_center/search_index.zig
 msgid "Window item width"
 msgstr "Breite der Fenstereinträge"
-
-#: src/control_center/search_index.zig
-msgid "Window opacity"
-msgstr "Fensterdeckkraft"
 
 #: src/control_center/search_index.zig
 msgid "Window shadow"
@@ -6692,10 +6386,6 @@ msgstr "Fensterabstände"
 msgid "Window switching zoom"
 msgstr "Zoom beim Fensterwechsel"
 
-#: src/control_center/search_index.zig
-msgid "Window tabs"
-msgstr "Fenstertabs"
-
 #: src/control_center/sections/appearance.zig
 msgid "Windows"
 msgstr "Fenster"
@@ -6707,6 +6397,14 @@ msgstr "Kabel- und Funkverbindungen."
 #: src/control_center/sections/network.zig
 msgid "Wireless connections"
 msgstr "Funkverbindungen"
+
+#: src/files/app_menu.zig
+msgid "New Tab"
+msgstr "Neuer Tab"
+
+#: src/files/app_menu.zig
+msgid "Folders first"
+msgstr "Ordner zuerst"
 
 #: src/editor/app.zig
 msgid "New Window"
@@ -6792,10 +6490,6 @@ msgstr "Du bist online."
 msgid "Your default printer"
 msgstr "Dein Standarddrucker"
 
-#: src/control_center/sections/desktop.zig
-msgid "Your desktop panning area."
-msgstr "Der Schwenkbereich deines Schreibtischs."
-
 #: src/control_center/panel.zig
 msgid "Your language, regional formats and calendar preferences."
 msgstr "Deine Sprache, regionalen Formate und Kalendereinstellungen."
@@ -6853,10 +6547,6 @@ msgid "application shell console"
 msgstr "anwendung shell konsole"
 
 #: src/control_center/search_index.zig
-msgid "applications titlebar grouping"
-msgstr "anwendungen titelleiste gruppierung"
-
-#: src/control_center/search_index.zig
 msgid "autologin boot"
 msgstr "automatische anmeldung start"
 
@@ -6889,16 +6579,12 @@ msgid "calendar monday sunday"
 msgstr "kalender montag sonntag"
 
 #: src/control_center/search_index.zig
-msgid "canvas tiling scrolling workspaces"
-msgstr "leinwand kachelung scrollen arbeitsbereiche"
+msgid "classic stacking canvas tiling scrolling workspaces"
+msgstr "klassisch überlappend leinwand kachelung scrollen arbeitsbereiche"
 
 #: src/control_center/search_index.zig
 msgid "chooser portal"
 msgstr "auswahl portal"
-
-#: src/control_center/search_index.zig
-msgid "chrome tint"
-msgstr "fensterdekoration farbton"
 
 #: src/control_center/search_index.zig
 msgid "clock battery tray notifications capture"
@@ -7101,14 +6787,6 @@ msgid "rounded windows"
 msgstr "abgerundete fenster"
 
 #: src/control_center/search_index.zig
-msgid "rows columns panning area"
-msgstr "zeilen spalten schwenkbereich"
-
-#: src/control_center/search_index.zig
-msgid "rules tiling windows"
-msgstr "regeln kachelung fenster"
-
-#: src/control_center/search_index.zig
 msgid "running apps indicator"
 msgstr "anzeige laufender anwendungen"
 
@@ -7229,10 +6907,6 @@ msgid "transparency"
 msgstr "transparenz"
 
 #: src/control_center/search_index.zig
-msgid "transparency chrome"
-msgstr "transparenz fensterdekoration"
-
-#: src/control_center/search_index.zig
 msgid "transparency unfocused"
 msgstr "transparenz unfokussiert"
 
@@ -7300,15 +6974,12 @@ msgstr "funk kopplung gekoppelt kopfhörer maus tastatur"
 msgid "x11 legacy apps scaling"
 msgstr "x11 ältere anwendungen skalierung"
 
+msgid "zoom panning area"
+msgstr "Zoom Schwenkbereich"
+
 #: src/session/power_requests.zig
 msgid "{action} failed"
 msgstr "{action} fehlgeschlagen"
-
-#: src/control_center/sections/desktop.zig
-msgid "{columns} × {rows}  ·  {n} screen total"
-msgid_plural "{columns} × {rows}  ·  {n} screens total"
-msgstr[0] "{columns} × {rows}  ·  insgesamt {n} Bildschirm"
-msgstr[1] "{columns} × {rows}  ·  insgesamt {n} Bildschirme"
 
 #: src/files/app_trash.zig
 msgid "{count} could not be restored"
@@ -7342,12 +7013,6 @@ msgid_plural "{count} selected items"
 msgstr[0] "{count} ausgewähltes Objekt"
 msgstr[1] "{count} ausgewählte Objekte"
 
-#: src/files/app_paint.zig
-msgid "{count} transfer · Downloads continue after closing Files."
-msgid_plural "{count} transfers · Downloads continue after closing Files."
-msgstr[0] "{count} Übertragung · Downloads laufen nach dem Schließen von Dateien weiter."
-msgstr[1] "{count} Übertragungen · Downloads laufen nach dem Schließen von Dateien weiter."
-
 #: src/notifications/toast.zig
 msgid "{count}h ago"
 msgstr "vor {count} Std."
@@ -7361,10 +7026,6 @@ msgid "{count}{more} item"
 msgid_plural "{count}{more} items"
 msgstr[0] "{count}{more} Objekt"
 msgstr[1] "{count}{more} Objekte"
-
-#: src/desktop/app_paint.zig
-msgid "{kind} · {bytes} bytes"
-msgstr "{kind} · {bytes} Bytes"
 
 #: src/delete_dialog.zig
 msgid "{kind} · {size} {unit}"
@@ -7452,10 +7113,6 @@ msgid_plural "{n} services, {enabled} enabled"
 msgstr[0] "{n} Dienst, {enabled} aktiviert"
 msgstr[1] "{n} Dienste, {enabled} aktiviert"
 
-#: src/files/app_torrents.zig
-msgid "{rate} KiB/s"
-msgstr "{rate} KiB/s"
-
 #: src/files/properties.zig
 msgid "{size} ({bytes} byte)"
 msgid_plural "{size} ({bytes} bytes)"
@@ -7466,17 +7123,9 @@ msgstr[1] "{size} ({bytes} Bytes)"
 msgid "{size} Volume"
 msgstr "{size}-Datenträger"
 
-#: src/files/app_torrents.zig
-msgid "{size} selected · {path}"
-msgstr "{size} ausgewählt · {path}"
-
 #: src/control_center/sections/printers_details.zig
 msgid "{value} (supported {min}–{max})"
 msgstr "{value} (unterstützt {min}–{max})"
-
-#: src/files/app_torrents.zig
-msgid "{value}% · ↓ {rate} KiB/s · ↑ {rate3} KiB/s"
-msgstr "{value}% · ↓ {rate} KiB/s · ↑ {rate3} KiB/s"
 
 #: src/control_center/sections/sound.zig
 msgctxt "balance"
@@ -7548,10 +7197,20 @@ msgctxt "desktop:Comment"
 msgid "View images with RediWM"
 msgstr "Bilder mit RediWM anzeigen"
 
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Comment"
+msgid "Use the command line"
+msgstr "Die Befehlszeile verwenden"
+
 #: data/rediwm-files.desktop
 msgctxt "desktop:GenericName"
 msgid "File Manager"
 msgstr "Dateimanager"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:GenericName"
+msgid "Terminal"
+msgstr "Terminal"
 
 #: data/rediwm-calculator.desktop
 msgctxt "desktop:Keywords"
@@ -7567,6 +7226,11 @@ msgstr "dateien;ordner;browser;explorer;verwaltung;"
 msgctxt "desktop:Keywords"
 msgid "process;task;CPU;memory;performance;"
 msgstr "prozess;aufgabe;CPU;speicher;leistung;"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Keywords"
+msgid "shell;prompt;command;commandline;console;"
+msgstr "shell;eingabeaufforderung;befehl;befehlszeile;konsole;"
 
 #: data/rediwm-calculator.desktop
 msgctxt "desktop:Name"
@@ -7612,6 +7276,11 @@ msgstr "Systemmonitor"
 msgctxt "desktop:Name"
 msgid "Text Editor"
 msgstr "Texteditor"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Name"
+msgid "RediTerm"
+msgstr "RediTerm"
 
 #: data/org.rediwm.accounts.policy
 msgctxt "polkit"
@@ -8138,3 +7807,49 @@ msgstr "Bildlaufrichtung"
 #, fuzzy
 msgid "scrolling strip columns rows vertical horizontal portrait"
 msgstr "scrolling strip columns rows vertical horizontal portrait scrollen streifen spalten zeilen hochformat"
+
+#, fuzzy
+msgid "Automatic folder sizes"
+msgstr "Automatische Ordnergrößen"
+
+#, fuzzy
+msgid "Calculate sizes for visible folders on local drives. You can always calculate a folder's size manually."
+msgstr "Größen sichtbarer Ordner auf lokalen Laufwerken berechnen. Sie können die Größe eines Ordners jederzeit manuell berechnen."
+
+#, fuzzy
+msgid "files measure directory disk usage"
+msgstr "Dateien messen Verzeichnis Speicherplatz"
+
+#: src/rediterm/menus.zig
+msgid "Animate busy cursor"
+msgstr "Cursor bei Aktivität animieren"
+
+msgid "Edge scroll speed"
+msgstr "Scrollgeschwindigkeit am Rand"
+
+msgid "Fast"
+msgstr "Schnell"
+
+#, fuzzy
+msgid "TOP"
+msgstr "OBEN"
+
+#, fuzzy
+msgid "BOTTOM"
+msgstr "UNTEN"
+
+#, fuzzy
+msgid "Taskbar width"
+msgstr "Taskleistenbreite"
+
+#, fuzzy
+msgid "Window icons only"
+msgstr "Nur Fenstersymbole"
+
+#, fuzzy
+msgid "side panel thickness"
+msgstr "Seitenleiste Breite"
+
+#, fuzzy
+msgid "taskbar compact titles"
+msgstr "Taskleiste kompakt Titel"

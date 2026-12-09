@@ -13,9 +13,18 @@ const Self = @This();
 pub const max_title = 256;
 pub const flag_modified: u32 = 1;
 pub const flag_attention: u32 = 2;
+pub const flag_attention_success: u32 = 4;
+pub const flag_attention_failure: u32 = 8;
 
 /// Ids are the app's own and must not be zero.
-pub const Tab = struct { id: u32, title: []const u8, modified: bool = false, attention: bool = false };
+pub const Tab = struct {
+    id: u32,
+    title: []const u8,
+    modified: bool = false,
+    attention: bool = false,
+    attention_kind: @import("widgets/title_tabs.zig").Attention = .none,
+    progress: @import("widgets/progress_ring.zig").Progress = .{},
+};
 
 /// What the user did in the strip. The app changes its state and publishes the
 /// result; the compositor never changes the selection itself.
@@ -34,17 +43,73 @@ pub const Handler = struct {
     tear_off: ?*const fn (ctx: *anyopaque, id: u32, x: i32, y: i32) void = null,
     /// The tab was dropped on `target`, another strip of this client, at `index`.
     drop_on: ?*const fn (ctx: *anyopaque, id: u32, target: ?*rediwm.TitlebarTabsV1, index: u32) void = null,
+    /// The app handles Ctrl+Tab and Ctrl+Shift+Tab. Needs version 4.
+    cycle_shortcut: bool = false,
 };
+
+/// A handler calling `ops`' functions with `ctx` first, so an app writes plain
+/// functions instead of casting a context: `select(ctx, id)`, `close(ctx, id)`,
+/// `newTab(ctx)`, `move(ctx, id, index)` and `leading(ctx, x)` (the button's
+/// left edge, where the app's menu opens). Declaring `tearOff(ctx, id)` and
+/// `dropOn(ctx, id, target, index)` lets tabs move between the app's windows.
+pub fn handlerFor(ctx: anytype, comptime ops: type) Handler {
+    const Ctx = @TypeOf(ctx);
+    const H = struct {
+        fn get(context: *anyopaque) Ctx {
+            return @ptrCast(@alignCast(context));
+        }
+        fn select(context: *anyopaque, id: u32) void {
+            ops.select(get(context), id);
+        }
+        fn close(context: *anyopaque, id: u32) void {
+            ops.close(get(context), id);
+        }
+        fn newTab(context: *anyopaque) void {
+            ops.newTab(get(context));
+        }
+        fn move(context: *anyopaque, id: u32, index: u32) void {
+            ops.move(get(context), id, index);
+        }
+        fn leading(context: *anyopaque, x: i32, _: i32, _: i32, _: i32) void {
+            ops.leading(get(context), @floatFromInt(@max(0, x)));
+        }
+        fn tearOff(context: *anyopaque, id: u32, _: i32, _: i32) void {
+            ops.tearOff(get(context), id);
+        }
+        fn dropOn(context: *anyopaque, id: u32, target: ?*rediwm.TitlebarTabsV1, index: u32) void {
+            ops.dropOn(get(context), id, target orelse return, index);
+        }
+    };
+    return .{
+        .ctx = ctx,
+        .select = H.select,
+        .close = H.close,
+        .new_tab = H.newTab,
+        .move = H.move,
+        .leading = H.leading,
+        .tear_off = if (@hasDecl(ops, "tearOff")) H.tearOff else null,
+        .drop_on = if (@hasDecl(ops, "dropOn")) H.dropOn else null,
+    };
+}
+
+/// The window among `windows` (each with a `tabs: client_tabs` field) whose
+/// strip is `target`: where a tab dropped on another window goes.
+pub fn windowFor(windows: anytype, target: *rediwm.TitlebarTabsV1) ?@TypeOf(windows[0]) {
+    for (windows) |w| if (w.tabs.strip == target) return w;
+    return null;
+}
 
 manager: ?*rediwm.TitlebarTabsManagerV1 = null,
 strip: ?*rediwm.TitlebarTabsV1 = null,
 handler: ?Handler = null,
 /// Hash of what was last committed, so an unchanged strip sends nothing.
 last: ?u64 = null,
+/// Whether Ctrl+Tab and Ctrl+Shift+Tab are reserved for this window.
+cycle_reserved: bool = false,
 
 pub fn bind(self: *Self, registry: *wl.Registry, name: u32, interface: []const u8, version: u32) void {
     if (std.mem.eql(u8, interface, "rediwm_titlebar_tabs_manager_v1") and self.manager == null) {
-        self.manager = registry.bind(name, rediwm.TitlebarTabsManagerV1, @min(version, 2)) catch null;
+        self.manager = registry.bind(name, rediwm.TitlebarTabsManagerV1, @min(version, 4)) catch null;
     }
 }
 
@@ -63,7 +128,19 @@ pub fn attach(self: *Self, surface: *wl.Surface, handler: Handler) void {
     self.strip = strip;
     self.handler = handler;
     if (strip.getVersion() >= 2 and (handler.tear_off != null or handler.drop_on != null)) strip.setDetachable(1);
+    self.cycle_reserved = false;
+    if (handler.cycle_shortcut) self.reserveCycleShortcut(true);
     self.last = null;
+}
+
+/// Reserves Ctrl+Tab and Ctrl+Shift+Tab for this window, or gives them back
+/// to the compositor's window switcher. Effective at once; sends nothing when
+/// unchanged or when the compositor is older than version 4.
+pub fn reserveCycleShortcut(self: *Self, enabled: bool) void {
+    const strip = self.strip orelse return;
+    if (strip.getVersion() < 4 or self.cycle_reserved == enabled) return;
+    strip.setCycleShortcut(@intFromBool(enabled));
+    self.cycle_reserved = enabled;
 }
 
 /// Replaces the strip. Sends nothing when it equals the last one published.
@@ -79,7 +156,15 @@ pub fn publish(self: *Self, tabs: []const Tab, selected: u32, leading: bool) voi
         var flags: u32 = 0;
         if (tab.modified) flags |= flag_modified;
         if (tab.attention) flags |= flag_attention;
+        switch (tab.attention_kind) {
+            .success => flags |= flag_attention_success,
+            .failure => flags |= flag_attention_failure,
+            .none, .neutral => {},
+        }
         strip.addTab(tab.id, title, null, flags);
+        if (strip.getVersion() >= 3 and tab.progress.state != .hidden) {
+            strip.setTabProgress(tab.id, @backingInt(tab.progress.state), tab.progress.percent);
+        }
     }
     if (tabs.len > 0) strip.setSelected(selected);
     strip.setLeadingButton(@intFromBool(leading));
@@ -95,13 +180,13 @@ pub fn deinit(self: *Self) void {
 fn event(_: *rediwm.TitlebarTabsV1, ev: rediwm.TitlebarTabsV1.Event, self: *Self) void {
     const h = self.handler orelse return;
     switch (ev) {
-        .select => |e| h.select(h.ctx, e.id),
-        .close => |e| h.close(h.ctx, e.id),
+        .select => |action| h.select(h.ctx, action.id),
+        .close => |action| h.close(h.ctx, action.id),
         .new_tab => h.new_tab(h.ctx),
-        .move => |e| h.move(h.ctx, e.id, e.index),
-        .leading_activated => |e| h.leading(h.ctx, e.x, e.y, e.width, e.height),
-        .tear_off => |e| if (h.tear_off) |f| f(h.ctx, e.id, e.x, e.y),
-        .drop_on => |e| if (h.drop_on) |f| f(h.ctx, e.id, e.target, e.index),
+        .move => |action| h.move(h.ctx, action.id, action.index),
+        .leading_activated => |action| h.leading(h.ctx, action.x, action.y, action.width, action.height),
+        .tear_off => |action| if (h.tear_off) |callback| callback(h.ctx, action.id, action.x, action.y),
+        .drop_on => |action| if (h.drop_on) |callback| callback(h.ctx, action.id, action.target, action.index),
     }
 }
 
@@ -124,9 +209,11 @@ fn signature(tabs: []const Tab, selected: u32, leading: bool) u64 {
         h.update(std.mem.asBytes(&tab.id));
         h.update(std.mem.asBytes(&tab.modified));
         h.update(std.mem.asBytes(&tab.attention));
+        h.update(std.mem.asBytes(&tab.attention_kind));
+        h.update(std.mem.asBytes(&tab.progress));
         // Titles are length-prefixed so "ab","c" differs from "a","bc".
-        const n: u32 = @intCast(tab.title.len);
-        h.update(std.mem.asBytes(&n));
+        const length: u32 = @intCast(tab.title.len);
+        h.update(std.mem.asBytes(&length));
         h.update(tab.title);
     }
     return h.final();
@@ -150,8 +237,8 @@ test "an interior NUL ends the title" {
 }
 
 test "the signature changes with any visible field" {
-    const a = [_]Tab{.{ .id = 1, .title = "ab" }, .{ .id = 2, .title = "c" }};
-    const b = [_]Tab{.{ .id = 1, .title = "a" }, .{ .id = 2, .title = "bc" }};
+    const a = [_]Tab{ .{ .id = 1, .title = "ab" }, .{ .id = 2, .title = "c" } };
+    const b = [_]Tab{ .{ .id = 1, .title = "a" }, .{ .id = 2, .title = "bc" } };
     try std.testing.expect(signature(&a, 1, false) != signature(&b, 1, false));
     try std.testing.expect(signature(&a, 1, false) != signature(&a, 2, false));
     try std.testing.expect(signature(&a, 1, false) != signature(&a, 1, true));

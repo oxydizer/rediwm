@@ -126,6 +126,27 @@ test "parse virtual input actions" {
     }
 }
 
+test "optional output names accept null and at most 256 bytes" {
+    const allocator = std.testing.allocator;
+    const prefix = "{\"version\":1,\"command\":\"get_shell_state\",\"params\":{";
+    inline for (.{ "}}", "\"output\":null}}" }) |suffix| {
+        const request = try protocol.parseRequest(allocator, prefix ++ suffix);
+        try std.testing.expectEqual(null, request.get_shell_state.output);
+    }
+
+    const longest: [256]u8 = @splat('x');
+    inline for (.{ "", &longest }) |name| {
+        const request = try protocol.parseRequest(allocator, prefix ++ "\"output\":\"" ++ name ++ "\"}}");
+        const output = request.get_shell_state.output.?;
+        defer allocator.free(output);
+        try std.testing.expectEqualStrings(name, output);
+    }
+
+    inline for (.{ "false", "\"" ++ longest ++ "x\"" }) |invalid| {
+        try std.testing.expectError(error.InvalidRequest, protocol.parseRequest(allocator, prefix ++ "\"output\":" ++ invalid ++ "}}"));
+    }
+}
+
 test "parse screenshot action" {
     const allocator = std.testing.allocator;
 
@@ -287,6 +308,18 @@ test "parse audio actions" {
                 try std.testing.expectEqual(protocol.GesturePhase.update, p.phase);
                 try std.testing.expectApproxEqAbs(@as(f64, 12), p.dx, 1e-9);
                 try std.testing.expectApproxEqAbs(@as(f64, -4), p.dy, 1e-9);
+            },
+            else => return error.TestFailed,
+        },
+        else => return error.TestFailed,
+    }
+
+    const r_hold = try protocol.parseRequest(allocator, "{\"version\":1,\"command\":\"hold\",\"params\":{\"phase\":\"begin\",\"fingers\":2}}");
+    switch (r_hold) {
+        .action => |act| switch (act) {
+            .hold => |p| {
+                try std.testing.expectEqual(protocol.GesturePhase.begin, p.phase);
+                try std.testing.expectEqual(@as(u32, 2), p.fingers);
             },
             else => return error.TestFailed,
         },

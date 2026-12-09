@@ -3,14 +3,13 @@
 const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const theme = @import("ui").theme;
 const scrollbar = @import("ui").widgets.scrollbar;
 const input = @import("ui").input;
 const a = std.heap.c_allocator;
 const app_mod = @import("app.zig");
 const App = app_mod.App;
-const top = app_mod.top;
 const status_h = app_mod.status_h;
 const labels = app_mod.labels;
 const recent = @import("app_recent.zig");
@@ -52,16 +51,22 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         }
         return;
     }
-    if (self.dragging) {
-        const t = self.current();
+    if (self.old_dragging) {
         if (y < self.viewTop()) self.port().scrollBy(-18) else if (y > self.viewTop() + self.viewHeight()) self.port().scrollBy(18);
-        const pos = self.indexAt(x - 16 + t.scroll_x, y - self.viewTop());
+        @import("compare_view.zig").dragOld(self, x, y);
+    }
+    if (self.dragging) {
+        const tab = self.current();
+        if (y < self.viewTop()) self.port().scrollBy(-18) else if (y > self.viewTop() + self.viewHeight()) self.port().scrollBy(18);
+        if (x < self.textOriginX()) return;
+        const text_x = x - self.textOriginX() + tab.scroll_x;
+        const pos = self.indexAt(text_x, y - self.viewTop());
         if (self.drag_word) |initial| {
-            const range = t.doc.wordRange(self.port().characterAt(x - 16 + t.scroll_x, y - self.viewTop()));
+            const range = tab.doc.wordRange(self.port().characterAt(text_x, y - self.viewTop()));
             const backwards = pos < initial[0];
-            t.doc.anchor = if (backwards) initial[1] else initial[0];
-            t.doc.cursor = if (backwards) range[0] else @max(initial[1], range[1]);
-        } else t.doc.move(pos, true);
+            tab.doc.anchor = if (backwards) initial[1] else initial[0];
+            tab.doc.cursor = if (backwards) range[0] else @max(initial[1], range[1]);
+        } else tab.doc.move(pos, true);
         self.changed();
     }
     if (self.scroll_drag.active) {
@@ -69,6 +74,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         self.dirty = true;
     }
     if (!std.meta.eql(previous_hover, self.hoverTarget())) self.dirty = true;
+    self.stripMotion();
 }
 
 pub fn handleButton(self: *App, code: u32, pressed: bool) void {
@@ -112,19 +118,10 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
     }
     if (self.py < 0) return;
     if (self.py < self.topInset()) {
-        if (self.menuButtonBox().contains(self.px, self.py)) {
-            self.toggleMenu(@as(f64, @floatFromInt(self.w)) - 8);
-            return;
-        }
-        if (self.newButtonBox().contains(self.px, self.py)) {
-            self.act(.new);
-            return;
-        }
-        if (self.tabAt(self.px)) |i| {
-            self.selected = i;
-            self.changed();
-            if (self.tabCloseBox(i).contains(self.px, self.py)) self.closeSelected();
-        }
+        var storage: [@import("ui").tab_strip.max_tabs]@import("ui").client_tabs.Tab = undefined;
+        self.stripAction(self.strip.press(@floatFromInt(self.w), self.stripTabs(&storage), @truncate(self.current().id), self.px, self.py));
+    } else if (@import("compare_view.zig").headerHit(self, self.px, self.py)) |control| {
+        @import("compare_view.zig").act(self, control);
     } else if (self.find_open and self.py < self.viewTop()) {
         if (self.searchHit(self.px, self.py)) |control| self.searchActivate(control);
     } else if (self.py < @as(f64, @floatFromInt(self.h)) - status_h) {
@@ -142,20 +139,27 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
             return;
         }
         const text_y = self.py - self.viewTop();
+        if (@import("compare_view.zig").overOld(self, self.px, self.py)) {
+            @import("compare_view.zig").pressOld(self, self.px, self.py);
+            return;
+        }
+        if (self.px < self.textOriginX()) return;
+        @import("compare_view.zig").leaveOld(self);
         self.find_open = false;
-        const t = self.current();
-        const pos = self.indexAt(self.px - 16 + t.scroll_x, text_y);
+        const tab = self.current();
+        const text_x = self.px - self.textOriginX() + tab.scroll_x;
+        const pos = self.indexAt(text_x, text_y);
         const now = @import("ui").key_repeat.nowMs();
-        const double = if (last_click) |last| last.tab == t.id and now - last.time <= input.multi_click_ms and
+        const double = if (last_click) |last| last.tab == tab.id and now - last.time <= input.multi_click_ms and
             @abs(self.px - last.x) <= input.multi_click_slop and @abs(self.py - last.y) <= input.multi_click_slop else false;
         if (double and !self.shift) {
-            const range = t.doc.wordRange(self.port().characterAt(self.px - 16 + t.scroll_x, text_y));
-            t.doc.anchor = range[0];
-            t.doc.cursor = range[1];
+            const range = tab.doc.wordRange(self.port().characterAt(text_x, text_y));
+            tab.doc.anchor = range[0];
+            tab.doc.cursor = range[1];
             self.drag_word = range;
         } else {
-            t.doc.move(pos, self.shift);
-            self.last_text_click = .{ .time = now, .x = self.px, .y = self.py, .tab = t.id };
+            tab.doc.move(pos, self.shift);
+            self.last_text_click = .{ .time = now, .x = self.px, .y = self.py, .tab = tab.id };
         }
         self.dragging = true;
         self.changed();

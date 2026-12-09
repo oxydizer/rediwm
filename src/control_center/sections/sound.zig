@@ -26,6 +26,9 @@ pub const Section = struct {
     treble_children: [3]Widget = undefined,
     treble_value_buf: [16]u8 = undefined,
 
+    /// A sound server answers; otherwise the section is the fallback row.
+    available: bool = false,
+
     // "Audio unavailable" fallback (PipeWire/PulseAudio not reachable).
     unavailable_children: [1]Widget = undefined,
 
@@ -98,9 +101,9 @@ fn deviceRow(children: *[2]Widget, label: []const u8, value: []const u8) Widget 
 /// `onMuteRowClick` should act on: 0 = master, 1 = input, `2 + i` = the i'th
 /// visible app row (looked up in the owning section's `app_indices`).
 fn muteButton(out: *Section, icon_child: *[1]Widget, icon_id: layout.IconId, muted: bool, id: usize) Widget {
-    const t = panel.palette();
+    const colors = panel.palette();
     icon_child[0] = .{
-        .kind = .{ .icon = .{ .id = icon_id, .color = if (muted) theme.global.danger else t.fg } },
+        .kind = .{ .icon = .{ .id = icon_id, .color = if (muted) theme.global.danger else colors.fg } },
         .width = .{ .fixed = icon_size },
         .height = .{ .fixed = icon_size },
     };
@@ -112,13 +115,6 @@ fn muteButton(out: *Section, icon_child: *[1]Widget, icon_id: layout.IconId, mut
         .justify = .center,
         .children = icon_child,
     };
-}
-
-fn volumeIconFor(volume: f32, muted: bool) layout.IconId {
-    if (muted) return .volume_muted;
-    if (volume <= 0) return .volume_muted;
-    if (volume < 0.5) return .volume_low;
-    return .volume;
 }
 
 fn formatPercent(buf: []u8, volume: f32) []const u8 {
@@ -173,7 +169,8 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
 
     out.top_children[0] = .{ .kind = .{ .text = .{ .content = i18n.tr("SOUND"), .font_size = 12, .weight = 700, .color = panel.palette().dim } } };
 
-    const mgr = audio_mgr orelse {
+    out.available = if (audio_mgr) |manager| manager.connected() else false;
+    const mgr = (if (out.available) audio_mgr else null) orelse {
         out.body_children[0] = unavailableRow(out);
         out.top_children[1] = .{ .name = "sound", .kind = .container, .direction = .column, .gap = 12, .children = out.body_children[0..1] };
         out.root = .{ .name = "sound", .kind = .container, .direction = .column, .gap = 8, .children = &out.top_children };
@@ -189,29 +186,29 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
     var input_muted = false;
 
     mgr.lock();
-    for (mgr.sinks.items) |s| {
-        if (!s.is_default) continue;
-        master_volume = s.volume;
-        master_muted = s.muted;
-        balance = s.balance;
-        can_balance = s.can_balance;
-        out.output_desc_len = @min(s.description.len, out.output_desc_buf.len);
-        @memcpy(out.output_desc_buf[0..out.output_desc_len], s.description[0..out.output_desc_len]);
+    for (mgr.sinks.items) |sink| {
+        if (!sink.is_default) continue;
+        master_volume = sink.volume;
+        master_muted = sink.muted;
+        balance = sink.balance;
+        can_balance = sink.can_balance;
+        out.output_desc_len = @min(sink.description.len, out.output_desc_buf.len);
+        @memcpy(out.output_desc_buf[0..out.output_desc_len], sink.description[0..out.output_desc_len]);
     }
-    for (mgr.sources.items) |s| {
-        if (!s.is_default) continue;
-        input_volume = s.volume;
-        input_muted = s.muted;
-        out.input_desc_len = @min(s.description.len, out.input_desc_buf.len);
-        @memcpy(out.input_desc_buf[0..out.input_desc_len], s.description[0..out.input_desc_len]);
+    for (mgr.sources.items) |source| {
+        if (!source.is_default) continue;
+        input_volume = source.volume;
+        input_muted = source.muted;
+        out.input_desc_len = @min(source.description.len, out.input_desc_buf.len);
+        @memcpy(out.input_desc_buf[0..out.input_desc_len], source.description[0..out.input_desc_len]);
     }
     out.app_count = @min(mgr.sink_inputs.items.len, max_apps);
-    for (mgr.sink_inputs.items[0..out.app_count], 0..) |si, i| {
-        out.app_indices[i] = si.index;
-        out.app_volumes[i] = si.volume;
-        out.app_muted[i] = si.muted;
-        out.app_name_lens[i] = @min(si.name.len, out.app_name_bufs[i].len);
-        @memcpy(out.app_name_bufs[i][0..out.app_name_lens[i]], si.name[0..out.app_name_lens[i]]);
+    for (mgr.sink_inputs.items[0..out.app_count], 0..) |sink_input, i| {
+        out.app_indices[i] = sink_input.index;
+        out.app_volumes[i] = sink_input.volume;
+        out.app_muted[i] = sink_input.muted;
+        out.app_name_lens[i] = @min(sink_input.name.len, out.app_name_bufs[i].len);
+        @memcpy(out.app_name_bufs[i][0..out.app_name_lens[i]], sink_input.name[0..out.app_name_lens[i]]);
     }
     mgr.unlock();
 
@@ -260,7 +257,7 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
         &out.master_children,
         &out.master_icon_child,
         &out.master_percent_buf,
-        volumeIconFor(master_volume, master_muted),
+        layout.volumeIcon(master_volume, master_muted),
         master_muted,
         master_volume,
         0,
@@ -290,7 +287,7 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
         };
         out.app_row_children[i][2] = pillWidget(formatPercent(&out.app_percent_bufs[i], out.app_volumes[i]), 12);
         out.app_row_children[i][2].width = .{ .fixed = 48 };
-        out.app_row_children[i][3] = muteButton(out, &out.app_mute_icon_child[i], .volume, out.app_muted[i], 2 + i);
+        out.app_row_children[i][3] = muteButton(out, &out.app_mute_icon_child[i], layout.volumeIcon(out.app_volumes[i], out.app_muted[i]), out.app_muted[i], 2 + i);
         out.apps_list[i] = .{
             .kind = .container,
             .direction = .row,
@@ -321,13 +318,15 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
 }
 
 fn onAppVolumeChanged(owner: ?*anyopaque, index: usize, value: f32) void {
-    const s: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = s.audio_mgr orelse return;
-    if (index >= s.app_count) return;
-    mgr.setSinkInputVolume(s.app_indices[index], value);
-    s.app_volumes[index] = value;
-    s.app_row_children[index][2].kind.text.content = formatPercent(&s.app_percent_bufs[index], value);
-    s.app_row_children[index][2].markDirty();
+    const section: *Section = @ptrCast(@alignCast(owner orelse return));
+    const mgr = section.audio_mgr orelse return;
+    if (index >= section.app_count) return;
+    mgr.setSinkInputVolume(section.app_indices[index], value);
+    section.app_volumes[index] = value;
+    section.app_mute_icon_child[index][0].kind.icon.id = layout.volumeIcon(value, section.app_muted[index]);
+    section.app_mute_icon_child[index][0].markDirty();
+    section.app_row_children[index][2].kind.text.content = formatPercent(&section.app_percent_bufs[index], value);
+    section.app_row_children[index][2].markDirty();
 }
 
 fn formatBalance(buf: []u8, balance: f32) []const u8 {
@@ -337,11 +336,11 @@ fn formatBalance(buf: []u8, balance: f32) []const u8 {
 }
 
 fn onBalanceChanged(owner: ?*anyopaque, _: usize, value: f32) void {
-    const s: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = s.audio_mgr orelse return;
+    const section: *Section = @ptrCast(@alignCast(owner orelse return));
+    const mgr = section.audio_mgr orelse return;
     mgr.setMasterBalance(value);
-    s.balance_children[4].kind.text.content = formatBalance(&s.balance_value_buf, value);
-    s.balance_children[4].markDirty();
+    section.balance_children[4].kind.text.content = formatBalance(&section.balance_value_buf, value);
+    section.balance_children[4].markDirty();
 }
 
 fn formatBass(buf: []u8, bass: audio.BassState) []const u8 {
@@ -351,14 +350,14 @@ fn formatBass(buf: []u8, bass: audio.BassState) []const u8 {
 }
 
 fn onBassChanged(owner: ?*anyopaque, _: usize, value: f32) void {
-    const s: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = s.audio_mgr orelse return;
+    const section: *Section = @ptrCast(@alignCast(owner orelse return));
+    const mgr = section.audio_mgr orelse return;
     const applied = mgr.setBass(value);
     const bass = mgr.getBass();
-    s.bass_children[1].kind.slider.value = bass.gain;
-    s.bass_children[1].markDirty();
-    s.bass_children[2].kind.text.content = if (applied) formatBass(&s.bass_value_buf, bass) else i18n.tr("Unavailable");
-    s.bass_children[2].markDirty();
+    section.bass_children[1].kind.slider.value = bass.gain;
+    section.bass_children[1].markDirty();
+    section.bass_children[2].kind.text.content = if (applied) formatBass(&section.bass_value_buf, bass) else i18n.tr("Unavailable");
+    section.bass_children[2].markDirty();
 }
 
 fn formatTreble(buf: []u8, bass: audio.BassState) []const u8 {
@@ -368,60 +367,61 @@ fn formatTreble(buf: []u8, bass: audio.BassState) []const u8 {
 }
 
 fn onTrebleChanged(owner: ?*anyopaque, _: usize, value: f32) void {
-    const s: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = s.audio_mgr orelse return;
+    const section: *Section = @ptrCast(@alignCast(owner orelse return));
+    const mgr = section.audio_mgr orelse return;
     const applied = mgr.setTreble(value);
     const bass = mgr.getBass();
-    s.treble_children[1].kind.slider.value = bass.treble;
-    s.treble_children[1].markDirty();
-    s.treble_children[2].kind.text.content = if (applied) formatTreble(&s.treble_value_buf, bass) else i18n.tr("Unavailable");
-    s.treble_children[2].markDirty();
+    section.treble_children[1].kind.slider.value = bass.treble;
+    section.treble_children[1].markDirty();
+    section.treble_children[2].kind.text.content = if (applied) formatTreble(&section.treble_value_buf, bass) else i18n.tr("Unavailable");
+    section.treble_children[2].markDirty();
 }
 
 fn onMasterVolumeChanged(owner: ?*anyopaque, _: usize, value: f32) void {
-    const s: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = s.audio_mgr orelse return;
+    const section: *Section = @ptrCast(@alignCast(owner orelse return));
+    const mgr = section.audio_mgr orelse return;
     mgr.setMasterVolume(value);
-    s.master_children[2].kind.text.content = formatPercent(&s.master_percent_buf, value);
-    s.master_children[2].markDirty();
+    section.master_children[2].kind.text.content = formatPercent(&section.master_percent_buf, value);
+    section.master_children[2].markDirty();
     const muted = mgr.isMasterMuted();
-    s.master_icon_child[0].kind.icon.id = volumeIconFor(value, muted);
-    s.master_icon_child[0].markDirty();
+    section.master_icon_child[0].kind.icon.id = layout.volumeIcon(value, muted);
+    section.master_icon_child[0].markDirty();
 }
 
 fn onInputVolumeChanged(owner: ?*anyopaque, _: usize, value: f32) void {
-    const s: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = s.audio_mgr orelse return;
+    const section: *Section = @ptrCast(@alignCast(owner orelse return));
+    const mgr = section.audio_mgr orelse return;
     mgr.setInputVolume(value);
-    s.input_vol_children[2].kind.text.content = formatPercent(&s.input_percent_buf, value);
-    s.input_vol_children[2].markDirty();
+    section.input_vol_children[2].kind.text.content = formatPercent(&section.input_percent_buf, value);
+    section.input_vol_children[2].markDirty();
 }
 
 fn onMuteRowClick(owner: ?*anyopaque, id: usize) void {
-    const s: *Section = @ptrCast(@alignCast(owner orelse return));
-    const mgr = s.audio_mgr orelse return;
+    const section: *Section = @ptrCast(@alignCast(owner orelse return));
+    const mgr = section.audio_mgr orelse return;
     const pal = panel.palette();
     if (id == 0) {
         mgr.toggleMasterMute();
         const muted = mgr.isMasterMuted();
-        s.master_icon_child[0].kind.icon.id = volumeIconFor(mgr.getMasterVolume(), muted);
-        s.master_icon_child[0].kind.icon.color = if (muted) theme.global.danger else pal.fg;
-        s.master_icon_child[0].markDirty();
+        section.master_icon_child[0].kind.icon.id = layout.volumeIcon(mgr.getMasterVolume(), muted);
+        section.master_icon_child[0].kind.icon.color = if (muted) theme.global.danger else pal.fg;
+        section.master_icon_child[0].markDirty();
         return;
     }
     if (id == 1) {
         mgr.toggleInputMute();
         const muted = mgr.isInputMuted();
-        s.input_icon_child[0].kind.icon.id = if (muted) .mic_muted else .mic_outline;
-        s.input_icon_child[0].kind.icon.color = if (muted) theme.global.danger else pal.fg;
-        s.input_icon_child[0].markDirty();
+        section.input_icon_child[0].kind.icon.id = if (muted) .mic_muted else .mic_outline;
+        section.input_icon_child[0].kind.icon.color = if (muted) theme.global.danger else pal.fg;
+        section.input_icon_child[0].markDirty();
         return;
     }
     const index = id - 2;
-    if (index >= s.app_count) return;
-    const new_muted = !s.app_muted[index];
-    mgr.setSinkInputMute(s.app_indices[index], new_muted);
-    s.app_muted[index] = new_muted;
-    s.app_mute_icon_child[index][0].kind.icon.color = if (new_muted) theme.global.danger else pal.fg;
-    s.app_mute_icon_child[index][0].markDirty();
+    if (index >= section.app_count) return;
+    const new_muted = !section.app_muted[index];
+    mgr.setSinkInputMute(section.app_indices[index], new_muted);
+    section.app_muted[index] = new_muted;
+    section.app_mute_icon_child[index][0].kind.icon.id = layout.volumeIcon(section.app_volumes[index], new_muted);
+    section.app_mute_icon_child[index][0].kind.icon.color = if (new_muted) theme.global.danger else pal.fg;
+    section.app_mute_icon_child[index][0].markDirty();
 }

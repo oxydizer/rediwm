@@ -24,36 +24,36 @@ pub fn handleFrameAction(
     client: ?*Client,
 ) !protocol.Response {
     switch (action) {
-        .screenshot => |p| {
-            const sm = server.screenshot_mgr orelse return .{ .err = "Unsupported" };
-            return sm.queueRequest(p, if (client) |c| c.id else null, request_id);
+        .screenshot => |args| {
+            const screenshot_mgr = server.screenshot_mgr orelse return .{ .err = "Unsupported" };
+            return screenshot_mgr.queueRequest(args, if (client) |connected| connected.id else null, request_id);
         },
         .stop_all_capture => {
-            const cm = server.capture_mgr orelse return .{ .err = "Unsupported" };
-            cm.stopAll();
+            const capture_mgr = server.capture_mgr orelse return .{ .err = "Unsupported" };
+            capture_mgr.stopAll();
             return .{ .ok = .handled };
         },
         // Phase 1 waits
-        .wait_for => |p| {
-            const c = client orelse return .{ .err = "ClientRequired" };
+        .wait_for => |args| {
+            const connected = client orelse return .{ .err = "ClientRequired" };
             const ipc = server.ipc orelse return .{ .err = "IpcNotRunning" };
-            return ipc.wait_mgr.registerCondition(c.id, request_id, p.condition, p.timeout_ms);
+            return ipc.wait_mgr.registerCondition(connected.id, request_id, args.condition, args.timeout_ms);
         },
-        .wait_for_frame => |p| {
-            const c = client orelse return .{ .err = "ClientRequired" };
+        .wait_for_frame => |args| {
+            const connected = client orelse return .{ .err = "ClientRequired" };
             const ipc = server.ipc orelse return .{ .err = "IpcNotRunning" };
-            return ipc.wait_mgr.registerFrame(c.id, request_id, p.output, p.timeout_ms);
+            return ipc.wait_mgr.registerFrame(connected.id, request_id, args.output, args.timeout_ms);
         },
 
         // Phase 3 captures/stats
-        .dump_buffer => |p| {
+        .dump_buffer => |args| {
             var target_buf: ?*wlr.Buffer = null;
             var scale: f32 = 1;
 
-            const target = std.meta.stringToEnum(DumpTarget, p.target) orelse return .{ .err = "UnknownTarget" };
+            const target = std.meta.stringToEnum(DumpTarget, args.target) orelse return .{ .err = "UnknownTarget" };
             switch (target) {
                 .titlebar => {
-                    const win_id = p.window_id orelse return .{ .err = "InvalidRequest: titlebar requires window_id" };
+                    const win_id = args.window_id orelse return .{ .err = "InvalidRequest: titlebar requires window_id" };
                     const toplevel = findToplevelById(server, win_id) orelse return .{ .err = "UnknownWindow" };
                     if (!toplevel.hasServerDecorations()) return .{ .err = "WindowHasNoServerDecorations" };
                     scale = toplevel.render_scale;
@@ -66,7 +66,7 @@ pub fn handleFrameAction(
                     target_buf = cc.buffer_node.getBuffer();
                 },
                 inline .taskbar, .start_menu, .power_menu => |tag| {
-                    const out = if (p.output) |name| findOutputByName(server, name) else server.getDefaultOutput();
+                    const out = if (args.output) |name| findOutputByName(server, name) else server.getDefaultOutput();
                     const target_out = out orelse return .{ .err = "NoOutput" };
                     scale = target_out.wlr_output.scale;
                     const panel = @field(target_out, @tagName(tag)) orelse return .{ .err = comptime tag.missingError() };
@@ -83,7 +83,7 @@ pub fn handleFrameAction(
             if (buf.beginDataPtrAccess(0, &data_ptr, &format, &stride)) buf.endDataPtrAccess();
 
             return .{ .ok = .{ .dump_buffer = .{
-                .target = p.target,
+                .target = args.target,
                 .width = @intCast(buf.width),
                 .height = @intCast(buf.height),
                 .stride = @intCast(stride),
@@ -93,35 +93,35 @@ pub fn handleFrameAction(
                 .data = null,
             } } };
         },
-        .sample_pixels => |p| {
-            const target_out: *Output = if (p.output) |name|
+        .sample_pixels => |args| {
+            const target_out: *Output = if (args.output) |name|
                 findOutputByName(server, name) orelse return .{ .err = "UnknownOutput" }
             else
                 server.getDefaultOutput() orelse return .{ .err = "NoOutput" };
 
             var state = wlr.Output.State.init();
             defer state.finish();
-            const buffer = @import("../head/hdr.zig").captureBuffer(target_out.head, &state, p.raw) orelse
+            const buffer = @import("../head/hdr.zig").captureBuffer(target_out.head, &state, args.raw) orelse
                 return .{ .err = "CaptureFailed: missing frame buffer" };
             const texture = wlr.Texture.fromBuffer(server.renderer, buffer) orelse return .{ .err = "CaptureFailed: texture creation failed" };
             defer texture.destroy();
             // The display's buffer: read only this monitor's part of it.
             const rect = target_out.deviceRect();
-            if (p.x < 0 or p.y < 0 or p.x + @as(i32, @intCast(p.width)) > rect.width or p.y + @as(i32, @intCast(p.height)) > rect.height)
+            if (args.x < 0 or args.y < 0 or @as(i64, args.x) + args.width > rect.width or @as(i64, args.y) + args.height > rect.height)
                 return .{ .err = "InvalidRequest: sample outside the output" };
 
             // GLES always supports RGBA/UNSIGNED_BYTE readback. Keep the IPC
             // packing and allocation four bytes per pixel on 10-bit outputs too.
             const format: u32 = 0x34324241; // DRM_FORMAT_ABGR8888
-            const count = p.width * p.height;
+            const count = args.width * args.height;
             const pixels = try allocator.alloc(u32, count);
             const ok = texture.readPixels(&.{
                 .data = @ptrCast(pixels.ptr),
                 .format = format,
-                .stride = @intCast(p.width * @sizeOf(u32)),
+                .stride = @intCast(args.width * @sizeOf(u32)),
                 .dst_x = 0,
                 .dst_y = 0,
-                .src_box = .{ .x = rect.x + p.x, .y = rect.y + p.y, .width = @intCast(p.width), .height = @intCast(p.height) },
+                .src_box = .{ .x = rect.x + args.x, .y = rect.y + args.y, .width = @intCast(args.width), .height = @intCast(args.height) },
             });
             if (!ok) return .{ .err = "ReadPixelsFailed" };
             // The reply is packed 0xAARRGGBB whatever the renderer prefers to read
@@ -130,10 +130,10 @@ pub fn handleFrameAction(
 
             return .{ .ok = .{ .sample_pixels = .{
                 .output = std.mem.span(target_out.wlr_output.name),
-                .x = p.x,
-                .y = p.y,
-                .width = p.width,
-                .height = p.height,
+                .x = args.x,
+                .y = args.y,
+                .width = args.width,
+                .height = args.height,
                 .pixels = pixels,
                 .gpu_readback = true,
             } } };

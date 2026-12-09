@@ -4,8 +4,8 @@ pub const Rect = struct {
     y: f64,
     w: f64,
     h: f64,
-    pub fn contains(r: Rect, x: f64, y: f64) bool {
-        return x >= r.x and y >= r.y and x < r.x + r.w and y < r.y + r.h;
+    pub fn contains(rect: Rect, x: f64, y: f64) bool {
+        return x >= rect.x and y >= rect.y and x < rect.x + rect.w and y < rect.y + rect.h;
     }
 };
 pub const View = struct {
@@ -21,14 +21,14 @@ pub const View = struct {
         return if (self.rotation % 2 == 0) .{ w, h } else .{ h, w };
     }
     pub fn scale(self: View, box: Rect, w: f64, h: f64) f64 {
-        const d = self.dimensions(w, h);
-        return if (self.fitting) @min(box.w / d[0], box.h / d[1]) else self.zoom;
+        const size = self.dimensions(w, h);
+        return if (self.fitting) @min(box.w / size[0], box.h / size[1]) else self.zoom;
     }
     pub fn clamp(self: *View, box: Rect, w: f64, h: f64) void {
-        const d = self.dimensions(w, h);
-        const z = self.scale(box, w, h);
-        const dx = @max(0, (d[0] * z - box.w) / 2);
-        const dy = @max(0, (d[1] * z - box.h) / 2);
+        const size = self.dimensions(w, h);
+        const zoom = self.scale(box, w, h);
+        const dx = @max(0, (size[0] * zoom - box.w) / 2);
+        const dy = @max(0, (size[1] * zoom - box.h) / 2);
         self.pan_x = std.math.clamp(self.pan_x, -dx, dx);
         self.pan_y = std.math.clamp(self.pan_y, -dy, dy);
     }

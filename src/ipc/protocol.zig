@@ -199,6 +199,11 @@ pub const Action = union(enum) {
         fingers: u32 = 2,
         cancelled: bool = false,
     },
+    hold: struct {
+        phase: GesturePhase,
+        fingers: u32 = 2,
+        cancelled: bool = false,
+    },
     key: struct { keycode: u32, pressed: bool },
     key_press: struct { key: []const u8 },
     type_text: struct { text: []const u8 },

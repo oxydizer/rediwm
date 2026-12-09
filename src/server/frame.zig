@@ -10,7 +10,8 @@ const scene_outputs_mod = @import("../scene_outputs.zig");
 /// the same swapchain/damage history. Commits stay on Output.
 pub fn buildOutputState(server: *Server, target: *scene_outputs_mod.SceneTarget, state: *wlr.Output.State) bool {
     @import("../head/hdr.zig").syncLinear(server, target);
-    return server.output_renderer.buildState(server.world.projection, target, state);
+    const wallpaper = if (server.world.panorama.output) |panorama_output| panorama_output.wallpaper else null;
+    return server.output_renderer.buildState(server.world.projection, target, state, if (wallpaper) |node| &node.node else null);
 }
 
 /// Frame callbacks for the surfaces the output shows, from the graph.
@@ -24,8 +25,8 @@ pub fn beginRenderPass(server: *Server, buffer: *wlr.Buffer, options: ?*const wl
 
 pub fn maxOutputScale(server: *Server) f32 {
     var scale: f32 = 1;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (output.isLogicallyEnabled()) scale = @max(scale, output.wlr_output.scale);
     }
     return scale;

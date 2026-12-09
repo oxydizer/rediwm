@@ -163,10 +163,10 @@ pub const IpcServer = struct {
         var i: usize = 0;
         while (i < ipc.clients.items.len) {
             const client = ipc.clients.items[i];
-            if (client.sandbox) |sb| {
-                const groups = ipc.compositor.config.sandboxAllowGroups(sb.app_id, sb.engine);
+            if (client.sandbox) |sandbox| {
+                const groups = ipc.compositor.config.sandboxAllowGroups(sandbox.app_id, sandbox.engine);
                 if (!groups.contains(.ipc)) {
-                    if (sb.app_id) |app| {
+                    if (sandbox.app_id) |app| {
                         log.info("closing sandboxed IPC client '{s}' due to revoked ipc allowance", .{app});
                     } else {
                         log.info("closing sandboxed IPC client due to revoked ipc allowance", .{});
@@ -243,25 +243,25 @@ pub const Client = struct {
         client.process_job = null;
         client.ipc.wait_mgr.cancelForClient(client.id);
 
-        if (client.ipc.compositor.screenshot_mgr) |sm| {
-            sm.cancelForClient(client.id);
+        if (client.ipc.compositor.screenshot_mgr) |screenshot_mgr| {
+            screenshot_mgr.cancelForClient(client.id);
         }
 
-        if (client.ipc.compositor.virtual_input) |vi| {
-            if (vi.active_sequence) |seq| {
+        if (client.ipc.compositor.virtual_input) |virtual_input| {
+            if (virtual_input.active_sequence) |seq| {
                 if (seq.client_id == client.id) {
-                    vi.cancelSequence(seq);
+                    virtual_input.cancelSequence(seq);
                 }
             }
             const now = @import("../input/virtual.zig").VirtualInput.nowMs();
             var bit = client.held_buttons.iterator();
             while (bit.next()) |entry| {
-                vi.pointer.sendButton(now, entry.key_ptr.*, .released);
+                virtual_input.pointer.sendButton(now, entry.key_ptr.*, .released);
             }
 
             var kit = client.held_keys.iterator();
             while (kit.next()) |entry| {
-                vi.keyboard.sendKey(now, entry.key_ptr.*, .released);
+                virtual_input.keyboard.sendKey(now, entry.key_ptr.*, .released);
             }
 
             if (client.held_buttons.count() > 0) {
@@ -272,8 +272,8 @@ pub const Client = struct {
         client.held_buttons.deinit();
         client.held_keys.deinit();
 
-        if (client.sandbox) |sb| {
-            if (sb.app_id) |id| client.ipc.allocator.free(id);
+        if (client.sandbox) |sandbox| {
+            if (sandbox.app_id) |id| client.ipc.allocator.free(id);
         }
 
         if (client.event_source) |source| {
@@ -304,16 +304,16 @@ pub const Client = struct {
     }
 };
 
-pub fn onSequenceComplete(vi: *@import("../input/virtual.zig").VirtualInput, seq: *@import("../input/virtual.zig").Sequence, err: ?[]const u8) void {
+pub fn onSequenceComplete(virtual_input: *@import("../input/virtual.zig").VirtualInput, seq: *@import("../input/virtual.zig").Sequence, err: ?[]const u8) void {
     const client_id = seq.client_id orelse return;
-    const ipc = vi.server.ipc orelse return;
+    const ipc = virtual_input.server.ipc orelse return;
     const client = ipc.findClientById(client_id) orelse return;
 
-    const bw = protocol.BufferWriter{ .list = &client.write_buf, .allocator = ipc.allocator };
-    if (err) |e| {
-        protocol.stringifyResponseWithId(seq.request_id, .{ .err = e }, bw) catch {};
+    const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = ipc.allocator };
+    if (err) |message| {
+        protocol.stringifyResponseWithId(seq.request_id, .{ .err = message }, buffer_writer) catch {};
     } else {
-        protocol.stringifyResponseWithId(seq.request_id, .{ .ok = .handled }, bw) catch {};
+        protocol.stringifyResponseWithId(seq.request_id, .{ .ok = .handled }, buffer_writer) catch {};
     }
     client.updateFdInterest() catch {};
 }
@@ -451,15 +451,15 @@ fn handleListenerFd(fd: c_int, mask: wl.EventMask, ipc: *IpcServer) c_int {
         closeFd(client_fd);
         return 0;
     };
-    if (sandbox_opt) |sb| {
-        const groups = ipc.compositor.config.sandboxAllowGroups(sb.app_id, sb.engine);
+    if (sandbox_opt) |sandbox| {
+        const groups = ipc.compositor.config.sandboxAllowGroups(sandbox.app_id, sandbox.engine);
         if (!groups.contains(.ipc)) {
-            if (sb.app_id) |app| {
+            if (sandbox.app_id) |app| {
                 log.warn("rejecting sandboxed IPC connection from app '{s}' (no ipc allowance in [[sandbox_allow]])", .{app});
             } else {
                 log.warn("rejecting sandboxed IPC connection (unidentified app, no ipc allowance in [[sandbox_allow]])", .{});
             }
-            if (sb.app_id) |app| ipc.allocator.free(app);
+            if (sandbox.app_id) |app| ipc.allocator.free(app);
             closeFd(client_fd);
             return 0;
         }
@@ -467,14 +467,14 @@ fn handleListenerFd(fd: c_int, mask: wl.EventMask, ipc: *IpcServer) c_int {
 
     if (ipc.clients.items.len >= 32) {
         log.warn("rejecting IPC connection: client limit (32) reached", .{});
-        if (sandbox_opt) |sb| if (sb.app_id) |app| ipc.allocator.free(app);
+        if (sandbox_opt) |sandbox| if (sandbox.app_id) |app| ipc.allocator.free(app);
         closeFd(client_fd);
         return 0;
     }
 
     _ = Client.create(ipc, client_fd, sandbox_opt) catch |err| {
         log.err("failed to accept IPC client: {}", .{err});
-        if (sandbox_opt) |sb| if (sb.app_id) |app| ipc.allocator.free(app);
+        if (sandbox_opt) |sandbox| if (sandbox.app_id) |app| ipc.allocator.free(app);
         closeFd(client_fd);
         return 0;
     };
@@ -602,11 +602,11 @@ fn processReadBuffer(client: *Client) !void {
                 // `handleRequest` applies to everything else.
                 const subscribes = env.request == .event_stream or env.request == .event_stream_filtered;
                 if (subscribes and client.ipc.compositor.locker != null) {
-                    const bw = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
-                    try protocol.stringifyResponseWithId(env.id, .{ .err = "SessionLocked" }, bw);
+                    const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
+                    try protocol.stringifyResponseWithId(env.id, .{ .err = "SessionLocked" }, buffer_writer);
                 } else if (subscribes and client.sandbox != null and !client.ipc.compositor.config.sandboxAllowGroups(client.sandbox.?.app_id, client.sandbox.?.engine).contains(.ipc)) {
-                    const bw = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
-                    try protocol.stringifyResponseWithId(env.id, .{ .err = "PermissionDenied: sandboxed caller lacks ipc allowance" }, bw);
+                    const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
+                    try protocol.stringifyResponseWithId(env.id, .{ .err = "PermissionDenied: sandboxed caller lacks ipc allowance" }, buffer_writer);
                 } else switch (env.request) {
                     .event_stream => {
                         client.is_event_subscriber = true;
@@ -614,8 +614,8 @@ fn processReadBuffer(client: *Client) !void {
                         client.event_filter_arena = null;
                         client.event_filter = null;
                         @import("../startup.zig").markFirstIpc();
-                        const bw = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
-                        try protocol.stringifyResponseWithId(env.id, .{ .ok = .handled }, bw);
+                        const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
+                        try protocol.stringifyResponseWithId(env.id, .{ .ok = .handled }, buffer_writer);
                         try events.sendSnapshot(client.ipc, client);
                     },
                     .event_stream_filtered => |filter| {
@@ -626,8 +626,8 @@ fn processReadBuffer(client: *Client) !void {
                         client.event_filter_arena = arena;
                         arena = std.heap.ArenaAllocator.init(client.ipc.allocator);
                         client.event_filter = filter;
-                        const bw = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
-                        try protocol.stringifyResponseWithId(env.id, .{ .ok = .handled }, bw);
+                        const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
+                        try protocol.stringifyResponseWithId(env.id, .{ .ok = .handled }, buffer_writer);
                         try events.sendSnapshot(client.ipc, client);
                     },
                     else => {
@@ -636,20 +636,20 @@ fn processReadBuffer(client: *Client) !void {
                         if (resp == .ok and resp.ok == .async_pending) {
                             // Response pending completion of async sequence or wait
                         } else {
-                            const bw = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
-                            try protocol.stringifyResponseWithId(env.id, resp, bw);
+                            const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
+                            try protocol.stringifyResponseWithId(env.id, resp, buffer_writer);
                         }
                     },
                 }
             } else |err| {
-                const bw = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
+                const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
                 const err_msg = switch (err) {
                     error.InvalidEnvelope => "InvalidEnvelope: expected version 1, command, optional params and id",
                     error.InvalidRequestId => "InvalidRequestId: request id must be a string of at most 256 bytes or a non-negative integer",
                     error.InvalidRequest => "InvalidRequest: parse error",
                     else => "InvalidRequest: parse error",
                 };
-                try protocol.stringifyResponse(.{ .err = err_msg }, bw);
+                try protocol.stringifyResponse(.{ .err = err_msg }, buffer_writer);
             }
         }
 

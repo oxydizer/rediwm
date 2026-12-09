@@ -2,13 +2,17 @@
 
 The one place the OS shows: child handles (`child.zig`), directory watching
 (`watch.zig`), the program's own path (`exe.zig`), who is on the other end of a
-unix socket (`peer.zig`), process attributes such as no core dumps and no new
+unix socket (`peer.zig`), the monotonic clock
+(`clock.zig`: use `monotonicMs`/`monotonicNs`, never a private `clock_gettime`
+wrapper), process attributes such as no core dumps and no new
 privileges (`process.zig`), descriptors that wake a poll loop (`wake.zig`),
 where the system's helper programs live (`tool.zig`), radio kill switches for
-airplane mode (`rfkill.zig`: Linux only, other systems report no radios), seccomp-BPF filters
+airplane mode (`rfkill.zig`: Linux only, other systems report no radios), the
+mount containing a path (`mounts.zig`: Linux reads `/proc/self/mountinfo`, other
+systems report no mount table), seccomp-BPF filters
 (`seccomp.zig`, for the PDF viewer and the theme helper), and
 `child.h`/`self_exe.h`/`peer.h`/`process.h` for C and C++, and `fs.zig`
-(rename without replacing, stat), and `dirwalk.zig` (reading a directory and
+(rename without replacing, stat, syncing a filesystem), and `dirwalk.zig` (reading a directory and
 examining its entries, for the Files folder-size walk). Std only, no compositor imports. Linux and
 FreeBSD: a part is one file with a `switch (builtin.os.tag)` per function
 (`peer`, `process`, `wake`, `watch`, `exe`, `fs`), or a facade over

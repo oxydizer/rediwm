@@ -100,12 +100,12 @@ pub const Manager = struct {
         // Validate and backend-test everything before changing anything.
         var heads = config.heads.iterator(.forward);
         while (heads.next()) |head| {
-            const display = headOf(self.server, head.state.output) orelse return false;
+            const display = Head.fromWlr(self.server, head.state.output) orelse return false;
             const output = display.outputs.first() orelse return false;
-            const p = diff(self.server, display, &head.state);
-            if (isEmpty(p)) continue;
-            p.validate() catch return refuse(output, "invalid settings");
-            if (p.scale != null and self.server.scale_override != null) return refuse(output, "REDIWM_SCALE overrides scale");
+            const patch = diff(self.server, display, &head.state);
+            if (isEmpty(patch)) continue;
+            patch.validate() catch return refuse(output, "invalid settings");
+            if (patch.scale != null and self.server.scale_override != null) return refuse(output, "REDIWM_SCALE overrides scale");
             if (!head.state.enabled or !display.wlr_output.enabled) continue;
             var state = wlr.Output.State.init();
             defer state.finish();
@@ -117,15 +117,15 @@ pub const Manager = struct {
         for ([_]Phase{ .enable, .change, .disable }) |phase| {
             heads = config.heads.iterator(.forward);
             while (heads.next()) |head| {
-                const display = headOf(self.server, head.state.output) orelse return false;
+                const display = Head.fromWlr(self.server, head.state.output) orelse return false;
                 const output = display.outputs.first() orelse return false;
-                var p = phase.select(diff(self.server, display, &head.state));
-                if (isEmpty(p)) continue;
+                var patch = phase.select(diff(self.server, display, &head.state));
+                if (isEmpty(patch)) continue;
                 // applyAndPersist takes the monitor's position: add its offset.
                 const offset = @import("output/auto_place.zig").offsetOf(output);
-                if (p.x) |x| p.x = x + offset[0];
-                if (p.y) |y| p.y = y + offset[1];
-                output.applyAndPersist(p) catch |err| {
+                if (patch.x) |x| patch.x = x + offset[0];
+                if (patch.y) |y| patch.y = y + offset[1];
+                output.applyAndPersist(patch) catch |err| {
                     log.warn("{s}: could not apply client configuration: {}", .{ output.wlr_output.name, err });
                     return false;
                 };
@@ -145,29 +145,23 @@ const Phase = enum {
     change,
     disable,
 
-    fn select(phase: Phase, p: Patch) Patch {
+    fn select(phase: Phase, patch: Patch) Patch {
         return switch (phase) {
-            .enable => if (p.enabled == true) .{ .output = p.output, .enabled = true } else .{},
+            .enable => if (patch.enabled == true) .{ .output = patch.output, .enabled = true } else .{},
             .change => blk: {
-                var changed = p;
+                var changed = patch;
                 changed.enabled = null;
                 break :blk changed;
             },
-            .disable => if (p.enabled == false) .{ .output = p.output, .enabled = false } else .{},
+            .disable => if (patch.enabled == false) .{ .output = patch.output, .enabled = false } else .{},
         };
     }
 };
 
-fn isEmpty(p: Patch) bool {
-    return p.enabled == null and p.width == null and p.height == null and p.refresh_mhz == null and
-        p.x == null and p.y == null and p.scale == null and p.transform == null and p.adaptive_sync == null and
-        p.hdr == null and p.sdr_white == null;
-}
-
-fn headOf(server: *Server, out: *wlr.Output) ?*Head {
-    var it = server.heads.iterator(.forward);
-    while (it.next()) |display| if (display.wlr_output == out) return display;
-    return null;
+fn isEmpty(patch: Patch) bool {
+    return patch.enabled == null and patch.width == null and patch.height == null and patch.refresh_mhz == null and
+        patch.x == null and patch.y == null and patch.scale == null and patch.transform == null and patch.adaptive_sync == null and
+        patch.hdr == null and patch.sdr_white == null;
 }
 
 /// Where the display is: its own layout position, or a split display's first
@@ -181,8 +175,8 @@ fn position(server: *Server, display: *Head) [2]i32 {
 }
 
 fn findHead(config: *wlr.OutputConfigurationV1, output: *wlr.Output) ?*wlr.OutputConfigurationV1.Head {
-    var it = config.heads.iterator(.forward);
-    while (it.next()) |head| {
+    var iterator = config.heads.iterator(.forward);
+    while (iterator.next()) |head| {
         if (head.state.output == output) return head;
     }
     return null;
@@ -192,35 +186,35 @@ fn findHead(config: *wlr.OutputConfigurationV1, output: *wlr.Output) ?*wlr.Outpu
 /// reports the disable; a head being enabled also carries its other settings.
 fn diff(server: *Server, display: *Head, state: *const wlr.OutputHeadV1.State) Patch {
     const out = display.wlr_output;
-    var p: Patch = .{ .output = std.mem.span(out.name) };
+    var patch: Patch = .{ .output = std.mem.span(out.name) };
     const enabled = if (display.outputs.first()) |output| output.isLogicallyEnabled() else false;
-    if (state.enabled != enabled) p.enabled = state.enabled;
-    if (!state.enabled) return p;
+    if (state.enabled != enabled) patch.enabled = state.enabled;
+    if (!state.enabled) return patch;
 
     const width, const height, const refresh = if (state.mode) |mode|
         .{ mode.width, mode.height, mode.refresh }
     else
         .{ state.custom_mode.width, state.custom_mode.height, state.custom_mode.refresh };
     if (width != out.width or height != out.height or (refresh != 0 and refresh != out.refresh)) {
-        p.width = width;
-        p.height = height;
-        if (refresh != 0) p.refresh_mhz = refresh;
+        patch.width = width;
+        patch.height = height;
+        if (refresh != 0) patch.refresh_mhz = refresh;
     }
     const at = position(server, display);
     if (state.x != at[0] or state.y != at[1]) {
-        p.x = state.x;
-        p.y = state.y;
+        patch.x = state.x;
+        patch.y = state.y;
     }
-    if (@abs(state.scale - out.scale) > 0.001) p.scale = state.scale;
+    if (@abs(state.scale - out.scale) > 0.001) patch.scale = state.scale;
     if (state.transform != out.transform) {
-        p.transform = @enumFromInt(@intFromEnum(state.transform));
+        patch.transform = @enumFromInt(@intFromEnum(state.transform));
     }
     // Heads report whether variable refresh is on now; a client switching it
     // chooses Always or Off (`wlr-randr --adaptive-sync`).
     if (state.adaptive_sync_enabled != (out.adaptive_sync_status == .enabled)) {
-        p.adaptive_sync = if (state.adaptive_sync_enabled) .always else .off;
+        patch.adaptive_sync = if (state.adaptive_sync_enabled) .always else .off;
     }
-    return p;
+    return patch;
 }
 
 comptime {

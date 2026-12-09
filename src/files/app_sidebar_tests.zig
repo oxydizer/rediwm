@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const recent = @import("recent.zig");
 const volumes_mod = @import("volumes.zig");
 const deletion = @import("../delete_dialog.zig");
@@ -15,54 +15,51 @@ const app_tests = @import("app_tests.zig");
 const testApp = app_tests.testApp;
 const testItems = app_tests.testItems;
 
-test "sidebar accordion defaults to Places without changing Git branch expansion" {
+test "sidebar accordion defaults to Places" {
     var app = try testApp();
     defer app.deinit();
 
     try std.testing.expect(app.sidebar_expanded[0]);
     try std.testing.expect(!app.sidebar_expanded[1]);
     try std.testing.expect(!app.sidebar_expanded[2]);
-    try std.testing.expect(!app.sidebar_expanded[3]);
-    try std.testing.expect(app.git_expanded);
 }
 
 test "sidebar layout stacks every independently expanded visible body" {
-    const body_heights = [_]i32{ 80, 40, 64, 120 };
-    const visible = [_]bool{ true, true, false, true };
+    const body_heights = [_]i32{ 80, 40, 64 };
+    const visible = [_]bool{ true, true, true };
 
     const places_and_disks_expanded = app_model.SidebarLayout.init(
         100,
         body_heights,
         visible,
-        .{ true, true, true, false },
+        .{ true, true, false },
     );
-    const places = places_and_disks_expanded.cards[@intFromEnum(app_model.SidebarSection.places)];
-    const disks = places_and_disks_expanded.cards[@intFromEnum(app_model.SidebarSection.disks)];
-    const git = places_and_disks_expanded.cards[@intFromEnum(app_model.SidebarSection.git)];
-    const transfers = places_and_disks_expanded.cards[@intFromEnum(app_model.SidebarSection.transfers)];
+    const places = places_and_disks_expanded.cards[@backingInt(app_model.SidebarSection.places)];
+    const disks = places_and_disks_expanded.cards[@backingInt(app_model.SidebarSection.disks)];
+    const git = places_and_disks_expanded.cards[@backingInt(app_model.SidebarSection.git)];
 
     try std.testing.expectEqual(@as(i32, 100), places.y);
     try std.testing.expectEqual(@as(i32, 112), places.height());
     try std.testing.expectEqual(@as(i32, 220), disks.y);
     try std.testing.expectEqual(@as(i32, 72), disks.height());
-    try std.testing.expect(!git.visible);
-    try std.testing.expectEqual(@as(i32, 300), transfers.y);
-    try std.testing.expectEqual(@as(i32, 32), transfers.height());
+    try std.testing.expectEqual(@as(i32, 300), git.y);
+    try std.testing.expectEqual(@as(i32, 32), git.height());
 
-    const only_transfers_expanded = app_model.SidebarLayout.init(
+    const only_git_expanded = app_model.SidebarLayout.init(
         100,
         body_heights,
         visible,
-        .{ false, false, false, true },
+        .{ false, false, true },
     );
-    const collapsed_places = only_transfers_expanded.cards[@intFromEnum(app_model.SidebarSection.places)];
-    const collapsed_disks = only_transfers_expanded.cards[@intFromEnum(app_model.SidebarSection.disks)];
-    const expanded_transfers = only_transfers_expanded.cards[@intFromEnum(app_model.SidebarSection.transfers)];
+    const permanent_places = only_git_expanded.cards[@backingInt(app_model.SidebarSection.places)];
+    const collapsed_disks = only_git_expanded.cards[@backingInt(app_model.SidebarSection.disks)];
+    const expanded_git = only_git_expanded.cards[@backingInt(app_model.SidebarSection.git)];
 
-    try std.testing.expectEqual(@as(i32, 32), collapsed_places.height());
-    try std.testing.expectEqual(@as(i32, 140), collapsed_disks.y);
-    try std.testing.expectEqual(@as(i32, 180), expanded_transfers.y);
-    try std.testing.expectEqual(@as(i32, 152), expanded_transfers.height());
+    try std.testing.expect(permanent_places.expanded);
+    try std.testing.expectEqual(@as(i32, 112), permanent_places.height());
+    try std.testing.expectEqual(@as(i32, 220), collapsed_disks.y);
+    try std.testing.expectEqual(@as(i32, 260), expanded_git.y);
+    try std.testing.expectEqual(@as(i32, 96), expanded_git.height());
 }
 
 test "sidebar header clicks independently toggle sections" {
@@ -79,7 +76,7 @@ test "sidebar header clicks independently toggle sections" {
     try std.testing.expect(!app.sidebar_expanded[1]);
 
     const layout = app.sidebarLayout();
-    const disks = layout.cards[@intFromEnum(app_model.SidebarSection.disks)];
+    const disks = layout.cards[@backingInt(app_model.SidebarSection.disks)];
     try std.testing.expect(disks.visible);
     const x: f64 = 32;
     const y: f64 = @floatFromInt(disks.y + @divTrunc(disks.header_height, 2));
@@ -90,44 +87,68 @@ test "sidebar header clicks independently toggle sections" {
 
     try std.testing.expect(app.sidebar_expanded[0]);
     try std.testing.expect(app.sidebar_expanded[1]);
-    try std.testing.expect(app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)].expanded);
-    try std.testing.expect(app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.disks)].expanded);
+    try std.testing.expect(app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)].expanded);
+    try std.testing.expect(app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)].expanded);
 
     // Clicking Disks again collapses only Disks; Places stays open.
-    const selected_disks = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.disks)];
+    const selected_disks = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
     const selected_y: f64 = @floatFromInt(selected_disks.y + @divTrunc(selected_disks.header_height, 2));
     app.handleMotion(x, selected_y);
     app.handleButton(0x110, true);
     try std.testing.expect(app.sidebar_expanded[0]);
     try std.testing.expect(!app.sidebar_expanded[1]);
-    try std.testing.expect(app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)].expanded);
+    try std.testing.expect(app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)].expanded);
 
     const body_y: f64 = @floatFromInt(selected_disks.y + selected_disks.header_height + 1);
     try std.testing.expectEqual(@as(?app_model.SidebarSection, null), app.sidebarHeaderAt(x, body_y));
     try std.testing.expectEqual(@as(?app_model.SidebarSection, null), app.sidebarHeaderAt(-1, selected_y));
 }
 
-test "sidebar hides Drives and Transfers cards when they have no content" {
+test "sidebar hides the Drives card when it has no content" {
     var app = try testApp();
     defer app.deinit();
     app.w = 800;
     app.h = 1000;
 
     var layout = app.sidebarLayout();
-    try std.testing.expect(layout.cards[@intFromEnum(app_model.SidebarSection.places)].visible);
-    try std.testing.expect(!layout.cards[@intFromEnum(app_model.SidebarSection.disks)].visible);
-    try std.testing.expect(!layout.cards[@intFromEnum(app_model.SidebarSection.transfers)].visible);
+    try std.testing.expect(layout.cards[@backingInt(app_model.SidebarSection.places)].visible);
+    try std.testing.expect(!layout.cards[@backingInt(app_model.SidebarSection.disks)].visible);
 
     const volumes = [_]volumes_mod.Volume{
         .{ .id = "/b/sdb1", .label = "STICK", .mount = null, .size = 1 << 30, .kind = .stick },
     };
     app.device_list.items = &volumes;
     layout = app.sidebarLayout();
-    try std.testing.expect(layout.cards[@intFromEnum(app_model.SidebarSection.disks)].visible);
-    try std.testing.expect(!layout.cards[@intFromEnum(app_model.SidebarSection.transfers)].visible);
+    try std.testing.expect(layout.cards[@backingInt(app_model.SidebarSection.disks)].visible);
 }
 
-test "collapsing sidebar section while scrolled clamps the scroll offset" {
+test "Drives card keeps bottom padding below its final device row" {
+    const volumes = [_]volumes_mod.Volume{
+        .{ .id = "/b/sdb1", .label = "STICK", .mount = null, .size = 1 << 30, .kind = .stick },
+    };
+
+    for ([_]i32{ 32, 40 }) |step| {
+        var app = try testApp();
+        defer app.deinit();
+        app.w = 800;
+        app.h = 1000;
+        app.place_px = step;
+        app.device_list.items = &volumes;
+        app.sidebar_expanded[@backingInt(app_model.SidebarSection.disks)] = true;
+
+        const card = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
+        const body_top = card.y + card.header_height;
+        const source_top = app.pinRowY(app.pins.items.items.len) + 12;
+        const row = app.placeRect(app.deviceBase());
+        const row_bottom = row.y + row.h + body_top - source_top;
+        const card_bottom = body_top + card.body_height;
+
+        try std.testing.expect(card_bottom - row_bottom >= 8);
+        try std.testing.expect(card_bottom - row_bottom <= 16);
+    }
+}
+
+test "Places header remains expanded while scrolled" {
     var app = try testApp();
     defer app.deinit();
     app.w = 800;
@@ -141,19 +162,18 @@ test "collapsing sidebar section while scrolled clamps the scroll offset" {
     const previous_scroll = app.sidebar_scroll;
     try std.testing.expect(previous_scroll > 0);
 
-    const places = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)];
+    const places = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)];
     const header_y: f64 = @floatFromInt(places.y + @divTrunc(places.header_height, 2));
     try std.testing.expectEqual(app_model.SidebarSection.places, app.sidebarHeaderAt(x, header_y).?);
 
-    // Use the actual header click path: it must collapse Places and clamp
-    // the previous scroll offset against the shorter sidebar extent.
+    // Clicking the static Places title must preserve its body and scroll.
+    const previous_extent = app.sidebarExtent();
     app.handleMotion(x, header_y);
     app.handleButton(0x110, true);
 
-    try std.testing.expect(!app.sidebar_expanded[@intFromEnum(app_model.SidebarSection.places)]);
-    const new_max = @max(0, app.sidebarExtent() - (app.h - app.sidebarFooter()));
-    try std.testing.expectEqual(@min(previous_scroll, new_max), app.sidebar_scroll);
-    try std.testing.expect(app.sidebar_scroll < previous_scroll);
+    try std.testing.expect(app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)].expanded);
+    try std.testing.expectEqual(previous_extent, app.sidebarExtent());
+    try std.testing.expectEqual(previous_scroll, app.sidebar_scroll);
 }
 
 test "sidebar header bounds follow painted width and scrollbar track" {
@@ -163,7 +183,7 @@ test "sidebar header bounds follow painted width and scrollbar track" {
     app.h = 1000;
     app.sidebar_px = 180;
 
-    const places = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)];
+    const places = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)];
     const bounds = app.sidebarHeaderBounds(places).?;
     try std.testing.expectEqual(@as(f64, 8), bounds.x);
     try std.testing.expectEqual(@as(f64, 164), bounds.w);
@@ -184,7 +204,7 @@ test "sidebar header bounds follow painted width and scrollbar track" {
     app.h = 220;
     app.sidebar_expanded[1] = true;
     if (app.sidebarScrollbar()) |bar| {
-        const scrolled_places = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)];
+        const scrolled_places = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)];
         const scrolled_bounds = app.sidebarHeaderBounds(scrolled_places).?;
         try std.testing.expectApproxEqAbs(
             @as(f64, @floatCast(bar.track.x - 16)),
@@ -200,7 +220,7 @@ test "sidebar header bounds follow painted width and scrollbar track" {
     }
 }
 
-test "adjacent collapsed sidebar headers invalidate their shared transition area" {
+test "sidebar headers invalidate their transition area" {
     var app = try testApp();
     defer app.deinit();
     app.w = 800;
@@ -235,7 +255,7 @@ test "sidebar body geometry rejects hidden areas and translates legacy section c
     };
     app.device_list.items = &volumes;
 
-    const places = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)];
+    const places = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)];
     const places_y = @as(f64, @floatFromInt(places.y + places.header_height)) + 5;
     const places_source_top = app.contentTop() - app.sidebar_scroll;
     try std.testing.expectEqual(@as(?f64, @as(f64, @floatFromInt(places_source_top)) + 5), app.sidebarBodyY(.places, 70, places_y));
@@ -246,10 +266,10 @@ test "sidebar body geometry rejects hidden areas and translates legacy section c
     // A collapsed Disks body is not interactive while Places remains open.
     try std.testing.expectEqual(@as(?f64, null), app.sidebarBodyY(.disks, 70, places_y));
 
-    app.sidebar_expanded[@intFromEnum(app_model.SidebarSection.disks)] = true;
-    const disks = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.disks)];
+    app.sidebar_expanded[@backingInt(app_model.SidebarSection.disks)] = true;
+    const disks = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
     const disks_y = @as(f64, @floatFromInt(disks.y + disks.header_height)) + 5;
-    const disks_source_top = app.pinRowY(app.pins.items.items.len) + 24;
+    const disks_source_top = app.pinRowY(app.pins.items.items.len) + 12;
     try std.testing.expect(disks.expanded);
     try std.testing.expectEqual(@as(?f64, @as(f64, @floatFromInt(disks_source_top)) + 5), app.sidebarBodyY(.disks, 70, disks_y));
     try std.testing.expectEqual(@as(?f64, null), app.sidebarBodyY(.places, 70, disks_y));
@@ -320,11 +340,12 @@ test "list column resize pushes following columns and scrolls in Files and choos
 test "sidebar menus unpin only Places and close gaps without changing selection" {
     var app = try testApp();
     defer app.deinit();
+    app.bookmarks_locked = false;
     try testItems(&app, 2);
     app.items.items[0].selected = true;
     const y = app.placeY(App.places_start);
     const last_place_y = app.placeY(App.pin_base - 1);
-    const places_card = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)];
+    const places_card = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)];
     const places_body_top = places_card.y + places_card.header_height;
     const places_source_top = app.contentTop() - app.sidebar_scroll;
     const screen_row_y = @as(f64, @floatFromInt(places_body_top)) +
@@ -334,8 +355,10 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
     try std.testing.expectEqual(MenuKind.sidebar, app.menu.?);
     try std.testing.expectEqualStrings("Open in New Window", app.menuLabels()[1]);
     try std.testing.expectEqualStrings("Unpin", app.menuLabels()[2]);
-    try std.testing.expectEqualStrings("Properties", app.menuLabels()[3]);
-    app.runMenu(3); // Properties must not alter pinned places.
+    try std.testing.expectEqualStrings("Lock Bookmarks", app.menuLabels()[3]);
+    try std.testing.expectEqualStrings("Restore Default Bookmarks", app.menuLabels()[4]);
+    try std.testing.expectEqualStrings("Properties", app.menuLabels()[5]);
+    app.runMenu(5); // Properties must not alter pinned places.
     app.closeDialog();
     try std.testing.expect(app.placeVisible(App.places_start));
     app.openMenu(.sidebar, 70, screen_row_y);
@@ -348,7 +371,7 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
     for ([_]usize{ 0, 1 }) |index| {
         app.menu_place = index;
         app.openMenu(.sidebar, 70, 140);
-        try std.testing.expectEqual(@as(usize, if (index == 1) 4 else 3), app.menuLabels().len);
+        try std.testing.expectEqual(@as(usize, if (index == 1) 4 else 6), app.menuLabels().len);
         try std.testing.expectEqualStrings("Properties", app.menuLabels()[app.menuLabels().len - 1]);
         if (index == 1) {
             try std.testing.expectEqualStrings("Empty Trash…", app.menuLabels()[2]);
@@ -366,11 +389,13 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
         app.runMenu(app.menuLabels().len - 1);
         try std.testing.expect(app.placeVisible(index));
     }
+    app.recent_entries_available = true;
     app.menu_place = 2;
     app.openMenu(.sidebar, 70, 210);
     try std.testing.expectEqualStrings("Open", app.menuLabels()[0]);
     try std.testing.expectEqualStrings("Open in New Window", app.menuLabels()[1]);
-    try std.testing.expectEqual(@as(usize, 0), app.menuSeparatorSpace());
+    try std.testing.expectEqualStrings("Clear History", app.menuLabels()[2]);
+    try std.testing.expectEqual(@as(usize, 7), app.menuSeparatorSpace());
     app.menu = null;
     try std.testing.expect(app.placeVisible(2));
     try std.testing.expectEqual(app.placeY(1) + app.placeStep(), app.placeY(2));
@@ -380,7 +405,7 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
         app.runMenu(2);
     }
     try std.testing.expectEqual(@as(u8, 0x7f), app.unpinned_places);
-    try std.testing.expectEqual(@as(?usize, null), app.placeAt(70, @floatFromInt(y + 10)));
+    try std.testing.expectEqual(@as(?usize, null), app.placeAt(70, screen_row_y + 10));
     app.closeDialog();
     try app.history.navigate(recent.location);
     try std.testing.expect(!app.history.canUp());
@@ -393,100 +418,132 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
     try std.testing.expect(app.placeActive(2));
 }
 
-test "pins sit after Projects, take drops by gap and keep the rows in drawn order" {
+test "bookmarks migrate, reorder, rename, paste and remove through the sidebar" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    try tmp.dir.createDirPath(io, ".config");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".config/user-dirs.dirs", .data = "XDG_DESKTOP_DIR=\"$HOME/Work\"\n" });
+    try tmp.dir.createDirPath(io, "Work");
+    try tmp.dir.createDirPath(io, "Custom");
+    try tmp.dir.writeFile(io, .{ .sub_path = "Note.txt", .data = "keep me" });
+    const custom = try std.fs.path.join(a, &.{ root, "Custom" });
+    defer a.free(custom);
+    const note = try std.fs.path.join(a, &.{ root, "Note.txt" });
+    defer a.free(note);
+    const legacy = try std.fmt.allocPrint(a, "{s}\n", .{custom});
+    defer a.free(legacy);
+    try tmp.dir.writeFile(io, .{ .sub_path = "files-places", .data = legacy });
+
     var app = try testApp();
     defer app.deinit();
     app.h = 1000;
-    const step = app.placeStep();
-    const places_bottom = app.placeY(App.pin_base - 1);
-    app.pinDropped(0, &.{ "/usr", "/dev/null", "/usr/", "/nonexistent-rediwm-pin", "relative" });
+    app.environ = .empty;
+    app.home_dir = root;
+    app.unpinned_places = 0x7e;
+    app.pins_path = try std.fs.path.join(a, &.{ root, "files-places" });
+    app.refreshPins();
+    try std.testing.expect(app.bookmarks_locked);
     try std.testing.expectEqual(@as(usize, 2), app.pins.items.items.len);
-    try std.testing.expectEqualStrings("usr", app.pins.items.items[0].name());
-    try std.testing.expectEqual(pins_mod.Kind.file, app.pins.items.items[1].kind);
+    try std.testing.expectEqualStrings("Work", app.pins.items.items[0].name());
+    try std.testing.expectEqualStrings(custom, app.pins.items.items[1].path);
+    try std.testing.expect(app.placeVisible(0) and app.placeVisible(App.trash_place));
+    try std.testing.expect(!app.placeVisible(App.places_start));
 
-    // Pins take the rows after Projects; the devices follow.
-    try std.testing.expectEqual(App.pin_base + 2, app.deviceBase());
-    try std.testing.expectEqual(app.placeY(App.pin_base - 1) + step, app.placeY(App.pin_base));
-    try std.testing.expectEqual(places_bottom + 2 * step, app.placeY(App.pin_base + 1));
-    const volumes = [_]volumes_mod.Volume{.{ .id = "/b/sdb1", .label = "STICK", .mount = null, .size = 1 << 30, .kind = .stick }};
-    app.device_list.items = &volumes;
-    try std.testing.expectEqual(App.pin_base + 2, app.deviceBase());
-    try std.testing.expectEqual(app.placeY(App.pin_base + 1) + 44 + step, app.placeY(app.deviceBase()));
-    const places_card = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)];
-    const places_body_top = places_card.y + places_card.header_height;
-    const places_source_top = app.contentTop() - app.sidebar_scroll;
-    const places_screen_offset: f64 = @floatFromInt(places_body_top - places_source_top);
-    const pin_screen_y = @as(f64, @floatFromInt(places_body_top)) +
-        @as(f64, @floatFromInt(app.placeY(App.pin_base + 1) + 10 - places_source_top));
-    try std.testing.expectEqual(@as(?usize, App.pin_base + 1), app.placeAt(70, pin_screen_y));
-    app.handleMotion(70, pin_screen_y);
-    try std.testing.expectEqual(@as(usize, 801), app.hoverKey());
-    app.device_list.items = &.{};
+    const offset: f64 = @floatFromInt(app.sidebarLayout().cards[0].header_height);
+    const first = app.pinBoundary(0) + offset + 12;
+    const last_gap = app.pinBoundary(2) + offset + 4;
+    try std.testing.expect(!app.dropMotion(70, first));
+    try std.testing.expectEqualStrings(app.pins.items.items[0].path, app.dropDirectoryAt(70, first).?);
+    try std.testing.expect(!app.beginBookmarkPress(App.pin_base, 70, first));
 
-    // A drag snaps to the nearest gap from anywhere on PLACES, and only there.
-    const desktop: f64 = @as(f64, @floatFromInt(app.placeY(App.places_start) + 10)) + places_screen_offset;
-    const first_gap = app.pinBoundary(0) + places_screen_offset;
-    try std.testing.expectEqual(@as(?usize, 0), app.pinSlotAt(70, desktop));
-    try std.testing.expectEqual(@as(?usize, 0), app.pinSlotAt(70, first_gap + 4));
-    try std.testing.expectEqual(@as(?usize, 1), app.pinSlotAt(70, app.pinBoundary(1) - 4 + places_screen_offset));
-    try std.testing.expectEqual(@as(?usize, 2), app.pinSlotAt(70, app.pinBoundary(2) + 10 + places_screen_offset));
-    try std.testing.expectEqual(@as(?usize, null), app.pinSlotAt(70, @as(f64, @floatFromInt(app.placeY(0) + 10)) + places_screen_offset));
-    try std.testing.expectEqual(@as(?usize, null), app.pinSlotAt(70, app.pinBoundary(2) + 40 + places_screen_offset));
-    try std.testing.expectEqual(@as(?usize, null), app.pinSlotAt(400, desktop));
-    try std.testing.expect(app.dropMotion(70, first_gap + 4));
-    try std.testing.expectEqual(@as(?usize, 0), app.pin_drop);
-    try std.testing.expect(app.dirty);
-    try std.testing.expectEqual(@as(?usize, 0), app.takePinDrop());
-    try std.testing.expectEqual(@as(?usize, null), app.pin_drop);
-    try std.testing.expect(!app.dropMotion(400, desktop));
+    const lock = app.bookmarkLockRect().?;
+    app.handleMotion(lock.x + 10, lock.y + 10);
+    app.handleButton(0x110, true);
+    app.handleButton(0x110, false);
+    try std.testing.expect(!app.bookmarks_locked and app.sidebar_expanded[0]);
+    try std.testing.expect(app.dropDirectoryAt(70, first) == null);
+    app.handleMotion(70, first);
+    app.handleButton(0x110, true);
+    app.handleMotion(70, last_gap);
+    try std.testing.expectEqual(@as(?usize, 2), app.pin_drop);
+    app.handleButton(0x110, false);
+    try std.testing.expectEqualStrings(custom, app.pins.items.items[0].path);
 
-    // The Trash row is a drop target of its own, above the pins' gaps.
-    const trash_row: f64 = @as(f64, @floatFromInt(app.placeY(App.trash_place) + 10)) +
-        places_screen_offset;
-    try std.testing.expect(app.trashDropAt(70, trash_row));
-    try std.testing.expect(!app.trashDropAt(
-        70,
-        @as(f64, @floatFromInt(app.placeY(0) + 10)) + places_screen_offset,
-    ));
-    try std.testing.expect(!app.trashDropAt(70, desktop));
-    try std.testing.expectEqual(@as(?usize, null), app.pinSlotAt(70, trash_row));
-    app.dirty = false;
-    app.setTrashDrop(true);
-    try std.testing.expect(app.dirty);
-    try std.testing.expect(app.takeTrashDrop());
-    try std.testing.expect(!app.trash_drop);
-    app.setTrashDrop(true);
-    app.dropLeave();
-    try std.testing.expect(!app.trash_drop);
-
-    // Dropping on a gap inserts there; what is listed already, built in or
-    // gone is refused.
-    app.pinDropped(1, &.{"/etc"});
-    try std.testing.expectEqualStrings("etc", app.pins.items.items[1].name());
-    try std.testing.expectEqual(@as(usize, 3), app.pins.items.items.len);
-    // The test app's home is /tmp.
-    app.pinDropped(0, &.{"/tmp"});
-    try std.testing.expectEqual(@as(usize, 3), app.pins.items.items.len);
-    try std.testing.expectEqualStrings("Already in Places", app.status_notice.?);
-
-    // Only a pin offers removal, which closes the gap again.
-    app.menu_place = App.pin_base + 1;
-    app.openMenu(.sidebar, 70, 140);
-    try std.testing.expectEqualStrings("Open in New Window", app.menuLabels()[1]);
-    try std.testing.expectEqualStrings("Remove from Places", app.menuLabels()[2]);
-    app.runMenu(2);
-    try std.testing.expectEqual(@as(usize, 2), app.pins.items.items.len);
-    try std.testing.expectEqualStrings("null", app.pins.items.items[1].name());
-    app.menu = .sidebar;
-    try std.testing.expectEqualStrings("Remove from Places", app.menuLabels()[1]); // File pins keep their file actions.
-    app.pins.items.items[1].kind = .missing;
-    try std.testing.expectEqualStrings("Remove from Places", app.menuLabels()[1]);
-    app.chooser = .{ .mode = .open };
+    app.pinDropped(2, &.{note});
+    try std.testing.expectEqual(pins_mod.Kind.file, app.pins.items.items[2].kind);
     app.menu_place = App.pin_base;
-    try std.testing.expectEqualStrings("Remove from Places", app.menuLabels()[1]);
+    app.openMenu(.sidebar, 70, first);
+    const Action = app_model.PlaceAction;
+    const rename = std.mem.indexOfScalar(Action, app.placeActions(), .rename_bookmark).?;
+    app.runMenu(rename);
+    app.dialog.?.edit.text.clearRetainingCapacity();
+    try app.dialog.?.edit.text.appendSlice(a, "My workspace");
+    app.confirmDialog();
+    try std.testing.expectEqualStrings("My workspace", app.pins.items.items[0].name());
+
+    var reopened = try testApp();
+    defer reopened.deinit();
+    reopened.environ = .empty;
+    reopened.home_dir = root;
+    reopened.pins_path = try a.dupe(u8, app.pins_path.?);
+    reopened.refreshPins();
+    try std.testing.expect(reopened.bookmarks_locked);
+    try std.testing.expectEqualStrings("My workspace", reopened.pins.items.items[0].name());
+    try std.testing.expectEqualStrings(custom, reopened.pins.items.items[0].path);
+    try std.testing.expectEqualStrings(note, reopened.pins.items.items[2].path);
+
+    reopened.menu_place = App.pin_base;
+    reopened.openMenu(.sidebar, 70, first);
+    try std.testing.expect(std.mem.indexOfScalar(Action, reopened.placeActions(), .remove_pin) == null);
+    const paste = std.mem.indexOfScalar(Action, reopened.placeActions(), .paste_folder).?;
+    try std.testing.expect(reopened.menuDisabled(paste));
+    reopened.clipboard_offer_files = true;
+    reopened.runMenu(paste);
+    try std.testing.expectEqualStrings(custom, reopened.paste_folder_requested.?);
+    try std.testing.expect(reopened.paste_bookmark_requested);
+    reopened.pins.items.items[0].kind = .missing;
+    try std.testing.expect(reopened.bookmarkDirectory(App.pin_base) == null);
+    reopened.openMenu(.sidebar, 70, first);
+    try std.testing.expect(std.mem.indexOfScalar(Action, reopened.placeActions(), .paste_folder) == null);
+
+    app.menu_place = App.pin_base + 2;
+    app.openMenu(.sidebar, 70, first);
+    app.runMenu(std.mem.indexOfScalar(Action, app.placeActions(), .remove_pin).?);
+    try std.testing.expectEqual(@as(usize, 2), app.pins.items.items.len);
+    try tmp.dir.access(io, "Note.txt", .{});
+
+    const store = @import("pins_store.zig");
+    const work = try std.fs.path.join(a, &.{ root, "Work" });
+    defer a.free(work);
+    const params: store.Params = .{ .file = app.pins_path.?, .home = root, .config_home = null, .hidden = 0x7e };
+    var stale = try store.run(a, io, params);
+    defer stale.list.deinit(a);
+
+    // Both windows act on the same original snapshot. Deliver the old reply
+    // after both edits and check that the new state wins.
+    app.removePin(app.pins.find(work).?);
+    reopened.toggleBookmarksLocked();
+    try std.testing.expect(reopened.changeBookmarks(.{ .rename = .{ .path = custom, .label = "New workspace" } }));
+    app.applyBookmarks(stale, false);
+    try std.testing.expect(app.pins.find(work) == null);
+    try std.testing.expectEqualStrings("New workspace", app.pins.items.items[0].name());
+
     app.menu_place = 0;
-    try std.testing.expectEqualStrings("Properties", app.menuLabels()[1]);
-    try std.testing.expectEqual(places_bottom + 2 * step, app.placeY(App.pin_base + 1));
+    app.openMenu(.sidebar, 70, first);
+    app.runMenu(std.mem.indexOfScalar(Action, app.placeActions(), .restore_default_bookmarks).?);
+    reopened.syncBookmarkGeneration();
+    for ([_]*App{ &app, &reopened }) |window| {
+        try std.testing.expectEqual(@as(usize, 8), window.pins.items.items.len);
+        try std.testing.expectEqualStrings(custom, window.pins.items.items[0].path);
+        try std.testing.expectEqualStrings("New workspace", window.pins.items.items[0].name());
+        try std.testing.expectEqualStrings(work, window.pins.items.items[1].path);
+        try std.testing.expectEqual(@as(?u8, 3), window.pins.items.items[1].default_id);
+    }
+    try tmp.dir.access(io, "Work", .{});
 }
 
 test "Sidebar separates Disks from Places; only mounted volumes eject" {
@@ -503,21 +560,21 @@ test "Sidebar separates Disks from Places; only mounted volumes eject" {
     const mounted = app.deviceBase();
     const unmounted = mounted + 1;
     const step = app.placeStep();
-    try std.testing.expectEqual(last_place_y + 44 + step, app.placeY(mounted));
+    try std.testing.expectEqual(last_place_y + 20 + step, app.placeY(mounted));
     try std.testing.expectEqual(app.placeY(mounted) + step, app.placeY(unmounted));
     // Places is expanded by default; collapsed Disks keeps its compact
     // height when volumes are added.
     try std.testing.expectEqual(extent, app.sidebarExtent());
 
-    const collapsed_disks = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.disks)];
+    const collapsed_disks = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
     const collapsed_body_y: f64 = @floatFromInt(collapsed_disks.y + collapsed_disks.header_height + 1);
     try std.testing.expectEqual(@as(?usize, null), app.placeAt(70, collapsed_body_y));
     try std.testing.expectEqual(@as(?usize, null), app.pinSlotAt(70, collapsed_body_y));
 
-    app.sidebar_expanded[@intFromEnum(app_model.SidebarSection.disks)] = true;
-    const disks = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.disks)];
+    app.sidebar_expanded[@backingInt(app_model.SidebarSection.disks)] = true;
+    const disks = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
     const screen_body_top = disks.y + disks.header_height;
-    const source_body_top = app.pinRowY(app.pins.items.items.len) + 24;
+    const source_body_top = app.pinRowY(app.pins.items.items.len) + 12;
     const disks_screen_offset: f64 = @floatFromInt(screen_body_top - source_body_top);
     const row_y: f64 = @as(f64, @floatFromInt(app.placeY(mounted) + 10)) + disks_screen_offset;
     try std.testing.expectEqual(@as(?usize, mounted), app.placeAt(70, row_y));
@@ -619,4 +676,109 @@ test "File context actions distinguish files, folders and symlinks" {
     app.openRenameDialog();
     try std.testing.expect(app.dialog == null);
     try std.testing.expect(!app.executePaste(.copy, &.{"/tmp/a"}));
+}
+
+test "Recent offers targeted removal only for a single selected entry" {
+    var app = try testApp();
+    defer app.deinit();
+    try testItems(&app, 2);
+    try app.history.navigate(recent.location);
+    app.items.items[0].path = "/tmp/recent-a.txt";
+    app.items.items[1].path = "/tmp/recent-b.txt";
+    app.items.items[0].selected = true;
+    app.menu = .file;
+
+    try std.testing.expect(std.mem.indexOfScalar(
+        FileAction,
+        app.fileActions(),
+        .remove_from_history,
+    ) != null);
+    try std.testing.expectEqualStrings(
+        "Remove from History",
+        app.menuLabels()[app.menuLabels().len - 2],
+    );
+
+    app.items.items[1].selected = true;
+    try std.testing.expect(std.mem.indexOfScalar(
+        FileAction,
+        app.fileActions(),
+        .remove_from_history,
+    ) == null);
+
+    app.items.items[1].selected = false;
+    try app.history.navigate("/tmp");
+    try std.testing.expect(std.mem.indexOfScalar(
+        FileAction,
+        app.fileActions(),
+        .remove_from_history,
+    ) == null);
+}
+
+test "Recent sidebar clear action is available outside Recent" {
+    var app = try testApp();
+    defer app.deinit();
+    app.menu_place = 2;
+    app.menu = .sidebar;
+
+    app.recent_entries_available = false;
+    try std.testing.expectEqualSlices(
+        app_model.PlaceAction,
+        &.{ .open, .open_window },
+        app.placeActions(),
+    );
+    try std.testing.expect(!app.menuSeparatorBefore(1));
+    try std.testing.expectEqual(@as(usize, 0), app.menuSeparatorSpace());
+
+    app.recent_entries_available = true;
+    try std.testing.expectEqualSlices(
+        app_model.PlaceAction,
+        &.{ .open, .open_window, .clear_history },
+        app.placeActions(),
+    );
+    try std.testing.expect(app.menuSeparatorBefore(2));
+}
+
+test "sidebar rows sit where files_controls.py clicks them" {
+    // tests/files_controls.py drives Files by pixel at the default 960 px
+    // width and scale 1. When this fails, the layout moved: update the
+    // numbers there (place_y, GIT_HEADER, git_row_y, GRID_X, LIST_X) too.
+    var app = try app_tests.testApp();
+    defer app.deinit();
+    app.w = 960;
+    app.h = 540;
+    const place_y = struct {
+        fn at(row: usize) f64 {
+            return @floatFromInt(121 + 32 * row + @as(usize, if (row >= 3) 8 else 0) + 16);
+        }
+    }.at;
+    for ([_]usize{ 0, 1, 2, 4 }) |row| try std.testing.expectEqual(@as(?usize, row), app.placeAt(70, place_y(row)));
+
+    // Documents removed, as the script does before its Git section.
+    app.unpinned_places = 0b10;
+    try std.testing.expectEqual(@as(?usize, 5), app.placeAt(70, place_y(4)));
+    const sets = [_][]const []const u8{ &.{ "main", "upstream" }, &.{ "feature", "linked", "main", "upstream" }, &.{ "feature", "linked", "main", "topic", "upstream" } };
+    for (sets) |branches| {
+        var snap: @import("worker.zig").Snapshot = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .items = &.{} };
+        app.snapshot = &snap;
+        defer app.snapshot = null;
+        var git_result: @import("worker.zig").GitResult = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .state = .repository, .repository = .{ .root = "/repo", .directory = "/repo", .branch = branches[0], .branches = branches } };
+        app.git_result = &git_result;
+        defer app.git_result = null;
+        app.sidebar_expanded[@backingInt(app_model.SidebarSection.git)] = false;
+        app.sidebar_scroll = 0;
+        try std.testing.expectEqual(@as(?app_model.SidebarSection, .git), app.sidebarHeaderAt(70, 450));
+        app.sidebar_expanded[@backingInt(app_model.SidebarSection.git)] = true;
+        app.sidebar_scroll = 1 << 20;
+        app.clampSidebarScroll();
+        const rows = app.gitRowCount();
+        for (0..rows) |row| {
+            const y: f64 = @floatFromInt(512 - 32 * (rows - 1 - row));
+            try std.testing.expectEqual(@as(?usize, row), app.gitRowAt(75, y));
+        }
+    }
+
+    const header = @import("header.zig");
+    try std.testing.expect(header.rect(960, .grid).contains(if (header.split_details) 686 else 704, 62));
+    try std.testing.expect(header.rect(960, .list).contains(if (header.split_details) 714 else 734, 62));
+    try std.testing.expect(!header.chevronHit(960, if (header.split_details) 714 else 734, 62));
 }

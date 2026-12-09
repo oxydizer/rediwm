@@ -25,7 +25,7 @@ const wlr = @import("wlroots");
 const sn = @import("../node.zig");
 const pixman = @import("pixman");
 
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const host_mod = @import("host.zig");
 const Worker = @import("watcher.zig").Worker;
@@ -37,6 +37,7 @@ const SceneData = @import("../scene_data.zig").SceneData;
 const clipboard = @import("../clipboard.zig");
 const DropTarget = @import("../desktop_drop.zig").Target;
 const dnd = @import("dnd.zig");
+const embedded_drag = @import("embedded_drag.zig");
 const app_scope = @import("../session/app_scope.zig");
 const embedded_tiles = @import("embedded_tiles.zig");
 
@@ -52,6 +53,7 @@ pub const Desktop = struct {
     worker: *Worker,
     app: app_mod.App,
     tree: *sn.Tree,
+    wallpaper_tree: *sn.Tree,
     overlay: *sn.Buffer,
     overlay_rect: ?grid.Rect = null,
     output: ?*Output = null,
@@ -68,10 +70,13 @@ pub const Desktop = struct {
     /// The timer is armed for `canvas_release_at` alone, not for the App.
     timer_for_canvas: bool = false,
     tiles: std.ArrayList(Tile) = .empty,
-    /// Every other available output shows only the desktop's own wallpaper.
-    secondaries: std.ArrayList(Secondary) = .empty,
+    /// One background per output, beneath zone wallpapers and desktop icons.
+    wallpaper_views: std.ArrayList(WallpaperView) = .empty,
     wake: ?*wl.EventSource = null,
     timer: ?*wl.EventSource = null,
+    properties_executor: ?*@import("properties_executor.zig").Executor = null,
+    properties_sizes: ?*@import("../files/dirsize.zig").Pool = null,
+    properties_wake: ?*wl.EventSource = null,
     /// Something happened since the last tick: a worker result, a deadline,
     /// input, or a layout change. Otherwise only animation needs frames.
     pending: bool = true,
@@ -88,13 +93,22 @@ pub const Desktop = struct {
     transfer: enum { none, drop, paste } = .none,
     /// Hit-test role shared by every tile.
     scene_data: SceneData = undefined,
+    /// The seat-client stand-in for drags that leave the desktop
+    /// (`embedded_drag.zig`): zeroed, naming only the seat.
+    stand_in: embedded_drag.StandIn align(@alignOf(wlr.Seat.Client)) = @splat(0),
+    own_drag_destroy: wl.Listener(*wlr.Drag) = .init(embedded_drag.ownDragDestroyed),
+    /// The picture following a drag this desktop handed over.
+    own_icon: ?*sn.Tree = null,
+
+    pub const handOver = embedded_drag.handOver;
+    pub const dropOwn = embedded_drag.dropOwn;
 
     const DropAt = struct {
         destination: dnd.Destination,
         path: ?[]const u8 = null,
     };
 
-    const Secondary = struct {
+    const WallpaperView = struct {
         output: *Output,
         node: *sn.Buffer,
         box: wlr.Box,
@@ -133,14 +147,18 @@ pub const Desktop = struct {
         errdefer worker.deinit();
         const tree = try server.world_desktop_tree.createSceneTree();
         errdefer tree.node.destroy();
+        const wallpaper_tree = try server.world_desktop_tree.createSceneTree();
+        errdefer wallpaper_tree.node.destroy();
+        wallpaper_tree.node.lowerToBottom();
         const overlay = try server.overlay_tree.createSceneBuffer(null);
         errdefer overlay.node.destroy();
+        if (!@import("../projection.zig").setTreePane(&overlay.node, .desktop)) return error.OutOfMemory;
         overlay.node.setEnabled(false);
         overlay.point_accepts_input = overlayAcceptsInput;
         overlay.setFilterMode(.bilinear);
         const self = try a.create(Desktop);
         errdefer a.destroy(self);
-        self.* = .{ .server = server, .worker = worker, .app = .{ .worker = worker, .separate_overlays = true }, .tree = tree, .overlay = overlay };
+        self.* = .{ .server = server, .worker = worker, .app = .{ .worker = worker, .separate_overlays = true, .separate_wallpaper = true }, .tree = tree, .wallpaper_tree = wallpaper_tree, .overlay = overlay };
         self.app.host = .{ .ctx = self, .vtable = &vtable };
         self.scene_data = .{ .role = .{ .desktop = self } };
         self.scene_data.attach(&overlay.node);
@@ -150,11 +168,30 @@ pub const Desktop = struct {
         self.wake = try loop.addFd(*Desktop, worker.wake_main, .{ .readable = true }, workerWake, self);
         errdefer self.wake.?.remove();
         self.timer = try loop.addTimer(*Desktop, deadline, self);
+        errdefer self.timer.?.remove();
+        // Explicit headless-test hook until the Properties menu submits requests.
+        // Use the real event-loop registration and retirement paths. "paused"
+        // leaves a queued metadata read for Desktop.destroy to cancel.
+        if (server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE")) |mode| {
+            if (std.mem.eql(u8, mode, "active") or std.mem.eql(u8, mode, "paused")) {
+                const executor = try self.ensurePropertiesExecutor();
+                errdefer self.retireProperties();
+                if (std.mem.eql(u8, mode, "paused")) {
+                    _ = c.pthread_mutex_lock(&executor.mutex);
+                    executor.paused = true;
+                    _ = c.pthread_mutex_unlock(&executor.mutex);
+                }
+                const fixture = server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") orelse "/";
+                try self.app.properties_dialog.open(executor, &.{fixture}, null);
+            }
+        }
         self.syncLayout();
         return self;
     }
 
     pub fn destroy(self: *Desktop) void {
+        self.retireProperties();
+        embedded_drag.cancelOwn(self);
         if (self.wake) |source| source.remove();
         if (self.timer) |source| source.remove();
         self.focus_change.link.remove();
@@ -162,10 +199,11 @@ pub const Desktop = struct {
         // Tile buffers still locked by the scene return to the pool when
         // wlroots releases them; none of them points back at this desktop.
         self.tree.node.destroy();
+        self.wallpaper_tree.node.destroy();
         self.overlay.node.destroy();
         self.freeCanvas();
         self.tiles.deinit(a);
-        self.secondaries.deinit(a);
+        self.wallpaper_views.deinit(a);
         self.app.deinit();
         self.worker.stopAndJoin();
         self.takeChildren();
@@ -176,9 +214,9 @@ pub const Desktop = struct {
     /// Follows the primary output's box and scale. A change rebuilds the
     /// canvas and tiles and repaints everything.
     pub fn syncLayout(self: *Desktop) void {
+        @import("ui").value_format.time_format = self.server.config.region.timeFormat();
         self.syncPrimary();
-        // Secondary views sit relative to the primary box.
-        self.syncSecondaries();
+        self.syncWallpaperViews();
     }
 
     fn syncPrimary(self: *Desktop) void {
@@ -206,6 +244,7 @@ pub const Desktop = struct {
         }
         self.box = box;
         self.scale = scale;
+        self.app.picker_scale = scale;
         self.rebuild() catch |err| {
             log.err("desktop canvas {d}x{d}@{d}: {}", .{ box.width, box.height, scale, err });
             self.freeCanvas();
@@ -223,55 +262,53 @@ pub const Desktop = struct {
     pub fn outputRemoved(self: *Desktop, output: *Output) void {
         if (self.output == output) self.output = null;
         var i: usize = 0;
-        while (i < self.secondaries.items.len) {
-            if (self.secondaries.items[i].output == output) {
-                self.secondaries.items[i].node.node.destroy();
-                _ = self.secondaries.swapRemove(i);
+        while (i < self.wallpaper_views.items.len) {
+            if (self.wallpaper_views.items[i].output == output) {
+                self.wallpaper_views.items[i].node.node.destroy();
+                _ = self.wallpaper_views.swapRemove(i);
             } else i += 1;
         }
     }
 
-    fn syncSecondaries(self: *Desktop) void {
+    fn syncWallpaperViews(self: *Desktop) void {
         var i: usize = 0;
-        while (i < self.secondaries.items.len) {
-            const view = &self.secondaries.items[i];
-            if (view.output == self.output or !view.output.isAvailable()) {
+        while (i < self.wallpaper_views.items.len) {
+            const view = &self.wallpaper_views.items[i];
+            if (!view.output.isAvailable()) {
                 view.node.node.destroy();
-                _ = self.secondaries.swapRemove(i);
+                _ = self.wallpaper_views.swapRemove(i);
             } else i += 1;
         }
-        var it = self.server.outputs.iterator(.forward);
-        while (it.next()) |output| {
-            if (output == self.output or !output.isAvailable()) continue;
+        var iterator = self.server.outputs.iterator(.forward);
+        while (iterator.next()) |output| {
+            if (!output.isAvailable()) continue;
             var box: wlr.Box = undefined;
             self.server.output_layout.getBox(output.wlr_output, &box);
             if (box.width <= 0 or box.height <= 0) continue;
-            const view = for (self.secondaries.items) |*view| {
+            const view = for (self.wallpaper_views.items) |*view| {
                 if (view.output == output) break view;
             } else blk: {
-                const node = self.tree.createSceneBuffer(null) catch continue;
-                self.secondaries.append(a, .{ .output = output, .node = node, .box = box, .scale = 0 }) catch {
+                const node = self.wallpaper_tree.createSceneBuffer(null) catch continue;
+                self.wallpaper_views.append(a, .{ .output = output, .node = node, .box = box, .scale = 0 }) catch {
                     node.node.destroy();
                     continue;
                 };
-                break :blk &self.secondaries.items[self.secondaries.items.len - 1];
+                break :blk &self.wallpaper_views.items[self.wallpaper_views.items.len - 1];
             };
             const scale = output.wlr_output.scale;
             if (view.box.width != box.width or view.box.height != box.height or view.scale != scale) view.revision = null;
             view.box = box;
             view.scale = scale;
-            // Tiles sit relative to the primary box; views are placed in
-            // world coordinates relative to the same tree.
-            view.node.node.setPosition(box.x - self.box.x, box.y - self.box.y);
+            view.node.node.setPosition(box.x, box.y);
             view.node.setDestSize(box.width, box.height);
         }
-        self.paintSecondaries();
+        self.paintWallpapers();
     }
 
-    /// Redraws a secondary view when its wallpaper or geometry changed.
-    fn paintSecondaries(self: *Desktop) void {
+    /// Redraws a wallpaper view when its wallpaper or geometry changed.
+    fn paintWallpapers(self: *Desktop) void {
         const projection = self.server.world.projection;
-        for (self.secondaries.items) |*view| {
+        for (self.wallpaper_views.items) |*view| {
             if (view.revision == self.app.wallpaper_revision) continue;
             view.revision = self.app.wallpaper_revision;
             const image = self.app.wallpaper orelse {
@@ -335,8 +372,11 @@ pub const Desktop = struct {
             self.transfer = .none;
         }
         self.app.sync();
-        self.paintSecondaries();
+        self.paintWallpapers();
         self.animating = self.app.tick();
+        if (self.app.properties_dialog.state) |*state| {
+            if (state.pollSizes()) self.app.invalidate();
+        }
         if (self.app.dirty) self.paint();
         self.armDeadline();
         return self.animating;
@@ -346,6 +386,12 @@ pub const Desktop = struct {
         const timer = self.timer orelse return;
         const now = app_mod.nowMs();
         var next = self.app.nextDeadline(now);
+        if (self.app.properties_dialog.state) |*state| {
+            if (state.sizesRunning() or (state.sizes != null and !state.sizes_shown)) {
+                const at = now + 100;
+                if (next == null or at < next.?) next = at;
+            }
+        }
         self.timer_for_canvas = false;
         if (self.canvas_release_at) |at| if (next == null or at < next.?) {
             next = at;
@@ -412,10 +458,15 @@ pub const Desktop = struct {
 
     /// Desktop-local logical coordinates for a layout point.
     pub fn localPoint(self: *const Desktop, lx: f64, ly: f64) struct { x: f64, y: f64 } {
-        const world = if (self.server.config.compositor.desktop_icons_fixed)
-            @import("../camera.zig").Vec{ .x = lx, .y = ly }
+        const panorama = @import("../world/panorama.zig");
+        const point = if (panorama.overMat(self.server, lx, ly))
+            panorama.sourcePoint(self.server, .center, lx, ly)
         else
-            self.server.world.toWorld(lx, ly);
+            @import("../camera.zig").Vec{ .x = lx, .y = ly };
+        const world = if (self.server.config.compositor.desktop_icons_fixed)
+            point
+        else
+            self.server.world.toWorld(point.x, point.y);
         return .{ .x = world.x - @as(f64, @floatFromInt(self.box.x)), .y = world.y - @as(f64, @floatFromInt(self.box.y)) };
     }
 
@@ -450,7 +501,15 @@ pub const Desktop = struct {
     }
 
     pub fn scroll(self: *Desktop, delta: f64) void {
-        if (self.app.edit != .add_app) return;
+        if (self.app.edit == .properties) {
+            if (self.app.properties_dialog.state) |*card| {
+                card.wheel(delta, self.app.geometry.w, self.app.geometry.h - self.app.geometry.bottom);
+                self.app.invalidate();
+                self.schedule();
+            }
+            return;
+        }
+        if (self.app.edit != .add_app and self.app.edit != .open_with) return;
         if (self.app.applications) |*picker| {
             picker.wheel(delta, self.app.geometry.w, self.app.geometry.h - self.app.geometry.bottom);
             self.app.invalidate();
@@ -529,25 +588,32 @@ pub const Desktop = struct {
     /// only Trash forbids negotiation fallback to another action.
     pub fn dragHover(self: *Desktop) void {
         const target = self.dropAt();
-        const preferred: @import("../desktop_drop.zig").Action = if (target.destination == .link) .copy else .move;
-        self.drop_target.hover(self.server.input.seat, preferred, target.destination != .trash);
+        const seat = self.server.input.seat;
+        const ctrl = if (seat.getKeyboard()) |keyboard| keyboard.getModifiers().ctrl else false;
+        const preferred = self.drop_target.preferredAction(seat, target.destination == .trash, ctrl);
+        if (target.destination == .trash and !self.drop_target.nativeSource(seat)) return self.drop_target.refuse(seat);
+        self.drop_target.hover(self.server.input.seat, preferred, preferred == .move and target.destination != .trash);
     }
 
     /// Receives a client drag released over the desktop. False leaves the
     /// drag to wlroots, which cancels it.
     pub fn drop(self: *Desktop, button: u32) bool {
+        // A drag this desktop handed over ends as its own drop.
+        if (self.dropOwn(button)) return true;
         if (self.transfer != .none) return false;
         const target = self.dropAt();
         const is_trash = target.destination == .trash;
         const is_folder = target.destination == .folder;
-        const preferred: @import("../desktop_drop.zig").Action = if (target.destination == .link) .copy else .move;
-        const taken = self.drop_target.take(self.server.input.seat, button, preferred, !is_trash) orelse return false;
+        const seat = self.server.input.seat;
+        const ctrl = if (seat.getKeyboard()) |keyboard| keyboard.getModifiers().ctrl else false;
+        const preferred = self.drop_target.preferredAction(seat, target.destination == .trash, ctrl);
+        if (is_trash and !self.drop_target.nativeSource(seat)) return false;
+        const taken = self.drop_target.take(self.server.input.seat, button, preferred, preferred == .move and !is_trash) orelse return false;
         self.worker.drop_done.store(false, .release);
         self.worker.enqueue(.{
             .kind = .drop,
             .path = if (is_folder) target.path.? else self.worker.dir,
-            .folder = is_folder and taken.action == .move,
-            .value = if (is_trash) "trash" else if (is_folder) "paste" else "",
+            .drop_operation = if (is_trash) .trash else if (taken.action == .move) .move else .copy,
             .fd = taken.fd,
         });
         self.transfer = .drop;
@@ -566,7 +632,7 @@ pub const Desktop = struct {
         // wlr_data_source_send closes the write end itself.
         source.send(mime, fds[1]);
         self.worker.drop_done.store(false, .release);
-        self.worker.enqueue(.{ .kind = .drop, .path = dir, .value = "paste", .fd = fds[0] });
+        self.worker.enqueue(.{ .kind = .drop, .path = dir, .value = "paste", .fd = fds[0], .file_cell = self.app.geometry.snap(self.app.x, self.app.y) });
         self.transfer = .paste;
         return .transfer;
     }
@@ -590,6 +656,96 @@ pub const Desktop = struct {
                 platform.child.killAndReap(launch.pid);
             };
         }
+    }
+
+    /// Lazy initialization: no Properties threads until the first request.
+    pub fn ensurePropertiesExecutor(self: *Desktop) !*@import("properties_executor.zig").Executor {
+        if (self.properties_executor) |executor| return executor;
+        const reaper = self.server.desktop_properties_reaper orelse blk: {
+            const owner = try a.create(@import("../files/reaper.zig").Reaper);
+            errdefer a.destroy(owner);
+            try owner.start();
+            self.server.desktop_properties_reaper = owner;
+            if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
+                log.info("properties lifecycle: reaper created", .{});
+            }
+            break :blk owner;
+        };
+        const executor = try @import("properties_executor.zig").Executor.start(self.server.io, reaper);
+        errdefer executor.retire();
+        self.properties_wake = try self.server.wl_server.getEventLoop().addFd(*Desktop, executor.wake, .{ .readable = true }, propertiesWake, self);
+        self.properties_executor = executor;
+        if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
+            log.info("properties lifecycle: event source registered", .{});
+        }
+        return executor;
+    }
+
+    fn retireProperties(self: *Desktop) void {
+        const had_executor = self.properties_executor != null;
+        if (self.properties_wake) |source| source.remove();
+        self.properties_wake = null;
+        self.app.properties_dialog.close();
+        if (self.properties_sizes) |pool| {
+            pool.requestStop();
+            self.server.desktop_properties_reaper.?.handReserved(@import("../files/reaper.zig").Item.of(pool, @import("../files/dirsize.zig").Pool.deinit));
+            self.properties_sizes = null;
+        }
+        if (self.properties_executor) |executor| executor.retire();
+        self.properties_executor = null;
+        if (had_executor and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
+            log.info("properties lifecycle: event source removed and executor retired", .{});
+        }
+    }
+
+    fn startPropertiesSizes(self: *Desktop) void {
+        const state = if (self.app.properties_dialog.state) |*state| state else return;
+        if (state.selection.len == 0 and !state.isDirectory()) return;
+        const pool = self.properties_sizes orelse blk: {
+            const reaper = self.server.desktop_properties_reaper orelse return;
+            reaper.reserve() catch return;
+            const pool = @import("../files/dirsize.zig").Pool.init(a) catch {
+                reaper.releaseReservation();
+                return;
+            };
+            if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") != null) {
+                pool.holdWorkerForLifecycleTest();
+            }
+            self.properties_sizes = pool;
+            break :blk pool;
+        };
+        state.startSizes(pool);
+    }
+
+    fn propertiesWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
+        Worker.drain(fd);
+        const executor = self.properties_executor orelse return 0;
+        while (executor.take()) |completion| {
+            defer completion.deinit();
+            const outcome = self.app.properties_dialog.accept(completion);
+            if (outcome == .ready and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
+                log.info("properties lifecycle: metadata ready", .{});
+            }
+            switch (outcome) {
+                .stale => {},
+                .permission_updated => self.app.invalidate(),
+                .ready => {
+                    const test_scan = self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") != null and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null;
+                    if (self.app.edit == .properties or test_scan) self.startPropertiesSizes();
+                    if (test_scan and self.app.properties_dialog.state.?.sizes != null) {
+                        log.info("properties lifecycle: scanner started", .{});
+                    }
+                    self.app.invalidate();
+                },
+                .failed => {
+                    self.app.properties_dialog.close();
+                    if (self.app.edit == .properties) self.app.edit = .none;
+                    self.app.notify("{s}", .{@import("i18n").tr("Could not read file properties")});
+                },
+            }
+        }
+        self.schedule();
+        return 0;
     }
 
     fn workerWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
@@ -622,6 +778,11 @@ pub const Desktop = struct {
     }
 
     const vtable: host_mod.Host.VTable = .{
+        .propertiesExecutor = struct {
+            fn f(ctx: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor {
+                return from(ctx).ensurePropertiesExecutor();
+            }
+        }.f,
         .keyboard = struct {
             fn f(ctx: ?*anyopaque, wanted: bool) void {
                 from(ctx).setKeyboardFocus(wanted);
@@ -657,15 +818,15 @@ pub const Desktop = struct {
         .newestWindow = struct {
             fn f(ctx: ?*anyopaque) u64 {
                 var newest: u64 = 0;
-                var it = from(ctx).server.world.toplevels.iterator(.forward);
-                while (it.next()) |toplevel| newest = @max(newest, toplevel.id);
+                var iterator = from(ctx).server.world.toplevels.iterator(.forward);
+                while (iterator.next()) |toplevel| newest = @max(newest, toplevel.id);
                 return newest;
             }
         }.f,
         .windowAppeared = struct {
             fn f(ctx: ?*anyopaque, pid: i32, app_id: []const u8, after_id: u64) bool {
-                var it = from(ctx).server.world.toplevels.iterator(.forward);
-                while (it.next()) |toplevel| {
+                var iterator = from(ctx).server.world.toplevels.iterator(.forward);
+                while (iterator.next()) |toplevel| {
                     if (toplevel.id <= after_id) continue;
                     if (pid != 0 and toplevel.clientPid() == pid) return true;
                     if (app_id.len > 0 and std.ascii.eqlIgnoreCase(toplevel.appId(), app_id)) return true;

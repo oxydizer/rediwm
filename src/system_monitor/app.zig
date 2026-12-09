@@ -6,7 +6,7 @@ const cairo = ui.cairo;
 const theme = ui.theme;
 const W = ui.layout.Widget;
 const Rect = cairo.Rect;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const collector = @import("collector.zig");
 const model = @import("model.zig");
 const proc = @import("proc.zig");
@@ -111,6 +111,18 @@ pub const App = struct {
             self.clampScroll();
             self.dirty = true;
         }
+    }
+    /// Takes the collector's latest sample and steps the animations.
+    pub fn onLoop(self: *App, now: i64) void {
+        self.sync();
+        self.stepAnimations(now);
+    }
+    pub fn pollFds(self: *App, fds: []c.struct_pollfd) usize {
+        fds[0] = .{ .fd = self.worker.notify_fd, .events = c.POLLIN, .revents = 0 };
+        return 1;
+    }
+    pub fn timeoutMs(self: *App, now: i64) ?i64 {
+        return if (self.animationTimeout(now)) |wait| wait else null;
     }
     fn button(self: *App, label: []const u8, id: usize, width: f32) W {
         return .{ .kind = .{ .button = .{ .label = label, .owner = self, .id = id, .on_click = clicked } }, .width = .{ .fixed = width }, .height = .{ .fixed = 34 } };
@@ -297,8 +309,8 @@ pub const App = struct {
         self.ensureWidgets();
         self.px = @floatCast(x);
         self.py = @floatCast(y);
-        if (self.confirmation == null and self.bar_drag.active) if (self.barGeometry()) |g| {
-            self.model.scroll = self.bar_drag.offsetAt(g, self.px, self.py);
+        if (self.confirmation == null and self.bar_drag.active) if (self.barGeometry()) |geo| {
+            self.model.scroll = self.bar_drag.offsetAt(geo, self.px, self.py);
         };
         self.dispatcher.pointerMotion(self.tree(), self.px, self.py);
         self.dirty = true;
@@ -312,9 +324,9 @@ pub const App = struct {
             self.applyPending();
         } else {
             if (self.confirmation == null) {
-                if (self.barGeometry()) |g| if (scrollbar.press(g, self.px, self.py, @floatCast(self.model.scroll))) |decision| {
+                if (self.barGeometry()) |geo| if (scrollbar.press(geo, self.px, self.py, @floatCast(self.model.scroll))) |decision| {
                     switch (decision) {
-                        .grab => self.bar_drag.begin(g, self.px, self.py, @floatCast(self.model.scroll)),
+                        .grab => self.bar_drag.begin(geo, self.px, self.py, @floatCast(self.model.scroll)),
                         .page => |offset| self.model.scroll = offset,
                     }
                     self.dirty = true;
@@ -330,9 +342,9 @@ pub const App = struct {
         }
         self.dirty = true;
     }
-    pub fn handleScroll(self: *App, value: f64) void {
-        if (self.confirmation != null) return;
-        self.model.scroll += value * 3;
+    pub fn handleAxis(self: *App, _: f64, dy: f64) void {
+        if (self.confirmation != null or dy == 0) return;
+        self.model.scroll += dy * 3;
         self.clampScroll();
         self.dirty = true;
     }
@@ -449,9 +461,9 @@ pub const App = struct {
         return scrollbar.Geometry.compute(.vertical, .{ .x = list.x + list.w - gutter, .y = list.y, .w = gutter, .h = list.h }, list.h, @as(f32, @floatFromInt(self.model.rows.items.len)) * @as(f32, @floatCast(row_h)), @floatCast(self.model.scroll));
     }
     pub fn stepAnimations(self: *App, now: i64) void {
-        const t = if (self.card_anim.settled(now)) self.card_anim.to else self.card_anim.value(now);
-        if (t != self.card_t) {
-            self.card_t = t;
+        const progress = if (self.card_anim.settled(now)) self.card_anim.to else self.card_anim.value(now);
+        if (progress != self.card_t) {
+            self.card_t = progress;
             self.layout();
             self.dirty = true;
         }
@@ -480,7 +492,7 @@ pub const App = struct {
             } else i += 1;
         }
         const geom = self.barGeometry();
-        const thumb_hovered = if (geom) |g| g.overThumb(self.px, self.py) else false;
+        const thumb_hovered = if (geom) |geo| geo.overThumb(self.px, self.py) else false;
         if (self.bar.step(now, self.model.scroll != self.last_scroll, thumb_hovered, self.bar_drag.active, geom != null)) self.dirty = true;
         self.last_scroll = self.model.scroll;
         if (self.focused and self.dispatcher.focused == &self.toolbar[0]) {
@@ -531,6 +543,7 @@ pub const App = struct {
         defer ui.input.active_dispatcher = null;
         if (cairo.Layer.begin(cr, .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) })) |value| {
             var layer = value;
+            layer.renderer.animate_text_caret = true;
             ui.paint.paint(&self.root, &layer.renderer);
             layer.finish();
         }
@@ -578,10 +591,10 @@ pub fn textBox(cr: *c.cairo_t, text: []const u8, box: Rect, size: f32, bold: boo
 }
 pub fn bytesLabel(buf: []u8, value: u64) []const u8 {
     const units = [_][]const u8{ "B", "KiB", "MiB", "GiB", "TiB" };
-    var n: f64 = @floatFromInt(value);
+    var scaled: f64 = @floatFromInt(value);
     var unit: usize = 0;
-    while (n >= 1024 and unit + 1 < units.len) : (unit += 1) n /= 1024;
-    return std.fmt.bufPrint(buf, "{d:.1} {s}", .{ n, units[unit] }) catch "—";
+    while (scaled >= 1024 and unit + 1 < units.len) : (unit += 1) scaled /= 1024;
+    return std.fmt.bufPrint(buf, "{d:.1} {s}", .{ scaled, units[unit] }) catch "—";
 }
 pub fn bytesPair(buf: []u8, used: u64, total: u64) []const u8 {
     var left: [32]u8 = undefined;

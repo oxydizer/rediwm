@@ -74,28 +74,6 @@ fn toolbarProximityChanged(
     return false;
 }
 
-/// Adds `rect` to the glow damage when the pointer moving from old to new
-/// can change its glow (either position within reach).
-fn damageRectProximity(
-    self: *App,
-    rect: Rect,
-    old_x: f64,
-    old_y: f64,
-    new_x: f64,
-    new_y: f64,
-) void {
-    const box = button_widget.Rect{
-        .x = @floatCast(rect.x),
-        .y = @floatCast(rect.y),
-        .w = @floatCast(rect.w),
-        .h = @floatCast(rect.h),
-    };
-    const before = button_widget.sampleProximity(box, @floatCast(old_x), @floatCast(old_y), box);
-    const after = button_widget.sampleProximity(box, @floatCast(new_x), @floatCast(new_y), box);
-    if (@min(before.distance, after.distance) <= ui_theme.global.border_glow_reach)
-        self.pointer_damage.add(.around(rect.x, rect.y, rect.w, rect.h));
-}
-
 /// Records the content items (dialog controls, sidebar tabs, cards and rows,
 /// the page field, the search bar, the scrollbar) whose glow the motion
 /// changes, so the client repaints only those.
@@ -118,24 +96,24 @@ fn damageContentProximity(
         const dh: f64 = 190;
         const dx = (@as(f64, @floatFromInt(self.w)) - dw) / 2.0;
         const dy = (@as(f64, @floatFromInt(self.h)) - dh) / 2.0;
-        if (self.dialog == .password) damageRectProximity(self, .{ .x = dx + 24, .y = dy + 80, .w = dw - 48, .h = 44 }, ox, oy, nx, ny);
-        damageRectProximity(self, .{ .x = dx + dw - 180, .y = dy + dh - 46, .w = 80, .h = 32 }, ox, oy, nx, ny);
-        damageRectProximity(self, .{ .x = dx + dw - 90, .y = dy + dh - 46, .w = 70, .h = 32 }, ox, oy, nx, ny);
+        if (self.dialog == .password) self.pointer_damage.addProximity(Rect{ .x = dx + 24, .y = dy + 80, .w = dw - 48, .h = 44 }, ox, oy, nx, ny);
+        self.pointer_damage.addProximity(Rect{ .x = dx + dw - 180, .y = dy + dh - 46, .w = 80, .h = 32 }, ox, oy, nx, ny);
+        self.pointer_damage.addProximity(Rect{ .x = dx + dw - 90, .y = dy + dh - 46, .w = 70, .h = 32 }, ox, oy, nx, ny);
         return;
     }
 
     if (self.sidebar_open) {
-        const sb = self.sidebarRect();
-        const tab_w = sb.w / 2.0;
-        damageRectProximity(self, .{ .x = sb.x + 4, .y = sb.y + 4, .w = tab_w - 6, .h = 24 }, ox, oy, nx, ny);
-        damageRectProximity(self, .{ .x = sb.x + tab_w + 2, .y = sb.y + 4, .w = tab_w - 6, .h = 24 }, ox, oy, nx, ny);
+        const sidebar = self.sidebarRect();
+        const tab_w = sidebar.w / 2.0;
+        self.pointer_damage.addProximity(Rect{ .x = sidebar.x + 4, .y = sidebar.y + 4, .w = tab_w - 6, .h = 24 }, ox, oy, nx, ny);
+        self.pointer_damage.addProximity(Rect{ .x = sidebar.x + tab_w + 2, .y = sidebar.y + 4, .w = tab_w - 6, .h = 24 }, ox, oy, nx, ny);
 
         if (self.sidebar_tab == .pages and self.sidebar_layout != null) {
             const sbl = self.sidebar_layout.?;
-            if (layout.findVisibleSidebarCards(sbl.cards, self.sidebar_scroll_y, sb.h - 36.0)) |range| {
-                for (sbl.cards[range.start_index .. range.end_index + 1]) |card| damageRectProximity(self, .{
-                    .x = sb.x + 16,
-                    .y = sb.y + 36 + card.y_offset - self.sidebar_scroll_y,
+            if (layout.findVisibleSidebarCards(sbl.cards, self.sidebar_scroll_y, sidebar.h - 36.0)) |range| {
+                for (sbl.cards[range.start_index .. range.end_index + 1]) |card| self.pointer_damage.addProximity(Rect{
+                    .x = sidebar.x + 16,
+                    .y = sidebar.y + 36 + card.y_offset - self.sidebar_scroll_y,
                     .w = self.sidebar_w - 32,
                     .h = card.card_h,
                 }, ox, oy, nx, ny);
@@ -147,31 +125,30 @@ fn damageContentProximity(
             const items = self.outline.?;
             var idx: usize = @intFromFloat(@max(0, @floor((self.sidebar_scroll_y - 32.0) / row_h)));
             while (idx < items.len) : (idx += 1) {
-                const row_y = sb.y + 40.0 + @as(f64, @floatFromInt(idx)) * row_h - self.sidebar_scroll_y;
-                if (row_y > sb.y + sb.h) break;
-                if (row_y + row_h < sb.y + 36) continue;
-                damageRectProximity(self, .{ .x = sb.x + 4, .y = row_y, .w = sb.w - 8, .h = row_h }, ox, oy, nx, ny);
+                const row_y = sidebar.y + 40.0 + @as(f64, @floatFromInt(idx)) * row_h - self.sidebar_scroll_y;
+                if (row_y > sidebar.y + sidebar.h) break;
+                if (row_y + row_h < sidebar.y + 36) continue;
+                self.pointer_damage.addProximity(Rect{ .x = sidebar.x + 4, .y = row_y, .w = sidebar.w - 8, .h = row_h }, ox, oy, nx, ny);
             }
         }
     }
 
     // Page-number entry is a content redraw, not a toolbar-button redraw.
-    damageRectProximity(self, .{ .x = 126, .y = 8, .w = 48, .h = 28 }, ox, oy, nx, ny);
+    self.pointer_damage.addProximity(Rect{ .x = 126, .y = 8, .w = 48, .h = 28 }, ox, oy, nx, ny);
 
     if (self.search_open) {
-        const sr = self.searchBarRect();
-        damageRectProximity(self, .{ .x = sr.x + 10, .y = sr.y, .w = sr.w - 110, .h = sr.h }, ox, oy, nx, ny);
-        const close_x = sr.x + sr.w - 28;
+        const search_bar = self.searchBarRect();
+        self.pointer_damage.addProximity(Rect{ .x = search_bar.x + 10, .y = search_bar.y, .w = search_bar.w - 110, .h = search_bar.h }, ox, oy, nx, ny);
+        const close_x = search_bar.x + search_bar.w - 28;
         const next_x = close_x - 28;
         const prev_x = next_x - 28;
         for ([_]f64{ prev_x, next_x, close_x }) |x| {
-            damageRectProximity(self, .{ .x = x, .y = sr.y, .w = 28, .h = sr.h }, ox, oy, nx, ny);
+            self.pointer_damage.addProximity(Rect{ .x = x, .y = search_bar.y, .w = 28, .h = search_bar.h }, ox, oy, nx, ny);
         }
     }
 
-    if (self.hbar()) |bar| {
-        const track = bar.track;
-        damageRectProximity(self, .{ .x = track.x, .y = track.y, .w = track.w, .h = track.h }, ox, oy, nx, ny);
+    for (std.meta.tags(scrollbar.Axis)) |axis| {
+        if (self.scrollbarGeometry(axis)) |bar| self.pointer_damage.addProximity(bar.track, ox, oy, nx, ny);
     }
 }
 
@@ -186,10 +163,10 @@ fn damageCard(self: *App, index: usize) void {
         self.dirty = true;
         return;
     }
-    const sb = self.sidebarRect();
+    const sidebar = self.sidebarRect();
     const card = sbl.cards[index];
-    const y = sb.y + 36 + card.y_offset - self.sidebar_scroll_y;
-    self.pointer_damage.add(.around(sb.x + 16, y, self.sidebar_w - 32, card.card_h));
+    const y = sidebar.y + 36 + card.y_offset - self.sidebar_scroll_y;
+    self.pointer_damage.add(.around(sidebar.x + 16, y, self.sidebar_w - 32, card.card_h));
 }
 
 /// Damages outline row `index` in the sidebar.
@@ -198,9 +175,9 @@ fn damageOutlineRow(self: *App, index: usize) void {
         self.dirty = true;
         return;
     }
-    const sb = self.sidebarRect();
-    const y = sb.y + 40.0 + @as(f64, @floatFromInt(index)) * 28.0 - self.sidebar_scroll_y;
-    self.pointer_damage.add(.around(sb.x + 4, y, sb.w - 8, 28));
+    const sidebar = self.sidebarRect();
+    const y = sidebar.y + 40.0 + @as(f64, @floatFromInt(index)) * 28.0 - self.sidebar_scroll_y;
+    self.pointer_damage.add(.around(sidebar.x + 4, y, sidebar.w - 8, 28));
 }
 
 pub fn handleMotion(self: *App, px: f64, py: f64) void {
@@ -212,36 +189,32 @@ pub fn handleMotion(self: *App, px: f64, py: f64) void {
     if (toolbarProximityChanged(self, old_x, old_y, px, py)) self.toolbar_dirty = true;
     damageContentProximity(self, old_x, old_y, px, py);
 
-    if (self.hbar_drag.active) {
-        if (self.hbar()) |bar| self.scroll_x = self.hbar_drag.offsetAt(bar, @floatCast(px), @floatCast(py));
-        self.dirty = true;
-        return;
+    for (std.meta.tags(scrollbar.Axis)) |axis| {
+        const drag = &self.scrollbars.getPtr(axis).drag;
+        if (!drag.active) continue;
+        if (self.scrollbarGeometry(axis)) |bar| {
+            self.seekScrollbar(axis, drag.offsetAt(bar, @floatCast(px), @floatCast(py)));
+            return;
+        }
+        drag.end();
     }
 
     if (self.dragging_canvas) {
-        const dl = self.doc_layout orelse return;
-        const cv = self.canvasRect();
-        const dy = py - self.drag_start_y;
-        const max_scroll = @max(0.0, dl.total_height - cv.h);
-        self.scroll_y = std.math.clamp(self.drag_start_scroll_y - dy, 0.0, max_scroll);
         self.scroll_x = std.math.clamp(self.drag_start_scroll_x - (px - self.drag_start_x), 0.0, self.maxScrollX());
-        self.anchor = layout.anchorFromScroll(dl.pages, self.scroll_y, cv.h);
-        self.current_page = self.anchor.page_index;
-        self.updateTitle();
-        self.dirty = true;
+        self.setVerticalScroll(self.drag_start_scroll_y - (py - self.drag_start_y));
         return;
     }
 
     if (self.selection_dragging and self.selection_page != null and self.doc_layout != null) {
-        const dl = self.doc_layout.?;
-        const cv = self.canvasRect();
+        const doc_layout = self.doc_layout.?;
+        const canvas = self.canvasRect();
         const p_idx = self.selection_page.?;
-        if (p_idx < dl.pages.len) {
-            const p = dl.pages[p_idx];
-            const page_x = self.pageX(cv, p);
-            const page_y = cv.y + p.y_offset - self.scroll_y;
+        if (p_idx < doc_layout.pages.len) {
+            const pages = doc_layout.pages[p_idx];
+            const page_x = self.pageX(canvas, pages);
+            const page_y = canvas.y + pages.y_offset - self.scroll_y;
             const view_pt = layout.Point{ .x = px - page_x, .y = py - page_y };
-            self.selection_end = layout.viewPointToPage(view_pt, p.pts_size, self.rotation, self.zoom);
+            self.selection_end = layout.viewPointToPage(view_pt, pages.pts_size, self.rotation, self.zoom);
             self.updateSelection();
             self.dirty = true;
             return;
@@ -251,26 +224,26 @@ pub fn handleMotion(self: *App, px: f64, py: f64) void {
     // Text and link hover detection
     self.hover_link = null;
     self.hover_text = false;
-    if (self.doc_layout) |dl| {
-        const cv = self.canvasRect();
-        if (cv.contains(px, py)) {
-            const vis = layout.findVisiblePages(dl.pages, self.scroll_y, cv.h);
-            if (vis) |v| {
-                for (v.start_index..v.end_index + 1) |i| {
-                    const p = dl.pages[i];
-                    const page_x = self.pageX(cv, p);
-                    const page_y = cv.y + p.y_offset - self.scroll_y;
-                    if (px >= page_x and px <= page_x + p.logical_width and py >= page_y and py <= page_y + p.logical_height) {
+    if (self.doc_layout) |doc_layout| {
+        const canvas = self.canvasRect();
+        if (canvas.contains(px, py)) {
+            const vis = layout.findVisiblePages(doc_layout.pages, self.scroll_y, canvas.h);
+            if (vis) |visible| {
+                for (visible.start_index..visible.end_index + 1) |i| {
+                    const pages = doc_layout.pages[i];
+                    const page_x = self.pageX(canvas, pages);
+                    const page_y = canvas.y + pages.y_offset - self.scroll_y;
+                    if (px >= page_x and px <= page_x + pages.logical_width and py >= page_y and py <= page_y + pages.logical_height) {
                         if (self.page_contents.get(i)) |content| {
-                            const pt = layout.viewPointToPage(.{ .x = px - page_x, .y = py - page_y }, p.pts_size, self.rotation, self.zoom);
-                            for (content.text_rects) |r| {
-                                if (r.w > 0 and r.h > 0 and r.contains(pt)) {
+                            const point = layout.viewPointToPage(.{ .x = px - page_x, .y = py - page_y }, pages.pts_size, self.rotation, self.zoom);
+                            for (content.text_rects) |text_rect| {
+                                if (text_rect.w > 0 and text_rect.h > 0 and text_rect.contains(point)) {
                                     self.hover_text = true;
                                     break;
                                 }
                             }
                             for (content.links) |lnk| {
-                                if (lnk.area.contains(pt)) {
+                                if (lnk.area.contains(point)) {
                                     self.hover_link = lnk;
                                     break;
                                 }
@@ -285,24 +258,24 @@ pub fn handleMotion(self: *App, px: f64, py: f64) void {
 
     // Sidebar hover detection. Only real cards and rows can remain hovered;
     // moving over tabs or empty space clears the previous item.
-    const sb = self.sidebarRect();
+    const sidebar = self.sidebarRect();
     var found_thumb: ?usize = null;
     var found_outline: ?usize = null;
-    if (self.sidebar_open and sb.contains(px, py)) {
+    if (self.sidebar_open and sidebar.contains(px, py)) {
         if (self.sidebar_tab == .pages and self.sidebar_layout != null and
-            px >= sb.x + 16 and px <= sb.x + self.sidebar_w - 16 and
-            py >= sb.y + 36)
+            px >= sidebar.x + 16 and px <= sidebar.x + self.sidebar_w - 16 and
+            py >= sidebar.y + 36)
         {
             const sbl = self.sidebar_layout.?;
             const visible = layout.findVisibleSidebarCards(
                 sbl.cards,
                 self.sidebar_scroll_y,
-                sb.h - 36.0,
+                sidebar.h - 36.0,
             );
             if (visible) |range| {
                 for (range.start_index..range.end_index + 1) |i| {
                     const card = sbl.cards[i];
-                    const card_y = sb.y + 36.0 + card.y_offset - self.sidebar_scroll_y;
+                    const card_y = sidebar.y + 36.0 + card.y_offset - self.sidebar_scroll_y;
                     if (py >= card_y and py <= card_y + card.card_h) {
                         found_thumb = i;
                         break;
@@ -310,16 +283,16 @@ pub fn handleMotion(self: *App, px: f64, py: f64) void {
                 }
             }
         } else if (self.sidebar_tab == .outline and self.outline != null and
-            py >= sb.y + 40.0)
+            py >= sidebar.y + 40.0)
         {
-            const rel_y = py - (sb.y + 40.0) + self.sidebar_scroll_y;
+            const rel_y = py - (sidebar.y + 40.0) + self.sidebar_scroll_y;
             const idx: usize = @intFromFloat(rel_y / 28.0);
             if (idx < self.outline.?.len) {
-                const row_y = sb.y + 40.0 +
+                const row_y = sidebar.y + 40.0 +
                     @as(f64, @floatFromInt(idx)) * 28.0 -
                     self.sidebar_scroll_y;
                 if (py >= row_y and py <= row_y + 28.0 and
-                    px >= sb.x + 4 and px <= sb.x + sb.w - 4)
+                    px >= sidebar.x + 4 and px <= sidebar.x + sidebar.w - 4)
                 {
                     found_outline = idx;
                 }
@@ -333,6 +306,21 @@ pub fn handleMotion(self: *App, px: f64, py: f64) void {
         self.hover_thumb = found_thumb;
         self.hover_outline = found_outline;
     }
+}
+
+fn pressScrollbar(self: *App) bool {
+    const x: f32 = @floatCast(self.px);
+    const y: f32 = @floatCast(self.py);
+    for (std.meta.tags(scrollbar.Axis)) |axis| {
+        const bar = self.scrollbarGeometry(axis) orelse continue;
+        const offset: f32 = @floatCast(self.scrollbarOffset(axis));
+        switch (scrollbar.press(bar, x, y, offset) orelse continue) {
+            .grab => self.scrollbars.getPtr(axis).drag.begin(bar, x, y, offset),
+            .page => |target| self.seekScrollbar(axis, target),
+        }
+        return true;
+    }
+    return false;
 }
 
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
@@ -358,27 +346,18 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
                 return;
             }
 
+            if (pressScrollbar(self)) return;
+
             // Canvas click
-            const cv = self.canvasRect();
-            if (cv.contains(self.px, self.py) and self.doc_layout != null) {
-                if (self.hbar()) |bar| {
-                    const scroll_x: f32 = @floatCast(self.scroll_x);
-                    if (scrollbar.press(bar, @floatCast(self.px), @floatCast(self.py), scroll_x)) |action| {
-                        switch (action) {
-                            .grab => self.hbar_drag.begin(bar, @floatCast(self.px), @floatCast(self.py), scroll_x),
-                            .page => |offset| self.scroll_x = offset,
-                        }
-                        self.dirty = true;
-                        return;
-                    }
-                }
+            const canvas = self.canvasRect();
+            if (canvas.contains(self.px, self.py) and self.doc_layout != null) {
                 // Check if clicked a hyperlink!
                 if (self.hover_link) |lnk| {
                     switch (lnk.target) {
                         .goto_page => |target| self.goToPage(target),
-                        .uri => |u| {
-                            if (!std.mem.startsWith(u8, u, "http://") and !std.mem.startsWith(u8, u, "https://")) return;
-                            const copy = a.dupeSentinel(u8, u, 0) catch return;
+                        .uri => |uri| {
+                            if (!std.mem.startsWith(u8, uri, "http://") and !std.mem.startsWith(u8, uri, "https://")) return;
+                            const copy = a.dupeSentinel(u8, uri, 0) catch return;
                             if (self.clipboard_text) |old| a.free(old);
                             self.clipboard_text = copy;
                             self.clipboard_request = true;
@@ -391,19 +370,19 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
                 }
 
                 // Start text selection or drag pan
-                const dl = self.doc_layout.?;
-                const vis = layout.findVisiblePages(dl.pages, self.scroll_y, cv.h);
-                if (vis) |v| {
-                    for (v.start_index..v.end_index + 1) |i| {
-                        const p = dl.pages[i];
-                        const page_x = self.pageX(cv, p);
-                        const page_y = cv.y + p.y_offset - self.scroll_y;
-                        if (self.px >= page_x and self.px <= page_x + p.logical_width and self.py >= page_y and self.py <= page_y + p.logical_height) {
-                            const pt = layout.viewPointToPage(.{ .x = self.px - page_x, .y = self.py - page_y }, p.pts_size, self.rotation, self.zoom);
+                const doc_layout = self.doc_layout.?;
+                const vis = layout.findVisiblePages(doc_layout.pages, self.scroll_y, canvas.h);
+                if (vis) |visible| {
+                    for (visible.start_index..visible.end_index + 1) |i| {
+                        const pages = doc_layout.pages[i];
+                        const page_x = self.pageX(canvas, pages);
+                        const page_y = canvas.y + pages.y_offset - self.scroll_y;
+                        if (self.px >= page_x and self.px <= page_x + pages.logical_width and self.py >= page_y and self.py <= page_y + pages.logical_height) {
+                            const point = layout.viewPointToPage(.{ .x = self.px - page_x, .y = self.py - page_y }, pages.pts_size, self.rotation, self.zoom);
                             self.selection_dragging = true;
                             self.selection_page = i;
-                            self.selection_start = pt;
-                            self.selection_end = pt;
+                            self.selection_start = point;
+                            self.selection_end = point;
                             self.clearSelectionText();
                             self.selection_range = null;
                             self.selection_active = false;
@@ -423,10 +402,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         } else {
             // Button release
             self.dragging_canvas = false;
-            if (self.hbar_drag.active) {
-                self.hbar_drag.end();
-                self.dirty = true;
-            }
+            for (&self.scrollbars.values) |*bar| bar.drag.end();
             if (self.selection_dragging) {
                 self.selection_dragging = false;
                 self.updateSelection();
@@ -436,7 +412,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
 }
 
 pub fn clearSelectionText(self: *App) void {
-    if (self.selected_text) |t| a.free(t);
+    if (self.selected_text) |text| a.free(text);
     self.selected_text = null;
 }
 
@@ -478,10 +454,10 @@ pub fn handleToolbarClick(self: *App) void {
 }
 
 pub fn handleSidebarClick(self: *App) void {
-    const sb = self.sidebarRect();
+    const sidebar = self.sidebarRect();
     // Check top tabs
-    if (self.py >= sb.y and self.py <= sb.y + 36.0) {
-        const half = sb.w / 2.0;
+    if (self.py >= sidebar.y and self.py <= sidebar.y + 36.0) {
+        const half = sidebar.w / 2.0;
         if (self.px < half) {
             self.sidebar_tab = .pages;
         } else {
@@ -507,12 +483,12 @@ pub fn handleSidebarClick(self: *App) void {
 }
 
 pub fn handleSearchBarClick(self: *App) void {
-    const sr = self.searchBarRect();
-    const close_x = sr.x + sr.w - 28.0;
+    const search_bar = self.searchBarRect();
+    const close_x = search_bar.x + search_bar.w - 28.0;
     const next_x = close_x - 28.0;
     const prev_x = next_x - 28.0;
 
-    if (self.px >= close_x and self.px <= sr.x + sr.w) {
+    if (self.px >= close_x and self.px <= search_bar.x + search_bar.w) {
         self.search_open = false;
         self.focus = .none;
         self.dirty = true;
@@ -554,7 +530,7 @@ pub fn handleDialogClick(self: *App) void {
 
 pub fn cancelDrag(self: *App) void {
     self.dragging_canvas = false;
-    self.hbar_drag.end();
+    for (&self.scrollbars.values) |*bar| bar.drag.end();
     self.selection_dragging = false;
 }
 

@@ -88,16 +88,16 @@ pub fn addDevice(self: *Self, device: *wlr.InputDevice) void {
 
 /// Re-maps every touchscreen after the outputs change.
 pub fn remap(self: *Self) void {
-    var it = self.devices.iterator(.forward);
-    while (it.next()) |tracked| self.mapDevice(tracked.device);
+    var iterator = self.devices.iterator(.forward);
+    while (iterator.next()) |tracked| self.mapDevice(tracked.device);
 }
 
 fn mapDevice(self: *Self, device: *wlr.InputDevice) void {
     const touch = device.toTouch();
     const wanted: ?[]const u8 = if (touch.output_name) |name| (if (name[0] != 0) std.mem.span(name) else null) else null;
     var target: ?*Output = null;
-    var it = self.input.server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = self.input.server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (!output.isAvailable()) continue;
         const name = std.mem.span(output.wlr_output.name);
         if (wanted) |w| {
@@ -106,7 +106,7 @@ fn mapDevice(self: *Self, device: *wlr.InputDevice) void {
             target = output;
         }
     }
-    self.input.cursor.mapInputToOutput(device, if (target) |t| t.wlr_output else null);
+    self.input.cursor.mapInputToOutput(device, if (target) |found| found.wlr_output else null);
 }
 
 fn handleDestroy(listener: *wl.Listener(*wlr.InputDevice), _: *wlr.InputDevice) void {
@@ -148,13 +148,13 @@ fn handleDown(listener: *wl.Listener(*wlr.Touch.event.Down), event: *wlr.Touch.e
         self.points[self.point_count] = point;
         self.point_count += 1;
     }
-    if (server.idle) |im| {
-        if (im.isBlanked()) {
+    if (server.idle) |idle| {
+        if (idle.isBlanked()) {
             // Like a mouse button, the waking touch does nothing else.
-            im.notifyActivity(.touch);
+            idle.notifyActivity(.touch);
             return;
         }
-        im.notifyActivity(.touch);
+        idle.notifyActivity(.touch);
     }
 
     var lx: f64 = undefined;
@@ -190,7 +190,7 @@ fn handleUp(listener: *wl.Listener(*wlr.Touch.event.Up), event: *wlr.Touch.event
     const self: *Self = @fieldParentPtr("up", listener);
     const index = self.find(event.touch_id) orelse return;
     if (self.points[index].route != .ignored) {
-        if (self.input.server.idle) |im| im.notifyActivity(.touch);
+        if (self.input.server.idle) |idle| idle.notifyActivity(.touch);
     }
     self.endPoint(index, event.time_msec, false);
 }
@@ -201,7 +201,7 @@ fn handleMotion(listener: *wl.Listener(*wlr.Touch.event.Motion), event: *wlr.Tou
     const index = self.find(event.touch_id) orelse return;
     const point = self.points[index];
     if (point.route == .ignored) return;
-    if (input.server.idle) |im| im.notifyActivity(.touch);
+    if (input.server.idle) |idle| idle.notifyActivity(.touch);
     var lx: f64 = undefined;
     var ly: f64 = undefined;
     input.cursor.absoluteToLayoutCoords(&event.touch.base, event.x, event.y, &lx, &ly);

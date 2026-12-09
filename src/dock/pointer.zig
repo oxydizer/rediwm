@@ -3,6 +3,7 @@
 const std = @import("std");
 const wlr = @import("wlroots");
 const ui = @import("ui");
+const glass = @import("../glass.zig");
 const Server = @import("../Server.zig");
 const PanelBuffer = @import("../panel_buffer.zig").PanelBuffer;
 const default_apps = @import("../config_runtime/default_apps.zig");
@@ -13,6 +14,8 @@ const Shortcut = Self.Shortcut;
 const tooltip_delay_ms = Self.tooltip_delay_ms;
 const hidden = Self.hidden;
 const hashValue = Self.hashValue;
+
+const tooltip_height: i32 = @intFromFloat(ui.widgets.tooltip.height(1));
 
 /// The pointer is on a new icon (or off every one): its tooltip waits out the
 /// delay again.
@@ -72,17 +75,16 @@ pub fn paintTooltip(self: *Self) !void {
         return;
     }
     const max_width = if (self.position.vertical()) area.width - self.box.width - 18 else self.box.width;
-    const width: i32 = @intFromFloat(@min(@as(f32, @floatFromInt(max_width)), @max(80, (ui.text.measureWidthF(value, .manrope, pal.font_size, 1) catch 100) + 24)));
-    const image = try PanelBuffer.create(width, 30, self.scale);
+    const width: i32 = @intFromFloat(@min(@as(f32, @floatFromInt(max_width)), @max(80, ui.widgets.tooltip.width(ui.text.measureWidthF(value, .manrope, pal.font_size, 1) catch 100))));
+    const image = try PanelBuffer.create(width, tooltip_height, self.scale);
     defer image.base.drop();
-    var r = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
-    r.palette = pal;
-    var bg = pal.window_bg;
-    bg[3] = 0.98;
-    r.fillRect(0, 0, @floatFromInt(width), 30, .{ .color = bg, .radius = 8, .border_width = 1, .border_color = pal.accent });
-    r.drawText(10, 0, @floatFromInt(width - 20), 30, .{ .content = value, .font_size = pal.font_size, .color = pal.window_fg });
+    var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
+    renderer.palette = pal;
+    const style = ui.widgets.tooltip.look(pal.window_bg, pal.window_fg, pal.accent, true);
+    ui.widgets.tooltip.paint(&renderer, .{ .x = 0, .y = 0, .w = @floatFromInt(width), .h = tooltip_height }, &.{value}, style, pal.font_size);
     self.tooltip.?.setBuffer(&image.base);
-    self.tooltip.?.setDestSize(width, 30);
+    self.tooltip.?.setDestSize(width, tooltip_height);
+    glass.Effect.configure(self.tooltip_glass_effect, ui.widgets.tooltip.radius, 1);
     self.placeTooltip(hovered, width, area);
     self.tooltip.?.node.setEnabled(true);
     self.tip_drawn = key;
@@ -90,15 +92,15 @@ pub fn paintTooltip(self: *Self) !void {
 
 pub fn placeTooltip(self: *Self, hovered: *ui.layout.Widget, width: i32, area: wlr.Box) void {
     var x = self.box.x + @as(i32, @intFromFloat(hovered.computed_x + hovered.computed_width / 2)) - @divTrunc(width, 2);
-    var y = self.box.y + @as(i32, @intFromFloat(hovered.computed_y + hovered.computed_height / 2)) - 15;
+    var y = self.box.y + @as(i32, @intFromFloat(hovered.computed_y + hovered.computed_height / 2)) - tooltip_height / 2;
     switch (self.position) {
         .top => y = self.box.y + self.box.height + 8,
-        .bottom => y = self.box.y - 38,
+        .bottom => y = self.box.y - tooltip_height - 8,
         .left => x = self.box.x + self.box.width + 8,
         .right => x = self.box.x - width - 8,
     }
     x = std.math.clamp(x, area.x, @max(area.x, area.x + area.width - width));
-    y = std.math.clamp(y, area.y, @max(area.y, area.y + area.height - 30));
+    y = std.math.clamp(y, area.y, @max(area.y, area.y + area.height - tooltip_height));
     self.tooltip.?.node.setPosition(x - self.box.x, y - self.box.y);
 }
 
@@ -127,9 +129,9 @@ pub fn press(self: *Self, x: f64, y: f64) void {
     // A pinned icon can be dragged to another place among the pins, so it acts
     // when released in place (`clickPin`); the other launchers act on press, like
     // the taskbar.
-    if (self.buttonAt(@floatCast(x), @floatCast(y))) |index| if (self.pin_of[index]) |p| {
+    if (self.buttonAt(@floatCast(x), @floatCast(y))) |index| if (self.pin_of[index]) |pin_of| {
         const input = &self.output.?.server.input;
-        input.dock_drag.armReorder(input, self.pins[p].id, self.pins[p].icon, self.scale);
+        input.dock_drag.armReorder(input, self.pins[pin_of].id, self.pins[pin_of].icon, self.scale);
         return;
     };
     self.dispatcher.pointerButtonDown(&self.input_root, @floatCast(x), @floatCast(y));
@@ -156,8 +158,8 @@ pub fn clickPin(self: *Self, x: f64, y: f64, app_id: []const u8) void {
     const local_x: f32 = @floatCast(x - @as(f64, @floatFromInt(self.box.x)));
     const local_y: f32 = @floatCast(y - @as(f64, @floatFromInt(self.box.y)));
     const index = self.buttonAt(local_x, local_y) orelse return;
-    const p = self.pin_of[index] orelse return;
-    if (!std.mem.eql(u8, self.pins[p].id, app_id)) return;
+    const pin_of = self.pin_of[index] orelse return;
+    if (!std.mem.eql(u8, self.pins[pin_of].id, app_id)) return;
     clicked(self, index);
     self.repaint();
 }
@@ -169,7 +171,7 @@ pub fn contextMenu(self: *Self, x: f64, y: f64, screen_x: i32) bool {
     const index = button.kind.button.id;
     const target = self.topAt(index);
     const shortcut = self.shortcuts[index];
-    const pin: ?[]const u8 = if (self.pin_of[index]) |p| self.pins[p].id else null;
+    const pin: ?[]const u8 = if (self.pin_of[index]) |pin_of| self.pins[pin_of].id else null;
     if (target == null and shortcut == null and pin == null) return false;
     const input = &self.output.?.server.input;
     input.window_menu.openDock(self, target, shortcut, pin, screen_x, self.box.y + @as(i32, @intFromFloat(y)));
@@ -189,8 +191,8 @@ pub fn removeShortcut(self: *Self, shortcut: Shortcut) void {
         std.log.warn("could not remove dock shortcut: {}", .{err});
         return;
     };
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| output.dock.invalidate();
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| output.dock.invalidate();
 }
 
 pub fn saveHidden(self: *Self, comptime key: []const u8, name: []const u8) !void {
@@ -213,7 +215,7 @@ pub fn clicked(owner: ?*anyopaque, index: usize) void {
     if (self.openWindowPicker(index)) return;
     if (self.topAt(index)) |top| {
         const focused = @import("../ipc/handlers.zig").findFocusedToplevel(server) == top;
-        if (!top.minimized and focused and server.world.isWindowVisible(top, output)) {
+        if (!top.minimized and focused and server.world.isWindowVisible(top, output, .mostly_visible)) {
             top.minimize();
         } else {
             if (top.minimized) top.restore() else server.world.focus(top);

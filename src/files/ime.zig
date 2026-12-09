@@ -17,6 +17,9 @@ const Target = enum { none, terminal, editor };
 pub const Ime = struct {
     app: *App,
     manager: ?*zwp.TextInputManagerV3 = null,
+    /// The window's surface: with several windows on one connection the seat's
+    /// enter and leave events name the surface, and only its own count.
+    surface: ?*wl.Surface = null,
     input: ?*zwp.TextInputV3 = null,
     entered: bool = false,
     enabled: bool = false,
@@ -89,8 +92,12 @@ pub const Ime = struct {
     }
     fn event(input: *zwp.TextInputV3, ev: zwp.TextInputV3.Event, self: *Ime) void {
         switch (ev) {
-            .enter => self.entered = true,
-            .leave => {
+            .enter => |entered| {
+                if (entered.surface != self.surface) return;
+                self.entered = true;
+            },
+            .leave => |left| {
+                if (left.surface != self.surface) return;
                 // enable belongs to the surface from enter: disable it before
                 // dropping that surface, or the compositor still believes the
                 // input is enabled and a later enable/commit after re-entering
@@ -108,29 +115,29 @@ pub const Ime = struct {
                 self.clearPreedit();
                 self.app.invalidate();
             },
-            .preedit_string => |e| {
+            .preedit_string => |args| {
                 self.preedit_text.clearRetainingCapacity();
                 self.has_preedit = true;
-                if (e.text) |s| {
-                    const bytes = std.mem.span(s);
+                if (args.text) |text| {
+                    const bytes = std.mem.span(text);
                     if (bytes.len <= 4096 and std.unicode.utf8ValidateSlice(bytes)) self.preedit_text.appendSlice(self.app.allocator, bytes) catch {} else self.invalid = true;
                 }
             },
-            .commit_string => |e| {
+            .commit_string => |args| {
                 self.commit_text.clearRetainingCapacity();
                 self.has_commit = true;
-                if (e.text) |s| {
-                    const bytes = std.mem.span(s);
+                if (args.text) |text| {
+                    const bytes = std.mem.span(text);
                     if (bytes.len <= 4096 and std.unicode.utf8ValidateSlice(bytes)) self.commit_text.appendSlice(self.app.allocator, bytes) catch {} else self.invalid = true;
                 }
             },
-            .delete_surrounding_text => |e| {
-                self.before = e.before_length;
-                self.after = e.after_length;
+            .delete_surrounding_text => |args| {
+                self.before = args.before_length;
+                self.after = args.after_length;
             },
-            .done => |e| {
+            .done => |args| {
                 defer self.clear();
-                if (self.invalid or e.serial != self.serial or !self.enabled) return;
+                if (self.invalid or args.serial != self.serial or !self.enabled) return;
                 if (self.target == .terminal) self.applyTerminal();
                 if (self.target == .editor) self.applyEditor();
             },
@@ -171,6 +178,7 @@ pub const Ime = struct {
         const insert = self.has_commit or self.before > 0 or self.after > 0 or
             (self.has_preedit and self.preedit_text.items.len > 0 and edit.cursor != edit.anchor);
         if (insert) {
+            const revision = edit.text_revision;
             edit.insert(app.allocator, self.commit_text.items) catch {
                 app.preedit.clearRetainingCapacity();
                 app.preedit_editor = null;
@@ -178,6 +186,7 @@ pub const Ime = struct {
                 return;
             };
             app.edit_revision += 1;
+            if (app.dialog) |*dlg| if (dlg.applications) |*picker| picker.queryChanged(revision);
             self.method_change = true;
             if (app.focus == .filename) app.overwrite_pending = false;
             if (app.dialog == null and app.focus == .search) app.rebuildView();

@@ -18,7 +18,7 @@ from capture import build_client, get_capture_state, wait_for_capture_sessions
 PICKER = ROOT / "zig-out/bin/rediwm-share-picker"
 PORTALS_CONF = ROOT / "zig-out/share/xdg-desktop-portal/rediwm-portals.conf"
 
-# Must match src/share_picker/client.zig.
+# Must match src/share_picker/app.zig.
 HEADER_H = 64
 ROW_H = 44
 

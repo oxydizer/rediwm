@@ -57,6 +57,13 @@ pub fn readStat(pid: i32, buf: []u8) ?Stat {
     return process.stat(buf) catch null;
 }
 
+/// Path of a process in a terminal's foreground group, preferring the group leader.
+/// RediTerm's PTY helper currently starts sessions on Linux.
+pub fn cwdInGroup(group: i32, session: i32, buf: []u8) ?[]const u8 {
+    if (builtin.os.tag == .linux) return backend.cwdInGroup(group, session, buf);
+    return null;
+}
+
 /// Session processes and this one must never be signalled from the monitor.
 /// An unreadable executable is an error, not "not protected".
 pub fn isProtected(process: Process, pid: i32) Error!bool {

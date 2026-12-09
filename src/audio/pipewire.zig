@@ -104,6 +104,7 @@ pub const AudioManager = struct {
         volume_mute,
         mic_mute,
         set_volume: f32,
+        set_slider_volume: f32,
         set_balance: f32,
     };
     bass: ?*Bass = null,
@@ -158,8 +159,10 @@ pub const AudioManager = struct {
     /// loop; one that is not running yet is waited for. Returns an error
     /// (never crashes) only if libpulse itself cannot start — callers log a
     /// warning and leave audio support disabled, matching every other
-    /// optional subsystem in this compositor.
-    pub fn createAsync(allocator: Allocator) !*AudioManager {
+    /// optional subsystem in this compositor. `bass_filter` is
+    /// `launch_policy.wantsBassFilter`; without it bass and treble read as
+    /// unavailable and mute acts on the sink at once.
+    pub fn createAsync(allocator: Allocator, bass_filter: bool) !*AudioManager {
         const mainloop = pa.pa_threaded_mainloop_new() orelse return error.MainloopCreateFailed;
         errdefer pa.pa_threaded_mainloop_free(mainloop);
 
@@ -184,7 +187,7 @@ pub const AudioManager = struct {
         // PA's thread is not running yet, so no lock is needed.
         if (pa.pa_context_connect(context, null, pa.PA_CONTEXT_NOFAIL, null) < 0) self.connectionLostLocked();
         if (pa.pa_threaded_mainloop_start(mainloop) < 0) return error.MainloopStartFailed;
-        self.bass = rediwm_bass_create(bassChanged, self);
+        if (bass_filter) self.bass = rediwm_bass_create(bassChanged, self);
         return self;
     }
 
@@ -195,7 +198,7 @@ pub const AudioManager = struct {
             pa.PA_SUBSCRIPTION_MASK_SOURCE | pa.PA_SUBSCRIPTION_MASK_SINK_INPUT |
             pa.PA_SUBSCRIPTION_MASK_SERVER;
         // Fire-and-forget: see the module doc comment on why this must not wait.
-        if (pa.pa_context_subscribe(self.context, mask, null, null)) |op| pa.pa_operation_unref(op);
+        if (pa.pa_context_subscribe(self.context, mask, null, null)) |operation| pa.pa_operation_unref(operation);
 
         self.refreshServerInfoLocked(false);
         self.refreshSinksLocked(false);
@@ -217,9 +220,9 @@ pub const AudioManager = struct {
         // A mute still fading out happens now: the fade dies with the filter.
         if (self.mute_timer != null) {
             self.cancelSinkMute();
-            if (pa.pa_context_set_sink_mute_by_index(self.context, self.pending_mute_sink, 1, signalDone, self)) |op| {
-                while (pa.pa_operation_get_state(op) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
-                pa.pa_operation_unref(op);
+            if (pa.pa_context_set_sink_mute_by_index(self.context, self.pending_mute_sink, 1, signalDone, self)) |operation| {
+                while (pa.pa_operation_get_state(operation) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
+                pa.pa_operation_unref(operation);
             }
         }
         // PA callbacks use the filter; drop it before freeing it.
@@ -271,6 +274,14 @@ pub const AudioManager = struct {
 
     pub fn unlock(self: *AudioManager) void {
         pa.pa_threaded_mainloop_unlock(self.mainloop);
+    }
+
+    /// Whether a sound server answers. Without one the manager stays, waiting
+    /// for it. A change either way wakes the compositor.
+    pub fn connected(self: *AudioManager) bool {
+        self.lock();
+        defer self.unlock();
+        return pa.pa_context_get_state(self.context) == pa.PA_CONTEXT_READY;
     }
 
     /// Do not call while holding the PA lock: native notifications take it.
@@ -370,27 +381,27 @@ pub const AudioManager = struct {
     }
 
     fn refreshSinksLocked(self: *AudioManager, wait: bool) void {
-        const op = pa.pa_context_get_sink_info_list(self.context, sinkInfoCallback, self) orelse return;
-        if (wait) while (pa.pa_operation_get_state(op) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
-        pa.pa_operation_unref(op);
+        const operation = pa.pa_context_get_sink_info_list(self.context, sinkInfoCallback, self) orelse return;
+        if (wait) while (pa.pa_operation_get_state(operation) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
+        pa.pa_operation_unref(operation);
     }
 
     fn refreshSourcesLocked(self: *AudioManager, wait: bool) void {
-        const op = pa.pa_context_get_source_info_list(self.context, sourceInfoCallback, self) orelse return;
-        if (wait) while (pa.pa_operation_get_state(op) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
-        pa.pa_operation_unref(op);
+        const operation = pa.pa_context_get_source_info_list(self.context, sourceInfoCallback, self) orelse return;
+        if (wait) while (pa.pa_operation_get_state(operation) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
+        pa.pa_operation_unref(operation);
     }
 
     fn refreshSinkInputsLocked(self: *AudioManager, wait: bool) void {
-        const op = pa.pa_context_get_sink_input_info_list(self.context, sinkInputInfoCallback, self) orelse return;
-        if (wait) while (pa.pa_operation_get_state(op) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
-        pa.pa_operation_unref(op);
+        const operation = pa.pa_context_get_sink_input_info_list(self.context, sinkInputInfoCallback, self) orelse return;
+        if (wait) while (pa.pa_operation_get_state(operation) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
+        pa.pa_operation_unref(operation);
     }
 
     fn refreshServerInfoLocked(self: *AudioManager, wait: bool) void {
-        const op = pa.pa_context_get_server_info(self.context, serverInfoCallback, self) orelse return;
-        if (wait) while (pa.pa_operation_get_state(op) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
-        pa.pa_operation_unref(op);
+        const operation = pa.pa_context_get_server_info(self.context, serverInfoCallback, self) orelse return;
+        if (wait) while (pa.pa_operation_get_state(operation) == pa.PA_OPERATION_RUNNING) pa.pa_threaded_mainloop_wait(self.mainloop);
+        pa.pa_operation_unref(operation);
     }
 
     // ---- Master volume/mute: always the current default sink. ----
@@ -420,11 +431,11 @@ pub const AudioManager = struct {
         self.action_current = self.action_queue[self.action_head];
         self.action_head = (self.action_head + 1) % self.action_queue.len;
         self.action_len -= 1;
-        const op = if (self.action_current.? == .mic_mute)
+        const pending = if (self.action_current.? == .mic_mute)
             pa.pa_context_get_source_info_by_name(self.context, "@DEFAULT_SOURCE@", actionSource, self)
         else
             pa.pa_context_get_sink_info_by_name(self.context, "@DEFAULT_SINK@", actionSink, self);
-        if (op) |operation| pa.pa_operation_unref(operation) else {
+        if (pending) |operation| pa.pa_operation_unref(operation) else {
             self.action_current = null;
             self.action_len = 0;
         }
@@ -457,6 +468,12 @@ pub const AudioManager = struct {
     pub fn setMasterBalance(self: *AudioManager, balance: f32) void {
         if (!std.math.isFinite(balance)) return;
         self.enqueueAction(.{ .set_balance = std.math.clamp(balance, -1, 1) });
+    }
+
+    /// A mixer gesture at any positive level also asks to unmute the output.
+    pub fn setMasterVolumeFromSlider(self: *AudioManager, volume: f32) void {
+        if (!std.math.isFinite(volume)) return;
+        self.enqueueAction(.{ .set_slider_volume = std.math.clamp(volume, 0, 1) });
     }
 
     // An all-zero channel vector cannot encode balance. Keep the last
@@ -520,7 +537,7 @@ pub const AudioManager = struct {
         for (self.sinks.items) |sink| {
             if (!sink.is_default) continue;
             // `muted` includes a mute still fading out.
-            if (self.setMasterMuteLocked(sink.index, !sink.muted, null)) |op| pa.pa_operation_unref(op);
+            if (self.setMasterMuteLocked(sink.index, !sink.muted, null)) |operation| pa.pa_operation_unref(operation);
             return;
         }
     }
@@ -551,9 +568,9 @@ pub const AudioManager = struct {
         const clamped = std.math.clamp(volume, 0, 1);
         for (self.sources.items) |source| {
             if (!source.is_default) continue;
-            var cv: pa.pa_cvolume = undefined;
-            _ = pa.pa_cvolume_set(&cv, source.channels, volumeToPa(clamped));
-            if (pa.pa_context_set_source_volume_by_index(self.context, source.index, &cv, null, null)) |op| pa.pa_operation_unref(op);
+            var channel_volume: pa.pa_cvolume = undefined;
+            _ = pa.pa_cvolume_set(&channel_volume, source.channels, volumeToPa(clamped));
+            if (pa.pa_context_set_source_volume_by_index(self.context, source.index, &channel_volume, null, null)) |operation| pa.pa_operation_unref(operation);
             return;
         }
     }
@@ -564,7 +581,7 @@ pub const AudioManager = struct {
         for (self.sources.items) |source| {
             if (!source.is_default) continue;
             const want: c_int = if (source.muted) 0 else 1;
-            if (pa.pa_context_set_source_mute_by_index(self.context, source.index, want, null, null)) |op| pa.pa_operation_unref(op);
+            if (pa.pa_context_set_source_mute_by_index(self.context, source.index, want, null, null)) |operation| pa.pa_operation_unref(operation);
             return;
         }
     }
@@ -577,11 +594,11 @@ pub const AudioManager = struct {
         self.lock();
         defer self.unlock();
         const clamped = std.math.clamp(volume, 0, 1);
-        for (self.sink_inputs.items) |si| {
-            if (si.index != index) continue;
-            var cv: pa.pa_cvolume = undefined;
-            _ = pa.pa_cvolume_set(&cv, si.channels, volumeToPa(clamped));
-            if (pa.pa_context_set_sink_input_volume(self.context, si.index, &cv, null, null)) |op| pa.pa_operation_unref(op);
+        for (self.sink_inputs.items) |sink_input| {
+            if (sink_input.index != index) continue;
+            var channel_volume: pa.pa_cvolume = undefined;
+            _ = pa.pa_cvolume_set(&channel_volume, sink_input.channels, volumeToPa(clamped));
+            if (pa.pa_context_set_sink_input_volume(self.context, sink_input.index, &channel_volume, null, null)) |operation| pa.pa_operation_unref(operation);
             return;
         }
     }
@@ -589,10 +606,10 @@ pub const AudioManager = struct {
     pub fn setSinkInputMute(self: *AudioManager, index: u32, muted: bool) void {
         self.lock();
         defer self.unlock();
-        for (self.sink_inputs.items) |si| {
-            if (si.index != index) continue;
+        for (self.sink_inputs.items) |sink_input| {
+            if (sink_input.index != index) continue;
             const want: c_int = if (muted) 1 else 0;
-            if (pa.pa_context_set_sink_input_mute(self.context, si.index, want, null, null)) |op| pa.pa_operation_unref(op);
+            if (pa.pa_context_set_sink_input_mute(self.context, sink_input.index, want, null, null)) |operation| pa.pa_operation_unref(operation);
             return;
         }
     }
@@ -604,7 +621,7 @@ pub const AudioManager = struct {
         const name_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch return;
         self.lock();
         defer self.unlock();
-        if (pa.pa_context_set_default_sink(self.context, name_z, null, null)) |op| pa.pa_operation_unref(op);
+        if (pa.pa_context_set_default_sink(self.context, name_z, null, null)) |operation| pa.pa_operation_unref(operation);
     }
 
     pub fn setDefaultSource(self: *AudioManager, name: []const u8) void {
@@ -612,7 +629,7 @@ pub const AudioManager = struct {
         const name_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch return;
         self.lock();
         defer self.unlock();
-        if (pa.pa_context_set_default_source(self.context, name_z, null, null)) |op| pa.pa_operation_unref(op);
+        if (pa.pa_context_set_default_source(self.context, name_z, null, null)) |operation| pa.pa_operation_unref(operation);
     }
 };
 
@@ -634,15 +651,15 @@ fn actionDone(_: ?*pa.pa_context, success: c_int, userdata: ?*anyopaque) callcon
 }
 
 /// The fade out has played: mute the sink itself.
-fn muteTimerCallback(api: ?*pa.pa_mainloop_api, e: ?*pa.pa_time_event, tv: ?*const pa.struct_timeval, userdata: ?*anyopaque) callconv(.c) void {
-    _ = tv;
+fn muteTimerCallback(api: ?*pa.pa_mainloop_api, event: ?*pa.pa_time_event, time_value: ?*const pa.struct_timeval, userdata: ?*anyopaque) callconv(.c) void {
+    _ = time_value;
     const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
-    if (e) |timer| {
-        if (api) |a| if (a.time_free) |free_fn| free_fn(timer);
+    if (event) |timer| {
+        if (api) |mainloop| if (mainloop.time_free) |free_fn| free_fn(timer);
     }
     self.mute_timer = null;
-    if (pa.pa_context_set_sink_mute_by_index(self.context, self.pending_mute_sink, 1, null, null)) |op| {
-        pa.pa_operation_unref(op);
+    if (pa.pa_context_set_sink_mute_by_index(self.context, self.pending_mute_sink, 1, null, null)) |operation| {
+        pa.pa_operation_unref(operation);
     }
 }
 
@@ -659,7 +676,7 @@ fn actionSink(_: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol: c_int, use
     }
     const sink = info orelse return;
     const action = self.action_current orelse return;
-    const op = if (action == .volume_mute) blk: {
+    const pending = if (action == .volume_mute) blk: {
         const muted = sink.mute != 0 or self.mute_timer != null;
         break :blk self.setMasterMuteLocked(sink.index, !muted, actionDone) orelse {
             // Fading out; report it as muted now.
@@ -684,10 +701,10 @@ fn actionSink(_: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol: c_int, use
                     }
                 }
             },
-            .volume_up, .volume_down, .set_volume => {
+            .volume_up, .volume_down, .set_volume, .set_slider_volume => {
                 const current = @as(f32, @floatFromInt(pa.pa_cvolume_max(&sink.volume))) / pa_volume_norm;
                 const target = switch (action) {
-                    .set_volume => |value| value,
+                    .set_volume, .set_slider_volume => |value| value,
                     .volume_up => current + 0.05,
                     .volume_down => current - 0.05,
                     else => unreachable,
@@ -698,6 +715,7 @@ fn actionSink(_: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol: c_int, use
                 const raising = switch (action) {
                     .volume_up => true,
                     .set_volume => volumeToPa(target) > pa.pa_cvolume_max(&sink.volume),
+                    .set_slider_volume => target > 0,
                     else => false,
                 };
                 if (raising and (sink.mute != 0 or self.mute_timer != null)) {
@@ -721,7 +739,7 @@ fn actionSink(_: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol: c_int, use
         }
         break :blk pa.pa_context_set_sink_volume_by_index(self.context, sink.index, &volume, actionDone, self);
     };
-    if (op) |operation| pa.pa_operation_unref(operation) else actionDone(null, 0, userdata);
+    if (pending) |operation| pa.pa_operation_unref(operation) else actionDone(null, 0, userdata);
 }
 
 fn actionSource(_: ?*pa.pa_context, info: ?*const pa.pa_source_info, eol: c_int, userdata: ?*anyopaque) callconv(.c) void {
@@ -731,7 +749,7 @@ fn actionSource(_: ?*pa.pa_context, info: ?*const pa.pa_source_info, eol: c_int,
     }
     const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
     const source = info orelse return;
-    if (pa.pa_context_set_source_mute_by_index(self.context, source.index, if (source.mute == 0) 1 else 0, actionDone, self)) |op| pa.pa_operation_unref(op) else actionDone(null, 0, userdata);
+    if (pa.pa_context_set_source_mute_by_index(self.context, source.index, if (source.mute == 0) 1 else 0, actionDone, self)) |operation| pa.pa_operation_unref(operation) else actionDone(null, 0, userdata);
 }
 
 fn volumeToPa(volume: f32) pa.pa_volume_t {
@@ -764,11 +782,11 @@ fn stateCallback(context: ?*pa.pa_context, userdata: ?*anyopaque) callconv(.c) v
 
 /// Replaces the failed context with a new one (on PA's thread). The old
 /// one's callbacks are detached first: it must never report into `self`.
-fn reconnectCallback(api: ?*pa.pa_mainloop_api, e: ?*pa.pa_time_event, tv: ?*const pa.struct_timeval, userdata: ?*anyopaque) callconv(.c) void {
-    _ = tv;
+fn reconnectCallback(api: ?*pa.pa_mainloop_api, event: ?*pa.pa_time_event, time_value: ?*const pa.struct_timeval, userdata: ?*anyopaque) callconv(.c) void {
+    _ = time_value;
     const self: *AudioManager = @ptrCast(@alignCast(userdata.?));
-    if (e) |timer| {
-        if (api) |a| if (a.time_free) |free_fn| free_fn(timer);
+    if (event) |timer| {
+        if (api) |mainloop| if (mainloop.time_free) |free_fn| free_fn(timer);
     }
     self.reconnect_timer = null;
     if (self.shutting_down) return;
@@ -915,19 +933,19 @@ fn sinkInputInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_sink_inpu
         return;
     }
     const i = info orelse return;
-    const proplist_name = if (i.proplist) |p| pa.pa_proplist_gets(p, "application.name") else null;
-    const proplist_id = if (i.proplist) |p| pa.pa_proplist_gets(p, "application.id") else null;
-    const proplist_pid = if (i.proplist) |p| pa.pa_proplist_gets(p, "application.process.id") else null;
+    const proplist_name = if (i.proplist) |proplist| pa.pa_proplist_gets(proplist, "application.name") else null;
+    const proplist_id = if (i.proplist) |proplist| pa.pa_proplist_gets(proplist, "application.id") else null;
+    const proplist_pid = if (i.proplist) |proplist| pa.pa_proplist_gets(proplist, "application.process.id") else null;
     // The DSP playback leg is plumbing, not an application volume control.
     if (proplist_id) |id| if (std.mem.eql(u8, std.mem.span(id), "rediwm.bass")) return;
 
     const display_name = proplist_name orelse i.name;
     const name = self.allocator.dupe(u8, std.mem.span(display_name)) catch return;
-    const app_id = self.allocator.dupe(u8, if (proplist_id) |v| std.mem.span(v) else "") catch {
+    const app_id = self.allocator.dupe(u8, if (proplist_id) |value| std.mem.span(value) else "") catch {
         self.allocator.free(name);
         return;
     };
-    const pid: u32 = if (proplist_pid) |v| (std.fmt.parseInt(u32, std.mem.span(v), 10) catch 0) else 0;
+    const pid: u32 = if (proplist_pid) |value| (std.fmt.parseInt(u32, std.mem.span(value), 10) catch 0) else 0;
 
     self.sink_inputs_scratch.append(self.allocator, .{
         .index = i.index,
@@ -945,22 +963,22 @@ fn sinkInputInfoCallback(context: ?*pa.pa_context, info: ?*const pa.pa_sink_inpu
 }
 
 fn freeSinks(allocator: Allocator, items: []const SinkInfo) void {
-    for (items) |s| {
-        allocator.free(s.name);
-        allocator.free(s.description);
+    for (items) |item| {
+        allocator.free(item.name);
+        allocator.free(item.description);
     }
 }
 
 fn freeSources(allocator: Allocator, items: []const SourceInfo) void {
-    for (items) |s| {
-        allocator.free(s.name);
-        allocator.free(s.description);
+    for (items) |item| {
+        allocator.free(item.name);
+        allocator.free(item.description);
     }
 }
 
 fn freeSinkInputs(allocator: Allocator, items: []const SinkInputInfo) void {
-    for (items) |s| {
-        allocator.free(s.name);
-        allocator.free(s.app_id);
+    for (items) |item| {
+        allocator.free(item.name);
+        allocator.free(item.app_id);
     }
 }

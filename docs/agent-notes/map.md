@@ -13,6 +13,48 @@ lines above it. Group files are `host_*.zig` beside the host (`files/app_*.zig`)
 or a lowercase directory named after a TitleCase host (`Dock.zig` → `dock/`).
 `rg 'fn name\('` finds any body directly.
 
+The scene pass lives in `src/scene_pass*.c`, its Vulkan device and frame
+management in `src/vk/`, and shared shader programs in `src/shaders/`.
+Renderer selection happens in `src/server/renderer.zig`. IPC traversal of
+shared widget state lives in `src/ipc/widget_tree.zig`.
+
+## Split files
+
+The rules for splitting are in the root [AGENTS.md](../../AGENTS.md).
+
+Large types are spread over sibling files by concern. A TitleCase host keeps
+its methods in a lowercase directory: `Toplevel.zig` (`toplevel/`),
+`Input.zig` (`input/`), `Taskbar.zig` (`taskbar/`), `Server.zig` (`server/`),
+`Output.zig` (`output/`), `World.zig` (`world/`), `Dock.zig` (`dock/`),
+`Keyboard.zig` (`keyboard/`). Other hosts keep them beside them under a
+prefix: `files/app.zig`, `pdf/app.zig`, `desktop/app.zig`, `images/app.zig`,
+`editor/app.zig` (`app_*.zig`); `files/Client.zig` and the `Client` in
+`editor/main.zig` and `pdf/main.zig` (`client_*.zig`); the `Desktop` in
+`desktop/embedded.zig` (`embedded_tiles.zig`);
+`control_center/ControlCenter.zig` (`tree`, `keys`, `relayout`, `paint.zig`);
+`start_menu/StartMenu.zig` (`menu_*.zig`); `session/lock.zig`, `power.zig`
+(`lock_*`, `power_*.zig`); `systemd.zig` (`systemd/`); `network/manager.zig`,
+`dbus/connection.zig`, `ipc/wait.zig`, `ui/input.zig` (`<name>_*.zig`).
+`ipc/protocol_*.zig`, `ipc/handlers_*.zig`,
+`config/loader_*.zig`, `control_center/sections/appearance_*.zig`,
+`display_*.zig`, `printers_*.zig` and `msg/msg_*.zig`, `ui/paint_*.zig`, `ui/text_*.zig`,
+`ui/theme_*.zig`, `ui/anim_*.zig`, `chrome_paint.zig` re-export their public
+declarations from the original file. `handleRequest`/`handleAction` dispatch
+groups of tags to `handlers_*.zig`, each a `switch` with `else => unreachable`.
+`build.zig` keeps the options and shared modules; programs, data, session
+binaries and test steps are in `build/` and run in the order `build()` calls
+them.
+
+C splits keep the public header and the file's lifecycle in the original
+(`projection.c`, `scene_output.c`, `scene_pass.c`), with the parts
+(`projection_*.c`, …) sharing a private `*_internal.h`: the structs, and small
+per-item helpers as `static inline` (no LTO, so a file boundary must not cost
+them inlining); other shared functions lose `static` and take the file's
+prefix. `build/support.zig` lists the parts, and fixtures that `#include` a .c
+include every part (`projection_test.c`); their cases are `*_test_*.c` files
+included into the same unit. The transfers helper is `files/torrent/helper*.cpp`
+around `helper.hpp`, all in `namespace helper`.
+
 ## Programs
 
 | Binary | Root | Code |
@@ -23,7 +65,7 @@ or a lowercase directory named after a TitleCase host (`Dock.zig` → `dock/`).
 | `rediwm-images` | `src/images_main.zig` | `images/` (`app.zig` + `app_*.zig`) |
 | `rediwm-editor` | `src/editor_main.zig` | `editor/` (`app.zig` + `app_*.zig`, window in `main.zig` + `client_*.zig`) |
 | `rediwm-pdf` | `src/pdf_main.zig` | `pdf/` (sandboxed; window in `main.zig` + `client_*.zig`) |
-| `rediwm-player` | `src/player/main.c` | `player/`: background audio player in C (`engine.c` miniaudio, `mpris.c`, `tray.c`); Files' side is `files/player_link.*` and `files/app_audio.zig` |
+| `rediwm-player` | `src/player/main.c` | `player/`: background audio player in C (`engine.c` miniaudio, `queue.c` the folder queue, `mpris.c` MPRIS and TrackList); Files' side is `files/player_link.*` and `files/app_audio.zig` |
 | `rediwm-video` | `src/video_main.zig` | `video/`: video player on FFmpeg (`c_av`, `src/c/av.h`); workers `pipeline.zig` and `decode.zig`, audio `audio.zig` and `audio_out.c`, VAAPI export `hw.zig`, presentation `player.zig`, `buffers.zig` and `software.zig`; build in `build/video.zig` |
 | `rediwm-monitor` | `src/system_monitor_main.zig` | `system_monitor/` |
 | `rediwm-calculator` | `src/calculator_main.zig` | `calculator/` (window from `app_kit/window.zig`) |
@@ -56,7 +98,11 @@ the parsers and renderers for ufw, firewalld, nftables and pf) and
 `platform` (`src/platform/`, std only): child-process handles, directory
 watching, the program's own path, system helper lookup (`tool.zig`) and
 syscall filters (`seccomp.zig`), the
-seam for other operating systems.
+seam for other operating systems. `src/diff/` (std only, `zig build
+test-diff`) is the text diff engine for Files' Git View and the editor:
+`lines.zig` (line hunks), `myers.zig` (the core), `slide.zig` (Git's hunk
+placement), `words.zig` (changed words in a line), `unified.zig` (context
+groups and the unified format).
 
 ## Compositor
 
@@ -79,8 +125,10 @@ titlebar tabs, `protocol/rediwm-titlebar-tabs-v1.xml`), `Popup.zig`,
 `scroll_layout.zig` and `scroll_layout_geometry.zig` (strip geometry),
 `scroll_tiling.zig` (focus and placement),
 `scroll_motion.zig` (swipes, two-finger and drag-edge scrolling of a strip),
-`window_tabs.zig`,
-`fifo.zig` (wp_fifo_v1 barriers, `docs/plans/fifo.md`),
+`window_visibility.zig` (whether a window or its owner is shown),
+`app_key.zig` and `app_float.zig` (per-app floating choices stored as
+keyed hashes of app IDs),
+`fifo.zig` (wp_fifo_v1 barriers, `docs/plans/fifo.md`).
 `virtual_output.c`/`.zig` (proxy `wlr_output`s for split displays,
 `docs/plans/virtual-monitors.md`), `head/split.zig` (a Head's monitors: build,
 split and merge, following the Head), `config/output_split.zig` (the split model).
@@ -97,7 +145,11 @@ timelines; a view per Output: layout position, mask bit, glass hold); `glass.zig
 `panel_paint` and `panel_present.zig` for compositor-drawn panels;
 `camera.zig`, `geometry.zig`, `color.zig`. Optional movement ribbons use
 `effects/ribbon.zig` (bounded path/mesh), `effects/border.zig` (frame halo),
-`effects/window_move.zig` (movement/resize lifecycle), `effects/window_resize.zig`
+`effects/window_move.zig` (movement/resize lifecycle), `effects/laser.zig` and `effects/laser_scene.zig` (laser projection of
+popups, Start and taskbar previews; previews in `taskbar/preview.zig`),
+`effects/popup_material.zig` and `effects/material_scene.zig` (shader
+backgrounds behind popup and Start controls),
+`effects/window_resize.zig`
 and `effects/resize_mesh.zig` (filled resize membranes), `effects/resize_outline.zig`
 (elastic perimeter), `effects/resize_follow.zig`
 (bounded size lag), `effects/window_minimize.zig`
@@ -110,6 +162,17 @@ and `effects/minimize_mesh.zig` (minimize snapshots and deformation),
 * **Start menu** (`start_menu/`): `panel.zig` re-exports `StartMenu`
   (`StartMenu.zig` + `menu_*.zig`); the app catalog is `applications.zig`
   with `desktop_file.zig` and `scan.zig`; `launch.zig`, `search.zig`.
+  The start menu and the centred launcher (`Mode.launcher`: wider, 6 tile
+  columns, All two by two) are one tree, built by `menu_view.zig`, which
+  knows nothing of the compositor and is painted off screen by
+  `menu_view_tests.zig` (`zig build test-start-menu-view`,
+  `REDIWM_START_MENU_PREVIEW=<dir>` keeps the pictures). `menu_start.zig`
+  feeds it pins, recents (`history.zig`) and open windows; `menu_list.zig`
+  the list, whose rows are apps, windows found by title and WM commands
+  (`menu_commands.zig`, the Shortcuts catalogue; `>` lists only them).
+  Opening a running app shows its windows and actions
+  (`menu_view_windows.zig`, fed by `menu_windows.zig`); `refreshTaskbars`
+  tells the open menu when windows change.
 * **Settings** (`control_center/`, `AGENTS.md` there): the window is
   `ControlCenter.zig` (+ `tree`, `keys`, `relayout`, `paint.zig`); `panel.zig`
   has shared helpers; one `sections/*.zig` per page, the big ones split into

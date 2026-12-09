@@ -4,14 +4,14 @@ const std = @import("std");
 const App = @import("app.zig").App;
 const scrollbar = @import("ui").widgets.scrollbar;
 const anim = @import("ui").anim;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
 const properties = @import("properties.zig");
 const nowMs = @import("app_draw.zig").nowMs;
 
 pub fn maxHorizontalScroll(self: *App) f64 {
-    if (self.transfer_view.active or !self.list_view) return 0;
+    if (!self.list_view) return 0;
     var total: f64 = 0;
     for (self.listWidths()) |width| total += width;
     const overflow = total - @as(f64, @floatFromInt(self.cellWidth() - 20));
@@ -45,6 +45,7 @@ pub fn clampScroll(self: *App) void {
     self.scroll_x = self.horizontalOffset();
     const max_scroll = self.maxScroll();
     self.scroll_y = std.math.clamp(self.scroll_y, 0, max_scroll);
+    self.requestMoreRecursiveSearch();
 }
 
 pub fn maxScroll(self: *App) i32 {
@@ -108,6 +109,7 @@ pub fn handleWheel(self: *App, delta_px: f64, now: i64) void {
     if (self.wheel_glide.settled(now)) {
         if (sidebar) self.sidebar_scroll = @intFromFloat(@round(target)) else self.scroll_y = @intFromFloat(@round(target));
         self.wheel_glide.cancel(target);
+        self.requestMoreRecursiveSearch();
         self.invalidate();
     } else self.stepWheel(now);
 }
@@ -119,6 +121,7 @@ pub fn stepWheel(self: *App, now: i64) void {
     const next: i32 = @intFromFloat(@round(value));
     if (offset.* != next) {
         offset.* = next;
+        if (!self.wheel_sidebar) self.requestMoreRecursiveSearch();
         self.invalidate();
     }
     if (self.wheel_glide.settled(now)) self.wheel_glide.cancel(value);
@@ -131,6 +134,10 @@ pub fn handleScroll(self: *App, delta_px: f64) void {
         return;
     }
     if (self.dialog != null) {
+        if (self.dialog.?.kind == .git_commit) {
+            _ = @import("app_git.zig").commitDialogScroll(self, self.mouse_x, self.mouse_y, delta_px / 20);
+            return;
+        }
         self.handleWheel(delta_px, nowMs());
         return;
     }
@@ -145,6 +152,7 @@ pub fn handleScroll(self: *App, delta_px: f64) void {
         return;
     }
     self.scroll_y = std.math.clamp(self.scroll_y + step, 0, self.maxScroll());
+    self.requestMoreRecursiveSearch();
     self.invalidate();
 }
 
@@ -162,23 +170,23 @@ pub fn handleHorizontalScroll(self: *App, delta_px: f64) void {
 pub fn stepScrollbar(self: *App, now: i64) void {
     const bar = self.scrollbarGeometry();
     const idle = self.menu == null and self.dialog == null;
-    const hovered = if (bar) |b| idle and b.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
+    const hovered = if (bar) |found| idle and found.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
     if (self.scroll_appearance.step(now, self.scroll_y != self.scroll_observed, hovered, self.scroll_drag.active, bar != null)) {
         const viewport: f64 = @floatFromInt(@max(0, self.contentBottom() - self.viewTop()));
         self.addDamage(.{ .x = @floatFromInt(self.w - self.scrollbarGutter()), .y = @floatFromInt(self.viewTop()), .w = @floatFromInt(self.scrollbarGutter()), .h = viewport });
     }
     self.scroll_observed = self.scroll_y;
     const side = self.sidebarScrollbar();
-    const side_hovered = if (side) |b| idle and b.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
+    const side_hovered = if (side) |found| idle and found.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
     if (self.sidebar_scroll_appearance.step(now, self.sidebar_scroll != self.sidebar_scroll_observed, side_hovered, self.sidebar_scroll_drag.active, side != null)) {
-        if (side) |b| self.addDamage(.{ .x = b.track.x, .y = b.track.y, .w = b.track.w, .h = b.track.h });
+        if (side) |found| self.addDamage(.{ .x = found.track.x, .y = found.track.y, .w = found.track.w, .h = found.track.h });
     }
     self.sidebar_scroll_observed = self.sidebar_scroll;
     const horizontal = self.horizontalScrollbar();
-    const horizontal_hovered = if (horizontal) |b| idle and b.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
+    const horizontal_hovered = if (horizontal) |found| idle and found.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
     const offset = self.horizontalOffset();
     if (self.horizontal_appearance.step(now, offset != self.horizontal_observed, horizontal_hovered, self.horizontal_drag.active, horizontal != null)) {
-        if (horizontal) |b| self.addDamage(.{ .x = b.track.x, .y = b.track.y, .w = b.track.w, .h = b.track.h });
+        if (horizontal) |found| self.addDamage(.{ .x = found.track.x, .y = found.track.y, .w = found.track.w, .h = found.track.h });
     }
     self.horizontal_observed = offset;
 }

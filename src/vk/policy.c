@@ -1,0 +1,37 @@
+// A qualification applies to an exact GPU and driver build. The two gates are
+// independent: desktop parity/cost for Automatic and physical PQ cursor colour.
+#include "internal.h"
+
+struct qualified_driver {
+    uint32_t vendor, device, version;
+    VkDriverId driver;
+    struct scene_driver_policy policy;
+};
+
+static const struct qualified_driver qualified[] = {
+    // Add a measured tuple here with the corresponding results in the plan.
+    {0},
+};
+
+bool vk_has_automatic_candidate(void) {
+    for (size_t i = 0; qualified[i].vendor; i++)
+        if (qualified[i].policy.automatic) return true;
+    return false;
+}
+
+struct scene_driver_policy vk_driver_policy(struct wlr_renderer *renderer) {
+    VkPhysicalDevice physical = wlr_vk_renderer_get_physical_device(renderer);
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(physical, &props);
+    if (props.apiVersion < VK_API_VERSION_1_2) return (struct scene_driver_policy){0};
+    VkPhysicalDeviceDriverProperties driver = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    VkPhysicalDeviceProperties2 info = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &driver};
+    vkGetPhysicalDeviceProperties2(physical, &info);
+    for (size_t i = 0; qualified[i].vendor; i++) {
+        const struct qualified_driver *record = &qualified[i];
+        if (props.vendorID == record->vendor && props.deviceID == record->device &&
+            props.driverVersion == record->version && driver.driverID == record->driver)
+            return record->policy;
+    }
+    return (struct scene_driver_policy){0};
+}

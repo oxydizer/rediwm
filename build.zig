@@ -82,6 +82,12 @@ pub fn build(b: *std.Build) void {
     const memory_mod = b.createModule(.{ .root_source_file = b.path("src/memory/allocator.zig"), .target = target, .optimize = optimize });
     // The OS-specific parts (children, file watching, own path): std only.
     const platform_mod = b.createModule(.{ .root_source_file = b.path("src/platform/mod.zig"), .target = target, .optimize = optimize });
+    if (target.result.os.tag == .linux) {
+        platform_mod.link_libc = true;
+        inline for (.{ "src/platform/safe_fs.c", "src/files/trash_root.c", "src/files/trash_empty.c" }) |source| {
+            platform_mod.addCSourceFile(.{ .file = b.path(source), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+        }
+    }
     // Exact copies of Redinit's exported client/wire modules; no compositor protocol implementation.
     const redi_options = b.addOptions();
     redi_options.addOption([]const u8, "name", "redinit");
@@ -112,6 +118,7 @@ pub fn build(b: *std.Build) void {
     ui_mod.addImport("border_glow", border_glow_mod);
     ui_mod.addImport("i18n", i18n_mod);
     ui_mod.addImport("memory", memory_mod);
+    ui_mod.addImport("platform", platform_mod);
     ui_mod.addImport("wayland", wayland);
     ui_mod.addImport("c_gfx", c_headers.gfx);
     ui_mod.linkSystemLibrary("xkbcommon", .{});
@@ -120,6 +127,18 @@ pub fn build(b: *std.Build) void {
     ui_mod.addAnonymousImport("theme-rediwm-light", .{ .root_source_file = b.path("assets/themes/rediwm-light.toml") });
     ui_mod.addAnonymousImport("theme-redi-blue", .{ .root_source_file = b.path("assets/themes/redi-blue.toml") });
     ui_mod.addAnonymousImport("theme-redi-mocha", .{ .root_source_file = b.path("assets/themes/redi-mocha.toml") });
+    ui_mod.addAnonymousImport("theme-amber-dawn", .{ .root_source_file = b.path("assets/themes/amber-dawn.toml") });
+    ui_mod.addAnonymousImport("theme-amber-dusk", .{ .root_source_file = b.path("assets/themes/amber-dusk.toml") });
+    ui_mod.addAnonymousImport("theme-arctic-blue", .{ .root_source_file = b.path("assets/themes/arctic-blue.toml") });
+    ui_mod.addAnonymousImport("theme-candy-arcade", .{ .root_source_file = b.path("assets/themes/candy-arcade.toml") });
+    ui_mod.addAnonymousImport("theme-classic-95", .{ .root_source_file = b.path("assets/themes/classic-95.toml") });
+    ui_mod.addAnonymousImport("theme-graphite-amber", .{ .root_source_file = b.path("assets/themes/graphite-amber.toml") });
+    ui_mod.addAnonymousImport("theme-graphite-scarlet", .{ .root_source_file = b.path("assets/themes/graphite-scarlet.toml") });
+    ui_mod.addAnonymousImport("theme-gruvbox-ember", .{ .root_source_file = b.path("assets/themes/gruvbox-ember.toml") });
+    ui_mod.addAnonymousImport("theme-lime-dusk", .{ .root_source_file = b.path("assets/themes/lime-dusk.toml") });
+    ui_mod.addAnonymousImport("theme-paper-slate", .{ .root_source_file = b.path("assets/themes/paper-slate.toml") });
+    ui_mod.addAnonymousImport("theme-rose-dusk", .{ .root_source_file = b.path("assets/themes/rose-dusk.toml") });
+    ui_mod.addAnonymousImport("theme-teal-dusk", .{ .root_source_file = b.path("assets/themes/teal-dusk.toml") });
     ui_mod.addAnonymousImport("theme-chamfer-blue", .{ .root_source_file = b.path("assets/themes/chamfer-blue.toml") });
     ui_mod.addAnonymousImport("theme-gold", .{ .root_source_file = b.path("assets/themes/gold.toml") });
     ui_mod.addAnonymousImport("theme-blackout", .{ .root_source_file = b.path("assets/themes/blackout.toml") });
@@ -138,7 +157,41 @@ pub fn build(b: *std.Build) void {
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/wallpapers/wallpaper-gold.png"), .prefix, "share/rediwm/themes/gold/wallpapers/wallpaper-gold.png").step);
     const dbus_mod = b.createModule(.{ .root_source_file = b.path("src/dbus/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
     dbus_mod.addImport("wayland", wayland);
+    dbus_mod.addImport("platform", platform_mod);
     dbus_mod.linkSystemLibrary("wayland-server", .{});
+    // Compile and run the nonblocking D-Bus authentication driver tests.
+    // Separate from media tests: media itself still uses synchronous startup.
+    const dbus_auth_tests_module = b.createModule(.{ .root_source_file = b.path("src/dbus/opener.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    dbus_auth_tests_module.addImport("wayland", wayland);
+    dbus_auth_tests_module.addImport("platform", platform_mod);
+    dbus_auth_tests_module.linkSystemLibrary("wayland-server", .{});
+    const dbus_auth_tests = b.addTest(.{ .root_module = dbus_auth_tests_module });
+    const run_dbus_auth_tests = b.addRunArtifact(dbus_auth_tests);
+    b.step("test-dbus-auth", "Run nonblocking D-Bus authentication and connection opener tests").dependOn(&run_dbus_auth_tests.step);
+    const media_tests_module = b.createModule(.{ .root_source_file = b.path("src/media_tests.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    media_tests_module.addImport("dbus", dbus_mod);
+    media_tests_module.addImport("wayland", wayland);
+    media_tests_module.addImport("platform", platform_mod);
+    media_tests_module.linkSystemLibrary("wayland-server", .{});
+    const media_tests = b.addTest(.{ .root_module = media_tests_module });
+    const run_media_tests = b.addRunArtifact(media_tests);
+    b.step("test-media", "Run media selection, registry and MPRIS protocol tests").dependOn(&run_media_tests.step);
+    const media_bus_module = b.createModule(.{ .root_source_file = b.path("src/media_bus_test.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    media_bus_module.addImport("dbus", dbus_mod);
+    media_bus_module.addImport("wayland", wayland);
+    const media_bus_test = b.addExecutable(.{ .name = "media-bus-test", .root_module = media_bus_module });
+    const run_media_bus = b.addSystemCommand(&.{ "dbus-run-session", "--" });
+    run_media_bus.addArtifactArg(media_bus_test);
+    b.step("test-media-bus", "Qualify media discovery on a private D-Bus session").dependOn(&run_media_bus.step);
+    const run_media_restart = b.addSystemCommand(&.{"python3"});
+    run_media_restart.addFileArg(b.path("tests/media_bus_restart.py"));
+    run_media_restart.addArtifactArg(media_bus_test);
+    b.step("test-media-restart", "Qualify media lifecycle across a private daemon restart").dependOn(&run_media_restart.step);
+
+    const media_mod = b.createModule(.{ .root_source_file = b.path("src/media_module.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    media_mod.addImport("dbus", dbus_mod);
+    media_mod.addImport("wayland", wayland);
+    media_mod.addImport("platform", platform_mod);
     const config_mod = b.createModule(.{ .root_source_file = b.path("src/config/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
     config_mod.addImport("ui", ui_mod);
     config_mod.addImport("i18n", i18n_mod);
@@ -192,6 +245,7 @@ pub fn build(b: *std.Build) void {
         .use_lld = use_llvm,
     });
     compositor.root_module.addImport("protocol", protocol_mod);
+    compositor.root_module.addImport("media", media_mod);
     compositor.root_module.addImport("wayland", wayland);
     compositor.root_module.addImport("xkbcommon", xkbcommon);
     compositor.root_module.addImport("wlroots", wlroots);
@@ -224,12 +278,37 @@ pub fn build(b: *std.Build) void {
     compositor.root_module.linkSystemLibrary("xcb", .{});
     compositor.root_module.addCSourceFile(.{ .file = b.path("src/session/auth.c"), .flags = &.{ "-std=c11", b.fmt("-DREDIWM_SYSCONFDIR=\"{s}\"", .{layout.sysconfdir}) } });
     compositor.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const vulkan = b.option(bool, "vulkan", "Build the Vulkan scene backend (default: follow wlroots and Vulkan development files)") orelse blk: {
+        const pkg = b.graph.environ_map.get("PKG_CONFIG") orelse "pkg-config";
+        var code: u8 = undefined;
+        const available = b.runAllowFail(&.{ pkg, "--variable=have_vulkan_renderer", "wlroots-0.20" }, &code, .ignore) catch break :blk false;
+        if (!std.mem.eql(u8, std.mem.trim(u8, available, " \r\n"), "true")) break :blk false;
+        _ = b.runAllowFail(&.{ pkg, "--exists", "vulkan" }, &code, .ignore) catch break :blk false;
+        break :blk true;
+    };
+    support.addVulkan(compositor.root_module, vulkan);
+    const shader_mode = b.option(enum { committed, regenerate }, "shaders", "Source of SPIR-V shader binaries") orelse .committed;
+    const shader_embed = b.addSystemCommand(&.{"python3"});
+    shader_embed.addFileArg(b.path("tools/scene_shaders.py"));
+    shader_embed.addArg("embed");
+    const shader_headers = shader_embed.addOutputDirectoryArg("scene-shaders");
+    if (shader_mode == .regenerate) shader_embed.addArg("--regenerate");
+    shader_embed.addArg("--depfile");
+    _ = shader_embed.addDepFileOutputArg("shaders.d");
+    compositor.root_module.addIncludePath(shader_headers);
     addGlass(b, compositor.root_module, damage_audit);
     if (frame_trace) compositor.root_module.addCMacro("REDIWM_FRAME_TRACE", "1");
     compositor.root_module.addCSourceFile(.{ .file = b.path("src/gpu_timing.c"), .flags = &.{"-std=c11"} });
     b.step("rediwm", "Build the compositor").dependOn(&compositor.step);
 
     b.installArtifact(compositor);
+    // Real compositor input path + private native MPRIS fixture.
+    const run_media_input = b.addSystemCommand(&.{"python3"});
+    run_media_input.addFileArg(b.path("tests/media_keyboard.py"));
+    run_media_input.addArtifactArg(compositor);
+    run_media_input.addArtifactArg(media_bus_test);
+    b.step("test-media-input", "Qualify headless native media keys and MPRIS delivery").dependOn(&run_media_input.step);
+
 
     const msg_cli = b.addExecutable(.{
         .name = "rediwm-msg",
@@ -243,9 +322,12 @@ pub fn build(b: *std.Build) void {
         .use_lld = use_llvm,
     });
     msg_cli.root_module.addImport("protocol", protocol_mod);
+    msg_cli.root_module.addImport("platform", platform_mod);
     b.installArtifact(msg_cli);
 
     const ctx: Context = .{
+        .shader_headers = shader_headers,
+        .vulkan = vulkan,
         .b = b,
         .layout = layout,
         .target = target,
@@ -274,9 +356,23 @@ pub fn build(b: *std.Build) void {
         .protocol_mod = protocol_mod,
         .c = c_headers,
     };
-    const app = apps.add(ctx);
-    player_build.add(ctx);
     const video = video_build.add(ctx);
+    const recorder = b.addExecutable(.{
+        .name = "rediwm-recorder",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/recorder_main.zig"), .target = target, .optimize = optimize, .link_libc = true }),
+        .use_llvm = use_llvm,
+        .use_lld = use_llvm,
+    });
+    recorder.root_module.addImport("wayland", wayland);
+    recorder.root_module.addImport("platform", platform_mod);
+    recorder.root_module.addImport("c", c_headers.libc);
+    recorder.root_module.addImport("c_av", c_headers.av);
+    for ([_][]const u8{ "wayland-client", "libavformat", "libavcodec", "libavutil", "libswscale" }) |lib| recorder.root_module.linkSystemLibrary(lib, .{});
+    const install_recorder = b.addInstallArtifact(recorder, .{});
+    b.getInstallStep().dependOn(&install_recorder.step);
+    b.step("recorder", "Build the screen recorder").dependOn(&install_recorder.step);
+    const app = apps.add(ctx, video.install_step);
+    player_build.add(ctx);
     qt_style.add(ctx);
     const files = app.files;
     const images = app.images;
@@ -293,7 +389,7 @@ pub fn build(b: *std.Build) void {
             .install_dir = .lib,
             .install_subdir = "rediwm",
         });
-        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, rediterm, theme_helper, video }) |exe|
+        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, rediterm, theme_helper, video.executable, recorder }) |exe|
             exe.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm");
     }
     data.add(ctx);
@@ -302,11 +398,13 @@ pub fn build(b: *std.Build) void {
     const session_supervisor = session.session_supervisor;
 
     const zig_tests = tests.addZig(ctx, session);
-    video_build.addTests(ctx, zig_tests.test_step);
+    zig_tests.test_step.dependOn(&run_media_tests.step);
+    video_build.addTests(ctx, zig_tests.test_step, video.executable);
     @import("build/keys.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
     @import("build/firewall.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
     @import("build/printing.zig").add(ctx);
     const ui_tests_module = zig_tests.ui_tests_module;
+    ui_tests_module.addImport("media", media_mod);
     const ipc_tests_module = zig_tests.ipc_tests_module;
     const files_tests = zig_tests.files_tests;
     const images_tests = zig_tests.images_tests;
@@ -318,7 +416,7 @@ pub fn build(b: *std.Build) void {
     const dbus_service = zig_tests.dbus_service;
     const polkit_service = zig_tests.polkit_service;
 
-    inline for (.{ files.root_module, images.root_module, editor.root_module, pdf.root_module, monitor.root_module, calculator.root_module, rediterm.root_module, files_tests.root_module, images_tests.root_module, editor_tests.root_module, pdf_tests.root_module }) |module| {
+    inline for (.{ files.root_module, images.root_module, editor.root_module, pdf.root_module, share_picker.root_module, monitor.root_module, calculator.root_module, rediterm.root_module, files_tests.root_module, images_tests.root_module, editor_tests.root_module, pdf_tests.root_module }) |module| {
         module.addImport("app_kit", app_kit_mod);
     }
     // Hosts also rasterize app-specific content through their own C imports.

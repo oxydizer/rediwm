@@ -4,14 +4,12 @@
 
 const std = @import("std");
 const wl = @import("wayland").client.wl;
-const ClientCursor = @import("ui").client_cursor;
 const key_repeat = @import("ui").key_repeat;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const client_tabs = @import("client_tabs.zig");
 const main_mod = @import("main.zig");
 const Client = main_mod.Client;
-const OutputInfo = main_mod.OutputInfo;
 const Setup = main_mod.Setup;
 const a = std.heap.c_allocator;
 
@@ -23,6 +21,7 @@ pub fn create(display: *wl.Display, setup: Setup, primary: bool, paths: []const 
     errdefer a.destroy(self);
     self.* = .{ .display = display, .app = try app_mod.App.init(setup.io) };
     self.app.environ = setup.environ;
+    self.app.loadPreferences();
     self.app.join();
     if (primary) self.app.openDrafts(setup.environ);
     for (paths) |path| self.app.open(path);
@@ -32,20 +31,17 @@ pub fn create(display: *wl.Display, setup: Setup, primary: bool, paths: []const 
 
     const registry = try display.getRegistry();
     self.registry = registry;
+    self.outputs.onChange(*Client, self, Client.recomputeScale);
     registry.setListener(*Client, Client.registryEvent, self);
 
     if (display.roundtrip() != .SUCCESS) return error.DisplayFailed;
     if (self.compositor == null or self.shm == null or self.wm_base == null) {
         return error.MissingWaylandGlobals;
     }
+    self.buffers.shm = self.shm.?;
 
-    if (self.output_manager) |manager| {
-        for (self.outputs.items) |info| {
-            info.logical = try manager.getXdgOutput(info.proxy);
-            info.logical.?.setListener(*OutputInfo, Client.logicalOutputEvent, info);
-        }
-        if (display.roundtrip() != .SUCCESS) return error.DisplayFailed;
-    }
+    // Logical output sizes, for the first window size.
+    if (self.outputs.manager != null and display.roundtrip() != .SUCCESS) return error.DisplayFailed;
 
     if (self.seat) |seat| {
         try self.clipboard.setup(seat);
@@ -56,8 +52,7 @@ pub fn create(display: *wl.Display, setup: Setup, primary: bool, paths: []const 
     self.surface.setListener(*Client, Client.surfaceEvent, self);
     self.ime.surface = self.surface;
 
-    self.cursor_surface = try self.compositor.?.createSurface();
-    if (self.cursor_shape.manager == null) self.cursor_theme = ClientCursor.loadFallback(self.shm.?);
+    try self.cursor.createFallback(self.compositor.?, self.shm.?);
 
     // Before the shell role, like the decoration: the compositor adopts the strip
     // when the toplevel appears. It stays hidden until `client_tabs.sync` commits.
@@ -121,6 +116,7 @@ pub fn step(self: *Client) !void {
     self.caret_state = caret_state;
     self.app.stepReflow(now);
     self.app.stepCaret(now, caret_state.active, restart, snap);
+    self.app.stepMenus(now);
     try self.render();
 }
 
@@ -130,7 +126,7 @@ pub fn destroy(self: *Client) void {
     // connection outlives it, so each one goes first, or the next event for it
     // lands in freed memory.
     if (self.keyboard) |k| if (k.getVersion() >= 3) k.release() else k.destroy();
-    if (self.pointer) |p| if (p.getVersion() >= 3) p.release() else p.destroy();
+    if (self.pointer) |pointer| if (pointer.getVersion() >= 3) pointer.release() else pointer.destroy();
     if (self.seat) |seat| if (seat.getVersion() >= 5) seat.release() else seat.destroy();
     self.keyboard = null;
     self.pointer = null;
@@ -139,30 +135,20 @@ pub fn destroy(self: *Client) void {
     self.frame_callback = null;
     if (self.activation) |activation| activation.destroy();
     self.activation = null;
-    for (self.outputs.items) |info| {
-        if (info.logical) |logical| logical.destroy();
-        info.proxy.destroy();
-        a.destroy(info);
-    }
-    self.outputs.deinit(a);
-    self.entered_outputs.deinit(a);
+    self.outputs.deinit();
     if (self.xkb_state) |state| c.xkb_state_unref(state);
     if (self.xkb_context) |context| c.xkb_context_unref(context);
 
     if (self.decoration) |dec| dec.destroy();
     self.xdg_toplevel.destroy();
     self.xdg_surface.destroy();
-    if (self.wm_base) |wm| wm.destroy();
+    if (self.wm_base) |wm_base| wm_base.destroy();
     self.wm_base = null;
     self.tabs.deinit();
-    if (self.cursor_theme) |theme_ptr| theme_ptr.destroy();
-    self.cursor_shape.deinit();
-    self.cursor_surface.destroy();
+    self.cursor.deinit();
     self.surface.destroy();
     if (self.registry) |registry| registry.destroy();
-    for (self.buffers) |slot| {
-        if (slot) |buffer| buffer.destroy();
-    }
+    self.buffers.deinit();
     self.app.deinit();
     self.clipboard.deinit();
     self.compose.deinit();

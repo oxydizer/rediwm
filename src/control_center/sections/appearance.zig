@@ -122,8 +122,6 @@ pub const restoreItemFocus = appearance_items.restoreItemFocus;
 pub const captureItemFocus = appearance_items.captureItemFocus;
 pub const itemKey = appearance_items.itemKey;
 pub const ItemToggle = appearance_items.ItemToggle;
-pub const buildWindowTabs = appearance_dock.buildWindowTabs;
-pub const onWindowTabsChanged = appearance_dock.onWindowTabsChanged;
 pub const section = appearance_dock.section;
 pub const onDockChanged = appearance_dock.onDockChanged;
 pub const onDockAutoHideChanged = appearance_dock.onDockAutoHideChanged;
@@ -135,7 +133,7 @@ pub const onDockHeightChanged = appearance_dock.onDockHeightChanged;
 pub const updateDockZoomLabel = appearance_dock.updateDockZoomLabel;
 pub const onDockHoverZoomChanged = appearance_dock.onDockHoverZoomChanged;
 
-pub const segmented_width: f32 = 180;
+pub const segmented_width = panel.metrics.segmented_width;
 /// The dock's corner radius slider. A theme's `dock_radius` of zero means "the
 /// window radius", so the slider starts at 1 px (square to the eye) and a
 /// chosen value is never mistaken for it. Half the tallest dock caps it.
@@ -159,8 +157,8 @@ pub const focus_zoom_descriptions = [_]i18n.Message{
     i18n.msg("Zoom the desktop to the selected window's level; fade windows passed by the camera."),
 };
 
-pub fn indexOfReducedMotion(m: anim.ReducedMotion) usize {
-    return switch (m) {
+pub fn indexOfReducedMotion(reduced_motion: anim.ReducedMotion) usize {
+    return switch (reduced_motion) {
         .auto => 0,
         .on => 1,
         .off => 2,
@@ -171,10 +169,23 @@ pub fn indexOfReducedMotion(m: anim.ReducedMotion) usize {
 /// index into `Section.px` below. Grouped into an array instead of one field
 /// per control since the pixel sliders
 /// are otherwise identical boilerplate.
+const Disclosure = @import("../disclosure.zig").Section;
+
 pub const PxControl = struct {
     header_children: [2]Widget = undefined,
     group_children: [2]Widget = undefined,
     value_buf: [16]u8 = undefined,
+    editor: @import("../number.zig").Editor = .{},
+
+    pub fn updateValue(control: *PxControl, value: []const u8) void {
+        const readout = &control.header_children[1];
+        if (readout.kind == .text) {
+            readout.kind.text.content = value;
+            readout.markPaintDirty();
+        } else {
+            control.editor.update();
+        }
+    }
 };
 
 pub const px_taskbar_size = 0;
@@ -199,6 +210,8 @@ pub const px_taskbar_length = 18;
 pub const px_taskbar_radius = 19;
 pub const px_dock_opacity = 20;
 pub const px_dock_radius = 21;
+/// 22–27 are the projection sliders and 28 is the popup material intensity.
+pub const px_taskbar_width = 29;
 
 pub const Section = struct {
     cc: *panel.ControlCenter = undefined,
@@ -216,6 +229,12 @@ pub const Section = struct {
     /// The page: `groups`, each one card with a title over its rows.
     group_storage: [row_count + groups.len]Widget = undefined,
     group_cards: [groups.len]Widget = undefined,
+    window_detail_rows: [5]Widget = undefined,
+    animation_detail_rows: [2]Widget = undefined,
+    theme_management: Disclosure = .{},
+    toolkit_integration: Disclosure = .{},
+    window_advanced: Disclosure = .{},
+    animation_advanced: Disclosure = .{},
     dock_children: [2]Widget = undefined,
     dock_position_children: [2]Widget = undefined,
     dock_auto_hide_children: [2]Widget = undefined,
@@ -270,6 +289,7 @@ pub const Section = struct {
     reduced_motion_row_children: [2]Widget = undefined,
     effect_row_children: [3][2]Widget = undefined,
     effect_label_children: [3][2]Widget = undefined,
+    font_rendering_children: [2]Widget = undefined,
     font_row_children: [2]Widget = undefined,
     radius_row_children: [2]Widget = undefined,
     shadow_row_children: [2]Widget = undefined,
@@ -285,18 +305,36 @@ pub const Section = struct {
     darkness_value_buf: [16]u8 = undefined,
     /// Chrome geometry and tint share one card.
     chrome_group_children: [4]Widget = undefined,
-    tabs_children: [3]Widget = undefined,
-    tabs_built: bool = false,
-    tabs_scroll: @import("ui").layout.ScrollState = .{},
     inactive_opacity_header_children: [2]Widget = undefined,
     inactive_opacity_group_children: [2]Widget = undefined,
     inactive_opacity_value_buf: [16]u8 = undefined,
     terminal_opacity_header_children: [2]Widget = undefined,
     terminal_opacity_group_children: [2]Widget = undefined,
     terminal_opacity_value_buf: [16]u8 = undefined,
-    px: [22]PxControl = undefined,
-    taskbar_section_children: [15]Widget = undefined,
+    px: [px_taskbar_width + 1]PxControl = @splat(.{}),
+    projection_children: [18]Widget = undefined,
+    projection_advanced: Disclosure = .{},
+    projection_details: [11]Widget = undefined,
+    /// Title, the primary switches, then the folded motion and look controls.
+    projection_main: [8]Widget = undefined,
+    projection_widget_focus_children: [2]Widget = undefined,
+    material_children: [5]Widget = undefined,
+    material_enabled_children: [2]Widget = undefined,
+    material_preset_children: [2]Widget = undefined,
+    material_animated_children: [2]Widget = undefined,
+    projection_opening_children: [2]Widget = undefined,
+    projection_motion_children: [2]Widget = undefined,
+    projection_motion_style_children: [2]Widget = undefined,
+    projection_period_children: [2]Widget = undefined,
+    taskbar_previews_children: [2]Widget = undefined,
+    preview_size_children: [2]Widget = undefined,
+    popup_projection_children: [2]Widget = undefined,
+    start_projection_children: [2]Widget = undefined,
+    projection_beams_children: [2]Widget = undefined,
+    projection_sheen_children: [2]Widget = undefined,
+    taskbar_section_children: [16]Widget = undefined,
     taskbar_position_children: [2]Widget = undefined,
+    taskbar_icons_children: [2]Widget = undefined,
     taskbar_auto_hide_children: [2]Widget = undefined,
     taskbar_alignment_children: [2]Widget = undefined,
     clock_bold_children: [2]Widget = undefined,
@@ -362,7 +400,7 @@ pub fn startLogoImage(out: *Section, a: std.mem.Allocator, logical: i32) StartLo
         lookup = server.iconLookup(start_button.builtin_logo, size_px);
     }
     const entry = switch (lookup) {
-        .ready => |e| e,
+        .ready => |entry| entry,
         .pending => {
             out.start_logo_pending = true;
             return result;
@@ -373,9 +411,9 @@ pub fn startLogoImage(out: *Section, a: std.mem.Allocator, logical: i32) StartLo
     if (custom.len == 0) {
         if (theme.taskbar(.start_button_logo_color)) |tint| {
             for (pixels) |*pixel| {
-                var c = col.Straight.fromRgba(tint);
-                c.a *= @as(f32, @floatFromInt(pixel.* >> 24)) / 255.0;
-                pixel.* = c.argb();
+                var color = col.Straight.fromRgba(tint);
+                color.a *= @as(f32, @floatFromInt(pixel.* >> 24)) / 255.0;
+                pixel.* = color.argb();
             }
         }
     }
@@ -384,31 +422,28 @@ pub fn startLogoImage(out: *Section, a: std.mem.Allocator, logical: i32) StartLo
 }
 
 /// A decode finished: a preview that was waiting for one can now show it.
-pub fn iconsReady(s: *Section) void {
-    if ((s.start_logo_pending or s.theme_preview_pending) and s.cc.page == .appearance) s.cc.refresh();
+pub fn iconsReady(self: *Section) void {
+    if ((self.start_logo_pending or self.theme_preview_pending) and self.cc.page == .appearance) self.cc.refresh();
 }
 
-pub fn indexOfNearest(values: []const f32, v: f32) usize {
+pub fn indexOfNearest(values: []const f32, wanted: f32) usize {
     var best: usize = 0;
-    var best_d = @abs(values[0] - v);
+    var best_d = @abs(values[0] - wanted);
     for (values, 0..) |candidate, i| {
-        const d = @abs(candidate - v);
-        if (d < best_d) {
-            best_d = d;
+        const distance = @abs(candidate - wanted);
+        if (distance < best_d) {
+            best_d = distance;
             best = i;
         }
     }
     return best;
 }
 
-pub fn labelWidget(content: []const u8) Widget {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = content, .font_size = theme.global.app_text_size, .weight = 600, .color = t.fg } } };
-}
+pub const labelWidget = panel.settingLabel;
 
 pub fn valueWidget(content: []const u8) Widget {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = content, .font_size = theme.global.app_text_size, .color = t.dim } } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = content, .font_size = theme.global.app_text_size, .color = palette.dim } } };
 }
 
 /// The readout beside a slider, in a rounded label.
@@ -416,10 +451,7 @@ pub fn pillWidget(content: []const u8) Widget {
     return ui_slider.valuePill(content, theme.global.app_text_size, panel.palette().dim);
 }
 
-pub fn sectionLabel(content: []const u8) Widget {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = content, .font_size = theme.global.app_heading_size, .weight = 700, .color = t.dim } } };
-}
+pub const sectionLabel = panel.sectionTitle;
 
 /// Builds one "label ... value / slider" pixel-value row and formats its
 /// initial value into `out.px[idx].value_buf`.
@@ -430,11 +462,16 @@ pub fn pxGroup(out: *Section, idx: usize, label_text: []const u8, value: f32, mi
 /// `pxGroup` for a value that isn't in pixels, such as a percentage.
 pub fn unitGroup(out: *Section, idx: usize, label_text: []const u8, value: f32, min: f32, max: f32, step: f32, on_change: *const fn (?*anyopaque, usize, f32) void, unit: []const u8) Widget {
     const formatted = std.fmt.bufPrint(&out.px[idx].value_buf, "{d}{s}", .{ @as(i32, @intFromFloat(@round(value))), unit }) catch "?";
-    out.px[idx].header_children = .{ labelWidget(label_text), pillWidget(formatted) };
-    const header: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .children = &out.px[idx].header_children };
     const slider: Widget = .{ .kind = .{ .slider = .{ .value = value, .min = min, .max = max, .step = step, .owner = out, .on_change = on_change } } };
-    out.px[idx].group_children = .{ header, slider };
-    return .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.px[idx].group_children };
+    const row = panel.sliderRow(&out.px[idx].group_children, &out.px[idx].header_children, label_text, slider, formatted);
+    const edit_name: ?[]const u8 = switch (idx) {
+        px_chrome_height => "chrome_height_value",
+        px_chrome_control_gap => "chrome_control_gap_value",
+        px_window_gap => "window_gap_value",
+        else => null,
+    };
+    if (edit_name) |name| out.px[idx].editor.bind(&out.px[idx].header_children, name, unit);
+    return row;
 }
 
 /// Comptime-specialized `on_change` handler for `Section.px[idx]`, writing
@@ -454,11 +491,10 @@ pub fn PxHandler(comptime idx: usize, comptime field: []const u8, comptime taskb
 pub fn UnitHandler(comptime idx: usize, comptime field: []const u8, comptime taskbar_geometry: bool, comptime unit: []const u8) type {
     return struct {
         pub fn changed(owner: ?*anyopaque, _: usize, value: f32) void {
-            const s = section(owner);
+            const self = section(owner);
             @field(theme.global, field) = value;
-            const formatted = std.fmt.bufPrint(&s.px[idx].value_buf, "{d}" ++ unit, .{@as(i32, @intFromFloat(@round(value)))}) catch "?";
-            s.px[idx].header_children[1].kind.text.content = formatted;
-            s.px[idx].header_children[1].markDirty();
+            const formatted = std.fmt.bufPrint(&self.px[idx].value_buf, "{d}" ++ unit, .{@as(i32, @intFromFloat(@round(value)))}) catch "?";
+            self.px[idx].updateValue(formatted);
             applyThemeChangeImpl(section(owner), taskbar_geometry);
         }
     };
@@ -467,9 +503,8 @@ pub fn UnitHandler(comptime idx: usize, comptime field: []const u8, comptime tas
 pub fn build(out: *Section, cc: *panel.ControlCenter) void {
     out.item_drag = null;
     out.cc = cc;
-    if (out.tabs_built and out.tabs_children[2].kind == .scroll_container) out.tabs_scroll = out.tabs_children[2].kind.scroll_container;
     _ = out.arena.reset(.free_all);
-    const t = theme.global;
+    const tokens = theme.global;
     const server = out.cc.server;
     const arena = out.arena.allocator();
 
@@ -480,12 +515,12 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
     const pal = panel.palette();
     buildColorRows(out, arena, pal);
 
-    buildBehaviorRows(out, pal);
+    const drag_scale_row = buildBehaviorRows(out, pal);
     buildEffectRows(out, pal);
 
-    buildFontRows(out, arena, t, pal);
+    buildFontRows(out, arena, tokens, pal);
 
-    const chrome_row = buildChromeRow(out, t);
+    buildChromeRow(out, tokens);
 
     const inactive_opacity_row = inactiveOpacityRow(out);
 
@@ -493,50 +528,78 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
 
     const gap_val: f32 = @floatFromInt(@min(out.cc.server.config.compositor.windowGap(), max_window_gap));
     const window_gap_row = pxGroup(out, px_window_gap, i18n.tr("Snapped window gap"), gap_val, 0, max_window_gap, 1, &onWindowGapChanged);
+    out.px[px_window_gap].header_children[0].name = "window_gap";
 
-    const taskbar_section = buildTaskbarSection(out, t, pal);
+    const taskbar_section = buildTaskbarSection(out, tokens, pal);
 
-    const start_menu_section = buildStartMenuSection(out, arena, t, pal);
+    const start_menu_section = buildStartMenuSection(out, arena, tokens, pal);
 
-    const pack_controls = buildThemePackRows(out, arena, server, pal, matched_index);
+    const pack_controls = buildThemePackRows(out, arena, server, matched_index);
     buildDockRows(out, server);
+    var integration = out.toolkit_integration.build(cc, .app_integration, i18n.tr("App colour integration"), .{
+        .kind = .container,
+        .direction = .column,
+        .gap = panel.metrics.row_gap,
+        .width = .{ .percent = 1 },
+        .children = out.app_colors_children[0..out.app_colors_len],
+    });
+    integration.width = .{ .percent = 1 };
+    out.window_detail_rows = .{
+        out.chrome_group_children[1], out.chrome_group_children[2], out.chrome_group_children[3],
+        inactive_opacity_row,         terminal_opacity_row,
+    };
+    const advanced_windows = out.window_advanced.advanced(cc, .window_chrome, .{
+        .kind = .container,
+        .direction = .column,
+        .gap = panel.metrics.row_gap,
+        .width = .{ .percent = 1 },
+        .children = &out.window_detail_rows,
+    });
+    out.animation_detail_rows = .{ panel.settingRow(&out.anim_speed_row_children), drag_scale_row };
+    const advanced_animation = out.animation_advanced.advanced(cc, .animation, .{
+        .kind = .container,
+        .direction = .column,
+        .gap = panel.metrics.row_gap,
+        .width = .{ .percent = 1 },
+        .children = &out.animation_detail_rows,
+    });
     out.row_storage = .{
-        .{ .kind = .container, .direction = .column, .gap = 8, .children = pack_controls },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.icon_theme_row },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.theme_row_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.taskbar_theme_row_children },
-        .{ .kind = .container, .direction = .column, .gap = 8, .children = out.app_colors_children[0..out.app_colors_len] },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.dark_row_children },
+        pack_controls,
+        panel.settingRow(&out.icon_theme_row),
+        panel.settingRow(&out.theme_row_children),
+        panel.settingRow(&out.taskbar_theme_row_children),
+        integration,
+        panel.settingRow(&out.dark_row_children),
         .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.wallpaper_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.splash_row_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.dodge_row_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.anim_enabled_row_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.anim_speed_row_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.reduced_motion_row_children },
+        panel.settingRow(&out.splash_row_children),
+        panel.settingRow(&out.dodge_row_children),
+        panel.settingRow(&out.anim_enabled_row_children),
+        advanced_animation,
+        panel.settingRow(&out.reduced_motion_row_children),
         .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.focus_zoom_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.switcher_style_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.drag_feedback_children },
-        .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.drag_scale_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.effect_row_children[0] },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.effect_row_children[1] },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.effect_row_children[2] },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.cursor_row_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.family_row_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.font_row_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.radius_row_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.shadow_row_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.glow_row_children },
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.button_hover_glow_row_children },
-        chrome_row,
-        buildWindowTabs(out),
-        .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.dim_row_children },
-        inactive_opacity_row,
-        terminal_opacity_row,
+        panel.settingRow(&out.switcher_style_children),
+        panel.settingRow(&out.drag_feedback_children),
+        panel.settingRow(&out.effect_row_children[0]),
+        panel.settingRow(&out.effect_row_children[1]),
+        panel.settingRow(&out.effect_row_children[2]),
+        panel.settingRow(&out.cursor_row_children),
+        panel.settingRow(&out.family_row_children),
+        panel.settingRow(&out.font_row_children),
+        panel.settingRow(&out.font_rendering_children),
+        panel.settingRow(&out.radius_row_children),
+        panel.settingRow(&out.shadow_row_children),
+        panel.settingRow(&out.glow_row_children),
+        panel.settingRow(&out.button_hover_glow_row_children),
+        out.chrome_group_children[0],
+        advanced_windows,
+        panel.settingRow(&out.dim_row_children),
         window_gap_row,
-        pxGroup(out, px_scrollbar_width, i18n.tr("Scrollbar width"), t.scrollbar_width, 4, 24, 1, &PxHandler(px_scrollbar_width, "scrollbar_width", false).changed),
+        pxGroup(out, px_scrollbar_width, i18n.tr("Scrollbar width"), tokens.scrollbar_width, 4, 24, 1, &PxHandler(px_scrollbar_width, "scrollbar_width", false).changed),
         .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.dock_group_children },
         taskbar_section,
         start_menu_section,
+        @import("appearance_projection.zig").build(out),
+        @import("appearance_materials.zig").build(out),
     };
     var at: usize = 0;
     for (groups, &out.group_cards) |group, *card| {
@@ -550,7 +613,8 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
             at += 1;
         }
         // An untitled group is one row that brings its own title.
-        card.* = if (group.title == null) out.group_storage[start] else .{ .kind = .container, .direction = .column, .gap = 16, .children = out.group_storage[start..at] };
+        card.* = if (group.title == null) out.group_storage[start] else .{ .kind = .container, .direction = .column, .gap = panel.metrics.row_gap, .children = out.group_storage[start..at] };
+        card.grid_span = group.full_width;
     }
     out.top_children = .{
         .{ .kind = .{ .text = .{ .content = i18n.tr("APPEARANCE"), .font_size = theme.global.app_heading_size, .weight = 700, .color = pal.dim } } },
@@ -594,39 +658,41 @@ pub const Row = enum {
     focus_zoom,
     switcher_style,
     drag_feedback,
-    drag_scale,
     effect_window_move,
     effect_window_resize,
     effect_window_minimize,
     cursor,
     font_family,
     font_size,
+    font_rendering,
     radius,
     shadow,
     edge_glow,
     button_hover_glow,
-    chrome_opacity,
-    window_tabs,
+    chrome_height,
+    window_advanced,
     inactive_dim,
-    inactive_opacity,
-    terminal_opacity,
     window_gap,
     scrollbar_width,
     dock,
     taskbar,
     start_menu,
+    projection,
+    popup_material,
 };
 pub const row_count = @typeInfo(Row).@"enum".field_names.len;
 
-pub const groups = [_]struct { title: ?i18n.Message, rows: []const Row }{
+pub const groups = [_]struct { title: ?i18n.Message, rows: []const Row, full_width: bool = false }{
     .{ .title = i18n.msg("Themes & colours"), .rows = &.{ .theme, .taskbar_theme, .theme_pack, .icon_theme, .dark_mode, .app_colors } },
     .{ .title = i18n.msg("Wallpaper"), .rows = &.{.wallpaper} },
-    .{ .title = i18n.msg("Fonts & cursor"), .rows = &.{ .font_family, .font_size, .cursor } },
-    .{ .title = i18n.msg("Windows"), .rows = &.{ .radius, .shadow, .edge_glow, .button_hover_glow, .chrome_opacity, .window_tabs, .inactive_dim, .inactive_opacity, .terminal_opacity, .window_gap, .scrollbar_width } },
-    .{ .title = i18n.msg("Motion & feedback"), .rows = &.{ .animations, .animation_speed, .reduced_motion, .focus_zoom, .switcher_style, .drag_feedback, .drag_scale, .dodge_file_drags, .launch_splash } },
+    .{ .title = i18n.msg("Windows"), .full_width = true, .rows = &.{ .radius, .shadow, .edge_glow, .button_hover_glow, .chrome_height, .inactive_dim, .window_gap, .scrollbar_width, .window_advanced } },
+    .{ .title = i18n.msg("Fonts & cursor"), .rows = &.{ .font_family, .font_size, .font_rendering, .cursor } },
+    .{ .title = i18n.msg("Motion & feedback"), .rows = &.{ .animations, .reduced_motion, .focus_zoom, .switcher_style, .drag_feedback, .dodge_file_drags, .launch_splash, .animation_speed } },
     .{ .title = i18n.msg("Effects"), .rows = &.{ .effect_window_move, .effect_window_resize, .effect_window_minimize } },
     .{ .title = null, .rows = &.{.dock} },
-    .{ .title = null, .rows = &.{.taskbar} },
+    .{ .title = null, .rows = &.{.taskbar}, .full_width = true },
+    .{ .title = null, .rows = &.{.popup_material} },
+    .{ .title = null, .rows = &.{.projection} },
     .{ .title = null, .rows = &.{.start_menu} },
 };
 

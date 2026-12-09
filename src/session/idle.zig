@@ -32,11 +32,9 @@ pub const Clock = struct {
     mock_now_ms: ?i64 = null,
 
     pub fn nowMs(self: Clock) i64 {
-        if (self.mock_now_ms) |m| return m;
-        if (self.now_ms_fn) |f| return f();
-        var ts: std.posix.timespec = undefined;
-        _ = std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts);
-        return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000);
+        if (self.mock_now_ms) |mock_now_ms| return mock_now_ms;
+        if (self.now_ms_fn) |now_ms_fn| return now_ms_fn();
+        return @import("platform").clock.monotonicMs();
     }
 };
 
@@ -195,7 +193,7 @@ pub const IdleManager = struct {
             if (server.greeter_mode) return false;
             if (server.session) |session| if (!session.active) return false;
         }
-        if (self.config.enabled) |e| return e;
+        if (self.config.enabled) |enabled| return enabled;
         if (self.server) |server| return server.backend.hasDrm();
         return false;
     }
@@ -369,16 +367,16 @@ pub const IdleManager = struct {
             const w: f64 = @floatFromInt(toplevel.chrome_width);
             const h: f64 = @floatFromInt(toplevel.chrome_height);
 
-            const tl = camera.toLayout(bounds, x, y);
-            const br = camera.toLayout(bounds, x + w, y + h);
-            const min_x = @min(tl.x, br.x);
-            const max_x = @max(tl.x, br.x);
-            const min_y = @min(tl.y, br.y);
-            const max_y = @max(tl.y, br.y);
+            const top_left = camera.toLayout(bounds, x, y);
+            const bottom_right = camera.toLayout(bounds, x + w, y + h);
+            const min_x = @min(top_left.x, bottom_right.x);
+            const max_x = @max(top_left.x, bottom_right.x);
+            const min_y = @min(top_left.y, bottom_right.y);
+            const max_y = @max(top_left.y, bottom_right.y);
 
-            var it = server.outputs.iterator(.forward);
+            var iterator = server.outputs.iterator(.forward);
             var intersects_any = false;
-            while (it.next()) |output| {
+            while (iterator.next()) |output| {
                 if (!output.isLogicallyEnabled()) continue;
                 const obox = output.cached_box;
                 const ox1: f64 = @floatFromInt(obox.x);
@@ -415,10 +413,10 @@ pub const IdleManager = struct {
             }
         }
 
-        if (wlr.XwaylandSurface.tryFromWlrSurface(surface)) |xs| {
-            if (xs.override_redirect) {
-                if (xs.data) |d| {
-                    const unmanaged: *@import("../xwayland_unmanaged.zig") = @ptrCast(@alignCast(d));
+        if (wlr.XwaylandSurface.tryFromWlrSurface(surface)) |xwayland_surface| {
+            if (xwayland_surface.override_redirect) {
+                if (xwayland_surface.data) |data| {
+                    const unmanaged: *@import("../xwayland_unmanaged.zig") = @ptrCast(@alignCast(data));
                     if (!unmanaged.tree.node.enabled) {
                         return .{ .visible = false, .reason = "unmapped xwayland unmanaged" };
                     }
@@ -426,18 +424,18 @@ pub const IdleManager = struct {
                     const camera = server.world.camera;
                     const x = @as(f64, @floatFromInt(unmanaged.tree.node.x));
                     const y = @as(f64, @floatFromInt(unmanaged.tree.node.y));
-                    const w = @as(f64, @floatFromInt(xs.width));
-                    const h = @as(f64, @floatFromInt(xs.height));
-                    const tl = camera.toLayout(bounds, x, y);
-                    const br = camera.toLayout(bounds, x + w, y + h);
+                    const w = @as(f64, @floatFromInt(xwayland_surface.width));
+                    const h = @as(f64, @floatFromInt(xwayland_surface.height));
+                    const top_left = camera.toLayout(bounds, x, y);
+                    const bottom_right = camera.toLayout(bounds, x + w, y + h);
                     var oit = server.outputs.iterator(.forward);
                     while (oit.next()) |output| {
                         if (!output.isLogicallyEnabled()) continue;
                         const obox = output.cached_box;
-                        if (@max(tl.x, br.x) > @as(f64, @floatFromInt(obox.x)) and
-                            @min(tl.x, br.x) < @as(f64, @floatFromInt(obox.x + obox.width)) and
-                            @max(tl.y, br.y) > @as(f64, @floatFromInt(obox.y)) and
-                            @min(tl.y, br.y) < @as(f64, @floatFromInt(obox.y + obox.height)))
+                        if (@max(top_left.x, bottom_right.x) > @as(f64, @floatFromInt(obox.x)) and
+                            @min(top_left.x, bottom_right.x) < @as(f64, @floatFromInt(obox.x + obox.width)) and
+                            @max(top_left.y, bottom_right.y) > @as(f64, @floatFromInt(obox.y)) and
+                            @min(top_left.y, bottom_right.y) < @as(f64, @floatFromInt(obox.y + obox.height)))
                         {
                             return .{ .visible = true, .reason = "visible xwayland unmanaged" };
                         }
@@ -452,8 +450,8 @@ pub const IdleManager = struct {
 
     pub fn recheckInhibitors(self: *IdleManager) void {
         var effective_count: usize = 0;
-        var it = self.inhibitors.iterator(.forward);
-        while (it.next()) |tracked| {
+        var iterator = self.inhibitors.iterator(.forward);
+        while (iterator.next()) |tracked| {
             const vis = self.checkSurfaceVisibility(tracked.inhibitor.surface);
             tracked.is_effective = vis.visible;
             tracked.reason = vis.reason;
@@ -487,8 +485,8 @@ pub const IdleManager = struct {
 
     pub fn inhibitorCount(self: *IdleManager) usize {
         var count: usize = 0;
-        var it = self.inhibitors.iterator(.forward);
-        while (it.next()) |_| count += 1;
+        var iterator = self.inhibitors.iterator(.forward);
+        while (iterator.next()) |_| count += 1;
         return count + self.bus_inhibitors.items.len;
     }
 

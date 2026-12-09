@@ -1,11 +1,29 @@
 # Desktop icons (`[desktop] enabled`)
 
-Desktop keyboard focus and compositor drop targets are in the root
-`AGENTS.md` ("Windows and focus", "Input").
+Desktop keyboard focus and compositor drop targets are in the
+[window notes](../../docs/agent-notes/windows.md).
 
 * `App` (`app.zig`) and its worker (`watcher.zig`) never depend on the
   compositor; the worker is a thread that never calls the host. Tests set
   `REDIWM_DESKTOP_DIR`.
+* **Desktop never copies, moves or trashes files itself** for its own drags
+  and pastes: they are Files I/O jobs (`transfers.zig`, its own thread owned
+  by the worker; starts `rediwm-files --service` if needed; conflicts `ask`).
+  Internal releases go through `dnd.dropAction` (`app_transfer.dropDragged`),
+  Ctrl read at release; Home/Trash are never in a payload. Created duplicates
+  are placed at the drop point from the job's `results`. Inbound client drops
+  and pastes (`.drop` in the worker) are jobs too; only a link dropped on
+  empty space is made by the worker.
+* **A drag that leaves the desktop becomes a Wayland drag**
+  (`embedded_drag.zig`): when the pointer of an icon drag reaches anything
+  but the desktop, `handOver` snapshots the files (`App.takeDrag`) and starts
+  a seat drag with a compositor-owned source (`text/uri-list` + the Files
+  transfer marker, copy|move, never deleting: the receiver performs moves).
+  `wlr_drag_create` gets `stand_in`, a zeroed `wlr_seat_client` naming only
+  the seat: wlroots 0.20 reads nothing else with a source attached; recheck
+  on upgrades. The picture is the desktop's stack, in `Input.drag_icon_tree`.
+  Released back over the desktop it ends as the desktop's own drop
+  (`dropOwn` → `App.dropSnapshot`).
 * One retained canvas published as 240-logical-px tiles (`embedded.zig`); only
   damaged tiles get new buffers. Rasterize the selection band once per paint;
   repair clips snap outward to device pixels. Labels/icons are rasterized at
@@ -38,5 +56,17 @@ Desktop keyboard focus and compositor drop targets are in the root
   .trash_properties`) and routed like the delete dialog (paint, `promptRect`,
   pointer, keys; `closeTrashCard` on every way out). Its count runs on its own
   thread (`files/trash_totals.zig`) and writes the worker's `wake_main`; `tick`
-  polls it. Other Properties still use the small popup. Open reuses
+  polls it. Open reuses
   `openSelected`, so the Trash icon must stay selected under the window.
+
+* Ordinary icon Properties uses the shared Files widget
+  (`files/properties.zig` and `properties_card.zig`) through
+  `app_properties.zig`. Metadata and permission requests run on the bounded
+  `properties_executor.zig`; directory totals use `files/dirsize.zig`.
+  `embedded.zig` owns the Wayland event source and retires the executor and
+  size pool through reserved handoffs to the Server-owned `files/reaper.zig`.
+  Remove the event source before retirement. Never join these helpers on the
+  compositor thread. Completions are generation-tagged; stale replies are
+  destroyed rather than applied to a later dialog. A worker blocked in a
+  filesystem syscall can retain resources and delay final process shutdown,
+  but must not block Desktop disable/re-enable.

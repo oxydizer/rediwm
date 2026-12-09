@@ -6,20 +6,20 @@ const layout = @import("../layout.zig");
 const Widget = layout.Widget;
 
 pub fn selectAt(widget: *Widget, pointer_x: f32) void {
-    switch (widget.kind) {
-        .segmented => |*data| {
-            if (data.labels.len == 0 or widget.computed_width <= 0) return;
-            const cell_w = widget.computed_width / @as(f32, @floatFromInt(data.labels.len));
-            const rel = pointer_x - widget.computed_x;
-            const index_f = std.math.clamp(@divFloor(rel, cell_w), 0, @as(f32, @floatFromInt(data.labels.len - 1)));
-            const index: usize = @intFromFloat(index_f);
-            if (index == data.selected) return;
-            data.selected = index;
-            widget.markDirty();
-            data.on_change(data.owner, data.id, index);
-        },
-        else => {},
-    }
+    const data = widget.kind.segmented;
+    if (data.labels.len == 0 or widget.computed_width <= 0) return;
+    const cell_w = widget.computed_width / @as(f32, @floatFromInt(data.labels.len));
+    const rel = pointer_x - widget.computed_x;
+    const index = std.math.clamp(@divFloor(rel, cell_w), 0, @as(f32, @floatFromInt(data.labels.len - 1)));
+    select(widget, @intFromFloat(index));
+}
+
+pub fn select(widget: *Widget, index: usize) void {
+    const data = &widget.kind.segmented;
+    if (index >= data.labels.len or index == data.selected) return;
+    data.selected = index;
+    widget.markDirty();
+    data.on_change(data.owner, data.id, index);
 }
 
 test "selectAt resolves the cell under the pointer" {

@@ -20,10 +20,10 @@ pub fn writePngFile(path: []const u8, bytes: []const u8) !void {
 
     var written: usize = 0;
     while (written < bytes.len) {
-        const n = c.write(fd, bytes.ptr + written, bytes.len - written);
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n <= 0) return error.WriteFailed;
-        written += @intCast(n);
+        const wrote = c.write(fd, bytes.ptr + written, bytes.len - written);
+        if (wrote < 0 and std.posix.errno(wrote) == .INTR) continue;
+        if (wrote <= 0) return error.WriteFailed;
+        written += @intCast(wrote);
     }
     while (c.fsync(fd) != 0) {
         if (std.posix.errno(@as(c_int, -1)) != .INTR) return error.SyncFailed;

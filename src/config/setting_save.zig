@@ -25,6 +25,26 @@ pub fn saveCompositor(allocator: std.mem.Allocator, io: Io, path: []const u8, co
     } else try save(allocator, io, path, "compositor", key, value);
 }
 
+/// Files can run before RediWM creates its config. Publish a minimal file
+/// only if the path is still absent, preserving any competing first save.
+pub fn saveFilesAutoFolderSizes(a: std.mem.Allocator, io: Io, path: []const u8, on: bool) !void {
+    if (saveCompositor(a, io, path, "files_auto_folder_sizes", on)) {
+        return;
+    } else |err| if (err != error.FileNotFound) return err;
+    if (std.fs.path.dirname(path)) |dir| try Io.Dir.cwd().createDirPath(io, dir);
+    var file = try Io.Dir.cwd().createFileAtomic(io, path, .{});
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, if (on)
+        "[compositor]\nfiles_auto_folder_sizes = true\n"
+    else
+        "[compositor]\nfiles_auto_folder_sizes = false\n");
+    try file.file.sync(io);
+    file.link(io) catch |err| switch (err) {
+        error.PathAlreadyExists => return saveCompositor(a, io, path, "files_auto_folder_sizes", on),
+        else => return err,
+    };
+}
+
 /// Switching changes only the base: explicit preferences keep winning over
 /// the new pack. Reset drops appearance overrides so defaults remain inherited,
 /// rather than writing the current pack's defaults as personal preferences.
@@ -52,8 +72,8 @@ fn clearThemeOverrides(allocator: std.mem.Allocator, original: []const u8) ![]u8
         const line = theme.stripComment(std.mem.trim(u8, raw, " \t\r"));
         if (std.mem.startsWith(u8, line, "[")) section = line;
         var remove = std.mem.eql(u8, section, "[theme]") or std.mem.eql(u8, section, "[taskbar_theme]");
-        if (std.mem.indexOfScalar(u8, line, '=')) |eq| {
-            const key = std.mem.trim(u8, line[0..eq], " \t\"");
+        if (std.mem.indexOfScalar(u8, line, '=')) |equals| {
+            const key = std.mem.trim(u8, line[0..equals], " \t\"");
             if (std.mem.eql(u8, section, "[compositor]")) {
                 inline for (@import("theme_pack.zig").Layout.keys ++ .{ "wallpaper", "dark_mode" }) |appearance_key| {
                     if (std.mem.eql(u8, key, appearance_key)) remove = true;
@@ -150,20 +170,7 @@ fn save(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime section
     defer old.deinit();
     const result = try patch(allocator, original, section, key, value);
     defer allocator.free(result);
-    try writeValidated(allocator, io, path, result);
-}
-
-pub fn saveCanvas(allocator: std.mem.Allocator, io: Io, path: []const u8, columns: u32, rows: u32) !void {
-    if (path.len == 0) return error.NoConfigPath;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
-    defer allocator.free(original);
-    var old = try loader.parse(allocator, original, path);
-    defer old.deinit();
-    const horizontal = try patch(allocator, original, "compositor", "canvas_columns", columns);
-    defer allocator.free(horizontal);
-    const result = try patch(allocator, horizontal, "compositor", "canvas_rows", rows);
-    defer allocator.free(result);
-    try writeValidated(allocator, io, path, result);
+    try writeChecked(allocator, io, path, result, original);
 }
 
 /// The keyboard layout lists (`input_sources.zig`) in one write, so a reload
@@ -182,6 +189,10 @@ pub fn saveInputSources(allocator: std.mem.Allocator, io: Io, path: []const u8, 
 }
 
 pub fn writeValidated(allocator: std.mem.Allocator, io: Io, path: []const u8, result: []const u8) !void {
+    try writeChecked(allocator, io, path, result, null);
+}
+
+fn writeChecked(allocator: std.mem.Allocator, io: Io, path: []const u8, result: []const u8, expected: ?[]const u8) !void {
     var checked = try loader.parse(allocator, result, path);
     defer checked.deinit();
     const stat = try Io.Dir.cwd().statFile(io, path, .{});
@@ -189,9 +200,16 @@ pub fn writeValidated(allocator: std.mem.Allocator, io: Io, path: []const u8, re
     defer allocator.free(temporary);
     const file = try Io.Dir.cwd().createFile(io, temporary, .{ .exclusive = true, .permissions = stat.permissions });
     defer file.close(io);
-    defer Io.Dir.cwd().deleteFile(io, temporary) catch {};
+    errdefer Io.Dir.cwd().deleteFile(io, temporary) catch {};
     try file.writeStreamingAll(io, result);
     try file.sync(io);
+    // Check the read-modify-write source while holding the exclusive
+    // temporary path. A concurrent Settings or Files save may have won.
+    if (expected) |original| {
+        const current = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+        defer allocator.free(current);
+        if (!std.mem.eql(u8, current, original)) return error.ConfigChanged;
+    }
     try Io.Dir.rename(.cwd(), temporary, .cwd(), path, io);
 }
 
@@ -236,8 +254,8 @@ fn patch(allocator: std.mem.Allocator, original: []const u8, comptime section: [
                 continue;
             }
         }
-        const eq = std.mem.indexOfScalar(u8, line, '=');
-        const matches = in_section and if (eq) |i| std.mem.eql(u8, std.mem.trim(u8, line[0..i], " \t\""), key) else false;
+        const equals = std.mem.indexOfScalar(u8, line, '=');
+        const matches = in_section and if (equals) |i| std.mem.eql(u8, std.mem.trim(u8, line[0..i], " \t\""), key) else false;
         if (!matches) {
             try result.appendSlice(allocator, original[offset..end]);
         } else if (std.mem.indexOfScalar(u8, raw, '#')) |comment| {
@@ -401,13 +419,13 @@ fn serializeStrings(a: std.mem.Allocator, values: []const []const u8) ![]u8 {
     for (values, 0..) |value, i| {
         if (i != 0) try out.appendSlice(a, ", ");
         try out.append(a, '"');
-        for (value) |ch| switch (ch) {
+        for (value) |char| switch (char) {
             '"', '\\' => {
                 try out.append(a, '\\');
-                try out.append(a, ch);
+                try out.append(a, char);
             },
             0...31, 127 => return error.InvalidValue,
-            else => try out.append(a, ch),
+            else => try out.append(a, char),
         };
         try out.append(a, '"');
     }
@@ -415,21 +433,21 @@ fn serializeStrings(a: std.mem.Allocator, values: []const []const u8) ![]u8 {
     return out.toOwnedSlice(a);
 }
 
-test "window tab app list saves escaped identities and preserves unrelated settings" {
+test "app list saves escaped identities and preserves unrelated settings" {
     const a = std.testing.allocator;
     const apps: []const []const u8 = &.{ "kitty", "app\\path", "app\"name" };
-    const updated = try patch(a, "# keep\n[compositor]\nfocus_follows_mouse = true\n", "compositor", "window_tab_apps", apps);
+    const updated = try patch(a, "# keep\n[compositor]\nfocus_follows_mouse = true\n", "compositor", "floating_apps", apps);
     defer a.free(updated);
     var cfg = try loader.parse(a, updated, "test");
     defer cfg.deinit();
     try std.testing.expect(cfg.compositor.focus_follows_mouse);
-    try std.testing.expectEqual(@as(usize, 3), cfg.compositor.window_tab_apps.len);
-    for (apps, cfg.compositor.window_tab_apps) |want, got| try std.testing.expectEqualStrings(want, got);
-    const cleared = try patch(a, updated, "compositor", "window_tab_apps", @as([]const []const u8, &.{}));
+    try std.testing.expectEqual(@as(usize, 3), cfg.compositor.floating_apps.len);
+    for (apps, cfg.compositor.floating_apps) |want, got| try std.testing.expectEqualStrings(want, got);
+    const cleared = try patch(a, updated, "compositor", "floating_apps", @as([]const []const u8, &.{}));
     defer a.free(cleared);
     var empty = try loader.parse(a, cleared, "test");
     defer empty.deinit();
-    try std.testing.expectEqual(@as(usize, 0), empty.compositor.window_tab_apps.len);
+    try std.testing.expectEqual(@as(usize, 0), empty.compositor.floating_apps.len);
 }
 
 test "region preferences preserve unrelated settings and reject invalid weekdays" {
@@ -507,4 +525,40 @@ test "effect toggles are independent and read back as they were running" {
     var only_cfg = try loader.parse(a, only, "test");
     defer only_cfg.deinit();
     try std.testing.expect(!only_cfg.effects.window_move.enabled and !only_cfg.effects.minimize().enabled and only_cfg.effects.resize().enabled);
+}
+
+test "Files auto folder sizes saves to a new and an existing configuration" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root: [std.fs.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(io, &root);
+    const path = try std.fs.path.join(a, &.{ root[0..len], "settings/config.toml" });
+    defer a.free(path);
+    try saveFilesAutoFolderSizes(a, io, path, true);
+    try saveCompositor(a, io, path, "files_folders_first", false);
+    try saveFilesAutoFolderSizes(a, io, path, false);
+    const contents = try tmp.dir.readFileAlloc(io, "settings/config.toml", a, .limited(4096));
+    defer a.free(contents);
+    var cfg = try loader.parse(a, contents, path);
+    defer cfg.deinit();
+    try std.testing.expect(!cfg.compositor.files_auto_folder_sizes);
+    try std.testing.expect(!cfg.compositor.files_folders_first);
+    try std.testing.expect(cfg.compositor.files_single_click_open);
+}
+
+test "setting saves leave a concurrently updated configuration intact" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = "[compositor]\nfiles_folders_first = false\n" });
+    const path = try tmp.dir.realPathFileAlloc(io, "config.toml", a);
+    defer a.free(path);
+    try std.testing.expectError(error.ConfigChanged, writeChecked(a, io, path, "[compositor]\nfiles_auto_folder_sizes = true\n", ""));
+    const contents = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+    defer a.free(contents);
+    try std.testing.expectEqualStrings("[compositor]\nfiles_folders_first = false\n", contents);
+    try saveFilesAutoFolderSizes(a, io, path, true);
 }

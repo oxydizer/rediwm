@@ -50,12 +50,12 @@ pub fn active(self: *const Self) bool {
 
 pub fn eligible(top: *Top) bool {
     return top.in_world and !top.backend_gone and !top.closing and
-        !top.tab_hidden and top.chrome_width > 0 and top.chrome_height > 0;
+        top.chrome_width > 0 and top.chrome_height > 0;
 }
 
 pub fn find(world: *World, id: ?u64) ?*Top {
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |top| if (id == top.id and eligible(top)) return top;
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| if (id == top.id and eligible(top)) return top;
     return null;
 }
 
@@ -95,8 +95,8 @@ pub fn toggle(self: *Self, world: *World) void {
     self.returning = false;
     self.activate = null;
     self.boosted = null;
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         @import("../effects/window_minimize.zig").cancelFor(server, top.id);
         if (top.zoom_boost.to > 0) self.boosted = top.id;
         top.setZoomBoost(false);
@@ -105,7 +105,7 @@ pub fn toggle(self: *Self, world: *World) void {
     // A strip overview starts on the focused window.
     if (self.strip != 0) {
         const focused = @import("../ipc/handlers.zig").findFocusedToplevel(server);
-        self.selected = if (focused) |f| (if (cards_mod.find(self, f.id) != null) f.id else null) else null;
+        self.selected = if (focused) |window| (if (cards_mod.find(self, window.id) != null) window.id else null) else null;
         if (self.selected == null) self.selected = self.cards.items[0].id;
     }
     server.switcher.cancel();
@@ -117,6 +117,8 @@ pub fn toggle(self: *Self, world: *World) void {
         out.closeStartMenu();
         out.closePowerMenu();
         out.closeWifi();
+        out.closeTransfers();
+        if (out.volume_popup) |popup| popup.close();
         out.closeBattery();
         out.closeCalendar();
     }
@@ -145,7 +147,6 @@ fn transition(self: *Self, world: *World, target: camera.Camera) void {
     world.zoom_keeps_anchor = false;
     world.camera.zoom_index = target.zoom_index;
     world.camera.focus_zoom = target.targetZoom();
-    world.camera.zoom_limit = @max(world.camera.zoom_limit, target.zoom());
     world.pan_target = .camera_reveal;
     world.pan_x = .{ .from = @floatCast(world.camera.offset_x), .to = @floatCast(world.camera.offset_x) };
     world.pan_y = .{ .from = @floatCast(world.camera.offset_y), .to = @floatCast(world.camera.offset_y) };
@@ -174,28 +175,21 @@ pub fn accept(self: *Self, world: *World) void {
     var target = self.saved orelse return;
     if (self.returning) return;
     const top = find(world, self.selected) orelse return self.dismiss(world);
-    // The strip jumps to the window; the zoom back carries it there.
     if (self.strip != 0) {
         @import("../scroll_tiling.zig").jumpTo(top);
-        self.activate = top.id;
-        self.returning = true;
-        self.spread.retargetTo(anim.nowMs(), 0, anim.curveFor(.camera_zoom));
-        self.transition(world, target);
-        return;
-    }
-    const mode = world.server.config.compositor.focus_zoom;
-    const floating = top.layout() == .floating and !top.isFullscreen();
-    // Camera-focus windows live at different depths. Visiting one must use
-    // its depth, or the restored camera can pass it and make it invisible.
-    if (mode == .camera and floating) {
-        target.zoom_value = 1 / top.zoom_scale;
-        target.focus_zoom = target.zoom_value;
-        target.zoom_limit = @max(1, target.zoom_value);
-    }
-    const scale = if (mode == .boost and floating) 1 / target.zoom() else top.zoom_scale;
-    if (world.windowFocusOffset(top, self.output.?, target, scale, true)) |offset| {
-        target.offset_x = offset.x;
-        target.offset_y = offset.y;
+    } else if (world.workspaces.mode == .canvas) {
+        const mode = world.server.config.compositor.focus_zoom;
+        const floating = top.layout() == .floating and !top.isFullscreen();
+        // Return to the selected window's depth in camera-focus mode.
+        if (mode == .camera and floating) {
+            target.zoom_value = camera.clampZoom(1 / top.zoom_scale);
+            target.focus_zoom = target.zoom_value;
+        }
+        const scale = if (mode == .boost and floating) 1 / target.zoom() else top.zoom_scale;
+        if (world.windowFocusOffset(top, self.output.?, target, scale, .center)) |offset| {
+            target.offset_x = offset.x;
+            target.offset_y = offset.y;
+        }
     }
     self.activate = top.id;
     self.returning = true;
@@ -221,8 +215,8 @@ fn finish(self: *Self, world: *World, accepted: bool) void {
         top.setZoomBoost(world.server.config.compositor.focus_zoom == .boost);
     }
     if (chosen == null) if (find(world, boosted)) |top| top.setZoomBoost(true);
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         top.applyVisualTransform(anim.nowMs());
         top.applyOpacity(anim.nowMs());
     }

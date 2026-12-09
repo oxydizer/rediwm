@@ -1,5 +1,7 @@
-//! Bounded launcher history: pinned IDs first, then most recently launched.
-//! Stored independently of the catalogue so refreshes never retain app pointers.
+//! Bounded launcher history: pinned IDs in the order they were pinned, then
+//! the most recently launched. Stored independently of the catalogue so
+//! refreshes never retain app pointers. Pins are never evicted; a launch that
+//! finds no room for itself is simply not remembered.
 const std = @import("std");
 const Server = @import("../Server.zig");
 const gpa = @import("../main.zig").gpa;
@@ -9,11 +11,13 @@ pub const History = struct {
         bytes: [512]u8 = undefined,
         len: usize = 0,
         pinned: bool = false,
-        fn id(e: *const Entry) []const u8 {
-            return e.bytes[0..e.len];
+        fn id(entry: *const Entry) []const u8 {
+            return entry.bytes[0..entry.len];
         }
     };
-    entries: [32]Entry = undefined,
+    /// Pins have no limit of their own: they share this with the recents.
+    pub const capacity = 128;
+    entries: [capacity]Entry = undefined,
     len: usize = 0,
     loaded: bool = false,
 
@@ -25,7 +29,7 @@ pub const History = struct {
         const a = arena.allocator();
         const dir = (@import("../window_sizes.zig").resolveStateDir(a, server.environ) catch return) orelse return;
         const path = std.fmt.allocPrint(a, "{s}/launcher", .{dir}) catch return;
-        const bytes = std.Io.Dir.cwd().readFileAlloc(server.io, path, a, .limited(32 * 515)) catch return;
+        const bytes = std.Io.Dir.cwd().readFileAlloc(server.io, path, a, .limited(capacity * 515)) catch return;
         var lines = std.mem.splitScalar(u8, bytes, '\n');
         while (lines.next()) |line| {
             if (line.len < 3 or line[1] != '\t' or (line[0] != 'P' and line[0] != 'R')) continue;
@@ -68,6 +72,8 @@ pub const History = struct {
     fn remember(h: *History, app_id: []const u8) void {
         if (!valid(app_id)) return;
         const pin = h.pinned(app_id);
+        // A pin keeps its place: launching it must not reorder the grid.
+        if (pin) return;
         const at = h.index(app_id) orelse blk: {
             if (h.len < h.entries.len) {
                 h.len += 1;
@@ -104,26 +110,52 @@ pub const History = struct {
     pub fn togglePin(h: *History, server: *Server, app_id: []const u8) void {
         if (server.greeter_mode or !valid(app_id)) return;
         h.load(server);
-        if (!h.pinned(app_id) and h.pinCount() >= 5) return;
         if (h.index(app_id) == null) h.remember(app_id);
         const i = h.index(app_id) orelse return;
-        h.entries[i].pinned = !h.entries[i].pinned;
+        h.toggleAt(i);
         h.save(server);
     }
 
-    /// Resolve against current results; removed/hidden apps are never offered.
-    pub fn cards(h: *const History, results: anytype, out: []usize) usize {
+    /// Pins and recents share one list; each keeps its own order in it. A new
+    /// pin goes last among the pins, an unpinned app becomes the most recent.
+    fn toggleAt(h: *History, i: usize) void {
+        var entry = h.entries[i];
+        entry.pinned = !entry.pinned;
+        std.mem.copyForwards(Entry, h.entries[i .. h.len - 1], h.entries[i + 1 .. h.len]);
+        h.len -= 1;
+        const at = if (entry.pinned) h.len else 0;
+        std.mem.copyBackwards(Entry, h.entries[at + 1 .. h.len + 1], h.entries[at..h.len]);
+        h.entries[at] = entry;
+        h.len += 1;
+    }
+
+    /// Drops an unpinned app from the recents until it is launched again.
+    pub fn forget(h: *History, server: *Server, app_id: []const u8) void {
+        if (server.greeter_mode) return;
+        h.load(server);
+        const i = h.index(app_id) orelse return;
+        if (h.entries[i].pinned) return;
+        std.mem.copyForwards(Entry, h.entries[i .. h.len - 1], h.entries[i + 1 .. h.len]);
+        h.len -= 1;
+        h.save(server);
+    }
+
+    pub fn isEmpty(h: *const History) bool {
+        return h.len == 0;
+    }
+
+    /// Indices into `results` of the pinned (or the other) entries, in
+    /// history order; at most `out.len`.
+    pub fn resolve(h: *const History, results: anytype, pin: bool, out: []usize) usize {
         var count: usize = 0;
-        for ([_]bool{ true, false }) |pin| {
-            for (h.entries[0..h.len]) |*entry| {
-                if (entry.pinned != pin) continue;
-                for (results, 0..) |result, i| {
-                    if (result.app_entry != null and std.mem.eql(u8, result.id, entry.id())) {
-                        if (count == out.len) return count;
-                        out[count] = i;
-                        count += 1;
-                        break;
-                    }
+        for (h.entries[0..h.len]) |*entry| {
+            if (entry.pinned != pin) continue;
+            if (count == out.len) break;
+            for (results, 0..) |result, i| {
+                if (result.app_entry != null and std.mem.eql(u8, result.id, entry.id())) {
+                    out[count] = i;
+                    count += 1;
+                    break;
                 }
             }
         }
@@ -161,9 +193,39 @@ test "launcher history deduplicates launches and preserves pins when full" {
     history.entries[0].pinned = true;
     var buf: [32]u8 = undefined;
     for (0..40) |i| history.remember(try std.fmt.bufPrint(&buf, "app-{d}.desktop", .{i}));
-    try std.testing.expectEqual(@as(usize, 32), history.len);
+    for (40..History.capacity + 10) |i| history.remember(try std.fmt.bufPrint(&buf, "app-{d}.desktop", .{i}));
+    try std.testing.expectEqual(@as(usize, History.capacity), history.len);
     try std.testing.expect(history.pinned("pinned.desktop"));
     history.remember("app-39.desktop");
-    try std.testing.expectEqual(@as(usize, 32), history.len);
+    try std.testing.expectEqual(@as(usize, History.capacity), history.len);
     try std.testing.expectEqualStrings("app-39.desktop", history.entries[0].id());
+}
+
+test "pins keep the order they were made in and are not limited to five" {
+    var history: History = .{};
+    var buf: [32]u8 = undefined;
+    for (0..8) |i| history.remember(try std.fmt.bufPrint(&buf, "app-{d}.desktop", .{i}));
+    // Most recent first: app-7 .. app-0. Pin app-2, then app-5, then six more.
+    for ([_]usize{ 2, 5, 0, 1, 3, 4, 6, 7 }) |n| {
+        const i = history.index(try std.fmt.bufPrint(&buf, "app-{d}.desktop", .{n})).?;
+        history.toggleAt(i);
+    }
+    try std.testing.expectEqual(@as(usize, 8), history.pinCount());
+    try std.testing.expectEqualStrings("app-2.desktop", history.entries[0].id());
+    try std.testing.expectEqualStrings("app-5.desktop", history.entries[1].id());
+    try std.testing.expectEqualStrings("app-7.desktop", history.entries[7].id());
+    // Launching a pin leaves it where it is.
+    history.remember("app-6.desktop");
+    try std.testing.expectEqualStrings("app-6.desktop", history.entries[6].id());
+    // Unpinned, it becomes the most recent of the rest.
+    history.remember("other.desktop");
+    history.toggleAt(history.index("app-5.desktop").?);
+    try std.testing.expectEqualStrings("app-5.desktop", history.entries[0].id());
+    try std.testing.expectEqualStrings("other.desktop", history.entries[1].id());
+    try std.testing.expect(!history.pinned("app-5.desktop"));
+    const Result = struct { id: []const u8, app_entry: ?*const u8 = &0 };
+    const results = [_]Result{ .{ .id = "other.desktop" }, .{ .id = "app-2.desktop" }, .{ .id = "app-5.desktop" }, .{ .id = "app-0.desktop" } };
+    var out: [4]usize = undefined;
+    try std.testing.expectEqualSlices(usize, &.{ 1, 3 }, out[0..history.resolve(&results, true, &out)]);
+    try std.testing.expectEqualSlices(usize, &.{ 2, 0 }, out[0..history.resolve(&results, false, &out)]);
 }

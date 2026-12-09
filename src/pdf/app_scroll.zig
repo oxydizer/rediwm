@@ -3,39 +3,78 @@
 const std = @import("std");
 const App = @import("app.zig").App;
 const layout = @import("layout.zig");
-const worker = @import("worker.zig");
-const ui_theme = @import("ui").theme;
 const scrollbar = @import("ui").widgets.scrollbar;
 const a = @import("app.zig").a;
-const Rect = @import("app.zig").Rect;
 
-/// Horizontal scrollbar along the canvas's bottom edge, or null when the
-/// pages fit.
-pub fn hbar(self: *const App) ?scrollbar.Geometry {
-    if (self.doc_layout == null) return null;
-    const cv = self.canvasRect();
-    const strip = scrollbar.gutter(ui_theme.global.scrollbar_width);
-    const track: scrollbar.Rect = .{ .x = @floatCast(cv.x), .y = @as(f32, @floatCast(cv.y + cv.h)) - strip, .w = @floatCast(cv.w), .h = strip };
-    return scrollbar.Geometry.compute(.horizontal, track, @floatCast(cv.w), @floatCast(self.contentWidth()), @floatCast(self.scroll_x));
+pub const BarState = struct {
+    drag: scrollbar.Drag = .{},
+    appearance: scrollbar.Appearance = .{},
+    observed: f64 = 0,
+};
+
+pub fn scrollbarGeometry(self: *const App, axis: scrollbar.Axis) ?scrollbar.Geometry {
+    const document = self.doc_layout orelse return null;
+    const canvas = self.canvasRect();
+    const area = self.canvasArea();
+    const track: scrollbar.Rect = switch (axis) {
+        .vertical => .{ .x = @floatCast(canvas.x + canvas.w), .y = @floatCast(canvas.y), .w = @floatCast(area.w - canvas.w), .h = @floatCast(canvas.h) },
+        .horizontal => .{ .x = @floatCast(canvas.x), .y = @floatCast(canvas.y + canvas.h), .w = @floatCast(canvas.w), .h = @floatCast(area.h - canvas.h) },
+    };
+    const viewport = if (axis == .vertical) canvas.h else canvas.w;
+    const extent = if (axis == .vertical) document.total_height else self.contentWidth();
+    return scrollbar.Geometry.compute(axis, track, @floatCast(viewport), @floatCast(extent), @floatCast(self.scrollbarOffset(axis)));
 }
 
-/// Advances the scrollbar's hover and scroll feedback.
+pub fn scrollbarOffset(self: *const App, axis: scrollbar.Axis) f64 {
+    return if (axis == .vertical) self.scroll_y else self.scroll_x;
+}
+
+pub fn seekScrollbar(self: *App, axis: scrollbar.Axis, offset: f64) void {
+    if (axis == .vertical) return self.setVerticalScroll(offset);
+    self.scroll_x = std.math.clamp(offset, 0, self.maxScrollX());
+    self.dirty = true;
+}
+
+/// Advances scrollbar feedback and damages the gutters that changed.
 pub fn stepBar(self: *App, now: i64) void {
-    const bar = self.hbar();
-    const hovered = if (bar) |b| b.overThumb(@floatCast(self.px), @floatCast(self.py)) else false;
-    if (self.hbar_appearance.step(now, self.scroll_x != self.hbar_observed, hovered, self.hbar_drag.active, bar != null)) self.dirty = true;
-    self.hbar_observed = self.scroll_x;
+    for (std.meta.tags(scrollbar.Axis)) |axis| {
+        const state = self.scrollbars.getPtr(axis);
+        const geometry = self.scrollbarGeometry(axis);
+        const offset = self.scrollbarOffset(axis);
+        if (geometry == null) state.drag.end();
+        const hovered = if (geometry) |bar| self.dialog == .none and bar.overThumb(@floatCast(self.px), @floatCast(self.py)) else false;
+        if (state.appearance.step(now, offset != state.observed, hovered, state.drag.active, geometry != null)) {
+            if (geometry) |bar| self.pointer_damage.add(.around(bar.track.x, bar.track.y, bar.track.w, bar.track.h));
+        }
+        state.observed = offset;
+    }
 }
 
-/// How long the event loop may sleep before the scrollbar needs a frame.
+/// How long the event loop may sleep before either scrollbar needs a frame.
 pub fn barTimeout(self: *const App, now: i64) ?u32 {
-    if (self.hbar_appearance.active) return 16;
-    if (self.hbar_appearance.deadline) |deadline| return @intCast(std.math.clamp(deadline - now, 0, 60_000));
-    return null;
+    var timeout: ?u32 = null;
+    for (&self.scrollbars.values) |*state| {
+        const wait: u32 = if (state.appearance.active) 16 else if (state.appearance.deadline) |deadline|
+            @intCast(std.math.clamp(deadline - now, 0, 60_000))
+        else
+            continue;
+        timeout = if (timeout) |earlier| @min(earlier, wait) else wait;
+    }
+    return timeout;
 }
 
 pub fn handleHorizontalScroll(self: *App, delta: f64) void {
-    self.scroll_x = std.math.clamp(self.scroll_x + delta * 30.0, 0.0, self.maxScrollX());
+    self.seekScrollbar(.horizontal, self.scroll_x + delta * 30.0);
+}
+
+pub fn setVerticalScroll(self: *App, offset: f64) void {
+    const doc_layout = self.doc_layout orelse return;
+    self.scroll_y = std.math.clamp(offset, 0, self.maxScrollY());
+    self.anchor = layout.anchorFromScroll(doc_layout.pages, self.scroll_y, self.canvasRect().h);
+    if (self.anchor.page_index != self.current_page) {
+        self.current_page = self.anchor.page_index;
+        self.updateTitle();
+    }
     self.dirty = true;
 }
 
@@ -43,8 +82,8 @@ pub fn goToPage(self: *App, page: usize) void {
     if (self.doc_layout == null or self.n_pages == 0) return;
     const p_idx = std.math.clamp(page, 0, self.n_pages - 1);
     self.current_page = p_idx;
-    const dl = self.doc_layout.?;
-    self.scroll_y = @max(0.0, dl.pages[p_idx].y_offset - 16.0);
+    const doc_layout = self.doc_layout.?;
+    self.scroll_y = std.math.clamp(doc_layout.pages[p_idx].y_offset - 16.0, 0.0, self.maxScrollY());
     self.anchor = .{ .page_index = p_idx, .rel_y = 0.0 };
     self.updateTitle();
     self.dirty = true;
@@ -53,14 +92,14 @@ pub fn goToPage(self: *App, page: usize) void {
 pub fn scrollToMatch(self: *App, match_idx: usize) void {
     if (self.search_matches.items.len == 0 or self.doc_layout == null) return;
     self.search_match_idx = match_idx % self.search_matches.items.len;
-    const m = self.search_matches.items[self.search_match_idx];
-    const dl = self.doc_layout.?;
-    if (m.page_index < dl.pages.len) {
-        const p = dl.pages[m.page_index];
-        const match_y = p.y_offset + m.rect.y * layout.PTS_TO_LOGICAL * self.zoom;
-        self.scroll_y = @max(0.0, match_y - 100.0);
-        self.current_page = m.page_index;
-        self.anchor = layout.anchorFromScroll(dl.pages, self.scroll_y, self.canvasRect().h);
+    const match = self.search_matches.items[self.search_match_idx];
+    const doc_layout = self.doc_layout.?;
+    if (match.page_index < doc_layout.pages.len) {
+        const pages = doc_layout.pages[match.page_index];
+        const match_y = pages.y_offset + match.rect.y * layout.PTS_TO_LOGICAL * self.zoom;
+        self.scroll_y = std.math.clamp(match_y - 100.0, 0.0, self.maxScrollY());
+        self.current_page = match.page_index;
+        self.anchor = layout.anchorFromScroll(doc_layout.pages, self.scroll_y, self.canvasRect().h);
         self.updateTitle();
         self.dirty = true;
     }
@@ -75,45 +114,27 @@ pub fn executeSearch(self: *App) void {
         return;
     }
 
-    const qz = a.dupeSentinel(u8, query, 0) catch return;
-    defer a.free(qz);
+    const query_z = a.dupeSentinel(u8, query, 0) catch return;
+    defer a.free(query_z);
 
-    for (0..self.n_pages) |p| {
-        self.worker.requestSearch(qz, p, self.generation) catch {};
+    for (0..self.n_pages) |page| {
+        self.worker.requestSearch(query_z, page, self.generation) catch {};
     }
 }
 
 pub fn handleScroll(self: *App, delta: f64) void {
-    const sb = self.sidebarRect();
-    if (self.sidebar_open and sb.contains(self.px, self.py)) {
-        const max_sb = if (self.sidebar_layout) |s| @max(0.0, s.total_height - sb.h) else 0.0;
+    const sidebar = self.sidebarRect();
+    if (self.sidebar_open and sidebar.contains(self.px, self.py)) {
+        const max_sb = if (self.sidebar_layout) |sidebar_layout| @max(0.0, sidebar_layout.total_height - sidebar.h) else 0.0;
         self.sidebar_scroll_y = std.math.clamp(self.sidebar_scroll_y + delta * 25.0, 0.0, max_sb);
         self.dirty = true;
         return;
     }
 
-    const dl = self.doc_layout orelse return;
-    const cv = self.canvasRect();
-    const max_scroll = @max(0.0, dl.total_height - cv.h);
-    self.scroll_y = std.math.clamp(self.scroll_y + delta * 30.0, 0.0, max_scroll);
-    self.anchor = layout.anchorFromScroll(dl.pages, self.scroll_y, cv.h);
-    if (self.anchor.page_index != self.current_page) {
-        self.current_page = self.anchor.page_index;
-        self.updateTitle();
-    }
-    self.dirty = true;
+    self.setVerticalScroll(self.scroll_y + delta * 30.0);
 }
 
 pub fn scrollViewport(self: *App, direction: f64) void {
-    const dl = self.doc_layout orelse return;
-    const cv = self.canvasRect();
-    const distance = @max(100.0, cv.h * 0.85) * direction;
-    const max_scroll = @max(0.0, dl.total_height - cv.h);
-    self.scroll_y = std.math.clamp(self.scroll_y + distance, 0.0, max_scroll);
-    self.anchor = layout.anchorFromScroll(dl.pages, self.scroll_y, cv.h);
-    if (self.anchor.page_index != self.current_page) {
-        self.current_page = self.anchor.page_index;
-        self.updateTitle();
-    }
-    self.dirty = true;
+    const distance = @max(100.0, self.canvasRect().h * 0.85) * direction;
+    self.setVerticalScroll(self.scroll_y + distance);
 }

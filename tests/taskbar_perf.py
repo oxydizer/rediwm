@@ -36,17 +36,28 @@ def run(binary, scale, outputs):
                 time.sleep(2)
                 taskbar = ipc.get_shell_state()["taskbars"][0]
                 bar = taskbar["box"]
-                # Tray positions are measured from the clock's reserved width.
-                x = bar["x"] + bar["width"] - 160
-                y = bar["y"] + bar["height"] // 2
+                # Hover a tray item the bar really shows, wherever the item
+                # order and widths put it (a fixed offset from the right edge
+                # drifted onto empty bar as items changed).
+                hoverable = ("volume", "wifi", "wired", "power", "desktop_mode", "transfers")
+                item = next((i for i in taskbar["right_items"]
+                             if i["name"] in hoverable and i["visible"] and i["box"]), None)
+                assert item, f"no hoverable tray item: {taskbar['right_items']}"
+                box = item["box"]
+                x = box["x"] + box["width"] // 2
+                y = box["y"] + box["height"] // 2
                 def capture(name):
                     path = tmp / f"{name}.png"
                     ipc.screenshot(str(path), output=taskbar["output"])
                     with Image.open(path) as image:
                         factor = float(scale)
-                        return image.convert("RGB").crop((round((x - bar["x"] - 110) * factor),
+                        # Screenshots are output-local: the item with a margin
+                        # for its hover pill, over the bar's full height.
+                        left = box["x"] - bar["x"] - 8
+                        right = box["x"] - bar["x"] + box["width"] + 8
+                        return image.convert("RGB").crop((max(0, round(left * factor)),
                             image.height - round(bar["height"] * factor),
-                            round((x - bar["x"] + 25) * factor), image.height))
+                            min(image.width, round(right * factor)), image.height))
                 baseline = capture("before")
                 for label in ("idle", "tray", "tail", "settled"):
                     ipc.reset_perf()

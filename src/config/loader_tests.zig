@@ -157,6 +157,12 @@ test "empty config keeps built-in zoom steps and default keybinds" {
     try std.testing.expectEqualStrings("default-terminal", action.spawn);
 }
 
+test "a config from before window tabs were removed still loads" {
+    var cfg = try parse(std.testing.allocator, "[compositor]\nwindow_tab_apps = [\"kitty\"]\nfocus_follows_mouse = true\n", "mem");
+    defer cfg.deinit();
+    try std.testing.expect(cfg.compositor.focus_follows_mouse);
+}
+
 test "System Monitor defaults preserve explicit canvas and workspace shortcut overrides" {
     const binding = try keybinds.parseKeybind("Ctrl+Alt+Delete");
     for ([_][]const u8{
@@ -195,6 +201,7 @@ test "the desktop follows its section, then a legacy rediwm-desktop autostart" {
 test "documented default parses all sections" {
     var cfg = try parse(std.testing.allocator, default_file.source, "default");
     defer cfg.deinit();
+    try std.testing.expectEqual(@import("types.zig").RenderingBackend.auto, cfg.compositor.renderer);
     try std.testing.expectEqual(@as(u8, 5), cfg.compositor.zoom_step_count);
     try std.testing.expectEqual(@as(u8, 40), cfg.compositor.zoom_percents[4]);
     try std.testing.expectEqual(@as(usize, 0), cfg.autostart.len);
@@ -321,6 +328,7 @@ test "input and theme reload detect every field and compare strings by content" 
             []const u8 => "another theme",
             [4]f32 => .{ 0.1, 0.2, 0.3, 0.4 },
             ?[4]f32 => .{ 0.1, 0.2, 0.3, 0.4 },
+            theme_mod.FontRendering => .smooth,
             theme_mod.Relief => if (@field(original_theme, field_name) == .flat) .raised else .flat,
             else => @compileError("add a theme change fixture for " ++ field_name),
         };

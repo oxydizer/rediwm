@@ -42,20 +42,20 @@ fn exitRegistration(process: Pid) Kevent {
 
 /// A new close-on-exec kqueue.
 fn newQueue() Error!i32 {
-    const kq = c.kqueue();
-    if (kq < 0) return classify(std.posix.errno(kq));
+    const queue = c.kqueue();
+    if (queue < 0) return classify(std.posix.errno(queue));
     // FD_CLOEXEC is 1 (sys/fcntl.h).
-    _ = c.fcntl(kq, c.F.SETFD, @as(c_int, 1));
-    return kq;
+    _ = c.fcntl(queue, c.F.SETFD, @as(c_int, 1));
+    return queue;
 }
 
 /// Registers `process` for exit on `kq`. A process that exited but is not yet
 /// reaped (a zombie) registers fine and fires at once; a gone one is ESRCH.
-fn watchExit(kq: i32, process: Pid) Error!void {
+fn watchExit(queue: i32, process: Pid) Error!void {
     const change = exitRegistration(process);
     var none: [1]Kevent = undefined;
     // With room for no events, a failed registration is the call's error.
-    if (c.kevent(kq, @ptrCast(&change), 1, &none, 0, null) < 0) return classify(std.posix.errno(@as(c_int, -1)));
+    if (c.kevent(queue, @ptrCast(&change), 1, &none, 0, null) < 0) return classify(std.posix.errno(@as(c_int, -1)));
 }
 
 fn pollIn(fd: i32, timeout_ms: i32) bool {
@@ -71,10 +71,10 @@ pub const Handle = struct {
 
     /// Opens a handle on a running process. The caller closes it.
     pub fn open(process: Pid) Error!Handle {
-        const kq = try newQueue();
-        errdefer _ = c.close(kq);
-        try watchExit(kq, process);
-        return .{ .fd = kq, .process = process };
+        const queue = try newQueue();
+        errdefer _ = c.close(queue);
+        try watchExit(queue, process);
+        return .{ .fd = queue, .process = process };
     }
 
     /// FreeBSD cannot name the peer of a socket race-free: callers fall back
@@ -122,9 +122,9 @@ pub const Handle = struct {
 pub fn reap(pid: Pid) ?u32 {
     var status: c_int = 0;
     while (true) {
-        const rc = c.waitpid(pid, &status, c.W.NOHANG);
-        if (rc == pid) return @bitCast(status);
-        if (rc < 0 and std.posix.errno(rc) == .INTR) continue;
+        const result = c.waitpid(pid, &status, c.W.NOHANG);
+        if (result == pid) return @bitCast(status);
+        if (result < 0 and std.posix.errno(result) == .INTR) continue;
         return null;
     }
 }

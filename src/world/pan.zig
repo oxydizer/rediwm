@@ -6,7 +6,7 @@ const anim = @import("ui").anim;
 const World = @import("../World.zig");
 
 pub fn springPan(world: *World, x: f64, y: f64, target: anim.Target) void {
-    if (world.workspaces.active) return;
+    if (world.workspaces.mode != .canvas) return;
     world.pan_target = target;
     world.mini_map.show(world.server, world.server.input.cursor.x, world.server.input.cursor.y);
     if (world.pinching) world.endPinch(false);
@@ -33,7 +33,7 @@ pub fn springPan(world: *World, x: f64, y: f64, target: anim.Target) void {
 }
 
 pub fn beginPan(world: *World) void {
-    if (world.workspaces.active) return;
+    if (world.workspaces.mode != .canvas) return;
     world.mini_map.show(world.server, world.server.input.cursor.x, world.server.input.cursor.y);
     if (world.pinching) world.endPinch(false);
     world.zoom_keeps_anchor = false;
@@ -48,7 +48,7 @@ pub fn beginPan(world: *World) void {
 }
 
 pub fn panBy(world: *World, dx: f64, dy: f64) void {
-    if (world.workspaces.active) return;
+    if (world.workspaces.mode != .canvas) return;
     if (!world.panning) world.beginPan();
     _ = camera_mod.applyMotionRubber(&world.camera, dx, dy, world.bounds, &world.pan_raw_x, &world.pan_raw_y);
     world.applyCamera();
@@ -78,19 +78,18 @@ pub fn beginPinch(world: *World, lx: f64, ly: f64) void {
     world.mini_map.show(world.server, lx, ly);
     if (world.panning) world.endPanGesture();
     const now_ms = anim.nowMs();
-    const z = world.camera.zoom();
+    const zoom = world.camera.zoom();
     world.pinching = true;
-    world.pinch_start_zoom = z;
+    world.pinch_start_zoom = zoom;
     world.pinch_start_index = world.camera.zoom_index;
     world.pinch_start_target = world.camera.targetZoom();
-    world.camera.zoom_limit = @max(world.camera.zoom_limit, world.zoomLimits().hi);
-    world.zoom_raw = z;
+    world.zoom_raw = zoom;
     world.zoom_anchor = .{ .x = lx, .y = ly };
     world.zoom_world = world.camera.toWorld(world.bounds, lx, ly);
     world.zoom_keeps_anchor = true;
-    world.zoom_anim.cancel(@floatCast(z));
+    world.zoom_anim.cancel(@floatCast(zoom));
     world.vel_z.reset();
-    world.vel_z.push(now_ms, @floatCast(z));
+    world.vel_z.push(now_ms, @floatCast(zoom));
 }
 
 pub fn pinchTo(world: *World, scale: f64) void {
@@ -98,10 +97,8 @@ pub fn pinchTo(world: *World, scale: f64) void {
     const now_ms = anim.nowMs();
     const raw = world.pinch_start_zoom * @max(scale, 1e-3);
     world.zoom_raw = raw;
-    const range = world.zoomLimits();
-    const dim = @max(range.hi - range.lo, 0.25);
-    const z = @min(world.camera.zoom_limit, camera_mod.rubberBand(raw, range.lo, range.hi, dim));
-    world.camera.placeZoom(world.bounds, z, world.zoom_world, world.zoom_anchor);
+    const zoom = camera_mod.clampZoom(raw);
+    world.camera.placeZoom(world.bounds, zoom, world.zoom_world, world.zoom_anchor);
     world.vel_z.push(now_ms, @floatCast(world.camera.zoom_value));
     world.applyCamera();
     world.showZoom(world.zoom_anchor.x, world.zoom_anchor.y);
@@ -112,11 +109,11 @@ pub fn endPinch(world: *World, cancelled: bool) void {
     world.pinching = false;
     const now_ms = anim.nowMs();
     const visual = world.camera.zoom_value;
-    const target = if (cancelled) world.pinch_start_target else world.nearestZoom(visual);
+    const target = if (cancelled) world.pinch_start_target else camera_mod.zoomAtIndex(camera_mod.nearestIndex(visual));
     const idx: usize = if (cancelled) world.pinch_start_index else camera_mod.nearestIndex(target);
     world.camera.zoom_index = idx;
     world.camera.focus_zoom = if (target != camera_mod.zoomAtIndex(idx)) target else null;
-    const vz = if (cancelled) 0 else world.vel_z.velocity(now_ms);
+    const zoom_velocity = if (cancelled) 0 else world.vel_z.velocity(now_ms);
     world.zoom_keeps_anchor = true;
     world.zoom_anim = .{ .from = @floatCast(visual), .to = @floatCast(visual) };
     if (!anim.enabled() or anim.speed() <= 0 or anim.reducedMotion()) {
@@ -125,7 +122,7 @@ pub fn endPinch(world: *World, cancelled: bool) void {
         world.zoom_keeps_anchor = false;
         world.applyCamera();
     } else {
-        world.zoom_anim.retargetWith(now_ms, @floatCast(target), anim.curveFor(.camera_zoom), vz);
+        world.zoom_anim.retargetWith(now_ms, @floatCast(target), anim.curveFor(.camera_zoom), zoom_velocity);
         if (world.zoom_anim.settled(now_ms) or !world.zoom_anim.active()) {
             world.camera.placeZoom(world.bounds, target, world.zoom_world, world.zoom_anchor);
             world.zoom_anim.cancel(@floatCast(target));

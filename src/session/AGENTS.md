@@ -26,6 +26,17 @@ ext-session-lock) are in the root `AGENTS.md`.
   bounded regular files with matching ownership and no symlinks. Never load
   a user's config or discover packs in the greeter. Account changes reset
   the palette and wallpaper before loading the next snapshot.
+* The snapshot's `hdr` file is evidence, not intent (`output/hdr_login.zig`):
+  an output is listed only after the session committed HDR10 on it while
+  lit, with its monitor hash and mode; blanking and client power-off are not
+  evidence, a refusal or SDR commit while lit is. `login_hdr.zig` writes it
+  from an idle source (never in a commit), carries the last publication for
+  connectors without evidence, and drops connectors no longer set
+  `hdr = "on"`. The greeter (`Server.greeter_hdr`, pointing into the shown
+  account's snapshot) sends HDR only on a matching connector, monitor and
+  mode, and an unlisted connector is off. No file (older session) or a bad
+  one is null: fall back to `greeter.toml`. Clear the pointer before
+  freeing the snapshot. The greeter's mode still comes from `greeter.toml`.
 
 * **Idle inhibitors** come from two places: idle-inhibit-v1 surfaces count
   only while visible (re-checked on map, move, minimize, camera and output

@@ -9,6 +9,7 @@ url='https://github.com/oxydizer/rediwm'
 license=('MIT' 'Apache-2.0')
 depends=(
   'wlroots0.20'
+  'vulkan-icd-loader'
   'wayland'
   'wayland-protocols'
   'xkeyboard-config'
@@ -36,6 +37,8 @@ depends=(
   'cups'
 )
 makedepends=(
+  'python'
+  'vulkan-headers'
   'git'
   'zig>=0.17.0'
   'pkgconf'

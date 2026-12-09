@@ -14,6 +14,9 @@
 // The output pass (scene_output.c) draws from the projection and asks this for
 // the damage to repaint; the frame loop asks the target `needs_frame`.
 #pragma once
+#include "scene_cover_flow.h"
+#include "scene_panorama.h"
+#include "scene_pass.h"
 #include <pixman.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -53,6 +56,11 @@ struct rediwm_scene_target {
 };
 
 struct rediwm_scene_output {
+  struct rediwm_panorama panorama;
+  struct rediwm_cover_flow cover_flow;
+  const struct rediwm_node *fog_wallpaper;
+  struct rediwm_wallpaper_fog wallpaper_fog;
+  bool fog_visible;
   struct wlr_output *output; // the monitor's
   struct rediwm_scene_target *target; // the display that draws it
   struct wl_list target_link; // rediwm_scene_target.views
@@ -78,6 +86,10 @@ struct rediwm_scene_output {
   // when the view shows the target's own output.
   struct wl_listener layout_output_destroy, output_damage;
 };
+
+void rediwm_scene_output_set_wallpaper_fog(struct rediwm_scene_output *,
+    const struct rediwm_node *, const struct rediwm_wallpaper_fog *);
+bool rediwm_scene_output_wallpaper_fog_visible(const struct rediwm_scene_output *);
 
 struct rediwm_scene_outputs {
   struct wl_list outputs; // rediwm_scene_output.link
@@ -141,6 +153,10 @@ struct rediwm_scene_output *rediwm_scene_output_create(struct rediwm_scene_outpu
                                                        struct wlr_output_layout_output *layout_output);
 void rediwm_scene_output_destroy(struct rediwm_scene_output *);
 struct rediwm_scene_output *rediwm_scene_outputs_get(struct rediwm_scene_outputs *, struct wlr_output *);
+
+void rediwm_scene_output_set_panorama(struct rediwm_scene_output *, const struct rediwm_panorama *);
+// Null or no cards ends the cover flow on this output.
+void rediwm_scene_output_set_cover_flow(struct rediwm_scene_output *, const struct rediwm_cover_flow *);
 
 // Damage in the view's device pixels, onto its target.
 void rediwm_scene_output_damage(struct rediwm_scene_output *, const pixman_region32_t *);

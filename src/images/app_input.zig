@@ -3,7 +3,7 @@
 const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const view = @import("view.zig");
 const cache_mod = @import("cache.zig");
 const Rect = view.Rect;
@@ -24,8 +24,8 @@ pub fn canvas(self: *const App) Rect {
 pub fn buttonRect(self: *const App, action: Action) Rect {
     const columns: usize = if (self.w < 740) 6 else 12;
     const width = (@as(f64, @floatFromInt(self.w)) - 24) / @as(f64, @floatFromInt(columns));
-    const n = @intFromEnum(action);
-    return .{ .x = 12 + @as(f64, @floatFromInt(n % columns)) * width, .y = 8 + @as(f64, @floatFromInt(n / columns)) * 40, .w = width - 4, .h = 36 };
+    const ordinal = @intFromEnum(action);
+    return .{ .x = 12 + @as(f64, @floatFromInt(ordinal % columns)) * width, .y = 8 + @as(f64, @floatFromInt(ordinal / columns)) * 40, .w = width - 4, .h = 36 };
 }
 
 pub fn buttonProximity(
@@ -81,28 +81,6 @@ fn toolbarProximityChanged(
     return false;
 }
 
-/// Adds `rect` to the glow damage when the pointer moving from old to new
-/// can change its glow (either position within reach).
-fn damageRectProximity(
-    self: *App,
-    rect: Rect,
-    old_x: f64,
-    old_y: f64,
-    new_x: f64,
-    new_y: f64,
-) void {
-    const box = button_widget.Rect{
-        .x = @floatCast(rect.x),
-        .y = @floatCast(rect.y),
-        .w = @floatCast(rect.w),
-        .h = @floatCast(rect.h),
-    };
-    const before = button_widget.sampleProximity(box, @floatCast(old_x), @floatCast(old_y), box);
-    const after = button_widget.sampleProximity(box, @floatCast(new_x), @floatCast(new_y), box);
-    if (@min(before.distance, after.distance) <= ui_theme.global.border_glow_reach)
-        self.pointer_damage.add(.around(rect.x, rect.y, rect.w, rect.h));
-}
-
 /// Records the content items (dialog controls, visible thumbnails, the strip
 /// scrollbar) whose glow the motion changes, so the client repaints only those.
 fn damageContentProximity(
@@ -115,20 +93,20 @@ fn damageContentProximity(
     if (old_x == new_x and old_y == new_y) return;
     if (!button_widget.proximityGlowVisible(ui_theme.global)) return;
 
-    if (self.dialog == .save) damageRectProximity(self, self.filenameRect(), old_x, old_y, new_x, new_y);
+    if (self.dialog == .save) self.pointer_damage.addProximity(self.filenameRect(), old_x, old_y, new_x, new_y);
     if (self.dialog != .none and self.dialog != .trash) {
         const button_count: usize = if (self.dialog == .discard) 3 else 2;
-        for (0..button_count) |index| damageRectProximity(self, self.dialogButton(index), old_x, old_y, new_x, new_y);
+        for (0..button_count) |index| self.pointer_damage.addProximity(self.dialogButton(index), old_x, old_y, new_x, new_y);
         return;
     }
     if (self.dialog != .none or self.operation != null) return;
 
     // Only thumbnails in the currently visible filmstrip participate.
-    for (0..self.thumbCount()) |slot| damageRectProximity(self, self.thumbRect(slot), old_x, old_y, new_x, new_y);
+    for (0..self.thumbCount()) |slot| self.pointer_damage.addProximity(self.thumbRect(slot), old_x, old_y, new_x, new_y);
 
     if (self.stripBar()) |bar| {
         const track = bar.track;
-        damageRectProximity(self, .{ .x = track.x, .y = track.y, .w = track.w, .h = track.h }, old_x, old_y, new_x, new_y);
+        self.pointer_damage.addProximity(track, old_x, old_y, new_x, new_y);
     }
 }
 
@@ -138,12 +116,12 @@ pub fn hit(self: *const App, x: f64, y: f64) ?Action {
 }
 
 pub fn clamp(self: *App) void {
-    if (self.image) |im| self.view.clamp(self.canvas(), @floatFromInt(im.w), @floatFromInt(im.h));
+    if (self.image) |image| self.view.clamp(self.canvas(), @floatFromInt(image.w), @floatFromInt(image.h));
 }
 
 pub fn zoom(self: *App, factor: f64, x: f64, y: f64) void {
-    if (self.image) |im| {
-        self.view.zoomAt(factor, x, y, self.canvas(), @floatFromInt(im.w), @floatFromInt(im.h));
+    if (self.image) |image| {
+        self.view.zoomAt(factor, x, y, self.canvas(), @floatFromInt(image.w), @floatFromInt(image.h));
         self.dirty = true;
     }
 }
@@ -163,7 +141,7 @@ pub fn perform(self: *App, act: Action) void {
         .previous => self.navigate(false),
         .next => self.navigate(true),
         .rotate => {
-            if (self.image) |im| self.replaceImage(edit.rotate(im) catch {
+            if (self.image) |image| self.replaceImage(edit.rotate(image) catch {
                 self.message(tr("Could not rotate: not enough memory."));
                 return;
             });
@@ -273,8 +251,8 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     const old_y = self.py;
     if (self.dialog == .trash) {
         if (self.deletion.motion(self.w, self.h, x, y)) self.dirty = true;
-        const g = self.deletion.geometry(self.w, self.h);
-        if (g.target(self.px, self.py) != g.target(x, y)) self.dirty = true;
+        const geo = self.deletion.geometry(self.w, self.h);
+        if (geo.target(self.px, self.py) != geo.target(x, y)) self.dirty = true;
     }
     const hover = if (self.dialog == .none and self.operation == null) self.hit(x, y) else null;
     if (hover != self.hover) {
@@ -296,8 +274,8 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         self.placeCaret(true);
         self.dirty = true;
     } else if (self.strip_drag.active) self.dragStrip(x, y) else if (self.crop_drag) {
-        const p = self.imagePoint(x, y);
-        self.crop_rect = .{ .x = @min(p[0], self.crop_start[0]), .y = @min(p[1], self.crop_start[1]), .w = @abs(p[0] - self.crop_start[0]), .h = @abs(p[1] - self.crop_start[1]) };
+        const point = self.imagePoint(x, y);
+        self.crop_rect = .{ .x = @min(point[0], self.crop_start[0]), .y = @min(point[1], self.crop_start[1]), .w = @abs(point[0] - self.crop_start[0]), .h = @abs(point[1] - self.crop_start[1]) };
         self.dirty = true;
     } else if (self.dragging) {
         self.view.pan_x += x - self.px;
@@ -414,9 +392,9 @@ pub fn enabled(self: *const App, act: Action) bool {
 }
 
 pub fn message(self: *App, msg: []const u8) void {
-    const n = @min(msg.len, self.notice.len);
-    @memcpy(self.notice[0..n], msg[0..n]);
-    self.notice_len = n;
+    const length = @min(msg.len, self.notice.len);
+    @memcpy(self.notice[0..length], msg[0..length]);
+    self.notice_len = length;
     self.dirty = true;
 }
 

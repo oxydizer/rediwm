@@ -29,8 +29,8 @@ pub const Device = struct {
     audio: bool = false,
     microphone: bool = false,
     input: bool = false,
-    pub fn title(d: *const Device) []const u8 {
-        return if (d.name.len > 0) d.name.slice() else d.address.slice();
+    pub fn title(device: *const Device) []const u8 {
+        return if (device.name.len > 0) device.name.slice() else device.address.slice();
     }
 };
 pub const Prompt = enum { none, confirm, authorize, pin, passkey, display };
@@ -61,190 +61,190 @@ pub const Manager = struct {
     message: []const u8 = "Bluetooth service is unavailable",
 
     pub fn create(server: *Server) !*Manager {
-        const m = try gpa.create(Manager);
-        m.* = .{ .server = server };
-        m.opened();
-        return m;
+        const manager = try gpa.create(Manager);
+        manager.* = .{ .server = server };
+        manager.opened();
+        return manager;
     }
-    pub fn destroy(m: *Manager) void {
-        m.closed();
-        m.closing = true;
-        if (m.scan_timer) |timer| timer.remove();
-        if (m.conn) |conn| {
+    pub fn destroy(manager: *Manager) void {
+        manager.closed();
+        manager.closing = true;
+        if (manager.scan_timer) |timer| timer.remove();
+        if (manager.conn) |conn| {
             conn.flush() catch {};
             conn.destroy();
         }
-        gpa.destroy(m);
+        gpa.destroy(manager);
     }
-    pub fn opened(m: *Manager) void {
-        if (m.conn == null or m.conn.?.closed) {
-            if (m.conn) |conn| conn.destroy();
-            m.conn = dbus.Connection.openSystem(gpa, m.server.wl_server.getEventLoop(), m.server.environ) catch {
-                m.conn = null;
+    pub fn opened(manager: *Manager) void {
+        if (manager.conn == null or manager.conn.?.closed) {
+            if (manager.conn) |conn| conn.destroy();
+            manager.conn = dbus.Connection.openSystem(gpa, manager.server.wl_server.getEventLoop(), manager.server.environ) catch {
+                manager.conn = null;
                 return;
             };
-            m.conn.?.on_disconnect = .{ .owner = m, .callback = disconnected };
-            _ = m.conn.?.hello(m, hello) catch m.conn.?.close();
-        } else m.fetch();
+            manager.conn.?.on_disconnect = .{ .owner = manager, .callback = disconnected };
+            _ = manager.conn.?.hello(manager, hello) catch manager.conn.?.close();
+        } else manager.fetch();
     }
-    pub fn closed(m: *Manager) void {
-        m.stopScan();
-        m.cancelPair();
+    pub fn closed(manager: *Manager) void {
+        manager.stopScan();
+        manager.cancelPair();
     }
-    fn notify(m: *Manager) void {
-        if (!m.closing) if (m.server.input.open_control_center) |cc| if (cc.showingPage(.bluetooth)) cc.refresh();
+    fn notify(manager: *Manager) void {
+        if (!manager.closing) if (manager.server.input.open_control_center) |cc| if (cc.showingPage(.bluetooth)) cc.refresh();
     }
-    fn clearPrompt(m: *Manager) void {
-        if (m.reply) |*reply| if (m.conn) |conn| conn.releaseDeferred(reply);
-        m.reply = null;
-        m.prompt = .none;
-        m.code = .{};
+    fn clearPrompt(manager: *Manager) void {
+        if (manager.reply) |*reply| if (manager.conn) |conn| conn.releaseDeferred(reply);
+        manager.reply = null;
+        manager.prompt = .none;
+        manager.code = .{};
     }
-    fn reset(m: *Manager) void {
-        m.epoch +%= 1;
-        m.generation +%= 1;
-        m.clearPrompt();
-        if (m.scan_timer) |timer| timer.timerUpdate(0) catch {};
-        m.scan_path = .{};
-        m.owner = .{};
-        m.available = false;
-        m.agent_ready = false;
-        m.adapter_count = 0;
-        m.count = 0;
-        m.busy = false;
-        m.pairing = null;
-        m.fetching = false;
-        m.again = false;
-        m.message = "Bluetooth service is unavailable";
-        m.notify();
+    fn reset(manager: *Manager) void {
+        manager.epoch +%= 1;
+        manager.generation +%= 1;
+        manager.clearPrompt();
+        if (manager.scan_timer) |timer| timer.timerUpdate(0) catch {};
+        manager.scan_path = .{};
+        manager.owner = .{};
+        manager.available = false;
+        manager.agent_ready = false;
+        manager.adapter_count = 0;
+        manager.count = 0;
+        manager.busy = false;
+        manager.pairing = null;
+        manager.fetching = false;
+        manager.again = false;
+        manager.message = "Bluetooth service is unavailable";
+        manager.notify();
     }
     fn disconnected(owner: ?*anyopaque) void {
-        const m: *Manager = @ptrCast(@alignCast(owner.?));
-        if (!m.closing) m.reset();
+        const manager: *Manager = @ptrCast(@alignCast(owner.?));
+        if (!manager.closing) manager.reset();
     }
     fn hello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
-        const m: *Manager = @ptrCast(@alignCast(owner.?));
+        const manager: *Manager = @ptrCast(@alignCast(owner.?));
         const msg = result catch return;
-        if (m.closing or msg.kind != .method_return) return;
-        conn.registerSignal(.{ .sender = "org.freedesktop.DBus", .interface = "org.freedesktop.DBus", .member = "NameOwnerChanged", .owner = m, .callback = ownerChanged }) catch return;
+        if (manager.closing or msg.kind != .method_return) return;
+        conn.registerSignal(.{ .sender = "org.freedesktop.DBus", .interface = "org.freedesktop.DBus", .member = "NameOwnerChanged", .owner = manager, .callback = ownerChanged }) catch return;
         _ = conn.addMatch("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.bluez'", null, null) catch return;
-        conn.registerSignal(.{ .owner = m, .callback = changed }) catch return;
+        conn.registerSignal(.{ .owner = manager, .callback = changed }) catch return;
         _ = conn.addMatch("type='signal',sender='org.bluez'", null, null) catch return;
         inline for (.{ "Release", "Cancel", "RequestPinCode", "RequestPasskey", "DisplayPinCode", "DisplayPasskey", "RequestConfirmation", "RequestAuthorization", "AuthorizeService" }) |member| {
-            conn.register(.{ .path = agent_path, .interface = "org.bluez.Agent1", .member = member, .owner = m, .callback = agent }) catch return;
+            conn.register(.{ .path = agent_path, .interface = "org.bluez.Agent1", .member = member, .owner = manager, .callback = agent }) catch return;
         }
-        var b: wire.Writer = .{ .allocator = gpa };
-        defer b.deinit();
-        b.string(service) catch return;
-        _ = conn.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner", "s", &b, m, gotOwner, 5000) catch return;
+        var body: wire.Writer = .{ .allocator = gpa };
+        defer body.deinit();
+        body.string(service) catch return;
+        _ = conn.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner", "s", &body, manager, gotOwner, 5000) catch return;
     }
     fn gotOwner(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
-        const m: *Manager = @ptrCast(@alignCast(owner.?));
+        const manager: *Manager = @ptrCast(@alignCast(owner.?));
         var msg = result catch return;
-        if (m.closing or m.owner.len != 0 or msg.kind != .method_return) return;
-        m.owner.set(msg.body.string() catch return);
-        m.serviceReady();
+        if (manager.closing or manager.owner.len != 0 or msg.kind != .method_return) return;
+        manager.owner.set(msg.body.string() catch return);
+        manager.serviceReady();
     }
     fn ownerChanged(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) !void {
-        const m: *Manager = @ptrCast(@alignCast(owner.?));
-        var b = msg.body;
-        if (!eq(u8, msg.headers.signature, "sss") or !eq(u8, try b.string(), service)) return;
-        _ = try b.string();
-        const next = try b.string();
-        m.reset();
-        m.owner.set(next);
-        if (next.len > 0) m.serviceReady();
+        const manager: *Manager = @ptrCast(@alignCast(owner.?));
+        var body = msg.body;
+        if (!eq(u8, msg.headers.signature, "sss") or !eq(u8, try body.string(), service)) return;
+        _ = try body.string();
+        const next = try body.string();
+        manager.reset();
+        manager.owner.set(next);
+        if (next.len > 0) manager.serviceReady();
     }
-    fn serviceReady(m: *Manager) void {
-        m.fetch();
-        var b: wire.Writer = .{ .allocator = gpa };
-        defer b.deinit();
-        b.objectPath(agent_path) catch return;
-        b.string("KeyboardDisplay") catch return;
-        m.request("/org/bluez", "org.bluez.AgentManager1", "RegisterAgent", "os", &b, .{}, false, registered, 5000) catch {
-            m.message = "Could not register the pairing agent";
+    fn serviceReady(manager: *Manager) void {
+        manager.fetch();
+        var body: wire.Writer = .{ .allocator = gpa };
+        defer body.deinit();
+        body.objectPath(agent_path) catch return;
+        body.string("KeyboardDisplay") catch return;
+        manager.request("/org/bluez", "org.bluez.AgentManager1", "RegisterAgent", "os", &body, .{}, false, registered, 5000) catch {
+            manager.message = "Could not register the pairing agent";
         };
     }
     fn registered(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
-        const r: *Request = @ptrCast(@alignCast(owner.?));
-        defer gpa.destroy(r);
-        const m = r.manager;
-        if (m.closing or r.epoch != m.epoch) return;
+        const pending: *Request = @ptrCast(@alignCast(owner.?));
+        defer gpa.destroy(pending);
+        const manager = pending.manager;
+        if (manager.closing or pending.epoch != manager.epoch) return;
         const msg = result catch {
-            m.message = "Could not register the pairing agent";
-            m.notify();
+            manager.message = "Could not register the pairing agent";
+            manager.notify();
             return;
         };
-        m.agent_ready = msg.kind == .method_return and m.fromOwner(msg);
-        if (!m.agent_ready) m.message = "Pairing is unavailable: could not register the Bluetooth agent";
-        m.notify();
+        manager.agent_ready = msg.kind == .method_return and manager.fromOwner(msg);
+        if (!manager.agent_ready) manager.message = "Pairing is unavailable: could not register the Bluetooth agent";
+        manager.notify();
     }
-    fn fromOwner(m: *Manager, msg: wire.Message) bool {
-        return m.owner.len != 0 and eq(u8, m.owner.slice(), msg.headers.sender orelse "");
+    fn fromOwner(manager: *Manager, msg: wire.Message) bool {
+        return manager.owner.len != 0 and eq(u8, manager.owner.slice(), msg.headers.sender orelse "");
     }
     fn changed(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) !void {
-        const m: *Manager = @ptrCast(@alignCast(owner.?));
-        if (!m.fromOwner(msg)) return;
+        const manager: *Manager = @ptrCast(@alignCast(owner.?));
+        if (!manager.fromOwner(msg)) return;
         const iface = msg.headers.interface orelse "";
         if (!eq(u8, iface, properties) and !eq(u8, iface, "org.freedesktop.DBus.ObjectManager")) return;
-        if (m.server.input.open_control_center) |cc| {
-            if (cc.showingPage(.bluetooth)) m.fetch();
-        } else if (m.busy) m.fetch();
+        if (manager.server.input.open_control_center) |cc| {
+            if (cc.showingPage(.bluetooth)) manager.fetch();
+        } else if (manager.busy) manager.fetch();
     }
-    fn request(m: *Manager, path: []const u8, iface: []const u8, member: []const u8, sig: []const u8, b: *const wire.Writer, device: Path, pair: bool, callback: dbus.Connection.Callback, timeout: u32) !void {
-        const conn = m.conn orelse return error.Disconnected;
-        if (m.owner.len == 0) return error.Disconnected;
-        const r = try gpa.create(Request);
-        errdefer gpa.destroy(r);
-        r.* = .{ .manager = m, .epoch = m.epoch, .generation = m.generation, .path = device, .pair = pair };
-        _ = try conn.call(m.owner.slice(), path, iface, member, sig, b, r, callback, timeout);
+    fn request(manager: *Manager, path: []const u8, iface: []const u8, member: []const u8, sig: []const u8, body: *const wire.Writer, device: Path, pair: bool, callback: dbus.Connection.Callback, timeout: u32) !void {
+        const conn = manager.conn orelse return error.Disconnected;
+        if (manager.owner.len == 0) return error.Disconnected;
+        const pending = try gpa.create(Request);
+        errdefer gpa.destroy(pending);
+        pending.* = .{ .manager = manager, .epoch = manager.epoch, .generation = manager.generation, .path = device, .pair = pair };
+        _ = try conn.call(manager.owner.slice(), path, iface, member, sig, body, pending, callback, timeout);
     }
-    fn fetch(m: *Manager) void {
-        if (m.closing or m.owner.len == 0) return;
-        if (m.fetching) {
-            m.again = true;
+    fn fetch(manager: *Manager) void {
+        if (manager.closing or manager.owner.len == 0) return;
+        if (manager.fetching) {
+            manager.again = true;
             return;
         }
-        const b: wire.Writer = .{ .allocator = gpa };
-        m.request("/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", "", &b, .{}, false, gotObjects, 5000) catch return;
-        m.fetching = true;
+        const body: wire.Writer = .{ .allocator = gpa };
+        manager.request("/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", "", &body, .{}, false, gotObjects, 5000) catch return;
+        manager.fetching = true;
     }
     fn gotObjects(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
-        const r: *Request = @ptrCast(@alignCast(owner.?));
-        defer gpa.destroy(r);
-        const m = r.manager;
-        if (m.closing or r.epoch != m.epoch) return;
-        m.fetching = false;
+        const pending: *Request = @ptrCast(@alignCast(owner.?));
+        defer gpa.destroy(pending);
+        const manager = pending.manager;
+        if (manager.closing or pending.epoch != manager.epoch) return;
+        manager.fetching = false;
         defer {
-            m.notify();
-            if (m.again) {
-                m.again = false;
-                m.fetch();
+            manager.notify();
+            if (manager.again) {
+                manager.again = false;
+                manager.fetch();
             }
         }
         var msg = result catch {
-            m.message = "Could not read Bluetooth devices";
+            manager.message = "Could not read Bluetooth devices";
             return;
         };
-        if (!m.fromOwner(msg) or msg.kind != .method_return or !eq(u8, msg.headers.signature, "a{oa{sa{sv}}}")) return;
-        m.parse(&msg.body) catch {
-            m.message = "Could not read Bluetooth devices";
+        if (!manager.fromOwner(msg) or msg.kind != .method_return or !eq(u8, msg.headers.signature, "a{oa{sa{sv}}}")) return;
+        manager.parse(&msg.body) catch {
+            manager.message = "Could not read Bluetooth devices";
             return;
         };
-        m.available = true;
-        if (eq(u8, m.message, "Bluetooth service is unavailable")) m.message = "";
+        manager.available = true;
+        if (eq(u8, manager.message, "Bluetooth service is unavailable")) manager.message = "";
     }
-    fn parse(m: *Manager, b: *wire.Reader) !void {
+    fn parse(manager: *Manager, reader: *wire.Reader) !void {
         var devices: std.ArrayList(Device) = .empty;
         defer devices.deinit(gpa);
         var adapters: std.ArrayList(Adapter) = .empty;
         defer adapters.deinit(gpa);
-        var objects = try b.array(8);
+        var objects = try reader.array(8);
         while (objects.offset < objects.bytes.len) {
             try objects.alignTo(8);
             const path = try objects.objectPath();
-            var d: Device = .{ .path = Path.init(path) };
-            var a: Adapter = .{ .path = Path.init(path) };
+            var parsed_device: Device = .{ .path = Path.init(path) };
+            var added: Adapter = .{ .path = Path.init(path) };
             var is_device = false;
             var is_adapter = false;
             var interfaces = try objects.array(8);
@@ -266,262 +266,262 @@ pub const Manager = struct {
                     if (device) {
                         if (eq(u8, sig, "s")) {
                             const str = try value.string();
-                            if (eq(u8, key, "Alias")) d.name.set(str) else if (eq(u8, key, "Name") and d.name.len == 0) d.name.set(str) else if (eq(u8, key, "Address")) d.address.set(str) else if (eq(u8, key, "Icon")) d.icon.set(str);
-                        } else if (eq(u8, sig, "o") and eq(u8, key, "Adapter")) d.adapter.set(try value.objectPath()) else if (eq(u8, sig, "b")) {
+                            if (eq(u8, key, "Alias")) parsed_device.name.set(str) else if (eq(u8, key, "Name") and parsed_device.name.len == 0) parsed_device.name.set(str) else if (eq(u8, key, "Address")) parsed_device.address.set(str) else if (eq(u8, key, "Icon")) parsed_device.icon.set(str);
+                        } else if (eq(u8, sig, "o") and eq(u8, key, "Adapter")) parsed_device.adapter.set(try value.objectPath()) else if (eq(u8, sig, "b")) {
                             const on = try value.boolean();
-                            if (eq(u8, key, "Paired")) d.paired = on else if (eq(u8, key, "Connected")) d.connected = on else if (eq(u8, key, "Trusted")) d.trusted = on else if (eq(u8, key, "Blocked")) d.blocked = on;
-                        } else if (eq(u8, key, "RSSI") and eq(u8, sig, "n")) d.rssi = try value.int(i16) else if (eq(u8, key, "UUIDs") and eq(u8, sig, "as")) {
+                            if (eq(u8, key, "Paired")) parsed_device.paired = on else if (eq(u8, key, "Connected")) parsed_device.connected = on else if (eq(u8, key, "Trusted")) parsed_device.trusted = on else if (eq(u8, key, "Blocked")) parsed_device.blocked = on;
+                        } else if (eq(u8, key, "RSSI") and eq(u8, sig, "n")) parsed_device.rssi = try value.int(i16) else if (eq(u8, key, "UUIDs") and eq(u8, sig, "as")) {
                             var uuids = try value.array(4);
                             while (uuids.offset < uuids.bytes.len) {
                                 const uuid = try uuids.string();
-                                d.audio = d.audio or std.ascii.eqlIgnoreCase(uuid, "0000110b-0000-1000-8000-00805f9b34fb");
-                                d.microphone = d.microphone or std.ascii.eqlIgnoreCase(uuid, "0000111e-0000-1000-8000-00805f9b34fb") or std.ascii.eqlIgnoreCase(uuid, "00001108-0000-1000-8000-00805f9b34fb");
-                                d.input = d.input or std.ascii.eqlIgnoreCase(uuid, "00001124-0000-1000-8000-00805f9b34fb") or std.ascii.eqlIgnoreCase(uuid, "00001812-0000-1000-8000-00805f9b34fb");
+                                parsed_device.audio = parsed_device.audio or std.ascii.eqlIgnoreCase(uuid, "0000110b-0000-1000-8000-00805f9b34fb");
+                                parsed_device.microphone = parsed_device.microphone or std.ascii.eqlIgnoreCase(uuid, "0000111e-0000-1000-8000-00805f9b34fb") or std.ascii.eqlIgnoreCase(uuid, "00001108-0000-1000-8000-00805f9b34fb");
+                                parsed_device.input = parsed_device.input or std.ascii.eqlIgnoreCase(uuid, "00001124-0000-1000-8000-00805f9b34fb") or std.ascii.eqlIgnoreCase(uuid, "00001812-0000-1000-8000-00805f9b34fb");
                             }
                         }
                     } else if (is_adapter_iface) {
-                        if (eq(u8, sig, "s") and eq(u8, key, "Alias")) a.name.set(try value.string()) else if (eq(u8, sig, "b") and eq(u8, key, "Powered")) a.powered = try value.boolean() else if (eq(u8, sig, "b") and eq(u8, key, "Discovering")) a.discovering = try value.boolean();
-                    } else if (battery and eq(u8, key, "Percentage") and eq(u8, sig, "y")) d.battery = @min(100, try value.byte());
+                        if (eq(u8, sig, "s") and eq(u8, key, "Alias")) added.name.set(try value.string()) else if (eq(u8, sig, "b") and eq(u8, key, "Powered")) added.powered = try value.boolean() else if (eq(u8, sig, "b") and eq(u8, key, "Discovering")) added.discovering = try value.boolean();
+                    } else if (battery and eq(u8, key, "Percentage") and eq(u8, sig, "y")) parsed_device.battery = @min(100, try value.byte());
                 }
             }
-            if (is_device and devices.items.len < m.devices.len) try devices.append(gpa, d);
-            if (is_adapter and adapters.items.len < m.adapters.len) try adapters.append(gpa, a);
+            if (is_device and devices.items.len < manager.devices.len) try devices.append(gpa, parsed_device);
+            if (is_adapter and adapters.items.len < manager.adapters.len) try adapters.append(gpa, added);
         }
-        try b.done();
-        m.count = devices.items.len;
-        @memcpy(m.devices[0..m.count], devices.items);
-        m.adapter_count = adapters.items.len;
-        @memcpy(m.adapters[0..m.adapter_count], adapters.items);
+        try reader.done();
+        manager.count = devices.items.len;
+        @memcpy(manager.devices[0..manager.count], devices.items);
+        manager.adapter_count = adapters.items.len;
+        @memcpy(manager.adapters[0..manager.adapter_count], adapters.items);
     }
-    pub fn find(m: *Manager, path: Path) ?*const Device {
-        for (m.devices[0..m.count]) |*d| if (eq(u8, path.slice(), d.path.slice())) return d;
+    pub fn find(manager: *Manager, path: Path) ?*const Device {
+        for (manager.devices[0..manager.count]) |*device| if (eq(u8, path.slice(), device.path.slice())) return device;
         return null;
     }
-    pub fn adapter(m: *Manager, path: Path) ?*const Adapter {
-        for (m.adapters[0..m.adapter_count]) |*a| if (eq(u8, path.slice(), a.path.slice())) return a;
+    pub fn adapter(manager: *Manager, path: Path) ?*const Adapter {
+        for (manager.adapters[0..manager.adapter_count]) |*candidate| if (eq(u8, path.slice(), candidate.path.slice())) return candidate;
         return null;
     }
-    fn canAct(m: *Manager) bool {
-        return !m.closing and m.available and m.server.locker == null;
+    fn canAct(manager: *Manager) bool {
+        return !manager.closing and manager.available and manager.server.locker == null;
     }
-    pub fn set(m: *Manager, path: Path, iface: []const u8, key: []const u8, on: bool) void {
-        if (!m.canAct() or m.busy) return;
-        var b: wire.Writer = .{ .allocator = gpa };
-        defer b.deinit();
-        b.string(iface) catch return;
-        b.string(key) catch return;
-        b.variant("b") catch return;
-        b.boolean(on) catch return;
-        m.start(path, properties, "Set", "ssv", &b, false);
+    pub fn set(manager: *Manager, path: Path, iface: []const u8, key: []const u8, on: bool) void {
+        if (!manager.canAct() or manager.busy) return;
+        var body: wire.Writer = .{ .allocator = gpa };
+        defer body.deinit();
+        body.string(iface) catch return;
+        body.string(key) catch return;
+        body.variant("b") catch return;
+        body.boolean(on) catch return;
+        manager.start(path, properties, "Set", "ssv", &body, false);
     }
-    fn start(m: *Manager, path: Path, iface: []const u8, member: []const u8, sig: []const u8, b: *const wire.Writer, pair: bool) void {
-        m.generation +%= 1;
-        m.request(path.slice(), iface, member, sig, b, path, pair, completed, if (pair) 120000 else 20000) catch {
-            m.message = "Could not send Bluetooth request";
-            m.notify();
+    fn start(manager: *Manager, path: Path, iface: []const u8, member: []const u8, sig: []const u8, body: *const wire.Writer, pair: bool) void {
+        manager.generation +%= 1;
+        manager.request(path.slice(), iface, member, sig, body, path, pair, completed, if (pair) 120000 else 20000) catch {
+            manager.message = "Could not send Bluetooth request";
+            manager.notify();
             return;
         };
-        m.busy = true;
-        m.message = "";
-        if (pair) m.pairing = path;
-        m.notify();
+        manager.busy = true;
+        manager.message = "";
+        if (pair) manager.pairing = path;
+        manager.notify();
     }
-    pub fn deviceAction(m: *Manager, path: Path, member: []const u8) void {
-        if (!m.canAct() or m.busy) return;
-        const d = m.find(path) orelse return;
-        const a = m.adapter(d.adapter) orelse return;
-        if (!a.powered or (eq(u8, member, "Pair") and !m.agent_ready)) return;
-        const b: wire.Writer = .{ .allocator = gpa };
-        m.start(path, "org.bluez.Device1", member, "", &b, eq(u8, member, "Pair"));
+    pub fn deviceAction(manager: *Manager, path: Path, member: []const u8) void {
+        if (!manager.canAct() or manager.busy) return;
+        const device = manager.find(path) orelse return;
+        const owner = manager.adapter(device.adapter) orelse return;
+        if (!owner.powered or (eq(u8, member, "Pair") and !manager.agent_ready)) return;
+        const body: wire.Writer = .{ .allocator = gpa };
+        manager.start(path, "org.bluez.Device1", member, "", &body, eq(u8, member, "Pair"));
     }
-    pub fn remove(m: *Manager, path: Path) void {
-        if (!m.canAct() or m.busy) return;
-        const d = m.find(path) orelse return;
-        var b: wire.Writer = .{ .allocator = gpa };
-        defer b.deinit();
-        b.objectPath(path.slice()) catch return;
-        m.start(d.adapter, "org.bluez.Adapter1", "RemoveDevice", "o", &b, false);
+    pub fn remove(manager: *Manager, path: Path) void {
+        if (!manager.canAct() or manager.busy) return;
+        const device = manager.find(path) orelse return;
+        var body: wire.Writer = .{ .allocator = gpa };
+        defer body.deinit();
+        body.objectPath(path.slice()) catch return;
+        manager.start(device.adapter, "org.bluez.Adapter1", "RemoveDevice", "o", &body, false);
     }
     fn completed(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
-        const r: *Request = @ptrCast(@alignCast(owner.?));
-        defer gpa.destroy(r);
-        const m = r.manager;
-        if (m.closing or r.epoch != m.epoch or r.generation != m.generation) return;
-        m.busy = false;
-        if (r.pair) {
-            m.pairing = null;
-            m.clearPrompt();
+        const pending: *Request = @ptrCast(@alignCast(owner.?));
+        defer gpa.destroy(pending);
+        const manager = pending.manager;
+        if (manager.closing or pending.epoch != manager.epoch or pending.generation != manager.generation) return;
+        manager.busy = false;
+        if (pending.pair) {
+            manager.pairing = null;
+            manager.clearPrompt();
         }
         const msg = result catch {
-            if (r.pair) {
-                const b: wire.Writer = .{ .allocator = gpa };
-                _ = conn.call(m.owner.slice(), r.path.slice(), "org.bluez.Device1", "CancelPairing", "", &b, null, ignored, 5000) catch {};
+            if (pending.pair) {
+                const body: wire.Writer = .{ .allocator = gpa };
+                _ = conn.call(manager.owner.slice(), pending.path.slice(), "org.bluez.Device1", "CancelPairing", "", &body, null, ignored, 5000) catch {};
             }
-            m.message = "Bluetooth request timed out or was disconnected";
-            m.notify();
+            manager.message = "Bluetooth request timed out or was disconnected";
+            manager.notify();
             return;
         };
         // The bus itself may reject a call before it reaches bluetoothd.
         const bus_error = msg.kind == .error_reply and eq(u8, msg.headers.sender orelse "", "org.freedesktop.DBus");
-        if (!m.fromOwner(msg) and !bus_error) {
-            m.notify();
+        if (!manager.fromOwner(msg) and !bus_error) {
+            manager.notify();
             return;
         }
         if (msg.kind != .method_return) {
             const name = msg.headers.error_name orelse "";
-            m.message = if (std.mem.endsWith(u8, name, "NotAuthorized") or std.mem.endsWith(u8, name, "AccessDenied")) "Permission denied" else if (std.mem.endsWith(u8, name, "NotReady")) "Bluetooth is off or blocked by the hardware switch" else if (std.mem.endsWith(u8, name, "AuthenticationRejected")) "Pairing was rejected" else if (std.mem.endsWith(u8, name, "AuthenticationCanceled")) "Pairing was cancelled" else "Bluetooth request failed. Check that the device is nearby and ready.";
-        } else if (r.pair and m.server.locker == null) {
-            const b: wire.Writer = .{ .allocator = gpa };
-            m.start(r.path, "org.bluez.Device1", "Connect", "", &b, false);
+            manager.message = if (std.mem.endsWith(u8, name, "NotAuthorized") or std.mem.endsWith(u8, name, "AccessDenied")) "Permission denied" else if (std.mem.endsWith(u8, name, "NotReady")) "Bluetooth is off or blocked by the hardware switch" else if (std.mem.endsWith(u8, name, "AuthenticationRejected")) "Pairing was rejected" else if (std.mem.endsWith(u8, name, "AuthenticationCanceled")) "Pairing was cancelled" else "Bluetooth request failed. Check that the device is nearby and ready.";
+        } else if (pending.pair and manager.server.locker == null) {
+            const body: wire.Writer = .{ .allocator = gpa };
+            manager.start(pending.path, "org.bluez.Device1", "Connect", "", &body, false);
         }
-        m.fetch();
-        m.notify();
+        manager.fetch();
+        manager.notify();
     }
-    pub fn scan(m: *Manager, path: Path) void {
-        if (!m.canAct() or m.scan_path.len != 0) return;
-        const a = m.adapter(path) orelse return;
-        if (!a.powered) return;
-        if (m.scan_timer == null) m.scan_timer = m.server.wl_server.getEventLoop().addTimer(*Manager, scanExpired, m) catch return;
-        const b: wire.Writer = .{ .allocator = gpa };
-        m.request(path.slice(), "org.bluez.Adapter1", "StartDiscovery", "", &b, path, false, scanned, 5000) catch return;
-        m.scan_path = path;
-        m.scan_timer.?.timerUpdate(30000) catch m.stopScan();
-        m.notify();
+    pub fn scan(manager: *Manager, path: Path) void {
+        if (!manager.canAct() or manager.scan_path.len != 0) return;
+        const found = manager.adapter(path) orelse return;
+        if (!found.powered) return;
+        if (manager.scan_timer == null) manager.scan_timer = manager.server.wl_server.getEventLoop().addTimer(*Manager, scanExpired, manager) catch return;
+        const body: wire.Writer = .{ .allocator = gpa };
+        manager.request(path.slice(), "org.bluez.Adapter1", "StartDiscovery", "", &body, path, false, scanned, 5000) catch return;
+        manager.scan_path = path;
+        manager.scan_timer.?.timerUpdate(30000) catch manager.stopScan();
+        manager.notify();
     }
     fn scanned(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
-        const r: *Request = @ptrCast(@alignCast(owner.?));
-        defer gpa.destroy(r);
-        const m = r.manager;
-        if (m.closing or r.epoch != m.epoch) return;
+        const pending: *Request = @ptrCast(@alignCast(owner.?));
+        defer gpa.destroy(pending);
+        const manager = pending.manager;
+        if (manager.closing or pending.epoch != manager.epoch) return;
         const msg = result catch {
-            m.stopScan();
-            m.message = "Could not start discovery";
-            m.notify();
+            manager.stopScan();
+            manager.message = "Could not start discovery";
+            manager.notify();
             return;
         };
         if (msg.kind != .method_return) {
-            m.stopScan();
-            m.message = "Could not start discovery";
-        } else m.fetch();
-        m.notify();
+            manager.stopScan();
+            manager.message = "Could not start discovery";
+        } else manager.fetch();
+        manager.notify();
     }
-    fn scanExpired(m: *Manager) c_int {
-        m.stopScan();
+    fn scanExpired(manager: *Manager) c_int {
+        manager.stopScan();
         return 0;
     }
-    pub fn stopScan(m: *Manager) void {
-        if (m.scan_timer) |timer| timer.timerUpdate(0) catch {};
-        if (m.scan_path.len != 0) if (m.conn) |conn| {
-            const b: wire.Writer = .{ .allocator = gpa };
-            _ = conn.call(m.owner.slice(), m.scan_path.slice(), "org.bluez.Adapter1", "StopDiscovery", "", &b, null, ignored, 5000) catch {};
+    pub fn stopScan(manager: *Manager) void {
+        if (manager.scan_timer) |timer| timer.timerUpdate(0) catch {};
+        if (manager.scan_path.len != 0) if (manager.conn) |conn| {
+            const body: wire.Writer = .{ .allocator = gpa };
+            _ = conn.call(manager.owner.slice(), manager.scan_path.slice(), "org.bluez.Adapter1", "StopDiscovery", "", &body, null, ignored, 5000) catch {};
         };
-        m.scan_path = .{};
-        m.notify();
+        manager.scan_path = .{};
+        manager.notify();
     }
     fn ignored(_: ?*anyopaque, _: *dbus.Connection, _: dbus.Connection.Failure!wire.Message) void {}
-    pub fn cancelPair(m: *Manager) void {
-        if (m.reply != null) m.respond(false, "");
-        if (m.pairing) |path| if (m.conn) |conn| {
-            const b: wire.Writer = .{ .allocator = gpa };
-            _ = conn.call(m.owner.slice(), path.slice(), "org.bluez.Device1", "CancelPairing", "", &b, null, ignored, 5000) catch {};
-            m.generation +%= 1;
-            m.busy = false;
-            m.pairing = null;
+    pub fn cancelPair(manager: *Manager) void {
+        if (manager.reply != null) manager.respond(false, "");
+        if (manager.pairing) |path| if (manager.conn) |conn| {
+            const body: wire.Writer = .{ .allocator = gpa };
+            _ = conn.call(manager.owner.slice(), path.slice(), "org.bluez.Device1", "CancelPairing", "", &body, null, ignored, 5000) catch {};
+            manager.generation +%= 1;
+            manager.busy = false;
+            manager.pairing = null;
         };
-        m.clearPrompt();
-        m.notify();
+        manager.clearPrompt();
+        manager.notify();
     }
     fn agent(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
-        const m: *Manager = @ptrCast(@alignCast(owner.?));
+        const manager: *Manager = @ptrCast(@alignCast(owner.?));
         const member = msg.headers.member orelse "";
-        if (!m.fromOwner(msg)) {
+        if (!manager.fromOwner(msg)) {
             try conn.replyError(msg, "org.bluez.Error.Rejected", "Unexpected sender");
             return;
         }
         const empty: wire.Writer = .{ .allocator = gpa };
         if (eq(u8, member, "Cancel") or eq(u8, member, "Release")) {
-            m.clearPrompt();
-            if (eq(u8, member, "Release")) m.agent_ready = false;
+            manager.clearPrompt();
+            if (eq(u8, member, "Release")) manager.agent_ready = false;
             try conn.reply(msg, "", &empty);
-            m.notify();
+            manager.notify();
             return;
         }
-        const visible = if (m.server.input.open_control_center) |cc| cc.showingPage(.bluetooth) and cc.toplevel.in_world and !cc.toplevel.minimized else false;
-        var b = msg.body;
-        const path = try b.objectPath();
-        if (m.server.locker != null or !visible or m.pairing == null or !eq(u8, path, m.pairing.?.slice())) {
+        const visible = if (manager.server.input.open_control_center) |cc| cc.showingPage(.bluetooth) and cc.toplevel.in_world and !cc.toplevel.minimized else false;
+        var body = msg.body;
+        const path = try body.objectPath();
+        if (manager.server.locker != null or !visible or manager.pairing == null or !eq(u8, path, manager.pairing.?.slice())) {
             try conn.replyError(msg, "org.bluez.Error.Rejected", "No active pairing request");
             return;
         }
-        if (m.reply != null) {
+        if (manager.reply != null) {
             try conn.replyError(msg, "org.bluez.Error.Rejected", "A pairing prompt is already open");
             return;
         }
-        m.code = .{};
+        manager.code = .{};
         if (eq(u8, member, "DisplayPinCode")) {
-            m.code.set(try b.string());
-            m.prompt = .display;
+            manager.code.set(try body.string());
+            manager.prompt = .display;
             try conn.reply(msg, "", &empty);
         } else if (eq(u8, member, "DisplayPasskey") or eq(u8, member, "RequestConfirmation")) {
-            const code = try b.uint32();
+            const code = try body.uint32();
             var buffer: [16]u8 = undefined;
-            m.code.set(try std.fmt.bufPrint(&buffer, "{d:0>6}", .{code}));
+            manager.code.set(try std.fmt.bufPrint(&buffer, "{d:0>6}", .{code}));
             if (eq(u8, member, "DisplayPasskey")) {
-                _ = try b.int(u16);
-                m.prompt = .display;
+                _ = try body.int(u16);
+                manager.prompt = .display;
                 try conn.reply(msg, "", &empty);
             } else {
-                m.prompt = .confirm;
-                m.reply = try conn.deferReply(msg);
+                manager.prompt = .confirm;
+                manager.reply = try conn.deferReply(msg);
             }
         } else {
-            m.prompt = if (eq(u8, member, "RequestPinCode")) .pin else if (eq(u8, member, "RequestPasskey")) .passkey else .authorize;
-            if (eq(u8, member, "AuthorizeService")) _ = try b.string();
-            m.reply = try conn.deferReply(msg);
+            manager.prompt = if (eq(u8, member, "RequestPinCode")) .pin else if (eq(u8, member, "RequestPasskey")) .passkey else .authorize;
+            if (eq(u8, member, "AuthorizeService")) _ = try body.string();
+            manager.reply = try conn.deferReply(msg);
         }
-        m.notify();
+        manager.notify();
     }
-    pub fn respond(m: *Manager, accept: bool, value: []const u8) void {
-        const conn = m.conn orelse return;
-        const reply = if (m.reply) |*r| r else return;
-        var b: wire.Writer = .{ .allocator = gpa };
-        defer b.deinit();
-        if (!accept or m.server.locker != null) {
+    pub fn respond(manager: *Manager, accept: bool, value: []const u8) void {
+        const conn = manager.conn orelse return;
+        const reply = if (manager.reply) |*reply_value| reply_value else return;
+        var body: wire.Writer = .{ .allocator = gpa };
+        defer body.deinit();
+        if (!accept or manager.server.locker != null) {
             conn.replyErrorDeferred(reply, "org.bluez.Error.Rejected", "Pairing rejected") catch {};
-            m.clearPrompt();
-            m.notify();
+            manager.clearPrompt();
+            manager.notify();
             return;
         }
-        const sig: []const u8 = switch (m.prompt) {
+        const sig: []const u8 = switch (manager.prompt) {
             .pin => blk: {
                 if (value.len == 0 or value.len > 16) {
-                    m.message = "Enter a PIN of 1–16 characters";
-                    m.notify();
+                    manager.message = "Enter a PIN of 1–16 characters";
+                    manager.notify();
                     return;
                 }
-                b.string(value) catch return;
+                body.string(value) catch return;
                 break :blk "s";
             },
             .passkey => blk: {
                 const key = std.fmt.parseInt(u32, value, 10) catch {
-                    m.message = "Enter a numeric passkey";
-                    m.notify();
+                    manager.message = "Enter a numeric passkey";
+                    manager.notify();
                     return;
                 };
                 if (key > 999999 or value.len == 0 or value.len > 6) {
-                    m.message = "Enter a passkey of up to six digits";
-                    m.notify();
+                    manager.message = "Enter a passkey of up to six digits";
+                    manager.notify();
                     return;
                 }
-                b.uint32(key) catch return;
+                body.uint32(key) catch return;
                 break :blk "u";
             },
             else => "",
         };
-        conn.replyDeferred(reply, sig, &b) catch {
-            m.message = "Could not answer pairing request";
+        conn.replyDeferred(reply, sig, &body) catch {
+            manager.message = "Could not answer pairing request";
         };
-        m.clearPrompt();
-        m.notify();
+        manager.clearPrompt();
+        manager.notify();
     }
 };

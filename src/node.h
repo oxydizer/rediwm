@@ -101,6 +101,7 @@ struct rediwm_buffer {
   bool own_buffer;
   struct wl_listener buffer_release;
   struct wlr_texture *texture;
+  struct scene_texture_ref *uploaded;
   struct wl_listener renderer_destroy;
   struct wlr_drm_syncobj_timeline *wait_timeline;
   uint64_t wait_point;

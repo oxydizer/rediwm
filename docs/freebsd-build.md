@@ -21,7 +21,7 @@ which compares the name alone:
 What each is for:
 
 * **Toolchain:** Zig 0.17, `pkgconf`, a C and C++ compiler (base clang),
-  `python3` and `py312-pillow` for the integration tests (they import PIL;
+  `python3` for assembling scene shaders, and `py312-pillow` for the integration tests (they import PIL;
   without it every one of them fails on its first line).
 * **Graphics stack:** `wlroots020` (0.20 exactly; it pulls in most of this
   stack, but list it all), `wayland` (client, server, cursor and

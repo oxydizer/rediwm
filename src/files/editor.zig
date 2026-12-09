@@ -1,6 +1,7 @@
-//! Shared UTF-8 single-line editor for paths, queries and filenames.
+//! Shared UTF-8 editor for paths, queries and filenames, and multi-line
+//! fields (`multiline`, laid out by `ui.text_area`).
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 pub const Editor = struct {
     text: std.ArrayList(u8) = .empty,
@@ -8,6 +9,12 @@ pub const Editor = struct {
     anchor: usize = 0,
     select_all: bool = false,
     scroll: f64 = 0,
+    text_revision: usize = 0,
+    /// Line breaks may be typed and pasted (a commit message). Moving by
+    /// line needs the layout, so the dialog handles Up/Down/Home/End.
+    multiline: bool = false,
+    /// Longest text accepted, in bytes.
+    limit: usize = 16382,
 
     pub fn deinit(self: *Editor, a: std.mem.Allocator) void {
         self.text.deinit(a);
@@ -41,6 +48,7 @@ pub const Editor = struct {
     }
     pub fn set(self: *Editor, a: std.mem.Allocator, value: []const u8) !void {
         try self.text.ensureTotalCapacity(a, value.len);
+        if (!std.mem.eql(u8, self.text.items, value)) self.text_revision +%= 1;
         self.text.clearRetainingCapacity();
         self.text.appendSliceAssumeCapacity(value);
         self.cursor = value.len;
@@ -49,29 +57,29 @@ pub const Editor = struct {
         self.scroll = 0;
     }
     pub fn prev(text: []const u8, position: usize) usize {
-        var p = position -| 1;
-        while (p > 0 and text[p] & 0xc0 == 0x80) p -= 1;
-        return p;
+        var at = position -| 1;
+        while (at > 0 and text[at] & 0xc0 == 0x80) at -= 1;
+        return at;
     }
     pub fn next(text: []const u8, position: usize) usize {
-        var p = @min(text.len, position + 1);
-        while (p < text.len and text[p] & 0xc0 == 0x80) p += 1;
-        return p;
+        var at = @min(text.len, position + 1);
+        while (at < text.len and text[at] & 0xc0 == 0x80) at += 1;
+        return at;
     }
-    fn separator(ch: u8) bool {
-        return ch == '/' or ch == ' ' or ch == '\t' or ch == '-' or ch == '_';
+    fn separator(char: u8) bool {
+        return char == '/' or char == ' ' or char == '\t' or char == '-' or char == '_';
     }
     fn word(self: *const Editor, right: bool) usize {
         const text = self.text.items;
-        var p = self.cursor;
+        var cursor = self.cursor;
         if (right) {
-            while (p < text.len and !separator(text[p])) p = next(text, p);
-            while (p < text.len and separator(text[p])) p = next(text, p);
+            while (cursor < text.len and !separator(text[cursor])) cursor = next(text, cursor);
+            while (cursor < text.len and separator(text[cursor])) cursor = next(text, cursor);
         } else {
-            while (p > 0 and separator(text[prev(text, p)])) p = prev(text, p);
-            while (p > 0 and !separator(text[prev(text, p)])) p = prev(text, p);
+            while (cursor > 0 and separator(text[prev(text, cursor)])) cursor = prev(text, cursor);
+            while (cursor > 0 and !separator(text[prev(text, cursor)])) cursor = prev(text, cursor);
         }
-        return p;
+        return cursor;
     }
     pub fn move(self: *Editor, position: usize, extend: bool) void {
         self.normalize();
@@ -79,12 +87,14 @@ pub const Editor = struct {
         if (!extend) self.anchor = self.cursor;
     }
     pub fn insert(self: *Editor, a: std.mem.Allocator, bytes: []const u8) !void {
-        if (!std.unicode.utf8ValidateSlice(bytes) or std.mem.indexOfAny(u8, bytes, "\x00\r\n") != null) return error.InvalidText;
+        const refused: []const u8 = if (self.multiline) "\x00\r" else "\x00\r\n";
+        if (!std.unicode.utf8ValidateSlice(bytes) or std.mem.indexOfAny(u8, bytes, refused) != null) return error.InvalidText;
         self.normalize();
         const sel = self.selection();
         const size = self.text.items.len - (sel[1] - sel[0]) + bytes.len;
-        if (size > 16382) return error.TextTooLong;
+        if (size > self.limit) return error.TextTooLong;
         try self.text.ensureTotalCapacity(a, size);
+        if (!std.mem.eql(u8, self.text.items[sel[0]..sel[1]], bytes)) self.text_revision +%= 1;
         std.mem.copyForwards(u8, self.text.items[sel[0]..], self.text.items[sel[1]..]);
         self.text.shrinkRetainingCapacity(self.text.items.len - (sel[1] - sel[0]));
         try self.text.insertSlice(a, sel[0], bytes);
@@ -101,8 +111,8 @@ pub const Editor = struct {
         const sel = self.selection();
         if (sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right or sym == c.XKB_KEY_Home or sym == c.XKB_KEY_End) {
             const right = sym == c.XKB_KEY_Right;
-            const p = if (sym == c.XKB_KEY_Home) 0 else if (sym == c.XKB_KEY_End) self.text.items.len else if (!shift and sel[0] != sel[1] and !ctrl) (if (right) sel[1] else sel[0]) else if (ctrl) self.word(right) else if (right) next(self.text.items, self.cursor) else prev(self.text.items, self.cursor);
-            self.move(p, shift);
+            const target = if (sym == c.XKB_KEY_Home) 0 else if (sym == c.XKB_KEY_End) self.text.items.len else if (!shift and sel[0] != sel[1] and !ctrl) (if (right) sel[1] else sel[0]) else if (ctrl) self.word(right) else if (right) next(self.text.items, self.cursor) else prev(self.text.items, self.cursor);
+            self.move(target, shift);
         } else if (sym == c.XKB_KEY_BackSpace or sym == c.XKB_KEY_Delete) {
             if (sel[0] == sel[1]) self.anchor = if (ctrl) self.word(sym == c.XKB_KEY_Delete) else if (sym == c.XKB_KEY_Delete) next(self.text.items, self.cursor) else prev(self.text.items, self.cursor);
             self.insert(a, "") catch {};
@@ -130,6 +140,19 @@ test "UTF-8 selection, words, deletion and shortcut isolation" {
     try std.testing.expectEqualStrings("α", e.text.items[e.selection()[0]..e.selection()[1]]);
     e.key(a, c.XKB_KEY_c, "c", true, false, false);
     try std.testing.expectEqualStrings("αβ", e.text.items);
+}
+
+test "multi-line editors take line breaks, single-line ones refuse them" {
+    const a = std.testing.allocator;
+    var single: Editor = .{};
+    defer single.deinit(a);
+    try std.testing.expectError(error.InvalidText, single.insert(a, "a\nb"));
+    var multi: Editor = .{ .multiline = true, .limit = 8 };
+    defer multi.deinit(a);
+    try multi.insert(a, "a\nb");
+    try std.testing.expectEqualStrings("a\nb", multi.text.items);
+    try std.testing.expectError(error.InvalidText, multi.insert(a, "\r\n"));
+    try std.testing.expectError(error.TextTooLong, multi.insert(a, "123456"));
 }
 
 test "stem selection keeps the extension" {

@@ -133,6 +133,7 @@ def test_app_colors():
                     return " ".join((w.get("label") or "") for w in ui.widgets("control_center") if (w.get("name") or "").startswith("app_colors_status_"))
 
                 def apply(name, expected):
+                    ui.open_disclosure("app_integration")
                     ui.click(ui.scroll_into_view(name))
                     wait_for(lambda: expected in message(), expected)
 
@@ -292,6 +293,7 @@ def test_follow_private(tmp):
             ipc.action('open_appearance')
             ui = UIDriver(ipc)
             ui.wait_settled('control_center')
+            ui.open_disclosure('app_integration')
             toggle = ui.scroll_into_view('follow_app_colors')
             def manual_buttons():
                 return {w.get('name') for w in ui.widgets()} & {'apply_gtk_colors', 'apply_qt_colors'}
@@ -518,6 +520,7 @@ def test_follow_without_helpers():
                 ipc.action('open_appearance')
                 ui = UIDriver(ipc)
                 ui.wait_settled('control_center')
+                ui.open_disclosure('app_integration')
                 note = ' '.join(w.get('label') or '' for w in ui.widgets()
                                 if (w.get('name') or '').startswith('app_colors_status_'))
                 assert 'GTK live updates are unavailable' in note, note

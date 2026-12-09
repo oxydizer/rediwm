@@ -82,16 +82,16 @@ pub const Unit = struct {
     /// Type, Transient and TriggeredBy were requested for this loaded unit.
     has_details: bool = false,
 
-    pub fn enabled(u: Unit) bool {
-        return std.mem.eql(u8, u.startup, "enabled") or std.mem.eql(u8, u.startup, "enabled-runtime");
+    pub fn enabled(unit: Unit) bool {
+        return std.mem.eql(u8, unit.startup, "enabled") or std.mem.eql(u8, unit.startup, "enabled-runtime");
     }
-    pub fn editable(u: Unit) bool {
-        return u.enabled() or std.mem.eql(u8, u.startup, "disabled");
+    pub fn editable(unit: Unit) bool {
+        return unit.enabled() or std.mem.eql(u8, unit.startup, "disabled");
     }
-    pub fn typeEditable(u: Unit) bool {
-        return u.service_type.len > 0 and std.mem.eql(u8, u.load, "loaded") and
-            !std.mem.startsWith(u8, u.startup, "masked") and
-            !u.transient and !std.mem.eql(u8, u.startup, "transient");
+    pub fn typeEditable(unit: Unit) bool {
+        return unit.service_type.len > 0 and std.mem.eql(u8, unit.load, "loaded") and
+            !std.mem.startsWith(u8, unit.startup, "masked") and
+            !unit.transient and !std.mem.eql(u8, unit.startup, "transient");
     }
 };
 
@@ -119,40 +119,40 @@ pub const Snapshot = struct {
     /// Bytes copied into the arena so far, replaced text included.
     copied: usize = 0,
 
-    pub fn deinit(s: *Snapshot) void {
-        s.arena.deinit();
-        s.* = .{};
+    pub fn deinit(snapshot: *Snapshot) void {
+        snapshot.arena.deinit();
+        snapshot.* = .{};
     }
-    pub fn copy(s: *Snapshot, value: []const u8) ![]const u8 {
+    pub fn copy(snapshot: *Snapshot, value: []const u8) ![]const u8 {
         if (intern(value)) |word| return word;
-        s.copied += value.len;
-        return s.arena.allocator().dupe(u8, value);
+        snapshot.copied += value.len;
+        return snapshot.arena.allocator().dupe(u8, value);
     }
-    pub fn get(s: *Snapshot, unit_name: []const u8) !*Unit {
-        if (s.index.get(unit_name)) |i| return &s.units.items[i];
-        const owned = try s.copy(unit_name);
-        try s.units.append(s.arena.allocator(), .{ .name = owned });
-        try s.index.put(s.arena.allocator(), owned, s.units.items.len - 1);
-        return &s.units.items[s.units.items.len - 1];
+    pub fn get(snapshot: *Snapshot, unit_name: []const u8) !*Unit {
+        if (snapshot.index.get(unit_name)) |i| return &snapshot.units.items[i];
+        const owned = try snapshot.copy(unit_name);
+        try snapshot.units.append(snapshot.arena.allocator(), .{ .name = owned });
+        try snapshot.index.put(snapshot.arena.allocator(), owned, snapshot.units.items.len - 1);
+        return &snapshot.units.items[snapshot.units.items.len - 1];
     }
     /// The loaded unit at an object path, if it is one of the rows.
-    pub fn at(s: *Snapshot, object: []const u8) ?*Unit {
-        for (s.units.items) |*unit| if (unit.path.len > 0 and std.mem.eql(u8, unit.path, object)) return unit;
+    pub fn at(snapshot: *Snapshot, object: []const u8) ?*Unit {
+        for (snapshot.units.items) |*unit| if (unit.path.len > 0 and std.mem.eql(u8, unit.path, object)) return unit;
         return null;
     }
     /// Drops rows that are neither loaded nor backed by a unit file. Rows move,
     /// so never while a request holds a row's index (loading or analyzing).
-    pub fn prune(s: *Snapshot) void {
+    pub fn prune(snapshot: *Snapshot) void {
         var kept: usize = 0;
-        for (s.units.items) |unit| {
+        for (snapshot.units.items) |unit| {
             if (unit.path.len == 0 and std.mem.eql(u8, unit.startup, "unknown")) continue;
-            s.units.items[kept] = unit;
+            snapshot.units.items[kept] = unit;
             kept += 1;
         }
-        if (kept == s.units.items.len) return;
-        s.units.items.len = kept;
-        s.index.clearRetainingCapacity();
-        for (s.units.items, 0..) |unit, i| s.index.putAssumeCapacity(unit.name, i);
+        if (kept == snapshot.units.items.len) return;
+        snapshot.units.items.len = kept;
+        snapshot.index.clearRetainingCapacity();
+        for (snapshot.units.items, 0..) |unit, i| snapshot.index.putAssumeCapacity(unit.name, i);
     }
 };
 
@@ -179,11 +179,11 @@ pub const Prop = enum {
     trigger,
     service_type,
 
-    pub fn interface(p: Prop) []const u8 {
-        return if (p == .service_type) name ++ ".Service" else name ++ ".Unit";
+    pub fn interface(prop: Prop) []const u8 {
+        return if (prop == .service_type) name ++ ".Service" else name ++ ".Unit";
     }
-    pub fn key(p: Prop) []const u8 {
-        return switch (p) {
+    pub fn key(prop: Prop) []const u8 {
+        return switch (prop) {
             .description => "Description",
             .active => "ActiveState",
             .sub => "SubState",
@@ -193,16 +193,16 @@ pub const Prop = enum {
             .service_type => "Type",
         };
     }
-    fn signature(p: Prop) []const u8 {
-        return switch (p) {
+    fn signature(prop: Prop) []const u8 {
+        return switch (prop) {
             .transient => "b",
             .trigger => "as",
             else => "s",
         };
     }
     pub fn of(on: []const u8, member: []const u8) ?Prop {
-        for (std.enums.values(Prop)) |p| {
-            if (std.mem.eql(u8, p.interface(), on) and std.mem.eql(u8, p.key(), member)) return p;
+        for (std.enums.values(Prop)) |property| {
+            if (std.mem.eql(u8, property.interface(), on) and std.mem.eql(u8, property.key(), member)) return property;
         }
         return null;
     }
@@ -212,34 +212,34 @@ pub const detail_props = [_]Prop{ .transient, .trigger, .service_type };
 
 /// Sets `prop` from the value `r` is positioned at (signature `sig`), reporting
 /// whether the row changed.
-pub fn apply(s: *Snapshot, unit: *Unit, prop: Prop, sig: []const u8, r: *wire.Reader) !bool {
+pub fn apply(snapshot: *Snapshot, unit: *Unit, prop: Prop, sig: []const u8, reader: *wire.Reader) !bool {
     if (!std.mem.eql(u8, sig, prop.signature())) {
-        try r.skip(sig);
+        try reader.skip(sig);
         return false;
     }
     switch (prop) {
         .transient => {
-            const value = try r.boolean();
+            const value = try reader.boolean();
             const differs = unit.transient != value;
             unit.transient = value;
             return differs;
         },
         .trigger => {
-            var items = try r.array(4);
+            var items = try reader.array(4);
             var joined: std.ArrayList(u8) = .empty;
-            const a = s.arena.allocator();
+            const a = snapshot.arena.allocator();
             while (items.offset < items.bytes.len) {
                 const trigger = try items.string();
                 if (joined.items.len > 0) try joined.appendSlice(a, ", ");
                 try joined.appendSlice(a, trigger);
             }
             if (std.mem.eql(u8, unit.trigger, joined.items)) return false;
-            s.copied += joined.items.len;
+            snapshot.copied += joined.items.len;
             unit.trigger = joined.items;
             return true;
         },
         else => {
-            const value = try r.string();
+            const value = try reader.string();
             const field: *[]const u8 = switch (prop) {
                 .description => &unit.description,
                 .active => &unit.active,
@@ -248,7 +248,7 @@ pub fn apply(s: *Snapshot, unit: *Unit, prop: Prop, sig: []const u8, r: *wire.Re
                 else => &unit.service_type,
             };
             if (std.mem.eql(u8, field.*, value)) return false;
-            field.* = try s.copy(value);
+            field.* = try snapshot.copy(value);
             return true;
         },
     }

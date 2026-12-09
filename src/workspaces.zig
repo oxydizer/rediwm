@@ -1,6 +1,7 @@
 //! Conventional workspace ownership. Stack/focus order is deliberately separate
 //! from membership; IDs and insertion order survive focus, minimize and remap.
 const std = @import("std");
+const gpa = @import("main.zig").gpa;
 const Server = @import("Server.zig");
 const Top = @import("Toplevel.zig");
 const Output = @import("Output.zig");
@@ -8,7 +9,10 @@ const camera = @import("camera.zig");
 const wlr = @import("wlroots");
 const protocol = @import("ipc/protocol.zig");
 const Self = @This();
-pub const count = 32;
+pub const count = @import("config").workspace_layout.workspace_count;
+/// The second bank holds the first zone of each numbered workspace.
+pub const slot_count = @import("config").workspace_layout.slot_count;
+const zones = @import("hybrid_zones.zig");
 pub const CanvasWindow = struct {
     geometry: Top.RestoreGeometry,
     zoom_index: usize,
@@ -38,6 +42,7 @@ pub const Disconnected = struct {
     }
 };
 pub const Workspace = struct {
+    zones: ?@import("config").workspace_layout.Zones = null,
     /// The workspace's own layout; null follows the desktop mode (`layoutOf`).
     layout: ?Layout = null,
     exists: bool = false,
@@ -53,20 +58,22 @@ pub const Workspace = struct {
 };
 tiler: @import("auto_tiling.zig").Manager = .{},
 active: bool = false,
-/// Canvas, or the tiled mode in use, which sets each workspace's default layout.
+/// The current desktop mode, which sets each workspace's default layout.
 mode: DesktopMode = .canvas,
-/// The tiled mode `toggle_desktop_mode` returns to from Canvas.
+/// The modes `toggle_desktop_mode` switches between.
 last_tiled: DesktopMode = .tiling,
-/// What the last tiled mode left behind while Canvas is on.
+last_stacking: DesktopMode = .canvas,
+/// What the last tiled mode left behind while a stacking mode is on.
 memory: ?Memory = null,
 changing: bool = false,
-slots: [count]Workspace = @splat(.{}),
+slots: [slot_count]Workspace = @splat(.{}),
 saved_camera: camera.Camera = .{},
 saved_bounds: camera.Bounds = .{},
 next_order: u64 = 1,
 generation: u64 = 0,
 
 pub fn deinit(self: *Self) void {
+    for (self.slots) |slot| if (slot.zones) |pair| pair.deinit(gpa);
     self.tiler.deinit();
     if (self.memory) |*memory| memory.deinit();
     self.memory = null;
@@ -78,7 +85,12 @@ pub fn defaultLayout(self: *const Self) Layout {
 }
 
 pub fn layoutOf(self: *const Self, id: u8) Layout {
-    if (id == 0 or id > count) return .floating;
+    if (id == 0 or id > slot_count) return .floating;
+    if (zones.settings(self, id)) |zone| return switch (zone.mode) {
+        .scrolling => .scrolling,
+        .tiling, .master_stack => .split,
+        .classic, .canvas => .floating,
+    };
     return self.slots[id - 1].layout orelse self.defaultLayout();
 }
 
@@ -89,10 +101,11 @@ pub fn tiles(self: *const Self, id: u8) bool {
 
 pub fn visible(top: *const Top) bool {
     const self = &top.server.world.workspaces;
+    const panorama = @import("world/panorama.zig");
     if (!self.active) return true;
-    if (top.workspace_id == 0 or top.workspace_id > count) return false;
+    if (top.workspace_id == 0 or top.workspace_id > slot_count) return false;
     const output = self.slots[top.workspace_id - 1].output orelse return false;
-    return output.isLogicallyEnabled() and output.workspace_id == top.workspace_id;
+    return output.isLogicallyEnabled() and (output.workspace_id == top.workspace_id or (top.server.world.panorama.output != output and output.workspace_id == zones.owner(top.workspace_id)) or panorama.side(panorama.membership(top)));
 }
 
 pub fn outputFor(top: *const Top) ?*Output {
@@ -108,6 +121,8 @@ pub fn nativeSelection(output: *const Output) u8 {
 pub fn mapped(self: *Self, top: *Top) void {
     if (!self.active) {
         if (top.canvas_state != null) restoreCanvas(top, true);
+        keepClassicWindowVisible(top);
+        @import("world/panorama.zig").mapStacking(top);
         return;
     }
     if (top.workspace_generation != self.generation) {
@@ -120,10 +135,16 @@ pub fn mapped(self: *Self, top: *Top) void {
         top.auto_reinsert = null;
         top.auto_anchor = null;
     }
+    if (top.workspace_id > count and self.slots[zones.owner(top.workspace_id) - 1].zones == null) {
+        // A client can unmap while the workspace is split and remap after a merge.
+        top.workspace_id = zones.owner(top.workspace_id);
+        top.auto_seen = null;
+        top.auto_reinsert = null;
+    }
     if (top.parentWindow()) |parent| top.workspace_id = parent.workspace_id;
     if (top.workspace_id == 0) {
         const output = top.currentOutput() orelse return;
-        top.workspace_id = output.workspace_id;
+        top.workspace_id = if (top.server.world.panorama.output == output) output.workspace_id else zones.active(self, output.workspace_id);
     }
     if (top.workspace_order == 0) {
         top.workspace_order = self.next_order;
@@ -136,12 +157,15 @@ pub fn mapped(self: *Self, top: *Top) void {
     top.zoom_scale = 1;
     top.zoom_anim.cancel(1);
     if (outputFor(top)) |output| fit(top, output);
+    zones.fitWindow(top, true);
     @import("auto_tiling.zig").observe(top);
 }
 
 pub fn rememberFocus(self: *Self, top: *Top) void {
-    if (!self.active or top.workspace_id == 0) return;
+    if (!self.active) return @import("world/panorama.zig").rememberFocus(top);
+    if (top.workspace_id == 0) return;
     const slot = &self.slots[top.workspace_id - 1];
+    zones.activate(self, top.workspace_id);
     if (slot.focus == top.id) return;
     const previous = slot.focus;
     slot.focus = top.id;
@@ -151,7 +175,8 @@ pub fn rememberFocus(self: *Self, top: *Top) void {
 
 /// Shows `top`: its workspace, and on a strip its column.
 pub fn reveal(self: *Self, top: *Top) void {
-    if (!self.active or self.changing) return;
+    if (!self.active) return;
+    if (self.changing) return;
     if (!visible(top) or top.server.getDefaultOutput() != outputFor(top)) self.switchTo(top.server, top.workspace_id);
     @import("scroll_tiling.zig").reveal(top);
 }
@@ -164,6 +189,7 @@ pub fn cancelGestures(server: *Server) void {
     server.input.pan_session = null;
     server.input.finger_pan = false;
     server.input.gesture = .none;
+    server.input.zone_gesture = null;
     server.input.zoom_scroll.reset();
     server.world.cancelPan();
     server.world.pinching = false;
@@ -171,9 +197,8 @@ pub fn cancelGestures(server: *Server) void {
     while (keyboards.next()) |keyboard| keyboard.cancelModeRepeats();
 }
 
-/// Switches between Canvas and the tiled modes. Tiling and Scrolling share
-/// the workspaces and differ only in their default layout, so moving between
-/// them just reflows; leaving for Canvas keeps the tiled layout in `memory`.
+/// The stacking modes share window positions. The tiled modes share workspaces
+/// and reflow when their default layout changes. Leaving them saves `memory`.
 pub fn setMode(self: *Self, server: *Server, mode: DesktopMode) void {
     if (self.changing or server.greeter_mode) return;
     if (self.mode == mode and self.active == mode.tiled()) return;
@@ -195,36 +220,84 @@ pub fn setMode(self: *Self, server: *Server, mode: DesktopMode) void {
     }
     self.changing = true;
     defer self.changing = false;
+    const workspace_change = self.active != mode.tiled();
     cancelGestures(server);
     finishTransitions(server);
     server.undo.clear();
     const applying = server.undo.applying;
     server.undo.applying = true;
     defer server.undo.applying = applying;
-    if (mode.tiled()) self.enter(server, mode) else self.leave(server);
+    if (self.mode == .canvas) self.saved_camera = server.world.camera;
+    if (mode.tiled()) {
+        self.enter(server, mode);
+    } else {
+        if (self.active) {
+            self.leave(server, mode);
+        } else {
+            self.switchStackingMode(server, mode);
+        }
+        if (mode == .classic) {
+            var tops = server.world.toplevels.iterator(.forward);
+            while (tops.next()) |top| {
+                top.clearZoomBoost();
+                keepClassicWindowVisible(top);
+            }
+        }
+    }
+    if (mode != .canvas) server.world.mini_map.hide();
+    Output.recomputeWorldBounds(server);
     self.tiler.quiet = true;
     self.tiler.schedule(server);
     self.refresh(server);
-    const output = server.getDefaultOutput();
-    focusFallback(server, if (self.active and output != null) output.?.workspace_id else null);
+    if (workspace_change) {
+        const output = server.getDefaultOutput();
+        focusFallback(server, if (self.active and output != null) output.?.workspace_id else null);
+    }
     var tops = server.world.toplevels.iterator(.forward);
-    while (tops.next()) |top| if (top.in_world) top.syncChrome(false, Top.nowMs()) catch {};
-    server.world.applyCamera();
+    while (tops.next()) |top| if (top.in_world) top.syncChrome(workspace_change, Top.nowMs()) catch {};
     announceMode(server);
+}
+
+fn setStackingMode(self: *Self, server: *Server, mode: DesktopMode) void {
+    self.mode = mode;
+    self.last_stacking = mode;
+    server.world.camera = if (mode == .canvas) self.saved_camera else .{};
+    server.world.snapCamera();
+}
+
+fn switchStackingMode(self: *Self, server: *Server, mode: DesktopMode) void {
+    var tops = server.world.toplevels.iterator(.forward);
+    while (tops.next()) |top| {
+        top.finishMoveAnimation();
+        top.finishZoomAnimation();
+    }
+    const previous_camera = server.world.camera;
+    const was_canvas = self.mode == .canvas;
+    self.setStackingMode(server, mode);
+    tops = server.world.toplevels.iterator(.forward);
+    while (tops.next()) |top| {
+        if (!top.in_world or (top.layout() == .floating and !top.fullscreen)) continue;
+        // Refit output-owned geometry on the display it occupied before the
+        // scale and camera changed.
+        const scale = if (was_canvas) top.zoom_scale else 1;
+        const x = @as(f64, @floatFromInt(top.x)) + @as(f64, @floatFromInt(top.chrome_width)) * scale / 2;
+        const y = @as(f64, @floatFromInt(top.y)) + @as(f64, @floatFromInt(top.chrome_height)) * scale / 2;
+        const center = previous_camera.toLayout(server.world.bounds, x, y);
+        if (Output.atLayout(server, center.x, center.y) orelse top.resolveTargetOutput()) |output| fit(top, output);
+    }
 }
 
 fn enter(self: *Self, server: *Server, mode: DesktopMode) void {
     self.generation += 1;
-    self.saved_camera = server.world.camera;
     self.saved_bounds = server.world.bounds;
     var memory = self.memory;
     self.memory = null;
-    defer if (memory) |*m| m.deinit();
+    defer if (memory) |*remembered| remembered.deinit();
     // Capture before changing the camera: currentOutput uses presentation.
-    if (memory) |*m| m.restoreSlots(server);
+    if (memory) |*remembered| remembered.restoreSlots(server);
     self.assignOutputs(server);
-    var it = server.world.toplevels.iterator(.reverse);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.reverse);
+    while (iterator.next()) |top| {
         top.finishMoveAnimation();
         top.finishZoomAnimation();
         top.canvas_state = .{
@@ -236,7 +309,7 @@ fn enter(self: *Self, server: *Server, mode: DesktopMode) void {
             .tile_restore = top.tile_restore,
             .fullscreen_restore = top.fullscreen_restore,
         };
-        if (top.currentOutput()) |output| top.workspace_id = output.workspace_id;
+        if (top.currentOutput()) |output| top.workspace_id = if (top.server.world.panorama.output == output) output.workspace_id else zones.active(self, output.workspace_id);
         top.auto_float = false;
         top.auto_float_override = null;
         top.auto_seen = null;
@@ -246,21 +319,21 @@ fn enter(self: *Self, server: *Server, mode: DesktopMode) void {
         top.workspace_order = self.next_order;
         self.next_order += 1;
     }
-    if (memory) |*m| m.restoreWindows(server);
+    if (memory) |*remembered| remembered.restoreWindows(server);
     self.active = true;
     self.mode = mode;
     server.world.camera = .{ .focus_zoom = 1 };
     server.world.snapCamera();
-    if (memory) |*m| m.restoreFloating(server);
-    it = server.world.toplevels.iterator(.reverse);
-    while (it.next()) |top| self.mapped(top);
-    if (memory) |*m| m.restoreDialogs(server);
+    if (memory) |*remembered| remembered.restoreFloating(server);
+    iterator = server.world.toplevels.iterator(.reverse);
+    while (iterator.next()) |top| self.mapped(top);
+    if (memory) |*remembered| remembered.restoreDialogs(server);
     if (server.layout_autosave) |autosave| autosave.entered();
     @import("scroll_tiling.zig").arrangeExisting(server, true);
     self.last_tiled = mode;
 }
 
-fn leave(self: *Self, server: *Server) void {
+fn leave(self: *Self, server: *Server, mode: DesktopMode) void {
     if (server.layout_autosave) |autosave| {
         autosave.saveNow();
         autosave.cancelWorkspaceRestore();
@@ -272,22 +345,20 @@ fn leave(self: *Self, server: *Server) void {
         break :blk null;
     };
     self.active = false;
-    self.mode = .canvas;
     self.tiler.deinit();
-    server.world.camera = self.saved_camera;
-    server.world.camera.zoom_index = @min(server.world.camera.zoom_index, camera.zoom_levels.len - 1);
-    server.world.snapCamera();
+    self.setStackingMode(server, mode);
     const topology_changed = self.saved_bounds.origin_x != server.world.bounds.origin_x or
         self.saved_bounds.origin_y != server.world.bounds.origin_y or
         self.saved_bounds.width != server.world.bounds.width or self.saved_bounds.height != server.world.bounds.height;
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         restoreCanvas(top, topology_changed);
     }
-    if (server.xwayland) |xw| {
-        xw.pointer_queue.reset(xw);
-        xw.preferWorkspace(0);
+    if (server.xwayland) |xwayland| {
+        xwayland.pointer_queue.reset(xwayland);
+        xwayland.preferWorkspace(0);
     }
+    for (self.slots) |slot| if (slot.zones) |pair| pair.deinit(gpa);
     self.slots = @splat(.{});
     var outputs = server.outputs.iterator(.forward);
     while (outputs.next()) |output| {
@@ -310,7 +381,7 @@ fn announceMode(server: *Server) void {
 fn assignOutputs(self: *Self, server: *Server) void {
     // A slot may have borrowed another display while its connector was gone.
     // Release its borrowed selection before either output chooses a workspace.
-    for (&self.slots, 1..) |*slot, id| {
+    for (self.slots[0..count], 1..) |*slot, id| {
         const home = slot.displaced orelse continue;
         const output = server.findOutputByName(home.name()) orelse continue;
         if (!output.isLogicallyEnabled()) continue;
@@ -333,13 +404,13 @@ fn assignOutputs(self: *Self, server: *Server) void {
             output.workspace_id = previous;
             continue;
         }
-        for (self.slots, 1..) |slot, id| {
+        for (self.slots[0..count], 1..) |slot, id| {
             if (slot.output != output or slot.displaced != null) continue;
             output.workspace_id = @intCast(id);
             break;
         }
         if (output.workspace_id != 0) continue;
-        for (&self.slots, 0..) |*slot, index| {
+        for (self.slots[0..count], 0..) |*slot, index| {
             if (slot.exists) continue;
             slot.* = .{ .output = output, .box = output.usableBox() };
             slot.firstShownOn(output);
@@ -349,7 +420,7 @@ fn assignOutputs(self: *Self, server: *Server) void {
         if (output.workspace_id != 0) continue;
         // All slots exist. Show a hidden workspace, retaining any connector
         // it is waiting for. Keep each other display's selection intact.
-        for (&self.slots, 1..) |*slot, id| {
+        for (self.slots[0..count], 1..) |*slot, id| {
             if (slot.output) |old| if (old.workspace_id == id or old.borrowed_from_workspace == id) continue;
             slot.output = output;
             output.workspace_id = @intCast(id);
@@ -379,6 +450,13 @@ pub fn syncOutputs(self: *Self, server: *Server) void {
         } else if (fallback == null) fallback = output;
     }
     self.assignOutputs(server);
+    for (self.slots[count..], self.slots[0..count]) |*peer, primary| {
+        if (primary.zones != null) {
+            peer.output = primary.output;
+            peer.displaced = primary.displaced;
+            if (peer.displaced) |*displaced| displaced.shown = false;
+        }
+    }
     for (&self.slots, 0..) |*slot, index| {
         if (!slot.exists) continue;
         const moved = slot.output == null;
@@ -394,7 +472,11 @@ pub fn syncOutputs(self: *Self, server: *Server) void {
                 // Independently fitting either would clamp away their offset.
                 if (@import("scroll_tiling.zig").memberOf(top) != null and
                     ((!top.fullscreen and !top.maximized) or top.scroll_cover)) continue;
-                _ = top.moveFromUsableToOutput(slot.box, output);
+                if (zones.settings(self, top.workspace_id)) |zone| {
+                    // A canvas can contain windows outside the current view.
+                    // Carry their positions with the connector's origin.
+                    if (zone.mode == .canvas and slot.box.width > 0) top.setPosition(top.x + box.x - slot.box.x, top.y + box.y - slot.box.y);
+                } else _ = top.moveFromUsableToOutput(slot.box, output);
                 fit(top, output);
             };
             slot.box = box;
@@ -407,7 +489,8 @@ pub fn syncOutputs(self: *Self, server: *Server) void {
     if (focused == null) focusFallback(server, null);
 }
 
-pub fn switchTo(self: *Self, server: *Server, id: u8) void {
+pub fn switchTo(self: *Self, server: *Server, requested: u8) void {
+    const id = zones.owner(requested);
     if (!self.active or self.changing or id == 0 or id > count or server.locker != null or server.polkit_dialog != null) return;
     cancelGestures(server);
     if (server.layout_autosave) |autosave| autosave.navigation();
@@ -429,9 +512,14 @@ pub fn switchTo(self: *Self, server: *Server, id: u8) void {
     if (Output.atLayout(server, server.input.cursor.x, server.input.cursor.y) != output) {
         _ = server.input.cursor.warp(null, @as(f64, @floatFromInt(slot.box.x)) + @as(f64, @floatFromInt(slot.box.width)) / 2, @as(f64, @floatFromInt(slot.box.y)) + @as(f64, @floatFromInt(slot.box.height)) / 2);
     }
-    transition(server, output, previous, id);
-    self.refresh(server);
-    focusFallback(server, id);
+    if (server.world.panorama.output == output) {
+        finishTransitions(server);
+        server.world.panorama.refresh(server);
+    } else {
+        transition(server, output, previous, id);
+        self.refresh(server);
+    }
+    focusFallback(server, zones.active(self, id));
 }
 
 /// The higher-numbered workspace arrives from the right. Its output clips the
@@ -445,17 +533,17 @@ fn transition(server: *Server, output: *Output, previous: u8, id: u8) void {
     while (tops.next()) |top| {
         if (!top.in_world or top.closing) continue;
         const shown = top.frame_tree.node.enabled;
-        if (top.workspace_id == id and @import("window_tabs.zig").visible(top)) {
+        if (zones.owner(top.workspace_id) == id and @import("window_visibility.zig").visible(top)) {
             // A window moved along with the switch is already in place.
             if (!shown or top.switch_leaving) top.switchIn(dx, 0, fade);
-        } else if (top.workspace_id == previous and shown and !top.switch_leaving) {
+        } else if (zones.owner(top.workspace_id) == previous and shown and !top.switch_leaving) {
             top.switchOut(-dx, 0, fade);
         }
     }
 }
 
 /// Ends every workspace switch transition at once.
-fn finishTransitions(server: *Server) void {
+pub fn finishTransitions(server: *Server) void {
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |top| top.finishSwitch();
 }
@@ -481,17 +569,24 @@ fn root(top: *Top) *Top {
     return result;
 }
 
+const TransferView = enum { select, keep, keep_and_maximize };
+
 pub fn moveTo(self: *Self, top: *Top, id: u8) void {
-    self.transfer(top, id, true);
+    self.transfer(top, id, true, .select);
+}
+
+/// A Panorama transfer targets a visible workspace without selecting it.
+pub fn moveBetweenPanes(self: *Self, top: *Top, id: u8, maximize: bool) void {
+    self.transfer(top, id, true, if (maximize) .keep_and_maximize else .keep);
 }
 
 pub fn placed(self: *Self, top: *Top, output: *Output) void {
-    if (self.active and top.workspace_id != output.workspace_id) self.transfer(top, output.workspace_id, false);
+    if (self.active and zones.owner(top.workspace_id) != output.workspace_id) self.transfer(top, output.workspace_id, false, .select);
 }
 
-fn transfer(self: *Self, top: *Top, id: u8, translate: bool) void {
+fn transfer(self: *Self, top: *Top, id: u8, translate: bool, view: TransferView) void {
     const server = top.server;
-    if (!self.active or id == 0 or id > count or server.locker != null or server.polkit_dialog != null) return;
+    if (!self.active or id == 0 or id > slot_count or server.locker != null or server.polkit_dialog != null) return;
     const leader = root(top);
     if (leader.workspace_id == id) return;
     var transaction = @import("layout_undo.zig").Transaction.begin(server, &.{ leader.workspace_id, id });
@@ -506,7 +601,7 @@ fn transfer(self: *Self, top: *Top, id: u8, translate: bool) void {
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |member| {
         const owner = root(member);
-        if (owner != leader and (leader.tab_group == 0 or owner.tab_group != leader.tab_group)) continue;
+        if (owner != leader) continue;
         member.workspace_id = id;
         // Joins beside the destination's focused window, as a new one would.
         member.auto_anchor = slot.focus;
@@ -517,7 +612,13 @@ fn transfer(self: *Self, top: *Top, id: u8, translate: bool) void {
         fit(member, destination);
     }
     self.tiler.schedule(server);
-    self.switchTo(server, id);
+    if (view == .select) {
+        self.switchTo(server, id);
+    } else {
+        transaction.markPaneTransfer(top.id);
+        if (view == .keep_and_maximize and !top.fullscreen) top.setMaximizedOn(destination);
+        self.refresh(server);
+    }
     server.world.focus(top);
 }
 
@@ -528,22 +629,26 @@ pub fn focusFallback(server: *Server, workspace: ?u8) void {
     const applying = server.undo.applying;
     server.undo.applying = true;
     defer server.undo.applying = applying;
-    // `window_tabs.visible` also rules out a dialog hidden with its minimized
+    // `window_visibility.visible` also rules out a dialog hidden with its minimized
     // owner: focusing it would restore the owner.
     if (workspace) |id| if (id != 0) if (server.world.workspaces.slots[id - 1].focus) |remembered| {
-        if (server.findToplevelById(remembered)) |top| if (top.workspace_id == id and @import("window_tabs.zig").visible(top)) {
+        if (server.findToplevelById(remembered)) |top| if (top.workspace_id == id and @import("window_visibility.zig").visible(top)) {
             server.world.focus(top);
             return;
         };
     };
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |top| {
-        if (!@import("window_tabs.zig").visible(top)) continue;
+        if (!@import("window_visibility.zig").visible(top)) continue;
         if (workspace) |id| if (top.workspace_id != id) continue;
         server.world.focus(top);
         return;
     }
-    tops = server.world.toplevels.iterator(.forward);
+    clearFocus(server);
+}
+
+pub fn clearFocus(server: *Server) void {
+    var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |top| if (top.activated) top.setActivated(false);
     server.input.seat.keyboardNotifyClearFocus();
 }
@@ -555,14 +660,38 @@ fn fit(top: *Top, output: *Output) void {
         top.setMaximizedOn(output);
     } else if (top.tile) |tile| {
         top.setTiledOn(output, tile);
+    } else if (zones.settings(&top.server.world.workspaces, top.workspace_id) != null) {
+        zones.fitWindow(top, false);
     } else {
         _ = top.moveFromUsableToOutput(output.usableBox(), output);
     }
     top.finishMoveAnimation();
 }
 
+pub fn classicWindowReachable(top: *const Top, output: *Output) bool {
+    const usable = output.usableBox();
+    // Leave a grab area available even on windows that straddle two outputs.
+    const x: i64 = top.x;
+    const y: i64 = top.y;
+    const strip = @min(top.chrome_height, @max(top.titlebarHeight(), 24));
+    const overlap_x = @min(x + top.chrome_width, @as(i64, usable.x) + usable.width) - @max(x, usable.x);
+    const overlap_y = @min(y + strip, @as(i64, usable.y) + usable.height) - @max(y, usable.y);
+    return overlap_x >= @min(32, top.chrome_width) and overlap_y >= @min(12, strip);
+}
+
+pub fn keepClassicWindowVisible(top: *Top) void {
+    if (top.server.world.workspaces.mode != .classic or !top.in_world or
+        top.layout() != .floating or top.fullscreen or top.chrome_width <= 0 or top.chrome_height <= 0) return;
+    var outputs = top.server.outputs.iterator(.forward);
+    while (outputs.next()) |output| {
+        if (output.isAvailable() and classicWindowReachable(top, output)) return;
+    }
+    if (top.currentOutput()) |output| fit(top, output);
+}
+
 pub fn refresh(self: *Self, server: *Server) void {
     _ = self;
+    server.world.panorama.sync(server);
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |top| {
         if (!visible(top)) {
@@ -575,7 +704,10 @@ pub fn refresh(self: *Self, server: *Server) void {
         if (server.ipc) |ipc| @import("ipc/events.zig").onWindowChanged(ipc, top);
     }
     var closing = server.world.closing.iterator(.forward);
-    while (closing.next()) |top| if (!visible(top)) top.frame_tree.node.setEnabled(false);
+    while (closing.next()) |top| {
+        top.applyVisualTransform(Top.nowMs());
+        if (!visible(top)) top.frame_tree.node.setEnabled(false);
+    }
     var nodes = server.world.tree.children.iterator(.forward);
     while (nodes.next()) |node| {
         const data_node = @import("scene_data.zig").SceneData.fromNode(node) orelse continue;
@@ -588,17 +720,19 @@ pub fn refresh(self: *Self, server: *Server) void {
 }
 
 pub fn data(self: *Self, server: *Server, allocator: std.mem.Allocator) ![]const protocol.WorkspaceData {
+    if (self.mode == .classic) return &.{.{ .id = 1, .name = "Classic", .is_focused = true }};
     if (!self.active) return &.{.{ .id = 1, .name = "Canvas", .is_focused = true }};
     var list: std.ArrayList(protocol.WorkspaceData) = .empty;
     errdefer list.deinit(allocator);
     const output = server.getDefaultOutput();
-    for (self.slots, 0..) |slot, index| {
+    for (self.slots[0..count], 0..) |slot, index| {
         if (!slot.exists) continue;
         var flat: std.ArrayList(@import("config").workspace_layout.Node) = .empty;
         if (self.tiler.trees[index].root) |root_node| try @import("workspace_persistence.zig").nodes(allocator, &flat, root_node);
         try list.append(allocator, .{
             .id = index + 1,
             .name = names[index],
+            .zones = slot.zones,
             .is_focused = if (output) |out| out.workspace_id == index + 1 else false,
             .is_visible = if (slot.output) |out| out.workspace_id == index + 1 else false,
             .output = if (slot.output) |out| std.mem.span(out.wlr_output.name) else null,

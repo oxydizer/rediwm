@@ -16,16 +16,7 @@ const TestColor = struct {
     b: f32 = 0,
     a: f32 = 0,
 
-    pub fn over(source: TestColor, destination: TestColor) TestColor {
-        const alpha = source.a + destination.a * (1 - source.a);
-        if (alpha == 0) return .{};
-        return .{
-            .r = (source.r * source.a + destination.r * destination.a * (1 - source.a)) / alpha,
-            .g = (source.g * source.a + destination.g * destination.a * (1 - source.a)) / alpha,
-            .b = (source.b * source.a + destination.b * destination.a * (1 - source.a)) / alpha,
-            .a = alpha,
-        };
-    }
+    pub const over = @import("ui").blend.sourceOver(TestColor);
     pub fn argb(color: TestColor) u32 {
         const q = struct {
             fn channel(v: f32) u32 {
@@ -208,11 +199,7 @@ test "a polygon raster is filled in runs: nothing near an edge but the edges" {
     try std.testing.expectEqual(line.over(fill).argb(), pixels[43 * width + 500]);
 }
 
-fn nowNs() u64 {
-    var ts: std.posix.timespec = undefined;
-    _ = std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
-}
+const nowNs = @import("platform").clock.monotonicNs;
 
 fn lap(mark: *u64) u64 {
     const now = nowNs();

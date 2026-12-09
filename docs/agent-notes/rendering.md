@@ -4,6 +4,16 @@ Read when changing projection, the output pass, glass, window shapes,
 chrome, capture, or retained panel painting. General rules remain in
 [AGENTS.md](../../AGENTS.md); test commands are in [TESTING.md](../../TESTING.md).
 
+* **Shader and renderer changes.** Edit the GLSL and per-program uniform lists
+  in `src/shaders/`, run `scripts/shaders.sh regen` and include the resulting
+  SPIR-V and manifest. The normal Zig build assembles the GLES text and embeds
+  the Vulkan binaries. Keep per-draw calculations in the shared scene pass.
+  GLES saves and restores state. Vulkan retains images, buffers, views and
+  uploaded data until its queue fence completes, including when a node drops
+  its texture during a frame. wlroots 0.20 submits shm uploads from its own
+  pass and reports the wrong layout for these images. Its Vulkan importer
+  retains the source of dma-buf textures. Re-run the interop and pixel tests
+  on every wlroots update. [Renderer plan](../plans/rendering-backend.md)
 * **Colours are premultiplied** in wlroots rects; theme colours are
   `col.Straight`. Create/recolour rects only via `col.createRect`/`setRect`,
   pack pixels with `Straight.argb()`/`Premul.argb()`. Symptom of a mix-up:
@@ -52,7 +62,9 @@ chrome, capture, or retained panel painting. General rules remain in
   included, lands outside its part.
   The taskbar uses the same clip on its tree (`Taskbar.applyClip`) with its raster
   outer edge left hard (`taskbar/shape.zig` `paintPolygon`: row spans, a distance
-  only near an edge).
+  only near an edge). Taskbar parts size their buffers to the difference of the
+  rounded output-local edges (`geometry.deviceSpan`), as `device_box` draws them.
+  Rounding just the logical size resamples small text at fractional scales.
   A changed clip damages its rim itself
   (`projection_resolve.c`); a point the shape cuts away is declined by the pick
   (`pick_world`), so the pick falls to what is below. Window capture draws the client alone and is
@@ -152,8 +164,8 @@ chrome, capture, or retained panel painting. General rules remain in
   at idle unless a frame is coming anyway. Keep it that way: a setter or listener
   that reports a change on every commit brings back a whole frame per commit.
   Build output state through `Server.buildOutputState`, including capture: the
-  owned GLES2 pass is the only presenter (the session requires GLES2) and keeps
-  one swapchain damage history. It reads graph geometry and the buffers,
+  owned scene pass presents through GLES2 or Vulkan and keeps one swapchain
+  damage history. It reads graph geometry and the buffers,
   textures and wait points of the source nodes
   (`docs/plans/scene-graph-stage3.md`, `scene-graph-stage6.md`).
 * **Latches are not frame callbacks.** `Head.latch_seq` counts latching
@@ -242,8 +254,8 @@ chrome, capture, or retained panel painting. General rules remain in
   single-pixel colour (`present_leaf`, `collect`).
 * **Linear passes** (`scene_pass_linear.c`):
   an output with `[[outputs]] hdr = "on"` that `head/hdr.zig` lets blend in
-  linear light (headless, nested, or a display that takes HDR10; never the
-  greeter) is drawn through the `LINEAR` twins of the shaped programs into a
+  linear light (headless, nested, or a display that takes HDR10; in the
+  greeter, per the shown account's login snapshot, `hdr_login.zig`) is drawn through the `LINEAR` twins of the shaped programs into a
   kept FP16 image (`rediwm_scene_output_set_linear`, set before every build by
   `Server.buildOutputState`). Each frame draws only `pending_commit_damage`
   into it and then `rediwm_scene_pass_encode`s the swapchain buffer's age
@@ -303,6 +315,11 @@ chrome, capture, or retained panel painting. General rules remain in
   the SDR buffer in the commit event and leaves damage tracking and frame
   cleanup to wlroots. `tests/hdr_linear.py --ten-bit-capture` checks both
   capture protocols and the screencopy buffer release.
+* **Arctic Blue's wallpaper fog** samples the same image UVs as the wallpaper,
+  including its output crop and transform. `output/wallpaper.zig` advances it
+  on a 67 ms deadline while the background is visible, and reports damage to
+  the wallpaper leaf so glass can refresh. Keep the start of moving fog in
+  `wallpaper_fog.glsl` aligned with that source-space damage bound.
 * **The veil** (`rediwm_scene_output_set_veil`, driven by `reveal.zig`) is
   black drawn over every entry and under the software cursor: the session's
   fade in from black and the greeter's fade out. It exists only on DRM and
@@ -312,3 +329,115 @@ chrome, capture, or retained panel painting. General rules remain in
   without extra locks, so mark long-held locks ignorable. v4
   `attach(buffer, 0, 0)` still sets OFFSET; only nonzero dx/dy remaps. Don't
   resend unchanged `set_buffer_scale`; prefer compositor v5.
+* **Cover-flow cards** (the switcher's `cover_flow` style, `scene_cover_flow.h`)
+  are panes by another name: subtree `i` has pane `REDIWM_PANE_CARD + i`, is laid
+  out flat in its card's `capture` box and is composed into one shared texture
+  (grown to the largest card, each card from its origin, sampling clamped to
+  the part composed) right before its quad is drawn, deepest card first, where
+  the `REDIWM_PANE_CARDS` shade is in the paint order. Card items neither hide
+  nor are hidden by other items, take no input, and any damage over the cover
+  flow's `source` redraws every card. The pane shader draws both: a card sets
+  `card.x`, which turns the fold border into coverage antialiasing of the
+  rounded outline (the quad reaches 1.5 device pixels past it) and mirrors the
+  card below its floor line; panes pass the defaults, and their output is
+  unchanged.
+* **Laser projection** (`effects/laser.zig` geometry, animation and beam mesh;
+  `effects/laser_scene.zig` the `Projector` and the server's `Hub`). Taskbar
+  popups, Start (start mode only) and taskbar window previews
+  (`taskbar/preview.zig`) grow out of their trigger: a projector moves and
+  sizes the surface's own buffer node (one eased progress for position and
+  size, input mapped back through `Projector.localPoint`) and draws the beam
+  as a ribbon mesh (mode 5 of `ribbon.frag.glsl`) placed directly below that
+  node: above its glass, so the drifting smoke never re-blurs the backdrop.
+  The ribbon program is on while any projection is (`window_move.configure`
+  asks `laser_scene.wanted`); `releaseAll` drops every beam before it can go.
+  Every beam vertex is clipped to the inward side of the trigger's emitting
+  edge. The drift is an angle the shader is periodic in, advanced at most
+  every 33 ms by the hub's timer while a beam shows, never with reduced
+  motion; settled, nothing else asks for frames. A popup whose owner closes
+  hands its node to the hub (`retire`): it loses its scene data and input and
+  runs back into the trigger, then the hub destroys it; `outputGone` and
+  shutdown finish those at once. With projection on, `popup_style` draws the
+  whole box as panel at `projection_surface_opacity` (no tail) and the
+  popup's glass uses `projection_blur` (`glass.Effect.setSigma`). Start (start
+  mode) takes the same background opacity and stands on the popups' base
+  (`taskbarPopupY` with `laser.popup_base_gap`), as do window previews.
+  Not projected, Start takes the popups' tail (`popup_style.paintTail`) in
+  a node of its own (`menu_present.syncChevron`) and stands where their
+  panels do; glass themes, whose popups have no tail, keep it plain.
+  Attach a surface's glass before its beam is placed: a beam created first
+  stays inside the glass's kept blur.
+  Motion (`effects/laser_motion.zig`): `scan_in` crops the surface's buffer
+  (`setSourceBox`) to `laser.revealRect` and draws a reveal pass; settled,
+  `passAt` gives the scan or trace pass for `projection_motion`; a scan
+  runs away from the trigger, as the reveal does. Passes reach
+  the shader through the ribbon `motion` uniform (scan crossings, trace
+  position, strength; negative means none) and through the fan rows
+  (w = 4+v scan, 6+v trace) that `laser.strip` adds; the hub's 33 ms timer
+  runs them only while `Hub.motionAllowed`. Passes are timed from when both
+  the opening and the outline tracing have finished
+  (`laser_motion.restingSince`). The scan line is the projection's only
+  foreground effect: its own node above the surface (`laser.scanOverlay`).
+* **Widget projection** (`effects/laser_focus.zig`): on a settled projected
+  surface the laser lights the control under the pointer. The host passes
+  `ui.input.projectionTarget` (the interaction surface's eligible target by
+  value: id, visible clipped bounds, corner radius; never a widget pointer)
+  to `Projector.focusWidget` on pointer events and every frame, null during
+  a press or drag; the projector ignores it while opening or closing (not
+  while the outline traces), independent of `projection_beams`. Beams
+  (corner rays, filaments, faint curtains) go on a node below
+  the surface (`Projector.restack` after the material), the outline on one
+  above. They move meshes only. Start is the first host; a popup with a
+  widget tree needs only the same two calls.
+* **Popup background materials** (`effects/popup_material.zig` presets and
+  mesh, `effects/material_scene.zig` the per-surface `Material`). A material
+  is a ribbon mesh (mode 5, w = 12+v) on its own node directly below the
+  surface's buffer node, so above the beam and glass and below every control;
+  it reads the node's placement each frame (call `sync` after the projector
+  or slide has placed it) and takes no input. `popup_style.surfaceFor` and
+  `rootAlpha` leave the root fill out wherever `material_scene.current` is
+  non-null; widgets keep their own backgrounds. It moves only its mesh: the
+  hub's drift timer runs while a material drifts, never with reduced motion
+  or `popup_material_animated` off. Smoke exists only with materials on:
+  off, every popup is solid (the theme's fill, or the projection's opacity)
+  and `popup_material.beamHaze` gives the beam none either, so the haze and
+  drift controls are disabled. A retiring popup hands its
+  material to the hub with its node (`Material.take`). Without the ribbon
+  program every popup keeps its theme background. A new preset is one
+  `popup_material.registry` entry and its `types.PopupMaterial` name.
+* **Scene nodes are ours** (`node.zig`/`node.c`, wlr_scene's method names). A
+  buffer or rect node keeps its pixels in a hidden wlr_scene *carrier* that the
+  output pass reads; every setter keeps the two in step, and every change asks
+  for a frame through the scene's hook. Client surfaces are own nodes too
+  (`node_surface.c`, `node_subsurface_tree.c`, `node_xdg_shell.c`, ported from
+  wlr_scene_surface/subsurface_tree/xdg_shell/drag_icon): a surface is a buffer node whose `surface` binding follows its
+  wl_surface, an xdg surface a tree. The carrier's signals (`outputs_update`,
+  `output_sample`, `frame_done`) are where the binding listens, so the projection
+  raises them on the carrier. Hits come from `Projection.nodeAt` (a leaf node; a
+  client surface has `buffer.surface`). A sync resolves only the top-level subtrees
+  (groups) whose nodes changed, and nothing when no group and not the camera did:
+  a change the node setters cannot see must call `Node.touch`, and a node whose
+  geometry depends on another group's (a glass effect) is walked every sync. The
+  `-Ddamage-audit` build logs any item the gate left stale. Every reported change
+  bumps `Scene.serial`; hit tests skip `World.syncPresentation` while it and the
+  camera are unchanged (`syncPresentationForInput`), and each group keeps pick
+  bounds from its last present.
+* **Late rendering is opt-in** (`[compositor] late_render`; glue in
+  `head/late.zig`, model in `late_render.zig`). Off, nothing in the frame path
+  changes. On, a frame event that finds work and a trusted presentation
+  timeline (vsync + hardware clock, a stream of frames, no VRR/tearing) is
+  deferred: frame callbacks go out *then* so clients answer inside the wait,
+  `late_timer` runs `runFrame`, which takes the plan and skips its own
+  post-commit callbacks, and frame events meanwhile are ignored. Frames after
+  idle always render at once. The deadline is `vblank - worst recent
+  cost - margin`, cost = max(CPU to commit, build + GPU elapsed from
+  `server.gpu_recent`); a missed vblank grows the margin, three in two seconds
+  pause it with backoff. Headless presents synchronously and nested pipelines
+  are deeper, so only `late_render_tests.zig` and a DRM run reach the engaged
+  path (`tests/frame_latency.py`).
+* The renderer's EGL context stays current once a pass has run
+  (`scene_pass_enter`): never unbind it, or every wlroots upload goes back to
+  bind, flush and unbind.
+* **Explicit sync:** the pass emits `output_sample` on the source buffer, which
+  carries the wait points; other GPU reads use `ReadFence`, CPU reads check
+  `AcquireWait.ready`.

@@ -200,10 +200,6 @@ msgstr "Добавить принтер"
 msgid "Add to applications"
 msgstr "Добавить в приложения"
 
-#: src/files/app_torrents.zig
-msgid "Add torrent…"
-msgstr "Добавить торрент…"
-
 #: src/control_center/sections/users.zig
 msgid "Add user"
 msgstr "Добавить пользователя"
@@ -227,14 +223,6 @@ msgstr "Добавлено в «Места»"
 #: src/files/worker.zig
 msgid "Added to applications. Keep the AppImage in its current location."
 msgstr "Добавлено в приложения. Оставьте AppImage в текущем расположении."
-
-#: src/files/app_places.zig
-msgid "Added {value} items to Places"
-msgstr "В «Места» добавлено объектов: {value}"
-
-#: src/files/app_places.zig
-msgid "Added {value} to Places"
-msgstr "{value} добавлено в «Места»"
 
 #: src/files/app_opening.zig
 msgid "Adding to applications…"
@@ -329,10 +317,6 @@ msgstr "Анимации"
 msgid "Another power action is already in progress."
 msgstr "Уже выполняется другое действие с питанием."
 
-#: src/control_center/sections/appearance_rows.zig
-msgid "App colors"
-msgstr "Цвета приложений"
-
 #: src/control_center/sections/sound.zig
 msgid "App streams"
 msgstr "Звуковые потоки приложений"
@@ -396,10 +380,6 @@ msgstr "Применение цветов приложений…"
 #: src/printing/admin.zig
 msgid "Applying printer change; authorization may be required…"
 msgstr "Применение изменения принтера; может потребоваться авторизация…"
-
-#: src/start_menu/menu_tree.zig
-msgid "Apps"
-msgstr "Приложения"
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Apps and web pages"
@@ -538,8 +518,8 @@ msgid "Automatic"
 msgstr "Автоматически"
 
 #: src/control_center/sections/default_apps.zig
-msgid "Automatic ($TERMINAL / Foot)"
-msgstr "Автоматически ($TERMINAL / Foot)"
+msgid "Automatic ($TERMINAL / RediTerm)"
+msgstr "Автоматически ($TERMINAL / RediTerm)"
 
 #: src/control_center/search_index.zig
 msgid "Automatic login"
@@ -676,10 +656,6 @@ msgstr "Внизу слева"
 #: src/control_center/sections/desktop.zig
 msgid "Bottom right"
 msgstr "Внизу справа"
-
-#: src/files/git.zig
-msgid "Branch name cannot be empty"
-msgstr "Имя ветки не может быть пустым"
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Brief placeholder while apps start"
@@ -829,10 +805,6 @@ msgstr "Сбросить масштаб камеры"
 msgid "Cancel"
 msgstr "Отмена"
 
-#: src/files/app_paint.zig
-msgid "Cancel (C)"
-msgstr "Отмена (C)"
-
 #: src/control_center/sections/bluetooth.zig
 msgid "Cancel Pairing"
 msgstr "Отменить сопряжение"
@@ -852,18 +824,6 @@ msgstr "Отменить проверку"
 #: src/files/volumes.zig
 msgid "Cancelled"
 msgstr "Отменено"
-
-#: src/files/ops.zig
-msgid "Cancelled. Extracted: {completed}. Skipped: {skipped}. Failed: {failed}. Remaining: {remaining}."
-msgstr "Отменено. Извлечено: {completed}. Пропущено: {skipped}. Ошибок: {failed}. Осталось: {remaining}."
-
-#: src/files/ops.zig
-msgid "Cancelled. Transferred: {completed}. Skipped: {skipped}. Failed: {failed}. Remaining: {remaining}."
-msgstr "Отменено. Передано: {completed}. Пропущено: {skipped}. Ошибок: {failed}. Осталось: {remaining}."
-
-#: src/files/app_keyboard.zig
-msgid "Cancelling operation..."
-msgstr "Отмена операции…"
 
 #: src/calculator/model.zig
 msgid "Cannot divide by zero"
@@ -889,25 +849,9 @@ msgstr "Холст"
 msgid "Canvas & Focus"
 msgstr "Холст и фокус"
 
-#: src/control_center/sections/desktop.zig
-msgid "Canvas Preview"
-msgstr "Предпросмотр холста"
-
-#: src/control_center/search_index.zig
-msgid "Canvas Size"
-msgstr "Размер холста"
-
 #: src/control_center/search_index.zig
 msgid "Canvas pan speed"
 msgstr "Скорость перемещения по холсту"
-
-#: src/control_center/search_index.zig
-msgid "Canvas size"
-msgstr "Размер холста"
-
-#: src/control_center/sections/shortcuts.zig
-msgid "Canvas · RediWM preset"
-msgstr "Холст · Предустановка RediWM"
 
 #: src/session/lock_view.zig
 msgid "Caps Lock is on"
@@ -964,10 +908,6 @@ msgstr "Изменить {old} на {name}?"
 #: src/control_center/sections/portals.zig
 msgid "Changes apply next time you sign in."
 msgstr "Изменения вступят в силу при следующем входе."
-
-#: src/control_center/sections/display.zig
-msgid "Changes are saved automatically. Scroll the lists for more modes."
-msgstr "Изменения сохраняются автоматически. Прокрутите списки, чтобы увидеть другие режимы."
 
 #: src/control_center/sections/users.zig
 msgid "Changes saved."
@@ -1041,10 +981,6 @@ msgstr "Проверьте адрес очереди и серийный ном�
 msgid "Check the usblp driver and the queue's device path; node names can change after reconnection."
 msgstr "Проверьте драйвер usblp и путь устройства очереди; имена узлов могут меняться после повторного подключения."
 
-#: src/control_center/sections/desktop.zig
-msgid "Checked apps open floating. Super+V can override placement for a window. Dialogs and fixed-size windows float automatically."
-msgstr "Отмеченные приложения открываются свободно. Super+V меняет размещение отдельного окна. Диалоги и окна фиксированного размера всегда размещаются свободно."
-
 #: src/control_center/tree.zig
 msgid "Checking backlight…"
 msgstr "Проверка подсветки…"
@@ -1081,7 +1017,7 @@ msgstr "Выберите язык со страницы самотестиров
 msgid "Choose a path without quotes, backslashes or control characters."
 msgstr "Выберите путь без кавычек, обратных косых черт и управляющих символов."
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Choose a source. Escape cancels."
 msgstr "Выберите источник. Escape отменяет действие."
 
@@ -1100,10 +1036,6 @@ msgstr "Выбрать другое приложение…"
 #: src/files/app_torrent_rows.zig
 msgid "Choose files"
 msgstr "Выбрать файлы"
-
-#: src/files/torrents.zig
-msgid "Choose files to download"
-msgstr "Выбрать файлы для загрузки"
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "Choose file…"
@@ -1146,8 +1078,8 @@ msgid "Choose your window layout"
 msgstr "Выберите расположение окон"
 
 #: src/control_center/welcome.zig
-msgid "Classic (stacking)"
-msgstr "Классическое (с перекрытием)"
+msgid "Classic"
+msgstr "Классический"
 
 #: src/control_center/search.zig
 msgid "Clear search"
@@ -1214,7 +1146,7 @@ msgid "Collecting processes…"
 msgstr "Сбор сведений о процессах…"
 
 #: src/control_center/sections/display.zig
-msgid "Color temperature"
+msgid "Colour temperature"
 msgstr "Цветовая температура"
 
 #: src/printing/options.zig
@@ -1228,10 +1160,6 @@ msgstr "Цвет: {colour}"
 #: src/files/app_torrent_rows.zig
 msgid "Complete"
 msgstr "Завершено"
-
-#: src/files/torrents.zig
-msgid "Complete · Stopped"
-msgstr "Завершено · Остановлено"
 
 #: src/printing/cups.zig
 msgid "Completed"
@@ -1544,9 +1472,35 @@ msgstr "Не удалось прочитать результат выбора �
 msgid "Could not read login accounts."
 msgstr "Не удалось прочитать учётные записи."
 
-#: src/files/properties.zig
-msgid "Could not read permissions"
-msgstr "Не удалось прочитать права доступа"
+msgid "Minimum canvas zoom"
+msgstr "Минимальный масштаб холста"
+
+msgid "The whole canvas fits at minimum zoom. At 100%, move the pointer to a screen edge to pan."
+msgstr "При минимальном масштабе виден весь холст. При масштабе 100 % подведите указатель к краю экрана, чтобы переместить область просмотра."
+
+#: src/control_center/sections/users.zig
+msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
+msgstr "Ваша учётная запись не может прочитать {path}. Файл должен быть доступен для чтения всем пользователям (режим 644)."
+
+#: src/control_center/sections/users.zig
+msgid "Could not read {path}."
+msgstr "Не удалось прочитать {path}."
+
+#: src/control_center/sections/users.zig
+msgid "Accounts may be missing or shown as read only."
+msgstr "Некоторые учётные записи могут отсутствовать или отображаться только для чтения."
+
+#: src/control_center/sections/users.zig
+msgid "Administrator roles and group memberships may be wrong."
+msgstr "Роли администратора и членство в группах могут быть указаны неверно."
+
+#: src/control_center/sections/users.zig
+msgid "Some accounts may be missing."
+msgstr "Некоторые учётные записи могут отсутствовать."
+
+#: src/control_center/sections/users.zig
+msgid "Automatic login may not show its real setting. Choosing a user rewrites the file."
+msgstr "Автоматический вход может показывать не ту настройку, что действует на самом деле. Выбор пользователя перезапишет файл."
 
 #: src/files/worker.zig
 msgid "Could not read recent files"
@@ -1573,10 +1527,6 @@ msgid "Could not request authentication. Check that polkit is running."
 msgstr "Не удалось запросить проверку подлинности. Убедитесь, что polkit запущена."
 
 #: src/files/app_trash.zig
-msgid "Could not restore the items in Trash"
-msgstr "Не удалось восстановить объекты из корзины"
-
-#: src/files/app_trash.zig
 msgid "Could not restore the selected items"
 msgstr "Не удалось восстановить выбранные объекты"
 
@@ -1599,10 +1549,6 @@ msgstr "Не удалось сохранить «Места»"
 #: src/control_center/sections/desktop.zig
 msgid "Could not save desktop mode."
 msgstr "Не удалось сохранить режим рабочего стола."
-
-#: src/control_center/sections/desktop.zig
-msgid "Could not save floating apps."
-msgstr "Не удалось сохранить список свободно размещаемых приложений."
 
 #: src/control_center/sections/portals.zig
 msgid "Could not save portal preferences. Check your configuration directory."
@@ -1752,10 +1698,6 @@ msgstr "Создать пользователя"
 msgid "Created"
 msgstr "Создано"
 
-#: src/files/app_dialogs.zig
-msgid "Created and switched to {name}"
-msgstr "Создана и выбрана ветка {name}"
-
 #: src/images/app.zig
 msgid "Crop"
 msgstr "Обрезать"
@@ -1814,10 +1756,6 @@ msgstr "Перейти к предыдущему существующему ра
 #: src/battery_popup.zig
 msgid "Cycles"
 msgstr "Циклы"
-
-#: src/control_center/sections/display.zig
-msgid "DISPLAY"
-msgstr "ЭКРАН"
 
 #: src/control_center/sections/network.zig
 msgid "DNS servers"
@@ -1983,10 +1921,6 @@ msgstr "Затемнять неактивные окна"
 msgid "Disable printer"
 msgstr "Отключить принтер"
 
-#: src/control_center/sections/shortcuts.zig
-msgid "Disable shortcut"
-msgstr "Отключить сочетание"
-
 #: src/control_center/sections/services.zig
 msgid "Disabled"
 msgstr "Отключено"
@@ -2123,10 +2057,6 @@ msgstr "Загрузить"
 msgid "Download to folder"
 msgstr "Загрузить в папку"
 
-#: src/files/torrents.zig
-msgid "Downloaded · Seeding"
-msgstr "Загружено · Раздаётся"
-
 #: src/files/app_torrent_rows.zig
 msgid "Downloading"
 msgstr "Загрузка"
@@ -2134,10 +2064,6 @@ msgstr "Загрузка"
 #: src/files/app.zig
 msgid "Downloads"
 msgstr "Загрузки"
-
-#: src/files/app_torrents.zig
-msgid "Downloads continue after closing Files."
-msgstr "Загрузки продолжатся после закрытия «Файлов»."
 
 #: src/printing/options.zig
 msgid "Draft"
@@ -2222,10 +2148,6 @@ msgstr "Осталось: {value} с"
 #: src/control_center/sections/appearance_rows.zig
 msgid "Edge glow"
 msgstr "Свечение края"
-
-#: src/control_center/sections/shortcuts.zig
-msgid "Edit shortcut"
-msgstr "Изменить сочетание"
 
 #: src/images/app_edit.zig
 msgid "Edits undone."
@@ -2383,10 +2305,6 @@ msgstr "Не удалось подключить Ethernet. Проверьте к
 msgid "Ethernet request failed. Check permissions and try again."
 msgstr "Запрос Ethernet не выполнен. Проверьте права доступа и попробуйте ещё раз."
 
-#: src/control_center/panel.zig
-msgid "Everyday controls, all in one place."
-msgstr "Все повседневные настройки в одном месте."
-
 #: src/control_center/sections/network.zig
 msgid "Excellent"
 msgstr "Отлично"
@@ -2394,10 +2312,6 @@ msgstr "Отлично"
 #: src/files/properties.zig
 msgid "Execute"
 msgstr "Выполнение"
-
-#: src/control_center/sections/desktop.zig
-msgid "Existing windows outside a smaller canvas stay reachable."
-msgstr "Окна за границами уменьшенного холста остаются доступны."
 
 #: src/system_monitor/app.zig
 msgid "Exited"
@@ -2414,10 +2328,6 @@ msgstr "Извлечь"
 #: src/files/app_model.zig
 msgid "Extract to…"
 msgstr "Извлечь в…"
-
-#: src/files/ops.zig
-msgid "Extracted: {completed}. Skipped: {skipped}. Failed: {failed}. Remaining: {remaining}."
-msgstr "Извлечено: {completed}. Пропущено: {skipped}. Ошибок: {failed}. Осталось: {remaining}."
 
 #: src/files/archive.zig
 msgid "Extraction cancelled"
@@ -2559,10 +2469,6 @@ msgstr "Вписать страницу"
 msgid "Fit width"
 msgstr "По ширине"
 
-#: src/start_menu/menu_cards.zig
-msgid "Five applications already pinned"
-msgstr "Уже закреплено пять приложений"
-
 #: src/control_center/search_index.zig
 msgid "Fixed desktop icons"
 msgstr "Неподвижные значки рабочего стола"
@@ -2586,10 +2492,6 @@ msgstr "Отражено на 90°"
 #: src/control_center/sections/desktop.zig
 msgid "Floating"
 msgstr "Свободное размещение"
-
-#: src/control_center/search_index.zig
-msgid "Floating apps"
-msgstr "Свободно размещаемые приложения"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Focus Down"
@@ -2711,10 +2613,6 @@ msgstr "Забыть это устройство? Для подключения 
 msgid "Formats Preview"
 msgstr "Предпросмотр форматов"
 
-#: src/files/app_torrents.zig
-msgid "Forward"
-msgstr "Вперёд"
-
 #: src/control_center/sections/region.zig
 msgid "Friday"
 msgstr "Пятница"
@@ -2767,13 +2665,13 @@ msgstr "Режим Git"
 msgid "Good"
 msgstr "Хорошо"
 
-#: src/files/app_torrents.zig
-msgid "Grid"
-msgstr "Сетка"
-
 #: src/files/properties.zig
 msgid "Group"
 msgstr "Группа"
+
+#: src/files/properties.zig
+msgid "On disk"
+msgstr "На диске"
 
 #: src/control_center/sections/users.zig
 msgid "Groups"
@@ -2819,25 +2717,13 @@ msgstr "Высокое"
 msgid "Highlight active app"
 msgstr "Подсвечивать активное приложение"
 
-#: src/control_center/sections/desktop.zig
-msgid "Highlighted: bottom-left screen"
-msgstr "Выбран: нижний левый экран"
-
 #: src/desktop/watcher.zig
 msgid "Home"
 msgstr "Домашняя папка"
 
 #: src/control_center/sections/desktop.zig
-msgid "Horizontal Pan"
-msgstr "Горизонтальное перемещение"
-
-#: src/control_center/sections/desktop.zig
 msgid "How long Super + arrow keys take to slide to the next desktop."
 msgstr "Длительность перехода к соседнему рабочему столу по Super + стрелка."
-
-#: src/control_center/sections/input.zig
-msgid "INPUT"
-msgstr "ВВОД"
 
 #: src/control_center/sections/printers_add.zig
 msgid "IPP Everywhere / AirPrint"
@@ -3191,10 +3077,6 @@ msgstr "Права доступа к ссылке изменить нельзя"
 msgid "Link speed"
 msgstr "Скорость соединения"
 
-#: src/files/app_torrents.zig
-msgid "List"
-msgstr "Список"
-
 #: src/control_center/sections/printers_tools.zig
 msgid "Loaded paper height"
 msgstr "Высота загруженной бумаги"
@@ -3286,10 +3168,6 @@ msgstr "Основной экран"
 #: src/control_center/sections/display.zig
 msgid "Make main display"
 msgstr "Сделать основным экраном"
-
-#: src/control_center/panel.zig
-msgid "Make your desktop your own."
-msgstr "Настройте рабочий стол по своему вкусу."
 
 #: src/control_center/panel.zig
 msgid "Make your mouse and keyboard feel right."
@@ -3595,10 +3473,6 @@ msgstr "Новая ветка"
 msgid "New File"
 msgstr "Новый файл"
 
-#: src/desktop/app_paint.zig
-msgid "New File — Enter creates"
-msgstr "Новый файл — Enter: создать"
-
 #: src/files/app_dialogs.zig
 msgid "New File.txt"
 msgstr "Новый файл.txt"
@@ -3606,10 +3480,6 @@ msgstr "Новый файл.txt"
 #: src/desktop/app_actions.zig
 msgid "New Folder"
 msgstr "Новая папка"
-
-#: src/files/app_git_sidebar.zig
-msgid "New branch"
-msgstr "Новая ветка"
 
 #: src/control_center/sections/users.zig
 msgid "New password"
@@ -3767,7 +3637,7 @@ msgstr "Сеансы не установлены"
 msgid "No settings found"
 msgstr "Настройки не найдены"
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "No sources available."
 msgstr "Нет доступных источников."
 
@@ -3786,10 +3656,6 @@ msgstr "Ни одно поддерживаемое разрешение не с�
 #: src/files/app_terminal.zig
 msgid "No terminal directory"
 msgstr "Папка терминала не задана"
-
-#: src/files/app_torrents.zig
-msgid "No transfers yet. Add a .torrent file or magnet link."
-msgstr "Передач пока нет. Добавьте файл .torrent или magnet-ссылку."
 
 #: src/control_center/sections/printers_add.zig
 msgid "No unambiguous automatic driver match. Choose a listed driver, check an IPP address, or explicitly choose a raw queue."
@@ -3891,10 +3757,6 @@ msgstr "Не поддерживается"
 msgid "Not supported by this display"
 msgstr "Не поддерживается этим дисплеем"
 
-#: src/files/app_places.zig
-msgid "Nothing to add to Places"
-msgstr "Нет объектов для добавления в «Места»"
-
 #: src/notifications/toast.zig
 msgid "Notification"
 msgstr "Уведомление"
@@ -3990,10 +3852,6 @@ msgstr "Открыть с помощью…"
 #: src/control_center/sections/network.zig
 msgid "Open a browser to sign in"
 msgstr "Откройте браузер для входа"
-
-#: src/control_center/sections/desktop.zig
-msgid "Open an app to add it here. Advanced title, backend and glob matches use [[window_rules]] floating in your config."
-msgstr "Откройте приложение, чтобы добавить его сюда. Расширенные правила по заголовку, модулю и шаблону задаются параметром floating в [[window_rules]]."
 
 #: src/pdf/app_keyboard.zig
 msgid "Open another PDF from Files in a new window."
@@ -4099,10 +3957,6 @@ msgstr "Изображения PNG и SVG"
 msgid "Pack or system default"
 msgstr "По умолчанию из темы или системы"
 
-#: src/control_center/sections/appearance_sections.zig
-msgid "Packs include colours and artwork. Personal edits are saved as overrides."
-msgstr "Наборы содержат цвета и оформление. Личные изменения сохраняются отдельно."
-
 #: src/pdf/app_paint.zig
 msgid "Pages"
 msgstr "Страницы"
@@ -4144,8 +3998,8 @@ msgid "Pan Up"
 msgstr "Переместить вид вверх"
 
 #: src/control_center/sections/desktop.zig
-msgid "Pan and zoom the canvas. Switching back restores your canvas positions and zoom."
-msgstr "Перемещайте и масштабируйте холст. При возвращении восстанавливаются положения и масштаб."
+msgid "Pan and zoom the canvas."
+msgstr "Перемещайте и масштабируйте холст."
 
 #: src/control_center/sections/input.zig
 msgid "Pan speed"
@@ -4182,10 +4036,6 @@ msgstr "Пароль (оставьте пустым для использова�
 #: src/pdf/app_paint.zig
 msgid "Password Required"
 msgstr "Требуется пароль"
-
-#: src/files/archive.zig
-msgid "Password-protected archives are not supported yet"
-msgstr "Архивы, защищённые паролем, пока не поддерживаются"
 
 #: src/desktop/app_actions.zig
 msgid "Paste"
@@ -4234,10 +4084,6 @@ msgstr "Права доступа обновлены"
 #: src/files/app.zig
 msgid "Pictures"
 msgstr "Изображения"
-
-#: src/start_menu/menu_cards.zig
-msgid "Pin application"
-msgstr "Закрепить приложение"
 
 #: src/start_menu/menu_cards.zig
 msgid "Pinned & Recent"
@@ -4499,10 +4345,6 @@ msgstr "Профили"
 msgid "Profiles appear after pairing"
 msgstr "Профили появятся после сопряжения"
 
-#: src/files/app_layout.zig
-msgid "Progress"
-msgstr "Ход выполнения"
-
 #: src/files/app.zig
 msgid "Projects"
 msgstr "Проекты"
@@ -4510,10 +4352,6 @@ msgstr "Проекты"
 #: src/desktop/app_actions.zig
 msgid "Properties"
 msgstr "Свойства"
-
-#: src/desktop/app_paint.zig
-msgid "Properties — Escape closes"
-msgstr "Свойства — Escape: закрыть"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Put the computer to sleep."
@@ -4570,10 +4408,6 @@ msgstr "Запрос переименования завершён. Провер
 #: src/control_center/sections/printers_details.zig
 msgid "Queue: {name}"
 msgstr "Очередь: {name}"
-
-#: src/start_menu/menu_cards.zig
-msgid "Quick Launch"
-msgstr "Быстрый запуск"
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Quit"
@@ -4711,21 +4545,9 @@ msgstr "Удалить тему"
 msgid "Remove this printer"
 msgstr "Удалить этот принтер"
 
-#: src/files/app_torrents.zig
-msgid "Remove · keep files"
-msgstr "Удалить · сохранить файлы"
-
 #: src/desktop/app_actions.zig
 msgid "Rename"
 msgstr "Переименовать"
-
-#: src/files/app_paint.zig
-msgid "Rename (R)"
-msgstr "Переименовать (R)"
-
-#: src/desktop/app_paint.zig
-msgid "Rename — Enter saves, Escape cancels"
-msgstr "Переименовать — Enter: сохранить, Escape: отмена"
 
 #: src/files/app_dialogs.zig
 msgid "Renamed successfully"
@@ -4786,10 +4608,6 @@ msgstr "Зарезервированное имя папки"
 #: src/control_center/search_index.zig
 msgid "Reset theme"
 msgstr "Сбросить тему"
-
-#: src/control_center/sections/desktop.zig
-msgid "Reset to Default"
-msgstr "Сбросить к стандартным настройкам"
 
 #: src/control_center/sections/appearance_sections.zig
 msgid "Reset to default"
@@ -4950,6 +4768,10 @@ msgstr "Закруглённый"
 msgid "Running"
 msgstr "Работает"
 
+#: src/rediterm/close_prompt.zig
+msgid "Running jobs will end."
+msgstr "Выполняющиеся задачи будут завершены."
+
 #: src/control_center/sections/display.zig
 msgid "SDR brightness"
 msgstr "Яркость SDR"
@@ -5094,14 +4916,6 @@ msgstr "Сканирование папки…"
 msgid "Screen capture appears while recording or sharing your screen. Keeping it enabled is recommended."
 msgstr "Индикатор захвата экрана появляется при записи или демонстрации экрана. Рекомендуется оставить его включённым."
 
-#: src/control_center/sections/desktop.zig
-msgid "Screens tall (1–10)"
-msgstr "Высота в экранах (1–10)"
-
-#: src/control_center/sections/desktop.zig
-msgid "Screens wide (1–10)"
-msgstr "Ширина в экранах (1–10)"
-
 #: src/screenshot/selector.zig
 msgid "Screenshot"
 msgstr "Снимок экрана"
@@ -5198,18 +5012,6 @@ msgstr "Безопасность"
 msgid "See your position while navigating. Drag the highlighted view to pan."
 msgstr "Следите за своим положением при навигации. Перетащите выделенную область для перемещения."
 
-#: src/files/app_torrents.zig
-msgid "Seed: ratio 1"
-msgstr "Раздача: коэффициент 1"
-
-#: src/files/app_torrents.zig
-msgid "Seed: ratio 2"
-msgstr "Раздача: коэффициент 2"
-
-#: src/files/app_torrents.zig
-msgid "Seed: stop at finish"
-msgstr "Раздача: остановить после загрузки"
-
 #: src/files/app_torrent_rows.zig
 msgid "Seeding"
 msgstr "Раздаётся"
@@ -5233,10 +5035,6 @@ msgstr "Выберите существующую очередь или доба
 #: src/control_center/sections/printers_add.zig
 msgid "Select an installed USB backend from discovery, or enter a network address. This changes the connection for the selected queue."
 msgstr "Выберите установленный модуль USB из найденных устройств или введите сетевой адрес. Это изменит подключение выбранной очереди."
-
-#: src/files/app_dialogs.zig
-msgid "Select one item to view its properties"
-msgstr "Выберите один объект для просмотра свойств"
 
 #: src/files/open_with.zig
 msgid "Selected files"
@@ -5294,7 +5092,7 @@ msgstr "Настройки"
 msgid "Shadow"
 msgstr "Тень"
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Share screen"
 msgstr "Демонстрация экрана"
 
@@ -5337,10 +5135,6 @@ msgstr "Показывать полные пути"
 #: src/files/app_menu.zig
 msgid "Show hidden files"
 msgstr "Показывать скрытые файлы"
-
-#: src/files/app_torrents.zig
-msgid "Show in folder"
-msgstr "Показать в папке"
 
 #: src/control_center/sections/appearance_rows.zig
 msgid "Show launch splash"
@@ -5401,10 +5195,6 @@ msgstr "По размеру экрана"
 #: src/control_center/sections/appearance_sections.zig
 msgid "Sized to fit your screen · move a slider to set your own"
 msgstr "Подобрано под ваш экран · сдвиньте ползунок для изменения"
-
-#: src/files/app_paint.zig
-msgid "Skip (S)"
-msgstr "Пропустить (S)"
 
 #: src/control_center/sections/display.zig
 msgid "Sleep"
@@ -5514,10 +5304,6 @@ msgstr "Размер значка кнопки запуска"
 msgid "Start button logo"
 msgstr "Логотип кнопки запуска"
 
-#: src/files/app_torrents.zig
-msgid "Start download"
-msgstr "Начать загрузку"
-
 #: src/control_center/sections/appearance_sections.zig
 msgid "Start menu"
 msgstr "Меню запуска"
@@ -5599,10 +5385,6 @@ msgid "Sunday"
 msgstr "Воскресенье"
 
 #: src/control_center/sections/shortcuts.zig
-msgid "Super+Q opens Terminal; Super+M opens Power. Arrows focus; numbers switch workspaces."
-msgstr "Super+Q: терминал; Super+M: питание. Стрелки: выбор окна; цифры: рабочие пространства."
-
-#: src/control_center/sections/shortcuts.zig
 msgid "Suspend"
 msgstr "Приостановить"
 
@@ -5643,10 +5425,6 @@ msgid "Swap the focused tile up."
 msgstr "Поменять активное окно местами с окном сверху."
 
 #: src/control_center/sections/shortcuts.zig
-msgid "Switch between Canvas and the last tiled mode."
-msgstr "Переключаться между холстом и последним режимом размещения окон."
-
-#: src/control_center/sections/shortcuts.zig
 msgid "Switch to the next power profile."
 msgstr "Выбрать следующий профиль питания."
 
@@ -5665,14 +5443,6 @@ msgstr "Перейти в рабочее пространство {n}."
 #: src/control_center/sections/shortcuts.zig
 msgid "Switch workspace."
 msgstr "Переключить рабочее пространство."
-
-#: src/files/app_dialogs.zig
-msgid "Switched branch"
-msgstr "Ветка переключена"
-
-#: src/files/app_dialogs.zig
-msgid "Switched to {name}"
-msgstr "Выбрана ветка {name}"
 
 #: src/files/properties.zig
 msgid "Symbolic link"
@@ -6114,10 +5884,6 @@ msgstr "Этот принтер входит в класс CUPS. Изменит�
 msgid "This range has no selectable queue setting in the current driver."
 msgstr "Для этого диапазона текущий драйвер не предоставляет выбираемого параметра очереди."
 
-#: src/files/git.zig
-msgid "This repository runs its own programs; switch branches in a terminal"
-msgstr "Этот репозиторий запускает собственные программы; переключайте ветки в терминале"
-
 #: src/network/manager.zig
 msgid "This security type needs a network configuration tool."
 msgstr "Для этого типа защиты нужна программа настройки сети."
@@ -6125,10 +5891,6 @@ msgstr "Для этого типа защиты нужна программа н
 #: src/control_center/tree.zig
 msgid "This setting is unavailable on this device or in the current mode."
 msgstr "Этот параметр недоступен на данном устройстве или в текущем режиме."
-
-#: src/files/app_torrents.zig
-msgid "This transfer is no longer available."
-msgstr "Эта передача больше недоступна."
 
 #: src/control_center/sections/region.zig
 msgid "Thursday"
@@ -6153,10 +5915,6 @@ msgstr "Закрепить вверху"
 #: src/control_center/sections/desktop.zig
 msgid "Tiling"
 msgstr "Размещение окон"
-
-#: src/control_center/sections/shortcuts.zig
-msgid "Tiling and Scrolling · Hyprland-style preset"
-msgstr "Размещение окон и прокрутка · Предустановка в стиле Hyprland"
 
 #: src/control_center/sections/region.zig
 msgid "Time"
@@ -6222,29 +5980,13 @@ msgstr "Вверху"
 msgid "Torrent file or magnet link"
 msgstr "Файл торрента или magnet-ссылка"
 
-#: src/files/app_torrents.zig
-msgid "Transfer"
-msgstr "Передача"
-
 #: src/files/torrents.zig
 msgid "Transfer request could not be sent. Please retry."
 msgstr "Не удалось отправить запрос передачи. Повторите попытку."
 
-#: src/files/ops.zig
-msgid "Transferred: {completed}. Skipped: {skipped}. Failed: {failed}. Remaining: {remaining}."
-msgstr "Передано: {completed}. Пропущено: {skipped}. Ошибок: {failed}. Осталось: {remaining}."
-
 #: src/files/app.zig
 msgid "Transfers"
 msgstr "Передачи"
-
-#: src/files/torrents.zig
-msgid "Transfers disconnected. Reopen Transfers to reconnect."
-msgstr "Связь с «Передачами» потеряна. Откройте «Передачи» снова для подключения."
-
-#: src/files/torrents.zig
-msgid "Transfers is disconnected. Reopen Transfers to reconnect."
-msgstr "«Передачи» отключены. Откройте «Передачи» снова для подключения."
 
 #: src/control_center/sections/display.zig
 msgid "Transform"
@@ -6322,14 +6064,6 @@ msgstr "Двусторонняя, по короткому краю"
 msgid "Type"
 msgstr "Тип"
 
-#: src/desktop/app_paint.zig
-msgid "Type to search applications — Enter chooses"
-msgstr "Введите текст для поиска приложений — Enter: выбрать"
-
-#: src/start_menu/menu_tree.zig
-msgid "Type to search…"
-msgstr "Введите текст для поиска…"
-
 #: src/files/app_menu.zig
 msgid "Type: A to Z"
 msgstr "Тип: от А до Я"
@@ -6402,14 +6136,6 @@ msgstr "Не управляется"
 msgid "Unpin"
 msgstr "Открепить"
 
-#: src/start_menu/menu_cards.zig
-msgid "Unpin an application first (five pins maximum)."
-msgstr "Сначала открепите приложение (не более пяти закреплений)."
-
-#: src/start_menu/menu_cards.zig
-msgid "Unpin application"
-msgstr "Открепить приложение"
-
 #: src/taskbar/window_menu.zig
 msgid "Unpin from dock"
 msgstr "Открепить от дока"
@@ -6434,25 +6160,9 @@ msgstr "Изображение не поддерживается, декодер
 msgid "Untitled"
 msgstr "Без имени"
 
-#: src/files/app_torrents.zig
-msgid "Up"
-msgstr "Вверх"
-
 #: src/network/manager_actions.zig
 msgid "Updating Wi-Fi…"
 msgstr "Обновление Wi-Fi…"
-
-#: src/files/app_layout.zig
-msgid "Upload"
-msgstr "Отдача"
-
-#: src/files/app_torrents.zig
-msgid "Upload: 1 MiB/s"
-msgstr "Отдача: 1 МиБ/с"
-
-#: src/files/app_torrents.zig
-msgid "Upload: 128 KiB/s"
-msgstr "Отдача: 128 КиБ/с"
 
 #: src/power_menu.zig
 msgid "Uptime unavailable"
@@ -6522,10 +6232,6 @@ msgstr "Используется основная тема. Примените �
 #: src/control_center/sections/display.zig
 msgid "Variable refresh rate"
 msgstr "Переменная частота обновления"
-
-#: src/control_center/sections/desktop.zig
-msgid "Vertical Pan"
-msgstr "Вертикальное перемещение"
 
 #: src/files/app.zig
 msgid "Videos"
@@ -6648,15 +6354,11 @@ msgid "Window and panel transitions"
 msgstr "Переходы окон и панелей"
 
 #: src/control_center/sections/appearance_rows.zig
-msgid "Window chrome darkness"
+msgid "Titlebar darkness"
 msgstr "Затемнение оформления окна"
 
 #: src/control_center/sections/appearance_rows.zig
-msgid "Window chrome height"
-msgstr "Высота оформления окна"
-
-#: src/control_center/sections/appearance_rows.zig
-msgid "Window chrome opacity"
+msgid "Titlebar opacity"
 msgstr "Непрозрачность оформления окна"
 
 #: src/control_center/sections/appearance_rows.zig
@@ -6668,20 +6370,12 @@ msgid "Window control spacing"
 msgstr "Расстояние между кнопками окна"
 
 #: src/control_center/search_index.zig
-msgid "Window darkness"
-msgstr "Затемнение окна"
-
-#: src/control_center/search_index.zig
 msgid "Window item gap"
 msgstr "Расстояние между элементами окон"
 
 #: src/control_center/search_index.zig
 msgid "Window item width"
 msgstr "Ширина элемента окна"
-
-#: src/control_center/search_index.zig
-msgid "Window opacity"
-msgstr "Непрозрачность окна"
 
 #: src/control_center/search_index.zig
 msgid "Window shadow"
@@ -6695,10 +6389,6 @@ msgstr "Расстояние между окнами"
 msgid "Window switching zoom"
 msgstr "Масштаб при переключении окон"
 
-#: src/control_center/search_index.zig
-msgid "Window tabs"
-msgstr "Вкладки окон"
-
 #: src/control_center/sections/appearance.zig
 msgid "Windows"
 msgstr "Окна"
@@ -6710,6 +6400,14 @@ msgstr "Проводные и беспроводные подключения."
 #: src/control_center/sections/network.zig
 msgid "Wireless connections"
 msgstr "Беспроводные подключения"
+
+#: src/files/app_menu.zig
+msgid "New Tab"
+msgstr "Новая вкладка"
+
+#: src/files/app_menu.zig
+msgid "Folders first"
+msgstr "Сначала папки"
 
 #: src/editor/app.zig
 msgid "New Window"
@@ -6795,10 +6493,6 @@ msgstr "Вы в сети."
 msgid "Your default printer"
 msgstr "Ваш принтер по умолчанию"
 
-#: src/control_center/sections/desktop.zig
-msgid "Your desktop panning area."
-msgstr "Область перемещения по рабочему столу."
-
 #: src/control_center/panel.zig
 msgid "Your language, regional formats and calendar preferences."
 msgstr "Язык, региональные форматы и настройки календаря."
@@ -6856,10 +6550,6 @@ msgid "application shell console"
 msgstr "приложение оболочка консоль"
 
 #: src/control_center/search_index.zig
-msgid "applications titlebar grouping"
-msgstr "приложения заголовок группировка"
-
-#: src/control_center/search_index.zig
 msgid "autologin boot"
 msgstr "автовход загрузка"
 
@@ -6892,16 +6582,12 @@ msgid "calendar monday sunday"
 msgstr "календарь понедельник воскресенье"
 
 #: src/control_center/search_index.zig
-msgid "canvas tiling scrolling workspaces"
-msgstr "холст размещение окон прокрутка рабочие пространства"
+msgid "classic stacking canvas tiling scrolling workspaces"
+msgstr "классический перекрытие холст размещение окон прокрутка рабочие пространства"
 
 #: src/control_center/search_index.zig
 msgid "chooser portal"
 msgstr "выбор файлов портал"
-
-#: src/control_center/search_index.zig
-msgid "chrome tint"
-msgstr "оттенок оформления"
 
 #: src/control_center/search_index.zig
 msgid "clock battery tray notifications capture"
@@ -7104,14 +6790,6 @@ msgid "rounded windows"
 msgstr "закруглённые окна"
 
 #: src/control_center/search_index.zig
-msgid "rows columns panning area"
-msgstr "строки столбцы область перемещения"
-
-#: src/control_center/search_index.zig
-msgid "rules tiling windows"
-msgstr "правила размещение окна"
-
-#: src/control_center/search_index.zig
 msgid "running apps indicator"
 msgstr "индикатор работающих приложений"
 
@@ -7232,10 +6910,6 @@ msgid "transparency"
 msgstr "прозрачность"
 
 #: src/control_center/search_index.zig
-msgid "transparency chrome"
-msgstr "прозрачность оформление"
-
-#: src/control_center/search_index.zig
 msgid "transparency unfocused"
 msgstr "прозрачность неактивные окна"
 
@@ -7303,16 +6977,12 @@ msgstr "беспроводной сопряжение наушники мышь 
 msgid "x11 legacy apps scaling"
 msgstr "x11 устаревшие приложения масштаб"
 
+msgid "zoom panning area"
+msgstr "масштаб область прокрутки"
+
 #: src/session/power_requests.zig
 msgid "{action} failed"
 msgstr "Не удалось выполнить действие «{action}»"
-
-#: src/control_center/sections/desktop.zig
-msgid "{columns} × {rows}  ·  {n} screen total"
-msgid_plural "{columns} × {rows}  ·  {n} screens total"
-msgstr[0] "{columns} × {rows}  ·  всего экранов: {n}"
-msgstr[1] "{columns} × {rows}  ·  всего экранов: {n}"
-msgstr[2] "{columns} × {rows}  ·  всего экранов: {n}"
 
 #: src/files/app_trash.zig
 msgid "{count} could not be restored"
@@ -7350,13 +7020,6 @@ msgstr[0] "Выбран {count} объект"
 msgstr[1] "Выбрано {count} объекта"
 msgstr[2] "Выбрано {count} объектов"
 
-#: src/files/app_paint.zig
-msgid "{count} transfer · Downloads continue after closing Files."
-msgid_plural "{count} transfers · Downloads continue after closing Files."
-msgstr[0] "{count} передача · Загрузки продолжатся после закрытия «Файлов»."
-msgstr[1] "{count} передачи · Загрузки продолжатся после закрытия «Файлов»."
-msgstr[2] "{count} передач · Загрузки продолжатся после закрытия «Файлов»."
-
 #: src/notifications/toast.zig
 msgid "{count}h ago"
 msgstr "{count} ч назад"
@@ -7371,10 +7034,6 @@ msgid_plural "{count}{more} items"
 msgstr[0] "{count}{more} объект"
 msgstr[1] "{count}{more} объекта"
 msgstr[2] "{count}{more} объектов"
-
-#: src/desktop/app_paint.zig
-msgid "{kind} · {bytes} bytes"
-msgstr "{kind} · {bytes} байт"
 
 #: src/delete_dialog.zig
 msgid "{kind} · {size} {unit}"
@@ -7465,10 +7124,6 @@ msgstr[0] "{n} служба, включено: {enabled}"
 msgstr[1] "{n} службы, включено: {enabled}"
 msgstr[2] "{n} служб, включено: {enabled}"
 
-#: src/files/app_torrents.zig
-msgid "{rate} KiB/s"
-msgstr "{rate} КиБ/с"
-
 #: src/files/properties.zig
 msgid "{size} ({bytes} byte)"
 msgid_plural "{size} ({bytes} bytes)"
@@ -7480,17 +7135,9 @@ msgstr[2] "{size} ({bytes} байт)"
 msgid "{size} Volume"
 msgstr "Том {size}"
 
-#: src/files/app_torrents.zig
-msgid "{size} selected · {path}"
-msgstr "Выбрано {size} · {path}"
-
 #: src/control_center/sections/printers_details.zig
 msgid "{value} (supported {min}–{max})"
 msgstr "{value} (поддерживается {min}–{max})"
-
-#: src/files/app_torrents.zig
-msgid "{value}% · ↓ {rate} KiB/s · ↑ {rate3} KiB/s"
-msgstr "{value}% · ↓ {rate} КиБ/с · ↑ {rate3} КиБ/с"
 
 #: src/control_center/sections/sound.zig
 msgctxt "balance"
@@ -7562,10 +7209,20 @@ msgctxt "desktop:Comment"
 msgid "View images with RediWM"
 msgstr "Просмотр изображений в RediWM"
 
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Comment"
+msgid "Use the command line"
+msgstr "Работа с командной строкой"
+
 #: data/rediwm-files.desktop
 msgctxt "desktop:GenericName"
 msgid "File Manager"
 msgstr "Файловый менеджер"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:GenericName"
+msgid "Terminal"
+msgstr "Терминал"
 
 #: data/rediwm-calculator.desktop
 msgctxt "desktop:Keywords"
@@ -7581,6 +7238,11 @@ msgstr "файлы;папка;обзор;проводник;менеджер;"
 msgctxt "desktop:Keywords"
 msgid "process;task;CPU;memory;performance;"
 msgstr "процесс;задача;ЦП;память;производительность;"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Keywords"
+msgid "shell;prompt;command;commandline;console;"
+msgstr "оболочка;приглашение;команда;командная строка;консоль;"
 
 #: data/rediwm-calculator.desktop
 msgctxt "desktop:Name"
@@ -7626,6 +7288,11 @@ msgstr "Системный монитор"
 msgctxt "desktop:Name"
 msgid "Text Editor"
 msgstr "Текстовый редактор"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Name"
+msgid "RediTerm"
+msgstr "RediTerm"
 
 #: data/org.rediwm.accounts.policy
 msgctxt "polkit"
@@ -8152,3 +7819,49 @@ msgstr "Направление прокрутки"
 #, fuzzy
 msgid "scrolling strip columns rows vertical horizontal portrait"
 msgstr "scrolling strip columns rows vertical horizontal portrait прокрутка лента столбцы строки портрет вертикально горизонтально"
+
+#, fuzzy
+msgid "Automatic folder sizes"
+msgstr "Автоматический размер папок"
+
+#, fuzzy
+msgid "Calculate sizes for visible folders on local drives. You can always calculate a folder's size manually."
+msgstr "Вычислять размер видимых папок на локальных дисках. Размер папки всегда можно вычислить вручную."
+
+#, fuzzy
+msgid "files measure directory disk usage"
+msgstr "файлы вычислить каталог место на диске"
+
+#: src/rediterm/menus.zig
+msgid "Animate busy cursor"
+msgstr "Анимировать курсор при выполнении"
+
+msgid "Edge scroll speed"
+msgstr "Скорость прокрутки у края"
+
+msgid "Fast"
+msgstr "Быстро"
+
+#, fuzzy
+msgid "TOP"
+msgstr "ВЕРХ"
+
+#, fuzzy
+msgid "BOTTOM"
+msgstr "НИЗ"
+
+#, fuzzy
+msgid "Taskbar width"
+msgstr "Ширина панели задач"
+
+#, fuzzy
+msgid "Window icons only"
+msgstr "Только значки окон"
+
+#, fuzzy
+msgid "side panel thickness"
+msgstr "толщина боковой панели"
+
+#, fuzzy
+msgid "taskbar compact titles"
+msgstr "панель задач компактная заголовки"

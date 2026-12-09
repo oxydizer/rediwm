@@ -82,10 +82,10 @@ fn appendBlock(a: std.mem.Allocator, out: *std.ArrayList(u8), block: []const u8,
     var lines = std.mem.splitScalar(u8, block, '\n');
     if (is_device) while (lines.next()) |raw| {
         const line = theme.stripComment(std.mem.trim(u8, raw, " \t\r"));
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const field = loader.unquoteKey(std.mem.trim(u8, line[0..eq], " \t"));
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const field = loader.unquoteKey(std.mem.trim(u8, line[0..equals], " \t"));
         if (!std.mem.eql(u8, field, "id")) continue;
-        const identity = try theme.unquote(std.mem.trim(u8, line[eq + 1 ..], " \t"));
+        const identity = try theme.unquote(std.mem.trim(u8, line[equals + 1 ..], " \t"));
         target = std.mem.eql(u8, identity, id);
     };
     if (!target) {
@@ -98,8 +98,8 @@ fn appendBlock(a: std.mem.Allocator, out: *std.ArrayList(u8), block: []const u8,
     while (lines.next()) |raw| {
         const end = @min(block.len, offset + raw.len + 1);
         const line = theme.stripComment(std.mem.trim(u8, raw, " \t\r"));
-        const eq = std.mem.indexOfScalar(u8, line, '=');
-        const field = if (eq) |i| loader.unquoteKey(std.mem.trim(u8, line[0..i], " \t")) else "";
+        const equals = std.mem.indexOfScalar(u8, line, '=');
+        const field = if (equals) |i| loader.unquoteKey(std.mem.trim(u8, line[0..i], " \t")) else "";
         if (change == .reset and std.meta.stringToEnum(std.meta.FieldEnum(device.Effective), field) != null) {
             // Strip the assignment, retaining any inline comment and its line
             // ending. Standalone comments and the identity stay byte-for-byte.

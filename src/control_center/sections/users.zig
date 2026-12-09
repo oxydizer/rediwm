@@ -54,31 +54,31 @@ pub const Section = struct {
 };
 
 fn text(value: []const u8, size: f32, dim: bool) W {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = value, .font_size = size, .weight = if (dim) 400 else 600, .color = if (dim) t.dim else t.fg } } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = value, .font_size = size, .weight = if (dim) 400 else 600, .color = if (dim) palette.dim else palette.fg } } };
 }
 
 fn buildCard(a: std.mem.Allocator, children: []const W) !W {
-    const t = panel.palette();
-    return .{ .kind = .{ .rect = .{ .color = t.app_item, .radius = t.settings_card_radius, .border_width = 1, .border_color = t.app_item_border, .relief = t.settings_card_relief } }, .direction = .column, .padding = ui.layout.Edges.all(14), .gap = 9, .width = .{ .percent = 1 }, .children = try a.dupe(W, children) };
+    const palette = panel.palette();
+    return .{ .kind = .{ .rect = .{ .color = palette.app_item, .radius = palette.settings_card_radius, .border_width = 1, .border_color = palette.app_item_border, .relief = palette.settings_card_relief } }, .direction = .column, .padding = ui.layout.Edges.all(14), .gap = 9, .width = .{ .percent = 1 }, .children = try a.dupe(W, children) };
 }
 
-pub fn build(s: *Section, cc: *panel.ControlCenter) void {
-    freeTextFields(s);
-    _ = s.arena.reset(.retain_capacity);
-    s.new_full_name = null;
-    s.new_username = null;
-    s.details_full_name = null;
-    s.password_field = null;
-    s.root = tree(s, cc, s.arena.allocator()) catch blk: {
+pub fn build(section: *Section, cc: *panel.ControlCenter) void {
+    freeTextFields(section);
+    _ = section.arena.reset(.retain_capacity);
+    section.new_full_name = null;
+    section.new_username = null;
+    section.details_full_name = null;
+    section.password_field = null;
+    section.root = tree(section, cc, section.arena.allocator()) catch blk: {
         // No field of a tree that was never shown may keep focus or text.
-        freeTextFields(s);
-        s.password_field = null;
+        freeTextFields(section);
+        section.password_field = null;
         break :blk panel.outOfMemory();
     };
 }
 
-fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
+fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     const snapshot = model.load(a, cc.server.io) catch {
         return buildCard(a, &.{ text(i18n.tr("Could not read login accounts."), 14, false), text(i18n.tr("Check NSS and /etc/login.defs."), 12, true) });
     };
@@ -88,16 +88,19 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     header[0] = panel.sectionTitle(i18n.tr("Accounts"));
     header[0].width = .{ .flex = 1 };
     header[1] = .{ .kind = .{ .button = .{
-        .label = if (s.unlocked) i18n.tr("Lock") else i18n.tr("Unlock"),
-        .leading_icon = if (s.unlocked) .checkmark else .lock,
+        .label = if (section.unlocked) i18n.tr("Lock") else i18n.tr("Unlock"),
+        .leading_icon = if (section.unlocked) .checkmark else .lock,
         .owner = cc,
         .on_click = lockClicked,
-        .state = if (s.auth != null) .disabled else .idle,
+        .state = if (section.auth != null) .disabled else .idle,
     } }, .height = .{ .fixed = 34 } };
     rows[count] = .{ .kind = .container, .direction = .row, .gap = 10, .@"align" = .center, .width = .{ .percent = 1 }, .children = header };
     count += 1;
-    rows[count] = text(if (s.message.len > 0) s.message else if (s.auth != null) i18n.tr("Waiting for authentication…") else if (s.unlocked) i18n.tr("Account settings are unlocked for this session.") else i18n.tr("Unlock to make account changes."), 12, true);
+    rows[count] = text(if (section.message.len > 0) section.message else if (section.auth != null) i18n.tr("Waiting for authentication…") else if (section.unlocked) i18n.tr("Account settings are unlocked for this session.") else i18n.tr("Unlock to make account changes."), 12, true);
     count += 1;
+    try problemRows(cc, a, rows, &count, snapshot, .passwd, i18n.tr("Accounts may be missing or shown as read only."));
+    try problemRows(cc, a, rows, &count, snapshot, .group, i18n.tr("Administrator roles and group memberships may be wrong."));
+    try problemRows(cc, a, rows, &count, snapshot, .login_defs, i18n.tr("Some accounts may be missing."));
     if (snapshot.users.len == 0) {
         rows[count] = text(i18n.tr("No login accounts were found."), 13, true);
         count += 1;
@@ -109,38 +112,39 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             row[0] = .{ .kind = .avatar, .width = .{ .fixed = 28 }, .height = .{ .fixed = 28 } };
             row[1] = .{ .kind = .container, .direction = .column, .gap = 2, .width = .{ .flex = 1 }, .children = try a.dupe(W, &.{ text(full_name, 14, false), text(user.name, 12, true) }) };
             row[2] = text(if (user.is_current) i18n.tr("You") else kind, 11, true);
-            row[3] = actionButton(cc, if (user.local) i18n.tr("Details") else i18n.tr("Read only"), user_index, detailsClicked, !user.local or !s.unlocked or s.auth != null or s.form != .none);
+            row[3] = actionButton(cc, if (user.local) i18n.tr("Details") else i18n.tr("Read only"), user_index, detailsClicked, !user.local or !section.unlocked or section.auth != null or section.form != .none);
             rows[count] = .{ .kind = .container, .direction = .row, .gap = 12, .@"align" = .center, .width = .{ .percent = 1 }, .height = .{ .fixed = 44 }, .children = row };
             count += 1;
         }
     }
-    rows[count] = actionButton(cc, i18n.tr("Add user…"), 0, addUserClicked, !s.unlocked or s.auth != null or s.form != .none);
+    rows[count] = actionButton(cc, i18n.tr("Add user…"), 0, addUserClicked, !section.unlocked or section.auth != null or section.form != .none);
     count += 1;
     rows[count] = .{ .name = "users_keys", .kind = .{ .button = .{ .label = i18n.tr("Keys & Certificates"), .owner = cc, .id = @intFromEnum(panel.Page.keys), .on_click = panel.pageClicked } }, .height = .{ .fixed = 34 } };
     count += 1;
-    switch (s.form) {
+    switch (section.form) {
         .add => {
-            rows[count] = try buildAddForm(s, cc, a);
+            rows[count] = try buildAddForm(section, cc, a);
             count += 1;
         },
         .details => {
-            if (findUser(snapshot.users, s.target[0..s.target_len])) |user| {
-                rows[count] = try buildDetailsForm(s, cc, a, user, snapshot.groups);
+            if (findUser(snapshot.users, section.target[0..section.target_len])) |user| {
+                rows[count] = try buildDetailsForm(section, cc, a, user, snapshot.groups);
                 count += 1;
             }
         },
         .password => {
-            rows[count] = try buildPasswordForm(s, cc, a);
+            rows[count] = try buildPasswordForm(section, cc, a);
             count += 1;
         },
         .delete_confirm => {
-            rows[count] = try buildDeleteForm(s, cc, a);
+            rows[count] = try buildDeleteForm(section, cc, a);
             count += 1;
         },
         .none => {},
     }
     rows[count] = panel.sectionTitle(i18n.tr("Automatic login"));
     count += 1;
+    try problemRows(cc, a, rows, &count, snapshot, .dm_conf, i18n.tr("Automatic login may not show its real setting. Choosing a user rewrites the file."));
     const user_labels = try a.alloc([]const u8, snapshot.users.len + 1);
     user_labels[0] = i18n.tr("Off");
     var selected_user: usize = 0;
@@ -150,7 +154,7 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             if (std.mem.eql(u8, name, user.name)) selected_user = i + 1;
         }
     }
-    rows[count] = try selectRow(cc, a, i18n.tr("User"), "autologin_user", user_labels, selected_user, s.auth != null or s.form != .none or !s.unlocked or snapshot.sessions.len == 0, autologinUserChanged);
+    rows[count] = try selectRow(cc, a, i18n.tr("User"), "autologin_user", user_labels, selected_user, section.auth != null or section.form != .none or !section.unlocked or snapshot.sessions.len == 0, autologinUserChanged);
     count += 1;
     const session_labels = try a.alloc([]const u8, @max(snapshot.sessions.len, 1));
     var selected_session: usize = 0;
@@ -164,7 +168,7 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             }
         }
     }
-    rows[count] = try selectRow(cc, a, i18n.tr("Session"), "autologin_session", session_labels, selected_session, s.auth != null or s.form != .none or !s.unlocked or snapshot.sessions.len == 0 or snapshot.autologin_user == null, autologinSessionChanged);
+    rows[count] = try selectRow(cc, a, i18n.tr("Session"), "autologin_session", session_labels, selected_session, section.auth != null or section.form != .none or !section.unlocked or snapshot.sessions.len == 0 or snapshot.autologin_user == null, autologinSessionChanged);
     count += 1;
     if (snapshot.autologin_user == null and snapshot.sessions.len > 0) {
         rows[count] = text(i18n.tr("Choose a user first to pick a session."), 12, true);
@@ -175,44 +179,61 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     return buildCard(a, rows[0..count]);
 }
 
-fn freeTextFields(s: *Section) void {
+/// A system file the page could not read: which, its expected mode, and
+/// what on the page may be wrong because of it.
+fn problemRows(cc: *panel.ControlCenter, a: std.mem.Allocator, rows: []W, count: *usize, snapshot: model.Snapshot, file: model.File, effect: []const u8) !void {
+    const problem = snapshot.problems.get(file);
+    if (problem == .none) return;
+    var buffer: [512]u8 = undefined;
+    const headline = (if (problem == .denied)
+        i18n.fmt(&buffer, i18n.tr("Your account cannot read {path}. It should be readable by every user (mode 644)."), .{ .path = file.path() })
+    else
+        i18n.fmt(&buffer, i18n.tr("Could not read {path}."), .{ .path = file.path() })) catch file.path();
+    const width = @max(180, @as(f32, @floatFromInt(cc.panel_box.width)) - panel.sidebarWidth(cc) - 140);
+    const warning = try panel.paragraph(cc.toplevel.render_scale, a, try a.dupe(u8, headline), width, 12, false);
+    for (warning.children) |*line| line.kind.text.color = panel.palette().danger;
+    rows[count.*] = warning;
+    rows[count.* + 1] = try panel.paragraph(cc.toplevel.render_scale, a, effect, width, 12, true);
+    count.* += 2;
+}
+
+fn freeTextFields(section: *Section) void {
     inline for (.{ "new_full_name", "new_username", "details_full_name" }) |field| {
-        if (@field(s.*, field)) |widget| {
+        if (@field(section.*, field)) |widget| {
             if (widget.kind == .text_input) gpa.free(widget.kind.text_input.value);
-            @field(s.*, field) = null;
+            @field(section.*, field) = null;
         }
     }
 }
 
-fn clearSecrets(s: *Section) void {
-    if (s.password_memory) |memory| {
-        s.password.clear();
+fn clearSecrets(section: *Section) void {
+    if (section.password_memory) |memory| {
+        section.password.clear();
         rediwm_polkit_secret_free(memory);
     }
-    if (s.confirm_memory) |memory| {
-        s.confirm_password.clear();
+    if (section.confirm_memory) |memory| {
+        section.confirm_password.clear();
         rediwm_polkit_secret_free(memory);
     }
-    s.password_memory = null;
-    s.confirm_memory = null;
-    s.password = .{ .storage = @constCast(&[_]u8{}) };
-    s.confirm_password = .{ .storage = @constCast(&[_]u8{}) };
+    section.password_memory = null;
+    section.confirm_memory = null;
+    section.password = .{ .storage = @constCast(&[_]u8{}) };
+    section.confirm_password = .{ .storage = @constCast(&[_]u8{}) };
 }
 
 pub fn deinit(cc: *panel.ControlCenter) void {
-    const s = &cc.users;
+    const section = &cc.users;
     cancelAuthorization(cc);
-    freeTextFields(s);
-    clearSecrets(s);
-    s.arena.deinit();
+    freeTextFields(section);
+    clearSecrets(section);
+    section.arena.deinit();
 }
 
 fn selectRow(cc: *panel.ControlCenter, a: std.mem.Allocator, title: []const u8, name: []const u8, labels: []const []const u8, selected: usize, disabled: bool, callback: *const fn (?*anyopaque, usize, usize) void) !W {
-    var row = W{ .name = name, .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .gap = 12, .children = try a.dupe(W, &.{
-        text(title, 13, false),
-        .{ .kind = .{ .select = .{ .labels = labels, .selected = selected, .disabled = disabled, .owner = cc, .on_change = callback } }, .width = .{ .fixed = 190 } },
-    }) };
-    row.width = .{ .percent = 1 };
+    var row = try panel.allocatedRow(a, title, .{
+        .kind = .{ .select = .{ .labels = labels, .selected = selected, .disabled = disabled, .owner = cc, .on_change = callback } },
+    });
+    row.name = name;
     return row;
 }
 
@@ -261,48 +282,48 @@ fn formButtons(a: std.mem.Allocator, cc: *panel.ControlCenter, left_label: []con
     return .{ .kind = .container, .direction = .row, .justify = .end, .@"align" = .center, .gap = 10, .width = .{ .percent = 1 }, .children = buttons };
 }
 
-fn buildAddForm(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
-    if (s.password_memory == null or s.confirm_memory == null) {
+fn buildAddForm(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
+    if (section.password_memory == null or section.confirm_memory == null) {
         return buildCard(a, &.{text(i18n.tr("Could not allocate locked password storage."), 13, true)});
     }
     const items = try a.alloc(W, 7);
     items[0] = panel.sectionTitle(i18n.tr("Add user"));
-    items[1] = try textInputRow(cc, a, i18n.tr("Full name"), "", i18n.tr("Full name"), addFullNameChanged, &s.new_full_name);
-    items[2] = try textInputRow(cc, a, i18n.tr("Username"), "", i18n.tr("lowercase username"), addUsernameChanged, &s.new_username);
-    items[3] = try secretInputRowFocus(a, i18n.tr("Password"), &s.password, i18n.tr("Enter password"), &s.password_field);
-    items[4] = try secretInputRow(a, i18n.tr("Confirm"), &s.confirm_password, i18n.tr("Confirm password"));
-    items[5] = .{ .kind = .{ .checkbox = .{ .label = i18n.tr("Administrator"), .checked = s.new_admin, .owner = cc, .on_change = addAdminChanged } } };
+    items[1] = try textInputRow(cc, a, i18n.tr("Full name"), "", i18n.tr("Full name"), addFullNameChanged, &section.new_full_name);
+    items[2] = try textInputRow(cc, a, i18n.tr("Username"), "", i18n.tr("lowercase username"), addUsernameChanged, &section.new_username);
+    items[3] = try secretInputRowFocus(a, i18n.tr("Password"), &section.password, i18n.tr("Enter password"), &section.password_field);
+    items[4] = try secretInputRow(a, i18n.tr("Confirm"), &section.confirm_password, i18n.tr("Confirm password"));
+    items[5] = .{ .kind = .{ .checkbox = .{ .label = i18n.tr("Administrator"), .checked = section.new_admin, .owner = cc, .on_change = addAdminChanged } } };
     items[6] = try formButtons(a, cc, i18n.tr("Cancel"), 0, cancelFormClicked, i18n.tr("Create user"), 0, createUserClicked);
     return buildCard(a, items);
 }
 
-fn buildDetailsForm(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, user: model.User, groups: []const model.Group) !W {
-    populateGroupChoices(s, user, groups);
-    const visible_count = visibleGroupCount(s);
+fn buildDetailsForm(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, user: model.User, groups: []const model.Group) !W {
+    populateGroupChoices(section, user, groups);
+    const visible_count = visibleGroupCount(section);
     const items = try a.alloc(W, 9);
     items[0] = panel.sectionTitle(try i18n.allocPrint(a, i18n.tr("Account details · {name}"), .{ .name = user.name }));
-    const displayed_full_name = if (s.details_name_dirty) s.details_name_draft[0..s.details_name_len] else user.full_name;
-    items[1] = try textInputRow(cc, a, i18n.tr("Full name"), displayed_full_name, i18n.tr("Full name"), detailsNameChanged, &s.details_full_name);
+    const displayed_full_name = if (section.details_name_dirty) section.details_name_draft[0..section.details_name_len] else user.full_name;
+    items[1] = try textInputRow(cc, a, i18n.tr("Full name"), displayed_full_name, i18n.tr("Full name"), detailsNameChanged, &section.details_full_name);
     const type_labels = comptime [_]i18n.Message{ i18n.msg("Standard"), i18n.msg("Administrator") };
-    items[2] = try selectRow(cc, a, i18n.tr("Account type"), "account_type", panel.translatedLabels(&type_labels), @intFromBool(user.admin), s.auth != null, accountTypeChanged);
+    items[2] = try selectRow(cc, a, i18n.tr("Account type"), "account_type", panel.translatedLabels(&type_labels), @intFromBool(user.admin), section.auth != null, accountTypeChanged);
     const actions = try a.alloc(W, 3);
-    actions[0] = actionButton(cc, i18n.tr("Save name"), 0, saveFullNameClicked, s.auth != null);
-    actions[1] = actionButton(cc, i18n.tr("Change password…"), 0, changePasswordClicked, s.auth != null);
-    actions[2] = actionButton(cc, i18n.tr("Delete user…"), 0, beginDeleteClicked, s.auth != null);
+    actions[0] = actionButton(cc, i18n.tr("Save name"), 0, saveFullNameClicked, section.auth != null);
+    actions[1] = actionButton(cc, i18n.tr("Change password…"), 0, changePasswordClicked, section.auth != null);
+    actions[2] = actionButton(cc, i18n.tr("Delete user…"), 0, beginDeleteClicked, section.auth != null);
     items[3] = .{ .kind = .container, .direction = .row, .justify = .space_between, .gap = 8, .children = actions };
     const group_header = try a.alloc(W, 2);
     group_header[0] = panel.sectionTitle(i18n.tr("Groups"));
-    group_header[1] = actionButton(cc, if (s.show_all_groups) i18n.tr("Show curated") else i18n.tr("Show all groups"), 0, groupVisibilityClicked, s.auth != null);
+    group_header[1] = actionButton(cc, if (section.show_all_groups) i18n.tr("Show curated") else i18n.tr("Show all groups"), 0, groupVisibilityClicked, section.auth != null);
     items[4] = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = group_header };
     const group_widgets = try a.alloc(W, visible_count);
     var row_count: usize = 0;
-    for (0..s.group_count) |i| {
-        const name = s.group_names[i][0..s.group_name_lens[i]];
-        if (!s.show_all_groups and !isCuratedGroup(name, s.group_admin[i])) continue;
+    for (0..section.group_count) |i| {
+        const name = section.group_names[i][0..section.group_name_lens[i]];
+        if (!section.show_all_groups and !isCuratedGroup(name, section.group_admin[i])) continue;
         group_widgets[row_count] = .{ .name = name, .kind = .{ .checkbox = .{
-            .label = if (user.primary_gid == s.group_gids[i]) i18n.allocPrint(a, i18n.tr("{name} · primary"), .{ .name = name }) catch name else name,
-            .checked = s.group_checked[i],
-            .disabled = s.auth != null or user.primary_gid == s.group_gids[i],
+            .label = if (user.primary_gid == section.group_gids[i]) i18n.allocPrint(a, i18n.tr("{name} · primary"), .{ .name = name }) catch name else name,
+            .checked = section.group_checked[i],
+            .disabled = section.auth != null or user.primary_gid == section.group_gids[i],
             .on_change = groupChecked,
             .owner = cc,
             .id = i,
@@ -310,39 +331,39 @@ fn buildDetailsForm(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator,
         row_count += 1;
     }
     items[5] = .{ .name = "user_groups", .kind = .container, .direction = .column, .gap = 4, .children = group_widgets[0..row_count] };
-    items[6] = text(if (s.groups_truncated) i18n.tr("Some groups cannot be safely shown; group changes are disabled.") else "", 12, true);
+    items[6] = text(if (section.groups_truncated) i18n.tr("Some groups cannot be safely shown; group changes are disabled.") else "", 12, true);
     items[7] = try formButtons(a, cc, i18n.tr("Save groups"), 0, saveGroupsClicked, i18n.tr("Done"), 0, cancelFormClicked);
-    items[7].children[0].kind.button.state = if (s.auth != null or s.groups_truncated) .disabled else .idle;
+    items[7].children[0].kind.button.state = if (section.auth != null or section.groups_truncated) .disabled else .idle;
     items[8] = text(user.home, 12, true);
     return buildCard(a, items);
 }
 
-fn buildPasswordForm(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
-    if (s.password_memory == null or s.confirm_memory == null) return buildCard(a, &.{text(i18n.tr("Could not allocate locked password storage."), 13, true)});
+fn buildPasswordForm(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
+    if (section.password_memory == null or section.confirm_memory == null) return buildCard(a, &.{text(i18n.tr("Could not allocate locked password storage."), 13, true)});
     const items = try a.alloc(W, 4);
-    items[0] = panel.sectionTitle(try i18n.allocPrint(a, i18n.tr("Change password · {name}"), .{ .name = s.target[0..s.target_len] }));
-    items[1] = try secretInputRowFocus(a, i18n.tr("New password"), &s.password, i18n.tr("Enter new password"), &s.password_field);
-    items[2] = try secretInputRow(a, i18n.tr("Confirm"), &s.confirm_password, i18n.tr("Confirm new password"));
+    items[0] = panel.sectionTitle(try i18n.allocPrint(a, i18n.tr("Change password · {name}"), .{ .name = section.target[0..section.target_len] }));
+    items[1] = try secretInputRowFocus(a, i18n.tr("New password"), &section.password, i18n.tr("Enter new password"), &section.password_field);
+    items[2] = try secretInputRow(a, i18n.tr("Confirm"), &section.confirm_password, i18n.tr("Confirm new password"));
     items[3] = try formButtons(a, cc, i18n.tr("Cancel"), 0, cancelFormClicked, i18n.tr("Save password"), 0, changePasswordSubmit);
     return buildCard(a, items);
 }
 
-fn buildDeleteForm(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
+fn buildDeleteForm(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     const items = try a.alloc(W, 3);
-    items[0] = panel.sectionTitle(try i18n.allocPrint(a, i18n.tr("Delete {name}?"), .{ .name = s.target[0..s.target_len] }));
+    items[0] = panel.sectionTitle(try i18n.allocPrint(a, i18n.tr("Delete {name}?"), .{ .name = section.target[0..section.target_len] }));
     items[1] = text(i18n.tr("Choose whether to keep the home folder or remove its files."), 12, true);
     items[2] = try formButtons(a, cc, i18n.tr("Keep home"), 0, deleteKeepHomeClicked, i18n.tr("Delete files"), 0, deleteFilesClicked);
     return buildCard(a, items);
 }
 
-fn targetName(s: *const Section) []const u8 {
-    return s.target[0..s.target_len];
+fn targetName(section: *const Section) []const u8 {
+    return section.target[0..section.target_len];
 }
 
-fn setTarget(s: *Section, name: []const u8) bool {
-    if (name.len == 0 or name.len > s.target.len) return false;
-    @memcpy(s.target[0..name.len], name);
-    s.target_len = name.len;
+fn setTarget(section: *Section, name: []const u8) bool {
+    if (name.len == 0 or name.len > section.target.len) return false;
+    @memcpy(section.target[0..name.len], name);
+    section.target_len = name.len;
     return true;
 }
 
@@ -357,44 +378,44 @@ fn isCuratedGroup(name: []const u8, admin: bool) bool {
     return false;
 }
 
-fn populateGroupChoices(s: *Section, user: model.User, groups: []const model.Group) void {
-    const same_user = s.group_target_len == s.target_len and std.mem.eql(u8, s.group_target[0..s.group_target_len], targetName(s));
-    const old_names = s.group_names;
-    const old_lens = s.group_name_lens;
-    const old_checked = s.group_checked;
-    const old_count = s.group_count;
-    s.group_count = 0;
-    s.groups_truncated = false;
+fn populateGroupChoices(section: *Section, user: model.User, groups: []const model.Group) void {
+    const same_user = section.group_target_len == section.target_len and std.mem.eql(u8, section.group_target[0..section.group_target_len], targetName(section));
+    const old_names = section.group_names;
+    const old_lens = section.group_name_lens;
+    const old_checked = section.group_checked;
+    const old_count = section.group_count;
+    section.group_count = 0;
+    section.groups_truncated = false;
     for (groups) |group| {
         if (!group.local) continue;
-        if (!validation.validGroupName(group.name) or s.group_count == max_groups) {
-            s.groups_truncated = true;
+        if (!validation.validGroupName(group.name) or section.group_count == max_groups) {
+            section.groups_truncated = true;
             continue;
         }
-        const index = s.group_count;
-        @memcpy(s.group_names[index][0..group.name.len], group.name);
-        s.group_name_lens[index] = group.name.len;
-        s.group_gids[index] = group.gid;
-        s.group_admin[index] = group.admin;
-        s.group_checked[index] = containsName(user.groups, group.name);
+        const index = section.group_count;
+        @memcpy(section.group_names[index][0..group.name.len], group.name);
+        section.group_name_lens[index] = group.name.len;
+        section.group_gids[index] = group.gid;
+        section.group_admin[index] = group.admin;
+        section.group_checked[index] = containsName(user.groups, group.name);
         if (same_user) {
             for (0..old_count) |old| {
                 if (old_lens[old] == group.name.len and std.mem.eql(u8, old_names[old][0..old_lens[old]], group.name)) {
-                    s.group_checked[index] = old_checked[old];
+                    section.group_checked[index] = old_checked[old];
                     break;
                 }
             }
         }
-        s.group_count += 1;
+        section.group_count += 1;
     }
-    @memcpy(s.group_target[0..s.target_len], targetName(s));
-    s.group_target_len = s.target_len;
+    @memcpy(section.group_target[0..section.target_len], targetName(section));
+    section.group_target_len = section.target_len;
 }
 
-fn visibleGroupCount(s: *const Section) usize {
+fn visibleGroupCount(section: *const Section) usize {
     var count: usize = 0;
-    for (0..s.group_count) |i| {
-        if (s.show_all_groups or isCuratedGroup(s.group_names[i][0..s.group_name_lens[i]], s.group_admin[i])) count += 1;
+    for (0..section.group_count) |i| {
+        if (section.show_all_groups or isCuratedGroup(section.group_names[i][0..section.group_name_lens[i]], section.group_admin[i])) count += 1;
     }
     return count;
 }
@@ -434,18 +455,18 @@ fn saveGroupsClicked(owner: ?*anyopaque, _: usize) void {
     };
 }
 
-fn openSecrets(s: *Section) !void {
-    if (s.password_memory != null and s.confirm_memory != null) {
-        clearSecrets(s);
+fn openSecrets(section: *Section) !void {
+    if (section.password_memory != null and section.confirm_memory != null) {
+        clearSecrets(section);
     }
     const password_memory = rediwm_polkit_secret_new() orelse return error.SecretMemory;
     errdefer rediwm_polkit_secret_free(password_memory);
     const confirm_memory = rediwm_polkit_secret_new() orelse return error.SecretMemory;
     errdefer rediwm_polkit_secret_free(confirm_memory);
-    s.password_memory = password_memory;
-    s.confirm_memory = confirm_memory;
-    s.password = .{ .storage = @as([*]u8, @ptrCast(password_memory))[0..510] };
-    s.confirm_password = .{ .storage = @as([*]u8, @ptrCast(confirm_memory))[0..510] };
+    section.password_memory = password_memory;
+    section.confirm_memory = confirm_memory;
+    section.password = .{ .storage = @as([*]u8, @ptrCast(password_memory))[0..510] };
+    section.confirm_password = .{ .storage = @as([*]u8, @ptrCast(confirm_memory))[0..510] };
 }
 
 fn addUserClicked(owner: ?*anyopaque, _: usize) void {
@@ -485,16 +506,16 @@ fn cancelFormClicked(owner: ?*anyopaque, _: usize) void {
     cc.refresh();
 }
 
-fn closeForm(s: *Section) void {
-    clearSecrets(s);
-    s.form = .none;
-    s.target_len = 0;
-    s.group_target_len = 0;
-    s.new_admin = false;
-    s.username_manual = false;
-    s.details_name_dirty = false;
-    s.details_name_len = 0;
-    s.message = "";
+fn closeForm(section: *Section) void {
+    clearSecrets(section);
+    section.form = .none;
+    section.target_len = 0;
+    section.group_target_len = 0;
+    section.new_admin = false;
+    section.username_manual = false;
+    section.details_name_dirty = false;
+    section.details_name_len = 0;
+    section.message = "";
 }
 
 pub fn escapeForm(cc: *panel.ControlCenter) bool {
@@ -504,20 +525,20 @@ pub fn escapeForm(cc: *panel.ControlCenter) bool {
     return true;
 }
 
-pub fn initialFormFocus(s: *const Section) ?*W {
-    return switch (s.form) {
-        .add => s.new_full_name,
-        .details => s.details_full_name,
-        .password => s.password_field,
+pub fn initialFormFocus(section: *const Section) ?*W {
+    return switch (section.form) {
+        .add => section.new_full_name,
+        .details => section.details_full_name,
+        .password => section.password_field,
         .delete_confirm, .none => null,
     };
 }
 
 fn addFullNameChanged(owner: ?*anyopaque, _: usize, value: []const u8) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    const s = &cc.users;
-    if (s.username_manual) return;
-    const field = s.new_username orelse return;
+    const section = &cc.users;
+    if (section.username_manual) return;
+    const field = section.new_username orelse return;
     var derived: [32]u8 = undefined;
     var len: usize = 0;
     for (value) |byte| {
@@ -551,11 +572,11 @@ fn ignoreTextChanged(_: ?*anyopaque, _: usize, _: []const u8) void {}
 
 fn detailsNameChanged(owner: ?*anyopaque, _: usize, value: []const u8) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    const s = &cc.users;
-    if (value.len > s.details_name_draft.len) return;
-    @memcpy(s.details_name_draft[0..value.len], value);
-    s.details_name_len = value.len;
-    s.details_name_dirty = true;
+    const section = &cc.users;
+    if (value.len > section.details_name_draft.len) return;
+    @memcpy(section.details_name_draft[0..value.len], value);
+    section.details_name_len = value.len;
+    section.details_name_dirty = true;
 }
 
 fn replaceTextValue(widget: *W, value: []const u8) void {
@@ -575,29 +596,29 @@ fn addAdminChanged(owner: ?*anyopaque, _: usize, enabled: bool) void {
 
 fn createUserClicked(owner: ?*anyopaque, _: usize) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    const s = &cc.users;
-    const full_widget = s.new_full_name orelse return;
-    const username_widget = s.new_username orelse return;
+    const section = &cc.users;
+    const full_widget = section.new_full_name orelse return;
+    const username_widget = section.new_username orelse return;
     const full = full_widget.kind.text_input.value;
     const username = username_widget.kind.text_input.value;
-    const password = s.password.value();
-    const confirmation = s.confirm_password.value();
+    const password = section.password.value();
+    const confirmation = section.confirm_password.value();
     if (!validation.validUsername(username) or !validation.validFullName(full)) {
-        s.message = i18n.tr("Enter a valid username and full name.");
+        section.message = i18n.tr("Enter a valid username and full name.");
         cc.refresh();
         return;
     }
     if (!validation.validPassword(password) or !std.mem.eql(u8, password, confirmation)) {
-        s.message = i18n.tr("Enter matching passwords.");
+        section.message = i18n.tr("Enter matching passwords.");
         cc.refresh();
         return;
     }
-    startHelper(cc, .{ .op = "create", .username = username, .fullname = full, .password = password, .administrator = s.new_admin }, false) catch {
-        s.message = i18n.tr("Could not start the request.");
+    startHelper(cc, .{ .op = "create", .username = username, .fullname = full, .password = password, .administrator = section.new_admin }, false) catch {
+        section.message = i18n.tr("Could not start the request.");
         cc.refresh();
         return;
     };
-    closeForm(s);
+    closeForm(section);
     cc.refresh();
 }
 
@@ -637,19 +658,19 @@ fn changePasswordClicked(owner: ?*anyopaque, _: usize) void {
 
 fn changePasswordSubmit(owner: ?*anyopaque, _: usize) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    const s = &cc.users;
-    const password = s.password.value();
-    if (!validation.validPassword(password) or !std.mem.eql(u8, password, s.confirm_password.value())) {
-        s.message = i18n.tr("Enter matching passwords.");
+    const section = &cc.users;
+    const password = section.password.value();
+    if (!validation.validPassword(password) or !std.mem.eql(u8, password, section.confirm_password.value())) {
+        section.message = i18n.tr("Enter matching passwords.");
         cc.refresh();
         return;
     }
-    startHelper(cc, .{ .op = "set-password", .username = targetName(s), .password = password }, false) catch {
-        s.message = i18n.tr("Could not start the request.");
+    startHelper(cc, .{ .op = "set-password", .username = targetName(section), .password = password }, false) catch {
+        section.message = i18n.tr("Could not start the request.");
         cc.refresh();
         return;
     };
-    closeForm(s);
+    closeForm(section);
     cc.refresh();
 }
 
@@ -669,13 +690,13 @@ fn deleteFilesClicked(owner: ?*anyopaque, _: usize) void {
 
 fn deleteUser(owner: ?*anyopaque, delete_home: bool) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    const s = &cc.users;
-    startHelper(cc, .{ .op = "delete", .username = targetName(s), .delete_home = delete_home }, false) catch {
-        s.message = i18n.tr("Could not start the request.");
+    const section = &cc.users;
+    startHelper(cc, .{ .op = "delete", .username = targetName(section), .delete_home = delete_home }, false) catch {
+        section.message = i18n.tr("Could not start the request.");
         cc.refresh();
         return;
     };
-    closeForm(s);
+    closeForm(section);
     cc.refresh();
 }
 

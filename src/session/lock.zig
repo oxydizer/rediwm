@@ -143,7 +143,10 @@ pub const Lock = struct {
         server.screenshot_selector.cancel();
         server.locker = self;
         if (server.capture_mgr) |manager| manager.stopOnLock();
-        if (server.xwayland) |xw| xw.pointer_queue.reset(xw);
+        server.recording.stop();
+        @import("../world/panorama.zig").close(server);
+        server.input.start_key = null;
+        if (server.xwayland) |xwayland| xwayland.pointer_queue.reset(xwayland);
         self.refreshLayoutLabel();
         if (server.bluetooth) |bluetooth| bluetooth.closed();
         if (server.input.open_control_center) |cc| {
@@ -154,6 +157,7 @@ pub const Lock = struct {
             cc.refresh();
         }
         @import("../extra_protocols.zig").rediwm_protocols_revoke(server.extra_protocols);
+        if (server.input.gesture == .compositor_swipe) server.input.handleSwipeEnd(0, true);
         server.world.mini_map.hide();
         if (server.ipc) |ipc| ipc.wait_mgr.failAll("SessionLocked");
         if (server.polkit) |agent| agent.pauseForLock();
@@ -175,12 +179,14 @@ pub const Lock = struct {
         server.input.seat.pointerClearFocus();
         server.input.setDefaultCursor();
         ui.input.reset();
-        var it = server.outputs.iterator(.forward);
-        while (it.next()) |out| {
+        var iterator = server.outputs.iterator(.forward);
+        while (iterator.next()) |out| {
             out.closeStartMenu();
             out.closePowerMenu();
+            if (out.volume_popup) |popup| popup.close();
             out.closeBattery();
             out.closeWifi();
+            out.closeTransfers();
             out.lock_view.cover(out);
             out.head.lock_commit_pending = out.isAvailable();
         }
@@ -279,8 +285,8 @@ pub const Lock = struct {
         server.locker = null;
         // Clear undo across the lock boundary.
         server.undo.clear();
-        var it = server.outputs.iterator(.forward);
-        while (it.next()) |out| {
+        var iterator = server.outputs.iterator(.forward);
+        while (iterator.next()) |out| {
             out.lock_view.hide();
             out.head.lock_commit_pending = false;
         }

@@ -58,6 +58,8 @@ struct rediwm_hit {
   struct rediwm_node *own;
   double x, y;
 };
+// Pick a preview for a workspace transfer without routing input to its client.
+
 bool rediwm_projection_node_at(struct rediwm_projection *, double lx, double ly,
                                struct rediwm_hit *);
 // The same, among the leaves of one top-level subtree of a layer (a window's frame
@@ -88,8 +90,16 @@ bool rediwm_projection_set_tree_dim(struct rediwm_node *, float brightness, floa
 bool rediwm_projection_set_tree_unclipped(struct rediwm_node *, bool);
 // Shows the subtree but lets the pick pass through it to what is below.
 bool rediwm_projection_set_tree_inert(struct rediwm_node *, bool);
+// Tags a top-level group for one of the three viewports (or its background).
+bool rediwm_projection_set_tree_pane(struct rediwm_node *, unsigned);
+// A cover-flow card's subtree (scene_cover_flow.h), or the shade the cards are
+// drawn over when `card` is negative.
+bool rediwm_projection_set_tree_card(struct rediwm_node *, int card);
+
 // Confines a subtree (including unclipped descendants) to the given scene
 // output. NULL restores normal placement across outputs.
+struct wlr_box;
+bool rediwm_projection_set_tree_viewport(struct rediwm_node *, const struct wlr_box *, double scale, double tx, double ty);
 bool rediwm_projection_set_tree_output(struct rediwm_node *, struct rediwm_scene_output *);
 // The same for a node inside a wlroots subtree (a client's popup).
 struct rediwm_shadow_spec;

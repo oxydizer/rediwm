@@ -38,8 +38,8 @@ pub fn fetch(self: *Manager) void {
         return;
     }
     const conn = self.conn orelse return;
-    const b: wire.Writer = .{ .allocator = secure };
-    _ = conn.call(self.owner.slice(), objects_root, "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", "", &b, self, gotObjects, 5000) catch return;
+    const body: wire.Writer = .{ .allocator = secure };
+    _ = conn.call(self.owner.slice(), objects_root, "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", "", &body, self, gotObjects, 5000) catch return;
     self.fetching = true;
     self.refresh();
 }
@@ -74,7 +74,7 @@ pub fn gotObjects(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connecti
     self.refresh();
 }
 
-pub fn parseObjects(self: *Manager, b: *wire.Reader) !void {
+pub fn parseObjects(self: *Manager, reader: *wire.Reader) !void {
     // Parse a complete snapshot before publishing, so rows never point at
     // half-updated objects. Multiple radios use the connected/first radio.
     var aps: std.ArrayList(Network) = .empty;
@@ -91,12 +91,12 @@ pub fn parseObjects(self: *Manager, b: *wire.Reader) !void {
     defer actives.deinit(gpa);
     var state: u32 = 0;
     var connectivity: u32 = 0;
-    var objects = try b.array(8);
+    var objects = try reader.array(8);
     while (objects.offset < objects.bytes.len) {
         try objects.alignTo(8);
         const path = try objects.objectPath();
         var ifaces = try objects.array(8);
-        var ap: Network = .{ .path = Path.init(path) };
+        var access_point: Network = .{ .path = Path.init(path) };
         var dev: Device = .{ .path = Path.init(path) };
         var eth: Ethernet = .{ .path = Path.init(path) };
         var cfg: Config = .{ .path = Path.init(path) };
@@ -177,9 +177,9 @@ pub fn parseObjects(self: *Manager, b: *wire.Reader) !void {
                 if (eq(u8, iface, nm) and eq(u8, key, "WirelessEnabled") and eq(u8, sig, "b")) self.enabled = try props.boolean() else if (eq(u8, iface, nm) and eq(u8, key, "WirelessHardwareEnabled") and eq(u8, sig, "b")) self.hardware = try props.boolean() else if (eq(u8, iface, nm ++ ".Device") and eq(u8, key, "State") and eq(u8, sig, "u")) dev.state = try props.uint32() else if (eq(u8, iface, wireless) and eq(u8, key, "ActiveAccessPoint") and eq(u8, sig, "o")) dev.active.set(try props.objectPath()) else if (eq(u8, iface, wireless) and eq(u8, key, "AccessPoints") and eq(u8, sig, "ao")) {
                     var list = try props.array(4);
                     while (list.offset < list.bytes.len) {
-                        const p = try list.objectPath();
+                        const object_path = try list.objectPath();
                         if (dev.count < dev.aps.len) {
-                            dev.aps[dev.count] = Path.init(p);
+                            dev.aps[dev.count] = Path.init(object_path);
                             dev.count += 1;
                         }
                     }
@@ -190,18 +190,18 @@ pub fn parseObjects(self: *Manager, b: *wire.Reader) !void {
                 } else if (eq(u8, iface, wireless) and eq(u8, key, "HwAddress") and eq(u8, sig, "s")) {
                     dev.mac.set(try props.string());
                 } else if (eq(u8, iface, ap_iface) and eq(u8, key, "Frequency") and eq(u8, sig, "u")) {
-                    ap.frequency = try props.uint32();
+                    access_point.frequency = try props.uint32();
                 } else if (eq(u8, iface, ap_iface) and eq(u8, key, "HwAddress") and eq(u8, sig, "s")) {
-                    ap.bssid.set(try props.string());
+                    access_point.bssid.set(try props.string());
                 } else if (eq(u8, iface, ap_iface) and eq(u8, key, "Ssid") and eq(u8, sig, "ay")) {
                     var bytes = try props.array(1);
-                    ap.ssid.set(try bytes.take(bytes.bytes.len - bytes.offset));
-                } else if (eq(u8, iface, ap_iface) and eq(u8, key, "Strength") and eq(u8, sig, "y")) ap.strength = try props.byte() else if (eq(u8, iface, ap_iface) and eq(u8, key, "Flags") and eq(u8, sig, "u")) flags = try props.uint32() else if (eq(u8, iface, ap_iface) and eq(u8, key, "WpaFlags") and eq(u8, sig, "u")) wpa = try props.uint32() else if (eq(u8, iface, ap_iface) and eq(u8, key, "RsnFlags") and eq(u8, sig, "u")) rsn = try props.uint32() else try props.skip(sig);
+                    access_point.ssid.set(try bytes.take(bytes.bytes.len - bytes.offset));
+                } else if (eq(u8, iface, ap_iface) and eq(u8, key, "Strength") and eq(u8, sig, "y")) access_point.strength = try props.byte() else if (eq(u8, iface, ap_iface) and eq(u8, key, "Flags") and eq(u8, sig, "u")) flags = try props.uint32() else if (eq(u8, iface, ap_iface) and eq(u8, key, "WpaFlags") and eq(u8, sig, "u")) wpa = try props.uint32() else if (eq(u8, iface, ap_iface) and eq(u8, key, "RsnFlags") and eq(u8, sig, "u")) rsn = try props.uint32() else try props.skip(sig);
             }
         }
-        if (is_ap and ap.ssid.len > 0 and aps.items.len < 256) {
-            ap.security = if ((wpa | rsn) & 0x100 != 0) .personal else if (rsn & 0x400 != 0) .sae else if (flags & 1 != 0 or wpa != 0 or rsn != 0) .unsupported else .open;
-            try aps.append(gpa, ap);
+        if (is_ap and access_point.ssid.len > 0 and aps.items.len < 256) {
+            access_point.security = if ((wpa | rsn) & 0x100 != 0) .personal else if (rsn & 0x400 != 0) .sae else if (flags & 1 != 0 or wpa != 0 or rsn != 0) .unsupported else .open;
+            try aps.append(gpa, access_point);
         }
         if (is_wifi and devices.items.len < 16) try devices.append(gpa, dev);
         if (is_wired and ethernet.items.len < self.ethernet.len) try ethernet.append(gpa, eth);
@@ -240,7 +240,7 @@ pub fn parseObjects(self: *Manager, b: *wire.Reader) !void {
         }
         for (aps.items) |candidate| {
             var belongs = false;
-            for (dev.aps[0..dev.count]) |p| if (eq(u8, p.slice(), candidate.path.slice())) {
+            for (dev.aps[0..dev.count]) |known| if (eq(u8, known.slice(), candidate.path.slice())) {
                 belongs = true;
                 break;
             };
@@ -278,7 +278,7 @@ pub fn parseObjects(self: *Manager, b: *wire.Reader) !void {
     var i: usize = 0;
     while (i < self.saved_count) {
         var found = false;
-        for (paths.items) |p| if (eq(u8, p.slice(), self.saved[i].path.slice())) {
+        for (paths.items) |entry_path| if (eq(u8, entry_path.slice(), self.saved[i].path.slice())) {
             found = true;
             break;
         };
@@ -287,20 +287,20 @@ pub fn parseObjects(self: *Manager, b: *wire.Reader) !void {
             self.saved[i] = self.saved[self.saved_count];
         } else i += 1;
     }
-    for (paths.items) |p| {
+    for (paths.items) |entry_path| {
         var index: ?usize = null;
-        for (self.saved[0..self.saved_count], 0..) |s, j| if (eq(u8, s.path.slice(), p.slice())) {
+        for (self.saved[0..self.saved_count], 0..) |profile, j| if (eq(u8, profile.path.slice(), entry_path.slice())) {
             index = j;
             break;
         };
         if (index == null and self.saved_count < self.saved.len) {
             index = self.saved_count;
-            self.saved[self.saved_count] = .{ .path = p };
+            self.saved[self.saved_count] = .{ .path = entry_path };
             self.saved_count += 1;
         }
         if (index) |j| if (!self.saved[j].loaded) {
             self.saved[j].loaded = true;
-            self.fetchSaved(p);
+            self.fetchSaved(entry_path);
         };
     }
     if (!self.enabled or !self.hardware or self.device.len == 0) {
@@ -323,17 +323,17 @@ fn linkOf(configs: []const IpObject, ip4: []const u8, ip6: []const u8) manager_m
     return link;
 }
 
-pub fn less(_: void, a: Network, b: Network) bool {
-    if (a.connected != b.connected) return a.connected;
-    if (a.strength != b.strength) return a.strength > b.strength;
-    return std.mem.order(u8, a.ssid.slice(), b.ssid.slice()) == .lt;
+pub fn less(_: void, left: Network, right: Network) bool {
+    if (left.connected != right.connected) return left.connected;
+    if (left.strength != right.strength) return left.strength > right.strength;
+    return std.mem.order(u8, left.ssid.slice(), right.ssid.slice()) == .lt;
 }
 
 pub fn applySaved(self: *Manager) void {
     for (self.networks[0..self.count]) |*net| {
         net.saved = .{};
-        for (self.saved[0..self.saved_count]) |s| if (s.security == net.security and eq(u8, s.ssid.slice(), net.ssid.slice())) {
-            net.saved = s.path;
+        for (self.saved[0..self.saved_count]) |profile| if (profile.security == net.security and eq(u8, profile.ssid.slice(), net.ssid.slice())) {
+            net.saved = profile.path;
             break;
         };
     }
@@ -342,8 +342,8 @@ pub fn applySaved(self: *Manager) void {
 pub fn fetchSaved(self: *Manager, path: Path) void {
     const req = gpa.create(Request) catch return;
     req.* = .{ .manager = self, .epoch = self.epoch, .path = path };
-    const b: wire.Writer = .{ .allocator = secure };
-    _ = self.conn.?.call(self.owner.slice(), path.slice(), settings_iface, "GetSettings", "", &b, req, gotSaved, 5000) catch {
+    const body: wire.Writer = .{ .allocator = secure };
+    _ = self.conn.?.call(self.owner.slice(), path.slice(), settings_iface, "GetSettings", "", &body, req, gotSaved, 5000) catch {
         gpa.destroy(req);
     };
 }
@@ -356,8 +356,8 @@ pub fn gotSaved(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection
     var msg = result catch return;
     if (!self.fromOwner(msg) or msg.kind != .method_return or !eq(u8, msg.headers.signature, "a{sa{sv}}")) return;
     const saved = parseSaved(&msg.body, req.path) catch return;
-    for (self.saved[0..self.saved_count]) |*s| if (eq(u8, s.path.slice(), req.path.slice())) {
-        s.* = saved;
+    for (self.saved[0..self.saved_count]) |*profile| if (eq(u8, profile.path.slice(), req.path.slice())) {
+        profile.* = saved;
         break;
     };
     self.applySaved();

@@ -25,11 +25,26 @@ pub const SceneTarget = opaque {
     pub const damageWhole = rediwm_scene_target_damage_whole;
 };
 
+pub const WallpaperFog = extern struct {
+    phase: f32 = 0,
+    center: [2]f32 = .{ 0, 0 },
+    displacement: [2]f32 = .{ 0, 0 },
+};
+
 pub const SceneOutput = opaque {
+    extern fn rediwm_scene_output_set_wallpaper_fog(output: *SceneOutput, node: ?*const @import("node.zig").Node, fog: ?*const WallpaperFog) void;
+    pub const setWallpaperFog = rediwm_scene_output_set_wallpaper_fog;
+    extern fn rediwm_scene_output_wallpaper_fog_visible(output: *const SceneOutput) bool;
+    pub const wallpaperFogVisible = rediwm_scene_output_wallpaper_fog_visible;
     extern fn rediwm_scene_output_destroy(output: *SceneOutput) void;
     pub const destroy = rediwm_scene_output_destroy;
     extern fn rediwm_scene_output_hold_glass(output: *SceneOutput, held: bool) void;
     pub const holdGlass = rediwm_scene_output_hold_glass;
+    extern fn rediwm_scene_output_set_panorama(output: *SceneOutput, view: ?*const @import("world/panorama.zig").View) void;
+    pub const setPanorama = rediwm_scene_output_set_panorama;
+    extern fn rediwm_scene_output_set_cover_flow(output: *SceneOutput, flow: ?*const @import("switcher/cover_flow.zig").Flow) void;
+    /// The cover-flow switcher's cards on this output; null ends it.
+    pub const setCoverFlow = rediwm_scene_output_set_cover_flow;
     extern fn rediwm_scene_output_damage_whole(output: *SceneOutput) void;
     /// Repaints all of the output and asks for a frame.
     pub const damageWhole = rediwm_scene_output_damage_whole;

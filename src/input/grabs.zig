@@ -11,6 +11,8 @@ const geometry = @import("../geometry.zig");
 const glass = @import("../glass.zig");
 const resize = @import("../resize.zig");
 const snap = @import("../snap.zig");
+const tiler = @import("../auto_tiling.zig");
+const panorama = @import("../world/panorama.zig");
 const TitlePress = Input.TitlePress;
 
 pub fn startMove(input: *Input, toplevel: *Toplevel) void {
@@ -32,9 +34,8 @@ pub fn startMove(input: *Input, toplevel: *Toplevel) void {
     };
     // Cursor is in layout space; convert to world space to compute the grab
     // offset relative to the window origin (which lives in world space).
-    const wx = input.server.world.toWorld(input.cursor.x, input.cursor.y).x;
-    const wy = input.server.world.toWorld(input.cursor.x, input.cursor.y).y;
-    const origin = geometry.toLocal(wx, wy, toplevel.x, toplevel.y);
+    const point = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y);
+    const origin = geometry.toLocal(point.x, point.y, toplevel.x, toplevel.y);
     input.grabbed_toplevel = toplevel;
     input.cursor_mode = .move;
     @import("../effects/window_move.zig").start(toplevel);
@@ -53,7 +54,7 @@ pub fn startMove(input: *Input, toplevel: *Toplevel) void {
         .kind = .move,
         .press_seq = input.server.undo.press_seq,
         .at_ms = 0,
-        .window = .{ .id = toplevel.id, .x = toplevel.x, .y = toplevel.y, .width = geom.width, .height = geom.height, .zoom_index = toplevel.zoom_index, .layout = toplevel.layout() },
+        .window = .{ .id = toplevel.id, .x = toplevel.x, .y = toplevel.y, .width = geom.width, .height = geom.height, .zoom_index = toplevel.zoom_index, .layout = toplevel.layout(), .panorama_workspace = panorama.stackingWorkspace(toplevel), .maximize_restore = toplevel.maximize_restore },
     });
 }
 
@@ -75,14 +76,28 @@ pub fn endMove(input: *Input, apply_snap: bool) void {
         return;
     };
     input.grabbed_toplevel = null;
-    if (apply_snap and input.server.world.workspaces.active) {
+    const transferred = apply_snap and panorama.drop(toplevel, .{ .x = input.grab_x, .y = input.grab_y });
+    if (apply_snap and !transferred and input.server.world.workspaces.active and
+        !(panorama.membership(toplevel) != .none and panorama.overMat(input.server, input.cursor.x, input.cursor.y)))
+    {
         const point = input.server.world.toLayout(@as(f64, @floatFromInt(toplevel.x)) + @as(f64, @floatFromInt(toplevel.chrome_width)) / 2, @as(f64, @floatFromInt(toplevel.y)) + @as(f64, @floatFromInt(toplevel.chrome_height)) / 2);
         if (if (target != null) output else @import("../Output.zig").atLayout(input.server, point.x, point.y)) |out| {
             @import("../layout_undo.zig").includeDestination(input.server, out.workspace_id);
             input.server.world.workspaces.placed(toplevel, out);
         }
     }
-    if (apply_snap) if (target) |t| if (output) |out| toplevel.snapTo(out, t, origin);
+    if (apply_snap and !transferred) if (target) |snap_target| if (output) |out| {
+        if (snap_target == .tile and tiler.snapsIntoStrip(toplevel, toplevel.workspace_id)) {
+            const manager = &input.server.world.workspaces.tiler;
+            manager.flushNow(input.server);
+            if (tiler.prepareStripSnap(toplevel, toplevel.workspace_id, snap_target.tile) catch null) |drop| {
+                var prepared = drop;
+                defer prepared.deinit();
+                tiler.commitStripSnap(toplevel, &prepared, origin);
+            }
+        } else toplevel.snapTo(out, snap_target, origin);
+    };
+    @import("../workspaces.zig").keepClassicWindowVisible(toplevel);
     const geom = toplevel.clientGeometry();
     if (!@import("../layout_undo.zig").commitGesture(input.server, null)) input.server.undo.commit(Server.undoNowMs(), .{
         .window = .{
@@ -93,6 +108,7 @@ pub fn endMove(input: *Input, apply_snap: bool) void {
             .height = geom.height,
             .zoom_index = toplevel.zoom_index,
             .layout = toplevel.layout(),
+            .panorama_workspace = panorama.stackingWorkspace(toplevel),
         },
     });
 }
@@ -102,34 +118,51 @@ pub fn endMove(input: *Input, apply_snap: bool) void {
 /// stays under the pointer.
 pub fn floatGrabbed(input: *Input, toplevel: *Toplevel) void {
     const restore = toplevel.tile_restore orelse toplevel.auto_restore orelse toplevel.maximize_restore;
-    const ws = toplevel.worldScale();
-    const old_w = @as(f64, @floatFromInt(@max(1, toplevel.chrome_width))) * ws;
+    const scale = toplevel.worldScale();
+    const old_w = @as(f64, @floatFromInt(@max(1, toplevel.chrome_width))) * scale;
     const fraction = std.math.clamp(input.grab_x / old_w, 0, 1);
     toplevel.leaveLayout();
     const geom = restore orelse return;
     _ = toplevel.requestSize(geom.width, geom.height);
-    const new_w = @as(f64, @floatFromInt(geom.width + 2 * toplevel.borderWidth())) * ws;
-    const title_h = @as(f64, @floatFromInt(@max(1, toplevel.titlebarHeight()))) * ws;
+    const new_w = @as(f64, @floatFromInt(geom.width + 2 * toplevel.borderWidth())) * scale;
+    const title_h = @as(f64, @floatFromInt(@max(1, toplevel.titlebarHeight()))) * scale;
     input.grab_x = fraction * new_w;
     input.grab_y = @min(input.grab_y, title_h - 1);
 }
 
 pub fn updateSnapTarget(input: *Input, toplevel: *Toplevel) void {
     const found = input.snapTargetAt(toplevel);
-    const target = if (found) |f| f.target else null;
-    const output = if (found) |f| f.output else null;
+    const target = if (found) |found_drop| found_drop.target else null;
+    const output = if (found) |found_drop| found_drop.output else null;
     if (std.meta.eql(target, input.move_snap.target) and output == input.move_snap.output) return;
     input.move_snap.target = target;
     input.move_snap.output = output;
-    if (found) |f| {
-        const rect = snap.targetRect(f.output.usableBox(), f.target, input.server.config.compositor.windowGap());
-        input.move_snap.preview.show(input.server.overlay_tree, rect);
+    if (found) |found_drop| {
+        const workspace = if (@import("../hybrid_zones.zig").owner(toplevel.workspace_id) == found_drop.output.workspace_id)
+            toplevel.workspace_id
+        else
+            found_drop.output.workspace_id;
+        if (found_drop.target == .tile and tiler.snapsIntoStrip(toplevel, workspace)) {
+            input.move_snap.preview.hide();
+            var prepared = (tiler.prepareStripSnap(toplevel, workspace, found_drop.target.tile) catch return) orelse return;
+            defer prepared.deinit();
+            const strip = &prepared.strip.?;
+            const view = strip.revealView(tiler.key(toplevel), @import("../scroll_tiling.zig").center(input.server));
+            const shift: i32 = @as(i32, @intFromFloat(@round(strip.view))) - @as(i32, @intFromFloat(@round(view)));
+            var rect = prepared.rect;
+            if (strip.direction == .horizontal) rect.x += shift else rect.y += shift;
+            input.move_snap.preview.show(input.server.overlay_tree, rect);
+        } else {
+            const rect = snap.targetRect(found_drop.output.usableBox(), found_drop.target, input.server.config.compositor.windowGap());
+            input.move_snap.preview.show(input.server.overlay_tree, rect);
+        }
     } else {
         input.move_snap.preview.hide();
     }
 }
 
 pub fn snapTargetAt(input: *Input, toplevel: *Toplevel) ?struct { target: snap.Target, output: *Output } {
+    if (panorama.membership(toplevel) != .none) return null;
     if (!input.server.config.compositor.snap_to_edges or toplevel.isFullscreen() or toplevel.parentWindow() != null) return null;
     const x = input.cursor.x;
     const y = input.cursor.y;
@@ -205,8 +238,8 @@ fn manualHalfPeer(input: *Input, toplevel: *Toplevel, edges: resize.Edges) ?*Top
     const gap: f64 = @floatFromInt(input.server.config.compositor.windowGap());
 
     var found: ?*Toplevel = null;
-    var it = input.server.world.toplevels.iterator(.forward);
-    while (it.next()) |candidate| {
+    var iterator = input.server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |candidate| {
         if (candidate == toplevel or
             candidate.tile != peer_tile or
             candidate.tile_target == null or
@@ -214,7 +247,6 @@ fn manualHalfPeer(input: *Input, toplevel: *Toplevel, edges: resize.Edges) ?*Top
             candidate.workspace_id != toplevel.workspace_id or
             !candidate.in_world or
             candidate.minimized or
-            candidate.tab_hidden or
             candidate.closing or
             !candidate.isMapped() or
             !@import("../workspaces.zig").visible(candidate) or
@@ -305,8 +337,8 @@ pub fn startResize(
     const footer = toplevel.footerHeight();
 
     // Resize deltas are measured in unscaled client units.
-    const cursor_wx = input.server.world.toWorld(input.cursor.x, input.cursor.y).x / toplevel.worldScale();
-    const cursor_wy = input.server.world.toWorld(input.cursor.x, input.cursor.y).y / toplevel.worldScale();
+    const cursor_wx = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).x / toplevel.worldScale();
+    const cursor_wy = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).y / toplevel.worldScale();
 
     const snapshot = resize.createSnapshot(
         cursor_wx,
@@ -333,8 +365,8 @@ pub fn startResize(
             .right = edges.left,
         };
         const peer_snapshot = resize.createSnapshot(
-            input.server.world.toWorld(input.cursor.x, input.cursor.y).x / peer_toplevel.worldScale(),
-            input.server.world.toWorld(input.cursor.x, input.cursor.y).y / peer_toplevel.worldScale(),
+            panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).x / peer_toplevel.worldScale(),
+            panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).y / peer_toplevel.worldScale(),
             peer_toplevel.x,
             peer_toplevel.y,
             peer_client_w,

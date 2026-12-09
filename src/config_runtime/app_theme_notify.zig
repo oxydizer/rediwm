@@ -24,9 +24,9 @@ pub fn gtk(io: std.Io, env: std.process.Environ, home: []const u8, name: []const
         if (result.term != .exited or result.term.exited != 0) return false;
         var arena: std.heap.ArenaAllocator = .init(a);
         defer arena.deinit();
-        var tx = app.Transaction{ .a = arena.allocator(), .io = io };
-        try tx.add(backup, result.stdout, false);
-        try tx.commit();
+        var transaction = app.Transaction{ .a = arena.allocator(), .io = io };
+        try transaction.add(backup, result.stdout, false);
+        try transaction.commit();
     }
     const result = try run(io, &map, &.{ helper, "set", "org.gnome.desktop.interface", "gtk-theme", name });
     defer a.free(result.stdout);

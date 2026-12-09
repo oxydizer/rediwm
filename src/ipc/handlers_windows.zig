@@ -22,9 +22,9 @@ pub fn handleWindowAction(
     _ = request_id;
     _ = client;
     switch (action) {
-        .focus_window => |p| {
-            const toplevel = findToplevelById(server, p.id) orelse {
-                const msg = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{p.id});
+        .focus_window => |args| {
+            const toplevel = findToplevelById(server, args.id) orelse {
+                const msg = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{args.id});
                 return .{ .err = msg };
             };
             if (toplevel.minimized) {
@@ -37,8 +37,8 @@ pub fn handleWindowAction(
             }
             return .{ .ok = .handled };
         },
-        .close_window => |p| {
-            const target: *Toplevel = if (p.id) |id|
+        .close_window => |args| {
+            const target: *Toplevel = if (args.id) |id|
                 findToplevelById(server, id) orelse {
                     const msg = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{id});
                     return .{ .err = msg };
@@ -49,14 +49,14 @@ pub fn handleWindowAction(
             target.sendClose();
             return .{ .ok = .handled };
         },
-        .move_window_to => |p| {
-            const toplevel = findToplevelById(server, p.id) orelse {
-                const msg = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{p.id});
+        .move_window_to => |args| {
+            const toplevel = findToplevelById(server, args.id) orelse {
+                const msg = try std.fmt.allocPrint(allocator, "UnknownWindow: {d}", .{args.id});
                 return .{ .err = msg };
             };
             if (toplevel.isResizing() or ((server.input.cursor_mode == .move or server.input.tiling_grab != null) and server.input.grabbed_toplevel == toplevel)) return .{ .err = "Busy" };
 
-            if (p.output) |name| {
+            if (args.output) |name| {
                 const target_output = findOutputByName(server, name) orelse {
                     const msg = try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{name});
                     return .{ .err = msg };
@@ -75,8 +75,8 @@ pub fn handleWindowAction(
                 // Keep transient dialogs attached to their owner when the
                 // owner is moved between monitors. Their own maximize or
                 // fullscreen state remains authoritative if they have one.
-                var it = server.world.toplevels.iterator(.forward);
-                while (it.next()) |child| {
+                var iterator = server.world.toplevels.iterator(.forward);
+                while (iterator.next()) |child| {
                     if (child == toplevel or child.owner() != toplevel or !child.in_world or child.isMaximized() or child.isFullscreen()) continue;
                     child.setPosition(child.x + dx, child.y + dy);
                 }
@@ -88,7 +88,7 @@ pub fn handleWindowAction(
                 defer if (transaction) |*change| change.finish();
                 const floating = toplevel.auto_restore;
                 @import("../auto_tiling.zig").setFloating(toplevel, true);
-                toplevel.setPosition(p.x, p.y);
+                toplevel.setPosition(args.x, args.y);
                 if (floating) |saved| {
                     // This explicit placement is final; a delayed restore must
                     // not move it back after a subsequent interactive drag.
@@ -97,78 +97,79 @@ pub fn handleWindowAction(
                     _ = toplevel.requestSize(saved.width, saved.height);
                 }
             }
+            @import("../workspaces.zig").keepClassicWindowVisible(toplevel);
             toplevel.syncChrome(false, Toplevel.nowMs()) catch {};
             return .{ .ok = .handled };
         },
-        .spawn => |p| {
-            if (p.argv.len == 0) return .{ .err = "InvalidRequest: empty argv" };
+        .spawn => |args| {
+            if (args.argv.len == 0) return .{ .err = "InvalidRequest: empty argv" };
 
             var env_map = try server.environ.createMap(allocator);
             defer env_map.deinit();
             try server.applyChildEnv(&env_map);
 
             const child = std.process.spawn(server.io, .{
-                .argv = p.argv,
+                .argv = args.argv,
                 .environ_map = &env_map,
             }) catch |err| {
                 const msg = try std.fmt.allocPrint(allocator, "SpawnFailed: {s}", .{@errorName(err)});
                 return .{ .err = msg };
             };
             if (child.id) |pid| {
-                @import("../session/app_scope.zig").place(server, pid, std.fs.path.basename(p.argv[0]));
-                if (server.services) |s| s.trackChild(pid) catch {};
+                @import("../session/app_scope.zig").place(server, pid, std.fs.path.basename(args.argv[0]));
+                if (server.services) |services| services.trackChild(pid) catch {};
             }
 
             return .{ .ok = .handled };
         },
         // Phase 4 targeted actions
-        .set_desktop_mode => |p| {
-            @import("../config_runtime/workspace_controls.zig").mode(server, p.mode, p.persist) catch |err| return .{ .err = @errorName(err) };
+        .set_desktop_mode => |args| {
+            @import("../config_runtime/workspace_controls.zig").mode(server, args.mode, args.persist) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .handled };
         },
-        .set_window_gap => |p| {
-            @import("../config_runtime/workspace_controls.zig").gap(server, p.gap, p.persist) catch |err| return .{ .err = @errorName(err) };
+        .set_window_gap => |args| {
+            @import("../config_runtime/workspace_controls.zig").gap(server, args.gap, args.persist) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .handled };
         },
-        .set_floating_apps => |p| {
-            @import("../config_runtime/workspace_controls.zig").floatingApps(server, p.apps, p.persist) catch |err| return .{ .err = @errorName(err) };
+        .set_floating_apps => |args| {
+            @import("../config_runtime/workspace_controls.zig").floatingApps(server, args.apps, args.persist) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .handled };
         },
-        .set_workspace_layout => |p| {
+        .set_workspace_layout => |args| {
             if (!server.world.workspaces.active) return .{ .err = "WorkspaceModeRequired" };
-            @import("../config_runtime/workspace_controls.zig").layout(server, p.workspace, p.layout);
+            @import("../config_runtime/workspace_controls.zig").layout(server, args.workspace, args.layout);
             return .{ .ok = .handled };
         },
-        .switch_workspace => |p| {
+        .switch_workspace => |args| {
             if (!server.world.workspaces.active) return .{ .err = "WorkspaceModeRequired" };
-            server.world.workspaces.switchTo(server, p.workspace);
+            server.world.workspaces.switchTo(server, args.workspace);
             return .{ .ok = .handled };
         },
-        .move_to_workspace => |p| {
+        .move_to_workspace => |args| {
             if (!server.world.workspaces.active) return .{ .err = "WorkspaceModeRequired" };
-            const top = findToplevelById(server, p.id) orelse return .{ .err = "UnknownWindow" };
-            server.world.workspaces.moveTo(top, p.workspace);
+            const top = findToplevelById(server, args.id) orelse return .{ .err = "UnknownWindow" };
+            server.world.workspaces.moveTo(top, args.workspace);
             return .{ .ok = .handled };
         },
-        .tiling_action => |p| {
+        .tiling_action => |args| {
             if (!server.world.workspaces.active) return .{ .err = "WorkspaceModeRequired" };
-            const top = if (p.id) |id| findToplevelById(server, id) orelse return .{ .err = "UnknownWindow" } else findFocusedToplevel(server);
+            const top = if (args.id) |id| findToplevelById(server, id) orelse return .{ .err = "UnknownWindow" } else findFocusedToplevel(server);
             if (top) |target| if (!target.in_world or !@import("../workspaces.zig").visible(target)) return .{ .err = "WindowNotVisible" };
-            @import("../auto_tiling.zig").execute(server, top, p.action);
+            @import("../auto_tiling.zig").execute(server, top, args.action);
             return .{ .ok = .handled };
         },
-        .maximize_window => |p| {
-            const toplevel = findToplevelById(server, p.id) orelse return .{ .err = "UnknownWindow" };
+        .maximize_window => |args| {
+            const toplevel = findToplevelById(server, args.id) orelse return .{ .err = "UnknownWindow" };
             toplevel.setMaximized(true);
             return .{ .ok = .handled };
         },
-        .minimize_window => |p| {
-            const toplevel = findToplevelById(server, p.id) orelse return .{ .err = "UnknownWindow" };
+        .minimize_window => |args| {
+            const toplevel = findToplevelById(server, args.id) orelse return .{ .err = "UnknownWindow" };
             toplevel.minimize();
             return .{ .ok = .handled };
         },
-        .restore_window => |p| {
-            const toplevel = findToplevelById(server, p.id) orelse return .{ .err = "UnknownWindow" };
+        .restore_window => |args| {
+            const toplevel = findToplevelById(server, args.id) orelse return .{ .err = "UnknownWindow" };
             if (toplevel.minimized) {
                 toplevel.restore();
             } else if (toplevel.maximized) {
@@ -178,9 +179,9 @@ pub fn handleWindowAction(
             }
             return .{ .ok = .handled };
         },
-        .fullscreen_window => |p| {
-            const toplevel = findToplevelById(server, p.id) orelse return .{ .err = "UnknownWindow" };
-            _ = p.output;
+        .fullscreen_window => |args| {
+            const toplevel = findToplevelById(server, args.id) orelse return .{ .err = "UnknownWindow" };
+            _ = args.output;
             toplevel.toggleFullscreen();
             return .{ .ok = .handled };
         },
@@ -189,24 +190,24 @@ pub fn handleWindowAction(
             xwayland.stop();
             return .{ .ok = .handled };
         },
-        .set_window_size => |p| {
-            const toplevel = findToplevelById(server, p.id) orelse return .{ .err = "UnknownWindow" };
-            if (p.width <= 0 or p.height <= 0) return .{ .err = "InvalidCoordinates" };
+        .set_window_size => |args| {
+            const toplevel = findToplevelById(server, args.id) orelse return .{ .err = "UnknownWindow" };
+            if (args.width <= 0 or args.height <= 0) return .{ .err = "InvalidCoordinates" };
             if (server.input.tiling_grab != null) server.input.finishTilingGrab(false);
             var transaction: ?@import("../layout_undo.zig").Transaction = if (server.world.workspaces.active)
                 @import("../layout_undo.zig").Transaction.begin(server, &.{toplevel.workspace_id})
             else
                 null;
             defer if (transaction) |*change| change.finish();
-            if (transaction) |*change| change.resized = .{ .id = toplevel.id, .width = p.width, .height = p.height };
+            if (transaction) |*change| change.resized = .{ .id = toplevel.id, .width = args.width, .height = args.height };
             if (toplevel.auto_target != null) toplevel.leaveLayout();
-            _ = toplevel.requestSizeAnimated(p.width, p.height);
+            _ = toplevel.requestSizeAnimated(args.width, args.height);
             return .{ .ok = .handled };
         },
-        .set_window_zoom => |p| {
-            const toplevel = findToplevelById(server, p.id) orelse return .{ .err = "UnknownWindow" };
+        .set_window_zoom => |args| {
+            const toplevel = findToplevelById(server, args.id) orelse return .{ .err = "UnknownWindow" };
             for (@import("../camera.zig").zoom_levels, 0..) |pct, idx| {
-                if (pct == p.percent) {
+                if (pct == args.percent) {
                     toplevel.setZoom(idx, server.input.cursor.x, server.input.cursor.y);
                     return .{ .ok = .handled };
                 }

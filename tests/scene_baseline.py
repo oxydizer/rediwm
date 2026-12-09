@@ -170,6 +170,13 @@ class Session:
                        # Zig's createDirPath then loops forever) leaves it nothing to save or restore.
                        "XDG_STATE_HOME": "/dev/null/rediwm-scene-baseline-no-state", **spec.get("env", {})})
         self.ipc = IPCClient(tmp, timeout=20).connect()
+        try:
+            self.ipc.require_renderer(renderer)
+        except Exception:
+            self.ipc.close()
+            stop_process(self.process)
+            self.log.close()
+            raise
         self.ipc.wait_for("wallpaper_presented", timeout_ms=15000)
         self.display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None),
                                 "wayland display")

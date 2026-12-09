@@ -32,8 +32,8 @@ pub const Geometry = struct {
         // 600x900 design canvas's 1:1 cap — full size read as oversized on
         // typical outputs.
         const ui_scale: f32 = 0.85;
-        const s = @min(1, @min(w / 600, h / 900)) * ui_scale;
-        return .{ .w = w, .h = h, .s = s, .left = (w - 390 * s) / 2, .top = (h - 670 * s) / 2 - 20 * s };
+        const scale = @min(1, @min(w / 600, h / 900)) * ui_scale;
+        return .{ .w = w, .h = h, .s = scale, .left = (w - 390 * scale) / 2, .top = (h - 670 * scale) / 2 - 20 * scale };
     }
 
     /// The password field in design units: draw through `Renderer.zoomed(s)`.
@@ -141,12 +141,12 @@ pub const View = struct {
 
     /// Rasters the volume/brightness block when it, or the output it sits
     /// on, changed. The greeter and an output without either backend show none.
-    pub fn syncControls(self: *View, lock: *Lock, b: wlr.Box, scale: f32) void {
+    pub fn syncControls(self: *View, lock: *Lock, area: wlr.Box, scale: f32) void {
         const block_h = lock.controls.height();
-        if (lock.greeter != null or !lock.controls_visible or block_h == 0 or b.width <= 0 or b.height <= 0) return self.hideControls();
-        const key = ControlsKey{ .revision = lock.controls.revision, .width = b.width, .height = b.height, .scale = scale };
+        if (lock.greeter != null or !lock.controls_visible or block_h == 0 or area.width <= 0 or area.height <= 0) return self.hideControls();
+        const key = ControlsKey{ .revision = lock.controls.revision, .width = area.width, .height = area.height, .scale = scale };
         if (self.controls_key) |have| if (std.meta.eql(have, key)) return;
-        const geo = Geometry.init(@floatFromInt(b.width), @floatFromInt(b.height));
+        const geo = Geometry.init(@floatFromInt(area.width), @floatFromInt(area.height));
         const box = geo.controlsBox(block_h);
         const buf = Buffer.createUnpooled(box.w, box.h, scale) catch return;
         defer buf.base.drop();
@@ -178,28 +178,28 @@ pub const View = struct {
             self.hideControls();
             return false;
         }
-        const b = out.cached_box;
+        const cached = out.cached_box;
         const scale = out.wlr_output.scale;
         const now = anim.nowMs();
-        self.syncControls(lock, b, scale);
-        if (self.revision == lock.revision and self.width == b.width and self.height == b.height and self.scale == scale) return self.caret.frame(now);
-        if (b.width <= 0 or b.height <= 0) return false;
+        self.syncControls(lock, cached, scale);
+        if (self.revision == lock.revision and self.width == cached.width and self.height == cached.height and self.scale == scale) return self.caret.frame(now);
+        if (cached.width <= 0 or cached.height <= 0) return false;
         // Drop stale pixels before a failed resize allocation.
         self.content_ready = false;
         out.head.greeter_presented = false;
         self.ui_node.setBuffer(null);
         if (lock.greeter_wallpaper) |image| {
             self.wallpaper.setBuffer(&image.base);
-            self.wallpaper.setDestSize(b.width, b.height);
+            self.wallpaper.setDestSize(cached.width, cached.height);
             self.wallpaper.setOpaqueRegion(null);
         } else if (out.server.wallpaper) |image| {
-            image.attach(self.wallpaper, b.width, b.height);
+            image.attach(self.wallpaper, cached.width, cached.height);
         } else self.wallpaper.setBuffer(null);
-        const buf = Buffer.create(b.width, b.height, scale) catch return false;
+        const buf = Buffer.create(cached.width, cached.height, scale) catch return false;
         defer buf.base.drop();
         buf.sensitive = true;
         var renderer = ui.paint.Renderer{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale };
-        const painted = paint(&renderer, lock, @floatFromInt(b.width), @floatFromInt(b.height), lock.server.config.region.clock_24h);
+        const painted = paint(&renderer, lock, @floatFromInt(cached.width), @floatFromInt(cached.height), lock.server.config.region.clock_24h);
         self.caret.update(now, if (painted.caret) |place| .{
             .caret = place,
             .origin_x = 0,
@@ -209,11 +209,11 @@ pub const View = struct {
             .color = ui.theme.shellPalette().caretColor(),
         } else null, lock.caret_edit_ms);
         self.ui_node.setBuffer(&buf.base);
-        self.ui_node.setDestSize(b.width, b.height);
+        self.ui_node.setDestSize(cached.width, cached.height);
         self.content_ready = true;
         self.revision = lock.revision;
-        self.width = b.width;
-        self.height = b.height;
+        self.width = cached.width;
+        self.height = cached.height;
         self.scale = scale;
         return self.caret.frame(now);
     }
@@ -222,59 +222,59 @@ pub const View = struct {
 pub const ControlsKey = struct { revision: u64, width: i32, height: i32, scale: f32 };
 
 pub fn lockBackground() [4]f32 {
-    var bg = ui.theme.global.lock_bg;
-    bg[3] = 1;
-    return bg;
+    var background = ui.theme.global.lock_bg;
+    background[3] = 1;
+    return background;
 }
 
-pub fn label(r: *ui.paint.Renderer, cx: f32, y: f32, width: f32, height: f32, value: []const u8, size: f32, color: [4]f32) void {
-    const measured = text.measureWidthF(value, .manrope, size, r.scale) catch width;
+pub fn label(renderer: *ui.paint.Renderer, cx: f32, y: f32, width: f32, height: f32, value: []const u8, size: f32, color: [4]f32) void {
+    const measured = text.measureWidthF(value, .manrope, size, renderer.scale) catch width;
     const w = @min(width, measured + 1);
-    r.drawText(cx - w / 2, y, w, height, .{ .content = value, .font_size = size, .color = color });
+    renderer.drawText(cx - w / 2, y, w, height, .{ .content = value, .font_size = size, .color = color });
 }
 
 /// Where the field's caret went, in design units `factor` layout pixels
 /// wide; the caret itself is the view's overlay.
 pub const Painted = struct { caret: ?ui.widgets.secret_input.Input.CaretPlace, factor: f32 };
 
-pub fn paint(r: *ui.paint.Renderer, lock: *Lock, w: f32, h: f32, clock_24h: bool) Painted {
-    const fg = ui.theme.global.lock_fg;
+pub fn paint(renderer: *ui.paint.Renderer, lock: *Lock, w: f32, h: f32, clock_24h: bool) Painted {
+    const foreground = ui.theme.global.lock_fg;
     const muted = ui.theme.global.lock_dim;
     const geo = Geometry.init(w, h);
-    const s = geo.s;
+    const scale = geo.s;
     const y = geo.top;
     const cx = w / 2;
     var raw = c.time(null);
-    var tm: c.struct_tm = undefined;
+    var local_time: c.struct_tm = undefined;
     var time_buf: [32]u8 = @splat(0);
     var date_buf: [96]u8 = @splat(0);
     var period: [16]u8 = @splat(0);
     var pattern: [256]u8 = undefined;
     const date_pattern = std.fmt.bufPrintSentinel(&pattern, "{s}", .{i18n.trc("date", "%A, %B %-d")}, 0) catch "%A, %B %-d";
-    if (c.localtime_r(&raw, &tm) != null) {
-        _ = c.strftime(&time_buf, time_buf.len, if (clock_24h) "%H:%M" else "%l:%M", &tm);
-        if (!clock_24h) _ = c.strftime(&period, period.len, "%p", &tm);
-        _ = c.strftime(&date_buf, date_buf.len, date_pattern, &tm);
+    if (c.localtime_r(&raw, &local_time) != null) {
+        _ = c.strftime(&time_buf, time_buf.len, if (clock_24h) "%H:%M" else "%l:%M", &local_time);
+        if (!clock_24h) _ = c.strftime(&period, period.len, "%p", &local_time);
+        _ = c.strftime(&date_buf, date_buf.len, date_pattern, &local_time);
     }
     const time_str = std.mem.trim(u8, std.mem.sliceTo(&time_buf, 0), " ");
     const period_str = std.mem.sliceTo(&period, 0);
-    const tw = text.measureWidthF(time_str, .manrope, 100 * s, r.scale) catch 220 * s;
-    const pw = text.measureWidthF(period_str, .manrope, 64 * s, r.scale) catch 100 * s;
-    const period_gap: f32 = if (period_str.len == 0) 0 else 20 * s;
-    const start = cx - (tw + pw + period_gap) / 2;
-    r.drawText(start, y, tw + 2, 110 * s, .{ .content = time_str, .font_size = 100 * s, .color = fg });
-    r.drawText(start + tw + period_gap, y + 24 * s, pw + 2, 86 * s, .{ .content = period_str, .font_size = 64 * s, .color = muted });
-    label(r, cx, y + 110 * s, w, 45 * s, std.mem.sliceTo(&date_buf, 0), 30 * s, muted);
-    r.fillRect(cx - 35 * s, y + 174 * s, 70 * s, 2 * s, .{ .color = muted });
+    const time_width = text.measureWidthF(time_str, .manrope, 100 * scale, renderer.scale) catch 220 * scale;
+    const period_width = text.measureWidthF(period_str, .manrope, 64 * scale, renderer.scale) catch 100 * scale;
+    const period_gap: f32 = if (period_str.len == 0) 0 else 20 * scale;
+    const start = cx - (time_width + period_width + period_gap) / 2;
+    renderer.drawText(start, y, time_width + 2, 110 * scale, .{ .content = time_str, .font_size = 100 * scale, .color = foreground });
+    renderer.drawText(start + time_width + period_gap, y + 24 * scale, period_width + 2, 86 * scale, .{ .content = period_str, .font_size = 64 * scale, .color = muted });
+    label(renderer, cx, y + 110 * scale, w, 45 * scale, std.mem.sliceTo(&date_buf, 0), 30 * scale, muted);
+    renderer.fillRect(cx - 35 * scale, y + 174 * scale, 70 * scale, 2 * scale, .{ .color = muted });
     // Shared components draw in the 600x900 design units the layout uses.
-    var zoomed = r.zoomed(s);
+    var zoomed = renderer.zoomed(scale);
     zoomed.palette = ui.theme.shellPalette();
     const avatar_image: ?ui.paint.Image = if (lock.avatar) |image| .{ .pixels = image.pixels, .width = image.width, .height = image.height } else null;
-    ui.widgets.avatar.paint(&zoomed, cx / s - 60, y / s + 214, 120, .{ .image = avatar_image, .ring = true });
+    ui.widgets.avatar.paint(&zoomed, cx / scale - 60, y / scale + 214, 120, .{ .image = avatar_image, .ring = true });
     const name = std.mem.sliceTo(&lock.name, 0);
-    label(r, cx, y + 343 * s, 500 * s, 36 * s, if (name.len > 0) name else std.mem.sliceTo(&lock.user, 0), 25 * s, fg);
-    label(r, cx, y + 380 * s, 500 * s, 30 * s, std.mem.sliceTo(&lock.user, 0), 18 * s, muted);
-    if (lock.greeter) |greeter| paintChoices(r, lock, greeter, geo, h);
+    label(renderer, cx, y + 343 * scale, 500 * scale, 36 * scale, if (name.len > 0) name else std.mem.sliceTo(&lock.user, 0), 25 * scale, foreground);
+    label(renderer, cx, y + 380 * scale, 500 * scale, 30 * scale, std.mem.sliceTo(&lock.user, 0), 18 * scale, muted);
+    if (lock.greeter) |greeter| paintChoices(renderer, lock, greeter, geo, h);
     const field = text_field.paintSecret(&zoomed, geo.field(), field_options, .{
         .focused = lock.focus == 0,
         .disabled = lock.busy(),
@@ -291,7 +291,7 @@ pub fn paint(r: *ui.paint.Renderer, lock: *Lock, w: f32, h: f32, clock_24h: bool
         .label = action,
         .trailing_icon = .chevron_right,
     }, .{ .pointer = if (lock.busy()) .disabled else .idle, .focused = lock.focus == 2 });
-    label(r, cx, y + 590 * s, w - 20, 32 * s, if (lock.caps and std.mem.eql(u8, lock.status, lock.idleStatus())) i18n.tr("Caps Lock is on") else lock.status, 16 * s, muted);
+    label(renderer, cx, y + 590 * scale, w - 20, 32 * scale, if (lock.caps and std.mem.eql(u8, lock.status, lock.idleStatus())) i18n.tr("Caps Lock is on") else lock.status, 16 * scale, muted);
     for (0..2) |i| ui.widgets.button.paint(&zoomed, geo.powerAction(i), .{
         .variant = .ghost,
         .size = .sm,
@@ -299,7 +299,7 @@ pub fn paint(r: *ui.paint.Renderer, lock: *Lock, w: f32, h: f32, clock_24h: bool
         .leading_icon = if (i == 0) .power else .reboot,
         .label = if (i == 0) i18n.tr("Power") else i18n.tr("Restart"),
     }, .{ .focused = lock.focus == 3 + i });
-    r.fillRect(w - 120 * s, h - 90 * s, s, 34 * s, .{ .color = ui.theme.global.lock_divider });
+    renderer.fillRect(w - 120 * scale, h - 90 * scale, scale, 34 * scale, .{ .color = ui.theme.global.lock_divider });
     if (layoutButtonShown(lock)) ui.widgets.button.paint(&zoomed, geo.layoutButton(), .{
         .variant = .ghost,
         .size = .sm,
@@ -307,7 +307,7 @@ pub fn paint(r: *ui.paint.Renderer, lock: *Lock, w: f32, h: f32, clock_24h: bool
         .leading_icon = .keyboard,
         .label = lock.layout_label[0..lock.layout_label_len],
     }, .{ .focused = lock.focus == lock_mod.focus_layout });
-    return .{ .caret = field.caret, .factor = s };
+    return .{ .caret = field.caret, .factor = scale };
 }
 
 /// See `Lock.refreshLayoutLabel`.
@@ -316,19 +316,19 @@ pub fn layoutButtonShown(lock: *const Lock) bool {
 }
 
 /// Greeter: account arrows beside the picture, session chooser bottom-left.
-pub fn paintChoices(r: *ui.paint.Renderer, lock: *const Lock, greeter: *const Greeter, geo: Geometry, h: f32) void {
-    const fg = ui.theme.global.lock_fg;
+pub fn paintChoices(renderer: *ui.paint.Renderer, lock: *const Lock, greeter: *const Greeter, geo: Geometry, h: f32) void {
+    const foreground = ui.theme.global.lock_fg;
     const muted = ui.theme.global.lock_dim;
-    const s = geo.s;
+    const scale = geo.s;
     const cx = geo.w / 2;
-    const ay = geo.top + 214 * s;
+    const ay = geo.top + 214 * scale;
     const idle = greeter.phase == .idle;
     if (greeter.users.len > 1) {
-        if (lock.focus == focus_account) r.fillRect(cx - 150 * s, ay - 6 * s, 300 * s, 205 * s, .{ .color = .{ 0, 0, 0, 0 }, .radius = 14 * s, .border_width = s, .border_color = fg });
+        if (lock.focus == focus_account) renderer.fillRect(cx - 150 * scale, ay - 6 * scale, 300 * scale, 205 * scale, .{ .color = .{ 0, 0, 0, 0 }, .radius = 14 * scale, .border_width = scale, .border_color = foreground });
         if (idle) {
-            var zoomed = r.zoomed(s);
+            var zoomed = renderer.zoomed(scale);
             zoomed.palette = ui.theme.shellPalette();
-            for ([_]f32{ -1, 1 }) |side| ui.widgets.button.paint(&zoomed, .{ .x = cx / s + side * 110 - 22, .y = ay / s + 30, .w = 44, .h = 60 }, .{
+            for ([_]f32{ -1, 1 }) |side| ui.widgets.button.paint(&zoomed, .{ .x = cx / scale + side * 110 - 22, .y = ay / scale + 30, .w = 44, .h = 60 }, .{
                 .variant = .ghost,
                 .icon = if (side < 0) .chevron_left else .chevron_right,
                 .icon_scale = 0.7,
@@ -337,12 +337,12 @@ pub fn paintChoices(r: *ui.paint.Renderer, lock: *const Lock, greeter: *const Gr
         }
     }
     const session = greeter.selectedSession() orelse return;
-    const color = if (lock.focus == focus_session) fg else muted;
-    const x = 30 * s;
-    const name_w = @min(280 * s, (text.measureWidthF(session.name, .manrope, 16 * s, r.scale) catch 280 * s) + 1);
-    r.drawText(x, h - 90 * s, name_w, 30 * s, .{ .content = session.name, .font_size = 16 * s, .color = if (lock.focus == focus_session) fg else ui.theme.global.lock_session_fg });
+    const color = if (lock.focus == focus_session) foreground else muted;
+    const x = 30 * scale;
+    const name_w = @min(280 * scale, (text.measureWidthF(session.name, .manrope, 16 * scale, renderer.scale) catch 280 * scale) + 1);
+    renderer.drawText(x, h - 90 * scale, name_w, 30 * scale, .{ .content = session.name, .font_size = 16 * scale, .color = if (lock.focus == focus_session) foreground else ui.theme.global.lock_session_fg });
     const caption = if (greeter.sessions.len > 1) i18n.tr("Session  ›") else i18n.tr("Session");
-    const caption_w = (text.measureWidthF(caption, .manrope, 13 * s, r.scale) catch 90 * s) + 1;
-    r.drawText(x, h - 54 * s, caption_w, 24 * s, .{ .content = caption, .font_size = 13 * s, .color = color });
-    if (lock.focus == focus_session) r.fillRect(x - 12 * s, h - 96 * s, @max(name_w, caption_w) + 24 * s, 76 * s, .{ .color = .{ 0, 0, 0, 0 }, .radius = 10 * s, .border_width = s, .border_color = fg });
+    const caption_w = (text.measureWidthF(caption, .manrope, 13 * scale, renderer.scale) catch 90 * scale) + 1;
+    renderer.drawText(x, h - 54 * scale, caption_w, 24 * scale, .{ .content = caption, .font_size = 13 * scale, .color = color });
+    if (lock.focus == focus_session) renderer.fillRect(x - 12 * scale, h - 96 * scale, @max(name_w, caption_w) + 24 * scale, 76 * scale, .{ .color = .{ 0, 0, 0, 0 }, .radius = 10 * scale, .border_width = scale, .border_color = foreground });
 }

@@ -1,4 +1,4 @@
-//! One xdg-toplevel window for an app drawn with Cairo and the shared `ui`
+//! An xdg-toplevel host for apps drawn with Cairo and the shared `ui`
 //! widgets: registry, fractional scale, server- or client-side decorations
 //! (a titlebar with a close button and resize edges when the compositor does
 //! not decorate), cursor shapes, keyboard with compose and key repeat, theme
@@ -13,17 +13,41 @@
 //!   cancelDrag(*App), resize(*App, i32, i32), handleMotion(*App, f64, f64),
 //!   handleButton(*App, u32, bool), handleKey(*App, u32 keysym, []const u8 text),
 //!   keyRepeats(*App, u32, []const u8) bool, cursorName(*App) [*:0]const u8,
-//!   render(*App, *cairo_t)
+//!   render(*App, *cairo_t). The buffer is reused and still holds an earlier
+//!   frame: paint every pixel, and replace (CAIRO_OPERATOR_SOURCE) a translucent
+//!   background rather than blending over it.
 //! Optional: handleAxis(*App, dx: f64, dy: f64) for wheel and touchpad scrolling
 //! (surface units, positive dy is down);
+//!   holdFrame(*App) bool to retain the last frame while still polling input;
+//!   takeBell(*App) bool to consume one request for the compositor's bell;
+//!   translateKeysym(*App, *c.xkb_state, u32 keycode, u32 keysym) u32
+//!   for app-specific shortcut lookup on key presses and repeats;
 //!   themeChanged(*App) after a live theme reload (a frame follows anyway);
+//!   onLoop(*App, now_ms: i64), every loop iteration before anything is drawn:
+//!   take what workers finished and step animations that run on a clock;
+//!   pointerLeave(*App) when the pointer leaves the window (after cancelDrag);
+//!   handleAxisSource(*App, wl.Pointer.AxisSource) and
+//!   handleAxisStop(*App, horizontal: bool) for touchpad gestures: where the
+//!   following handleAxis motion comes from, and when the finger lifts;
+//!   repaintPending(*const App) bool, with frameDamage: true draws a frame
+//!   although `dirty` is false, no sooner than the compositor's next frame
+//!   callback, for small repaints that would otherwise follow the pointer rate;
+//!   returnFocusAppId(*App) ?[*:0]const u8 and returnFocusToken(*App, []const u8):
+//!   on closing, ask for an xdg-activation token for that app, keep the window
+//!   until it arrives and hand it over;
 //!   pollFds(*App, []c.struct_pollfd) usize to add up to 8 descriptors of the
-//!   App's own to the loop, pollReady(*App, []const c.struct_pollfd) called
+//!   App's own to the loop (override the capacity with `poll_slots`),
+//!   pollReady(*App, []const c.struct_pollfd) called
 //!   with them (and their revents, zero on a timeout) after every poll, and
 //!   timeoutMs(*App, now_ms: i64) ?i64 for the App's next deadline;
 //!   pasteText(*App, []const u8) for a plain-text clipboard, with fields
 //!   clipboard_revision: u64 (bump it to publish clipboardText(*App) []const u8)
 //!   and paste_requested: bool (set it to get the selection in pasteText);
+//!   primarySelectionText(*App, Allocator) ![]u8 and pastePrimary(*App, []const u8)
+//!   for primary selection. Pointer handlers set primary_copy_requested or
+//!   primary_paste_requested to publish or paste with that input event;
+//!   fileDropTarget(*App, f64, f64) ?u64 and receiveFileDrop(*App, u64, []const u8) bool
+//!   to accept copy-only URI-list drops at a content position, with a token kept until delivery;
 //!   frameDamage(*App) ui.repaint.Region, called right before each render,
 //!   for partial repaints: what the App draws differently since its previous
 //!   frame (content coordinates, logical pixels; focus changes included;
@@ -33,10 +57,20 @@
 //!   animating: bool, set (in render or frameDamage) while an animation needs
 //!   another frame: the commit asks for a frame callback and its arrival sets
 //!   `dirty`, so animations step with the display instead of a timer.
+//!   titlebarTabHandler(*App) ui.client_tabs.Handler, setTitlebarTabs(*App, bool)
+//!   and publishTitlebarTabs(*App, *ui.client_tabs) for a client-owned tab strip;
+//!   canTransferTab(*const App, u32) bool, initDetached(*const App) App,
+//!   transferTab(*App, *App, u32, u32) !bool, deinit(*App), and a `tab_transfer`
+//!   field of type ?TabTransfer for moving live tabs between windows. The host
+//!   owns and deinitializes the apps it creates for detached tabs;
+//!   takeNewWindow(*App) !?App and deinit(*App) to open a new app window.
+//!   The host consumes requests between event-loop iterations and owns the result;
+//!   composition(*App) ?Composition, commitComposition(*App, []const u8) and
+//!   setPreedit(*App, Preedit) for input methods (window_text_input.zig).
+//!   keyEvent(*App, KeyEvent): each press, repeat and release, before handleKey.
 //! getTitle is read every loop iteration and the title resent when it changes.
-//! Set `dirty` to get a frame; set `closed` to quit.
+//! Set `dirty` to get a frame and `closed` to close the window.
 const std = @import("std");
-const platform = @import("platform");
 const ui = @import("ui");
 const ClientCursor = ui.client_cursor;
 const wl = @import("wayland").client.wl;
@@ -45,12 +79,19 @@ const wp = @import("wayland").client.wp;
 const zxdg = @import("wayland").client.zxdg;
 const c = @import("c_gfx");
 const key_repeat = ui.key_repeat;
-const shell_ui = ui.cairo;
-const ui_theme = ui.theme;
 const Outputs = @import("window_outputs.zig").Outputs;
 const Pool = @import("window_buffer.zig").Pool;
-const Clipboard = @import("window_clipboard.zig").Clipboard;
-const clipboard_slots = @import("window_clipboard.zig").slots;
+const clipboard = @import("window_clipboard.zig");
+const Clipboard = clipboard.Clipboard;
+pub const clipboard_limit = clipboard.limit;
+const text_input = @import("window_text_input.zig");
+pub const Composition = text_input.Composition;
+pub const Preedit = text_input.Preedit;
+pub const TabTransfer = union(enum) {
+    tear_off: u32,
+    drop: struct { id: u32, target: *@import("wayland").client.rediwm.TitlebarTabsV1, index: u32 },
+};
+pub const KeyEvent = @import("window_keyboard.zig").KeyEvent;
 /// Descriptors an App may add through `pollFds`.
 pub const app_poll_slots = 8;
 const a = std.heap.c_allocator;
@@ -59,11 +100,11 @@ const a = std.heap.c_allocator;
 // stays usable (movable, closable) on compositors that don't implement
 // zxdg-decoration, e.g. GNOME/Mutter.
 const CSD_TITLEBAR_H: i32 = 32;
-const RESIZE_MARGIN: f64 = 6;
 
 const DecorationMode = enum { unknown, client_side, server_side };
 
 pub const Options = struct {
+    display_name: ?[:0]const u8 = null,
     /// xdg app id; also names the desktop entry the shell matches.
     app_id: [:0]const u8,
     /// First size when the compositor leaves it to us, shrunk to fit the output.
@@ -71,6 +112,9 @@ pub const Options = struct {
     default_height: i32 = 480,
     min_width: i32 = 280,
     min_height: i32 = 200,
+    /// False draws the titlebar even where the compositor would, for testing
+    /// that titlebar.
+    server_decorations: bool = true,
 };
 
 pub fn run(comptime App: type, app: *App, init: std.process.Init, options: Options) !void {
@@ -81,7 +125,7 @@ pub fn Host(comptime App: type) type {
     return struct {
         const Client = @This();
 
-        display: *wl.Display,
+        registry: ?*wl.Registry = null,
         options: Options,
         compositor: ?*wl.Compositor = null,
         shm: ?*wl.Shm = null,
@@ -94,6 +138,8 @@ pub fn Host(comptime App: type) type {
         input_serial: u32 = 0,
         wm_base: ?*xdg.WmBase = null,
         activation: ?*xdg.ActivationV1 = null,
+        return_token: ?*xdg.ActivationTokenV1 = null,
+        return_done: bool = false,
         viewporter: ?*wp.Viewporter = null,
         viewport: ?*wp.Viewport = null,
         fractional_manager: ?*wp.FractionalScaleManagerV1 = null,
@@ -105,16 +151,15 @@ pub fn Host(comptime App: type) type {
         xdg_toplevel: *xdg.Toplevel = undefined,
         decoration: ?*zxdg.ToplevelDecorationV1 = null,
         decoration_mode: DecorationMode = .unknown,
+        fullscreen: bool = false,
+        tabs: ui.client_tabs = .{},
         pointer_x: f64 = 0,
         pointer_y: f64 = 0,
-        cursor_shape: ClientCursor = .{},
-        cursor_surface: *wl.Surface = undefined,
-        cursor_theme: ?*wl.CursorTheme = null,
-        cursor_serial: u32 = 0,
-        cursor_name: [*:0]const u8 = "",
+        cursor: ClientCursor = .{},
         inside: bool = false,
         configured: bool = false,
-        running: bool = true,
+        owned_app: bool = false,
+        poll_count: usize = 0,
         buffers: Pool = .{},
         applied_scale: i32 = 0,
         xkb_context: ?*c.xkb_context = null,
@@ -126,7 +171,9 @@ pub fn Host(comptime App: type) type {
         app: *App,
         close_button: ui.layout.Widget = .{ .kind = .{ .button = .{ .variant = .chrome, .icon = .close, .label = "" } } },
         chrome_input: ui.input.Dispatcher = .{},
-        clipboard: Clipboard = .{},
+        selections: *Selections,
+        system_bell: ?*xdg.SystemBellV1 = null,
+        text_input: if (has_text_input) text_input.TextInput(App) else void = if (has_text_input) .{} else {},
         clipboard_revision: u64 = 0,
         /// The title last sent, to resend only a changed one.
         title: ?[:0]u8 = null,
@@ -136,12 +183,46 @@ pub fn Host(comptime App: type) type {
         /// The pending frame callback, while an App animation waits for the display.
         frame_callback: ?*wl.Callback = null,
 
-        const has_clipboard = @hasDecl(App, "pasteText");
+        pub const has_clipboard = @hasDecl(App, "pasteText");
+        pub const has_bell = @hasDecl(App, "takeBell");
+        pub const has_file_drop = @hasDecl(App, "fileDropTarget") and @hasDecl(App, "receiveFileDrop");
+        pub const has_primary = @hasDecl(App, "primarySelectionText");
+        pub const primary_slots = if (has_primary) clipboard.slots else 0;
+        pub const has_tabs = @hasDecl(App, "titlebarTabHandler");
+        pub const has_text_input = @hasDecl(App, "composition");
+        pub const poll_slots = if (@hasDecl(App, "poll_slots")) App.poll_slots else app_poll_slots;
         pub const has_damage = @hasDecl(App, "frameDamage");
         pub const has_animation = @hasField(App, "animating");
+        pub const has_pending_repaint = @hasDecl(App, "repaintPending");
+        pub const has_return_focus = @hasDecl(App, "returnFocusAppId");
+
+        /// Selection sources and devices belong to the Wayland connection.
+        /// Keep them alive when a tab transfer closes a window.
+        pub const Selections = struct {
+            windows: *const std.ArrayList(*Client),
+            clipboard: Clipboard = .{},
+            primary: if (has_primary) clipboard.PrimarySelection else void = if (has_primary) .{} else {},
+            paste_target: ?*Client = null,
+            primary_target: ?*Client = null,
+
+            pub fn deinit(state: *Selections) void {
+                state.clipboard.deinit();
+                if (has_primary) state.primary.deinit();
+            }
+
+            fn dropHandlerFor(owner: *anyopaque, surface: *wl.Surface) ?clipboard.DropHandler {
+                const state: *Selections = @ptrCast(@alignCast(owner));
+                for (state.windows.items) |window| if (window.surface == surface) return .{
+                    .owner = window,
+                    .target = fileDropTarget,
+                    .receive = receiveFileDrop,
+                };
+                return null;
+            }
+        };
 
         /// A frame repainting everything.
-        fn invalidate(self: *Client) void {
+        pub fn invalidate(self: *Client) void {
             self.damage = .whole;
             self.app.dirty = true;
         }
@@ -166,42 +247,43 @@ pub fn Host(comptime App: type) type {
 
         fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Client) void {
             switch (event) {
-                .global => |g| {
-                    const iface = std.mem.span(g.interface);
-                    self.cursor_shape.bind(registry, g.name, iface, g.version);
+                .global => |global| {
+                    const iface = std.mem.span(global.interface);
+                    self.cursor.bind(registry, global.name, iface, global.version);
+                    if (has_tabs) self.tabs.bind(registry, global.name, iface, global.version);
+                    if (has_bell and std.mem.eql(u8, iface, "xdg_system_bell_v1")) self.system_bell = registry.bind(global.name, xdg.SystemBellV1, 1) catch null;
                     if (std.mem.eql(u8, iface, "wl_compositor")) {
-                        self.compositor = registry.bind(g.name, wl.Compositor, @min(g.version, 5)) catch null;
+                        self.compositor = registry.bind(global.name, wl.Compositor, @min(global.version, 5)) catch null;
                     } else if (std.mem.eql(u8, iface, "wl_shm")) {
-                        self.shm = registry.bind(g.name, wl.Shm, 1) catch null;
+                        self.shm = registry.bind(global.name, wl.Shm, 1) catch null;
                     } else if (std.mem.eql(u8, iface, "wl_output")) {
-                        self.outputs.add(registry, g.name, g.version);
+                        self.outputs.add(registry, global.name, global.version);
                     } else if (std.mem.eql(u8, iface, "zxdg_output_manager_v1")) {
-                        self.outputs.setManager(registry, g.name, g.version);
+                        self.outputs.setManager(registry, global.name, global.version);
                     } else if (std.mem.eql(u8, iface, "wl_seat") and self.seat == null) {
-                        self.seat = registry.bind(g.name, wl.Seat, @min(g.version, 7)) catch null;
+                        self.seat = registry.bind(global.name, wl.Seat, @min(global.version, 7)) catch null;
                         if (self.seat) |seat| seat.setListener(*Client, seatEvent, self);
                     } else if (std.mem.eql(u8, iface, "wp_viewporter")) {
-                        self.viewporter = registry.bind(g.name, wp.Viewporter, 1) catch null;
+                        self.viewporter = registry.bind(global.name, wp.Viewporter, 1) catch null;
                     } else if (std.mem.eql(u8, iface, "wp_fractional_scale_manager_v1")) {
-                        self.fractional_manager = registry.bind(g.name, wp.FractionalScaleManagerV1, 1) catch null;
+                        self.fractional_manager = registry.bind(global.name, wp.FractionalScaleManagerV1, 1) catch null;
                     } else if (std.mem.eql(u8, iface, "xdg_activation_v1")) {
-                        self.activation = registry.bind(g.name, xdg.ActivationV1, 1) catch null;
+                        self.activation = registry.bind(global.name, xdg.ActivationV1, 1) catch null;
                     } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
-                        self.wm_base = registry.bind(g.name, xdg.WmBase, @min(g.version, 6)) catch null;
-                        if (self.wm_base) |wm| wm.setListener(*Client, wmBaseEvent, self);
+                        self.wm_base = registry.bind(global.name, xdg.WmBase, @min(global.version, 6)) catch null;
+                        if (self.wm_base) |wm_base| wm_base.setListener(*Client, wmBaseEvent, self);
                     } else if (std.mem.eql(u8, iface, "zxdg_decoration_manager_v1")) {
-                        self.decoration_manager = registry.bind(g.name, zxdg.DecorationManagerV1, 1) catch null;
+                        self.decoration_manager = registry.bind(global.name, zxdg.DecorationManagerV1, 1) catch null;
                     } else if (has_clipboard and std.mem.eql(u8, iface, "wl_data_device_manager")) {
-                        self.clipboard.bind(registry, g.name, g.version);
+                        if (!self.owned_app) self.selections.clipboard.bind(registry, global.name, global.version);
+                    } else if (has_primary and std.mem.eql(u8, iface, "zwp_primary_selection_device_manager_v1")) {
+                        if (!self.owned_app) self.selections.primary.bind(registry, global.name, global.version);
+                    } else if (has_text_input and std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) {
+                        self.text_input.bind(registry, global.name);
                     }
                 },
                 .global_remove => |ev| self.outputs.remove(ev.name),
             }
-        }
-
-        fn close(self: *Client) void {
-            self.app.requestClose();
-            self.running = false;
         }
 
         fn fractionalEvent(_: *wp.FractionalScaleV1, event: wp.FractionalScaleV1.Event, self: *Client) void {
@@ -214,14 +296,9 @@ pub fn Host(comptime App: type) type {
         fn wmBaseEvent(_: *xdg.WmBase, event: xdg.WmBase.Event, self: *Client) void {
             switch (event) {
                 .ping => |ev| {
-                    if (self.wm_base) |wm| wm.pong(ev.serial);
+                    if (self.wm_base) |wm_base| wm_base.pong(ev.serial);
                 },
             }
-        }
-
-        fn outputsChanged(owner: *anyopaque) void {
-            const self: *Client = @ptrCast(@alignCast(owner));
-            self.recomputeScale();
         }
 
         // The window may span outputs at different scales; draw at the
@@ -256,11 +333,11 @@ pub fn Host(comptime App: type) type {
                 .capabilities => |ev| {
                     if (ev.capabilities.pointer and self.pointer == null) {
                         self.pointer = seat.getPointer() catch null;
-                        if (self.pointer) |p| p.setListener(*Client, pointerEvent, self);
+                        if (self.pointer) |pointer| pointer.setListener(*Client, pointerEvent, self);
                     }
                     if (!ev.capabilities.pointer) {
-                        self.cursor_shape.clearPointer();
-                        if (self.pointer) |p| p.release();
+                        self.cursor.clearPointer();
+                        if (self.pointer) |pointer| pointer.release();
                         self.pointer = null;
                         self.app.cancelDrag();
                     }
@@ -300,6 +377,10 @@ pub fn Host(comptime App: type) type {
             return if (self.wantsCsd()) CSD_TITLEBAR_H else 0;
         }
 
+        fn updateTitlebarTabs(self: *Client) void {
+            if (has_tabs) self.app.setTitlebarTabs(self.tabs.strip != null and !self.wantsCsd() and !self.fullscreen);
+        }
+
         fn decorationEvent(_: *zxdg.ToplevelDecorationV1, event: zxdg.ToplevelDecorationV1.Event, self: *Client) void {
             switch (event) {
                 .configure => |ev| {
@@ -308,6 +389,7 @@ pub fn Host(comptime App: type) type {
                         .client_side => .client_side,
                         else => .client_side,
                     };
+                    self.updateTitlebarTabs();
                     self.invalidate();
                 },
             }
@@ -316,24 +398,27 @@ pub fn Host(comptime App: type) type {
         fn xdgToplevelEvent(_: *xdg.Toplevel, event: xdg.Toplevel.Event, self: *Client) void {
             switch (event) {
                 .configure => |ev| {
+                    var suspended = false;
+                    if (has_tabs) self.fullscreen = false;
+                    for (ev.states.slice(u32)) |state| {
+                        if (state == @backingInt(xdg.Toplevel.State.suspended)) suspended = true;
+                        if (has_tabs and state == @backingInt(xdg.Toplevel.State.fullscreen)) self.fullscreen = true;
+                    }
+                    self.updateTitlebarTabs();
                     const tbh = self.titlebarHeight();
-                    const o = self.options;
+                    const options = self.options;
                     if (ev.width > 0 and ev.height > 0) {
                         self.app.resize(ev.width, @max(1, ev.height - tbh));
                     } else if (!self.configured) {
-                        var width: i32 = o.default_width;
-                        var height: i32 = o.default_height;
+                        var width: i32 = options.default_width;
+                        var height: i32 = options.default_height;
                         const output = self.outputs.firstLogicalSize();
-                        if (output.w > 0) width = std.math.clamp(output.w - 160, o.min_width, @max(o.min_width, o.default_width));
-                        if (output.h > 0) height = std.math.clamp(output.h - 200, o.min_height, @max(o.min_height, o.default_height));
+                        if (output.w > 0) width = std.math.clamp(output.w - 160, options.min_width, @max(options.min_width, options.default_width));
+                        if (output.h > 0) height = std.math.clamp(output.h - 200, options.min_height, @max(options.min_height, options.default_height));
                         self.app.resize(width, height);
                     }
-                    var suspended = false;
-                    for (ev.states.slice(u32)) |state| if (state == @backingInt(xdg.Toplevel.State.suspended)) {
-                        suspended = true;
-                    };
                     self.app.setSuspended(suspended);
-                    self.xdg_toplevel.setMinSize(o.min_width, o.min_height + tbh);
+                    self.xdg_toplevel.setMinSize(options.min_width, options.min_height + tbh);
                     self.invalidate();
                 },
                 .close => {
@@ -346,63 +431,42 @@ pub fn Host(comptime App: type) type {
         fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void {
             switch (event) {
                 .enter => |ev| {
-                    self.cursor_serial = ev.serial;
+                    if (!self.configured or ev.surface != self.surface) return;
+                    self.cursor.entered(ev.serial);
                     self.input_serial = ev.serial;
                     self.inside = true;
-                    // Force the next setCursor to reassert the image: another
-                    // surface may have changed the shared per-seat pointer
-                    // cursor while we weren't hovered.
-                    self.cursor_name = "";
                     self.handlePointerMotion(ev.surface_x.toDouble(), ev.surface_y.toDouble());
                 },
-                .leave => {
+                .leave => |ev| {
+                    if (!self.configured or ev.surface != self.surface) return;
                     self.inside = false;
                     self.app.cancelDrag();
+                    if (@hasDecl(App, "pointerLeave")) self.app.pointerLeave();
                 },
                 .motion => |ev| {
+                    if (!self.inside) return;
                     self.handlePointerMotion(ev.surface_x.toDouble(), ev.surface_y.toDouble());
                 },
                 .button => |ev| {
+                    if (!self.inside) return;
                     self.input_serial = ev.serial;
                     self.handlePointerButton(ev.button, ev.state == .pressed);
+                    self.syncClipboard();
+                    if (has_primary) self.syncPrimary();
                 },
                 .axis => |ev| if (@hasDecl(App, "handleAxis")) {
+                    if (!self.inside) return;
                     const value = ev.value.toDouble();
                     if (ev.axis == .vertical_scroll) self.app.handleAxis(0, value) else self.app.handleAxis(value, 0);
                 },
+                .axis_source => |ev| if (@hasDecl(App, "handleAxisSource")) {
+                    if (self.inside) self.app.handleAxisSource(ev.axis_source);
+                },
+                .axis_stop => |ev| if (@hasDecl(App, "handleAxisStop")) {
+                    if (self.inside) self.app.handleAxisStop(ev.axis == .horizontal_scroll);
+                },
                 else => {},
             }
-        }
-
-        fn edgeAt(x: f64, y: f64, w: f64, h: f64) ?xdg.Toplevel.ResizeEdge {
-            const left = x <= RESIZE_MARGIN;
-            const right = x >= w - RESIZE_MARGIN;
-            const top = y <= RESIZE_MARGIN;
-            const bottom = y >= h - RESIZE_MARGIN;
-            if (top and left) return .top_left;
-            if (top and right) return .top_right;
-            if (bottom and left) return .bottom_left;
-            if (bottom and right) return .bottom_right;
-            if (top) return .top;
-            if (bottom) return .bottom;
-            if (left) return .left;
-            if (right) return .right;
-            return null;
-        }
-
-        fn cursorNameForEdge(edge: xdg.Toplevel.ResizeEdge) [*:0]const u8 {
-            return switch (edge) {
-                .top => "n-resize",
-                .bottom => "s-resize",
-                .left => "w-resize",
-                .right => "e-resize",
-                .top_left => "nw-resize",
-                .top_right => "ne-resize",
-                .bottom_left => "sw-resize",
-                .bottom_right => "se-resize",
-                .none => "default",
-                else => "default",
-            };
         }
 
         // Only the CSD titlebar and its resize border are handled here; anything
@@ -411,8 +475,8 @@ pub fn Host(comptime App: type) type {
         pub fn updateCursor(self: *Client) void {
             if (self.wantsCsd()) {
                 const tbh: f64 = @floatFromInt(self.titlebarHeight());
-                if (edgeAt(self.pointer_x, self.pointer_y, @floatFromInt(self.app.w), @as(f64, @floatFromInt(self.app.h)) + tbh)) |edge| {
-                    self.setCursor(cursorNameForEdge(edge));
+                if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, @floatFromInt(self.app.w), @as(f64, @floatFromInt(self.app.h)) + tbh)) |edge| {
+                    self.setCursor(ClientCursor.nameForEdge(edge));
                     return;
                 }
                 if (self.pointer_y < tbh) {
@@ -446,7 +510,7 @@ pub fn Host(comptime App: type) type {
                 const tbh_f: f64 = @floatFromInt(self.titlebarHeight());
                 const w_f: f64 = @floatFromInt(self.app.w);
                 const h_f: f64 = @as(f64, @floatFromInt(self.app.h)) + tbh_f;
-                if (edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
+                if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
                     if (self.seat) |seat| self.xdg_toplevel.resize(seat, self.input_serial, edge);
                     return;
                 }
@@ -481,27 +545,21 @@ pub fn Host(comptime App: type) type {
 
         fn setCursor(self: *Client, name: [*:0]const u8) void {
             if (!self.inside) return;
-            if (std.mem.eql(u8, std.mem.span(self.cursor_name), std.mem.span(name))) return;
-            const pointer = self.pointer orelse return;
-            if (self.cursor_shape.set(pointer, self.cursor_serial, std.mem.span(name))) {
-                self.cursor_name = name;
-                return;
-            }
-            const theme_ptr = self.cursor_theme orelse return;
-            const cursor = theme_ptr.getCursor(name) orelse theme_ptr.getCursor("default") orelse theme_ptr.getCursor("left_ptr") orelse return;
-            if (cursor.image_count == 0) return;
-            const img = cursor.images[0];
-            const buffer = img.getBuffer() catch return;
-
-            pointer.setCursor(self.cursor_serial, self.cursor_surface, @intCast(img.hotspot_x), @intCast(img.hotspot_y));
-            self.cursor_surface.attach(buffer, 0, 0);
-            self.cursor_surface.damage(0, 0, @intCast(img.width), @intCast(img.height));
-            self.cursor_surface.commit();
-            self.cursor_name = name;
+            if (self.pointer) |pointer| self.cursor.show(pointer, name);
         }
 
         /// Resends the App's title when it changed; a drawn titlebar repaints.
-        fn syncTitle(self: *Client) void {
+        fn fileDropTarget(owner: *anyopaque, x: f64, y: f64) ?u64 {
+            const self: *Client = @ptrCast(@alignCast(owner));
+            return self.app.fileDropTarget(x, y - @as(f64, @floatFromInt(self.titlebarHeight())));
+        }
+
+        fn receiveFileDrop(owner: *anyopaque, token: u64, bytes: []const u8) bool {
+            const self: *Client = @ptrCast(@alignCast(owner));
+            return self.app.receiveFileDrop(token, bytes);
+        }
+
+        pub fn syncTitle(self: *Client) void {
             const title = std.mem.span(self.app.getTitle());
             if (self.title) |old| if (std.mem.eql(u8, old, title)) return;
             const copy = a.dupeSentinel(u8, title, 0) catch return;
@@ -512,57 +570,108 @@ pub fn Host(comptime App: type) type {
         }
 
         /// Publishes a bumped clipboard revision and starts a requested paste.
-        fn syncClipboard(self: *Client) void {
+        pub fn syncClipboard(self: *Client) void {
             if (!has_clipboard) return;
             if (self.app.clipboard_revision != self.clipboard_revision) {
                 self.clipboard_revision = self.app.clipboard_revision;
-                self.clipboard.publish(self.app.clipboardText(), self.input_serial) catch {};
+                self.selections.clipboard.publish(self.app.clipboardText(), self.input_serial) catch {};
             }
             if (self.app.paste_requested) {
                 self.app.paste_requested = false;
-                if (self.clipboard.paste() catch null) |own| self.app.pasteText(own);
+                self.selections.paste_target = self;
+                if (self.selections.clipboard.paste() catch null) |own| self.app.pasteText(own);
             }
         }
 
+        fn syncPrimary(self: *Client) void {
+            if (self.app.primary_copy_requested) {
+                self.app.primary_copy_requested = false;
+                if (self.app.primarySelectionText(a)) |bytes| {
+                    defer a.free(bytes);
+                    if (bytes.len != 0) {
+                        self.selections.primary.publish(bytes, self.input_serial) catch {};
+                    } else self.selections.primary.clear(self.input_serial);
+                } else |_| {}
+            }
+            if (self.app.primary_paste_requested) {
+                self.app.primary_paste_requested = false;
+                self.selections.primary_target = self;
+                if (self.selections.primary.paste() catch null) |own| self.app.pastePrimary(own);
+            }
+        }
+
+        pub fn cancelPrimaryPaste(self: *Client) void {
+            if (has_primary and self.selections.primary_target == self) {
+                self.selections.primary.cancelPaste();
+                self.selections.primary_target = null;
+            }
+        }
+
+        /// Whether a closing window may be destroyed now. An App that hands focus
+        /// back (`returnFocusAppId`) stays up until the compositor answers.
+        pub fn readyToClose(self: *Client) bool {
+            if (!has_return_focus) return true;
+            if (self.return_done) return true;
+            if (self.return_token != null) return false;
+            const app_id = self.app.returnFocusAppId() orelse return true;
+            const activation = self.activation orelse return true;
+            const token = activation.getActivationToken() catch return true;
+            token.setListener(*Client, returnTokenEvent, self);
+            token.setSurface(self.surface);
+            if (self.seat) |seat| token.setSerial(self.input_serial, seat);
+            token.setAppId(app_id);
+            token.commit();
+            self.return_token = token;
+            return false;
+        }
+
+        fn returnTokenEvent(_: *xdg.ActivationTokenV1, event: xdg.ActivationTokenV1.Event, self: *Client) void {
+            if (!has_return_focus) return;
+            if (event != .done) return;
+            self.app.returnFocusToken(std.mem.span(event.done.token));
+            self.return_done = true;
+        }
+
         fn deinit(self: *Client) void {
+            if (self.registry) |registry| registry.destroy();
+            self.buffers.deinit();
+            self.compose.deinit();
             if (self.frame_callback) |callback| callback.destroy();
             if (self.title) |title| a.free(title);
-            self.clipboard.deinit();
+            if (self.system_bell) |bell| bell.destroy();
+            if (has_text_input) self.text_input.deinit();
+            if (has_tabs) self.tabs.deinit();
             self.outputs.deinit();
             if (self.xkb_state) |state| c.xkb_state_unref(state);
             if (self.xkb_context) |context| c.xkb_context_unref(context);
+            self.cursor.deinit();
             if (self.pointer) |pointer| pointer.release();
             if (self.keyboard) |keyboard| keyboard.release();
             if (self.seat) |seat| seat.release();
             if (self.fractional_manager) |manager| manager.destroy();
             if (self.viewporter) |manager| manager.destroy();
             if (self.decoration_manager) |manager| manager.destroy();
-            if (self.wm_base) |wm| wm.destroy();
+            if (self.wm_base) |wm_base| wm_base.destroy();
             if (self.activation) |activation| activation.destroy();
             if (self.shm) |shm| shm.destroy();
             if (self.compositor) |compositor| compositor.destroy();
-            self.cursor_shape.deinit();
         }
 
         pub fn run(app: *App, init: std.process.Init, options: Options) !void {
-            platform.process.ignoreBrokenPipes();
-            defer @import("settings.zig").deinitTheme();
-            var watch = try @import("settings_watch.zig").Watch.init(init.io, init.minimal.environ);
-            defer watch.deinit();
-            defer ui.compose.flushTable();
-            const display = try wl.Display.connect(null);
-            defer display.disconnect();
-            var self = Client{ .display = display, .options = options, .app = app, .locale = ui.compose.localeFromEnviron(init.minimal.environ) };
-            self.outputs.owner = &self;
-            self.outputs.on_change = outputsChanged;
+            return @import("window_loop.zig").run(App, Client, app, init, options);
+        }
+
+        pub fn create(display: *wl.Display, app: *App, options: Options, locale: []const u8, selections: *Selections, owned_app: bool) !*Client {
+            const self = try a.create(Client);
+            errdefer a.destroy(self);
+            self.* = .{ .options = options, .app = app, .locale = locale, .selections = selections, .owned_app = owned_app };
+            self.outputs.onChange(*Client, self, recomputeScale);
             self.buffers.name = options.app_id;
-            defer self.deinit();
-            defer self.compose.deinit();
-            defer self.buffers.deinit();
+            errdefer self.deinit();
 
             const registry = try display.getRegistry();
-            defer registry.destroy();
-            registry.setListener(*Client, registryEvent, &self);
+            self.registry = registry;
+            registry.setListener(*Client, registryEvent, self);
 
             if (display.roundtrip() != .SUCCESS) return error.DisplayFailed;
             if (self.compositor == null or self.shm == null or self.wm_base == null) {
@@ -573,33 +682,41 @@ pub fn Host(comptime App: type) type {
             if (self.outputs.manager != null and display.roundtrip() != .SUCCESS) return error.DisplayFailed;
 
             self.surface = try self.compositor.?.createSurface();
-            defer self.surface.destroy();
-            self.surface.setListener(*Client, surfaceEvent, &self);
+            errdefer self.surface.destroy();
+            self.surface.setListener(*Client, surfaceEvent, self);
 
-            self.cursor_surface = try self.compositor.?.createSurface();
-            defer self.cursor_surface.destroy();
-            if (self.cursor_shape.manager == null) self.cursor_theme = ClientCursor.loadFallback(self.shm.?);
-            defer if (self.cursor_theme) |theme_ptr| theme_ptr.destroy();
+            try self.cursor.createFallback(self.compositor.?, self.shm.?);
 
             if (self.viewporter) |manager| self.viewport = try manager.getViewport(self.surface);
-            defer if (self.viewport) |viewport| viewport.destroy();
+            errdefer if (self.viewport) |viewport| viewport.destroy();
             if (self.fractional_manager) |manager| {
                 self.fractional = try manager.getFractionalScale(self.surface);
-                self.fractional.?.setListener(*Client, fractionalEvent, &self);
+                self.fractional.?.setListener(*Client, fractionalEvent, self);
             }
-            defer if (self.fractional) |fractional| fractional.destroy();
+            errdefer if (self.fractional) |fractional| fractional.destroy();
 
             self.xdg_surface = try self.wm_base.?.getXdgSurface(self.surface);
-            defer self.xdg_surface.destroy();
-            self.xdg_surface.setListener(*Client, xdgSurfaceEvent, &self);
+            errdefer self.xdg_surface.destroy();
+            self.xdg_surface.setListener(*Client, xdgSurfaceEvent, self);
 
             self.xdg_toplevel = try self.xdg_surface.getToplevel();
-            defer self.xdg_toplevel.destroy();
-            self.xdg_toplevel.setListener(*Client, xdgToplevelEvent, &self);
+            errdefer self.xdg_toplevel.destroy();
+            self.xdg_toplevel.setListener(*Client, xdgToplevelEvent, self);
+            if (has_tabs) self.tabs.attach(self.surface, self.app.titlebarTabHandler());
 
             self.xdg_toplevel.setAppId(options.app_id);
             self.syncTitle();
-            if (self.seat) |seat| self.clipboard.setup(seat);
+            if (self.seat) |seat| {
+                if (!owned_app) {
+                    if (has_file_drop) selections.clipboard.drop_router = .{
+                        .owner = selections,
+                        .handlerFor = Selections.dropHandlerFor,
+                    };
+                    selections.clipboard.setup(seat);
+                    if (has_primary) selections.primary.setup(seat);
+                }
+                if (has_text_input) self.text_input.setup(app, seat, self.surface);
+            }
             // Real min size is set from xdgToplevelEvent once the decoration mode
             // (and thus titlebar height) is known; this is just a safe pre-configure
             // default sized for the worst case (self-decorated).
@@ -609,89 +726,38 @@ pub fn Host(comptime App: type) type {
             // decorationEvent to self-decorate (e.g. it has no SSD implementation),
             // and if zxdg_decoration_manager_v1 isn't advertised at all we already
             // default to self-decorating (see wantsCsd).
-            if (self.decoration_manager) |mgr| {
+            if (options.server_decorations) if (self.decoration_manager) |mgr| {
                 self.decoration = mgr.getToplevelDecoration(self.xdg_toplevel) catch null;
                 if (self.decoration) |dec| {
-                    dec.setListener(*Client, decorationEvent, &self);
+                    dec.setListener(*Client, decorationEvent, self);
                     dec.setMode(.server_side);
                 }
-            }
-            defer if (self.decoration) |dec| dec.destroy();
+            };
 
-            // Initial commit to start xdg configuration sequence
             self.surface.commit();
-            if (self.activation) |activation| {
-                if (init.minimal.environ.getPosix("XDG_ACTIVATION_TOKEN")) |token| {
-                    const terminated = try a.dupeSentinel(u8, token, 0);
-                    defer a.free(terminated);
-                    activation.activate(terminated, self.surface);
-                }
+            return self;
+        }
+
+        pub fn destroy(self: *Client) void {
+            if (self.selections.paste_target == self) {
+                self.selections.clipboard.cancelPaste();
+                self.selections.paste_target = null;
             }
-
-            while (self.running) {
-                if (watch.poll()) {
-                    self.invalidate();
-                    if (@hasDecl(App, "themeChanged")) self.app.themeChanged();
-                }
-                if (self.app.closed) self.close();
-                if (!self.running) break;
-
-                self.syncTitle();
-                self.syncClipboard();
-                try self.render();
-
-                while (!display.prepareRead()) {
-                    if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
-                }
-                if (!self.running or self.app.closed) {
-                    display.cancelRead();
-                    self.close();
-                    break;
-                }
-
-                if (self.wantsFrame()) {
-                    display.cancelRead();
-                    continue;
-                }
-                const flushed = display.flush();
-                if (flushed != .SUCCESS and flushed != .AGAIN) {
-                    display.cancelRead();
-                    return error.DisplayFailed;
-                }
-
-                // Display, theme watch, clipboard transfers, then the App's own.
-                var fds: [2 + clipboard_slots + app_poll_slots]c.struct_pollfd = undefined;
-                fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
-                fds[1] = .{ .fd = watch.fd(), .events = c.POLLIN, .revents = 0 };
-                self.clipboard.pollFds(fds[2..][0..clipboard_slots]);
-                const app_fds = fds[2 + clipboard_slots ..];
-                const app_count: usize = if (@hasDecl(App, "pollFds")) @min(self.app.pollFds(app_fds), app_fds.len) else 0;
-                for (app_fds[0..app_count]) |*fd| fd.revents = 0;
-                const now = key_repeat.nowMs();
-                var wait: ?i64 = if (self.app.suspended) null else self.key_repeat.timeoutMs(now);
-                if (self.app.suspended) self.key_repeat.stop();
-                if (self.clipboard.timeoutMs(now)) |ms| wait = if (wait) |w| @min(w, ms) else ms;
-                if (@hasDecl(App, "timeoutMs")) if (self.app.timeoutMs(now)) |ms| {
-                    wait = if (wait) |w| @min(w, ms) else ms;
-                };
-                const timeout: c_int = if (wait) |ms| @intCast(std.math.clamp(ms, 0, 60_000)) else -1;
-                const result = c.poll(&fds, @intCast(2 + clipboard_slots + app_count), timeout);
-                if (result > 0 and (fds[0].revents & c.POLLIN != 0)) {
-                    if (display.readEvents() != .SUCCESS) return error.DisplayFailed;
-                } else {
-                    display.cancelRead();
-                }
-                if ((fds[0].revents & (c.POLLERR | c.POLLHUP)) != 0) return error.DisplayFailed;
-                // A finished paste lands before input that arrived with it.
-                if (self.clipboard.dispatch()) |value| {
-                    var received = value;
-                    defer received.deinit();
-                    if (has_clipboard) self.app.pasteText(received.bytes.items);
-                }
-                if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
-                if (@hasDecl(App, "pollReady")) self.app.pollReady(app_fds[0..app_count]);
-                self.repeatDue();
+            self.cancelPrimaryPaste();
+            if (self.return_token) |token| token.destroy();
+            if (has_file_drop) self.selections.clipboard.cancelDropFor(self);
+            if (self.decoration) |decoration| decoration.destroy();
+            self.xdg_toplevel.destroy();
+            self.xdg_surface.destroy();
+            if (self.fractional) |fractional| fractional.destroy();
+            if (self.viewport) |viewport| viewport.destroy();
+            self.surface.destroy();
+            self.deinit();
+            if ((@hasDecl(App, "initDetached") or @hasDecl(App, "takeNewWindow")) and self.owned_app) {
+                self.app.deinit();
+                a.destroy(self.app);
             }
+            a.destroy(self);
         }
     };
 }

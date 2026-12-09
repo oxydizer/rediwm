@@ -116,6 +116,8 @@ pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void 
     const target = findInteractive(result.widget);
     if (target) |w| {
         if (std.meta.activeTag(w.kind) == .slider) {
+            if (w.kind.slider.disabled) return;
+            self.setFocused(w);
             self.slider_drag = w;
             slider_widget.beginDrag(w, x);
             return;
@@ -134,7 +136,10 @@ pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void 
         return;
     };
     switch (widget.kind) {
-        .button, .row => setButtonOrRowState(widget, .press),
+        .button, .row => {
+            setButtonOrRowState(widget, .press);
+            if (widget.kind == .row and widget.kind.row.radio and widget.kind.row.state != .disabled) self.setFocused(widget);
+        },
         .checkbox => if (!widget.kind.checkbox.disabled) {
             self.setFocused(widget);
         },
@@ -150,8 +155,8 @@ pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void 
             widget.kind.secret_input.input.cursor = widget.kind.secret_input.input.len;
             widget.markDirty();
         },
-        else => if (self.focused) |f| {
-            if (f != widget) self.setFocused(null);
+        else => if (self.focused) |focused| {
+            if (focused != widget) self.setFocused(null);
         },
     }
 }
@@ -267,8 +272,29 @@ pub fn overText(self: *const Dispatcher) bool {
     return w.kind == .text_input;
 }
 
+fn containsDescendant(ancestor: *Widget, target: ?*Widget) bool {
+    var current = if (target) |w| w.parent else null;
+    while (current) |w| : (current = w.parent) {
+        if (w == ancestor) return true;
+    }
+    return false;
+}
+
+fn syncAncestorHover(target: ?*Widget, other: ?*Widget, hovered: bool) void {
+    var current = if (target) |w| w.parent else null;
+    while (current) |w| : (current = w.parent) {
+        if (w.kind != .row or !w.kind.row.hover_with_children) continue;
+        if (containsDescendant(w, other)) continue;
+        if (w.kind.row.child_hovered == hovered) continue;
+        w.kind.row.child_hovered = hovered;
+        w.markPaintDirty();
+    }
+}
+
 pub fn setHovered(self: *Dispatcher, next: ?*Widget) void {
     if (self.hovered == next) return;
+    syncAncestorHover(self.hovered, next, false);
+    syncAncestorHover(next, self.hovered, true);
     if (self.hovered) |prev| {
         if (prev.kind == .select) prev.markPaintDirty();
         if (prev.kind == .slider) slider_widget.setHovered(prev, false);
@@ -277,7 +303,7 @@ pub fn setHovered(self: *Dispatcher, next: ?*Widget) void {
     self.hovered = next;
     if (next) |w| {
         if (w.kind == .select) w.markPaintDirty();
-        if (w.kind == .slider) slider_widget.setHovered(w, true);
+        if (w.kind == .slider and !w.kind.slider.disabled) slider_widget.setHovered(w, true);
         if (isInteractiveButtonOrRow(w) and w != self.pressed) setButtonOrRowState(w, .hover);
     }
 }

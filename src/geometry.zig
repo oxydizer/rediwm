@@ -24,6 +24,13 @@ pub fn toLocal(lx: f64, ly: f64, origin_x: i32, origin_y: i32) Vec2 {
 
 /// Logical pixels to device pixels, never rounding down to nothing.
 pub fn devicePixels(logical: i32, scale: f32) i32 {
-    const pixels: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(logical)) * scale));
-    return @max(pixels, 1);
+    return deviceSpan(0, logical, scale);
+}
+
+/// Match device_box in scene_output_internal.h: snap both output-local edges
+/// before taking their difference. At fractional scale the origin matters.
+pub fn deviceSpan(origin: i32, length: i32, scale: f32) i32 {
+    const first: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(origin)) * scale));
+    const last: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(origin + length)) * scale));
+    return @max(last - first, 1);
 }

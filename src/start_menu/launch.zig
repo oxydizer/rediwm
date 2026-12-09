@@ -2,7 +2,7 @@
 //
 // Complies with the Freedesktop.org Desktop Entry Specification for Exec keys:
 // handles quoting, escaping, field code expansions (%f, %u, %c, %i, %k, %%),
-// terminal wrapping ($TERMINAL -e / foot -e), working directory, and environment setup.
+// terminal wrapping, working directory, and environment setup.
 const i18n = @import("i18n");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -56,19 +56,19 @@ pub fn parseExecUris(allocator: Allocator, exec: []const u8, entry: ?*const AppE
         var icon_expansion = false;
 
         while (i < exec.len) {
-            const ch = exec[i];
+            const char = exec[i];
 
-            if (!in_double_quotes and (ch == ' ' or ch == '\t')) {
+            if (!in_double_quotes and (char == ' ' or char == '\t')) {
                 break;
             }
 
-            if (ch == '"') {
+            if (char == '"') {
                 in_double_quotes = !in_double_quotes;
                 i += 1;
                 continue;
             }
 
-            if (ch == '\\' and i + 1 < exec.len) {
+            if (char == '\\' and i + 1 < exec.len) {
                 const next = exec[i + 1];
                 if (in_double_quotes) {
                     if (next == '"' or next == '`' or next == '$' or next == '\\') {
@@ -83,25 +83,25 @@ pub fn parseExecUris(allocator: Allocator, exec: []const u8, entry: ?*const AppE
                 }
             }
 
-            if (ch == '%') {
+            if (char == '%') {
                 if (i + 1 < exec.len) {
                     const code = exec[i + 1];
                     i += 2;
                     switch (code) {
                         '%' => try arg_buf.append(allocator, '%'),
                         'c' => {
-                            if (entry) |e| try arg_buf.appendSlice(allocator, e.name);
+                            if (entry) |app| try arg_buf.appendSlice(allocator, app.name);
                         },
                         'k' => {
-                            if (entry) |e| try arg_buf.appendSlice(allocator, e.desktop_file_path);
+                            if (entry) |app| try arg_buf.appendSlice(allocator, app.desktop_file_path);
                         },
                         'i' => {
                             if (arg_buf.items.len == 0) {
                                 icon_expansion = true;
-                            } else if (entry) |e| {
-                                if (e.icon) |ic| {
+                            } else if (entry) |app| {
+                                if (app.icon) |icon| {
                                     try arg_buf.appendSlice(allocator, "--icon ");
-                                    try arg_buf.appendSlice(allocator, ic);
+                                    try arg_buf.appendSlice(allocator, icon);
                                 }
                             }
                         },
@@ -127,15 +127,15 @@ pub fn parseExecUris(allocator: Allocator, exec: []const u8, entry: ?*const AppE
                 }
             }
 
-            try arg_buf.append(allocator, ch);
+            try arg_buf.append(allocator, char);
             i += 1;
         }
 
         if (icon_expansion) {
-            if (entry) |e| {
-                if (e.icon) |ic| {
+            if (entry) |app| {
+                if (app.icon) |icon| {
                     try argv.append(allocator, try allocator.dupe(u8, "--icon"));
-                    try argv.append(allocator, try allocator.dupe(u8, ic));
+                    try argv.append(allocator, try allocator.dupe(u8, icon));
                 }
             }
             continue;
@@ -311,7 +311,7 @@ fn launchExec(allocator: Allocator, server: *Server, entry: *const AppEntry, uri
     const themed_argv = try @import("config").terminal_theme.wrap(palette_arena.allocator(), server.io, argv, server.config.theme, server.config.compositor.terminal_opacity);
 
     const token = server.activation.createToken();
-    const token_name = if (token) |t| std.mem.span(t.name()) else null;
+    const token_name = if (token) |activation| std.mem.span(activation.name()) else null;
 
     var placeholder: ?*Toplevel = null;
     if (server.config.compositor.placeholder_delay_ms > 0) {
@@ -319,9 +319,9 @@ fn launchExec(allocator: Allocator, server: *Server, entry: *const AppEntry, uri
             log.warn("launchReady: could not create placeholder: {}", .{err});
             break :blk null;
         };
-        if (token) |t| {
-            if (placeholder) |ph| {
-                t.data = @as(*anyopaque, @ptrCast(ph));
+        if (token) |activation| {
+            if (placeholder) |window| {
+                activation.data = @as(*anyopaque, @ptrCast(window));
             }
         }
     }
@@ -331,33 +331,33 @@ fn launchExec(allocator: Allocator, server: *Server, entry: *const AppEntry, uri
     try server.applyChildEnvWithToken(&env_map, token_name);
 
     // Set working directory if specified
-    const cwd: std.process.Child.Cwd = if (entry.path) |p| (if (p.len > 0) .{ .path = p } else .inherit) else .inherit;
+    const cwd: std.process.Child.Cwd = if (entry.path) |path| (if (path.len > 0) .{ .path = path } else .inherit) else .inherit;
 
     const child = std.process.spawn(server.io, .{
         .argv = themed_argv,
         .environ_map = &env_map,
         .cwd = cwd,
     }) catch |err| {
-        if (placeholder) |ph| {
-            ph.destroyNow();
+        if (placeholder) |window| {
+            window.destroyNow();
         }
         return err;
     };
 
     const child_pid: ?i32 = child.id;
     server.launch_feedback.begin(.{ .pid = child_pid orelse 0, .token = token_name, .desktop_id = entry.id, .startup_wm_class = entry.startup_wm_class });
-    if (placeholder) |ph| {
-        if (child_pid) |p| {
-            ph.backend.placeholder.setPid(ph, p);
+    if (placeholder) |window| {
+        if (child_pid) |pid| {
+            window.backend.placeholder.setPid(window, pid);
         }
     }
-    if (child_pid) |p| {
-        app_scope.place(server, p, trimDesktopSuffix(entry.id));
-        if (server.services) |s| s.trackChild(p) catch {};
+    if (child_pid) |pid| {
+        app_scope.place(server, pid, trimDesktopSuffix(entry.id));
+        if (server.services) |services| services.trackChild(pid) catch {};
     }
 
     if (server.ipc) |ipc| {
-        events.onLaunchStarted(ipc, entry.id, child_pid, if (placeholder) |ph| ph.id else null);
+        events.onLaunchStarted(ipc, entry.id, child_pid, if (placeholder) |window| window.id else null);
     }
 }
 
@@ -460,7 +460,7 @@ fn launchDbusActivatable(server: *Server, entry: *const AppEntry, uris: []const 
     const conn = try dbus.Connection.openSession(allocator, server.wl_server.getEventLoop(), server.environ);
     errdefer conn.destroy();
     const token = server.activation.createToken();
-    const token_name = if (token) |t| try a.dupe(u8, std.mem.span(t.name())) else null;
+    const token_name = if (token) |activation| try a.dupe(u8, std.mem.span(activation.name())) else null;
     self.* = .{ .server = server, .arena = arena, .entry = owned, .uris = owned_uris, .conn = conn, .token = token_name };
     self.timer = try server.wl_server.getEventLoop().addTimer(*Pending, Pending.complete, self);
     errdefer self.timer.?.remove();
@@ -499,11 +499,11 @@ fn trimDesktopSuffix(id: []const u8) []const u8 {
 fn makeObjectPath(allocator: Allocator, service_name: []const u8) ![]const u8 {
     const out = try allocator.alloc(u8, service_name.len + 1);
     out[0] = '/';
-    for (service_name, 0..) |ch, i| {
-        out[i + 1] = switch (ch) {
+    for (service_name, 0..) |char, i| {
+        out[i + 1] = switch (char) {
             '.' => '/',
             '-' => '_',
-            else => ch,
+            else => char,
         };
     }
     return out;
@@ -584,7 +584,7 @@ test "buildLaunchArgv wraps terminal application" {
         std.testing.allocator.free(argv);
     }
     try std.testing.expectEqual(@as(usize, 3), argv.len);
-    try std.testing.expectEqualStrings("foot", argv[0]);
+    try std.testing.expectEqualStrings("rediwm-terminal", std.fs.path.basename(argv[0]));
     try std.testing.expectEqualStrings("-e", argv[1]);
     try std.testing.expectEqualStrings("htop", argv[2]);
 }
@@ -639,50 +639,18 @@ test "application Activate and Open bodies carry activation platform data" {
     }
 }
 
-/// Explicit + launch: no splash and no generic D-Bus Activate (which may
-/// simply focus an existing window). Prefer the desktop file's new-window
-/// action, otherwise execute its regular command and verify a new map.
-pub fn launchNewWindow(allocator: Allocator, server: *Server, entry: *const AppEntry, token: []const u8) !i32 {
-    const bytes = try Io.Dir.cwd().readFileAlloc(server.io, entry.desktop_file_path, allocator, .limited(512 * 1024));
-    defer allocator.free(bytes);
-    return launchNewWindowBytes(allocator, server, entry, token, bytes);
-}
-
-fn launchNewWindowBytes(allocator: Allocator, server: *Server, entry: *const AppEntry, token: []const u8, bytes: []const u8) !i32 {
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const parsed = applications.parseDesktopFile(a, bytes, applications.Locale.forLanguage(i18n.resolve(server.config.region.language, server.environ))) orelse return error.EntryNoLongerAvailable;
-    if (!applications.checkDesktopVisibility(parsed, server.environ.getPosix("XDG_CURRENT_DESKTOP"))) return error.EntryNoLongerAvailable;
-    var live = entry.*;
-    live.exec = parsed.exec orelse "";
-    live.path = parsed.path;
-    live.terminal = parsed.terminal;
-    var in_action = false;
-    var lines = std.mem.splitScalar(u8, bytes, '\n');
-    while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t\r");
-        if (std.mem.startsWith(u8, line, "[")) in_action = std.mem.eql(u8, line, "[Desktop Action new-window]") or std.mem.eql(u8, line, "[Desktop Action NewWindow]");
-        if (in_action and std.mem.startsWith(u8, line, "Exec=")) {
-            live.exec = line[5..];
-            break;
-        }
+test "Files desktop %F preserves two Unicode and escaped filename arguments" {
+    const allocator = std.testing.allocator;
+    const argv = try parseExecUris(allocator, "rediwm-files %F", null, &.{
+        "file:///tmp/na%C3%AFve%25%20demo.txt",
+        "file:///tmp/second%20file.txt",
+    });
+    defer {
+        for (argv) |arg| allocator.free(arg);
+        allocator.free(argv);
     }
-    if (live.exec.len == 0) return error.EmptyCommand;
-    const snapshot = server.start_menu_catalog.retainSnapshot();
-    defer snapshot.release();
-    const terminal = @import("../config_runtime/default_apps.zig").find(snapshot.entries, server.config.compositor.default_terminal);
-    const argv = try buildLaunchArgvUris(a, &live, server.environ, &.{}, terminal);
-    const themed_argv = try @import("config").terminal_theme.wrap(a, server.io, argv, server.config.theme, server.config.compositor.terminal_opacity);
-    var env_map = try server.environ.createMap(a);
-    defer env_map.deinit();
-    try server.applyChildEnvWithToken(&env_map, token);
-    const cwd: std.process.Child.Cwd = if (live.path) |p| (if (p.len > 0) .{ .path = p } else .inherit) else .inherit;
-    const child = try std.process.spawn(server.io, .{ .argv = themed_argv, .environ_map = &env_map, .cwd = cwd });
-    const pid = child.id orelse return error.SpawnFailed;
-    server.launch_feedback.begin(.{ .pid = pid, .token = token, .desktop_id = entry.id, .startup_wm_class = entry.startup_wm_class });
-    app_scope.place(server, pid, trimDesktopSuffix(entry.id));
-    if (server.services) |services| services.trackChild(pid) catch {};
-    if (server.ipc) |ipc| events.onLaunchStarted(ipc, entry.id, pid, null);
-    return pid;
+    try std.testing.expectEqual(@as(usize, 3), argv.len);
+    try std.testing.expectEqualStrings("rediwm-files", argv[0]);
+    try std.testing.expectEqualStrings("/tmp/naïve% demo.txt", argv[1]);
+    try std.testing.expectEqualStrings("/tmp/second file.txt", argv[2]);
 }

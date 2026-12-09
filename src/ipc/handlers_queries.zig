@@ -11,8 +11,8 @@ const findToplevelById = @import("handlers_data.zig").findToplevelById;
 
 pub fn getNightLight(server: *Server, allocator: std.mem.Allocator) !protocol.Response {
     var outs = std.ArrayList(protocol.NightLightOutputData).empty;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         const name = std.mem.span(output.wlr_output.name);
         var nl_enabled = true;
         var gamma: f32 = 1.0;
@@ -56,7 +56,7 @@ pub fn getNightLight(server: *Server, allocator: std.mem.Allocator) !protocol.Re
 }
 
 pub fn getIdleState(server: *Server, allocator: std.mem.Allocator) !protocol.Response {
-    const im = server.idle orelse {
+    const idle = server.idle orelse {
         return .{ .ok = .{ .idle_state = .{
             .enabled = false,
             .state = "active",
@@ -70,23 +70,23 @@ pub fn getIdleState(server: *Server, allocator: std.mem.Allocator) !protocol.Res
         } } };
     };
 
-    im.recheckInhibitors();
+    idle.recheckInhibitors();
 
     var list = std.ArrayList(protocol.InhibitorData).empty;
-    var it = im.inhibitors.iterator(.forward);
-    while (it.next()) |tracked| {
+    var iterator = idle.inhibitors.iterator(.forward);
+    while (iterator.next()) |tracked| {
         const surf = tracked.inhibitor.surface;
-        const vis = im.checkSurfaceVisibility(surf);
+        const vis = idle.checkSurfaceVisibility(surf);
         try list.append(allocator, .{
             .surface_ptr = @intFromPtr(surf),
             .window_id = vis.window_id,
-            .app_id = if (vis.app_id) |a| try allocator.dupe(u8, a) else null,
-            .title = if (vis.title) |t| try allocator.dupe(u8, t) else null,
+            .app_id = if (vis.app_id) |app_id| try allocator.dupe(u8, app_id) else null,
+            .title = if (vis.title) |title| try allocator.dupe(u8, title) else null,
             .is_active = tracked.is_effective,
             .reason = if (tracked.reason.len > 0) try allocator.dupe(u8, tracked.reason) else null,
         });
     }
-    for (im.bus_inhibitors.items) |inhibitor| {
+    for (idle.bus_inhibitors.items) |inhibitor| {
         try list.append(allocator, .{
             .surface_ptr = 0,
             .app_id = try allocator.dupe(u8, inhibitor.app),
@@ -96,24 +96,24 @@ pub fn getIdleState(server: *Server, allocator: std.mem.Allocator) !protocol.Res
         });
     }
 
-    const now = im.clock.nowMs();
-    const elapsed = now - im.last_activity_ms;
+    const now = idle.clock.nowMs();
+    const elapsed = now - idle.last_activity_ms;
 
     return .{ .ok = .{ .idle_state = .{
-        .enabled = im.isPolicyEnabled(),
-        .state = @tagName(im.state),
-        .blank_after_seconds = im.config.blank_after_seconds,
-        .suspend_after_seconds = im.config.suspend_after_seconds,
+        .enabled = idle.isPolicyEnabled(),
+        .state = @tagName(idle.state),
+        .blank_after_seconds = idle.config.blank_after_seconds,
+        .suspend_after_seconds = idle.config.suspend_after_seconds,
         .idle_ms = elapsed,
-        .is_inhibited = im.is_inhibited,
-        .inhibitor_count = im.inhibitorCount(),
+        .is_inhibited = idle.is_inhibited,
+        .inhibitor_count = idle.inhibitorCount(),
         .inhibitors = try list.toOwnedSlice(allocator),
-        .suspend_request_count = @intCast(im.suspend_request_count),
+        .suspend_request_count = @intCast(idle.suspend_request_count),
     } } };
 }
 
 pub fn getCaptureState(server: *Server, allocator: std.mem.Allocator) !protocol.Response {
-    const cm = server.capture_mgr orelse {
+    const capture_mgr = server.capture_mgr orelse {
         return .{ .ok = .{ .capture_state = .{
             .supported = false,
             .active_sessions = 0,
@@ -121,13 +121,13 @@ pub fn getCaptureState(server: *Server, allocator: std.mem.Allocator) !protocol.
         } } };
     };
 
-    const sessions = try cm.listSessions(allocator);
+    const sessions = try capture_mgr.listSessions(allocator);
     var indicator: ?protocol.CaptureIndicatorData = null;
     if (sessions.len > 0) {
-        var it = server.outputs.iterator(.forward);
-        while (it.next()) |out| {
-            if (out.taskbar) |tb| {
-                if (tb.captureIndicatorBox()) |box| {
+        var iterator = server.outputs.iterator(.forward);
+        while (iterator.next()) |out| {
+            if (out.taskbar) |taskbar| {
+                if (taskbar.captureIndicatorBox()) |box| {
                     indicator = .{
                         .output = std.mem.span(out.wlr_output.name),
                         .box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
@@ -141,7 +141,7 @@ pub fn getCaptureState(server: *Server, allocator: std.mem.Allocator) !protocol.
         .supported = true,
         .active_sessions = sessions.len,
         .sessions = sessions,
-        .last_failure = cm.last_failure,
+        .last_failure = capture_mgr.last_failure,
         .indicator = indicator,
     } } };
 }
@@ -187,8 +187,8 @@ pub fn getWindowRules(server: *Server, id: u64, allocator: std.mem.Allocator) !p
 }
 
 pub fn matchWindowRules(server: *Server, params: protocol.MatchWindowRulesParams, allocator: std.mem.Allocator) !protocol.Response {
-    const backend: window_rules.Backend = if (params.backend) |b|
-        window_rules.Backend.parse(b) catch return .{ .err = "InvalidBackend" }
+    const backend: window_rules.Backend = if (params.backend) |backend_value|
+        window_rules.Backend.parse(backend_value) catch return .{ .err = "InvalidBackend" }
     else
         .xdg;
 
@@ -249,8 +249,8 @@ pub fn walkSceneTree(
     var children_count: usize = 0;
     if (node.type == .tree) {
         const tree = sn.Tree.fromNode(node);
-        var it = tree.children.iterator(.forward);
-        while (it.next()) |_| {
+        var iterator = tree.children.iterator(.forward);
+        while (iterator.next()) |_| {
             children_count += 1;
         }
     }
@@ -262,14 +262,14 @@ pub fn walkSceneTree(
 
     var box: ?protocol.RectData = null;
     if (node.type == .rect) {
-        const r = sn.Rect.fromNode(node);
-        box = .{ .x = node.x, .y = node.y, .width = r.width, .height = r.height };
+        const rect = sn.Rect.fromNode(node);
+        box = .{ .x = node.x, .y = node.y, .width = rect.width, .height = rect.height };
     } else if (node.type == .buffer) {
-        const b = sn.Buffer.fromNode(node);
-        if (b.getBuffer()) |buf| {
+        const buffer = sn.Buffer.fromNode(node);
+        if (buffer.getBuffer()) |buf| {
             box = .{ .x = node.x, .y = node.y, .width = buf.width, .height = buf.height };
         } else {
-            box = .{ .x = node.x, .y = node.y, .width = b.dst_width, .height = b.dst_height };
+            box = .{ .x = node.x, .y = node.y, .width = buffer.dst_width, .height = buffer.dst_height };
         }
     }
 
@@ -286,8 +286,8 @@ pub fn walkSceneTree(
 
     if (node.type == .tree) {
         const tree = sn.Tree.fromNode(node);
-        var it = tree.children.iterator(.forward);
-        while (it.next()) |child| {
+        var iterator = tree.children.iterator(.forward);
+        while (iterator.next()) |child| {
             try walkSceneTree(child, list, allocator, current_depth + 1, max_depth, total_nodes);
         }
     }

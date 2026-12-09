@@ -31,9 +31,9 @@ fn captureOwned(server: *Server, ids: []const u8) !*Snapshot {
     if (server.undo.slot) |previous| {
         if (previous.kind == .focus and previous.press_seq == server.undo.press_seq) snapshot.focus = previous.focus;
     }
-    var affected: [workspaces.count]bool = @splat(false);
+    var affected: [workspaces.slot_count]bool = @splat(false);
     for (ids) |id| {
-        if (id == 0 or id > workspaces.count or affected[id - 1]) continue;
+        if (id == 0 or id > workspaces.slot_count or affected[id - 1]) continue;
         affected[id - 1] = true;
         const slot = &server.world.workspaces.slots[id - 1];
         var tree = try server.world.workspaces.tiler.trees[id - 1].clone(gpa);
@@ -42,8 +42,8 @@ fn captureOwned(server: *Server, ids: []const u8) !*Snapshot {
         errdefer strip.deinit(gpa);
         try snapshot.workspaces.append(gpa, .{ .id = id, .layout = slot.layout, .tree = tree, .strip = strip });
     }
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (top.workspace_id == 0 or !affected[top.workspace_id - 1]) continue;
         try snapshot.windows.append(gpa, .{
             .id = top.id,
@@ -56,6 +56,7 @@ fn captureOwned(server: *Server, ids: []const u8) !*Snapshot {
             .layout = top.layout(),
             .auto_restore = top.auto_restore,
             .tile_restore = top.tile_restore,
+            .maximize_restore = top.maximize_restore,
             .reinsert = top.auto_reinsert,
         });
     }
@@ -113,8 +114,8 @@ pub fn commitGesture(server: *Server, resized: ?Resize) bool {
 fn find(server: *Server, saved: Snapshot.Window) ?*Top {
     if (server.findToplevelById(saved.id)) |top| return top;
     // Placeholder replacement hands its insertion identity to the real client.
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| if (top.workspace_order == saved.order) return top;
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| if (top.workspace_order == saved.order) return top;
     return null;
 }
 
@@ -186,6 +187,16 @@ pub const Transaction = struct {
         server.undo.applying = true;
         return .{ .server = server, .snapshot = snapshot, .applying = applying };
     }
+    /// An explicit pane drop can change maximization as part of the move.
+    /// Use the gesture's original snapshot if the press already owns one.
+    pub fn markPaneTransfer(self: *Transaction, id: u64) void {
+        const snapshot = self.snapshot orelse (self.server.undo.pending orelse return).snapshot orelse return;
+        for (snapshot.windows.items) |*window| if (window.id == id) {
+            window.pane_transfer = true;
+            return;
+        };
+    }
+
     pub fn finish(self: *Transaction) void {
         self.server.undo.applying = self.applying;
         recordWithResize(self.server, self.snapshot, self.resized);
@@ -195,9 +206,9 @@ pub const Transaction = struct {
 
 /// Takes the trees out of the snapshot. No saved pointer is ever dereferenced;
 /// absent clients disappear in reflow and new clients keep their insertion order.
-pub fn apply(server: *Server, snapshot: *Snapshot) void {
+pub fn apply(server: *Server, snapshot: *Snapshot) bool {
     const manager = &server.world.workspaces;
-    if (!manager.active or manager.generation != snapshot.generation) return;
+    if (!manager.active or manager.generation != snapshot.generation) return false;
     workspaces.cancelGestures(server);
     for (snapshot.workspaces.items) |*saved| {
         const slot = &manager.slots[saved.id - 1];
@@ -224,6 +235,7 @@ pub fn apply(server: *Server, snapshot: *Snapshot) void {
     for (snapshot.windows.items) |saved| {
         const top = find(server, saved) orelse continue;
         top.finishMoveAnimation();
+        if (saved.pane_transfer and saved.layout != .maximized and top.maximized and !top.fullscreen) top.setMaximized(false);
         top.clearAutoTile(false);
         top.workspace_id = saved.workspace;
         top.auto_float = saved.floating;
@@ -234,7 +246,12 @@ pub fn apply(server: *Server, snapshot: *Snapshot) void {
         // Forced layouts still belong to the workspace's current output after
         // undoing a transfer or after output migration.
         if (workspaces.outputFor(top)) |output| {
-            if (top.fullscreen) top.setFullscreenOn(output) else if (top.maximized) top.setMaximizedOn(output);
+            if (top.fullscreen) {
+                top.setFullscreenOn(output);
+            } else if (top.maximized or (saved.pane_transfer and saved.layout == .maximized)) {
+                top.setMaximizedOn(output);
+                if (saved.pane_transfer) top.maximize_restore = saved.maximize_restore;
+            }
         }
         // Lifecycle overrides remain live: undo does not unminimize or leave
         // fullscreen/maximize merely because another tile was rearranged.
@@ -257,30 +274,21 @@ pub fn apply(server: *Server, snapshot: *Snapshot) void {
         }
         top.tile_restore = saved.tile_restore;
     }
-    // Tabs or dialogs opened after capture follow their surviving group/owner.
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    // Dialogs opened after capture follow their surviving owner.
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (top.parentWindow()) |owner| top.workspace_id = owner.workspace_id;
-        if (top.tab_group == 0) continue;
-        for (snapshot.windows.items) |saved| {
-            const member = find(server, saved) orelse continue;
-            if (member.tab_group == top.tab_group) {
-                top.workspace_id = member.workspace_id;
-                top.auto_float = member.auto_float;
-                top.auto_float_override = member.auto_float_override;
-                break;
-            }
-        }
     }
     manager.tiler.flushNow(server);
     manager.refresh(server);
     if (server.input.open_control_center) |cc| cc.refresh();
     if (snapshot.focus) |id| if (server.findToplevelById(id)) |top| {
-        if (!top.minimized and !top.tab_hidden) {
+        if (!top.minimized) {
             manager.reveal(top);
             server.world.focus(top);
-            return;
+            return true;
         }
     };
     workspaces.focusFallback(server, null);
+    return true;
 }

@@ -8,6 +8,63 @@ zig build test
 python3 tests/<name>.py
 ```
 
+Run `python3 tests/settings_layout.py` for Settings card reflow, independent
+sidebar scrolling, search in collapsed sections, editable slider values and
+keyboard input at scales 1 and 1.5.
+
+Run `python3 tests/recording.py` to verify the recorder's picker, fractional-scale
+crop, per-recording stop and lock behavior. It uses FFmpeg and ffprobe to
+inspect the MP4s produced by a private headless session.
+
+For a scene pass change, pin `WLR_RENDER_DRM_DEVICE` to the same render node
+and run `zig build test-scene-pass test-hdr test-vulkan`. Vulkan tests verify
+the active backend, render into buffers with negotiated explicit modifiers,
+and read pixels back. The Vulkan target is available when the selected
+wlroots and development libraries support it. Run `scripts/shaders.sh check`
+after editing shader code or layouts. [Renderer qualification](docs/plans/rendering-backend.md)
+
+`python3 tests/arctic_wallpaper.py` checks Arctic Blue's taskbar logo tint,
+default wallpaper, ambient fog, the wake from a window drag, reduced motion
+and wallpaper overrides. Repeat with `REDIWM_TEST_RENDERER=vulkan REDIWM_TEST_SCALE=1.5`.
+
+`python3 tests/rendering_backend.py` checks config precedence and fallback.
+Use `--gles-only --binary /path/to/rediwm` for a `-Dvulkan=false` build.
+Use `REDIWM_TEST_RENDERER=vulkan` with `tests/panorama.py`,
+`tests/switcher.py`, `tests/scrolling.py cover-flow`, `tests/hdr_linear.py`
+and `tests/hdr_content.py`. Run `tests/hdr_linear.py --ten-bit-capture` on
+a render node with 10-bit capture support. `tests/rediwm_session.py` covers
+crash and device-loss recovery, including a locked session.
+
+### Vulkan buffer lifetime and physical outputs
+
+Run `python3 tests/vulkan_lifetime.py` on a Vulkan-capable render node with
+`vkcube` and the capture fixture dependencies. It keeps an output capture open
+while a real explicit-sync Vulkan client repeatedly resizes behind taskbar
+glass and disconnects. It checks that the client keeps reusing buffers, the
+recording shows changing frames, a known marker retains its pixel color, and
+the recorder still captures after each disconnect. Repeat at
+`REDIWM_TEST_SCALE=1.5` and use `WLR_RENDER_DRM_DEVICE` to select the compositor's
+render node on multi-GPU hosts. `--cycles` sets the number of client lifetimes.
+
+`python3 tests/vulkan_drm.py --headless` exercises the fullscreen and display
+blank/wake probe without taking over a display. For physical qualification,
+start it as a regular user from a dedicated text VT and name the actual DRM
+connector. The test starts a private compositor on the seat. F12 exits it.
+
+```sh
+python3 -u tests/vulkan_drm.py --output DP-1 --reconnect > /tmp/rediwm-vulkan-drm.log 2>&1
+```
+
+Follow the log over SSH so the test VT stays active. Unplug and reconnect
+the selected monitor when prompted. Omit `--reconnect` for a fixed panel.
+The probe requires hardware-timed vsync presentation on the selected output
+before and after fullscreen, blank/wake and reconnect, plus forward progress
+without failed output commits. Watch the fullscreen color patch, verify the
+monitor goes dark, and check that the cursor is visible, correctly colored,
+and moves after wake and reconnect. `--observe-seconds` extends the pauses for
+those visual checks. The automatic wake uses synthetic input and exercises
+display power, without suspending the machine.
+
 `zig build test-video-integration` runs the video suite with generated FFmpeg
 clips and a paced null audio device. It checks VAAPI and shm pixels, software
 fallback, frame steps, keyframe scrubbing, volume and mute, playback rate
@@ -47,11 +104,19 @@ actual presentation times. Headless runs exercise the deadline fallback. Testing
 the fixed-refresh prediction requires a physical DRM output with hardware vblank
 timestamps.
 
-The long-running Files benchmarks are skipped by default. To include the
-transfer and end-to-end copy benchmarks in the full test run, use:
+The long-running Files archive benchmark is skipped by default. Run it with:
 
 ```sh
-REDIWM_RUN_BENCHMARKS=1 zig build test
+REDIWM_RUN_BENCHMARKS=1 zig build bench-files-archive
+```
+
+The Files I/O responsiveness measurement (S5) is opt-in the same way. It runs
+the production I/O service under heavy copies and an extraction and reports the
+UI thread's cost and each job's progress; its settings are at the top of
+`src/files/io_bench_tests.zig`:
+
+```sh
+REDIWM_RUN_BENCHMARKS=1 REDIWM_IO_BENCH_DIR=/path/on/target/fs zig build bench-files-io
 ```
 
 `zig build test-wlroots` checks the complete exported wlroots API against the
@@ -108,7 +173,9 @@ and rendering with blur disabled. `python3 tests/night_light.py` uses wlsunset
 or gammastep when installed to test gamma ownership, rejection and restoration
 against simulated per-output gamma tables.
 
-App checks include [calculator](tests/calculator.py), [RediTerm](tests/terminal.py),
+App checks include [calculator](tests/calculator.py), [RediTerm](tests/terminal.py)
+(its Bash and zsh integration alone, no compositor:
+[shell integration](tests/terminal_shell_integration.py)),
 [editor](tests/editor.py),
 [editor visuals](tests/editor_visuals.py) and
 [Files input methods](tests/files_ime.py). Run `python3 tests/text_input_v1.py`
@@ -252,6 +319,10 @@ qualify lid close/open, external-monitor removal with the lid closed, suspend
 and resume after unplugging, keyboard lighting and firmware charging-limit
 readback. Keep real power actions out of automated tests.
 
+Run `python3 tests/desktop_canvas.py` for Canvas fit zoom, edge panning,
+arrow pixels, drag suppression, Settings persistence and live reload. Repeat with
+`REDIWM_TEST_OUTPUTS=2 REDIWM_TEST_SCALE=1.5` to check shared monitor edges.
+
 Canvas overview: `python3 tests/overview.py` checks the rendered 2×2 and
 2+3 grids, live minimized previews, restoration, pointer and keyboard selection,
 hover and wheel magnification of a preview,
@@ -259,6 +330,28 @@ consumed input, client teardown, config reload and reduced motion in a private h
 `REDIWM_TEST_SCALE=1.5 REDIWM_TEST_OUTPUTS=2`. Also run `focus_zoom.py`,
 `desktop_zoom.py`, `keyboard_shortcuts.py`, `shortcuts_inhibit.py`,
 `pointer_constraints.py` and `switcher_ime.py` after changing its input routing.
+
+The cover-flow switcher draws its cards through the pane shader
+(`scene_output_cover_flow.c`): after changing either, run `zig build
+test-scene-pass` (its `card_edges` case checks antialiased card edges and the
+reflection, `pane_strokes` the panes), `python3 tests/switcher.py` (cover-flow
+thumbnails) and `python3 tests/scrolling.py cover-flow` (the row follows the
+taskbar order on a scrolling desktop).
+
+Run `python3 tests/hybrid_zones.py` for split and merge through Settings,
+header clicks over an enabled desktop, both divider orientations, scaled
+window-edge drags, independent zoom, the per-zone wallpaper chooser and reset,
+popup boundaries, fullscreen, Canvas
+panning and restoring the zones across a restart. Repeat with
+`REDIWM_TEST_SCALE=1.5` for fractional scale. The `--x11` case checks GTK's
+first button event and client coordinates in each zone. The `--outputs` case
+checks that both zones follow their monitor through unplug and reconnect.
+
+Run `python3 tests/panorama.py` to check live side panes, pointer-driven perspective, projected input,
+client input and focus without switching workspaces, pane-filling drops and undo
+in all four Desktop modes, and saved Desktop preferences. Repeat with
+`REDIWM_TEST_SCALE=1.5`. With GTK3 and Xwayland, add `--x11` to verify that
+overlapping X11 clients receive clicks at the displayed coordinates.
 
 ## Video player DRM benchmark
 
@@ -301,9 +394,10 @@ linear NV12 or P010 it also checks BT.601, BT.709 and BT.2020 in both ranges.
 Record any skipped formats with the driver and device.
 
 Run `python3 tests/hdr_content.py` and `python3 tests/hdr_linear.py` at
-`REDIWM_TEST_SCALE=1` and `1.5`. The former attaches a five-bar buffer once,
-changes its Wayland description on successive commits, and compares the raw
-and SDR IPC samples with independent transfer functions and gamut matrices.
+`REDIWM_TEST_SCALE=1` and `1.5`. The former attaches a pattern of greys,
+saturated primaries and white once, changes its Wayland description on
+successive commits, and compares the raw and SDR IPC samples with independent
+transfer functions and gamut matrices.
 Add `--mpv` to the content test for a real gpu-next Wayland Vulkan client
 with a lossless HDR pattern (requires FFmpeg and mpv). The raw IPC reply
 reports the signal code in eight bits per channel. The linear test checks
@@ -348,6 +442,9 @@ picture mode alongside the results.
    Run it with HDR off and on. If the display caps white, supply the logged
    value with `--effective-white NITS`. Repeat at another SDR white level.
    The PQ bars keep their absolute codes while SDR white follows the setting.
+   The raw checks read the compositor's buffer before KMS and the monitor.
+   If those pass and the physical pattern still shifts hue, record the
+   connector's `Colorspace`, `HDR_OUTPUT_METADATA`, `max bpc` and picture mode.
    Compare the monitor with a known HDR reference still or a colorimeter.
 3. Play HDR10 video in mpv, enable HDR in a Proton game using its Wayland
    driver, and play HDR video in a browser. Check dark detail, saturated
@@ -355,8 +452,32 @@ picture mode alongside the results.
    including a window straddling the seam. Change HDR while it stays mapped.
    Compare fullscreen direct scanout with a composited frame and repeat
    with night light on. Check the software cursor and gamma-client refusal.
+   For a game with washed-out colors, record its Proton version and the
+   window's `id` and `backend` from `rediwm-msg --json windows`. With the
+   game's HDR mode enabled, run `rediwm-msg --json window-debug <id>` and
+   inspect `surface_colors` for the game-sized buffer, including subsurfaces.
+   HDR10 reports `st2084_pq` and `bt2020`. Null values identify an untagged
+   surface that RediWM treats as SDR. Record `rediwm-msg --json outputs`
+   alongside this to distinguish the game submission from the monitor signal.
 4. Check a screenshot, grim, window and monitor portal shares, and a recording
    in OBS or wf-recorder. Compare SDR highlights and skin tones on an SDR
    display. Lock and unlock during a share, then unplug and reconnect the
    HDR monitor. Check capture denial while locked, correct preferred colours
-   after reconnect, and SDR output in the greeter.
+   after reconnect, and the greeter's signal as in step 5.
+5. Login transition (rediwm-dm). Give `greeter.toml` the same `[[outputs]]`
+   mode as the desktop, or none if both use the display's preferred mode.
+   Log in with HDR on, log out, and read
+   `/var/lib/rediwm-appearance/<uid>/hdr`: one line per HDR output with the
+   connector, a monitor hash, the mode and SDR white. The greeter's journal
+   shows `HDR10 on` for that output, the monitor shows its HDR indicator
+   from the first greeter frame, and logging in neither blanks the display
+   nor logs another switch. Then check each fallback, which must keep the
+   greeter SDR (or on its own `greeter.toml` setting) without errors: HDR
+   turned off in Settings (the file lists nothing), a different refresh rate
+   in `greeter.toml` (mode mismatch: SDR greeter, one modeset at login), a
+   different monitor on the same connector, an account that never logged in
+   since the change (no file), and a hand-corrupted file. With two accounts,
+   one with HDR on and one off, move between them several times: the signal
+   follows the shown account each time. Turn the HDR output off by idling
+   until it blanks, then log out: the file still lists it. On a mode the
+   driver refuses HDR in (`hdr_refused`), the file must not list it.

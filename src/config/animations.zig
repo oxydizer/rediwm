@@ -40,9 +40,9 @@ pub fn applyTargetKey(
         if (flags.off or flags.duration) return error.InvalidValue;
         flags.spring = true;
         const fallback = switch (spec.curve) {
-            .spring => |s| s,
+            .spring => |spring| spring,
             else => switch (anim.defaultSpec(target).curve) {
-                .spring => |s| s,
+                .spring => |spring| spring,
                 else => if (target == .camera_pan) anim.springs.camera_pan else anim.Spring{},
             },
         };
@@ -52,7 +52,7 @@ pub fn applyTargetKey(
         flags.duration = true;
         const ms: i64 = @intCast(try parseU32Range(value, 0, 10_000));
         const ease = switch (spec.curve) {
-            .duration => |d| d.ease,
+            .duration => |duration| duration.ease,
             else => anim.Ease.out_cubic,
         };
         spec.curve = .{ .duration = .{ .ms = ms, .ease = ease } };
@@ -61,7 +61,7 @@ pub fn applyTargetKey(
         flags.duration = true;
         const ease = try parseEase(value);
         const ms: i64 = switch (spec.curve) {
-            .duration => |d| d.ms,
+            .duration => |duration| duration.ms,
             else => 90,
         };
         spec.curve = .{ .duration = .{ .ms = ms, .ease = ease } };
@@ -83,20 +83,20 @@ pub fn parseSpringTable(value: []const u8, fallback: anim.Spring, target: Target
     if (inner.len == 0) return error.InvalidValue;
     var spring = fallback;
     var seen: u8 = 0;
-    var it = std.mem.splitScalar(u8, inner, ',');
-    while (it.next()) |part_raw| {
+    var parts = std.mem.splitScalar(u8, inner, ',');
+    while (parts.next()) |part_raw| {
         const part = std.mem.trim(u8, part_raw, " \t");
         if (part.len == 0) continue;
-        const eq = std.mem.indexOfScalar(u8, part, '=') orelse return error.InvalidValue;
-        const k = std.mem.trim(u8, part[0..eq], " \t");
-        const v = std.mem.trim(u8, part[eq + 1 ..], " \t");
+        const equals = std.mem.indexOfScalar(u8, part, '=') orelse return error.InvalidValue;
+        const k = std.mem.trim(u8, part[0..equals], " \t");
+        const raw = std.mem.trim(u8, part[equals + 1 ..], " \t");
         if (std.mem.eql(u8, k, "damping_ratio")) {
-            spring.damping_ratio = try parseFloatRange(v, 0.05, 20, false);
+            spring.damping_ratio = try parseFloatRange(raw, 0.05, 20, false);
         } else if (std.mem.eql(u8, k, "stiffness")) {
-            spring.stiffness = try parseFloatRange(v, 1, 20_000, false);
+            spring.stiffness = try parseFloatRange(raw, 1, 20_000, false);
         } else if (std.mem.eql(u8, k, "epsilon")) {
             const bounds = anim.epsilonBounds(target);
-            spring.epsilon = try parseFloatRange(v, bounds.min, bounds.max, false);
+            spring.epsilon = try parseFloatRange(raw, bounds.min, bounds.max, false);
         } else return error.InvalidField;
         seen += 1;
     }
@@ -109,13 +109,13 @@ pub fn parseSpringTable(value: []const u8, fallback: anim.Spring, target: Target
 }
 
 fn parseReducedMotion(value: []const u8) !anim.ReducedMotion {
-    const s = unquote(value);
-    return std.meta.stringToEnum(anim.ReducedMotion, s) orelse error.InvalidValue;
+    const name = unquote(value);
+    return std.meta.stringToEnum(anim.ReducedMotion, name) orelse error.InvalidValue;
 }
 
 fn parseEase(value: []const u8) !anim.Ease {
-    const s = unquote(value);
-    return std.meta.stringToEnum(anim.Ease, s) orelse error.InvalidValue;
+    const name = unquote(value);
+    return std.meta.stringToEnum(anim.Ease, name) orelse error.InvalidValue;
 }
 
 fn unquote(value: []const u8) []const u8 {
@@ -133,13 +133,13 @@ fn parseBool(value: []const u8) !bool {
 }
 
 fn parseU32Range(value: []const u8, min: u32, max: u32) !u32 {
-    const n = try std.fmt.parseInt(u32, value, 10);
-    if (n < min or n > max) return error.InvalidValue;
-    return n;
+    const number = try std.fmt.parseInt(u32, value, 10);
+    if (number < min or number > max) return error.InvalidValue;
+    return number;
 }
 
 fn parseFloatRange(value: []const u8, min: f32, max: f32, exclusive_min: bool) !f32 {
-    const v = try std.fmt.parseFloat(f32, value);
-    if (!std.math.isFinite(v) or v < min or v > max or (exclusive_min and v == min)) return error.InvalidValue;
-    return v;
+    const number = try std.fmt.parseFloat(f32, value);
+    if (!std.math.isFinite(number) or number < min or number > max or (exclusive_min and number == min)) return error.InvalidValue;
+    return number;
 }

@@ -44,6 +44,16 @@ pub fn usableBox(output: *Output) wlr.Box {
     return output.layer_work_area orelse output.shellUsableBox();
 }
 
+/// Fullscreen intent takes effect before the client acknowledges its configure.
+pub fn hasFullscreenWindow(output: *Output) bool {
+    var windows = output.server.world.toplevels.iterator(.forward);
+    while (windows.next()) |window| {
+        if (window.fullscreen and window.in_world and !window.closing and !window.backend_gone and
+            @import("../window_visibility.zig").visible(window) and window.currentOutput() == output) return true;
+    }
+    return false;
+}
+
 /// Apply and persist one output patch, shared by IPC and Settings. Mode and scale
 /// are tested/committed together; a failed publication restores the previous state.
 /// A split display's monitor changes the display: its mode, scale and enabled
@@ -358,6 +368,7 @@ pub fn syncLayout(server: *Server) void {
     recomputeWorldBounds(server);
     server.world.workspaces.setMode(server, server.config.compositor.desktop_mode);
     server.world.workspaces.syncOutputs(server);
+    server.world.panorama.sync(server);
     if (server.desktop) |desktop| desktop.syncLayout();
     if (server.output_management) |om| om.publish();
     if (server.capture_socket) |socket| socket.syncLayout();
@@ -365,6 +376,7 @@ pub fn syncLayout(server: *Server) void {
 }
 
 pub fn evacuateWindows(output: *Output) void {
+    if (output.volume_popup) |popup| popup.close();
     const server = output.server;
     // Tiled mode migrates whole workspaces once the output layout settles.
     if (server.world.workspaces.active) {
