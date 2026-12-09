@@ -180,6 +180,23 @@ fn damageOutlineRow(self: *App, index: usize) void {
     self.pointer_damage.add(.around(sidebar.x + 4, y, sidebar.w - 8, 28));
 }
 
+const field_adapter = @import("../files/editor_field.zig");
+const shell_ui = @import("ui").cairo;
+
+pub fn interruptFieldClicks(self: *App) void {
+    self.editor.interruptClicks();
+    self.search_editor.interruptClicks();
+    self.field_dragging = false;
+}
+
+fn pressField(self: *App) void {
+    const edit = if (self.focus == .search) &self.search_editor else &self.editor;
+    const area = @import("app_paint.zig").fieldTextArea(self);
+    const count = edit.clickCount(@import("ui").key_repeat.nowMs(), self.px, self.py, self.shift);
+    self.field_dragging = field_adapter.press(edit, area, shell_ui.textSize(), @floatFromInt(@max(1, self.scale)), self.px, .standard, count, self.shift);
+    self.dirty = true;
+}
+
 pub fn handleMotion(self: *App, px: f64, py: f64) void {
     const old_x = self.px;
     const old_y = self.py;
@@ -188,6 +205,13 @@ pub fn handleMotion(self: *App, px: f64, py: f64) void {
 
     if (toolbarProximityChanged(self, old_x, old_y, px, py)) self.toolbar_dirty = true;
     damageContentProximity(self, old_x, old_y, px, py);
+    if (self.field_dragging and self.dialog == .none and (self.focus == .page_number or (self.focus == .search and self.search_open))) {
+        const edit = if (self.focus == .search) &self.search_editor else &self.editor;
+        edit.dragMotion(px, py);
+        field_adapter.placeCaret(edit, @import("app_paint.zig").fieldTextArea(self), shell_ui.textSize(), @floatFromInt(@max(1, self.scale)), px, true, true);
+        self.dirty = true;
+        return;
+    }
 
     for (std.meta.tags(scrollbar.Axis)) |axis| {
         const drag = &self.scrollbars.getPtr(axis).drag;
@@ -324,8 +348,16 @@ fn pressScrollbar(self: *App) bool {
 }
 
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
+    if (button != 0x110 and pressed) self.interruptFieldClicks();
     if (button == 0x110) { // Left click
         if (pressed) {
+            self.cancelDrag();
+            const same_field = self.dialog == .none and switch (self.focus) {
+                .page_number => (Rect{ .x = 126, .y = 8, .w = 48, .h = 28 }).contains(self.px, self.py),
+                .search => self.search_open and self.searchBarRect().contains(self.px, self.py) and self.px < self.searchBarRect().x + self.searchBarRect().w - 110,
+                else => false,
+            };
+            if (!same_field) self.interruptFieldClicks();
             if (self.dialog != .none) {
                 self.handleDialogClick();
                 return;
@@ -401,6 +433,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
             }
         } else {
             // Button release
+            self.field_dragging = false;
             self.dragging_canvas = false;
             for (&self.scrollbars.values) |*bar| bar.drag.end();
             if (self.selection_dragging) {
@@ -434,14 +467,15 @@ pub fn updateSelection(self: *App) void {
 }
 
 pub fn handleToolbarClick(self: *App) void {
-    // Page number editor field click: x=124..204
-    if (self.px >= 124.0 and self.px <= 204.0 and self.py >= 6.0 and self.py <= 38.0) {
+    if ((Rect{ .x = 126, .y = 8, .w = 48, .h = 28 }).contains(self.px, self.py)) {
+        if (self.focus != .page_number) {
+            var buf: [16]u8 = undefined;
+            const str = std.fmt.bufPrint(&buf, "{d}", .{self.current_page + 1}) catch "";
+            self.editor.set(a, str) catch return;
+            self.editor.scroll = 0;
+        }
         self.focus = .page_number;
-        self.editor.text.clearRetainingCapacity();
-        var buf: [16]u8 = undefined;
-        const str = std.fmt.bufPrint(&buf, "{d}", .{self.current_page + 1}) catch "";
-        self.editor.insert(a, str) catch {};
-        self.dirty = true;
+        pressField(self);
         return;
     }
 
@@ -500,9 +534,10 @@ pub fn handleSearchBarClick(self: *App) void {
         if (self.search_matches.items.len > 0) {
             self.scrollToMatch(if (self.search_match_idx == 0) self.search_matches.items.len - 1 else self.search_match_idx - 1);
         }
-    } else {
+    } else if (self.px < search_bar.x + search_bar.w - 110) {
+        if (self.focus != .search) self.search_editor.scroll = 0;
         self.focus = .search;
-        self.dirty = true;
+        pressField(self);
     }
 }
 
@@ -529,6 +564,7 @@ pub fn handleDialogClick(self: *App) void {
 }
 
 pub fn cancelDrag(self: *App) void {
+    self.field_dragging = false;
     self.dragging_canvas = false;
     for (&self.scrollbars.values) |*bar| bar.drag.end();
     self.selection_dragging = false;
