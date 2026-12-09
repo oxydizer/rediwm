@@ -563,7 +563,7 @@ pub fn validateRecursiveResult(self: *App, path: []const u8) !void {
         const lease = engine.leases.get(self.search_session_id) orelse return error.UnknownSearchSession;
         break :blk engine.scheduler.revisionForPath(lease, item.path) orelse return error.UnknownDirectoryRevision;
     } else null;
-    try engine.validatePath(
+    try engine.validatePathAtMutationRevision(
         self.search_session_id,
         item.path,
         expected,
@@ -573,6 +573,7 @@ pub fn validateRecursiveResult(self: *App, path: []const u8) !void {
         indexed.parent_ctime_nsec,
         indexed.parent_revision,
         target_revision,
+        self.mutation_reconcile_revision,
     );
 }
 
@@ -583,7 +584,7 @@ pub fn validateRecursivePath(self: *App, path: []const u8) !void {
         return self.validateRecursiveResult(path);
     }
     const engine = self.search_engine orelse return error.SearchEngineUnavailable;
-    try engine.validateDirectoryPath(self.search_session_id, path);
+    try engine.validateDirectoryPathAtMutationRevision(self.search_session_id, path, self.mutation_reconcile_revision);
 }
 
 /// Applies an asynchronous namespace validation only if the indexed
@@ -594,7 +595,8 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
 
     if (!self.recursive_search_active or
         owned.lease.id != self.search_session_id or
-        owned.lease.generation != self.recursive_generation)
+        owned.lease.generation != self.recursive_generation or
+        owned.mutation_revision != self.mutation_reconcile_revision)
         return;
 
     // Root and parent replacement scopes affect more than the individual
