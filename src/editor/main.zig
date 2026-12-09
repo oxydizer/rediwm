@@ -119,7 +119,11 @@ pub const Comparing = struct { other: []const u8, label: []const u8 };
 pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@import("instance.zig").Instance, initial_token: []const u8, comparing: ?Comparing) !void {
     platform.process.ignoreBrokenPipes();
     const force_csd = init.minimal.environ.getPosix("REDIWM_EDITOR_FORCE_CSD") != null;
-    @import("app_kit").settings.loadTheme(init.gpa, init.io, init.minimal.environ);
+    // Follow theme and interaction preferences (dialog button order) live,
+    // like app_kit windows; without file watching, load them once.
+    var settings_watch: ?@import("app_kit").settings_watch.Watch = @import("app_kit").settings_watch.Watch.init(init.io, init.minimal.environ) catch null;
+    if (settings_watch == null) @import("app_kit").settings.loadTheme(init.gpa, init.io, init.minimal.environ);
+    defer if (settings_watch) |*watch| watch.deinit();
     defer @import("app_kit").settings.deinitTheme();
     // Use the same persisted caret and motion preferences as shell fields.
     if (@import("config").loader.loadDefault(init.gpa, init.io, init.minimal.environ)) |loaded| {
@@ -230,7 +234,8 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
         fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
         fds[1] = .{ .fd = instance.fd, .events = c.POLLIN, .revents = 0 };
         fds[2] = .{ .fd = windows.items[0].app.draftWake(), .events = c.POLLIN, .revents = 0 };
-        var fd_count: usize = 3;
+        fds[3] = .{ .fd = if (settings_watch) |*watch| watch.fd() else -1, .events = c.POLLIN, .revents = 0 };
+        var fd_count: usize = 4;
         const poll_now = key_repeat.nowMs();
         var timeout: c_int = -1;
         for (windows.items) |window| {
@@ -258,6 +263,9 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
         if ((fds[0].revents & (c.POLLERR | c.POLLHUP)) != 0) return error.DisplayFailed;
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
         if (fds[2].revents & c.POLLIN != 0) windows.items[0].app.drainDrafts();
+        if (fds[3].revents & c.POLLIN != 0) if (settings_watch) |*watch| if (watch.poll()) {
+            for (windows.items) |window| window.app.dirty = true;
+        };
         if (fds[1].revents & c.POLLIN != 0) {
             var request_buf: [16384]u8 = undefined;
             if (instance.receive(&request_buf)) |bytes| {
