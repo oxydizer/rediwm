@@ -25,7 +25,7 @@ static void integration_reveal(struct rediwm_scene_renderer *r, struct wlr_backe
         struct wl_display *display, struct wlr_buffer *actual, struct wlr_buffer *expected) {
     struct wlr_output *output = wlr_headless_add_output(backend, WIDTH, HEIGHT);
     assert(output);
-    output->renderer = r->renderer;
+    assert(wlr_output_init_render(output, fixture_allocator, r->renderer));
     struct wlr_output_state state;
     wlr_output_state_init(&state);
     wlr_output_state_set_enabled(&state, true);
@@ -141,7 +141,6 @@ static void integration_reveal(struct rediwm_scene_renderer *r, struct wlr_backe
     rediwm_scene_destroy(scene);
     rediwm_scene_outputs_destroy(outputs);
     wlr_output_layout_destroy(layout);
-    output->renderer = NULL;
     wlr_output_destroy(output);
     printf("PASS: %u production scene reveal frames\n", cases);
 }

@@ -24,10 +24,6 @@
 #include <wlr/render/allocator.h>
 #include <wlr/render/drm_format_set.h>
 
-// The fixture links production drawing without the full output effects scheduler.
-// Drawing increments this performance counter; the fixture does not read it.
-uint64_t rediwm_scene_output_reblurs;
-
 enum { WIDTH = 127, HEIGHT = 93, TW = 23, TH = 17 };
 static struct rediwm_scene_renderer *fixture_renderer;
 static struct wl_event_loop *fixture_loop;
