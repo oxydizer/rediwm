@@ -466,19 +466,25 @@ def run():
                     # Away from the close buttons, which sit at the right of each tab.
                     click(editor(), strip - 60, header + 18)
                     assert "(12/12)" in title("Untitled")["title"], "the newest tab is scrolled into view"
-                    reached = []
-                    for dy in (2000, -2000):
+                    # A wheel turn over the strip selects the neighbouring tab and stops at the ends.
+                    def wheel(dy):
                         ipc.move_cursor(round(box["x"] + 300), round(box["y"] + header + 18))
                         ipc.scroll(0, dy)
                         time.sleep(.2)
-                        click(editor(), 60, header + 18)
-                        reached.append(int(editor()["title"].rsplit("(", 1)[1].split("/")[0]))
-                    far = int((60 + 12 * 112 - strip) // 112) + 1
-                    assert sorted(reached) == [1, far], ("the wheel scrolls the strip to both ends", reached, far)
+                        return int(editor()["title"].rsplit("(", 1)[1].split("/")[0])
+                    assert wheel(15) == 12, "the wheel stops at the last tab"
+                    assert wheel(-15) == 11 and wheel(-15) == 10, "the wheel selects the previous tab"
+                    assert wheel(15) == 11, "the wheel selects the next tab"
+                    for _ in range(12):
+                        wheel(-15)
+                    assert wheel(-15) == 1, "the wheel stops at the first tab"
+                    # The selected first tab is scrolled into view at the strip's start.
+                    click(editor(), 60, header + 18)
+                    assert "(1/12)" in editor()["title"], editor()["title"]
                 for _ in range(12):
                     key(17, ctrl=True)
                 gone(proc)
-                print("tabs share the strip, shrink to a minimum and scroll", flush=True)
+                print("tabs share the strip, shrink to a minimum and step with the wheel", flush=True)
 
                 # Beyond the old 16 MiB limit, and past the size where a save is
                 # copied: opening must not lay the whole text out, End must reach
