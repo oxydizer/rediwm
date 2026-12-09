@@ -241,8 +241,12 @@ fn requestAlwaysOnTop(self: *TitlebarTabs, enabled: bool) void {
     if (!toplevel.in_world or toplevel.minimized) return;
     const focused = server.input.seat.keyboard_state.focused_surface orelse return;
     if (Toplevel.fromSurface(server, focused) != toplevel) return;
-    @import("window_stacking.zig").set(toplevel, enabled);
-    // Unchanged or refused: answer anyway, so the app's mirror is right.
+    const stacking = @import("window_stacking.zig");
+    const before = stacking.alwaysOnTop(toplevel);
+    stacking.set(toplevel, enabled);
+    // A change was published by `set`. Unchanged or refused: answer once with
+    // the current state, so each request gets exactly one event.
+    if (stacking.alwaysOnTop(toplevel) != before) return;
     self.sent_on_top = null;
     self.syncAlwaysOnTop();
 }
