@@ -120,6 +120,7 @@ pub fn runHeader(self: *App, action: header.Action) void {
                 self.focus = .search;
                 self.search.select_all = true;
             } else {
+                self.restored_search_scope = null;
                 self.search.text.clearRetainingCapacity();
                 self.search.cursor = 0;
                 self.rebuildView();
@@ -344,37 +345,48 @@ pub fn selectedAppImage(self: *App) ?[]const u8 {
 
 pub fn fileActions(self: *App) []const FileAction {
     const actions = baseFileActions(self);
+    const containing_folder = actions.len > 0 and selectedSearchResult(self) != null and
+        std.mem.indexOfScalar(FileAction, actions, .open_containing_folder) == null;
     const group = @import("app_folder_selection.zig").eligible(self);
     const create_archive = @import("app_archive_create.zig").eligible(self);
     const paste = if (pasteFolder(self) != null) std.mem.indexOfScalar(FileAction, actions, .paste) else null;
     const run_first = self.menu == .file and self.menu_run_first and actions.len != 0 and actions[0] == .open;
-    if (!group and paste == null and !run_first and !create_archive) return actions;
+    if (!group and paste == null and !run_first and !create_archive and !containing_folder) return actions;
     const offset: usize = @intFromBool(group);
     if (group) self.file_menu_actions[0] = .new_folder_from_selection;
     @memcpy(self.file_menu_actions[offset .. actions.len + offset], actions);
     if (run_first) self.file_menu_actions[offset] = .run;
     if (paste) |index| self.file_menu_actions[index + offset] = .paste_into_folder;
-    const end = actions.len + offset;
-    if (!create_archive) return self.file_menu_actions[0..end];
+    var end = actions.len + offset;
+    if (create_archive) {
+        // Keep Properties last, with Create Archive before Trash when present.
+        const entries = self.file_menu_actions[0..end];
+        const insert_at = std.mem.indexOfScalar(FileAction, entries, .trash) orelse
+            std.mem.indexOfScalar(FileAction, entries, .properties) orelse end;
+        insertFileAction(&self.file_menu_actions, &end, insert_at, .create_archive);
+    }
+    if (containing_folder) insertFileAction(&self.file_menu_actions, &end, 1, .open_containing_folder);
+    return self.file_menu_actions[0..end];
+}
 
-    // Create Archive belongs immediately before Trash. Properties must
-    // remain the final action in every file context menu.
-    const insert_at = std.mem.indexOfScalar(
-        FileAction,
-        self.file_menu_actions[0..end],
-        .trash,
-    ) orelse std.mem.indexOfScalar(
-        FileAction,
-        self.file_menu_actions[0..end],
-        .properties,
-    ) orelse end;
-    std.mem.copyBackwards(
-        FileAction,
-        self.file_menu_actions[insert_at + 1 .. end + 1],
-        self.file_menu_actions[insert_at..end],
-    );
-    self.file_menu_actions[insert_at] = .create_archive;
-    return self.file_menu_actions[0 .. end + 1];
+fn insertFileAction(actions: []FileAction, end: *usize, index: usize, action: FileAction) void {
+    std.mem.copyBackwards(FileAction, actions[index + 1 .. end.* + 1], actions[index..end.*]);
+    actions[index] = action;
+    end.* += 1;
+}
+
+fn selectedSearchResult(self: *App) ?[]const u8 {
+    if (!self.search_visible or self.search.text.items.len == 0 or self.chooser != null or
+        self.history.archive_len != 0 or self.history.torrent or self.transfer_browse_root != null or
+        self.repository() != null) return null;
+    var selected: ?[]const u8 = null;
+    for (self.items.items) |item| {
+        if (!item.selected) continue;
+        if (selected != null or item.missing or item.transfer_ghost or item.transfer_stub or
+            !std.fs.path.isAbsolute(item.path) or std.fs.path.dirname(item.path) == null) return null;
+        selected = item.path;
+    }
+    return selected;
 }
 
 fn selectedRecentPath(self: *App) ?[]const u8 {
@@ -587,6 +599,7 @@ pub fn menuLabels(self: *App) []const []const u8 {
 }
 
 pub fn openMenu(self: *App, kind: MenuKind, x: f64, y: f64) void {
+    if (kind == .file and self.search_visible) self.restore_view = false;
     self.menu = kind;
     self.menu_run_first = kind == .file and self.selectedExecutable() != null;
     self.opened_file_action_count = null;
@@ -748,6 +761,7 @@ pub fn runMenu(self: *App, row: usize) void {
         },
         .search_scope => {
             if (self.search_scope) |store| {
+                self.restored_search_scope = null;
                 if (row == 0) {
                     store.set(.current_folder);
                 } else if (row == 1) {
@@ -811,7 +825,11 @@ pub fn runMenu(self: *App, row: usize) void {
             .properties => self.openSelectedProperties(),
             .commit_selected => @import("app_git.zig").openCommitDialog(self),
             .view_changes => @import("app_git.zig").viewChanges(self),
-            .open_containing_folder => @import("app_git.zig").openContainingFolder(self),
+            .open_containing_folder => if (selectedSearchResult(self)) |path| {
+                self.navigateAndReveal(path) catch {};
+            } else if (self.repository() != null) {
+                @import("app_git.zig").openContainingFolder(self);
+            },
             .create_archive => self.openCreateArchiveDialog(),
         },
         .background => switch (self.backgroundMenu()) {
@@ -859,8 +877,8 @@ pub fn renderMenu(self: *App, cr: *c.cairo_t) void {
                 .init_repository => false,
             }) or
             (self.menu == .search_scope and self.search_scope != null and
-                ((i == 0 and self.search_scope.?.get() == .current_folder) or
-                    (i == 1 and self.search_scope.?.get() == .recursive))) or
+                ((i == 0 and @import("app_search.zig").effectiveScope(self) == .current_folder) or
+                    (i == 1 and @import("app_search.zig").effectiveScope(self) == .recursive))) or
             (self.menu == .filter and ((i == 0 and self.folders_only) or (i == 1 and self.show_hidden) or (i == 2 and self.changed_only) or (i == 3 and self.full_paths)));
         context_menu.row(cr, .{ .x = row.x, .y = row.y, .w = row.w, .h = row.h }, .{
             .label = label,
