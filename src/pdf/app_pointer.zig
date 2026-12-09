@@ -190,9 +190,13 @@ pub fn interruptFieldClicks(self: *App) void {
 }
 
 fn pressField(self: *App) void {
+    pressFieldAt(self, @import("ui").key_repeat.nowMs());
+}
+
+fn pressFieldAt(self: *App, now: i64) void {
     const edit = if (self.focus == .search) &self.search_editor else &self.editor;
     const area = @import("app_paint.zig").fieldTextArea(self);
-    const count = edit.clickCount(@import("ui").key_repeat.nowMs(), self.px, self.py, self.shift);
+    const count = edit.clickCount(now, self.px, self.py, self.shift);
     self.field_dragging = field_adapter.press(edit, area, shell_ui.textSize(), @floatFromInt(@max(1, self.scale)), self.px, .standard, count, self.shift);
     self.dirty = true;
 }
@@ -604,4 +608,49 @@ pub fn cursorName(self: *const App) [*:0]const u8 {
     if (self.hover_text or self.selection_dragging) return "text";
     if (self.focus != .none) return "text";
     return "default";
+}
+
+test "PDF page field preserves edits and click run across release" {
+    var app: App = undefined;
+    app.editor = .{};
+    app.search_editor = .{};
+    defer app.editor.deinit(a);
+    defer app.search_editor.deinit(a);
+    app.focus = .page_number;
+    app.dialog = .none;
+    app.scale = 1;
+    app.shift = false;
+    app.px = 130;
+    app.py = 20;
+    app.field_dragging = false;
+    app.dragging_canvas = false;
+    app.selection_dragging = false;
+    app.scrollbars = .initFill(.{});
+    app.current_page = 0;
+    try app.editor.set(a, "123");
+    pressFieldAt(&app, 100);
+    try std.testing.expectEqual(@as(usize, 0), app.editor.cursor);
+    try std.testing.expect(app.field_dragging);
+    handleButton(&app, 0x110, false);
+    try std.testing.expect(!app.field_dragging);
+    pressFieldAt(&app, 120);
+    try std.testing.expectEqual([2]usize{ 0, 3 }, app.editor.selection());
+    try std.testing.expect(!app.field_dragging);
+    handleToolbarClick(&app);
+    try std.testing.expectEqualStrings("123", app.editor.text.items);
+}
+
+test "PDF field interruption resets both click runs and retires drag" {
+    var app: App = undefined;
+    app.editor = .{};
+    app.search_editor = .{};
+    defer app.editor.deinit(a);
+    defer app.search_editor.deinit(a);
+    app.field_dragging = true;
+    try std.testing.expectEqual(@as(u8, 1), app.editor.clickCount(100, 10, 10, false));
+    try std.testing.expectEqual(@as(u8, 1), app.search_editor.clickCount(100, 10, 10, false));
+    interruptFieldClicks(&app);
+    try std.testing.expect(!app.field_dragging);
+    try std.testing.expectEqual(@as(u8, 1), app.editor.clickCount(120, 10, 10, false));
+    try std.testing.expectEqual(@as(u8, 1), app.search_editor.clickCount(120, 10, 10, false));
 }
