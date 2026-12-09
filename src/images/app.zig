@@ -89,6 +89,8 @@ pub const App = struct {
     crop_start: [2]f64 = .{ 0, 0 },
     crop_rect: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     dialog: Dialog = .none,
+    /// The button order the open dialog was last painted with.
+    dialog_order: ?@import("ui").widgets.dialog_footer.Order = null,
     pending: Pending = .none,
     filename: Editor = .{},
     notice: [1024]u8 = @splat(0),
@@ -196,7 +198,7 @@ pub const App = struct {
     pub const confirmDialog = app_dialogs.confirmDialog;
     pub const syncOperation = app_dialogs.syncOperation;
     pub const dialogRect = app_dialogs.dialogRect;
-    pub const dialogButton = app_dialogs.dialogButton;
+    pub const dialogFooter = app_dialogs.dialogFooter;
     pub const filenameRect = app_dialogs.filenameRect;
     pub const placeCaret = app_dialogs.placeCaret;
     pub const filenameText = app_dialogs.filenameText;
