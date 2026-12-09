@@ -348,10 +348,13 @@ pub fn resolve(rules: []const WindowRule, id: WindowIdentity) Resolved {
     return res;
 }
 
-/// What the built-in rules alone say about `id`: the map path asks again for
-/// `focus`, since a browser may name its PiP window after the first commit.
-pub fn resolveBuiltin(id: WindowIdentity) Resolved {
-    return resolve(&.{}, id);
+/// Whether a window takes focus when it maps, by rule: the open-time value
+/// fixed at its first commit, else what all rules (built-ins, then the
+/// user's, which win) say about its identity at map. A browser may name its
+/// picture-in-picture window only after the first commit. Every other
+/// open-time property keeps its first-commit value.
+pub fn mapFocus(open_time: ?bool, rules: []const WindowRule, id: WindowIdentity) ?bool {
+    return open_time orelse resolve(rules, id).focus;
 }
 
 fn apply(res: *Resolved, rule: WindowRule) void {
@@ -653,7 +656,6 @@ test "built-in PiP rules: identities, precedence and user opt-out" {
     // Built-ins are not user rules: no matched index.
     try std.testing.expectEqual(@as(usize, 0), pip.matched_rules.count());
     try std.testing.expectEqual(@as(?bool, true), LiveRules.fromResolved(pip).always_on_top);
-    try std.testing.expectEqual(@as(?bool, false), resolveBuiltin(wayland).focus);
 
     const x11: WindowIdentity = .{ .title = "Picture-in-Picture", .x11_class = "firefox", .x11_instance = "Toolkit", .backend = .xwayland };
     try std.testing.expectEqual(@as(?bool, true), resolve(&.{}, x11).always_on_top);
@@ -686,6 +688,24 @@ test "built-in PiP rules: identities, precedence and user opt-out" {
     try std.testing.expectEqual(@as(?bool, true), rule.always_on_top);
     try std.testing.expect(rule.hasProperties());
     try std.testing.expectError(error.InvalidValue, applyRuleKey(&rule, std.testing.allocator, "always_on_top", "yes"));
+}
+
+test "focus at map: open-time value first, then all rules for the identity at map" {
+    const late_pip: WindowIdentity = .{ .app_id = "firefox", .title = "Picture-in-Picture", .backend = .xdg };
+    const browser: WindowIdentity = .{ .app_id = "firefox", .title = "Mozilla Firefox", .backend = .xdg };
+    // Named after the first commit: the built-in rule still keeps focus away.
+    try std.testing.expectEqual(@as(?bool, false), mapFocus(null, &.{}, late_pip));
+    // A user rule matching the late identity wins over the built-in one.
+    const wants_focus = [_]WindowRule{.{ .app_id = &.{"firefox"}, .title = &.{"Picture-in-Picture"}, .focus = true }};
+    try std.testing.expectEqual(@as(?bool, true), mapFocus(null, &wants_focus, late_pip));
+    // A user rule that needs the late title applies too.
+    const no_focus = [_]WindowRule{.{ .title = &.{"Mozilla Firefox"}, .focus = false }};
+    try std.testing.expectEqual(@as(?bool, false), mapFocus(null, &no_focus, browser));
+    // No rule: no opinion (the caller falls back to its own policy).
+    try std.testing.expectEqual(@as(?bool, null), mapFocus(null, &.{}, browser));
+    // The value fixed at the first commit is kept, whatever the late identity.
+    try std.testing.expectEqual(@as(?bool, true), mapFocus(true, &.{}, late_pip));
+    try std.testing.expectEqual(@as(?bool, false), mapFocus(false, &wants_focus, late_pip));
 }
 
 test "validation errors" {

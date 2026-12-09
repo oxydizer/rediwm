@@ -112,7 +112,8 @@ reconciled on state change only, never per frame.
 * Firefox sets the PiP title after its first commit on Wayland (Mozilla bug
   1874766, comment: a KDE rule broke because the title came late). An
   open-time `focus = false` from a title rule can therefore miss. The map
-  path re-checks the built-in rules (only those) at map time.
+  path asks all rules again for `focus` only, user rules winning (revised
+  after the independent audit, AOT-06).
 * Browser metadata (from public reports; needs runtime evidence here):
   * Firefox, Wayland: `app_id = "firefox"`, title `Picture-in-Picture`
     (Hyprland window dump, KDE and niri rules). Flatpak `org.mozilla.firefox`,
@@ -181,3 +182,15 @@ reconciled on state change only, never per frame.
 This sandbox has Zig 0.17.1 but cannot fetch the zig-wayland and libvterm
 packages or wlroots 0.20's dependencies, as in earlier sessions. `zig build`,
 `zig build test` and the integration suites could not run here.
+
+## Independent audit follow-up (2026-12-09, reviewed at `7ecbfb2d`)
+
+* AOT-03, AOT-04: the demotion anchor now checks the active window before
+  following its modal owners, and both the active window and the resolved
+  owner must be mapped, visible, not minimized or closing, ordinary, outside
+  the unpinned group, on the same workspace and in the same scene parent
+  (`chooseAnchor`, unit-tested). An independently pinned modal dialog no
+  longer selects its ordinary owner.
+* AOT-06: `window_rules.mapFocus` replaces the built-in-only re-check.
+* AOT-05: open; a characterization task (design doc, Qualification).
+* AOT-07, AOT-08: integration regressions added (design doc, Qualification).

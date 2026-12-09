@@ -183,9 +183,9 @@ pub fn handleMapped(toplevel: *Toplevel) void {
         (if (autosave.workspace_restore) |*restore| restore.takesMapFocus(toplevel) else true)
     else
         true;
-    // The built-in browser PiP rules are asked again: the PiP window may have
-    // been named after its first commit, when open-time rules were fixed.
-    const rule_focus = toplevel.open_rules.focus orelse window_rules.resolveBuiltin(toplevel.currentIdentity()).focus;
+    // Rules are asked again for focus only: a PiP window may be named after
+    // its first commit, when open-time rules were fixed.
+    const rule_focus = window_rules.mapFocus(toplevel.open_rules.focus, toplevel.server.config.window_rules, toplevel.currentIdentity());
     const want_focus = restore_focus and (if (inherited_placeholder != null) ph_had_focus else (rule_focus orelse !mapsBehindGame(toplevel))) and @import("../workspaces.zig").visible(toplevel);
     if (want_focus) {
         toplevel.needs_attention = false;

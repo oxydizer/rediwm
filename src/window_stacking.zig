@@ -113,24 +113,70 @@ fn ownedBy(window: *Toplevel, top: *Toplevel) bool {
     return false;
 }
 
-/// The window a window that just stopped being pinned goes under: the active
-/// window, or the outermost owner a modal active window holds right beneath
-/// it. Null (the window stays on top of the ordinary windows) unless that
-/// window is mapped, shown, ordinary, outside `top`'s group, on `top`'s
-/// workspace and in the same scene parent.
-fn demotionAnchor(top: *Toplevel) ?*Toplevel {
-    const focused = top.server.world.toplevels.first() orelse return null;
-    if (!focused.activated) return null;
-    var anchor = focused;
-    for (0..max_owners) |_| {
-        if (!anchor.isModal()) break;
-        anchor = anchor.owner() orelse break;
+/// What choosing a demotion anchor reads about one window.
+const AnchorFacts = struct {
+    activated: bool = true,
+    modal: bool = false,
+    mapped: bool = true,
+    minimized: bool = false,
+    closing: bool = false,
+    visible: bool = true,
+    same_workspace: bool = true,
+    same_parent: bool = true,
+    pinned: bool = false,
+    /// The window stopping being pinned, or one of its dialogs.
+    in_group: bool = false,
+
+    fn of(window: *Toplevel, top: *Toplevel) AnchorFacts {
+        const parent = window.frame_tree.node.parent;
+        return .{
+            .activated = window.activated,
+            .modal = window.isModal(),
+            .mapped = window.in_world,
+            .minimized = window.minimized,
+            .closing = window.closing,
+            .visible = @import("workspaces.zig").visible(window),
+            .same_workspace = window.workspace_id == top.workspace_id,
+            .same_parent = parent != null and parent == top.frame_tree.node.parent,
+            .pinned = pinned(window),
+            .in_group = ownedBy(window, top),
+        };
     }
-    if (!anchor.in_world or anchor.minimized or anchor.closing or !@import("workspaces.zig").visible(anchor)) return null;
-    if (anchor.workspace_id != top.workspace_id) return null;
-    if (anchor.frame_tree.node.parent == null or anchor.frame_tree.node.parent != top.frame_tree.node.parent) return null;
-    if (pinned(anchor) or ownedBy(anchor, top) or ownedBy(focused, top)) return null;
-    return anchor;
+
+    fn eligible(facts: AnchorFacts) bool {
+        return facts.mapped and !facts.minimized and !facts.closing and facts.visible and
+            facts.same_workspace and facts.same_parent and !facts.pinned and !facts.in_group;
+    }
+};
+
+/// `chain[0]` is the active window, each next one the owner of the one
+/// before, as far as modal dialogs hold them. The anchor is the active
+/// window, or for a modal one the outermost owner it holds right beneath
+/// it; both must be eligible. Its index, or null.
+fn chooseAnchor(chain: []const AnchorFacts) ?usize {
+    if (chain.len == 0 or !chain[0].activated or !chain[0].eligible()) return null;
+    var index: usize = 0;
+    while (chain[index].modal and index + 1 < chain.len) index += 1;
+    return if (chain[index].eligible()) index else null;
+}
+
+/// The window a window that just stopped being pinned goes under
+/// (`chooseAnchor`). Null: the window stays on top of the ordinary windows.
+fn demotionAnchor(top: *Toplevel) ?*Toplevel {
+    var windows: [max_owners]*Toplevel = undefined;
+    var facts: [max_owners]AnchorFacts = undefined;
+    var count: usize = 0;
+    var current: ?*Toplevel = top.server.world.toplevels.first();
+    while (current) |window| {
+        if (count == max_owners) break;
+        windows[count] = window;
+        facts[count] = .of(window, top);
+        count += 1;
+        if (!facts[count - 1].modal) break;
+        current = window.owner();
+    }
+    const index = chooseAnchor(facts[0..count]) orelse return null;
+    return windows[index];
 }
 
 /// `top` stopped being Always on Top. Before this, the ordinary windows'
@@ -364,4 +410,31 @@ test "a window that stops being pinned goes under the active ordinary window" {
     try expectDemotion(&.{ ordinary, ordinary, ordinary }, &.{ false, false, true }, 0, &.{ 2, 0, 1 });
     // Nothing above the anchor moves down past what was under it.
     try expectDemotion(&.{ ordinary, ordinary, ordinary }, &.{ true, false, false }, 1, &.{ 0, 1, 2 });
+}
+
+test "the demotion anchor: the active window or the owner its modal dialog holds, both eligible" {
+    const ordinary: AnchorFacts = .{};
+    const modal: AnchorFacts = .{ .modal = true };
+    try std.testing.expectEqual(@as(?usize, 0), chooseAnchor(&.{ordinary}));
+    try std.testing.expectEqual(@as(?usize, null), chooseAnchor(&.{}));
+    // The active window itself must qualify.
+    const unfit = [_]AnchorFacts{
+        .{ .activated = false },   .{ .mapped = false },  .{ .minimized = true },
+        .{ .closing = true },      .{ .visible = false }, .{ .same_workspace = false },
+        .{ .same_parent = false }, .{ .pinned = true },   .{ .in_group = true },
+    };
+    for (unfit) |facts| try std.testing.expectEqual(@as(?usize, null), chooseAnchor(&.{facts}));
+    // A modal active window: the owner it holds, through nested dialogs.
+    try std.testing.expectEqual(@as(?usize, 1), chooseAnchor(&.{ modal, ordinary }));
+    try std.testing.expectEqual(@as(?usize, 2), chooseAnchor(&.{ modal, modal, ordinary }));
+    // A modal dialog without an owner is its own anchor.
+    try std.testing.expectEqual(@as(?usize, 0), chooseAnchor(&.{modal}));
+    // A modal dialog Always on Top itself, over an ordinary owner: none.
+    try std.testing.expectEqual(@as(?usize, null), chooseAnchor(&.{ .{ .modal = true, .pinned = true }, ordinary }));
+    // A modal dialog of the window being unpinned: none.
+    try std.testing.expectEqual(@as(?usize, null), chooseAnchor(&.{ .{ .modal = true, .in_group = true }, ordinary }));
+    // An eligible dialog over an owner that is not: none.
+    try std.testing.expectEqual(@as(?usize, null), chooseAnchor(&.{ modal, .{ .minimized = true } }));
+    try std.testing.expectEqual(@as(?usize, null), chooseAnchor(&.{ modal, .{ .same_parent = false } }));
+    try std.testing.expectEqual(@as(?usize, null), chooseAnchor(&.{ modal, .{ .pinned = true } }));
 }
