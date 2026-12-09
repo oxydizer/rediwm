@@ -315,6 +315,7 @@ int main(void) {
   test_groups(scene, out);
   test_graph(scene);
   test_clean_sync(scene);
+  test_reveal_property(scene);
   test_clip_geometry();
   test_polygon_geometry();
   test_sector_geometry();
