@@ -856,7 +856,7 @@ test "a second press in the same spot selects a word, a third the whole value" {
     var d = Dispatcher{};
     // Pretend a paint has happened: hit testing needs the geometry, and
     // `offsetAt` has no way to invent it.
-    d.caret.field = .{ .text_x = 0, .font_size = 13, .scale = 1 };
+    d.caret.field = .{ .owner = field, .text_x = 0, .font_size = 13, .scale = 1 };
 
     anim.setNowMs(1000);
     d.pointerButtonDown(&root, 20, 10);
@@ -912,7 +912,7 @@ test "dragging across a field sweeps a selection and releasing ends it" {
     const field = &root.children[0];
 
     var d = Dispatcher{};
-    d.caret.field = .{ .text_x = 0, .font_size = 13, .scale = 1 };
+    d.caret.field = .{ .owner = field, .text_x = 0, .font_size = 13, .scale = 1 };
 
     d.pointerButtonDown(&root, 0, 10);
     try std.testing.expect(d.text_drag == field);
@@ -1008,7 +1008,7 @@ test "drag keyboard and shift interrupt text click sequences" {
     root.linkParents();
     const field = &kids[0];
     var d = Dispatcher{};
-    d.caret.field = .{ .text_x = 0, .font_size = 13, .scale = 1 };
+    d.caret.field = .{ .owner = field, .text_x = 0, .font_size = 13, .scale = 1 };
     anim.setNowMs(1000);
     d.pointerButtonDown(&root, 0, 10);
     d.pointerMotion(&root, 60, 10);
