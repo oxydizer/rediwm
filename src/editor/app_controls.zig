@@ -114,7 +114,9 @@ pub fn stripAction(self: *App, action: ui_tab_strip.Action) void {
 
 /// Follows the pointer over the window's own strip; repaints a changed hover.
 pub fn stripMotion(self: *App) void {
-    if (self.strip_in_titlebar) return;
+    // Discarding the last tab leaves none while the window is closing, and the
+    // button release that did it is still followed by this motion update.
+    if (self.strip_in_titlebar or self.tabs.items.len == 0) return;
     var storage: [ui_tab_strip.max_tabs]ClientTab = undefined;
     const over = !self.menu_open and self.close_tab == null and self.py >= 0 and self.py < self.topInset();
     const point: ?[2]f64 = if (over) .{ self.px, self.py } else null;
