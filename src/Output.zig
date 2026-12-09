@@ -68,6 +68,7 @@ greeter_commit_seq: ?u32 = null,
 greeter_presented: bool = false,
 greeter_unveiled: bool = true,
 server: *Server,
+id: usize,
 wlr_output: *wlr.Output,
 canvas_grid: @import("world/canvas_grid.zig") = .{},
 wallpaper: ?*sn.Buffer = null,
@@ -269,8 +270,11 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !void {
     const output = try gpa.create(Output);
     errdefer gpa.destroy(output); // listeners are attached last, so this cannot double-free with handleDestroy
 
+    const id = server.next_output_id;
+    server.next_output_id = try std.math.add(usize, id, 1);
     output.* = .{
         .server = server,
+        .id = id,
         .wlr_output = wlr_output,
         .lock_view = try @import("session/lock.zig").View.create(server.lock_tree),
     };

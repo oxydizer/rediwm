@@ -1,7 +1,7 @@
 //! Live window previews over taskbar chips, projected out of the chip they
 //! belong to (`effects/laser_scene.zig`). One at a time, owned by the server:
 //! hovering another chip moves it, leaving both the chip and the preview
-//! closes it after `grace_ms`, a click on it focuses (or restores) the window.
+//! starts a short dismissal timer, and a click focuses (or restores) the window.
 //!
 //! The preview shows the window's own surfaces through switcher thumbnail
 //! bindings (`switcher/preview.zig`): nothing is captured, read back or
@@ -24,12 +24,12 @@ const popup_style = @import("../popup_style.zig");
 const laser = @import("../effects/laser.zig");
 const laser_scene = @import("../effects/laser_scene.zig");
 const binding = @import("../switcher/preview.zig");
+const hover = @import("preview_hover.zig");
+const monotonicMs = @import("platform").clock.monotonicMs;
 const gpa = @import("../main.zig").gpa;
 
 const Preview = @This();
 
-/// How long a preview outlives the pointer leaving both it and its chip.
-pub const grace_ms: i32 = 90;
 /// Space between the panel's edge and the window inside it, logical px.
 const pad: f32 = 8;
 const title_height = 24;
@@ -79,34 +79,89 @@ fn usable(bar: *const Taskbar) bool {
     return !bar.fullscreen_hidden and !bar.parked;
 }
 
-/// The taskbar's hover target changed: show the hovered window, or let the
-/// preview go after its grace.
+fn eligible(bar: *Taskbar, output: *Output, window: *Toplevel) bool {
+    const server = bar.server;
+    const input = &server.input;
+    return !server.shutting_down and output.taskbar == bar and output.isAvailable() and usable(bar) and
+        laser_scene.enabled(server, .preview) and server.locker == null and server.polkit_dialog == null and
+        !server.switcher.active() and !server.world.overview.active() and server.screenshot_selector.output == null and
+        input.open_start_menu == null and input.window_menu.node == null and input.cursor_mode == .passthrough and
+        input.active_buttons == 0 and input.seat.drag == null and input.taskbar_drag == null and
+        window.in_world and !window.closing;
+}
+
+/// Chip feedback is already updated. Only the preview waits for a cold hover.
 pub fn hoverChanged(bar: *Taskbar, target: Taskbar.Target) void {
     const server = bar.server;
-    // The pointer is on the taskbar, not on the preview.
     if (server.taskbar_preview) |self| self.pointer_inside = false;
-    switch (target) {
-        .chip => |window| show(bar, window),
-        else => if (server.taskbar_preview) |self| self.leave(),
+    if (target != .chip) {
+        cancelOpening(server);
+        if (server.taskbar_preview) |self| self.leave();
+        return;
+    }
+    const output = Output.fromWlr(bar.wlr_output) orelse return closeAll(server);
+    if (!eligible(bar, output, target.chip)) return closeAll(server);
+    const now = monotonicMs();
+    const active = if (server.taskbar_preview) |self| !self.closing else false;
+    const had_pending = server.preview_hover.pending != null;
+    switch (server.preview_hover.enter(.{ .output_id = output.id, .window_id = target.chip.id }, now, active)) {
+        .wait => armOpening(server, now),
+        .open => {
+            if (had_pending) if (server.preview_open_timer) |timer| timer.timerUpdate(0) catch {};
+            show(bar, output, target.chip);
+        },
     }
 }
 
-fn show(bar: *Taskbar, window: *Toplevel) void {
+fn cancelOpening(server: *Server) void {
+    if (server.preview_hover.pending == null) return;
+    server.preview_hover.leave();
+    if (server.preview_open_timer) |timer| timer.timerUpdate(0) catch {};
+}
+
+fn armOpening(server: *Server, now: i64) void {
+    const timer = server.preview_open_timer orelse blk: {
+        const source = server.wl_server.getEventLoop().addTimer(*Server, openingExpired, server) catch {
+            server.preview_hover.leave();
+            return;
+        };
+        server.preview_open_timer = source;
+        break :blk source;
+    };
+    timer.timerUpdate(@intCast(@max(1, server.preview_hover.deadline - now))) catch server.preview_hover.leave();
+}
+
+fn openingExpired(server: *Server) c_int {
+    if (server.preview_hover.pending == null) return 0;
+    const now = monotonicMs();
+    const target = server.preview_hover.expire(now) orelse {
+        armOpening(server, now);
+        return 0;
+    };
+    const input = &server.input;
+    const hit = scene.hitTest(server, input.cursor.x, input.cursor.y);
+    if (hit != .taskbar) return 0;
+    const bar = hit.taskbar.bar;
+    const output = Output.fromWlr(bar.wlr_output) orelse return 0;
+    if (target.output_id != output.id or output.taskbar != bar) return 0;
+    const window = server.findToplevelById(target.window_id) orelse return 0;
+    const chip = bar.hitTest(hit.taskbar.sx, hit.taskbar.sy);
+    if (chip != .chip or chip.chip != window or bar.hover_target != .chip or bar.hover_target.chip != window) return 0;
+    show(bar, output, window);
+    return 0;
+}
+
+fn show(bar: *Taskbar, output: *Output, window: *Toplevel) void {
     const server = bar.server;
-    if (server.input.open_start_menu != null) {
-        closeAll(server);
-        return;
-    }
-    const output = Output.fromWlr(bar.wlr_output) orelse return;
-    if (!laser_scene.enabled(server, .preview) or !usable(bar) or server.locker != null or server.switcher.active()) return;
+    if (!eligible(bar, output, window)) return invalidate(server);
     if (server.taskbar_preview) |self| {
-        if (self.window_id == window.id and self.output == output and !self.closing) {
+        if (self.window_id == window.id and self.output == output) {
             self.cancelGrace();
             return;
         }
         self.destroy();
     }
-    const self = create(output, window) catch return;
+    const self = create(output, window) catch return invalidate(server);
     server.taskbar_preview = self;
 }
 
@@ -267,7 +322,7 @@ pub fn tick(output: *Output, now_ms: i64) bool {
 }
 
 fn destroyAnimating(self: *Preview) bool {
-    self.destroy();
+    closeAll(self.server);
     return false;
 }
 
@@ -292,12 +347,14 @@ pub fn frameDone(output: *Output, when: *const std.posix.timespec) void {
 
 /// The pointer is on the preview: it stays.
 pub fn pointerOver(self: *Preview) void {
+    cancelOpening(self.server);
     self.pointer_inside = true;
     self.cancelGrace();
 }
 
 /// The pointer went somewhere that is neither the preview nor a chip.
 pub fn pointerAway(server: *Server) void {
+    cancelOpening(server);
     const self = server.taskbar_preview orelse return;
     if (!self.pointer_inside) return;
     self.pointer_inside = false;
@@ -307,20 +364,21 @@ pub fn pointerAway(server: *Server) void {
 pub fn press(self: *Preview) void {
     if (self.closing) return;
     const server = self.server;
-    const window = server.findToplevelById(self.window_id) orelse return self.destroy();
+    const output = self.output;
+    const window = server.findToplevelById(self.window_id) orelse return closeAll(server);
     self.dismiss();
     if (window.minimized) window.restore() else server.world.focus(window);
-    server.world.navigateTo(window, self.output);
+    server.world.navigateTo(window, output);
 }
 
 fn leave(self: *Preview) void {
     if (self.closing or self.pointer_inside) return;
     const timer = self.timer orelse blk: {
-        const source = self.server.wl_server.getEventLoop().addTimer(*Preview, expire, self) catch return self.dismiss();
+        const source = self.server.wl_server.getEventLoop().addTimer(*Preview, expire, self) catch return self.dismissNaturally();
         self.timer = source;
         break :blk source;
     };
-    timer.timerUpdate(grace_ms) catch self.dismiss();
+    timer.timerUpdate(hover.close_delay_ms) catch self.dismissNaturally();
 }
 
 fn cancelGrace(self: *Preview) void {
@@ -334,12 +392,22 @@ fn cancelGrace(self: *Preview) void {
 }
 
 fn expire(self: *Preview) c_int {
-    self.dismiss();
+    self.dismissNaturally();
     return 0;
 }
 
 /// Run back into the chip, then go; takes no more input meanwhile.
-pub fn dismiss(self: *Preview) void {
+fn dismiss(self: *Preview) void {
+    invalidate(self.server);
+    self.startClosing();
+}
+
+fn dismissNaturally(self: *Preview) void {
+    self.server.preview_hover.naturallyDismissed(monotonicMs());
+    self.startClosing();
+}
+
+fn startClosing(self: *Preview) void {
     if (self.closing) return;
     if (self.timer) |timer| timer.timerUpdate(0) catch {};
     if (self.projector.settled(anim.nowMs()) and laser.duration(self.server.config.compositor.projection_duration_ms) == 0) return self.destroy();
@@ -362,7 +430,19 @@ pub fn destroy(self: *Preview) void {
     gpa.destroy(self);
 }
 
-/// Every preview goes at once (output removed, shutdown, setting turned off).
+pub fn invalidate(server: *Server) void {
+    cancelOpening(server);
+    server.preview_hover.reset();
+}
+
+/// Dismiss both visible and pending previews.
 pub fn closeAll(server: *Server) void {
+    invalidate(server);
     if (server.taskbar_preview) |self| self.destroy();
+}
+
+pub fn shutdown(server: *Server) void {
+    closeAll(server);
+    if (server.preview_open_timer) |timer| timer.remove();
+    server.preview_open_timer = null;
 }
