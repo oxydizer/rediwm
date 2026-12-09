@@ -204,7 +204,8 @@ fn paintFrame(self: *Preview, window: *Toplevel) void {
 /// The window's layers inside the panel as it is shown now.
 fn placeContent(self: *Preview) void {
     const stack = &self.content;
-    const shown = self.projector.shown;
+    const scan = self.projector.opening == .scan_in;
+    const shown = if (scan) [4]i32{ self.final.x, self.final.y, self.final.width, self.final.height } else self.projector.shown;
     const visible = self.frame.node.enabled and shown[2] > 0 and shown[3] > 0;
     const shrink = if (self.final.width > 0) @as(f32, @floatFromInt(shown[2])) / @as(f32, @floatFromInt(self.final.width)) else 1;
     const inset = pad * shrink;
@@ -229,7 +230,13 @@ fn placeContent(self: *Preview) void {
         layer.node.setDestSize(at.right - at.left, at.bottom - at.top);
         layer.node.node.setPosition(x + at.left, y + at.top);
         if (layer.node.opacity != self.frame.opacity) layer.node.setOpacity(self.frame.opacity);
-        layer.node.node.setEnabled(true);
+        const clip: ?wlr.Box = if (self.projector.reveal) |r| .{
+            .x = self.final.x + r.x - layer.node.node.x,
+            .y = self.final.y + r.y - layer.node.node.y,
+            .width = r.width,
+            .height = r.height,
+        } else null;
+        layer.node.node.setEnabled(@import("../projection.zig").setRevealClip(&layer.node.node, clip));
     }
 }
 

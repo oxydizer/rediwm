@@ -118,7 +118,7 @@ pub const Projector = struct {
     focus: laser_focus.Focus = .{},
     focus_beam: ?*sn.Buffer = null,
     focus_outline: ?*sn.Buffer = null,
-    /// The node shows part of its buffer (a scan-in reveal in progress).
+    /// Leaf-local reveal during Scan-in; null for unrestricted drawing.
     reveal: ?wlr.Box = null,
     drawn: ?Drawn = null,
 
@@ -231,7 +231,7 @@ pub const Projector = struct {
         if (!projection.setRevealClip(&node.node, self.reveal)) {
             // Fail closed if the clip cannot be installed.
             node.node.setEnabled(false);
-            return true;
+            return !self.motion.settled(now_ms);
         }
         // A short fade so the first, thinnest frames are not a bright sliver.
         const opacity = std.math.clamp(p / (if (reveal) @as(f32, 0.15) else 0.3), 0, 1);
