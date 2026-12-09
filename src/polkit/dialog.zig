@@ -63,6 +63,7 @@ pub const Dialog = struct {
             return;
         };
         server.polkit_dialog = dialog;
+        @import("../taskbar/preview.zig").closeAll(server);
         server.input.start_key = null;
         if (server.xwayland) |xwayland| xwayland.pointer_queue.reset(xwayland);
         @import("../extra_protocols.zig").rediwm_protocols_revoke(server.extra_protocols);

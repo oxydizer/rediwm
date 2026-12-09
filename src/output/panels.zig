@@ -75,7 +75,10 @@ pub fn openMenu(output: *Output, mode: StartMenu.Mode) void {
         };
     }
     output.server.input.open_start_menu = output.start_menu;
-    if (output.start_menu) |start_menu| start_menu.buffer_node.node.raiseToTop();
+    if (output.start_menu) |start_menu| {
+        @import("../taskbar/preview.zig").closeAll(output.server);
+        start_menu.buffer_node.node.raiseToTop();
+    }
     if (output.taskbar) |bar| {
         bar.start.open = true;
         bar.start.open_amt.retargetTo(Taskbar.nowMs(), 1, anim.curveFor(.start_button));

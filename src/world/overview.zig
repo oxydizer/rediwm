@@ -89,6 +89,7 @@ pub fn toggle(self: *Self, world: *World) void {
         self.clear();
         return;
     }
+    @import("../taskbar/preview.zig").closeAll(server);
     self.saved = world.sampledCamera(anim.nowMs());
     // Preserve the view actually on screen, even when invoked mid-animation.
     if (@abs(self.saved.?.targetZoom() - self.saved.?.zoom()) > 1e-9) self.saved.?.focus_zoom = self.saved.?.zoom();

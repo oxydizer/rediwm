@@ -174,7 +174,10 @@ pub fn updateTaskbarFullscreenVisibility(server: *Server) void {
     while (iterator.next()) |output| {
         const bar = output.taskbar orelse continue;
         // Remembered for the per-frame tick, which also enables the tree.
-        bar.fullscreen_hidden = fullscreen_output == output and server.world.panorama.output != output;
+        const hidden = fullscreen_output == output and server.world.panorama.output != output;
+        if (hidden and !bar.fullscreen_hidden)
+            @import("../taskbar/preview.zig").invalidateTarget(server, output.id, null);
+        bar.fullscreen_hidden = hidden;
         bar.tree.node.setEnabled(!bar.fullscreen_hidden and !bar.parked);
     }
 }

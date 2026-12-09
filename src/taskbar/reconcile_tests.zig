@@ -38,6 +38,9 @@ fn failedReconcile(reconcile: fn (*Taskbar, i64, std.mem.Allocator) bool, fail_i
     const icon = svc.request("app", 16).ready;
 
     var bar: Taskbar = undefined;
+    var output: @import("wlroots").Output = undefined;
+    output.data = null;
+    bar.wlr_output = &output;
     bar.server = &server;
     bar.network_presence = .{};
     bar.hover_target = .{ .chip = &closed };

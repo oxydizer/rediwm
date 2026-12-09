@@ -29,6 +29,8 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
     const was_parked = bar.parked;
     const revealing = reveal.syncReveal(bar, now_ms);
     if (bar.parked != was_parked) {
+        if (bar.parked) if (@import("../Output.zig").fromWlr(bar.wlr_output)) |output|
+            @import("preview.zig").invalidateTarget(bar.server, output.id, null);
         bar.server.updateTaskbarFullscreenVisibility();
     }
     if (bar.parked) {

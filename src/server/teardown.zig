@@ -20,6 +20,7 @@ pub fn deinit(server: *Server) void {
     // here. In both cases save before tearing down Xwayland or native clients.
     const already_terminating = server.shutting_down;
     server.shutting_down = true;
+    @import("../taskbar/preview.zig").shutdown(server);
     if (server.media_lifecycle) |lifecycle| {
         server.media_lifecycle = null;
         lifecycle.destroy();
@@ -228,7 +229,6 @@ fn destroyRenderer(server: *Server) void {
     server.backend.destroy();
     server.input.deinit();
     server.world.deinit();
-    @import("../taskbar/preview.zig").closeAll(server);
     @import("../effects/laser_scene.zig").deinit(server);
     server.nodes.destroy();
     server.start_menu_catalog.deinit();
