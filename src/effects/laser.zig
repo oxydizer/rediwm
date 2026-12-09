@@ -227,6 +227,13 @@ pub const Pass = struct {
     strength: f32 = 0,
 };
 
+/// A rect's corners clockwise from the top-left, and the direction into it
+/// from each.
+pub fn cornersOf(rect: Rect) [4]Point {
+    return .{ .{ rect.x, rect.y }, .{ rect.x + rect.w, rect.y }, .{ rect.x + rect.w, rect.y + rect.h }, .{ rect.x, rect.y + rect.h } };
+}
+pub const inward_dirs = [4]Point{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } };
+
 /// The lighter core colour the rays and rim mix towards.
 pub fn coreColor(rgb: [3]f32) [3]f32 {
     return .{ std.math.lerp(rgb[0], 1, 0.6), std.math.lerp(rgb[1], 1, 0.55), std.math.lerp(rgb[2], 1, 0.45) };
@@ -291,27 +298,7 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
         const t = std.math.clamp(look.outline_progress / 0.35, 0, 1);
         const collapse = t * t * (3 - 2 * t);
         m.collapse = collapse;
-        var feeds: [4]Point = undefined;
-        var tips: [4]Point = undefined;
-        const tip_inset = radius * (1 - std.math.sqrt1_2);
-        const axis = edgeDirection(ap);
-        const center: Point = .{ rect.x + rect.w / 2, rect.y + rect.h / 2 };
-        for (corners, 0..) |corner, i| {
-            feeds[i] = if (nearA(ap, corner)) ap.a else ap.b;
-            tips[i] = .{
-                corner[0] + inward[i][0] * tip_inset,
-                corner[1] + inward[i][1] * tip_inset,
-            };
-        }
-        for (0..4) |i| {
-            const j = (i + 1) % 4;
-            const across = @abs(dot(corners[j], axis) - dot(corners[i], axis)) < 0.5;
-            if (across and std.meta.eql(feeds[i], feeds[j])) {
-                const along = dot(feeds[i], axis) - dot(corners[i], axis);
-                if (along * (dot(center, axis) - dot(corners[i], axis)) >= 0) continue;
-            }
-            strip(m, ap, feeds[i], tips[i], feeds[j], tips[j], curtain_rows, 0);
-        }
+        curtains(m, ap, rect, corners, inward, radius);
 
         // Separate geometry per filament: no shader-space squeezing.
         // Fade the extras out as they join the two persistent corner rays.
@@ -354,6 +341,37 @@ pub fn beam(ap: Aperture, rect: Rect, look: Look, progress: f32) ?ribbon.Geometr
     return g;
 }
 
+/// Four curtains, one per side of `rect`, each fed by the aperture end nearer
+/// to its corners and ending on the middle of their arcs. A side whose two
+/// corners share a feed and face away from it would be a sliver behind the
+/// surface: skipped.
+pub fn curtains(m: *ribbon.Mesh, ap: Aperture, rect: Rect, corners: [4]Point, inward: [4]Point, radius: f32) void {
+    var feeds: [4]Point = undefined;
+    var tips: [4]Point = undefined;
+    for (corners, 0..) |corner, i| {
+        feeds[i] = if (nearA(ap, corner)) ap.a else ap.b;
+        tips[i] = cornerTip(corner, inward[i], radius);
+    }
+    const axis = edgeDirection(ap);
+    const center: Point = .{ rect.x + rect.w / 2, rect.y + rect.h / 2 };
+    for (0..4) |i| {
+        const j = (i + 1) % 4;
+        const across = @abs(dot(corners[j], axis) - dot(corners[i], axis)) < 0.5;
+        if (across and std.meta.eql(feeds[i], feeds[j])) {
+            const along = dot(feeds[i], axis) - dot(corners[i], axis);
+            if (along * (dot(center, axis) - dot(corners[i], axis)) >= 0) continue;
+        }
+        strip(m, ap, feeds[i], tips[i], feeds[j], tips[j], curtain_rows, 0);
+    }
+}
+
+/// The middle of a rounded corner's arc: where rays end, not on the square
+/// corner outside the surface.
+pub fn cornerTip(corner: Point, inward: Point, radius: f32) Point {
+    const inset = radius * (1 - std.math.sqrt1_2);
+    return .{ corner[0] + inward[0] * inset, corner[1] + inward[1] * inset };
+}
+
 /// Rows of a pass fan.
 pub const fan_rows = 3;
 
@@ -365,13 +383,13 @@ pub const filament_count = 8;
 /// overflows, so the budget must hold with room to spare.
 pub const max_beam_vertices = blk: {
     const join = 2;
-    const curtains = 4 * (2 * (curtain_rows + 1) + join);
+    const curtain_strips = 4 * (2 * (curtain_rows + 1) + join);
     const filaments = filament_count * (4 + join);
     const outline_rays = 2 * (4 + join);
     const scan_fan = 2 * (curtain_rows + 1) + join;
     const trace_fan = 2 * (fan_rows + 1) + join;
     const rim = join + 2 * (4 * (rim_arc_steps + 1) + 1);
-    break :blk curtains + filaments + outline_rays + scan_fan + trace_fan + rim;
+    break :blk curtain_strips + filaments + outline_rays + scan_fan + trace_fan + rim;
 };
 
 comptime {
@@ -409,13 +427,20 @@ pub fn outlineTracePositions(edge: Edge, progress: f32) [2]f32 {
     };
 }
 
+/// Half-width of an outline ray, logical px.
+pub const outline_ray_width: f32 = 3;
+
 /// Constant-width ray with independent shader coordinates.
 fn outlineRay(m: *ribbon.Mesh, ap: Aperture, origin: Point, target: Point, opacity: f32) void {
+    ray(m, ap, origin, target, opacity, outline_ray_width);
+}
+
+/// A ray `width` px either side of its line, `opacity` riding in w (10 + opacity).
+pub fn ray(m: *ribbon.Mesh, ap: Aperture, origin: Point, target: Point, opacity: f32, width: f32) void {
     const dx = target[0] - origin[0];
     const dy = target[1] - origin[1];
     const len = std.math.hypot(dx, dy);
     if (len < 0.001) return;
-    const width: f32 = 3;
     const nx = -dy / len * width;
     const ny = dx / len * width;
     const first: Point = .{ origin[0] - nx, origin[1] - ny };
@@ -484,12 +509,17 @@ pub const rim_arc_steps = 3;
 /// How much of the perimeter parameter s each arc spans around its middle.
 pub const rim_arc_span: f32 = 0.02;
 
-const RimPoint = struct { inner: Point, outer: Point, s: f32 };
+pub const RimPoint = struct { inner: Point, outer: Point, s: f32 };
 
 /// The point `t` (0 to 1) along corner `corner`'s arc (4 wraps to the
 /// first) on the rim: on the arc of `radius` around the corner's centre, and
 /// `rim_width` outside it.
 fn rimPoint(corners: [4]Point, inward: [4]Point, radius: f32, corner: usize, t: f32) RimPoint {
+    return rimPointWidth(corners, inward, radius, corner, t, rim_width);
+}
+
+/// `rimPoint` for a rim `width` px wide.
+pub fn rimPointWidth(corners: [4]Point, inward: [4]Point, radius: f32, corner: usize, t: f32, width: f32) RimPoint {
     const c = corner % 4;
     const centre: Point = .{ corners[c][0] + inward[c][0] * radius, corners[c][1] + inward[c][1] * radius };
     // Corner c's arc turns from the side before it to the side after it:
@@ -499,7 +529,7 @@ fn rimPoint(corners: [4]Point, inward: [4]Point, radius: f32, corner: usize, t: 
     const dir: Point = .{ @cos(angle), @sin(angle) };
     return .{
         .inner = .{ centre[0] + dir[0] * radius, centre[1] + dir[1] * radius },
-        .outer = .{ centre[0] + dir[0] * (radius + rim_width), centre[1] + dir[1] * (radius + rim_width) },
+        .outer = .{ centre[0] + dir[0] * (radius + width), centre[1] + dir[1] * (radius + width) },
         .s = @as(f32, @floatFromInt(corner)) / 4 + (t - 0.5) * rim_arc_span,
     };
 }
@@ -602,7 +632,7 @@ fn edgeDirection(ap: Aperture) Point {
     return .{ dx / len, dy / len };
 }
 
-fn nearA(ap: Aperture, p: Point) bool {
+pub fn nearA(ap: Aperture, p: Point) bool {
     // Project onto the aperture's direction; the midpoint splits it.
     const dx = ap.b[0] - ap.a[0];
     const dy = ap.b[1] - ap.a[1];
@@ -618,7 +648,7 @@ fn lerp2(a: Point, b: Point, t: f32) Point {
     return .{ std.math.lerp(a[0], b[0], t), std.math.lerp(a[1], b[1], t) };
 }
 
-fn push(m: *ribbon.Mesh, ap: Aperture, p: Point, attr: [2]f32) void {
+pub fn push(m: *ribbon.Mesh, ap: Aperture, p: Point, attr: [2]f32) void {
     std.debug.assert(m.count < m.vertices.len);
     const q = ap.clip(p);
     m.vertices[m.count] = .{ q[0], q[1], attr[0], attr[1] };
@@ -718,4 +748,5 @@ test {
     _ = @import("laser_tests.zig");
     _ = @import("laser_motion.zig");
     _ = @import("popup_material.zig");
+    _ = @import("laser_focus.zig");
 }

@@ -7043,6 +7043,10 @@ msgid "Project taskbar popups"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "Project the hovered control"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "Project the start menu"
 msgstr ""
 
@@ -10643,6 +10647,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "laptop suspend sleep power off shut down"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "laser beam hover widget button focus"
 msgstr ""
 
 #: src/control_center/search_index.zig

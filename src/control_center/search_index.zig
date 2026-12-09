@@ -141,6 +141,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .appearance, .title = i18n.msg("Project taskbar popups"), .target = "popup_projection", .keywords = i18n.msg("laser beam light calendar volume") },
     .{ .page = .appearance, .title = i18n.msg("Project the start menu"), .target = "start_projection", .keywords = i18n.msg("laser beam light") },
     .{ .page = .appearance, .title = i18n.msg("Beam motion"), .target = "projection_motion", .keywords = i18n.msg("laser scan trace animation") },
+    .{ .page = .appearance, .title = i18n.msg("Project the hovered control"), .target = "projection_widget_focus", .keywords = i18n.msg("laser beam hover widget button focus") },
     .{ .page = .appearance, .title = i18n.msg("Popup background effects"), .target = "popup_material_enabled", .keywords = i18n.msg("material smoke frosted glass transparent start menu popup") },
     .{ .page = .appearance, .title = i18n.msg("Material"), .target = "popup_material", .keywords = i18n.msg("popup background smoke frosted glass clear air") },
     .{ .page = .appearance, .title = i18n.msg("Material intensity"), .target = "popup_material_intensity", .keywords = i18n.msg("popup background strength") },

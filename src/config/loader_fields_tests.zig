@@ -386,6 +386,7 @@ test "laser projection settings default on and keep to their ranges" {
     try std.testing.expectEqual(types.ProjectionMotionStyle.scan, c.projection_motion_style);
     try std.testing.expectEqual(@as(f32, 5), c.projection_motion_period);
     try std.testing.expect(!c.popup_material_enabled and c.popup_material_animated);
+    try std.testing.expect(c.projection_widget_focus);
     try std.testing.expectEqual(types.PopupMaterial.smoke, c.popup_material);
     try std.testing.expectEqual(@as(f32, 0.65), c.popup_material_intensity);
     var cfg = try parse(std.testing.allocator,

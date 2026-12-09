@@ -81,6 +81,9 @@ state: State = .opening,
 slide: Anim = .{},
 /// Start mode grows out of the start button (`effects/laser_scene.zig`).
 projector: @import("../effects/laser_scene.zig").Projector = .{},
+/// Where the pointer is over the menu, in its tree's coordinates; null once
+/// it leaves. Widget projection looks up its control from here each frame.
+pointer_at: ?[2]f32 = null,
 /// The background material behind the menu's controls (`effects/popup_material.zig`).
 material: @import("../effects/material_scene.zig").Material = .{},
 dirty: bool = true,

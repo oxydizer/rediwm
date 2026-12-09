@@ -410,6 +410,58 @@ pub fn interactionHit(
     };
 }
 
+/// The corner radius an interactive control is drawn with, logical px, at
+/// height `h`; null for anything else. Proximity glow and the laser's
+/// widget projection follow the same corners.
+pub fn controlRadius(widget: *const Widget, palette: theme.Theme, h: f32) ?f32 {
+    const field_widget = @import("widgets/field.zig");
+    return switch (widget.kind) {
+        .button => |data| data.radius orelse palette.radius,
+        .row => |data| if (data.background) |style| style.radius else palette.radius,
+        .checkbox => palette.checkbox_radius,
+        .text_input => |data| field_widget.metrics(data.field.size, palette).radius,
+        .secret_input => |data| field_widget.metrics(data.field.size, palette).radius,
+        .toggle => |data| if (data.style == .settings) palette.toggle_radius else h / 2,
+        .slider => h / 2,
+        .select, .segmented, .stepper, .arrangement => palette.radius,
+        .swatch => palette.swatch_radius,
+        else => null,
+    };
+}
+
+/// What a laser projection lights: the control under the pointer as the
+/// interaction surface sees it, by value. `id` only tells targets apart; it
+/// is never dereferenced.
+pub const ProjectionTarget = struct {
+    id: u64,
+    /// Visible bounds in the tree's coordinates, cut to its scroll and
+    /// ancestor clips.
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+};
+
+/// The eligible control at (`x`, `y`): the nearest interactive ancestor of
+/// the deepest hit (a label inside a button gives the button), enabled and
+/// at least partly visible. Null over empty space, passive or disabled
+/// widgets, or a control scrolled out of view.
+pub fn projectionTarget(root: *Widget, x: f32, y: f32, palette: theme.Theme) ?ProjectionTarget {
+    const hit_widget = hitTestWithScrollAncestor(root, x, y).widget orelse return null;
+    const widget = findInteractive(hit_widget) orelse return null;
+    const hit = interactionHit(root, widget, x, y) orelse return null;
+    if (hit.role == .passive or !hit.enabled) return null;
+    const visible = button_widget.intersectRect(hit.rect, hit.clip);
+    if (visible.w <= 0 or visible.h <= 0) return null;
+    // An open dropdown lights its list; a control keeps its own corners.
+    const radius = if (widget.kind == .select and widget.kind.select.open and hit.rect.h != widget.computed_height)
+        palette.radius
+    else
+        controlRadius(widget, palette, hit.rect.h) orelse palette.radius;
+    return .{ .id = hit.id, .x = visible.x, .y = visible.y, .w = visible.w, .h = visible.h, .radius = @min(radius, @min(visible.w, visible.h) / 2) };
+}
+
 pub fn isInteractiveButtonOrRow(widget: *const Widget) bool {
     return switch (widget.kind) {
         .button => |data| data.state != .disabled,

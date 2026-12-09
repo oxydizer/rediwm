@@ -277,6 +277,7 @@ pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
         .full_corners = menu.projector.cropped,
         .fill = theme.global.start_menu_bg,
     });
+    menu.projector.restack(menu.buffer_node);
     if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(progress, slide_distance) == 0)) menu.state = .open;
 }
 

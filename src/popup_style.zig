@@ -45,7 +45,7 @@ pub fn rootAlpha(surface: Surface, alpha: f32) f32 {
 
 /// Draw a taskbar popup's background material behind `node` as placed this
 /// frame (after the projector or the slide has placed it).
-pub fn syncMaterial(material: *material_scene.Material, output: *Output, node: *sn.Buffer, final: wlr.Box, projector: *const @import("effects/laser_scene.zig").Projector) void {
+pub fn syncMaterial(material: *material_scene.Material, output: *Output, node: *sn.Buffer, final: wlr.Box, projector: *@import("effects/laser_scene.zig").Projector) void {
     const tokens = ui.theme.global;
     material.sync(output, node, .{
         .final = final,
@@ -53,6 +53,7 @@ pub fn syncMaterial(material: *material_scene.Material, output: *Output, node: *
         .full_corners = projector.cropped,
         .fill = tokens.popup_bg orelse tokens.window_bg,
     });
+    projector.restack(node);
 }
 
 pub fn configureGlass(effect: *?*glass.Effect, engine: ?*glass.Engine, node: *sn.Buffer, factor: f32, surface: Surface) void {
