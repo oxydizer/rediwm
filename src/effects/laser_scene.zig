@@ -551,6 +551,11 @@ pub fn tick(output: *Output, now_ms: i64) bool {
         retired.finish();
     }
     hub.wake(output.server, now_ms);
+    // Stationary window menus have no projector to refresh their material.
+    const menu = &output.server.input.window_menu;
+    if (menu.output == output) {
+        if (menu.node) |node| menu.material.follow(node, null);
+    }
     return animating;
 }
 
