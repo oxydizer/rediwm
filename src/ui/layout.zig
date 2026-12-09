@@ -420,6 +420,8 @@ pub const SliderData = struct {
     /// The value `stepBars` last saw; NaN until its first look, so a freshly
     /// built slider doesn't read as changed.
     observed: f32 = std.math.nan(f32),
+    /// Shown dimmed; takes no pointer, keyboard focus or proximity glow.
+    disabled: bool = false,
     on_change: *const fn (?*anyopaque, usize, f32) void,
 };
 
