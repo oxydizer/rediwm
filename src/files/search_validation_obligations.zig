@@ -42,7 +42,7 @@ pub const Entry = struct {
 /// A worker result alone cannot remove an entry. Only explicit resolution,
 /// supersession/cancellation, or session teardown can retire it.
 pub const Store = struct {
-    entries: [capacity]?Entry = [_]?Entry{null} ** capacity,
+    entries: [capacity]?Entry = @splat(null),
     count: usize = 0,
     path_bytes: usize = 0,
 
