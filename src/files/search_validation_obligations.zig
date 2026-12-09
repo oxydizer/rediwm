@@ -169,8 +169,8 @@ test "rejected observation retains an independently owned validation obligation"
     try std.testing.expect(store.retry(submitted));
     try std.testing.expectEqual(State.reserved, store.entries[0].?.state);
     store.supersedeRevision(1, 2, 11);
-    try std.testing.expect(!store.resolve(allocator, first));
-    try std.testing.expect(!store.retry(first));
+    try std.testing.expect(!store.resolve(allocator, submitted));
+    try std.testing.expect(!store.retry(submitted));
     const fresh = store.nextReserved(1, 2).?;
     try std.testing.expectEqual(@as(u64, 11), fresh.mutation_revision);
     try std.testing.expect(store.markSubmitted(fresh));
