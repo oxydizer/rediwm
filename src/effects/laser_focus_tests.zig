@@ -177,7 +177,7 @@ test "faint at low strength, in budget with the largest controls" {
 }
 
 test "hover rays and filaments share the aperture midpoint across positions" {
-    inline for (.{ laser.Edge.bottom, .top, .left, .right }) |edge| {
+    for ([_]laser.Edge{ .bottom, .top, .left, .right }) |edge| {
         const ap = laser.aperture(trigger, edge);
         const axis: usize = if (edge == .bottom or edge == .top) 0 else 1;
         const midpoint = (ap.a[axis] + ap.b[axis]) / 2;
