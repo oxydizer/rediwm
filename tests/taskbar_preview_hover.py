@@ -143,11 +143,24 @@ class PreviewTest:
             wait_for(lambda: not self.preview(), "closing animation completed")
             ipc.action("set_anim_time", {"ms": None})
         else:
-            wait_for(lambda: self.picked(first), "zero-duration vertical preview", timeout=2)
-            self.move(first, inward=30)
-            self.move(first, inward=85)
+            frame = wait_for(
+                lambda: next((node for node in self.preview() if node["enabled"] and node["box"]["width"]), None),
+                "zero-duration vertical preview", timeout=2,
+            )
+            out = outputs(ipc)[self.primary]
+            bar = next(bar["box"] for bar in ipc.get_shell_state()["taskbars"] if bar["output"] == self.primary)
+            x = frame["x"] - out["x"]
+            centre = (
+                x + round(frame["box"]["width"] / (2 * out["scale"])),
+                frame["y"] - out["y"] + round(frame["box"]["height"] / (2 * out["scale"])),
+            )
+            gap = (bar["x"] + bar["width"] - out["x"] + x) // 2, centre[1]
+            assert bar["x"] + bar["width"] - out["x"] < gap[0] < x, (bar, frame)
+            assert ipc.hit_test(*centre, output=self.primary)["target_type"] == "taskbar_preview", frame
+            ipc.move_cursor(*gap, output=self.primary)
+            ipc.move_cursor(*centre, output=self.primary)
             time.sleep(.15)
-            assert self.picked(first), "vertical preview closed across gap"
+            assert ipc.hit_test(*centre, output=self.primary)["target_type"] == "taskbar_preview", "vertical preview closed across gap"
 
             ipc.minimize(first)
             wait_for(lambda: next(w for w in ipc.get_windows() if w["id"] == first)["is_minimized"],
@@ -196,10 +209,15 @@ class PreviewTest:
         ipc, tmp, other = self.ipc, self.tmp, self.other
         # Toggling these states back before the original deadline
         # must not make the old request valid again.
+        ipc.action("move_window_to", {"id": second, "output": self.primary})
         ipc.action("focus_window", {"id": second})
+        ipc.wait_for("window_geometry_settled", window_id=second)
+        assert (ipc.get_focused_window() or {}).get("id") == second, "fullscreen fixture window did not receive focus"
         self.move(second)
+        chip = self.chip(second)
         time.sleep(.22)
         ipc.fullscreen(second)
+        assert ipc.hit_test(*chip, output=self.primary)["target_type"] != "taskbar", "fullscreen did not hide the hovered taskbar"
         ipc.fullscreen(second)
         self.absent_for(.24, "fullscreen transition revived the old deadline")
         self.away()
