@@ -73,6 +73,7 @@ pub fn applyTaskbarSlide(buffer_node: *sn.Buffer, box: wlr.Box, progress: f32, d
 }
 
 fn applySlideOffset(buffer_node: *sn.Buffer, box: wlr.Box, progress: f32, dx: i32, dy: i32) void {
+    _ = @import("projection.zig").setRevealClip(&buffer_node.node, null);
     const clamped = std.math.clamp(progress, 0, 1);
     const x = box.x + dx;
     const y = box.y + dy;

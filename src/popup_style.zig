@@ -50,7 +50,7 @@ pub fn syncMaterial(material: *material_scene.Material, output: *Output, node: *
     material.sync(output, node, .{
         .final = final,
         .radius = tokens.popup_radius,
-        .full_corners = projector.cropped,
+        .reveal = projector.reveal,
         .fill = tokens.popup_bg orelse tokens.window_bg,
     });
     projector.restack(node);
