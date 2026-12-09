@@ -181,16 +181,32 @@ pub fn quietCard(children: []Widget) Widget {
     return result;
 }
 
+/// Width of a grouped-button control: the shared size, or wider when a label
+/// would not fit in an equal segment. Two pixels of air stay on each side.
+fn segmentedFit(labels: []const []const u8) f32 {
+    var widest: f32 = 0;
+    for (labels) |text| {
+        widest = @max(widest, ui.measure.textNatural(text, .sans, 600, theme.global.font_size).w);
+    }
+    const count: f32 = @floatFromInt(@max(labels.len, 1));
+    return @max(metrics.segmented_width, (widest + 4) * count);
+}
+
 /// Keep label and control sizes consistent while reusing native widget data,
 /// including the caller's callback, disabled state and accessibility name.
 pub fn settingRow(children: *[2]Widget) Widget {
     children[0].width = .{ .flex = 1 };
     const control = &children[1];
     switch (control.kind) {
-        .select, .segmented, .stepper => {
+        .segmented => {
+            // A caller can ask for more room than the labels need.
+            const preset: f32 = if (control.width == .fixed) control.width.fixed else 0;
+            control.width = .{ .fixed = @max(segmentedFit(control.kind.segmented.labels), preset) };
+            control.height = .{ .fixed = metrics.control_height };
+        },
+        .select, .stepper => {
             control.width = .{ .fixed = switch (control.kind) {
                 .select => metrics.select_width,
-                .segmented => metrics.segmented_width,
                 .stepper => metrics.numeric_width,
                 else => unreachable,
             } };

@@ -229,8 +229,6 @@ pub const Section = struct {
     /// The page: `groups`, each one card with a title over its rows.
     group_storage: [row_count + groups.len]Widget = undefined,
     group_cards: [groups.len]Widget = undefined,
-    window_layout_children: [3]Widget = undefined,
-    window_columns: [2]Widget = undefined,
     window_detail_rows: [5]Widget = undefined,
     animation_detail_rows: [2]Widget = undefined,
     theme_management: Disclosure = .{},
@@ -594,7 +592,6 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
         panel.settingRow(&out.button_hover_glow_row_children),
         out.chrome_group_children[0],
         advanced_windows,
-        @import("appearance_preview.zig").widget(),
         panel.settingRow(&out.dim_row_children),
         window_gap_row,
         pxGroup(out, px_scrollbar_width, i18n.tr("Scrollbar width"), tokens.scrollbar_width, 4, 24, 1, &PxHandler(px_scrollbar_width, "scrollbar_width", false).changed),
@@ -617,18 +614,6 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
         }
         // An untitled group is one row that brings its own title.
         card.* = if (group.title == null) out.group_storage[start] else .{ .kind = .container, .direction = .column, .gap = panel.metrics.row_gap, .children = out.group_storage[start..at] };
-        if (group.rows[0] == .window_preview) {
-            const rows = card.children;
-            const common = rows[2 .. rows.len - 1];
-            out.window_columns = .{
-                rows[1],
-                .{ .kind = .container, .direction = .column, .gap = panel.metrics.row_gap, .children = common },
-            };
-            var columns = panel.pageGrid(&out.window_columns);
-            columns.grid_breakpoint = panel.metrics.preview_breakpoint;
-            out.window_layout_children = .{ rows[0], columns, rows[rows.len - 1] };
-            card.children = &out.window_layout_children;
-        }
         card.grid_span = group.full_width;
     }
     out.top_children = .{
@@ -686,7 +671,6 @@ pub const Row = enum {
     button_hover_glow,
     chrome_height,
     window_advanced,
-    window_preview,
     inactive_dim,
     window_gap,
     scrollbar_width,
@@ -701,7 +685,7 @@ pub const row_count = @typeInfo(Row).@"enum".field_names.len;
 pub const groups = [_]struct { title: ?i18n.Message, rows: []const Row, full_width: bool = false }{
     .{ .title = i18n.msg("Themes & colours"), .rows = &.{ .theme, .taskbar_theme, .theme_pack, .icon_theme, .dark_mode, .app_colors } },
     .{ .title = i18n.msg("Wallpaper"), .rows = &.{.wallpaper} },
-    .{ .title = i18n.msg("Windows"), .full_width = true, .rows = &.{ .window_preview, .radius, .shadow, .edge_glow, .button_hover_glow, .chrome_height, .inactive_dim, .window_gap, .scrollbar_width, .window_advanced } },
+    .{ .title = i18n.msg("Windows"), .full_width = true, .rows = &.{ .radius, .shadow, .edge_glow, .button_hover_glow, .chrome_height, .inactive_dim, .window_gap, .scrollbar_width, .window_advanced } },
     .{ .title = i18n.msg("Fonts & cursor"), .rows = &.{ .font_family, .font_size, .font_rendering, .cursor } },
     .{ .title = i18n.msg("Motion & feedback"), .rows = &.{ .animations, .reduced_motion, .focus_zoom, .switcher_style, .drag_feedback, .dodge_file_drags, .launch_splash, .animation_speed } },
     .{ .title = i18n.msg("Effects"), .rows = &.{ .effect_window_move, .effect_window_resize, .effect_window_minimize } },

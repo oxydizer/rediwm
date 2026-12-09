@@ -17,6 +17,8 @@ helpers (and `panel.ControlCenter`); `sections/` one file per page.
   state, and `settings_content` names the page viewport for automation.
 * `panel.sliderRow` places the track and readout together. For editable
   values, `number.Editor` uses the shared text field and slider snapping.
+  A setting row narrower than its fixed control caps that control to the
+  row; the preferred width comes back when the row is wider again.
   Enter applies, Escape discards, and moving away restores the saved value.
 
 * The body paints into `scene_tree` at `render_scale` and presents with

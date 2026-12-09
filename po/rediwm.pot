@@ -10125,10 +10125,6 @@ msgstr ""
 msgid "Window move undone"
 msgstr ""
 
-#: src/control_center/sections/appearance_preview.zig
-msgid "Window preview"
-msgstr ""
-
 #: src/osd_paint.zig
 msgid "Window resize undone"
 msgstr ""

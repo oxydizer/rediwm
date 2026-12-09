@@ -65,6 +65,9 @@ pub fn measureAtScale(widget: *Widget, available_width: f32, available_height: f
     if (widget.setting_row and widget.children.len == 2) {
         const label = &widget.children[0];
         const control = &widget.children[1];
+        // The preferred width stays on `width`. Ordinary resizes keep these
+        // widgets, so a narrow row only caps `max_width` and a wider row lifts it.
+        limitFixedWidth(control, inner_available_w);
         measureAtScale(control, inner_available_w, inner_available_h, scale);
         const control_width = @min(control.computed_width, inner_available_w);
         const label_width = @max(0, inner_available_w - control_width - widget.gap);
@@ -128,6 +131,19 @@ fn crossMax(widget: *const Widget, dir: Direction) f32 {
     var max_v: f32 = 0;
     for (widget.children) |*child| max_v = @max(max_v, child.axisMeasured(dir));
     return max_v;
+}
+
+fn limitFixedWidth(control: *Widget, available: f32) void {
+    if (available <= 0) return;
+    const preferred = switch (control.width) {
+        .fixed => |pixels| pixels,
+        else => return,
+    };
+    if (preferred > available) {
+        control.max_width = available;
+    } else if (control.max_width) |limit| {
+        if (limit < preferred) control.max_width = null;
+    }
 }
 
 fn resolveAxis(constraint: SizeConstraint, available: f32) ?f32 {
