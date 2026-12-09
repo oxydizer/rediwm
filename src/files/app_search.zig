@@ -2606,13 +2606,14 @@ test "mutation reconciliation retains an independent revision for each window" {
 
     // A new generation must not inherit the previous generation's cursor.
     // The same retained revision can still need validating when results arrive.
-    first.recursive_search_active = true;
-    first.recursive_generation = 5;
-    first.mutation_reconcile_revision = 14;
-    first.mutation_reconcile_generation = 4;
-    first.mutation_reconcile_cursor = 5;
-    first.recursive_results = .empty;
-    try std.testing.expect(!reconcileMutations(&first, 14));
-    try std.testing.expectEqual(@as(u64, 5), first.mutation_reconcile_generation);
-    try std.testing.expectEqual(@as(usize, 0), first.mutation_reconcile_cursor);
+    var third: App = undefined;
+    third.recursive_search_active = true;
+    third.recursive_generation = 5;
+    third.mutation_reconcile_revision = 14;
+    third.mutation_reconcile_generation = 4;
+    third.mutation_reconcile_cursor = 5;
+    third.recursive_results = .empty;
+    try std.testing.expect(!reconcileMutations(&third, 14));
+    try std.testing.expectEqual(@as(u64, 5), third.mutation_reconcile_generation);
+    try std.testing.expectEqual(@as(usize, 0), third.mutation_reconcile_cursor);
 }
