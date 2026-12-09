@@ -82,6 +82,7 @@ pub const input_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(InputConfig)
     .key_repeat_delay = .{ .uint = .{ .min = 1, .max = 5000 } },
     .key_repeat_rate = .{ .uint = .{ .min = 1, .max = 200 } },
     .cursor_theme = .string,
+    .hyprcursor_theme = .string,
     .cursor_size = .{ .uint = .{ .min = 1, .max = 256 } },
     // 0 is meaningful for all three (blink off / never time out / no glide),
     // so these ranges start there rather than at 1.

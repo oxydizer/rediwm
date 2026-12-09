@@ -142,6 +142,8 @@ pub const InputConfig = struct {
     key_repeat_delay: u32 = 400,
     key_repeat_rate: u32 = 25,
     cursor_theme: []const u8 = "default",
+    /// Hyprcursor directory id. Empty keeps the Xcursor path in `cursor_theme`.
+    hyprcursor_theme: []const u8 = "",
     cursor_size: u32 = 32,
     /// Text-caret behaviour, beside the other typing settings. Appearance
     /// (`caret`, `caret_width`) is in `[theme]`. Applied through

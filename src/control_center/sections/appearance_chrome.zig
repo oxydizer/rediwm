@@ -1,6 +1,7 @@
 //! Appearance callbacks for fonts, chrome, motion, taskbar position and cursor.
 
 const std = @import("std");
+const i18n = @import("i18n");
 const theme = @import("ui").theme;
 const main = @import("../../main.zig");
 const setting_save = @import("config").setting_save;
@@ -355,19 +356,43 @@ pub fn onReducedMotionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     };
 }
 
-/// Live first, then saved; the config reload that follows updates what
-/// spawned clients are told (XCURSOR_THEME).
+/// Live first, then saved. A Hyprcursor choice keeps the Xcursor companion.
+/// An Xcursor choice clears `hyprcursor_theme` in the same write. A theme
+/// that does not load leaves the previous selection in place.
 pub fn onCursorThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
     const self = section(owner);
-    const server = section(owner).cc.server;
+    const server = self.cc.server;
     const themes = self.cursor_themes orelse return;
     if (index >= themes.len) return;
-    const id = themes[index].id;
-    if (std.mem.eql(u8, id, server.input.cursorThemeName())) return;
-    server.input.applyCursorTheme(id, server.config.input.cursor_size);
-    setting_save.saveInput(main.gpa, server.io, server.config.path, "cursor_theme", id) catch |err| {
-        std.log.warn("could not save cursor_theme: {}", .{err});
-    };
+    const picked = themes[index];
+    const current = cursor_theme.choiceFor(server.input.cursorThemeName(), server.input.hyprcursorThemeName());
+    if (picked.format == current.format and std.mem.eql(u8, picked.id, current.id)) return;
+    const use_hyprcursor = picked.format == .hyprcursor;
+    const xcursor = if (use_hyprcursor) server.input.cursorThemeName() else picked.id;
+    const hyprcursor = if (use_hyprcursor) picked.id else "";
+    if (!server.input.applyCursorThemeImpl(xcursor, hyprcursor, server.config.input.cursor_size, false, true)) {
+        const select = &self.cursor_row_children[1];
+        select.kind.select.selected = cursor_theme.indexOf(themes, current);
+        select.markPaintDirty();
+        reportCursorFailure(server, picked.id);
+        return;
+    }
+    if (use_hyprcursor) {
+        setting_save.saveInput(main.gpa, server.io, server.config.path, "hyprcursor_theme", hyprcursor) catch |err| {
+            std.log.warn("could not save hyprcursor_theme: {}", .{err});
+        };
+    } else {
+        setting_save.saveCursorThemes(main.gpa, server.io, server.config.path, xcursor, hyprcursor) catch |err| {
+            std.log.warn("could not save cursor theme: {}", .{err});
+        };
+    }
+}
+
+fn reportCursorFailure(server: *@import("../../Server.zig"), id: []const u8) void {
+    std.log.warn("cursor theme '{s}' failed to load", .{id});
+    if (server.notifications) |manager| {
+        _ = manager.postNotification(i18n.tr("Appearance"), 0, "", i18n.tr("Cursor theme did not load"), id, &.{}, 1, false, true, 5000, "", null) catch {};
+    }
 }
 
 /// Live first, then saved: the config watcher's reload then finds nothing

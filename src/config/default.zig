@@ -126,6 +126,7 @@ pub const source =
     \\key_repeat_delay  = 400       # ms
     \\key_repeat_rate   = 25        # keys/sec
     \\cursor_theme      = "default"   # "default" = system cursor theme; or "phinger-cursors-dark" / "phinger-cursors-light" (bundled)
+    \\# hyprcursor_theme = ""        # Hyprcursor directory id; cursor_theme stays the Xcursor companion
     \\cursor_size       = 32
     \\caret_blink_ms    = 1060      # full on+off cycle; 0 = never blink
     \\caret_blink_timeout = 10      # seconds idle before it goes solid; 0 = never

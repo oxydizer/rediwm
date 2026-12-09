@@ -126,6 +126,11 @@ test {
     _ = @import("output_modes.zig");
     _ = @import("child_env.zig");
     _ = @import("cursor_theme.zig");
+    _ = @import("hyprcursor/meta.zig");
+    _ = @import("hyprcursor/archive.zig");
+    _ = @import("hyprcursor/theme.zig");
+    _ = @import("hyprcursor/raster.zig");
+    _ = @import("png.zig");
     _ = @import("wallpapers.zig");
     _ = @import("xwayland_surface.zig");
     _ = @import("xwayland_scale.zig");
