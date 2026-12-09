@@ -66,7 +66,8 @@ static void integration_reveal(struct rediwm_scene_renderer *r, struct wlr_backe
         wlr_output_state_set_scale(&state, scale);
         assert(wlr_output_commit_state(output, &state));
         wlr_output_state_finish(&state);
-        struct output_view view = {.scale = scale, .trans_width = WIDTH, .trans_height = HEIGHT};
+        struct output_view view = {.scale = scale, .width = WIDTH, .height = HEIGHT,
+            .trans_width = WIDTH, .trans_height = HEIGHT};
         wlr_output_effective_resolution(output, &view.logical.width, &view.logical.height);
         for (int variant = 0; variant < 5; variant++) {
         const bool textured = variant != 0;
