@@ -29,6 +29,11 @@ pub const Controls = struct {
     }
 };
 
+/// The order a dialog's footer is painted and hit tested with.
+pub fn footerOrder(dlg: *const Dialog) dialog_footer.Order {
+    return dlg.buttons.order orelse dialog_footer.preferred;
+}
+
 /// The small dialog's shared paint, hit and pointer-effect layout.
 pub const Footer = struct {
     panel: header.Rect,
@@ -51,7 +56,7 @@ pub const Footer = struct {
         };
         return .{
             .panel = panel,
-            .layout = DialogFooter.layout(actions, dlg.buttons.order orelse dialog_footer.preferred, area, .{
+            .layout = DialogFooter.layout(actions, footerOrder(dlg), area, .{
                 .arrangement = if (two) .compact else .fill,
                 .gap = 8,
                 .height = 28,
@@ -111,6 +116,9 @@ fn stepForm(self: *App, dlg: *Dialog, now: i64) interaction.Frame {
     const viewport: ui.cairo.Rect = .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) };
     var frame = interaction.Frame.init(now, viewport, self.mouse_x, self.mouse_y);
     const buttons = &dlg.buttons;
+    // Pin the order this frame paints with; moved buttons damage their old
+    // and new bounds through `frame`.
+    buttons.order = dialog_footer.preferred;
     switch (dlg.kind) {
         .git_commit => {
             const commit = &dlg.git_commit.?;
@@ -131,7 +139,7 @@ fn stepForm(self: *App, dlg: *Dialog, now: i64) interaction.Frame {
             frame.update(&buttons.compression, geo.compression.ui(), .secondary, .{});
         },
         .archive_password => {
-            const geo = @import("archive_password_dialog.zig").geometry(self.w, self.h, dlg.archive_password.?.placement);
+            const geo = @import("archive_password_dialog.zig").geometry(self.w, self.h, dlg.archive_password.?.placement, footerOrder(dlg));
             frame.update(&buttons.footer[0], geo.submit.ui(), .primary, .{});
             frame.update(&buttons.footer[1], geo.cancel.ui(), .secondary, .{});
             frame.update(&buttons.close, geo.close.ui(), .chrome, .{});
@@ -143,8 +151,6 @@ fn stepForm(self: *App, dlg: *Dialog, now: i64) interaction.Frame {
             }
         },
         else => {
-            // Moved buttons damage their old and new bounds below.
-            buttons.order = dialog_footer.preferred;
             const footer = Footer.init(self);
             for (&buttons.footer, 0..) |*control, index| {
                 frame.update(control, if (footer.declaredBox(index)) |rect| rect.ui() else null, .secondary, .{});
