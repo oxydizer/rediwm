@@ -31,7 +31,7 @@ const findScrollContainer = input_mod.findScrollContainer;
 
 fn ownsGeometry(self: *const Dispatcher, widget: *const Widget) bool {
     const metrics = self.caret.field orelse return false;
-    return metrics.owner == null or metrics.owner == @as(*const anyopaque, widget);
+    return metrics.owner == @as(*const anyopaque, widget);
 }
 
 pub fn pointerMotion(self: *Dispatcher, root: *Widget, x: f32, y: f32) void {
