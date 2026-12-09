@@ -611,7 +611,7 @@ fn addScenePassTests(ctx: Context) void {
     // The pass fixture includes the drawing backend directly. Link only the
     // additional production scene layers, not another copy of the pass.
     scene_pass_tests.root_module.addCSourceFiles(.{ .files = &support.projection_sources, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
-    scene_pass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/node.c", "src/scene_outputs.c", "src/scene_damage.c", "src/scene_output_collect.c", "src/scene_output_draw.c", "src/scene_output_ribbon.c", "src/ribbon.c", "src/glass.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
+    scene_pass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/node.c", "src/scene_outputs.c", "src/scene_damage.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_draw.c", "src/scene_output_ribbon.c", "src/ribbon.c", "src/glass.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
     scene_pass_tests.root_module.addIncludePath(ctx.shader_headers);
     scene_pass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_pass_test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1", "egl", "glesv2", "gbm" }) |lib| {
