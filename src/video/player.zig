@@ -494,7 +494,16 @@ const Player = struct {
             if (self.window.closed) break;
             const w = self.window;
             const woken_at = clocks.now();
-            bus.tick();
+            const input = &w.osd;
+            const activity = input.open or input.fullscreen or input.toggle or
+                input.relative != 0 or input.scrub_end or input.audio_menu or
+                input.audio_pick != null or input.toggle_subtitles or input.subtitle_action != null;
+            bus.tick(activity);
+            if (!bus.ready and installed) {
+                installed = false;
+                provider.published = false;
+                provider.previous = null;
+            }
             if (bus.ready and !installed) {
                 if (bus.connection) |conn| {
                     provider.install(conn) catch conn.close();
