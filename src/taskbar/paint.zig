@@ -558,7 +558,11 @@ pub fn paintPartPixel(bar: *Taskbar, sampled_start: start_button.Paint, hover: f
 fn paintStartPixel(bar: *Taskbar, sampled_start: start_button.Paint, band_h: i32, px: f32, py: f32, scale: f32, layers: Layers) Color {
     const btn_size = buttonSize();
     var color = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
-    if (layers != .glyph) if (start_button.paintPixel(sampled_start, px, py, band_h, scale, bar.startX(), btn_size)) |sample| color = (Color{ .r = sample.r, .g = sample.g, .b = sample.b, .a = sample.a }).over(color);
+    if (layers != .glyph) {
+        if (start_button.paintPixel(sampled_start, px, py, band_h, scale, bar.startX(), btn_size)) |sample| {
+            color = (Color{ .r = sample.r, .g = sample.g, .b = sample.b, .a = sample.a }).over(color);
+        }
+    }
     if (layers != .body) if (bar.start_logo) |icon| {
         const mapped = start_button.mapPoint(sampled_start, px, py, band_h, bar.startX(), btn_size);
         const pad: f32 = @floatFromInt(@divTrunc(btn_size - startIconSize(), 2));
