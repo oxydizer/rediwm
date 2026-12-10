@@ -553,6 +553,13 @@ const Player = struct {
                 display.cancelRead();
                 return err;
             };
+            if (bus.diagnostics) {
+                std.debug.print("VIDEO_POLL fd=[{d},{d},{d},{d},{d},{d},{d}] revents=[{d},{d},{d},{d},{d},{d},{d}] deadline={any} paused={} ended={} preview={} osd_visible={} osd_hide_at={d}\\n", .{
+                    fds[0].fd, fds[1].fd, fds[2].fd, fds[3].fd, fds[4].fd, fds[5].fd, fds[6].fd,
+                    fds[0].revents, fds[1].revents, fds[2].revents, fds[3].revents, fds[4].revents, fds[5].revents, fds[6].revents,
+                    deadline, self.paused, self.ended, self.preview, w.osd.visible, w.osd.hide_at,
+                });
+            }
             if (fds[0].revents & std.posix.POLL.IN != 0) {
                 if (display.readEvents() != .SUCCESS) return error.DisplayFailed;
             } else display.cancelRead();
