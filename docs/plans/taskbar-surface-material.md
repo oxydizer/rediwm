@@ -154,3 +154,29 @@ This amendment supersedes any earlier requirement that taskbar materials apply a
 - Regression coverage: missing key and explicit false preserve baseline; true applies each inherited preset; live toggle in both directions; restart persistence; global disable/re-enable; multiple outputs and hidden taskbars; no idle animation when off; popup behavior unchanged.
 
 Implementation checkpoint: checked native/material presentation foundation committed through 2cb3c209; native compilation pending. Continue batches A+B under this amended scope, then batch C.
+
+
+## Approved follow-up — GPU-adaptive clock contrast experiment
+
+Scope: Clear Air only, clock only. Preserve normal theme colors for other materials and when sampling is unavailable. Do not recolor application icons or other controls in this experiment.
+
+### Batch A — Renderer integration
+- Inspect retained taskbar backdrop access, cache validity, device-coordinate mapping, fractional scale, output transforms and damage propagation. Verify availability with theme blur disabled.
+- Identify the independent clock scene buffer as adaptive and associate it with the correct taskbar backdrop. Preserve raster, alpha, geometry and reveal opacity.
+- Sample a bounded set of points beneath the clock on the GPU. Calculate average luminance and choose black or white uniformly for the whole clock. Preserve premultiplied alpha and antialiasing. Use normal theme color when the backdrop is unavailable.
+- Reuse the existing backdrop texture; do not introduce an additional backdrop pass for the initial experiment. Qualify GLES2 first, then Vulkan.
+
+### Batch B — Performance and correctness
+- Reuse backdrop damage tracking; ensure underlying window movement redraws the clock without CPU rasterization.
+- Verify texture lifetime, output removal, renderer reconfiguration and cache invalidation.
+- Evaluate threshold flicker; consider hysteresis only if needed, without CPU readback.
+- No additional idle frames, animation timers, CPU pixel readbacks or foreground rasterization due to backdrop changes. No additional render targets when the existing backdrop is available. Bound GPU sampling cost.
+
+### Batch C — Qualification
+- Bright backdrop: black clock. Dark backdrop: white clock. Mixed backdrop: one uniform clock color.
+- Moving windows: live adaptation. Auto-hide/reveal: correct opacity.
+- Smoke, Frosted Glass, disabled material or unavailable backdrop: normal theme colors.
+- Stationary desktop: no additional idle frames. Verify paint counters and damage behavior.
+- Native Debug qualification after Batch A, then complete B and C. Record backend and configuration coverage.
+
+The clock is the sole experimental consumer. Extend to tray icons or window titles only after owner review of the prototype. Backdrop access and damage propagation remain open audit items; no implementation is implied by this plan.
