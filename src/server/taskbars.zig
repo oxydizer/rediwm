@@ -187,6 +187,7 @@ pub fn updateTaskbarFullscreenVisibility(server: *Server) void {
         if (hidden and !bar.fullscreen_hidden)
             @import("../taskbar/preview.zig").invalidateTarget(server, output.id, null);
         bar.fullscreen_hidden = hidden;
+        if (hidden) @import("../taskbar/paint.zig").hideMaterial(bar);
         bar.tree.node.setEnabled(!bar.fullscreen_hidden and !bar.parked);
     }
 }
