@@ -966,6 +966,7 @@ pub const App = struct {
     pub const placeActive = app_places.placeActive;
     pub const deviceAt = app_places.deviceAt;
     pub const deviceBlock = app_places.deviceBlock;
+    pub const deviceBodyOrigin = app_places.deviceBodyOrigin;
     pub const ejectRect = app_places.ejectRect;
     pub const ejectAt = app_places.ejectAt;
     pub const pinBoundary = app_places.pinBoundary;

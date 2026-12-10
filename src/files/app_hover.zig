@@ -517,7 +517,7 @@ pub fn damageSidebarProximity(self: *App, old_x: f64, old_y: f64, new_x: f64, ne
         const source_top = if (card_index == 0)
             self.contentTop() - self.sidebar_scroll
         else
-            self.pinRowY(self.pins.items.items.len) + 24;
+            self.deviceBodyOrigin();
         var row = self.placeRect(index);
         row.y += @floatFromInt(card.y + card.header_height - source_top);
 

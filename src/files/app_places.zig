@@ -227,6 +227,11 @@ pub fn deviceAt(self: *App, index: usize) ?*const volumes_mod.Volume {
     };
 }
 
+/// Drives body origin in the legacy sidebar coordinate space.
+pub fn deviceBodyOrigin(self: *App) i32 {
+    return self.pinRowY(self.pins.items.items.len) + 12;
+}
+
 /// Height of the Drives card, including its header and symmetric insets.
 pub fn deviceBlock(self: *App) i32 {
     const count: i32 = @intCast(self.device_list.items.len);
@@ -234,7 +239,7 @@ pub fn deviceBlock(self: *App) i32 {
     if (count == 0) return header_height;
 
     const step = self.placeStep();
-    const source_top = self.pinRowY(self.pins.items.items.len) + 12;
+    const source_top = self.deviceBodyOrigin();
     const first_row_top = self.placeY(self.deviceBase()) -
         @divTrunc(step - 30, 2);
     const inset = @max(0, first_row_top - source_top);

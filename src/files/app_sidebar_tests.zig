@@ -138,7 +138,7 @@ test "Drives card has symmetric vertical body padding" {
 
         const card = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
         const body_top = card.y + card.header_height;
-        const source_top = app.pinRowY(app.pins.items.items.len) + 12;
+        const source_top = app.deviceBodyOrigin();
         const row = app.placeRect(app.deviceBase());
         const row_bottom = row.y + row.h + body_top - source_top;
         const card_bottom = body_top + card.body_height;

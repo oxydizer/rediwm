@@ -562,6 +562,46 @@ test "toolbar surface owns enabled hover targets and clears disabled and departe
     try std.testing.expect(app.hoveredToolbarButton() == null);
 }
 
+test "Drives proximity damage covers the complete painted row" {
+    const saved_theme = ui_theme.global;
+    defer ui_theme.global = saved_theme;
+    ui_theme.global.button_hover_glow_enabled = true;
+    ui_theme.global.border_glow = .{ 1, 0.7, 0.3, 1 };
+    ui_theme.global.border_glow_reach = 24;
+    ui_theme.global.border_glow_length = 24;
+    ui_theme.global.border_glow_depth = 4;
+
+    const volumes = [_]@import("volumes.zig").Volume{
+        .{ .id = "/b/sdb1", .label = "STICK", .mount = null, .size = 1 << 30, .kind = .stick },
+    };
+    const section = @import("app_model.zig").SidebarSection.disks;
+
+    for ([_]i32{ 32, 40 }) |step| {
+        var app = try testApp();
+        defer app.deinit();
+        app.w = 800;
+        app.h = 1000;
+        app.place_px = step;
+        app.device_list.items = &volumes;
+        app.sidebar_expanded[@backingInt(section)] = true;
+
+        const card = app.sidebarLayout().cards[@backingInt(section)];
+        var row = app.placeRect(app.deviceBase());
+        row.y += @floatFromInt(card.y + card.header_height - app.deviceBodyOrigin());
+
+        const x = row.x + 12;
+        const y = row.y + row.h / 2;
+        app.dirty = false;
+        app.paint_damage = null;
+        app.damageSidebarProximity(x, y, x + 1, y);
+
+        try std.testing.expect(app.dirty);
+        const damage = app.paint_damage orelse return error.MissingDamage;
+        try std.testing.expect(damage.contains(x, row.y + 1));
+        try std.testing.expect(damage.contains(x, row.y + row.h - 1));
+    }
+}
+
 test "toolbar proximity uses shared button geometry and damages in-button motion" {
     var app = try testApp();
     defer app.deinit();
