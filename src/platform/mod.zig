@@ -26,6 +26,7 @@ pub const system = @import("system.zig");
 pub const tool = @import("tool.zig");
 pub const redinit = @import("redinit.zig");
 pub const key_scan = @import("key_scan.zig");
+pub const scheduling = @import("scheduling.zig");
 
 test {
     _ = login_process;
@@ -41,6 +42,7 @@ test {
     _ = system;
     _ = tool;
     _ = key_scan;
+    _ = scheduling;
     _ = watch;
     _ = @import("seccomp_tests.zig");
 }
