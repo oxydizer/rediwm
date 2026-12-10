@@ -386,14 +386,21 @@ const Player = struct {
         }
         if (!input.toggle) return;
         input.toggle = false;
+        self.setPlaying(self.ended or self.paused);
+    }
+
+    fn setPlaying(self: *Player, playing: bool) void {
+        const pipe = self.pipe orelse return;
         if (self.ended) {
+            if (!playing) return;
             self.paused = false;
             self.seek(0, false);
             return;
         }
+        if (self.paused == !playing) return;
         const now = clocks.now();
         const pos = self.position(now);
-        self.paused = !self.paused;
+        self.paused = !playing;
         // A paused seek primes only video. Otherwise an audio lead longer
         // than both bounded queues could block delivery of the still frame.
         if (!self.paused and pipe.preview_only and pipe.output != null) {
