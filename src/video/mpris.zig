@@ -151,7 +151,7 @@ pub const Provider = struct {
     published: bool = false,
     previous: ?State = null,
 
-    const State = struct { loaded: bool, paused: bool, ended: bool, generation: u64, volume: f64, seek_serial: u64 };
+    const State = struct { loaded: bool, paused: bool, ended: bool, generation: u64, volume: f64, seek_serial: u64, duration_ns: i64 };
 
     pub fn install(self: *Provider, conn: *dbus.Connection) !void {
         errdefer conn.unregisterMethodsByOwner(self);
@@ -182,7 +182,7 @@ pub const Provider = struct {
     }
 
     fn state(s: Snapshot) State {
-        return .{ .loaded = s.loaded, .paused = s.paused, .ended = s.ended, .generation = s.generation, .volume = s.volume, .seek_serial = s.seek_serial };
+        return .{ .loaded = s.loaded, .paused = s.paused, .ended = s.ended, .generation = s.generation, .volume = s.volume, .seek_serial = s.seek_serial, .duration_ns = s.duration_ns };
     }
 
     pub fn notify(self: *Provider, conn: *dbus.Connection) !void {
@@ -191,13 +191,16 @@ pub const Provider = struct {
         const current = state(s);
         const old = self.previous orelse { self.previous = current; return; };
         const track_changed = old.loaded != current.loaded or old.generation != current.generation;
-        const status_changed = old.paused != current.paused or old.ended != current.ended or track_changed;
-        if (track_changed or status_changed or old.volume != current.volume) {
+        const old_status = Snapshot{ .loaded = old.loaded, .paused = old.paused, .ended = old.ended };
+        const status_changed = !eq(u8, old_status.status(), s.status());
+        const metadata_changed = track_changed or old.duration_ns != current.duration_ns;
+        const seekable_changed = (old.loaded and old.duration_ns > 0) != (current.loaded and current.duration_ns > 0);
+        if (metadata_changed or status_changed or old.volume != current.volume or seekable_changed) {
             var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
             defer body.deinit();
             try body.string(player);
             const array = try body.beginArray(8);
-            const changes = [_]bool{ status_changed, track_changed, old.volume != current.volume, old.loaded != current.loaded, old.loaded != current.loaded, track_changed };
+            const changes = [_]bool{ status_changed, metadata_changed, old.volume != current.volume, old.loaded != current.loaded, old.loaded != current.loaded, seekable_changed };
             for ([_][]const u8{"PlaybackStatus", "Metadata", "Volume", "CanPlay", "CanPause", "CanSeek"}, changes) |key, changed| {
                 if (!changed) continue;
                 try entry(&body, key);
@@ -239,6 +242,7 @@ pub const Provider = struct {
         var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
         defer body.deinit();
         try conn.reply(request, "", &body);
+        try self.notify(conn);
     }
 
     fn introspect(_: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) !void {
@@ -268,7 +272,8 @@ pub const Provider = struct {
             self.command(self.owner, .{ .volume = @intFromFloat(@round(std.math.clamp(vol, 0, 1.5) * 100)) });
             var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
             defer body.deinit();
-            return conn.reply(request, "", &body);
+            try conn.reply(request, "", &body);
+            return self.notify(conn);
         }
         const single = eq(u8, request.headers.member.?, "Get");
         const key = if (single) reader.string() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Expected property") else "";
