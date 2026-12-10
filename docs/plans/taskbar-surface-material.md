@@ -1,12 +1,12 @@
-# Taskbar surface materials — Version 4
+# Taskbar surface materials — Version 5
 
 Status: design; initial source audit recorded; implementation pending.
 
 ## Objective and scope
 
-Replace the taskbar background with the existing popup surface materials. Preserve geometry, square corners for the flush bar, foreground controls, hit testing, and active-window and hover feedback.
+Optionally replace the taskbar background with the existing popup surface materials; default to the existing taskbar appearance. Preserve geometry, square corners for the flush bar, foreground controls, hit testing, and active-window and hover feedback.
 
-Reuse Smoke, Frosted glass and Clear air, including the existing enable, intensity and animation settings. Respect reduced motion. No new configuration keys, separate taskbar controls or shaders. Disabled materials and unsupported renderers retain the original theme background and glass behavior. Rename the Appearance section to Surface materials; retain existing configuration keys.
+Reuse Smoke, Frosted glass and Clear air, including the existing enable, intensity and animation settings. Respect reduced motion. Add one persistent taskbar opt-in key and one toggle; no separate material preset, intensity, animation controls or shaders. Disabled taskbar opt-in, disabled materials and unsupported renderers retain the original theme background and glass behavior. Rename the Appearance section to Surface materials; retain existing popup configuration keys.
 
 ## Architecture
 
@@ -114,7 +114,7 @@ Exercise intentional Clear air separately from failed mesh allocation and zero-i
 - **Glass:** reuse the existing taskbar effect. Effect.setSigma(0) restores the kind's theme default. Disabled, Smoke, Clear air and renderer-unavailable states use theme default blur; Frosted glass uses the resolved 8–24 logical px override. Clear air removes material tint, not theme blur. No second blur node.
 - **Renderer reconfiguration:** effects/window_move.zig configure calls laser_scene.releaseAll before updating shader availability, even when ribbons remain enabled. Ensure affected outputs are scheduled and reconcile the material and conventional background before the next presentation.
 - **Damage:** native ribbon updates attribute damage to their own painted leaf. Preserve material above its own glass and skip unchanged mesh updates. End-to-end frame ordering remains to be verified.
-- **Settings:** update the Appearance section heading, visible labels, search index keywords, translations and configuration documentation to describe surface materials including taskbars. Preserve configuration keys and widget identifiers.
+- **Settings:** update the Appearance section heading, visible labels, search index keywords, translations and configuration documentation to describe surface materials including taskbars. Preserve existing configuration keys and widget identifiers; add the taskbar opt-in key and toggle identifier.
 
 ### Audit status
 
@@ -140,3 +140,17 @@ Verify checked native update rejection, raster allocation failure during both di
 - Regression additions: config-file reload with unchanged ribbon demand; direct Control Center changes followed by identical reload; stationary material animation with clean foreground; failure retry retaining both dirty levels; static material does not continuously schedule frames.
 
 This section supersedes earlier outstanding audit lists. Both remaining source call chains have been inspected. Sixteen findings recorded; no architectural blocker identified. Source audit complete; implementation and native qualification remain pending. Implement approved batches A and B together, then C. Native allocation failure, actual damage behavior and visual output require qualification; source inspection is not runtime evidence.
+
+## Owner-approved scope amendment (2026-12-10)
+
+This amendment supersedes any earlier requirement that taskbar materials apply automatically or that no new configuration key or taskbar control may be added.
+
+- Add persistent compositor configuration key `taskbar_material_enabled`, default `false`. Existing configurations without this key retain current taskbar appearance and behavior.
+- Add **Apply to taskbar** toggle in Appearance → Surface materials. Persist it through the existing settings save path, provide a translated label and search entry, and apply changes immediately to all outputs.
+- Off: preserve the original taskbar background, glass policy, geometry, input and scheduling. Do not allocate a taskbar material mesh or request taskbar material animation frames.
+- On: inherit the existing global material enable, preset, intensity and animation settings. If global materials are disabled or unavailable, use the conventional taskbar presentation. Preserve the opt-in preference across global disable/re-enable.
+- The taskbar toggle must not change existing popup behavior, settings, or forced-frosted context menus. No separate taskbar preset, intensity, animation setting or shader.
+- Include the new key in configuration defaults, parsing, serialization/documentation as applicable, reload comparison and live settings invalidation. Retain all existing popup keys.
+- Regression coverage: missing key and explicit false preserve baseline; true applies each inherited preset; live toggle in both directions; restart persistence; global disable/re-enable; multiple outputs and hidden taskbars; no idle animation when off; popup behavior unchanged.
+
+Implementation checkpoint: checked native/material presentation foundation committed through 2cb3c209; native compilation pending. Continue batches A+B under this amended scope, then batch C.
