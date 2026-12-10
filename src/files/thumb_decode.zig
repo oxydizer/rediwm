@@ -128,14 +128,16 @@ pub fn disabled(environ: std.process.Environ) bool {
 pub fn generate(ctx: Context, path: [:0]const u8, mtime: i64, bytes: i64, is_symlink: bool, edge: i32) Outcome {
     var stat: c.struct_stat = undefined;
     if (c.stat(path.ptr, &stat) != 0) return .failed;
-    if ((stat.st_mode & c.S_IFMT) != c.S_IFREG or stat.st_size <= 0 or stat.st_size > max_file_bytes) return .failed;
+    if ((stat.st_mode & c.S_IFMT) != c.S_IFREG or stat.st_size <= 0) return .failed;
+    const video = isVideo(path);
+    if (!video and stat.st_size > max_file_bytes) return .failed;
     if (!is_symlink and (@as(i64, stat.st_mtim.tv_sec) != mtime or @as(i64, stat.st_size) != bytes)) return .stale;
     const file_mtime: i64 = stat.st_mtim.tv_sec;
     const file_size: i64 = stat.st_size;
 
     if (readShared(ctx, path, file_mtime, file_size, edge)) |hit| return .{ .ok = hit };
     const decode_edge = if (ctx.cache_dir == null) edge else box;
-    var outcome = if (isVideo(path))
+    var outcome = if (video)
         fromVideo(ctx, path, decode_edge) orelse return .failed
     else
         fromOriginal(path, decode_edge) orelse return .failed;
