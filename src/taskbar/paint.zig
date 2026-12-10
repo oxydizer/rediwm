@@ -217,7 +217,7 @@ fn renderStart(bar: *Taskbar, now_ms: i64, split: bool) void {
             .icon = if (bar.start_logo) |icon| icon.id else 0,
             .custom = bar.start_logo_custom,
             .configured_custom = ui_theme.global.start_button_icon.len != 0,
-            .tint = if (tint) |c| @as([4]u32, @bitCast(c)) else @as([4]u32, @splat(0)),
+            .tint = if (tint) |c| [4]u32{ @bitCast(c[0]), @bitCast(c[1]), @bitCast(c[2]), @bitCast(c[3]) } else @as([4]u32, @splat(0)),
             .has_tint = tint != null,
             .mono = ui_theme.global.mono_font,
             .font = ui_theme.global.font,
@@ -225,7 +225,7 @@ fn renderStart(bar: *Taskbar, now_ms: i64, split: bool) void {
         });
         const body = BarBuffer.forPart(bar, x, area.y, width, area.height) catch return;
         defer body.base.drop();
-        const replacement = if (key != bar.start_glyph_key)
+        const replacement: ?*BarBuffer = if (!bar.start_split or key != bar.start_glyph_key)
             BarBuffer.forPart(bar, x, area.y, width, area.height) catch return
         else null;
         defer if (replacement) |buf| buf.base.drop();

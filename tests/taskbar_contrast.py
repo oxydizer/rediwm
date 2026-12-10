@@ -130,6 +130,7 @@ CONTROLS: List[Control] = [
     Control("desktop_mode", "desktop_mode", "D1"),
     Control("power", "power", "D1"),
     Control("volume", "tray/0", "D1", alert=volume_muted),
+    Control("start", "start", "D2"),
 ]
 # The taskbar items a session shows, so every control above has a place. The
 # parser fail-closes on an incomplete list (every non-optional item must be
@@ -269,6 +270,8 @@ class Options:
     # item really mutes; without it the audio manager has no server to talk
     # to and a mute never lands.
     audio: bool = False
+    start_logo: str = ""
+    start_adaptive: bool = False
 
 
 class Session:
@@ -305,6 +308,8 @@ class Session:
             lines.append('reduced_motion = "off"')
         if self.profile.transform:
             lines += ["[[outputs]]", 'name = "HEADLESS-1"', f'transform = "{self.profile.transform}"']
+        lines += ["[theme]", f"start_button_icon = {json.dumps(o.start_logo)}",
+                  f"start_button_icon_adaptive = {str(o.start_adaptive).lower()}"]
         return "\n".join(lines) + "\n"
 
     def start(self) -> "Session":
@@ -827,6 +832,37 @@ def material_switching(session: Session) -> None:
                       "(if only a later bar update fixes it, configuration reload does not resync the material)")
             else:
                 expect_theme_colour(light, dark, what)
+
+
+@scenario(profiles=("scale1", "scale1.5"))
+def start_logo_policy(session: Session) -> None:
+    """Custom artwork retains colour by default and adapts only on opt-in."""
+    output = session.outputs()[0]
+    control = next(c for c in CONTROLS if c.name == "start")
+    check(session.control_box(output, control) is not None, "Start control missing")
+    logo = session.dir / "custom-start.png"
+    Image.new("RGBA", (64, 64), (220, 40, 80, 255)).save(logo)
+
+    def red_ink(sample):
+        return sum(r > 180 and g < 90 and b < 130 for r, g, b in sample.pixels)
+
+    session.reconfigure(start_logo=str(logo), start_adaptive=False)
+    wait_until(lambda: red_ink(session.control(output, control, "custom-ready")) >= MIN_INK,
+               "custom Start artwork")
+    for enabled in (False, True, False):
+        session.reconfigure(start_adaptive=enabled)
+        light, dark = material_states(session, control, output, f"custom-{enabled}")
+        if enabled and session.adaptive:
+            check(light.polarity() == "black" and dark.polarity() == "white",
+                  "opted-in Start logo did not adapt")
+            check(red_ink(light) == 0 and red_ink(dark) == 0, "custom colour leaked into adaptive logo")
+        else:
+            check(red_ink(light) >= MIN_INK and red_ink(dark) >= MIN_INK,
+                  "custom Start colour was not preserved")
+    session.reconfigure(start_logo="", start_adaptive=False)
+    light, dark = material_states(session, control, output, "builtin-restored")
+    expect_colour(session, control, light, "black", "restored Start over light")
+    expect_colour(session, control, dark, "white", "restored Start over dark")
 
 
 @scenario(profiles=("scale1",), options=lambda: Options(no_glass=True))
