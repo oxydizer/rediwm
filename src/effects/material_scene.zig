@@ -68,7 +68,18 @@ pub const Material = struct {
 
     /// Draw behind `node` as it is placed now; call after placing it every
     /// frame it shows.
+    pub const Presentation = enum { conventional, material, clear };
+
     pub fn sync(self: *Material, output: *Output, node: *sn.Buffer, surface: Surface) void {
+        _ = self.syncChecked(output, node, surface);
+    }
+
+    fn fallback(self: *Material) Presentation {
+        self.hide();
+        return .conventional;
+    }
+
+    pub fn syncChecked(self: *Material, output: *Output, node: *sn.Buffer, surface: Surface) Presentation {
         const server = output.server;
         if (self.output != null and self.output != output) self.dropNode();
         self.output = output;
@@ -81,10 +92,14 @@ pub const Material = struct {
             }
         }
         self.look = if (surface.forced_frosted) frosted(server) else current(server);
-        const look = self.look orelse return self.hide();
+        const look = self.look orelse return self.fallback();
         const w: f32 = @floatFromInt(node.dst_width);
         const h: f32 = @floatFromInt(node.dst_height);
-        if (!look.drawn() or !node.node.enabled or node.opacity <= 0 or w <= 0 or h <= 0) return self.hide();
+        if (!node.node.enabled or node.opacity <= 0 or w <= 0 or h <= 0) return self.fallback();
+        if (!look.drawn()) {
+            self.hide();
+            return .clear;
+        }
         const rect: laser.Rect = .{ .x = @floatFromInt(node.node.x), .y = @floatFromInt(node.node.y), .w = w, .h = h };
         const final_w: f32 = @floatFromInt(surface.final.width);
         const final_h: f32 = @floatFromInt(surface.final.height);
@@ -101,24 +116,25 @@ pub const Material = struct {
             .opacity = node.opacity,
         };
         if (self.node) |existing| if (self.drawn) |last| if (std.meta.eql(last, drawn)) {
-            if (!applyReveal(existing, node, surface.reveal)) return self.hide();
+            if (!applyReveal(existing, node, surface.reveal)) return self.fallback();
             existing.node.placeBelow(&node.node);
-            return;
+            return .material;
         };
-        const g = popup_material.geometry(drawn.rect, drawn.radius, look, drawn.fill[0..3].*, drawn.smoke, drawn.drift, drawn.opacity) orelse return self.hide();
-        const parent = node.node.parent orelse return;
+        const g = popup_material.geometry(drawn.rect, drawn.radius, look, drawn.fill[0..3].*, drawn.smoke, drawn.drift, drawn.opacity) orelse return self.fallback();
+        const parent = node.node.parent orelse return self.fallback();
         const mesh = self.node orelse created: {
-            const created = mesh_scene.create(parent) orelse return;
+            const created = mesh_scene.create(parent) orelse return self.fallback();
             self.node = created;
             break :created created;
         };
-        mesh_scene.present(mesh, &g);
-        if (!applyReveal(mesh, node, surface.reveal)) return self.hide();
+        if (!mesh_scene.presentChecked(mesh, &g) or !mesh.node.enabled) return self.fallback();
+        if (!applyReveal(mesh, node, surface.reveal)) return self.fallback();
         // Right below the controls: above the beam the projector placed
         // there this frame, and above the glass, so drifting smoke never
         // re-blurs the backdrop.
         mesh.node.placeBelow(&node.node);
         self.drawn = drawn;
+        return .material;
     }
 
     /// Follow `node` with the surface of the last sync (a retired popup
