@@ -156,7 +156,8 @@ pub fn sync(self: *App) void {
     if (self.recursive_search_active and
         self.recursive_query != null and self.recursive_root != null and
         std.mem.eql(u8, self.recursive_query.?, self.search.text.items) and
-        std.mem.eql(u8, self.recursive_root.?, root))
+        std.mem.eql(u8, self.recursive_root.?, root) and
+        self.recursive_show_hidden == self.show_hidden)
     {
         if (self.recursive_refresh_pending and self.recursive_previous_results == null and
             @import("app_draw.zig").nowMs() >= self.recursive_refresh_due_ms) startRefresh(self);
@@ -187,7 +188,7 @@ pub fn sync(self: *App) void {
         return;
     };
 
-    const generation = engine.start(self.search_session_id, root) catch {
+    const generation = engine.startWithHidden(self.search_session_id, root, self.show_hidden) catch {
         self.allocator.free(query);
         self.allocator.free(owned_root);
         self.loading = false;
@@ -196,6 +197,7 @@ pub fn sync(self: *App) void {
         return;
     };
 
+    self.recursive_show_hidden = self.show_hidden;
     self.recursive_query = query;
     self.recursive_root = owned_root;
     self.recursive_generation = generation;
@@ -225,7 +227,7 @@ fn startRefresh(self: *App) void {
     const engine = self.search_engine orelse return;
     const root = self.recursive_root orelse return;
     var previous_watch = engine.retainWatchLease(self.search_session_id);
-    const generation = engine.start(self.search_session_id, root) catch {
+    const generation = engine.startWithHidden(self.search_session_id, root, self.show_hidden) catch {
         if (previous_watch) |*lease| lease.release();
         self.recursive_search_running = false;
         self.recursive_search_paused = false;
@@ -299,6 +301,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
 
     var added = false;
     for (owned.batch.entries.items) |entry| {
+        if (!result.lease.includesName(entry.name)) continue;
         if (entry.kind == .unavailable) {
             // Metadata lookup can race with deletion or fail because of
             // permissions. The entry cannot be matched or traversed safely,
@@ -373,7 +376,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             )),
             .mtime = entry.metadata.mtime_sec,
             .mode = @intCast(entry.metadata.mode),
-            .icon_name = "",
+            .icon_name = @import("worker_scan.zig").mimeIcon(entry.name, entry.kind == .directory, entry.is_symlink, false),
         }) catch {
             self.allocator.free(name);
             self.allocator.free(label);
