@@ -277,6 +277,21 @@ pub fn renderDevices(self: *App, cr: *c.cairo_t, content_width: f64) void {
             setSource(cr, ui_theme.global.app_item_hover);
             c.cairo_fill(cr);
         }
+        if (self.dialog == null and self.menu == null and self.device_op == null) {
+            const translation = disks_card.y + disks_card.header_height - self.deviceBodyOrigin();
+            shell_ui.drawProximityGlow(
+                cr,
+                .{ .x = @floatCast(button.x), .y = @floatCast(button.y), .w = @floatCast(button.w), .h = @floatCast(button.h) },
+                5,
+                .{ .x = self.mouse_x, .y = self.mouse_y - @as(f64, @floatFromInt(translation)) },
+                .{
+                    .x = 8,
+                    .y = @floatFromInt(self.deviceBodyOrigin()),
+                    .w = @floatFromInt(@max(0, self.sidebarWidth() - self.scrollbarGutter() - 8)),
+                    .h = @floatFromInt(disks_card.body_height),
+                },
+            );
+        }
         if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(button.x + 5), .y = @floatCast(button.y + 5), .w = 16, .h = 16 })) |icon_layer| {
             var layer = icon_layer;
             layer.renderer.drawIcon(0, 0, 16, 16, .{ .id = .eject, .color = ui_theme.global.app_icon });
