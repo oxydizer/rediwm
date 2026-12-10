@@ -158,7 +158,8 @@ pub fn sync(self: *App) void {
         std.mem.eql(u8, self.recursive_query.?, self.search.text.items) and
         std.mem.eql(u8, self.recursive_root.?, root))
     {
-        if (self.recursive_refresh_pending and self.recursive_previous_results == null) startRefresh(self);
+        if (self.recursive_refresh_pending and self.recursive_previous_results == null and
+            @import("app_draw.zig").nowMs() >= self.recursive_refresh_due_ms) startRefresh(self);
         return;
     }
 
@@ -214,19 +215,24 @@ pub fn sync(self: *App) void {
 
 /// Coalesce listing changes while a replacement scan is in flight.
 pub fn requestRefresh(self: *App) void {
-    if (self.recursive_search_active) self.recursive_refresh_pending = true;
+    if (!self.recursive_search_active) return;
+    if (!self.recursive_refresh_pending) self.recursive_refresh_due_ms = @import("app_draw.zig").nowMs() + 150;
+    self.recursive_refresh_pending = true;
 }
 
 fn startRefresh(self: *App) void {
     self.recursive_refresh_pending = false;
     const engine = self.search_engine orelse return;
     const root = self.recursive_root orelse return;
+    var previous_watch = engine.retainWatchLease(self.search_session_id);
     const generation = engine.start(self.search_session_id, root) catch {
+        if (previous_watch) |*lease| lease.release();
         self.recursive_search_running = false;
         self.recursive_search_paused = false;
         self.setStatusNotice(tr("Could not start recursive search"), true);
         return;
     };
+    self.recursive_previous_watch = previous_watch;
     self.recursive_previous_results = self.recursive_results;
     self.recursive_previous_bytes = self.recursive_result_bytes;
     self.recursive_results = .empty;
@@ -239,6 +245,36 @@ fn startRefresh(self: *App) void {
     self.recursive_search_dirty = false;
     self.loading = false;
     self.scan_notice_shown = false;
+}
+
+pub fn refreshTimeout(self: *const App) ?i32 {
+    if (!self.recursive_refresh_pending or self.recursive_previous_results != null) return null;
+    return @intCast(@max(0, self.recursive_refresh_due_ms - @import("app_draw.zig").nowMs()));
+}
+
+pub fn watchFd(self: *const App, previous: bool) i32 {
+    if (previous) {
+        const lease = self.recursive_previous_watch orelse return -1;
+        return lease.watcher().fd;
+    }
+    const engine = self.search_engine orelse return -1;
+    return engine.watchFd(self.search_session_id);
+}
+
+fn watchEvent(changed: *bool, event: @import("platform").watch.Event) void {
+    if (event.flags.isChange()) changed.* = true;
+}
+
+pub fn drainWatch(self: *App, previous: bool) void {
+    const fd = watchFd(self, previous);
+    if (fd < 0) return;
+    const watcher: @import("platform").watch.Watcher = .{ .fd = fd };
+    var changed = false;
+    watcher.drainBounded(&changed, watchEvent, 4) catch {
+        self.setStatusNotice(tr("Some folders could not be searched"), true);
+        return;
+    };
+    if (changed) requestRefresh(self);
 }
 
 pub fn displayedResults(self: *const App) []const @import("worker.zig").Item {
@@ -368,6 +404,8 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
 pub fn finish(self: *App) void {
     if (!self.recursive_search_active) return;
     if (!self.recursive_search_running and !self.recursive_search_truncated) return;
+    if (self.recursive_previous_watch) |*lease| lease.release();
+    self.recursive_previous_watch = null;
     if (self.recursive_previous_results) |previous| {
         if (self.recursive_search_failed or self.recursive_search_truncated) {
             clearResults(self);
@@ -387,6 +425,13 @@ pub fn finish(self: *App) void {
         self.setStatusNotice(tr("Search reached a safety limit; results may be incomplete"), true);
     } else if (self.recursive_search_failed) {
         self.setStatusNotice(tr("Some folders could not be searched"), true);
+    }
+    if (self.search_engine) |engine| {
+        if (engine.retainWatchLease(self.search_session_id)) |retained| {
+            var lease = retained;
+            defer lease.release();
+            if (lease.watchIncomplete()) self.setStatusNotice(tr("Some folders could not be searched"), true);
+        }
     }
     self.recursive_search_dirty = true;
     self.invalidate();
@@ -432,6 +477,8 @@ fn rebuildCurrentListing(self: *App) void {
 }
 
 fn discardPrevious(self: *App) void {
+    if (self.recursive_previous_watch) |*lease| lease.release();
+    self.recursive_previous_watch = null;
     if (self.recursive_previous_results) |previous| {
         var owned = previous;
         freeItems(self, &owned);
