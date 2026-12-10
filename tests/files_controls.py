@@ -192,6 +192,77 @@ def run():
                     action('focus_window', {"id": win["id"]})
                     time.sleep(.2)
 
+                if "--live-search-only" in sys.argv:
+                    import shutil
+
+                    # Use one search throughout. Opening each expected row
+                    # through the fixture opener verifies its actual path.
+                    stable = home / "needle-00-stable.txt"
+                    removed = home / "needle-10-remove.txt"
+                    stable.write_text("stable")
+                    removed.write_text("remove")
+                    nested = home / "Documents"
+                    click(910, 20)
+                    key(108)
+                    key(28)
+                    search("needle-")
+
+                    def open_row(index):
+                        marker.unlink(missing_ok=True)
+                        key(102)
+                        for _ in range(index):
+                            key(108)
+                        key(28)
+                        return marker.read_text() if marker.exists() else None
+
+                    def expect_row(index, path):
+                        wait_for(lambda: open_row(index) == str(path),
+                                 "search row did not update to " + str(path))
+
+                    expect_row(0, stable)
+                    expect_row(1, removed)
+                    # External deletion must remove the row, not just make
+                    # its old path impossible to open. A later matching row
+                    # must move into the deleted row's position.
+                    root_added = home / "needle-20-root.txt"
+                    root_added.write_text("root")
+                    expect_row(2, root_added)
+                    removed.unlink()
+                    expect_row(1, root_added)
+                    expect_row(0, stable)
+
+                    nested_added = nested / "needle-30-nested.txt"
+                    nested_added.write_text("nested")
+                    expect_row(2, nested_added)
+
+                    source = tmp / "copy-source"
+                    source.mkdir()
+                    copied_name = "needle-40-copied.txt"
+                    (source / copied_name).write_text("copied")
+                    destination = nested / "copied-folder"
+                    shutil.copytree(source, destination)
+                    copied = destination / copied_name
+                    expect_row(3, copied)
+
+                    # A surviving later row proves that deleted descendants
+                    # disappear from the projection, not only from disk.
+                    tail = home / "needle-50-tail.txt"
+                    tail.write_text("tail")
+                    expect_row(4, tail)
+                    shutil.rmtree(destination)
+                    expect_row(3, tail)
+                    nested_added.unlink()
+                    expect_row(2, tail)
+                    (nested / "unrelated.txt").write_text("unrelated")
+                    time.sleep(.5)
+                    expect_row(0, stable)
+                    expect_row(1, root_added)
+                    expect_row(2, tail)
+                    assert open_row(3) == str(tail), "unexpected extra search row"
+                    title("Home")
+                    print("Live recursive search creation, deletion and nested folder copy passed.")
+                    return
+
                 if "--containing-folder-only" in sys.argv:
                     def containing_folder(expected_title):
                         click(250, 130, 273)
