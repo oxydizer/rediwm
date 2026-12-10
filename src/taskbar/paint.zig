@@ -665,11 +665,13 @@ pub fn syncMaterial(bar: *Taskbar) void {
     // stale one would only match nothing (theme colour). The raster is untouched.
     const serial = contrastEffect(look.?.preset, result, glass.Effect.serial(bar.glass_effect));
     bar.clock_node.setContrastEffect(serial);
+    bar.start_glyph_node.setContrastEffect(if (bar.start_split) serial else 0);
     for (bar.tray_glyph_nodes, bar.tray_split) |node, split| node.setContrastEffect(if (split) serial else 0);
 }
 
 pub fn hideMaterial(bar: *Taskbar) void {
     bar.clock_node.setContrastEffect(0);
+    bar.start_glyph_node.setContrastEffect(0);
     for (bar.tray_glyph_nodes) |node| node.setContrastEffect(0);
     bar.material.hide();
     if (bar.background_material_active) presentBackground(bar, false);

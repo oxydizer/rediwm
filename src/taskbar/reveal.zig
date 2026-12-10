@@ -70,6 +70,7 @@ pub fn applyReveal(bar: *Self, now_ms: i64) void {
     bar.tree.node.setPosition(x, y);
     bar.buffer_node.setOpacity(progress);
     bar.start_node.setOpacity(progress);
+    bar.start_glyph_node.setOpacity(progress);
     bar.clock_node.setOpacity(progress);
     for (bar.tray_nodes) |node| node.setOpacity(progress);
     for (bar.tray_glyph_nodes) |node| node.setOpacity(progress);
