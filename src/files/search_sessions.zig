@@ -11,6 +11,7 @@ const Cancellation = struct {
     references: std.atomic.Value(usize) = .init(1),
     cancelled: std.atomic.Value(bool) = .init(false),
     root_path: ?[:0]u8 = null,
+    show_hidden: bool = true,
     watcher: watch.Watcher = .{},
     watch_incomplete: std.atomic.Value(bool) = .init(false),
     root_device: std.atomic.Value(u64) = .init(0),
@@ -104,6 +105,14 @@ pub const SessionLease = struct {
 
     pub fn watchIncomplete(self: SessionLease) bool {
         return self.token.watch_incomplete.load(.acquire);
+    }
+
+    pub fn setShowHidden(self: SessionLease, value: bool) void {
+        self.token.show_hidden = value;
+    }
+
+    pub fn includesName(self: SessionLease, name: []const u8) bool {
+        return self.token.show_hidden or !std.mem.startsWith(u8, name, ".");
     }
 
     pub fn rootPath(self: SessionLease) ?[:0]const u8 {
