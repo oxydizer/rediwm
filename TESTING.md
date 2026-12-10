@@ -14,7 +14,11 @@ keyboard input at scales 1 and 1.5.
 
 Run `python3 tests/recording.py` to verify the recorder's picker, fractional-scale
 crop, per-recording stop and lock behavior. It uses FFmpeg and ffprobe to
-inspect the MP4s produced by a private headless session.
+inspect the MP4s produced by a private headless session. Run
+`python3 tests/recording.py --hdr-capture` to record from a forced 10-bit
+HDR swapchain: the recorder must accept the packed format such an output
+negotiates and save its tone-mapped SDR picture (it needs the wlroots
+headers, like `tests/hdr_linear.py --ten-bit-capture`).
 
 For a scene pass change, pin `WLR_RENDER_DRM_DEVICE` to the same render node
 and run `zig build test-scene-pass test-hdr test-vulkan`. Vulkan tests verify
