@@ -110,8 +110,8 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
     } else if (bar.background_dirty) {
         bar.background_dirty = !renderPartChecked(bar, now_ms, .background, 0, 0, bar.box.width + bar.bleed.x, taskbar_height + bar.bleed.y, bar.buffer_node, null, .all);
     }
-    _ = renderItem(bar, now_ms, .start, .start, 2, bar.start_node, &bar.start_dirty);
     const layers = glyphLayersWanted(bar);
+    renderStart(bar, now_ms, startSplitWanted(bar, layers));
     for (&bar.tray_dirty, 0..) |*dirty, i| {
         const split = glyph_layers.adapts(layers, trayGlyph(bar, i));
         // Going between one raster and two repaints the item.
@@ -180,6 +180,76 @@ pub fn glyphLayersWanted(bar: *Taskbar) bool {
     const look = @import("../effects/material_scene.zig").current(bar.server);
     return glyph_layers.wanted(bar.server.config.compositor.taskbar_material_enabled,
         look != null and look.?.preset == .clear, bar.glass_effect != null, bar.server.renderer.isGles2());
+}
+
+pub fn startSplitWanted(bar: *Taskbar, layers: bool) bool {
+    return glyph_layers.startAdapts(layers, bar.start_logo_custom, ui_theme.global.start_button_icon_adaptive);
+}
+
+fn renderStart(bar: *Taskbar, now_ms: i64, split: bool) void {
+    const node = bar.start_node;
+    const glyph = bar.start_glyph_node;
+    const area = bar.itemLocalBox(.start) orelse {
+        node.node.setEnabled(false);
+        glyph.node.setEnabled(false);
+        return;
+    };
+    node.node.setEnabled(true);
+    glyph.node.setEnabled(bar.start_split);
+    if (!bar.start_dirty and split == bar.start_split) return;
+    bar.start_dirty = true;
+    const x = rasterLeft(bar, .start, area.x) - 2;
+    const width = area.width + 4;
+    if (!split) {
+        if (!renderPartChecked(bar, now_ms, .start, x, area.y, width, area.height, node, null, .all)) return;
+        dropGlyphLayer(glyph);
+        bar.start_glyph_key = 0;
+    } else {
+        const tint = ui_theme.taskbar(.start_button_logo_color);
+        const key = glyph_layers.key(.{
+            .box = [4]i32{ x, area.y, width, area.height },
+            .bar = [2]i32{ bar.box.width, bar.box.height },
+            .vertical = bar.position.vertical(),
+            .scale = @as(u32, @bitCast(bar.wlr_output.scale)),
+            .button = buttonSize(),
+            .icon_size = startIconSize(),
+            .start_x = bar.startX(),
+            .icon = if (bar.start_logo) |icon| icon.id else 0,
+            .custom = bar.start_logo_custom,
+            .configured_custom = ui_theme.global.start_button_icon.len != 0,
+            .tint = if (tint) |c| @as([4]u32, @bitCast(c)) else @as([4]u32, @splat(0)),
+            .has_tint = tint != null,
+            .mono = ui_theme.global.mono_font,
+            .font = ui_theme.global.font,
+            .rendering = ui_theme.global.font_rendering,
+        });
+        const body = BarBuffer.forPart(bar, x, area.y, width, area.height) catch return;
+        defer body.base.drop();
+        const replacement = if (key != bar.start_glyph_key)
+            BarBuffer.forPart(bar, x, area.y, width, area.height) catch return
+        else null;
+        defer if (replacement) |buf| buf.base.drop();
+        const started = stats.nowNs();
+        paintPreparedPart(bar, now_ms, .start, x, area.y, width, area.height, body, .body);
+        if (replacement) |buf| paintPreparedPart(bar, now_ms, .start, x, area.y, width, area.height, buf, .glyph);
+        node.node.setPosition(x, area.y);
+        node.setBuffer(&body.base);
+        node.setDestSize(width, area.height);
+        if (replacement) |buf| {
+            glyph.node.setPosition(x, area.y);
+            glyph.setBuffer(&buf.base);
+            glyph.setDestSize(width, area.height);
+        }
+        const sampled = start_button.Paint.init(bar.start, now_ms);
+        const under = glyph_layers.hoverUnder(ui_theme.taskbar(.start_button_hover), @max(sampled.hover, sampled.open_amt));
+        glyph.setContrastUnder(&under);
+        glyph.node.setEnabled(true);
+        bar.start_glyph_key = key;
+        const pixels = @as(u64, @intCast(body.width)) * @as(u64, @intCast(body.height));
+        stats.recordTaskbarPaint(stats.nowNs() -% started, pixels * @as(u64, if (replacement != null) 2 else 1), paint_start);
+    }
+    bar.start_split = split;
+    bar.start_dirty = false;
 }
 
 /// Whether tray item `i` is painted as body and glyph layers now. `render`
