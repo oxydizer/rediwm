@@ -54,6 +54,7 @@ import sys
 import tempfile
 import time
 import traceback
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -61,6 +62,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desktop_zoom import build_client  # noqa: E402
+from hardware_keys import private_audio  # noqa: E402
 from ipc_client import IPCClient, spawn_compositor, stop_process  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -129,9 +131,21 @@ CONTROLS: List[Control] = [
     Control("power", "power", "D1"),
     Control("volume", "tray/0", "D1", alert=volume_muted),
 ]
-# The taskbar items a session shows, so every control above has a place.
-TASKBAR_ITEMS = ('["left:start","left:windows","right:desktop_mode","right:volume",'
-                 '"right:clock","right:power"]')
+# The taskbar items a session shows, so every control above has a place. The
+# parser fail-closes on an incomplete list (every non-optional item must be
+# named; optional ones may hide with `-` or follow hardware with `~`), and a
+# rejected file discards the whole session configuration, so this list names
+# every item: battery and the app tray without hardware to show them, Wi-Fi
+# automatic (no adapter in a headless session), and the D1 controls visible.
+# The clock is the rightmost item: the right section is laid out from the
+# right edge, so removing a D1 item in tray_lifecycle frees space nothing
+# slides into.
+TASKBAR_ITEMS = ('["left:start","left:windows","right:tray","right:battery","~right:wifi",'
+                 '"right:desktop_mode","right:volume","right:power","right:clock"]')
+# tray_lifecycle removes the tray items by hiding each one; the list stays
+# complete, or the reload would be rejected and nothing would change.
+TRAY_ITEMS_HIDDEN = ('["left:start","left:windows","right:tray","right:battery","~right:wifi",'
+                     '"-right:desktop_mode","-right:volume","-right:power","right:clock"]')
 
 
 # ---- Pixels --------------------------------------------------------------
@@ -251,6 +265,10 @@ class Options:
     animations: bool = False
     no_glass: bool = False
     items: str = TASKBAR_ITEMS
+    # Start a private PipeWire (hardware_keys.private_audio) so the volume
+    # item really mutes; without it the audio manager has no server to talk
+    # to and a mute never lands.
+    audio: bool = False
 
 
 class Session:
@@ -264,6 +282,13 @@ class Session:
         self.notes: Dict[str, object] = {}     # measurements, for diagnostics
         self.process = self.log = self.ipc = None
         self.display = None
+        # The last `background` call, restored after every reload: a reload
+        # re-reads the configuration file, which does not name the runtime
+        # (persist=False) wallpaper, so the compositor would otherwise switch
+        # back to the theme default and the scenario's assumptions with it.
+        self.background_state: Optional[Tuple[int, str]] = None
+        self.audio_error: Optional[str] = None  # why a requested audio service could not start
+        self.audio_stack = ExitStack()
 
     # -- lifecycle
     def config_text(self) -> str:
@@ -290,10 +315,18 @@ class Session:
                "DBUS_SESSION_BUS_ADDRESS": "", "REDIWM_TEST_DECORATION": "client"}
         if self.options.no_glass:
             env["REDIWM_NO_GLASS"] = "1"
+        if self.options.audio:
+            try:
+                audio_env, _ = self.audio_stack.enter_context(private_audio(self.dir))
+                env.update({name: audio_env[name]
+                            for name in ("PIPEWIRE_RUNTIME_DIR", "PULSE_SERVER", "DBUS_SESSION_BUS_ADDRESS")})
+            except Exception as error:
+                self.audio_error = f"{type(error).__name__}: {error}"
         self.process, self.log = spawn_compositor(
             self.dir, scale=self.profile.scale, outputs=str(self.profile.outputs),
             config_content=self.config_text(), env_extra=env, binary=self.run.binary)
         self.ipc = IPCClient(self.dir, timeout=15).connect()
+        self.assert_config_loaded()
         self.ipc.wait_for("wallpaper_presented", timeout_ms=15000)
         self.display = wait_until(lambda: next((p.name for p in self.dir.glob("wayland-*")
                                                 if not p.name.endswith(".lock")), None), "the Wayland socket")
@@ -302,9 +335,20 @@ class Session:
         self.background(LIGHT)
         return self
 
+    def assert_config_loaded(self) -> None:
+        """The private config must have taken hold. A file the parser rejects is
+        silently replaced by the defaults (materials off, the default item
+        list), which would fake every expectation in this harness, so a load
+        or reload failure is a hard error naming the reason."""
+        status = self.ipc.query("get_config_status")
+        check(status.get("last_reload_result") == "ok",
+              f"the session configuration was rejected ({status.get('config_path')}): "
+              f"{status.get('last_reload_error')}; the compositor is running on defaults")
+
     def close(self) -> None:
         for client in self.clients:
             stop_process(client)
+        self.audio_stack.close()
         if self.ipc:
             self.ipc.close()
         if self.process:
@@ -387,6 +431,7 @@ class Session:
     def background(self, gray: int, variant: str = "a") -> None:
         """A solid wallpaper. Two variants of one gray are distinct files with the
         same pixels: switching between them redraws every output whole."""
+        self.background_state = (gray, variant)
         path = self.dir / f"wallpaper-{gray:02x}-{variant}.png"
         if not path.exists():
             Image.new("RGB", (64, 64), (gray, gray, gray)).save(path)
@@ -445,6 +490,12 @@ class Session:
         (self.dir / "rediwm-config.toml").write_text(self.config_text())
         self.ipc.reload_config()
         self.settle(3)
+        self.assert_config_loaded()
+        if self.background_state is not None:
+            # The reload re-read a configuration that does not name the runtime
+            # wallpaper; put the scenario's own background back before anyone
+            # samples, or the theme default replaces it.
+            self.background(*self.background_state)
 
     # -- performance counters (behavioural only; see the module docstring)
     def counters(self) -> Dict[str, int]:
@@ -834,7 +885,7 @@ def tray_lifecycle(session: Session) -> None:
     output = session.outputs()[0]
     session.background(LIGHT)
     trays = tray_controls(session, output)
-    without = '["left:start","left:windows","right:clock"]'
+    without = TRAY_ITEMS_HIDDEN
     for control, box in trays:
         before = session.control(output, control, "before")
         expect_colour(session, control, before, "black", f"{control.name} before removal")
@@ -853,13 +904,15 @@ def tray_lifecycle(session: Session) -> None:
         session.background(LIGHT)
 
 
-@scenario(profiles=("scale1",))
+@scenario(profiles=("scale1",), options=lambda: Options(audio=True))
 def tray_alert(session: Session) -> None:
     """A muted volume keeps its danger colour; unmuted, it adapts again."""
     output = session.outputs()[0]
     volume = next((c for c in CONTROLS if c.name == "volume"), None)
     if volume is None or session.control_box(output, volume) is None:
         raise Skip("the volume item is not shown")
+    if session.audio_error:
+        raise Skip(f"no controllable audio service: {session.audio_error}")
     try:
         session.ipc.query("get_audio_state")
     except Exception as error:

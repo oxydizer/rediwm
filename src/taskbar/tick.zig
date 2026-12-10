@@ -149,6 +149,25 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
         bar.capture_dirty = true;
     }
     if (!bar.capture_hover.settled(now_ms) or !bar.capture_press.settled(now_ms)) animating = true;
+    // Items painted as glyph layers follow the material policy, which changes
+    // with no other reason to repaint the bar (a reload back to Clear Air
+    // leaves the rasters as the last material painted them). Reconcile before
+    // the dirty gate so `render` repaints what the policy moved, without
+    // waiting for an unrelated event to mark the tray.
+    {
+        const paint = @import("paint.zig");
+        const layout = @import("../taskbar/layout.zig");
+        const layers = paint.glyphLayersWanted(bar);
+        for (&bar.tray_dirty, 0..) |*dirty, i| {
+            // Hidden items have no layout slot and never update `tray_split`
+            // (`renderTray` declines them), so leave them alone.
+            if (bar.itemLocalBox(layout.trayItem(i)) == null) continue;
+            if (paint.traySplitWanted(bar, i, layers) != bar.tray_split[i]) {
+                dirty.* = true;
+                causes |= paint_tray;
+            }
+        }
+    }
     // A final changed sample still needs painting after the spring settles;
     // an unsettled sub-pixel tail alone does not need a raster pass.
     if (bar.dirty or causes != 0) {
