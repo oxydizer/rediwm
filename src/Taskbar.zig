@@ -133,6 +133,13 @@ buffer_node: *sn.Buffer,
 start_node: *sn.Buffer,
 clock_node: *sn.Buffer,
 tray_nodes: [tray_count]*sn.Buffer,
+/// Each directly above its tray node: the glyph alone while the item is
+/// painted as glyph layers under Clear Air (taskbar/glyph_layers.zig).
+tray_glyph_nodes: [tray_count]*sn.Buffer,
+/// Which tray items are painted as glyph layers now.
+tray_split: [tray_count]bool = @splat(false),
+/// What drew each glyph layer's raster (`glyph_layers.key`); 0 for none.
+tray_glyph_key: [tray_count]u64 = @splat(0),
 app_tray_node: *sn.Buffer,
 app_tray_generation: u64 = 0,
 capture_node: *sn.Buffer,
@@ -288,7 +295,12 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
     const start_node = try tree.createSceneBuffer(null);
     const clock_node = try tree.createSceneBuffer(null);
     var tray_nodes: [tray_count]*sn.Buffer = undefined;
-    for (&tray_nodes) |*node| node.* = try tree.createSceneBuffer(null);
+    var tray_glyph_nodes: [tray_count]*sn.Buffer = undefined;
+    for (&tray_nodes, &tray_glyph_nodes) |*node, *glyph| {
+        node.* = try tree.createSceneBuffer(null);
+        glyph.* = try tree.createSceneBuffer(null);
+        glyph.*.node.setEnabled(false);
+    }
     const app_tray_node = try tree.createSceneBuffer(null);
     const capture_node = try tree.createSceneBuffer(null);
     const battery_node = try tree.createSceneBuffer(null);
@@ -304,6 +316,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
         .start_node = start_node,
         .clock_node = clock_node,
         .tray_nodes = tray_nodes,
+        .tray_glyph_nodes = tray_glyph_nodes,
         .app_tray_node = app_tray_node,
         .capture_node = capture_node,
         .battery_node = battery_node,
@@ -324,6 +337,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
     scene_data.SceneData.attach(&bar.node_data, &start_node.node);
     scene_data.SceneData.attach(&bar.node_data, &clock_node.node);
     for (tray_nodes) |node| scene_data.SceneData.attach(&bar.node_data, &node.node);
+    for (tray_glyph_nodes) |node| scene_data.SceneData.attach(&bar.node_data, &node.node);
     scene_data.SceneData.attach(&bar.node_data, &app_tray_node.node);
     app_tray_node.setFilterMode(.bilinear);
     scene_data.SceneData.attach(&bar.node_data, &capture_node.node);

@@ -112,11 +112,26 @@ class Control:
     name: str      # for verdicts and artifacts
     widget: str    # name in the taskbar widget tree
     batch: str     # the batch that made it adaptive
+    # Whether it shows a semantic colour now (an alert), which it keeps.
+    alert: Optional[Callable[["Session"], bool]] = None
+
+
+def volume_muted(session: "Session") -> bool:
+    try:
+        return bool(session.ipc.query("get_audio_state").get("master_muted"))
+    except Exception:
+        return False  # no audio service: the item shows unmuted
 
 
 CONTROLS: List[Control] = [
     Control("clock", "clock", "A3"),
+    Control("desktop_mode", "desktop_mode", "D1"),
+    Control("power", "power", "D1"),
+    Control("volume", "tray/0", "D1", alert=volume_muted),
 ]
+# The taskbar items a session shows, so every control above has a place.
+TASKBAR_ITEMS = ('["left:start","left:windows","right:desktop_mode","right:volume",'
+                 '"right:clock","right:power"]')
 
 
 # ---- Pixels --------------------------------------------------------------
@@ -235,6 +250,7 @@ class Options:
     auto_hide: bool = False
     animations: bool = False
     no_glass: bool = False
+    items: str = TASKBAR_ITEMS
 
 
 class Session:
@@ -257,6 +273,7 @@ class Session:
                  f"taskbar_material_enabled = {str(o.taskbar_material).lower()}",
                  f'popup_material = "{o.material}"', "popup_material_animated = false",
                  f"taskbar_auto_hide = {str(o.auto_hide).lower()}",
+                 f"taskbar_items = {o.items}",
                  "[desktop]", "enabled = false",
                  "[animations]", f"enabled = {str(o.animations).lower()}"]
         if o.animations:
@@ -316,14 +333,33 @@ class Session:
     def cursor_to_top(self, output: dict) -> None:
         self.ipc.move_cursor(output["logical_width"] // 2, 40, output=output["name"])
 
-    def control_box(self, output: dict, control: Control) -> dict:
+    def control_box(self, output: dict, control: Control) -> Optional[dict]:
+        """Its box on `output`, or None while it is not shown there."""
         # The widget tree describes the taskbar of the output under the cursor.
         self.cursor_to_top(output)
         widgets = self.ipc.get_widget_tree("taskbar")["widgets"]
         widget = next((w for w in widgets if w["name"] == control.widget), None)
-        if widget is None or not widget.get("visible", True):
-            raise Skip(f"{control.name} is not shown on {output['name']}")
+        if widget is None or not widget.get("visible", True) or widget["global_box"]["width"] <= 0:
+            return None
         return widget["global_box"]
+
+    def shown(self, output: dict) -> List[Tuple[Control, dict]]:
+        """The controls shown on `output` with their boxes. One not shown is
+        noted; a scenario with none at all is skipped."""
+        found = []
+        for control in CONTROLS:
+            box = self.control_box(output, control)
+            if box is None:
+                self.notes.setdefault("not shown", []).append(f"{control.name} on {output['name']}")
+            else:
+                found.append((control, box))
+        if not found:
+            raise Skip(f"no adaptive control is shown on {output['name']}")
+        return found
+
+    def adapts(self, control: Control) -> bool:
+        """Whether `control` should be black or white now."""
+        return self.adaptive and not (control.alert and control.alert(self))
 
     def sample(self, output: dict, box: dict, label: str) -> Sample:
         x, y, w, h = buffer_box(output, box)
@@ -335,7 +371,9 @@ class Session:
         return sample
 
     def control(self, output: dict, control: Control, label: str) -> Sample:
-        return self.sample(output, self.control_box(output, control), f"{label}-{control.name}-{output['name']}")
+        box = self.control_box(output, control)
+        check(box is not None, f"{control.name} is no longer shown on {output['name']}")
+        return self.sample(output, box, f"{label}-{control.name}-{output['name']}")
 
     # -- scene
     def settle(self, frames: int = 2) -> None:
@@ -512,9 +550,9 @@ def scenario(profiles: Tuple[str, ...] = tuple(PROFILES), options: Callable[[], 
     return register
 
 
-def expect_colour(session: Session, sample: Sample, adaptive_expected: str, what: str) -> None:
+def expect_colour(session: Session, control: Control, sample: Sample, adaptive_expected: str, what: str) -> None:
     polarity = sample.polarity()
-    if session.adaptive:
+    if session.adapts(control):
         check(polarity == adaptive_expected, f"{what}: {polarity} (ink dark/bright {sample.ink()}), "
               f"expected {adaptive_expected}")
     else:
@@ -548,16 +586,40 @@ def same_minute(action: Callable[[], object]):
 @scenario()
 def light_dark(session: Session) -> None:
     """Black over a light background, white over a dark one, on every output."""
-    for control in CONTROLS:
-        for output in session.outputs():
+    for output in session.outputs():
+        for control, _ in session.shown(output):
+            where = f"{control.name} on {output['name']}"
             session.background(LIGHT)
             light = session.control(output, control, "light")
-            expect_colour(session, light, "black", f"{control.name} on {output['name']} over light")
+            expect_colour(session, control, light, "black", f"{where} over light")
             session.background(DARK)
             dark = session.control(output, control, "dark")
-            expect_colour(session, dark, "white", f"{control.name} on {output['name']} over dark")
-            if not session.adaptive:
-                expect_theme_colour(light, dark, f"{control.name} on {output['name']}")
+            expect_colour(session, control, dark, "white", f"{where} over dark")
+            if not session.adapts(control):
+                expect_theme_colour(light, dark, where)
+
+
+def compare_with_full_redraw(session: Session, output: dict, box: dict, label: str, what: str) -> Sample:
+    """Sample `box` as partial damage left it, then after a full redraw of the
+    same scene; they must match. Returns the partial sample."""
+    def pair():
+        partial = session.sample(output, box, f"{label}-partial")
+        session.full_redraw(LIGHT)
+        full = session.sample(output, box, f"{label}-full")
+        return partial, full
+    partial, full = same_minute(pair)
+    difference = partial.max_difference(full)
+    session.notes[f"{what}: partial vs full"] = difference
+    check(difference <= REFERENCE_TOLERANCE,
+          f"{what}: the partially redrawn control differs from a full redraw by {difference} levels")
+    return partial
+
+
+def expect_one_colour(session: Session, control: Control, sample: Sample, what: str) -> None:
+    if session.adapts(control):
+        expect_uniform(sample, what)
+    else:
+        check(sample.polarity() != "mixed", f"{what}: two colours at once (ink {sample.ink()})")
 
 
 @scenario()
@@ -566,27 +628,13 @@ def mixed(session: Session) -> None:
     to a full redraw of the same scene."""
     session.background(LIGHT)
     dark = session.window("mixed", DARK)
-    for control in CONTROLS:
-        for output in session.outputs():
-            box = session.control_box(output, control)
+    for output in session.outputs():
+        for control, box in session.shown(output):
             for left, right in ((0.5, 1.6), (-0.6, 0.5)):
                 session.cover(dark, output, box, left, right)
                 what = f"{control.name} on {output['name']}, dark under [{left}, {right})"
-
-                def pair():
-                    partial = session.sample(output, box, f"mixed-partial-{control.name}-{output['name']}")
-                    session.full_redraw(LIGHT)
-                    full = session.sample(output, box, f"mixed-full-{control.name}-{output['name']}")
-                    return partial, full
-                partial, full = same_minute(pair)
-                if session.adaptive:
-                    expect_uniform(partial, what)
-                else:
-                    check(partial.polarity() != "mixed", f"{what}: two colours at once")
-                difference = partial.max_difference(full)
-                session.notes[f"{what}: partial vs full"] = difference
-                check(difference <= REFERENCE_TOLERANCE,
-                      f"{what}: the partially redrawn control differs from a full redraw by {difference} levels")
+                partial = compare_with_full_redraw(session, output, box, f"mixed-{control.name}-{output['name']}", what)
+                expect_one_colour(session, control, partial, what)
     session.park(dark)
 
 
@@ -597,8 +645,7 @@ def moving(session: Session) -> None:
     session.background(LIGHT)
     dark = session.window("moving", DARK)
     output = session.outputs()[0]
-    for control in CONTROLS:
-        box = session.control_box(output, control)
+    for control, box in session.shown(output):
         seen = []
         steps = 14
         for step in range(steps + 1):
@@ -606,14 +653,10 @@ def moving(session: Session) -> None:
             left = -1.4 + 2.8 * step / steps
             session.cover(dark, output, box, left, left + 1.4)
             sample = session.sample(output, box, f"moving-{step:02d}-{control.name}")
-            what = f"{control.name}, dark window at {left:+.2f} of its width"
-            if session.adaptive:
-                expect_uniform(sample, what)
-            else:
-                check(sample.polarity() != "mixed", f"{what}: two colours at once")
+            expect_one_colour(session, control, sample, f"{control.name}, dark window at {left:+.2f} of its width")
             seen.append(sample.polarity())
         session.notes[f"moving {control.name}"] = seen
-        if session.adaptive:
+        if session.adapts(control):
             check(seen[0] == "black" and seen[-1] == "black", f"{control.name}: not black beside the window: {seen}")
             check("white" in seen, f"{control.name}: never turned white under the window: {seen}")
     session.park(dark)
@@ -621,41 +664,26 @@ def moving(session: Session) -> None:
 
 @scenario(profiles=("scale1", "scale1.5"))
 def partial_damage(session: Session) -> None:
-    """Changes under part of the bar re-take the blur; the control stays one
+    """Changes under part of the bar re-take the blur; each control stays one
     colour and equals a full redraw."""
     session.background(LIGHT)
     patch = session.window("patch", DARK)
     output = session.outputs()[0]
-    for control in CONTROLS:
-        box = session.control_box(output, control)
+    for control, box in session.shown(output):
         bar_top = box["y"] - 8
-        cases = (
-            # A small dark patch under the bar, far from the control.
-            ("far", (output["x"] + 24, bar_top - 30, 48, output["y"] + output["logical_height"] - bar_top + 30)),
-            # Dark under the leftmost 70 % of the control.
-            ("under", None),
-        )
-        for name, rect in cases:
-            if rect:
-                session.place(patch, *rect)
+        # A small dark patch under the bar, far to the left of every control,
+        # then dark under the leftmost 70 % of this one.
+        for name in ("far", "under"):
+            if name == "far":
+                session.place(patch, output["x"] + 24, bar_top - 30, 48,
+                              output["y"] + output["logical_height"] - bar_top + 30)
             else:
                 session.cover(patch, output, box, -0.4, 0.7)
             what = f"{control.name}, {name} damage"
-
-            def pair():
-                partial = session.sample(output, box, f"partial-{name}-{control.name}")
-                session.full_redraw(LIGHT)
-                full = session.sample(output, box, f"full-{name}-{control.name}")
-                return partial, full
-            partial, full = same_minute(pair)
-            if session.adaptive:
-                expect_uniform(partial, what)
-                if name == "far":
-                    check(partial.polarity() == "black", f"{what}: {partial.polarity()}, expected black")
-            difference = partial.max_difference(full)
-            session.notes[f"{what}: partial vs full"] = difference
-            check(difference <= REFERENCE_TOLERANCE,
-                  f"{what}: differs from a full redraw by {difference} levels")
+            partial = compare_with_full_redraw(session, output, box, f"partial-{name}-{control.name}", what)
+            expect_one_colour(session, control, partial, what)
+            if name == "far" and session.adapts(control):
+                check(partial.polarity() == "black", f"{what}: {partial.polarity()}, expected black")
     session.park(patch)
 
 
@@ -668,15 +696,20 @@ def outputs_independent(session: Session) -> None:
         raise Skip("needs two outputs")
     session.background(LIGHT)
     dark = session.window("independent", DARK)
-    for control in CONTROLS:
-        for covered, other in ((outputs[0], outputs[1]), (outputs[1], outputs[0])):
-            box = session.control_box(covered, control)
+    for covered, other in ((outputs[0], outputs[1]), (outputs[1], outputs[0])):
+        for control, box in session.shown(covered):
             session.cover(dark, covered, box, -0.4, 1.4)
             under = session.control(covered, control, "covered")
-            beside = session.control(other, control, "uncovered")
-            expect_colour(session, under, "white", f"{control.name} on {covered['name']} over dark")
-            expect_colour(session, beside, "black", f"{control.name} on {other['name']} over light")
+            expect_colour(session, control, under, "white", f"{control.name} on {covered['name']} over dark")
+            if session.control_box(other, control) is not None:
+                beside = session.control(other, control, "uncovered")
+                expect_colour(session, control, beside, "black", f"{control.name} on {other['name']} over light")
     session.park(dark)
+
+
+def on_bar(session: Session, output: dict, box: dict) -> bool:
+    hit = session.ipc.hit_test(box["x"] - output["x"] + 2, box["y"] - output["y"] + 2, output=output["name"])
+    return hit.get("target_type") == "taskbar"
 
 
 @scenario(profiles=("scale1", "scale1.5"),
@@ -688,36 +721,29 @@ def auto_hide_reveal(session: Session) -> None:
     name = output["name"]
     middle = (output["logical_width"] // 2, output["logical_height"] // 2)
     edge = (output["logical_width"] // 2, output["logical_height"] - 1)
-    def on_bar(box: dict) -> bool:
-        hit = session.ipc.hit_test(box["x"] - output["x"] + 2, box["y"] - output["y"] + 2, output=name)
-        return hit.get("target_type") == "taskbar"
-
-    for control in CONTROLS:
-        box = session.control_box(output, control)
+    for control, box in session.shown(output):
         for gray, expected, wrong in ((LIGHT, "black", "white"), (DARK, "white", "black")):
             session.background(gray)
             session.ipc.move_cursor(*middle, output=name)
-            wait_until(lambda: not on_bar(box),
-                       "the bar to hide", timeout=6)
+            wait_until(lambda: not on_bar(session, output, box), "the bar to hide", timeout=6)
             session.ipc.move_cursor(*edge, output=name)
             seen = []
             deadline = time.monotonic() + 2.5
             while time.monotonic() < deadline:
                 sample = session.sample(output, box, f"reveal-{gray:02x}-{len(seen):02d}-{control.name}")
                 seen.append(sample.polarity())
-                if session.adaptive:
+                if session.adapts(control):
                     check(sample.polarity() not in (wrong, "mixed"),
                           f"{control.name}: drawn {sample.polarity()} during the reveal over {gray:#x}: {seen}")
-                if on_bar(box) and len(seen) > 3:
+                if on_bar(session, output, box) and len(seen) > 3:
                     break
             session.settle(3)
             shown = session.control(output, control, f"revealed-{gray:02x}")
-            session.notes[f"reveal over {gray:#x}"] = seen + [shown.polarity()]
-            expect_colour(session, shown, expected, f"{control.name} after the reveal over {gray:#x}")
+            session.notes[f"reveal {control.name} over {gray:#x}"] = seen + [shown.polarity()]
+            expect_colour(session, control, shown, expected, f"{control.name} after the reveal over {gray:#x}")
             # Hiding again: no ink is left behind where the bar was.
             session.ipc.move_cursor(*middle, output=name)
-            wait_until(lambda: not on_bar(box),
-                       "the bar to hide again", timeout=6)
+            wait_until(lambda: not on_bar(session, output, box), "the bar to hide again", timeout=6)
             session.settle(3)
             gone = session.sample(output, box, f"hidden-{gray:02x}-{control.name}")
             check(gone.polarity() == "none", f"{control.name}: ink left after hiding over {gray:#x}: {gone.ink()}")
@@ -734,16 +760,17 @@ def material_states(session: Session, control: Control, output: dict, label: str
 @scenario(profiles=("scale1",))
 def material_switching(session: Session) -> None:
     """Switching to Frosted, Smoke and no material (by config reload, nothing
-    else touched) restores the theme colour; switching back restores adaptation."""
+    else touched) restores the theme colour, back to one raster for the tray;
+    switching back restores adaptation and the glyph layers."""
     output = session.outputs()[0]
     steps = (("clear", True), ("frosted", True), ("smoke", True), ("clear", False), ("clear", True))
-    for control in CONTROLS:
-        for material, enabled in steps:
-            session.reconfigure(material=material, taskbar_material=enabled)
-            label = f"{material}-{'on' if enabled else 'off'}"
-            light, dark = material_states(session, control, output, label)
+    for material, enabled in steps:
+        session.reconfigure(material=material, taskbar_material=enabled)
+        label = f"{material}-{'on' if enabled else 'off'}"
+        for control, _ in session.shown(output):
+            light, dark = material_states(session, control, output, f"{label}-{control.name}")
             what = f"{control.name} with {material}, taskbar materials {'on' if enabled else 'off'}"
-            if session.adaptive:
+            if session.adapts(control):
                 check(light.polarity() == "black" and dark.polarity() == "white",
                       f"{what}: {light.polarity()} over light, {dark.polarity()} over dark; expected black, white "
                       "(if only a later bar update fixes it, configuration reload does not resync the material)")
@@ -753,12 +780,107 @@ def material_switching(session: Session) -> None:
 
 @scenario(profiles=("scale1",), options=lambda: Options(no_glass=True))
 def no_glass_fallback(session: Session) -> None:
-    """Clear Air without any glass backdrop keeps the theme colour."""
+    """Clear Air without any glass backdrop keeps the theme colour (and the
+    tray its single raster)."""
     output = session.outputs()[0]
-    for control in CONTROLS:
-        light, dark = material_states(session, control, output, "no-glass")
+    for control, _ in session.shown(output):
+        light, dark = material_states(session, control, output, f"no-glass-{control.name}")
         expect_theme_colour(light, dark, f"{control.name} without glass")
         check(light.polarity() != "mixed" and dark.polarity() != "mixed", f"{control.name}: two colours at once")
+
+
+def tray_controls(session: Session, output: dict) -> List[Tuple[Control, dict]]:
+    found = [(c, b) for c, b in session.shown(output) if c.batch == "D1"]
+    if not found:
+        raise Skip("no tray control is shown")
+    return found
+
+
+@scenario(profiles=("scale1", "scale1.5"), options=lambda: Options(animations=True))
+def tray_hover(session: Session) -> None:
+    """Hovering a tray item animates its pill under the glyph. Over glass near
+    the threshold the item stays one colour in every frame sampled and turns at
+    most once on the way in and once on the way out."""
+    output = session.outputs()[0]
+    name = output["name"]
+    away = (output["logical_width"] // 2, output["logical_height"] // 2)
+    for control, box in tray_controls(session, output):
+        # Hover at the item's bottom-right corner: the cursor image hangs out of
+        # the item there, and the sample leaves that corner's edges out, so the
+        # cursor's own black and white never count as ink.
+        corner = (box["x"] - output["x"] + box["width"] - 2, box["y"] - output["y"] + box["height"] - 2)
+        inner = dict(box, width=box["width"] - 12, height=box["height"] - 12)
+        for gray in (0x6E, 0x76, 0x7E):  # around sRGB 0x75, where luminance crosses 0.179
+            session.background(gray)
+            for direction, target in (("in", corner), ("out", away)):
+                session.ipc.move_cursor(*target, output=name)
+                seen = []
+                deadline = time.monotonic() + 1.2
+                while time.monotonic() < deadline:
+                    sample = session.sample(output, inner, f"hover-{direction}-{gray:02x}-{len(seen):02d}-{control.name}")
+                    what = f"{control.name}, hover {direction} over {gray:#x}, frame {len(seen)}"
+                    expect_one_colour(session, control, sample, what)
+                    seen.append(sample.polarity())
+                turns = sum(1 for a, b in zip(seen, seen[1:]) if a != b)
+                session.notes[f"hover {direction} {control.name} {gray:#x}"] = seen
+                check(turns <= 1, f"{control.name}: turned {turns} times hovering {direction} over {gray:#x}: {seen}")
+            session.settle(3)
+
+
+@scenario(profiles=("scale1",))
+def tray_lifecycle(session: Session) -> None:
+    """Tray items removed and added back by reload: no glyph is left where an
+    item was, and a returning item adapts again."""
+    output = session.outputs()[0]
+    session.background(LIGHT)
+    trays = tray_controls(session, output)
+    without = '["left:start","left:windows","right:clock"]'
+    for control, box in trays:
+        before = session.control(output, control, "before")
+        expect_colour(session, control, before, "black", f"{control.name} before removal")
+    session.reconfigure(items=without)
+    for control, box in trays:
+        check(session.control_box(output, control) is None, f"{control.name} is still shown after its removal")
+        gone = session.sample(output, box, f"removed-{control.name}")
+        check(gone.polarity() == "none", f"{control.name}: ink left where it was: {gone.ink()}")
+    session.reconfigure(items=TASKBAR_ITEMS)
+    for control, _ in trays:
+        back = session.control(output, control, "returned")
+        expect_colour(session, control, back, "black", f"{control.name} after it returned")
+        session.background(DARK)
+        back = session.control(output, control, "returned-dark")
+        expect_colour(session, control, back, "white", f"{control.name} after it returned, over dark")
+        session.background(LIGHT)
+
+
+@scenario(profiles=("scale1",))
+def tray_alert(session: Session) -> None:
+    """A muted volume keeps its danger colour; unmuted, it adapts again."""
+    output = session.outputs()[0]
+    volume = next((c for c in CONTROLS if c.name == "volume"), None)
+    if volume is None or session.control_box(output, volume) is None:
+        raise Skip("the volume item is not shown")
+    try:
+        session.ipc.query("get_audio_state")
+    except Exception as error:
+        raise Skip(f"no audio service to mute: {error}")
+    initially = volume_muted(session)
+    try:
+        if not initially:
+            session.ipc.action("toggle_mute")
+            wait_until(lambda: volume_muted(session), "the volume to mute")
+        session.settle(3)
+        light, dark = material_states(session, volume, output, "muted")
+        expect_theme_colour(light, dark, "muted volume")
+        session.ipc.action("toggle_mute")
+        wait_until(lambda: not volume_muted(session), "the volume to unmute")
+        session.settle(3)
+        light, dark = material_states(session, volume, output, "unmuted")
+        expect_colour(session, volume, light, "black", "unmuted volume over light")
+        expect_colour(session, volume, dark, "white", "unmuted volume over dark")
+    finally:
+        if volume_muted(session) != initially:
+            session.ipc.action("toggle_mute")
 
 
 @scenario(profiles=("scale1",))
@@ -769,7 +891,7 @@ def idle_frames(session: Session) -> None:
     session.background(LIGHT)
     dark = session.window("idle", DARK)
     output = session.outputs()[0]
-    box = session.control_box(output, CONTROLS[0])
+    _, box = session.shown(output)[0]
     session.cover(dark, output, box, -0.2, 0.6)
     window_seconds = 6.0
 

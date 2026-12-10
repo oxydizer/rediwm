@@ -176,10 +176,14 @@ chrome, capture, or retained panel painting. General rules remain in
   above the item, on another output or destroyed is not read at all. The item
   never shows two colours: a re-blur damages every reader of that effect
   whole, wherever it is, and so does a frame in which the effect is not drawn
-  (its cache unseen); a change of the named serial restyles the item. Only the
-  Clear Air taskbar clock names one (`taskbar/paint.zig`
-  `clockContrastEffect`, renewed every `syncMaterial`). `test-glass` covers
-  association and damage. A missing or unusable blur, a
+  (its cache unseen); a change of the named serial or of `contrast_under` (the
+  item's own fill under its glyph, composited over each sample) restyles the
+  item. Under Clear Air the clock and the tray glyph layers
+  (`taskbar/glyph_layers.zig`: a tray item's glyph alone, in a raster of the
+  same box as its body, so the two composite to the single raster when nothing
+  is named) name the bar's glass (`contrastEffect`, renewed every
+  `syncMaterial`). `test-glass` covers association and damage;
+  `tests/taskbar_contrast.py` the pixels. A missing or unusable blur, a
   redirected pass or Vulkan draws the texture as it is. Every shaped mode
   test is a range: a new mode must not fall into an existing branch (mode 4
   once drew as a shadow). The gamma decode is a cubic fit, because llvmpipe

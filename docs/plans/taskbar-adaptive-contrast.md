@@ -293,3 +293,69 @@ the base for D1–D4 and the D5 workloads:
   cycles) and `Session.measure` are the building blocks for the native D5
   measurements, which are kept separate: headless numbers are behavioural
   only.
+
+## D0+D1 implementation (2026-12-10)
+
+Authorized after the clock's native qualification (19/19 at `7639dd8b`).
+
+### D0: renderer
+
+- `rediwm_buffer.contrast_under` (`Buffer.setContrastUnder`): premultiplied
+  sRGB as displayed, carried in `rediwm_content`, so a change restyles only
+  that node.
+- `rediwm_scene_pass_add_texture_contrast` takes a `rediwm_pass_contrast`
+  (blur and fill). Mode 4 reads the fill from `color`, which texture modes
+  otherwise overwrite, so the uniform layout is unchanged.
+- Each tap composites the fill over the blur sample before taking luminance
+  (`LIN()` in linear passes).
+
+### D1: tray
+
+- **Layers.** `taskbar/glyph_layers.zig` (pure, unit-tested) decides:
+  - The bar paints glyph layers when taskbar materials are on, Clear Air is
+    chosen, it has glass, and the renderer is GLES2.
+  - Transient states (parked, fullscreen, a conventional fallback) only stop
+    naming the glass, so the layers are not repainted for them.
+  - An item adapts unless it is in alert (muted volume, offline network) or
+    is a busy transfers item.
+- **Glyph node.** Each tray node has a glyph node directly above it
+  (`tray_glyph_nodes`). It has no raster and is disabled unless its item is
+  split.
+- **Painting.** `renderTray` paints the body (pill only) and the glyph alone
+  (`Layers` in `renderPartChecked`).
+- **Glyph raster box.** The glyph raster has **the body's box**, not the
+  glyph's own (a change from §Additional requirements): a raster with
+  another origin lands on another device-pixel phase at fractional scales and
+  antialiases differently, which would break pixel equivalence. The cost is a
+  raster the size of the tray item's, mostly transparent.
+- **Glyph reuse.** The glyph raster is repainted only when `glyph_layers.key`
+  changes. The key covers kind, box, bar size, scale, part position, press,
+  colour, volume icon, desktop mode, transfers direction and input label. A
+  hover step therefore repaints the pill alone, and the glyph's `under`
+  (`hoverUnder`: hover fill × hover, premultiplied) follows it.
+- **Naming the glass.** `syncMaterial` names the glass on split glyph layers
+  only, and `hideMaterial` clears them.
+
+### Tests
+
+- `glyph_layers` unit tests: policy, fill, key, and the premultiplied `over`
+  rounding.
+- `taskbar/tests.zig` pixel equivalence: a tray item painted as one raster
+  against body plus glyph composited with `over`, within one level, at scales
+  1, 1.25, 1.5 and 2, hover 0, 0.5 and 1, press 1 and 0.92.
+- `gate_backdrop_contrast`: a fill over the blur, and a hover ramp near the
+  threshold (one colour, at most one turn).
+- Projection: a fill change restyles the node.
+- `tests/taskbar_contrast.py`:
+  - The tray items (desktop mode, power, volume) join `CONTROLS`, so every
+    existing scenario covers them.
+  - `tray_hover`: live hover in and out over grays around the threshold, one
+    colour per frame and at most one turn.
+  - `tray_lifecycle`: items removed and added back by reload leave no glyph
+    behind and adapt again.
+  - `tray_alert`: a muted volume keeps its danger colour, if an audio service
+    exists.
+
+### Next
+
+D5 measurement is due now; D2–D4 have not started.
