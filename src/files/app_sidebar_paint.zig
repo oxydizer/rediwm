@@ -114,7 +114,7 @@ fn drawSidebarRowProximity(
             .w = @max(0, content_width - inset * 2),
             .h = @floatCast(@max(0, row.h - 4)),
         },
-        @max(ui_theme.global.app_sidebar_item_radius, 10),
+        ui_theme.global.app_sidebar_item_radius,
         .{
             .x = self.mouse_x,
             .y = self.mouse_y - @as(f64, @floatFromInt(translation)),
@@ -238,7 +238,7 @@ pub fn sidebarBodyY(self: *App, section: app_model.SidebarSection, x: f64, y: f6
 
     const source_top: i32 = switch (section) {
         .places => self.contentTop() - self.sidebar_scroll,
-        .disks => self.pinRowY(self.pins.items.items.len) + 12,
+        .disks => self.deviceBodyOrigin(),
         .git => card.y + card.header_height,
     };
     return y - body_top + @as(f64, @floatFromInt(source_top));
@@ -260,7 +260,7 @@ pub fn renderDevices(self: *App, cr: *c.cairo_t, content_width: f64) void {
             const row = self.placeRect(index);
             shell_ui.drawSidebarSelected(cr, .{ .x = @floatCast(row.x), .y = @floatCast(row.y), .w = @floatCast(row.w), .h = @floatCast(row.h) });
         }
-        drawSidebarRowProximity(self, cr, index, disks_card, self.pinRowY(self.pins.items.items.len) + 12);
+        drawSidebarRowProximity(self, cr, index, disks_card, self.deviceBodyOrigin());
         if (shell_ui.Layer.begin(cr, .{ .x = 21, .y = @floatCast(y + 3), .w = 24, .h = 24 })) |icon_layer| {
             var layer = icon_layer;
             layer.renderer.drawIcon(0, 0, 24, 24, .{ .id = if (volume.kind == .stick) .usb_stick else .drive, .color = withAlpha(ui_theme.global.app_icon, alpha) });
@@ -476,7 +476,7 @@ pub fn renderSidebar(self: *App, cr: *c.cairo_t) void {
         self.renderPinDrop(cr);
         if (self.sidebar_drop orelse (if (self.trash_drop) @as(?usize, App.trash_place) else null)) |index| {
             const row = self.placeRect(index);
-            roundedRect(cr, row.x, row.y, row.w, row.h, 6);
+            roundedRect(cr, row.x, row.y, row.w, row.h, @min(@as(f64, ui_theme.global.app_sidebar_item_radius), @min(row.w, row.h) / 2));
             setSource(cr, ui_theme.shellPalette().accent);
             c.cairo_set_line_width(cr, 2);
             c.cairo_stroke(cr);
@@ -486,7 +486,7 @@ pub fn renderSidebar(self: *App, cr: *c.cairo_t) void {
 
     const disks_card = layout.cards[@backingInt(app_model.SidebarSection.disks)];
     if (disks_card.expanded) {
-        const old_top = self.pinRowY(self.pins.items.items.len) + 12;
+        const old_top = self.deviceBodyOrigin();
         c.cairo_save(cr);
         c.cairo_translate(cr, 0, @floatFromInt(disks_card.y + disks_card.header_height - old_top));
         self.renderDevices(cr, content_width);

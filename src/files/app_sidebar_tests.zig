@@ -122,7 +122,7 @@ test "sidebar hides the Drives card when it has no content" {
     try std.testing.expect(layout.cards[@backingInt(app_model.SidebarSection.disks)].visible);
 }
 
-test "Drives card keeps bottom padding below its final device row" {
+test "Drives card has symmetric vertical body padding" {
     const volumes = [_]volumes_mod.Volume{
         .{ .id = "/b/sdb1", .label = "STICK", .mount = null, .size = 1 << 30, .kind = .stick },
     };
@@ -138,13 +138,14 @@ test "Drives card keeps bottom padding below its final device row" {
 
         const card = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
         const body_top = card.y + card.header_height;
-        const source_top = app.pinRowY(app.pins.items.items.len) + 12;
+        const source_top = app.deviceBodyOrigin();
         const row = app.placeRect(app.deviceBase());
         const row_bottom = row.y + row.h + body_top - source_top;
         const card_bottom = body_top + card.body_height;
 
-        try std.testing.expect(card_bottom - row_bottom >= 8);
-        try std.testing.expect(card_bottom - row_bottom <= 16);
+        const top_inset = row.y - @as(f64, @floatFromInt(source_top));
+        try std.testing.expect(top_inset >= 0);
+        try std.testing.expectEqual(top_inset, card_bottom - row_bottom);
     }
 }
 
