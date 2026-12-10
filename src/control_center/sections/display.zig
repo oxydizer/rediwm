@@ -451,20 +451,22 @@ pub fn pendingScrollDirection(out: *Section) ?ScrollDirection {
     return @enumFromInt(selected);
 }
 
-// Keep the value and unit in a shared right-aligned column beside the track.
-fn stackedSliderRow(children: *[2]Widget, controls: *[2]Widget, readout: *[2]Widget, title: []const u8, slider: Widget, value: []const u8, unit: []const u8) Widget {
+// Reserve identical numeric and unit columns for both display sliders.
+fn displaySliderRow(children: *[2]Widget, controls: *[2]Widget, readout: *[2]Widget, title: []const u8, slider: Widget, value: []const u8, unit: []const u8) Widget {
     const row = panel.sliderRow(children, controls, title, slider, value);
     readout.* = .{
         panel.label(value, panel.metrics.control_size, false),
-        panel.label(unit, 11, true),
+        panel.label(unit, panel.metrics.control_size, true),
     };
     for (readout) |*label| {
         label.kind.text.family = .mono;
-        label.kind.text.right_aligned = true;
-        label.width = .{ .percent = 1 };
+        label.kind.text.weight = 400;
     }
-    controls[1] = .{ .kind = .container, .direction = .column, .@"align" = .stretch, .gap = 0, .width = .{ .fixed = 58 }, .children = readout };
-    children[1].width = .{ .fixed = 281 };
+    readout[0].kind.text.right_aligned = true;
+    readout[0].width = .{ .fixed = 40 };
+    readout[1].width = .{ .fixed = 48 };
+    controls[1] = .{ .kind = .container, .direction = .row, .@"align" = .center, .gap = 6, .width = .{ .fixed = 94 }, .children = readout };
+    children[1].width = .{ .fixed = 317 };
     return row;
 }
 
@@ -485,7 +487,7 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
     const nits = hdr.sdrWhite(output);
     out.initial_sdr_white = nits;
     const brightness = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0}", .{nits}) catch "";
-    out.hdr_rows[out.hdr_row_count] = stackedSliderRow(&out.sdr_white_row_children, &out.sdr_white_header_children, &out.sdr_white_readout, i18n.tr("SDR brightness"), .{
+    out.hdr_rows[out.hdr_row_count] = displaySliderRow(&out.sdr_white_row_children, &out.sdr_white_header_children, &out.sdr_white_readout, i18n.tr("SDR brightness"), .{
         .name = "sdr_white",
         .kind = .{ .slider = .{ .style = .settings, .disabled = mode != .on, .value = nits, .min = output_config.sdr_white_min, .max = output_config.sdr_white_max, .step = 1, .snap_points = &sdr_white_stops, .owner = out, .on_change = &onSdrWhiteChanged } },
     }, brightness, "cd/m²");
@@ -557,7 +559,7 @@ fn buildNightLight(out: *Section) void {
     const temperature = std.fmt.bufPrint(&out.nl_temp_value_buf, "{d}", .{nl_cfg.temperature}) catch "5000";
     out.nl_group_children = .{
         panel.settingRow(&out.nl_toggle_row_children),
-        stackedSliderRow(&out.nl_temperature_children, &out.nl_temp_header_children, &out.nl_temp_readout, i18n.tr("Colour temperature"), .{
+        displaySliderRow(&out.nl_temperature_children, &out.nl_temp_header_children, &out.nl_temp_readout, i18n.tr("Colour temperature"), .{
             .name = "night_light_temperature",
             .kind = .{ .slider = .{ .style = .settings, .disabled = !nl_cfg.enabled, .value = @floatFromInt(nl_cfg.temperature), .min = nl_temp_min, .max = nl_temp_max, .step = 100, .owner = out, .on_change = &onNightLightTemperatureChanged } },
         }, temperature, "K"),
