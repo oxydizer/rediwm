@@ -103,6 +103,7 @@ test "writeInto then parse round-trips every field" {
     t.glass = .{ 0.2, 0.4, 0.6, 0.56 };
     t.taskbar_bg = .{ 0.1, 0.2, 0.3, 0.62 };
     t.start_button_icon = "/tmp/custom logo.svg";
+    t.start_button_icon_adaptive = true;
     t.shadow_size = 32;
     t.shadow = .{ 0, 0, 0, 0.45 };
 
@@ -114,6 +115,7 @@ test "writeInto then parse round-trips every field" {
     // writeInto omits unchanged fonts; parse keeps their borrowed defaults.
     defer std.testing.allocator.free(parsed.start_button_icon);
     try std.testing.expectEqualStrings(t.start_button_icon, parsed.start_button_icon);
+    try std.testing.expect(parsed.start_button_icon_adaptive);
     try std.testing.expect(parsed.clock_bold and parsed.clock_italic);
 
     var taskbar_buf: std.ArrayList(u8) = .empty;
