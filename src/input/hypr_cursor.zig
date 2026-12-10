@@ -203,6 +203,13 @@ pub fn noteScale(input: *Input) void {
         present(input, entry, input.hypr.frame);
         return;
     }
+    // The displayed raster is sized for the previous scale: stop its
+    // animation and draw the companion, which has the correct size and
+    // hotspot at the new scale, until the idle raster lands — the same
+    // fallback show() uses for an uncached shape.
+    disarm(input);
+    log.info("hyprcursor scale {d}: drawing the companion until the raster lands", .{scale});
+    showCompanion(input, name);
     schedule(input, std.mem.span(name), shape, scale, input.hypr.frame);
 }
 

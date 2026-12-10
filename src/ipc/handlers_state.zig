@@ -206,6 +206,7 @@ pub fn handleStateRequest(
                 .hyprcursor_theme = server.input.hyprcursorThemeName(),
                 .cursor_size = server.input.cursor_theme_size,
                 .hyprcursor_failed = server.input.hypr.failed,
+                .hyprcursor_visible = server.input.hypr.visible,
                 .grabbed_window_id = if (server.input.grabbed_toplevel) |window| window.id else null,
                 .resize_edges = if (server.input.cursor_mode == .resize and server.input.resize_session != null)
                     std.mem.span(server.input.resize_session.?.edges.cursorName())

@@ -48,11 +48,24 @@ def run():
         (broken / "hyprcursors").mkdir(parents=True)
         (broken / "manifest.hl").write_text("name = Zulu Broken\ncursors_directory = hyprcursors\n")
         (broken / "hyprcursors/left_ptr.hlc").write_bytes(packed_shape(b"not a PNG"))
+        # An animated default: two 40 ms frames. The label sorts after the
+        # zebra and zulu fixtures so the picker's fixed indices stay stable.
+        anim = tmp / "data/icons/anim-hypr"
+        (anim / "hyprcursors").mkdir(parents=True)
+        (anim / "manifest.hl").write_text("name = Zzz Animated\ncursors_directory = hyprcursors\n")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            archive.writestr("meta.hl", "hotspot_x = 0.0\nhotspot_y = 0.0\ndefine_override = default\n"
+                                        "define_size = 2, dot.png, 40\ndefine_size = 2, dot.png, 40\n")
+            archive.writestr("dot.png", PNG)
+        (anim / "hyprcursors/left_ptr.hlc").write_bytes(buf.getvalue())
         config_path = tmp / "rediwm-config.toml"
         proc, log = spawn_compositor(
             tmp, config_content='[input]\npointer_speed = 0.4\ncursor_theme = "default"\n[compositor]\nxwayland = false\n',
             env_extra={"HOME": str(tmp / "home"), "XDG_DATA_HOME": str(tmp / "data"), "XDG_DATA_DIRS": str(tmp / "share"),
-                       "XCURSOR_PATH": str(tmp / "icons"), "XCURSOR_THEME": "", "DBUS_SESSION_BUS_ADDRESS": ""})
+                       "XCURSOR_PATH": str(tmp / "icons"), "XCURSOR_THEME": "", "DBUS_SESSION_BUS_ADDRESS": "",
+                       # Live output-scale changes below need the override off.
+                       "REDIWM_SCALE": "auto"})
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.action('open_control_center')
@@ -102,6 +115,70 @@ def run():
                 assert saved() == "aardvark"
                 wait_for(lambda: "Loaded Hyprcursor theme 'zebra-hypr'" in (tmp / "compositor.log").read_text(),
                          "hyprcursor theme did not load live")
+
+                # Scale transitions: an uncached scale draws the companion —
+                # correct size and hotspot — until the native raster lands,
+                # and a cached scale presents it immediately.
+                def log_count(needle):
+                    return (tmp / "compositor.log").read_text().count(needle)
+
+                ipc.action("set_output_config", {"output": "HEADLESS-1", "scale": 1})
+                wait_for(lambda: ipc.get_input_state()["hyprcursor_visible"], "raster did not land at 1x")
+                ipc.action("set_output_config", {"output": "HEADLESS-1", "scale": 1.5})
+                wait_for(lambda: log_count("hyprcursor scale 1.5") >= 1,
+                         "uncached scale did not fall back to the companion")
+                # A rapid reversal while the raster is pending: the cached 1x
+                # raster presents immediately and the stale 1.5x result is
+                # rejected when the idle callback lands.
+                ipc.action("set_output_config", {"output": "HEADLESS-1", "scale": 1})
+                state = ipc.get_input_state()
+                assert state["hyprcursor_visible"] and state["cursor_name"] == "default", state
+                time.sleep(.3)
+                state = ipc.get_input_state()
+                assert state["hyprcursor_visible"] and state["cursor_name"] == "default", state
+                # The slow transition lands the raster at 1.5x, and the
+                # revisit is cached: no second companion fallback.
+                ipc.action("set_output_config", {"output": "HEADLESS-1", "scale": 1.5})
+                wait_for(lambda: ipc.get_input_state()["hyprcursor_visible"], "raster did not land at 1.5x")
+                ipc.action("set_output_config", {"output": "HEADLESS-1", "scale": 1})
+                fallbacks = log_count("hyprcursor scale 1.5")
+                ipc.action("set_output_config", {"output": "HEADLESS-1", "scale": 1.5})
+                state = ipc.get_input_state()
+                assert state["hyprcursor_visible"], state
+                assert log_count("hyprcursor scale 1.5") == fallbacks
+                ipc.action("set_output_config", {"output": "HEADLESS-1", "scale": 1})
+
+                # The same transitions with an animated native cursor.
+                config_path.write_text(config_path.read_text().replace(
+                    'hyprcursor_theme = "zebra-hypr"', 'hyprcursor_theme = "anim-hypr"', 1))
+                wait_for(lambda: "Loaded Hyprcursor theme 'anim-hypr'" in (tmp / "compositor.log").read_text(),
+                         "animated hyprcursor theme did not load")
+                fallbacks = log_count("hyprcursor scale 1.5")
+                ipc.action("set_output_config", {"output": "HEADLESS-1", "scale": 1.5})
+                assert log_count("hyprcursor scale 1.5") == fallbacks + 1
+                wait_for(lambda: ipc.get_input_state()["hyprcursor_visible"], "animated raster did not land at 1.5x")
+                ipc.action("set_output_config", {"output": "HEADLESS-1", "scale": 1})
+                wait_for(lambda: ipc.get_input_state()["hyprcursor_visible"], "animated raster did not land at 1x")
+
+                # Clearing the native theme while a raster is pending: the
+                # stale result is rejected and the companion keeps drawing.
+                ipc.action("set_output_config", {"output": "HEADLESS-1", "scale": 2})
+                wait_for(lambda: log_count("hyprcursor scale 2") >= 1,
+                         "uncached 2x transition did not fall back")
+                ipc.action("set_cursor_theme", {"xcursor": "aardvark", "hyprcursor": ""})
+                state = ipc.get_input_state()
+                assert not state["hyprcursor_visible"] and state["cursor_name"] == "default", state
+                time.sleep(.3)
+                state = ipc.get_input_state()
+                assert not state["hyprcursor_visible"] and state["cursor_name"] == "default", state
+                # Back to the zebra selection the rest of the test expects.
+                config_path.write_text(config_path.read_text().replace(
+                    'hyprcursor_theme = "anim-hypr"', 'hyprcursor_theme = "zebra-hypr"', 1))
+                wait_for(lambda: log_count("Loaded Hyprcursor theme 'zebra-hypr'") >= 2,
+                         "zebra did not reload after the animated theme")
+                ipc.action("set_output_config", {"output": "HEADLESS-1", "scale": 1})
+                wait_for(lambda: ipc.get_input_state()["hyprcursor_visible"], "zebra raster did not land at 1x")
+
                 pick(5)
                 wait_for(lambda: "Hyprcursor theme 'zulu-broken' did not load" in (tmp / "compositor.log").read_text(),
                          "broken hyprcursor theme was accepted")
