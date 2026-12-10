@@ -519,13 +519,14 @@ fn clearIdentity(self: *App) void {
     self.recursive_generation = 0;
 }
 
-test "recursive search includes hidden entries and reports unavailable metadata" {
+test "recursive search respects hidden names and uses the regular MIME icon" {
     const allocator = std.testing.allocator;
     var service = @import("search_sessions.zig").Service.init(allocator);
     defer service.deinit();
     const session_id = try service.createSession();
     var lease = try service.begin(session_id);
     defer lease.release();
+    lease.setShowHidden(false);
 
     var app: App = undefined;
     app.allocator = allocator;
@@ -547,7 +548,6 @@ test "recursive search includes hidden entries and reports unavailable metadata"
     app.recursive_previous_results = null;
     app.recursive_query = try allocator.dupe(u8, "needle");
     app.recursive_root = try allocator.dupe(u8, "/root");
-
     defer {
         clearResults(&app);
         app.recursive_results.deinit(allocator);
@@ -573,14 +573,14 @@ test "recursive search includes hidden entries and reports unavailable metadata"
         .allocator = allocator,
         .lease = lease.retain(),
         .batch = batch,
-        .directory_path = try allocator.dupeSentinel(u8, "/root/.hidden", 0),
+        .directory_path = try allocator.dupeSentinel(u8, "/root", 0),
     });
 
-    try std.testing.expectEqual(@as(usize, 2), app.recursive_results.items.len);
-    try std.testing.expectEqualStrings(".hidden/.needle-file", app.recursive_results.items[0].label);
-    try std.testing.expectEqualStrings(".hidden/needle-child", app.recursive_results.items[1].label);
-    try std.testing.expect(app.recursive_search_dirty);
+    try std.testing.expectEqual(@as(usize, 1), app.recursive_results.items.len);
+    try std.testing.expectEqualStrings("needle-child", app.recursive_results.items[0].label);
+    try std.testing.expectEqualStrings("text-x-generic", app.recursive_results.items[0].icon_name);
     try std.testing.expect(app.recursive_search_failed);
+    try std.testing.expect(!app.recursive_search_truncated);
 }
 
 test "recursive search matches entry names, not containing directory names" {
