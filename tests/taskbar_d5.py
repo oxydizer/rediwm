@@ -53,7 +53,7 @@ def drive(action, count, interval):
     return time.monotonic() - start, late
 
 
-def measure(run, profile, workload, steps):
+def measure(run, profile, workload, steps, diagnostic=False):
     session = Session(run, profile, Options(
         animations=True, auto_hide=workload == "reveal"))
     try:
@@ -65,12 +65,18 @@ def measure(run, profile, workload, steps):
                     "hover": .25, "reveal": 1.5}[workload]
         drive(action, 4, interval)
         time.sleep(2)
+        log_path = Path(session.log.name)
+        before = log_path.read_bytes() if diagnostic else b""
         session.ipc.reset_perf()
         elapsed, late = drive(action, steps, interval)
         perf = session.ipc.get_perf()
         if perf["output_failed_commits"]:
             raise RuntimeError("output commit failed")
-        return {"renderer": session.renderer, "scale": profile.scale,
+        probes = None
+        if diagnostic:
+            from taskbar_d5_probes import summarize
+            probes = summarize(before, log_path.read_bytes()[len(before):])
+        return {"probes": probes, "renderer": session.renderer, "scale": profile.scale,
                 "workload": workload, "steps": steps, "interval_s": interval,
                 "elapsed_s": elapsed, "late_steps": late,
                 "perf": perf}
@@ -96,6 +102,11 @@ def metrics(row):
                 "additional_scene_nodes", "active_glyph_layers",
                 "body_rasterizations", "glyph_rasterizations"):
         result[key] = None
+    if row.get("probes") is not None:
+        result.update(row["probes"])
+        for key in list(result):
+            if "." in key:
+                result[key] = None  # diagnostic logging perturbs timings
     return result
 
 
@@ -128,6 +139,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--steps", type=int, default=20)
+    parser.add_argument("--diagnostic", action="store_true")
     args = parser.parse_args()
     if args.repeats < 2 or args.steps < 2 or args.steps % 2:
         parser.error("need at least two repeats and an even step count >= 2")
@@ -147,18 +159,18 @@ def main():
                 for repeat in range(args.repeats):
                     for mode in ("AB" if repeat % 2 == 0 else "BA"):
                         run = Run(binaries[mode], tmp / "client", args.output.parent, False)
-                        row = measure(run, profile, workload, args.steps)
+                        row = measure(run, profile, workload, args.steps, args.diagnostic)
                         row.update(mode=mode, repeat=repeat)
                         rows.append(row)
                         print(mode, profile.scale, workload, repeat,
                               "commits", row["perf"]["output_commits"],
                               "late steps", row["late_steps"], flush=True)
                         args.output.write_text(json.dumps({
-                            "backend": "headless", "binary_sha256": hashes,
+                            "backend": "headless", "diagnostic": args.diagnostic, "binary_sha256": hashes,
                             "complete": False, "runs": rows}, indent=2))
     comparisons = compare(rows)
     args.output.write_text(json.dumps({
-        "backend": "headless", "binary_sha256": hashes, "complete": True,
+        "backend": "headless", "diagnostic": args.diagnostic, "binary_sha256": hashes, "complete": True,
         "runs": rows, "comparison": comparisons,
         "aggregation": "median of per-run statistics, not pooled frame percentiles",
     }, indent=2))
