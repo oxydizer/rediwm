@@ -72,6 +72,9 @@ pub fn main(init: std.process.Init) void {
         if (!restart) return;
         // start's defers have released the seat and removed the IPC/Wayland sockets.
         @import("session/activation.zig").setSessionFdInheritance(init.minimal.environ, true);
+        // exec keeps the scheduling policy but not the runtime guard's
+        // handler; the new image elevates itself again once started.
+        @import("platform").scheduling.setNormal();
         const result = std.c.execve(executable.ptr, argv.ptr, init.minimal.environ.block.slice.ptr);
         @import("session/activation.zig").setSessionFdInheritance(init.minimal.environ, false);
         log.err("restart execve failed ({t}); restoring the current compositor", .{std.posix.errno(result)});
@@ -150,6 +153,11 @@ fn start(init: std.process.Init) !bool {
     try server.startup_tasks.start(&server);
     try server.session_startup.start(&server);
     if (server.session_startup.failure) |err| return err;
+
+    // After startup work, so its bursts never meet the real-time limit; runs
+    // before `server.deinit` (defers unwind in reverse).
+    const elevation = @import("scheduling.zig").Elevation.start(gpa, server.wl_server.getEventLoop(), init.minimal.environ, greeter) catch null;
+    defer if (elevation) |state| state.destroy();
 
     log.info("Running compositor on WAYLAND_DISPLAY={s}", .{socket});
     if (!server.renderer_device_lost) server.wl_server.run();
