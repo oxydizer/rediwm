@@ -74,8 +74,11 @@ pub const Material = struct {
         self.output = output;
         self.surface = surface;
         if (!self.listed) {
-            server.laser.materials.append(gpa, self) catch {};
-            self.listed = true;
+            if (server.laser.materials.append(gpa, self)) |_| {
+                self.listed = true;
+            } else |_| {
+                // Keep the material eligible for registration on the next sync.
+            }
         }
         self.look = if (surface.forced_frosted) frosted(server) else current(server);
         const look = self.look orelse return self.hide();
