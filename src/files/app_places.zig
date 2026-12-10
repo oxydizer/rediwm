@@ -227,14 +227,18 @@ pub fn deviceAt(self: *App, index: usize) ?*const volumes_mod.Volume {
     };
 }
 
-/// Height DISKS adds below Places, heading included. Keep an empty card
-/// visible so the sidebar's section structure does not jump when devices
-/// are connected or removed.
+/// Height of the Drives card, including its header and symmetric insets.
 pub fn deviceBlock(self: *App) i32 {
     const count: i32 = @intCast(self.device_list.items.len);
-    // Keep the final row's full hit target inside the card with breathing
-    // room below it, including the compact 32 px row pitch.
-    return if (count == 0) 48 else 48 + count * self.placeStep();
+    const header_height = @import("app_model.zig").SidebarLayout.header_height;
+    if (count == 0) return header_height;
+
+    const step = self.placeStep();
+    const source_top = self.pinRowY(self.pins.items.items.len) + 12;
+    const first_row_top = self.placeY(self.deviceBase()) -
+        @divTrunc(step - 30, 2);
+    const inset = @max(0, first_row_top - source_top);
+    return header_height + count * step + 2 * inset;
 }
 
 /// The eject button at a mounted device row's right edge.
