@@ -1,6 +1,9 @@
 # Taskbar adaptive contrast: remaining foreground controls
 
-Status: plan for owner review (2026-12-10). No implementation yet.
+Status: architecture and batch order accepted by the owner (2026-12-10), with
+the decisions recorded under "Owner decisions". D0+D1 start once the clock's
+remaining native qualification is complete. D2–D4 start only after the D5
+measurement checkpoint.
 Predecessor: the Clear Air clock experiment in
 [taskbar-surface-material.md](taskbar-surface-material.md), qualified natively
 at `afc8b960` (GLES2, nested).
@@ -105,8 +108,7 @@ While a glyph shows a semantic colour, its layer names no glass
 - muted or offline tray alerts, including the offline blink, which keeps
   blinking in `danger`;
 - a custom start icon without `start_button_logo_color`;
-- a transfers attention or failure state, if you choose option (b) under
-  question 2.
+- any transfers state other than idle.
 
 Semantic parts that sit beside a glyph stay in the body layer and keep their
 colours: the start indicator dot, the chip attention outline, the battery
@@ -137,14 +139,14 @@ scrolled control is clipped identically in both layers.
 | Batch | Scope | Tests |
 |---|---|---|
 | D0 renderer | `contrast_under` on `rediwm_buffer` and `rediwm_content` (equality, projection copy); `under` in `rediwm_scene_pass_add_texture_contrast`; mode 4 composites it per tap | `gate_backdrop_contrast` gains cases: opaque light fill over dark glass → black; translucent fill → mixed decision; linear twin. Projection restyle test for `under` |
-| D1 tray | Glyph layers for wifi, wired, volume, power, desktop mode, input source; transfers per question 2; alert suspension; `under` from the hover pill | Two-layer vs single-raster pixel equality at scales 1, 1.25, 1.5 and 2; alert names no glass; hover changes `under` without a backdrop repaint; policy unit tests |
+| D1 tray | Glyph layers for wifi, wired, volume, power, desktop mode, input source; transfers while idle only; alert suspension; `under` from the hover pill | Two-layer vs single-raster pixel equality at scales 1, 1.25, 1.5 and 2; alert names no glass; hover changes `under` without a backdrop repaint; policy unit tests |
 | D2 start button | Logo layer (tinted logo or "R" glyph); custom untinted icon excluded; indicator dot stays in the body | Equality; exclusion; open/hover `under` |
-| D3 chip titles | A title node per chip; the title-only repaint path moves onto it; `under` = chip surface for its state; horizontal bars only (vertical and icons-only have no titles) | Equality incl. title-only repaints; clipping under scroll, flip and reveal; per-chip independent decisions in `test-glass` (two chips over light and dark glass sample separately) |
-| D4 battery (optional) | Border and bolt into a glyph layer; level fill and shimmer stay | Equality; level colours unchanged |
+| D3 chip titles | Only in themes passing the resting-alpha gate (≤ 0.25, to be confirmed); a title node per chip; the title-only repaint path moves onto it; `under` = chip surface for its state; horizontal bars only (vertical and icons-only have no titles) | Equality incl. title-only repaints; clipping under scroll, flip and reveal; per-chip independent decisions in `test-glass` (two chips over light and dark glass sample separately) |
+| D4 battery | Border and monochrome charging bolt into a glyph layer; level fill, background and shimmer stay | Equality; level colours unchanged |
 | D5 measurement and qualification | GPU time per frame (`scene_baseline.py` GPU timing) with all layers adaptive versus clock only; scene item counts; raster memory; idle frames; threshold consistency between neighbours | Native visual matrix: the remaining clock items, plus hover, alert, chip scroll and title changes |
 
-Order: D0 → D1 → D5 measurement checkpoint → D2 → D3 → D4. The checkpoint
-after D1 gives the performance measurement asked for before more controls.
+Order: clock native qualification → D0 + D1 → D5 measurement checkpoint
+(mandatory) → D2 → D3 (after the threshold is confirmed) → D4.
 
 ## Cost estimate
 
@@ -169,23 +171,94 @@ after D1 gives the performance measurement asked for before more controls.
 - **Per-pixel adaptive colour:** breaks the requirement of one uniform colour
   per control, and multiplies taps.
 
-## Questions for review
+## Owner decisions (2026-12-10)
 
-1. **`under` compositing (recommended) or suspension while a fill shows?**
-2. **Transfers item:**
-   - (a) the arc and dots stay in the body layer. The 22 % track, now in the
-     glyph layer, draws over the arc and tints it slightly.
-   - (b) adaptive only while idle (plain arrow), theme colour while
-     transferring.
-3. **Chip titles over opaque themed bodies:** adapt to body over glass
-   (`under`), which can override a theme's designed label colour. Or adapt
-   only when the body's alpha is below a threshold such as 0.5, and otherwise
-   keep the theme colour.
-4. **Battery:** include the border and bolt (D4), or keep the badge as it is?
-5. **Neighbours near the threshold:** accept independent decisions (a
-   mid-gray backdrop can leave the clock white and a tray icon black). Or add
-   a small shared hysteresis band, evaluated in the shader from a per-node
-   "last decision" bit. That needs node state updated from the CPU, so it is
-   not recommended without measurement.
-6. **App tray symbolic icons:** excluded here. Confirm that they stay
-   excluded until StatusNotifier items can be identified as symbolic.
+1. **Fill included.** The control's own fill (`under`) is composited per tap
+   (design §2). Adaptation is not suspended while hovered or pressed.
+2. **Transfers: idle only** for the first implementation. The glyph layer
+   names the glass only while the summary shows a plain arrow: no active
+   transfer, no attention, no failure. Any other state names no glass, so the
+   arc, track and dots draw exactly as today in theme and accent colours.
+3. **Chip titles only on sufficiently transparent buttons.** Theme-defined
+   title colours stay on opaque buttons. The threshold is below.
+4. **Battery included:** the border and the monochrome charging bolt go into
+   a glyph layer (D4). The level fill (`full`, `low`, `critical`), background
+   and shimmer keep their colours in the body layer.
+5. **Independent decisions between neighbours are accepted.** No CPU-managed
+   tolerance or hysteresis state.
+6. **StatusNotifier application icons stay excluded.**
+
+### Proposed chip opacity threshold (to confirm before D3)
+
+A theme qualifies for adaptive chip titles when the **resting** alpha of
+`taskbar_surface` is **≤ 0.25**. Hover, pressed and selected states do not
+re-evaluate the gate; their fill only changes `under`. So no state change
+mid-animation switches between adaptive and theme colour, and a hover never
+pops.
+
+Rationale:
+- At 0.25 or below, the glass still makes up at least three quarters of what
+  lies under a title.
+- The shipped themes split cleanly at that value:
+
+| Resting `taskbar_surface` alpha | Themes | Adaptive titles |
+|---|---|---|
+| 0.025–0.045 | rediwm-dark, rediwm-light, graphite-amber, graphite-scarlet, amber-dusk, lime-dusk, rose-dusk, teal-dusk, gruvbox-ember, gold, candy-arcade, chamfer-blue, redi-blue; built-in default 0.025 | yes |
+| 0.20 | classic-95 | yes |
+| 0.40 | amber-dawn, paper-slate | no |
+| 0.55 | arctic-blue | no |
+| 1.0 | blackout, redi-mocha | no |
+
+The value is a named constant next to the policy, with a unit test over the
+shipped themes, so a new theme's classification is visible in review.
+
+## Additional requirements (owner)
+
+- **Pixel equivalence when adaptation is off.** For every split control, the
+  two-layer composite with no glass named must equal the single raster
+  painted today: same premultiplied over, same order. It is tested at scales
+  1, 1.25, 1.5 and 2, for every state the control paints (rest, hover, press,
+  alert, transfers states, start open).
+- **No unnecessary glyph buffers or rasterization:**
+  - A glyph layer exists only for a control that can adapt: shown, in the
+    eligible set, and in a qualifying theme for chips.
+  - A layer that cannot adapt now (Clear Air not active, materials off, the
+    control excluded or suspended) is not allocated. Its glyph stays in the
+    body raster as today, so nothing is painted twice.
+  - Switching between split and combined happens only on the material,
+    theme or semantic changes that already repaint the control.
+  - Glyph rasters cover the glyph's own box, not the control's hit area.
+  - In adaptive mode, glyph colour animation (the tray hover lerp) is not
+    repainted, because the shader replaces the colour. Only `under` changes.
+- **Hover transitions near the threshold (D1 tests):**
+  - A renderer gate drives `under` through a hover ramp over a glass blur
+    whose luminance sits just above, then just below, 0.179. Each step's
+    decision must be the one computed from the composited luminance. The
+    whole control must be one colour at every step. Across the ramp the
+    colour must change at most once, at the crossing.
+  - A `test-glass` case checks that each step's `under` change damages that
+    tray glyph's whole box and nothing else.
+
+## D5 measurement checkpoint (mandatory before D2–D4)
+
+The two configurations run the identical workload on the same build, output,
+scale, theme and wallpaper. Only the set of named controls differs:
+
+- **A:** clock only.
+- **B:** clock plus tray (D1).
+
+Each runs on GLES2, nested and native, at scale 1 and 1.5.
+
+The workloads are scripted through IPC and repeated: idle desktop; a window
+dragged across the bar; a light/dark window swap under the bar; tray hover
+sweeps; reveal/auto-hide cycles.
+
+| Metric | Source |
+|---|---|
+| Incremental GPU time per frame (B − A) | Scene baseline GPU timing (`tests/scene_baseline.py`, `gpu_timing_available`) |
+| Draw calls per frame, total and taskbar | Pass draw counter, to be added in D5 if no existing counter separates them |
+| Texture memory: taskbar raster bytes, glyph layer count and bytes | Taskbar raster accounting (`stats.recordTaskbarPaint` sizes), summed per configuration |
+| CPU frame preparation time (collect, decide, build) | Existing output frame timings / perf stats |
+| Idle frame activity | `output_commits` and frame requests over a fixed idle interval; must equal A's (zero on a stationary desktop) |
+
+The results and the go/no-go for D2–D4 are recorded here.
