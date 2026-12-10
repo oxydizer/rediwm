@@ -1,6 +1,6 @@
-# Taskbar surface materials — Version 1
+# Taskbar surface materials — Version 2
 
-Status: design; implementation pending.
+Status: design; initial source audit recorded; implementation pending.
 
 ## Objective and scope
 
@@ -36,7 +36,7 @@ Painting and scene synchronization must agree on material availability. Review t
 - control_center/sections/appearance_materials.zig: invalidate affected taskbar backgrounds when settings change; update section label and translations as needed.
 - Configuration reload: apply material changes to every taskbar, including hidden bars on next reveal.
 
-Implement A and B together to avoid incomplete rendering states. Verify blur policy, opacity, fallback and scheduler paths before implementation. No material animation while parked or reduced motion applies.
+Implement A and B together to avoid incomplete rendering states. Close the outstanding audit items below before implementation. No material animation while parked or reduced motion applies.
 
 ## Batch C — Regression tests
 
@@ -67,4 +67,37 @@ Perform release qualification before opening the PR. Do not merge without owner 
 5. Visual and performance qualification.
 6. Release qualification and PR.
 
-Open investigation: detailed animation scheduler and renderer fallback integration, including failure recovery and blur selection. No architectural blocker identified during initial source inspection.
+
+## Source audit findings (2026-12-10)
+
+| ID | Finding | Required correction |
+| --- | --- | --- |
+| TBM-01 | Material.sync returns void; mesh allocation failure is not distinguishable from intentional transparency. | Introduce an explicit presentation result. Suppress conventional fill only after successful presentation or intentional transparency. |
+| TBM-02 | Material.moving does not account for ancestor visibility. | Suspend material when parked or fullscreen-hidden; resume on reveal. |
+| TBM-03 | Background raster is independently cached. | Track effective presentation mode and invalidate only the background when fill suppression changes. |
+| TBM-04 | Taskbar lacks a per-frame material update path. | Synchronize after reveal geometry and opacity; reuse the hub drift timer. |
+| TBM-05 | Flush, rounded and polygon paint paths include outlines. | Omit only fill; retain outline, anchor, bleed and tree clipping. |
+| TBM-06 | Hub append failure is ignored while listed is set unconditionally. | Set listed only after successful registration; permit retry. |
+| TBM-07 | Zero intensity is not necessarily transparent. | Resolve preset properties rather than treating zero intensity as Clear air. |
+| TBM-08 | Settings callbacks already schedule all outputs. | Reconcile on scheduled frames; avoid foreground invalidation and unnecessary background rasterization. |
+| TBM-09 | Hub releaseAll drops mesh nodes but retains owners. | Reconcile availability before the next presentation; restore conventional fill on failure and recreate material on recovery. |
+| TBM-10 | ribbon_scene.present and native update interface return void. | Inspect native update failure semantics before defining success; do not equate allocation with presentation. |
+
+### Presentation contract
+
+Distinguish conventional (theme fill, no material mesh), material (successful mesh, omitted theme fill), and clear (intentional transparency, no mesh). Hidden or invalid geometry is not evidence of successful visible presentation. Keep background raster and material state consistent within the same output frame. Investigate background raster allocation failure as part of this contract; do not publish an inconsistent transition.
+
+The existing registry remains unchanged: Smoke tint 4–16%, no material-requested blur, optional drift; Frosted glass tint 28–62%, blur 8–24 logical px, static; Clear air no tint or material-requested blur. Zero intensity retains the preset minimum. Reuse the existing glass effect; exact precedence of theme blur and material override remains an open audit item.
+
+### Remaining audit before implementation
+
+- Native ribbon update and mesh presentation failure semantics.
+- Glass radius, override precedence and restoration of conventional glass policy (initial glass source lookup returned no content).
+- Configuration reload, renderer reconfiguration and recovery scheduling.
+- Output frame ordering and damage propagation, including background raster transition failure.
+
+No architectural blocker identified so far; these items are not yet verified.
+
+### Additional regression requirements
+
+Exercise intentional Clear air separately from failed mesh allocation and zero-intensity presets. Verify minimum and maximum Frosted glass blur, renderer loss and recovery, registration failure and retry, parked and fullscreen-hidden scheduling, live changes across outputs, and outline/clip preservation. Verify background transition consistency and that intensity-only changes do not rerasterize foreground controls or an unchanged background.
