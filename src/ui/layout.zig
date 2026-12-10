@@ -412,6 +412,8 @@ pub const SliderData = struct {
     min: f32,
     max: f32,
     step: f32 = 0,
+    /// Optional pointer-only magnetic stops, in value units.
+    snap_points: []const f32 = &.{},
     dragging: bool = false,
     /// The pointer is over the slider (`ui/input.zig` keeps it in step).
     hovered: bool = false,
