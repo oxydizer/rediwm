@@ -96,6 +96,7 @@ const Player = struct {
     show_subtitles: bool = false,
     gain: ?u32 = null,
     track_generation: u64 = 0,
+    seek_serial: u64 = 0,
     last_pts: ?i64 = null,
     stepping: bool = false,
     scrub_playing: ?bool = null,
@@ -305,6 +306,7 @@ const Player = struct {
         self.pending = null;
         const pipe = self.pipe.?;
         const target = clampSeek(pipe.media, pos);
+        self.seek_serial +%= 1;
         pipe.seek(target, software, self.paused, mode);
         self.clock.set(target, clocks.now(), false);
         self.preview = true;
@@ -428,9 +430,14 @@ const Player = struct {
 
     fn mprisCommand(owner: *anyopaque, cmd: @import("mpris.zig").Command) void {
         const self: *Player = @ptrCast(@alignCast(owner));
+        if (cmd == .volume) {
+            self.window.osd.setVolume(cmd.volume);
+            return;
+        }
         const pipe = self.pipe orelse return;
         if (self.scrub_playing != null or self.window.osd.dragSeek()) return;
         switch (cmd) {
+            .volume => unreachable,
             .play => self.setPlaying(true),
             .pause => self.setPlaying(false),
             .toggle => self.setPlaying(self.ended or self.paused),
@@ -453,8 +460,9 @@ const Player = struct {
 
     fn mprisSnapshot(owner: *anyopaque) @import("mpris.zig").Snapshot {
         const self: *Player = @ptrCast(@alignCast(owner));
-        const pipe = self.pipe orelse return .{};
         const osd = &self.window.osd;
+        const volume = if (osd.muted) 0 else @as(f64, @floatFromInt(osd.volume)) / 100;
+        const pipe = self.pipe orelse return .{ .volume = volume };
         return .{
             .loaded = true,
             .paused = self.paused,
@@ -463,15 +471,17 @@ const Player = struct {
             .generation = self.track_generation,
             .duration_ns = pipe.media.duration,
             .position_ns = self.position(clocks.now()),
-            .volume = if (osd.muted) 0 else @as(f64, @floatFromInt(osd.volume)) / 100,
+            .volume = volume,
+            .seek_serial = self.seek_serial,
         };
     }
 
     fn loop(self: *Player, bus: *@import("bus.zig").Transport) !void {
         var provider: @import("mpris.zig").Provider = .{ .owner = self, .snapshot = mprisSnapshot, .command = mprisCommand };
         var installed = false;
-        defer if (installed) {
-            if (bus.connection) |conn| conn.unregisterMethodsByOwner(&provider);
+        defer if (bus.connection) |conn| {
+            conn.close();
+            conn.unregisterMethodsByOwner(&provider);
         };
         const display = self.window.display;
         const sys = @import("c");
@@ -489,6 +499,11 @@ const Player = struct {
                 if (bus.connection) |conn| {
                     provider.install(conn) catch conn.close();
                     installed = !conn.closed;
+                    if (installed) {
+                        var name_buf: [128]u8 = undefined;
+                        const name = std.fmt.bufPrint(&name_buf, "org.mpris.MediaPlayer2.rediwm_video.instance{d}", .{sys.getpid()}) catch unreachable;
+                        provider.publish(conn, name) catch conn.close();
+                    }
                 }
             }
             var deadline = w.osd.tick(woken_at);
@@ -501,6 +516,9 @@ const Player = struct {
                     deadline = earlier(deadline, try self.drawSubtitles(pos, now));
                     deadline = earlier(deadline, try w.osd.draw(pos, pipe.media.duration, self.paused or self.ended));
                 } else deadline = earlier(deadline, try w.osd.draw(0, 0, true));
+            }
+            if (bus.connection) |conn| {
+                if (!conn.closed) provider.notify(conn) catch conn.close();
             }
             w.input.syncCursor();
             w.playing(self.started and !self.preview and !self.paused and !self.ended);
