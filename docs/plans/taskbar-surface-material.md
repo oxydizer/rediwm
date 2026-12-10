@@ -1,4 +1,4 @@
-# Taskbar surface materials — Version 3
+# Taskbar surface materials — Version 4
 
 Status: design; initial source audit recorded; implementation pending.
 
@@ -123,3 +123,20 @@ Twelve findings recorded. Native ribbon rejection, glass sigma contract, backgro
 ### Additional regression cases
 
 Verify checked native update rejection, raster allocation failure during both directions of presentation transition, renderer release while still enabled, fullscreen transitions outside the taskbar tick, restoration of theme sigma after Frosted glass, and unchanged-mesh damage suppression. Confirm material-only damage does not invalidate its own backdrop.
+
+## Audit closure (2026-12-10)
+
+| ID | Finding | Required correction |
+| --- | --- | --- |
+| TBM-13 | output/frame.zig calls bar.tick before laser_scene.tick and scene build; taskbar/tick.zig only renders when dirty. | Reconcile material every relevant output frame after reveal geometry, outside the raster dirty gate and before scene submission. Reuse the 33 ms hub drift pacing. |
+| TBM-14 | taskbar/tick.zig clears bar.dirty after rendering, independently of background_dirty. | Preserve pending background transitions at both dirty-state levels; use bounded retry scheduling without a busy frame loop. |
+| TBM-15 | config_runtime/apply.zig explicitly compares ribbon demand, but not all material settings for frame invalidation. | Compare old/new resolved settings inputs and explicitly schedule frames on change, including drift speed; avoid unnecessary renderer reconfiguration. |
+| TBM-16 | Control Center mutates live config before watcher reload, so the reload diff may see identical values. | Retain live callback scheduling and explicit reload scheduling; converge on the same frame reconciliation. |
+
+### Call-chain evidence and closure
+
+- Configuration: config_runtime/watcher.zig reloadConfig / applyLoadedConfig publishes server.config before config_runtime/apply.zig applyDiff. applyDiff updates theme tokens, animation settings, ribbon availability and taskbar geometry. IPC reload and file watcher share this path. Keep live settings callbacks intact.
+- Output: output/frame.zig calls bar.tick at line 245, laser_scene.tick at line 286, then checks scene damage and builds/commits the output. taskbar/tick.zig applies reveal and visibility before raster work. Material reconciliation belongs after reveal and before the raster dirty gate, with a consistent presentation committed before scene build. Hub drift advances after taskbar tick; sample the existing shared drift on the next paced frame rather than adding a timer.
+- Regression additions: config-file reload with unchanged ribbon demand; direct Control Center changes followed by identical reload; stationary material animation with clean foreground; failure retry retaining both dirty levels; static material does not continuously schedule frames.
+
+This section supersedes earlier outstanding audit lists. Both remaining source call chains have been inspected. Sixteen findings recorded; no architectural blocker identified. Source audit complete; implementation and native qualification remain pending. Implement approved batches A and B together, then C. Native allocation failure, actual damage behavior and visual output require qualification; source inspection is not runtime evidence.
