@@ -30,6 +30,17 @@ pub fn main(init: std.process.Init) void {
         log.err("refusing to run as root; start rediwm as a regular user", .{});
         std.process.exit(1);
     }
+    // Before any thread or child exists (KWin does this first in main): a
+    // distribution may set CAP_SYS_NICE ambient, and no child may inherit it.
+    // Real time inherited across exec (a restart, a late RTKit grant) has lost
+    // the runtime guard's handler: drop it, or guard it, or do not start.
+    @import("platform").scheduling.lowerAmbientNiceCapability();
+    if (@import("scheduling.zig").protectInheritedRealtime(.{})) |inherited| {
+        if (inherited == .guarded) log.warn("cannot leave inherited real-time scheduling; running it under the runtime guard", .{});
+    } else |_| {
+        log.err("inherited real-time scheduling can be neither left nor guarded; refusing to start", .{});
+        std.process.exit(1);
+    }
     @import("memory").tuneForLongRunning();
 
     // Xwayland and other helper clients communicate over sockets. If one
@@ -71,6 +82,17 @@ pub fn main(init: std.process.Init) void {
         };
         if (!restart) return;
         // start's defers have released the seat and removed the IPC/Wayland sockets.
+        // exec keeps the scheduling policy but not the runtime guard's handler:
+        // exec only from verified normal scheduling and with no RTKit request
+        // that may still land; otherwise restart in place with the guard kept.
+        if (!@import("scheduling.zig").restartMayExec()) {
+            log.warn("restarting in place: an RTKit request may still be applied", .{});
+            continue;
+        }
+        @import("platform").scheduling.setNormal() catch {
+            log.err("restarting in place: cannot return to normal scheduling before exec", .{});
+            continue;
+        };
         @import("session/activation.zig").setSessionFdInheritance(init.minimal.environ, true);
         const result = std.c.execve(executable.ptr, argv.ptr, init.minimal.environ.block.slice.ptr);
         @import("session/activation.zig").setSessionFdInheritance(init.minimal.environ, false);
@@ -150,6 +172,11 @@ fn start(init: std.process.Init) !bool {
     try server.startup_tasks.start(&server);
     try server.session_startup.start(&server);
     if (server.session_startup.failure) |err| return err;
+
+    // After startup work, so its bursts never meet the real-time limit; runs
+    // before `server.deinit` (defers unwind in reverse).
+    const elevation = @import("scheduling.zig").Elevation.start(gpa, server.wl_server.getEventLoop(), init.minimal.environ, greeter) catch null;
+    defer if (elevation) |state| state.destroy();
 
     log.info("Running compositor on WAYLAND_DISPLAY={s}", .{socket});
     if (!server.renderer_device_lost) server.wl_server.run();

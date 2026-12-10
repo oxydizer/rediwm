@@ -226,6 +226,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
         .optimize = optimize,
     }) });
     dbus_tests.root_module.addImport("wayland", wayland);
+    dbus_tests.root_module.addImport("platform", ctx.platform_mod);
     dbus_tests.root_module.linkSystemLibrary("wayland-server", .{});
     dbus_tests.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     dbus_tests.root_module.linkSystemLibrary("pthread", .{});

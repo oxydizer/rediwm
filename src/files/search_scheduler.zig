@@ -338,7 +338,7 @@ pub const Scheduler = struct {
         // Validate the complete batch before mutating scheduler state. A
         // malformed later entry must not leave earlier children queued.
         for (batch.entries.items) |entry| {
-            if (entry.kind != .directory) continue;
+            if (entry.kind != .directory or !lease.includesName(entry.name)) continue;
             if (!isValidChildName(entry.name))
                 return error.InvalidDirectoryName;
             if (parent_depth >= self.depth_limit) return error.SearchDepthLimit;
@@ -346,7 +346,7 @@ pub const Scheduler = struct {
 
         var added: usize = 0;
         for (batch.entries.items) |entry| {
-            if (entry.kind != .directory) continue;
+            if (entry.kind != .directory or !lease.includesName(entry.name)) continue;
 
             const separator: []const u8 =
                 if (std.mem.endsWith(u8, parent_path, "/")) "" else "/";

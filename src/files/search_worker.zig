@@ -173,6 +173,37 @@ fn relativeToRoot(root: []const u8, path: []const u8) ?[]const u8 {
     return path[root.len + 1 ..];
 }
 
+// Read the directory's exclusion list through its already-open descriptor.
+// Never follow a symlink or wait for a FIFO masquerading as .hidden.
+fn filterExcluded(fd: c_int, batch: *discovery.SearchBatch) void {
+    const list_fd = c.openat(fd, ".hidden", c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
+    if (list_fd < 0) return;
+    defer _ = c.close(list_fd);
+    var stat: c.struct_stat = undefined;
+    if (c.fstat(list_fd, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFREG) return;
+    const limit = 1 << 20;
+    const buffer = batch.allocator.alloc(u8, limit + 1) catch return;
+    defer batch.allocator.free(buffer);
+    var used: usize = 0;
+    while (used < buffer.len) {
+        const n = c.read(list_fd, buffer[used..].ptr, buffer.len - used);
+        if (n < 0) return;
+        if (n == 0) break;
+        used += @intCast(n);
+    }
+    if (used > limit) return;
+    var kept: usize = 0;
+    for (batch.entries.items) |*entry| {
+        if (@import("worker_scan.zig").isHiddenEntry(buffer[0..used], entry.name)) {
+            entry.deinit(batch.allocator);
+        } else {
+            batch.entries.items[kept] = entry.*;
+            kept += 1;
+        }
+    }
+    batch.entries.items.len = kept;
+}
+
 fn runTask(input: Task) Result {
     var task = input;
     const allocator = std.heap.c_allocator;
@@ -286,6 +317,7 @@ fn runTask(input: Task) Result {
             root_cursor.deinit();
         }
         result.cursor = cursor;
+        result.lease.watchDirectory(path);
     }
 
     if (result.lease.isCancelled()) {
@@ -312,6 +344,8 @@ fn runTask(input: Task) Result {
         result.complete = true;
         return result;
     }
+
+    filterExcluded(result.cursor.?.fd, &result.batch);
 
     if (result.batch.complete) {
         result.cursor.?.deinit();
@@ -548,4 +582,58 @@ test "search worker rejects a symlink in an ancestor path component" {
     try std.testing.expect(result.failed);
     try std.testing.expectEqual(@as(usize, 0), result.batch.entries.items.len);
     try std.testing.expect(result.cursor == null);
+}
+
+test "search worker excludes .hidden names in both visibility modes" {
+    const allocator = std.testing.allocator;
+    var temp: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_hidden_XXXXXX\x00";
+    @memcpy(temp[0..template.len], template);
+    const root = std.mem.span(c.mkdtemp(@ptrCast(&temp)) orelse return error.MkdtempFailed);
+    defer _ = c.rmdir(root);
+    const root_fd = c.open(root, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
+    if (root_fd < 0) return error.OpenFailed;
+    defer _ = c.close(root_fd);
+
+    const names = [_][:0]const u8{ ".hidden", "excluded.txt", "visible.txt", ".dot.txt", "excluded-dir-extra" };
+    for (names) |name| {
+        const fd = c.openat(root_fd, name, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+        if (fd < 0) return error.FileCreateFailed;
+        defer _ = c.close(fd);
+        if (std.mem.eql(u8, name, ".hidden")) {
+            const contents = "excluded.txt\r\nexcluded-dir\n";
+            try std.testing.expectEqual(@as(isize, contents.len), c.write(fd, contents.ptr, contents.len));
+        }
+    }
+    defer for (names) |name| {
+        _ = c.unlinkat(root_fd, name, 0);
+    };
+    try std.testing.expectEqual(@as(c_int, 0), c.mkdirat(root_fd, "excluded-dir", 0o700));
+    defer _ = c.unlinkat(root_fd, "excluded-dir", c.AT_REMOVEDIR);
+
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    for ([_]bool{ false, true }) |show_hidden| {
+        var lease = try service.begin(id);
+        defer lease.release();
+        lease.setShowHidden(show_hidden);
+        try lease.setRootPath(root);
+        const task = try Task.initPath(allocator, lease, root, 0);
+        var result = runTask(task);
+        defer result.deinit();
+        try std.testing.expect(!result.failed);
+        try std.testing.expect(result.complete);
+        var visible = false;
+        var prefix_match = false;
+        for (result.batch.entries.items) |entry| {
+            try std.testing.expect(!std.mem.eql(u8, entry.name, "excluded.txt"));
+            try std.testing.expect(!std.mem.eql(u8, entry.name, "excluded-dir"));
+            if (std.mem.eql(u8, entry.name, "visible.txt")) visible = true;
+            if (std.mem.eql(u8, entry.name, "excluded-dir-extra")) prefix_match = true;
+        }
+        try std.testing.expect(visible);
+        try std.testing.expect(prefix_match);
+        try std.testing.expectEqual(show_hidden, lease.includesName(".dot.txt"));
+    }
 }

@@ -183,7 +183,7 @@ pub fn renderGitSidebar(self: *App, cr: *c.cairo_t, content_width: f64) void {
     const right = content_width - 18;
     const foreground = ui_theme.global.sidebarForeground();
     const metrics = fontMetrics(cr, shell_ui.textSize());
-    const light_radius = @max(ui_theme.global.app_sidebar_item_radius, 10);
+    const light_radius = ui_theme.global.app_sidebar_item_radius;
     for (0..self.gitRowCount()) |i| {
         const row = self.gitRowRect(i);
         const baseline = row.y + (row.h - metrics.ascent - metrics.descent) / 2 + metrics.ascent;

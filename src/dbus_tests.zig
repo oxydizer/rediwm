@@ -6,4 +6,5 @@ test {
     _ = @import("polkit/agent.zig");
     _ = @import("polkit/identity.zig");
     _ = @import("polkit/helper.zig");
+    _ = @import("scheduling.zig");
 }
