@@ -322,6 +322,7 @@ pub const CompositorConfig = struct {
     /// backgrounds behind the Start menu and taskbar popups' controls, with
     /// or without the laser projection. Off keeps the theme's background.
     popup_material_enabled: bool = false,
+    taskbar_material_enabled: bool = false,
     popup_material: types.PopupMaterial = .smoke,
     popup_material_intensity: f32 = 0.65,
     popup_material_animated: bool = true,
