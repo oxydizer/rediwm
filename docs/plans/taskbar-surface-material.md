@@ -1,4 +1,4 @@
-# Taskbar surface materials — Version 2
+# Taskbar surface materials — Version 3
 
 Status: design; initial source audit recorded; implementation pending.
 
@@ -81,23 +81,45 @@ Perform release qualification before opening the PR. Do not merge without owner 
 | TBM-07 | Zero intensity is not necessarily transparent. | Resolve preset properties rather than treating zero intensity as Clear air. |
 | TBM-08 | Settings callbacks already schedule all outputs. | Reconcile on scheduled frames; avoid foreground invalidation and unnecessary background rasterization. |
 | TBM-09 | Hub releaseAll drops mesh nodes but retains owners. | Reconcile availability before the next presentation; restore conventional fill on failure and recreate material on recovery. |
-| TBM-10 | ribbon_scene.present and native update interface return void. | Inspect native update failure semantics before defining success; do not equate allocation with presentation. |
+| TBM-10 | ribbon_scene.present and native update interface return void. | Use a checked native presentation API; reject missing addon or excessive vertex count, and distinguish installed visible geometry from intentional empty geometry. |
 
 ### Presentation contract
 
 Distinguish conventional (theme fill, no material mesh), material (successful mesh, omitted theme fill), and clear (intentional transparency, no mesh). Hidden or invalid geometry is not evidence of successful visible presentation. Keep background raster and material state consistent within the same output frame. Investigate background raster allocation failure as part of this contract; do not publish an inconsistent transition.
 
-The existing registry remains unchanged: Smoke tint 4–16%, no material-requested blur, optional drift; Frosted glass tint 28–62%, blur 8–24 logical px, static; Clear air no tint or material-requested blur. Zero intensity retains the preset minimum. Reuse the existing glass effect; exact precedence of theme blur and material override remains an open audit item.
+The existing registry remains unchanged: Smoke tint 4–16%, no material-requested blur, optional drift; Frosted glass tint 28–62%, blur 8–24 logical px, static; Clear air no tint or material-requested blur. Zero intensity retains the preset minimum. Reuse the existing glass effect; zero sigma restores the effect kind's theme default; only Frosted glass requests a positive override.
 
 ### Remaining audit before implementation
 
-- Native ribbon update and mesh presentation failure semantics.
-- Glass radius, override precedence and restoration of conventional glass policy (initial glass source lookup returned no content).
-- Configuration reload, renderer reconfiguration and recovery scheduling.
-- Output frame ordering and damage propagation, including background raster transition failure.
+- Trace the complete configuration reload call chain, including renderer reconfiguration and recovery scheduling.
+- Trace the complete output frame call chain and verify ordering before scene submission, including background raster transition failure.
 
 No architectural blocker identified so far; these items are not yet verified.
 
 ### Additional regression requirements
 
 Exercise intentional Clear air separately from failed mesh allocation and zero-intensity presets. Verify minimum and maximum Frosted glass blur, renderer loss and recovery, registration failure and retry, parked and fullscreen-hidden scheduling, live changes across outputs, and outline/clip preservation. Verify background transition consistency and that intensity-only changes do not rerasterize foreground controls or an unchanged background.
+
+## Final audit pass (2026-12-10)
+
+| ID | Verified finding | Required correction |
+| --- | --- | --- |
+| TBM-11 | taskbar/paint.zig renderPart returns early on buffer allocation failure; caller clears background_dirty regardless. | Prepare the replacement raster before committing a presentation transition. Report success explicitly and retain dirty state on failure. |
+| TBM-12 | server/taskbars.zig changes fullscreen visibility and tree enablement outside the regular taskbar tick. | Suspend material scheduling at the fullscreen transition as well as auto-hide; resume on the regular output frame path. |
+
+### Resolved implementation contracts
+
+- **Native ribbon presentation:** src/ribbon.c rejects missing addons and meshes above vertex capacity; it enables the node only for at least four vertices. Add a checked C/Zig presentation result without changing existing callers' behavior. The update itself performs no explicit heap allocation. Preserve leaf-local damage notification and node touch.
+- **Background transition:** prepare the replacement raster and required material resources before publishing a consistent state. Keep the dirty flag on failure. If the renderer has already lost the old material, do not assume the old transparent raster is a valid fallback; provide a conventional fallback strategy that remains valid under allocation failure.
+- **Glass:** reuse the existing taskbar effect. Effect.setSigma(0) restores the kind's theme default. Disabled, Smoke, Clear air and renderer-unavailable states use theme default blur; Frosted glass uses the resolved 8–24 logical px override. Clear air removes material tint, not theme blur. No second blur node.
+- **Renderer reconfiguration:** effects/window_move.zig configure calls laser_scene.releaseAll before updating shader availability, even when ribbons remain enabled. Ensure affected outputs are scheduled and reconcile the material and conventional background before the next presentation.
+- **Damage:** native ribbon updates attribute damage to their own painted leaf. Preserve material above its own glass and skip unchanged mesh updates. End-to-end frame ordering remains to be verified.
+- **Settings:** update the Appearance section heading, visible labels, search index keywords, translations and configuration documentation to describe surface materials including taskbars. Preserve configuration keys and widget identifiers.
+
+### Audit status
+
+Twelve findings recorded. Native ribbon rejection, glass sigma contract, background raster failure, fullscreen visibility, renderer reconfiguration and native leaf damage notification have been inspected. Complete configuration reload and output frame ordering remain partially verified; trace both before implementing batches A and B. No architectural blocker identified. No implementation changes yet.
+
+### Additional regression cases
+
+Verify checked native update rejection, raster allocation failure during both directions of presentation transition, renderer release while still enabled, fullscreen transitions outside the taskbar tick, restoration of theme sigma after Frosted glass, and unchanged-mesh damage suppression. Confirm material-only damage does not invalidate its own backdrop.
