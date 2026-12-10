@@ -55,8 +55,11 @@ pub const Transport = struct {
 
     pub fn dispatch(self: *Transport) void {
         const server = self.server orelse return;
+        // Do not tear down a loop during its own dispatch callback.
         server.getEventLoop().dispatch(0) catch {
-            self.deinit();
+            self.opener.cancel();
+            if (self.connection) |conn| conn.close();
+            self.attempted = true;
         };
     }
 
@@ -80,6 +83,5 @@ pub const Transport = struct {
             return;
         }
         self.ready = true;
-
     }
 };
