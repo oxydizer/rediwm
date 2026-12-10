@@ -470,6 +470,8 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
         .name = "sdr_white",
         .kind = .{ .slider = .{ .style = .settings, .disabled = mode != .on, .value = nits, .min = output_config.sdr_white_min, .max = output_config.sdr_white_max, .step = 1, .snap_points = &sdr_white_stops, .owner = out, .on_change = &onSdrWhiteChanged } },
     }, brightness);
+    // Reserve space for the longest luminance readout, including its unit.
+    out.sdr_white_header_children[1].width = .{ .fixed = 112 };
     out.hdr_row_count += 1;
     // Report driver refusal, or explain the remaining experimental status.
     out.hdr_rows[out.hdr_row_count] = .{ .kind = .{ .text = .{
