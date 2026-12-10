@@ -61,7 +61,6 @@ const transform_labels = [_]i18n.Message{ i18n.msg("Normal"), i18n.msg("90°"), 
 const adaptive_sync_labels = [_]i18n.Message{ i18n.msg("Off"), i18n.msg("Automatic"), i18n.msg("Always") };
 /// In `ScrollDirection` order: auto, horizontal, vertical.
 const scroll_direction_labels = [_]i18n.Message{ i18n.msg("Automatic"), i18n.msg("Horizontal"), i18n.msg("Vertical") };
-const sdr_white_ui_max: f32 = 500;
 const sdr_white_stops = [_]f32{ 80, 100, 120, 150, 203, 250, 300, 400, 500 };
 const row_height = panel.metrics.control_height;
 const nl_temp_min: f32 = 1700;
@@ -102,7 +101,7 @@ pub const Section = struct {
     nl_label_children: [2]Widget = undefined,
     nl_toggle_row_children: [2]Widget = undefined,
     nl_temp_header_children: [2]Widget = undefined,
-    nl_temp_readout: [2]Widget = undefined,
+    nl_temp_readout: [3]Widget = undefined,
     nl_temp_value_buf: [16]u8 = undefined,
     nl_temperature_children: [2]Widget = undefined,
     nl_group_children: [2]Widget = undefined,
@@ -112,7 +111,7 @@ pub const Section = struct {
     hdr_row_children: [2]Widget = undefined,
     sdr_white_row_children: [2]Widget = undefined,
     sdr_white_header_children: [2]Widget = undefined,
-    sdr_white_readout: [2]Widget = undefined,
+    sdr_white_readout: [3]Widget = undefined,
     sdr_white_value_buf: [32]u8 = undefined,
     hdr_rows: [3]Widget = undefined,
     hdr_row_count: usize = 0,
@@ -453,20 +452,21 @@ pub fn pendingScrollDirection(out: *Section) ?ScrollDirection {
 }
 
 // Reserve identical readout widths and right-align each complete value.
-fn displaySliderRow(children: *[2]Widget, controls: *[2]Widget, readout: *[2]Widget, title: []const u8, slider: Widget, value: []const u8, unit: []const u8) Widget {
+fn displaySliderRow(children: *[2]Widget, controls: *[2]Widget, readout: *[3]Widget, title: []const u8, slider: Widget, value: []const u8, unit: []const u8) Widget {
     const row = panel.sliderRow(children, controls, title, slider, value);
     readout.* = .{
+        .{ .kind = .container, .width = .{ .flex = 1 } },
         panel.label(value, panel.metrics.control_size, false),
         panel.label(unit, panel.metrics.control_size, true),
     };
-    for (readout) |*label| {
+    for (readout[1..]) |*label| {
         label.kind.text.family = .mono;
         label.kind.text.weight = 400;
     }
-    readout[0].width = .auto;
     readout[1].width = .auto;
-    controls[1] = .{ .kind = .container, .direction = .row, .@"align" = .center, .justify = .end, .gap = 3, .width = .{ .fixed = 82 }, .children = readout };
-    children[1].width = .{ .fixed = 305 };
+    readout[2].width = .auto;
+    controls[1] = .{ .kind = .container, .direction = .row, .@"align" = .center, .justify = .end, .gap = 0, .width = .{ .fixed = 94 }, .children = readout };
+    children[1].width = .{ .fixed = 317 };
     return row;
 }
 
@@ -485,12 +485,12 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
     out.hdr_row_children[1] = .{ .name = "hdr", .kind = .{ .toggle = .{ .style = .settings, .on = mode == .on, .on_change = &onHdrToggled } } };
     out.hdr_rows[0] = rowWidget(&out.hdr_row_children);
     const nits = hdr.sdrWhite(output);
-    const slider_nits = @min(nits, sdr_white_ui_max);
+    const slider_nits = nits;
     out.initial_sdr_white = slider_nits;
     const brightness = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0}", .{slider_nits}) catch "";
     out.hdr_rows[out.hdr_row_count] = displaySliderRow(&out.sdr_white_row_children, &out.sdr_white_header_children, &out.sdr_white_readout, i18n.tr("SDR brightness"), .{
         .name = "sdr_white",
-        .kind = .{ .slider = .{ .style = .settings, .disabled = mode != .on, .value = slider_nits, .min = output_config.sdr_white_min, .max = sdr_white_ui_max, .step = 1, .snap_points = &sdr_white_stops, .owner = out, .on_change = &onSdrWhiteChanged } },
+        .kind = .{ .slider = .{ .style = .settings, .disabled = mode != .on, .value = slider_nits, .min = output_config.sdr_white_min, .max = output_config.sdr_white_max, .step = 1, .snap_points = &sdr_white_stops, .owner = out, .on_change = &onSdrWhiteChanged } },
     }, brightness, "cd/m²");
     out.hdr_row_count += 1;
     // Report driver refusal, or explain the remaining experimental status.
@@ -509,8 +509,8 @@ fn onHdrToggled(_: ?*anyopaque, _: usize, _: bool) void {}
 
 fn onSdrWhiteChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const out = section(owner);
-    out.sdr_white_readout[0].kind.text.content = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0}", .{value}) catch "";
-    out.sdr_white_readout[0].markDirty();
+    out.sdr_white_readout[1].kind.text.content = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0}", .{value}) catch "";
+    out.sdr_white_readout[1].markDirty();
     out.cc.requestRepaint();
 }
 
@@ -610,8 +610,8 @@ fn onNightLightTemperatureChanged(owner: ?*anyopaque, _: usize, value: f32) void
         };
     }
     const self: *Section = @ptrCast(@alignCast(owner orelse return));
-    self.nl_temp_readout[0].kind.text.content = std.fmt.bufPrint(&self.nl_temp_value_buf, "{d}", .{temp}) catch "";
-    self.nl_temp_readout[0].markDirty();
+    self.nl_temp_readout[1].kind.text.content = std.fmt.bufPrint(&self.nl_temp_value_buf, "{d}", .{temp}) catch "";
+    self.nl_temp_readout[1].markDirty();
     if (server.input.open_control_center) |cc| cc.requestRepaint();
 }
 
