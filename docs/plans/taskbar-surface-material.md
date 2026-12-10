@@ -180,3 +180,15 @@ Scope: Clear Air only, clock only. Preserve normal theme colors for other materi
 - Native Debug qualification after Batch A, then complete B and C. Record backend and configuration coverage.
 
 The clock is the sole experimental consumer. Extend to tray icons or window titles only after owner review of the prototype. Backdrop access and damage propagation remain open audit items; no implementation is implied by this plan.
+
+### Execution checkpoints — adaptive clock
+
+- A1: Associate the clock with the correct retained backdrop cache without transferring ownership. Validate cache identity, coordinate mapping and availability.
+- A2: Add GPU luminance sampling and uniform black/white selection, preserving premultiplied glyph alpha and existing opacity. Normal theme draw on unavailable sampling.
+- A3: Enable the adaptive path exclusively for the clock when Clear Air is active.
+- A4: Complete damage propagation, output transforms, fractional scaling, cache lifetime and fallback checks.
+- B1: Vulkan parity.
+- B2: Performance hardening, damage locality, idle behavior and threshold stability.
+- C: Automated regressions and native visual qualification.
+
+Execution groups: A1+A2 (authorized), A3+A4 (then native Debug qualification), B1+B2, C. No extra backdrop pass for the initial experiment; use theme colors if no valid backdrop exists. A1+A2 implementation has not started; source inspection only. Do not expand scope beyond the clock without owner review.
