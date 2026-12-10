@@ -50,6 +50,30 @@ const chip_button = @import("../taskbar/chip_button.zig");
 const repaintChipTitle = Taskbar.repaintChipTitle;
 const drawPartText = Taskbar.drawPartText;
 
+/// Prepare an independent background raster without changing the scene.
+pub fn prepareBackground(bar: *Taskbar, omit_fill: bool) !*BarBuffer {
+    const width = bar.box.width + bar.bleed.x;
+    const height = bar.box.height + bar.bleed.y;
+    const buf = try BarBuffer.forPart(bar, 0, 0, width, height);
+    const scale = bar.wlr_output.scale;
+    const fill = Color.bar_fill().scaled(if (omit_fill) 0 else 1);
+    const stride: usize = @intCast(buf.width);
+    if (Taskbar.hasPolygon()) {
+        if (shape.polygon(ui_theme.global.taskbar_shape, @floatFromInt(bar.box.width), @floatFromInt(bar.box.height))) |poly| {
+            shape.paintPolygon(Color, .{ .pixels = buf.pixels, .stride = stride, .width = @intCast(buf.width), .height = @intCast(buf.height), .scale = scale }, poly, ui_theme.global.taskbar_outline_width, fill, Color.outline());
+            return buf;
+        }
+    }
+    for (0..@intCast(buf.height)) |dy| {
+        const py = (@as(f32, @floatFromInt(dy)) + 0.5) / scale;
+        for (0..stride) |dx| {
+            const px = (@as(f32, @floatFromInt(dx)) + 0.5) / scale;
+            buf.pixels[dy * stride + dx] = backgroundPixel(bar, px, py, scale, fill).argb();
+        }
+    }
+    return buf;
+}
+
 pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
     if (bar.box.width <= 0) return;
     bar.renderAppTray();
@@ -293,15 +317,7 @@ pub fn sampleIcon(icon: icon_service.Entry, x: f32, y: f32, logical: f32) Color 
 
 pub fn paintPartPixel(bar: *Taskbar, sampled_start: start_button.Paint, hover: f32, press: f32, part_x: f32, part_width: f32, part: Part, band_h: i32, px: f32, py: f32, scale: f32) Color {
     switch (part) {
-        .background => return shape.background(Color, .{
-            .width = @floatFromInt(bar.box.width),
-            .height = @floatFromInt(bar.box.height),
-            .radius = shape.effectiveRadius(barRadius(), @min(bar.box.width, bar.box.height)),
-            .outline = ui_theme.global.taskbar_outline_width,
-            .flush = bar.flush,
-            .top = bar.position == .top,
-            .side = if (bar.position.vertical()) bar.position else null,
-        }, px, py, scale, Color.bar_fill(), Color.outline()),
+        .background => return backgroundPixel(bar, px, py, scale, Color.bar_fill()),
         .start => {
             const btn_size = buttonSize();
             var color = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
@@ -437,4 +453,16 @@ pub fn paintTrayPixel(band_h: i32, hover: f32, press: f32, tray_x: f32, px: f32,
     }
     // SVG glyphs are painted once after this background raster.
     return color;
+}
+
+fn backgroundPixel(bar: *Taskbar, px: f32, py: f32, scale: f32, fill: Color) Color {
+    return shape.background(Color, .{
+            .width = @floatFromInt(bar.box.width),
+            .height = @floatFromInt(bar.box.height),
+            .radius = shape.effectiveRadius(barRadius(), @min(bar.box.width, bar.box.height)),
+            .outline = ui_theme.global.taskbar_outline_width,
+            .flush = bar.flush,
+            .top = bar.position == .top,
+            .side = if (bar.position.vertical()) bar.position else null,
+        }, px, py, scale, fill, Color.outline());
 }
