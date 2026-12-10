@@ -128,14 +128,16 @@ pub fn disabled(environ: std.process.Environ) bool {
 pub fn generate(ctx: Context, path: [:0]const u8, mtime: i64, bytes: i64, is_symlink: bool, edge: i32) Outcome {
     var stat: c.struct_stat = undefined;
     if (c.stat(path.ptr, &stat) != 0) return .failed;
-    if ((stat.st_mode & c.S_IFMT) != c.S_IFREG or stat.st_size <= 0 or stat.st_size > max_file_bytes) return .failed;
+    if ((stat.st_mode & c.S_IFMT) != c.S_IFREG or stat.st_size <= 0) return .failed;
+    const video = isVideo(path);
+    if (!video and stat.st_size > max_file_bytes) return .failed;
     if (!is_symlink and (@as(i64, stat.st_mtim.tv_sec) != mtime or @as(i64, stat.st_size) != bytes)) return .stale;
     const file_mtime: i64 = stat.st_mtim.tv_sec;
     const file_size: i64 = stat.st_size;
 
     if (readShared(ctx, path, file_mtime, file_size, edge)) |hit| return .{ .ok = hit };
     const decode_edge = if (ctx.cache_dir == null) edge else box;
-    var outcome = if (isVideo(path))
+    var outcome = if (video)
         fromVideo(ctx, path, decode_edge) orelse return .failed
     else
         fromOriginal(path, decode_edge) orelse return .failed;
@@ -285,6 +287,47 @@ test "video helper output is decoded through the normal thumbnail codec" {
             try std.testing.expectEqual(@as(i32, 1), decoded.w);
             try std.testing.expectEqual(@as(i32, 1), decoded.h);
             try std.testing.expect(decoded.cacheable);
+            try std.testing.expectEqual(@as(u32, 0xff336699), decoded.pixels[0]);
+        },
+        else => return error.ExpectedDecodedThumbnail,
+    }
+}
+
+test "video thumbnail accepts a sparse source larger than 1 GiB" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const io = std.testing.io;
+    const source_pixels = [_]u32{0xff336699};
+    try tmp.dir.writeFile(io, .{ .sub_path = "frame.png", .data = "" });
+    const png_path = try tmp.dir.realPathFileAlloc(io, "frame.png", a);
+    defer a.free(png_path);
+    _ = c.unlink(png_path.ptr);
+    try std.testing.expectEqual(@as(c_int, 0), tc.tc_png_write(
+        png_path.ptr, &source_pixels, 1, 1, "file:///fixture.mp4", 0, 1,
+    ));
+
+    const script = try std.fmt.allocPrint(a, "#!/bin/sh\nexec cat '{s}'\n", .{png_path});
+    defer a.free(script);
+    const helper = try writeTestVideoHelper(tmp.dir, script);
+    defer a.free(helper);
+
+    const input = try testVideoInput(tmp.dir);
+    defer a.free(input.path);
+    const large_size: i64 = max_file_bytes + 1;
+    try std.testing.expectEqual(@as(c_int, 0), c.truncate(input.path.ptr, large_size));
+    var stat: c.struct_stat = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.stat(input.path.ptr, &stat));
+    try std.testing.expectEqual(large_size, stat.st_size);
+
+    const outcome = generate(.{
+        .io = io,
+        .video_executable = helper,
+    }, input.path, stat.st_mtim.tv_sec, large_size, false, box);
+    switch (outcome) {
+        .ok => |decoded| {
+            defer decoded.deinit();
+            try std.testing.expectEqual(large_size, decoded.file_size);
             try std.testing.expectEqual(@as(u32, 0xff336699), decoded.pixels[0]);
         },
         else => return error.ExpectedDecodedThumbnail,
