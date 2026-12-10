@@ -75,6 +75,16 @@ any target). FreeBSD notes are in `docs/plans/freebsd.md`.
   Linux answer; FreeBSD's walk stops at a different device only.
 * Nothing here arms a timer or starts a thread; a caller retrying a failed
   `add` owns that clock.
+* **`scheduling.zig` elevates only the calling thread** (the compositor's,
+  from `src/scheduling.zig`). Real time is minimum-priority `SCHED_RR` with
+  `SCHED_RESET_ON_FORK`, and only after `limitRealtimeRuntime` and
+  `installRuntimeGuard`: the guard's `SIGXCPU` handler demotes the thread at
+  the soft `RLIMIT_RTTIME` limit (half the hard one) before the hard limit's
+  `SIGKILL`. The handler uses raw syscalls and atomics only. The nice
+  fallback sets `SCHED_RESET_ON_FORK` before the nice value. Lowering
+  `RLIMIT_RTTIME` is permanent and launched programs inherit the lower hard
+  limit. `exec` keeps the policy but not the handler: call `setNormal`
+  before re-executing. Linux only; elsewhere everything reports `Unsupported`.
 
 Still direct Linux calls (later steps of the plan): the DM's event loop and
 process calls (`signalfd`, `epoll`, `poll`, `fork`, `kill`, `wait4`; it is not
