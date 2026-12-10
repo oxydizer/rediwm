@@ -35,17 +35,17 @@ pub fn micros(ns: i64) i64 {
 const root_keys = [_][]const u8{ "CanQuit", "CanRaise", "HasTrackList", "Identity", "DesktopEntry", "SupportedUriSchemes", "SupportedMimeTypes" };
 const player_keys = [_][]const u8{ "PlaybackStatus", "Rate", "MinimumRate", "MaximumRate", "Metadata", "Volume", "Position", "CanGoNext", "CanGoPrevious", "CanPlay", "CanPause", "CanSeek", "CanControl" };
 
-fn stringValue(w: *wire.Writer, value: []const u8) !void {
+fn stringValue(w: *wire.Writer, val: []const u8) !void {
     try w.variant("s");
-    try w.string(value);
+    try w.string(val);
 }
-fn boolValue(w: *wire.Writer, value: bool) !void {
+fn boolValue(w: *wire.Writer, val: bool) !void {
     try w.variant("b");
-    try w.boolean(value);
+    try w.boolean(val);
 }
-fn doubleValue(w: *wire.Writer, value: f64) !void {
+fn doubleValue(w: *wire.Writer, val: f64) !void {
     try w.variant("d");
-    try w.double(value);
+    try w.double(val);
 }
 fn entry(w: *wire.Writer, key: []const u8) !void {
     try w.alignTo(8);
