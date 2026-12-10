@@ -182,7 +182,12 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
             i18n.tr("Warning: Screen capture is hidden. Recording and screen sharing can continue without a visible indicator or Stop sharing button. Hiding it is not recommended."), .font_size = theme.global.settings_description_size, .color = pal.dim } } },
     };
     const items_group: Widget = .{ .kind = .container, .direction = .column, .gap = 8, .@"align" = .stretch, .children = &out.items_children };
-    out.taskbar_section_children = .{ panel.sectionTitle(i18n.tr("Taskbar")), position_row, auto_hide_row, alignment_row, taskbar_row, edge_gap_row, length_row, radius_row, icons_row, chip_width_row, chip_gap_row, start_gap_row, start_icon_row, clock_bold_row, clock_italic_row, items_group };
+    out.taskbar_material_children = .{
+        labelWidget(i18n.tr("Taskbar background effects")),
+        .{ .name = "taskbar_material_enabled", .kind = .{ .toggle = .{ .on = compositor.taskbar_material_enabled, .owner = out, .on_change = &@import("appearance_materials.zig").onTaskbarEnabledChanged } } },
+    };
+    const material_row = panel.settingRow(&out.taskbar_material_children);
+    out.taskbar_section_children = .{ panel.sectionTitle(i18n.tr("Taskbar")), position_row, auto_hide_row, alignment_row, taskbar_row, edge_gap_row, length_row, radius_row, icons_row, chip_width_row, chip_gap_row, start_gap_row, start_icon_row, clock_bold_row, clock_italic_row, material_row, items_group };
     const show_chip_width = !vertical and !compositor.taskbar_icons_only;
     var rows: []Widget = &out.taskbar_section_children;
     if (!show_chip_width) {
