@@ -95,6 +95,12 @@ pub fn onAutoMenuSize(owner: ?*anyopaque, _: usize) void {
     applyThemeChange(self);
 }
 
+pub fn onStartLogoAdaptiveChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    const self = section(owner);
+    theme.global.start_button_icon_adaptive = on;
+    saveThemeChange(self.cc.server, true);
+}
+
 pub fn onResetStartLogo(owner: ?*anyopaque, _: usize) void {
     const self = section(owner);
     self.start_logo_error = null;

@@ -244,9 +244,14 @@ pub fn buildStartMenuSection(out: *Section, arena: std.mem.Allocator, tokens: th
         },
         .{ .kind = .container, .direction = .column, .gap = 8, .justify = .center, .width = .{ .flex = 1 }, .children = &out.start_logo_info },
     };
+    out.start_logo_adaptive_row = .{
+        labelWidget(i18n.tr("Adaptive contrast for custom logo")),
+        .{ .name = "start_logo_adaptive", .kind = .{ .toggle = .{ .on = tokens.start_button_icon_adaptive, .owner = out, .on_change = &appearance_themes.onStartLogoAdaptiveChanged } } },
+    };
     out.start_logo_children = .{
         labelWidget(i18n.tr("Start button logo")),
         .{ .kind = .container, .direction = .row, .stack_below = 380, .gap = panel.metrics.row_gap, .@"align" = .center, .children = &out.start_logo_body },
+        .{ .kind = .container, .direction = .row, .gap = panel.metrics.row_gap, .@"align" = .center, .children = &out.start_logo_adaptive_row },
     };
     const logo_row: Widget = .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.start_logo_children };
     out.start_size_children = .{
