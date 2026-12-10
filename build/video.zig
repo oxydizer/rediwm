@@ -14,6 +14,8 @@ fn executable(ctx: Context, fixture: bool) *std.Build.Step.Compile {
         .use_lld = ctx.use_llvm,
     });
     video.root_module.addImport("wayland", ctx.wayland);
+    video.root_module.addImport("dbus", ctx.dbus_mod);
+    video.root_module.linkSystemLibrary("wayland-server", .{});
     video.root_module.addImport("platform", ctx.platform_mod);
     video.root_module.addImport("c_av", ctx.c.av);
     video.root_module.linkSystemLibrary("wayland-client", .{});
