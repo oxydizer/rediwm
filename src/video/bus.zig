@@ -39,7 +39,7 @@ pub const Transport = struct {
     }
 
     // Called outside dispatch; connection destruction is forbidden in callbacks.
-    pub fn tick(self: *Transport) void {
+    pub fn tick(self: *Transport, activity: bool) void {
         const server = self.server orelse return;
         if (self.connection) |conn| {
             if (!conn.closed) return;
@@ -48,7 +48,9 @@ pub const Transport = struct {
             self.ready = false;
             self.attempted = true;
         }
-        if (self.opener.callback != null or self.attempted) return;
+        if (self.opener.callback != null) return;
+        if (activity) self.attempted = false;
+        if (self.attempted) return;
         self.attempted = true;
         self.opener.start(std.heap.c_allocator, server.getEventLoop(), self.address.?, false, self, opened) catch return;
     }
