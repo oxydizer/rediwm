@@ -191,4 +191,17 @@ The clock is the sole experimental consumer. Extend to tray icons or window titl
 - B2: Performance hardening, damage locality, idle behavior and threshold stability.
 - C: Automated regressions and native visual qualification.
 
-Execution groups: A1+A2 (authorized), A3+A4 (then native Debug qualification), B1+B2, C. No extra backdrop pass for the initial experiment; use theme colors if no valid backdrop exists. A1+A2 implementation has not started; source inspection only. Do not expand scope beyond the clock without owner review.
+Execution groups: A1+A2 (authorized), A3+A4 (then native Debug qualification), B1+B2, C. No extra backdrop pass for the initial experiment; use theme colors if no valid backdrop exists. Do not expand scope beyond the clock without owner review.
+
+### A1+A2 implementation (2026-12-10)
+
+Committed renderer infrastructure; nothing marks the clock yet (A3).
+
+- Opt-in: `rediwm_buffer.adaptive_contrast` (`Buffer.setAdaptiveContrast`), carried into `rediwm_content` so a toggle restyles (damages) the node's box and keeps it from scan-out.
+- A1 association (Q2): resolved per frame in `scene_output_draw.c` (`contrast_backdrop`). The backdrop is that of the nearest glass effect entry below the item in the same parent tree, which for the clock is the taskbar's own glass. Effects below are drawn first, so the blur is this frame's and this output's. No pointer is retained and no cache is added. With no valid cache or blur, the item draws normally. While drawing into another effect's blur, adaptive items draw normally, so sampling never recurses.
+- A2 pass: `rediwm_scene_pass_add_texture_contrast`. Mode 4 of the shaped program reuses the `front` sampler (unit 1) for the blur. Five fixed points of the destination box (centre and four at 20/80 %, 30/70 %) are averaged as relative luminance: linear BT.2020 in linear passes, and gamma 2.2 decoded BT.709 otherwise. The threshold is 0.179, where black and white text contrast equally. The texture's alpha stays the coverage, with opacity, clip and shape unchanged. Fallback to the ordinary draw: no blur, a blur in the other encoding, a box beyond the blur's extent, a redirected pass, or Vulkan (B1).
+- Q5: Vertex-stage sampling was rejected. GLES2 does not guarantee vertex texture units, and moving the sampler to the vertex stage would change every shaped variant's descriptor layout on Vulkan. Every fragment computes the same fixed sample points, so the colour is uniform per draw. Fully transparent fragments skip sampling. The blur is quarter-size and already Gaussian, so five taps are representative. No readback, render target, timer or frame request was added.
+- Q3: A re-blur damages the effect's whole device box (`scene_output_decide_effects`), which contains the clock, so the clock is never split between two colours. A3/A4 still have to verify the carried (held) case.
+- Q1: Clear Air sets the taskbar glass sigma to 0, which restores the taskbar kind's own blur (24 px). A taskbar effect entry exists whenever backdrops are available, so no extra pass is needed.
+- Tests: `scene_pass_test_backdrop.c` `gate_backdrop_contrast` covers black over light, white over dark, uniform over mixed, half opacity, and fallback without or beyond the blur (on Vulkan it expects fallback). `projection_test_damage.c` covers toggle damage and content propagation.
+- Shaders: SPIR-V was regenerated with the pinned glslang 16.6.0; the pre-change baseline reproduced byte-identically.

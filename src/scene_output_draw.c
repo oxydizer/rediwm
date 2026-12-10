@@ -208,6 +208,23 @@ static void render_effect(struct entry *e, struct wlr_render_pass *pass, const s
     rediwm_scene_pass_add_backdrop(pass, &shape, dst, &o);
     if (graded) rediwm_scene_pass_set_dim(pass, 0, 0);
 }
+// The kept blur an adaptive-contrast item reads: that of the nearest glass
+// effect below it in its own tree (the taskbar's glass under its clock), found
+// in this frame's entries, whose effects have already drawn, so the blur is
+// this frame's, on this output, and no pointer to it outlives the frame. NULL
+// when there is none or it holds no blur now; the item is then drawn as it is.
+static const struct rediwm_backdrop *contrast_backdrop(struct rediwm_output_renderer *r, const struct entry *e) {
+    const struct entry *entries = r->entries.data;
+    const size_t len = r->entries.size / sizeof(*entries);
+    const struct rediwm_tree *parent = e->transport->parent;
+    if (!parent) return NULL;
+    for (size_t i = (size_t)(e - entries) + 1; i < len; i++) {
+        const struct entry *below = &entries[i];
+        if (below->item.kind != REDIWM_ITEM_EFFECT || below->transport->parent != parent) continue;
+        return below->cache && below->cache->valid ? below->cache->backdrop : NULL;
+    }
+    return NULL;
+}
 // Scissor the backdrop to the resolved mask, including holes, on this output.
 static void clip_effect_region(const struct rediwm_glass_region *region, const struct output_view *v,
                                pixman_region32_t *clip) {
@@ -382,6 +399,19 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
                 .alpha = &c->opacity, .filter_mode = c->filter_mode,
                 .wait_timeline = b->wait_timeline, .wait_point = b->wait_point,
             };
+            // Never while taking a blur: what an effect reads is never recoloured
+            // by another effect's blur, so adaptive drawing cannot recurse.
+            const struct rediwm_backdrop *contrast = c->adaptive_contrast && !backdrop ?
+                contrast_backdrop(r, e) : NULL;
+            if (contrast) {
+                // Recoloured text has no opaque interior: draw all of it blended.
+                pixman_region32_union(&clip, &clip, &core);
+                t.clip = &clip;
+                t.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+                if (pixman_region32_not_empty(&clip))
+                    rediwm_scene_pass_add_texture_contrast(pass, &t, shaped ? &shape : NULL, contrast);
+                goto drawn;
+            }
             if (pixman_region32_not_empty(&core)) {
                 t.clip = &core;
                 t.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
@@ -402,6 +432,7 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
                     wlr_render_pass_add_texture(pass, &t);
             }
         }
+drawn:
         e->sampled = true;
     }
 wallpaper_blur:

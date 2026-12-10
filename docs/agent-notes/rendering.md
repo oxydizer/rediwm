@@ -167,6 +167,13 @@ chrome, capture, or retained panel painting. General rules remain in
   titlebar at ≥ 0.98 opacity, camera motion) carry the blur and re-take it once
   released. Per output, so mixed scales stay idle (`glass_hold.py`); attribution
   is checked by `glass_reblur.py`.
+* **Adaptive contrast** (`rediwm_scene_pass_add_texture_contrast`, shaped
+  mode 4): a buffer with `adaptive_contrast` draws its alpha in black or white,
+  as chosen from five points of the blur of the nearest glass effect below it
+  in its own tree. That effect is resolved per frame from the entries
+  (`contrast_backdrop`), and a re-blur damages the effect's whole box, so the
+  item never shows two colours. A missing or unusable blur, a redirected pass
+  or Vulkan draws the texture as it is.
 * **Owned GL beside wlroots:** wlroots draws with client-side vertex arrays, so
   any GL work of ours must put `GL_ARRAY_BUFFER` (and the rest of the state it
   touched) back before a wlroots pass runs, as `scene_pass_leave()` does; a quad
