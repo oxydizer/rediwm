@@ -20,7 +20,8 @@ def check(ipc, env, tmp, binary):
     address = "unix:path=" + str(tmp / "video-mpris.sock")
     bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork",
                             "--address=" + address], env=env)
-    private = dict(env, DBUS_SESSION_BUS_ADDRESS=address)
+    private = dict(env, DBUS_SESSION_BUS_ADDRESS=address,
+                   REDIWM_TEST_MPRIS_POLL_DIAGNOSTICS="1")
 
     def call(name, method, *args, path=PATH, ok=True):
         result = subprocess.run(["gdbus", "call", "--address", address,
