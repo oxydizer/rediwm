@@ -142,6 +142,7 @@ pub const Engine = struct {
         const trimmed_root = std.mem.trimEnd(u8, root, "/");
         const normalized_root = if (trimmed_root.len == 0) "/" else trimmed_root;
         try lease.setRootPath(normalized_root);
+        lease.enableWatch();
 
         _ = self.session_paused_started_ns.fetchRemove(session_id);
         try self.scheduler.begin(lease);
@@ -172,6 +173,16 @@ pub const Engine = struct {
         _ = try self.scheduler.enqueueRoot(lease, normalized_root);
         try self.pump();
         return lease.generation;
+    }
+
+    pub fn retainWatchLease(self: *const Engine, session_id: u64) ?sessions.SessionLease {
+        const lease = self.leases.get(session_id) orelse return null;
+        return lease.retain();
+    }
+
+    pub fn watchFd(self: *const Engine, session_id: u64) i32 {
+        const lease = self.leases.get(session_id) orelse return -1;
+        return lease.watcher().fd;
     }
 
     /// Invalidates the active generation without waiting for workers.
