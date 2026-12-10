@@ -495,6 +495,18 @@ fn backgroundPixel(bar: *Taskbar, px: f32, py: f32, scale: f32, fill: Color) Col
         }, px, py, scale, fill, Color.outline());
 }
 
+/// The glass effect whose blur colours the clock black or white
+/// (`sn.Buffer.setContrastEffect`): the bar's own, by serial, and only while
+/// Clear Air shows. Every other material, the conventional background and a bar
+/// without glass (serial 0) keep the theme colour. The clock alone, for now.
+pub fn clockContrastEffect(
+    preset: @import("../effects/popup_material.zig").Preset,
+    presentation: @import("../effects/material_scene.zig").Material.Presentation,
+    effect_serial: u64,
+) u64 {
+    return if (preset == .clear and presentation == .clear) effect_serial else 0;
+}
+
 /// Reconcile after reveal, independently of foreground raster dirt.
 pub fn syncMaterial(bar: *Taskbar) void {
     const scene = @import("../effects/material_scene.zig");
@@ -526,9 +538,13 @@ pub fn syncMaterial(bar: *Taskbar) void {
     const active = result != .conventional;
     if (active != bar.background_material_active) presentBackground(bar, active);
     glass.Effect.setSigma(bar.glass_effect, if (active) look.?.blur else 0);
+    // Read the serial every sync: a recreated effect is picked up at once, and a
+    // stale one would only match nothing (theme colour). The raster is untouched.
+    bar.clock_node.setContrastEffect(clockContrastEffect(look.?.preset, result, glass.Effect.serial(bar.glass_effect)));
 }
 
 pub fn hideMaterial(bar: *Taskbar) void {
+    bar.clock_node.setContrastEffect(0);
     bar.material.hide();
     if (bar.background_material_active) presentBackground(bar, false);
     @import("../glass.zig").Effect.setSigma(bar.glass_effect, 0);

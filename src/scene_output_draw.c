@@ -209,21 +209,16 @@ static void render_effect(struct entry *e, struct wlr_render_pass *pass, const s
     if (graded) rediwm_scene_pass_set_dim(pass, 0, 0);
 }
 // The kept blur an adaptive-contrast item reads: that of the glass effect it
-// names by serial (`contrast_effect`), found among this frame's entries below
-// it. Those have already drawn, so the blur is this frame's and this output's,
-// and no pointer to it outlives the frame. Another effect is never chosen,
-// whatever is stacked between them. NULL when the named effect is not below the
-// item on this output now, or holds no blur: the item is then drawn as it is.
+// names by serial, among this frame's entries below it
+// (scene_output_contrast_effect). Those have already drawn, so the blur is this
+// frame's and this output's, and no pointer to it outlives the frame. NULL
+// when the named effect is not below the item on this output now, or holds no
+// blur: the item is then drawn as it is.
 static const struct rediwm_backdrop *contrast_backdrop(struct rediwm_output_renderer *r, const struct entry *e) {
     const struct entry *entries = r->entries.data;
-    const size_t len = r->entries.size / sizeof(*entries);
-    const uint64_t serial = e->item.content.contrast_effect;
-    for (size_t i = (size_t)(e - entries) + 1; i < len; i++) {
-        const struct entry *below = &entries[i];
-        if (below->item.kind != REDIWM_ITEM_EFFECT || below->glass.serial != serial) continue;
-        return below->cache && below->cache->valid ? below->cache->backdrop : NULL;
-    }
-    return NULL;
+    const struct entry *source = scene_output_contrast_effect(entries, r->entries.size / sizeof(*entries),
+        (size_t)(e - entries));
+    return source && source->cache && source->cache->valid ? source->cache->backdrop : NULL;
 }
 // Scissor the backdrop to the resolved mask, including holes, on this output.
 static void clip_effect_region(const struct rediwm_glass_region *region, const struct output_view *v,

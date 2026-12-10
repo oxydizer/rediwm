@@ -25,6 +25,8 @@ static void *glass_test_calloc(size_t count, size_t size)
 #include "projection.h"
 #include "scene_outputs.h"
 #include "scene_graph.h"
+#include "scene_output_internal.h"
+#include <wlr/backend/headless.h>
 
 struct test_buffer {
 	struct wlr_buffer base;
@@ -241,6 +243,220 @@ static void reveal_checks(struct rediwm_scene_outputs *scene, struct glass_engin
     rediwm_scene_destroy(own);
     fputs("PASS: glass-only reveal damage attribution and lifecycle\n", stderr);
 }
+
+// Adaptive contrast through the real frame path (projection, collect, effect
+// decisions), without a GPU: an item names its glass effect by serial and reads
+// no other; whatever can turn its colour damages all of it, wherever it is.
+struct contrast_rig {
+    struct rediwm_output_renderer r;
+    struct output_state os;
+    struct rediwm_scene_output *out;
+    struct output_view view;
+    pixman_region32_t changed;
+};
+// Collects and decides one frame; contrast_end finishes it as the pass would.
+static void contrast_begin(struct contrast_rig *k) {
+    pixman_region32_clear(&k->changed);
+    pixman_region32_t covered;
+    pixman_region32_init(&covered);
+    assert(scene_output_collect_frame(&k->r, k->out, &k->view, &covered));
+    pixman_region32_fini(&covered);
+    assert(scene_output_decide_effects(&k->r, &k->os, k->out, &k->view, &k->changed));
+}
+static void contrast_end(struct contrast_rig *k) {
+    // render_effect takes every blur it decided on; render_frame then drops the
+    // caches of effects not seen this frame.
+    struct entry *entries = k->r.entries.data;
+    for (size_t i = 0; i < k->r.entries.size / sizeof(*entries); i++) {
+        struct entry *e = &entries[i];
+        if (e->item.kind != REDIWM_ITEM_EFFECT || !e->reblur) continue;
+        e->cache->region = device_box(e->padded, &k->view);
+        e->cache->sigma = e->sigma * k->view.scale;
+        e->cache->valid = true;
+    }
+    struct effect_cache *c, *next;
+    wl_list_for_each_safe(c, next, &k->os.caches, link)
+        if (!c->seen) { wl_list_remove(&c->link); free(c); }
+    scene_output_clear_entries(&k->r);
+    pixman_region32_clear(&k->out->pending_commit_damage);
+}
+static size_t entry_of(struct contrast_rig *k, struct rediwm_node *node) {
+    const struct entry *entries = k->r.entries.data;
+    for (size_t i = 0; i < k->r.entries.size / sizeof(*entries); i++) if (entries[i].transport == node) return i;
+    assert(!"no entry for the node");
+    return 0;
+}
+// The effect whose blur `node` reads this frame: its serial, or 0 for none.
+static uint64_t contrast_source(struct contrast_rig *k, struct rediwm_node *node) {
+    const struct entry *entries = k->r.entries.data;
+    const struct entry *e = scene_output_contrast_effect(entries, k->r.entries.size / sizeof(*entries), entry_of(k, node));
+    return e ? e->glass.serial : 0;
+}
+static bool covers(const pixman_region32_t *region, int x, int y, int width, int height) {
+    return pixman_region32_contains_rectangle((pixman_region32_t *)region,
+        &(pixman_box32_t){x, y, x + width, y + height}) == PIXMAN_REGION_IN;
+}
+static bool touches(const pixman_region32_t *region, int x, int y, int width, int height) {
+    return pixman_region32_contains_rectangle((pixman_region32_t *)region,
+        &(pixman_box32_t){x, y, x + width, y + height}) != PIXMAN_REGION_OUT;
+}
+static struct rediwm_buffer *painted(struct rediwm_tree *parent, int x, int y, int width, int height) {
+    struct test_buffer *pixels = buffer_create(width, height);
+    struct rediwm_buffer *b = rediwm_buffer_create(parent, &pixels->base);
+    wlr_buffer_drop(&pixels->base);
+    assert(b);
+    rediwm_node_set_position(&b->node, x, y);
+    rediwm_buffer_set_dest_size(b, width, height);
+    return b;
+}
+static void contrast_checks(struct glass_engine *engine) {
+    struct wl_display *display = wl_display_create();
+    struct wlr_backend *backend = wlr_headless_backend_create(wl_display_get_event_loop(display));
+    struct wlr_output *output = wlr_headless_add_output(backend, 640, 480);
+    assert(display && backend && output);
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, true);
+    assert(wlr_output_commit_state(output, &state));
+    wlr_output_state_finish(&state);
+    struct wlr_output_layout *layout = wlr_output_layout_create(display);
+    struct rediwm_scene_outputs *outputs = rediwm_scene_outputs_create(layout);
+    assert(layout && outputs);
+    struct contrast_rig k = {.out = rediwm_scene_output_create(outputs, output, NULL),
+        .view = {.logical = {0, 0, 640, 480}, .width = 640, .height = 480, .trans_width = 640,
+            .trans_height = 480, .scale = 1, .transform = WL_OUTPUT_TRANSFORM_NORMAL}};
+    assert(k.out);
+    pixman_region32_init(&k.changed);
+    wl_list_init(&k.os.caches);
+    wl_array_init(&k.r.entries);
+    k.r.has_backdrops = true;
+    struct rediwm_scene *own = rediwm_scene_create(NULL, NULL);
+    struct rediwm_tree *source = rediwm_tree_create(&own->tree);
+    k.r.projection = rediwm_projection_create(own, source, outputs);
+    assert(own && source && k.r.projection);
+    // Bottom to top: a window, a glass panel, the bar (its background, glass, a chip with glass
+    // of its own, the clock), and a label far from the bar that names the same glass.
+    struct rediwm_buffer *window = painted(source, 0, 0, 640, 480);
+    struct rediwm_buffer *panel = painted(source, 300, 100, 120, 60);
+    assert(rediwm_glass_attach(engine, panel, &panel->node, GLASS_PANEL));
+    const struct wlr_box panel_box = {300, 100, 120, 60};
+    struct rediwm_tree *bar = rediwm_tree_create(source);
+    rediwm_node_set_position(&bar->node, 0, 400);
+    struct rediwm_buffer *background = painted(bar, 0, 0, 640, 80);
+    struct glass_effect *glass = rediwm_glass_attach(engine, background, &background->node, GLASS_TASKBAR);
+    struct rediwm_buffer *chip = painted(bar, 200, 10, 120, 60);
+    struct glass_effect *chip_glass = rediwm_glass_attach(engine, chip, &chip->node, GLASS_PANEL);
+    struct rediwm_buffer *clock = painted(bar, 500, 20, 100, 40);
+    struct rediwm_buffer *label = painted(source, 100, 100, 80, 30);
+    assert(glass && chip_glass && rediwm_glass_serial(glass) != rediwm_glass_serial(chip_glass));
+    assert(rediwm_glass_serial(NULL) == 0);
+    rediwm_buffer_set_contrast_effect(clock, rediwm_glass_serial(glass));
+    rediwm_buffer_set_contrast_effect(label, rediwm_glass_serial(glass));
+    const struct wlr_box clock_box = {500, 420, 100, 40}, label_box = {100, 100, 80, 30};
+    rediwm_projection_sync(k.r.projection, 1, 0, 0, 0, 0);
+
+    // First frame: every blur is new; the clock reads the bar's glass, not the
+    // chip's glass between them, and both readers are damaged whole.
+    contrast_begin(&k);
+    assert(contrast_source(&k, &clock->node) == rediwm_glass_serial(glass));
+    assert(contrast_source(&k, &label->node) == rediwm_glass_serial(glass));
+    assert(contrast_source(&k, &window->node) == 0);
+    assert(covers(&k.changed, clock_box.x, clock_box.y, clock_box.width, clock_box.height));
+    assert(covers(&k.changed, label_box.x, label_box.y, label_box.width, label_box.height));
+    contrast_end(&k);
+    // Nothing changed: no blur is re-taken and nothing is damaged for contrast.
+    rediwm_projection_sync(k.r.projection, 1, 0, 0, 0, 0);
+    contrast_begin(&k);
+    assert(!pixman_region32_not_empty(&k.changed));
+    contrast_end(&k);
+
+    // Partial change below the bar, far from the clock: the bar's blur is re-taken
+    // and the clock is damaged whole, as is the label outside the glass's box.
+    struct rediwm_buffer *patch = painted(source, 10, 390, 30, 30);
+    rediwm_node_place_above(&patch->node, &window->node);
+    rediwm_projection_sync(k.r.projection, 1, 0, 0, 0, 0);
+    contrast_begin(&k);
+    assert(covers(&k.changed, clock_box.x, clock_box.y, clock_box.width, clock_box.height));
+    assert(covers(&k.changed, label_box.x, label_box.y, label_box.width, label_box.height));
+    contrast_end(&k);
+    // A change under unrelated glass, far from the bar's, re-takes only that
+    // blur: the readers of the bar's glass are not damaged for it.
+    struct rediwm_buffer *far = painted(source, 320, 120, 10, 10);
+    rediwm_node_place_above(&far->node, &window->node);
+    rediwm_projection_sync(k.r.projection, 1, 0, 0, 0, 0);
+    contrast_begin(&k);
+    assert(touches(&k.changed, panel_box.x, panel_box.y, panel_box.width, panel_box.height));
+    assert(!touches(&k.changed, clock_box.x, clock_box.y, clock_box.width, clock_box.height));
+    assert(!touches(&k.changed, label_box.x, label_box.y, label_box.width, label_box.height));
+    contrast_end(&k);
+
+    // Restacked above the clock, the bar's glass is not read (its blur would be
+    // last frame's); back below it, it is again. The chip's glass never is.
+    rediwm_node_place_above(&glass->node->node, &clock->node);
+    rediwm_projection_sync(k.r.projection, 1, 0, 0, 0, 0);
+    contrast_begin(&k);
+    assert(contrast_source(&k, &clock->node) == 0);
+    contrast_end(&k);
+    rediwm_node_place_below(&glass->node->node, &background->node);
+    rediwm_projection_sync(k.r.projection, 1, 0, 0, 0, 0);
+    contrast_begin(&k);
+    assert(contrast_source(&k, &clock->node) == rediwm_glass_serial(glass));
+    contrast_end(&k);
+
+    // Material switching: naming no glass restyles the clock, so it is redrawn
+    // whole in its own colour; naming it again restores it.
+    rediwm_buffer_set_contrast_effect(clock, 0);
+    rediwm_projection_sync(k.r.projection, 1, 0, 0, 0, 0);
+    assert(covers(&k.out->pending_commit_damage, clock_box.x, clock_box.y, clock_box.width, clock_box.height));
+    contrast_begin(&k);
+    assert(contrast_source(&k, &clock->node) == 0);
+    contrast_end(&k);
+    rediwm_buffer_set_contrast_effect(clock, rediwm_glass_serial(glass));
+    rediwm_projection_sync(k.r.projection, 1, 0, 0, 0, 0);
+    assert(covers(&k.out->pending_commit_damage, clock_box.x, clock_box.y, clock_box.width, clock_box.height));
+    contrast_begin(&k);
+    assert(contrast_source(&k, &clock->node) == rediwm_glass_serial(glass));
+    contrast_end(&k);
+
+    // Effect lifecycle: the bar's glass goes with its background. Its readers are
+    // damaged whole once (the label, outside the bar, too) and read nothing.
+    const uint64_t old = rediwm_glass_serial(glass);
+    rediwm_node_destroy(&background->node);
+    rediwm_projection_sync(k.r.projection, 1, 0, 0, 0, 0);
+    contrast_begin(&k);
+    assert(contrast_source(&k, &clock->node) == 0);
+    assert(covers(&k.changed, label_box.x, label_box.y, label_box.width, label_box.height));
+    assert(covers(&k.changed, clock_box.x, clock_box.y, clock_box.width, clock_box.height));
+    contrast_end(&k);
+    // A recreated glass has a new serial: the old name matches nothing until
+    // the clock is renamed, and then the new blur colours it.
+    background = painted(bar, 0, 0, 640, 80);
+    rediwm_node_place_below(&background->node, &chip->node);
+    glass = rediwm_glass_attach(engine, background, &background->node, GLASS_TASKBAR);
+    assert(glass && rediwm_glass_serial(glass) != old);
+    rediwm_projection_sync(k.r.projection, 1, 0, 0, 0, 0);
+    contrast_begin(&k);
+    assert(contrast_source(&k, &clock->node) == 0);
+    contrast_end(&k);
+    rediwm_buffer_set_contrast_effect(clock, rediwm_glass_serial(glass));
+    rediwm_projection_sync(k.r.projection, 1, 0, 0, 0, 0);
+    contrast_begin(&k);
+    assert(contrast_source(&k, &clock->node) == rediwm_glass_serial(glass));
+    contrast_end(&k);
+
+    wl_array_release(&k.r.entries);
+    struct effect_cache *c, *next;
+    wl_list_for_each_safe(c, next, &k.os.caches, link) free(c);
+    pixman_region32_fini(&k.changed);
+    rediwm_projection_destroy(k.r.projection);
+    rediwm_scene_destroy(own);
+    rediwm_scene_outputs_destroy(outputs);
+    wlr_output_layout_destroy(layout);
+    wlr_output_destroy(output);
+    wlr_backend_destroy(backend);
+    wl_display_destroy(display);
+    fputs("PASS: contrast names one glass by serial; re-blur, removal and renaming damage its readers whole\n", stderr);
+}
 int main(void)
 {
 	wlr_log_init(WLR_ERROR, NULL);
@@ -255,6 +471,7 @@ int main(void)
 	assert(engine);
 	projection_checks(scene, engine);
 	reveal_checks(scene, engine);
+	contrast_checks(engine);
 	rediwm_glass_destroy(engine);
 	rediwm_scene_outputs_destroy(scene);
 	wlr_output_layout_destroy(layout);

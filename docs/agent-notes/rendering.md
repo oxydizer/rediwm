@@ -171,10 +171,15 @@ chrome, capture, or retained panel painting. General rules remain in
   mode 4): a buffer whose `contrast_effect` names a glass effect by serial
   (`Buffer.setContrastEffect(glass.Effect.serial(e))`) draws its alpha in
   black or white, as chosen from five points of that effect's blur. The effect
-  is resolved per frame from the entries below the item (`contrast_backdrop`),
-  so no other effect is ever read, and an effect above the item, on another
-  output or destroyed is not read at all. A re-blur damages the effect's whole
-  box, so the item never shows two colours. A missing or unusable blur, a
+  is resolved per frame from the entries below the item
+  (`scene_output_contrast.c`), so no other effect is ever read, and an effect
+  above the item, on another output or destroyed is not read at all. The item
+  never shows two colours: a re-blur damages every reader of that effect
+  whole, wherever it is, and so does a frame in which the effect is not drawn
+  (its cache unseen); a change of the named serial restyles the item. Only the
+  Clear Air taskbar clock names one (`taskbar/paint.zig`
+  `clockContrastEffect`, renewed every `syncMaterial`). `test-glass` covers
+  association and damage. A missing or unusable blur, a
   redirected pass or Vulkan draws the texture as it is. Every shaped mode
   test is a range: a new mode must not fall into an existing branch (mode 4
   once drew as a shadow). The gamma decode is a cubic fit, because llvmpipe

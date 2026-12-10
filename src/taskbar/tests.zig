@@ -334,3 +334,19 @@ test "battery artwork remains centered as taskbar height and item gap change" {
         }
     }
 }
+
+test "only Clear Air names the bar's glass for clock contrast" {
+    const contrast = @import("paint.zig").clockContrastEffect;
+    const serial: u64 = 42;
+    // Clear Air shown: the clock reads the bar's own glass, by its serial.
+    try std.testing.expectEqual(serial, contrast(.clear, .clear, serial));
+    // Any other material, or none shown, keeps the theme colour.
+    try std.testing.expectEqual(@as(u64, 0), contrast(.frosted, .material, serial));
+    try std.testing.expectEqual(@as(u64, 0), contrast(.smoke, .material, serial));
+    try std.testing.expectEqual(@as(u64, 0), contrast(.clear, .conventional, serial));
+    try std.testing.expectEqual(@as(u64, 0), contrast(.frosted, .conventional, serial));
+    // A bar without glass names nothing.
+    try std.testing.expectEqual(@as(u64, 0), contrast(.clear, .clear, 0));
+    // A recreated effect is named by its new serial, never the old one.
+    try std.testing.expectEqual(@as(u64, 43), contrast(.clear, .clear, 43));
+}
