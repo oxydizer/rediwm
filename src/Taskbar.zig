@@ -180,6 +180,7 @@ recording_saving: bool = false,
 
 start: start_button.State = .{},
 start_logo: ?icon_service.Entry = null,
+start_logo_custom: bool = false,
 chips: std.ArrayList(ChipState) = .empty,
 // Stable window IDs in taskbar presentation order. This is deliberately
 // independent of `world.toplevels`, which remains the focus/raise stack.
