@@ -182,6 +182,15 @@ pub fn glyphLayersWanted(bar: *Taskbar) bool {
         look != null and look.?.preset == .clear, bar.glass_effect != null, bar.server.renderer.isGles2());
 }
 
+/// Whether tray item `i` is painted as body and glyph layers now. `render`
+/// repaints an item whose paint differs from its last one, but it runs only
+/// when something else marks the bar dirty, so `tick` reconciles the split
+/// before that gate: a policy change (a reload back to Clear Air, a renderer
+/// recovering) must not wait for an unrelated repaint.
+pub fn traySplitWanted(bar: *Taskbar, i: usize, layers: bool) bool {
+    return glyph_layers.adapts(layers, trayGlyph(bar, i));
+}
+
 /// What tray item `i` shows now, as far as adaptation goes: alerts keep their
 /// danger colour, busy transfers their accent arc and dots.
 fn trayGlyph(bar: *Taskbar, i: usize) glyph_layers.Glyph {

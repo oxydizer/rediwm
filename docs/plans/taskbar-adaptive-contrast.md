@@ -356,6 +356,55 @@ Authorized after the clock's native qualification (19/19 at `7639dd8b`).
   - `tray_alert`: a muted volume keeps its danger colour, if an audio service
     exists.
 
+### D0+D1 regression investigation (2026-12-10)
+
+The D0+D1 qualification run failed 19 of 23 scenarios. All three observed
+batches (clock white over light, volume classified `none`, auto-hide
+timeouts) had one harness origin: the D1 harness change wrote
+`taskbar_items` lists that the parser fail-closes on (every non-optional
+item must be named), so the compositor rejected the whole session
+configuration and ran on defaults — materials off, auto-hide off, the
+default item set. The original clock-only harness passed 19/19 against the
+unchanged D0+D1 executable, proving the renderer and tray code had not
+regressed. The harness now writes complete lists, verifies
+`get_config_status` after every load and reload (a rejected file is a
+hard error, not silent defaults), restores its runtime wallpaper after
+each reload (a reload re-reads a file that does not name the
+non-persisted wallpaper), and starts the private PipeWire fixture from
+`hardware_keys.private_audio` for `tray_alert`, whose mute previously
+timed out against no audio service at all.
+
+Two production defects surfaced once the harness actually exercised the
+reload paths, both confirmed by instrumentation and fixed:
+
+- **A material-only reload scheduled no frame** (`config_runtime/apply.zig`
+  diffed ribbon demand but no material settings): the presentation
+  transition and the glyph-layer policy lingered until unrelated
+  activity. `applyDiff` now schedules frames when any of
+  `taskbar_material_enabled`, `popup_material_enabled`, `popup_material`,
+  `popup_material_intensity` or `popup_material_animated` changes.
+- **The glyph-layer split never reconciled back to Clear Air**
+  (`taskbar/tick.zig`): under another presentation a render flattens
+  every tray item to one raster (`tray_split` false); returning to Clear
+  Air marked nothing dirty, so `render` never ran again, `syncMaterial`
+  named no glyph, and the tray stayed theme-coloured (the clock, named
+  unconditionally, adapted) until an unrelated event repainted the bar.
+  The tick now reconciles `tray_split` against the wanted policy for
+  every shown item before the raster dirty gate, so a frame after the
+  reload repaints what the policy moved — with no idle cost when nothing
+  differs.
+
+`material_switching` (its message suspected this from the start) and
+`idle_frames` are the regression scenarios for both. Qualification after
+the fixes: 23/23 scenarios, Debug and ReleaseSafe; `zig build test`,
+`test-glass` and `test-scene-pass` pass; the taskbar suites
+(`taskbar_auto_hide`, `taskbar_title_repaint`, `taskbar_peek`,
+`taskbar_perf`, `tray`) pass and show no added idle frames or paints.
+`tests/taskbar_sections.py` fails on HEAD itself (desktop-mode menu row
+click; reproduced identically in a HEAD worktree), and the Qt6 palette
+probe of `app_colors.py` fails without `qt6ct` installed — both
+pre-existing, neither related to this work.
+
 ### Next
 
 D5 measurement is due now; D2–D4 have not started.

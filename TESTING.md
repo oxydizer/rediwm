@@ -49,7 +49,12 @@ a rotated output, two outputs, material switching, no glass, and idle frames
 against an equivalent baseline. Verdicts are PASS, FAIL or SKIP, with
 screenshots and crops under `zig-out/test-artifacts/` on failure. `--list`
 shows scenarios and profiles. It runs headless: it checks behaviour only, not
-performance ([plan](docs/plans/taskbar-adaptive-contrast.md)).
+performance ([plan](docs/plans/taskbar-adaptive-contrast.md)). The `tray_alert`
+scenario starts a private PipeWire (`pipewire`, `pipewire-pulse`, `pactl`,
+`pw-metadata`) like `tests/hardware_keys.py`, and skips where those are
+absent. The harness fails hard if its private configuration is rejected
+(`get_config_status`), so an invalid setting can never masquerade as
+defaults.
 
 `python3 tests/arctic_wallpaper.py` checks Arctic Blue's taskbar logo tint,
 default wallpaper, ambient fog, the wake from a window drag, reduced motion

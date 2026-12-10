@@ -224,6 +224,17 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         !std.meta.eql(old.effects.find(old.effects.resize().preset), new.effects.find(new.effects.resize().preset)) or
         @import("../effects/laser_scene.zig").wanted(old.compositor) != @import("../effects/laser_scene.zig").wanted(new.compositor))
         @import("../effects/window_move.zig").configure(server);
+    // Surface materials are applied per frame (the bars' `syncMaterial`
+    // reconciliation), so a settings change that nothing else repaints must
+    // still get a frame, or the transition lingers until unrelated activity.
+    // This includes the taskbar's glyph-layer policy, which follows the
+    // preset and the two enable keys.
+    if (old.compositor.taskbar_material_enabled != new.compositor.taskbar_material_enabled or
+        old.compositor.popup_material_enabled != new.compositor.popup_material_enabled or
+        old.compositor.popup_material != new.compositor.popup_material or
+        old.compositor.popup_material_intensity != new.compositor.popup_material_intensity or
+        old.compositor.popup_material_animated != new.compositor.popup_material_animated)
+        server.scheduleFrames();
 
     const theme_changed = pack_changed or !themeEql(old.theme, new.theme) or old.compositor.border_radius != new.compositor.border_radius;
     const taskbar_theme_changed = !theme_mod.taskbarOverrideEql(old.taskbar_theme, new.taskbar_theme);

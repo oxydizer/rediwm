@@ -182,7 +182,12 @@ chrome, capture, or retained panel painting. General rules remain in
   (`taskbar/glyph_layers.zig`: a tray item's glyph alone, in a raster of the
   same box as its body, so the two composite to the single raster when nothing
   is named) name the bar's glass (`contrastEffect`, renewed every
-  `syncMaterial`). `test-glass` covers association and damage;
+  `syncMaterial`). The split follows the policy, not the paint: `tick`
+  reconciles `tray_split` against `glyphLayersWanted` for every shown item
+  before the raster dirty gate, and a reload that changes only material
+  settings must schedule frames itself (`config_runtime/apply.zig`) — or the
+  transition back to Clear Air lingers theme-coloured until unrelated
+  activity repaints the bar. `test-glass` covers association and damage;
   `tests/taskbar_contrast.py` the pixels. A missing or unusable blur, a
   redirected pass or Vulkan draws the texture as it is. Every shaped mode
   test is a range: a new mode must not fall into an existing branch (mode 4
