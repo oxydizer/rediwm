@@ -262,3 +262,34 @@ sweeps; reveal/auto-hide cycles.
 | Idle frame activity | `output_commits` and frame requests over a fixed idle interval; must equal A's (zero on a stationary desktop) |
 
 The results and the go/no-go for D2–D4 are recorded here.
+
+## Qualification harness
+
+`tests/taskbar_contrast.py` covers the clock's remaining qualification and is
+the base for D1–D4 and the D5 workloads:
+
+- **Controls.** `CONTROLS` lists the adaptive controls. D1–D4 append theirs,
+  and every scenario then covers them.
+- **Profiles:** scale 1, 1.5, rotated 90°, two outputs.
+- **Scenarios:**
+  - light/dark;
+  - mixed (with a partial against full redraw comparison);
+  - moving window;
+  - partial damage (partial against full);
+  - independent outputs;
+  - auto-hide/reveal transitions;
+  - material switching by reload;
+  - no-glass fallback;
+  - idle frames against the materials-off baseline (same glass and blur).
+- **Backgrounds.** They never reach the luminance extremes of black or white
+  ink. A control's colour is read from which extreme its pixels reach, and
+  it must be one of them.
+- **Full redraws.** Switching between two wallpaper files with identical
+  pixels redraws every output whole, which gives the reference for partial
+  damage.
+- **Theme colour.** A theme-colour fallback is recognised by ink that stays
+  the same over light and dark backgrounds.
+- **Workloads.** `WORKLOADS` (idle, drag across bar, light/dark swap, reveal
+  cycles) and `Session.measure` are the building blocks for the native D5
+  measurements, which are kept separate: headless numbers are behavioural
+  only.

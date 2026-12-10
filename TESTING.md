@@ -42,6 +42,15 @@ and read pixels back. The Vulkan target is available when the selected
 wlroots and development libraries support it. Run `scripts/shaders.sh check`
 after editing shader code or layouts. [Renderer qualification](docs/plans/rendering-backend.md)
 
+`python3 tests/taskbar_contrast.py` qualifies adaptive taskbar contrast
+(Clear Air): pixel checks on deterministic light, dark and mixed backgrounds,
+moving windows, partial against full redraws, auto-hide and reveal, scale 1.5,
+a rotated output, two outputs, material switching, no glass, and idle frames
+against an equivalent baseline. Verdicts are PASS, FAIL or SKIP, with
+screenshots and crops under `zig-out/test-artifacts/` on failure. `--list`
+shows scenarios and profiles. It runs headless: it checks behaviour only, not
+performance ([plan](docs/plans/taskbar-adaptive-contrast.md)).
+
 `python3 tests/arctic_wallpaper.py` checks Arctic Blue's taskbar logo tint,
 default wallpaper, ambient fog, the wake from a window drag, reduced motion
 and wallpaper overrides. Repeat with `REDIWM_TEST_RENDERER=vulkan REDIWM_TEST_SCALE=1.5`.

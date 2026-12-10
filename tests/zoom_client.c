@@ -58,6 +58,9 @@ static int perf_rect[4], perf_rect_set, perf_rect_active;
 // REDIWM_TEST_OPAQUE_REGION: an ARGB buffer whose opaque region covers it, as
 // most toolkits send.
 static int test_opaque, test_hide_cursor, test_no_child, test_opaque_region;
+// REDIWM_TEST_FILL=AARRGGBB: one solid colour, painted only on configure, so
+// the window never asks for frames on its own (idle measurements).
+static unsigned test_fill;
 static const char *app_id = "rediwm.zoom-fixture";
 static const char *title = "Zoom fixture";
 static int late_app_id = 0;
@@ -251,7 +254,7 @@ static void configured(void *data, struct xdg_surface *xs, uint32_t serial) {
   if (edge_mode && width > 2 * edge_geom_inset && height > 2 * edge_geom_inset)
     xdg_surface_set_window_geometry(xdg, edge_geom_inset, edge_geom_inset,
                                     width - 2 * edge_geom_inset, height - 2 * edge_geom_inset);
-  paint(surface, width, height, 0);
+  paint(surface, width, height, test_fill);
   if (!child && !test_no_child) {
     child = wl_compositor_create_surface(compositor);
     struct wl_subsurface *sub =
@@ -660,6 +663,7 @@ int main(int argc, char *argv[]) {
   test_hide_cursor = getenv("REDIWM_TEST_HIDE_CURSOR") != NULL;
   test_no_child = getenv("REDIWM_TEST_NO_CHILD") != NULL;
   test_opaque_region = getenv("REDIWM_TEST_OPAQUE_REGION") != NULL;
+  if (getenv("REDIWM_TEST_FILL")) test_fill = (unsigned)strtoul(getenv("REDIWM_TEST_FILL"), NULL, 16);
   const char *rect = getenv("REDIWM_TEST_PERF_DAMAGE_RECT");
   perf_rect_set = rect && sscanf(rect, "%d,%d,%d,%d", &perf_rect[0], &perf_rect[1],
                                  &perf_rect[2], &perf_rect[3]) == 4;
