@@ -158,6 +158,9 @@ item_layout: taskbar_items.Layout = .{},
 dirty: bool = true,
 paint_causes: u8 = 0,
 background_dirty: bool = true,
+/// Retained conventional raster for allocation-free material fallback.
+background_fallback: ?*BarBuffer = null,
+material: @import("effects/material_scene.zig").Material = .{},
 start_dirty: bool = true,
 clock_dirty: bool = true,
 tray_dirty: [tray_count]bool = @splat(true),
@@ -351,6 +354,9 @@ pub fn destroy(bar: *Taskbar) void {
     }
     bar.chips.deinit(gpa);
     bar.chip_order.deinit(gpa);
+    bar.material.release();
+    if (bar.background_fallback) |buf| buf.base.drop();
+    bar.background_fallback = null;
     bar.tree.node.destroy();
     gpa.destroy(bar);
 }
