@@ -61,6 +61,7 @@ const transform_labels = [_]i18n.Message{ i18n.msg("Normal"), i18n.msg("90°"), 
 const adaptive_sync_labels = [_]i18n.Message{ i18n.msg("Off"), i18n.msg("Automatic"), i18n.msg("Always") };
 /// In `ScrollDirection` order: auto, horizontal, vertical.
 const scroll_direction_labels = [_]i18n.Message{ i18n.msg("Automatic"), i18n.msg("Horizontal"), i18n.msg("Vertical") };
+const sdr_white_ui_max: f32 = 500;
 const sdr_white_stops = [_]f32{ 80, 100, 120, 150, 203, 250, 300, 400, 500 };
 const row_height = panel.metrics.control_height;
 const nl_temp_min: f32 = 1700;
@@ -464,8 +465,8 @@ fn displaySliderRow(children: *[2]Widget, controls: *[2]Widget, readout: *[2]Wid
     }
     readout[0].width = .auto;
     readout[1].width = .auto;
-    controls[1] = .{ .kind = .container, .direction = .row, .@"align" = .center, .justify = .end, .gap = 6, .width = .{ .fixed = 94 }, .children = readout };
-    children[1].width = .{ .fixed = 317 };
+    controls[1] = .{ .kind = .container, .direction = .row, .@"align" = .center, .justify = .end, .gap = 3, .width = .{ .fixed = 82 }, .children = readout };
+    children[1].width = .{ .fixed = 305 };
     return row;
 }
 
@@ -484,11 +485,12 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
     out.hdr_row_children[1] = .{ .name = "hdr", .kind = .{ .toggle = .{ .style = .settings, .on = mode == .on, .on_change = &onHdrToggled } } };
     out.hdr_rows[0] = rowWidget(&out.hdr_row_children);
     const nits = hdr.sdrWhite(output);
-    out.initial_sdr_white = nits;
-    const brightness = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0}", .{nits}) catch "";
+    const slider_nits = @min(nits, sdr_white_ui_max);
+    out.initial_sdr_white = slider_nits;
+    const brightness = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0}", .{slider_nits}) catch "";
     out.hdr_rows[out.hdr_row_count] = displaySliderRow(&out.sdr_white_row_children, &out.sdr_white_header_children, &out.sdr_white_readout, i18n.tr("SDR brightness"), .{
         .name = "sdr_white",
-        .kind = .{ .slider = .{ .style = .settings, .disabled = mode != .on, .value = nits, .min = output_config.sdr_white_min, .max = output_config.sdr_white_max, .step = 1, .snap_points = &sdr_white_stops, .owner = out, .on_change = &onSdrWhiteChanged } },
+        .kind = .{ .slider = .{ .style = .settings, .disabled = mode != .on, .value = slider_nits, .min = output_config.sdr_white_min, .max = sdr_white_ui_max, .step = 1, .snap_points = &sdr_white_stops, .owner = out, .on_change = &onSdrWhiteChanged } },
     }, brightness, "cd/m²");
     out.hdr_row_count += 1;
     // Report driver refusal, or explain the remaining experimental status.
@@ -522,8 +524,8 @@ pub fn pendingHdr(out: *Section) ?hdr.Mode {
 /// Nits. Commit after the drag, so rebuilding the page cannot interrupt it.
 pub fn pendingSdrWhite(out: *Section) ?f32 {
     const initial = out.initial_sdr_white orelse return null;
-    if (out.initial_hdr != .on or out.sdr_white_row_children[1].kind != .slider) return null;
-    const slider = out.sdr_white_row_children[1].kind.slider;
+    if (out.initial_hdr != .on or out.sdr_white_header_children[0].kind != .slider) return null;
+    const slider = out.sdr_white_header_children[0].kind.slider;
     if (slider.dragging or slider.value == initial) return null;
     return slider.value;
 }
