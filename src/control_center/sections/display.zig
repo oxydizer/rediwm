@@ -5,7 +5,6 @@ const std = @import("std");
 const wlr = @import("wlroots");
 
 const layout = @import("ui").layout;
-const ui_slider = @import("ui").widgets.slider;
 const theme = @import("ui").theme;
 const Widget = layout.Widget;
 const modes = @import("../../output_modes.zig");
@@ -17,7 +16,8 @@ const Output = @import("../../Output.zig");
 const vrr = @import("../../output/vrr.zig");
 const hdr = @import("../../output/hdr.zig");
 const scroll_tiling = @import("../../scroll_tiling.zig");
-const ScrollDirection = @import("config").output_config.ScrollDirection;
+const output_config = @import("config").output_config;
+const ScrollDirection = output_config.ScrollDirection;
 const display_arrangement = @import("display_arrangement.zig");
 const buildArrangement = display_arrangement.buildArrangement;
 pub const pendingArrangement = display_arrangement.pendingArrangement;
@@ -61,16 +61,6 @@ const transform_labels = [_]i18n.Message{ i18n.msg("Normal"), i18n.msg("90°"), 
 const adaptive_sync_labels = [_]i18n.Message{ i18n.msg("Off"), i18n.msg("Automatic"), i18n.msg("Always") };
 /// In `ScrollDirection` order: auto, horizontal, vertical.
 const scroll_direction_labels = [_]i18n.Message{ i18n.msg("Automatic"), i18n.msg("Horizontal"), i18n.msg("Vertical") };
-/// In `hdr.Mode` order: off, on.
-const hdr_labels = [_]i18n.Message{ i18n.msg("Off"), i18n.msg("On") };
-/// SDR white level choices in nits (cd/m²); 203 is the BT.2408 reference white.
-const sdr_white_steps = [_]f32{ 80, 100, 120, 150, 203, 250, 300, 400, 500 };
-const sdr_white_labels = blk: {
-    var labels: [sdr_white_steps.len][]const u8 = undefined;
-    for (sdr_white_steps, 0..) |nits, i| labels[i] = std.fmt.comptimePrint("{d} cd/m²", .{nits});
-    const final = labels;
-    break :blk final;
-};
 const row_height = panel.metrics.control_height;
 const nl_temp_min: f32 = 1700;
 const nl_temp_max: f32 = 10000;
@@ -118,10 +108,12 @@ pub const Section = struct {
     /// note, on displays that can take HDR.
     hdr_row_children: [2]Widget = undefined,
     sdr_white_row_children: [2]Widget = undefined,
+    sdr_white_header_children: [2]Widget = undefined,
+    sdr_white_value_buf: [32]u8 = undefined,
     hdr_rows: [3]Widget = undefined,
     hdr_row_count: usize = 0,
-    initial_hdr: ?usize = null,
-    initial_sdr_white: ?usize = null,
+    initial_hdr: ?hdr.Mode = null,
+    initial_sdr_white: ?f32 = null,
     tearing_group_children: [2]Widget = undefined,
     /// Shown only on machines with a lid switch.
     has_lid: bool = false,
@@ -466,20 +458,18 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
     // An unsupported display keeps the text row, unless HDR is on anyway.
     if (!hdr.supported(output) and !hdr.active(output)) return;
     const mode = hdr.mode(output);
-    out.initial_hdr = @intFromEnum(mode);
-    out.hdr_row_children[1] = .{ .name = "hdr", .kind = .{ .select = .{
-        .labels = panel.translatedLabels(&hdr_labels),
-        .selected = out.initial_hdr,
-    } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } };
-    if (mode == .on) {
-        out.initial_sdr_white = nearestSdrWhite(hdr.sdrWhite(output));
-        out.sdr_white_row_children = .{ labelWidget(i18n.tr("SDR brightness")), .{ .name = "sdr_white", .kind = .{ .select = .{
-            .labels = &sdr_white_labels,
-            .selected = out.initial_sdr_white,
-        } }, .width = .{ .fixed = panel.metrics.select_width }, .height = .{ .fixed = row_height } } };
-        out.hdr_rows[out.hdr_row_count] = rowWidget(&out.sdr_white_row_children);
-        out.hdr_row_count += 1;
-    }
+    out.initial_hdr = mode;
+    out.hdr_row_children[0] = panel.sectionTitle(i18n.tr("HDR"));
+    out.hdr_row_children[1] = .{ .name = "hdr", .kind = .{ .toggle = .{ .style = .settings, .on = mode == .on, .on_change = &onHdrToggled } } };
+    out.hdr_rows[0] = rowWidget(&out.hdr_row_children);
+    const nits = hdr.sdrWhite(output);
+    out.initial_sdr_white = nits;
+    const brightness = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0} cd/m²", .{nits}) catch "";
+    out.hdr_rows[out.hdr_row_count] = panel.sliderRow(&out.sdr_white_row_children, &out.sdr_white_header_children, i18n.tr("SDR brightness"), .{
+        .name = "sdr_white",
+        .kind = .{ .slider = .{ .style = .settings, .disabled = mode != .on, .value = nits, .min = output_config.sdr_white_min, .max = output_config.sdr_white_max, .step = 1, .owner = out, .on_change = &onSdrWhiteChanged } },
+    }, brightness);
+    out.hdr_row_count += 1;
     // Report driver refusal, or explain the remaining experimental status.
     out.hdr_rows[out.hdr_row_count] = .{ .kind = .{ .text = .{
         .content = if (mode == .on and hdr.refused(output))
@@ -492,27 +482,29 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
     out.hdr_row_count += 1;
 }
 
-fn nearestSdrWhite(nits: f32) usize {
-    var best: usize = 0;
-    for (sdr_white_steps, 0..) |step, i| {
-        if (@abs(step - nits) < @abs(sdr_white_steps[best] - nits)) best = i;
-    }
-    return best;
+fn onHdrToggled(_: ?*anyopaque, _: usize, _: bool) void {}
+
+fn onSdrWhiteChanged(owner: ?*anyopaque, _: usize, value: f32) void {
+    const out = section(owner);
+    out.sdr_white_header_children[1].kind.text.content = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0} cd/m²", .{value}) catch "";
+    out.sdr_white_header_children[1].markDirty();
+    out.cc.requestRepaint();
 }
 
 pub fn pendingHdr(out: *Section) ?hdr.Mode {
-    if (out.hdr_row_children[1].kind != .select) return null;
-    const selected = out.hdr_row_children[1].kind.select.selected orelse return null;
-    if (selected == out.initial_hdr or selected >= hdr_labels.len) return null;
-    return @enumFromInt(selected);
+    const initial = out.initial_hdr orelse return null;
+    if (out.hdr_row_children[1].kind != .toggle) return null;
+    const mode: hdr.Mode = if (out.hdr_row_children[1].kind.toggle.on) .on else .off;
+    return if (mode != initial) mode else null;
 }
 
-/// Nits.
+/// Nits. Commit after the drag, so rebuilding the page cannot interrupt it.
 pub fn pendingSdrWhite(out: *Section) ?f32 {
-    if (out.initial_sdr_white == null or out.sdr_white_row_children[1].kind != .select) return null;
-    const selected = out.sdr_white_row_children[1].kind.select.selected orelse return null;
-    if (selected == out.initial_sdr_white or selected >= sdr_white_steps.len) return null;
-    return sdr_white_steps[selected];
+    const initial = out.initial_sdr_white orelse return null;
+    if (out.initial_hdr != .on or out.sdr_white_row_children[1].kind != .slider) return null;
+    const slider = out.sdr_white_row_children[1].kind.slider;
+    if (slider.dragging or slider.value == initial) return null;
+    return slider.value;
 }
 
 pub const ScaleChange = union(enum) { auto, factor: f32 };
