@@ -171,7 +171,8 @@ pub const Provider = struct {
     fn named(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         const self: *Provider = @ptrCast(@alignCast(owner.?));
         const msg = result catch { conn.close(); return; };
-        if (msg.kind != .method_return or (msg.body.uint32() catch 0) != 1) {
+        var reader = msg.body;
+        if (msg.kind != .method_return or (reader.uint32() catch 0) != 1) {
             conn.close();
             return;
         }
