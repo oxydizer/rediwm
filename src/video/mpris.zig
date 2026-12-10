@@ -125,3 +125,57 @@ test "snapshot status and track identity" {
     try std.testing.expectEqual(@as(i64, 1234), micros(1234567));
     try std.testing.expectEqual(@as(i64, 0), micros(-1));
 }
+
+const introspection = "<node><interface name='org.freedesktop.DBus.Introspectable'><method name='Introspect'><arg type='s' direction='out'/></method></interface>" ++
+    "<interface name='org.freedesktop.DBus.Properties'><method name='Get'><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='v' direction='out'/></method><method name='GetAll'><arg type='s' direction='in'/><arg type='a{sv}' direction='out'/></method></interface>" ++
+    "<interface name='org.mpris.MediaPlayer2'>" ++
+    "<property name='Identity' type='s' access='read'/><property name='DesktopEntry' type='s' access='read'/><property name='CanQuit' type='b' access='read'/><property name='CanRaise' type='b' access='read'/><property name='HasTrackList' type='b' access='read'/><property name='SupportedUriSchemes' type='as' access='read'/><property name='SupportedMimeTypes' type='as' access='read'/></interface>" ++
+    "<interface name='org.mpris.MediaPlayer2.Player'>" ++
+    "<property name='PlaybackStatus' type='s' access='read'/><property name='Rate' type='d' access='read'/><property name='MinimumRate' type='d' access='read'/><property name='MaximumRate' type='d' access='read'/><property name='Metadata' type='a{sv}' access='read'/><property name='Volume' type='d' access='read'/><property name='Position' type='x' access='read'/><property name='CanGoNext' type='b' access='read'/><property name='CanGoPrevious' type='b' access='read'/><property name='CanPlay' type='b' access='read'/><property name='CanPause' type='b' access='read'/><property name='CanSeek' type='b' access='read'/><property name='CanControl' type='b' access='read'/></interface></node>";
+
+pub const Provider = struct {
+    owner: *anyopaque,
+    snapshot: *const fn (*anyopaque) Snapshot,
+
+    pub fn install(self: *Provider, conn: *dbus.Connection) !void {
+        errdefer conn.unregisterMethodsByOwner(self);
+        inline for (.{"Get", "GetAll"}) |method| {
+            try conn.register(.{ .path = path, .interface = properties, .member = method, .owner = self, .callback = property });
+        }
+        try conn.register(.{ .path = path, .interface = "org.freedesktop.DBus.Introspectable", .member = "Introspect", .owner = self, .callback = introspect });
+    }
+
+    fn introspect(_: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) !void {
+        request.body.done() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Expected no arguments");
+        var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
+        defer body.deinit();
+        try body.string(introspection);
+        try conn.reply(request, "s", &body);
+    }
+
+    fn property(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) !void {
+        const self: *Provider = @ptrCast(@alignCast(owner.?));
+        var reader = request.body;
+        const iface = reader.string() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Expected interface");
+        const single = eq(u8, request.headers.member.?, "Get");
+        const key = if (single) reader.string() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Expected property") else "";
+        reader.done() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Unexpected arguments");
+        var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
+        defer body.deinit();
+        const s = self.snapshot(self.owner);
+        (if (single) value(&body, s, iface, key) else all(&body, s, iface)) catch |err| switch (err) {
+            error.UnknownInterface => return conn.replyError(request, "org.freedesktop.DBus.Error.UnknownInterface", "Unknown interface"),
+            error.UnknownProperty => return conn.replyError(request, "org.freedesktop.DBus.Error.UnknownProperty", "Unknown property"),
+            else => return err,
+        };
+        try conn.reply(request, if (single) "v" else "a{sv}", &body);
+    }
+};
+
+test "property encoding rejects unknown properties and interfaces" {
+    var body: wire.Writer = .{ .allocator = std.testing.allocator };
+    defer body.deinit();
+    try std.testing.expectError(error.UnknownProperty, value(&body, .{}, player, "Unknown"));
+    try std.testing.expectError(error.UnknownInterface, all(&body, .{}, "Unknown"));
+    try all(&body, .{}, player);
+}
