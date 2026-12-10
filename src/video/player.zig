@@ -426,6 +426,31 @@ const Player = struct {
         return std.math.lossyCast(i64, @as(f64, @floatFromInt(self.pipe.?.media.duration)) * value);
     }
 
+    fn mprisCommand(owner: *anyopaque, cmd: @import("mpris.zig").Command) void {
+        const self: *Player = @ptrCast(@alignCast(owner));
+        const pipe = self.pipe orelse return;
+        if (self.scrub_playing != null or self.window.osd.dragSeek()) return;
+        switch (cmd) {
+            .play => self.setPlaying(true),
+            .pause => self.setPlaying(false),
+            .toggle => self.setPlaying(self.ended or self.paused),
+            .stop => {
+                self.setPlaying(false);
+                self.paused = true;
+                self.seek(0, false);
+                self.ended = true;
+            },
+            .seek => |offset| {
+                if (pipe.media.duration <= 0) return;
+                self.seek(self.position(clocks.now()) +| offset, false);
+            },
+            .position => |pos| {
+                if (pipe.media.duration <= 0) return;
+                self.seek(pos, false);
+            },
+        }
+    }
+
     fn mprisSnapshot(owner: *anyopaque) @import("mpris.zig").Snapshot {
         const self: *Player = @ptrCast(@alignCast(owner));
         const pipe = self.pipe orelse return .{};
@@ -443,7 +468,7 @@ const Player = struct {
     }
 
     fn loop(self: *Player, bus: *@import("bus.zig").Transport) !void {
-        var provider: @import("mpris.zig").Provider = .{ .owner = self, .snapshot = mprisSnapshot };
+        var provider: @import("mpris.zig").Provider = .{ .owner = self, .snapshot = mprisSnapshot, .command = mprisCommand };
         var installed = false;
         defer if (installed) {
             if (bus.connection) |conn| conn.unregisterMethodsByOwner(&provider);
