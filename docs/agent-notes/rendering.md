@@ -168,12 +168,17 @@ chrome, capture, or retained panel painting. General rules remain in
   released. Per output, so mixed scales stay idle (`glass_hold.py`); attribution
   is checked by `glass_reblur.py`.
 * **Adaptive contrast** (`rediwm_scene_pass_add_texture_contrast`, shaped
-  mode 4): a buffer with `adaptive_contrast` draws its alpha in black or white,
-  as chosen from five points of the blur of the nearest glass effect below it
-  in its own tree. That effect is resolved per frame from the entries
-  (`contrast_backdrop`), and a re-blur damages the effect's whole box, so the
-  item never shows two colours. A missing or unusable blur, a redirected pass
-  or Vulkan draws the texture as it is.
+  mode 4): a buffer whose `contrast_effect` names a glass effect by serial
+  (`Buffer.setContrastEffect(glass.Effect.serial(e))`) draws its alpha in
+  black or white, as chosen from five points of that effect's blur. The effect
+  is resolved per frame from the entries below the item (`contrast_backdrop`),
+  so no other effect is ever read, and an effect above the item, on another
+  output or destroyed is not read at all. A re-blur damages the effect's whole
+  box, so the item never shows two colours. A missing or unusable blur, a
+  redirected pass or Vulkan draws the texture as it is. Every shaped mode
+  test is a range: a new mode must not fall into an existing branch (mode 4
+  once drew as a shadow). The gamma decode is a cubic fit, because llvmpipe
+  crashes on `pow()` of the samples.
 * **Owned GL beside wlroots:** wlroots draws with client-side vertex arrays, so
   any GL work of ours must put `GL_ARRAY_BUFFER` (and the rest of the state it
   touched) back before a wlroots pass runs, as `scene_pass_leave()` does; a quad

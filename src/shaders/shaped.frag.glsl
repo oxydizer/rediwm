@@ -106,10 +106,14 @@ vec3 grade(vec3 c) {
 // size, bmap.zw: one over the blur's extent) give one relative luminance, the
 // same in every fragment of the draw, so the whole control turns black or
 // white together. 0.179 is where black and white text have equal contrast.
+// Outside linear passes the sample is decoded from gamma 2.2 by a cubic fit
+// (within 0.01 of x^2.2 on 0..1 and 0.002 near the threshold, so the choice
+// moves by at most one 8-bit gray), not by pow(): llvmpipe's JIT crashes on
+// pow() of these samples, and the fit is cheaper.
 #ifdef LINEAR
 #define RELATIVE_Y(c) dot(c, LUMA)
 #else
-#define RELATIVE_Y(c) dot(pow(max(c, 0.), vec3(2.2)), LUMA)
+#define RELATIVE_Y(c) dot(clamp(c, 0., 1.) * (clamp(c, 0., 1.) * (clamp(c, 0., 1.) * .305306011 + .682171111) + .012522878), LUMA)
 #endif
 float contrast_level() {
     float y = 0.;
@@ -135,7 +139,8 @@ void main() {
         pass_color = vec4(rgb * a, a);
         return;
     }
-    if (mode > 1.5) {
+    // 2: a shadow. Mode 4 is a texture draw and must not reach this branch.
+    if (mode > 1.5 && mode < 2.5) {
         float s = clamp(1. - sdf(local - offset, radii) / softness, 0., 1.);
         s = s * s * (3. - 2. * s);
         if (hide > .5)

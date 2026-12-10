@@ -15,6 +15,10 @@ pub const Effect = opaque {
     extern fn rediwm_glass_set_sigma(effect: ?*Effect, sigma: f32) void;
     /// Blur radius in logical px for this effect alone; 0 restores the kind's.
     pub const setSigma = rediwm_glass_set_sigma;
+    extern fn rediwm_glass_serial(effect: ?*const Effect) u64;
+    /// Unique for the effect's life and never reused; 0 for null. Names the
+    /// effect to `sn.Buffer.setContrastEffect`.
+    pub const serial = rediwm_glass_serial;
 };
 pub const Engine = opaque {
     extern fn rediwm_glass_create() ?*Engine;

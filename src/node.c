@@ -386,9 +386,9 @@ void rediwm_buffer_set_filter_mode(struct rediwm_buffer *b, enum wlr_scale_filte
   changed(&b->node);
 }
 
-void rediwm_buffer_set_adaptive_contrast(struct rediwm_buffer *b, bool adaptive) {
-  if (b->adaptive_contrast == adaptive) return;
-  b->adaptive_contrast = adaptive;
+void rediwm_buffer_set_contrast_effect(struct rediwm_buffer *b, uint64_t serial) {
+  if (b->contrast_effect == serial) return;
+  b->contrast_effect = serial;
   changed(&b->node);
 }
 
