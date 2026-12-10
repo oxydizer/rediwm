@@ -131,6 +131,9 @@ tree: *sn.Tree,
 // only their own bounds.
 buffer_node: *sn.Buffer,
 start_node: *sn.Buffer,
+start_glyph_node: *sn.Buffer,
+start_split: bool = false,
+start_glyph_key: u64 = 0,
 clock_node: *sn.Buffer,
 tray_nodes: [tray_count]*sn.Buffer,
 /// Each directly above its tray node: the glyph alone while the item is
@@ -294,6 +297,8 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
     errdefer tree.node.destroy();
     const buffer_node = try tree.createSceneBuffer(null);
     const start_node = try tree.createSceneBuffer(null);
+    const start_glyph_node = try tree.createSceneBuffer(null);
+    start_glyph_node.node.setEnabled(false);
     const clock_node = try tree.createSceneBuffer(null);
     var tray_nodes: [tray_count]*sn.Buffer = undefined;
     var tray_glyph_nodes: [tray_count]*sn.Buffer = undefined;
@@ -315,6 +320,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
         .tree = tree,
         .buffer_node = buffer_node,
         .start_node = start_node,
+        .start_glyph_node = start_glyph_node,
         .clock_node = clock_node,
         .tray_nodes = tray_nodes,
         .tray_glyph_nodes = tray_glyph_nodes,
@@ -336,6 +342,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
     bar.node_data = .{ .role = .{ .taskbar = bar } };
     scene_data.SceneData.attach(&bar.node_data, &buffer_node.node);
     scene_data.SceneData.attach(&bar.node_data, &start_node.node);
+    scene_data.SceneData.attach(&bar.node_data, &start_glyph_node.node);
     scene_data.SceneData.attach(&bar.node_data, &clock_node.node);
     for (tray_nodes) |node| scene_data.SceneData.attach(&bar.node_data, &node.node);
     for (tray_glyph_nodes) |node| scene_data.SceneData.attach(&bar.node_data, &node.node);
