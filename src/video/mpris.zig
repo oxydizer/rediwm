@@ -17,6 +17,7 @@ pub const Snapshot = struct {
     duration_ns: i64 = 0,
     position_ns: i64 = 0,
     volume: f64 = 1,
+    seek_serial: u64 = 0,
 
     pub fn status(self: Snapshot) []const u8 {
         return if (!self.loaded or self.ended) "Stopped" else if (self.paused) "Paused" else "Playing";
@@ -127,11 +128,11 @@ test "snapshot status and track identity" {
 }
 
 const introspection = "<node><interface name='org.freedesktop.DBus.Introspectable'><method name='Introspect'><arg type='s' direction='out'/></method></interface>" ++
-    "<interface name='org.freedesktop.DBus.Properties'><method name='Get'><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='v' direction='out'/></method><method name='GetAll'><arg type='s' direction='in'/><arg type='a{sv}' direction='out'/></method></interface>" ++
+    "<interface name='org.freedesktop.DBus.Properties'><method name='Get'><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='v' direction='out'/></method><method name='GetAll'><arg type='s' direction='in'/><arg type='a{sv}' direction='out'/></method><method name='Set'><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='v' direction='in'/></method><signal name='PropertiesChanged'><arg type='s'/><arg type='a{sv}'/><arg type='as'/></signal></interface>" ++
     "<interface name='org.mpris.MediaPlayer2'>" ++
     "<property name='Identity' type='s' access='read'/><property name='DesktopEntry' type='s' access='read'/><property name='CanQuit' type='b' access='read'/><property name='CanRaise' type='b' access='read'/><property name='HasTrackList' type='b' access='read'/><property name='SupportedUriSchemes' type='as' access='read'/><property name='SupportedMimeTypes' type='as' access='read'/></interface>" ++
-    "<interface name='org.mpris.MediaPlayer2.Player'>" ++
-    "<property name='PlaybackStatus' type='s' access='read'/><property name='Rate' type='d' access='read'/><property name='MinimumRate' type='d' access='read'/><property name='MaximumRate' type='d' access='read'/><property name='Metadata' type='a{sv}' access='read'/><property name='Volume' type='d' access='read'/><property name='Position' type='x' access='read'/><property name='CanGoNext' type='b' access='read'/><property name='CanGoPrevious' type='b' access='read'/><property name='CanPlay' type='b' access='read'/><property name='CanPause' type='b' access='read'/><property name='CanSeek' type='b' access='read'/><property name='CanControl' type='b' access='read'/></interface></node>";
+    "<interface name='org.mpris.MediaPlayer2.Player'><method name='Play'/><method name='Pause'/><method name='PlayPause'/><method name='Stop'/><method name='Seek'><arg type='x' direction='in'/></method><method name='SetPosition'><arg type='o' direction='in'/><arg type='x' direction='in'/></method><signal name='Seeked'><arg type='x'/></signal>" ++
+    "<property name='PlaybackStatus' type='s' access='read'/><property name='Rate' type='d' access='read'/><property name='MinimumRate' type='d' access='read'/><property name='MaximumRate' type='d' access='read'/><property name='Metadata' type='a{sv}' access='read'/><property name='Volume' type='d' access='readwrite'/><property name='Position' type='x' access='read'/><property name='CanGoNext' type='b' access='read'/><property name='CanGoPrevious' type='b' access='read'/><property name='CanPlay' type='b' access='read'/><property name='CanPause' type='b' access='read'/><property name='CanSeek' type='b' access='read'/><property name='CanControl' type='b' access='read'/></interface></node>";
 
 pub const Command = union(enum) {
     play,
@@ -140,22 +141,71 @@ pub const Command = union(enum) {
     stop,
     seek: i64,
     position: i64,
+    volume: i32,
 };
 
 pub const Provider = struct {
     owner: *anyopaque,
     snapshot: *const fn (*anyopaque) Snapshot,
     command: *const fn (*anyopaque, Command) void,
+    published: bool = false,
+    previous: ?State = null,
+
+    const State = struct { loaded: bool, paused: bool, ended: bool, generation: u64, volume: f64, seek_serial: u64 };
 
     pub fn install(self: *Provider, conn: *dbus.Connection) !void {
         errdefer conn.unregisterMethodsByOwner(self);
-        inline for (.{"Get", "GetAll"}) |method| {
+        inline for (.{"Get", "GetAll", "Set"}) |method| {
             try conn.register(.{ .path = path, .interface = properties, .member = method, .owner = self, .callback = property });
         }
         inline for (.{"Play", "Pause", "PlayPause", "Stop", "Seek", "SetPosition"}) |method| {
             try conn.register(.{ .path = path, .interface = player, .member = method, .owner = self, .callback = playback });
         }
         try conn.register(.{ .path = path, .interface = "org.freedesktop.DBus.Introspectable", .member = "Introspect", .owner = self, .callback = introspect });
+    }
+
+    pub fn publish(self: *Provider, conn: *dbus.Connection, name: []const u8) !void {
+        _ = try conn.requestName(name, 4, self, named);
+    }
+
+    fn named(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+        const self: *Provider = @ptrCast(@alignCast(owner.?));
+        const msg = result catch { conn.close(); return; };
+        if (msg.kind != .method_return or (msg.body.uint32() catch 0) != 1) {
+            conn.close();
+            return;
+        }
+        self.published = true;
+    }
+
+    pub fn notify(self: *Provider, conn: *dbus.Connection) !void {
+        if (!self.published) return;
+        const s = self.snapshot(self.owner);
+        const current: State = .{ .loaded = s.loaded, .paused = s.paused, .ended = s.ended, .generation = s.generation, .volume = s.volume, .seek_serial = s.seek_serial };
+        const old = self.previous orelse { self.previous = current; return; };
+        const track_changed = old.loaded != current.loaded or old.generation != current.generation;
+        const status_changed = old.paused != current.paused or old.ended != current.ended or track_changed;
+        if (track_changed or status_changed or old.volume != current.volume) {
+            var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
+            defer body.deinit();
+            try body.string(player);
+            const array = try body.beginArray(8);
+            for ([_][]const u8{"PlaybackStatus", "Metadata", "Volume", "CanPlay", "CanPause", "CanSeek"}) |key| {
+                try entry(&body, key);
+                try value(&body, s, player, key);
+            }
+            try body.endArray(array);
+            const invalidated = try body.beginArray(4);
+            try body.endArray(invalidated);
+            try conn.signal(path, properties, "PropertiesChanged", "sa{sv}as", &body);
+        }
+        if (!track_changed and s.loaded and old.seek_serial != current.seek_serial) {
+            var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
+            defer body.deinit();
+            try body.int(i64, micros(s.position_ns));
+            try conn.signal(path, player, "Seeked", "x", &body);
+        }
+        self.previous = current;
     }
 
     fn playback(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) !void {
@@ -192,6 +242,19 @@ pub const Provider = struct {
         const self: *Provider = @ptrCast(@alignCast(owner.?));
         var reader = request.body;
         const iface = reader.string() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Expected interface");
+        if (eq(u8, request.headers.member.?, "Set")) {
+            const key = reader.string() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Expected property");
+            if (!eq(u8, iface, player) or !eq(u8, key, "Volume")) return conn.replyError(request, "org.freedesktop.DBus.Error.PropertyReadOnly", "Property is not writable");
+            const sig = reader.variant() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Expected variant");
+            if (!eq(u8, sig, "d")) return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Expected double");
+            const vol = reader.double() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Expected volume");
+            reader.done() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Unexpected arguments");
+            if (!std.math.isFinite(vol)) return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Nonfinite volume");
+            self.command(self.owner, .{ .volume = @intFromFloat(@round(std.math.clamp(vol, 0, 1.5) * 100)) });
+            var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
+            defer body.deinit();
+            return conn.reply(request, "", &body);
+        }
         const single = eq(u8, request.headers.member.?, "Get");
         const key = if (single) reader.string() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Expected property") else "";
         reader.done() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Unexpected arguments");
