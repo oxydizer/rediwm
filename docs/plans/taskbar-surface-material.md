@@ -224,3 +224,7 @@ Authorized after A1+A2 passed native qualification at `aa887f46`.
   - `glass_test.c` `contrast_checks` (`zig build test-glass`, no GPU) runs projection, collect and `decide_effects` on a headless output. It covers association by serial with another glass stacked between, restacking above the reader, partial damage below the bar damaging the clock whole, a reader outside the glass box, an unrelated blur not damaging readers, effect destruction and recreation with renaming, and material switching damage. Mutation checked: dropping either damage union fails it.
   - `taskbar/tests.zig` covers the material policy.
 - Native qualification pending: the visual matrix (white/black/mixed windows under the clock, a moving window, auto-hide, reveal, fractional scale, rotation, multiple outputs, Frosted/Smoke/disabled, stationary idle).
+
+### Next: remaining foreground controls
+
+Clock qualified natively (GLES2, nested): white over the dark RediWM wallpaper, black over the light Arctic Mountains wallpaper, other controls unchanged. Remaining clock qualification is listed above. The plan for tray icons, start logo, chip titles and other monochrome indicators is in [taskbar-adaptive-contrast.md](taskbar-adaptive-contrast.md), awaiting owner review.
