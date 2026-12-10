@@ -43,38 +43,77 @@ pub fn reloadCursorTheme(input: *Input) void {
     _ = applyCursorThemeImpl(input, cfg.cursor_theme, cfg.hyprcursor_theme, cfg.cursor_size, true, false);
 }
 
-/// `picker` refuses a Hyprcursor id that does not load and leaves the previous
-/// theme in place. A reload keeps that id and draws the Xcursor companion.
+/// `picker` refuses a replacement that does not fully prepare: a failed
+/// Hyprcursor or Xcursor load leaves the running managers, the remembered
+/// theme names, the cursor size, the displayed cursor, the animation and
+/// Xwayland exactly as they were. A reload keeps the requested Hyprcursor
+/// id, drops a native theme that will not load and draws the companion.
 pub fn applyCursorThemeImpl(input: *Input, theme: []const u8, hypr_id: []const u8, size: u32, force: bool, picker: bool) bool {
     const same_xcursor = size == input.cursor_theme_size and std.mem.eql(u8, theme, cursorThemeName(input));
     const same_hypr = std.mem.eql(u8, hypr_id, hypr_cursor.requested(input));
     if (!force and same_xcursor and same_hypr and !input.hypr.failed) return true;
     if (!(force or !same_xcursor)) {
+        // The companion keeps drawing; only the Hyprcursor id moves.
         const installed = hypr_cursor.installId(input, if (input.server.greeter_mode) "" else hypr_id, picker, force);
         if (installed and input.hypr.theme == null) redisplayXcursor(input);
         return installed;
     }
+    return replaceCursorTheme(input, theme, hypr_id, size, picker);
+}
+
+/// Replace the companion, and the Hyprcursor theme with it, as one step:
+/// every replacement component is prepared before either side is published,
+/// so a refusal retires only prepared-but-unused resources.
+fn replaceCursorTheme(input: *Input, theme: []const u8, hypr_id: []const u8, size: u32, picker: bool) bool {
+    // Preparation: the replacement companion at every output scale.
     const mgr = createCursorManager(theme, size) orelse {
         log.warn("cursor theme '{s}' at size {d}: could not create manager", .{ theme, size });
         return false;
     };
-    // wlr_cursor keeps the manager of its current xcursor image; drop that
-    // image before destroying the old manager. Client surface cursors hold
-    // no manager and stay.
+    mgr.load(1) catch {};
+    var iterator = input.server.outputs.iterator(.forward);
+    while (iterator.next()) |out| mgr.load(out.wlr_output.scale) catch {};
+
+    // Preparation: the replacement Hyprcursor theme and its initial raster.
+    // A companion change moves the cursor size or name, so an unchanged id
+    // is re-rendered too; only a refusal below keeps the running theme.
+    const id = if (input.server.greeter_mode) "" else hypr_id;
+    var staged: ?hypr_cursor.Staged = null;
+    if (id.len != 0) {
+        staged = hypr_cursor.prepareId(input, id, size) catch |err| blk: {
+            hypr_cursor.refuseId(input, id, picker, err);
+            if (picker) {
+                // Nothing was published: abandon the prepared manager and
+                // keep the running theme, displayed cursor and Xwayland
+                // untouched.
+                mgr.destroy();
+                return false;
+            }
+            // Reload: the id stays requested and the companion draws below.
+            break :blk null;
+        };
+    }
+
+    // Commit: publish the replacement companion. wlr_cursor keeps the
+    // manager of its current xcursor image; drop that image before
+    // destroying the old manager. Client surface cursors hold no manager
+    // and stay.
     if (input.cursor_source == .default or input.cursor_source == .theme) input.cursor.unsetImage();
     input.cursor_mgr.destroy();
     input.cursor_mgr = mgr;
     input.rememberCursorTheme(theme, size);
-    mgr.load(1) catch {};
-    var iterator = input.server.outputs.iterator(.forward);
-    while (iterator.next()) |out| mgr.load(out.wlr_output.scale) catch {};
     if (input.server.xwayland) |xwayland| xwayland.applyCursor();
-    const installed = hypr_cursor.installId(input, if (input.server.greeter_mode) "" else hypr_id, picker, true);
-    // installId redraws when a Hyprcursor theme is now active. An empty id,
-    // a reload fallback, or a picker miss still needs the companion image,
-    // because the previous xcursor was unset above.
-    if (!installed or input.hypr.theme == null) redisplayXcursor(input);
-    return installed;
+
+    // Commit: publish the Hyprcursor side. commitId redisplay()s when a
+    // native theme is active; an empty id clears it, and a refused reload
+    // cleared it during preparation. Both of those draw the new companion.
+    if (staged) |prepared| {
+        hypr_cursor.commitId(input, prepared, id);
+    } else if (id.len == 0) {
+        hypr_cursor.clear(input);
+    }
+    if (input.hypr.theme == null) redisplayXcursor(input);
+    return true;
 }
 
 fn redisplayXcursor(input: *Input) void {

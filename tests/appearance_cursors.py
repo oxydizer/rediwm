@@ -9,7 +9,7 @@ import tomllib
 import zipfile
 
 from desktop_zoom import wait_for
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
 from ui_driver import UIDriver
 
 # 2×2 red/transparent PNG. The theme only has to load; pixels are checked in unit tests.
@@ -125,6 +125,82 @@ def run():
                          "missing hyprcursor theme was not reported")
                 assert saved("hyprcursor_theme") == "missing-hypr"
                 assert ipc.get_input_state()["cursor_name"] == "default"
+
+                # The picker contract behind the UI: a switch that does not
+                # fully prepare is refused with the running companion, the
+                # requested Hyprcursor id, the cursor size and the displayed
+                # cursor left exactly as they were.
+                def input_state():
+                    return ipc.get_input_state()
+
+                def log_count(needle):
+                    return (tmp / "compositor.log").read_text().count(needle)
+
+                reloads = log_count("Loaded Hyprcursor theme 'zebra-hypr'")
+                refused_before = log_count("Hyprcursor theme 'missing-hypr' did not load")
+                try:
+                    ipc.action("set_cursor_theme", {"xcursor": "aardvark", "hyprcursor": "missing-hypr", "picker": True})
+                    raise AssertionError("a switch with a broken Hyprcursor id was applied")
+                except IPCError:
+                    pass
+                state = input_state()
+                assert state["cursor_theme"] == "default", state
+                assert state["hyprcursor_theme"] == "missing-hypr", state
+                assert state["cursor_size"] == 32, state
+                assert state["cursor_source"] == "default" and state["cursor_name"] == "default", state
+                assert log_count("Hyprcursor theme 'missing-hypr' did not load") == refused_before + 1
+
+                # An unbuildable companion — the name cannot fit a manager — is
+                # refused the same way, without clearing the active native
+                # theme.
+                try:
+                    ipc.action("set_cursor_theme", {"xcursor": "z" * 130, "picker": True})
+                    raise AssertionError("a switch with an unbuildable companion was applied")
+                except IPCError:
+                    pass
+                state = input_state()
+                assert state["cursor_theme"] == "default" and state["hyprcursor_theme"] == "missing-hypr", state
+
+                # The abandoned preparations left nothing behind: the same
+                # switch succeeds once its Hyprcursor id loads.
+                ipc.action("set_cursor_theme", {"xcursor": "aardvark", "hyprcursor": "zebra-hypr", "picker": True})
+                state = input_state()
+                assert state["cursor_theme"] == "aardvark", state
+                assert state["hyprcursor_theme"] == "zebra-hypr", state
+                assert not state["hyprcursor_failed"], state
+                assert log_count("Loaded Hyprcursor theme 'zebra-hypr'") == reloads + 1
+
+                # A new cursor size re-prepares both sides in one step.
+                ipc.action("set_cursor_theme", {"xcursor": "aardvark", "hyprcursor": "zebra-hypr", "size": 48, "picker": True})
+                state = input_state()
+                assert state["cursor_theme"] == "aardvark" and state["cursor_size"] == 48, state
+                assert log_count("Loaded Hyprcursor theme 'zebra-hypr'") == reloads + 2
+
+                # An unchanged selection is a fast path: nothing reloads.
+                ipc.action("set_cursor_theme", {"xcursor": "aardvark", "hyprcursor": "zebra-hypr", "size": 48})
+                assert log_count("Loaded Hyprcursor theme 'zebra-hypr'") == reloads + 2
+                state = input_state()
+                assert state["cursor_size"] == 48 and not state["hyprcursor_failed"], state
+
+                # A forced reload reinstalls even an unchanged selection.
+                ipc.action("set_cursor_theme", {"xcursor": "aardvark", "hyprcursor": "zebra-hypr", "size": 48, "force": True})
+                assert log_count("Loaded Hyprcursor theme 'zebra-hypr'") == reloads + 3
+
+                # Reload semantics keep an invalid requested id and draw the
+                # companion instead of refusing.
+                ipc.action("set_cursor_theme", {"xcursor": "default", "hyprcursor": "zulu-broken", "picker": False})
+                state = input_state()
+                assert state["cursor_theme"] == "default", state
+                assert state["hyprcursor_theme"] == "zulu-broken", state
+                assert state["hyprcursor_failed"], state
+                assert state["cursor_source"] == "default" and state["cursor_name"] == "default", state
+
+                # And a later valid pick recovers from that failed id.
+                ipc.action("set_cursor_theme", {"xcursor": "aardvark", "hyprcursor": "zebra-hypr", "size": 32, "picker": True})
+                state = input_state()
+                assert state["cursor_theme"] == "aardvark" and state["hyprcursor_theme"] == "zebra-hypr", state
+                assert not state["hyprcursor_failed"], state
+                assert state["cursor_source"] == "default" and state["cursor_name"] == "default", state
             stop_process(proc)
             assert proc.returncode == 0, (tmp / "compositor.log").read_text()
         finally:

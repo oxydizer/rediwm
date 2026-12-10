@@ -104,28 +104,54 @@ pub fn installId(input: *Input, id: []const u8, picker: bool, force: bool) bool 
     const same = std.mem.eql(u8, id, requested(input));
     if (!force and same and !input.hypr.failed and input.hypr.theme != null) return true;
 
-    const path = cursor_theme.hyprcursorPath(gpa, input.server.io, id) catch |err| return fail(input, id, picker, err);
-    const root = path orelse return fail(input, id, picker, error.NotFound);
-    defer gpa.free(root);
-    const loaded = gpa.create(theme_mod.Theme) catch |err| return fail(input, id, picker, err);
-    loaded.* = theme_mod.load(gpa, input.server.io, root) catch |err| {
-        gpa.destroy(loaded);
+    const staged = prepareId(input, id, input.server.config.input.cursor_size) catch |err|
         return fail(input, id, picker, err);
-    };
+    commitId(input, staged, id);
+    return true;
+}
 
+/// A prepared Hyprcursor replacement: the loaded theme and the initial raster
+/// at the requested cursor size, owned until `commitId` publishes it. Nothing
+/// in `input` changes while it is held; a failed preparation frees itself.
+pub const Staged = struct {
+    theme: *theme_mod.Theme,
+    shape: u32,
+    frames: []raster.Frame,
+    scale: f32,
+    logical: u32,
+};
+
+/// Load a Hyprcursor id and raster its first frame without touching the
+/// running theme, so a caller can refuse the switch after any failure.
+pub fn prepareId(input: *Input, id: []const u8, logical: u32) !Staged {
+    if (id.len >= max_id) return error.NameTooLong;
+    const path = try cursor_theme.hyprcursorPath(gpa, input.server.io, id);
+    const root = path orelse return error.NotFound;
+    defer gpa.free(root);
+    const loaded = try gpa.create(theme_mod.Theme);
+    errdefer gpa.destroy(loaded);
+    loaded.* = try theme_mod.load(gpa, input.server.io, root);
+    errdefer loaded.deinit();
     const scale = outputScale(input);
-    const prepared = prepareTheme(loaded, input.server.config.input.cursor_size, scale) catch |err| {
-        loaded.deinit();
-        gpa.destroy(loaded);
-        return fail(input, id, picker, err);
+    const prepared = try prepareTheme(loaded, logical, scale);
+    return .{
+        .theme = loaded,
+        .shape = prepared.shape,
+        .frames = prepared.frames,
+        .scale = scale,
+        .logical = logical,
     };
-    swapTheme(input, loaded, id, scale);
-    cacheFrames(input, prepared.shape, prepared.frames, scale) catch |err| {
+}
+
+/// Publish a prepared replacement: swap the theme, cache the initial raster
+/// and redisplay. Takes ownership of `staged`.
+pub fn commitId(input: *Input, staged: Staged, id: []const u8) void {
+    swapTheme(input, staged.theme, id, staged.scale);
+    cacheFrames(input, staged.shape, staged.frames, staged.scale, staged.logical) catch |err| {
         log.warn("hyprcursor initial frame: {}", .{err});
     };
     log.info("Loaded Hyprcursor theme '{s}'", .{id});
     redisplay(input);
-    return true;
 }
 
 pub fn clear(input: *Input) void {
@@ -227,10 +253,13 @@ fn swapTheme(input: *Input, loaded: *theme_mod.Theme, id: []const u8, scale: f32
     @memcpy(input.hypr.requested[0..id.len], id);
 }
 
-fn fail(input: *Input, id: []const u8, picker: bool, err: anyerror) bool {
+/// A refused id: a reload drops the native theme, keeps the requested id and
+/// draws the companion; a picker only reports, leaving the running theme,
+/// the requested id and the animation state untouched.
+pub fn refuseId(input: *Input, id: []const u8, picker: bool, err: anyerror) void {
     if (picker) {
         log.warn("Hyprcursor theme '{s}' did not load ({s})", .{ id, @errorName(err) });
-        return false;
+        return;
     }
     log.warn("Hyprcursor theme '{s}' did not load ({s}); using the Xcursor companion", .{ id, @errorName(err) });
     clear(input);
@@ -239,7 +268,12 @@ fn fail(input: *Input, id: []const u8, picker: bool, err: anyerror) bool {
         @memcpy(input.hypr.requested[0..id.len], id);
     }
     input.hypr.failed = true;
-    if (!picker) redisplay(input);
+}
+
+fn fail(input: *Input, id: []const u8, picker: bool, err: anyerror) bool {
+    refuseId(input, id, picker, err);
+    if (picker) return false;
+    redisplay(input);
     return true;
 }
 
@@ -287,7 +321,7 @@ fn onIdle(input: *Input) void {
         }
         return;
     };
-    cacheFrames(input, pending.shape, frames, pending.scale) catch |err| {
+    cacheFrames(input, pending.shape, frames, pending.scale, input.server.config.input.cursor_size) catch |err| {
         log.warn("hyprcursor shape cache: {}", .{err});
         return;
     };
@@ -305,13 +339,13 @@ fn stillCurrent(input: *const Input, pending: Pending) bool {
     return std.mem.eql(u8, shown, pending.name[0..pending.name_len]);
 }
 
-fn cacheFrames(input: *Input, shape: u32, frames: []raster.Frame, scale: f32) !void {
+fn cacheFrames(input: *Input, shape: u32, frames: []raster.Frame, scale: f32, logical: u32) !void {
     defer gpa.free(frames);
     var next: usize = 0;
     errdefer for (frames[next..]) |frame| frame.deinit(gpa);
     const loaded = input.hypr.theme orelse return error.NoTheme;
     if (shape >= loaded.shapes.len or frames.len == 0) return error.BadImage;
-    const request = raster.pixelSide(input.server.config.input.cursor_size, scale, loaded.shapes[shape].nominal_size);
+    const request = raster.pixelSide(logical, scale, loaded.shapes[shape].nominal_size);
     const cached = try gpa.alloc(CachedFrame, frames.len);
     errdefer gpa.free(cached);
     var filled: usize = 0;

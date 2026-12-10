@@ -810,6 +810,14 @@ pub const specs = [_]CommandSpec{
     .{ .id = .set_accent_color, .kind = .action, .description = "Apply accent color live and optionally save it", .params_schema = "{\"color\": \"#RRGGBB\" | \"#RRGGBBAA\", \"persist\"?: boolean}", .description_order = 97 },
     .{ .id = .get_processes, .kind = .query, .description = "Sample window-owning app processes for 200ms; CPU is 100 percent per logical CPU", .params_schema = "{}", .description_order = 98 },
     .{ .id = .set_night_light, .kind = .action, .description = "Apply night light settings respecting the configured schedule; temperature is 1700..10000 Kelvin", .params_schema = "{\"enabled\"?: boolean, \"temperature\"?: number, \"persist\"?: boolean}", .description_order = 99 },
+    .{
+        .id = .set_cursor_theme,
+        .automation = true,
+        .kind = .action,
+        .description = "Apply cursor themes without persisting; picker semantics refuse a theme that does not load, reload semantics fall back to the Xcursor companion",
+        .params_schema = "{\"xcursor\": string, \"hyprcursor\"?: string, \"size\"?: number, \"force\"?: boolean, \"picker\"?: boolean}",
+        .description_order = 113,
+    },
 };
 
 pub fn RouteTag(comptime route: Route) type {

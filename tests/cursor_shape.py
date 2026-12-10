@@ -218,6 +218,26 @@ def run():
                 ipc.action("move_window_to", {"id": win["id"], "x": win["x"], "y": win["y"]})
                 ipc.wait_for("window_geometry_settled", window_id=win["id"])
 
+                # A theme switch that replaces the companion keeps client
+                # surface and hidden cursors: nothing is unset or redisplayed
+                # for them, and the published switch still takes effect.
+                ipc.move_cursor(5, 5)
+                enter(first, win)
+                first.send("shape 1")
+                expect("default", "default")
+                first.send("surface")
+                expect("surface", None)
+                ipc.action("set_cursor_theme", {"xcursor": "phinger-cursors-dark", "hyprcursor": "native-help"})
+                expect("surface", None)
+                first.send("shape 1")
+                expect("default", "default")
+                first.send("hide")
+                expect("hidden", None)
+                ipc.action("set_cursor_theme", {"xcursor": "default", "hyprcursor": "native-help"})
+                expect("hidden", None)
+                first.send("shape 9")
+                expect("theme", "text")
+
                 # Keyboard focus alone grants no cursor authority.
                 second, other = spawn("cursor-second", 1)
                 ipc.action("move_window_to", {"id": other["id"], "x": 650, "y": 100})

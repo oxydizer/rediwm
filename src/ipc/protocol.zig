@@ -261,6 +261,15 @@ pub const Action = union(enum) {
     launch_app: struct { desktop_id: []const u8, uris: []const []const u8 = &.{} },
     get_night_light,
     set_night_light_clock: struct { unix_seconds: ?i64 = null },
+    /// Apply cursor themes with the same semantics as the Settings picker
+    /// (`picker`) or a configuration reload (non-`picker`).
+    set_cursor_theme: struct {
+        xcursor: []const u8,
+        hyprcursor: ?[]const u8 = null,
+        size: ?u32 = null,
+        force: bool = false,
+        picker: bool = true,
+    },
     dismiss_notification: struct { id: u32, reason: ?u32 = null },
     invoke_notification_action: struct { id: u32, action_key: []const u8 },
     set_dnd: struct { enabled: bool },

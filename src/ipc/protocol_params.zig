@@ -609,6 +609,36 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
             }
             return .{ .set_night_light_clock = .{ .unix_seconds = sec } };
         },
+        .set_cursor_theme => {
+            const fields = params orelse return error.InvalidRequest;
+            const theme_v = fields.get("xcursor") orelse return error.InvalidRequest;
+            if (theme_v != .string or theme_v.string.len > 256) return error.InvalidRequest;
+            var hyprcursor: ?[]const u8 = null;
+            if (fields.get("hyprcursor")) |id_v| {
+                if (id_v != .string or id_v.string.len > 256) return error.InvalidRequest;
+                hyprcursor = allocator.dupe(u8, id_v.string) catch return error.OutOfMemory;
+            }
+            var size: ?u32 = null;
+            if (fields.get("size")) |size_v| size = try parseU32(size_v);
+            var force = false;
+            if (fields.get("force")) |force_v| {
+                if (force_v != .bool) return error.InvalidRequest;
+                force = force_v.bool;
+            }
+            var picker = true;
+            if (fields.get("picker")) |picker_v| {
+                if (picker_v != .bool) return error.InvalidRequest;
+                picker = picker_v.bool;
+            }
+            const theme = allocator.dupe(u8, theme_v.string) catch return error.OutOfMemory;
+            return .{ .set_cursor_theme = .{
+                .xcursor = theme,
+                .hyprcursor = hyprcursor,
+                .size = size,
+                .force = force,
+                .picker = picker,
+            } };
+        },
         .set_desktop_mode => {
             const fields = params orelse return error.InvalidRequest;
             const mode = fields.get("mode") orelse return error.InvalidRequest;
