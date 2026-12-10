@@ -341,7 +341,7 @@ fn renderPartChecked(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
         shape.polygon(ui_theme.global.taskbar_shape, @floatFromInt(bar.box.width), @floatFromInt(bar.box.height))
     else
         null;
-    if (layers == .glyph) {
+    if (layers == .glyph and part != .start) {
         // A reused buffer still holds an earlier frame: the glyph goes over nothing.
         @memset(buf.pixels, 0);
     } else if (polygon) |poly| {
@@ -353,6 +353,8 @@ fn renderPartChecked(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
             const px = @as(f32, @floatFromInt(origin_x)) + (@as(f32, @floatFromInt(dx)) + 0.5) / scale;
             buf.pixels[dy * stride + dx] = if (part == .battery)
                 paintBatteryBand(bar, px - @as(f32, @floatFromInt(origin_x)), py, scale, battery_progress, logical_width, band_h).argb()
+            else if (part == .start)
+                paintStartPixel(bar, sampled_start, band_h, px, py, scale, layers).argb()
             else
                 paintPartPixel(bar, sampled_start, hover, press, part_x, part_width, part, band_h, px, py, scale).argb();
         }
@@ -397,7 +399,7 @@ fn renderPartChecked(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
             }, .color = .{ color.r, color.g, color.b, color.a } });
         }
     }
-    if (layers != .glyph) drawPartText(bar, now_ms, part, buf, origin_x, band_y, band_h);
+    if (if (part == .start) layers != .body else layers != .glyph) drawPartText(bar, now_ms, part, buf, origin_x, band_y, band_h);
     node.node.setPosition(origin_x, origin_y);
     node.setBuffer(&buf.base);
     node.setDestSize(logical_width, logical_height);
@@ -469,32 +471,34 @@ pub fn sampleIcon(icon: icon_service.Entry, x: f32, y: f32, logical: f32) Color 
 pub fn paintPartPixel(bar: *Taskbar, sampled_start: start_button.Paint, hover: f32, press: f32, part_x: f32, part_width: f32, part: Part, band_h: i32, px: f32, py: f32, scale: f32) Color {
     switch (part) {
         .background => return backgroundPixel(bar, px, py, scale, Color.bar_fill()),
-        .start => {
-            const btn_size = buttonSize();
-            var color = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
-            if (start_button.paintPixel(sampled_start, px, py, band_h, scale, bar.startX(), btn_size)) |sample| color = (Color{ .r = sample.r, .g = sample.g, .b = sample.b, .a = sample.a }).over(color);
-            if (bar.start_logo) |icon| {
-                const mapped = start_button.mapPoint(sampled_start, px, py, band_h, bar.startX(), btn_size);
-                const pad: f32 = @floatFromInt(@divTrunc(btn_size - startIconSize(), 2));
-                const logical: f32 = @floatFromInt(startIconSize());
-                const ix = mapped.x - (mapped.box_x + pad);
-                const iy = mapped.y - (mapped.box_y + pad);
-                if (ix > -1 and iy > -1 and ix < logical + 1 and iy < logical + 1) {
-                    var sample = sampleIcon(icon, ix, iy, logical);
-                    if (ui_theme.global.start_button_icon.len == 0) {
-                        if (ui_theme.taskbar(.start_button_logo_color)) |tint| sample = Color.fromRgba(tint).scaled(sample.a);
-                    }
-                    color = sample.over(color);
-                }
-            }
-            return color;
-        },
+        .start => return paintStartPixel(bar, sampled_start, band_h, px, py, scale, .all),
         .battery => unreachable, // Animation sampled once per raster.
         .clock => return .{ .r = 0, .g = 0, .b = 0, .a = 0 },
         .chip => unreachable, // Prepared once by renderPart.
         .tray => return paintTrayPixel(band_h, hover, press, part_x, px, py, scale),
         .capture => return paintCapturePixel(band_h, hover, press, part_x, part_width, px, py, scale),
     }
+}
+
+fn paintStartPixel(bar: *Taskbar, sampled_start: start_button.Paint, band_h: i32, px: f32, py: f32, scale: f32, layers: Layers) Color {
+    const btn_size = buttonSize();
+    var color = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
+    if (layers != .glyph) if (start_button.paintPixel(sampled_start, px, py, band_h, scale, bar.startX(), btn_size)) |sample| color = (Color{ .r = sample.r, .g = sample.g, .b = sample.b, .a = sample.a }).over(color);
+    if (layers != .body) if (bar.start_logo) |icon| {
+        const mapped = start_button.mapPoint(sampled_start, px, py, band_h, bar.startX(), btn_size);
+        const pad: f32 = @floatFromInt(@divTrunc(btn_size - startIconSize(), 2));
+        const logical: f32 = @floatFromInt(startIconSize());
+        const ix = mapped.x - (mapped.box_x + pad);
+        const iy = mapped.y - (mapped.box_y + pad);
+        if (ix > -1 and iy > -1 and ix < logical + 1 and iy < logical + 1) {
+            var sample = sampleIcon(icon, ix, iy, logical);
+            if (ui_theme.global.start_button_icon.len == 0) {
+                if (ui_theme.taskbar(.start_button_logo_color)) |tint| sample = Color.fromRgba(tint).scaled(sample.a);
+            }
+            color = sample.over(color);
+        }
+    };
+    return color;
 }
 
 // The badge artwork is `ui.widgets.battery`'s; this only places it in the bar.
