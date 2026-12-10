@@ -3,7 +3,8 @@ const std = @import("std");
 const wl = @import("wayland").server.wl;
 const dbus = @import("dbus");
 const Connection = dbus.Connection;
-const retry_ns = 5 * std.time.ns_per_s;
+// Failed initial connections stay dormant until an explicit player event.
+// A periodic reconnect deadline would violate the player idle contract.
 
 // libwayland exposes the aggregate event descriptor for embedding its loop.
 extern "wayland-server" fn wl_event_loop_get_fd(loop: *wl.EventLoop) c_int;
@@ -14,7 +15,7 @@ pub const Transport = struct {
     connection: ?*Connection = null,
     address: ?[]const u8 = null,
     ready: bool = false,
-    retry_at: ?i64 = null,
+    attempted: bool = false,
 
     pub fn init(self: *Transport, environ: std.process.Environ) void {
         self.address = environ.getPosix("DBUS_SESSION_BUS_ADDRESS");
@@ -38,22 +39,18 @@ pub const Transport = struct {
     }
 
     // Called outside dispatch; connection destruction is forbidden in callbacks.
-    pub fn tick(self: *Transport, now: i64) ?i64 {
-        const server = self.server orelse return null;
+    pub fn tick(self: *Transport) void {
+        const server = self.server orelse return;
         if (self.connection) |conn| {
-            if (!conn.closed) return null;
+            if (!conn.closed) return;
             conn.destroy();
             self.connection = null;
             self.ready = false;
-            self.retry_at = now + retry_ns;
+            self.attempted = true;
         }
-        if (self.opener.callback != null) return null;
-        if (self.retry_at) |due| {
-            if (now < due) return due;
-        }
-        self.retry_at = now + retry_ns;
-        self.opener.start(std.heap.c_allocator, server.getEventLoop(), self.address.?, false, self, opened) catch return self.retry_at;
-        return null;
+        if (self.opener.callback != null or self.attempted) return;
+        self.attempted = true;
+        self.opener.start(std.heap.c_allocator, server.getEventLoop(), self.address.?, false, self, opened) catch return;
     }
 
     pub fn dispatch(self: *Transport) void {
@@ -83,6 +80,6 @@ pub const Transport = struct {
             return;
         }
         self.ready = true;
-        self.retry_at = null;
+
     }
 };
