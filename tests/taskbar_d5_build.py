@@ -32,6 +32,7 @@ def main():
     parser.add_argument("--clock-tree", type=Path, required=True)
     parser.add_argument("--tray-tree", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--diagnostic", action="store_true")
     args = parser.parse_args()
     trees = {"A": args.clock_tree.resolve(), "B": args.tray_tree.resolve()}
     if trees["A"] == trees["B"] or any(path.exists() for path in trees.values()):
@@ -46,7 +47,7 @@ def main():
         parser.error("baseline policy changed; review the patch before building")
     manifest = {"revision": revision, "optimization": "Debug",
                 "baseline": "tray split policy disabled; empty glyph nodes retained",
-                "builds": {}}
+                "diagnostic": args.diagnostic, "builds": {}}
     for mode, tree in trees.items():
         git("worktree", "add", "--detach", str(tree), revision)
         if mode == "A":
@@ -55,9 +56,15 @@ def main():
             if original.count(ORIGINAL) != 1:
                 raise RuntimeError("unexpected baseline source")
             path.write_text(original.replace(ORIGINAL, BASELINE, 1))
+        if args.diagnostic:
+            from taskbar_d5_probes import instrument
+            instrument(tree)
         diff = git("diff", "--", cwd=tree)
         changed = git("diff", "--name-only", cwd=tree)
-        if changed != (SOURCE if mode == "A" else ""):
+        expected = {SOURCE} if mode == "A" else set()
+        if args.diagnostic:
+            expected.update((SOURCE, "src/scene_pass_draw.c"))
+        if set(changed.splitlines()) != expected:
             raise RuntimeError(f"unexpected source changes in {tree}: {changed}")
         subprocess.run(["zig", "build", "-Doptimize=Debug"], cwd=tree, check=True)
         binary = tree / "zig-out/bin/rediwm"
