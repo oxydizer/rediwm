@@ -1,0 +1,26 @@
+{
+  "$schema": "https://opencode.ai",
+  "model": "opencode/glm-5.3",
+  "small_model": "opencode/deepseek-v4.1-flash",
+  "default_agent": "build",
+  "permission": {
+    "bash": {
+      "*": "ask",
+      "zig build*": "allow",
+      "zig test*": "allow",
+      "zig fmt*": "allow",
+      "zig version": "allow",
+      "rediwm-msg*": "allow"
+    }
+  },
+  "agents": {
+    "plan": {
+      "model": "opencode/glm-5.3"
+    },
+    "fast": {
+      "description": "Fast UI tweaks, widget layout edits, and test loops using DeepSeek V4.1 Flash",
+      "mode": "primary",
+      "model": "opencode/deepseek-v4.1-flash"
+    }
+  }
+}
