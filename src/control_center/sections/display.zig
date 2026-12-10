@@ -451,7 +451,7 @@ pub fn pendingScrollDirection(out: *Section) ?ScrollDirection {
     return @enumFromInt(selected);
 }
 
-// Reserve identical numeric and unit columns for both display sliders.
+// Reserve identical readout widths and right-align each complete value.
 fn displaySliderRow(children: *[2]Widget, controls: *[2]Widget, readout: *[2]Widget, title: []const u8, slider: Widget, value: []const u8, unit: []const u8) Widget {
     const row = panel.sliderRow(children, controls, title, slider, value);
     readout.* = .{
@@ -462,10 +462,9 @@ fn displaySliderRow(children: *[2]Widget, controls: *[2]Widget, readout: *[2]Wid
         label.kind.text.family = .mono;
         label.kind.text.weight = 400;
     }
-    readout[0].kind.text.right_aligned = true;
-    readout[0].width = .{ .fixed = 40 };
-    readout[1].width = .{ .fixed = 48 };
-    controls[1] = .{ .kind = .container, .direction = .row, .@"align" = .center, .gap = 6, .width = .{ .fixed = 94 }, .children = readout };
+    readout[0].width = .auto;
+    readout[1].width = .auto;
+    controls[1] = .{ .kind = .container, .direction = .row, .@"align" = .center, .justify = .end, .gap = 6, .width = .{ .fixed = 94 }, .children = readout };
     children[1].width = .{ .fixed = 317 };
     return row;
 }
