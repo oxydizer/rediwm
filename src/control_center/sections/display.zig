@@ -465,13 +465,11 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
     out.hdr_rows[0] = rowWidget(&out.hdr_row_children);
     const nits = hdr.sdrWhite(output);
     out.initial_sdr_white = nits;
-    const brightness = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0} cd/m²", .{nits}) catch "";
+    const brightness = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0} nits", .{nits}) catch "";
     out.hdr_rows[out.hdr_row_count] = panel.sliderRow(&out.sdr_white_row_children, &out.sdr_white_header_children, i18n.tr("SDR brightness"), .{
         .name = "sdr_white",
         .kind = .{ .slider = .{ .style = .settings, .disabled = mode != .on, .value = nits, .min = output_config.sdr_white_min, .max = output_config.sdr_white_max, .step = 1, .snap_points = &sdr_white_stops, .owner = out, .on_change = &onSdrWhiteChanged } },
     }, brightness);
-    // Reserve space for the longest luminance readout, including its unit.
-    out.sdr_white_header_children[1].width = .{ .fixed = 112 };
     out.hdr_row_count += 1;
     // Report driver refusal, or explain the remaining experimental status.
     out.hdr_rows[out.hdr_row_count] = .{ .kind = .{ .text = .{
@@ -489,7 +487,7 @@ fn onHdrToggled(_: ?*anyopaque, _: usize, _: bool) void {}
 
 fn onSdrWhiteChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const out = section(owner);
-    out.sdr_white_header_children[1].kind.text.content = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0} cd/m²", .{value}) catch "";
+    out.sdr_white_header_children[1].kind.text.content = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0} nits", .{value}) catch "";
     out.sdr_white_header_children[1].markDirty();
     out.cc.requestRepaint();
 }
