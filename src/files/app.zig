@@ -214,6 +214,7 @@ pub const App = struct {
     recursive_query: ?[]u8 = null,
     recursive_root: ?[]u8 = null,
     recursive_generation: u64 = 0,
+    recursive_show_hidden: bool = false,
     recursive_search_active: bool = false,
     recursive_search_running: bool = false,
     recursive_search_dirty: bool = false,
