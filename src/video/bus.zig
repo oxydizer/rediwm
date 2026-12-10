@@ -16,8 +16,10 @@ pub const Transport = struct {
     address: ?[]const u8 = null,
     ready: bool = false,
     attempted: bool = false,
+    diagnostics: bool = false,
 
     pub fn init(self: *Transport, environ: std.process.Environ) void {
+        self.diagnostics = environ.getPosix("REDIWM_TEST_MPRIS_POLL_DIAGNOSTICS") != null;
         self.address = environ.getPosix("DBUS_SESSION_BUS_ADDRESS");
         if (self.address == null) return;
         self.server = wl.Server.create() catch {
