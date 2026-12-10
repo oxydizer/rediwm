@@ -128,7 +128,12 @@ pub const Engine = struct {
         session_id: u64,
         root: []const u8,
     ) !u64 {
+        return self.startWithHidden(session_id, root, true);
+    }
+
+    pub fn startWithHidden(self: *Engine, session_id: u64, root: []const u8, show_hidden: bool) !u64 {
         var lease = try self.sessions.begin(session_id);
+        lease.setShowHidden(show_hidden);
         defer lease.release();
 
         // Any failure after beginning a generation must leave the session
