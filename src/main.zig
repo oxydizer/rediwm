@@ -30,6 +30,15 @@ pub fn main(init: std.process.Init) void {
         log.err("refusing to run as root; start rediwm as a regular user", .{});
         std.process.exit(1);
     }
+    // Before any thread or child exists (KWin does this first in main): a
+    // distribution may set CAP_SYS_NICE ambient, and no child may inherit it.
+    // Real time inherited across exec (a restart, a late RTKit grant) is
+    // dropped too: exec removed the runtime guard's handler.
+    @import("platform").scheduling.lowerAmbientNiceCapability();
+    if (@import("platform").scheduling.current()) |state| {
+        if (state.policy == .round_robin or state.policy == .fifo) @import("platform").scheduling.setNormal() catch
+            log.err("cannot leave the inherited {t} scheduling", .{state.policy});
+    }
     @import("memory").tuneForLongRunning();
 
     // Xwayland and other helper clients communicate over sockets. If one
@@ -71,10 +80,18 @@ pub fn main(init: std.process.Init) void {
         };
         if (!restart) return;
         // start's defers have released the seat and removed the IPC/Wayland sockets.
+        // exec keeps the scheduling policy but not the runtime guard's handler:
+        // exec only from verified normal scheduling and with no RTKit request
+        // that may still land; otherwise restart in place with the guard kept.
+        if (!@import("scheduling.zig").restartMayExec()) {
+            log.warn("restarting in place: an RTKit request may still be applied", .{});
+            continue;
+        }
+        @import("platform").scheduling.setNormal() catch {
+            log.err("restarting in place: cannot return to normal scheduling before exec", .{});
+            continue;
+        };
         @import("session/activation.zig").setSessionFdInheritance(init.minimal.environ, true);
-        // exec keeps the scheduling policy but not the runtime guard's
-        // handler; the new image elevates itself again once started.
-        @import("platform").scheduling.setNormal();
         const result = std.c.execve(executable.ptr, argv.ptr, init.minimal.environ.block.slice.ptr);
         @import("session/activation.zig").setSessionFdInheritance(init.minimal.environ, false);
         log.err("restart execve failed ({t}); restoring the current compositor", .{std.posix.errno(result)});

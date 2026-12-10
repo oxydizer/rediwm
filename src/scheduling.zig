@@ -31,7 +31,7 @@ pub const preferred_nice = -5;
 /// RTKit's default `RTTimeUSecMax`; the bound used when RTKit is absent.
 pub const direct_runtime_limit_us: u64 = 200_000;
 
-const rtkit_service = "org.freedesktop.RealtimeKit1";
+pub const rtkit_service = "org.freedesktop.RealtimeKit1";
 const rtkit_path = "/org/freedesktop/RealtimeKit1";
 const properties = "org.freedesktop.DBus.Properties";
 const call_timeout_ms = 5000;
@@ -47,8 +47,11 @@ pub const Reason = enum {
     rtkit_priority_above_maximum,
     runtime_limit_failed,
     rtkit_realtime_refused,
+    rtkit_realtime_indeterminate,
+    rtkit_realtime_not_applied,
     direct_realtime_denied,
     rtkit_high_priority_refused,
+    rtkit_high_priority_indeterminate,
     direct_high_priority_denied,
 
     pub fn text(self: Reason) []const u8 {
@@ -61,8 +64,11 @@ pub const Reason = enum {
             .rtkit_priority_above_maximum => "minimum SCHED_RR priority above RTKit maximum",
             .runtime_limit_failed => "RLIMIT_RTTIME not set",
             .rtkit_realtime_refused => "RTKit refused real time",
+            .rtkit_realtime_indeterminate => "RTKit real-time request unanswered",
+            .rtkit_realtime_not_applied => "RTKit accepted real time but it is not in effect",
             .direct_realtime_denied => "SCHED_RR not permitted",
             .rtkit_high_priority_refused => "RTKit refused high priority",
+            .rtkit_high_priority_indeterminate => "RTKit high-priority request unanswered",
             .direct_high_priority_denied => "negative nice not permitted",
         };
     }
@@ -82,6 +88,7 @@ pub const Ops = struct {
     limit_runtime: *const fn (?*anyopaque, u64) sched.Error!void = osLimitRuntime,
     set_realtime: *const fn (?*anyopaque, i32) sched.Error!void = osSetRealtime,
     set_high_priority: *const fn (?*anyopaque, i32) sched.Error!void = osSetHighPriority,
+    effective: *const fn (?*anyopaque) ?sched.State = osEffective,
 
     fn osMinPriority(_: ?*anyopaque) sched.Error!i32 {
         return sched.minRealtimePriority();
@@ -95,7 +102,20 @@ pub const Ops = struct {
     fn osSetHighPriority(_: ?*anyopaque, nice: i32) sched.Error!void {
         return sched.setHighPriority(nice);
     }
+    fn osEffective(_: ?*anyopaque) ?sched.State {
+        return sched.current();
+    }
 };
+
+/// How an RTKit request ended. A D-Bus error reply is an explicit refusal;
+/// a timeout or a lost connection leaves the request possibly still to be
+/// applied by the daemon.
+pub const Outcome = enum { granted, refused, indeterminate };
+
+fn realtime(state: ?sched.State) bool {
+    const known = state orelse return false;
+    return known.policy == .round_robin or known.policy == .fifo;
+}
 
 /// What the driver must do next.
 pub const Action = union(enum) {
@@ -110,7 +130,10 @@ pub const Sequencer = struct {
     guard: bool = false,
     rtkit: ?Limits = null,
     mechanism: Mechanism = .none,
-    reasons: [8]Reason = undefined,
+    /// An unanswered real-time request may still be applied: the runtime
+    /// guard must stay installed.
+    realtime_pending: bool = false,
+    reasons: [10]Reason = undefined,
     reason_count: usize = 0,
 
     pub fn note(self: *Sequencer, reason: Reason) void {
@@ -155,21 +178,34 @@ pub const Sequencer = struct {
         return .{ .rtkit_realtime = @intCast(priority) };
     }
 
-    pub fn rtkitRealtimeDone(self: *Sequencer, granted: bool) Action {
-        if (granted) {
+    /// Reconciles with the effective scheduling before any fallback: what
+    /// the kernel reports decides, not what the reply said.
+    pub fn rtkitRealtimeDone(self: *Sequencer, outcome: Outcome) Action {
+        if (realtime(self.ops.effective(self.ops.context))) {
             self.mechanism = .rtkit;
             return .done;
         }
-        self.note(.rtkit_realtime_refused);
+        switch (outcome) {
+            .granted => self.note(.rtkit_realtime_not_applied),
+            .refused => self.note(.rtkit_realtime_refused),
+            .indeterminate => {
+                self.note(.rtkit_realtime_indeterminate);
+                self.realtime_pending = true;
+            },
+        }
         return self.direct();
     }
 
-    pub fn rtkitHighPriorityDone(self: *Sequencer, granted: bool) Action {
-        if (granted) {
+    pub fn rtkitHighPriorityDone(self: *Sequencer, outcome: Outcome) Action {
+        const state = self.ops.effective(self.ops.context);
+        if (realtime(state) or (state != null and state.?.nice < 0)) {
             self.mechanism = .rtkit;
             return .done;
         }
-        self.note(.rtkit_high_priority_refused);
+        self.note(switch (outcome) {
+            .granted, .refused => .rtkit_high_priority_refused,
+            .indeterminate => .rtkit_high_priority_indeterminate,
+        });
         return self.directHighPriority();
     }
 
@@ -214,6 +250,16 @@ pub const Sequencer = struct {
     }
 };
 
+/// Set when an `Elevation` was destroyed with an RTKit request that may
+/// still be applied. The runtime guard was kept, so the compositor must
+/// restart in place rather than `exec` (which would drop the handler).
+pub var request_outstanding = false;
+
+/// False while an RTKit request from the previous run may still be applied.
+pub fn restartMayExec() bool {
+    return !request_outstanding;
+}
+
 /// Owns the RTKit connection and the guard's event source. Create on the
 /// compositor thread just before the event loop runs; destroy before the
 /// loop is destroyed.
@@ -228,10 +274,13 @@ pub const Elevation = struct {
     reads: u8 = 0,
     limits: Limits = .{ .rttime_usec_max = 0, .max_realtime_priority = 0, .min_nice_level = 0 },
     finished: bool = false,
+    timeout_ms: u32 = call_timeout_ms,
+    /// An RTKit Make* request was sent and has not been answered.
+    awaiting: bool = false,
+    /// Set by `destroy`: replies completed by closing are ignored.
+    closing: bool = false,
 
     pub fn start(allocator: std.mem.Allocator, loop: *wl.EventLoop, environ: std.process.Environ, greeter: bool) !*Elevation {
-        // KWin lowers this first: a distribution may set it ambient.
-        sched.lowerAmbientNiceCapability();
         const self = try allocator.create(Elevation);
         self.* = .{ .allocator = allocator, .tid = sched.threadId() };
         if (greeter) {
@@ -244,6 +293,7 @@ pub const Elevation = struct {
             self.finish();
             return self;
         }
+        // Before any request. A guard kept by an in-place restart is reused.
         if (sched.installRuntimeGuard()) |fd| {
             self.guard_fd = fd;
             self.sequencer.guard = true;
@@ -258,25 +308,50 @@ pub const Elevation = struct {
     }
 
     /// Takes the bus connection and asks RTKit for its limits.
-    fn begin(self: *Elevation, conn: *dbus.Connection) void {
+    pub fn begin(self: *Elevation, conn: *dbus.Connection) void {
         self.conn = conn;
         _ = conn.hello(self, onHello) catch self.run(self.sequencer.rtkitUnavailable(.rtkit_unreachable));
     }
 
+    /// Shutdown and restart. Leaves real time first, while the guard still
+    /// protects the thread. If an RTKit request may still be applied, the
+    /// guard stays installed and `restartMayExec` turns false.
     pub fn destroy(self: *Elevation) void {
+        self.closing = true;
+        const outstanding = self.awaiting or self.sequencer.realtime_pending;
         if (self.conn) |conn| conn.destroy();
-        if (self.guard_source) |source| source.remove();
-        // The descriptor stays open: the handler may still write to it.
+        self.conn = null;
+        var normal = true;
+        if (realtime(sched.current())) {
+            sched.setNormal() catch {
+                normal = false;
+                log.err("cannot leave real-time scheduling; keeping the runtime guard", .{});
+            };
+        }
+        if (normal and !outstanding) self.removeGuard() else self.dropGuardSource();
+        request_outstanding = outstanding and sched.runtimeGuardInstalled();
         self.allocator.destroy(self);
+    }
+
+    fn removeGuard(self: *Elevation) void {
+        self.dropGuardSource();
+        sched.removeRuntimeGuard();
+        self.guard_fd = null;
+    }
+
+    fn dropGuardSource(self: *Elevation) void {
+        if (self.guard_source) |source| source.remove();
+        self.guard_source = null;
     }
 
     fn run(self: *Elevation, action: Action) void {
         switch (action) {
             .done => self.finish(),
+            // A request that could not be sent can never be applied.
             .rtkit_realtime => |priority| self.callRtkit("MakeThreadRealtime", "tu", .{ .unsigned = priority }) catch
-                self.run(self.sequencer.rtkitRealtimeDone(false)),
+                self.run(self.sequencer.rtkitRealtimeDone(.refused)),
             .rtkit_high_priority => |nice| self.callRtkit("MakeThreadHighPriority", "ti", .{ .signed = nice }) catch
-                self.run(self.sequencer.rtkitHighPriorityDone(false)),
+                self.run(self.sequencer.rtkitHighPriorityDone(.refused)),
         }
     }
 
@@ -292,13 +367,17 @@ pub const Elevation = struct {
             .signed => |number| try body.int(i32, number),
         }
         const callback: dbus.Connection.Callback = if (value == .unsigned) onRealtime else onHighPriority;
-        _ = try conn.call(rtkit_service, rtkit_path, rtkit_service, member, signature, &body, self, callback, call_timeout_ms);
+        _ = try conn.call(rtkit_service, rtkit_path, rtkit_service, member, signature, &body, self, callback, self.timeout_ms);
+        self.awaiting = true;
     }
 
     fn finish(self: *Elevation) void {
         if (self.finished) return;
         self.finished = true;
         if (self.conn) |conn| conn.close();
+        // The guard exists only around real time, or while a request that
+        // may still be applied is outstanding.
+        if (!realtime(sched.current()) and !self.sequencer.realtime_pending) self.removeGuard();
         report(self.sequencer.mechanism, self.sequencer.fallbacks());
     }
 
@@ -365,29 +444,41 @@ pub const Elevation = struct {
 
     fn onRealtime(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         const self: *Elevation = @ptrCast(@alignCast(owner.?));
-        if (self.finished) return;
-        self.run(self.sequencer.rtkitRealtimeDone(granted(result)));
+        if (self.closing or self.finished) return;
+        self.awaiting = false;
+        self.run(self.sequencer.rtkitRealtimeDone(outcomeOf(result)));
     }
 
     fn onHighPriority(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         const self: *Elevation = @ptrCast(@alignCast(owner.?));
-        if (self.finished) return;
-        self.run(self.sequencer.rtkitHighPriorityDone(granted(result)));
+        if (self.closing or self.finished) return;
+        self.awaiting = false;
+        self.run(self.sequencer.rtkitHighPriorityDone(outcomeOf(result)));
     }
 
-    fn granted(result: dbus.Connection.Failure!wire.Message) bool {
-        const reply = result catch return false;
-        if (reply.kind == .method_return) return true;
-        if (reply.headers.error_name) |name| log.debug("RTKit: {s}", .{name});
-        return false;
+    fn outcomeOf(result: dbus.Connection.Failure!wire.Message) Outcome {
+        const reply = result catch return .indeterminate;
+        return switch (reply.kind) {
+            .method_return => .granted,
+            .error_reply => blk: {
+                if (reply.headers.error_name) |name| log.debug("RTKit: {s}", .{name});
+                break :blk .refused;
+            },
+            else => .indeterminate,
+        };
     }
 
     fn onGuard(fd: c_int, _: wl.EventMask, self: *Elevation) c_int {
         var count: u64 = 0;
         _ = std.posix.system.read(fd, std.mem.asBytes(&count), 8);
-        if (self.guard_source) |source| source.remove();
-        self.guard_source = null;
-        log.warn("compositor thread exceeded its real-time runtime limit; now on normal scheduling", .{});
+        if (sched.runtimeGuardTripped()) {
+            log.warn("compositor thread exceeded its real-time runtime limit; now on normal scheduling", .{});
+            // Normal now, and no request outstanding: nothing left to guard.
+            if (!self.awaiting and !self.sequencer.realtime_pending) self.removeGuard();
+        } else if (sched.runtimeGuardFailed()) {
+            log.err("compositor thread exceeded its real-time runtime limit and could not be demoted", .{});
+            self.dropGuardSource();
+        }
         return 0;
     }
 };
@@ -416,248 +507,6 @@ fn report(mechanism: Mechanism, reasons: []const Reason) void {
     });
 }
 
-const Fake = struct {
-    min_priority: sched.Error!i32 = 1,
-    limit: sched.Error!void = {},
-    realtime: sched.Error!void = error.PermissionDenied,
-    high_priority: sched.Error!void = error.PermissionDenied,
-    limited_us: ?u64 = null,
-    realtime_priority: ?i32 = null,
-    nice: ?i32 = null,
-
-    fn ops(self: *Fake) Ops {
-        return .{
-            .context = self,
-            .min_realtime_priority = minPriority,
-            .limit_runtime = limitRuntime,
-            .set_realtime = setRealtime,
-            .set_high_priority = setHighPriority,
-        };
-    }
-    fn from(context: ?*anyopaque) *Fake {
-        return @ptrCast(@alignCast(context.?));
-    }
-    fn minPriority(context: ?*anyopaque) sched.Error!i32 {
-        return from(context).min_priority;
-    }
-    fn limitRuntime(context: ?*anyopaque, us: u64) sched.Error!void {
-        try from(context).limit;
-        from(context).limited_us = us;
-    }
-    fn setRealtime(context: ?*anyopaque, priority: i32) sched.Error!void {
-        const fake = from(context);
-        // Never elevated without the limit in place.
-        if (fake.limited_us == null) return error.Failed;
-        try fake.realtime;
-        fake.realtime_priority = priority;
-    }
-    fn setHighPriority(context: ?*anyopaque, nice: i32) sched.Error!void {
-        try from(context).high_priority;
-        from(context).nice = nice;
-    }
-};
-
-const rtkit_defaults: Limits = .{ .rttime_usec_max = 200_000, .max_realtime_priority = 20, .min_nice_level = -15 };
-
-test "RTKit grants minimum-priority real time after the runtime limit is set" {
-    var fake: Fake = .{ .min_priority = 1 };
-    var sequencer: Sequencer = .{ .ops = fake.ops(), .guard = true };
-    const action = sequencer.rtkitLimits(rtkit_defaults);
-    try std.testing.expectEqual(Action{ .rtkit_realtime = 1 }, action);
-    try std.testing.expectEqual(@as(?u64, 200_000), fake.limited_us);
-    try std.testing.expectEqual(Action.done, sequencer.rtkitRealtimeDone(true));
-    try std.testing.expectEqual(Mechanism.rtkit, sequencer.mechanism);
-    try std.testing.expectEqual(@as(usize, 0), sequencer.fallbacks().len);
-}
-
-test "missing RTKit falls back to direct real time when permitted" {
-    var fake: Fake = .{ .realtime = {} };
-    var sequencer: Sequencer = .{ .ops = fake.ops(), .guard = true };
-    try std.testing.expectEqual(Action.done, sequencer.rtkitUnavailable(.rtkit_unreachable));
-    try std.testing.expectEqual(Mechanism.direct, sequencer.mechanism);
-    try std.testing.expectEqual(@as(?i32, 1), fake.realtime_priority);
-    try std.testing.expectEqual(@as(?u64, direct_runtime_limit_us), fake.limited_us);
-    try std.testing.expectEqualSlices(Reason, &.{.rtkit_unreachable}, sequencer.fallbacks());
-}
-
-test "denied real time falls back to nice -5, then to normal" {
-    var fake: Fake = .{ .high_priority = {} };
-    var sequencer: Sequencer = .{ .ops = fake.ops(), .guard = true };
-    try std.testing.expectEqual(Action.done, sequencer.rtkitUnavailable(.rtkit_unreachable));
-    try std.testing.expectEqual(@as(?i32, -5), fake.nice);
-    try std.testing.expectEqual(Mechanism.direct, sequencer.mechanism);
-
-    var denied: Fake = .{};
-    var normal: Sequencer = .{ .ops = denied.ops(), .guard = true };
-    try std.testing.expectEqual(Action.done, normal.rtkitUnavailable(.rtkit_unreachable));
-    try std.testing.expectEqual(Mechanism.none, normal.mechanism);
-    try std.testing.expectEqualSlices(Reason, &.{ .rtkit_unreachable, .direct_realtime_denied, .direct_high_priority_denied }, normal.fallbacks());
-}
-
-test "RTKit refusal tries direct real time, then RTKit high priority with its nice bound" {
-    var fake: Fake = .{};
-    var sequencer: Sequencer = .{ .ops = fake.ops(), .guard = true };
-    _ = sequencer.rtkitLimits(.{ .rttime_usec_max = 200_000, .max_realtime_priority = 20, .min_nice_level = -3 });
-    try std.testing.expectEqual(Action{ .rtkit_high_priority = -3 }, sequencer.rtkitRealtimeDone(false));
-    try std.testing.expectEqual(Action.done, sequencer.rtkitHighPriorityDone(true));
-    try std.testing.expectEqual(Mechanism.rtkit, sequencer.mechanism);
-    try std.testing.expectEqualSlices(Reason, &.{ .rtkit_realtime_refused, .direct_realtime_denied }, sequencer.fallbacks());
-}
-
-test "no real-time path without the runtime guard or limit" {
-    var unguarded_fake: Fake = .{ .realtime = {} };
-    var unguarded: Sequencer = .{ .ops = unguarded_fake.ops(), .guard = false };
-    try std.testing.expectEqual(Action{ .rtkit_high_priority = -5 }, unguarded.rtkitLimits(rtkit_defaults));
-    try std.testing.expectEqual(@as(?i32, null), unguarded_fake.realtime_priority);
-    try std.testing.expectEqual(@as(?u64, null), unguarded_fake.limited_us);
-
-    var unlimited_fake: Fake = .{ .limit = error.PermissionDenied, .realtime = {}, .high_priority = {} };
-    var unlimited: Sequencer = .{ .ops = unlimited_fake.ops(), .guard = true };
-    try std.testing.expectEqual(Action.done, unlimited.rtkitUnavailable(.rtkit_unreachable));
-    try std.testing.expectEqual(@as(?i32, null), unlimited_fake.realtime_priority);
-    try std.testing.expectEqual(@as(?i32, -5), unlimited_fake.nice);
-    try std.testing.expectEqualSlices(Reason, &.{ .rtkit_unreachable, .runtime_limit_failed }, unlimited.fallbacks());
-}
-
-test "a minimum priority above RTKit's maximum is not requested from RTKit" {
-    var fake: Fake = .{ .min_priority = 5 };
-    var sequencer: Sequencer = .{ .ops = fake.ops(), .guard = true };
-    const action = sequencer.rtkitLimits(.{ .rttime_usec_max = 200_000, .max_realtime_priority = 4, .min_nice_level = -15 });
-    try std.testing.expectEqual(Action{ .rtkit_high_priority = -5 }, action);
-    try std.testing.expectEqualSlices(Reason, &.{ .rtkit_priority_above_maximum, .direct_realtime_denied }, sequencer.fallbacks());
-}
-
-/// A bus on the other end of a socketpair: answers Hello, and RTKit's
-/// property reads and requests as the scenario says.
-const FakeBus = struct {
-    fd: std.posix.fd_t,
-    rtkit: enum { present, missing, refusing },
-    buffer: std.ArrayList(u8) = .empty,
-    serial: u32 = 1,
-    realtime_request: ?struct { tid: u64, priority: u32 } = null,
-    high_priority_request: ?i32 = null,
-
-    fn serve(self: *FakeBus) !void {
-        var chunk: [4096]u8 = undefined;
-        while (true) {
-            const n = std.posix.system.read(self.fd, &chunk, chunk.len);
-            if (std.posix.errno(n) != .SUCCESS or n == 0) break;
-            try self.buffer.appendSlice(std.testing.allocator, chunk[0..@intCast(n)]);
-        }
-        while (try wire.frameLength(self.buffer.items)) |length| {
-            if (self.buffer.items.len < length) break;
-            try self.answer(try wire.decode(self.buffer.items[0..length]));
-            try self.buffer.replaceRange(std.testing.allocator, 0, length, &.{});
-        }
-    }
-
-    fn answer(self: *FakeBus, request: wire.Message) !void {
-        const member = request.headers.member orelse return;
-        var body: wire.Writer = .{ .allocator = std.testing.allocator };
-        defer body.deinit();
-        if (std.mem.eql(u8, member, "Hello")) {
-            try body.string(":1.7");
-            return self.send(request, "org.freedesktop.DBus", null, "s", &body);
-        }
-        if (self.rtkit == .missing)
-            return self.send(request, "org.freedesktop.DBus", "org.freedesktop.DBus.Error.ServiceUnknown", "", &body);
-        var args = request.body;
-        if (std.mem.eql(u8, member, "Get")) {
-            _ = try args.string();
-            const name = try args.string();
-            if (name[0] == 'R') {
-                try body.variant("x");
-                try body.int(i64, 200_000);
-            } else {
-                try body.variant("i");
-                try body.int(i32, if (name[1] == 'a') 20 else -15);
-            }
-            return self.send(request, rtkit_service, null, "v", &body);
-        }
-        const tid = try args.uint64();
-        if (std.mem.eql(u8, member, "MakeThreadRealtime")) {
-            self.realtime_request = .{ .tid = tid, .priority = try args.uint32() };
-        } else {
-            self.high_priority_request = try args.int(i32);
-        }
-        if (self.rtkit == .refusing)
-            return self.send(request, rtkit_service, "org.freedesktop.DBus.Error.AccessDenied", "", &body);
-        return self.send(request, rtkit_service, null, "", &body);
-    }
-
-    fn send(self: *FakeBus, request: wire.Message, sender: []const u8, error_name: ?[]const u8, signature: []const u8, body: *const wire.Writer) !void {
-        self.serial += 1;
-        var reply = try wire.encode(std.testing.allocator, if (error_name == null) .method_return else .error_reply, 0, self.serial, .{
-            .reply_serial = request.serial,
-            .sender = sender,
-            .destination = ":1.7",
-            .error_name = error_name,
-            .signature = signature,
-        }, body);
-        defer reply.deinit();
-        _ = std.posix.system.write(self.fd, reply.bytes.items.ptr, reply.bytes.items.len);
-    }
-};
-
-fn runElevation(rtkit: @FieldType(FakeBus, "rtkit"), fake: *Fake) !struct { Sequencer, FakeBus } {
-    const display = try wl.Server.create();
-    defer display.destroy();
-    const loop = display.getEventLoop();
-    var fds: [2]c_int = undefined;
-    if (std.posix.system.socketpair(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &fds) != 0)
-        return error.SocketFailed;
-    defer _ = std.posix.system.close(fds[1]);
-    var bus: FakeBus = .{ .fd = fds[1], .rtkit = rtkit };
-    defer bus.buffer.deinit(std.testing.allocator);
-    const conn = try dbus.Connection.adoptAuthenticated(std.testing.allocator, loop, fds[0], false);
-
-    const elevation = try std.testing.allocator.create(Elevation);
-    elevation.* = .{ .allocator = std.testing.allocator, .tid = 4242 };
-    elevation.sequencer = .{ .ops = fake.ops(), .guard = true };
-    elevation.begin(conn);
-    var turns: usize = 0;
-    while (!elevation.finished and turns < 1000) : (turns += 1) {
-        try loop.dispatch(0);
-        try bus.serve();
-    }
-    const sequencer = elevation.sequencer;
-    const finished = elevation.finished;
-    // Shutdown: closing completes nothing twice and frees everything.
-    elevation.destroy();
-    try loop.dispatch(0);
-    try std.testing.expect(finished);
-    return .{ sequencer, bus };
-}
-
-test "the driver asks RTKit for minimum-priority real time for the compositor thread" {
-    var fake: Fake = .{ .min_priority = 1 };
-    const sequencer, const bus = try runElevation(.present, &fake);
-    try std.testing.expectEqual(Mechanism.rtkit, sequencer.mechanism);
-    try std.testing.expectEqual(@as(u64, 4242), bus.realtime_request.?.tid);
-    try std.testing.expectEqual(@as(u32, 1), bus.realtime_request.?.priority);
-    try std.testing.expectEqual(@as(?u64, 200_000), fake.limited_us);
-}
-
-test "the driver falls back when the RTKit service is missing" {
-    var fake: Fake = .{ .high_priority = {} };
-    const sequencer, const bus = try runElevation(.missing, &fake);
-    try std.testing.expect(bus.realtime_request == null);
-    try std.testing.expectEqual(Mechanism.direct, sequencer.mechanism);
-    try std.testing.expectEqual(@as(?i32, -5), fake.nice);
-    try std.testing.expectEqualSlices(Reason, &.{ .rtkit_unreachable, .direct_realtime_denied }, sequencer.fallbacks());
-}
-
-test "the driver reports a denied RTKit request and ends on normal scheduling" {
-    var fake: Fake = .{};
-    const sequencer, const bus = try runElevation(.refusing, &fake);
-    try std.testing.expect(bus.realtime_request != null);
-    try std.testing.expectEqual(@as(?i32, -5), bus.high_priority_request);
-    try std.testing.expectEqual(Mechanism.none, sequencer.mechanism);
-    try std.testing.expectEqualSlices(Reason, &.{
-        .rtkit_realtime_refused, .direct_realtime_denied, .rtkit_high_priority_refused, .direct_high_priority_denied,
-    }, sequencer.fallbacks());
-}
-
-test "Elevation.start compiles for the compositor" {
-    _ = &Elevation.start;
+test {
+    _ = @import("scheduling_tests.zig");
 }

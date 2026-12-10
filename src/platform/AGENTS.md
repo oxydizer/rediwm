@@ -77,14 +77,22 @@ any target). FreeBSD notes are in `docs/plans/freebsd.md`.
   `add` owns that clock.
 * **`scheduling.zig` elevates only the calling thread** (the compositor's,
   from `src/scheduling.zig`). Real time is minimum-priority `SCHED_RR` with
-  `SCHED_RESET_ON_FORK`, and only after `limitRealtimeRuntime` and
-  `installRuntimeGuard`: the guard's `SIGXCPU` handler demotes the thread at
-  the soft `RLIMIT_RTTIME` limit (half the hard one) before the hard limit's
-  `SIGKILL`. The handler uses raw syscalls and atomics only. The nice
-  fallback sets `SCHED_RESET_ON_FORK` before the nice value. Lowering
-  `RLIMIT_RTTIME` is permanent and launched programs inherit the lower hard
-  limit. `exec` keeps the policy but not the handler: call `setNormal`
-  before re-executing. Linux only; elsewhere everything reports `Unsupported`.
+  `SCHED_RESET_ON_FORK`, and only after `limitRealtimeRuntime` (keeps
+  stricter limits; the soft limit must end up nonzero and below the hard)
+  and `installRuntimeGuard`. The guard's `SIGXCPU` handler demotes the thread
+  at the soft `RLIMIT_RTTIME` limit, before the hard limit's `SIGKILL`, and
+  records success only when both syscalls succeeded. It forwards any other
+  `SIGXCPU` (an `RLIMIT_CPU` warning, a thread not in real time) to the
+  disposition it replaced; `removeRuntimeGuard` restores that disposition and
+  is called once real time is not in effect. The handler uses raw syscalls
+  and atomics only; its wake descriptor lives for the process (close-on-exec)
+  so it is never written after closing. Demotion (`setNormal`, the handler,
+  the nice fallback) keeps `SCHED_RESET_ON_FORK`: clearing it needs
+  `CAP_SYS_NICE`. Lowering `RLIMIT_RTTIME` is permanent and launched programs
+  inherit the lower hard limit. `exec` keeps the policy but not the handler:
+  `setNormal` must succeed before re-executing, and process entry drops
+  inherited real time. Linux only; elsewhere everything reports
+  `Unsupported`.
 
 Still direct Linux calls (later steps of the plan): the DM's event loop and
 process calls (`signalfd`, `epoll`, `poll`, `fork`, `kill`, `wait4`; it is not
