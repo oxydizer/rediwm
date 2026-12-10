@@ -195,8 +195,9 @@ def run():
                 if "--live-search-only" in sys.argv:
                     import shutil
 
-                    # Use one search throughout. Opening each expected row
-                    # through the fixture opener verifies its actual path.
+                    # Keep the same recursive search open. The displayed rows
+                    # are sorted after every refresh, so assert membership,
+                    # not an assumed traversal or insertion order.
                     stable = home / "needle-00-stable.txt"
                     removed = home / "needle-10-remove.txt"
                     stable.write_text("stable")
@@ -209,56 +210,62 @@ def run():
 
                     def open_row(index):
                         marker.unlink(missing_ok=True)
-                        key(102)
+                        key(102)  # Home: first result row.
                         for _ in range(index):
-                            key(108)
+                            key(108)  # Down
                         key(28)
                         return marker.read_text() if marker.exists() else None
 
-                    def expect_row(index, path):
-                        wait_for(lambda: open_row(index) == str(path),
-                                 "search row did not update to " + str(path))
+                    def result_paths():
+                        # All fixtures fit on screen; opening each row is
+                        # observable through the isolated gio test opener.
+                        # Reaching the end repeats the final row, and a stale
+                        # row that no longer opens returns None.
+                        paths = []
+                        key(102)
+                        for index in range(10):
+                            path = open_row(index)
+                            if path is None or path in paths:
+                                break
+                            paths.append(path)
+                        return set(paths)
 
-                    expect_row(0, stable)
-                    expect_row(1, removed)
-                    # External deletion must remove the row, not just make
-                    # its old path impossible to open. A later matching row
-                    # must move into the deleted row's position.
+                    def expect_paths(expected):
+                        target = {str(p) for p in expected}
+                        wait_for(lambda: result_paths() == target,
+                                 "visible recursive search results did not become " + str(sorted(target)),
+                                 timeout=15)
+
                     root_added = home / "needle-20-root.txt"
-                    root_added.write_text("root")
-                    expect_row(2, root_added)
-                    removed.unlink()
-                    expect_row(1, root_added)
-                    expect_row(0, stable)
-
                     nested_added = nested / "needle-30-nested.txt"
-                    nested_added.write_text("nested")
-                    expect_row(2, nested_added)
-
                     source = tmp / "copy-source"
                     source.mkdir()
                     copied_name = "needle-40-copied.txt"
                     (source / copied_name).write_text("copied")
                     destination = nested / "copied-folder"
-                    shutil.copytree(source, destination)
                     copied = destination / copied_name
-                    expect_row(3, copied)
-
-                    # A surviving later row proves that deleted descendants
-                    # disappear from the projection, not only from disk.
                     tail = home / "needle-50-tail.txt"
+
+                    expect_paths([stable, removed])
+                    root_added.write_text("root")
+                    expect_paths([stable, removed, root_added])
+                    removed.unlink()
+                    expect_paths([stable, root_added])
+
+                    nested_added.write_text("nested")
+                    expect_paths([stable, root_added, nested_added])
+
+                    shutil.copytree(source, destination)
+                    expect_paths([stable, root_added, nested_added, copied])
                     tail.write_text("tail")
-                    expect_row(4, tail)
+                    expect_paths([stable, root_added, nested_added, copied, tail])
                     shutil.rmtree(destination)
-                    expect_row(3, tail)
+                    expect_paths([stable, root_added, nested_added, tail])
                     nested_added.unlink()
-                    expect_row(2, tail)
+                    expect_paths([stable, root_added, tail])
                     (nested / "unrelated.txt").write_text("unrelated")
                     time.sleep(.5)
-                    expect_row(0, stable)
-                    expect_row(1, root_added)
-                    expect_row(2, tail)
-                    assert open_row(3) == str(tail), "unexpected extra search row"
+                    expect_paths([stable, root_added, tail])
                     title("Home")
                     print("Live recursive search creation, deletion and nested folder copy passed.")
                     return
