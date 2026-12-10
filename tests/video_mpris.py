@@ -25,7 +25,7 @@ def check(ipc, env, tmp, binary):
     def call(name, method, *args, path=PATH, ok=True):
         result = subprocess.run(["gdbus", "call", "--address", address,
                                  "--dest", name, "--object-path", path,
-                                 "--method", method, *map(str, args)],
+                                 "--method", method, "--", *map(str, args)],
                                 env=private, capture_output=True, text=True, timeout=5)
         assert (result.returncode == 0) == ok, (method, args, result.stdout, result.stderr)
         return result.stdout
