@@ -196,15 +196,21 @@ void rediwm_scene_pass_add_backdrop(struct wlr_render_pass *, const struct rediw
 // Adaptive contrast: draws a texture whose alpha is coverage (text over
 // transparent pixels) in black or white, one for the whole draw, chosen from a
 // few points of `backdrop` (a kept blur of what lies below it) under the
-// destination box. Alpha, opacity, clip and `shape` (NULL: none) apply as for
-// any texture. No pixel is read back and nothing is kept: a change below is
-// seen when the blur is re-taken, which damages the effect's box.
+// destination box, each with `under` composited over it: the control's own
+// flat fill beneath the glyph (a hover pill, a button surface), premultiplied
+// sRGB as displayed, zero for none. Alpha, opacity, clip and `shape` (NULL:
+// none) apply as for any texture. No pixel is read back and nothing is kept: a
+// change below is seen when the blur is re-taken, which damages the effect's box.
 // The ordinary texture draw is used instead when the backdrop cannot serve
 // it: NULL, never taken, in the other encoding, not covering the box, while
 // drawing into a backdrop, or on Vulkan (not yet qualified there).
+struct rediwm_pass_contrast {
+  const struct rediwm_backdrop *backdrop;
+  float under[4];
+};
 void rediwm_scene_pass_add_texture_contrast(struct wlr_render_pass *,
     const struct wlr_render_texture_options *, const struct rediwm_pass_shape *,
-    const struct rediwm_backdrop *);
+    const struct rediwm_pass_contrast *);
 
 // A linear pass draws
 // into an FP16 image of the buffer (`rediwm_linear_target`, kept by the caller

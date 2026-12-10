@@ -118,6 +118,10 @@ struct rediwm_buffer {
   // without one, or without its blur in this pass's encoding, the node is drawn
   // as it is. 0, the default, is off.
   uint64_t contrast_effect;
+  // The node's own flat fill beneath its glyph (a hover pill, a button surface),
+  // premultiplied sRGB as displayed: composited over the blur before the
+  // choice. Zero for none.
+  float contrast_under[4];
   // What the output pass reports of a surface node (scene_outputs.h).
   struct {
     struct wl_signal outputs_update; // struct rediwm_outputs_update_event
@@ -221,6 +225,7 @@ void rediwm_buffer_set_alpha_multiplier(struct rediwm_buffer *, float multiplier
 void rediwm_buffer_set_opacity(struct rediwm_buffer *, float opacity);
 void rediwm_buffer_set_filter_mode(struct rediwm_buffer *, enum wlr_scale_filter_mode);
 void rediwm_buffer_set_contrast_effect(struct rediwm_buffer *, uint64_t serial);
+void rediwm_buffer_set_contrast_under(struct rediwm_buffer *, const float under[4]);
 void rediwm_buffer_set_transform(struct rediwm_buffer *, enum wl_output_transform);
 // See `sector_rect`; NULL is the whole image.
 void rediwm_buffer_set_sector_rect(struct rediwm_buffer *, const float rect[4]);

@@ -396,15 +396,16 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
             };
             // Never while taking a blur: what an effect reads is never recoloured
             // by another effect's blur, so adaptive drawing cannot recurse.
-            const struct rediwm_backdrop *contrast = c->contrast_effect && !backdrop ?
-                contrast_backdrop(r, e) : NULL;
-            if (contrast) {
+            const struct rediwm_backdrop *blur = c->contrast_effect && !backdrop ? contrast_backdrop(r, e) : NULL;
+            if (blur) {
+                struct rediwm_pass_contrast contrast = {.backdrop = blur};
+                memcpy(contrast.under, c->contrast_under, sizeof(contrast.under));
                 // Recoloured text has no opaque interior: draw all of it blended.
                 pixman_region32_union(&clip, &clip, &core);
                 t.clip = &clip;
                 t.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
                 if (pixman_region32_not_empty(&clip))
-                    rediwm_scene_pass_add_texture_contrast(pass, &t, shaped ? &shape : NULL, contrast);
+                    rediwm_scene_pass_add_texture_contrast(pass, &t, shaped ? &shape : NULL, &contrast);
                 goto drawn;
             }
             if (pixman_region32_not_empty(&core)) {
