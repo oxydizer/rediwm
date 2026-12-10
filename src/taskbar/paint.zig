@@ -74,6 +74,29 @@ pub fn prepareBackground(bar: *Taskbar, omit_fill: bool) !*BarBuffer {
     return buf;
 }
 
+/// Replace the retained pair only after both allocations succeed.
+pub fn prepareBackgroundPair(bar: *Taskbar) !void {
+    const fallback = try prepareBackground(bar, false);
+    errdefer fallback.base.drop();
+    const outline = try prepareBackground(bar, true);
+    if (bar.background_fallback) |old| old.base.drop();
+    if (bar.background_outline) |old| old.base.drop();
+    bar.background_fallback = fallback;
+    bar.background_outline = outline;
+    bar.background_dirty = false;
+    bar.background_material_active = false;
+    presentBackground(bar, false);
+}
+
+/// The scene takes its own reference; both alternatives remain owned by the bar.
+pub fn presentBackground(bar: *Taskbar, material_active: bool) void {
+    const buf = (if (material_active) bar.background_outline else bar.background_fallback) orelse return;
+    bar.buffer_node.node.setPosition(0, 0);
+    bar.buffer_node.setBuffer(&buf.base);
+    bar.buffer_node.setDestSize(bar.box.width + bar.bleed.x, bar.box.height + bar.bleed.y);
+    bar.background_material_active = material_active;
+}
+
 pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
     if (bar.box.width <= 0) return;
     bar.renderAppTray();
