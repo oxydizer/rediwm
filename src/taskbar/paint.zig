@@ -55,8 +55,7 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
     bar.renderAppTray();
     const taskbar_height = bar.box.height;
     if (bar.background_dirty) {
-        renderPart(bar, now_ms, .background, 0, 0, bar.box.width + bar.bleed.x, taskbar_height + bar.bleed.y, bar.buffer_node, null);
-        bar.background_dirty = false;
+        bar.background_dirty = !renderPartChecked(bar, now_ms, .background, 0, 0, bar.box.width + bar.bleed.x, taskbar_height + bar.bleed.y, bar.buffer_node, null);
     }
     _ = renderItem(bar, now_ms, .start, .start, 2, bar.start_node, &bar.start_dirty);
     for (&bar.tray_dirty, 0..) |*dirty, i| {
@@ -118,6 +117,10 @@ fn renderItem(bar: *Taskbar, now_ms: i64, item: @import("config").taskbar_items.
 /// `retain`, when given, keeps a reference to the new raster there (replacing
 /// the one it held) instead of leaving the scene node as its only owner.
 pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_y: i32, logical_width: i32, logical_height: i32, node: *sn.Buffer, retain: ?*?*BarBuffer) void {
+    _ = renderPartChecked(bar, now_ms, part, origin_x, origin_y, logical_width, logical_height, node, retain);
+}
+
+fn renderPartChecked(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_y: i32, logical_width: i32, logical_height: i32, node: *sn.Buffer, retain: ?*?*BarBuffer) bool {
     const started = stats.nowNs();
     const scale = bar.wlr_output.scale;
     const buf = BarBuffer.forPart(bar, origin_x, origin_y, logical_width, logical_height) catch |err| {
@@ -127,7 +130,7 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
             old.base.drop();
             slot.* = null;
         };
-        return;
+        return false;
     };
     const stride: usize = @intCast(buf.width);
     const vertical = bar.position.vertical();
@@ -236,6 +239,7 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
         .capture => 0,
         .battery => paint_tray,
     });
+    return true;
 }
 
 /// The active input source's text ("EN", "あ") centred in its tray target,
