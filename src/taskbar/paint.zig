@@ -101,7 +101,12 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
     if (bar.box.width <= 0) return;
     bar.renderAppTray();
     const taskbar_height = bar.box.height;
-    if (bar.background_dirty) {
+    if (bar.background_dirty and bar.server.config.compositor.taskbar_material_enabled) {
+        prepareBackgroundPair(bar) catch {
+            bar.material.hide();
+            if (bar.background_material_active) presentBackground(bar, false);
+        };
+    } else if (bar.background_dirty) {
         bar.background_dirty = !renderPartChecked(bar, now_ms, .background, 0, 0, bar.box.width + bar.bleed.x, taskbar_height + bar.bleed.y, bar.buffer_node, null);
     }
     _ = renderItem(bar, now_ms, .start, .start, 2, bar.start_node, &bar.start_dirty);
@@ -488,4 +493,43 @@ fn backgroundPixel(bar: *Taskbar, px: f32, py: f32, scale: f32, fill: Color) Col
             .top = bar.position == .top,
             .side = if (bar.position.vertical()) bar.position else null,
         }, px, py, scale, fill, Color.outline());
+}
+
+/// Reconcile after reveal, independently of foreground raster dirt.
+pub fn syncMaterial(bar: *Taskbar) void {
+    const scene = @import("../effects/material_scene.zig");
+    const glass = @import("../glass.zig");
+    const config = bar.server.config.compositor;
+    const look = scene.current(bar.server);
+    if (!config.taskbar_material_enabled or look == null or bar.parked or bar.fullscreen_hidden or bar.buffer_node.opacity <= 0) {
+        hideMaterial(bar);
+        return;
+    }
+    if (bar.background_dirty or bar.background_outline == null) {
+        prepareBackgroundPair(bar) catch {
+            hideMaterial(bar);
+            bar.background_dirty = true;
+            bar.dirty = true;
+            return;
+        };
+    }
+    const output = @import("../Output.zig").fromWlr(bar.wlr_output) orelse {
+        hideMaterial(bar);
+        return;
+    };
+    const tint = Color.bar_fill();
+    const result = bar.material.syncChecked(output, bar.buffer_node, .{
+        .final = .{ .x = 0, .y = 0, .width = bar.box.width + bar.bleed.x, .height = bar.box.height + bar.bleed.y },
+        .radius = shape.effectiveRadius(barRadius(), @min(bar.box.width, bar.box.height)),
+        .fill = .{ tint.r, tint.g, tint.b, tint.a },
+    });
+    const active = result != .conventional;
+    if (active != bar.background_material_active) presentBackground(bar, active);
+    glass.Effect.setSigma(bar.glass_effect, if (active) look.?.blur else 0);
+}
+
+pub fn hideMaterial(bar: *Taskbar) void {
+    bar.material.hide();
+    if (bar.background_material_active) presentBackground(bar, false);
+    @import("../glass.zig").Effect.setSigma(bar.glass_effect, 0);
 }
