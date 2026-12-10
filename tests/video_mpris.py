@@ -1,0 +1,124 @@
+"""Exercise the real video provider on an isolated session bus."""
+import os
+import re
+import shutil
+import subprocess
+import time
+
+from video import playing, wait, control_clip, check_idle, capture, reference
+
+ROOT = "org.mpris.MediaPlayer2"
+PLAYER = ROOT + ".Player"
+PATH = "/org/mpris/MediaPlayer2"
+PROPS = "org.freedesktop.DBus.Properties"
+
+
+def check(ipc, env, tmp, binary):
+    for tool in ("dbus-daemon", "gdbus"):
+        if not shutil.which(tool):
+            raise AssertionError(f"MPRIS qualification requires {tool}")
+    address = "unix:path=" + str(tmp / "video-mpris.sock")
+    bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork",
+                            "--address=" + address], env=env)
+    private = dict(env, DBUS_SESSION_BUS_ADDRESS=address)
+
+    def call(name, method, *args, path=PATH, ok=True):
+        result = subprocess.run(["gdbus", "call", "--address", address,
+                                 "--dest", name, "--object-path", path,
+                                 "--method", method, *map(str, args)],
+                                env=private, capture_output=True, text=True, timeout=5)
+        assert (result.returncode == 0) == ok, (method, args, result.stdout, result.stderr)
+        return result.stdout
+
+    def names():
+        return call("org.freedesktop.DBus", "org.freedesktop.DBus.ListNames",
+                    path="/org/freedesktop/DBus")
+
+    try:
+        wait(lambda: (tmp / "video-mpris.sock").exists(), "private bus")
+        clip = tmp / "mpris-clock.mp4"
+        control_clip(clip, False)
+        with playing(ipc, private, tmp, binary, ["--hwdec=no", "--paused", clip]) as (win, proc, _):
+            name = ROOT + ".rediwm_video.instance" + str(proc.pid)
+            wait(lambda: name in names(), "MPRIS name")
+
+            def get(key, iface=PLAYER):
+                return call(name, PROPS + ".Get", iface, key)
+
+            def method(key, *args):
+                return call(name, PLAYER + "." + key, *args)
+
+            def status(expected):
+                wait(lambda: expected in get("PlaybackStatus"), expected)
+
+            def position():
+                return int(re.search(r"int64 (-?\d+)", get("Position"))[1])
+
+            def volume(value):
+                call(name, PROPS + ".Set", PLAYER, "Volume", "<" + value + ">")
+
+            def frame(at):
+                expected = reference(clip, at, tmp / "mpris-ref.png").getpixel((160, 90))[0]
+                def matches():
+                    im = capture(ipc, win, tmp / "mpris-frame.png")
+                    return abs(im.getpixel((im.width // 2, im.height // 2))[0] - expected) <= 1
+                wait(matches, f"MPRIS frame at {at}")
+
+            status("Paused")
+            assert "Videos" in get("Identity", ROOT)
+            metadata = get("Metadata")
+            assert clip.name in metadata and "12000000" in metadata, metadata
+            track = re.search(r"objectpath '([^']+)'", metadata)[1]
+            assert "true" in get("CanSeek")
+            assert "false" in get("CanGoNext")
+            assert "PlaybackStatus" in call(name, PROPS + ".GetAll", PLAYER)
+            frame(0)
+            method("SetPosition", track, "3000000")
+            frame(3)
+            assert abs(position() - 3000000) <= 100000
+            method("SetPosition", track + "stale", "8000000")
+            frame(3)
+            assert abs(position() - 3000000) <= 100000
+            method("Seek", "2000000")
+            frame(5)
+            method("Seek", "-2000000")
+            frame(3)
+            for requested, expected in (("0.25", 0.25), ("1.5", 1.5), ("0.0", 0.0), ("1.0", 1.0)):
+                volume(requested)
+                assert abs(float(re.search(r"<([^>]+)>", get("Volume"))[1]) - expected) < 0.001
+            call(name, PROPS + ".Set", PLAYER, "Volume", "<'invalid'>", ok=False)
+            call(name, PROPS + ".Get", PLAYER, "UnknownProperty", ok=False)
+            method("Play")
+            status("Playing")
+            wait(lambda: position() > 3400000, "advancing playback")
+            method("Pause")
+            status("Paused")
+            before = position()
+            time.sleep(0.3)
+            assert abs(position() - before) <= 100000
+            method("PlayPause")
+            status("Playing")
+            method("PlayPause")
+            status("Paused")
+            method("Stop")
+            status("Stopped")
+            method("Play")
+            status("Playing")
+            wait(lambda: 0 < position() < 2000000, "replay after stop")
+            method("Pause")
+            status("Paused")
+            check_idle(proc, 2)
+            print("MPRIS properties, volume, playback, exact frames, stale track and connected idle OK")
+            bus.terminate()
+            bus.wait(timeout=5)
+            ipc.focus_window(win)
+            ipc.key_down_up(57)
+            time.sleep(0.5)
+            assert proc.poll() is None
+            ipc.key_down_up(57)
+            check_idle(proc, 2)
+            print("MPRIS bus loss preserves local controls and idle OK")
+    finally:
+        if bus.poll() is None:
+            bus.terminate()
+            bus.wait(timeout=5)
