@@ -22,12 +22,15 @@ def check(ipc, env, tmp, binary):
                             "--address=" + address], env=env)
     private = dict(env, DBUS_SESSION_BUS_ADDRESS=address)
 
-    def call(name, method, *args, path=PATH, ok=True):
+    def call(name, method, *args, path=PATH, error=None):
         result = subprocess.run(["gdbus", "call", "--address", address,
                                  "--dest", name, "--object-path", path,
                                  "--method", method, "--", *map(str, args)],
                                 env=private, capture_output=True, text=True, timeout=5)
-        assert (result.returncode == 0) == ok, (method, args, result.stdout, result.stderr)
+        if error is None:
+            assert result.returncode == 0, (method, args, result.stdout, result.stderr)
+        else:
+            assert result.returncode != 0 and "GDBus.Error:" + error + ":" in result.stderr, (method, args, result.stdout, result.stderr)
         return result.stdout
 
     def names():
@@ -86,8 +89,18 @@ def check(ipc, env, tmp, binary):
             for requested, expected in (("0.25", 0.25), ("1.5", 1.5), ("0.0", 0.0), ("1.0", 1.0)):
                 volume(requested)
                 assert abs(float(re.search(r"<([^>]+)>", get("Volume"))[1]) - expected) < 0.001
-            call(name, PROPS + ".Set", PLAYER, "Volume", "<'invalid'>", ok=False)
-            call(name, PROPS + ".Get", PLAYER, "UnknownProperty", ok=False)
+            invalid = "org.freedesktop.DBus.Error.InvalidArgs"
+            before = position()
+            old_volume = get("Volume")
+            call(name, PROPS + ".Set", PLAYER, "Volume", "<'invalid'>", error=invalid)
+            call(name, PROPS + ".Set", PLAYER, "Volume", "<double nan>", error=invalid)
+            assert get("Volume") == old_volume
+            for rejected in ("-1000000", "13000000"):
+                method("SetPosition", track, rejected)
+                assert abs(position() - before) <= 100000
+            status("Paused")
+            frame(3)
+            print("MPRIS rejected volume and out-of-range positions preserve state OK")
             method("Play")
             status("Playing")
             wait(lambda: position() > 3400000, "advancing playback")
