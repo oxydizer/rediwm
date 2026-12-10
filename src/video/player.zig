@@ -95,6 +95,7 @@ const Player = struct {
     subtitles: ?Track = null,
     show_subtitles: bool = false,
     gain: ?u32 = null,
+    track_generation: u64 = 0,
     last_pts: ?i64 = null,
     stepping: bool = false,
     scrub_playing: ?bool = null,
@@ -150,6 +151,7 @@ const Player = struct {
         self.pipe = pipe;
         self.audio_track = media.default_track;
         self.path = owned;
+        self.track_generation += 1;
         self.clock = .{ .media = target };
         self.paused = paused;
         self.started = false;
@@ -417,7 +419,28 @@ const Player = struct {
         return std.math.lossyCast(i64, @as(f64, @floatFromInt(self.pipe.?.media.duration)) * value);
     }
 
+    fn mprisSnapshot(owner: *anyopaque) @import("mpris.zig").Snapshot {
+        const self: *Player = @ptrCast(@alignCast(owner));
+        const pipe = self.pipe orelse return .{};
+        const osd = &self.window.osd;
+        return .{
+            .loaded = true,
+            .paused = self.paused,
+            .ended = self.ended,
+            .title = std.fs.path.basename(self.path),
+            .generation = self.track_generation,
+            .duration_ns = pipe.media.duration,
+            .position_ns = self.position(clocks.now()),
+            .volume = if (osd.muted) 0 else @as(f64, @floatFromInt(osd.volume)) / 100,
+        };
+    }
+
     fn loop(self: *Player, bus: *@import("bus.zig").Transport) !void {
+        var provider: @import("mpris.zig").Provider = .{ .owner = self, .snapshot = mprisSnapshot };
+        var installed = false;
+        defer if (installed) {
+            if (bus.connection) |conn| conn.unregisterMethodsByOwner(&provider);
+        };
         const display = self.window.display;
         const sys = @import("c");
         const timer = sys.timerfd_create(sys.CLOCK_MONOTONIC, sys.TFD_CLOEXEC | sys.TFD_NONBLOCK);
@@ -430,6 +453,12 @@ const Player = struct {
             const w = self.window;
             const woken_at = clocks.now();
             bus.tick();
+            if (bus.ready and !installed) {
+                if (bus.connection) |conn| {
+                    provider.install(conn) catch conn.close();
+                    installed = !conn.closed;
+                }
+            }
             var deadline = w.osd.tick(woken_at);
             self.controls();
             if (w.configured) {
