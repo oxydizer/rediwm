@@ -598,7 +598,9 @@ fn pollWindows(
 
     // The process-wide wakes: service, endpoint, transfer, search and thumbnails.
     const process_wakes = 5;
-    var fds: [1 + max_windows * Client.poll_slots + process_wakes]c.struct_pollfd = undefined;
+    const watch_slots = 2;
+    const app_search = @import("app_search.zig");
+    var fds: [1 + max_windows * (Client.poll_slots + watch_slots) + process_wakes]c.struct_pollfd = undefined;
     fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
     var timeout: c_int = -1;
     for (windows.items, 0..) |window, i| {
@@ -612,7 +614,14 @@ fn pollWindows(
         timeout = if (timeout < 0) left else @min(timeout, left);
     }
 
-    const service_slot = 1 + windows.items.len * Client.poll_slots;
+    const watch_base = 1 + windows.items.len * Client.poll_slots;
+    for (windows.items, 0..) |window, i| {
+        for (0..watch_slots) |slot| {
+            fds[watch_base + i * watch_slots + slot] = .{ .fd = app_search.watchFd(&window.app, slot == 1), .events = c.POLLIN, .revents = 0 };
+        }
+        if (app_search.refreshTimeout(&window.app)) |wait| timeout = if (timeout < 0) wait else @min(timeout, wait);
+    }
+    const service_slot = watch_base + windows.items.len * watch_slots;
     fds[service_slot] = .{ .fd = service.updateWakeFd(), .events = c.POLLIN, .revents = 0 };
     // Launches handed over by the endpoint; drained by `openRequested`.
     const endpoint_fd: c_int = if (endpoint) |active| (if (active.serving()) active.openWakeFd() else -1) else -1;
@@ -637,6 +646,12 @@ fn pollWindows(
     if (fds[service_slot].revents & c.POLLIN != 0) {
         _ = service.drainUpdateWake();
         for (windows.items) |window| window.app.serviceUpdated();
+    }
+    for (windows.items, 0..) |window, i| {
+        for (0..watch_slots) |slot| {
+            if (fds[watch_base + i * watch_slots + slot].revents & c.POLLIN != 0)
+                app_search.drainWatch(&window.app, slot == 1);
+        }
     }
     if (fds[search_slot].revents & c.POLLIN != 0) {
         _ = search_engine.drainWake();

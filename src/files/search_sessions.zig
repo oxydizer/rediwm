@@ -5,11 +5,14 @@
 //! token. They never retain an App or window pointer.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const watch = @import("platform").watch;
 
 const Cancellation = struct {
     references: std.atomic.Value(usize) = .init(1),
     cancelled: std.atomic.Value(bool) = .init(false),
     root_path: ?[:0]u8 = null,
+    watcher: watch.Watcher = .{},
+    watch_incomplete: std.atomic.Value(bool) = .init(false),
     root_device: std.atomic.Value(u64) = .init(0),
     root_inode: std.atomic.Value(u64) = .init(0),
     root_identity_state: std.atomic.Value(u8) = .init(0),
@@ -30,6 +33,7 @@ const Cancellation = struct {
         const previous = self.references.fetchSub(1, .acq_rel);
         std.debug.assert(previous > 0);
         if (previous == 1) {
+            self.watcher.deinit();
             if (self.root_path) |path| std.heap.c_allocator.free(path);
             std.heap.c_allocator.destroy(self);
         }
@@ -77,6 +81,29 @@ pub const SessionLease = struct {
         if (self.token.root_path != null) return error.RootPathAlreadySet;
         if (path.len == 0 or path[0] != '/') return error.InvalidSearchRoot;
         self.token.root_path = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
+    }
+
+    /// Initialized before workers receive this generation.
+    pub fn enableWatch(self: SessionLease) void {
+        self.token.watcher = watch.Watcher.init() catch {
+            self.token.watch_incomplete.store(true, .release);
+            return;
+        };
+    }
+
+    /// Workers install watches before reading directory entries.
+    pub fn watchDirectory(self: SessionLease, path: []const u8) void {
+        if (self.token.watcher.fd < 0) return;
+        if (self.token.watcher.add(path, .{ .created = true, .deleted = true, .moved_from = true, .moved_to = true }) == null)
+            self.token.watch_incomplete.store(true, .release);
+    }
+
+    pub fn watcher(self: SessionLease) watch.Watcher {
+        return self.token.watcher;
+    }
+
+    pub fn watchIncomplete(self: SessionLease) bool {
+        return self.token.watch_incomplete.load(.acquire);
     }
 
     pub fn rootPath(self: SessionLease) ?[:0]const u8 {

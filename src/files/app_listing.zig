@@ -416,7 +416,10 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
         }
         return;
     }
-    if (self.snapshot) |old| old.destroy();
+    if (self.snapshot) |old| {
+        if (std.mem.eql(u8, old.dir, snap.dir)) app_search.requestRefresh(self);
+        old.destroy();
+    }
     self.snapshot = snap;
     // A listing carries a Git result on entering a folder; a rescan keeps
     // the window's until the Git thread publishes the next.
@@ -673,7 +676,7 @@ pub fn rebuildView(self: *App) void {
     self.last_click_index = null;
     if (self.error_message == null) {
         if (self.recursive_search_active) {
-            for (self.recursive_results.items) |result| {
+            for (app_search.displayedResults(self)) |result| {
                 if (!self.matches(result)) continue;
                 const previous = if (selected_paths.get(result.path)) |item| prev: {
                     break :prev if (std.meta.eql(item.entry_key, result.entry_key)) item else null;
@@ -805,7 +808,7 @@ pub fn rebuildView(self: *App) void {
         (old_focus != null and self.focused_index == null))) self.dismissMenu();
     _ = self.validatedMenuCount();
     if (self.recursive_search_active) {
-        const projected = self.recursive_results.items.len;
+        const projected = app_search.displayedResults(self).len;
         self.recursive_next_projection_count = @max(32, projected * 2);
     }
     if (self.recursive_search_active and self.restore_view) self.restoreView() else self.clampScroll();

@@ -286,6 +286,7 @@ fn runTask(input: Task) Result {
             root_cursor.deinit();
         }
         result.cursor = cursor;
+        result.lease.watchDirectory(path);
     }
 
     if (result.lease.isCancelled()) {
