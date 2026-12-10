@@ -107,6 +107,10 @@ def check(ipc, env, tmp, binary):
             wait(lambda: 0 < position() < 2000000, "replay after stop")
             method("Pause")
             status("Paused")
+            # Volume.Set reveals the OSD for three seconds. Wait for this
+            # intentionally active UI to disappear before asserting the
+            # player's strict, zero-wakeup steady-state idle contract.
+            time.sleep(3.2)
             check_idle(proc, 2)
             print("MPRIS properties, volume, playback, exact frames, stale track and connected idle OK")
             bus.terminate()
