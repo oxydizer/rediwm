@@ -61,6 +61,7 @@ const transform_labels = [_]i18n.Message{ i18n.msg("Normal"), i18n.msg("90°"), 
 const adaptive_sync_labels = [_]i18n.Message{ i18n.msg("Off"), i18n.msg("Automatic"), i18n.msg("Always") };
 /// In `ScrollDirection` order: auto, horizontal, vertical.
 const scroll_direction_labels = [_]i18n.Message{ i18n.msg("Automatic"), i18n.msg("Horizontal"), i18n.msg("Vertical") };
+const sdr_white_stops = [_]f32{ 80, 100, 120, 150, 203, 250, 300, 400, 500 };
 const row_height = panel.metrics.control_height;
 const nl_temp_min: f32 = 1700;
 const nl_temp_max: f32 = 10000;
@@ -467,7 +468,7 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
     const brightness = std.fmt.bufPrint(&out.sdr_white_value_buf, "{d:.0} cd/m²", .{nits}) catch "";
     out.hdr_rows[out.hdr_row_count] = panel.sliderRow(&out.sdr_white_row_children, &out.sdr_white_header_children, i18n.tr("SDR brightness"), .{
         .name = "sdr_white",
-        .kind = .{ .slider = .{ .style = .settings, .disabled = mode != .on, .value = nits, .min = output_config.sdr_white_min, .max = output_config.sdr_white_max, .step = 1, .owner = out, .on_change = &onSdrWhiteChanged } },
+        .kind = .{ .slider = .{ .style = .settings, .disabled = mode != .on, .value = nits, .min = output_config.sdr_white_min, .max = output_config.sdr_white_max, .step = 1, .snap_points = &sdr_white_stops, .owner = out, .on_change = &onSdrWhiteChanged } },
     }, brightness);
     out.hdr_row_count += 1;
     // Report driver refusal, or explain the remaining experimental status.

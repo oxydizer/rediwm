@@ -334,7 +334,21 @@ pub fn setFromPointer(widget: *Widget, pointer_x: f32) void {
     const data = widget.kind.slider;
     const w = widget.computed_width;
     const fraction = if (w > 0) std.math.clamp((pointer_x - widget.computed_x) / w, 0, 1) else 0;
-    setValue(widget, data.min + fraction * (data.max - data.min));
+    const raw = data.min + fraction * (data.max - data.min);
+    var value = raw;
+    // A small logical-pixel capture radius keeps the stops usable at any scale.
+    if (w > 0 and data.max > data.min) {
+        var distance = 4 * (data.max - data.min) / w;
+        for (data.snap_points) |point| {
+            if (point < data.min or point > data.max) continue;
+            const delta = @abs(raw - point);
+            if (delta < distance) {
+                distance = delta;
+                value = point;
+            }
+        }
+    }
+    setValue(widget, value);
 }
 
 test "setFromPointer maps position across the widget's own width" {
@@ -467,4 +481,23 @@ test "shaded sliders preserve clipped pixels at fractional scales" {
             }
         }
     }
+}
+
+test "magnetic stops capture nearby pointer values but leave other values free" {
+    var widget = Widget{ .kind = .{ .slider = .{
+        .value = 80, .min = 80, .max = 1000, .step = 1,
+        .snap_points = &.{ 100, 120, 203, 500 },
+        .on_change = &struct {
+            fn call(_: ?*anyopaque, _: usize, _: f32) void {}
+        }.call,
+    } } };
+    widget.computed_width = 920;
+    setFromPointer(&widget, 125);
+    try std.testing.expectEqual(@as(f32, 203), widget.kind.slider.value);
+    setFromPointer(&widget, 130);
+    try std.testing.expectEqual(@as(f32, 210), widget.kind.slider.value);
+    setValue(&widget, 202);
+    try std.testing.expectEqual(@as(f32, 202), widget.kind.slider.value);
+    setFromPointer(&widget, 920);
+    try std.testing.expectEqual(@as(f32, 1000), widget.kind.slider.value);
 }
