@@ -206,3 +206,21 @@ Committed renderer infrastructure; nothing marks the clock yet (A3).
 - Correction (after native qualification of 394ee143 failed `text over white is 255`): the shaped shader's shadow branch tested only `mode > 1.5`, so mode 4 drew a shadow in the last `color` uniform (white after a fill) over the whole box. Mode tests are now ranges. Reproduced and verified on llvmpipe through EGL surfaceless with the generated GLES sources (plain, shaped, polygon, linear and client-colour variants). The gamma 2.2 decode is a cubic fit (≤ 0.002 off near the threshold), because llvmpipe's JIT crashes on `pow()` of the samples. Explicit effect identity replaced the nearest-effect-in-tree rule. Stray `.o` files from local compile checks were removed from the tree.
 - Tests: `scene_pass_test_backdrop.c` `gate_backdrop_contrast` covers black over light, white over dark, uniform over mixed, half opacity, and fallback without or beyond the blur (on Vulkan it expects fallback). `projection_test_damage.c` covers serial change damage and content propagation.
 - Shaders: SPIR-V was regenerated with the pinned glslang 16.6.0; the pre-change baseline reproduced byte-identically.
+
+### A3+A4 implementation (2026-12-10)
+
+Authorized after A1+A2 passed native qualification at `aa887f46`.
+
+- A3: `taskbar/paint.zig` `clockContrastEffect(preset, presentation, serial)` names the bar's glass serial only for the Clear Air preset with Clear Air presentation. Every other preset, the conventional background, and a bar without glass name nothing (theme colour). `syncMaterial` sets it on `clock_node` every sync, so a recreated effect is picked up immediately and a stale serial matches nothing. `hideMaterial` (parked, fullscreen, disabled, fallback) clears it. Only the clock is named. The clock raster is never repainted for it; the setter is a no-op when nothing changed.
+- A4, damage (`scene_output_contrast.c`, `scene_output_decide_effects`):
+  - When an effect re-blurs, the whole device box of every entry that names its serial is damaged, wherever it lies.
+  - When a named effect is not drawn on the output for a frame (its cache is unseen: destroyed, hidden, moved away), its readers are damaged whole once, before the cache is dropped. They then draw their theme colour.
+  - A change of the named serial (material switch, fallback) restyles the clock's box through the projection.
+  - Movement and reveal move the bar's glass, which re-blurs. Clock moves damage its old and new boxes.
+  - Partial damage that does not re-take the blur leaves the decision unchanged, so the redrawn part matches the rest.
+- Unsupported paths: Vulkan and redirected passes draw the clock normally, as before. A re-blur on Vulkan still damages the clock box (cheap; no extra frames).
+- Performance: no readback, render target, timer or frame request. Damage is limited to the clock box when a blur it reads changes.
+- Tests:
+  - `glass_test.c` `contrast_checks` (`zig build test-glass`, no GPU) runs projection, collect and `decide_effects` on a headless output. It covers association by serial with another glass stacked between, restacking above the reader, partial damage below the bar damaging the clock whole, a reader outside the glass box, an unrelated blur not damaging readers, effect destruction and recreation with renaming, and material switching damage. Mutation checked: dropping either damage union fails it.
+  - `taskbar/tests.zig` covers the material policy.
+- Native qualification pending: the visual matrix (white/black/mixed windows under the clock, a moving window, auto-hide, reveal, fractional scale, rotation, multiple outputs, Frosted/Smoke/disabled, stationary idle).

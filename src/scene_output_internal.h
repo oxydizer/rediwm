@@ -152,6 +152,14 @@ bool scene_output_decide_effects(struct rediwm_output_renderer *r, struct output
 // The primary swapchain, limited to asynchronous-flip modifiers while a game
 // tears (scene_output_async.c).
 bool scene_output_configure_swapchain(struct rediwm_scene_output *out, const struct wlr_output_state *state);
+// The effect entry below `entries[at]` that its contrast_effect names, or NULL
+// (scene_output_contrast.c).
+const struct entry *scene_output_contrast_effect(const struct entry *entries, size_t len, size_t at);
+// Adds the whole device box of every entry that names effect `serial` to
+// `changed`: its colour is chosen for the whole box, so any change to what it
+// reads must redraw all of it.
+void scene_output_contrast_damage(const struct entry *entries, size_t len, uint64_t serial,
+    const struct output_view *v, pixman_region32_t *changed);
 bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e, struct rediwm_scene_output *out,
     struct wlr_render_pass *pass, const struct output_view *v, pixman_region32_t *damage, bool backdrop);
 
