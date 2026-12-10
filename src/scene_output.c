@@ -256,7 +256,7 @@ static bool try_scanout(struct entry *e, struct rediwm_scene_output *out,
     if (b->wait_timeline && !out->out_timeline) return false;
     // Scanout shows the client's buffer as it is: a dimmed window needs the pass.
     if (!b->buffer || c->transform != v->transform || c->opacity != 1 ||
-        c->dim_brightness > 0 || c->dim_saturation > 0 || c->adaptive_contrast) return false;
+        c->dim_brightness > 0 || c->dim_saturation > 0 || c->contrast_effect) return false;
     const struct wlr_output_image_description *desc = state->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION ?
         state->image_description : out->output->image_description;
     if (desc) {

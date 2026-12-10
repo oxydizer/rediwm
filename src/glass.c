@@ -159,6 +159,10 @@ void rediwm_glass_set_sigma(struct glass_effect *effect, float sigma)
 	effect->sigma = sigma;
 	rediwm_node_touch(&effect->node->node);
 }
+uint64_t rediwm_glass_serial(const struct glass_effect *effect)
+{
+	return effect ? effect->serial : 0;
+}
 void rediwm_glass_detach(struct glass_effect *effect)
 {
 	if (effect)

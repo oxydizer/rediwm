@@ -249,7 +249,7 @@ static void resolve_leaf(struct rediwm_projection *p, struct group *g, struct re
     content->primaries = b->primaries;
     content->color_encoding = b->color_encoding;
     content->color_range = b->color_range;
-    content->adaptive_contrast = b->adaptive_contrast;
+    content->contrast_effect = b->contrast_effect;
   }
   if (w->dim) {
     item->content.dim_brightness = w->dim->brightness;

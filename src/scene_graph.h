@@ -386,9 +386,9 @@ struct rediwm_content {
   enum wlr_color_named_primaries primaries;
   enum wlr_color_encoding color_encoding;
   enum wlr_color_range color_range;
-  // `rediwm_buffer.adaptive_contrast`: drawn black or white over the effect
-  // below it in its tree (rediwm_scene_pass_add_texture_contrast).
-  bool adaptive_contrast;
+  // `rediwm_buffer.contrast_effect`: the serial of the glass effect whose blur
+  // colours this item (rediwm_scene_pass_add_texture_contrast); 0 for none.
+  uint64_t contrast_effect;
 };
 // Field by field: this is compiled by zig cc, where memcmp() == 0 lowers to
 // compiler-rt's bytewise bcmp, which cost more than the work it skipped.
@@ -405,7 +405,7 @@ static inline bool rediwm_content_equal(const struct rediwm_content *a,
          a->filter_mode == b->filter_mode &&
          a->transfer_function == b->transfer_function &&
          a->primaries == b->primaries && a->color_encoding == b->color_encoding &&
-         a->color_range == b->color_range && a->adaptive_contrast == b->adaptive_contrast;
+         a->color_range == b->color_range && a->contrast_effect == b->contrast_effect;
 }
 // Content scaled by anything but 1:1 is always filtered bilinearly: a nearest
 // filter chosen for pixel-exact content would shimmer under zoom.
