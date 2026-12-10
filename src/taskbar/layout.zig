@@ -169,7 +169,7 @@ pub fn relayout(bar: *Taskbar, output_box: wlr.Box) void {
     for (bar.chips.items) |*chip| chip.dirty = true;
     bar.render(now_ms, paint_start | paint_chips | paint_tray | paint_clock);
     bar.scheduleClockTick();
-    bar.dirty = false;
+    bar.dirty = bar.background_dirty;
     bar.paint_causes = 0;
     if (Output.fromWlr(bar.wlr_output)) |output| if (output.wifi_popup) |popup| {
         if (bar.itemBox(.wifi) == null) output.closeWifi() else popup.refresh();
