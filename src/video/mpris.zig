@@ -133,16 +133,51 @@ const introspection = "<node><interface name='org.freedesktop.DBus.Introspectabl
     "<interface name='org.mpris.MediaPlayer2.Player'>" ++
     "<property name='PlaybackStatus' type='s' access='read'/><property name='Rate' type='d' access='read'/><property name='MinimumRate' type='d' access='read'/><property name='MaximumRate' type='d' access='read'/><property name='Metadata' type='a{sv}' access='read'/><property name='Volume' type='d' access='read'/><property name='Position' type='x' access='read'/><property name='CanGoNext' type='b' access='read'/><property name='CanGoPrevious' type='b' access='read'/><property name='CanPlay' type='b' access='read'/><property name='CanPause' type='b' access='read'/><property name='CanSeek' type='b' access='read'/><property name='CanControl' type='b' access='read'/></interface></node>";
 
+pub const Command = union(enum) {
+    play,
+    pause,
+    toggle,
+    stop,
+    seek: i64,
+    position: i64,
+};
+
 pub const Provider = struct {
     owner: *anyopaque,
     snapshot: *const fn (*anyopaque) Snapshot,
+    command: *const fn (*anyopaque, Command) void,
 
     pub fn install(self: *Provider, conn: *dbus.Connection) !void {
         errdefer conn.unregisterMethodsByOwner(self);
         inline for (.{"Get", "GetAll"}) |method| {
             try conn.register(.{ .path = path, .interface = properties, .member = method, .owner = self, .callback = property });
         }
+        inline for (.{"Play", "Pause", "PlayPause", "Stop", "Seek", "SetPosition"}) |method| {
+            try conn.register(.{ .path = path, .interface = player, .member = method, .owner = self, .callback = playback });
+        }
         try conn.register(.{ .path = path, .interface = "org.freedesktop.DBus.Introspectable", .member = "Introspect", .owner = self, .callback = introspect });
+    }
+
+    fn playback(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) !void {
+        const self: *Provider = @ptrCast(@alignCast(owner.?));
+        var reader = request.body;
+        const method = request.headers.member.?;
+        const invalid = "org.freedesktop.DBus.Error.InvalidArgs";
+        var action: ?Command = null;
+        if (eq(u8, method, "Seek")) {
+            action = .{ .seek = (reader.int(i64) catch return conn.replyError(request, invalid, "Expected offset")) *| 1000 };
+        } else if (eq(u8, method, "SetPosition")) {
+            const track = reader.objectPath() catch return conn.replyError(request, invalid, "Expected track");
+            const pos = reader.int(i64) catch return conn.replyError(request, invalid, "Expected position");
+            const s = self.snapshot(self.owner);
+            var buf: [96]u8 = undefined;
+            if (s.loaded and pos >= 0 and pos <= micros(s.duration_ns) and eq(u8, track, try s.track(&buf))) action = .{ .position = pos *| 1000 };
+        } else if (eq(u8, method, "Play")) action = .play else if (eq(u8, method, "Pause")) action = .pause else if (eq(u8, method, "PlayPause")) action = .toggle else if (eq(u8, method, "Stop")) action = .stop;
+        reader.done() catch return conn.replyError(request, invalid, "Unexpected arguments");
+        if (action) |cmd| self.command(self.owner, cmd);
+        var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
+        defer body.deinit();
+        try conn.reply(request, "", &body);
     }
 
     fn introspect(_: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) !void {
