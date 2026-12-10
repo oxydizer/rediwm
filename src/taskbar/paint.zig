@@ -47,6 +47,7 @@ const glyphSd = Taskbar.glyphSd;
 const edgeCoverage = Taskbar.edgeCoverage;
 const chipRasterPad = Taskbar.chipRasterPad;
 const chip_button = @import("../taskbar/chip_button.zig");
+const glyph_layers = @import("glyph_layers.zig");
 const repaintChipTitle = Taskbar.repaintChipTitle;
 const drawPartText = Taskbar.drawPartText;
 
@@ -107,11 +108,15 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
             if (bar.background_material_active) presentBackground(bar, false);
         };
     } else if (bar.background_dirty) {
-        bar.background_dirty = !renderPartChecked(bar, now_ms, .background, 0, 0, bar.box.width + bar.bleed.x, taskbar_height + bar.bleed.y, bar.buffer_node, null);
+        bar.background_dirty = !renderPartChecked(bar, now_ms, .background, 0, 0, bar.box.width + bar.bleed.x, taskbar_height + bar.bleed.y, bar.buffer_node, null, .all);
     }
     _ = renderItem(bar, now_ms, .start, .start, 2, bar.start_node, &bar.start_dirty);
+    const layers = glyphLayersWanted(bar);
     for (&bar.tray_dirty, 0..) |*dirty, i| {
-        if (renderItem(bar, now_ms, trayItem(i), .{ .tray = i }, 2, bar.tray_nodes[i], dirty) and
+        const split = glyph_layers.adapts(layers, trayGlyph(bar, i));
+        // Going between one raster and two repaints the item.
+        if (split != bar.tray_split[i]) dirty.* = true;
+        if (renderTray(bar, now_ms, i, split, dirty) and
             i == @intFromEnum(TrayKind.volume) and (causes & paint_audio) != 0) stats.recordTaskbarAudioPaint();
     }
     _ = renderItem(bar, now_ms, .clock, .clock, 0, bar.clock_node, &bar.clock_dirty);
@@ -153,7 +158,14 @@ fn renderItem(bar: *Taskbar, now_ms: i64, item: @import("config").taskbar_items.
     };
     node.node.setEnabled(true);
     if (!dirty.*) return false;
-    const left = if (bar.position.vertical()) area.x else switch (part) {
+    renderPart(bar, now_ms, part, rasterLeft(bar, part, area.x) - pad, area.y, area.width + 2 * pad, area.height, node, null);
+    dirty.* = false;
+    return true;
+}
+
+/// The left edge (bar-local logical px) of an item's raster before padding.
+fn rasterLeft(bar: *Taskbar, part: Part, area_x: i32) i32 {
+    return if (bar.position.vertical()) area_x else switch (part) {
         .start => bar.startX(),
         .tray => |index| @as(i32, @intFromFloat(@floor(bar.trayPositions()[index]))),
         .clock => @as(i32, @intFromFloat(@floor(bar.clockX()))),
@@ -161,18 +173,117 @@ fn renderItem(bar: *Taskbar, now_ms: i64, item: @import("config").taskbar_items.
         .capture => @as(i32, @intFromFloat(@floor(bar.captureX()))),
         else => unreachable,
     };
-    renderPart(bar, now_ms, part, left - pad, area.y, area.width + 2 * pad, area.height, node, null);
+}
+
+/// Whether this bar paints glyph layers (`glyph_layers.wanted`).
+pub fn glyphLayersWanted(bar: *Taskbar) bool {
+    const look = @import("../effects/material_scene.zig").current(bar.server);
+    return glyph_layers.wanted(bar.server.config.compositor.taskbar_material_enabled,
+        look != null and look.?.preset == .clear, bar.glass_effect != null, bar.server.renderer.isGles2());
+}
+
+/// What tray item `i` shows now, as far as adaptation goes: alerts keep their
+/// danger colour, busy transfers their accent arc and dots.
+fn trayGlyph(bar: *Taskbar, i: usize) glyph_layers.Glyph {
+    const kind: TrayKind = @enumFromInt(i);
+    return switch (kind) {
+        .volume => .{ .alert = bar.audio_muted },
+        .wifi, .wired => .{ .alert = bar.network_offline },
+        .transfers => .{ .busy = if (bar.server.transfers) |client| busy: {
+            const summary = client.model.summary();
+            break :busy summary.active != 0 or summary.attention or summary.failed > 0;
+        } else false },
+        .power, .input_source, .desktop_mode => .{},
+    };
+}
+
+/// Everything that draws tray item `i`'s glyph raster (`glyph_layers.key`).
+fn trayGlyphKey(bar: *Taskbar, now_ms: i64, i: usize, x: i32, y: i32, width: i32, height: i32) u64 {
+    const kind: TrayKind = @enumFromInt(i);
+    const colour = Color.lerp(Color.tray_icon(), Color.tray_icon_hover(), bar.tray[i].hover.value(now_ms));
+    const part_x: f32 = if (bar.position.vertical())
+        @floatFromInt(@divTrunc(bar.box.width - trayHit(), 2))
+    else
+        bar.trayPositions()[i];
+    const label: []const u8 = if (kind == .input_source)
+        (if (bar.server.input_sources) |sources| sources.activeLabel() else "")
+    else
+        "";
+    const seeding = if (bar.server.transfers) |client| client.model.summary().seeding > 0 else false;
+    return glyph_layers.key(.{
+        .kind = i,
+        .box = [4]i32{ x, y, width, height },
+        .bar = [2]i32{ bar.box.width, bar.box.height },
+        .vertical = bar.position.vertical(),
+        .scale = @as(u32, @bitCast(bar.wlr_output.scale)),
+        .part_x = @as(u32, @bitCast(part_x)),
+        .press = @as(u32, @bitCast(bar.tray[i].press.value(now_ms))),
+        .colour = [4]u32{ @bitCast(colour.r), @bitCast(colour.g), @bitCast(colour.b), @bitCast(colour.a) },
+        .volume = @import("ui").layout.volumeIcon(bar.audio_volume, bar.audio_muted),
+        .mode = bar.server.world.workspaces.mode,
+        .seeding = seeding,
+        .label = label,
+    });
+}
+
+/// Tray item `i`: one raster as before, or under Clear Air (`glyph_layers`)
+/// its body in `tray_nodes[i]` and its glyph alone in `tray_glyph_nodes[i]`
+/// above it. Both have the same box, so with no glass named they composite to
+/// that one raster.
+fn renderTray(bar: *Taskbar, now_ms: i64, i: usize, split: bool, dirty: *bool) bool {
+    const node = bar.tray_nodes[i];
+    const glyph = bar.tray_glyph_nodes[i];
+    const area = bar.itemLocalBox(trayItem(i)) orelse {
+        node.node.setEnabled(false);
+        glyph.node.setEnabled(false);
+        return false;
+    };
+    node.node.setEnabled(true);
+    glyph.node.setEnabled(bar.tray_split[i]);
+    if (!dirty.*) return false;
+    const part: Part = .{ .tray = i };
+    const pad = 2;
+    const x = rasterLeft(bar, part, area.x) - pad;
+    const width = area.width + 2 * pad;
+    if (!split) {
+        renderPart(bar, now_ms, part, x, area.y, width, area.height, node, null);
+        if (bar.tray_split[i]) dropGlyphLayer(glyph);
+        bar.tray_glyph_key[i] = 0;
+    } else {
+        _ = renderPartChecked(bar, now_ms, part, x, area.y, width, area.height, node, null, .body);
+        // The glyph raster stays while nothing that draws it changed: a hover
+        // step repaints the pill alone, and the fill under the glyph follows it.
+        const key = trayGlyphKey(bar, now_ms, i, x, area.y, width, area.height);
+        if (key != bar.tray_glyph_key[i])
+            bar.tray_glyph_key[i] = if (renderPartChecked(bar, now_ms, part, x, area.y, width, area.height, glyph, null, .glyph)) key else 0;
+        const under = glyph_layers.hoverUnder(ui_theme.taskbar(.surface_hover), bar.tray[i].hover.value(now_ms));
+        glyph.setContrastUnder(&under);
+        glyph.node.setEnabled(true);
+    }
+    bar.tray_split[i] = split;
     dirty.* = false;
     return true;
+}
+
+/// Back to one raster: the glyph layer holds and names nothing.
+fn dropGlyphLayer(glyph: *sn.Buffer) void {
+    glyph.setBuffer(null);
+    glyph.setContrastEffect(0);
+    glyph.setContrastUnder(&.{ 0, 0, 0, 0 });
+    glyph.node.setEnabled(false);
 }
 
 /// `retain`, when given, keeps a reference to the new raster there (replacing
 /// the one it held) instead of leaving the scene node as its only owner.
 pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_y: i32, logical_width: i32, logical_height: i32, node: *sn.Buffer, retain: ?*?*BarBuffer) void {
-    _ = renderPartChecked(bar, now_ms, part, origin_x, origin_y, logical_width, logical_height, node, retain);
+    _ = renderPartChecked(bar, now_ms, part, origin_x, origin_y, logical_width, logical_height, node, retain, .all);
 }
 
-fn renderPartChecked(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_y: i32, logical_width: i32, logical_height: i32, node: *sn.Buffer, retain: ?*?*BarBuffer) bool {
+/// Which pixels of a part a raster holds: all of them, or, for a tray item
+/// painted as glyph layers, its body (the pill) or its glyph alone.
+pub const Layers = enum { all, body, glyph };
+
+fn renderPartChecked(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_y: i32, logical_width: i32, logical_height: i32, node: *sn.Buffer, retain: ?*?*BarBuffer, layers: Layers) bool {
     const started = stats.nowNs();
     const scale = bar.wlr_output.scale;
     const buf = BarBuffer.forPart(bar, origin_x, origin_y, logical_width, logical_height) catch |err| {
@@ -221,7 +332,10 @@ fn renderPartChecked(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
         shape.polygon(ui_theme.global.taskbar_shape, @floatFromInt(bar.box.width), @floatFromInt(bar.box.height))
     else
         null;
-    if (polygon) |poly| {
+    if (layers == .glyph) {
+        // A reused buffer still holds an earlier frame: the glyph goes over nothing.
+        @memset(buf.pixels, 0);
+    } else if (polygon) |poly| {
         // The raster reaches no further than the bar's own box.
         shape.paintPolygon(Color, .{ .pixels = buf.pixels, .stride = stride, .width = @intCast(buf.width), .height = @intCast(buf.height), .scale = scale }, poly, ui_theme.global.taskbar_outline_width, Color.bar_fill(), Color.outline());
     } else if (chip_paint) |*paint| paintChip(paint, buf.pixels, buf.width, buf.height, origin_x, band_y, scale) else for (0..@intCast(buf.height)) |dy| {
@@ -234,7 +348,7 @@ fn renderPartChecked(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
                 paintPartPixel(bar, sampled_start, hover, press, part_x, part_width, part, band_h, px, py, scale).argb();
         }
     }
-    if (part == .tray) {
+    if (part == .tray and layers != .body) {
         const i = part.tray;
         const kind: TrayKind = @enumFromInt(i);
         const alert = switch (kind) {
@@ -274,7 +388,7 @@ fn renderPartChecked(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
             }, .color = .{ color.r, color.g, color.b, color.a } });
         }
     }
-    drawPartText(bar, now_ms, part, buf, origin_x, band_y, band_h);
+    if (layers != .glyph) drawPartText(bar, now_ms, part, buf, origin_x, band_y, band_h);
     node.node.setPosition(origin_x, origin_y);
     node.setBuffer(&buf.base);
     node.setDestSize(logical_width, logical_height);
@@ -495,11 +609,11 @@ fn backgroundPixel(bar: *Taskbar, px: f32, py: f32, scale: f32, fill: Color) Col
         }, px, py, scale, fill, Color.outline());
 }
 
-/// The glass effect whose blur colours the clock black or white
-/// (`sn.Buffer.setContrastEffect`): the bar's own, by serial, and only while
-/// Clear Air shows. Every other material, the conventional background and a bar
-/// without glass (serial 0) keep the theme colour. The clock alone, for now.
-pub fn clockContrastEffect(
+/// The glass effect whose blur colours the clock and the tray glyph layers
+/// black or white (`sn.Buffer.setContrastEffect`): the bar's own, by serial,
+/// and only while Clear Air shows. Every other material, the conventional
+/// background and a bar without glass (serial 0) keep the theme colour.
+pub fn contrastEffect(
     preset: @import("../effects/popup_material.zig").Preset,
     presentation: @import("../effects/material_scene.zig").Material.Presentation,
     effect_serial: u64,
@@ -540,11 +654,14 @@ pub fn syncMaterial(bar: *Taskbar) void {
     glass.Effect.setSigma(bar.glass_effect, if (active) look.?.blur else 0);
     // Read the serial every sync: a recreated effect is picked up at once, and a
     // stale one would only match nothing (theme colour). The raster is untouched.
-    bar.clock_node.setContrastEffect(clockContrastEffect(look.?.preset, result, glass.Effect.serial(bar.glass_effect)));
+    const serial = contrastEffect(look.?.preset, result, glass.Effect.serial(bar.glass_effect));
+    bar.clock_node.setContrastEffect(serial);
+    for (bar.tray_glyph_nodes, bar.tray_split) |node, split| node.setContrastEffect(if (split) serial else 0);
 }
 
 pub fn hideMaterial(bar: *Taskbar) void {
     bar.clock_node.setContrastEffect(0);
+    for (bar.tray_glyph_nodes) |node| node.setContrastEffect(0);
     bar.material.hide();
     if (bar.background_material_active) presentBackground(bar, false);
     @import("../glass.zig").Effect.setSigma(bar.glass_effect, 0);

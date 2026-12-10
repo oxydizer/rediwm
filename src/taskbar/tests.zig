@@ -336,7 +336,7 @@ test "battery artwork remains centered as taskbar height and item gap change" {
 }
 
 test "only Clear Air names the bar's glass for clock contrast" {
-    const contrast = @import("paint.zig").clockContrastEffect;
+    const contrast = @import("paint.zig").contrastEffect;
     const serial: u64 = 42;
     // Clear Air shown: the clock reads the bar's own glass, by its serial.
     try std.testing.expectEqual(serial, contrast(.clear, .clear, serial));
@@ -349,4 +349,63 @@ test "only Clear Air names the bar's glass for clock contrast" {
     try std.testing.expectEqual(@as(u64, 0), contrast(.clear, .clear, 0));
     // A recreated effect is named by its new serial, never the old one.
     try std.testing.expectEqual(@as(u64, 43), contrast(.clear, .clear, 43));
+}
+
+test "tray glyph layers composite to the single raster at every scale" {
+    const paint = @import("paint.zig");
+    const glyph_layers = @import("glyph_layers.zig");
+    const Renderer = @import("ui").paint.Renderer;
+    const allocator = std.testing.allocator;
+    // As renderTray places a tray item: a fractional part position, its
+    // raster from the floor of it less the pad, the glyph centred in the hit.
+    const part_x: f32 = 15.4;
+    const origin_x: i32 = 15 - 2;
+    const band_h: i32 = bar_height;
+    const logical_w: i32 = trayHit() + 4;
+    const hit: f32 = @floatFromInt(trayHit());
+    const colour = Color.tray_icon();
+    for ([_]f32{ 1, 1.25, 1.5, 2 }) |scale| {
+        const width: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(logical_w)) * scale));
+        const height: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(band_h)) * scale));
+        const count: usize = @intCast(width * height);
+        const combined = try allocator.alloc(u32, count);
+        defer allocator.free(combined);
+        const body = try allocator.alloc(u32, count);
+        defer allocator.free(body);
+        const glyph = try allocator.alloc(u32, count);
+        defer allocator.free(glyph);
+        for ([_]f32{ 0, 0.5, 1 }) |hover| for ([_]f32{ 1, 0.92 }) |press| {
+            for (0..@intCast(height)) |dy| for (0..@intCast(width)) |dx| {
+                const px = @as(f32, @floatFromInt(origin_x)) + (@as(f32, @floatFromInt(dx)) + 0.5) / scale;
+                const py = (@as(f32, @floatFromInt(dy)) + 0.5) / scale;
+                const pill = paint.paintTrayPixel(band_h, hover, press, part_x, px, py, scale).argb();
+                combined[dy * @as(usize, @intCast(width)) + dx] = pill;
+                body[dy * @as(usize, @intCast(width)) + dx] = pill;
+            };
+            @memset(glyph, 0);
+            const size = 20 * press;
+            const x = part_x - @as(f32, @floatFromInt(origin_x)) + hit / 2 - size / 2;
+            const y = @as(f32, @floatFromInt(band_h)) / 2 - size / 2;
+            const style: @import("ui").layout.IconStyle = .{ .id = .wifi, .color = .{ colour.r, colour.g, colour.b, colour.a } };
+            var one = Renderer.init(combined, width, height, scale);
+            one.drawIcon(x, y, size, size, style);
+            var layer = Renderer.init(glyph, width, height, scale);
+            layer.drawIcon(x, y, size, size, style);
+            var inked: usize = 0;
+            for (combined, body, glyph) |expected, below, above| {
+                if (above >> 24 != 0) inked += 1;
+                const shown = glyph_layers.over(above, below);
+                inline for (.{ 24, 16, 8, 0 }) |shift| {
+                    const a: i32 = @intCast((expected >> shift) & 255);
+                    const b: i32 = @intCast((shown >> shift) & 255);
+                    try std.testing.expect(@abs(a - b) <= 1);
+                }
+            }
+            try std.testing.expect(inked > 20);
+        };
+    }
+}
+
+test {
+    _ = @import("glyph_layers.zig");
 }
