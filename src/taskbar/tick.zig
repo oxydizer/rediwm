@@ -36,6 +36,7 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
     if (bar.parked) {
         // Away: the tree stays off, so nothing paints or takes hits; its
         // pending dirt is kept and renders once the bar is revealed again.
+        @import("paint.zig").hideMaterial(bar);
         return revealing;
     }
     // A fullscreen window on this output keeps the bar hidden.
@@ -152,12 +153,13 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
     // an unsettled sub-pixel tail alone does not need a raster pass.
     if (bar.dirty or causes != 0) {
         bar.render(now_ms, causes);
-        bar.dirty = false;
+        bar.dirty = bar.background_dirty;
         // An audio/capture event or `markDirty` repaints with no curve behind
         // it; say the picture moved or the frame reads as a wasted wakeup.
         anim.observeNoteChanged();
     }
     reveal.applyReveal(bar, now_ms);
+    @import("paint.zig").syncMaterial(bar);
     return animating or revealing;
 }
 
