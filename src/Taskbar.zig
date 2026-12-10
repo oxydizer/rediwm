@@ -160,6 +160,8 @@ paint_causes: u8 = 0,
 background_dirty: bool = true,
 /// Retained conventional raster for allocation-free material fallback.
 background_fallback: ?*BarBuffer = null,
+background_outline: ?*BarBuffer = null,
+background_material_active: bool = false,
 material: @import("effects/material_scene.zig").Material = .{},
 start_dirty: bool = true,
 clock_dirty: bool = true,
@@ -357,6 +359,8 @@ pub fn destroy(bar: *Taskbar) void {
     bar.material.release();
     if (bar.background_fallback) |buf| buf.base.drop();
     bar.background_fallback = null;
+    if (bar.background_outline) |buf| buf.base.drop();
+    bar.background_outline = null;
     bar.tree.node.destroy();
     gpa.destroy(bar);
 }
