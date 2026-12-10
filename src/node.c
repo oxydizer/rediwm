@@ -386,6 +386,12 @@ void rediwm_buffer_set_filter_mode(struct rediwm_buffer *b, enum wlr_scale_filte
   changed(&b->node);
 }
 
+void rediwm_buffer_set_adaptive_contrast(struct rediwm_buffer *b, bool adaptive) {
+  if (b->adaptive_contrast == adaptive) return;
+  b->adaptive_contrast = adaptive;
+  changed(&b->node);
+}
+
 void rediwm_buffer_set_transform(struct rediwm_buffer *b, enum wl_output_transform transform) {
   if (b->transform == transform) return;
   b->transform = transform;

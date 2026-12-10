@@ -201,6 +201,8 @@ pub const Buffer = extern struct {
     primaries: u32,
     color_encoding: u32,
     color_range: u32,
+    /// Drawn black or white against the glass below it (see node.h).
+    adaptive_contrast: bool,
     events: extern struct {
         outputs_update: wl.Signal(?*anyopaque),
         output_sample: wl.Signal(?*anyopaque),
@@ -234,6 +236,8 @@ pub const Buffer = extern struct {
     }
     extern fn rediwm_buffer_set_filter_mode(buffer: *Buffer, mode: wlr.RenderPass.ScaleFilterMode) void;
     pub const setFilterMode = rediwm_buffer_set_filter_mode;
+    extern fn rediwm_buffer_set_adaptive_contrast(buffer: *Buffer, adaptive: bool) void;
+    pub const setAdaptiveContrast = rediwm_buffer_set_adaptive_contrast;
     extern fn rediwm_buffer_set_transform(buffer: *Buffer, transform: wl.Output.Transform) void;
     pub const setTransform = rediwm_buffer_set_transform;
     extern fn rediwm_buffer_set_sector_rect(buffer: *Buffer, rect: ?*const [4]f32) void;

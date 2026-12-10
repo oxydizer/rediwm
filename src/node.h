@@ -112,6 +112,10 @@ struct rediwm_buffer {
   enum wlr_color_named_primaries primaries;
   enum wlr_color_encoding color_encoding;
   enum wlr_color_range color_range;
+  // Text over transparent pixels: the pass draws its coverage black or white,
+  // against the glass effect below it in the same tree, when that effect has a
+  // blur in this pass's encoding; otherwise as it is. Off by default.
+  bool adaptive_contrast;
   // What the output pass reports of a surface node (scene_outputs.h).
   struct {
     struct wl_signal outputs_update; // struct rediwm_outputs_update_event
@@ -214,6 +218,7 @@ void rediwm_buffer_set_source_box(struct rediwm_buffer *, const struct wlr_fbox 
 void rediwm_buffer_set_alpha_multiplier(struct rediwm_buffer *, float multiplier);
 void rediwm_buffer_set_opacity(struct rediwm_buffer *, float opacity);
 void rediwm_buffer_set_filter_mode(struct rediwm_buffer *, enum wlr_scale_filter_mode);
+void rediwm_buffer_set_adaptive_contrast(struct rediwm_buffer *, bool);
 void rediwm_buffer_set_transform(struct rediwm_buffer *, enum wl_output_transform);
 // See `sector_rect`; NULL is the whole image.
 void rediwm_buffer_set_sector_rect(struct rediwm_buffer *, const float rect[4]);

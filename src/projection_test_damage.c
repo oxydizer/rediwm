@@ -310,6 +310,17 @@ static void test_damage_events(struct rediwm_scene_outputs *scene) {
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
   seen = events_since(p, &cursor, NULL);
   assert(seen.count == 2 && event_is(&seen.last[1], la->item.id, 40, 30, 100, 60));
+  // Adaptive contrast recolours the whole box, and reaches the pass in the content.
+  rediwm_buffer_set_adaptive_contrast(a, true);
+  rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+  seen = events_since(p, &cursor, NULL);
+  assert(la->item.content.adaptive_contrast);
+  assert(seen.count == 2 && event_is(&seen.last[1], la->item.id, 40, 30, 100, 60));
+  rediwm_buffer_set_adaptive_contrast(a, false);
+  rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+  seen = events_since(p, &cursor, NULL);
+  assert(!la->item.content.adaptive_contrast);
+  assert(seen.count == 2 && event_is(&seen.last[1], la->item.id, 40, 30, 100, 60));
   // A destroyed leaf reports its last box at once.
   const uint64_t gone = lb->item.id;
   rediwm_node_destroy(&b->node);
@@ -329,7 +340,7 @@ static void test_damage_events(struct rediwm_scene_outputs *scene) {
   // A second consumer read nothing yet and sees everything since its cursor.
   bool complete = false;
   seen = events_since(p, &other, &complete);
-  assert(complete && seen.count == 11);
+  assert(complete && seen.count == 15);
   // One that falls behind the ring is told so.
   uint64_t stale = rediwm_projection_damage_cursor(p);
   for (int i = 0; i < 2100; i++) {

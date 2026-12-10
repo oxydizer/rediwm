@@ -100,10 +100,31 @@ vec3 grade(vec3 c) {
 }
 #include "wallpaper_fog.glsl"
 
+// Mode 4, adaptive contrast (rediwm_scene_pass_add_texture_contrast): `front`
+// holds a kept blur of what lies below the control. Five fixed points of the
+// control's box (bmap.xy: its corner in the blur's device pixels, fmap.xy: its
+// size, bmap.zw: one over the blur's extent) give one relative luminance, the
+// same in every fragment of the draw, so the whole control turns black or
+// white together. 0.179 is where black and white text have equal contrast.
+#ifdef LINEAR
+#define RELATIVE_Y(c) dot(c, LUMA)
+#else
+#define RELATIVE_Y(c) dot(pow(max(c, 0.), vec3(2.2)), LUMA)
+#endif
+float contrast_level() {
+    float y = 0.;
+    y += RELATIVE_Y(texture2D(front, clamp((bmap.xy + vec2(.5, .5) * fmap.xy) * bmap.zw, 0., 1.)).rgb);
+    y += RELATIVE_Y(texture2D(front, clamp((bmap.xy + vec2(.2, .3) * fmap.xy) * bmap.zw, 0., 1.)).rgb);
+    y += RELATIVE_Y(texture2D(front, clamp((bmap.xy + vec2(.8, .3) * fmap.xy) * bmap.zw, 0., 1.)).rgb);
+    y += RELATIVE_Y(texture2D(front, clamp((bmap.xy + vec2(.2, .7) * fmap.xy) * bmap.zw, 0., 1.)).rgb);
+    y += RELATIVE_Y(texture2D(front, clamp((bmap.xy + vec2(.8, .7) * fmap.xy) * bmap.zw, 0., 1.)).rgb);
+    return y * .2 > .179 ? 0. : 1.;
+}
+
 void main() {
     // 3: a backdrop composite (stage 5b). `tex` is the kept blur; the alpha is
     // chosen against the surface drawn over it, so the pair has the coverage.
-    if (mode > 2.5) {
+    if (mode > 2.5 && mode < 3.5) {
         vec3 rgb = texture2D(tex, (local + bmap.xy) * bmap.zw).rgb;
         float l = dot(rgb, LUMA);
         rgb = SAT(vec3(l) + (rgb - vec3(l)) * saturation);
@@ -129,7 +150,7 @@ void main() {
     // (sector_rect) takes part in: the body and the ring over it alike.
     float part = 1.;
 #endif
-    if (mode < .5) {
+    if (mode < .5 || mode > 3.5) {
         vec2 at = uv;
         float content = 1.;
 #ifdef POLY
@@ -150,6 +171,9 @@ void main() {
             c.a = 1.;
         if (mode < -.5) c.rgb = arctic_fog(c.rgb, at);
         c = SAMPLE(c);
+        // The texture's alpha is the glyph coverage; its colour is replaced.
+        // Black and white are the same in every encoding, so no LIN().
+        if (mode > 3.5) c = c.a > 0. ? vec4(vec3(contrast_level() * c.a), c.a) : vec4(0.);
         c *= alpha * content;
     }
     // A colour standing for such a part (a single-pixel buffer) ends with the

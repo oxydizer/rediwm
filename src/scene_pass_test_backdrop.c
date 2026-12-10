@@ -337,6 +337,74 @@ static void gate_backdrop_dim(struct rediwm_scene_renderer *r, struct wlr_alloca
     wlr_buffer_drop(buf);
     puts("PASS: a dimmed backdrop composite is graded like the window it backs");
 }
+// Adaptive contrast (rediwm_scene_pass_add_texture_contrast): gray text over a
+// light blur is drawn black, over a dark one white, one colour for the whole draw
+// over a mixed one; its alpha, the draw's opacity and transparent pixels are
+// kept. Without a usable blur (none, or a box beyond it) and on Vulkan, which
+// is not yet qualified, the text keeps its own colour.
+static void contrast_draw(struct rediwm_scene_renderer *r, struct wlr_buffer *buf, struct rediwm_backdrop **b,
+        struct wlr_texture *glyph, const float left[4], const float right[4], struct wlr_box box,
+        bool use_blur, float alpha) {
+    const struct wlr_box region = {100, 100, 200, 200};
+    struct wlr_render_pass *pass = begin_fill(r, buf, left, NULL);
+    wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = {200, 0, GW - 200, GH},
+        .color = {right[0], right[1], right[2], right[3]}});
+    rediwm_scene_pass_begin_backdrop(pass, region, 4);
+    fill(pass, left);
+    wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = {200, 0, GW - 200, GH},
+        .color = {right[0], right[1], right[2], right[3]}});
+    rediwm_scene_pass_end_backdrop(pass, b, 8);
+    rediwm_scene_pass_add_texture_contrast(pass, &(struct wlr_render_texture_options){.texture = glyph,
+        .dst_box = box, .alpha = &alpha, .filter_mode = WLR_SCALE_FILTER_NEAREST,
+        .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED}, NULL, use_blur ? *b : NULL);
+    finish(pass);
+}
+static void gate_backdrop_contrast(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator, struct image *img) {
+    struct wlr_buffer *buf = target_sized(allocator, GW, GH);
+    // Strokes two texels wide, two apart: opaque mid gray, then transparent.
+    uint32_t pixels[16 * 8];
+    for (int i = 0; i < 16 * 8; i++) pixels[i] = (i % 16) % 4 < 2 ? 0xff808080 : 0;
+    struct wlr_texture *glyph = wlr_texture_from_pixels(r->renderer, DRM_FORMAT_ARGB8888, 16 * 4, 16, 8, pixels);
+    assert(glyph);
+    struct rediwm_backdrop *b = NULL;
+    const bool adaptive = r->vk == NULL;
+    const float white[4] = {1, 1, 1, 1}, black[4] = {0, 0, 0, 1};
+    // Six device pixels a texel: strokes at x 150..161, 174..185, ...
+    const struct wlr_box box = {150, 150, 96, 48};
+    const int own = 128, light = adaptive ? 0 : own, dark = adaptive ? 255 : own;
+    contrast_draw(r, buf, &b, glyph, white, white, box, true, 1);
+    read_image(r, buf, img);
+    check(diff(at(img, 155, 170)[0], light) <= 1, "text over white is %d, not %d", at(img, 155, 170)[0], light);
+    check(at(img, 165, 170)[0] == 255, "a transparent texel over white is %d", at(img, 165, 170)[0]);
+    contrast_draw(r, buf, &b, glyph, black, black, box, true, 1);
+    read_image(r, buf, img);
+    check(diff(at(img, 155, 170)[0], dark) <= 1, "text over black is %d, not %d", at(img, 155, 170)[0], dark);
+    check(at(img, 165, 170)[0] == 0, "a transparent texel over black is %d", at(img, 165, 170)[0]);
+    // Half opacity over black: white at half strength.
+    contrast_draw(r, buf, &b, glyph, black, black, box, true, .5f);
+    read_image(r, buf, img);
+    check(diff(at(img, 155, 170)[0], adaptive ? 128 : 64) <= 1, "half-opaque text over black is %d", at(img, 155, 170)[0]);
+    // White left of x 200, black right of it: every stroke takes the same colour.
+    contrast_draw(r, buf, &b, glyph, white, black, box, true, 1);
+    read_image(r, buf, img);
+    const int first = at(img, 155, 170)[0], last = at(img, 225, 170)[0];
+    check(first == last && (adaptive ? first == 0 || first == 255 : diff(first, own) <= 1),
+        "text over a mixed backdrop is %d at its left and %d at its right", first, last);
+    for (int c = 0; c < 3; c++)
+        check(at(img, 155, 170)[c] == at(img, 155, 190)[c], "text over a mixed backdrop is not one colour");
+    // No blur, or a box the blur does not cover: the text's own colour.
+    contrast_draw(r, buf, &b, glyph, white, white, box, false, 1);
+    read_image(r, buf, img);
+    check(diff(at(img, 155, 170)[0], own) <= 1, "text without a blur is %d", at(img, 155, 170)[0]);
+    contrast_draw(r, buf, &b, glyph, white, white, (struct wlr_box){20, 20, 96, 48}, true, 1);
+    read_image(r, buf, img);
+    check(diff(at(img, 25, 40)[0], own) <= 1, "text beyond its blur is %d", at(img, 25, 40)[0]);
+    wlr_texture_destroy(glyph);
+    rediwm_scene_renderer_destroy_backdrop(r, b);
+    wlr_buffer_drop(buf);
+    puts(adaptive ? "PASS: adaptive contrast draws text black over light, white over dark, one colour over mixed; falls back without a blur"
+        : "PASS: adaptive contrast falls back to the text's own colour on Vulkan");
+}
 static void backdrop_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator) {
     struct image img = {0};
     gate_backdrop_blur(r, allocator, &img);
@@ -344,5 +412,6 @@ static void backdrop_gates(struct rediwm_scene_renderer *r, struct wlr_allocator
     gate_backdrop_front(r, allocator, &img);
     gate_backdrop_redirect(r, allocator, &img);
     gate_backdrop_dim(r, allocator, &img);
+    gate_backdrop_contrast(r, allocator, &img);
     free(img.p);
 }
