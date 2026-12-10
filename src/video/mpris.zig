@@ -172,17 +172,23 @@ pub const Provider = struct {
         const self: *Provider = @ptrCast(@alignCast(owner.?));
         const msg = result catch { conn.close(); return; };
         var reader = msg.body;
-        if (msg.kind != .method_return or (reader.uint32() catch 0) != 1) {
+        if (msg.kind != .method_return or !eq(u8, msg.headers.signature, "u") or (reader.uint32() catch 0) != 1) {
             conn.close();
             return;
         }
+        reader.done() catch { conn.close(); return; };
+        self.previous = state(self.snapshot(self.owner));
         self.published = true;
+    }
+
+    fn state(s: Snapshot) State {
+        return .{ .loaded = s.loaded, .paused = s.paused, .ended = s.ended, .generation = s.generation, .volume = s.volume, .seek_serial = s.seek_serial };
     }
 
     pub fn notify(self: *Provider, conn: *dbus.Connection) !void {
         if (!self.published) return;
         const s = self.snapshot(self.owner);
-        const current: State = .{ .loaded = s.loaded, .paused = s.paused, .ended = s.ended, .generation = s.generation, .volume = s.volume, .seek_serial = s.seek_serial };
+        const current = state(s);
         const old = self.previous orelse { self.previous = current; return; };
         const track_changed = old.loaded != current.loaded or old.generation != current.generation;
         const status_changed = old.paused != current.paused or old.ended != current.ended or track_changed;
@@ -191,7 +197,9 @@ pub const Provider = struct {
             defer body.deinit();
             try body.string(player);
             const array = try body.beginArray(8);
-            for ([_][]const u8{"PlaybackStatus", "Metadata", "Volume", "CanPlay", "CanPause", "CanSeek"}) |key| {
+            const changes = [_]bool{ status_changed, track_changed, old.volume != current.volume, old.loaded != current.loaded, old.loaded != current.loaded, track_changed };
+            for ([_][]const u8{"PlaybackStatus", "Metadata", "Volume", "CanPlay", "CanPause", "CanSeek"}, changes) |key, changed| {
+                if (!changed) continue;
                 try entry(&body, key);
                 try value(&body, s, player, key);
             }
@@ -214,6 +222,8 @@ pub const Provider = struct {
         var reader = request.body;
         const method = request.headers.member.?;
         const invalid = "org.freedesktop.DBus.Error.InvalidArgs";
+        const expected: []const u8 = if (eq(u8, method, "Seek")) "x" else if (eq(u8, method, "SetPosition")) "ox" else "";
+        if (!eq(u8, request.headers.signature, expected)) return conn.replyError(request, invalid, "Unexpected signature");
         var action: ?Command = null;
         if (eq(u8, method, "Seek")) {
             action = .{ .seek = (reader.int(i64) catch return conn.replyError(request, invalid, "Expected offset")) *| 1000 };
@@ -232,6 +242,7 @@ pub const Provider = struct {
     }
 
     fn introspect(_: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) !void {
+        if (request.headers.signature.len != 0) return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Unexpected signature");
         request.body.done() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Expected no arguments");
         var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
         defer body.deinit();
@@ -242,6 +253,9 @@ pub const Provider = struct {
     fn property(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) !void {
         const self: *Provider = @ptrCast(@alignCast(owner.?));
         var reader = request.body;
+        const member = request.headers.member.?;
+        const expected: []const u8 = if (eq(u8, member, "Set")) "ssv" else if (eq(u8, member, "Get")) "ss" else "s";
+        if (!eq(u8, request.headers.signature, expected)) return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Unexpected signature");
         const iface = reader.string() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Expected interface");
         if (eq(u8, request.headers.member.?, "Set")) {
             const key = reader.string() catch return conn.replyError(request, "org.freedesktop.DBus.Error.InvalidArgs", "Expected property");
