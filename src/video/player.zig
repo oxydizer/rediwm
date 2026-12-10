@@ -429,7 +429,8 @@ const Player = struct {
             if (self.window.closed) break;
             const w = self.window;
             const woken_at = clocks.now();
-            var deadline = earlier(w.osd.tick(woken_at), bus.tick(woken_at));
+            bus.tick();
+            var deadline = w.osd.tick(woken_at);
             self.controls();
             if (w.configured) {
                 if (self.pipe) |pipe| {
