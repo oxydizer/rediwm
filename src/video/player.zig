@@ -53,7 +53,10 @@ pub fn run(init: std.process.Init, options: Options) !void {
     if (window.osd.empty) window.osd.reveal();
     try window.map(if (options.path) |path| std.fs.path.basename(path) else tr("Videos"), "rediwm-video");
     defer window.deinit();
-    try player.loop();
+    var bus: @import("bus.zig").Transport = .{};
+    bus.init(init.minimal.environ);
+    defer bus.deinit();
+    try player.loop(&bus);
 }
 
 fn load(path: [:0]const u8) !*Media {
@@ -414,7 +417,7 @@ const Player = struct {
         return std.math.lossyCast(i64, @as(f64, @floatFromInt(self.pipe.?.media.duration)) * value);
     }
 
-    fn loop(self: *Player) !void {
+    fn loop(self: *Player, bus: *@import("bus.zig").Transport) !void {
         const display = self.window.display;
         const sys = @import("c");
         const timer = sys.timerfd_create(sys.CLOCK_MONOTONIC, sys.TFD_CLOEXEC | sys.TFD_NONBLOCK);
@@ -426,7 +429,7 @@ const Player = struct {
             if (self.window.closed) break;
             const w = self.window;
             const woken_at = clocks.now();
-            var deadline = w.osd.tick(woken_at);
+            var deadline = earlier(w.osd.tick(woken_at), bus.tick(woken_at));
             self.controls();
             if (w.configured) {
                 if (self.pipe) |pipe| {
@@ -464,6 +467,7 @@ const Player = struct {
                 .{ .fd = self.watch.fd(), .events = std.posix.POLL.IN, .revents = 0 },
                 .{ .fd = if (self.chooser) |dlg| dlg.handle.fd else -1, .events = std.posix.POLL.IN, .revents = 0 },
                 .{ .fd = w.drop.fd, .events = std.posix.POLL.IN, .revents = 0 },
+                .{ .fd = bus.fd(), .events = std.posix.POLL.IN, .revents = 0 },
             };
             _ = std.posix.poll(&fds, -1) catch |err| {
                 display.cancelRead();
@@ -481,6 +485,7 @@ const Player = struct {
             if (fds[3].revents != 0 and self.watch.poll() and w.configured) w.layout();
             if (fds[4].revents != 0) self.readChoice();
             if (fds[5].revents != 0) self.readDrop();
+            if (fds[6].revents != 0) bus.dispatch();
         }
     }
 
