@@ -32,12 +32,14 @@ pub fn main(init: std.process.Init) void {
     }
     // Before any thread or child exists (KWin does this first in main): a
     // distribution may set CAP_SYS_NICE ambient, and no child may inherit it.
-    // Real time inherited across exec (a restart, a late RTKit grant) is
-    // dropped too: exec removed the runtime guard's handler.
+    // Real time inherited across exec (a restart, a late RTKit grant) has lost
+    // the runtime guard's handler: drop it, or guard it, or do not start.
     @import("platform").scheduling.lowerAmbientNiceCapability();
-    if (@import("platform").scheduling.current()) |state| {
-        if (state.policy == .round_robin or state.policy == .fifo) @import("platform").scheduling.setNormal() catch
-            log.err("cannot leave the inherited {t} scheduling", .{state.policy});
+    if (@import("scheduling.zig").protectInheritedRealtime(.{})) |inherited| {
+        if (inherited == .guarded) log.warn("cannot leave inherited real-time scheduling; running it under the runtime guard", .{});
+    } else |_| {
+        log.err("inherited real-time scheduling can be neither left nor guarded; refusing to start", .{});
+        std.process.exit(1);
     }
     @import("memory").tuneForLongRunning();
 

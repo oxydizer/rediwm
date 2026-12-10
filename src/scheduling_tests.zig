@@ -179,7 +179,7 @@ test "a minimum priority above RTKit's maximum is not requested from RTKit" {
 /// property reads and requests as the scenario says.
 const FakeBus = struct {
     fd: std.posix.fd_t,
-    rtkit: enum { present, missing, refusing, silent },
+    rtkit: enum { present, missing, refusing, silent, refusing_then_silent },
     fake: *Fake,
     buffer: std.ArrayList(u8) = .empty,
     serial: u32 = 1,
@@ -232,6 +232,10 @@ const FakeBus = struct {
         switch (self.rtkit) {
             .refusing => return self.send(request, rtkit_service, "org.freedesktop.DBus.Error.AccessDenied", "", &body),
             .silent => return, // never answers
+            .refusing_then_silent => {
+                if (self.high_priority_request != null) return;
+                return self.send(request, rtkit_service, "org.freedesktop.DBus.Error.AccessDenied", "", &body);
+            },
             else => {},
         }
         if (self.realtime_request != null and self.high_priority_request == null)
@@ -325,7 +329,7 @@ test "a timed-out RTKit request keeps the guard and forbids exec on restart" {
     _ = sched.installRuntimeGuard() catch return error.SkipZigTest;
     defer {
         sched.removeRuntimeGuard();
-        scheduling.request_outstanding = false;
+        scheduling.realtime_unresolved = false;
     }
     var fake: Fake = .{ .high_priority = {} };
     const sequencer, _, const finished = try runElevation(.silent, &fake, false);
@@ -340,7 +344,7 @@ test "shutdown with a request outstanding runs no fallback and keeps the guard" 
     _ = sched.installRuntimeGuard() catch return error.SkipZigTest;
     defer {
         sched.removeRuntimeGuard();
-        scheduling.request_outstanding = false;
+        scheduling.realtime_unresolved = false;
     }
     var fake: Fake = .{ .high_priority = {} };
     const sequencer, const bus, const finished = try runElevation(.silent, &fake, true);
@@ -361,6 +365,103 @@ test "a finished elevation without real time removes the guard and allows exec" 
     try std.testing.expect(finished);
     try std.testing.expect(!sched.runtimeGuardInstalled());
     try std.testing.expect(restartMayExec());
+}
+
+test "an unresolved request keeps the guard through later elevations of the process" {
+    _ = sched.installRuntimeGuard() catch return error.SkipZigTest;
+    defer {
+        sched.removeRuntimeGuard();
+        scheduling.realtime_unresolved = false;
+    }
+    var silent: Fake = .{ .high_priority = {} };
+    _, _, _ = try runElevation(.silent, &silent, true);
+    try std.testing.expect(scheduling.realtime_unresolved);
+    // An in-place restart: a new elevation that ends without real time and
+    // without any request of its own must still keep the guard.
+    var later: Fake = .{ .high_priority = {} };
+    _, _, const finished = try runElevation(.missing, &later, false);
+    try std.testing.expect(finished);
+    try std.testing.expect(sched.runtimeGuardInstalled());
+    try std.testing.expect(!restartMayExec());
+}
+
+test "an unanswered high-priority request does not keep the guard" {
+    _ = sched.installRuntimeGuard() catch return error.SkipZigTest;
+    defer {
+        sched.removeRuntimeGuard();
+        scheduling.realtime_unresolved = false;
+    }
+    // RTKit refuses real time, then never answers the nice request: a late
+    // nice grant cannot produce real time.
+    var fake: Fake = .{};
+    _, const bus, const finished = try runElevation(.refusing_then_silent, &fake, false);
+    try std.testing.expect(finished);
+    try std.testing.expect(bus.high_priority_request != null);
+    try std.testing.expect(!scheduling.realtime_unresolved);
+    try std.testing.expect(!sched.runtimeGuardInstalled());
+    try std.testing.expect(restartMayExec());
+}
+
+const EntryFake = struct {
+    var state: ?sched.State = null;
+    var demote: sched.Error!void = {};
+    var limit: sched.Error!void = {};
+    var guard: sched.Error!std.posix.fd_t = 3;
+    var guarded = false;
+
+    fn reset(policy: sched.Policy) void {
+        state = .{ .policy = policy, .priority = if (policy == .normal) 0 else 1, .nice = 0, .reset_on_fork = false };
+        demote = {};
+        limit = {};
+        guard = 3;
+        guarded = false;
+    }
+    fn effective() ?sched.State {
+        return state;
+    }
+    fn setNormal() sched.Error!void {
+        try demote;
+        state.?.policy = .normal;
+    }
+    fn limitRuntime(_: u64) sched.Error!void {
+        return limit;
+    }
+    fn installGuard() sched.Error!std.posix.fd_t {
+        const fd = try guard;
+        guarded = true;
+        return fd;
+    }
+    const ops: scheduling.EntryOps = .{
+        .effective = effective,
+        .set_normal = setNormal,
+        .limit_runtime = limitRuntime,
+        .install_guard = installGuard,
+    };
+};
+
+test "inherited real time at entry is dropped, else guarded, else startup is refused" {
+    EntryFake.reset(.normal);
+    try std.testing.expectEqual(scheduling.Inherited.normal, try scheduling.protectInheritedRealtime(EntryFake.ops));
+
+    EntryFake.reset(.round_robin);
+    try std.testing.expectEqual(scheduling.Inherited.demoted, try scheduling.protectInheritedRealtime(EntryFake.ops));
+    try std.testing.expect(!EntryFake.guarded);
+
+    EntryFake.reset(.fifo);
+    EntryFake.demote = error.Failed;
+    try std.testing.expectEqual(scheduling.Inherited.guarded, try scheduling.protectInheritedRealtime(EntryFake.ops));
+    try std.testing.expect(EntryFake.guarded);
+
+    EntryFake.reset(.round_robin);
+    EntryFake.demote = error.Failed;
+    EntryFake.limit = error.PermissionDenied;
+    try std.testing.expectError(error.Unprotected, scheduling.protectInheritedRealtime(EntryFake.ops));
+    try std.testing.expect(!EntryFake.guarded);
+
+    EntryFake.reset(.round_robin);
+    EntryFake.demote = error.Failed;
+    EntryFake.guard = error.Failed;
+    try std.testing.expectError(error.Unprotected, scheduling.protectInheritedRealtime(EntryFake.ops));
 }
 
 test "Elevation.start compiles for the compositor" {

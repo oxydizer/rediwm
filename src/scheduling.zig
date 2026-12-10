@@ -250,14 +250,48 @@ pub const Sequencer = struct {
     }
 };
 
-/// Set when an `Elevation` was destroyed with an RTKit request that may
-/// still be applied. The runtime guard was kept, so the compositor must
-/// restart in place rather than `exec` (which would drop the handler).
-pub var request_outstanding = false;
+/// Process entry, before any thread or child: real time inherited across
+/// `exec` (a restart, a late RTKit grant) arrives without the guard's
+/// handler, which `exec` dropped.
+pub const EntryOps = struct {
+    effective: *const fn () ?sched.State = sched.current,
+    set_normal: *const fn () sched.Error!void = sched.setNormal,
+    limit_runtime: *const fn (u64) sched.Error!void = sched.limitRealtimeRuntime,
+    install_guard: *const fn () sched.Error!std.posix.fd_t = sched.installRuntimeGuard,
+};
 
-/// False while an RTKit request from the previous run may still be applied.
+pub const Inherited = enum { normal, demoted, guarded };
+
+/// Drops inherited real time; if that cannot be done, protects it with the
+/// runtime limit and guard instead. With neither, the compositor must not
+/// start: it would run real time with nothing to stop a runaway thread.
+pub fn protectInheritedRealtime(ops: EntryOps) error{Unprotected}!Inherited {
+    if (!realtime(ops.effective())) return .normal;
+    if (ops.set_normal()) |_| {
+        if (!realtime(ops.effective())) return .demoted;
+    } else |_| {}
+    ops.limit_runtime(direct_runtime_limit_us) catch return error.Unprotected;
+    _ = ops.install_guard() catch return error.Unprotected;
+    return .guarded;
+}
+
+/// Set, for the rest of the process, once a real-time request's outcome is
+/// unknown (no reply, or the connection went away first): RTKit may still
+/// apply it at any time, so the runtime guard must stay installed and the
+/// compositor must never `exec` (which drops the guard's handler). Shared by
+/// every `Elevation` of the process, including those after in-place
+/// restarts.
+pub var realtime_unresolved = false;
+
+/// False once a real-time request may still be applied.
 pub fn restartMayExec() bool {
-    return !request_outstanding;
+    return !realtime_unresolved;
+}
+
+/// Whether the runtime guard may be removed: only with the thread off real
+/// time and no real-time request that could still land.
+fn guardRemovable() bool {
+    return !realtime(sched.current()) and !realtime_unresolved;
 }
 
 /// Owns the RTKit connection and the guard's event source. Create on the
@@ -276,7 +310,7 @@ pub const Elevation = struct {
     finished: bool = false,
     timeout_ms: u32 = call_timeout_ms,
     /// An RTKit Make* request was sent and has not been answered.
-    awaiting: bool = false,
+    awaiting: ?enum { realtime, high_priority } = null,
     /// Set by `destroy`: replies completed by closing are ignored.
     closing: bool = false,
 
@@ -314,22 +348,18 @@ pub const Elevation = struct {
     }
 
     /// Shutdown and restart. Leaves real time first, while the guard still
-    /// protects the thread. If an RTKit request may still be applied, the
-    /// guard stays installed and `restartMayExec` turns false.
+    /// protects the thread. A real-time request still unanswered becomes
+    /// unresolved: the guard stays installed and `restartMayExec` turns false.
     pub fn destroy(self: *Elevation) void {
         self.closing = true;
-        const outstanding = self.awaiting or self.sequencer.realtime_pending;
+        if (self.awaiting == .realtime) realtime_unresolved = true;
         if (self.conn) |conn| conn.destroy();
         self.conn = null;
-        var normal = true;
         if (realtime(sched.current())) {
-            sched.setNormal() catch {
-                normal = false;
+            sched.setNormal() catch
                 log.err("cannot leave real-time scheduling; keeping the runtime guard", .{});
-            };
         }
-        if (normal and !outstanding) self.removeGuard() else self.dropGuardSource();
-        request_outstanding = outstanding and sched.runtimeGuardInstalled();
+        if (guardRemovable()) self.removeGuard() else self.dropGuardSource();
         self.allocator.destroy(self);
     }
 
@@ -368,16 +398,17 @@ pub const Elevation = struct {
         }
         const callback: dbus.Connection.Callback = if (value == .unsigned) onRealtime else onHighPriority;
         _ = try conn.call(rtkit_service, rtkit_path, rtkit_service, member, signature, &body, self, callback, self.timeout_ms);
-        self.awaiting = true;
+        self.awaiting = if (value == .unsigned) .realtime else .high_priority;
     }
 
     fn finish(self: *Elevation) void {
         if (self.finished) return;
         self.finished = true;
         if (self.conn) |conn| conn.close();
-        // The guard exists only around real time, or while a request that
-        // may still be applied is outstanding.
-        if (!realtime(sched.current()) and !self.sequencer.realtime_pending) self.removeGuard();
+        if (self.sequencer.realtime_pending) realtime_unresolved = true;
+        // The guard exists only around real time, or while a real-time
+        // request may still be applied.
+        if (guardRemovable()) self.removeGuard();
         report(self.sequencer.mechanism, self.sequencer.fallbacks());
     }
 
@@ -445,14 +476,16 @@ pub const Elevation = struct {
     fn onRealtime(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         const self: *Elevation = @ptrCast(@alignCast(owner.?));
         if (self.closing or self.finished) return;
-        self.awaiting = false;
-        self.run(self.sequencer.rtkitRealtimeDone(outcomeOf(result)));
+        self.awaiting = null;
+        const outcome = outcomeOf(result);
+        if (outcome == .indeterminate) realtime_unresolved = true;
+        self.run(self.sequencer.rtkitRealtimeDone(outcome));
     }
 
     fn onHighPriority(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         const self: *Elevation = @ptrCast(@alignCast(owner.?));
         if (self.closing or self.finished) return;
-        self.awaiting = false;
+        self.awaiting = null;
         self.run(self.sequencer.rtkitHighPriorityDone(outcomeOf(result)));
     }
 
@@ -473,8 +506,8 @@ pub const Elevation = struct {
         _ = std.posix.system.read(fd, std.mem.asBytes(&count), 8);
         if (sched.runtimeGuardTripped()) {
             log.warn("compositor thread exceeded its real-time runtime limit; now on normal scheduling", .{});
-            // Normal now, and no request outstanding: nothing left to guard.
-            if (!self.awaiting and !self.sequencer.realtime_pending) self.removeGuard();
+            // Normal now; keep the guard only for a request that may land.
+            if (self.awaiting != .realtime and guardRemovable()) self.removeGuard();
         } else if (sched.runtimeGuardFailed()) {
             log.err("compositor thread exceeded its real-time runtime limit and could not be demoted", .{});
             self.dropGuardSource();

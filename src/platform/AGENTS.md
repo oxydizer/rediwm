@@ -91,7 +91,10 @@ any target). FreeBSD notes are in `docs/plans/freebsd.md`.
   `CAP_SYS_NICE`. Lowering `RLIMIT_RTTIME` is permanent and launched programs
   inherit the lower hard limit. `exec` keeps the policy but not the handler:
   `setNormal` must succeed before re-executing, and process entry drops
-  inherited real time. Linux only; elsewhere everything reports
+  inherited real time, else guards it, else refuses to start
+  (`src/scheduling.zig` `protectInheritedRealtime`). Once a real-time
+  request's outcome is unknown, the guard stays for the rest of the process
+  and the compositor restarts in place instead of through `exec`. Linux only; elsewhere everything reports
   `Unsupported`.
 
 Still direct Linux calls (later steps of the plan): the DM's event loop and
