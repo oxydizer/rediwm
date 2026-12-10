@@ -7,8 +7,6 @@
     "bash": {
       "*": "ask",
       "zig build*": "allow",
-      "zig test*": "allow",
-      "zig fmt*": "allow",
       "zig version": "allow",
       "rediwm-msg*": "allow"
     }
