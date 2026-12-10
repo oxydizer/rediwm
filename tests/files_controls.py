@@ -203,6 +203,9 @@ def run():
                     stable.write_text("stable")
                     removed.write_text("remove")
                     nested = home / "Documents"
+                    # Down advances by a grid row in grid view. Use list
+                    # view so keyboard enumeration visits every result.
+                    click(LIST_X, 62)
                     click(910, 20)
                     key(108)
                     key(28)
@@ -217,10 +220,9 @@ def run():
                         return marker.read_text() if marker.exists() else None
 
                     def result_paths():
-                        # All fixtures fit on screen; opening each row is
-                        # observable through the isolated gio test opener.
-                        # Reaching the end repeats the final row, and a stale
-                        # row that no longer opens returns None.
+                        # List view has one item per Down press. Opening each
+                        # item is observable through the isolated gio opener.
+                        # Down at the end repeats the final item.
                         paths = []
                         key(102)
                         for index in range(10):
