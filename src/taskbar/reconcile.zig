@@ -30,13 +30,16 @@ pub fn refreshStartLogo(bar: *Taskbar) void {
     const size_px = geometry.devicePixels(startIconSize(), bar.wlr_output.scale);
     const custom = ui_theme.global.start_button_icon;
     var lookup = bar.server.iconLookup(if (custom.len > 0) custom else start_button.builtin_logo, size_px);
+    const actual_custom = custom.len > 0 and lookup == .ready;
+    const source_changed = bar.start_logo_custom != actual_custom;
+    bar.start_logo_custom = actual_custom;
     if (lookup != .ready and custom.len > 0) {
         lookup = bar.server.iconLookup(start_button.builtin_logo, size_px);
     }
     const old_id: ?u64 = if (bar.start_logo) |icon| icon.id else null;
     updateIcon(bar.server, &bar.start_logo, lookup);
     const new_id: ?u64 = if (bar.start_logo) |icon| icon.id else null;
-    if (old_id != new_id) {
+    if (old_id != new_id or source_changed) {
         bar.start_dirty = true;
         bar.markDirty(paint_start);
     }

@@ -116,3 +116,15 @@ test "over composites premultiplied pixels as the pass blends them" {
     // Half-covered white over opaque black: half gray, opaque.
     try std.testing.expectEqual(@as(u32, 0xff808080), over(0x80808080, 0xff000000));
 }
+
+/// Custom artwork keeps its colours unless the theme explicitly opts in.
+pub fn startAdapts(layers: bool, custom: bool, opt_in: bool) bool {
+    return layers and (!custom or opt_in);
+}
+
+test "Start artwork adaptation is opt-in for custom logos" {
+    try std.testing.expect(startAdapts(true, false, false));
+    try std.testing.expect(!startAdapts(true, true, false));
+    try std.testing.expect(startAdapts(true, true, true));
+    try std.testing.expect(!startAdapts(false, true, true));
+}

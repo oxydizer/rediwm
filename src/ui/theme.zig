@@ -58,6 +58,7 @@ pub const Theme = struct {
     mono_font: []const u8 = "JetBrains Mono",
     // Empty uses the bundled Redi SVG; otherwise an absolute icon path.
     start_button_icon: []const u8 = "",
+    start_button_icon_adaptive: bool = false,
     /// Unset preserves the bundled SVG colours; custom icons keep their colours.
     start_button_logo_color: ?[4]f32 = null,
     font_size: f32 = 13.0,
