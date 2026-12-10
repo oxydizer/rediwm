@@ -408,3 +408,64 @@ pre-existing, neither related to this work.
 ### Next
 
 D5 measurement is due now; D2–D4 have not started.
+
+
+## D5 checkpoint closure (2026-12-10)
+
+Owner accepts D0+D1 performance and native visual behavior. D2–D4 may
+proceed in order; the D3 resting-alpha threshold still requires confirmation.
+
+### Method and evidence
+
+Two detached Debug builds from `5cf6c901`'s successor `9feff665`
+differ only in the clock-only glyph-layer policy. Diagnostic builds from
+`eecb0d29` add symmetric temporary probes. No production instrumentation
+is committed. Headless GLES2, scales 1 and 1.5, alternating AB/BA,
+two repeats per condition. Diagnostic smoke: two steps; timing: ten steps.
+Both runs completed 40 sessions, with no late steps or failed commits.
+
+Raw local artifacts: `zig-out/test-artifacts/d5/{builds,diagnostic-builds,diagnostic-smoke,timing}.json`.
+Timing results below are medians of per-run p95 values, in milliseconds.
+A = clock only; B = clock plus eligible tray.
+
+| Scale | Workload | CPU A | CPU B | GPU A | GPU B | Commits A/B |
+|---|---|---:|---:|---:|---:|---|
+| 1 | Idle | 1.743 | 1.991 | 0.05208 | 0.05276 | 2/2 |
+| 1 | Move | 0.852 | 0.798 | 0.11658 | 0.11780 | 11/11 |
+| 1 | Swap | 0.588 | 0.714 | 0.13736 | 0.13774 | 12/12.5 |
+| 1 | Hover | 1.175 | 1.202 | 0.04860 | 0.05172 | 120/120.5 |
+| 1 | Reveal | 0.525 | 0.547 | 0.11596 | 0.11364 | 287.5/286 |
+| 1.5 | Idle | 2.382 | 2.373 | 0.05434 | 0.30541 | 2/2.5 |
+| 1.5 | Move | 1.097 | 1.207 | 0.12442 | 0.12994 | 11.5/11 |
+| 1.5 | Swap | 0.909 | 0.618 | 0.18168 | 0.18180 | 12.5/12 |
+| 1.5 | Hover | 1.944 | 2.109 | 0.05048 | 0.09433 | 120/120 |
+| 1.5 | Reveal | 0.518 | 0.531 | 0.11936 | 0.12284 | 288/288 |
+
+Diagnostic smoke: three additional split layers; estimated RGBA glyph
+storage 18,480 bytes at scale 1 and 41,712 at scale 1.5. No glyph
+rerasterizations after warmup. Hover repaints bodies rather than glyphs.
+Instrumented scene-pass draw counts A/B at scale 1: idle 4/5, move 30/36,
+swap 26/33, hover 106/135, reveal 472/610. At scale 1.5: 4/5, 38/44,
+26/33, 99.5/122, 472/610. These are workload totals, not all GPU draws.
+Adaptive submissions are not necessarily actual GPU draw calls.
+Both builds preallocate tray scene nodes; split layers add no nodes
+relative to A. No consistent increase in output commits.
+
+### Acceptance and limitations
+
+Owner installed the branch at `eecb0d29` using the Arch ReleaseSafe
+PKGBUILD, enabled Clear Air and taskbar materials in configuration, and
+reported correct visual behavior and smooth operation without perceptible
+GPU issues on the native desktop (RX 6700 XT, GLES2 environment).
+Native quantitative GPU timings and the full native visual matrix were
+not collected. Headless timing has only two repeats; idle p95 in particular
+has too few frames for reliable inference. Texture bytes are estimates,
+not driver allocation measurements. CPU frame time is not isolated
+preparation time. Diagnostic logging perturbs timing and is excluded from
+the timing builds. Raw median/p99 availability must be checked in the
+local JSON before reporting those values.
+
+Owner accepts these limitations for D0+D1. Repeat targeted measurements
+if later layers introduce a regression. Vulkan remains theme-colour
+fallback until parity is implemented after D2–D4. The Control Center
+taskbar-material toggle remains required before merge.
