@@ -583,3 +583,57 @@ test "search worker rejects a symlink in an ancestor path component" {
     try std.testing.expectEqual(@as(usize, 0), result.batch.entries.items.len);
     try std.testing.expect(result.cursor == null);
 }
+
+test "search worker excludes .hidden names in both visibility modes" {
+    const allocator = std.testing.allocator;
+    var temp: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_hidden_XXXXXX\x00";
+    @memcpy(temp[0..template.len], template);
+    const root = std.mem.span(c.mkdtemp(@ptrCast(&temp)) orelse return error.MkdtempFailed);
+    defer _ = c.rmdir(root);
+    const root_fd = c.open(root, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
+    if (root_fd < 0) return error.OpenFailed;
+    defer _ = c.close(root_fd);
+
+    const names = [_][:0]const u8{ ".hidden", "excluded.txt", "visible.txt", ".dot.txt", "excluded-dir-extra" };
+    for (names) |name| {
+        const fd = c.openat(root_fd, name, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+        if (fd < 0) return error.FileCreateFailed;
+        defer _ = c.close(fd);
+        if (std.mem.eql(u8, name, ".hidden")) {
+            const contents = "excluded.txt\r\nexcluded-dir\n";
+            try std.testing.expectEqual(@as(isize, contents.len), c.write(fd, contents.ptr, contents.len));
+        }
+    }
+    defer for (names) |name| {
+        _ = c.unlinkat(root_fd, name, 0);
+    };
+    try std.testing.expectEqual(@as(c_int, 0), c.mkdirat(root_fd, "excluded-dir", 0o700));
+    defer _ = c.unlinkat(root_fd, "excluded-dir", c.AT_REMOVEDIR);
+
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    for ([_]bool{ false, true }) |show_hidden| {
+        var lease = try service.begin(id);
+        defer lease.release();
+        lease.setShowHidden(show_hidden);
+        try lease.setRootPath(root);
+        const task = try Task.initPath(allocator, lease, root, 0);
+        var result = runTask(task);
+        defer result.deinit();
+        try std.testing.expect(!result.failed);
+        try std.testing.expect(result.complete);
+        var visible = false;
+        var prefix_match = false;
+        for (result.batch.entries.items) |entry| {
+            try std.testing.expect(!std.mem.eql(u8, entry.name, "excluded.txt"));
+            try std.testing.expect(!std.mem.eql(u8, entry.name, "excluded-dir"));
+            if (std.mem.eql(u8, entry.name, "visible.txt")) visible = true;
+            if (std.mem.eql(u8, entry.name, "excluded-dir-extra")) prefix_match = true;
+        }
+        try std.testing.expect(visible);
+        try std.testing.expect(prefix_match);
+        try std.testing.expectEqual(show_hidden, lease.includesName(".dot.txt"));
+    }
+}
