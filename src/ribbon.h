@@ -18,5 +18,7 @@ struct rediwm_ribbon {
 };
 struct rediwm_buffer *rediwm_ribbon_create(struct rediwm_tree *parent);
 const struct rediwm_ribbon *rediwm_ribbon_get(struct rediwm_node *node);
+bool rediwm_ribbon_update_checked(struct rediwm_buffer *node, const struct rediwm_ribbon *mesh,
+    int x, int y, int width, int height);
 void rediwm_ribbon_update(struct rediwm_buffer *node, const struct rediwm_ribbon *mesh,
     int x, int y, int width, int height);
