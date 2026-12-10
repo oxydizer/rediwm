@@ -294,7 +294,6 @@ pub const Layers = enum { all, body, glyph };
 
 fn renderPartChecked(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_y: i32, logical_width: i32, logical_height: i32, node: *sn.Buffer, retain: ?*?*BarBuffer, layers: Layers) bool {
     const started = stats.nowNs();
-    const scale = bar.wlr_output.scale;
     const buf = BarBuffer.forPart(bar, origin_x, origin_y, logical_width, logical_height) catch |err| {
         log.err("renderPart: could not create taskbar buffer: {}", .{err});
         // What is retained no longer matches the screen.
@@ -304,6 +303,29 @@ fn renderPartChecked(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
         };
         return false;
     };
+    paintPreparedPart(bar, now_ms, part, origin_x, origin_y, logical_width, logical_height, buf, layers);
+    node.node.setPosition(origin_x, origin_y);
+    node.setBuffer(&buf.base);
+    node.setDestSize(logical_width, logical_height);
+    if (retain) |slot| {
+        if (slot.*) |old| old.base.drop();
+        slot.* = buf;
+    } else buf.base.drop();
+    stats.recordTaskbarPaint(stats.nowNs() -% started, @as(u64, @intCast(buf.width)) * @as(u64, @intCast(buf.height)), switch (part) {
+        .background => 0,
+        .start => paint_start,
+        .clock => paint_clock,
+        .chip => paint_chips,
+        .tray => paint_tray,
+        .capture => 0,
+        .battery => paint_tray,
+    });
+    return true;
+}
+
+/// Paint a caller-owned raster without publishing it to the scene.
+fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_y: i32, logical_width: i32, logical_height: i32, buf: *BarBuffer, layers: Layers) void {
+    const scale = bar.wlr_output.scale;
     const stride: usize = @intCast(buf.width);
     const vertical = bar.position.vertical();
     const band_y = if (vertical) 0 else origin_y;
@@ -400,23 +422,6 @@ fn renderPartChecked(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
         }
     }
     if (if (part == .start) layers != .body else layers != .glyph) drawPartText(bar, now_ms, part, buf, origin_x, band_y, band_h);
-    node.node.setPosition(origin_x, origin_y);
-    node.setBuffer(&buf.base);
-    node.setDestSize(logical_width, logical_height);
-    if (retain) |slot| {
-        if (slot.*) |old| old.base.drop();
-        slot.* = buf;
-    } else buf.base.drop();
-    stats.recordTaskbarPaint(stats.nowNs() -% started, @as(u64, @intCast(buf.width)) * @as(u64, @intCast(buf.height)), switch (part) {
-        .background => 0,
-        .start => paint_start,
-        .clock => paint_clock,
-        .chip => paint_chips,
-        .tray => paint_tray,
-        .capture => 0,
-        .battery => paint_tray,
-    });
-    return true;
 }
 
 /// The active input source's text ("EN", "あ") centred in its tray target,
