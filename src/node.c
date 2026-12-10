@@ -392,6 +392,13 @@ void rediwm_buffer_set_contrast_effect(struct rediwm_buffer *b, uint64_t serial)
   changed(&b->node);
 }
 
+void rediwm_buffer_set_contrast_under(struct rediwm_buffer *b, const float under[4]) {
+  if (b->contrast_under[0] == under[0] && b->contrast_under[1] == under[1] &&
+      b->contrast_under[2] == under[2] && b->contrast_under[3] == under[3]) return;
+  memcpy(b->contrast_under, under, sizeof(b->contrast_under));
+  changed(&b->node);
+}
+
 void rediwm_buffer_set_transform(struct rediwm_buffer *b, enum wl_output_transform transform) {
   if (b->transform == transform) return;
   b->transform = transform;

@@ -342,9 +342,9 @@ static void gate_backdrop_dim(struct rediwm_scene_renderer *r, struct wlr_alloca
 // over a mixed one; its alpha, the draw's opacity and transparent pixels are
 // kept. Without a usable blur (none, or a box beyond it) and on Vulkan, which
 // is not yet qualified, the text keeps its own colour.
-static void contrast_draw(struct rediwm_scene_renderer *r, struct wlr_buffer *buf, struct rediwm_backdrop **b,
+static void contrast_draw_under(struct rediwm_scene_renderer *r, struct wlr_buffer *buf, struct rediwm_backdrop **b,
         struct wlr_texture *glyph, const float left[4], const float right[4], struct wlr_box box,
-        bool use_blur, float alpha) {
+        bool use_blur, float alpha, const float under[4]) {
     const struct wlr_box region = {100, 100, 200, 200};
     struct wlr_render_pass *pass = begin_fill(r, buf, left, NULL);
     wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = {200, 0, GW - 200, GH},
@@ -354,10 +354,17 @@ static void contrast_draw(struct rediwm_scene_renderer *r, struct wlr_buffer *bu
     wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = {200, 0, GW - 200, GH},
         .color = {right[0], right[1], right[2], right[3]}});
     rediwm_scene_pass_end_backdrop(pass, b, 8);
+    struct rediwm_pass_contrast contrast = {.backdrop = use_blur ? *b : NULL};
+    memcpy(contrast.under, under, sizeof(contrast.under));
     rediwm_scene_pass_add_texture_contrast(pass, &(struct wlr_render_texture_options){.texture = glyph,
         .dst_box = box, .alpha = &alpha, .filter_mode = WLR_SCALE_FILTER_NEAREST,
-        .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED}, NULL, use_blur ? *b : NULL);
+        .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED}, NULL, &contrast);
     finish(pass);
+}
+static void contrast_draw(struct rediwm_scene_renderer *r, struct wlr_buffer *buf, struct rediwm_backdrop **b,
+        struct wlr_texture *glyph, const float left[4], const float right[4], struct wlr_box box,
+        bool use_blur, float alpha) {
+    contrast_draw_under(r, buf, b, glyph, left, right, box, use_blur, alpha, (float[4]){0, 0, 0, 0});
 }
 static void gate_backdrop_contrast(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator, struct image *img) {
     struct wlr_buffer *buf = target_sized(allocator, GW, GH);
@@ -399,10 +406,38 @@ static void gate_backdrop_contrast(struct rediwm_scene_renderer *r, struct wlr_a
     contrast_draw(r, buf, &b, glyph, white, white, (struct wlr_box){20, 20, 96, 48}, true, 1);
     read_image(r, buf, img);
     check(diff(at(img, 25, 40)[0], own) <= 1, "text beyond its blur is %d", at(img, 25, 40)[0]);
+    // The control's own fill counts: an opaque light fill over dark glass is light.
+    contrast_draw_under(r, buf, &b, glyph, black, black, box, true, 1, (float[4]){.9f, .9f, .9f, .9f});
+    read_image(r, buf, img);
+    check(diff(at(img, 155, 170)[0], light) <= 1, "text on a light fill over black is %d, not %d", at(img, 155, 170)[0], light);
+    // A hover-like ramp of a white fill over glass just below the threshold:
+    // one colour at every step, white until the composite crosses 0.179, black
+    // after, so it turns at most once. Steps within 0.01 of the crossing (the
+    // shader's gamma fit) may go either way.
+    const float gray[4] = {.376f, .376f, .376f, 1};
+    int turns = 0, previous = -1;
+    for (int step = 0; step <= 15; step++) {
+        const float a = .3f * step / 15;
+        contrast_draw_under(r, buf, &b, glyph, gray, gray, box, true, 1, (float[4]){a, a, a, a});
+        read_image(r, buf, img);
+        const int ink = at(img, 155, 170)[0];
+        check(ink == at(img, 225, 190)[0], "hover step %d: the text is not one colour", step);
+        if (!adaptive) {
+            check(diff(ink, own) <= 1, "hover step %d without adaptation is %d", step, ink);
+            continue;
+        }
+        check(ink <= 1 || ink >= 254, "hover step %d: text is %d, neither black nor white", step, ink);
+        const double y = pow(a + (1 - a) * .376, 2.2);
+        if (fabs(y - .179) > .01) check((ink >= 254) == (y < .179), "hover step %d (Y %.3f): text is %d", step, y, ink);
+        const int black_now = ink <= 1;
+        if (previous >= 0 && black_now != previous) turns++;
+        previous = black_now;
+    }
+    check(turns <= 1, "the text turned %d times during one hover ramp", turns);
     wlr_texture_destroy(glyph);
     rediwm_scene_renderer_destroy_backdrop(r, b);
     wlr_buffer_drop(buf);
-    puts(adaptive ? "PASS: adaptive contrast draws text black over light, white over dark, one colour over mixed; falls back without a blur"
+    puts(adaptive ? "PASS: adaptive contrast draws text black over light, white over dark, one colour over mixed, follows the control's own fill and turns once in a hover ramp; falls back without a blur"
         : "PASS: adaptive contrast falls back to the text's own colour on Vulkan");
 }
 static void backdrop_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator) {

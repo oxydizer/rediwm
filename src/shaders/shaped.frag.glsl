@@ -101,27 +101,33 @@ vec3 grade(vec3 c) {
 #include "wallpaper_fog.glsl"
 
 // Mode 4, adaptive contrast (rediwm_scene_pass_add_texture_contrast): `front`
-// holds a kept blur of what lies below the control. Five fixed points of the
-// control's box (bmap.xy: its corner in the blur's device pixels, fmap.xy: its
-// size, bmap.zw: one over the blur's extent) give one relative luminance, the
-// same in every fragment of the draw, so the whole control turns black or
-// white together. 0.179 is where black and white text have equal contrast.
+// holds a kept blur of what lies below the control, and `color` the control's
+// own fill under its glyph (premultiplied, zero for none), composited over each
+// sample as the pass would draw it. Five fixed points of the control's box
+// (bmap.xy: its corner in the blur's device pixels, fmap.xy: its size, bmap.zw:
+// one over the blur's extent) give one relative luminance, the same in every
+// fragment of the draw, so the whole control turns black or white together.
+// 0.179 is where black and white text have equal contrast.
 // Outside linear passes the sample is decoded from gamma 2.2 by a cubic fit
 // (within 0.01 of x^2.2 on 0..1 and 0.002 near the threshold, so the choice
 // moves by at most one 8-bit gray), not by pow(): llvmpipe's JIT crashes on
 // pow() of these samples, and the fit is cheaper.
+float relative_y(vec3 c) {
 #ifdef LINEAR
-#define RELATIVE_Y(c) dot(c, LUMA)
+    return dot(c, LUMA);
 #else
-#define RELATIVE_Y(c) dot(clamp(c, 0., 1.) * (clamp(c, 0., 1.) * (clamp(c, 0., 1.) * .305306011 + .682171111) + .012522878), LUMA)
+    vec3 s = clamp(c, 0., 1.);
+    return dot(s * (s * (s * .305306011 + .682171111) + .012522878), LUMA);
 #endif
+}
+float contrast_tap(vec4 fill, vec2 at) {
+    vec3 below = texture2D(front, clamp((bmap.xy + at * fmap.xy) * bmap.zw, 0., 1.)).rgb;
+    return relative_y(fill.rgb + (1. - fill.a) * below);
+}
 float contrast_level() {
-    float y = 0.;
-    y += RELATIVE_Y(texture2D(front, clamp((bmap.xy + vec2(.5, .5) * fmap.xy) * bmap.zw, 0., 1.)).rgb);
-    y += RELATIVE_Y(texture2D(front, clamp((bmap.xy + vec2(.2, .3) * fmap.xy) * bmap.zw, 0., 1.)).rgb);
-    y += RELATIVE_Y(texture2D(front, clamp((bmap.xy + vec2(.8, .3) * fmap.xy) * bmap.zw, 0., 1.)).rgb);
-    y += RELATIVE_Y(texture2D(front, clamp((bmap.xy + vec2(.2, .7) * fmap.xy) * bmap.zw, 0., 1.)).rgb);
-    y += RELATIVE_Y(texture2D(front, clamp((bmap.xy + vec2(.8, .7) * fmap.xy) * bmap.zw, 0., 1.)).rgb);
+    vec4 fill = LIN(color);
+    float y = contrast_tap(fill, vec2(.5, .5)) + contrast_tap(fill, vec2(.2, .3)) + contrast_tap(fill, vec2(.8, .3)) +
+        contrast_tap(fill, vec2(.2, .7)) + contrast_tap(fill, vec2(.8, .7));
     return y * .2 > .179 ? 0. : 1.;
 }
 
