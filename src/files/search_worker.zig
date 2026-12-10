@@ -173,6 +173,37 @@ fn relativeToRoot(root: []const u8, path: []const u8) ?[]const u8 {
     return path[root.len + 1 ..];
 }
 
+// Read the directory's exclusion list through its already-open descriptor.
+// Never follow a symlink or wait for a FIFO masquerading as .hidden.
+fn filterExcluded(fd: c_int, batch: *discovery.SearchBatch) void {
+    const list_fd = c.openat(fd, ".hidden", c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
+    if (list_fd < 0) return;
+    defer _ = c.close(list_fd);
+    var stat: c.struct_stat = undefined;
+    if (c.fstat(list_fd, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFREG) return;
+    const limit = 1 << 20;
+    const buffer = batch.allocator.alloc(u8, limit + 1) catch return;
+    defer batch.allocator.free(buffer);
+    var used: usize = 0;
+    while (used < buffer.len) {
+        const n = c.read(list_fd, buffer[used..].ptr, buffer.len - used);
+        if (n < 0) return;
+        if (n == 0) break;
+        used += @intCast(n);
+    }
+    if (used > limit) return;
+    var kept: usize = 0;
+    for (batch.entries.items) |*entry| {
+        if (@import("worker_scan.zig").isHiddenEntry(buffer[0..used], entry.name)) {
+            entry.deinit(batch.allocator);
+        } else {
+            batch.entries.items[kept] = entry.*;
+            kept += 1;
+        }
+    }
+    batch.entries.items.len = kept;
+}
+
 fn runTask(input: Task) Result {
     var task = input;
     const allocator = std.heap.c_allocator;
@@ -313,6 +344,8 @@ fn runTask(input: Task) Result {
         result.complete = true;
         return result;
     }
+
+    filterExcluded(result.cursor.?.fd, &result.batch);
 
     if (result.batch.complete) {
         result.cursor.?.deinit();
