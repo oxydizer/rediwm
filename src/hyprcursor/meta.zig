@@ -42,10 +42,18 @@ pub fn parseManifest(allocator: std.mem.Allocator, text: []const u8, hyprlang: b
     const name = field(fields, "name") orelse return error.InvalidMeta;
     const directory = field(fields, "cursors_directory") orelse return error.InvalidMeta;
     if (!safeRelative(directory)) return error.InvalidMeta;
+    // Each string is owned only when the whole manifest is; a failure after
+    // one dupe must not leak the ones before it.
+    const owned_name = try allocator.dupe(u8, name);
+    errdefer allocator.free(owned_name);
+    const description = try allocator.dupe(u8, field(fields, "description") orelse "");
+    errdefer allocator.free(description);
+    const version = try allocator.dupe(u8, field(fields, "version") orelse "");
+    errdefer allocator.free(version);
     return .{
-        .name = try allocator.dupe(u8, name),
-        .description = try allocator.dupe(u8, field(fields, "description") orelse ""),
-        .version = try allocator.dupe(u8, field(fields, "version") orelse ""),
+        .name = owned_name,
+        .description = description,
+        .version = version,
         .cursors_directory = try allocator.dupe(u8, directory),
     };
 }
@@ -79,13 +87,25 @@ pub fn parseShape(allocator: std.mem.Allocator, text: []const u8, hyprlang: bool
         resize = parseResize(raw) orelse return error.InvalidMeta;
     }
     const nominal = if (field(fields, "nominal_size")) |raw| clampNominal(try parseFinite(raw)) else 1;
+    // Ownership transfers out of the lists are protected until the metadata
+    // is complete: a failure after one toOwnedSlice must not leak the other.
+    const owned_overrides = try overrides.toOwnedSlice(allocator);
+    errdefer {
+        for (owned_overrides) |item| allocator.free(item);
+        allocator.free(owned_overrides);
+    }
+    const owned_sizes = try sizes.toOwnedSlice(allocator);
+    errdefer {
+        for (owned_sizes) |item| allocator.free(item.file);
+        allocator.free(owned_sizes);
+    }
     return .{
         .hotspot_x = if (field(fields, "hotspot_x")) |raw| try parseHotspot(raw) else 0,
         .hotspot_y = if (field(fields, "hotspot_y")) |raw| try parseHotspot(raw) else 0,
         .nominal_size = nominal,
         .resize = resize,
-        .overrides = try overrides.toOwnedSlice(allocator),
-        .sizes = try sizes.toOwnedSlice(allocator),
+        .overrides = owned_overrides,
+        .sizes = owned_sizes,
     };
 }
 
@@ -141,10 +161,14 @@ fn collect(allocator: std.mem.Allocator, text: []const u8, hyprlang: bool) ![]Fi
         const key = std.mem.trim(u8, line[0..equals], " \t");
         if (key.len == 0 or std.mem.indexOfAny(u8, key, " \t\"'") != null) return error.InvalidMeta;
         const value = unquote(std.mem.trim(u8, line[equals + 1 ..], " \t"));
-        try fields.append(allocator, .{
-            .key = try allocator.dupe(u8, key),
-            .value = try allocator.dupe(u8, value),
-        });
+        // Reserve before copying: a failed append after a successful dupe
+        // would otherwise leak the key, the value, or both.
+        try fields.ensureUnusedCapacity(allocator, 1);
+        const key_copy = try allocator.dupe(u8, key);
+        errdefer allocator.free(key_copy);
+        const value_copy = try allocator.dupe(u8, value);
+        errdefer allocator.free(value_copy);
+        fields.appendAssumeCapacity(.{ .key = key_copy, .value = value_copy });
     }
     return fields.toOwnedSlice(allocator);
 }
@@ -193,7 +217,9 @@ fn appendOverrides(allocator: std.mem.Allocator, overrides: *std.ArrayList([]con
         const name = std.mem.trim(u8, raw, " \t");
         if (name.len == 0) continue;
         if (!validToken(name)) return error.InvalidMeta;
-        try overrides.append(allocator, try allocator.dupe(u8, name));
+        // Reserve before copying so a failed append cannot leak the dupe.
+        try overrides.ensureUnusedCapacity(allocator, 1);
+        overrides.appendAssumeCapacity(try allocator.dupe(u8, name));
     }
 }
 
@@ -214,11 +240,10 @@ fn appendSizes(allocator: std.mem.Allocator, sizes: *std.ArrayList(DefinedSize),
         if (!validToken(rest)) return error.InvalidMeta;
         const svg = std.mem.endsWith(u8, rest, ".svg");
         const size: u32 = if (svg) 0 else std.fmt.parseInt(u32, left, 10) catch return error.InvalidMeta;
-        try sizes.append(allocator, .{
-            .size = size,
-            .file = try allocator.dupe(u8, rest),
-            .delay_ms = delay,
-        });
+        // Reserve before copying so a failed append cannot leak the dupe.
+        try sizes.ensureUnusedCapacity(allocator, 1);
+        const file = try allocator.dupe(u8, rest);
+        sizes.appendAssumeCapacity(.{ .size = size, .file = file, .delay_ms = delay });
     }
 }
 
@@ -342,4 +367,35 @@ test "cursor metadata rejects out-of-range hotspots and frame delays" {
     defer deinitShape(allocator, shape);
     try std.testing.expectEqual(@as(f32, 1), shape.hotspot_x);
     try std.testing.expectEqual(@as(u32, std.math.maxInt(c_int)), shape.sizes[0].delay_ms);
+}
+
+test "manifest and shape allocation failures unwind without leaks" {
+    const a = std.testing.allocator;
+    const ManifestCase = struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            const parsed = try parseManifest(allocator,
+                \\name = My theme!
+                \\description = Very cool!
+                \\version = 0.1
+                \\cursors_directory = hyprcursors
+            , true);
+            deinitManifest(allocator, parsed);
+        }
+    };
+    try std.testing.checkAllAllocationFailures(a, ManifestCase.run, .{});
+
+    const ShapeCase = struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            const parsed = try parseShape(allocator,
+                \\hotspot_x = 0.25
+                \\hotspot_y = 0.5
+                \\resize_algorithm = bilinear
+                \\define_override = arrow; default
+                \\define_size = 32, image32.png
+                \\define_size = 32, anim.png, 40
+            , true);
+            deinitShape(allocator, parsed);
+        }
+    };
+    try std.testing.checkAllAllocationFailures(a, ShapeCase.run, .{});
 }

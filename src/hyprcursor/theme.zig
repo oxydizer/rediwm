@@ -86,9 +86,14 @@ pub fn load(allocator: std.mem.Allocator, io: std.Io, root: []const u8) !Theme {
     }
     for (names.items) |name| {
         try shapes.ensureUnusedCapacity(allocator, 1);
-        const shape = loadShape(allocator, io, dir, name) catch |err| {
-            log.warn("hyprcursor shape '{s}': {}", .{ name, err });
-            continue;
+        const shape = loadShape(allocator, io, dir, name) catch |err| switch (err) {
+            // Invalid metadata or a bad archive skips one shape; running out
+            // of memory must not quietly drop cursors from the theme.
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {
+                log.warn("hyprcursor shape '{s}': {}", .{ name, err });
+                continue;
+            },
         };
         shapes.appendAssumeCapacity(shape);
     }
@@ -164,7 +169,12 @@ fn loadShape(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, archive_
     defer archive.deinit(allocator, members);
     const hyprlang = archive.find(members, "meta.hl") != null;
     const text = (if (hyprlang) archive.find(members, "meta.hl") else archive.find(members, "meta.toml")) orelse return error.InvalidShape;
-    const parsed = meta.parseShape(allocator, text, hyprlang) catch return error.InvalidShape;
+    const parsed = meta.parseShape(allocator, text, hyprlang) catch |err| return switch (err) {
+        // An allocation failure must reach the caller; only bad metadata
+        // makes the shape skippable.
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.InvalidShape,
+    };
     defer meta.deinitShape(allocator, parsed);
 
     var kind: ?Kind = null;
@@ -173,33 +183,51 @@ fn loadShape(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, archive_
         for (images.items) |image| allocator.free(image.bytes);
         images.deinit(allocator);
     }
+    // Reserve before acquiring: a failed append after a successful dupe
+    // would otherwise leak the copied bytes.
+    try images.ensureTotalCapacity(allocator, parsed.sizes.len);
     for (parsed.sizes) |defined| {
         const image_kind: Kind = if (std.mem.endsWith(u8, defined.file, ".svg")) .svg else if (std.mem.endsWith(u8, defined.file, ".png")) .png else return error.InvalidShape;
         if (kind) |have| {
             if (have != image_kind) return error.InvalidShape;
         } else kind = image_kind;
         const bytes = archive.find(members, defined.file) orelse return error.InvalidShape;
-        try images.append(allocator, .{
-            .size = defined.size,
-            .delay_ms = defined.delay_ms,
-            .bytes = try allocator.dupe(u8, bytes),
-        });
+        const copy = try allocator.dupe(u8, bytes);
+        images.appendAssumeCapacity(.{ .size = defined.size, .delay_ms = defined.delay_ms, .bytes = copy });
     }
+    const shape_kind = kind orelse return error.InvalidShape;
+
     var overrides: std.ArrayList([]u8) = .empty;
     errdefer {
         for (overrides.items) |name| allocator.free(name);
         overrides.deinit(allocator);
     }
-    for (parsed.overrides) |name| try overrides.append(allocator, try allocator.dupe(u8, name));
+    try overrides.ensureTotalCapacity(allocator, parsed.overrides.len);
+    for (parsed.overrides) |name| overrides.appendAssumeCapacity(try allocator.dupe(u8, name));
+
+    // Ownership transfers out of the lists are protected until the Shape is
+    // complete: a failure after one toOwnedSlice must not leak the other.
+    const id = try allocator.dupe(u8, stem(archive_name));
+    errdefer allocator.free(id);
+    const owned_overrides = try overrides.toOwnedSlice(allocator);
+    errdefer {
+        for (owned_overrides) |name| allocator.free(name);
+        allocator.free(owned_overrides);
+    }
+    const owned_images = try images.toOwnedSlice(allocator);
+    errdefer {
+        for (owned_images) |image| allocator.free(image.bytes);
+        allocator.free(owned_images);
+    }
     return .{
-        .id = try allocator.dupe(u8, stem(archive_name)),
+        .id = id,
         .hotspot_x = parsed.hotspot_x,
         .hotspot_y = parsed.hotspot_y,
         .nominal_size = parsed.nominal_size,
         .resize = parsed.resize,
-        .kind = kind orelse return error.InvalidShape,
-        .overrides = try overrides.toOwnedSlice(allocator),
-        .images = try images.toOwnedSlice(allocator),
+        .kind = shape_kind,
+        .overrides = owned_overrides,
+        .images = owned_images,
     };
 }
 
@@ -300,4 +328,34 @@ test "manifest and archive leaves must be regular files opened without following
     try std.testing.expect(!hasManifest(io, tmp.dir));
     try std.testing.expectError(error.SymLinkLoop, readManifest(a, io, tmp.dir));
     try std.testing.expectError(error.SymLinkLoop, openRegular(io, tmp.dir, "cursor.hlc"));
+}
+
+test "theme load allocation failures unwind without leaks" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "demo/hyprcursors");
+    try tmp.dir.writeFile(io, .{ .sub_path = "demo/manifest.hl", .data = "name = Demo\ncursors_directory = hyprcursors\n" });
+    const hand = try @import("archive.zig").storedForTest(a, &.{
+        .{ .name = "meta.hl", .bytes = "hotspot_x = 0.25\nhotspot_y = 0.5\ndefine_override = default\ndefine_size = 2, dot.png, 40\ndefine_size = 2, dot.png, 40\n" },
+        .{ .name = "dot.png", .bytes = "hand" },
+    });
+    defer a.free(hand);
+    // broken.hlc keeps the invalid-metadata skip path in play while every
+    // intermediate allocation of the load is failed in turn.
+    const bad = try @import("archive.zig").storedForTest(a, &.{.{ .name = "meta.hl", .bytes = "define_size = 1, missing.png\n" }});
+    defer a.free(bad);
+    try tmp.dir.writeFile(io, .{ .sub_path = "demo/hyprcursors/hand.hlc", .data = hand });
+    try tmp.dir.writeFile(io, .{ .sub_path = "demo/hyprcursors/broken.hlc", .data = bad });
+    const root = try tmp.dir.realPathFileAlloc(io, "demo", a);
+    defer a.free(root);
+
+    const Case = struct {
+        fn run(allocator: std.mem.Allocator, path: []const u8) !void {
+            var theme = try load(allocator, std.testing.io, path);
+            theme.deinit();
+        }
+    };
+    try std.testing.checkAllAllocationFailures(a, Case.run, .{root});
 }

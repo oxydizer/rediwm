@@ -52,16 +52,17 @@ pub fn read(allocator: std.mem.Allocator, io: std.Io, file: std.Io.File) ![]Memb
         if (!@import("meta.zig").safeRelative(name)) return error.InvalidArchive;
         for (members.items) |existing| if (std.mem.eql(u8, existing.name, name)) return error.AmbiguousMember;
 
-        var out: std.Io.Writer.Allocating = .init(allocator);
-        entry.extractTo(&reader, &out.writer) catch {
-            out.deinit();
+        // The uncompressed size is known and already capped: allocate it
+        // exactly, so an allocation failure propagates instead of being
+        // swallowed by a growing writer, and a lying size header fails as
+        // a malformed archive.
+        const bytes = try allocator.alloc(u8, @intCast(entry.uncompressed_size));
+        var out = std.Io.Writer.fixed(bytes);
+        entry.extractTo(&reader, &out) catch {
+            allocator.free(bytes);
             return error.InvalidArchive;
         };
-        const bytes = out.toOwnedSlice() catch |err| {
-            out.deinit();
-            return err;
-        };
-        if (std.hash.Crc32.hash(bytes) != entry.crc32) {
+        if (std.hash.Crc32.hash(bytes[0..out.end]) != entry.crc32) {
             allocator.free(bytes);
             return error.ChecksumMismatch;
         }
