@@ -295,10 +295,10 @@ fn titleUnderPixels(pixels: []const u32, width: i32, height: i32, rect: text.Rec
 test "title under samples uniform and mixed premultiplied body pixels" {
     const rect: text.Rect = .{ .x = 0, .y = 0, .w = 2, .h = 1 };
     const uniform = titleUnderPixels(&.{ 0x80402010, 0x80402010 }, 2, 1, rect, 1);
-    const expected = [4]f32{ 64.0 / 255, 32.0 / 255, 16.0 / 255, 128.0 / 255 };
+    const expected = [4]f32{ 64.0 / 255.0, 32.0 / 255.0, 16.0 / 255.0, 128.0 / 255.0 };
     for (uniform, expected) |actual, want| try std.testing.expectApproxEqAbs(want, actual, 1e-6);
     const mixed = titleUnderPixels(&.{ 0xff000000, 0x80804020 }, 2, 1, rect, 1);
-    const mixed_expected = [4]f32{ 64.0 / 255, 32.0 / 255, 16.0 / 255, 191.5 / 255 };
+    const mixed_expected = [4]f32{ 64.0 / 255.0, 32.0 / 255.0, 16.0 / 255.0, 191.5 / 255.0 };
     for (mixed, mixed_expected) |actual, want| try std.testing.expectApproxEqAbs(want, actual, 1e-6);
     try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, titleUnderPixels(&.{ 0, 0 }, 2, 1, rect, 1));
 }
