@@ -128,6 +128,11 @@ float contrast_level() {
     vec4 fill = LIN(color);
     float y = contrast_tap(fill, vec2(.5, .5)) + contrast_tap(fill, vec2(.2, .3)) + contrast_tap(fill, vec2(.8, .3)) +
         contrast_tap(fill, vec2(.2, .7)) + contrast_tap(fill, vec2(.8, .7));
+    // GLES diagnostic mode: amplify the threshold neighbourhood continuously.
+    // 0.179 maps to mid-gray; +/- 0.05 spans the full grayscale range.
+#ifndef VULKAN
+    if (mode > 4.5) return clamp(.5 + (y * .2 - .179) * 10., 0., 1.);
+#endif
     return y * .2 > .179 ? 0. : 1.;
 }
 
@@ -184,6 +189,10 @@ void main() {
         c = SAMPLE(c);
         // The texture's alpha is the glyph coverage; its colour is replaced.
         // Black and white are the same in every encoding, so no LIN().
+#ifndef VULKAN
+        if (mode > 5.5) c = vec4(c.a, 0., c.a, c.a);
+        else
+#endif
         if (mode > 3.5) c = c.a > 0. ? vec4(vec3(contrast_level() * c.a), c.a) : vec4(0.);
         c *= alpha * content;
     }
