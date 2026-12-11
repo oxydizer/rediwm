@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Record real Wayland frames from the desktop picker and verify the saved MP4s."""
 import json
+import os
 import socket
 import sys
 from pathlib import Path
@@ -38,6 +39,16 @@ def recording_shortcut(ipc):
 
 # The packed 10-bit wl_shm formats an HDR output's swapchain can negotiate.
 DEEP_FORMATS = ("xrgb2101010", "argb2101010", "xbgr2101010", "abgr2101010")
+
+
+def hardware_encoding_available():
+    """Whether this machine can plausibly offer the VAAPI encoder."""
+    try:
+        encoders = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"],
+                                  capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return False
+    return "h264_vaapi" in encoders and bool(list(Path("/dev/dri").glob("renderD*")))
 
 
 def run_hdr():
@@ -129,6 +140,11 @@ def run_hdr():
                 assert offered, "the recorder never logged a 10-bit capture offer:\n" + text[-2000:]
                 assert any(f"recording from {name}" in text for name in DEEP_FORMATS), \
                     "the recorder did not select the 10-bit format:\n" + text[-2000:]
+                backends = [line for line in text.splitlines() if "recording with" in line]
+                assert backends, "the recorder never named its encoding backend:\n" + text[-2000:]
+                if hardware_encoding_available():
+                    assert any("VAAPI H.264 on /dev/dri/renderD" in line for line in backends), \
+                        "a VAAPI-capable machine recorded in software:\n" + text[-2000:]
         except Exception:
             log.flush()
             print((tmp / "compositor.log").read_text()[-10000:] if (tmp / "compositor.log").exists() else "")
@@ -139,6 +155,76 @@ def run_hdr():
             stop_process(process)
             log.close()
     print("screen recording: HDR output records its tone-mapped SDR picture passed")
+
+
+def run_software_fallback():
+    """A failing VAAPI device open must record through the software encoder.
+
+    `tests/hw_encode_unavailable.c` (an LD_PRELOAD fixture, like
+    `hdr_capture_format.c`) fails every VAAPI hardware-device open in the
+    recorder alone: the recording must still be made, published atomically
+    and reported as the software backend.
+    """
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-sw-") as directory:
+        tmp = Path(directory)
+        hook = tmp / "hw-encode-unavailable.so"
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libavutil"],
+                                        text=True).split()
+        subprocess.run(["cc", "-shared", "-fPIC", str(Path(__file__).with_name("hw_encode_unavailable.c")),
+                        "-o", str(hook), *flags, "-ldl"], check=True)
+        process, log = spawn_compositor(
+            tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
+            env_extra={"HOME": str(tmp), "XDG_CACHE_HOME": str(tmp / "cache")},
+        )
+        other = None
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                output = ipc.get_outputs()[0]["name"]
+                baseline = tmp / "screen.png"
+                ipc.screenshot(path=str(baseline), output=output)
+                clean = Image.open(baseline).convert("RGB")
+
+                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                movie = tmp / "software.mp4"
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                    connection.connect(str(tmp / display))
+                    other = subprocess.Popen(
+                        [str(ROOT / "zig-out/bin/rediwm-recorder"), "--managed", output, str(movie)],
+                        stdin=connection, stdout=log, stderr=log,
+                        env=dict(os.environ, LD_PRELOAD=str(hook)),
+                    )
+                wait_for_capture_sessions(ipc, 1, "fallback capture did not start")
+                wait_for(lambda: next(tmp.glob("software.mp4.part-*"), None), "fallback recorder received no frames")
+                time.sleep(1.05)
+                other.terminate()
+                assert other.wait(timeout=10) == 0, "the software fallback did not finalize"
+                assert not list(tmp.glob("software.mp4.part-*")), "recorder left a temporary file behind"
+                assert probe(movie, minimum_duration=0.95) == clean.size, "fallback recording has the wrong dimensions"
+                png = tmp / "frame.png"
+                subprocess.run(["ffmpeg", "-v", "error", "-i", str(movie),
+                                "-frames:v", "1", "-threads", "1", str(png)], check=True, timeout=8)
+                frame = Image.open(png).convert("RGB")
+                assert max(ImageStat.Stat(ImageChops.difference(frame, clean)).mean) < 7, \
+                    "the software fallback is not the screen's picture"
+                wait_for_capture_sessions(ipc, 0, "fallback capture did not stop")
+
+                log.flush()
+                text = (tmp / "compositor.log").read_text()
+                assert "recording with software H.264" in text, \
+                    "the recorder did not report its software fallback:\n" + text[-2000:]
+                assert "recording with VAAPI" not in text, \
+                    "the recorder used hardware despite the failing device open:\n" + text[-2000:]
+        except Exception:
+            log.flush()
+            print((tmp / "compositor.log").read_text()[-10000:] if (tmp / "compositor.log").exists() else "")
+            raise
+        finally:
+            if other is not None and other.poll() is None:
+                stop_process(other)
+            stop_process(process)
+            log.close()
+    print("screen recording: software fallback after a failed hardware open passed")
 
 
 def run():
@@ -237,5 +323,7 @@ def run():
 if __name__ == "__main__":
     if "--hdr-capture" in sys.argv:
         run_hdr()
+    elif "--software-fallback" in sys.argv:
+        run_software_fallback()
     else:
         run()

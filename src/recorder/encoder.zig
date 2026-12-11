@@ -1,8 +1,10 @@
-//! One software video stream, with variable frame durations and atomic publication.
+//! One H.264 video stream — VAAPI where a render node can encode it,
+//! software otherwise — with variable frame durations and atomic publication.
 const std = @import("std");
 const c = @import("c");
 const av = @import("c_av");
 const fs = @import("platform").fs;
+const vaapi = @import("vaapi.zig");
 const a = std.heap.c_allocator;
 const frame_interval_ms = 33;
 const time_base = av.AVRational{ .num = 1, .den = std.time.ms_per_s };
@@ -21,6 +23,9 @@ stream: *av.AVStream,
 frame: *av.AVFrame,
 packet: *av.AVPacket,
 scaler: ?*av.SwsContext = null,
+/// The VAAPI backend when one opened; `codec` belongs to it then, and
+/// `frame` is the NV12 upload source. Null records in software.
+hardware: ?vaapi.Hardware = null,
 start_ms: ?i64 = null,
 pending_ms: i64 = 0,
 
@@ -40,36 +45,57 @@ pub fn init(self: *Encoder, path: [:0]const u8, width: i32, height: i32) !void {
     const format = context orelse return error.OutOfMemory;
     errdefer av.avformat_free_context(format);
 
-    const encoder = av.avcodec_find_encoder_by_name("libx264") orelse av.avcodec_find_encoder(av.AV_CODEC_ID_MPEG4) orelse
-        return error.VideoEncoderUnavailable;
-    const codec: *av.AVCodecContext = av.avcodec_alloc_context3(encoder) orelse return error.OutOfMemory;
-    errdefer freeCodec(codec);
-    codec.width = @max(2, width & ~@as(i32, 1));
-    codec.height = @max(2, height & ~@as(i32, 1));
-    codec.pix_fmt = av.AV_PIX_FMT_YUV420P;
-    codec.time_base = time_base;
-    codec.framerate = .{ .num = 30, .den = 1 };
-    codec.gop_size = 60;
-    codec.max_b_frames = 0;
-    codec.colorspace = av.AVCOL_SPC_BT709;
-    codec.color_primaries = av.AVCOL_PRI_BT709;
-    codec.color_trc = av.AVCOL_TRC_BT709;
-    codec.color_range = av.AVCOL_RANGE_MPEG;
-    if (encoder.*.id == av.AV_CODEC_ID_H264) {
-        _ = av.av_opt_set(codec.priv_data, "preset", "ultrafast", 0);
-        _ = av.av_opt_set(codec.priv_data, "tune", "zerolatency", 0);
-    } else {
-        codec.bit_rate = @max(1_000_000, @as(i64, codec.width) * codec.height * 4);
-    }
-    if (format.oformat.*.flags & av.AVFMT_GLOBALHEADER != 0) codec.flags |= av.AV_CODEC_FLAG_GLOBAL_HEADER;
-    if (av.avcodec_open2(codec, encoder, null) < 0) return error.CannotOpenVideoEncoder;
+    const dimensions = .{
+        .width = @max(2, width & ~@as(i32, 1)),
+        .height = @max(2, height & ~@as(i32, 1)),
+    };
+    // Backend selection happens once, before the first frame exists: a
+    // failure leaves the software path exactly as it was. `hardware` owns
+    // the encoder it opened.
+    var why_not_hardware: []const u8 = "";
+    var hardware = vaapi.open(dimensions.width, dimensions.height, &why_not_hardware);
+    errdefer if (hardware) |*opened| opened.deinit();
+    const codec: *av.AVCodecContext = blk: {
+        if (hardware) |*opened| {
+            std.log.info("recording with VAAPI H.264 on {s}", .{opened.nodeName()});
+            break :blk opened.codec;
+        }
+        const encoder = av.avcodec_find_encoder_by_name("libx264") orelse av.avcodec_find_encoder(av.AV_CODEC_ID_MPEG4) orelse
+            return error.VideoEncoderUnavailable;
+        const software: *av.AVCodecContext = av.avcodec_alloc_context3(encoder) orelse return error.OutOfMemory;
+        errdefer freeCodec(software);
+        software.width = dimensions.width;
+        software.height = dimensions.height;
+        software.pix_fmt = av.AV_PIX_FMT_YUV420P;
+        software.time_base = time_base;
+        software.framerate = .{ .num = 30, .den = 1 };
+        software.gop_size = 60;
+        software.max_b_frames = 0;
+        software.colorspace = av.AVCOL_SPC_BT709;
+        software.color_primaries = av.AVCOL_PRI_BT709;
+        software.color_trc = av.AVCOL_TRC_BT709;
+        software.color_range = av.AVCOL_RANGE_MPEG;
+        if (encoder.*.id == av.AV_CODEC_ID_H264) {
+            _ = av.av_opt_set(software.priv_data, "preset", "ultrafast", 0);
+            _ = av.av_opt_set(software.priv_data, "tune", "zerolatency", 0);
+        } else {
+            software.bit_rate = @max(1_000_000, @as(i64, dimensions.width) * dimensions.height * 4);
+        }
+        if (format.oformat.*.flags & av.AVFMT_GLOBALHEADER != 0) software.flags |= av.AV_CODEC_FLAG_GLOBAL_HEADER;
+        if (av.avcodec_open2(software, encoder, null) < 0) return error.CannotOpenVideoEncoder;
+        std.log.info("recording with software H.264 ({s})", .{why_not_hardware});
+        break :blk software;
+    };
+    errdefer if (hardware == null) freeCodec(codec);
     const stream: *av.AVStream = av.avformat_new_stream(format, null) orelse return error.OutOfMemory;
     stream.time_base = time_base;
     if (av.avcodec_parameters_from_context(stream.codecpar, codec) < 0) return error.CannotConfigureVideoStream;
 
     const frame: *av.AVFrame = av.av_frame_alloc() orelse return error.OutOfMemory;
     errdefer freeFrame(frame);
-    frame.format = codec.pix_fmt;
+    // The conversion target: NV12 to upload when hardware encodes, the
+    // codec's own input format otherwise.
+    frame.format = if (hardware != null) av.AV_PIX_FMT_NV12 else codec.pix_fmt;
     frame.width = codec.width;
     frame.height = codec.height;
     frame.colorspace = codec.colorspace;
@@ -80,7 +106,7 @@ pub fn init(self: *Encoder, path: [:0]const u8, width: i32, height: i32) !void {
     const packet: *av.AVPacket = av.av_packet_alloc() orelse return error.OutOfMemory;
     errdefer freePacket(packet);
 
-    self.* = .{ .path = path, .temporary = temporary, .fd = fd, .format = format, .io = undefined, .codec = codec, .stream = stream, .frame = frame, .packet = packet };
+    self.* = .{ .path = path, .temporary = temporary, .fd = fd, .format = format, .io = undefined, .codec = codec, .stream = stream, .frame = frame, .packet = packet, .hardware = hardware };
     const io_buffer_size = 64 * 1024;
     const io_buffer = av.av_malloc(io_buffer_size) orelse return error.OutOfMemory;
     self.io = av.avio_alloc_context(@ptrCast(io_buffer), io_buffer_size, 1, &self.fd, null, write, seek) orelse {
@@ -97,7 +123,8 @@ pub fn deinit(self: *Encoder) void {
     if (self.scaler) |scaler| av.sws_freeContext(scaler);
     freePacket(self.packet);
     freeFrame(self.frame);
-    freeCodec(self.codec);
+    // Closing the hardware also releases its codec.
+    if (self.hardware) |*hardware| hardware.deinit() else freeCodec(self.codec);
     freeIo(self.io);
     av.avformat_free_context(self.format);
     _ = c.close(self.fd);
@@ -112,7 +139,7 @@ pub fn add(self: *Encoder, pixels: [*]const u8, stride: i32, width: i32, height:
         self.pending_ms = next_ms;
     } else self.start_ms = now_ms;
 
-    self.scaler = av.sws_getCachedContext(self.scaler, width, height, pixel_format, self.codec.width, self.codec.height, self.codec.pix_fmt, av.SWS_BILINEAR, null, null, null);
+    self.scaler = av.sws_getCachedContext(self.scaler, width, height, pixel_format, self.codec.width, self.codec.height, self.frame.format, av.SWS_BILINEAR, null, null, null);
     const scaler = self.scaler orelse return error.CannotConvertVideo;
     const coefficients = av.sws_getCoefficients(av.SWS_CS_ITU709);
     if (av.sws_setColorspaceDetails(scaler, coefficients, 1, coefficients, 0, 0, 1 << 16, 1 << 16) < 0 or
@@ -138,8 +165,29 @@ pub fn finish(self: *Encoder, now_ms: i64) !void {
 fn encode(self: *Encoder, duration_ms: i64) !void {
     self.frame.pts = self.pending_ms;
     self.frame.duration = duration_ms;
-    if (av.avcodec_send_frame(self.codec, self.frame) < 0) return error.CannotEncodeVideo;
+    if (self.hardware) |hardware| {
+        try self.uploadAndSend(hardware);
+    } else if (av.avcodec_send_frame(self.codec, self.frame) < 0) return error.CannotEncodeVideo;
     try self.drain(duration_ms);
+}
+
+/// Puts one converted frame on a VAAPI surface and hands it to the
+/// encoder; the surface returns to the pool when the encoder is done.
+fn uploadAndSend(self: *Encoder, hardware: vaapi.Hardware) !void {
+    var allocated: ?*av.AVFrame = av.av_frame_alloc() orelse return error.OutOfMemory;
+    defer av.av_frame_free(&allocated);
+    const surface = allocated.?;
+    if (av.av_hwframe_get_buffer(hardware.frames, surface, 0) < 0) return error.CannotEncodeVideo;
+    if (av.av_hwframe_transfer_data(surface, self.frame, 0) < 0) return error.CannotEncodeVideo;
+    // The transfer moves the pixels; timing and colour travel on the
+    // surface frame itself.
+    surface.pts = self.frame.pts;
+    surface.duration = self.frame.duration;
+    surface.colorspace = self.frame.colorspace;
+    surface.color_primaries = self.frame.color_primaries;
+    surface.color_trc = self.frame.color_trc;
+    surface.color_range = self.frame.color_range;
+    if (av.avcodec_send_frame(self.codec, surface) < 0) return error.CannotEncodeVideo;
 }
 
 fn drain(self: *Encoder, duration_ms: i64) !void {
