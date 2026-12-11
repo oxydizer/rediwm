@@ -23,7 +23,7 @@ The assessment uses the wlroots 0.20.2 release pinned by
 | Existing code | Relevant behavior |
 | --- | --- |
 | [`src/capture/manager.zig`](../../src/capture/manager.zig) | Owns policy, session tracking and the capture indicator's count. Stop all, output loss and window minimize currently disconnect capture clients. |
-| [`src/capture/window_source.zig`](../../src/capture/window_source.zig) | Owns a source per request and renders the selected content subtree into a swapchain. Source destruction already produces graceful session termination through `base.finish()`. Creation renders immediately; later requests always render and report full damage. |
+| [`src/capture/window_source.zig`](../../src/capture/window_source.zig) | Owns a source per request and renders the selected content subtree into a swapchain. Source destruction already produces graceful session termination through `base.finish()`. Session start prepares constraints. Frame requests render and report full damage. The last session drops its swapchain, and the manager retires the source after its descriptor and sessions are gone. |
 | [`src/toplevel/lifecycle.zig`](../../src/toplevel/lifecycle.zig) | Retires foreign handles on unmap, but explicitly documents the gap where an unmapped window remains alive and its capture source survives. |
 | [`src/toplevel/chrome_actions.zig`](../../src/toplevel/chrome_actions.zig) | Explicitly stops capture on minimize because hiding the frame does not destroy the content tree. |
 | [`src/Output.zig`](../../src/Output.zig) | Stops monitor capture on idle blank and output destruction. Other disable/power paths need the same lifecycle contract. |

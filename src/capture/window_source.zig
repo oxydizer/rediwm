@@ -77,30 +77,27 @@ pub const WindowCaptureSource = struct {
     /// and backdrop glass, which can sample unrelated windows.
     content_node: *sn.Node,
     node_destroy: wl.Listener(void) = .init(handleNodeDestroy),
+    descriptor_destroy: wl.Listener(*wl.Resource) = .init(handleDescriptorDestroy),
+    active_sessions: usize = 0,
 
     swapchain: ?*wlr.Swapchain = null,
     swap_width: c_int = 0,
     swap_height: c_int = 0,
-    /// Set once per (re)created swapchain, right after the first successful
-    /// `acquire()` from it — see `renderFrame`'s comment on why constraints
-    /// can't be derived before a real buffer exists to inspect.
     constraints_set: bool = false,
-    /// Locked with the swapchain's own lock; unlocked when replaced or on
-    /// destroy. `copy_frame` blits from this into whatever buffer the
-    /// client attached to its frame request.
-    last_buffer: ?*wlr.Buffer = null,
+    /// Borrowed for the synchronous frame signal. Null reports a failed render.
+    frame_buffer: ?*wlr.Buffer = null,
 
     link: wl.list.Link = undefined,
 
     const impl: wlr.ExtImageCaptureSourceV1.Interface = .{
-        .start = null,
-        .stop = null,
+        .start = start,
+        .stop = stop,
         .request_frame = requestFrame,
         .copy_frame = copyFrame,
         .get_pointer_cursor = null,
     };
 
-    pub fn create(manager: *@import("manager.zig").Manager, toplevel: *Toplevel) !*WindowCaptureSource {
+    pub fn create(manager: *@import("manager.zig").Manager, toplevel: *Toplevel, request: *wlr.ExtForeignToplevelImageCaptureSourceManagerV1.Request) !void {
         const self = try gpa.create(WindowCaptureSource);
         errdefer gpa.destroy(self);
         self.* = .{
@@ -110,19 +107,45 @@ pub const WindowCaptureSource = struct {
             .content_node = &toplevel.content_tree.node,
         };
         self.base.init(&impl);
+        errdefer self.base.finish();
+        if (!request.accept(&self.base)) return error.SourceNotAccepted;
+        // Each request owns one descriptor, which can outlive or precede any
+        // number of sessions. A session also survives its descriptor.
+        self.base.resources.first().?.addDestroyListener(&self.descriptor_destroy);
         toplevel.content_tree.node.events.destroy.add(&self.node_destroy);
-        // The core ext-image-copy-capture machinery sends a session's
-        // initial buffer_size/shm_format/dmabuf_format/done burst right
-        // when the session is created — using whatever constraints the
-        // source already has *at that moment* — not lazily on the first
-        // `request_frame`. `request.accept()` (this function's only
-        // caller) can be immediately followed by the client creating a
-        // session, so constraints must already be real before this
-        // returns, not just before the first frame is requested.
-        self.renderFrame() catch |err| {
-            log.warn("window capture source (window {d}): initial render failed: {}", .{ toplevel.id, err });
+        manager.window_sources.prepend(self);
+    }
+
+    fn handleDescriptorDestroy(listener: *wl.Listener(*wl.Resource), _: *wl.Resource) void {
+        const self: *WindowCaptureSource = @fieldParentPtr("descriptor_destroy", listener);
+        listener.link.remove();
+        listener.link.init();
+        if (self.active_sessions == 0) self.manager.scheduleWindowCollection();
+    }
+
+    fn start(source: *wlr.ExtImageCaptureSourceV1, _: bool) callconv(.c) void {
+        const self: *WindowCaptureSource = @fieldParentPtr("base", source);
+        self.active_sessions += 1;
+        const geom = self.geometry() orelse return;
+        // wlroots calls start before it sends this session's initial constraints.
+        self.prepareSwapchain(geom) catch |err| {
+            log.warn("window capture source (window {d}): setup failed: {}", .{ self.window_id, err });
         };
-        return self;
+    }
+
+    fn stop(source: *wlr.ExtImageCaptureSourceV1) callconv(.c) void {
+        const self: *WindowCaptureSource = @fieldParentPtr("base", source);
+        self.active_sessions -= 1;
+        if (self.active_sessions == 0) {
+            self.releaseSwapchain();
+            if (self.base.resources.empty()) self.manager.scheduleWindowCollection();
+        }
+    }
+
+    fn releaseSwapchain(self: *WindowCaptureSource) void {
+        if (self.swapchain) |swapchain| swapchain.destroy();
+        self.swapchain = null;
+        self.constraints_set = false;
     }
 
     fn handleNodeDestroy(listener: *wl.Listener(void)) void {
@@ -139,12 +162,12 @@ pub const WindowCaptureSource = struct {
     /// disconnect needed for this path (unlike minimizing, which hides the
     /// frame without destroying anything and so still needs
     /// `Manager.stopForWindow`'s hard fallback — see `Toplevel.minimize`).
-    fn destroy(self: *WindowCaptureSource) void {
+    pub fn destroy(self: *WindowCaptureSource) void {
         self.node_destroy.link.remove();
+        self.descriptor_destroy.link.remove();
         self.link.remove();
-        if (self.last_buffer) |buffer| buffer.unlock();
-        if (self.swapchain) |swapchain| swapchain.destroy();
         self.base.finish();
+        self.releaseSwapchain();
         gpa.destroy(self);
     }
 
@@ -173,6 +196,8 @@ pub const WindowCaptureSource = struct {
         const self: *WindowCaptureSource = @fieldParentPtr("base", source);
         self.renderFrame() catch |err| {
             log.warn("window capture source (window {d}): render failed: {}", .{ self.window_id, err });
+            // Finish outstanding frame requests so a session can request another.
+            self.emitFrame(@max(1, self.base.width), @max(1, self.base.height));
         };
     }
 
@@ -211,37 +236,33 @@ pub const WindowCaptureSource = struct {
         shape: ?PassShape,
     };
 
-    fn renderFrame(self: *WindowCaptureSource) !void {
-        const geom = self.geometry() orelse return error.NoGeometry;
+    fn prepareSwapchain(self: *WindowCaptureSource, geom: Geometry) !void {
         const server = self.manager.server;
-
         if (self.swapchain == null or self.swap_width != geom.width or self.swap_height != geom.height) {
-            if (self.swapchain) |swapchain| swapchain.destroy();
-            self.swapchain = null;
+            self.releaseSwapchain();
             const format = try pickFormat(server.renderer);
             self.swapchain = try wlr.Swapchain.create(server.allocator, geom.width, geom.height, @constCast(format));
             self.swap_width = geom.width;
             self.swap_height = geom.height;
-            self.constraints_set = false;
         }
-
-        const buffer = try self.swapchain.?.acquire();
-        // Deriving shm/dmabuf constraints needs a real allocated buffer to
-        // inspect (its concrete modifier/stride aren't known from the
-        // swapchain's candidate format list alone) — calling this before
-        // the first `acquire()` above left `shm_formats_len` at 0 and the
-        // client's session never got a `shm_format` event at all.
         if (!self.constraints_set) {
-            _ = self.base.setContraintsFromSwapchain(self.swapchain.?, server.renderer);
+            if (!self.base.setContraintsFromSwapchain(self.swapchain.?, server.renderer)) return error.BufferConstraintsFailed;
             self.constraints_set = true;
         }
+    }
+
+    fn renderFrame(self: *WindowCaptureSource) !void {
+        const geom = self.geometry() orelse return error.NoGeometry;
+        const server = self.manager.server;
+        try self.prepareSwapchain(geom);
+        const buffer = try self.swapchain.?.acquire();
+        defer buffer.unlock();
         // The window may be hidden or culled, so no output render covers
         // explicit-sync buffers this pass reads; it signals its own release.
         var pass_options: wlr.Renderer.BufferPassOptions = .{};
         explicit_sync.ReadFence.begin(server.read_fence, &pass_options);
         const pass = server.beginRenderPass(buffer, &pass_options) catch |err| {
             explicit_sync.ReadFence.end(server.read_fence, false);
-            buffer.unlock();
             return err;
         };
 
@@ -272,16 +293,16 @@ pub const WindowCaptureSource = struct {
 
         const submitted = pass.submit();
         explicit_sync.ReadFence.end(server.read_fence, submitted);
-        if (!submitted) {
-            buffer.unlock();
-            return error.RenderFailed;
-        }
+        if (!submitted) return error.RenderFailed;
 
-        if (self.last_buffer) |old| old.unlock();
-        self.last_buffer = buffer;
+        self.frame_buffer = buffer;
+        defer self.frame_buffer = null;
+        self.emitFrame(@intCast(geom.width), @intCast(geom.height));
+    }
 
+    fn emitFrame(self: *WindowCaptureSource, width: u32, height: u32) void {
         var damage: pixman.Region32 = undefined;
-        damage.initRect(0, 0, @intCast(geom.width), @intCast(geom.height));
+        damage.initRect(0, 0, width, height);
         defer damage.deinit();
         var frame_event: wlr.ExtImageCaptureSourceV1.event.Frame = .{ .damage = &damage };
         self.base.events.frame.emit(&frame_event);
@@ -342,14 +363,7 @@ pub const WindowCaptureSource = struct {
     ) callconv(.c) void {
         _ = frame_event;
         const self: *WindowCaptureSource = @fieldParentPtr("base", source);
-        // Only reachable after a successful `renderFrame` set `last_buffer`
-        // and emitted `events.frame` — the only thing that causes the core
-        // ext-image-copy-capture machinery to call `copy_frame` at all — so
-        // this is defensive, not a real path (a failed render never emits).
-        const buf = self.last_buffer orelse {
-            log.warn("window capture source (window {d}): copy_frame called with no rendered buffer", .{self.window_id});
-            return;
-        };
+        const buf = self.frame_buffer orelse return dst_frame.fail(.unknown);
         // A failed copy reports failure and destroys the frame inside wlroots.
         if (!dst_frame.copyBuffer(buf, self.manager.server.renderer)) return;
         var now = Output.timestamp();

@@ -4,6 +4,7 @@
 import argparse
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -46,9 +47,9 @@ class Recorder:
                 if not line.endswith("\n"):
                     break
                 self.consumed += len(line)
-                assert not line.startswith(("failed ", "stopped")), line
                 if line.startswith(prefix):
                     return line.split()
+                assert not line.startswith(("failed ", "stopped")), line
             return None
 
         return wait_for(find, f"capture client did not reply with {prefix!r}")
@@ -145,8 +146,48 @@ def exercise_cube(ipc, recorder, output, env, tmp, cycle):
             stop_process(cube)
 
 
+def check_window_sources(recorder, ipc, pid, fail_acquire):
+    from memory_retention import drm_memory
+
+    recorder.send("window_capture")
+    assert recorder.receive("ready ")[1:3] == ["200", "150"]
+    fail_acquire.touch()
+    recorder.send("next_frame")
+    recorder.receive("failed ")
+    assert not fail_acquire.exists()
+    recorder.send("next_frame")
+    assert recorder.receive("ready ")[1:3] == ["200", "150"]
+    recorder.send("end_window_capture")
+    recorder.receive("ended window capture")
+    wait_for_capture_sessions(ipc, 0, "retried session stayed active")
+
+    proc = Path(f"/proc/{pid}")
+    allocations, descriptors = [], []
+    for _ in range(4):
+        recorder.send("cycle_window_sources")
+        recorder.receive("cycled window sources")
+        wait_for_capture_sessions(ipc, 0, "closed window capture session still active")
+        if (proc / "fdinfo").is_dir():
+            clients = drm_memory(proc) or {}
+            allocations.append(sum(value for counters in clients.values() for key, value in counters.items()
+                                   if key.startswith("drm-total-")))
+            descriptors.append(len(list((proc / "fd").iterdir())))
+    if allocations and all(allocations):
+        print(f"Window capture allocation after each batch (KiB): {allocations}", flush=True)
+        # Compare after the first two warm-up batches of native GPU allocations.
+        assert allocations[-1] - allocations[1] < 8 * 1024, allocations
+    if descriptors:
+        assert descriptors[-1] <= descriptors[1] + 4, descriptors
+    print("PASS: 96 window capture cycles with the target still mapped", flush=True)
+
+
 def run(tmp, cycles):
     build_client(tmp)
+    hook = tmp / "capture_swapchain.so"
+    flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "wlroots-0.20"], text=True))
+    subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
+                    str(Path(__file__).with_name("capture_swapchain_hook.c")), "-o", str(hook), "-ldl"], check=True)
+    fail_acquire = tmp / "fail-acquire"
     isolated = {
         "HOME": str(tmp),
         "XDG_CONFIG_HOME": str(tmp / "config"),
@@ -159,7 +200,7 @@ def run(tmp, cycles):
     }
     compositor, log = spawn_compositor(
         tmp, renderer="vulkan", scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
-        config_content=CONFIG, env_extra=isolated,
+        config_content=CONFIG, env_extra={**isolated, "LD_PRELOAD": str(hook), "REDIWM_TEST_WINDOW_ACQUIRE": str(fail_acquire)},
     )
     recorder = None
     capture_log = tmp / "capture.log"
@@ -183,6 +224,7 @@ def run(tmp, cycles):
             ipc.wait_for("window_geometry_settled", window_id=marker_id)
             box = ipc.get_window_debug(marker_id)["client_box"]
             marker_point = tuple(round((box[axis] - output[axis] + 40) * output["scale"]) for axis in ("x", "y"))
+            check_window_sources(recorder, ipc, compositor.pid, fail_acquire)
             recorder.send("capture")
             recorder.ready(output)
             wait_for_capture_sessions(ipc, 1, "output recording did not start")

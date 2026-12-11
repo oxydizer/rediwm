@@ -52,6 +52,8 @@ pub const Manager = struct {
     new_toplevel_request: wl.Listener(*wlr.ExtForeignToplevelImageCaptureSourceManagerV1.Request) = .init(handleNewToplevelRequest),
     sessions: wl.list.Head(Session, .link) = undefined,
     window_sources: wl.list.Head(WindowCaptureSource, .link) = undefined,
+    collect_timer: *wl.EventSource,
+    collect_pending: bool = false,
 
     pub fn create(server: *Server) !*Manager {
         const mgr = try gpa.create(Manager);
@@ -63,7 +65,9 @@ pub const Manager = struct {
         const toplevel_source = try wlr.ExtForeignToplevelImageCaptureSourceManagerV1.create(server.wl_server, 1);
         const screencopy = try wlr.ScreencopyManagerV1.create(server.wl_server);
 
+        const collect_timer = try server.wl_server.getEventLoop().addTimer(*Manager, collectWindowSources, mgr);
         mgr.* = .{
+            .collect_timer = collect_timer,
             .server = server,
             .copy_capture = copy_capture,
             .output_source = output_source,
@@ -88,8 +92,30 @@ pub const Manager = struct {
         mgr.new_session.link.remove();
         mgr.new_toplevel_request.link.remove();
         if (mgr.screencopy_timer) |timer| timer.remove();
+        while (mgr.window_sources.first()) |source| source.destroy();
+        mgr.collect_timer.remove();
         CaptureSdr.destroy(mgr.sdr);
         gpa.destroy(mgr);
+    }
+
+    // wlroots still uses the source inside its session and resource destructors.
+    // Reap after dispatch, including when allocation is under pressure.
+    pub fn scheduleWindowCollection(mgr: *Manager) void {
+        if (mgr.collect_pending) return;
+        mgr.collect_timer.timerUpdate(1) catch |err| {
+            log.err("could not schedule capture source cleanup: {}", .{err});
+            return;
+        };
+        mgr.collect_pending = true;
+    }
+
+    fn collectWindowSources(mgr: *Manager) c_int {
+        mgr.collect_pending = false;
+        var sources = mgr.window_sources.iterator(.forward);
+        while (sources.next()) |source| {
+            if (source.active_sessions == 0 and source.base.resources.empty()) source.destroy();
+        }
+        return 0;
     }
 
     fn handleNewSession(listener: *wl.Listener(*wlr.ExtImageCopyCaptureSessionV1), session: *wlr.ExtImageCopyCaptureSessionV1) void {
@@ -135,14 +161,9 @@ pub const Manager = struct {
             log.warn("new_toplevel_request: handle has no live toplevel, leaving source unaccepted", .{});
             return;
         };
-        const tracked = WindowCaptureSource.create(mgr, toplevel) catch {
-            log.warn("new_toplevel_request: could not create window-source for window {d}", .{toplevel.id});
-            return;
+        WindowCaptureSource.create(mgr, toplevel, request) catch |err| {
+            log.warn("new_toplevel_request: could not create source for window {d}: {}", .{ toplevel.id, err });
         };
-        mgr.window_sources.prepend(tracked);
-        if (!request.accept(&tracked.base)) {
-            log.warn("new_toplevel_request: accept failed for window {d} (client likely gone)", .{toplevel.id});
-        }
     }
 
     /// The public wlroots 0.20 API exposes no general per-session or
@@ -212,8 +233,8 @@ pub const Manager = struct {
     /// which ends any live session gracefully (a real `stopped` event) via
     /// that source's `finish()` call; minimizing only hides the frame
     /// without destroying anything, so nothing else would ever notice.
-    /// Unlike output sources, each window session has its own
-    /// independently created source (see `handleNewToplevelRequest`), but
+    /// Each window source descriptor is independent and can serve several
+    /// sessions (see `handleNewToplevelRequest`), but
     /// the bounded fallback is identical: disconnect every client holding
     /// a session on this window, since wlroots 0.20 still has no
     /// per-session stop.

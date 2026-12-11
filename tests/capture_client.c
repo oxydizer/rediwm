@@ -374,10 +374,46 @@ static void begin_capture(void) {
 // ext_foreign_toplevel_image_capture_source_manager_v1 instead of the output
 // manager, against the fixture's own toplevel handle (matched by app_id via
 // ext_foreign_toplevel_list_v1, not assumed to be the first/only handle).
-static void begin_window_capture(void) {
+static void create_window_source(void) {
   assert(fixture_handle_done && fixture_handle && "fixture toplevel handle not seen yet");
   source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(toplevel_source_mgr, fixture_handle);
+}
+
+static void begin_window_capture(void) {
+  create_window_source();
   capture_via_source();
+}
+
+static void close_shm_session(void) {
+  ext_image_copy_capture_session_v1_destroy(session);
+  session = NULL;
+  wl_buffer_destroy(shm_capture_buffer);
+  shm_capture_buffer = NULL;
+  munmap(pixels, pixels_size);
+  pixels = NULL;
+}
+
+static void cycle_window_sources(void) {
+  for (unsigned i = 0; i < 24; i++) {
+    create_window_source();
+    ext_image_capture_source_v1_destroy(source); // Descriptor never used.
+
+    begin_window_capture();
+    struct ext_image_copy_capture_session_v1 *second =
+        ext_image_copy_capture_manager_v1_create_session(copy_mgr, source, 0);
+    ext_image_copy_capture_session_v1_destroy(second);
+    capture_shm_frame(false);
+    assert(!frame_failed_flag);
+    close_shm_session();
+    capture_via_source(); // A retained descriptor can start a fresh session.
+    ext_image_capture_source_v1_destroy(source);
+    source = NULL;
+    capture_shm_frame(false); // The session still owns the source.
+    assert(!frame_failed_flag);
+    close_shm_session();
+    assert(wl_display_roundtrip(display) >= 0);
+  }
+  puts("cycled window sources");
 }
 
 // The dmabuf_device event carries a raw dev_t. Real clients (and this one)
@@ -557,6 +593,14 @@ int main(void) {
       if (!fgets(line, sizeof(line), stdin)) break;
       if (!strncmp(line, "capture_dmabuf", 14)) {
         begin_capture_dmabuf();
+      } else if (!strncmp(line, "end_window_capture", 18)) {
+        close_shm_session();
+        ext_image_capture_source_v1_destroy(source);
+        source = NULL;
+        assert(wl_display_roundtrip(display) >= 0);
+        puts("ended window capture");
+      } else if (!strncmp(line, "cycle_window_sources", 20)) {
+        cycle_window_sources();
       } else if (!strncmp(line, "window_capture", 14)) {
         begin_window_capture();
       } else if (!strncmp(line, "resize", 6)) {

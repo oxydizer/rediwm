@@ -48,7 +48,9 @@ Run `python3 tests/vulkan_lifetime.py` on a Vulkan-capable render node with
 while a real explicit-sync Vulkan client repeatedly resizes behind taskbar
 glass and disconnects. It checks that the client keeps reusing buffers, the
 recording shows changing frames, a known marker retains its pixel color, and
-the recorder still captures after each disconnect. Repeat at
+the recorder still captures after each disconnect. The same fixture opens and
+closes 96 window shares while the target stays mapped, checks GPU memory and
+file descriptors after warm-up, and retries a failed capture on the same session. Repeat at
 `REDIWM_TEST_SCALE=1.5` and use `WLR_RENDER_DRM_DEVICE` to select the compositor's
 render node on multi-GPU hosts. `--cycles` sets the number of client lifetimes.
 
