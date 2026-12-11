@@ -227,6 +227,91 @@ def run_software_fallback():
     print("screen recording: software fallback after a failed hardware open passed")
 
 
+def run_failpoints():
+    """Deterministic backend-selection and partial-initialization cleanup.
+
+    `tests/recorder_failpoints.c` fails one named FFmpeg call inside the
+    recorder alone, so every selection and cleanup path is driven by the
+    test instead of by whatever hardware happens to be present: a VAAPI
+    frame-pool or encoder-open failure must fall through to the next
+    backend and still record; a failure after the encoder is fully
+    initialized must exit non-zero leaving no temporary or published file.
+    A backend's success path still needs real hardware: on this machine
+    the fallthrough ends in software, on NVIDIA it would end in NVENC.
+    """
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-fail-") as directory:
+        tmp = Path(directory)
+        hook = tmp / "recorder-failpoints.so"
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libavformat", "libavcodec", "libavutil"],
+                                        text=True).split()
+        subprocess.run(["cc", "-shared", "-fPIC", str(Path(__file__).with_name("recorder_failpoints.c")),
+                        "-o", str(hook), *flags, "-ldl"], check=True)
+        process, log = spawn_compositor(
+            tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
+            env_extra={"HOME": str(tmp), "XDG_CACHE_HOME": str(tmp / "cache")},
+        )
+        recorder = None
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                output = ipc.get_outputs()[0]["name"]
+                baseline = tmp / "screen.png"
+                ipc.screenshot(path=str(baseline), output=output)
+                clean = Image.open(baseline).convert("RGB")
+                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+
+                def launch(movie, failpoint):
+                    env = dict(os.environ, LD_PRELOAD=str(hook), REDIWM_TEST_FAILPOINT=failpoint)
+                    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    connection.connect(str(tmp / display))
+                    return subprocess.Popen(
+                        [str(ROOT / "zig-out/bin/rediwm-recorder"), "--managed", output, str(movie)],
+                        stdin=connection, stdout=log, stderr=log, env=env,
+                    )
+
+                def fallthrough_case(failpoint, reason):
+                    """A failing VAAPI step must fall through and still record."""
+                    movie = tmp / f"fallthrough-{failpoint}.mp4"
+                    recorder = launch(movie, failpoint)
+                    wait_for_capture_sessions(ipc, 1, f"{failpoint}: capture did not start")
+                    wait_for(lambda: next(tmp.glob(movie.name + ".part-*"), None),
+                             f"{failpoint}: recorder received no frames")
+                    time.sleep(1.05)
+                    recorder.terminate()
+                    assert recorder.wait(timeout=10) == 0, f"{failpoint}: the fallback did not finalize"
+                    assert not list(tmp.glob(movie.name + ".part-*")), f"{failpoint}: temporary file left behind"
+                    assert probe(movie, minimum_duration=0.95) == clean.size, f"{failpoint}: wrong dimensions"
+                    log.flush()
+                    text = (tmp / "compositor.log").read_text()
+                    assert f"VAAPI: {reason}" in text, f"{failpoint}: the VAAPI failure reason was not reported:\n" + text[-2000:]
+                    return recorder
+
+                fallthrough_case("av_hwframe_ctx_init", "the NV12 frame pool did not initialise")
+                fallthrough_case("avcodec_open2", "the h264_vaapi encoder did not open")
+
+                # A failure after the encoder fully initialized must leave
+                # nothing behind: no temporary file, no published recording.
+                movie = tmp / "aborted.mp4"
+                recorder = launch(movie, "avformat_write_header")
+                assert recorder.wait(timeout=15) != 0, "the recorder survived an unwritable MP4 header"
+                assert not list(tmp.glob("aborted.mp4.part-*")), "a failed recording left its temporary file"
+                assert not movie.exists(), "a failed recording published a file"
+                log.flush()
+                text = (tmp / "compositor.log").read_text()
+                assert "recording failed: CannotWriteMp4" in text, \
+                    "the failure was not named in the log:\n" + text[-2000:]
+        except Exception:
+            log.flush()
+            print((tmp / "compositor.log").read_text()[-10000:] if (tmp / "compositor.log").exists() else "")
+            raise
+        finally:
+            if recorder is not None and recorder.poll() is None:
+                stop_process(recorder)
+            stop_process(process)
+            log.close()
+    print("screen recording: deterministic backend selection and init-failure cleanup passed")
+
+
 def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-recording-") as directory:
         tmp = Path(directory)
@@ -325,5 +410,7 @@ if __name__ == "__main__":
         run_hdr()
     elif "--software-fallback" in sys.argv:
         run_software_fallback()
+    elif "--failpoints" in sys.argv:
+        run_failpoints()
     else:
         run()

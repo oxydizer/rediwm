@@ -73,6 +73,18 @@ before the first frame exists.
   `hdr_capture_format.c` pattern; nothing installed) fails
   `av_hwdevice_ctx_create` in the recorder, which must still record and
   publish through software, and say so in the log.
+- New `tests/recording.py --failpoints`: deterministic backend-selection
+  and partial-initialization cleanup, driven by failure injection
+  (`tests/recorder_failpoints.c`, noninstalled) rather than by whatever
+  hardware is present. A failing VAAPI frame pool or encoder open must
+  fall through to the next backend and still record, with the failing
+  step named in the log; a failure after the encoder is fully
+  initialized (`avformat_write_header`) must exit non-zero leaving no
+  temporary and no published file. On this machine the fallthrough ends
+  in software; on NVIDIA hardware it would end in NVENC — a backend's
+  *success* path can only be qualified on real hardware, so successful
+  NVENC initialization and encoding stays an explicit release gate for
+  an NVIDIA machine, alongside the owner's AMD physical checks.
 - Manual comparison on this machine (RX 6700 XT, 12 s per backend, both
   driven by the same ~29 Hz cursor-motion frame load, 348-350 frames):
   VAAPI 0.64 s user + 0.04 s system (1.9 ms/frame), 81 MB peak RSS,
