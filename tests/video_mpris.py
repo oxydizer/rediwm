@@ -103,6 +103,13 @@ def check(ipc, env, tmp, binary):
                     wait(lambda: signals("Seeked"), "seek notification")
                     assert "2000000" in signals("Seeked")[-1], signals("Seeked")
                     count = len(signals("Seeked"))
+                    method("SetPosition", track, "4000000")
+                    method("SetPosition", track, "2000000")
+                    wait(lambda: len(signals("Seeked")) >= count + 2, "ordered seek notifications")
+                    ordered = signals("Seeked")[count:]
+                    assert len(ordered) == 2 and "4000000" in ordered[0] and "2000000" in ordered[1], ordered
+                    frame(2)
+                    count = len(signals("Seeked"))
                     method("SetPosition", track + "stale", "8000000")
                     time.sleep(0.2)
                     assert len(signals("Seeked")) == count
@@ -216,6 +223,20 @@ def check(ipc, env, tmp, binary):
             time.sleep(3.2)
             check_idle(proc, 2)
             print("MPRIS activity-driven reconnection and recovered idle OK")
+            from video_controls import make_drop_sender, drop_video
+            sender = make_drop_sender(tmp)
+            drop_video(ipc, dict(private, WAYLAND_DEBUG="client"), tmp, win, sender, clip.name)
+            wait(lambda: "two words #1.mp4" in get("Metadata"), "replacement metadata")
+            new_track = re.search(r"objectpath '([^']+)'", get("Metadata"))[1]
+            assert new_track != track
+            method("Pause")
+            status("Paused")
+            before = position()
+            method("SetPosition", track, "1000000")
+            assert abs(position() - before) <= 100000
+            method("SetPosition", new_track, "2000000")
+            wait(lambda: abs(position() - 2000000) <= 100000, "replacement track seek")
+            print("MPRIS actual track replacement and obsolete identity rejection OK")
     finally:
         if bus.poll() is None:
             bus.terminate()
