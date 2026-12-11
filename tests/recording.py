@@ -213,7 +213,7 @@ def run_software_fallback():
                 text = (tmp / "compositor.log").read_text()
                 assert "recording with software H.264" in text, \
                     "the recorder did not report its software fallback:\n" + text[-2000:]
-                assert "recording with VAAPI" not in text, \
+                assert "recording with VAAPI" not in text and "recording with NVENC" not in text, \
                     "the recorder used hardware despite the failing device open:\n" + text[-2000:]
         except Exception:
             log.flush()

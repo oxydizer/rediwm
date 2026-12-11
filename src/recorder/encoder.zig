@@ -5,6 +5,7 @@ const c = @import("c");
 const av = @import("c_av");
 const fs = @import("platform").fs;
 const vaapi = @import("vaapi.zig");
+const nvenc = @import("nvenc.zig");
 const a = std.heap.c_allocator;
 const frame_interval_ms = 33;
 const time_base = av.AVRational{ .num = 1, .den = std.time.ms_per_s };
@@ -60,6 +61,13 @@ pub fn init(self: *Encoder, path: [:0]const u8, width: i32, height: i32) !void {
             std.log.info("recording with VAAPI H.264 on {s}", .{opened.nodeName()});
             break :blk opened.codec;
         }
+        var why_not_nvenc: []const u8 = "";
+        if (nvenc.open(dimensions.width, dimensions.height, &why_not_nvenc)) |nvenc_codec| {
+            // NVENC takes the converted frames straight from memory through
+            // its own CUDA context; the plain frame path below serves it.
+            std.log.info("recording with NVENC H.264", .{});
+            break :blk nvenc_codec;
+        }
         const encoder = av.avcodec_find_encoder_by_name("libx264") orelse av.avcodec_find_encoder(av.AV_CODEC_ID_MPEG4) orelse
             return error.VideoEncoderUnavailable;
         const software: *av.AVCodecContext = av.avcodec_alloc_context3(encoder) orelse return error.OutOfMemory;
@@ -83,7 +91,7 @@ pub fn init(self: *Encoder, path: [:0]const u8, width: i32, height: i32) !void {
         }
         if (format.oformat.*.flags & av.AVFMT_GLOBALHEADER != 0) software.flags |= av.AV_CODEC_FLAG_GLOBAL_HEADER;
         if (av.avcodec_open2(software, encoder, null) < 0) return error.CannotOpenVideoEncoder;
-        std.log.info("recording with software H.264 ({s})", .{why_not_hardware});
+        std.log.info("recording with software H.264 (VAAPI: {s}; NVENC: {s})", .{ why_not_hardware, why_not_nvenc });
         break :blk software;
     };
     errdefer if (hardware == null) freeCodec(codec);

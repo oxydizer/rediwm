@@ -1,11 +1,25 @@
-# VA-API hardware encoding for screen recording (Batch B)
+# VA-API and NVENC hardware encoding for screen recording (Batch B)
 
-Status: ready to implement, 2026-12-11. Branch `feat/recording-vaapi-encoding`,
+Status: Batch B1/B2 ready, 2026-12-11. Branch `feat/recording-vaapi-encoding`,
 based on the physically qualified `fix/recording-hdr-compatibility` (`90249a5d`).
 Batch C (GPU-resident capture, DMA-BUF end-to-end) stays out of scope; this
 batch removes the *encoding* from the CPU only — capture readback and the
 RGB→YUV conversion remain on the CPU, as the assignment's target
 architecture stages them.
+
+Backend selection order is **VA-API, then NVENC, then software**: the first
+backend whose probe fully opens encodes the recording, each probe names its
+failing step in the log, and every failure leaves the software path
+byte-identical (libx264 ultrafast/zerolatency, MPEG-4 fallback). On AMD the
+VA-API probe succeeds first, so NVENC is never reached; on NVIDIA the
+VA-API encode probe fails (the nvidia-vaapi-driver offers no encode
+entrypoint) and NVENC takes over; machines without either record in
+software. NVENC needs no recorder-owned device or frame pool — FFmpeg's
+nvenc uploads converted system-memory YUV frames through its own CUDA
+context — so the plain frame path serves it unchanged. Its settings mirror
+the other backends: CQP qp 23 (`rc` constqp), GOP 60, no B-frames, forced
+IDR, `delay` 0 so every frame is returned as it is encoded, and the same
+BT.709 limited-range tags and timestamps.
 
 ## Capability investigation (B1, verified on the RX 6700 XT)
 
@@ -15,6 +29,7 @@ architecture stages them.
 | Existing code to reuse | `src/video/hw.zig` (`Device.open`) already opens a VAAPI device on a render-node path through FFmpeg; the recorder imports it rather than forking those lines. Its player-specific surface-export code is not referenced and does not become part of the recorder. |
 | Render node selection | Enumerate `/dev/dri/renderD*` (no hardcoded node) and *probe* each: open a VAAPI device, allocate an NV12 hwframes context at the recording dimensions, and open the `h264_vaapi` encoder. The first node where the whole chain opens is the encoder node — this is the same "never the first node found" rule the player follows (`src/video/AGENTS.md`), tested through FFmpeg itself so no VA API constants are needed. For SHM capture the encoder node need not be the compositor's GPU (frames arrive in CPU memory); Batch C will revisit affinity when buffers stay on the GPU. |
 | VA-API H.264 profiles | ConstrainedBaseline, Main and High all expose `VAEntrypointEncSlice` (Mesa radeonsi 26.3.2). The probe leaves the profile unset so any supported one works. |
+| NVENC | FFmpeg's `h264_nvenc` takes system-memory `yuv420p` (internal CUDA upload), `rc` constqp with `qp`, `delay` 0 and forced IDR; the open is the probe. No NVIDIA driver is present on this machine, so only its failure path (fall through to the next backend) is qualified headlessly; the success path needs NVIDIA hardware. |
 | Surface formats and dimensions | NV12 verified end-to-end (CLI: `x2bgr10le → nv12 → hwupload → h264_vaapi`, valid MP4 out). The recorder aligns codec dimensions to even numbers as before. |
 | Software fallback | Selection happens once at `Encoder.init`, before the first frame. Any failure — no render nodes, FFmpeg without `h264_vaapi`, no VAAPI driver, profile or surface refusal — falls back to the existing software path unchanged (libx264 ultrafast/zerolatency, MPEG-4 fallback). |
 
