@@ -125,6 +125,15 @@ and lock behaviour unchanged).
 | `tests/hdr_linear.py --ten-bit-capture` (compositor deep-capture path) | PASS |
 | `tests/hdr_linear.py` default mode | FAILS identically on clean HEAD `e9980f7d` in this environment (verified in a separate `git worktree`): "damage-only linear frames differ from a full redraw". Pre-existing, unrelated to this change, which touches no linear-pass code. |
 
+### Physical HDR qualification (2026-12-11, owner's machine)
+
+The owner verified steps 1–7 on the physical HDR display (RX 6700 XT):
+no errors, HDR video recorded; full-monitor and region recordings saved and
+played back with correct tone-mapped SDR colour; the mid-recording HDR-off
+toggle finalized and published the clip; the rotated-output and SDR
+baselines behaved unchanged. Reported by the owner; not independently
+rerun. Batch A is qualified headless and physical.
+
 ## Out of scope
 
 * VA-API H.264 encoding with software fallback (Batch B, separate
