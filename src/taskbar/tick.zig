@@ -115,6 +115,7 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
             if (bar.position.vertical()) continue;
             const left = @as(i32, @intFromFloat(@round(chip.renderX(now_ms)))) - Taskbar.chipRasterPad();
             node.node.setPosition(left, 0);
+            if (chip.title_glyph_node) |glyph| glyph.node.setPosition(left, 0);
             // Slide the existing buffer. Once at rest, snap its raster to the
             // destination if the move could have changed its device width.
             const scale = bar.wlr_output.scale;
@@ -158,6 +159,12 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
         const paint = @import("paint.zig");
         const layout = @import("../taskbar/layout.zig");
         const layers = paint.glyphLayersWanted(bar);
+        for (bar.chips.items) |*chip| {
+            if (paint.titleSplitWanted(bar, chip, now_ms, layers) != chip.title_split or chip.dirty) {
+                chip.dirty = true;
+                causes |= paint_chips;
+            }
+        }
         if (bar.itemLocalBox(.start) != null and paint.startSplitWanted(bar, layers) != bar.start_split) {
             bar.start_dirty = true;
             causes |= paint_start;

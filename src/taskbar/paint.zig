@@ -135,10 +135,17 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
             const visible = bar.chipVisible(chip, now_ms);
             node.node.setEnabled(visible);
             if (visible) {
-                if (bar.position.vertical() or !repaintChipTitle(bar, now_ms, chip, memo, key, height, node))
-                    renderPart(bar, now_ms, .{ .chip = chip }, left, top, width, height, node, &chip.raster);
+                if (titleSplitWanted(bar, chip, now_ms, layers)) {
+                    if (!renderSplitTitle(bar, now_ms, chip, memo, key, height, node)) continue;
+                } else {
+                    if (chip.title_split or bar.position.vertical() or !repaintChipTitle(bar, now_ms, chip, memo, key, height, node)) {
+                        if (!renderPartChecked(bar, now_ms, .{ .chip = chip }, left, top, width, height, node, &chip.raster, .all)) continue;
+                    }
+                    clearTitleLayer(chip);
+                }
                 chip.raster_key = key;
             } else {
+                clearTitleLayer(chip);
                 chip.releaseRasters();
                 chip.raster_key = null;
                 node.setBuffer(null);
@@ -149,6 +156,71 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
     };
     if ((causes & paint_hover) != 0) stats.recordTaskbarHoverPaint();
     if ((causes & paint_press) != 0) stats.recordTaskbarPressPaint();
+}
+
+pub fn titleSplitWanted(bar: *Taskbar, chip: *const Taskbar.ChipState, now_ms: i64, layers: bool) bool {
+    return glyph_layers.titleAdapts(layers, bar.position.vertical(), bar.icons_only, ui_theme.taskbar(.taskbar_surface)[3]) and
+        bar.chipVisible(chip, now_ms) and Taskbar.chipTitleRect(bar.chipLocalBox(chip, now_ms).x, bar.box.height, chip.width, 0, 0) != null;
+}
+
+fn clearTitleLayer(chip: *Taskbar.ChipState) void {
+    if (chip.title_glyph_node) |glyph| dropGlyphLayer(glyph);
+    chip.title_split = false;
+    chip.title_glyph_key = 0;
+}
+
+fn renderSplitTitle(bar: *Taskbar, now_ms: i64, chip: *Taskbar.ChipState, memo: ChipMemo, key: ChipRasterKey, height: i32, node: *sn.Buffer) bool {
+    const glyph = chip.ensureTitleGlyphNode(bar) catch return false;
+    const rect = Taskbar.chipTitleRect(bar.chipLocalBox(chip, now_ms).x, bar.box.height, chip.width, key.left, 0) orelse return false;
+    const scale = bar.wlr_output.scale;
+    const color = Taskbar.chipTitleColor(bar, chip);
+    const identity = glyph_layers.key(.{
+        .rect = [4]i32{ rect.x, rect.y, rect.w, rect.h },
+        .box = [3]i32{ key.left, key.width, height },
+        .scale = @as(u32, @bitCast(scale)),
+        .title = Taskbar.chipTitle(chip.toplevel),
+        .font_generation = @import("ui").text.font_generation,
+        .size = @as(u32, @bitCast(ui_theme.global.taskbar_title_size)),
+        .color = [4]u32{ @bitCast(color.r), @bitCast(color.g), @bitCast(color.b), @bitCast(color.a) },
+    });
+    var old_memo = chip.painted orelse memo;
+    old_memo.title_hash = memo.title_hash;
+    const reuse_body = chip.title_split and chip.raster != null and chip.painted != null and
+        chip.raster_key != null and std.meta.eql(chip.raster_key.?, key) and std.meta.eql(old_memo, memo);
+    const body: ?*BarBuffer = if (reuse_body) null else BarBuffer.forPart(bar, key.left, 0, key.width, height) catch return false;
+    const replacement: ?*BarBuffer = if (!chip.title_split or identity != chip.title_glyph_key)
+        BarBuffer.forPart(bar, key.left, 0, key.width, height) catch {
+            if (body) |buf| buf.base.drop();
+            return false;
+        }
+    else null;
+    defer if (replacement) |buf| buf.base.drop();
+    const started = stats.nowNs();
+    if (body) |buf| paintPreparedPart(bar, now_ms, .{ .chip = chip }, key.left, 0, key.width, height, buf, .body);
+    if (replacement) |buf| {
+        @memset(buf.pixels, 0);
+        Taskbar.drawChipTitle(buf.pixels, buf.width, buf.height, rect, Taskbar.chipTitle(chip.toplevel), color, scale);
+    }
+    if (body) |buf| {
+        node.node.setPosition(key.left, 0);
+        node.setBuffer(&buf.base);
+        node.setDestSize(key.width, height);
+        if (chip.raster) |old| old.base.drop();
+        chip.raster = buf;
+        const under = @import("chip_text.zig").titleUnder(buf, rect, scale);
+        glyph.setContrastUnder(&under);
+    }
+    if (replacement) |buf| {
+        glyph.setBuffer(&buf.base);
+        glyph.setDestSize(key.width, height);
+    }
+    glyph.node.setPosition(key.left, 0);
+    glyph.node.setEnabled(true);
+    chip.title_split = true;
+    chip.title_glyph_key = identity;
+    const pixels = @as(u64, @intCast(chip.raster.?.width)) * @as(u64, @intCast(chip.raster.?.height));
+    stats.recordTaskbarPaint(stats.nowNs() -% started, pixels * (@as(u64, @intFromBool(body != null)) + @as(u64, @intFromBool(replacement != null))), paint_chips);
+    return true;
 }
 
 fn renderItem(bar: *Taskbar, now_ms: i64, item: @import("config").taskbar_items.Item, part: Part, pad: i32, node: *sn.Buffer, dirty: *bool) bool {
@@ -491,7 +563,9 @@ fn paintPreparedPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, orig
             }, .color = .{ color.r, color.g, color.b, color.a } });
         }
     }
-    if (if (part == .start) layers != .body else layers != .glyph) drawPartText(bar, now_ms, part, buf, origin_x, band_y, band_h);
+    if (part == .chip and layers == .body) {
+        @import("chip_text.zig").drawPartTextBody(bar, now_ms, part, buf, origin_x, band_y, band_h);
+    } else if (if (part == .start) layers != .body else layers != .glyph) drawPartText(bar, now_ms, part, buf, origin_x, band_y, band_h);
 }
 
 /// The active input source's text ("EN", "あ") centred in its tray target,
@@ -747,12 +821,14 @@ pub fn syncMaterial(bar: *Taskbar) void {
     // Read the serial every sync: a recreated effect is picked up at once, and a
     // stale one would only match nothing (theme colour). The raster is untouched.
     const serial = contrastEffect(look.?.preset, result, glass.Effect.serial(bar.glass_effect));
+    for (bar.chips.items) |chip| if (chip.title_glyph_node) |glyph| glyph.setContrastEffect(if (chip.title_split) serial else 0);
     bar.clock_node.setContrastEffect(serial);
     bar.start_glyph_node.setContrastEffect(if (bar.start_split) serial else 0);
     for (bar.tray_glyph_nodes, bar.tray_split) |node, split| node.setContrastEffect(if (split) serial else 0);
 }
 
 pub fn hideMaterial(bar: *Taskbar) void {
+    for (bar.chips.items) |chip| if (chip.title_glyph_node) |glyph| glyph.setContrastEffect(0);
     bar.clock_node.setContrastEffect(0);
     bar.start_glyph_node.setContrastEffect(0);
     for (bar.tray_glyph_nodes) |node| node.setContrastEffect(0);
