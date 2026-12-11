@@ -9,7 +9,7 @@ from desktop_zoom import ROOT, wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
 
-def build_client(tmp):
+def build_client(tmp, *, scanout=False):
     protocols = Path(subprocess.check_output(
         ["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip())
     sources = []
@@ -22,9 +22,12 @@ def build_client(tmp):
             subprocess.run(["wayland-scanner", mode, str(protocols / path),
                             str(tmp / f"{name}-{suffix}")], check=True)
         sources.append(str(tmp / f"{name}-protocol.c"))
+    flags = []
+    if scanout:
+        flags = ["-DSCANOUT_PROBE", "-lwayland-egl", "-lEGL", "-lGLESv2"]
     subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{tmp}",
                     str(ROOT / "tests/presentation_time_client.c"), *sources,
-                    "-lwayland-client", "-o", str(tmp / "client")], check=True)
+                    "-lwayland-client", *flags, "-o", str(tmp / "client")], check=True)
 
 
 def parse_presented(line):

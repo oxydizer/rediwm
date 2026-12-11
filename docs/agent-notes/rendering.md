@@ -25,6 +25,13 @@ chrome, capture, or retained panel painting. General rules remain in
   for frame retirement and keeps its damage. The wlroots Vulkan importer
   retains the source of dma-buf textures. Re-run the interop and pixel tests
   on every wlroots update. [Renderer plan](../plans/rendering-backend.md)
+* **Vulkan attachments.** RGB modifier planes must share a backing object.
+  Check the plane count and memory identity before import. The bundled
+  wlroots patch also checks disjoint client imports. Require both directions
+  of sync-file semaphore exchange in Settings and startup.
+* **Failed frames.** Keep the damage. `output/frame_retry.zig` paces retries
+  per display, then waits for new demand. A successful frame, wake, lock or
+  mode change can clear the backoff. Do not bypass it in late or tearing paths.
 * **Colours are premultiplied** in wlroots rects; theme colours are
   `col.Straight`. Create/recolour rects only via `col.createRect`/`setRect`,
   pack pixels with `Straight.argb()`/`Premul.argb()`. Symptom of a mix-up:
@@ -449,6 +456,10 @@ chrome, capture, or retained panel painting. General rules remain in
 * The renderer's EGL context stays current once a pass has run
   (`scene_pass_enter`): never unbind it, or every wlroots upload goes back to
   bind, flush and unbind.
-* **Explicit sync:** the pass emits `output_sample` on the source buffer, which
-  carries the wait points; other GPU reads use `ReadFence`, CPU reads check
-  `AcquireWait.ready`.
+* **Explicit sync.** Each output that samples a commit registers its own
+  release point. Only presentation feedback follows the pacing output.
+  A headless output uses the renderer's DRM fd for GPU completion. Only
+  backends with a display release timeline can scan out explicit-sync
+  buffers. Unplug must leave pending GPU reads fenced. Other GPU reads use
+  `ReadFence`, CPU reads check `AcquireWait.ready`. Screenshot and IPC pixel
+  reads lock composition even on SDR so cropping and acquire waits apply.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Vulkan fullscreen, display blank/wake and optional DRM reconnect."""
+"""Check Vulkan DMA-BUF scanout, capture, display blank/wake and optional DRM reconnect."""
 
 import argparse
 import os
@@ -18,6 +18,7 @@ IDLE_SECONDS = 600
 # wp_presentation_feedback.kind flags from the stable presentation-time protocol.
 VSYNC = 0x1
 HW_CLOCK = 0x2
+ZERO_COPY = 0x8
 HARDWARE_VSYNC = VSYNC | HW_CLOCK
 CONFIG = f"""[compositor]
 desktop_mode = "classic"
@@ -63,7 +64,7 @@ def read_presentation(probe, probe_log):
     return parse_presented(lines[0])
 
 
-def check_presentation(ipc, probe, probe_log, output_name, phase, hardware):
+def check_presentation(ipc, probe, probe_log, output_name, phase, hardware, *, scanout=False):
     first = read_presentation(probe, probe_log)
     second = read_presentation(probe, probe_log)
     assert all(item["output"] == output_name for item in (first, second)), (phase, first, second)
@@ -72,12 +73,16 @@ def check_presentation(ipc, probe, probe_log, output_name, phase, hardware):
         for item in (first, second):
             assert item["flags"] & HARDWARE_VSYNC == HARDWARE_VSYNC, (phase, item)
         assert second["seq"] > first["seq"], (phase, first, second)
+        # The first frame can still be switching modes. Check the settled one.
+        assert bool(second["flags"] & ZERO_COPY) == scanout, (phase, "unexpected zero-copy flag", second)
+    active = output_named(ipc, output_name)["direct_scanout"]
+    assert active == scanout, (phase, f"direct scanout {active}, expected {scanout}")
     ipc.require_renderer("vulkan")
     print(f"PASS: {phase} on {output_name}, sequence {first['seq']} → {second['seq']}, flags {second['flags']:#x}",
           flush=True)
 
 
-def exercise(ipc, probe, probe_log, output, args):
+def exercise(ipc, probe, probe_log, trace_log, output, args):
     name = output["name"]
     window = wait_for(
         lambda: next((w for w in ipc.get_windows() if w["app_id"] == "rediwm.presentation-fixture"), None),
@@ -91,12 +96,21 @@ def exercise(ipc, probe, probe_log, output, args):
     check_presentation(ipc, probe, probe_log, name, "windowed", hardware)
 
     ipc.fullscreen(win_id)
-    check_presentation(ipc, probe, probe_log, name, "fullscreen", hardware)
+    check_presentation(ipc, probe, probe_log, name, "fullscreen DMA-BUF", hardware, scanout=True)
     ipc.wait_for("window_geometry_settled", window_id=win_id)
     fullscreen = ipc.get_window_debug(win_id)
     assert fullscreen["fullscreen"], "probe did not go fullscreen"
     client = fullscreen["client_box"]
     assert (client["width"], client["height"]) == (output["logical_width"], output["logical_height"]), client
+    width, height = output["buffer_width"], output["buffer_height"]
+    # Headless also accepts shm for scanout. Require an output-sized DMA-BUF
+    # allocation, including drivers using create_immed instead of create.
+    pattern = rf"zwp_linux_buffer_params_v1[#@]\d+\.create(?:_immed)?\(.*?{width}, {height},"
+    assert re.search(pattern, trace_log.read_text(errors="replace")), "no fullscreen DMA-BUF allocation"
+    for x, expected in ((width // 4, 0x00ff00), (width * 3 // 4, 0x0000ff)):
+        color = ipc.sample_pixels(x, height // 4, output=name)["pixels"][0]
+        assert color & 0xffffff == expected, f"unexpected fullscreen capture at x={x}: {color:#x}"
+    check_presentation(ipc, probe, probe_log, name, "scanout after capture", hardware, scanout=True)
     if hardware:
         time.sleep(args.observe_seconds)
     ipc.fullscreen(win_id)
@@ -138,7 +152,7 @@ def exercise(ipc, probe, probe_log, output, args):
 
 
 def run(args, tmp):
-    build_client(tmp)
+    build_client(tmp, scanout=True)
     env = {
         "HOME": str(tmp),
         "XDG_CONFIG_HOME": str(tmp / "config"),
@@ -150,7 +164,11 @@ def run(args, tmp):
         "PULSE_SERVER": "unix:/nonexistent-rediwm-test-audio",
         "REDIWM_APP_SCOPES": "0",
     }
-    if not args.headless:
+    if args.headless:
+        # The headless backend has no KMS release timeline. Use implicit sync
+        # here so an EGL driver requesting explicit sync can still scan out.
+        env["REDIWM_NO_EXPLICIT_SYNC"] = "1"
+    else:
         # The DRM/libinput backend needs the real seat. All client sockets and
         # configuration still belong to this one scratch session.
         env.update(
@@ -160,9 +178,10 @@ def run(args, tmp):
             or "unix:path=/run/dbus/system_bus_socket",
         )
     compositor, log = spawn_compositor(tmp, renderer="vulkan", config_content=CONFIG,
-                                       scale="auto", env_extra=env, binary=args.binary)
+                                       scale="1", env_extra=env, binary=args.binary)
     probe = None
     probe_log = tmp / "presentation.log"
+    trace_log = tmp / "wayland.log"
     try:
         display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if p.is_socket()), None),
                            "Wayland socket unavailable")
@@ -174,17 +193,23 @@ def run(args, tmp):
             print(f"Testing {output_name} at {output['buffer_width']}×{output['buffer_height']} "
                   f"{output['refresh_hz']:g} Hz", flush=True)
             ipc.move_cursor(64, 64, output=output_name)
-            with probe_log.open("w") as stream:
+            for line in Path(log.name).read_text(errors="replace").splitlines():
+                if "Vulkan scene device:" in line:
+                    print(line[line.index("Vulkan scene device:"):], flush=True)
+            with probe_log.open("w") as stream, trace_log.open("w") as trace:
                 probe = subprocess.Popen(
                     [str(tmp / "client"), "2", "--follow-size"], stdin=subprocess.PIPE, text=True,
-                    env=dict(os.environ, **env, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display),
-                    stdout=stream, stderr=stream,
+                    env=dict(os.environ, **env, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,
+                             EGL_PLATFORM="wayland", WAYLAND_DEBUG="client"),
+                    stdout=stream, stderr=trace,
                 )
-            exercise(ipc, probe, probe_log, output, args)
+            exercise(ipc, probe, probe_log, trace_log, output, args)
             probe.stdin.close()
             assert probe.wait(timeout=5) == 0
     except Exception:
         print(Path(log.name).read_text(errors="replace")[-6000:])
+        if trace_log.exists():
+            print(trace_log.read_text(errors="replace")[-3000:])
         if probe_log.exists():
             print(probe_log.read_text(errors="replace")[-3000:])
         raise

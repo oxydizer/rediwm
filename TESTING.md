@@ -17,7 +17,9 @@ crop, per-recording stop and lock behavior. It uses FFmpeg and ffprobe to
 inspect the MP4s produced by a private headless session.
 
 For a scene pass change, pin `WLR_RENDER_DRM_DEVICE` to the same render node
-and run `zig build test-scene-pass test-hdr test-vulkan`. Vulkan tests verify
+and run `zig build --cache-poison=poisoned test-scene-pass test-hdr test-vulkan`.
+Reconfigure when switching nodes or private wlroots builds. Zig 0.17 can
+reuse an earlier test environment from its configuration cache. Vulkan tests verify
 the active backend, render into buffers with negotiated explicit modifiers,
 and read pixels back. The Vulkan target is available when the selected
 wlroots and development libraries support it. Run `scripts/shaders.sh check`
@@ -28,6 +30,11 @@ default wallpaper, ambient fog, the wake from a window drag, reduced motion
 and wallpaper overrides. Repeat with `REDIWM_TEST_RENDERER=vulkan REDIWM_TEST_SCALE=1.5`.
 
 `python3 tests/rendering_backend.py` checks config precedence and fallback.
+Its noninstalled fixture rejects the initial modeset, fails a frame once or
+persistently, and accepts a submission without ever presenting it. It also
+checks recovery with a disabled second monitor and continued operation with
+a healthy second monitor. `zig build test-rediwm-session` checks that the
+first-frame timeout preserves the lock when the supervisor retries on GLES2.
 Use `--gles-only --binary /path/to/rediwm` for a `-Dvulkan=false` build.
 Use `REDIWM_TEST_RENDERER=vulkan` with `tests/panorama.py`,
 `tests/switcher.py`, `tests/scrolling.py cover-flow`, `tests/hdr_linear.py`
@@ -53,11 +60,19 @@ closes 96 window shares while the target stays mapped, checks GPU memory and
 file descriptors after warm-up, and retries a failed capture on the same session. Repeat at
 `REDIWM_TEST_SCALE=1.5` and use `WLR_RENDER_DRM_DEVICE` to select the compositor's
 render node on multi-GPU hosts. `--cycles` sets the number of client lifetimes.
+The two-output case delays a release fence for a client spanning both
+outputs and checks that the client waits for the last GPU read.
 
-`python3 tests/vulkan_drm.py --headless` exercises the fullscreen and display
-blank/wake probe without taking over a display. For physical qualification,
-start it as a regular user from a dedicated text VT and name the actual DRM
-connector. The test starts a private compositor on the seat. F12 exits it.
+`python3 tests/vulkan_drm.py --headless` exercises fullscreen DMA-BUF
+scanout, pixel capture and blank/wake without taking over a display. The
+Wayland EGL client needs wayland-egl, EGL and GLES2 development files. The
+probe uses scale 1 so client and output pixels match. Headless uses implicit
+sync because the backend has no KMS release timeline. The physical probe
+keeps normal sync negotiation.
+
+For physical qualification, start the probe as a regular user from a
+dedicated text VT and name the actual DRM connector. The test starts a
+private compositor on the seat. F12 exits it.
 
 ```sh
 python3 -u tests/vulkan_drm.py --output DP-1 --reconnect > /tmp/rediwm-vulkan-drm.log 2>&1
@@ -67,8 +82,12 @@ Follow the log over SSH so the test VT stays active. Unplug and reconnect
 the selected monitor when prompted. Omit `--reconnect` for a fixed panel.
 The probe requires hardware-timed vsync presentation on the selected output
 before and after fullscreen, blank/wake and reconnect, plus forward progress
-without failed output commits. Watch the fullscreen color patch, verify the
-monitor goes dark, and check that the cursor is visible, correctly colored,
+without failed output commits. It verifies zero-copy presentation on the
+fullscreen client, checks both halves of the green and blue image through
+IPC capture, requires scanout again and then checks the return to windowed
+composition. Record the Vulkan device and driver identifiers printed at
+startup with the connector and results. A cross-GPU copy cannot qualify as
+zero-copy. Verify the monitor goes dark and the cursor is visible, correctly colored,
 and moves after wake and reconnect. `--observe-seconds` extends the pauses for
 those visual checks. The automatic wake uses synthetic input and exercises
 display power, without suspending the machine.

@@ -13,6 +13,11 @@
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#ifdef SCANOUT_PROBE
+#include <EGL/egl.h>
+#include <GLES2/gl2.h>
+#include <wayland-egl.h>
+#endif
 
 struct output {
   struct wl_output *proxy;
@@ -145,10 +150,55 @@ static void await_feedback(void) {
   while (pending > 0) assert(wl_display_dispatch(display) >= 0);
 }
 
+#ifdef SCANOUT_PROBE
+// Let the client driver negotiate a DMA-BUF with the actual Wayland display.
+// A fully opaque surface is eligible for the primary plane when fullscreen.
+static void swap_opaque(void) {
+  static struct wl_egl_window *window;
+  static EGLDisplay egl;
+  static EGLSurface target;
+  if (!window) {
+    egl = eglGetDisplay((EGLNativeDisplayType)display);
+    assert(egl != EGL_NO_DISPLAY && eglInitialize(egl, NULL, NULL));
+    const EGLint attributes[] = {
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
+    EGLConfig config;
+    EGLint count;
+    assert(eglChooseConfig(egl, attributes, &config, 1, &count) && count == 1);
+    const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+    EGLContext context = eglCreateContext(egl, config, EGL_NO_CONTEXT, version);
+    assert(context != EGL_NO_CONTEXT);
+    window = wl_egl_window_create(surface, width, height);
+    assert(window);
+    target = eglCreateWindowSurface(egl, config, (EGLNativeWindowType)window, NULL);
+    assert(target != EGL_NO_SURFACE && eglMakeCurrent(egl, target, target, context));
+  } else {
+    wl_egl_window_resize(window, width, height, 0, 0);
+  }
+  struct wl_region *opaque = wl_compositor_create_region(compositor);
+  wl_region_add(opaque, 0, 0, width, height);
+  wl_surface_set_opaque_region(surface, opaque);
+  wl_region_destroy(opaque);
+  glClearColor(0.0f, 1.0f, 0.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(width / 2, 0, width - width / 2, height);
+  glClearColor(0.0f, 0.0f, 1.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glDisable(GL_SCISSOR_TEST);
+  assert(eglSwapBuffers(egl, target));
+}
+#endif
+
 static void commit_feedback(const char *label) {
   request_feedback_for(surface, label, true);
+#ifdef SCANOUT_PROBE
+  swap_opaque();
+#else
   paint();
   wl_surface_commit(surface);
+#endif
   await_feedback();
 }
 

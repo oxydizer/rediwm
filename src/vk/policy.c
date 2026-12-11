@@ -27,6 +27,9 @@ struct scene_driver_policy vk_driver_policy(struct wlr_renderer *renderer) {
     VkPhysicalDeviceDriverProperties driver = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
     VkPhysicalDeviceProperties2 info = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &driver};
     vkGetPhysicalDeviceProperties2(physical, &info);
+    wlr_log(WLR_INFO, "Vulkan scene device: %s (vendor=0x%04x device=0x%04x driver=%u version=0x%08x, %s)",
+            props.deviceName, props.vendorID, props.deviceID, (unsigned)driver.driverID, props.driverVersion,
+            driver.driverInfo);
     for (size_t i = 0; qualified[i].vendor; i++) {
         const struct qualified_driver *record = &qualified[i];
         if (props.vendorID == record->vendor && props.deviceID == record->device &&

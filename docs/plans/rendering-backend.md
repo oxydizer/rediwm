@@ -1,6 +1,6 @@
 # Plan: choosing the rendering backend (Vulkan beside GLES2)
 
-**Implementation status, 2026-12-05.** Vulkan is available as an experimental
+**Implementation status, 2026-12-12.** Vulkan is available as an experimental
 backend in Settings → Displays → Graphics & Rendering. The saved choice takes
 effect at the next sign-in. Automatic selects GLES2. Driver qualification
 for Automatic and for hardware cursors on HDR outputs is recorded in
@@ -8,6 +8,30 @@ for Automatic and for hardware cursors on HDR outputs is recorded in
 
 ## Implementation and qualification
 
+* **December 12 recovery checks.** With a desktop output expected on an
+  active seat, the first Vulkan frame has six seconds to become visible.
+  A failed output backs off independently. Injecting a permanent first
+  frame failure produced nine attempts before GLES2 recovery. With a
+  second working display the compositor stayed on Vulkan. A rejected
+  modeset, an accepted frame without presentation, a disabled second
+  display and lock-preserving fallback are covered by
+  [renderer tests](../../tests/rendering_backend.py) and
+  [supervisor tests](../../tests/rediwm_session.py).
+* On Intel Iris Xe (Mesa 26.3.1) and NVIDIA RTX 3070 Ti Laptop (620.85.02),
+  the [two-output test](../../tests/vulkan_lifetime.py) held one reader's
+  completion pending and verified that the spanning client could only
+  reuse its buffer after both reads. The headless
+  [display probe](../../tests/vulkan_drm.py) checked fullscreen DMA-BUF
+  scanout, composited pixel reads, resumed scanout, windowed composition
+  and blank/wake. The [physical run](../../TESTING.md#vulkan-buffer-lifetime-and-physical-outputs)
+  still needs hardware timestamps, zero-copy feedback, cursor observations
+  and reconnect on a real connector. Keep the qualification table empty
+  until the corresponding physical and cost evidence is recorded.
+* On Intel, two pre-change Debug runs of [the capture workload](../../tests/scene_baseline.py)
+  at `1aa00994` matched each other. Updated Vulkan and GLES2 each matched
+  all 16 regions on every RGB channel outside the taskbar mask. These
+  runs used a temporary `camera_zoom_min = 0.25` so the workload could
+  visit its 55% zoom step. The default minimum is now 60%.
 * The two backends share shader sources, std140 draw data, geometry, clipping,
   redirect ordering and effect parameters. GLES2 keeps lazy programs and
   uploads changed parameters. Vulkan owns its images, descriptors, pipelines
