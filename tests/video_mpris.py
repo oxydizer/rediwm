@@ -173,8 +173,12 @@ def check(ipc, env, tmp, binary):
                     other_metadata = call(other, PROPS + ".Get", PLAYER, "Metadata")
                     other_track = re.search(r"objectpath '([^']+)'", other_metadata)[1]
                     call(other, PLAYER + ".SetPosition", other_track, "6000000")
-                    other_position = call(other, PROPS + ".Get", PLAYER, "Position")
-                    assert abs(int(re.search(r"int64 (-?\\d+)", other_position)[1]) - 6000000) <= 100000
+                    def other_at_target():
+                        reply = call(other, PROPS + ".Get", PLAYER, "Position")
+                        match = re.search(r"int64 (-?\d+)", reply)
+                        assert match, reply
+                        return abs(int(match[1]) - 6000000) <= 100000
+                    wait(other_at_target, "second instance seek position")
                     assert abs(position() - first_position) <= 100000
                     print("MPRIS simultaneous instance seek isolation OK")
                     first_volume = get("Volume")
