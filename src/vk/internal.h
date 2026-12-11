@@ -51,6 +51,8 @@ struct vk_device {
     VkPipelineCache cache;
     int cache_dir;
     char cache_name[56];
+    unsigned frame_count;
+    struct wl_signal frame_available;
     struct wl_list spare_commands, spare_chunks;
     size_t spare_command_count;
     size_t spare_chunk_count;
@@ -166,9 +168,10 @@ bool vk_sample_texture(struct vk_frame *, unsigned, struct wlr_texture *, const 
 bool vk_wait_fd(struct vk_frame *, int fd);
 void vk_barrier(VkCommandBuffer, VkImage, uint32_t from_family, uint32_t to_family, VkImageLayout from,
                 VkImageLayout to, VkAccessFlags before, VkAccessFlags after);
+struct wl_signal *vk_frame_busy(struct vk_device *);
 struct vk_frame *vk_frame_begin(struct vk_device *, struct wlr_buffer *);
 bool vk_frame_submit(struct pass *);
-void vk_buffer_uploaded(void *, struct wlr_buffer *);
+bool vk_buffer_uploaded(void *, struct wlr_buffer *);
 void vk_frame_destroy(struct vk_frame *);
 void vk_commands_destroy(struct vk_device *, struct vk_commands *);
 void vk_render_begin(struct vk_frame *);

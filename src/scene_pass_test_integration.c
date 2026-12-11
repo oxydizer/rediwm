@@ -42,7 +42,7 @@ static void integration_reveal(struct rediwm_scene_renderer *r, struct wlr_backe
     assert(world);
     struct rediwm_projection *p = rediwm_projection_create(scene, world, outputs);
     assert(p);
-    struct rediwm_output_renderer renderer = {.projection = p, .pass = r};
+    struct rediwm_output_renderer renderer = {.projection = p, .pass = r, .wlr_renderer = r->renderer};
     wl_array_init(&renderer.entries);
     const float color[4] = {.35f, .12f, .07f, .61f};
     struct rediwm_rect *rect = rediwm_rect_create(world, 31, 31, color);

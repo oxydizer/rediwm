@@ -35,7 +35,7 @@ pub fn themeColorArgb(color: [4]f32) u32 {
 /// decoded image was 6 MB for the default wallpaper and 33 MB for a 4K photo,
 /// plus a texture per node, 2026-11-25). Nothing reads it back on the CPU.
 pub const Wallpaper = struct {
-    /// A texture buffer (`sn.Buffer.textureBuffer`); this holds one lock.
+    /// One lock on the shared wallpaper texture.
     buffer: *wlr.Buffer,
     /// Without alpha: hides what is below, as the decoded image's format said.
     opaque_image: bool,
@@ -97,11 +97,11 @@ pub const Wallpaper = struct {
     /// Uploads `image` and drops it (freeing its pixels).
     pub fn fromImage(server: *Server, image: *ImageBuffer) ?Wallpaper {
         defer image.base.drop();
-        const buffer = sn.Buffer.textureBuffer(server.renderer, &image.base) orelse {
+        const texture = server.world.projection.uploadBuffer(server.renderer, &image.base) orelse {
             log.warn("wallpaper: could not upload a {d}x{d} image", .{ image.width, image.height });
             return null;
         };
-        return .{ .buffer = buffer, .opaque_image = image.format == ImageBuffer.drm_format_xrgb8888 };
+        return .{ .buffer = &texture.base, .opaque_image = image.format == ImageBuffer.drm_format_xrgb8888 };
     }
 };
 

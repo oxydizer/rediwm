@@ -19,6 +19,8 @@ pub const Projection = opaque {
     pub fn damageBuffer(projection: *Projection, buffer: *node.Buffer, damage: ?*const @import("pixman").Region32) void {
         rediwm_projection_damage_buffer(projection, &buffer.node, damage);
     }
+    extern fn rediwm_projection_upload_buffer(projection: *Projection, renderer: *wlr.Renderer, buffer: *wlr.Buffer) ?*wlr.ClientBuffer;
+    pub const uploadBuffer = rediwm_projection_upload_buffer;
     extern fn rediwm_projection_present_owned(projection: *Projection, source: *node.Buffer, renderer: *wlr.Renderer, buffer: *wlr.Buffer, damage: ?*const @import("pixman").Region32) bool;
     /// Sets `buffer` on a compositor-owned buffer node, updating the texture
     /// in place with `damage` when the renderer allows; null replaces all.

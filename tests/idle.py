@@ -21,30 +21,48 @@ def wake_failure_environment(tmp):
     return {"LD_PRELOAD": str(hook), "REDIWM_TEST_REJECT_WAKE": str(tmp / "reject-wake")}
 
 
-def check_blanked_uploads(ipc, compositor, send, client_log):
+def check_blanked_batches(ipc, compositor, label, submit):
     from memory_retention import drm_memory
 
-    def allocated_kib():
-        clients = drm_memory(Path(f"/proc/{compositor.pid}")) or {}
-        return sum(value for counters in clients.values() for key, value in counters.items()
-                   if key.startswith("drm-total-"))
-
     ipc.require_renderer("vulkan")
-    # Warm the staging buffers, then submit another 150 MiB at the same size.
     samples = []
+    proc = Path(f"/proc/{compositor.pid}")
     for batch in range(3):
+        submit(batch)
+        assert get_idle_state(ipc)["state"] == "blanked"
+        if (proc / "fdinfo").is_dir():
+            clients = drm_memory(proc) or {}
+            samples.append(sum(value for counters in clients.values() for key, value in counters.items()
+                               if key.startswith("drm-total-")))
+    if samples and all(samples):
+        assert samples[-1] - samples[0] < 32 * 1024, (label, "GPU memory grew while blanked (KiB)", samples)
+        print(f"Vulkan {label} allocations after each batch (KiB): {samples}")
+    else:
+        print(f"{label} GPU measurement skipped because the driver exposes no DRM total")
+
+
+def check_blanked_uploads(ipc, compositor, send, client_log):
+    from PIL import Image
+
+    def repaint(batch):
         send("repaint")
         wait_for(lambda: client_log.read_text().count("repainted\n") == batch + 1,
                  "blanked client stopped submitting buffers")
-        if Path(f"/proc/{compositor.pid}/fdinfo").is_dir():
-            samples.append(allocated_kib())
-    if samples and all(samples):
-        growth_kib = samples[-1] - samples[0]
-        assert growth_kib < 32 * 1024, ("GPU memory grew while blanked (KiB)", samples)
-        print(f"Vulkan allocation after each blanked upload batch (KiB): {samples}")
-    else:
-        print("GPU allocation measurement skipped because the driver exposes no DRM total")
-    assert get_idle_state(ipc)["state"] == "blanked"
+
+    check_blanked_batches(ipc, compositor, "client upload", repaint)
+
+    paths = [client_log.parent / f"{color}.png" for color in ("red", "green")]
+    for path in paths:
+        Image.new("RGB", (1024, 1024), path.stem).save(path)
+
+    def replace_wallpapers(_batch):
+        for _ in range(16):
+            for path in paths:
+                ipc.action("set_wallpaper", {"path": str(path), "persist": False})
+                wait_for(lambda: ipc.query("get_wallpaper")["displayed_path"] == str(path),
+                         "wallpaper upload did not complete")
+
+    check_blanked_batches(ipc, compositor, "wallpaper upload", replace_wallpapers)
 
 
 def build_client(tmp):

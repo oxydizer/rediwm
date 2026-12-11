@@ -236,7 +236,7 @@ const struct wlr_render_pass_impl scene_pass_impl = {
 };
 struct wlr_render_pass *rediwm_scene_pass_begin(struct rediwm_scene_renderer *r,
         struct wlr_buffer *buffer, const struct wlr_buffer_pass_options *options) {
-    if (r->active || (options && (options->timer || options->color_transform ||
+    if (r->active || rediwm_scene_renderer_busy(r) || (options && (options->timer || options->color_transform ||
             (options->signal_timeline && !r->has_sync)))) return NULL;
     struct pass *p = calloc(1, sizeof(*p));
     if (!p) return NULL;

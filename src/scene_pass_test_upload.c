@@ -27,3 +27,42 @@ static void uploaded_texture_lifetime(struct rediwm_scene_renderer *renderer, st
     assert(memcmp(pixels + WIDTH * 4, blue, sizeof(blue)) == 0);
     puts("PASS: uploaded texture survives node replacement, row order is preserved");
 }
+
+struct capacity_waiter {
+    struct wl_listener ready;
+    unsigned notifications;
+};
+
+static void note_capacity(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct capacity_waiter *waiter = wl_container_of(listener, waiter, ready);
+    waiter->notifications++;
+    wl_list_remove(&listener->link);
+}
+
+// Hold real recording resources without delaying the GPU. Once admission
+// closes, submit one held pass and dispatch its ordinary completion fence.
+static void frame_capacity(struct rediwm_scene_renderer *renderer, struct wlr_buffer *output) {
+    struct vk_frame *held[128];
+    size_t count = 0;
+    struct wl_signal *available;
+    while (!(available = rediwm_scene_renderer_busy(renderer))) {
+        assert(count < sizeof(held) / sizeof(held[0]));
+        held[count] = scene_vk.begin(renderer->vk, output);
+        assert(held[count]);
+        count++;
+    }
+    assert(count > 1);
+    assert(!rediwm_scene_pass_begin(renderer, output, NULL));
+    struct capacity_waiter waiter = {.ready.notify = note_capacity};
+    wl_signal_add(available, &waiter.ready);
+    assert(scene_vk.submit(&(struct pass){.vk = held[--count]}));
+    for (unsigned attempt = 0; attempt < 5 && !waiter.notifications; attempt++)
+        assert(wl_event_loop_dispatch(fixture_loop, 1000) >= 0);
+    assert(waiter.notifications == 1);
+    struct wlr_render_pass *resumed = rediwm_scene_pass_begin(renderer, output, NULL);
+    assert(resumed && wlr_render_pass_submit(resumed));
+    while (count)
+        assert(!scene_vk.submit(&(struct pass){.vk = held[--count], .failed = true}));
+    puts("PASS: Vulkan admission resumes on fence completion after exhausting the frame budget");
+}

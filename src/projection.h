@@ -122,6 +122,10 @@ void rediwm_projection_damage_buffer(struct rediwm_projection *,
 // Returns whether the texture was updated in place.
 struct wlr_renderer;
 struct wlr_buffer;
+struct wlr_client_buffer;
+// Upload once into a texture that nodes can share. The caller owns one buffer lock.
+struct wlr_client_buffer *rediwm_projection_upload_buffer(struct rediwm_projection *, struct wlr_renderer *,
+                                                          struct wlr_buffer *);
 bool rediwm_projection_present_owned(struct rediwm_projection *,
                                      struct rediwm_buffer *,
                                      struct wlr_renderer *,

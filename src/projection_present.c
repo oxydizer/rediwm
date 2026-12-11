@@ -230,6 +230,12 @@ struct wlr_client_buffer *wlr_client_buffer_create(struct wlr_buffer *buffer,
 bool wlr_client_buffer_apply_damage(struct wlr_client_buffer *client_buffer,
                                     struct wlr_buffer *next,
                                     const pixman_region32_t *damage);
+struct wlr_client_buffer *rediwm_projection_upload_buffer(struct rediwm_projection *p,
+                                                         struct wlr_renderer *renderer, struct wlr_buffer *buffer) {
+  struct wlr_client_buffer *client = wlr_client_buffer_create(buffer, renderer);
+  if (client && p->uploads.uploaded) p->uploads.uploaded(p->uploads.data, buffer);
+  return client;
+}
 // A plain buffer replaced on a scene node gets a new texture and a full
 // upload. Wrapping it in a client buffer instead lets the next frame's
 // damage update that texture in place, as for shm clients. The source node's
@@ -257,7 +263,7 @@ bool rediwm_projection_present_owned(struct rediwm_projection *p,
       return true;
     }
   }
-  struct wlr_client_buffer *next = wlr_client_buffer_create(buffer, renderer);
+  struct wlr_client_buffer *next = rediwm_projection_upload_buffer(p, renderer, buffer);
   if (!next) {
     // Without a texture wrapper, fall back to the plain buffer.
     if (current)
@@ -268,7 +274,6 @@ bool rediwm_projection_present_owned(struct rediwm_projection *p,
   }
   if (current)
     current->private.n_ignore_locks--;
-  if (p->uploads.uploaded) p->uploads.uploaded(p->uploads.data, buffer);
   rediwm_buffer_set_content(source, &next->base);
   next->private.n_ignore_locks++;
   // The node's lock keeps it alive; drop the one creation handed us.

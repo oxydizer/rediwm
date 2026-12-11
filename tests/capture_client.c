@@ -129,6 +129,8 @@ static void configure(void *data, struct xdg_surface *xdg, uint32_t serial) {
   wl_surface_damage(surface, 0, 0, INT32_MAX, INT32_MAX);
   wl_callback_add_listener(wl_surface_frame(surface), &frame_listener, NULL);
   wl_surface_commit(surface);
+  // The compositor owns the committed content, including during later window capture.
+  wl_buffer_destroy(buffer);
 }
 // Stage 3's resize case: change only the surface's logical (viewport
 // destination) size and re-commit, without a new xdg_surface configure

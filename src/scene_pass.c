@@ -174,6 +174,9 @@ bool rediwm_vulkan_built(void) { return scene_vk.matches != NULL; }
 struct rediwm_upload_observer rediwm_scene_renderer_upload_observer(struct rediwm_scene_renderer *r) {
     return r->vk ? (struct rediwm_upload_observer){r->vk, scene_vk.uploaded} : (struct rediwm_upload_observer){0};
 }
+struct wl_signal *rediwm_scene_renderer_busy(struct rediwm_scene_renderer *r) {
+    return r->vk ? scene_vk.busy(r->vk) : NULL;
+}
 bool rediwm_renderer_is_vulkan(struct wlr_renderer *renderer) {
     return scene_vk.matches && scene_vk.matches(renderer);
 }
