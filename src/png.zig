@@ -1,8 +1,8 @@
 const std = @import("std");
 
-// Just enough PNG to load the wallpaper: 8 bits per channel, truecolor with or
-// without alpha, no interlacing. Anything else is rejected rather than guessed
-// at, which keeps the decoder small enough to read in one sitting.
+// PNG for wallpapers and cursor images: 8 bits per channel, truecolor with or
+// without alpha, and indexed colour with an optional tRNS alpha table. No
+// interlacing. Anything else is rejected rather than guessed at.
 
 pub const Error = error{ InvalidPng, UnsupportedPng, ImageTooLarge };
 
@@ -27,6 +27,11 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
     var width: u32 = 0;
     var height: u32 = 0;
     var channels: usize = 0;
+    var indexed = false;
+    var palette: [256][3]u8 = undefined;
+    var palette_len: usize = 0;
+    var palette_alpha: [256]u8 = @splat(255);
+    var saw_trns = false;
 
     // The pixel data is one zlib stream cut across however many IDAT chunks the
     // encoder felt like emitting, so the pieces are stitched back together.
@@ -47,11 +52,26 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
             width = std.mem.readInt(u32, body[0..4], .big);
             height = std.mem.readInt(u32, body[4..8], .big);
             if (body[8] != 8 or body[12] != 0) return error.UnsupportedPng;
-            channels = switch (body[9]) {
-                2 => 3,
-                6 => 4,
+            switch (body[9]) {
+                2 => channels = 3,
+                3 => {
+                    channels = 1;
+                    indexed = true;
+                },
+                6 => channels = 4,
                 else => return error.UnsupportedPng,
-            };
+            }
+        } else if (std.mem.eql(u8, kind, "PLTE")) {
+            if (body.len == 0 or body.len % 3 != 0 or body.len / 3 > 256) return error.InvalidPng;
+            palette_len = body.len / 3;
+            for (0..palette_len) |index| {
+                const at = index * 3;
+                palette[index] = .{ body[at], body[at + 1], body[at + 2] };
+            }
+        } else if (std.mem.eql(u8, kind, "tRNS")) {
+            if (body.len == 0 or body.len > 256) return error.InvalidPng;
+            @memcpy(palette_alpha[0..body.len], body);
+            saw_trns = true;
         } else if (std.mem.eql(u8, kind, "IDAT")) {
             try compressed.appendSlice(allocator, body);
         } else if (std.mem.eql(u8, kind, "IEND")) {
@@ -62,6 +82,7 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
     }
 
     if (width == 0 or height == 0 or channels == 0) return error.InvalidPng;
+    if (indexed and palette_len == 0) return error.InvalidPng;
     if (width > 32768 or height > 32768 or @as(u64, width) * height > 32 * 1024 * 1024) return error.ImageTooLarge;
     if (width > std.math.maxInt(i32) or height > std.math.maxInt(i32)) return error.UnsupportedPng;
 
@@ -89,13 +110,18 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
         const row = pixels[y * width ..][0..width];
         for (row, 0..) |*pixel, x| {
             const sample = current[x * channels ..];
-            pixel.* = if (channels == 4)
-                premultiply(sample[0], sample[1], sample[2], sample[3])
-            else
-                0xff00_0000 |
+            if (indexed) {
+                if (sample[0] >= palette_len) return error.InvalidPng;
+                const rgb = palette[sample[0]];
+                pixel.* = premultiply(rgb[0], rgb[1], rgb[2], palette_alpha[sample[0]]);
+            } else if (channels == 4) {
+                pixel.* = premultiply(sample[0], sample[1], sample[2], sample[3]);
+            } else {
+                pixel.* = 0xff00_0000 |
                     (@as(u32, sample[0]) << 16) |
                     (@as(u32, sample[1]) << 8) |
                     @as(u32, sample[2]);
+            }
         }
 
         std.mem.swap([]u8, &previous, &current);
@@ -105,7 +131,7 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
         .width = @intCast(width),
         .height = @intCast(height),
         .pixels = pixels,
-        .has_alpha = channels == 4,
+        .has_alpha = channels == 4 or saw_trns,
     };
 }
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Cursor-shape protocol and policy tests on an isolated headless compositor."""
+import io
 import os
 from pathlib import Path
 import re
@@ -7,6 +8,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import zipfile
 
 from desktop_zoom import ROOT, wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
@@ -29,6 +31,25 @@ def build_theme(tmp):
     for name in SHAPES:
         if name != "help":
             (cursors / name).write_bytes(header + image + struct.pack("<I", 0xffffffff) * 1024)
+    # help exists only as a Hyprcursor shape, so the named fallback stays Xcursor's.
+    hypr = tmp / "data/icons/native-help/hyprcursors"
+    hypr.mkdir(parents=True)
+    (tmp / "home").mkdir()
+    (tmp / "share").mkdir()
+    (tmp / "data/icons/native-help/manifest.hl").write_text(
+        "name = Native Help\ncursors_directory = hyprcursors\n")
+    png = bytes((
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xb6, 0x0d,
+        0x24, 0x00, 0x00, 0x00, 0x14, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+        0x44, 0x60, 0xf0, 0xbf, 0x01, 0xc8, 0xfc, 0x0f, 0x00, 0x2b, 0x69, 0x05, 0x7c, 0x8e, 0xd3, 0x80,
+        0xea, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("meta.hl", "define_override = help\ndefine_size = 2, dot.png\n")
+        archive.writestr("dot.png", png)
+    (hypr / "help.hlc").write_bytes(buf.getvalue())
 
 
 def build_client(tmp):
@@ -82,8 +103,9 @@ def run():
         build_theme(tmp)
         compositor, log = spawn_compositor(
             tmp, scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
-            config_content="[compositor]\nxwayland = false\n",
-            env_extra={"XDG_CACHE_HOME": str(tmp / "cache"),
+            config_content='[input]\nhyprcursor_theme = "native-help"\ncursor_theme = "default"\n[compositor]\nxwayland = false\n',
+            env_extra={"HOME": str(tmp / "home"), "XDG_DATA_HOME": str(tmp / "data"),
+                       "XDG_DATA_DIRS": str(tmp / "share"), "XDG_CACHE_HOME": str(tmp / "cache"),
                        "XCURSOR_PATH": str(tmp / "icons"), "XCURSOR_THEME": "default"})
         clients = []
         try:
@@ -118,8 +140,11 @@ def run():
                 expect("default", "default")
                 for shape, name in enumerate(SHAPES, 1):
                     first.send(f"shape {shape}")
-                    if name in ("default", "help"):
+                    if name == "default":
                         expect("default", "default")
+                    elif name == "help":
+                        # Native Hyprcursor shape; every other name is the Xcursor companion.
+                        expect("theme", "help")
                     else:
                         expect("theme", name)
                 first.send("shape 1")
@@ -192,6 +217,26 @@ def run():
                 ipc.action("set_anim_time", {"ms": None})
                 ipc.action("move_window_to", {"id": win["id"], "x": win["x"], "y": win["y"]})
                 ipc.wait_for("window_geometry_settled", window_id=win["id"])
+
+                # A theme switch that replaces the companion keeps client
+                # surface and hidden cursors: nothing is unset or redisplayed
+                # for them, and the published switch still takes effect.
+                ipc.move_cursor(5, 5)
+                enter(first, win)
+                first.send("shape 1")
+                expect("default", "default")
+                first.send("surface")
+                expect("surface", None)
+                ipc.action("set_cursor_theme", {"xcursor": "phinger-cursors-dark", "hyprcursor": "native-help"})
+                expect("surface", None)
+                first.send("shape 1")
+                expect("default", "default")
+                first.send("hide")
+                expect("hidden", None)
+                ipc.action("set_cursor_theme", {"xcursor": "default", "hyprcursor": "native-help"})
+                expect("hidden", None)
+                first.send("shape 9")
+                expect("theme", "text")
 
                 # Keyboard focus alone grants no cursor authority.
                 second, other = spawn("cursor-second", 1)
