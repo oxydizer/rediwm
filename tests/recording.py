@@ -98,6 +98,29 @@ def run_hdr():
                     "the HDR recording is not the screen's SDR picture"
                 wait_for_capture_sessions(ipc, 0, "HDR capture did not stop")
 
+                # An output change mid-recording ends the clip cleanly instead
+                # of corrupting or abandoning it: here a transform change,
+                # whose first frame carries the new transform event and the
+                # recorder finalizes what it has. A re-negotiated format or
+                # size change takes the same stop path; its signal-side
+                # source (the HDR10 transition) is DRM-only, so it is left
+                # to physical-display qualification.
+                switched = tmp / "hdr-switch.mp4"
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                    connection.connect(str(tmp / display))
+                    other = subprocess.Popen(
+                        [str(ROOT / "zig-out/bin/rediwm-recorder"), "--managed", "HEADLESS-1", str(switched)],
+                        stdin=connection, stdout=log, stderr=log,
+                    )
+                wait_for_capture_sessions(ipc, 1, "second HDR capture did not start")
+                wait_for(lambda: next(tmp.glob("hdr-switch.mp4.part-*"), None), "second HDR recorder received no frames")
+                time.sleep(0.5)
+                ipc.request(query="set_output_config", params={"output": "HEADLESS-1", "transform": "90"})
+                assert other.wait(timeout=15) == 0, "a mid-recording output change did not finalize the clip"
+                assert not list(tmp.glob("hdr-switch.mp4.part-*")), "recorder left a temporary file behind"
+                assert probe(switched) == clean.size, "the finalized clip has the wrong dimensions"
+                wait_for_capture_sessions(ipc, 0, "second HDR capture did not stop")
+
                 # The recorder must have taken the negotiated 10-bit format,
                 # not fallen back to some 8-bit path the hook did not cover.
                 log.flush()

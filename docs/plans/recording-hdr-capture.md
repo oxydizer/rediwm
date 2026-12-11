@@ -97,7 +97,12 @@ private connection, assert the capture session starts and frames flow,
 stop with SIGTERM, then probe the published MP4 (codec, duration,
 dimensions) and compare a decoded frame against the compositor's SDR
 screenshot within the same tolerance the SDR test already uses for lossy
-compression. On unfixed code this test fails with the owner-reported
+compression. A second recorder is ended by a mid-recording transform
+change: the recorder must finalize and publish the clip it has rather
+than corrupt or abandon it, keeping its recorded orientation. (The
+HDR10 signal transition that re-negotiates the format is DRM-only, so a
+headless harness cannot drive it; physical-display qualification covers
+it.) On unfixed code this test fails with the owner-reported
 `NoSupportedCaptureFormat` failure; the default test run keeps covering
 SDR recording, the picker, fractional crops, lock finalization and atomic
 publication.
