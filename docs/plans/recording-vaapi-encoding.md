@@ -1,0 +1,73 @@
+# VA-API hardware encoding for screen recording (Batch B)
+
+Status: ready to implement, 2026-12-11. Branch `feat/recording-vaapi-encoding`,
+based on the physically qualified `fix/recording-hdr-compatibility` (`90249a5d`).
+Batch C (GPU-resident capture, DMA-BUF end-to-end) stays out of scope; this
+batch removes the *encoding* from the CPU only — capture readback and the
+RGB→YUV conversion remain on the CPU, as the assignment's target
+architecture stages them.
+
+## Capability investigation (B1, verified on the RX 6700 XT)
+
+| Question | Finding |
+| --- | --- |
+| FFmpeg hwdevice/hwframe APIs | `c_av` already translates everything needed: `av_hwdevice_ctx_create` (`AV_HWDEVICE_TYPE_VAAPI`), `AVHWFramesContext`, `av_hwframe_ctx_alloc/init`, `av_hwframe_get_buffer`, `av_hwframe_transfer_data`, `AVCodecContext.hw_frames_ctx`. No new link libraries: the recorder already links `libavutil`, which owns the VAAPI hwcontext and pulls `libva` transitively. |
+| Existing code to reuse | `src/video/hw.zig` (`Device.open`) already opens a VAAPI device on a render-node path through FFmpeg; the recorder imports it rather than forking those lines. Its player-specific surface-export code is not referenced and does not become part of the recorder. |
+| Render node selection | Enumerate `/dev/dri/renderD*` (no hardcoded node) and *probe* each: open a VAAPI device, allocate an NV12 hwframes context at the recording dimensions, and open the `h264_vaapi` encoder. The first node where the whole chain opens is the encoder node — this is the same "never the first node found" rule the player follows (`src/video/AGENTS.md`), tested through FFmpeg itself so no VA API constants are needed. For SHM capture the encoder node need not be the compositor's GPU (frames arrive in CPU memory); Batch C will revisit affinity when buffers stay on the GPU. |
+| VA-API H.264 profiles | ConstrainedBaseline, Main and High all expose `VAEntrypointEncSlice` (Mesa radeonsi 26.3.2). The probe leaves the profile unset so any supported one works. |
+| Surface formats and dimensions | NV12 verified end-to-end (CLI: `x2bgr10le → nv12 → hwupload → h264_vaapi`, valid MP4 out). The recorder aligns codec dimensions to even numbers as before. |
+| Software fallback | Selection happens once at `Encoder.init`, before the first frame. Any failure — no render nodes, FFmpeg without `h264_vaapi`, no VAAPI driver, profile or surface refusal — falls back to the existing software path unchanged (libx264 ultrafast/zerolatency, MPEG-4 fallback). |
+
+## Implementation (B2)
+
+`Encoder.init` gains a backend selection step:
+
+1. Scan `/dev/dri` for `renderD*` nodes; probe each in ascending order.
+2. On the first node whose device + NV12 frames context + `h264_vaapi` open
+   all succeed: hardware backend. `gop_size` 60, `max_b_frames` 0, CQP with
+   qp 23 (`rc_mode`/`qp` options), BT.709/limited tags exactly like the
+   software path, `AV_CODEC_FLAG_GLOBAL_HEADER` for MP4. The frames pool
+   holds 8 surfaces (async depth plus in-flight; cheap NV12).
+3. Otherwise software backend, byte-identical behaviour to today.
+
+`add` converts through `sws` as before; the hardware path targets **NV12**
+software frames, then uploads each with `av_hwframe_get_buffer` +
+`av_hwframe_transfer_data`, copying the same pts/duration/colour fields,
+and sends the hardware frame through the unchanged
+encode/drain/timestamps machinery. MP4 finalization, atomic publication
+(temporary + fsync + `renameNoReplace`) and failure cleanup are untouched.
+
+The selected backend is logged (`recording with VAAPI H.264 on
+/dev/dri/renderD…` / `recording with software H.264`), appearing beside the
+capture-format lines in the compositor log.
+
+A mid-stream encoder error keeps today's contract: no publish, the
+temporary file is unlinked, and the recorder exits non-zero with a named
+error. Initialization never loses recorded data because selection completes
+before the first frame exists.
+
+## Regression and qualification (B3)
+
+- The existing suites stay backend-agnostic and must pass on either
+  backend: `tests/recording.py` and `tests/recording.py --hdr-capture`
+  verify playable, correctly coloured MP4s — on this machine they exercise
+  VAAPI; on machines without it they exercise the unchanged software path.
+- New `tests/recording.py --software-fallback`: an LD_PRELOAD fixture (the
+  `hdr_capture_format.c` pattern; nothing installed) fails
+  `av_hwdevice_ctx_create` in the recorder, which must still record and
+  publish through software and log the fallback.
+- Manual comparison on this machine: CPU time per recorded second, output
+  size and decoded colour, hardware vs forced-software — reported with
+  exact commands.
+- Headless qualification covers negotiation, encode, colorimetry and
+  failure paths; final sign-off is the owner's physical recording (same
+  steps as Batch A's qualification, plus a check that the log names the
+  VAAPI backend on the AMD display).
+
+## Preservation
+
+Recording selection UI, compositor-controlled capture authorization, the
+managed private Wayland connection, lifecycle, taskbar indicator,
+lock-triggered termination, atomic publication and the software fallback
+are untouched. Capture authorization is not weakened; the recorder still
+receives exactly the frames the compositor chose to send it.
