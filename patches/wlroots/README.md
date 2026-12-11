@@ -24,6 +24,13 @@ synchronization validator reports a read-after-write hazard on the attachment
 layout transition in wlroots' own pass when preparing textures for the Vulkan
 scene pass. The blending subpass also reads its input as an input attachment.
 
+`0004-check-vulkan-plane-backing.patch` limits disjoint imports to supported
+multi-planar formats. It checks the external-memory capabilities with the
+actual disjoint flag and omits dedicated allocations for disjoint images.
+RediWM's own RGB attachment importer separately checks that all modifier
+planes refer to the same backing object. A system wlroots build needs the
+equivalent client-side fix independently.
+
 `scripts/build-wlroots.sh` applies these patches to the checksummed wlroots
 release. Its build cache includes the patch contents. To enable the policy,
 including on systems that already package wlroots:

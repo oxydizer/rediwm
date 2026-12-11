@@ -149,6 +149,9 @@ int main(int argc, char **argv) {
     assert(rediwm_scene_renderer_enable_external(r)); // idempotent
     struct wlr_buffer *actual = target(allocator), *expected = target(allocator);
     if (vulkan) {
+#ifdef REDIWM_HAS_VULKAN
+        attachment_backing(actual, expected);
+#endif
         uploaded_texture_lifetime(r, actual);
         frame_capacity(r, actual);
     }

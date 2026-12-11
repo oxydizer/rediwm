@@ -11,6 +11,7 @@ wlroots_0_20.overrideAttrs (old: {
   patches = (old.patches or [ ]) ++ [
     ../patches/wlroots/0001-repair-window-titles.patch
     ../patches/wlroots/0003-synchronize-vulkan-attachment-loads.patch
+    ../patches/wlroots/0004-check-vulkan-plane-backing.patch
   ];
   outputs = [ "out" ];
   nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ glslang ];

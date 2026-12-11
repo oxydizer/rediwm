@@ -1,0 +1,81 @@
+--- a/render/vulkan/texture.c
++++ b/render/vulkan/texture.c
+@@ -494,5 +494,5 @@
+ 		}
+
+-		if (first_stat.st_ino != plane_stat.st_ino) {
++		if (first_stat.st_dev != plane_stat.st_dev || first_stat.st_ino != plane_stat.st_ino) {
+ 			return true;
+ 		}
+@@ -521,5 +521,7 @@
+
+ 	uint32_t plane_count = attribs->n_planes;
+-	assert(plane_count < WLR_DMABUF_MAX_PLANES);
++	if (plane_count == 0 || plane_count > WLR_DMABUF_MAX_PLANES) {
++		return VK_NULL_HANDLE;
++	}
+ 	const struct wlr_vk_format_modifier_props *mod =
+ 		vulkan_format_props_find_modifier(fmt, attribs->modifier, for_render);
+@@ -550,6 +552,9 @@
+ 	// check if we have to create the image disjoint
+ 	bool disjoint = is_dmabuf_disjoint(attribs);
+-	if (disjoint && !(mod->props.drmFormatModifierTilingFeatures
+-			& VK_FORMAT_FEATURE_DISJOINT_BIT)) {
++	// Extra modifier planes do not make an RGB or packed YCbCr format
++	// multi-planar (VUID-VkImageCreateInfo-format-01577).
++	if (disjoint && (!vulkan_format_is_ycbcr(&fmt->format) ||
++			fmt->format.drm == DRM_FORMAT_UYVY || fmt->format.drm == DRM_FORMAT_YUYV ||
++			!(mod->props.drmFormatModifierTilingFeatures & VK_FORMAT_FEATURE_DISJOINT_BIT))) {
+ 		wlr_log(WLR_ERROR, "Format/Modifier does not support disjoint images");
+ 		return VK_NULL_HANDLE;
+@@ -572,5 +577,40 @@
+ 	};
+ 	if (disjoint) {
++		// Recheck the exact import flags: disjoint planes cannot use
++		// dedicated allocations, even for a dedicated-only modifier.
+ 		img_info.flags = VK_IMAGE_CREATE_DISJOINT_BIT;
++		VkPhysicalDeviceImageDrmFormatModifierInfoEXT modifier = {
++			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT,
++			.drmFormatModifier = attribs->modifier,
++			.sharingMode = img_info.sharingMode,
++		};
++		VkPhysicalDeviceExternalImageFormatInfo external = {
++			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO,
++			.pNext = &modifier,
++			.handleType = htype,
++		};
++		VkPhysicalDeviceImageFormatInfo2 info = {
++			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
++			.pNext = &external,
++			.type = img_info.imageType,
++			.format = img_info.format,
++			.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT,
++			.usage = img_info.usage,
++			.flags = img_info.flags,
++		};
++		VkExternalImageFormatProperties props = {
++			.sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES,
++		};
++		VkImageFormatProperties2 limits = {
++			.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,
++			.pNext = &props,
++		};
++		if (vkGetPhysicalDeviceImageFormatProperties2(renderer->dev->phdev, &info, &limits) != VK_SUCCESS ||
++				!(props.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) ||
++				(props.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT) ||
++				img_info.extent.width > limits.imageFormatProperties.maxExtent.width ||
++				img_info.extent.height > limits.imageFormatProperties.maxExtent.height) {
++			return VK_NULL_HANDLE;
++		}
+ 	}
+ 	if (mod->has_mutable_srgb) {
+@@ -689,5 +729,8 @@
+ 			.image = image,
+ 		};
+-		importi.pNext = &dedi;
++		// VUID-VkMemoryDedicatedAllocateInfo-image-01797
++		if (!disjoint) {
++			importi.pNext = &dedi;
++		}
+
+ 		res = vkAllocateMemory(dev, &memi, NULL, &mems[i]);

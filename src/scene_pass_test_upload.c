@@ -66,3 +66,22 @@ static void frame_capacity(struct rediwm_scene_renderer *renderer, struct wlr_bu
         assert(!scene_vk.submit(&(struct pass){.vk = held[--count], .failed = true}));
     puts("PASS: Vulkan admission resumes on fence completion after exhausting the frame budget");
 }
+
+#ifdef REDIWM_HAS_VULKAN
+#include "vk/internal.h"
+
+static void attachment_backing(struct wlr_buffer *output, struct wlr_buffer *other) {
+    struct wlr_dmabuf_attributes dma, separate;
+    assert(wlr_buffer_get_dmabuf(output, &dma) && wlr_buffer_get_dmabuf(other, &separate));
+    assert(vk_attachment_backing(&dma));
+    dma.n_planes = 2;
+    dma.fd[1] = dup(dma.fd[0]);
+    assert(dma.fd[1] >= 0 && vk_attachment_backing(&dma));
+    close(dma.fd[1]);
+    dma.fd[1] = separate.fd[0];
+    assert(!vk_attachment_backing(&dma));
+    dma.fd[1] = -1;
+    assert(!vk_attachment_backing(&dma));
+    puts("PASS: RGB attachment planes must refer to one backing object");
+}
+#endif

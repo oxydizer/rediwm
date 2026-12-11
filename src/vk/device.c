@@ -42,6 +42,24 @@ static void device_destroy(struct vk_device *device) {
     free(device);
 }
 
+// wlroots can fall back to blocking when SYNC_FD is unavailable. Our
+// independent submissions require both directions even with the extension.
+static bool load_interop(struct vk_device *device) {
+    device->fd_properties =
+        (PFN_vkGetMemoryFdPropertiesKHR)vkGetDeviceProcAddr(device->dev, "vkGetMemoryFdPropertiesKHR");
+    device->import_sync = (PFN_vkImportSemaphoreFdKHR)vkGetDeviceProcAddr(device->dev, "vkImportSemaphoreFdKHR");
+    device->export_sync = (PFN_vkGetSemaphoreFdKHR)vkGetDeviceProcAddr(device->dev, "vkGetSemaphoreFdKHR");
+    if (!device->fd_properties || !device->import_sync || !device->export_sync) return false;
+    const VkPhysicalDeviceExternalSemaphoreInfo info = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO,
+        .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+    VkExternalSemaphoreProperties props = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
+    vkGetPhysicalDeviceExternalSemaphoreProperties(device->physical, &info, &props);
+    const VkExternalSemaphoreFeatureFlags required = VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT |
+                                                      VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT;
+    return (props.externalSemaphoreFeatures & required) == required;
+}
+
 static bool exchange_supported(struct wlr_buffer *buffer) {
     struct wlr_dmabuf_attributes dma;
     if (!buffer || !wlr_buffer_get_dmabuf(buffer, &dma)) return false;
@@ -77,11 +95,7 @@ static struct vk_device *device_create(struct wlr_renderer *renderer, struct wlr
     wl_list_init(&device->formats);
     wl_list_init(&device->layouts);
     wl_list_init(&device->pipelines);
-    device->fd_properties =
-        (PFN_vkGetMemoryFdPropertiesKHR)vkGetDeviceProcAddr(device->dev, "vkGetMemoryFdPropertiesKHR");
-    device->import_sync = (PFN_vkImportSemaphoreFdKHR)vkGetDeviceProcAddr(device->dev, "vkImportSemaphoreFdKHR");
-    device->export_sync = (PFN_vkGetSemaphoreFdKHR)vkGetDeviceProcAddr(device->dev, "vkGetSemaphoreFdKHR");
-    if (!device->fd_properties || !device->import_sync || !device->export_sync) goto fail;
+    if (!load_interop(device)) goto fail;
     device->identity = wlr_color_transform_init_linear_to_inverse_eotf(WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR);
     if (!device->identity) goto fail;
     device->upload_target = vk_allocate_buffer(device, DRM_FORMAT_ARGB8888, 1, 1);
@@ -140,14 +154,12 @@ static bool probe_device(int fd, struct wlr_allocator *allocator) {
     if (fd < 0) return false;
     struct wlr_renderer *renderer = wlr_vk_renderer_create_with_drm_fd(fd);
     if (!renderer) return false;
-    VkDevice dev = wlr_vk_renderer_get_device(renderer);
-    bool available = vkGetDeviceProcAddr(dev, "vkGetMemoryFdPropertiesKHR") &&
-                     vkGetDeviceProcAddr(dev, "vkImportSemaphoreFdKHR") &&
-                     vkGetDeviceProcAddr(dev, "vkGetSemaphoreFdKHR");
+    struct vk_device candidate = {.renderer = renderer,
+                                  .allocator = allocator,
+                                  .dev = wlr_vk_renderer_get_device(renderer),
+                                  .physical = wlr_vk_renderer_get_physical_device(renderer)};
+    bool available = load_interop(&candidate);
     if (available) {
-        struct vk_device candidate = {.renderer = renderer,
-                                      .allocator = allocator,
-                                      .physical = wlr_vk_renderer_get_physical_device(renderer)};
         struct wlr_buffer *buffer = vk_allocate_buffer(&candidate, DRM_FORMAT_ARGB8888, 1, 1);
         available = exchange_supported(buffer);
         if (buffer) wlr_buffer_drop(buffer);

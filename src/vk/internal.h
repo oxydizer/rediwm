@@ -69,7 +69,7 @@ struct vk_image {
     VkImage image;
     VkImageView view;
     VkFramebuffer framebuffer;
-    VkDeviceMemory memory[WLR_DMABUF_MAX_PLANES];
+    VkDeviceMemory memory;
     struct vk_render_format *format;
     int width, height;
     bool external, initialized;
@@ -152,6 +152,7 @@ struct vk_layout *vk_layout(struct vk_device *, VkFormat yuv, enum wlr_color_enc
 VkPipeline vk_pipeline(struct vk_device *, struct vk_render_format *, struct vk_layout *, const struct program *,
                        bool blend);
 void vk_pipelines_finish(struct vk_device *);
+bool vk_attachment_backing(const struct wlr_dmabuf_attributes *);
 struct wlr_buffer *vk_allocate_buffer(struct vk_device *, uint32_t format, int width, int height);
 struct vk_image *vk_make_image(struct vk_device *, VkFormat, int, int, const struct wlr_dmabuf_attributes *);
 struct vk_image *vk_output_image(struct vk_device *, struct wlr_buffer *);
