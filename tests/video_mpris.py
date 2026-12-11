@@ -120,6 +120,37 @@ def check(ipc, env, tmp, binary):
             wait(lambda: 0 < position() < 2000000, "replay after stop")
             method("Pause")
             status("Paused")
+            # A second provider must have its own name and independent state.
+            with (tmp / "mpris-second.log").open("w") as log:
+                second = subprocess.Popen([str(binary), "--hwdec=no", "--paused", str(clip)],
+                                          env=private, stdout=log, stderr=log)
+                try:
+                    other = ROOT + ".rediwm_video.instance" + str(second.pid)
+                    wait(lambda: other in names(), "second MPRIS name")
+                    first_position = position()
+                    other_metadata = call(other, PROPS + ".Get", PLAYER, "Metadata")
+                    other_track = re.search(r"objectpath '([^']+)'", other_metadata)[1]
+                    call(other, PLAYER + ".SetPosition", other_track, "6000000")
+                    other_position = call(other, PROPS + ".Get", PLAYER, "Position")
+                    assert abs(int(re.search(r"int64 (-?\\d+)", other_position)[1]) - 6000000) <= 100000
+                    assert abs(position() - first_position) <= 100000
+                    print("MPRIS simultaneous instance seek isolation OK")
+                    first_volume = get("Volume")
+                    call(other, PROPS + ".Set", PLAYER, "Volume", "<0.25>")
+                    assert get("Volume") == first_volume
+                    assert "0.25" in call(other, PROPS + ".Get", PLAYER, "Volume")
+                    print("MPRIS simultaneous instance volume isolation OK")
+                    call(other, PLAYER + ".Play")
+                    assert "Playing" in call(other, PROPS + ".Get", PLAYER, "PlaybackStatus")
+                    status("Paused")
+                    print("MPRIS simultaneous instance playback isolation OK")
+                finally:
+                    second.terminate()
+                    second.wait(timeout=5)
+            wait(lambda: other not in names(), "second MPRIS name removed")
+            assert name in names()
+            status("Paused")
+            print("MPRIS independent instance removal OK")
             # Volume.Set reveals the OSD for three seconds. Wait for this
             # intentionally active UI to disappear before asserting the
             # player's strict, zero-wakeup steady-state idle contract.
