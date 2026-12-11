@@ -56,6 +56,7 @@ pub const ChipState = struct {
     title_glyph_node: ?*sn.Buffer = null,
     title_split: bool = false,
     title_glyph_key: u64 = 0,
+    title_trace_serial: ?u64 = null,
     dirty: bool = true,
     kind: AppKind = .other,
     // A real icon found via the XDG icon theme, when one exists; falls back

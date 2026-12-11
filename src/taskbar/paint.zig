@@ -209,9 +209,13 @@ fn renderSplitTitle(bar: *Taskbar, now_ms: i64, chip: *Taskbar.ChipState, memo: 
         chip.raster = buf;
         const under = @import("chip_text.zig").titleUnder(buf, rect, scale);
         glyph.setContrastUnder(&under);
-        if (titleContrastTrace()) std.log.info("D3_TRACE fill ms={d} chip={d} rgba={any} rect={d},{d},{d},{d} scale={d}", .{
-            now_ms, chip.toplevel.id, under, rect.x, rect.y, rect.w, rect.h, scale,
-        });
+        if (titleContrastTrace()) {
+            const sample = key.sample;
+            std.log.info("D3_TRACE fill ms={d} chip={d} rgba={any} rect={d},{d},{d},{d} scale={d} active={any} attention={any} hover={d} press={d} proximity={any}", .{
+                now_ms, chip.toplevel.id, under, rect.x, rect.y, rect.w, rect.h, scale,
+                sample.active, sample.attention, sample.hover, sample.press, sample.proximity,
+            });
+        }
     }
     if (replacement) |buf| {
         glyph.setBuffer(&buf.base);
@@ -827,14 +831,25 @@ pub fn syncMaterial(bar: *Taskbar) void {
     // Read the serial every sync: a recreated effect is picked up at once, and a
     // stale one would only match nothing (theme colour). The raster is untouched.
     const serial = contrastEffect(look.?.preset, result, glass.Effect.serial(bar.glass_effect));
-    for (bar.chips.items) |chip| if (chip.title_glyph_node) |glyph| glyph.setContrastEffect(if (chip.title_split) serial else 0);
+    for (bar.chips.items) |*chip| {
+        if (chip.title_glyph_node) |glyph| {
+            const chosen = if (chip.title_split) serial else 0;
+            glyph.setContrastEffect(chosen);
+            traceTitleEffect(bar, chip, chosen);
+        }
+    }
     bar.clock_node.setContrastEffect(serial);
     bar.start_glyph_node.setContrastEffect(if (bar.start_split) serial else 0);
     for (bar.tray_glyph_nodes, bar.tray_split) |node, split| node.setContrastEffect(if (split) serial else 0);
 }
 
 pub fn hideMaterial(bar: *Taskbar) void {
-    for (bar.chips.items) |chip| if (chip.title_glyph_node) |glyph| glyph.setContrastEffect(0);
+    for (bar.chips.items) |*chip| {
+        if (chip.title_glyph_node) |glyph| {
+            glyph.setContrastEffect(0);
+            traceTitleEffect(bar, chip, 0);
+        }
+    }
     bar.clock_node.setContrastEffect(0);
     bar.start_glyph_node.setContrastEffect(0);
     for (bar.tray_glyph_nodes) |node| node.setContrastEffect(0);
@@ -853,4 +868,14 @@ fn titleContrastTrace() bool {
         State.enabled = if (getenv("REDIWM_D3_TRACE")) |value| std.mem.eql(u8, std.mem.span(value), "1") else false;
     }
     return State.enabled.?;
+}
+
+fn traceTitleEffect(bar: *Taskbar, chip: *Taskbar.ChipState, serial: u64) void {
+    if (!titleContrastTrace()) return;
+    if (chip.title_trace_serial == serial) return;
+    chip.title_trace_serial = serial;
+    std.log.info("D3_TRACE effect chip={d} serial={d} split={any} bar={d},{d},{d},{d} scale={d} parked={any} fullscreen_hidden={any}", .{
+        chip.toplevel.id, serial, chip.title_split, bar.box.x, bar.box.y, bar.box.width, bar.box.height,
+        bar.wlr_output.scale, bar.parked, bar.fullscreen_hidden,
+    });
 }
