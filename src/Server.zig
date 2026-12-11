@@ -308,6 +308,8 @@ proxy: @import("network/proxy.zig").Config = .{},
 proxy_loaded: bool = false,
 /// Which radios were blocked before airplane mode switched them all off.
 rfkill_before: ?@import("platform").rfkill.State = null,
+/// Bluetooth adapters that were powered before airplane mode switched the radios off.
+bluetooth_before: @import("bluetooth.zig").PowerSnapshot = .{},
 bluetooth: ?*@import("bluetooth.zig").Manager = null,
 services: ?*services_mod.Manager = null,
 qt_app_colors: bool = false,

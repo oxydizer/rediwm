@@ -163,6 +163,15 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_network_tests = b.addRunArtifact(network_tests);
     test_step.dependOn(&run_network_tests.step);
     b.step("test-network", "Test NetworkManager address and profile parsing").dependOn(&run_network_tests.step);
+    // Which adapters airplane mode has to power back on, decided without a bus.
+    const bluetooth_power_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/bluetooth_power_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    const run_bluetooth_power_tests = b.addRunArtifact(bluetooth_power_tests);
+    test_step.dependOn(&run_bluetooth_power_tests.step);
+    b.step("test-bluetooth-power", "Test the adapters airplane mode restores").dependOn(&run_bluetooth_power_tests.step);
     // The Transfers panel's job model, fed endpoint lines without a compositor.
     const transfers_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/transfers/model.zig"),

@@ -24,6 +24,8 @@ const proxy_card = @import("network_proxy.zig");
 const vpn_card = @import("network_vpn.zig");
 const firewall = @import("firewall.zig");
 const rfkill = @import("platform").rfkill;
+const Server = @import("../../Server.zig");
+const bluetooth = @import("../../bluetooth.zig");
 
 pub const Section = struct {
     arena: std.heap.ArenaAllocator = .init(gpa),
@@ -456,15 +458,19 @@ fn owner(raw: ?*anyopaque) *panel.ControlCenter {
 /// turning it off puts them back as they were rather than waking them all.
 fn airplaneChanged(cc: *panel.ControlCenter, on: bool) void {
     cc.network.airplane_note = "";
-    const failed = i18n.tr("Could not change the radios. Check access to /dev/rfkill.");
     if (on) {
-        // Without a snapshot, turning airplane mode off unblocks every radio.
-        cc.server.rfkill_before = rfkill.read(rfkill.system) catch null;
-        rfkill.blockAll(true) catch {
-            cc.server.rfkill_before = null;
-            cc.network.airplane_note = failed;
+        // BlueZ forgets which adapters were powered once the radios go down, so
+        // read them first; the radios are switched off either way.
+        const manager = cc.server.bluetooth orelse blk: {
+            cc.server.bluetooth = bluetooth.Manager.create(cc.server) catch null;
+            break :blk cc.server.bluetooth;
         };
+        if (manager) |running| running.capturePower(&cc.server.bluetooth_before, radiosOff) else radiosOff(cc.server);
     } else {
+        // A capture that has not answered yet must not switch the radios off
+        // again after this.
+        if (cc.server.bluetooth) |manager| manager.cancelCapture();
+        const failed = i18n.tr("Could not change the radios. Check access to /dev/rfkill.");
         const before = cc.server.rfkill_before;
         cc.server.rfkill_before = null;
         if (before) |snapshot| {
@@ -476,7 +482,23 @@ fn airplaneChanged(cc: *panel.ControlCenter, on: bool) void {
         } else rfkill.blockAll(false) catch {
             cc.network.airplane_note = failed;
         };
+        if (cc.server.bluetooth) |manager| manager.restorePower(&cc.server.bluetooth_before);
+        cc.server.bluetooth_before = .{};
     }
+}
+/// Switches the radios off once the adapters that were on are recorded (or
+/// straight away when BlueZ cannot answer).
+fn radiosOff(server: *Server) void {
+    server.rfkill_before = rfkill.read(rfkill.system) catch null;
+    var blocked = true;
+    rfkill.blockAll(true) catch {
+        server.rfkill_before = null;
+        blocked = false;
+    };
+    // The switch is built from the radio state, so repaint either way.
+    const cc = server.input.open_control_center orelse return;
+    if (!blocked) cc.network.airplane_note = i18n.tr("Could not change the radios. Check access to /dev/rfkill.");
+    cc.refresh();
 }
 fn switched(raw: ?*anyopaque, id: usize, on: bool) void {
     const cc = owner(raw);
