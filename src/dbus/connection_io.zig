@@ -347,3 +347,49 @@ test "completed reply disarms D-Bus timeout without an idle wakeup" {
     }};
     try std.testing.expectEqual(@as(usize, 0), try std.posix.poll(&fds, 75));
 }
+
+
+test "Hello rejects malformed correlated replies and ignores unrelated replies" {
+    const allocator = std.testing.allocator;
+    const server = try wl.Server.create();
+    defer server.destroy();
+    const Fixture = struct {
+        fn complete(owner: ?*anyopaque, _: *Connection, result: Connection.Failure!wire.Message) void {
+            const count: *usize = @ptrCast(@alignCast(owner.?));
+            if (result) |_| unreachable else |err| {
+                std.testing.expectEqual(error.InvalidReply, err) catch unreachable;
+                count.* += 1;
+            }
+        }
+    };
+    for ([_][]const u8{ "", "s" }) |signature| {
+        var conn: Connection = .{ .allocator = allocator, .fd = -1, .event_loop = server.getEventLoop() };
+        defer conn.pending.deinit(allocator);
+        var completions: usize = 0;
+        try conn.pending.append(allocator, .{
+            .serial = 7,
+            .deadline = nowMs() + 1000,
+            .owner = &completions,
+            .callback = Fixture.complete,
+            .hello = true,
+        });
+        try conn.dispatch(.{
+            .kind = .method_return,
+            .serial = 8,
+            .headers = .{ .reply_serial = 6, .signature = signature },
+            .body = .{ .bytes = &.{} },
+        });
+        try std.testing.expectEqual(@as(usize, 0), completions);
+        try std.testing.expectEqual(@as(usize, 1), conn.pending.items.len);
+        try std.testing.expect(!conn.closed);
+        try conn.dispatch(.{
+            .kind = .method_return,
+            .serial = 9,
+            .headers = .{ .reply_serial = 7, .signature = signature },
+            .body = .{ .bytes = &.{} },
+        });
+        try std.testing.expectEqual(@as(usize, 1), completions);
+        try std.testing.expectEqual(@as(usize, 0), conn.pending.items.len);
+        try std.testing.expect(conn.closed and conn.unique_name == null);
+    }
+}
