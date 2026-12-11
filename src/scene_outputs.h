@@ -57,7 +57,8 @@ struct rediwm_scene_output {
   bool tearing_buffers;
   bool async_swapchain; // output->swapchain is that restricted swapchain
   bool async_unavailable; // tried while wanted and failed; retried once unwanted
-  // Explicit sync: the pass signals `in` when it has drawn, the scanout signals `out`.
+  // The pass signals `in` on completion. Only displays with a scanout
+  // timeline (`out`) receive wait/signal points in the output state.
   struct wlr_drm_syncobj_timeline *in_timeline, *out_timeline;
   uint64_t in_point, out_point;
   struct wlr_output_layout_output *layout_output; // NULL once the layout dropped it

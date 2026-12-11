@@ -252,6 +252,8 @@ static bool try_scanout(struct entry *e, struct rediwm_scene_output *out,
         !wlr_output_is_direct_scanout_allowed(out->output)) return false;
     struct rediwm_buffer *b = rediwm_buffer_from_node(e->transport);
     const struct rediwm_content *c = &e->item.content;
+    // Without a display release point we can only fence composited reads.
+    if (b->wait_timeline && !out->out_timeline) return false;
     // Scanout shows the client's buffer as it is: a dimmed window needs the pass.
     if (!b->buffer || c->transform != v->transform || c->opacity != 1 ||
         c->dim_brightness > 0 || c->dim_saturation > 0) return false;
@@ -555,7 +557,7 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     pixman_region32_fini(&draw);
     if (ok) {
         wlr_output_state_set_buffer(state, buffer);
-        if (out->in_timeline) {
+        if (out->out_timeline) {
             wlr_output_state_set_wait_timeline(state, out->in_timeline, out->in_point);
             wlr_output_state_set_signal_timeline(state, out->out_timeline, ++out->out_point);
         }

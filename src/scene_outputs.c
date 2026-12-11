@@ -308,12 +308,14 @@ struct rediwm_scene_output *rediwm_scene_output_create(struct rediwm_scene_outpu
     prev_link = &current->link;
   }
 
-  int drm_fd = wlr_backend_get_drm_fd(output->backend);
-  if (drm_fd >= 0 && output->backend->features.timeline && output->renderer != NULL &&
-      output->renderer->features.timeline) {
-    out->in_timeline = wlr_drm_syncobj_timeline_create(drm_fd);
-    out->out_timeline = wlr_drm_syncobj_timeline_create(drm_fd);
-    if (out->in_timeline == NULL || out->out_timeline == NULL) {
+  if (output->renderer && output->renderer->features.timeline) {
+    // Headless outputs have no DRM fd. Their GPU reads still need release
+    // points, but only a display backend can accept timelines in its state.
+    const int display_fd = output->backend->features.timeline ? wlr_backend_get_drm_fd(output->backend) : -1;
+    const int render_fd = display_fd >= 0 ? display_fd : wlr_renderer_get_drm_fd(output->renderer);
+    if (render_fd >= 0) out->in_timeline = wlr_drm_syncobj_timeline_create(render_fd);
+    if (display_fd >= 0) out->out_timeline = wlr_drm_syncobj_timeline_create(display_fd);
+    if ((render_fd >= 0 && !out->in_timeline) || (display_fd >= 0 && !out->out_timeline)) {
       wlr_drm_syncobj_timeline_unref(out->in_timeline);
       wlr_drm_syncobj_timeline_unref(out->out_timeline);
       wlr_damage_ring_finish(&out->damage_ring);
@@ -363,10 +365,9 @@ void rediwm_scene_output_destroy(struct rediwm_scene_output *out) {
   wl_list_remove(&out->output_damage.link);
   wl_list_remove(&out->output_needs_frame.link);
   wl_list_remove(&out->layout_output_destroy.link);
-  if (out->in_timeline != NULL) {
-    wlr_drm_syncobj_timeline_signal(out->in_timeline, UINT64_MAX);
-    wlr_drm_syncobj_timeline_unref(out->in_timeline);
-  }
+  // Unplug ends scanout, but submitted GPU reads can outlive the output.
+  // Their exported fences remain valid until the GPU actually finishes.
+  wlr_drm_syncobj_timeline_unref(out->in_timeline);
   if (out->out_timeline != NULL) {
     wlr_drm_syncobj_timeline_signal(out->out_timeline, UINT64_MAX);
     wlr_drm_syncobj_timeline_unref(out->out_timeline);

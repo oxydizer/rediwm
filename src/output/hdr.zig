@@ -283,12 +283,12 @@ pub fn buildFailed(output: *Output) void {
     output.wlr_output.scheduleFrame();
 }
 
-/// Capture from an output-sized composited image. A fullscreen HDR client's
-/// scanout buffer can have a crop and has no retained SDR encode of its frame.
+/// Capture needs output-space pixels. A scanout buffer can have a crop,
+/// a pending acquire point and a release that only a real flip can signal.
 pub fn captureBuffer(output: *Output, scene_output: *SceneOutput, state: *wlr.Output.State, raw: bool) ?*wlr.Buffer {
     const wants_pq = active(output);
-    if (wants_pq) output.wlr_output.lockAttachRender(true);
-    defer if (wants_pq) output.wlr_output.lockAttachRender(false);
+    output.wlr_output.lockAttachRender(true);
+    defer output.wlr_output.lockAttachRender(false);
     if (!output.server.buildOutputState(scene_output, state)) return null;
     if (!raw) {
         if (output.server.output_renderer.sdrCopy(scene_output)) |buffer| return buffer;

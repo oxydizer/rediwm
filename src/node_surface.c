@@ -109,12 +109,14 @@ static void handle_scene_buffer_output_sample(struct wl_listener *listener, void
   struct rediwm_surface *surface = wl_container_of(listener, surface, output_sample);
   const struct rediwm_output_sample_event *event = data;
   struct wlr_output *output = event->output->output;
-  if (get_surface_frame_pacing_output(surface->surface) != output) return;
-
-  if (event->direct_scanout)
-    wlr_presentation_surface_scanned_out_on_output(surface->surface, output);
-  else
-    wlr_presentation_surface_textured_on_output(surface->surface, output);
+  // Presentation feedback has one pacing output. Buffer reuse must wait for
+  // every output sampling the commit, even if only a sliver is visible there.
+  if (get_surface_frame_pacing_output(surface->surface) == output) {
+    if (event->direct_scanout)
+      wlr_presentation_surface_scanned_out_on_output(surface->surface, output);
+    else
+      wlr_presentation_surface_textured_on_output(surface->surface, output);
+  }
 
   struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
       wlr_linux_drm_syncobj_v1_get_surface_state(surface->surface);

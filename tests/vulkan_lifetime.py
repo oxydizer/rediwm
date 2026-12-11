@@ -181,14 +181,16 @@ def check_window_sources(recorder, ipc, pid, fail_acquire):
     print("PASS: 96 window capture cycles with the target still mapped", flush=True)
 
 
-def run(tmp, cycles):
-    build_client(tmp)
-    hook = tmp / "capture_swapchain.so"
+def build_hook(tmp, name):
+    hook = tmp / f"{name}.so"
     flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "wlroots-0.20"], text=True))
     subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
-                    str(Path(__file__).with_name("capture_swapchain_hook.c")), "-o", str(hook), "-ldl"], check=True)
-    fail_acquire = tmp / "fail-acquire"
-    isolated = {
+                    str(Path(__file__).with_name(f"{name}_hook.c")), "-o", str(hook), "-ldl"], check=True)
+    return hook
+
+
+def isolated_env(tmp):
+    return {
         "HOME": str(tmp),
         "XDG_CONFIG_HOME": str(tmp / "config"),
         "XDG_DATA_HOME": str(tmp / "data"),
@@ -198,6 +200,51 @@ def run(tmp, cycles):
         "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent-rediwm-test-system-bus",
         "PULSE_SERVER": "unix:/nonexistent-rediwm-test-audio",
     }
+
+
+def check_spanning_release(tmp):
+    isolated = isolated_env(tmp)
+    hook = build_hook(tmp, "output_release")
+    compositor, log = spawn_compositor(
+        tmp, outputs="2", renderer="vulkan", scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
+        config_content=CONFIG, env_extra={**isolated, "LD_PRELOAD": str(hook)},
+    )
+    cube = None
+    try:
+        with IPCClient(tmp) as ipc:
+            ipc.require_renderer("vulkan")
+            ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+            display = next(p.name for p in tmp.glob("wayland-*") if p.is_socket())
+            env = dict(os.environ, **isolated, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display, DISPLAY="")
+            cube = subprocess.Popen(["vkcube", "--wsi", "wayland"], env=env, stdout=subprocess.DEVNULL)
+            window = wait_for(lambda: next(iter(ipc.get_windows()), None), "vkcube did not map")
+            seam = max(output["x"] for output in ipc.get_outputs())
+            ipc.action("move_window_to", {"id": window["id"], "x": seam - window["width"] // 2, "y": 60})
+            ipc.wait_for("window_geometry_settled", window_id=window["id"])
+            assert len(ipc.get_window_debug(window["id"])["outputs"]) == 2
+
+            def released():
+                assert compositor.poll() is None and cube.poll() is None
+                return "client release waited for both outputs" in Path(log.name).read_text(errors="replace")
+
+            wait_for(released, "no client release after two distinct outputs read the same buffer")
+            print("PASS: spanning Vulkan client waits for both outputs before buffer reuse", flush=True)
+    except Exception:
+        print(Path(log.name).read_text(errors="replace")[-3000:])
+        raise
+    finally:
+        if cube and cube.poll() is None:
+            stop_process(cube)
+        if compositor.poll() is None:
+            stop_process(compositor)
+        log.close()
+
+
+def run(tmp, cycles):
+    build_client(tmp)
+    hook = build_hook(tmp, "capture_swapchain")
+    fail_acquire = tmp / "fail-acquire"
+    isolated = isolated_env(tmp)
     compositor, log = spawn_compositor(
         tmp, renderer="vulkan", scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
         config_content=CONFIG, env_extra={**isolated, "LD_PRELOAD": str(hook), "REDIWM_TEST_WINDOW_ACQUIRE": str(fail_acquire)},
@@ -271,6 +318,8 @@ def main():
         raise SystemExit("vulkan_lifetime.py needs vkcube and a Vulkan-capable render node")
     with tempfile.TemporaryDirectory(prefix="rediwm-vulkan-lifetime-") as directory:
         run(Path(directory), args.cycles)
+    with tempfile.TemporaryDirectory(prefix="rediwm-vulkan-release-") as directory:
+        check_spanning_release(Path(directory))
 
 
 if __name__ == "__main__":
