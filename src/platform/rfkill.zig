@@ -1,5 +1,6 @@
 //! Radio kill switches: which radios exist and whether software blocks them,
-//! and blocking or restoring them (airplane mode). Linux reads and writes
+//! blocking or restoring them (airplane mode), and clearing the block of one
+//! Bluetooth controller so BlueZ will power it on. Linux reads and writes
 //! `/dev/rfkill`; other systems report no radios.
 //!
 //! Reading `/dev/rfkill` yields one ADD event per radio already present. NetworkManager and BlueZ
@@ -40,6 +41,16 @@ pub const State = struct {
     }
 };
 
+/// Where the radios live: the kernel device, and the class directory where every
+/// Bluetooth controller (`hci0`, …) holds the `rfkillN` of its own radio. Tests
+/// point this at a temporary tree so they never touch the host's radios.
+pub const Target = struct { device: []const u8, controllers: []const u8 };
+pub const system: Target = .{ .device = "/dev/rfkill", .controllers = "/sys/class/bluetooth" };
+
+/// `Unavailable` and `ReadFailed` mean the radios could not be measured, not
+/// that there are none: clearing a block must never report success on either.
+pub const Error = error{ Unsupported, Unavailable, ReadFailed, WriteFailed };
+
 pub fn blockAllEvent(block: bool) Event {
     return .{ .idx = 0, .kind = kind_all, .op = op_change_all, .soft = @intFromBool(block), .hard = 0 };
 }
@@ -49,42 +60,144 @@ pub fn changeEvent(idx: u32, block: bool) Event {
 }
 
 const supported = builtin.os.tag == .linux;
-const linux = std.os.linux;
 
-fn open(flags: linux.O) ?std.posix.fd_t {
-    const result = std.posix.system.open("/dev/rfkill", flags, @as(c_uint, 0));
-    return if (result < 0) null else @intCast(result);
+fn openRead(target: Target) ?std.posix.fd_t {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = std.mem.printSentinel(&buf, "{s}", .{target.device}, 0) catch return null;
+    const opened = std.posix.system.open(path.ptr, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, @as(c_uint, 0));
+    // libc returns -1, the raw Linux call returns -errno in a usize.
+    const fd = std.math.cast(std.posix.fd_t, opened) orelse return null;
+    return if (fd < 0) null else fd;
 }
 
-/// The radios now present; empty where there is no rfkill.
-pub fn read() State {
+fn openWrite(target: Target) ?std.posix.fd_t {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = std.mem.printSentinel(&buf, "{s}", .{target.device}, 0) catch return null;
+    const opened = std.posix.system.open(path.ptr, .{ .ACCMODE = .WRONLY, .CLOEXEC = true }, @as(c_uint, 0));
+    const fd = std.math.cast(std.posix.fd_t, opened) orelse return null;
+    return if (fd < 0) null else fd;
+}
+
+/// The radios now present; an unreachable device is an error, not an empty list.
+pub fn read(target: Target) Error!State {
+    if (!supported) return error.Unsupported;
     var state: State = .{};
-    if (!supported) return state;
-    const fd = open(.{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }) orelse return state;
+    const fd = openRead(target) orelse return error.Unavailable;
     defer _ = std.posix.system.close(fd);
     while (true) {
         var event: Event = undefined;
-        const got = std.posix.system.read(fd, @ptrCast(&event), @sizeOf(Event));
+        const got = std.posix.read(fd, std.mem.asBytes(&event)) catch |err| switch (err) {
+            // Non-blocking: every radio already present has been reported.
+            error.WouldBlock => break,
+            else => return error.ReadFailed,
+        };
         if (got != @sizeOf(Event)) break;
         state.add(event);
     }
     return state;
 }
 
-fn send(event: Event) !void {
+fn send(target: Target, event: Event) Error!void {
     if (!supported) return error.Unsupported;
-    const fd = open(.{ .ACCMODE = .WRONLY, .CLOEXEC = true }) orelse return error.AccessDenied;
+    const fd = openWrite(target) orelse return error.Unavailable;
     defer _ = std.posix.system.close(fd);
     if (std.posix.system.write(fd, @ptrCast(&event), @sizeOf(Event)) != @sizeOf(Event)) return error.WriteFailed;
 }
 
-pub fn blockAll(block: bool) !void {
-    try send(blockAllEvent(block));
+pub fn blockAll(block: bool) Error!void {
+    try send(system, blockAllEvent(block));
 }
 
 /// Puts each radio in `before` back as it was (those since removed are skipped).
-pub fn restore(before: *const State) !void {
-    for (before.radios[0..before.count]) |radio| try send(changeEvent(radio.idx, radio.soft));
+pub fn restore(before: *const State) Error!void {
+    for (before.radios[0..before.count]) |radio| try send(system, changeEvent(radio.idx, radio.soft));
+}
+
+/// Clears the software block on the radio of one Bluetooth controller (`hci0`,
+/// …) and leaves every other radio alone: the write BlueZ needs before it
+/// accepts "Powered". A controller without an rfkill device is a no-op, and a
+/// platform without rfkill reports `error.Unsupported` so callers can carry on.
+pub fn unblock(io: std.Io, target: Target, name: []const u8) Error!void {
+    if (!supported) return error.Unsupported;
+    const index = (controllerRadio(io, target, name) catch return error.Unavailable) orelse return;
+    try send(target, changeEvent(index, false));
+}
+
+/// The `rfkillN` index under `<controllers>/<name>`, next to which the kernel
+/// registers the controller's radio when that controller has one.
+fn controllerRadio(io: std.Io, target: Target, name: []const u8) !?u32 {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{ target.controllers, name });
+    var dir = try std.Io.Dir.openDirAbsolute(io, path, .{ .iterate = true });
+    defer dir.close(io);
+    var entries = dir.iterate();
+    while (try entries.next(io)) |entry| {
+        if (!std.mem.startsWith(u8, entry.name, "rfkill")) continue;
+        return std.fmt.parseInt(u32, entry.name["rfkill".len..], 10) catch continue;
+    }
+    return null;
+}
+
+test "reads the radios already present" {
+    if (!supported) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const events = [_]Event{
+        .{ .idx = 0, .kind = 1, .op = op_add, .soft = 0, .hard = 0 },
+        .{ .idx = 2, .kind = 2, .op = op_add, .soft = 1, .hard = 0 },
+    };
+    try tmp.dir.writeFile(io, .{ .sub_path = "device", .data = std.mem.asBytes(&events) });
+    const device = try tmp.dir.realPathFileAlloc(io, "device", a);
+    defer a.free(device);
+    const state = try read(.{ .device = device, .controllers = "/nonexistent-rediwm" });
+    try std.testing.expectEqual(@as(usize, 2), state.count);
+    try std.testing.expectEqual(@as(u32, 2), state.radios[1].idx);
+    try std.testing.expect(state.radios[1].soft and !state.radios[0].soft);
+    try std.testing.expect(!state.allBlocked());
+}
+
+test "an unavailable device is an error, not an empty list" {
+    if (!supported) return error.SkipZigTest;
+    try std.testing.expectError(error.Unavailable, read(.{ .device = "/nonexistent-rediwm/rfkill", .controllers = "/nonexistent-rediwm" }));
+}
+
+test "unblock clears the radio of one controller" {
+    if (!supported) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "class/hci0/rfkill2");
+    try tmp.dir.createDirPath(io, "class/hci1");
+    try tmp.dir.writeFile(io, .{ .sub_path = "device", .data = "" });
+    const device = try tmp.dir.realPathFileAlloc(io, "device", a);
+    defer a.free(device);
+    const controllers = try tmp.dir.realPathFileAlloc(io, "class", a);
+    defer a.free(controllers);
+    const target: Target = .{ .device = device, .controllers = controllers };
+
+    try unblock(io, target, "hci0");
+    const written = try tmp.dir.readFileAlloc(io, "device", a, .limited(64));
+    defer a.free(written);
+    try std.testing.expectEqual(@as(usize, @sizeOf(Event)), written.len);
+    const event: Event = std.mem.bytesToValue(Event, written[0..@sizeOf(Event)]);
+    try std.testing.expectEqual(@as(u32, 2), event.idx);
+    try std.testing.expectEqual(op_change, event.op);
+    try std.testing.expectEqual(@as(u8, 0), event.soft);
+
+    // A controller with no rfkill device leaves the radios untouched.
+    try unblock(io, target, "hci1");
+    const after = try tmp.dir.readFileAlloc(io, "device", a, .limited(64));
+    defer a.free(after);
+    try std.testing.expectEqual(written.len, after.len);
+}
+
+test "unblock reports a controller directory it cannot read" {
+    if (!supported) return error.SkipZigTest;
+    const io = std.testing.io;
+    try std.testing.expectError(error.Unavailable, unblock(io, .{ .device = "/nonexistent-rediwm/rfkill", .controllers = "/nonexistent-rediwm" }, "hci0"));
 }
 
 test "radio states" {

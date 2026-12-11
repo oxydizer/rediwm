@@ -4,6 +4,7 @@ const std = @import("std");
 const dbus = @import("dbus");
 const wire = dbus.wire;
 const Server = @import("Server.zig");
+const rfkill = @import("platform").rfkill;
 const gpa = @import("main.zig").gpa;
 const Text = @import("network/manager.zig").Text;
 pub const Path = Text(256);
@@ -306,6 +307,21 @@ pub const Manager = struct {
     }
     pub fn set(manager: *Manager, path: Path, iface: []const u8, key: []const u8, on: bool) void {
         if (!manager.canAct() or manager.busy) return;
+        // BlueZ refuses "Powered" while the adapter's radio is soft-blocked, and
+        // this panel is the way back: clear that controller's block first, and
+        // report a block we could not clear instead of sending a request that is
+        // known to be rejected.
+        if (on and eq(u8, iface, "org.bluez.Adapter1") and eq(u8, key, "Powered")) {
+            rfkill.unblock(manager.server.io, rfkill.system, std.fs.path.basename(path.slice())) catch |err| switch (err) {
+                // A platform without rfkill keeps powering on as before.
+                error.Unsupported => {},
+                else => {
+                    manager.message = "Could not clear the Bluetooth radio block";
+                    manager.notify();
+                    return;
+                },
+            };
+        }
         var body: wire.Writer = .{ .allocator = gpa };
         defer body.deinit();
         body.string(iface) catch return;

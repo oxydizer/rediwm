@@ -193,7 +193,8 @@ fn wrapped(cc: *panel.ControlCenter, a: Allocator, widget: W) !W {
 /// Airplane mode: every radio blocked by software (`/dev/rfkill`), which
 /// NetworkManager and BlueZ both follow. Hidden where there is no rfkill.
 fn airplaneRow(cc: *panel.ControlCenter, a: Allocator) !?W {
-    const state = rfkill.read();
+    // No rfkill, or one we cannot read: there is no switch to offer.
+    const state = rfkill.read(rfkill.system) catch return null;
     if (state.count == 0) return null;
     var labels = try group(a, .column, &.{ text(i18n.tr("Airplane mode"), 14, false), text(if (cc.network.airplane_note.len != 0) cc.network.airplane_note else if (state.hardBlocked()) i18n.tr("A hardware switch is blocking a radio.") else i18n.tr("Turns off Wi-Fi, Bluetooth and other radios."), 12, true) });
     labels.width = .{ .flex = 1 };
@@ -457,7 +458,8 @@ fn airplaneChanged(cc: *panel.ControlCenter, on: bool) void {
     cc.network.airplane_note = "";
     const failed = i18n.tr("Could not change the radios. Check access to /dev/rfkill.");
     if (on) {
-        cc.server.rfkill_before = rfkill.read();
+        // Without a snapshot, turning airplane mode off unblocks every radio.
+        cc.server.rfkill_before = rfkill.read(rfkill.system) catch null;
         rfkill.blockAll(true) catch {
             cc.server.rfkill_before = null;
             cc.network.airplane_note = failed;
