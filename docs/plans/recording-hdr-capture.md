@@ -112,6 +112,19 @@ sign-off requires recording on a physical HDR display (SDR video from an
 HDR desktop, tone mapping visually correct, `ffprobe` clean, indicator
 and lock behaviour unchanged).
 
+### Qualification record (2026-12-11, headless, Debug and ReleaseSafe)
+
+| Check | Result |
+| --- | --- |
+| `zig build` (Debug), `zig build -Doptimize=ReleaseSafe` | PASS |
+| `zig build test` | 802 passed, 2 skipped, 0 failed |
+| `tests/recording.py` (SDR baseline: picker, fractional crop, stop, lock) | PASS |
+| `tests/recording.py --hdr-capture` (new) | PASS, including the mid-recording transform change |
+| the new test on the unfixed recorder | FAIL: `NoSupportedCaptureFormat`, the owner-reported failure |
+| `tests/capture.py` | 22/22 PASS |
+| `tests/hdr_linear.py --ten-bit-capture` (compositor deep-capture path) | PASS |
+| `tests/hdr_linear.py` default mode | FAILS identically on clean HEAD `e9980f7d` in this environment (verified in a separate `git worktree`): "damage-only linear frames differ from a full redraw". Pre-existing, unrelated to this change, which touches no linear-pass code. |
+
 ## Out of scope
 
 * VA-API H.264 encoding with software fallback (Batch B, separate
