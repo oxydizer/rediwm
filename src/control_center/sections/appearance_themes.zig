@@ -27,7 +27,13 @@ pub fn applyThemeChange(self: *Section) void {
 /// items, so forcing a full taskbar raster on every one of those would waste
 /// a repaint pass on each slider tick; see `PxHandler`'s doc comment
 /// for which fields need the full path.
+/// A pointer drag does not take this path: it previews and commits on release
+/// (`slider_live.zig`).
 pub fn applyThemeChangeImpl(self: *Section, taskbar_geometry: bool) void {
+    if (self.cc.pointer_down) {
+        @import("../slider_live.zig").holdTheme(self.cc, taskbar_geometry);
+        return;
+    }
     saveThemeChange(self.cc.server, taskbar_geometry);
 }
 

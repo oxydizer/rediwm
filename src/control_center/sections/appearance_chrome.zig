@@ -155,6 +155,7 @@ pub fn onInactiveOpacityChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const formatted = std.fmt.bufPrint(&self.inactive_opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(clamped * 100.0)))}) catch "?";
     self.inactive_opacity_header_children[1].kind.text.content = formatted;
     self.inactive_opacity_header_children[1].markDirty();
+    if (@import("../slider_live.zig").hold(self.cc, "inactive_opacity")) return;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "inactive_opacity", clamped) catch |err| {
         std.log.warn("could not save inactive_opacity: {}", .{err});
     };
@@ -170,6 +171,7 @@ pub fn onTerminalOpacityChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const formatted = std.fmt.bufPrint(&self.terminal_opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(clamped * 100.0)))}) catch "?";
     self.terminal_opacity_header_children[1].kind.text.content = formatted;
     self.terminal_opacity_header_children[1].markDirty();
+    if (@import("../slider_live.zig").hold(self.cc, "terminal_opacity")) return;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "terminal_opacity", clamped) catch |err| {
         std.log.warn("could not save terminal_opacity: {}", .{err});
     };
@@ -186,19 +188,12 @@ pub fn onWindowGapChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     server.config.compositor.window_gap = gap;
     const formatted = std.fmt.bufPrint(&self.px[px_window_gap].value_buf, "{d}px", .{gap}) catch "?";
     self.px[px_window_gap].updateValue(formatted);
-    // Windows already snapped follow the new gap.
-    var iterator = server.world.toplevels.iterator(.forward);
-    while (iterator.next()) |toplevel| {
-        const tile = toplevel.tile orelse continue;
-        if (!toplevel.in_world) continue;
-        const output = toplevel.currentOutput() orelse continue;
-        toplevel.setTiledOn(output, tile);
-    }
-    server.scheduleFrames();
+    // Snapped windows follow on release while the pointer is dragging.
+    if (@import("../slider_live.zig").hold(self.cc, "window_gap")) return;
+    @import("../slider_live.zig").refitTiledWindows(server);
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "window_gap", gap) catch |err| {
         std.log.warn("could not save window_gap: {}", .{err});
     };
-    server.world.workspaces.tiler.schedule(server);
 }
 
 pub fn onTaskbarPositionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
@@ -329,6 +324,7 @@ pub fn onDragScaleChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     server.scheduleFrames();
     self.drag_scale_header_children[1].kind.text.content = std.fmt.bufPrint(&self.drag_scale_value_buf, "{d:.3}×", .{scale}) catch "?";
     self.drag_scale_header_children[1].markDirty();
+    if (@import("../slider_live.zig").hold(self.cc, "drag_scale")) return;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "drag_scale", scale) catch |err| {
         std.log.warn("could not save drag_scale: {}", .{err});
     };

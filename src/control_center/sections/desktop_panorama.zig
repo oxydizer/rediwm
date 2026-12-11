@@ -73,20 +73,29 @@ fn toggleMode(owner: ?*anyopaque, _: usize) void {
 fn changed(owner: ?*anyopaque, id: usize, value: f32) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
     const amount: u32 = @intFromFloat(@round(value));
-    const result = switch (@as(Setting, @fromBackingInt(@intCast(id)))) {
-        inline else => |setting| save(cc, @tagName(setting), amount),
-    };
-    if (result) {
+    switch (@as(Setting, @fromBackingInt(@intCast(id)))) {
+        inline else => |setting| apply(cc, @tagName(setting), amount),
+    }
+}
+
+fn apply(cc: *panel.ControlCenter, comptime key: []const u8, value: u32) void {
+    if (@field(cc.server.config.compositor, key) == value) return;
+    // The view follows the drag. The file is written when the pointer is released.
+    if (@import("../slider_live.zig").hold(cc, key)) {
+        @field(cc.server.config.compositor, key) = value;
         cc.desktop.message = "";
         cc.server.world.panorama.sync(cc.server);
         cc.server.scheduleFrames();
-    } else |_| {
-        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
+        return;
     }
-    cc.refresh();
-}
-
-fn save(cc: *panel.ControlCenter, comptime key: []const u8, value: u32) !void {
-    try @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, key, value);
+    @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, key, value) catch {
+        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
+        cc.refresh();
+        return;
+    };
     @field(cc.server.config.compositor, key) = value;
+    cc.desktop.message = "";
+    cc.server.world.panorama.sync(cc.server);
+    cc.server.scheduleFrames();
+    cc.refresh();
 }

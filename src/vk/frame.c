@@ -5,7 +5,9 @@
 #include "../scene_texture_ref.h"
 #include "../platform/dmabuf_sync.h"
 
-enum { MAX_SPARE_COMMAND_BATCHES = 3, MAX_SPARE_UPLOAD_CHUNKS = 3 };
+// Shared by display and capture passes. Internal work for a pass already
+// recording can finish, even if it reaches this limit before submission.
+enum { MAX_FRAMES_IN_FLIGHT = 32, MAX_SPARE_COMMAND_BATCHES = 3, MAX_SPARE_UPLOAD_CHUNKS = 3 };
 
 void vk_barrier(VkCommandBuffer command_buffer, VkImage image, uint32_t from_family, uint32_t to_family, VkImageLayout from,
                 VkImageLayout to, VkAccessFlags before, VkAccessFlags after) {
@@ -172,7 +174,10 @@ void vk_frame_destroy(struct vk_frame *frame) {
     wl_array_for_each(wait, &frame->waits) vkDestroySemaphore(dev, *wait, NULL);
     wl_array_release(&frame->waits);
     wlr_buffer_unlock(frame->buffer);
+    struct vk_device *device = frame->device;
     free(frame);
+    if (device->frame_count-- == MAX_FRAMES_IN_FLIGHT)
+        wl_signal_emit_mutable(&device->frame_available, NULL);
 }
 
 static int completed(int fd, uint32_t mask, void *data) {
@@ -181,20 +186,36 @@ static int completed(int fd, uint32_t mask, void *data) {
     struct vk_frame *frame = data;
     // The exported semaphore becomes readable on GPU completion. A fence
     // also covers completion of the queue submission containing that signal.
-    vkWaitForFences(frame->device->dev, 1, &frame->commands->fence, VK_TRUE, UINT64_MAX);
+    vk_ok(frame->device, vkWaitForFences(frame->device->dev, 1, &frame->commands->fence, VK_TRUE, UINT64_MAX),
+          "complete frame");
     vk_frame_destroy(frame);
     return 0;
 }
 
+static void reap_completed(struct vk_device *device) {
+    struct vk_frame *frame, *next;
+    wl_list_for_each_safe(frame, next, &device->pending, link) {
+        VkResult status = vkGetFenceStatus(device->dev, frame->commands->fence);
+        if (status == VK_SUCCESS) vk_frame_destroy(frame);
+        else if (status != VK_NOT_READY) {
+            vk_ok(device, status, "check frame fence");
+            return;
+        }
+    }
+}
+
+struct wl_signal *vk_frame_busy(struct vk_device *device) {
+    if (device->frame_count >= MAX_FRAMES_IN_FLIGHT) reap_completed(device);
+    return device->frame_count >= MAX_FRAMES_IN_FLIGHT ? &device->frame_available : NULL;
+}
+
 struct vk_frame *vk_frame_begin(struct vk_device *device, struct wlr_buffer *buffer) {
-    // An integration caller may submit several passes without dispatching
-    // Wayland between them. Reclaim completed submissions before allocating.
-    struct vk_frame *pending, *next;
-    wl_list_for_each_safe(pending, next, &device->pending,
-                          link) if (vkGetFenceStatus(device->dev, pending->commands->fence) == VK_SUCCESS)
-        vk_frame_destroy(pending);
+    // Offscreen callers can submit again before the event loop has dispatched.
+    reap_completed(device);
+    if (device->lost) return NULL;
     struct vk_frame *frame = calloc(1, sizeof(*frame));
     if (!frame) return NULL;
+    device->frame_count++;
     frame->device = device;
     frame->sync_fd = -1;
     wl_list_init(&frame->link);
@@ -304,17 +325,39 @@ static void frame_barriers(struct vk_frame *frame) {
                          1, &visible, 0, NULL, 0, NULL);
 }
 
+static bool flush_uploads(struct vk_device *device) {
+    struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(device->renderer, device->upload_target, NULL);
+    if (!pass || !wlr_render_pass_submit(pass)) return false;
+    device->staged_pixels = 0;
+    device->staged_uploads = 0;
+    return true;
+}
+
+bool vk_buffer_uploaded(void *data, struct wlr_buffer *buffer) {
+    struct vk_device *device = data;
+    struct wlr_dmabuf_attributes dma;
+    if (wlr_buffer_get_dmabuf(buffer, &dma)) return false;
+    // A hidden or unpaced client can keep uploading between output frames.
+    // Count full buffers conservatively, including in-place damage updates.
+    // Limit both staging space and the number of tiny deferred textures.
+    const uint64_t max_staged_pixels = 16 * 1024 * 1024;
+    const unsigned max_staged_uploads = 64;
+    device->staged_pixels += (uint64_t)buffer->width * buffer->height;
+    device->staged_uploads++;
+    // A single large buffer can still be submitted by its ordinary display frame.
+    if (device->staged_uploads > 1 && (device->staged_pixels >= max_staged_pixels || device->staged_uploads >= max_staged_uploads)) {
+        if (!flush_uploads(device)) wlr_log(WLR_ERROR, "Failed to submit pending Vulkan buffer uploads");
+    }
+    return true;
+}
+
 bool vk_frame_submit(struct pass *pass) {
     struct vk_frame *frame = pass->vk;
     const struct vk_commands *commands = frame->commands;
     struct vk_device *device = frame->device;
     bool ok = !pass->failed;
     if (!ok) goto discard;
-    if (frame->flush_uploads) {
-        struct wlr_render_pass *flush =
-            wlr_renderer_begin_buffer_pass(device->renderer, device->upload_target, NULL);
-        if (!flush || !wlr_render_pass_submit(flush)) goto discard;
-    }
+    if (frame->flush_uploads && !flush_uploads(device)) goto discard;
     vk_render_end(frame);
     frame_barriers(frame);
     if (!vk_ok(device, vkEndCommandBuffer(commands->draws), "end drawing") ||

@@ -517,6 +517,7 @@ pub const refreshTaskbars = server_taskbars.refreshTaskbars;
 pub const holdTaskbars = server_taskbars.holdTaskbars;
 pub const releaseTaskbars = server_taskbars.releaseTaskbars;
 pub const refreshTaskbarsGeometry = server_taskbars.refreshTaskbarsGeometry;
+pub const previewTaskbarGeometry = server_taskbars.previewTaskbarGeometry;
 pub const applyTaskbarPosition = server_taskbars.applyTaskbarPosition;
 pub const updateTaskbarFullscreenVisibility = server_taskbars.updateTaskbarFullscreenVisibility;
 

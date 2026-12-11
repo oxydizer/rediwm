@@ -107,6 +107,8 @@ pub const IdleManager = struct {
     dimmed: bool = false,
     suspend_requested: bool = false,
     suspend_from_blanked: bool = false,
+    // A partial wake leaves the lit desktop usable while later input retries the other outputs.
+    wake_retry_pending: bool = false,
 
     pub fn create(server: *Server, config: IdleConfig) !*IdleManager {
         const gpa = @import("../main.zig").gpa;
@@ -273,18 +275,26 @@ pub const IdleManager = struct {
     pub fn wakeOutputs(self: *IdleManager) void {
         self.dimmed = false;
         if (self.server) |server| server.power_policy.undim();
-        const was_blanked = self.isBlanked();
+        const needs_wake = self.isBlanked() or self.wake_retry_pending;
         self.state = .active;
         self.suspend_requested = false;
         self.suspend_from_blanked = false;
-        if (was_blanked) {
+        self.wake_retry_pending = false;
+        if (needs_wake) {
+            var any_lit = false;
             if (self.server) |server| {
                 var iterator = server.outputs.iterator(.forward);
                 while (iterator.next()) |output| {
-                    if (!output.power_off) _ = output.setIdleBlanked(false);
+                    if (output.user_disabled or output.lid_blanked or output.power_off) continue;
+                    if (!output.setIdleBlanked(false)) self.wake_retry_pending = true;
+                    any_lit = any_lit or output.isAvailable();
                 }
             }
-            log.info("displays restored from idle", .{});
+            if (!self.wake_retry_pending) {
+                log.info("displays restored from idle", .{});
+            } else if (!any_lit) {
+                self.state = .blanked;
+            }
         }
         self.armNextTimeout();
     }
@@ -302,7 +312,7 @@ pub const IdleManager = struct {
             }
         }
 
-        if (self.state != .active) {
+        if (self.state != .active or self.wake_retry_pending) {
             self.wakeOutputs();
         } else if (!self.is_inhibited and self.isPolicyEnabled()) {
             self.armNextTimeout();
@@ -313,17 +323,14 @@ pub const IdleManager = struct {
     /// Consumes the first key press when blanked and absorbs its matching release.
     /// Returns true if the key event should be dropped.
     pub fn interceptWakeKey(self: *IdleManager, keycode: u32, key_state: wl.Keyboard.KeyState) bool {
-        if (self.isBlanked()) {
-            if (key_state == .pressed) {
-                self.wake_consume_pending_key = keycode;
-                self.notifyActivity(.keyboard);
-                return true;
-            }
-        } else if (self.wake_consume_pending_key) |pending| {
-            if (key_state == .released and keycode == pending) {
-                self.wake_consume_pending_key = null;
-                return true;
-            }
+        if (key_state == .pressed and self.isBlanked()) {
+            self.wake_consume_pending_key = keycode;
+            self.notifyActivity(.keyboard);
+            return true;
+        }
+        if (key_state == .released and self.wake_consume_pending_key == keycode) {
+            self.wake_consume_pending_key = null;
+            return true;
         }
         return false;
     }
@@ -331,17 +338,14 @@ pub const IdleManager = struct {
     /// Consumes the first button press when blanked and absorbs its matching release.
     /// Returns true if the button event should be dropped.
     pub fn interceptWakeButton(self: *IdleManager, button: u32, btn_state: wl.Pointer.ButtonState) bool {
-        if (self.isBlanked()) {
-            if (btn_state == .pressed) {
-                self.wake_consume_pending_button = button;
-                self.notifyActivity(.pointer);
-                return true;
-            }
-        } else if (self.wake_consume_pending_button) |pending| {
-            if (btn_state == .released and button == pending) {
-                self.wake_consume_pending_button = null;
-                return true;
-            }
+        if (btn_state == .pressed and self.isBlanked()) {
+            self.wake_consume_pending_button = button;
+            self.notifyActivity(.pointer);
+            return true;
+        }
+        if (btn_state == .released and self.wake_consume_pending_button == button) {
+            self.wake_consume_pending_button = null;
+            return true;
         }
         return false;
     }

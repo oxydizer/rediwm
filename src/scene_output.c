@@ -10,11 +10,16 @@
 struct rediwm_output_renderer *rediwm_output_renderer_create(struct wlr_renderer *renderer, struct wlr_allocator *allocator, struct wl_event_loop *loop) {
     struct rediwm_output_renderer *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
+    r->wlr_renderer = renderer;
     r->pass = rediwm_scene_renderer_create_for_output(renderer, allocator, loop);
     if (!r->pass) { free(r); return NULL; }
     wl_array_init(&r->entries);
     wl_list_init(&r->outputs);
     return r;
+}
+void rediwm_output_renderer_watch_surfaces(struct rediwm_output_renderer *r, struct rediwm_projection *projection,
+                                           struct wlr_compositor *compositor) {
+    rediwm_projection_watch(projection, compositor, rediwm_scene_renderer_upload_observer(r->pass));
 }
 bool rediwm_output_renderer_enable_shapes(struct rediwm_output_renderer *r) {
     return rediwm_scene_renderer_enable_shapes(r->pass);
@@ -49,6 +54,7 @@ static void output_state_destroy(struct output_state *os) {
     wl_list_for_each_safe(c, next, &os->caches, link) cache_destroy(os->renderer, c);
     rediwm_scene_renderer_destroy_linear_target(os->renderer->pass, os->linear);
     clear_sdr_copies(os);
+    wl_list_remove(&os->frame_available.link);
     wl_list_remove(&os->destroy.link);
     wl_list_remove(&os->link);
     free(os);
@@ -71,10 +77,32 @@ static struct output_state *output_state_get(struct rediwm_output_renderer *r, s
     os->renderer = r;
     os->output = output;
     wl_list_init(&os->caches);
+    wl_list_init(&os->frame_available.link);
     os->destroy.notify = output_destroyed;
     wl_signal_add(&output->events.destroy, &os->destroy);
     wl_list_insert(&r->outputs, &os->link);
     return os;
+}
+static void frame_available(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct output_state *os = wl_container_of(listener, os, frame_available);
+    wl_list_remove(&listener->link);
+    wl_list_init(&listener->link);
+    if (os->output->enabled) wlr_output_schedule_frame(os->output);
+}
+
+// Leave the output damage intact and wake it on GPU completion. An output
+// that disappears while waiting removes its listener in output_state_destroy.
+bool rediwm_output_defer_if_busy(struct rediwm_output_renderer *r, struct wlr_output *output) {
+    struct wl_signal *available = rediwm_scene_renderer_busy(r->pass);
+    if (!available) return false;
+    struct output_state *os = output_state_get(r, output);
+    if (!os) return false;
+    if (wl_list_empty(&os->frame_available.link)) {
+        os->frame_available.notify = frame_available;
+        wl_signal_add(available, &os->frame_available);
+    }
+    return true;
 }
 void rediwm_output_renderer_release_panorama(struct rediwm_output_renderer *r) {
     rediwm_scene_renderer_release_pane(r->pass);

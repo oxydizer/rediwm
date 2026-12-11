@@ -62,6 +62,7 @@ pub fn onDockOpacityChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     var iterator = server.outputs.iterator(.forward);
     while (iterator.next()) |output| output.dock.invalidate();
     server.scheduleFrames();
+    if (@import("../slider_live.zig").hold(self.cc, "dock_opacity")) return;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "dock_opacity", opacity) catch |err| {
         std.log.warn("could not save dock_opacity: {}", .{err});
     };
@@ -124,7 +125,8 @@ pub fn onDockHeightChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const server = self.cc.server;
     const height: u32 = @intFromFloat(std.math.clamp(@round(value), @as(f32, @floatFromInt(loader.dock_height_min)), @as(f32, @floatFromInt(loader.dock_height_max))));
     if (height == server.config.compositor.dock_height) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "dock_height", height) catch |err| {
+    const dragging = @import("../slider_live.zig").hold(self.cc, "dock_height");
+    if (!dragging) setting_save.saveCompositor(main.gpa, server.io, server.config.path, "dock_height", height) catch |err| {
         std.log.warn("could not save dock height: {}", .{err});
         self.px[px_dock_height].header_children[0].kind.slider.value = @floatFromInt(server.config.compositor.dock_height);
         self.px[px_dock_height].header_children[0].markDirty();
@@ -132,7 +134,8 @@ pub fn onDockHeightChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     };
     const reserved = dock_mod.reserves(&server.config.compositor);
     server.config.compositor.dock_height = height;
-    if (reserved) server.applyTaskbarPosition();
+    // Windows leave the strip when the drag ends. The dock itself follows now.
+    if (!dragging and reserved) server.applyTaskbarPosition();
     const formatted = std.fmt.bufPrint(&self.px[px_dock_height].value_buf, "{d}px", .{height}) catch "?";
     self.px[px_dock_height].header_children[1].kind.text.content = formatted;
     self.px[px_dock_height].header_children[1].markDirty();
@@ -152,7 +155,8 @@ pub fn onDockHoverZoomChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     const server = self.cc.server;
     const zoom = std.math.clamp(@round(value * 20) / 20, 1, loader.dock_hover_zoom_max);
     if (zoom == server.config.compositor.dock_hover_zoom) return;
-    setting_save.saveCompositor(main.gpa, server.io, server.config.path, "dock_hover_zoom", zoom) catch |err| {
+    const dragging = @import("../slider_live.zig").hold(self.cc, "dock_hover_zoom");
+    if (!dragging) setting_save.saveCompositor(main.gpa, server.io, server.config.path, "dock_hover_zoom", zoom) catch |err| {
         std.log.warn("could not save dock hover zoom: {}", .{err});
         self.px[px_dock_hover_zoom].header_children[0].kind.slider.value = server.config.compositor.dock_hover_zoom;
         self.px[px_dock_hover_zoom].header_children[0].markDirty();

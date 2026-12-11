@@ -401,13 +401,6 @@ void rediwm_buffer_set_sector_rect(struct rediwm_buffer *b, const float rect[4])
   changed(&b->node);
 }
 
-// Not in 0.20's public headers, but exported (projection_present.c uses it too).
-struct wlr_client_buffer *wlr_client_buffer_create(struct wlr_buffer *buffer, struct wlr_renderer *renderer);
-struct wlr_buffer *rediwm_texture_buffer_create(struct wlr_renderer *renderer, struct wlr_buffer *source) {
-  struct wlr_client_buffer *client = wlr_client_buffer_create(source, renderer);
-  return client ? &client->base : NULL;
-}
-
 void rediwm_buffer_set_opaque_region(struct rediwm_buffer *b, const pixman_region32_t *region) {
   if (!region) {
     if (!pixman_region32_not_empty(&b->opaque_region)) return;

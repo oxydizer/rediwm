@@ -242,11 +242,6 @@ pub const Buffer = extern struct {
     pub const setSectorRect = rediwm_buffer_set_sector_rect;
     extern fn rediwm_buffer_set_opaque_region(buffer: *Buffer, region: ?*const pixman.Region32) void;
     pub const setOpaqueRegion = rediwm_buffer_set_opaque_region;
-    extern fn rediwm_texture_buffer_create(renderer: *wlr.Renderer, source: *wlr.Buffer) ?*wlr.Buffer;
-    /// `source` uploaded once into a texture that nodes share (node.h); `source`
-    /// may be dropped right after. Carries one lock.
-    pub const textureBuffer = rediwm_texture_buffer_create;
-
     pub fn fromNode(node: *Node) *Buffer {
         return @fieldParentPtr("node", node);
     }

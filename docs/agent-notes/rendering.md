@@ -11,7 +11,14 @@ chrome, capture, or retained panel painting. General rules remain in
   GLES saves and restores state. Vulkan retains images, buffers, views and
   uploaded data until its queue fence completes, including when a node drops
   its texture during a frame. wlroots 0.20 submits shm uploads from its own
-  pass and reports the wrong layout for these images. Its Vulkan importer
+  pass and reports the wrong layout for these images. Surface commits and
+  compositor-owned uploads also count toward a bounded batch in `vk/frame.c`.
+  When a client keeps drawing with all displays off, the batch submits to the
+  offscreen target so wlroots can recycle staging memory. Wallpaper replacement
+  uses the same upload path. Window capture borrows the node's cached texture,
+  including after the client drops its original buffer. When GPU work backs up,
+  display and capture passes share an admission limit. A deferred output waits
+  for frame retirement and keeps its damage. The wlroots Vulkan importer
   retains the source of dma-buf textures. Re-run the interop and pixel tests
   on every wlroots update. [Renderer plan](../plans/rendering-backend.md)
 * **Colours are premultiplied** in wlroots rects; theme colours are

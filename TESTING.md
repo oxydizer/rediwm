@@ -37,6 +37,12 @@ crash and device-loss recovery, including a locked session.
 
 ### Vulkan buffer lifetime and physical outputs
 
+Run `REDIWM_TEST_RENDERER=vulkan python3 tests/idle.py` on a render node to
+check repeated client and wallpaper uploads while every display is off. It
+measures GPU allocation where DRM exposes totals and exercises failed wake
+commits on one and two outputs. `zig build test-vulkan` also checks that
+a saturated renderer admits another pass when a fence completes.
+
 Run `python3 tests/vulkan_lifetime.py` on a Vulkan-capable render node with
 `vkcube` and the capture fixture dependencies. It keeps an output capture open
 while a real explicit-sync Vulkan client repeatedly resizes behind taskbar

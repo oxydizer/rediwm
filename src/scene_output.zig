@@ -23,6 +23,10 @@ pub const Renderer = opaque {
     pub const setRibbons = rediwm_output_renderer_set_ribbons;
     extern fn rediwm_output_renderer_create(renderer: *wlr.Renderer, allocator: *wlr.Allocator, loop: *@import("wayland").server.wl.EventLoop) ?*Renderer;
     pub const create = rediwm_output_renderer_create;
+    extern fn rediwm_output_defer_if_busy(renderer: *Renderer, output: *wlr.Output) bool;
+    pub const deferIfBusy = rediwm_output_defer_if_busy;
+    extern fn rediwm_output_renderer_watch_surfaces(renderer: *Renderer, projection: *Projection, compositor: *wlr.Compositor) void;
+    pub const watchSurfaces = rediwm_output_renderer_watch_surfaces;
     extern fn rediwm_output_renderer_enable_shapes(renderer: *Renderer) bool;
     pub const enableShapes = rediwm_output_renderer_enable_shapes;
     extern fn rediwm_output_renderer_enable_external(renderer: *Renderer) bool;
@@ -40,6 +44,8 @@ pub const Renderer = opaque {
     pub const destroy = rediwm_output_renderer_destroy;
     extern fn rediwm_scene_output_build_state(renderer: *Renderer, projection: *Projection, output: *SceneOutput, state: *wlr.Output.State, panorama_wallpaper: ?*const @import("node.zig").Node) bool;
     pub const buildState = rediwm_scene_output_build_state;
+    extern fn rediwm_output_buffer_texture(renderer: *Renderer, buffer: *@import("node.zig").Buffer) ?*wlr.Texture;
+    pub const bufferTexture = rediwm_output_buffer_texture;
     extern fn rediwm_output_begin_pass(renderer: *Renderer, buffer: *wlr.Buffer, options: ?*const wlr.Renderer.BufferPassOptions) ?*wlr.RenderPass;
     pub const beginPass = rediwm_output_begin_pass;
     extern fn rediwm_scene_output_set_veil(renderer: *Renderer, output: *SceneOutput, alpha: f32) bool;

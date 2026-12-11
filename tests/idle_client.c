@@ -186,7 +186,16 @@ int main(void) {
       if (!fgets(line, sizeof(line), stdin)) break;
       line[strcspn(line, "\r\n")] = 0;
 
-      if (strcmp(line, "inhibit") == 0) {
+      if (strcmp(line, "repaint") == 0) {
+        // A timer-driven shm client keeps submitting while frame callbacks stop.
+        for (int frame = 0; frame < 256; frame++) {
+          paint();
+          wl_surface_commit(surface);
+          if (wl_display_roundtrip(display) < 0) return 1;
+        }
+        puts("repainted");
+        fflush(stdout);
+      } else if (strcmp(line, "inhibit") == 0) {
         if (!inhibitor) {
           inhibitor = zwp_idle_inhibit_manager_v1_create_inhibitor(idle_inhibit_manager, surface);
         }

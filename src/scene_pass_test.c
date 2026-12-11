@@ -148,7 +148,10 @@ int main(int argc, char **argv) {
     assert(rediwm_scene_renderer_enable_external(r));
     assert(rediwm_scene_renderer_enable_external(r)); // idempotent
     struct wlr_buffer *actual = target(allocator), *expected = target(allocator);
-    if (vulkan) uploaded_texture_lifetime(r, actual);
+    if (vulkan) {
+        uploaded_texture_lifetime(r, actual);
+        frame_capacity(r, actual);
+    }
     if (hdr_only) {
         linear_gates(r, allocator);
         external_yuv(r, actual, expected, false);

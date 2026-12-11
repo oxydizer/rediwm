@@ -63,7 +63,10 @@ pub fn deactivateSession(server: *Server) void {
         out.closeWifi();
         out.closeTransfers();
     }
-    if (server.input.open_control_center) |cc| cc.pointer_down = false;
+    if (server.input.open_control_center) |cc| {
+        cc.flushSliderLive();
+        cc.pointer_down = false;
+    }
 
     if (server.layout_autosave) |autosave| autosave.saveNow();
 }
