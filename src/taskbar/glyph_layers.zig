@@ -128,3 +128,19 @@ test "Start artwork adaptation is opt-in for custom logos" {
     try std.testing.expect(startAdapts(true, true, true));
     try std.testing.expect(!startAdapts(false, true, true));
 }
+
+/// Titles adapt only on horizontal bars with a sufficiently translucent resting chip.
+pub fn titleAdapts(layers: bool, vertical: bool, icons_only: bool, resting_alpha: f32) bool {
+    return layers and !vertical and !icons_only and resting_alpha >= 0 and resting_alpha <= 0.25;
+}
+
+test "title adaptation respects orientation, layout and resting opacity" {
+    try std.testing.expect(titleAdapts(true, false, false, 0));
+    try std.testing.expect(titleAdapts(true, false, false, 0.25));
+    try std.testing.expect(!titleAdapts(true, false, false, 0.251));
+    try std.testing.expect(!titleAdapts(true, true, false, 0));
+    try std.testing.expect(!titleAdapts(true, false, true, 0));
+    try std.testing.expect(!titleAdapts(false, false, false, 0));
+    try std.testing.expect(!titleAdapts(true, false, false, -0.1));
+    try std.testing.expect(!titleAdapts(true, false, false, std.math.nan(f32)));
+}
