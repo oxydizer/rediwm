@@ -42,6 +42,15 @@ static void cache_destroy(struct rediwm_output_renderer *r, struct effect_cache 
     wl_list_remove(&c->link);
     free(c);
 }
+// The effect walk marks every cache still visible, even if one new cache
+// could not be allocated. Reclaim old backdrops on that exit as well.
+static void finish_effect_caches(struct output_state *os, bool success) {
+    struct effect_cache *cache, *next;
+    wl_list_for_each_safe(cache, next, &os->caches, link) {
+        if (!cache->seen) cache_destroy(os->renderer, cache);
+        else if (!success) cache->valid = false;
+    }
+}
 static void clear_sdr_copies(struct output_state *os) {
     for (size_t i = 0; i < 2; i++) {
         if (os->sdr[i].buffer) wlr_buffer_drop(os->sdr[i].buffer);
@@ -436,6 +445,7 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     struct output_state *veiled = output_state_find(r, output);
     const float veil = veiled ? veiled->veil : 0;
     if (os && !scene_output_decide_effects(r, os, out, &v, &changed)) {
+        finish_effect_caches(os, false);
         pixman_region32_fini(&changed);
         pixman_region32_fini(&covered);
         scene_output_clear_entries(r);
@@ -558,15 +568,7 @@ done:
     }
     pixman_region32_fini(&covered);
     if (ok && veiled) veiled->veil_changed = false;
-    if (os) {
-        // Outside the pass: drop the blurs of effects this output no longer shows;
-        // after a failed frame, trust none of them.
-        struct effect_cache *c, *next;
-        wl_list_for_each_safe(c, next, &os->caches, link) {
-            if (!ok) c->valid = false;
-            if (!c->seen) cache_destroy(r, c);
-        }
-    }
+    if (os) finish_effect_caches(os, ok);
     scene_output_clear_entries(r);
     return ok;
 }

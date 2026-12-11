@@ -80,7 +80,11 @@ def run():
     scale = os.environ.get("REDIWM_TEST_SCALE", "1")
     with tempfile.TemporaryDirectory(prefix="rediwm-hdr-linear-") as directory:
         tmp = Path(directory)
-        process, _ = spawn_compositor(tmp, scale=scale, renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"))
+        # Compare the same menu pixels across the HDR modeset. Its projector
+        # rays and search caret can otherwise advance between screenshots.
+        config = "[compositor]\nxwayland = false\nstart_projection = false\n[input]\ncaret_blink_ms = 0\n"
+        process, _ = spawn_compositor(tmp, scale=scale, renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
+                                      config_content=config)
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.require_renderer()
