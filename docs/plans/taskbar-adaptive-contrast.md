@@ -469,3 +469,14 @@ Owner accepts these limitations for D0+D1. Repeat targeted measurements
 if later layers introduce a regression. Vulkan remains theme-colour
 fallback until parity is implemented after D2–D4. The Control Center
 taskbar-material toggle remains required before merge.
+
+## D2 qualification checkpoint (2026-12-11)
+
+Debug build and unit tests passed at `0ac4a729`. Native host headless
+GLES2 contrast suite: 25 passed, zero failed or skipped (scale 1: 12;
+scale 1.5: 7; rotated: 3; dual: 3). Start logo policy passed at both
+scales. Appearance suite stopped at the Qt6 palette probe, reproduced
+identically on master `d52ee643` and reported as issue #251. No assertion
+was weakened. This is an independent baseline failure. Native interactive
+visual checks and release qualification remain pending. D3 resting-alpha
+threshold requires owner confirmation before implementation.
