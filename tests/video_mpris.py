@@ -76,6 +76,41 @@ def check(ipc, env, tmp, binary):
             assert "false" in get("CanGoNext")
             assert "PlaybackStatus" in call(name, PROPS + ".GetAll", PLAYER)
             frame(0)
+            signal_log = tmp / "mpris-signals.log"
+            with signal_log.open("w") as out:
+                monitor = subprocess.Popen(["gdbus", "monitor", "--address", address,
+                                            "--dest", name, "--object-path", PATH],
+                                           env=private, stdout=out, stderr=out)
+                try:
+                    wait(lambda: "is owned by" in signal_log.read_text(), "signal monitor ready")
+                    def signals(member):
+                        return [line for line in signal_log.read_text().splitlines()
+                                if member in line and line.startswith(PATH + ":")]
+
+                    volume("0.25")
+                    wait(lambda: signals("PropertiesChanged"), "volume notification")
+                    changed = signals("PropertiesChanged")[-1]
+                    assert "'Volume'" in changed and "0.25" in changed, changed
+                    assert "'Metadata'" not in changed and "'PlaybackStatus'" not in changed, changed
+                    count = len(signals("PropertiesChanged"))
+                    volume("0.25")
+                    time.sleep(0.2)
+                    assert len(signals("PropertiesChanged")) == count
+                    volume("1.0")
+                    wait(lambda: len(signals("PropertiesChanged")) == count + 1, "volume restored")
+                    method("SetPosition", track, "2000000")
+                    frame(2)
+                    wait(lambda: signals("Seeked"), "seek notification")
+                    assert "2000000" in signals("Seeked")[-1], signals("Seeked")
+                    count = len(signals("Seeked"))
+                    method("SetPosition", track + "stale", "8000000")
+                    time.sleep(0.2)
+                    assert len(signals("Seeked")) == count
+                    frame(2)
+                    print("MPRIS signal payloads, unchanged volume and stale seek silence OK")
+                finally:
+                    monitor.terminate()
+                    monitor.wait(timeout=5)
             method("SetPosition", track, "3000000")
             frame(3)
             assert abs(position() - 3000000) <= 100000
