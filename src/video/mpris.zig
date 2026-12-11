@@ -195,16 +195,26 @@ pub const Provider = struct {
         const status_changed = !eq(u8, old_status.status(), s.status());
         const metadata_changed = track_changed or old.duration_ns != current.duration_ns;
         const seekable_changed = (old.loaded and old.duration_ns > 0) != (current.loaded and current.duration_ns > 0);
-        if (metadata_changed or status_changed or old.volume != current.volume or seekable_changed) {
+        const Change = struct { key: []const u8, changed: bool };
+        const changes = [_]Change{
+            .{ .key = "PlaybackStatus", .changed = status_changed },
+            .{ .key = "Metadata", .changed = metadata_changed },
+            .{ .key = "Volume", .changed = old.volume != current.volume },
+            .{ .key = "CanPlay", .changed = old.loaded != current.loaded },
+            .{ .key = "CanPause", .changed = old.loaded != current.loaded },
+            .{ .key = "CanSeek", .changed = seekable_changed },
+        };
+        var any_changed = false;
+        for (changes) |change| any_changed = any_changed or change.changed;
+        if (any_changed) {
             var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
             defer body.deinit();
             try body.string(player);
             const array = try body.beginArray(8);
-            const changes = [_]bool{ status_changed, metadata_changed, old.volume != current.volume, old.loaded != current.loaded, old.loaded != current.loaded, seekable_changed };
-            for ([_][]const u8{"PlaybackStatus", "Metadata", "Volume", "CanPlay", "CanPause", "CanSeek"}, changes) |key, changed| {
-                if (!changed) continue;
-                try entry(&body, key);
-                try value(&body, s, player, key);
+            for (changes) |change| {
+                if (!change.changed) continue;
+                try entry(&body, change.key);
+                try value(&body, s, player, change.key);
             }
             try body.endArray(array);
             const invalidated = try body.beginArray(4);
