@@ -489,6 +489,7 @@ const Player = struct {
         if (timer < 0) return error.TimerFailed;
         defer _ = std.c.close(timer);
         var armed: ?i64 = null;
+        var previous_activity = false;
         while (!self.window.closed) {
             if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
             if (self.window.closed) break;
@@ -498,7 +499,8 @@ const Player = struct {
             const activity = input.open or input.fullscreen or input.toggle or
                 input.relative != 0 or input.scrub_end or input.audio_menu or
                 input.audio_pick != null or input.toggle_subtitles or input.subtitle_action != null;
-            bus.tick(activity);
+            bus.tick(activity and !previous_activity);
+            previous_activity = activity;
             if (!bus.ready and installed) {
                 installed = false;
                 provider.published = false;
