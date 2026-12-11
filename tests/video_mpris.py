@@ -135,6 +135,21 @@ def check(ipc, env, tmp, binary):
             ipc.key_down_up(57)
             check_idle(proc, 2)
             print("MPRIS bus loss preserves local controls and idle OK")
+            # Restart at the same address. No periodic retry is permitted.
+            bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork",
+                                    "--address=" + address], env=env)
+            wait(lambda: (tmp / "video-mpris.sock").exists(), "restarted bus")
+            check_idle(proc, 2)
+            assert name not in names()
+            ipc.key_down_up(57)
+            wait(lambda: name in names(), "republished MPRIS name")
+            status("Playing")
+            method("Pause")
+            status("Paused")
+            assert clip.name in get("Metadata")
+            time.sleep(3.2)
+            check_idle(proc, 2)
+            print("MPRIS activity-driven reconnection and recovered idle OK")
     finally:
         if bus.poll() is None:
             bus.terminate()
