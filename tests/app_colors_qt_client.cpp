@@ -1,14 +1,33 @@
 // Read the platform plugin's real QPalette, including the Qt6 Accent role, and
 // the frame colour Chromium's Qt mode derives from an active title bar.
 #include <QApplication>
+#include <QDir>
 #include <QImage>
 #include <QPainter>
 #include <QPalette>
+#include <QPluginLoader>
 #include <QStyle>
 #include <QStyleOptionTitleBar>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <cstdio>
+
+// Inspect the client's own search paths after QApplication chose its theme.
+// Reading metadata doesn't load a plugin or change the palette under test.
+static QJsonObject platformThemes() {
+    QJsonObject themes;
+    for (const auto &path : QCoreApplication::libraryPaths()) {
+        const QDir dir(path + "/platformthemes");
+        for (const auto &file : dir.entryList(QDir::Files)) {
+            const QString plugin = dir.filePath(file);
+            QPluginLoader loader(plugin);
+            const auto metadata = loader.metaData().value("MetaData").toObject();
+            themes.insert(plugin, metadata.value("Keys").toArray());
+        }
+    }
+    return themes;
+}
 
 // As Chromium's QtShim::GetFrameColor: the style's active title bar, averaged.
 static QString frame() {
@@ -44,6 +63,10 @@ static void sample(const QPalette &p) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
     out.insert("qt6_accent", p.color(QPalette::Accent).name());
 #endif
+    if (!qApp->arguments().contains("--watch")) {
+        out.insert("plugin_paths", QJsonArray::fromStringList(QCoreApplication::libraryPaths()));
+        out.insert("platform_themes", platformThemes());
+    }
     std::puts(QJsonDocument(out).toJson(QJsonDocument::Compact).constData());
     std::fflush(stdout);
 }

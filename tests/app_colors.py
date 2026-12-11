@@ -23,6 +23,20 @@ def qt_style_built(major):
     return (QT_STYLE_DIR / f"qt{major}/styles/librediwm-style.so").exists()
 
 
+def qt_palette_available(package, colors):
+    # The export fixture fakes both executables. Check the host PATH and the
+    # real client's plugin metadata. A broken installation must still fail.
+    tool = f"qt{package[2]}ct"
+    if shutil.which(tool):
+        return True
+    for path, keys in colors["platform_themes"].items():
+        if tool in Path(path).name or "qt5ct" in keys or "qt6ct" in keys:
+            return True
+    print(f"SKIP: {package} palette requires {tool}, absent from PATH and "
+          f"platform themes in {colors['plugin_paths']}")
+    return False
+
+
 def lightness(color):
     """CIE L* of a #rrggbb colour."""
     linear = [(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4)
@@ -96,6 +110,36 @@ def check_qt_frame(package, colors):
             or colors["frame"] == "#000000"), (package, colors)
 
 
+def check_app_palettes(tmp, child_env):
+    # These clients use real toolkit loaders, on the private display.
+    root = Path(__file__).resolve().parent
+    for package, source, compiler, extra in (
+            ("gtk+-3.0", "app_colors_gtk_client.c", "cc", []),
+            ("gtk4", "app_colors_gtk_client.c", "cc", []),
+            ("libadwaita-1", "app_colors_gtk_client.c", "cc", ["-DUSE_ADWAITA"]),
+            ("Qt5Widgets", "app_colors_qt_client.cpp", "c++", ["-fPIC"]),
+            ("Qt6Widgets", "app_colors_qt_client.cpp", "c++", ["-fPIC"])):
+        if subprocess.run(["pkg-config", "--exists", package]).returncode:
+            print("SKIP: app palette probe for", package)
+            continue
+        binary = tmp / package
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", package], text=True).split()
+        subprocess.run([compiler, str(root / source), "-o", str(binary), *extra, *flags], check=True, capture_output=True)
+        result = subprocess.run([str(binary)], env=child_env, text=True, capture_output=True, timeout=20, check=True)
+        assert "Theme parser error" not in result.stderr and "Theme parsing error" not in result.stderr, result.stderr
+        colors = json.loads(result.stdout)
+        if package.startswith("Qt") and not qt_palette_available(package, colors):
+            continue
+        assert colors["bg"] == "#123456" and colors["fg"] == "#e1e2e3", (package, colors, result.stderr)
+        if "accent" in colors:
+            assert colors["accent"] == "#abcdef" and colors["on_accent"] == "#000000", colors
+            assert colors["disabled"] != colors["fg"], colors
+        if "qt6_accent" in colors:
+            assert colors["qt6_accent"] == "#abcdef", colors
+        if "frame" in colors:
+            check_qt_frame(package, colors)
+
+
 def test_app_colors():
     with tempfile.TemporaryDirectory(prefix="rediwm-app-colors-") as directory:
         tmp = Path(directory)
@@ -121,7 +165,8 @@ def test_app_colors():
                "XDG_DATA_HOME": str(tmp / "custom-data"), "XDG_DATA_DIRS": str(tmp / "empty-data"),
                "XDG_CACHE_HOME": str(tmp / "cache"), "DBUS_SESSION_BUS_ADDRESS": "",
                "PATH": str(helpers), "QT_QPA_PLATFORMTHEME": "gtk3",
-               "QT_STYLE_OVERRIDE": "kvantum", "REDIWM_FILES_DEVICES": "0"}
+               "QT_QPA_PLATFORMTHEME_QT6": "gtk3", "QT_STYLE_OVERRIDE": "kvantum",
+               "REDIWM_FILES_DEVICES": "0"}
         process, log = spawn_compositor(tmp, config_content=theme, env_extra=env)
         try:
             with IPCClient(tmp, timeout=15) as ipc:
@@ -181,37 +226,14 @@ Path(sys.argv[1]).write_text(json.dumps({k: os.environ[k] for k in keys if k in 
                 wait_for(received.exists, "app environment")
                 child_env = json.loads(received.read_text())
                 assert child_env["QT_QPA_PLATFORMTHEME"] == "qt5ct", child_env
+                assert child_env["QT_QPA_PLATFORMTHEME_QT6"] == "qt6ct", child_env
                 # Empty: qt5ct/qt6ct choose the style per Qt major.
                 assert child_env["QT_STYLE_OVERRIDE"] == "", child_env
                 for major in (5, 6):
                     if qt_style_built(major):
                         assert str((QT_STYLE_DIR / f"qt{major}").resolve()) in child_env["QT_PLUGIN_PATH"].split(":"), child_env
 
-                # These clients use real toolkit loaders, on the private display.
-                root = Path(__file__).resolve().parent
-                for package, source, compiler, extra in (
-                        ("gtk+-3.0", "app_colors_gtk_client.c", "cc", []),
-                        ("gtk4", "app_colors_gtk_client.c", "cc", []),
-                        ("libadwaita-1", "app_colors_gtk_client.c", "cc", ["-DUSE_ADWAITA"]),
-                        ("Qt5Widgets", "app_colors_qt_client.cpp", "c++", ["-fPIC"]),
-                        ("Qt6Widgets", "app_colors_qt_client.cpp", "c++", ["-fPIC"])):
-                    if subprocess.run(["pkg-config", "--exists", package]).returncode:
-                        print("SKIP: app palette probe for", package)
-                        continue
-                    binary = tmp / package
-                    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", package], text=True).split()
-                    subprocess.run([compiler, str(root / source), "-o", str(binary), *extra, *flags], check=True, capture_output=True)
-                    result = subprocess.run([str(binary)], env=child_env, text=True, capture_output=True, timeout=20, check=True)
-                    assert "Theme parser error" not in result.stderr and "Theme parsing error" not in result.stderr, result.stderr
-                    colors = json.loads(result.stdout)
-                    assert colors["bg"] == "#123456" and colors["fg"] == "#e1e2e3", (package, colors, result.stderr)
-                    if "accent" in colors:
-                        assert colors["accent"] == "#abcdef" and colors["on_accent"] == "#000000", colors
-                        assert colors["disabled"] != colors["fg"], colors
-                    if "qt6_accent" in colors:
-                        assert colors["qt6_accent"] == "#abcdef", colors
-                    if "frame" in colors:
-                        check_qt_frame(package, colors)
+                check_app_palettes(tmp, child_env)
 
                 # A symlinked gtk.css becomes a regular file with its content merged.
                 gtk4_css = config / "gtk-4.0/gtk.css"

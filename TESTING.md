@@ -164,10 +164,18 @@ App checks include [calculator](tests/calculator.py), [RediTerm](tests/terminal.
 [Files input methods](tests/files_ime.py). Run `python3 tests/text_input_v1.py`
 for legacy fields, v3 coexistence, IME reconnect and lock isolation.
 
-Application colors: `python3 tests/app_colors.py` checks snapshot exports and
+`python3 tests/app_colors.py` checks application color exports and
 opt-in following with a private bus, scratch HOME/XDG directories, and real
-GTK3/GTK4/Qt5/Qt6 palette probes when installed. It keeps clients open across
-theme changes, closes Settings, checks portal publication and compositor restart,
+GTK3/GTK4/Qt5/Qt6 palette probes when installed. For full Qt coverage, install
+Qt Widgets development files plus **qt5ct** for Qt 5 and **qt6ct** for Qt 6.
+The snapshot test uses stub executables to exercise both exports. It skips
+a compiled Qt client's palette assertions only if both the real helper on
+`PATH` and the corresponding platform theme in Qt's plugin paths are absent.
+If Qt falls back to Fusion, check the plugin paths and theme keys in the
+assertion output. The RediWM style controls the frame colour separately.
+
+The live test keeps clients open across theme changes, closes Settings,
+checks portal publication and compositor restart,
 and verifies that disabling following stops exports. Qt probes that preload a
 stand-in `libqt<N>_shim.so` check the Chromium colours, also after Dark mode is
 switched in Settings. Repeat with
