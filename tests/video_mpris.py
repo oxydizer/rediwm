@@ -2,6 +2,7 @@
 import os
 import re
 import shutil
+import socket
 import subprocess
 import time
 
@@ -131,6 +132,7 @@ def check(ipc, env, tmp, binary):
             for requested, expected in (("0.25", 0.25), ("1.5", 1.5), ("0.0", 0.0), ("1.0", 1.0)):
                 volume(requested)
                 assert abs(float(re.search(r"<([^>]+)>", get("Volume"))[1]) - expected) < 0.001
+            call(name, PROPS + ".Get", PLAYER, "Unknown", error="org.freedesktop.DBus.Error.UnknownProperty")
             invalid = "org.freedesktop.DBus.Error.InvalidArgs"
             before = position()
             old_volume = get("Volume")
@@ -245,3 +247,57 @@ def check(ipc, env, tmp, binary):
         if bus.poll() is None:
             bus.terminate()
             bus.wait(timeout=5)
+
+
+    # Exercise both submission failure and asynchronous authentication failure
+    # before any successful connection, using the same address for recovery.
+    for reject_auth in (False, True):
+        socket_path = tmp / ("mpris-auth.sock" if reject_auth else "mpris-missing.sock")
+        address = "unix:path=" + str(socket_path)
+        private = dict(env, DBUS_SESSION_BUS_ADDRESS=address)
+        listener = None
+        recovery = None
+        try:
+            if reject_auth:
+                listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                listener.bind(str(socket_path))
+                listener.listen(1)
+                listener.settimeout(5)
+            with playing(ipc, private, tmp, binary, ["--hwdec=no", "--paused", clip]) as (win, proc, log):
+                if listener is not None:
+                    with listener.accept()[0] as peer:
+                        peer.settimeout(5)
+                        request = b""
+                        while not request.endswith(b"\r\n"):
+                            chunk = peer.recv(128)
+                            assert chunk, request
+                            request += chunk
+                        assert request.startswith(b"\x00AUTH EXTERNAL "), request
+                        peer.sendall(b"REJECTED EXTERNAL\r\n")
+                    listener.close()
+                    listener = None
+                    socket_path.unlink()
+                diagnostic = "MPRIS connection failed:" if reject_auth else "MPRIS connection submission failed:"
+                wait(lambda: diagnostic in log.read_text(), "initial connection failure")
+                check_idle(proc, 2)
+                recovery = subprocess.Popen(["dbus-daemon", "--session", "--nofork",
+                                             "--address=" + address], env=env)
+                wait(socket_path.exists, "recovery bus")
+                name = ROOT + ".rediwm_video.instance" + str(proc.pid)
+                check_idle(proc, 2)
+                assert name not in names()
+                ipc.focus_window(win)
+                ipc.key_down_up(57)
+                wait(lambda: name in names(), "initial failure recovery")
+                assert "Playing" in call(name, PROPS + ".Get", PLAYER, "PlaybackStatus")
+                call(name, PLAYER + ".Pause")
+                assert "Paused" in call(name, PROPS + ".Get", PLAYER, "PlaybackStatus")
+                time.sleep(3.2)
+                check_idle(proc, 2)
+                print("MPRIS initial " + ("authentication" if reject_auth else "submission") + " failure recovery OK")
+        finally:
+            if listener is not None:
+                listener.close()
+            if recovery is not None and recovery.poll() is None:
+                recovery.terminate()
+                recovery.wait(timeout=5)
