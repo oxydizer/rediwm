@@ -163,6 +163,14 @@ pub fn drawCenteredText(pixels: []u32, width: i32, height: i32, rect: text.Rect,
 }
 
 pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox: i32, oy: i32, band_h: i32) void {
+    drawPartTextImpl(bar, now_ms, part, buf, ox, oy, band_h, true);
+}
+
+pub fn drawPartTextBody(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox: i32, oy: i32, band_h: i32) void {
+    drawPartTextImpl(bar, now_ms, part, buf, ox, oy, band_h, false);
+}
+
+fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox: i32, oy: i32, band_h: i32, include_title: bool) void {
     const scale = bar.wlr_output.scale;
     const local = struct {
         fn box(x: i32, y: i32, w: i32, h: i32, origin_x: i32, origin_y: i32) text.Rect {
@@ -220,7 +228,7 @@ pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
                 const w = text.measureWidth(label, .manrope, 14 * icon_scale, scale) catch 0;
                 if (w > 0) drawCenteredText(buf.pixels, buf.width, buf.height, local(cx + (if (bar.icons_only) @divTrunc(@as(i32, @intFromFloat(@round(chip.width))) - tileSize(), 2) else chipPad()) + @divTrunc(tileSize() - w, 2), cy + chipPad(), tileSize(), tileSize(), ox, oy), label, textColor(Color.glyph), scale, .manrope, 14 * icon_scale) catch {};
             }
-            if (!bar.icons_only) if (chipTitleRect(cx, band_h, chip.width, ox, oy)) |rect| drawChipTitle(buf.pixels, buf.width, buf.height, rect, chipTitle(chip.toplevel), chipTitleColor(bar, chip), scale);
+            if (include_title and !bar.icons_only) if (chipTitleRect(cx, band_h, chip.width, ox, oy)) |rect| drawChipTitle(buf.pixels, buf.width, buf.height, rect, chipTitle(chip.toplevel), chipTitleColor(bar, chip), scale);
         },
         .tray => {},
         .capture => {
@@ -259,4 +267,23 @@ pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
         },
         .background => {},
     }
+}
+
+/// Mean premultiplied sRGB of the actual painted body in the title rectangle.
+pub fn titleUnder(buf: *const BarBuffer, rect: text.Rect, scale: f32) [4]f32 {
+    const xs = titleColumns(rect, buf.width, scale);
+    const y0: usize = @intCast(std.math.clamp(@as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(rect.y)) * scale))), 0, buf.height));
+    const y1: usize = @intCast(std.math.clamp(@as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(rect.y + rect.h)) * scale))), 0, buf.height));
+    if (xs[0] == xs[1] or y1 <= y0) return @splat(0);
+    var sums: [4]u64 = @splat(0);
+    const stride: usize = @intCast(buf.width);
+    for (y0..y1) |y| {
+        for (buf.pixels[y * stride + xs[0] .. y * stride + xs[1]]) |pixel| {
+            inline for (.{ 16, 8, 0, 24 }, 0..) |shift, i| sums[i] += (pixel >> shift) & 255;
+        }
+    }
+    const denom: f32 = @as(f32, @floatFromInt((xs[1] - xs[0]) * (y1 - y0))) * 255;
+    var result: [4]f32 = undefined;
+    for (&result, sums) |*channel, sum| channel.* = @as(f32, @floatFromInt(sum)) / denom;
+    return result;
 }
