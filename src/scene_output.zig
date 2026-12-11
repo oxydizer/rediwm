@@ -23,6 +23,8 @@ pub const Renderer = opaque {
     pub const setRibbons = rediwm_output_renderer_set_ribbons;
     extern fn rediwm_output_renderer_create(renderer: *wlr.Renderer, allocator: *wlr.Allocator, loop: *@import("wayland").server.wl.EventLoop) ?*Renderer;
     pub const create = rediwm_output_renderer_create;
+    extern fn rediwm_output_renderer_watch_surfaces(renderer: *Renderer, projection: *Projection, compositor: *wlr.Compositor) void;
+    pub const watchSurfaces = rediwm_output_renderer_watch_surfaces;
     extern fn rediwm_output_renderer_enable_shapes(renderer: *Renderer) bool;
     pub const enableShapes = rediwm_output_renderer_enable_shapes;
     extern fn rediwm_output_renderer_enable_external(renderer: *Renderer) bool;

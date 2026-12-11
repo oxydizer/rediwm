@@ -164,6 +164,7 @@ const struct scene_vk_backend scene_vk = {
     .matches = wlr_renderer_is_vk,
     .create = device_create,
     .destroy = device_destroy,
+    .uploaded = vk_buffer_uploaded,
     .allocate = vk_allocate_buffer,
     .linear = fp16_supported,
     .size = vk_target_size,

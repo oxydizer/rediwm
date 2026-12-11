@@ -373,7 +373,7 @@ fn initProtocols(server: *Server) CompositorError!void {
 
     const compositor = wlr.Compositor.create(server.wl_server, 6, server.renderer) catch return error.CompositorCreateFailed;
     server.compositor = compositor;
-    server.world.projection.watch(compositor);
+    server.output_renderer.watchSurfaces(server.world.projection, compositor);
     _ = wlr.Subcompositor.create(server.wl_server) catch return error.SubcompositorCreateFailed;
     _ = wlr.DataDeviceManager.create(server.wl_server) catch return error.DataDeviceManagerCreateFailed;
     _ = wlr.DataControlManagerV1.create(server.wl_server) catch return error.DataControlManagerCreateFailed;

@@ -252,6 +252,7 @@ bool rediwm_projection_present_owned(struct rediwm_projection *p,
                                                   damage ? damage : &whole);
     pixman_region32_fini(&whole);
     if (updated) {
+      if (p->uploads.uploaded) p->uploads.uploaded(p->uploads.data, buffer);
       rediwm_projection_damage_buffer(p, &source->node, damage);
       return true;
     }
@@ -267,6 +268,7 @@ bool rediwm_projection_present_owned(struct rediwm_projection *p,
   }
   if (current)
     current->private.n_ignore_locks--;
+  if (p->uploads.uploaded) p->uploads.uploaded(p->uploads.data, buffer);
   rediwm_buffer_set_content(source, &next->base);
   next->private.n_ignore_locks++;
   // The node's lock keeps it alive; drop the one creation handed us.

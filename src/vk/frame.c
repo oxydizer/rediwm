@@ -304,17 +304,38 @@ static void frame_barriers(struct vk_frame *frame) {
                          1, &visible, 0, NULL, 0, NULL);
 }
 
+static bool flush_uploads(struct vk_device *device) {
+    struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(device->renderer, device->upload_target, NULL);
+    if (!pass || !wlr_render_pass_submit(pass)) return false;
+    device->staged_pixels = 0;
+    device->staged_uploads = 0;
+    return true;
+}
+
+void vk_buffer_uploaded(void *data, struct wlr_buffer *buffer) {
+    struct vk_device *device = data;
+    struct wlr_dmabuf_attributes dma;
+    if (wlr_buffer_get_dmabuf(buffer, &dma)) return;
+    // A hidden or unpaced client can keep uploading between output frames.
+    // Count full buffers conservatively, including in-place damage updates.
+    // Limit both staging space and the number of tiny deferred textures.
+    const uint64_t max_staged_pixels = 16 * 1024 * 1024;
+    const unsigned max_staged_uploads = 64;
+    device->staged_pixels += (uint64_t)buffer->width * buffer->height;
+    device->staged_uploads++;
+    // A single large buffer can still be submitted by its ordinary display frame.
+    if (device->staged_uploads > 1 && (device->staged_pixels >= max_staged_pixels || device->staged_uploads >= max_staged_uploads)) {
+        if (!flush_uploads(device)) wlr_log(WLR_ERROR, "Failed to submit pending Vulkan buffer uploads");
+    }
+}
+
 bool vk_frame_submit(struct pass *pass) {
     struct vk_frame *frame = pass->vk;
     const struct vk_commands *commands = frame->commands;
     struct vk_device *device = frame->device;
     bool ok = !pass->failed;
     if (!ok) goto discard;
-    if (frame->flush_uploads) {
-        struct wlr_render_pass *flush =
-            wlr_renderer_begin_buffer_pass(device->renderer, device->upload_target, NULL);
-        if (!flush || !wlr_render_pass_submit(flush)) goto discard;
-    }
+    if (frame->flush_uploads && !flush_uploads(device)) goto discard;
     vk_render_end(frame);
     frame_barriers(frame);
     if (!vk_ok(device, vkEndCommandBuffer(commands->draws), "end drawing") ||

@@ -16,6 +16,10 @@ struct rediwm_output_renderer *rediwm_output_renderer_create(struct wlr_renderer
     wl_list_init(&r->outputs);
     return r;
 }
+void rediwm_output_renderer_watch_surfaces(struct rediwm_output_renderer *r, struct rediwm_projection *projection,
+                                           struct wlr_compositor *compositor) {
+    rediwm_projection_watch(projection, compositor, rediwm_scene_renderer_upload_observer(r->pass));
+}
 bool rediwm_output_renderer_enable_shapes(struct rediwm_output_renderer *r) {
     return rediwm_scene_renderer_enable_shapes(r->pass);
 }

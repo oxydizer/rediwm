@@ -311,6 +311,9 @@ static void watched_commit(struct wl_listener *listener, void *data) {
   // before they have presentation leaves of their own: a surface with a leaf is
   // told by its leaf; any other may be about to appear anywhere.
   struct rediwm_projection *p = watch->projection;
+  struct wlr_surface *surface = watch->surface;
+  if (p->uploads.uploaded && (surface->current.committed & WLR_SURFACE_STATE_BUFFER) && surface->buffer)
+    p->uploads.uploaded(p->uploads.data, &surface->buffer->base);
   struct feedback *f;
   bool known = false;
   wl_list_for_each(f, &p->feedback, link)
@@ -346,7 +349,8 @@ static void new_surface(struct wl_listener *listener, void *data) {
   wl_list_insert(&p->surfaces, &watch->link);
 }
 void rediwm_projection_watch(struct rediwm_projection *p,
-                             struct wlr_compositor *compositor) {
+                             struct wlr_compositor *compositor, struct rediwm_upload_observer uploads) {
+  p->uploads = uploads;
   p->new_surface.notify = new_surface;
   wl_signal_add(&compositor->events.new_surface, &p->new_surface);
 }

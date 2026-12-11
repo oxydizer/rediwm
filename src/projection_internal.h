@@ -63,6 +63,7 @@ struct rediwm_projection {
   // its preferred scale.
   uint64_t forced;
   struct wl_listener new_surface;
+  struct rediwm_upload_observer uploads;
   struct wl_list surfaces;
   uint64_t next_leaf_id;
   // Unrestricted layout damage. Scoped damage accumulates on the home output.

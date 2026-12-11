@@ -7,8 +7,6 @@ pub const Projection = opaque {
     /// top) and `world` the layer that follows the camera. The projection asks for a
     /// frame whenever the scene changes.
     pub const create = rediwm_projection_create;
-    extern fn rediwm_projection_watch(projection: *Projection, compositor: *wlr.Compositor) void;
-    pub const watch = rediwm_projection_watch;
     extern fn rediwm_projection_destroy(projection: ?*Projection) void;
     pub const destroy = rediwm_projection_destroy;
     extern fn rediwm_projection_sync(projection: ?*Projection, zoom: f64, cx: f64, cy: f64, ox: f64, oy: f64) void;

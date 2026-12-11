@@ -56,6 +56,8 @@ struct vk_device {
     size_t spare_chunk_count;
     struct wlr_color_transform *identity;
     struct wlr_buffer *upload_target;
+    uint64_t staged_pixels;
+    unsigned staged_uploads;
     struct vk_image *dummy;
     struct wl_list formats, layouts, pipelines, targets, pending;
 };
@@ -166,6 +168,7 @@ void vk_barrier(VkCommandBuffer, VkImage, uint32_t from_family, uint32_t to_fami
                 VkImageLayout to, VkAccessFlags before, VkAccessFlags after);
 struct vk_frame *vk_frame_begin(struct vk_device *, struct wlr_buffer *);
 bool vk_frame_submit(struct pass *);
+void vk_buffer_uploaded(void *, struct wlr_buffer *);
 void vk_frame_destroy(struct vk_frame *);
 void vk_commands_destroy(struct vk_device *, struct vk_commands *);
 void vk_render_begin(struct vk_frame *);

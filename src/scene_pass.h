@@ -10,6 +10,13 @@ struct rediwm_scene_renderer;
 struct wl_event_loop;
 struct wlr_allocator;
 struct rediwm_buffer;
+// wlroots stages CPU buffer uploads even when no output renders a frame.
+// The active backend can track them until it submits its next native pass.
+struct rediwm_upload_observer {
+    void *data;
+    void (*uploaded)(void *, struct wlr_buffer *);
+};
+struct rediwm_upload_observer rediwm_scene_renderer_upload_observer(struct rediwm_scene_renderer *);
 bool rediwm_renderer_is_vulkan(struct wlr_renderer *);
 struct rediwm_scene_renderer *rediwm_scene_renderer_create_for_output(struct wlr_renderer *,
     struct wlr_allocator *, struct wl_event_loop *);

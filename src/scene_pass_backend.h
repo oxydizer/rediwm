@@ -23,6 +23,7 @@ struct scene_vk_backend {
     bool (*matches)(struct wlr_renderer *);
     struct vk_device *(*create)(struct wlr_renderer *, struct wlr_allocator *, struct wl_event_loop *);
     void (*destroy)(struct vk_device *);
+    void (*uploaded)(void *, struct wlr_buffer *);
     struct wlr_buffer *(*allocate)(struct vk_device *, uint32_t, int, int);
     bool (*linear)(struct vk_device *);
     bool (*size)(struct vk_device *, struct rediwm_linear_target *, bool, int, int);
