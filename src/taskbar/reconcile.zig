@@ -160,6 +160,7 @@ fn discardChip(bar: *Taskbar, chip: *ChipState) void {
     if (bar.hover_target == .chip and bar.hover_target.chip == chip.toplevel) bar.hover_target = .none;
     if (Output.fromWlr(bar.wlr_output)) |output|
         @import("preview.zig").invalidateTarget(bar.server, output.id, chip.window_id);
+    if (chip.title_glyph_node) |node| node.node.destroy();
     if (chip.buffer_node) |node| node.node.destroy();
     chip.releaseRasters();
     if (chip.icon) |entry| bar.server.iconRelease(entry.id);

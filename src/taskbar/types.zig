@@ -52,6 +52,10 @@ pub const ChipState = struct {
     toplevel: *Toplevel,
     window_id: u64 = 0, // Still valid when reconciliation discards a dead window's chip.
     buffer_node: ?*sn.Buffer = null,
+    // Owned by the bar tree; created lazily when a title layer is needed.
+    title_glyph_node: ?*sn.Buffer = null,
+    title_split: bool = false,
+    title_glyph_key: u64 = 0,
     dirty: bool = true,
     kind: AppKind = .other,
     // A real icon found via the XDG icon theme, when one exists; falls back
@@ -76,6 +80,20 @@ pub const ChipState = struct {
     raster_key: ?ChipRasterKey = null,
     // The title box's pixels without text, for title-only repaints.
     title_background: ?TitleBackground = null,
+
+    /// Create the sibling above the body without changing the visible raster.
+    pub fn ensureTitleGlyphNode(self: *ChipState, bar: *Taskbar) !*sn.Buffer {
+        if (self.title_glyph_node) |node| return node;
+        const body = self.buffer_node orelse return error.MissingChipBody;
+        const node = try bar.tree.createSceneBuffer(null);
+        node.node.setEnabled(false);
+        node.setFilterMode(.bilinear);
+        node.setOpacity(body.opacity);
+        @import("../scene_data.zig").SceneData.attach(&bar.node_data, &node.node);
+        node.node.placeAbove(&body.node);
+        self.title_glyph_node = node;
+        return node;
+    }
 
     pub fn renderX(self: ChipState, now_ms: i64) f32 {
         return self.target_x + self.flip.value(now_ms);
