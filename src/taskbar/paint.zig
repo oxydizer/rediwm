@@ -209,6 +209,9 @@ fn renderSplitTitle(bar: *Taskbar, now_ms: i64, chip: *Taskbar.ChipState, memo: 
         chip.raster = buf;
         const under = @import("chip_text.zig").titleUnder(buf, rect, scale);
         glyph.setContrastUnder(&under);
+        if (titleContrastTrace()) std.log.info("D3_TRACE fill ms={d} chip={d} rgba={any} rect={d},{d},{d},{d} scale={d}", .{
+            now_ms, chip.toplevel.id, under, rect.x, rect.y, rect.w, rect.h, scale,
+        });
     }
     if (replacement) |buf| {
         glyph.setBuffer(&buf.base);
@@ -218,6 +221,9 @@ fn renderSplitTitle(bar: *Taskbar, now_ms: i64, chip: *Taskbar.ChipState, memo: 
     glyph.node.setEnabled(true);
     chip.title_split = true;
     chip.title_glyph_key = identity;
+    if (titleContrastTrace()) std.log.info("D3_TRACE publish ms={d} chip={d} key={x} body={any} glyph={any} left={d} width={d}", .{
+        now_ms, chip.toplevel.id, identity, body != null, replacement != null, key.left, key.width,
+    });
     const pixels = @as(u64, @intCast(chip.raster.?.width)) * @as(u64, @intCast(chip.raster.?.height));
     stats.recordTaskbarPaint(stats.nowNs() -% started, pixels * (@as(u64, @intFromBool(body != null)) + @as(u64, @intFromBool(replacement != null))), paint_chips);
     return true;
@@ -835,4 +841,16 @@ pub fn hideMaterial(bar: *Taskbar) void {
     bar.material.hide();
     if (bar.background_material_active) presentBackground(bar, false);
     @import("../glass.zig").Effect.setSigma(bar.glass_effect, 0);
+}
+
+extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
+
+fn titleContrastTrace() bool {
+    const State = struct {
+        var enabled: ?bool = null;
+    };
+    if (State.enabled == null) {
+        State.enabled = if (getenv("REDIWM_D3_TRACE")) |value| std.mem.eql(u8, std.mem.span(value), "1") else false;
+    }
+    return State.enabled.?;
 }
