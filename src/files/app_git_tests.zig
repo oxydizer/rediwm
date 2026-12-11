@@ -134,6 +134,10 @@ test "Git View's menu commits the selected file from the dialog" {
     try std.testing.expect(app.menuSeparatorBefore(2));
     app.dismissMenu();
 
+    app.items.items[0].label = "nested/a.txt";
+    try std.testing.expectEqualSlices(FileAction, &.{ .commit_selected, .view_changes, .open_containing_folder, .open, .properties }, app.fileActions());
+    app.items.items[0].label = "";
+
     app_git.openCommitDialog(&app);
     const dlg = &app.dialog.?;
     try std.testing.expectEqual(@as(usize, 1), dlg.git_commit.?.files.len);

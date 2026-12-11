@@ -117,7 +117,17 @@ fn dropAt(self: *App, snap: DragSnapshot, ctrl: bool, grabbed: ?usize) void {
         .copy_into => .copy,
         .duplicate => .duplicate,
     };
-    const sources = dupePaths(snap.paths) orelse return;
+    // A folder that is part of the drag is the destination, not a source.
+    // Moving it into itself would be refused and the other icons would stay.
+    const sources = if (action == .move_into or action == .copy_into)
+        dupePathsExcept(snap.paths, self.icons.items[target_index.?].item.path) orelse return
+    else
+        dupePaths(snap.paths) orelse return;
+    if (sources.len == 0) {
+        a.free(sources);
+        const index = grabbed orelse iconOf(self, snap.paths[0]) orelse return;
+        return reposition(self, index);
+    }
     // Copies beside the originals keep the group's arrangement, anchored
     // where the grabbed icon was dropped.
     const places: ?[]const grid.Cell = if (action == .duplicate) dropPlaces(self, snap.cells) orelse {
@@ -195,6 +205,25 @@ pub fn pasteLocal(self: *App) void {
         }
     }
     self.worker.transfers.submit(.{ .operation = if (self.cut) .move else .copy, .sources = sources, .destination = destination, .places = places });
+}
+
+fn dupePathsExcept(paths: []const []const u8, skip: []const u8) ?[]const []const u8 {
+    var count: usize = 0;
+    for (paths) |path| {
+        if (!std.mem.eql(u8, path, skip)) count += 1;
+    }
+    const out = a.alloc([]const u8, count) catch return null;
+    var taken: usize = 0;
+    for (paths) |path| {
+        if (std.mem.eql(u8, path, skip)) continue;
+        out[taken] = a.dupe(u8, path) catch {
+            for (out[0..taken]) |done| a.free(done);
+            a.free(out);
+            return null;
+        };
+        taken += 1;
+    }
+    return out;
 }
 
 fn dupePaths(paths: []const []const u8) ?[]const []const u8 {
@@ -296,6 +325,18 @@ test "Ctrl+drag copies keep the group's arrangement at the drop point" {
     const places = dropPlaces(&app, snap.cells).?;
     defer a.free(places);
     try std.testing.expectEqualSlices(grid.Cell, &.{ drop, .{ .col = 4, .row = 1 }, .{ .col = 5, .row = 2 } }, places);
+}
+
+test "a folder in the drag is left out of the move into itself" {
+    const paths = [_][]const u8{ "/Desktop/Folder", "/Desktop/a.desktop", "/Desktop/b.desktop" };
+    const kept = dupePathsExcept(&paths, "/Desktop/Folder").?;
+    defer freePaths(kept);
+    try std.testing.expectEqual(@as(usize, 2), kept.len);
+    try std.testing.expectEqualStrings("/Desktop/a.desktop", kept[0]);
+    try std.testing.expectEqualStrings("/Desktop/b.desktop", kept[1]);
+    const alone = dupePathsExcept(paths[0..1], "/Desktop/Folder").?;
+    defer a.free(alone);
+    try std.testing.expectEqual(@as(usize, 0), alone.len);
 }
 
 test "handing a drag over ends the desktop's drag and keeps its files" {

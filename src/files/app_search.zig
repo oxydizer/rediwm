@@ -4,17 +4,132 @@ const fold = @import("ui").fold;
 const tr = @import("i18n").tr;
 const App = @import("app.zig").App;
 const search_worker = @import("search_worker.zig");
+const history = @import("history.zig");
+const Scope = @import("search_scope.zig").Scope;
 
 pub const initial_result_limit: usize = 512;
 pub const additional_result_limit: usize = 512;
 pub const max_result_memory_bytes: usize = 64 * 1024 * 1024;
 
+pub fn effectiveScope(self: *const App) Scope {
+    if (self.search_visible) {
+        if (self.restored_search_scope) |scope| return scope;
+    }
+    return if (self.search_scope) |store| store.get() else .current_folder;
+}
+
+fn matchesIntent(self: *const App, intent: history.Search) bool {
+    return self.search_visible and effectiveScope(self) == intent.scope and
+        std.mem.eql(u8, self.search.text.items, intent.query);
+}
+
+pub fn captureView(self: *App) !void {
+    if (self.restore_view) {
+        if (self.history.view.search) |intent| {
+            if (matchesIntent(self, intent)) return;
+        }
+    }
+    if (self.loading and !self.search_visible and self.history.view.search == null) return;
+
+    const allocator = self.allocator;
+    var view: history.View = .{ .scroll = self.scroll_y };
+    errdefer view.deinit(allocator);
+    if (self.search_visible) view.search = .{
+        .query = try allocator.dupe(u8, self.search.text.items),
+        .scope = effectiveScope(self),
+        .field_focused = self.focus == .search,
+    };
+    for (self.items.items, 0..) |item, i| {
+        if (item.selected) {
+            try view.selected.ensureUnusedCapacity(allocator, 1);
+            view.selected.appendAssumeCapacity(try allocator.dupe(u8, item.path));
+        }
+        if (self.focused_index == i) view.focus = try allocator.dupe(u8, item.path);
+        if (self.selection_anchor == i) view.anchor = try allocator.dupe(u8, item.path);
+    }
+    if (view.search == null) {
+        view.reveal = self.history.view.reveal;
+        self.history.view.reveal = null;
+    }
+    self.history.view.deinit(allocator);
+    self.history.view = view;
+}
+
+pub fn restoreField(self: *App) void {
+    self.search.set(self.allocator, "") catch unreachable;
+    self.search_visible = false;
+    self.restored_search_scope = null;
+    if (self.focus == .search) self.focus = .file_view;
+    if (self.history.view.search) |intent| {
+        self.search.set(self.allocator, intent.query) catch {
+            self.restore_view = false;
+            return;
+        };
+        self.search_visible = true;
+        self.restored_search_scope = intent.scope;
+        self.focus = if (intent.field_focused) .search else .file_view;
+    }
+}
+
+pub fn restoreView(self: *App) void {
+    const view = &self.history.view;
+    const search = view.search != null;
+    if (view.search) |intent| {
+        if (!matchesIntent(self, intent)) {
+            self.restore_view = false;
+            self.clampScroll();
+            return;
+        }
+    }
+    var selected = std.StringHashMap(void).init(self.allocator);
+    defer selected.deinit();
+    for (view.selected.items) |path| selected.put(path, {}) catch {
+        self.clampScroll();
+        return;
+    };
+
+    if (search and self.menu == .file) self.dismissMenu();
+    self.focused_index = null;
+    self.selection_anchor = null;
+    for (self.items.items, 0..) |*item, i| {
+        item.selected = !(search and item.missing) and selected.remove(item.path);
+        if (search and item.missing) continue;
+        if (view.focus) |path| {
+            if (std.mem.eql(u8, path, item.path)) self.focused_index = i;
+        }
+        if (view.anchor) |path| {
+            if (std.mem.eql(u8, path, item.path)) self.selection_anchor = i;
+        }
+    }
+    self.scroll_y = view.scroll;
+    self.restore_view = search and self.recursive_search_running and
+        (selected.count() != 0 or (view.focus != null and self.focused_index == null) or
+            (view.anchor != null and self.selection_anchor == null) or self.maxScroll() < view.scroll);
+    self.clampScroll();
+}
+
+/// Invalidate the generation before a new navigation can accept worker results.
+pub fn reset(self: *App) void {
+    if (self.search_engine) |engine| {
+        if (self.search_session_id != 0 and self.recursive_search_active) engine.cancel(self.search_session_id);
+    }
+    clearResults(self);
+    discardPrevious(self);
+    self.recursive_refresh_pending = false;
+    clearIdentity(self);
+    self.recursive_search_active = false;
+    self.recursive_search_running = false;
+    self.recursive_search_dirty = false;
+    self.recursive_search_truncated = false;
+    self.recursive_search_failed = false;
+    self.recursive_search_paused = false;
+}
+
 pub fn sync(self: *App) void {
-    const recursive_scope = if (self.search_scope) |store|
-        store.get() == .recursive
-    else
-        false;
-    const root = self.history.current;
+    if (!self.search_visible) self.restored_search_scope = null;
+    const recursive_scope = effectiveScope(self) == .recursive;
+    const trimmed_root = std.mem.trimEnd(u8, self.history.current, "/");
+    const root = if (trimmed_root.len == 0 and self.history.current.len != 0) "/" else trimmed_root;
     const eligible = recursive_scope and self.search_visible and
         self.search.text.items.len != 0 and self.chooser == null and
         !self.isRecent() and self.history.archive_len == 0 and
@@ -25,17 +140,7 @@ pub fn sync(self: *App) void {
 
     if (!eligible) {
         if (self.recursive_search_active or self.recursive_results.items.len != 0) {
-            if (self.search_engine) |engine| {
-                if (self.search_session_id != 0) engine.cancel(self.search_session_id);
-            }
-            clearResults(self);
-            clearIdentity(self);
-            self.recursive_search_active = false;
-            self.recursive_search_running = false;
-            self.recursive_search_dirty = false;
-            self.recursive_search_truncated = false;
-            self.recursive_search_failed = false;
-            self.recursive_search_paused = false;
+            reset(self);
             self.loading = false;
             self.scan_notice_shown = false;
             if (self.snapshot != null or @import("app_torrent_browse.zig").active(self)) {
@@ -51,8 +156,11 @@ pub fn sync(self: *App) void {
     if (self.recursive_search_active and
         self.recursive_query != null and self.recursive_root != null and
         std.mem.eql(u8, self.recursive_query.?, self.search.text.items) and
-        std.mem.eql(u8, self.recursive_root.?, root))
+        std.mem.eql(u8, self.recursive_root.?, root) and
+        self.recursive_show_hidden == self.show_hidden)
     {
+        if (self.recursive_refresh_pending and self.recursive_previous_results == null and
+            @import("app_draw.zig").nowMs() >= self.recursive_refresh_due_ms) startRefresh(self);
         return;
     }
 
@@ -61,15 +169,7 @@ pub fn sync(self: *App) void {
     // Invalidate the previous generation before allocating replacement
     // state. If either allocation fails, the old query must not continue
     // publishing results for text that is no longer in the search field.
-    engine.cancel(self.search_session_id);
-    clearResults(self);
-    clearIdentity(self);
-    self.recursive_search_active = false;
-    self.recursive_search_running = false;
-    self.recursive_search_dirty = false;
-    self.recursive_search_truncated = false;
-    self.recursive_search_failed = false;
-    self.recursive_search_paused = false;
+    reset(self);
     self.recursive_result_limit = initial_result_limit;
     self.recursive_result_bytes = 0;
     self.recursive_next_projection_count = 32;
@@ -88,7 +188,7 @@ pub fn sync(self: *App) void {
         return;
     };
 
-    const generation = engine.start(self.search_session_id, root) catch {
+    const generation = engine.startWithHidden(self.search_session_id, root, self.show_hidden) catch {
         self.allocator.free(query);
         self.allocator.free(owned_root);
         self.loading = false;
@@ -97,6 +197,7 @@ pub fn sync(self: *App) void {
         return;
     };
 
+    self.recursive_show_hidden = self.show_hidden;
     self.recursive_query = query;
     self.recursive_root = owned_root;
     self.recursive_generation = generation;
@@ -112,6 +213,75 @@ pub fn sync(self: *App) void {
         self.recursive_search_dirty = false;
         self.rebuildView();
     }
+}
+
+/// Coalesce listing changes while a replacement scan is in flight.
+pub fn requestRefresh(self: *App) void {
+    if (!self.recursive_search_active) return;
+    if (!self.recursive_refresh_pending) self.recursive_refresh_due_ms = @import("app_draw.zig").nowMs() + 150;
+    self.recursive_refresh_pending = true;
+}
+
+fn startRefresh(self: *App) void {
+    self.recursive_refresh_pending = false;
+    const engine = self.search_engine orelse return;
+    const root = self.recursive_root orelse return;
+    var previous_watch = engine.retainWatchLease(self.search_session_id);
+    const generation = engine.startWithHidden(self.search_session_id, root, self.show_hidden) catch {
+        if (previous_watch) |*lease| lease.release();
+        self.recursive_search_running = false;
+        self.recursive_search_paused = false;
+        self.setStatusNotice(tr("Could not start recursive search"), true);
+        return;
+    };
+    self.recursive_previous_watch = previous_watch;
+    self.recursive_previous_results = self.recursive_results;
+    self.recursive_previous_bytes = self.recursive_result_bytes;
+    self.recursive_results = .empty;
+    self.recursive_result_bytes = 0;
+    self.recursive_generation = generation;
+    self.recursive_search_running = true;
+    self.recursive_search_paused = false;
+    self.recursive_search_failed = false;
+    self.recursive_search_truncated = false;
+    self.recursive_search_dirty = false;
+    self.loading = false;
+    self.scan_notice_shown = false;
+}
+
+pub fn refreshTimeout(self: *const App) ?i32 {
+    if (!self.recursive_refresh_pending or self.recursive_previous_results != null) return null;
+    return @intCast(@max(0, self.recursive_refresh_due_ms - @import("app_draw.zig").nowMs()));
+}
+
+pub fn watchFd(self: *const App, previous: bool) i32 {
+    if (previous) {
+        const lease = self.recursive_previous_watch orelse return -1;
+        return lease.watcher().fd;
+    }
+    const engine = self.search_engine orelse return -1;
+    return engine.watchFd(self.search_session_id);
+}
+
+fn watchEvent(changed: *bool, event: @import("platform").watch.Event) void {
+    if (event.flags.isChange()) changed.* = true;
+}
+
+pub fn drainWatch(self: *App, previous: bool) void {
+    const fd = watchFd(self, previous);
+    if (fd < 0) return;
+    const watcher: @import("platform").watch.Watcher = .{ .fd = fd };
+    var changed = false;
+    watcher.drainBounded(&changed, watchEvent, 4) catch {
+        self.setStatusNotice(tr("Some folders could not be searched"), true);
+        return;
+    };
+    if (changed) requestRefresh(self);
+}
+
+pub fn displayedResults(self: *const App) []const @import("worker.zig").Item {
+    if (self.recursive_previous_results) |previous| return previous.items;
+    return self.recursive_results.items;
 }
 
 pub fn acceptResult(self: *App, result: search_worker.Result) void {
@@ -131,6 +301,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
 
     var added = false;
     for (owned.batch.entries.items) |entry| {
+        if (!result.lease.includesName(entry.name)) continue;
         if (entry.kind == .unavailable) {
             // Metadata lookup can race with deletion or fail because of
             // permissions. The entry cannot be matched or traversed safely,
@@ -205,7 +376,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             )),
             .mtime = entry.metadata.mtime_sec,
             .mode = @intCast(entry.metadata.mode),
-            .icon_name = "",
+            .icon_name = @import("worker_scan.zig").mimeIcon(entry.name, entry.kind == .directory, entry.is_symlink, false),
         }) catch {
             self.allocator.free(name);
             self.allocator.free(label);
@@ -217,7 +388,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
         added = true;
     }
 
-    if (added) {
+    if (added and self.recursive_previous_results == null) {
         if (self.recursive_results.items.len >= self.recursive_next_projection_count) {
             self.loading = false;
             self.scan_notice_shown = false;
@@ -228,6 +399,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
         {
             self.search_engine.?.pauseSession(self.search_session_id) catch return;
             self.recursive_search_paused = true;
+            if (self.restore_view) self.recursive_search_dirty = true;
         }
     }
 }
@@ -235,6 +407,19 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
 pub fn finish(self: *App) void {
     if (!self.recursive_search_active) return;
     if (!self.recursive_search_running and !self.recursive_search_truncated) return;
+    if (self.recursive_previous_watch) |*lease| lease.release();
+    self.recursive_previous_watch = null;
+    if (self.recursive_previous_results) |previous| {
+        if (self.recursive_search_failed or self.recursive_search_truncated) {
+            clearResults(self);
+            self.recursive_results.deinit(self.allocator);
+            self.recursive_results = previous;
+            self.recursive_result_bytes = self.recursive_previous_bytes;
+            self.recursive_previous_results = null;
+        } else {
+            discardPrevious(self);
+        }
+    }
     self.recursive_search_running = false;
     self.recursive_search_paused = false;
     self.loading = false;
@@ -243,6 +428,13 @@ pub fn finish(self: *App) void {
         self.setStatusNotice(tr("Search reached a safety limit; results may be incomplete"), true);
     } else if (self.recursive_search_failed) {
         self.setStatusNotice(tr("Some folders could not be searched"), true);
+    }
+    if (self.search_engine) |engine| {
+        if (engine.retainWatchLease(self.search_session_id)) |retained| {
+            var lease = retained;
+            defer lease.release();
+            if (lease.watchIncomplete()) self.setStatusNotice(tr("Some folders could not be searched"), true);
+        }
     }
     self.recursive_search_dirty = true;
     self.invalidate();
@@ -254,6 +446,7 @@ pub fn deinit(self: *App) void {
     }
     clearResults(self);
     self.recursive_results.deinit(self.allocator);
+    discardPrevious(self);
     clearIdentity(self);
     self.recursive_search_active = false;
     self.recursive_search_running = false;
@@ -270,7 +463,7 @@ pub fn requestMoreIfNearEnd(self: *App) void {
 
     const viewport = @max(1, self.contentBottom() - self.viewTop());
     const lookahead = @max(viewport * 2, self.rowHeight() * 32);
-    if (self.maxScroll() - self.scroll_y > lookahead) return;
+    if (!self.restore_view and self.maxScroll() - self.scroll_y > lookahead) return;
 
     self.recursive_result_limit = self.recursive_results.items.len + additional_result_limit;
     self.recursive_search_paused = false;
@@ -286,14 +479,30 @@ fn rebuildCurrentListing(self: *App) void {
     }
 }
 
+fn discardPrevious(self: *App) void {
+    if (self.recursive_previous_watch) |*lease| lease.release();
+    self.recursive_previous_watch = null;
+    if (self.recursive_previous_results) |previous| {
+        var owned = previous;
+        freeItems(self, &owned);
+        owned.deinit(self.allocator);
+        self.recursive_previous_results = null;
+    }
+    self.recursive_previous_bytes = 0;
+}
+
 fn clearResults(self: *App) void {
-    for (self.recursive_results.items) |item| {
+    freeItems(self, &self.recursive_results);
+    self.recursive_result_bytes = 0;
+}
+
+fn freeItems(self: *App, items: *std.ArrayList(@import("worker.zig").Item)) void {
+    for (items.items) |item| {
         self.allocator.free(item.name);
         self.allocator.free(item.label);
         freeSentinel(self.allocator, item.path);
     }
-    self.recursive_results.clearRetainingCapacity();
-    self.recursive_result_bytes = 0;
+    items.clearRetainingCapacity();
 }
 
 /// allocPrintSentinel allocates one byte beyond the visible slice length.
@@ -310,13 +519,14 @@ fn clearIdentity(self: *App) void {
     self.recursive_generation = 0;
 }
 
-test "recursive search includes hidden entries and reports unavailable metadata" {
+test "recursive search respects hidden names and uses the regular MIME icon" {
     const allocator = std.testing.allocator;
     var service = @import("search_sessions.zig").Service.init(allocator);
     defer service.deinit();
     const session_id = try service.createSession();
     var lease = try service.begin(session_id);
     defer lease.release();
+    lease.setShowHidden(false);
 
     var app: App = undefined;
     app.allocator = allocator;
@@ -335,9 +545,9 @@ test "recursive search includes hidden entries and reports unavailable metadata"
     app.scan_notice_shown = true;
     app.show_hidden = false;
     app.recursive_results = .empty;
+    app.recursive_previous_results = null;
     app.recursive_query = try allocator.dupe(u8, "needle");
     app.recursive_root = try allocator.dupe(u8, "/root");
-
     defer {
         clearResults(&app);
         app.recursive_results.deinit(allocator);
@@ -363,14 +573,14 @@ test "recursive search includes hidden entries and reports unavailable metadata"
         .allocator = allocator,
         .lease = lease.retain(),
         .batch = batch,
-        .directory_path = try allocator.dupeSentinel(u8, "/root/.hidden", 0),
+        .directory_path = try allocator.dupeSentinel(u8, "/root", 0),
     });
 
-    try std.testing.expectEqual(@as(usize, 2), app.recursive_results.items.len);
-    try std.testing.expectEqualStrings(".hidden/.needle-file", app.recursive_results.items[0].label);
-    try std.testing.expectEqualStrings(".hidden/needle-child", app.recursive_results.items[1].label);
-    try std.testing.expect(app.recursive_search_dirty);
+    try std.testing.expectEqual(@as(usize, 1), app.recursive_results.items.len);
+    try std.testing.expectEqualStrings("needle-child", app.recursive_results.items[0].label);
+    try std.testing.expectEqualStrings("text-x-generic", app.recursive_results.items[0].icon_name);
     try std.testing.expect(app.recursive_search_failed);
+    try std.testing.expect(!app.recursive_search_truncated);
 }
 
 test "recursive search matches entry names, not containing directory names" {
@@ -395,6 +605,7 @@ test "recursive search matches entry names, not containing directory names" {
     app.recursive_result_bytes = 0;
     app.recursive_next_projection_count = 32;
     app.recursive_results = .empty;
+    app.recursive_previous_results = null;
     app.recursive_query = try allocator.dupe(u8, "needle");
     app.recursive_root = try allocator.dupe(u8, "/root");
 
@@ -447,6 +658,7 @@ test "recursive search retains more than five thousand matches within its memory
     app.loading = true;
     app.scan_notice_shown = true;
     app.recursive_results = .empty;
+    app.recursive_previous_results = null;
     app.recursive_query = try allocator.dupe(u8, "needle");
     app.recursive_root = try allocator.dupe(u8, "/root");
 
@@ -480,4 +692,71 @@ test "recursive search retains more than five thousand matches within its memory
     try std.testing.expect(app.recursive_result_bytes < max_result_memory_bytes);
     try std.testing.expect(!app.recursive_search_truncated);
     try std.testing.expect(app.recursive_search_dirty);
+}
+
+test "recursive history waits for full paths and ignores a superseded generation" {
+    const tests = @import("app_tests.zig");
+    var app = try tests.testApp();
+    defer app.deinit();
+    const allocator = app.allocator;
+    var scope: @import("search_scope.zig").Store = .{ .scope = .recursive };
+    app.search_scope = &scope;
+    try app.search.set(allocator, "needle");
+    app.search_visible = true;
+    try tests.testItems(&app, 2);
+    const same_name = &.{ "/tmp/first/needle", "/tmp/second/needle" };
+    app.items.items[0].path = same_name[0];
+    app.items.items[1].path = same_name[1];
+    app.items.items[1].selected = true;
+    app.focused_index = 1;
+    app.selection_anchor = 1;
+    try captureView(&app);
+
+    scope.set(.current_folder);
+    app.restore_view = true;
+    restoreField(&app);
+    try std.testing.expectEqual(.recursive, effectiveScope(&app));
+    try std.testing.expectEqual(.current_folder, scope.get());
+    app.recursive_search_running = true;
+    const target = app.items.pop().?;
+    restoreView(&app);
+    try std.testing.expect(app.restore_view);
+    try std.testing.expect(!app.items.items[0].selected);
+    try std.testing.expect(app.focused_index == null);
+
+    var service = @import("search_sessions.zig").Service.init(allocator);
+    defer service.deinit();
+    app.search_session_id = try service.createSession();
+    var old = try service.begin(app.search_session_id);
+    defer old.release();
+    var current = try service.begin(app.search_session_id);
+    defer current.release();
+    app.recursive_search_active = true;
+    app.recursive_generation = current.generation;
+    acceptResult(&app, .{
+        .allocator = allocator,
+        .lease = old.retain(),
+        .batch = .{ .allocator = allocator },
+        .failed = true,
+    });
+    try std.testing.expect(!app.recursive_search_failed);
+
+    try app.items.append(allocator, target);
+    restoreView(&app);
+    try std.testing.expect(!app.restore_view);
+    try std.testing.expect(!app.items.items[0].selected);
+    try std.testing.expect(app.items.items[1].selected);
+    try std.testing.expectEqual(@as(?usize, 1), app.focused_index);
+    try std.testing.expectEqual(@as(?usize, 1), app.selection_anchor);
+
+    _ = app.items.pop();
+    app.restore_view = true;
+    app.recursive_search_running = false;
+    restoreView(&app);
+    try std.testing.expect(!app.restore_view);
+    try std.testing.expect(!app.items.items[0].selected);
+    app.restore_view = true;
+    try app.search.set(allocator, "different");
+    restoreView(&app);
+    try std.testing.expect(!app.restore_view);
 }

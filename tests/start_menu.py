@@ -850,6 +850,62 @@ def run_launcher():
                 log.close()
 
 
+def check_window_title_refresh(client, retitle):
+    def widgets():
+        return client.get_widget_tree("start_menu")["widgets"]
+
+    def viewport():
+        return next(w for w in widgets() if w["role"] == "scroll_container")
+
+    def grab_thumb():
+        box = viewport()["global_box"]
+        assert viewport()["content_size"] > box["height"]
+        x, y = box["x"] + box["width"] - 7, box["y"] + 8
+        client.move_cursor(x, y)
+        client.pointer_button(272, True)
+        client.move_cursor(x, y + 20)
+        assert viewport()["scroll_offset"] > 0
+        client.wait_for_frame()
+        return x, y
+
+    def paints():
+        result = client.action("get_panel_stats")
+        return result.get("PanelStats", result)["paints"]
+
+    def labels():
+        return {w.get("label") for w in widgets() if w["role"] == "text"}
+
+    # Pin the caret phase so the panel paint count measures title updates.
+    client.action("set_anim_time", {"ms": 1000})
+    client.open_start_menu()
+    client.wait_for_panel_settled("start_menu")
+    x, y = grab_thumb()
+    held_offset = viewport()["scroll_offset"]
+    before = paints()
+    retitle("Fixture Spinner")
+    assert paints() == before, "a hidden title repainted All apps"
+    client.move_cursor(x, y + 40)
+    assert viewport()["scroll_offset"] > held_offset, "retitling canceled the All apps scrollbar drag"
+    client.pointer_button(272, False)
+
+    client.type_text("fixture")
+    assert "Fixture Spinner" in labels()
+    x, y = grab_thumb()
+    held_offset = viewport()["scroll_offset"]
+    retitle("Fixture Renamed")
+    assert "Fixture Spinner" in labels(), "a search result rebuilt during a scrollbar drag"
+    client.move_cursor(x, y + 40)
+    assert viewport()["scroll_offset"] > held_offset, "retitling canceled the search scrollbar drag"
+    client.pointer_button(272, False)
+    wait_for(lambda: "Fixture Renamed" in labels() and "Fixture Spinner" not in labels(),
+             "the deferred title did not reach the search results on release")
+    client.close_panel("start_menu")
+    client.wait_for("menu_closed")
+    client.action("set_anim_time", {"ms": None})
+    retitle("Fixture A")
+    print("Window title updates preserve Start scrollbar drags and refresh search after release")
+
+
 def run_windows():
     """A running app opens to its windows: focus, close one, back, close all."""
     with tempfile.TemporaryDirectory(prefix="rediwm-start-windows-") as directory:
@@ -860,6 +916,12 @@ def run_windows():
         (applications / "start-windows.desktop").write_text(
             "[Desktop Entry]\nType=Application\nName=Window Fixture\nStartupWMClass=start.windows\n"
             f"Exec={tmp / 'client'} --app-id start.windows\n")
+        for number in range(50):
+            (applications / f"scroll-{number}.desktop").write_text(
+                "[Desktop Entry]\nType=Application\nExec=/usr/bin/true\n"
+                f"Name=ZZ Fixture App {number:02}\n")
+        live = tmp / "live-title"
+        live.write_text("ff2255dd 400 260 Fixture A")
         env = {"DBUS_SESSION_BUS_ADDRESS": "", "XDG_DATA_HOME": str(tmp / "data"), "XDG_DATA_DIRS": str(tmp / "empty"),
                "XDG_CACHE_HOME": str(tmp / "cache"), "XDG_STATE_HOME": str(tmp / "state"), "REDIWM_FILES_DEVICES": "0"}
         process, log = spawn_compositor(tmp, config_content="[compositor]\nxwayland = false\n[animations]\nenabled = false\n",
@@ -871,10 +933,14 @@ def run_windows():
                 display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
                 for title in ("Fixture A", "Fixture B"):
                     previous = {w["id"] for w in client.get_windows()}
+                    window_env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
+                    if title == "Fixture A":
+                        window_env["REDIWM_TEST_LIVE_FILE"] = str(live)
                     clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", "start.windows", "--title", title],
-                                                    env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display),
-                                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-                    wait_for(lambda: any(w["id"] not in previous for w in client.get_windows()), "fixture window")
+                                                    env=window_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                    window = wait_for(lambda: next((w for w in client.get_windows() if w["id"] not in previous), None),
+                                      "fixture window")
+                    client.wait_for("window_geometry_settled", window_id=window["id"])
 
                 def widgets():
                     return client.get_widget_tree("start_menu")["widgets"]
@@ -901,8 +967,18 @@ def run_windows():
                 def titles():
                     return [w["label"] for w in widgets() if w["role"] == "text" and w["label"] in ("Fixture A", "Fixture B")]
 
+                def retitle(title):
+                    live.write_text(f"ff2255dd 400 260 {title}")
+                    wait_for(lambda: any(w["title"] == title for w in client.get_windows()), title)
+                    client.wait_for_frame()
+
+                check_window_title_refresh(client, retitle)
+
                 open_app()
                 assert len(named("drill_window")) == 2, named("drill_window")
+                retitle("Fixture Updated")
+                assert any(w.get("label") == "Fixture Updated" for w in widgets()), "window list kept the old title"
+                retitle("Fixture A")
                 assert any(w.get("label") == "Close All Windows" for w in widgets())
                 first = titles()[0]
                 client.key_down_up(28)  # Enter focuses the first window, which is preselected.

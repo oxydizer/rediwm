@@ -275,6 +275,10 @@ pub const CompositorConfig = struct {
     files_folders_first: bool = true,
     /// Files measures visible folders on supported local drives.
     files_auto_folder_sizes: bool = false,
+    /// Dialog footers: the primary action last (Cancel · OK) or first
+    /// (OK · Cancel), for compositor and app dialogs alike. An interaction
+    /// preference, not a theme property.
+    dialog_button_order: types.DialogButtonOrder = .trailing,
     inactive_opacity: f32 = 1.0,
     /// Background alpha handed to Foot, kitty, Alacritty, Ghostty and WezTerm at launch (`config/terminal_theme.zig`).
     /// Unset keeps the `alpha` of the user's own Foot configuration.

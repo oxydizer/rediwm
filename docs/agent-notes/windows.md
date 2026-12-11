@@ -72,3 +72,10 @@ output placement, drags or Xwayland. General rules remain in
 * Keep `scene.restack_xwayland_surfaces = false`; `Toplevel.raise` syncs scene
   and X11 stacking and never raises an owner above its transients. Compositor
   hit tests can't prove X11 routing.
+* xwm maps an Xwayland surface only from the commit listener it adds when the
+  surface is associated. The Wayland commit often runs before `WL_SURFACE_SERIAL`,
+  so that listener misses the buffer. `attachSurface` maps a surface that
+  already has one. Association's property reads also pull later X events into
+  libxcb while the Wayland socket is the one being dispatched, and the X
+  handler then never wakes. `input_fence.kick` flushes a marker so those
+  queued events are polled. Without both, the window never reaches the IPC list.

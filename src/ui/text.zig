@@ -429,6 +429,7 @@ pub const warmGlyphs = text_draw.warmGlyphs;
 pub const measureWidth = text_draw.measureWidth;
 pub const measureWidthF = text_draw.measureWidthF;
 pub const offsetAtX = text_draw.offsetAtX;
+pub const characterAtX = text_draw.characterAtX;
 pub const VMetrics = text_draw.VMetrics;
 pub const verticalMetrics = text_draw.verticalMetrics;
 pub const lineHeight = text_draw.lineHeight;

@@ -29,6 +29,7 @@ const col = @import("../color.zig");
 const pixman = @import("pixman");
 const explicit_sync = @import("../explicit_sync.zig");
 
+const OutputRenderer = @import("../scene_output.zig").Renderer;
 const Output = @import("../Output.zig");
 const Toplevel = @import("../Toplevel.zig");
 const gpa = @import("../main.zig").gpa;
@@ -202,7 +203,7 @@ pub const WindowCaptureSource = struct {
 
     const RenderCtx = struct {
         pass: *wlr.RenderPass,
-        renderer: *wlr.Renderer,
+        renderer: *OutputRenderer,
         read_fence: ?*explicit_sync.ReadFence,
         primaries: *const wlr.color.Primaries,
         off_x: i32,
@@ -258,7 +259,7 @@ pub const WindowCaptureSource = struct {
         wlr.color.primariesFromNamed(&primaries, .srgb);
         var ctx: RenderCtx = .{
             .pass = pass,
-            .renderer = server.renderer,
+            .renderer = server.output_renderer,
             .read_fence = server.read_fence,
             .primaries = &primaries,
             .off_x = geom.x,
@@ -298,9 +299,7 @@ pub const WindowCaptureSource = struct {
     }
 
     fn renderNodeBuffer(scene_buffer: *sn.Buffer, surface: ?*wlr.Surface, sx: c_int, sy: c_int, ctx: *RenderCtx) void {
-        const buf = scene_buffer.buffer orelse return;
-        const texture = wlr.Texture.fromBuffer(ctx.renderer, buf) orelse return;
-        defer texture.destroy();
+        const texture = ctx.renderer.bufferTexture(scene_buffer) orelse return;
         if (surface) |client| explicit_sync.ReadFence.note(ctx.read_fence, client);
 
         var alpha = scene_buffer.inheritedOpacity() * scene_buffer.alpha_multiplier;

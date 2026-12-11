@@ -14,6 +14,24 @@ const ui_tab_strip = @import("ui").tab_strip;
 const ClientTab = @import("ui").client_tabs.Tab;
 const tr = @import("i18n").tr;
 
+const dialog_footer = @import("ui").widgets.dialog_footer;
+/// The close prompt's actions; `App.close_choice` holds one as its backing int.
+pub const CloseAction = enum(usize) { cancel, discard, save };
+pub const CloseFooter = dialog_footer.Footer(CloseAction);
+
+/// The close prompt's buttons, in the user's order. Painting, pointer hits,
+/// hover, glow and keyboard focus all read this one layout.
+pub fn closeFooter(self: *const App) CloseFooter.Layout {
+    const x: f32 = @as(f32, @floatFromInt(self.w - 420)) / 2;
+    const y: f32 = @as(f32, @floatFromInt(self.h - 170)) / 2;
+    const actions = [_]CloseFooter.Action{
+        .{ .id = .save, .role = .primary },
+        .{ .id = .discard, .role = .secondary, .destructive = true },
+        .{ .id = .cancel, .role = .cancel },
+    };
+    return CloseFooter.layout(&actions, dialog_footer.preferred, .{ .x = x + 20, .y = y + 112, .w = 380, .h = 38 }, .{ .arrangement = .fill, .gap = 10, .height = 38 });
+}
+
 pub fn buttonProximity(self: *const App, box: Rect) button.ProximitySample {
     return button.sampleProximity(
         .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) },
@@ -28,15 +46,10 @@ fn nearestButton(self: *App, x: f64, y: f64) f32 {
     var nearest = std.math.inf(f32);
     if (self.close_tab != null) {
         if (self.operation == null) {
-            const dx = (@as(f64, @floatFromInt(self.w)) - 420) / 2;
-            const dy = (@as(f64, @floatFromInt(self.h)) - 170) / 2;
-            for ([_]Rect{
-                .{ .x = dx + 20, .y = dy + 112, .w = 115, .h = 38 },
-                .{ .x = dx + 145, .y = dy + 112, .w = 125, .h = 38 },
-                .{ .x = dx + 280, .y = dy + 112, .w = 120, .h = 38 },
-            }) |box| {
+            const placed = closeFooter(self);
+            for (placed.displayed()) |slot| {
                 const sample = button.sampleProximity(
-                    .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) },
+                    slot.rect,
                     @floatCast(x), @floatCast(y),
                     .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) },
                 );
@@ -114,7 +127,9 @@ pub fn stripAction(self: *App, action: ui_tab_strip.Action) void {
 
 /// Follows the pointer over the window's own strip; repaints a changed hover.
 pub fn stripMotion(self: *App) void {
-    if (self.strip_in_titlebar) return;
+    // Discarding the last tab leaves none while the window is closing, and the
+    // button release that did it is still followed by this motion update.
+    if (self.strip_in_titlebar or self.tabs.items.len == 0) return;
     var storage: [ui_tab_strip.max_tabs]ClientTab = undefined;
     const over = !self.menu_open and self.close_tab == null and self.py >= 0 and self.py < self.topInset();
     const point: ?[2]f64 = if (over) .{ self.px, self.py } else null;
@@ -125,13 +140,7 @@ const Hover = union(enum) { none, search: SearchControl, dialog: usize };
 
 pub fn hoverTarget(self: *App) Hover {
     if (self.close_tab != null) {
-        const x = (@as(f64, @floatFromInt(self.w)) - 420) / 2;
-        const y = (@as(f64, @floatFromInt(self.h)) - 170) / 2;
-        for ([_]Rect{
-            .{ .x = x + 20, .y = y + 112, .w = 115, .h = 38 },
-            .{ .x = x + 145, .y = y + 112, .w = 125, .h = 38 },
-            .{ .x = x + 280, .y = y + 112, .w = 120, .h = 38 },
-        }, 0..) |box, i| if (box.contains(self.px, self.py)) return .{ .dialog = i };
+        if (closeFooter(self).hit(self.px, self.py)) |action| return .{ .dialog = @intFromEnum(action) };
         return .none;
     }
     if (self.menu_open) return .none;

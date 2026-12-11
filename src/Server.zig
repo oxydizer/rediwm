@@ -130,6 +130,9 @@ minimize_ribbons: ?*@import("effects/window_minimize.zig") = null,
 laser: @import("effects/laser_scene.zig").Hub = .{},
 /// The one live window preview over a taskbar chip, if any.
 taskbar_preview: ?*@import("taskbar/preview.zig") = null,
+preview_hover: @import("taskbar/preview_hover.zig").Policy = .{},
+preview_open_timer: ?*wl.EventSource = null,
+next_output_id: usize = 1,
 output_renderer: *scene_output_mod.Renderer = undefined,
 // Set when wp_linux_drm_syncobj_v1 is advertised: release points for client
 // buffers the glass and window capture passes read (see explicit_sync.c).
@@ -514,6 +517,7 @@ pub const refreshTaskbars = server_taskbars.refreshTaskbars;
 pub const holdTaskbars = server_taskbars.holdTaskbars;
 pub const releaseTaskbars = server_taskbars.releaseTaskbars;
 pub const refreshTaskbarsGeometry = server_taskbars.refreshTaskbarsGeometry;
+pub const previewTaskbarGeometry = server_taskbars.previewTaskbarGeometry;
 pub const applyTaskbarPosition = server_taskbars.applyTaskbarPosition;
 pub const updateTaskbarFullscreenVisibility = server_taskbars.updateTaskbarFullscreenVisibility;
 

@@ -59,9 +59,18 @@ pub fn releaseTaskbars(server: *Server) void {
 // `start_button_icon_size`, none of which move `bar.box.height`, so the
 // cheaper height-guarded path used by window-lifecycle events can't detect
 // them. Callers are theme-change sites only (the settings panel, config
-// hot-reload), not the frequent per-window-event ones, so the extra full
-// raster pass here is rare and not a hot-path concern.
+// hot-reload), not the frequent per-window-event ones.
 pub fn refreshTaskbarsGeometry(server: *Server) void {
+    relayoutTaskbars(server, true);
+}
+
+/// The bar follows a settings drag. Windows keep their places until the drag
+/// commits (`slider_live.zig`); refitting them on every frame configures every client.
+pub fn previewTaskbarGeometry(server: *Server) void {
+    relayoutTaskbars(server, false);
+}
+
+fn relayoutTaskbars(server: *Server, refit: bool) void {
     var strip_moved = false;
     var iterator = server.outputs.iterator(.forward);
     while (iterator.next()) |output| {
@@ -79,7 +88,7 @@ pub fn refreshTaskbarsGeometry(server: *Server) void {
     }
     server.taskbar_tree.node.placeBelow(&server.overlay_tree.node);
     server.updateTaskbarFullscreenVisibility();
-    if (strip_moved) server.applyTaskbarPosition();
+    if (refit and strip_moved) server.applyTaskbarPosition();
 }
 
 /// Apply a changed taskbar edge, or a changed strip (size or gap, or the
@@ -174,7 +183,10 @@ pub fn updateTaskbarFullscreenVisibility(server: *Server) void {
     while (iterator.next()) |output| {
         const bar = output.taskbar orelse continue;
         // Remembered for the per-frame tick, which also enables the tree.
-        bar.fullscreen_hidden = fullscreen_output == output and server.world.panorama.output != output;
+        const hidden = fullscreen_output == output and server.world.panorama.output != output;
+        if (hidden and !bar.fullscreen_hidden)
+            @import("../taskbar/preview.zig").invalidateTarget(server, output.id, null);
+        bar.fullscreen_hidden = hidden;
         bar.tree.node.setEnabled(!bar.fullscreen_hidden and !bar.parked);
     }
 }

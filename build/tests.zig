@@ -102,6 +102,10 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_ipc_tests = b.addRunArtifact(ipc_tests);
 
     const test_step = b.step("test", "Run the project unit tests");
+    const hover_tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/taskbar/preview_hover.zig"), .target = target, .optimize = optimize }) });
+    const run_hover_tests = b.addRunArtifact(hover_tests);
+    test_step.dependOn(&run_hover_tests.step);
+    b.step("test-taskbar-preview-hover", "Test taskbar preview hover timing").dependOn(&run_hover_tests.step);
     const shader_check = b.addSystemCommand(&.{"python3"});
     shader_check.addFileArg(b.path("tools/scene_shaders.py"));
     shader_check.addArg("verify");
@@ -222,6 +226,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
         .optimize = optimize,
     }) });
     dbus_tests.root_module.addImport("wayland", wayland);
+    dbus_tests.root_module.addImport("platform", ctx.platform_mod);
     dbus_tests.root_module.linkSystemLibrary("wayland-server", .{});
     dbus_tests.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     dbus_tests.root_module.linkSystemLibrary("pthread", .{});
@@ -608,6 +613,10 @@ fn addScenePassTests(ctx: Context) void {
         .root_module = b.createModule(.{ .target = ctx.target, .optimize = ctx.optimize, .link_libc = true }),
     });
     support.addVulkan(scene_pass_tests.root_module, ctx.vulkan);
+    // The pass fixture includes the drawing backend directly. Link only the
+    // additional production scene layers, not another copy of the pass.
+    scene_pass_tests.root_module.addCSourceFiles(.{ .files = &support.projection_sources, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
+    scene_pass_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/node.c", "src/scene_outputs.c", "src/scene_damage.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_draw.c", "src/scene_output_ribbon.c", "src/ribbon.c", "src/glass.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra" } });
     scene_pass_tests.root_module.addIncludePath(ctx.shader_headers);
     scene_pass_tests.root_module.addCSourceFile(.{ .file = b.path("src/scene_pass_test.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1", "egl", "glesv2", "gbm" }) |lib| {

@@ -59,6 +59,8 @@ pub const App = struct {
     footer: [3]W = undefined,
     modal: W = .{ .kind = .container },
     modal_buttons: [2]W = undefined,
+    /// The order `modal_buttons` were built in.
+    modal_order: ui.widgets.dialog_footer.Order = .trailing,
     initialized: bool = false,
     dispatcher: ui.input.Dispatcher = .{},
     pending: Pending = .none,
@@ -124,6 +126,43 @@ pub const App = struct {
     pub fn timeoutMs(self: *App, now: i64) ?i64 {
         return if (self.animationTimeout(now)) |wait| wait else null;
     }
+    const cancel_id = 20;
+    const force_id = 21;
+    const ModalFooter = ui.widgets.dialog_footer.Footer(enum { force, cancel });
+
+    /// Builds the confirmation's Force quit (primary) and Cancel buttons in
+    /// the user's order; ids, not positions, say what they do.
+    fn arrangeModal(self: *App) void {
+        const footer_actions = [_]ModalFooter.Action{ .{ .id = .force, .role = .primary }, .{ .id = .cancel, .role = .cancel } };
+        self.modal_order = ui.widgets.dialog_footer.preferred;
+        const seq = ModalFooter.sequence(&footer_actions, self.modal_order);
+        for (seq.slice(), &self.modal_buttons) |index, *widget| {
+            widget.* = switch (footer_actions[index].id) {
+                .cancel => self.button(tr("Cancel"), cancel_id, 120),
+                .force => self.button(tr("Force quit"), force_id, 120),
+            };
+            if (footer_actions[index].id == .force) widget.kind.button.variant = .primary;
+        }
+        self.modal.children = &self.modal_buttons;
+        self.modal.linkParents();
+    }
+
+    fn modalButton(self: *App, id: usize) *W {
+        for (&self.modal_buttons) |*widget| if (widget.kind.button.id == id) return widget;
+        return &self.modal_buttons[0];
+    }
+
+    /// The preference changed under an open confirmation: rebuild in the new
+    /// order, drop any held press and keep focus on the same action.
+    fn followModalOrder(self: *App) void {
+        if (self.modal_order == ui.widgets.dialog_footer.preferred) return;
+        const focused_id = if (self.dispatcher.focused) |widget| widget.kind.button.id else cancel_id;
+        self.arrangeModal();
+        self.layout();
+        self.dispatcher.reset();
+        if (self.confirmation != null) self.dispatcher.focus(&self.modal, self.modalButton(focused_id));
+    }
+
     fn button(self: *App, label: []const u8, id: usize, width: f32) W {
         return .{ .kind = .{ .button = .{ .label = label, .owner = self, .id = id, .on_click = clicked } }, .width = .{ .fixed = width }, .height = .{ .fixed = 34 } };
     }
@@ -165,9 +204,8 @@ pub const App = struct {
             .{ .kind = .container, .height = .{ .fixed = 28 } },
         };
         self.root = .{ .kind = .container, .direction = .column, .children = &self.sections, .@"align" = .stretch };
-        self.modal_buttons = .{ self.button(tr("Cancel"), 20, 120), self.button(tr("Force quit"), 21, 120) };
-        self.modal_buttons[1].kind.button.variant = .primary;
-        self.modal = .{ .kind = .container, .gap = 12, .children = &self.modal_buttons };
+        self.modal = .{ .kind = .container, .gap = 12 };
+        self.arrangeModal();
         self.root.linkParents();
         self.modal.linkParents();
         self.layout();
@@ -274,8 +312,9 @@ pub const App = struct {
                 @memcpy(confirmation.name[0..confirmation.len], row.name[0..confirmation.len]);
                 self.confirmation = confirmation;
                 self.cancelDrag();
+                self.followModalOrder();
                 self.dispatcher.reset();
-                self.dispatcher.focus(&self.modal, &self.modal_buttons[0]);
+                self.dispatcher.focus(&self.modal, self.modalButton(cancel_id));
             }
         }
         self.dirty = true;
@@ -338,7 +377,7 @@ pub const App = struct {
                     self.dispatcher.focus(&self.root, null);
                 }
             }
-            self.dispatcher.pointerButtonDown(self.tree(), self.px, self.py);
+            self.dispatcher.pointerButtonDownWithMods(self.tree(), self.px, self.py, .{ .shift = self.shift });
         }
         self.dirty = true;
     }
@@ -375,6 +414,8 @@ pub const App = struct {
         }
         if (sym == c.XKB_KEY_Escape) {
             if (self.toolbar[0].kind.text_input.value.len > 0) {
+                self.dispatcher.text_clicks.reset();
+                self.dispatcher.text_drag = null;
                 ui.widgets.text_input.selectAll(&self.toolbar[0]);
                 ui.widgets.text_input.insertText(a, &self.toolbar[0], "") catch {};
             }
@@ -424,7 +465,7 @@ pub const App = struct {
             self.clampScroll();
         } else if (!self.ctrl and !self.alt and text.len > 0) {
             self.dispatcher.focus(&self.root, &self.toolbar[0]);
-            ui.widgets.text_input.insertText(a, &self.toolbar[0], text) catch {};
+            _ = self.dispatcher.keyEvent(a, .{ .char = text }, .{}) catch return;
         }
     }
     fn activateFocused(self: *App) void {
@@ -548,7 +589,10 @@ pub const App = struct {
             layer.finish();
         }
         self.paintFooterStatus(cr);
-        if (self.confirmation) |confirmation| self.paintConfirmation(cr, confirmation);
+        if (self.confirmation) |confirmation| {
+            self.followModalOrder();
+            self.paintConfirmation(cr, confirmation);
+        }
     }
     pub const paintSummary = summary.paint;
     pub const paintTable = table.paint;

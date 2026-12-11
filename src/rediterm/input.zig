@@ -127,6 +127,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     // Modifier presses carry no input, and Ctrl+Shift must keep the
     // selection until the copy key arrives.
     if (isModifier(sym) or self.closing) return;
+    find.interrupt(self);
     if (self.close_dialog.target != null) return self.close_dialog.key(self, sym);
     if (tabShortcutOf(self, sym)) |shortcut| {
         menus.dismiss(self);
@@ -238,6 +239,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     controls.motion(self, old_y);
     if (self.menu.isOpen()) return menus.motion(self);
     find.motion(self);
+    if (find.drag(self) or self.find_primary_down) return;
     const tab = self.inputTab() orelse return;
     const session = tab.session orelse return;
     if (self.scrollbar_drag.active) {
@@ -254,13 +256,27 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
 
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     if (self.closing) return;
+    if (!pressed and button == 0x110 and self.find_primary_down) {
+        self.find_primary_down = false;
+        self.find_dragging = false;
+        return;
+    }
+    if (pressed) self.find_paste_owner = null;
+    if (pressed and button == 0x110) self.find_primary_down = false;
+    if (pressed and (button != 0x110 or !find.overQuery(self) or self.menu.isOpen() or self.close_dialog.target != null)) find.interrupt(self);
     if (self.close_dialog.target != null) {
         if (button == 0x110) self.close_dialog.handleButton(self, pressed);
         return;
     }
     if (pressed) hints.close(self);
-    if (pressed and menus.press(self, button == 0x110)) return;
-    if (pressed and controls.press(self, button == 0x110)) return;
+    if (pressed and menus.press(self, button == 0x110)) {
+        find.interrupt(self);
+        return;
+    }
+    if (pressed and controls.press(self, button == 0x110)) {
+        find.interrupt(self);
+        return;
+    }
     if (pressed and find.press(self, button)) return;
     const tab = self.inputTab() orelse return;
     const session = tab.session orelse return;
@@ -323,6 +339,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
 
 /// Releases buttons a program saw pressed; a selection being dragged stays.
 pub fn cancelDrag(self: *App) void {
+    find.interrupt(self);
     self.selection_drag.cancel();
     self.scrollbar_drag.end();
     if (self.mouse_buttons != 0) if (self.current()) |tab| if (tab.session) |session| {

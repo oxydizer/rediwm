@@ -79,6 +79,55 @@ static void damage_event_for_buffer(struct leaf *l, const pixman_region32_t *dam
     damage_box(l, piece, true);
   }
 }
+// The renderer snaps layout edges before the output transform. Use those
+// same edges for damage, including empty reveals.
+static void reveal_region(pixman_region32_t *r, struct rediwm_edges e) {
+  pixman_region32_init(r);
+  const struct rediwm_snap b = rediwm_edges_snap(e);
+  if (b.width > 0 && b.height > 0)
+    pixman_region32_union_rect(r, r, b.x, b.y, b.width, b.height);
+}
+static struct rediwm_edges reveal_extent(const struct rediwm_item *item) {
+  struct rediwm_edges e = item->edges;
+  if (item->has_reveal) {
+    e.x1 = fmax(e.x1, item->reveal.x1);
+    e.y1 = fmax(e.y1, item->reveal.y1);
+    e.x2 = fmin(e.x2, item->reveal.x2);
+    e.y2 = fmin(e.y2, item->reveal.y2);
+  }
+  return e;
+}
+static void damage_reveal_change(struct leaf *l, struct rediwm_edges old,
+                                 struct rediwm_edges now) {
+  if (old.x1 == now.x1 && old.y1 == now.y1 &&
+      old.x2 == now.x2 && old.y2 == now.y2) return;
+  pixman_region32_t removed, added, inner;
+  reveal_region(&removed, old);
+  reveal_region(&inner, now);
+  pixman_region32_subtract(&removed, &removed, &inner);
+  pixman_region32_fini(&inner);
+  reveal_region(&added, now);
+  reveal_region(&inner, old);
+  pixman_region32_subtract(&added, &added, &inner);
+  pixman_region32_fini(&inner);
+  int count;
+  const pixman_box32_t *boxes = pixman_region32_rectangles(&removed, &count);
+  for (int i = 0; i < count; i++) {
+    const struct rediwm_snap b = {boxes[i].x1, boxes[i].y1,
+        boxes[i].x2 - boxes[i].x1, boxes[i].y2 - boxes[i].y1};
+    emit_snap(l, b);
+    damage_box(l, b, true);
+  }
+  boxes = pixman_region32_rectangles(&added, &count);
+  for (int i = 0; i < count; i++) {
+    const struct rediwm_snap b = {boxes[i].x1, boxes[i].y1,
+        boxes[i].x2 - boxes[i].x1, boxes[i].y2 - boxes[i].y1};
+    emit_snap(l, b);
+    damage_box(l, b, false);
+  }
+  pixman_region32_fini(&removed);
+  pixman_region32_fini(&added);
+}
 // present(): graph -> damage. Reads items, never the source's geometry; rounds
 // and tells the screen and the damage events what changed.
 // Returns the box the leaf was snapped to.
@@ -104,7 +153,11 @@ static struct rediwm_snap present_leaf(struct leaf *l) {
     paints = paints && item->content.color[3] > 0;
   } else if (item->kind == REDIWM_ITEM_RIBBON) {
     paints = paints && item->content.opacity > 0 && item->ribbon->count >= 4;
-  } else if (item->kind == REDIWM_ITEM_EFFECT && item->blur_region) {
+  } else if (item->kind == REDIWM_ITEM_EFFECT &&
+             (item->blur_region || item->has_reveal || l->shown_has_reveal || l->has_shown)) {
+    // Once an effect participates in reveal damage, retain its presentation
+    // history through clip removal, disable and retirement. Its foreground
+    // need not paint any pixels for the backdrop itself to change.
     paints = paints && item->content.opacity > 0;
   } else if (item->kind == REDIWM_ITEM_EFFECT || item->kind == REDIWM_ITEM_SHADOW) {
     paints = false;
@@ -132,6 +185,16 @@ static struct rediwm_snap present_leaf(struct leaf *l) {
       l->has_shown = true;
     }
   }
+  if (paints && (item->has_reveal || l->shown_has_reveal)) {
+    const struct rediwm_edges now = reveal_extent(item);
+    if (!restyled) {
+      const struct rediwm_edges old = l->shown_has_reveal ? l->shown_reveal :
+          (struct rediwm_edges){l->shown.x, l->shown.y, l->shown.x + l->shown.width, l->shown.y + l->shown.height};
+      damage_reveal_change(l, old, now);
+    }
+    l->shown_reveal = now;
+  }
+  l->shown_has_reveal = paints && item->has_reveal;
   if (item->kind != REDIWM_ITEM_RECT && item->kind != REDIWM_ITEM_EFFECT) {
     struct rediwm_buffer *b = rediwm_buffer_from_node(l->source);
     struct wlr_buffer *backing = b->buffer;
@@ -167,6 +230,12 @@ struct wlr_client_buffer *wlr_client_buffer_create(struct wlr_buffer *buffer,
 bool wlr_client_buffer_apply_damage(struct wlr_client_buffer *client_buffer,
                                     struct wlr_buffer *next,
                                     const pixman_region32_t *damage);
+struct wlr_client_buffer *rediwm_projection_upload_buffer(struct rediwm_projection *p,
+                                                         struct wlr_renderer *renderer, struct wlr_buffer *buffer) {
+  struct wlr_client_buffer *client = wlr_client_buffer_create(buffer, renderer);
+  if (client && p->uploads.uploaded) p->uploads.uploaded(p->uploads.data, buffer);
+  return client;
+}
 // A plain buffer replaced on a scene node gets a new texture and a full
 // upload. Wrapping it in a client buffer instead lets the next frame's
 // damage update that texture in place, as for shm clients. The source node's
@@ -189,11 +258,12 @@ bool rediwm_projection_present_owned(struct rediwm_projection *p,
                                                   damage ? damage : &whole);
     pixman_region32_fini(&whole);
     if (updated) {
+      if (p->uploads.uploaded) p->uploads.uploaded(p->uploads.data, buffer);
       rediwm_projection_damage_buffer(p, &source->node, damage);
       return true;
     }
   }
-  struct wlr_client_buffer *next = wlr_client_buffer_create(buffer, renderer);
+  struct wlr_client_buffer *next = rediwm_projection_upload_buffer(p, renderer, buffer);
   if (!next) {
     // Without a texture wrapper, fall back to the plain buffer.
     if (current)

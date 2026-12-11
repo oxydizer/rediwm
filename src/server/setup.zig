@@ -99,6 +99,8 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
         loaded.polkit.enable = false;
     }
     if (!greeter) @import("ui").shell_icons.configure(io, if (loaded.theme_pack) |theme_pack| theme_pack.root else "");
+    // The greeter keeps the default order: it never reads a user's preferences.
+    if (!greeter) @import("ui").widgets.dialog_footer.preferred = loaded.compositor.dialog_button_order;
     ui_theme.global = loaded.theme;
     ui_theme.taskbar_override = if (loaded.taskbar_theme) |chosen| ui_theme.taskbarTokens(chosen) else null;
     @import("ui").text.setFontPreferences(ui_theme.global.font, ui_theme.global.mono_font, ui_theme.global.font_rendering);
@@ -154,6 +156,8 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     errdefer if (!renderer.isGles2()) server.renderer_lost.link.remove();
     try initSession(server, world_tree);
     @import("../config_runtime/app_colors.zig").sync(server);
+    // Qt and GTK 3 apps follow the dialog button order too.
+    @import("../config_runtime/app_colors.zig").syncDialogOrder(server);
 }
 
 fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
@@ -369,7 +373,7 @@ fn initProtocols(server: *Server) CompositorError!void {
 
     const compositor = wlr.Compositor.create(server.wl_server, 6, server.renderer) catch return error.CompositorCreateFailed;
     server.compositor = compositor;
-    server.world.projection.watch(compositor);
+    server.output_renderer.watchSurfaces(server.world.projection, compositor);
     _ = wlr.Subcompositor.create(server.wl_server) catch return error.SubcompositorCreateFailed;
     _ = wlr.DataDeviceManager.create(server.wl_server) catch return error.DataDeviceManagerCreateFailed;
     _ = wlr.DataControlManagerV1.create(server.wl_server) catch return error.DataControlManagerCreateFailed;

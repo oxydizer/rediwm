@@ -10,8 +10,15 @@ struct rediwm_tree;
 struct rediwm_scene;
 struct wlr_surface_state;
 struct rediwm_projection;
+struct wlr_compositor;
+struct rediwm_upload_observer;
+void rediwm_projection_watch(struct rediwm_projection *, struct wlr_compositor *, struct rediwm_upload_observer);
 struct rediwm_item;
 struct rediwm_clip_spec;
+struct wlr_box;
+// Leaf-local reveal bounds, independent of texture geometry. NULL removes them.
+// Empty boxes conceal the leaf; negative sizes and tree targets are invalid.
+bool rediwm_projection_set_reveal_clip(struct rediwm_node *, const struct wlr_box *);
 // Synchronous traversal of the whole displayed graph (bottom-to-top unless
 // reverse is true). World geometry comes from resolved items; `transport` is the
 // scene node that owns the item's buffer, texture and wait points: the source
@@ -115,6 +122,10 @@ void rediwm_projection_damage_buffer(struct rediwm_projection *,
 // Returns whether the texture was updated in place.
 struct wlr_renderer;
 struct wlr_buffer;
+struct wlr_client_buffer;
+// Upload once into a texture that nodes can share. The caller owns one buffer lock.
+struct wlr_client_buffer *rediwm_projection_upload_buffer(struct rediwm_projection *, struct wlr_renderer *,
+                                                          struct wlr_buffer *);
 bool rediwm_projection_present_owned(struct rediwm_projection *,
                                      struct rediwm_buffer *,
                                      struct wlr_renderer *,

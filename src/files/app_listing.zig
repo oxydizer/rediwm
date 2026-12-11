@@ -6,6 +6,7 @@ const ui_profile = @import("ui_profile.zig");
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const App = @import("app.zig").App;
+const app_search = @import("app_search.zig");
 const anim = @import("ui").anim;
 const c = @import("c_gfx");
 const worker_mod = @import("worker.zig");
@@ -30,8 +31,19 @@ const formatPermissions = @import("app_draw.zig").formatPermissions;
 
 pub fn navigate(self: *App, new_path: []const u8) void {
     if (!self.recentAvailable() and recent.isLocation(new_path)) return;
-    self.rememberView();
+    app_search.captureView(self) catch return;
     self.history.navigate(new_path) catch return;
+    self.applyHistoryNav(self.history.current);
+}
+
+pub fn navigateAndReveal(self: *App, item_path: []const u8) !void {
+    const owned = try self.allocator.dupe(u8, item_path);
+    errdefer self.allocator.free(owned);
+    const parent = std.fs.path.dirname(owned) orelse return error.InvalidSelectionParent;
+    try app_search.captureView(self);
+    if (self.history.view.search == null) return error.NoSearch;
+    try self.history.navigate(parent);
+    self.history.view.reveal = owned;
     self.applyHistoryNav(self.history.current);
 }
 
@@ -118,28 +130,30 @@ pub fn cancelInitialSelection(self: *App) void {
 }
 
 pub fn back(self: *App) void {
-    self.rememberView();
+    if (!self.history.canBack()) return;
+    app_search.captureView(self) catch return;
     if (self.history.back() catch null) |path| {
         self.applyHistoryNav(path);
     }
 }
 
 pub fn forward(self: *App) void {
-    self.rememberView();
+    if (!self.history.canForward()) return;
+    app_search.captureView(self) catch return;
     if (self.history.forward() catch null) |path| {
         self.applyHistoryNav(path);
     }
 }
 
 pub fn up(self: *App) void {
-    self.rememberView();
+    app_search.captureView(self) catch return;
     if (self.history.up() catch null) |path| {
         self.applyHistoryNav(path);
     }
 }
 
 pub fn home(self: *App) void {
-    self.rememberView();
+    app_search.captureView(self) catch return;
     if (self.history.home(self.home_dir) catch null) |path| {
         self.applyHistoryNav(path);
     }
@@ -174,6 +188,7 @@ pub fn listingAllocator(self: *const App) std.mem.Allocator {
 
 pub fn applyHistoryNav(self: *App, path: []const u8) void {
     cancelInitialSelection(self);
+    app_search.reset(self);
     // Keep browsing virtually while the target remains inside the original
     // missing directory. This also makes Back/Forward work for nested ghosts.
     var transfer_browse = false;
@@ -212,9 +227,7 @@ pub fn applyHistoryNav(self: *App, path: []const u8) void {
     self.text_dragging = false;
     self.updateTitle();
     self.menu = null;
-    self.search.text.clearRetainingCapacity();
-    self.search.cursor = 0;
-    self.search_visible = false;
+    app_search.restoreField(self);
     // Drop the previous rows before starting a scan that may take a while.
     self.items.deinit(self.listingAllocator());
     self.items = .empty;
@@ -248,7 +261,11 @@ pub fn applyHistoryNav(self: *App, path: []const u8) void {
         self.rebuildView();
         if (self.restore_view) self.restoreView();
     } else {
+        if (self.history.view.reveal) |item_path| {
+            if (std.mem.startsWith(u8, std.fs.path.basename(item_path), ".")) self.show_hidden = true;
+        }
         self.active_request_id = self.worker.navigateLocation(path, self.show_hidden, self.history.archive_len);
+        self.syncRecursiveSearch();
     }
     self.invalidate();
 }
@@ -399,7 +416,10 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
         }
         return;
     }
-    if (self.snapshot) |old| old.destroy();
+    if (self.snapshot) |old| {
+        if (std.mem.eql(u8, old.dir, snap.dir)) app_search.requestRefresh(self);
+        old.destroy();
+    }
     self.snapshot = snap;
     // A listing carries a Git result on entering a folder; a rescan keeps
     // the window's until the Git thread publishes the next.
@@ -412,6 +432,22 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
     self.column_resize = null;
     self.clampSidebarScroll();
     if (!self.recursive_search_active) self.loading = false;
+    if (self.restore_view) {
+        if (self.history.view.reveal) |path| {
+            if (!self.show_hidden and @import("worker_scan.zig").isHiddenEntry(snap.hidden_entries, std.fs.path.basename(path))) {
+                self.toggleHidden();
+                return;
+            }
+            // A search can find a file inside a repository while Git View is
+            // showing only changed files. Show the filesystem row on entry.
+            for (snap.items) |item| {
+                if (!std.mem.eql(u8, item.path, path) or item.missing) continue;
+                if (self.changedOnly()) self.changed_only = false;
+                if (!item.is_dir) self.folders_only = false;
+                break;
+            }
+        }
+    }
     // The new folder may have a different name from the items a search matched.
     if (self.grouped_folder_selection) |path| {
         if (!self.changedOnly() and self.search.text.items.len > 0) {
@@ -429,7 +465,7 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
     self.revalidateFolderSizes();
     self.rebuildView();
     self.transfer_rows_dirty = false;
-    if (self.restore_view) {
+    if (self.restore_view and !self.recursive_search_active and self.history.view.reveal == null) {
         if (self.menu == .file) self.dismissMenu();
         self.restoreView();
     }
@@ -469,7 +505,8 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
 pub fn applyInitialSelection(self: *App, dir: []const u8, request_id: u64) void {
     if (isStaleSnapshot(request_id, self.active_request_id)) return;
     if (!std.mem.eql(u8, dir, self.history.current)) return;
-    const one = self.initial_selection;
+    const history_reveal = if (self.restore_view) self.history.view.reveal else null;
+    const one = self.initial_selection orelse history_reveal;
     if (one == null and self.initial_selections.items.len == 0) return;
     const paths: []const []const u8 = if (self.initial_selections.items.len > 0)
         self.initial_selections.items
@@ -478,12 +515,16 @@ pub fn applyInitialSelection(self: *App, dir: []const u8, request_id: u64) void 
     for (paths) |path| {
         if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse "/", dir)) return;
     }
-    defer cancelInitialSelection(self);
+    defer {
+        if (history_reveal != null) self.restore_view = false;
+        cancelInitialSelection(self);
+    }
     // Give keyboard focus to the first requested item that is actually shown.
     var first: ?usize = null;
     for (paths) |path| {
         for (self.items.items, 0..) |item, i| {
-            if (item.missing or !std.mem.eql(u8, item.path, path)) continue;
+            if (item.missing or (history_reveal != null and (item.transfer_stub or item.transfer_ghost)) or
+                !std.mem.eql(u8, item.path, path)) continue;
             first = i;
             break;
         }
@@ -493,7 +534,7 @@ pub fn applyInitialSelection(self: *App, dir: []const u8, request_id: u64) void 
     if (self.menu == .file) self.dismissMenu();
     for (self.items.items) |*row| row.selected = false;
     for (self.items.items) |*row| {
-        if (row.missing) continue;
+        if (row.missing or (history_reveal != null and (row.transfer_stub or row.transfer_ghost))) continue;
         for (paths) |path| {
             if (std.mem.eql(u8, row.path, path)) {
                 row.selected = true;
@@ -635,7 +676,7 @@ pub fn rebuildView(self: *App) void {
     self.last_click_index = null;
     if (self.error_message == null) {
         if (self.recursive_search_active) {
-            for (self.recursive_results.items) |result| {
+            for (app_search.displayedResults(self)) |result| {
                 if (!self.matches(result)) continue;
                 const previous = if (selected_paths.get(result.path)) |item| prev: {
                     break :prev if (std.meta.eql(item.entry_key, result.entry_key)) item else null;
@@ -766,11 +807,11 @@ pub fn rebuildView(self: *App) void {
     if (file_menu_open and (menu_targets_changed or old_selection_count != new_selection_count or
         (old_focus != null and self.focused_index == null))) self.dismissMenu();
     _ = self.validatedMenuCount();
-    self.clampScroll();
     if (self.recursive_search_active) {
-        const projected = self.recursive_results.items.len;
+        const projected = app_search.displayedResults(self).len;
         self.recursive_next_projection_count = @max(32, projected * 2);
     }
+    if (self.recursive_search_active and self.restore_view) self.restoreView() else self.clampScroll();
     self.invalidate();
 }
 

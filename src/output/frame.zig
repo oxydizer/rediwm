@@ -216,8 +216,9 @@ pub fn handleFrame(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
 
 pub fn runFrame(output: *Output) void {
     const frame_started = stats.nowNs();
-    if (output.server.commit_timing) |timing| timing.beforeFrame(output, frame_started);
     const late_plan = late.takePlan(output);
+    if (output.server.output_renderer.deferIfBusy(output.wlr_output)) return;
+    if (output.server.commit_timing) |timing| timing.beforeFrame(output, frame_started);
     // Stage timing costs a clock read per boundary (and two per animation
     // sample); only pay it while someone is reading the stats.
     const observing = output.server.observingStats(frame_started);
@@ -240,6 +241,8 @@ pub fn runFrame(output: *Output) void {
     anim.observeBegin();
     const switcher_animating = output.server.switcher.tick(output, now_ms);
     const dock_animating = output.dock.tick(output, now_ms);
+    // A settings slider drag previews here, once a frame, before the bar paints.
+    if (output.server.input.open_control_center) |cc| cc.applyAppearancePreview();
     const taskbar_started = if (observing) stats.nowNs() else 0;
     var bar_animating = false;
     if (output.taskbar) |bar| bar_animating = bar.tick(now_ms);
@@ -376,7 +379,7 @@ pub fn runFrame(output: *Output) void {
                     output.greeter_commit_seq = null;
                 }
             } else {
-                if (hdr.signal(output)) hdr.buildFailed(output);
+                if (hdr.signal(output) and !output.server.output_renderer.deferIfBusy(output.wlr_output)) hdr.buildFailed(output);
                 committed = false;
             }
             if (committed) {

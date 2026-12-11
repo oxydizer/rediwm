@@ -485,8 +485,13 @@ pub fn renderToolbar(self: *App, cr: *c.api.cairo_t) void {
     c.api.cairo_stroke(cr);
 
     shell_ui.setSource(cr, ui_theme.global.window_fg);
-    const current_width = shell_ui.measureText(cr, cur_str, shell_ui.textSize(), true);
-    shell_ui.drawText(cr, cur_str, 126.0 + (48.0 - current_width) / 2.0, 26.0, shell_ui.textSize(), true);
+    if (self.focus == .page_number) paintActiveField(self, cr, &self.editor, 26.0) else {
+        c.api.cairo_save(cr);
+        defer c.api.cairo_restore(cr);
+        c.api.cairo_rectangle(cr, 130, 8, 40, 28);
+        c.api.cairo_clip(cr);
+        shell_ui.drawText(cr, cur_str, 130, 26.0, shell_ui.textSize(), false);
+    }
 
     var total_buf: [32]u8 = undefined;
     const total_str = std.fmt.bufPrint(&total_buf, "/ {d}", .{self.n_pages}) catch "";
@@ -498,6 +503,47 @@ pub fn renderToolbar(self: *App, cr: *c.api.cairo_t) void {
     const zstr = std.fmt.bufPrint(&zbuf, "{d}%", .{@as(i32, @intFromFloat(@round(self.zoom * 100.0)))}) catch "100%";
     const zoom_width = shell_ui.measureText(cr, zstr, shell_ui.textSize(), true);
     shell_ui.drawText(cr, zstr, 246.0 + (36.0 - zoom_width) / 2.0, 26.0, shell_ui.textSize(), true);
+}
+
+pub fn fieldTextArea(self: *const App) @import("../files/header.zig").Rect {
+    if (self.focus == .page_number) return .{ .x = 130, .y = 8, .w = 40, .h = 28 };
+    const bar = self.searchBarRect();
+    return .{ .x = bar.x + 10, .y = bar.y, .w = @max(0, bar.w - 110), .h = bar.h };
+}
+
+fn paintActiveField(self: *App, cr: *c.api.cairo_t, edit: *@import("../files/editor.zig").Editor, baseline: f64) void {
+    const area = fieldTextArea(self);
+    const size = shell_ui.textSize();
+    edit.normalize();
+    const txt = edit.text.items;
+    const pen = shell_ui.measureText(cr, txt[0..edit.cursor], size, false);
+    edit.scroll = @max(0, @max(pen - @max(0, area.w - 2), @min(edit.scroll, pen)));
+    const x = area.x - edit.scroll;
+    const metrics = shell_ui.fontMetrics(cr, size);
+    const top = baseline - metrics.ascent;
+    const h = metrics.ascent + metrics.descent;
+    c.api.cairo_save(cr);
+    defer c.api.cairo_restore(cr);
+    c.api.cairo_rectangle(cr, area.x, area.y, area.w, area.h);
+    c.api.cairo_clip(cr);
+    const sel = edit.selection();
+    const palette = ui_theme.shellPalette();
+    if (sel[0] != sel[1]) {
+        const left = shell_ui.measureText(cr, txt[0..sel[0]], size, false);
+        const right = shell_ui.measureText(cr, txt[0..sel[1]], size, false);
+        shell_ui.setSource(cr, palette.selectionColor());
+        c.api.cairo_rectangle(cr, x + left, top, right - left, h);
+        c.api.cairo_fill(cr);
+    }
+    shell_ui.setSource(cr, ui_theme.global.window_fg);
+    if (txt.len == 0 and self.focus == .search) {
+        const fg = ui_theme.global.window_fg;
+        shell_ui.setSource(cr, .{ fg[0], fg[1], fg[2], fg[3] * 0.5 });
+        shell_ui.drawText(cr, tr("Find in document..."), x, baseline, size, false);
+    } else shell_ui.drawText(cr, txt, x, baseline, size, false);
+    shell_ui.setSource(cr, palette.caretColor());
+    c.api.cairo_rectangle(cr, x + pen, top, palette.caret_width, h);
+    c.api.cairo_fill(cr);
 }
 
 pub fn renderSearchBar(self: *App, cr: *c.api.cairo_t) void {
@@ -534,7 +580,8 @@ pub fn renderSearchBar(self: *App, cr: *c.api.cairo_t) void {
     c.api.cairo_save(cr);
     c.api.cairo_rectangle(cr, search_bar.x + 10.0, search_bar.y, search_bar.w - 110.0, search_bar.h);
     c.api.cairo_clip(cr);
-    shell_ui.drawText(cr, display_txt, search_bar.x + 10.0, search_bar.y + 22.0, shell_ui.textSize(), qtxt.len > 0);
+    if (self.focus == .search) paintActiveField(self, cr, &self.search_editor, search_bar.y + 22.0) else
+        shell_ui.drawText(cr, display_txt, search_bar.x + 10.0, search_bar.y + 22.0, shell_ui.textSize(), false);
     c.api.cairo_restore(cr);
 
     // Result count
@@ -613,9 +660,16 @@ pub fn renderDialog(self: *App, cr: *c.api.cairo_t) void {
         );
     }
 
-    self.renderButtonText(cr, dx + dw - 180, dy + dh - 46, 80, 32, tr("Cancel"), null);
-    const btn_label = if (self.dialog == .password) tr("Unlock") else tr("OK");
-    self.renderButtonText(cr, dx + dw - 90, dy + dh - 46, 70, 32, btn_label, null);
+    const footer = @import("app_pointer.zig");
+    const placed = footer.dialogFooter(self);
+    for (placed.displayed()) |slot| {
+        const r = footer.dialogButtonRect(slot.rect);
+        self.renderButtonText(cr, r.x, r.y, r.w, r.h, switch (slot.action.id) {
+            .cancel => tr("Cancel"),
+            .unlock => tr("Unlock"),
+            .close => tr("Close"),
+        }, null);
+    }
 }
 
 pub fn renderButtonText(self: *App, cr: *c.api.cairo_t, x: f64, y: f64, w: f64, h: f64, label: []const u8, action: ?Action) void {

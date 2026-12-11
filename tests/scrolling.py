@@ -957,6 +957,9 @@ if __name__ == "__main__":
     if only in (None, "polish"):
         from scrolling_polish import polish
         polish()
+    if only in (None, "always-on-top"):
+        from scrolling_always_on_top import always_on_top
+        always_on_top()
     if only == "x11" or (only is None and os.getenv("REDIWM_TEST_XWAYLAND") == "1"):
         from scrolling_xwayland import x11_strip_clicks
         x11_strip_clicks()

@@ -49,6 +49,10 @@ ext-session-lock) are in the root `AGENTS.md`.
 * `Lock.covered()` releases the lock-before-sleep inhibitor; the builtin lock
   also sets `Output.lock_commit_pending`.
 
+* A failed idle wake stays pending until input can enable the output. If
+  another output woke successfully, input there remains usable. The
+  single- and two-output failure cases run in `tests/idle.py`.
+
 * **The lock never polls.** Its one timer redraws the clock at the next minute
   boundary; the PAM worker (`auth.c`) signals an eventfd that `Lock.authReady`
   watches only while an attempt runs. Don't add a periodic tick (a 100 ms one

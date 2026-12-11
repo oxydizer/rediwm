@@ -6,6 +6,7 @@ const anim = @import("ui").anim;
 const c = @import("c_gfx");
 const header = @import("header.zig");
 const ui_theme = @import("ui").theme;
+const dialog_footer = @import("ui").widgets.dialog_footer;
 const clipDamage = @import("app_draw.zig").clipDamage;
 const clipDamageRegions = @import("app_draw.zig").clipDamageRegions;
 const app_tests = @import("app_tests.zig");
@@ -561,6 +562,46 @@ test "toolbar surface owns enabled hover targets and clears disabled and departe
     try std.testing.expect(app.hoveredToolbarButton() == null);
 }
 
+test "Drives proximity damage covers the complete painted row" {
+    const saved_theme = ui_theme.global;
+    defer ui_theme.global = saved_theme;
+    ui_theme.global.button_hover_glow_enabled = true;
+    ui_theme.global.border_glow = .{ 1, 0.7, 0.3, 1 };
+    ui_theme.global.border_glow_reach = 24;
+    ui_theme.global.border_glow_length = 24;
+    ui_theme.global.border_glow_depth = 4;
+
+    const volumes = [_]@import("volumes.zig").Volume{
+        .{ .id = "/b/sdb1", .label = "STICK", .mount = null, .size = 1 << 30, .kind = .stick },
+    };
+    const section = @import("app_model.zig").SidebarSection.disks;
+
+    for ([_]i32{ 32, 40 }) |step| {
+        var app = try testApp();
+        defer app.deinit();
+        app.w = 800;
+        app.h = 1000;
+        app.place_px = step;
+        app.device_list.items = &volumes;
+        app.sidebar_expanded[@backingInt(section)] = true;
+
+        const card = app.sidebarLayout().cards[@backingInt(section)];
+        var row = app.placeRect(app.deviceBase());
+        row.y += @floatFromInt(card.y + card.header_height - app.deviceBodyOrigin());
+
+        const x = row.x + 12;
+        const y = row.y + row.h / 2;
+        app.dirty = false;
+        app.paint_damage = null;
+        app.damageSidebarProximity(x, y, x + 1, y);
+
+        try std.testing.expect(app.dirty);
+        const damage = app.paint_damage orelse return error.MissingDamage;
+        try std.testing.expect(damage.contains(x, row.y + 1));
+        try std.testing.expect(damage.contains(x, row.y + row.h - 1));
+    }
+}
+
 test "toolbar proximity uses shared button geometry and damages in-button motion" {
     var app = try testApp();
     defer app.deinit();
@@ -600,20 +641,32 @@ test "generic modal button feedback follows the painted footer" {
         .new_branch,
     };
 
-    for (generic_kinds) |kind| {
-        app.dialog = .{ .kind = kind, .title = "Test" };
+    // Controls are indexed by declared action (0 confirms, 1 cancels), not
+    // by position: in the default order Cancel is left of the primary.
+    const saved_order = dialog_footer.preferred;
+    defer dialog_footer.preferred = saved_order;
+    for ([_]dialog_footer.Order{ .trailing, .leading }) |order| {
+        dialog_footer.preferred = order;
+        const confirm_x = if (order == .trailing) dx + dw - 56 else dx + dw - 144;
+        const cancel_x = if (order == .trailing) dx + dw - 144 else dx + dw - 56;
+        for (generic_kinds) |kind| {
+            app.dialog = .{ .kind = kind, .title = "Test" };
 
-        app.mouse_x = dx + dw - 144;
-        app.mouse_y = dy + 98;
-        _ = @import("app_dialog_buttons.zig").step(&app, 1000);
-        try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[0].state.pointer);
-        try std.testing.expectEqual(@as(usize, 1), app.hoverKey());
+            app.mouse_x = confirm_x;
+            app.mouse_y = dy + 98;
+            _ = @import("app_dialog_buttons.zig").step(&app, 1000);
+            try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[0].state.pointer);
+            try std.testing.expectEqual(@as(usize, 1), app.hoverKey());
+            const footer = @import("app_dialog_buttons.zig").Footer.init(&app);
+            try std.testing.expectEqual(@as(?@import("app_dialog_buttons.zig").FooterAction, .confirm), footer.hit(app.mouse_x, app.mouse_y));
 
-        app.mouse_x = dx + dw - 56;
-        _ = @import("app_dialog_buttons.zig").step(&app, 1000);
-        try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[1].state.pointer);
-        try std.testing.expectEqual(@as(usize, 2), app.hoverKey());
+            app.mouse_x = cancel_x;
+            _ = @import("app_dialog_buttons.zig").step(&app, 1000);
+            try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[1].state.pointer);
+            try std.testing.expectEqual(@as(usize, 2), app.hoverKey());
+        }
     }
+    dialog_footer.preferred = .trailing;
 
     app.dialog = .{
         .kind = .conflict,
@@ -633,9 +686,9 @@ test "generic modal button feedback follows the painted footer" {
     // top of the actual button is outside the old 130px dialog layout.
     app.dialog.?.service_conflict = true;
     const footer = @import("app_dialog_buttons.zig").Footer.init(&app);
-    const first = footer.box(0);
+    const first = footer.box(.skip).?;
     app.handleMotion(first.x + 10, first.y + 1);
-    try std.testing.expectEqual(@as(?usize, 0), footer.hit(app.mouse_x, app.mouse_y));
+    try std.testing.expectEqual(@as(?@import("app_dialog_buttons.zig").FooterAction, .skip), footer.hit(app.mouse_x, app.mouse_y));
     try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[0].state.pointer);
     app.closeDialog();
     try std.testing.expect(app.dialog == null);
@@ -663,4 +716,42 @@ test "inline rename feedback clears departed targets" {
     app.handleMotion(-1, -1);
     try std.testing.expectEqual(.idle, app.dialog.?.buttons.footer[1].state.pointer);
     try std.testing.expectEqual(@as(usize, 0), app.hoverKey());
+}
+
+test "small dialog footers take keyboard focus in displayed order" {
+    var app = try testApp();
+    defer app.deinit();
+    const buttons = @import("app_dialog_buttons.zig");
+    const saved_order = dialog_footer.preferred;
+    defer dialog_footer.preferred = saved_order;
+    for ([_]dialog_footer.Order{ .trailing, .leading }) |order| {
+        dialog_footer.preferred = order;
+        // A text dialog: field, then the buttons as shown, then the field.
+        app.dialog = .{ .kind = .new_folder, .title = "New folder" };
+        const first: buttons.FooterAction = if (order == .trailing) .cancel else .confirm;
+        const second: buttons.FooterAction = if (order == .trailing) .confirm else .cancel;
+        app.handleKey(c.XKB_KEY_Tab, "");
+        try std.testing.expectEqual(@as(?buttons.FooterAction, first), app.dialog.?.buttons.focus);
+        app.handleKey(c.XKB_KEY_Tab, "");
+        try std.testing.expectEqual(@as(?buttons.FooterAction, second), app.dialog.?.buttons.focus);
+        app.handleKey(c.XKB_KEY_Tab, "");
+        try std.testing.expectEqual(@as(?buttons.FooterAction, null), app.dialog.?.buttons.focus);
+        app.handleKey(c.XKB_KEY_ISO_Left_Tab, "");
+        try std.testing.expectEqual(@as(?buttons.FooterAction, second), app.dialog.?.buttons.focus);
+        _ = buttons.step(&app, 1000);
+        try std.testing.expect(app.dialog.?.buttons.footer[if (second == .confirm) 0 else 1].state.focused);
+        // Space on a focused Cancel closes without confirming.
+        app.dialog.?.buttons.focus = .cancel;
+        app.handleKey(c.XKB_KEY_space, " ");
+        try std.testing.expect(app.dialog == null);
+    }
+    // Closing a terminal has no Enter default; a focused button still acts.
+    dialog_footer.preferred = .trailing;
+    app.dialog = .{ .kind = .terminal_close, .title = "Close terminal?" };
+    app.handleKey(c.XKB_KEY_Return, "");
+    try std.testing.expect(app.dialog != null and app.dialog.?.kind == .terminal_close);
+    app.handleKey(c.XKB_KEY_Tab, "");
+    try std.testing.expectEqual(@as(?buttons.FooterAction, .cancel), app.dialog.?.buttons.focus);
+    app.handleKey(c.XKB_KEY_Return, "");
+    try std.testing.expect(app.dialog == null);
 }

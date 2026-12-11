@@ -89,6 +89,8 @@ pub const App = struct {
     crop_start: [2]f64 = .{ 0, 0 },
     crop_rect: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     dialog: Dialog = .none,
+    /// The button order the open dialog was last painted with.
+    dialog_order: ?@import("ui").widgets.dialog_footer.Order = null,
     pending: Pending = .none,
     filename: Editor = .{},
     notice: [1024]u8 = @splat(0),
@@ -196,7 +198,7 @@ pub const App = struct {
     pub const confirmDialog = app_dialogs.confirmDialog;
     pub const syncOperation = app_dialogs.syncOperation;
     pub const dialogRect = app_dialogs.dialogRect;
-    pub const dialogButton = app_dialogs.dialogButton;
+    pub const dialogFooter = app_dialogs.dialogFooter;
     pub const filenameRect = app_dialogs.filenameRect;
     pub const placeCaret = app_dialogs.placeCaret;
     pub const filenameText = app_dialogs.filenameText;
@@ -212,6 +214,7 @@ pub const App = struct {
     pub const repaintPending = app_host.repaintPending;
     pub const frameDamage = app_host.frameDamage;
     pub const pointerLeave = app_host.pointerLeave;
+    pub const keyboardLeave = app_host.keyboardLeave;
     pub const handleAxisSource = app_host.handleAxisSource;
     pub const handleAxis = app_host.handleAxis;
     pub const handleAxisStop = app_host.handleAxisStop;
@@ -397,11 +400,46 @@ test "image delete dialog shares keyboard navigation and cancel preserves the im
     app.handleButton(0x110, true);
     app.handleButton(0x110, false);
     try std.testing.expect(!app.deletion.permanent);
+    // The first Tab reveals focus on Cancel; the checkbox sits left of the
+    // buttons, one step back in the displayed order.
     app.handleKey(c.XKB_KEY_Tab, "");
+    app.handleKey(c.XKB_KEY_ISO_Left_Tab, "");
     app.handleKey(c.XKB_KEY_space, "");
     try std.testing.expect(app.deletion.permanent);
+    // Permanent deletion has no Enter default.
+    app.deletion.keyboard_focus = false;
+    app.handleKey(c.XKB_KEY_Return, "");
+    try std.testing.expectEqual(Dialog.trash, app.dialog);
     app.handleKey(c.XKB_KEY_Escape, "");
     try std.testing.expectEqual(Dialog.none, app.dialog);
     try std.testing.expectEqual(@as(usize, 0), app.deletion.paths.items.len);
     try std.testing.expect(app.operation == null and !app.closed);
+}
+
+test "save filename pointer leave interrupts click history and drag" {
+    const paths = [_][:0]const u8{"image.png"};
+    var app: App = .{ .paths = &paths, .selected = 0, .loader = undefined, .thumbnail_loader = undefined };
+    defer app.filename.deinit(std.heap.c_allocator);
+    try app.filename.set(std.heap.c_allocator, "image.png");
+    app.dialog = .save;
+    try std.testing.expectEqual(@as(u8, 1), app.filename.clickCount(1000, 20, 20, false));
+    app.filename_drag = true;
+    app.pointerLeave();
+    try std.testing.expect(!app.filename_drag);
+    try std.testing.expectEqual(@as(u8, 1), app.filename.clickCount(1010, 20, 20, false));
+}
+
+test "save filename keyboard leave resets click history but release preserves it" {
+    const paths = [_][:0]const u8{"image.png"};
+    var app: App = .{ .paths = &paths, .selected = 0, .loader = undefined, .thumbnail_loader = undefined };
+    defer app.filename.deinit(std.heap.c_allocator);
+    try app.filename.set(std.heap.c_allocator, "image.png");
+    app.dialog = .save;
+    try std.testing.expectEqual(@as(u8, 1), app.filename.clickCount(1000, 20, 20, false));
+    app.filename_drag = true;
+    app.handleButton(0x110, false);
+    try std.testing.expect(!app.filename_drag);
+    try std.testing.expectEqual(@as(u8, 2), app.filename.clickCount(1010, 20, 20, false));
+    app.keyboardLeave();
+    try std.testing.expectEqual(@as(u8, 1), app.filename.clickCount(1020, 20, 20, false));
 }

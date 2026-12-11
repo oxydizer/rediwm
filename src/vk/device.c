@@ -72,6 +72,7 @@ static struct vk_device *device_create(struct wlr_renderer *renderer, struct wlr
     wl_list_init(&device->spare_commands);
     wl_list_init(&device->spare_chunks);
     wl_list_init(&device->pending);
+    wl_signal_init(&device->frame_available);
     wl_list_init(&device->targets);
     wl_list_init(&device->formats);
     wl_list_init(&device->layouts);
@@ -164,10 +165,12 @@ const struct scene_vk_backend scene_vk = {
     .matches = wlr_renderer_is_vk,
     .create = device_create,
     .destroy = device_destroy,
+    .uploaded = vk_buffer_uploaded,
     .allocate = vk_allocate_buffer,
     .linear = fp16_supported,
     .size = vk_target_size,
     .release = vk_image_unref,
+    .busy = vk_frame_busy,
     .begin = vk_frame_begin,
     .submit = vk_frame_submit,
     .target = vk_target,

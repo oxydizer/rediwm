@@ -10,7 +10,9 @@ Desktop keyboard focus and compositor drop targets are in the
   and pastes: they are Files I/O jobs (`transfers.zig`, its own thread owned
   by the worker; starts `rediwm-files --service` if needed; conflicts `ask`).
   Internal releases go through `dnd.dropAction` (`app_transfer.dropDragged`),
-  Ctrl read at release; Home/Trash are never in a payload. Created duplicates
+  Ctrl read at release; Home/Trash are never in a payload. A folder that is
+  part of the drag still receives the other icons, and is left out of that
+  move. Created duplicates
   are placed at the drop point from the job's `results`. Inbound client drops
   and pastes (`.drop` in the worker) are jobs too; only a link dropped on
   empty space is made by the worker.

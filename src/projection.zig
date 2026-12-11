@@ -7,8 +7,6 @@ pub const Projection = opaque {
     /// top) and `world` the layer that follows the camera. The projection asks for a
     /// frame whenever the scene changes.
     pub const create = rediwm_projection_create;
-    extern fn rediwm_projection_watch(projection: *Projection, compositor: *wlr.Compositor) void;
-    pub const watch = rediwm_projection_watch;
     extern fn rediwm_projection_destroy(projection: ?*Projection) void;
     pub const destroy = rediwm_projection_destroy;
     extern fn rediwm_projection_sync(projection: ?*Projection, zoom: f64, cx: f64, cy: f64, ox: f64, oy: f64) void;
@@ -21,6 +19,8 @@ pub const Projection = opaque {
     pub fn damageBuffer(projection: *Projection, buffer: *node.Buffer, damage: ?*const @import("pixman").Region32) void {
         rediwm_projection_damage_buffer(projection, &buffer.node, damage);
     }
+    extern fn rediwm_projection_upload_buffer(projection: *Projection, renderer: *wlr.Renderer, buffer: *wlr.Buffer) ?*wlr.ClientBuffer;
+    pub const uploadBuffer = rediwm_projection_upload_buffer;
     extern fn rediwm_projection_present_owned(projection: *Projection, source: *node.Buffer, renderer: *wlr.Renderer, buffer: *wlr.Buffer, damage: ?*const @import("pixman").Region32) bool;
     /// Sets `buffer` on a compositor-owned buffer node, updating the texture
     /// in place with `damage` when the renderer allows; null replaces all.
@@ -93,6 +93,12 @@ extern fn rediwm_projection_set_tree_clip(target: *node.Node, spec: ?*const Clip
 pub fn setTreeClip(target: *node.Node, spec: ?ClipSpec) bool {
     if (spec) |value| return rediwm_projection_set_tree_clip(target, &value);
     return rediwm_projection_set_tree_clip(target, null);
+}
+extern fn rediwm_projection_set_reveal_clip(target: *node.Node, box: ?*const wlr.Box) bool;
+/// Independent leaf-local reveal bounds. Null removes the restriction.
+pub fn setRevealClip(target: *node.Node, box: ?wlr.Box) bool {
+    if (box) |value| return rediwm_projection_set_reveal_clip(target, &value);
+    return rediwm_projection_set_reveal_clip(target, null);
 }
 /// The analytic drop shadow of a window's shape (see scene_graph.h): every leaf
 /// under the tree draws it in the owned pass. `width`, `height` and `radii` are

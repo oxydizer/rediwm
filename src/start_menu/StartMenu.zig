@@ -151,7 +151,6 @@ pub fn createMode(server: *Server, wlr_output: *wlr.Output, mode: Mode) !*StartM
         .tree_arena = std.heap.ArenaAllocator.init(gpa),
     };
     menu.node_data = .{ .role = .{ .start_menu = menu } };
-    menu.windows_signature = menu_windows.signature(server);
     scene_data.SceneData.attach(&menu.node_data, &buffer_node.node);
 
     const snap = server.start_menu_catalog.retainSnapshot();

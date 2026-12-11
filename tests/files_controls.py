@@ -192,6 +192,162 @@ def run():
                     action('focus_window', {"id": win["id"]})
                     time.sleep(.2)
 
+                if "--live-search-only" in sys.argv:
+                    import shutil
+
+                    # Keep the same recursive search open. The displayed rows
+                    # are sorted after every refresh, so assert membership,
+                    # not an assumed traversal or insertion order.
+                    stable = home / "needle-00-stable.txt"
+                    removed = home / "needle-10-remove.txt"
+                    stable.write_text("stable")
+                    removed.write_text("remove")
+                    nested = home / "Documents"
+                    # Down advances by a grid row in grid view. Use list
+                    # view so keyboard enumeration visits every result.
+                    click(LIST_X, 62)
+                    click(910, 20)
+                    key(108)
+                    key(28)
+                    search("needle-")
+
+                    def open_row(index):
+                        marker.unlink(missing_ok=True)
+                        key(102)  # Home: first result row.
+                        for _ in range(index):
+                            key(108)  # Down
+                        key(28)
+                        return marker.read_text() if marker.exists() else None
+
+                    def result_paths():
+                        # List view has one item per Down press. Opening each
+                        # item is observable through the isolated gio opener.
+                        # Down at the end repeats the final item.
+                        paths = []
+                        key(102)
+                        for index in range(10):
+                            path = open_row(index)
+                            if path is None or path in paths:
+                                break
+                            paths.append(path)
+                        return set(paths)
+
+                    def expect_paths(expected):
+                        target = {str(p) for p in expected}
+                        wait_for(lambda: result_paths() == target,
+                                 "visible recursive search results did not become " + str(sorted(target)),
+                                 timeout=15)
+
+                    root_added = home / "needle-20-root.txt"
+                    nested_added = nested / "needle-30-nested.txt"
+                    source = tmp / "copy-source"
+                    source.mkdir()
+                    copied_name = "needle-40-copied.txt"
+                    (source / copied_name).write_text("copied")
+                    destination = nested / "copied-folder"
+                    copied = destination / copied_name
+                    tail = home / "needle-50-tail.txt"
+
+                    expect_paths([stable, removed])
+                    root_added.write_text("root")
+                    expect_paths([stable, removed, root_added])
+                    removed.unlink()
+                    expect_paths([stable, root_added])
+
+                    nested_added.write_text("nested")
+                    expect_paths([stable, root_added, nested_added])
+
+                    shutil.copytree(source, destination)
+                    expect_paths([stable, root_added, nested_added, copied])
+                    tail.write_text("tail")
+                    expect_paths([stable, root_added, nested_added, copied, tail])
+                    shutil.rmtree(destination)
+                    expect_paths([stable, root_added, nested_added, tail])
+                    nested_added.unlink()
+                    expect_paths([stable, root_added, tail])
+                    (nested / "unrelated.txt").write_text("unrelated")
+                    time.sleep(.5)
+                    expect_paths([stable, root_added, tail])
+                    title("Home")
+                    print("Live recursive search creation, deletion and nested folder copy passed.")
+                    return
+
+                if "--containing-folder-only" in sys.argv:
+                    def containing_folder(expected_title):
+                        click(250, 130, 273)
+                        key(108)
+                        key(28)
+                        title(expected_title)
+                        assert [window["id"] for window in windows()] == [win["id"]]
+
+                    # Current-folder results must have separate directory and
+                    # search entries even though both use Home as their path.
+                    search("zeta-file")
+                    containing_folder("Home")
+                    key(28)
+                    opened("zeta-file.txt")
+                    key(105, alt=True)
+                    key(102)  # Home selects the first row of the restored search.
+                    key(28)
+                    opened("zeta-file.txt")
+                    key(106, alt=True)
+                    key(28)
+                    opened("zeta-file.txt")
+
+                    search("Archive")
+                    containing_folder("Home")
+                    key(28)
+                    title("Archive")
+                    key(105, alt=True)
+                    title("Home")
+
+                    # Recursive results with equal basenames take the full
+                    # path. The first result is hidden by a .hidden file.
+                    target = home / "Documents" / "needle.txt"
+                    target.write_text("target")
+                    (target.parent / ".hidden").write_text(target.name + "\n")
+                    (home / "Downloads" / target.name).write_text("decoy")
+                    click(910, 20)  # Search scope chevron
+                    key(108)
+                    key(28)
+                    search(target.name)
+                    containing_folder("Documents")
+                    key(28)
+                    opened("Documents/needle.txt")
+
+                    # Change the shared scope in the destination. Back should
+                    # still run the saved recursive search and restore focus.
+                    click(910, 20)
+                    key(28)
+                    key(105, alt=True)
+                    title("Home")
+                    key(28)
+                    opened("Documents/needle.txt")
+                    key(106, alt=True)
+                    title("Documents")
+                    key(28)
+                    opened("Documents/needle.txt")
+
+                    target.unlink()
+                    key(105, alt=True)
+                    title("Home")
+                    key(28)
+                    assert not marker.exists(), "Back selected the other file with the same basename"
+                    key(102)
+                    key(28)
+                    opened("Downloads/needle.txt")
+                    key(106, alt=True)
+                    title("Documents")
+                    key(28)
+                    assert not marker.exists(), "Forward selected an unrelated item"
+                    (target.parent / ".hidden").unlink()
+                    target.parent.rmdir()
+                    key(105, alt=True)
+                    key(106, alt=True)
+                    title("Documents")
+                    print("Files search action, containing folder selection, and Back/Forward passed.")
+                    return
+
                 if "--recent-history-only" in sys.argv:
                     # Keep this integration test independent of unrelated
                     # sidebar/window controls further down in this script.
@@ -536,7 +692,9 @@ def run():
 
                 # A right-click targets the clicked item, including rename.
                 click(250, 130, 273)
-                click(320, 287)  # Rename, after Open's separator and three edit rows.
+                for _ in range(5):  # Open, containing folder, cut, copy, paste, Rename
+                    key(108)
+                key(28)
                 text("Archive renamed")
                 key(28)
                 wait_for(lambda: (home / "Archive renamed").is_dir(), "context rename failed")

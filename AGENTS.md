@@ -242,3 +242,11 @@ Details: [build notes](docs/agent-notes/build.md).
 * **Never mix allocators.** Free process-lifetime caches in `main.start`'s
   defers; state workers read during shutdown comes from
   `std.heap.c_allocator`.
+
+## Zig 0.17.0 rules
+
+* **No `@cImport`:** removed in 0.17. Use the existing C header roots (`src/c/`) and build-system C translations (`docs/agent-notes/build.md`).
+* **No `errdefer |err|` captures** and **no `void{}`** (use `{}`).
+* **Array fill:** replace `[N]T ** M` with `@splat(...)`.
+* **Allocators & builtins:** use `std.heap.SafeAllocator` (replaces `DebugAllocator`), `std.lang` (replaces `std.builtin`), and `@backingInt` / `@fromBackingInt` (replaces `@intFromEnum` / `@enumFromInt`). `@hasDecl` only sees `pub` declarations.
+* **`build.zig`:** use `b.root`, `run_cmd.addPassthruArgs()`, `b.pathList(&.{ ... })`, and `findProgramLazy()`.

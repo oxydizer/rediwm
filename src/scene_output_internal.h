@@ -54,7 +54,7 @@ struct output_state {
     struct wl_list link;
     struct rediwm_output_renderer *renderer;
     struct wlr_output *output;
-    struct wl_listener destroy;
+    struct wl_listener destroy, frame_available;
     uint64_t cursor;               // into the projection's damage events
     bool started;
     // Software cursors drawn last frame (device pixels), whose damage now is old.
@@ -103,6 +103,7 @@ struct entry {
     bool reblur;
 };
 struct rediwm_output_renderer {
+    struct wlr_renderer *wlr_renderer;
     struct rediwm_scene_renderer *pass;
     struct wl_array entries; // reusable scratch; no retained resource references
     struct wl_list outputs;  // output_state

@@ -16,6 +16,7 @@ const zones = @import("../hybrid_zones.zig");
 const applications = @import("applications.zig");
 const placeholder_match = @import("../placeholder_match.zig");
 const view = @import("menu_view_windows.zig");
+const menu_list = @import("menu_list.zig");
 const StartMenu = @import("StartMenu.zig");
 
 /// The application whose windows are shown; it outlives tree rebuilds.
@@ -336,16 +337,29 @@ fn ensureSelectedVisible(menu: *StartMenu) void {
 
 /// What the start menu shows of the open windows, hashed: a change rebuilds
 /// it on the next frame (`windowsChanged`, `menu_anim.tick`).
-pub fn signature(server: *Server) u64 {
+pub fn signature(menu: *const StartMenu) u64 {
+    const server = menu.server;
     var hasher = std.hash.Wyhash.init(0);
     const focused = @import("../ipc/handlers.zig").findFocusedToplevel(server);
+    const drill_entry = if (resultIndex(menu)) |index| menu.model.results[index].app_entry else null;
     var iterator = server.world.toplevels.iterator(.forward);
     while (iterator.next()) |top| {
         if (!listed(top)) continue;
         hasher.update(std.mem.asBytes(&top.id));
         hasher.update(&.{ top.workspace_id, @intFromBool(top.minimized), @intFromBool(top == focused), @intFromBool(auto_tiling.isFloating(top)) });
         hasher.update(top.appId());
-        hasher.update(top.title());
+        // The app list shows window counts and workspaces. Titles only
+        // appear in window search results or the opened app's window list.
+        if (drill_entry) |entry| {
+            if (!menu.drill.?.isClosing(top.id) and belongs(top, entry.id, entry.startup_wm_class)) hasher.update(top.title());
+        }
+    }
+    if (drill_entry == null) {
+        var matches: [menu_list.max_windows]*Toplevel = undefined;
+        for (menu_list.matchingWindows(menu, &matches)) |top| {
+            hasher.update(std.mem.asBytes(&top.id));
+            hasher.update(top.title());
+        }
     }
     return hasher.final();
 }
@@ -357,12 +371,10 @@ pub fn windowsChanged(menu: *StartMenu) void {
 }
 
 /// From the frame tick: rebuild when what the menu shows of the windows
-/// changed, but never under a held button (the click would be lost).
+/// changed. A release schedules a frame to apply any deferred rebuild.
 pub fn refreshIfChanged(menu: *StartMenu) void {
-    if (!menu.windows_dirty or menu.dispatcher.pressed != null) return;
+    if (!menu.windows_dirty or menu.dispatcher.pressed != null or menu.dispatcher.scroll_drag != null) return;
     menu.windows_dirty = false;
-    const now = signature(menu.server);
-    if (now == menu.windows_signature) return;
-    menu.windows_signature = now;
+    if (signature(menu) == menu.windows_signature) return;
     rebuild(menu);
 }

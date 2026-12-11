@@ -124,6 +124,7 @@ fn onIntensityChanged(owner: ?*anyopaque, _: usize, raw: f32) void {
     control.header_children[1].kind.text.content = std.fmt.bufPrint(&control.value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(raw)))}) catch "?";
     control.header_children[1].markDirty();
     server.scheduleFrames();
+    if (@import("../slider_live.zig").hold(self.cc, "popup_material_intensity")) return;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "popup_material_intensity", value) catch |err| {
         std.log.warn("could not save popup_material_intensity: {}", .{err});
     };

@@ -118,6 +118,7 @@ fn EnumChoice(comptime key: []const u8, comptime children: []const u8) type {
                 return;
             };
             @field(server.config.compositor, key) = value;
+            @import("../../taskbar/preview.zig").closeAll(server);
             server.scheduleFrames();
         }
     };
@@ -136,6 +137,7 @@ fn onPeriodChanged(owner: ?*anyopaque, _: usize, index: usize) void {
         return;
     };
     server.config.compositor.projection_motion_period = seconds;
+    @import("../../taskbar/preview.zig").closeAll(server);
     server.scheduleFrames();
 }
 
@@ -180,7 +182,7 @@ fn Toggle(comptime key: []const u8, comptime children: []const u8) type {
             };
             const was = @import("../../effects/laser_scene.zig").wanted(server.config.compositor);
             @field(server.config.compositor, key) = on;
-            if (!server.config.compositor.taskbar_previews) @import("../../taskbar/preview.zig").closeAll(server);
+            if (comptime @import("../../taskbar/preview.zig").settingAffectsPreview(key)) @import("../../taskbar/preview.zig").closeAll(server);
             syncWidgetFocus(self);
             applied(server, was);
         }
@@ -197,9 +199,11 @@ fn Slider(comptime idx: usize, comptime key: []const u8, comptime scale: f32, co
             const value: Value = if (Value == u32) @intFromFloat(@round(raw)) else @round(raw) / scale;
             if (@field(server.config.compositor, key) == value) return;
             @field(server.config.compositor, key) = value;
+            @import("../../taskbar/preview.zig").closeAll(server);
             self.px[idx].header_children[1].kind.text.content = std.fmt.bufPrint(&self.px[idx].value_buf, "{d}" ++ unit, .{@as(i32, @intFromFloat(@round(raw)))}) catch "?";
             self.px[idx].header_children[1].markDirty();
             server.scheduleFrames();
+            if (@import("../slider_live.zig").hold(self.cc, key)) return;
             setting_save.saveCompositor(main.gpa, server.io, server.config.path, key, value) catch |err| {
                 std.log.warn("could not save " ++ key ++ ": {}", .{err});
             };
@@ -220,5 +224,6 @@ fn onPreviewSizeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
         return;
     };
     server.config.compositor.preview_size = size;
+    @import("../../taskbar/preview.zig").closeAll(server);
     server.scheduleFrames();
 }

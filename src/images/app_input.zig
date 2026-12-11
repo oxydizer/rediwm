@@ -95,8 +95,8 @@ fn damageContentProximity(
 
     if (self.dialog == .save) self.pointer_damage.addProximity(self.filenameRect(), old_x, old_y, new_x, new_y);
     if (self.dialog != .none and self.dialog != .trash) {
-        const button_count: usize = if (self.dialog == .discard) 3 else 2;
-        for (0..button_count) |index| self.pointer_damage.addProximity(self.dialogButton(index), old_x, old_y, new_x, new_y);
+        const placed = self.dialogFooter();
+        for (placed.displayed()) |slot| self.pointer_damage.addProximity(@import("app_dialogs.zig").dialogButtonRect(slot.rect), old_x, old_y, new_x, new_y);
         return;
     }
     if (self.dialog != .none or self.operation != null) return;
@@ -195,6 +195,8 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
 }
 
 pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
+    self.filename.interruptClicks();
+    self.filename_drag = false;
     if (self.closed or self.operation != null) return;
     if (self.dialog == .trash) {
         self.deleteAction(self.deletion.key(sym));
@@ -269,6 +271,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         return;
     }
     if (self.filename_drag) {
+        self.filename.dragMotion(x, y);
         self.px = x;
         self.py = y;
         self.placeCaret(true);
@@ -288,9 +291,14 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
 }
 
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
+    if (pressed) {
+        if (button != 0x110 or self.dialog != .save or !self.filenameRect().contains(self.px, self.py)) self.filename.interruptClicks();
+        self.filename_drag = false;
+    }
     if (self.closed or button != 0x110) return;
     if (self.dialog == .trash and self.deletion.pointerButton(self.w, self.h, self.px, self.py, pressed)) return;
     if (!pressed) {
+        self.filename_drag = false;
         self.cancelDrag();
         return;
     }
@@ -301,15 +309,16 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         return;
     }
     if (self.dialog != .none) {
-        if (self.dialogButton(0).contains(self.px, self.py)) {
-            self.dialog = .none;
-            self.pending = .none;
-            self.notice_len = 0;
-        } else if (self.dialogButton(1).contains(self.px, self.py)) {
-            if (self.dialog == .discard) self.finishPending() else self.confirmDialog();
-        } else if (self.dialog == .discard and self.dialogButton(2).contains(self.px, self.py)) self.openSave() else if (self.dialog == .save and self.filenameRect().contains(self.px, self.py)) {
-            self.placeCaret(self.shift);
-            self.filename_drag = true;
+        if (self.dialogFooter().hit(self.px, self.py)) |action| switch (action) {
+            .cancel => {
+                self.dialog = .none;
+                self.pending = .none;
+                self.notice_len = 0;
+            },
+            .discard => self.finishPending(),
+            .save_as => if (self.dialog == .discard) self.openSave() else self.confirmDialog(),
+        } else if (self.dialog == .save and self.filenameRect().contains(self.px, self.py)) {
+            @import("app_dialogs.zig").pressFilename(self);
         }
         self.dirty = true;
         return;

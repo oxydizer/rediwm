@@ -68,6 +68,7 @@ greeter_commit_seq: ?u32 = null,
 greeter_presented: bool = false,
 greeter_unveiled: bool = true,
 server: *Server,
+id: usize = 0, // Live outputs are assigned a nonzero ID in create.
 wlr_output: *wlr.Output,
 canvas_grid: @import("world/canvas_grid.zig") = .{},
 wallpaper: ?*sn.Buffer = null,
@@ -269,8 +270,11 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !void {
     const output = try gpa.create(Output);
     errdefer gpa.destroy(output); // listeners are attached last, so this cannot double-free with handleDestroy
 
+    const id = server.next_output_id;
+    server.next_output_id = try std.math.add(usize, id, 1);
     output.* = .{
         .server = server,
+        .id = id,
         .wlr_output = wlr_output,
         .lock_view = try @import("session/lock.zig").View.create(server.lock_tree),
     };
@@ -446,6 +450,7 @@ pub fn setIdleBlanked(output: *Output, requested: bool) bool {
     var state = wlr.Output.State.init();
     defer state.finish();
     if (blanked) {
+        @import("taskbar/preview.zig").invalidateTarget(output.server, output.id, null);
         if (output.volume_popup) |popup| popup.close();
         if (output.lock_commit_pending) {
             // A dark output shows nothing to hide from a lock client.
@@ -597,6 +602,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     // Remove the layout entry now so remaining automatic positions have
     // settled before we cache their boxes and rebuild output-local UI.
     server.output_layout.remove(output.wlr_output);
+    @import("taskbar/preview.zig").invalidateTarget(server, output.id, null);
     {
         // Automatic outputs right of it close the gap, windows and all.
         var carry = auto_place.Carry.begin(server);
@@ -644,7 +650,6 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     output_wallpaper.stopFog(output);
     if (output.wallpaper) |node| node.node.destroy();
     output.dock.deinit();
-    if (output.server.taskbar_preview) |preview| if (preview.output == output) preview.destroy();
     if (output.taskbar) |bar| {
         // Destruction and subsequent shell-window closes can synchronously
         // refresh taskbars while this output is still in the server list.

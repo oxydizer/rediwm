@@ -504,6 +504,10 @@ msgstr ""
 msgid "Always float this app"
 msgstr ""
 
+#: src/editor/app.zig
+msgid "Always on Top"
+msgstr ""
+
 #: src/taskbar/window_menu.zig
 msgid "Always tile this app"
 msgstr ""
@@ -1324,7 +1328,7 @@ msgstr ""
 msgid "Camera Zoom Reset"
 msgstr ""
 
-#: src/control_center/sections/bluetooth.zig
+#: src/control_center/sections/appearance_rows.zig
 msgid "Cancel"
 msgstr ""
 
@@ -3054,6 +3058,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Device node"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Dialog buttons"
 msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
@@ -6132,7 +6140,7 @@ msgstr ""
 msgid "Number"
 msgstr ""
 
-#: src/files/app_paint.zig
+#: src/control_center/sections/appearance_rows.zig
 msgid "OK"
 msgstr ""
 
@@ -7120,6 +7128,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_colors.zig
 msgid "Qt 6 colors applied. Install qt5ct for Qt 5 apps. Restart apps; sign in again if their colors do not change."
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Qt apps that RediWM colors and some GTK 3 dialogs follow this too. GTK 4 apps always show Cancel, OK."
 msgstr ""
 
 #: src/printing/options.zig
@@ -10434,6 +10446,10 @@ msgid "browser brave chrome firefox falkon gtk qt colours theme sync"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "button order cancel ok left right confirmation"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "buttons close maximize minimize"
 msgstr ""
 
@@ -11325,6 +11341,10 @@ msgstr[1] ""
 msgid "{done} of {total} items"
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "{first}, {second}"
+msgstr ""
+
 #: src/system_monitor/app_footer.zig
 msgid "{hours}h {minutes}m"
 msgstr ""
@@ -11664,4 +11684,3 @@ msgstr ""
 msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"
 msgstr ""
-

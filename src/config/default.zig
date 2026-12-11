@@ -218,6 +218,7 @@ pub const source =
     \\files_audio_player    = true # Files: play audio files in the built-in player, with a play button on each row
     \\files_folders_first   = true # Files: folders before files, unless changed for a folder in Files
     \\files_auto_folder_sizes = false # Files: calculate sizes for visible folders on local drives
+    \\dialog_button_order   = "trailing" # dialogs: "trailing" puts the main action last (Cancel, OK), "leading" first (OK, Cancel)
     \\switcher_style        = "linear" # linear, circular or cover_flow; circular stacks windows from the same app, cover_flow follows the taskbar in scrolling mode
     \\switcher_opacity      = 1.0   # 0.0-1.0, background only; previews stay opaque
     \\switcher_circle_bg    = false # circular style only: paint a disc behind it, using window chrome's opacity/darkness
@@ -424,11 +425,14 @@ pub const source =
     \\# width = 900
     \\# height = 700
     \\#
+    \\# Firefox picture-in-picture windows are Always on Top, floating and
+    \\# unfocused on open by a built-in rule; a rule here that matches them wins.
+    \\# Chromium-based browsers need one of their own:
+    \\#
     \\# [[window_rules]]
-    \\# app_id = ["firefox", "chromium"]
-    \\# title = "*Picture-in-Picture*"
-    \\# opacity = 0.9
-    \\# skip_taskbar = true
+    \\# title = "Picture in picture"
+    \\# always_on_top = true
+    \\# floating = true
     \\# focus = false
     \\
     \\# ───────────────────────────────────────────────

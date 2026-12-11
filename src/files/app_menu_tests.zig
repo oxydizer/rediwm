@@ -56,6 +56,44 @@ fn rightClick(app: *App, index: usize) void {
     app.handleButton(0x111, false);
 }
 
+test "Open containing folder requires exactly one real search result" {
+    var app = try fixtures.testApp();
+    defer app.deinit();
+    try fixtures.testItems(&app, 2);
+    app.items.items[0].path = "/tmp/a/needle.txt";
+    app.items.items[1].path = "/tmp/b/needle-dir";
+    app.items.items[1].is_dir = true;
+    try app.search.set(app.allocator, "needle");
+    const action = .open_containing_folder;
+
+    app.items.items[0].selected = true;
+    try std.testing.expect(std.mem.indexOfScalar(FileAction, app.fileActions(), action) == null);
+    app.search_visible = true;
+    for (0..2) |index| {
+        for (app.items.items, 0..) |*item, i| item.selected = i == index;
+        const actions = app.fileActions();
+        try std.testing.expectEqual(@as(?usize, 1), std.mem.indexOfScalar(FileAction, actions, action));
+        try std.testing.expect(std.mem.indexOfScalar(FileAction, actions[2..], action) == null);
+    }
+
+    app.openMenu(.file, 400, 150);
+    app.items.items[0].selected = true;
+    try std.testing.expect(std.mem.indexOfScalar(FileAction, app.fileActions(), action) == null);
+    app.runMenu(1);
+    try std.testing.expect(app.menu == null and !app.history.canBack());
+    try std.testing.expectEqualStrings("/tmp", app.history.current);
+
+    app.items.items[1].selected = false;
+    app.chooser = .{ .mode = .open };
+    try std.testing.expect(std.mem.indexOfScalar(FileAction, app.fileActions(), action) == null);
+    app.chooser = null;
+    app.items.items[0].missing = true;
+    try std.testing.expect(std.mem.indexOfScalar(FileAction, app.fileActions(), action) == null);
+    app.items.items[0].missing = false;
+    app.items.items[0].selected = false;
+    try std.testing.expect(std.mem.indexOfScalar(FileAction, app.fileActions(), action) == null);
+}
+
 test "empty context menu geometry and keyboard and pointer input are safe" {
     var app = try fixtures.testApp();
     defer app.deinit();

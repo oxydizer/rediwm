@@ -19,6 +19,7 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
         .leave => {
             self.inside = false;
             self.finger_navigation.reset();
+            self.app.interruptFieldClicks();
             self.app.cancelDrag();
             self.app.handleMotion(-1, -1);
             self.app.dirty = true;
@@ -104,10 +105,12 @@ pub fn handlePointerButton(self: *Client, button: u32, pressed: bool) void {
         const w_f: f64 = @floatFromInt(self.app.w);
         const h_f: f64 = @as(f64, @floatFromInt(self.app.h)) + tbh_f;
         if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
+            self.app.interruptFieldClicks();
             if (self.seat) |seat| self.xdg_toplevel.resize(seat, self.input_serial, edge);
             return;
         }
         if (self.pointer_y < tbh_f) {
+            self.app.interruptFieldClicks();
             self.handleTitlebarClick(w_f, tbh_f);
             return;
         }
@@ -161,6 +164,7 @@ pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) v
         .leave => {
             self.key_repeat.stop();
             self.compose.reset();
+            self.app.interruptFieldClicks();
             self.app.cancelDrag();
             self.app.ctrl = false;
             self.app.shift = false;

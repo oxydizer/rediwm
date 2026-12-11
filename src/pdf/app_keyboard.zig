@@ -9,6 +9,7 @@ const a = @import("app.zig").a;
 const Action = @import("app.zig").Action;
 
 pub fn triggerAction(self: *App, act: Action) void {
+    self.interruptFieldClicks();
     switch (act) {
         .toggle_sidebar => {
             self.sidebar_open = !self.sidebar_open;
@@ -65,6 +66,7 @@ pub fn triggerAction(self: *App, act: Action) void {
 }
 
 pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
+    self.interruptFieldClicks();
     // Ctrl+W closes immediately regardless of focus
     if (self.ctrl and (sym == 'w' or sym == 'W')) {
         self.closed = true;

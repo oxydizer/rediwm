@@ -307,6 +307,9 @@ auto_target: ?RestoreGeometry = null,
 auto_restore: ?RestoreGeometry = null,
 auto_float: bool = false,
 auto_float_override: ?bool = null,
+/// The user's Always on Top choice for this window's lifetime, over any rule;
+/// null follows the rules (`window_stacking.zig`).
+always_on_top_override: ?bool = null,
 /// The choice saved for this window's app (`app_float.zig`), valid while
 /// `app_float_generation` matches `app_float.generation` (0: not looked up).
 app_float: ?bool = null,
@@ -515,6 +518,7 @@ pub const chromeAcceptsInput = toplevel_info.chromeAcceptsInput;
 
 // toplevel/chrome_sync.zig
 pub const refreshTheme = toplevel_chrome_sync.refreshTheme;
+pub const repaintTheme = toplevel_chrome_sync.repaintTheme;
 pub const updateHeldIcon = toplevel_chrome_sync.updateHeldIcon;
 pub const releaseIcon = toplevel_chrome_sync.releaseIcon;
 pub const syncOutputScale = toplevel_chrome_sync.syncOutputScale;

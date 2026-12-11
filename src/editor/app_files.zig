@@ -154,6 +154,7 @@ pub fn sync(self: *App) void {
                 if (self.current().path != null or self.current().doc.text.items.len > 0 or self.current().doc.modified()) self.newTab() catch return;
                 const tab = self.current();
                 const path = a.dupeSentinel(u8, job.path, 0) catch return;
+                @import("app_paste.zig").invalidate(self);
                 tab.doc.deinit();
                 tab.doc = job.document.?;
                 job.document = null;
@@ -280,6 +281,9 @@ pub fn act(self: *App, action: Action) void {
             self.line_numbers = !self.line_numbers;
             self.savePreferences();
             self.port().clamp();
+        },
+        .always_on_top => if (self.window_on_top) |on_top| {
+            self.window_on_top_request = !on_top;
         },
     }
     self.dirty = true;

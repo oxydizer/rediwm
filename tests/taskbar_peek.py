@@ -193,7 +193,8 @@ def context_menu():
                     ipc.action('pointer_button', {"button": 273, "pressed": True})
                     ipc.action('pointer_button', {"button": 273, "pressed": False})
                     ipc.wait_for_frame()
-                    return x, bar["box"]["y"] - 83 - 4
+                    # Rows: Always on Top, Close, Force Close (32 px, 7 px gaps, 6 px padding).
+                    return x, bar["box"]["y"] - 122 - 4
 
                 def key(code):
                     ipc.key(code, True)
@@ -207,7 +208,7 @@ def context_menu():
                 if preview:
                     Path(preview).unlink(missing_ok=True)
                     ipc.screenshot(preview)
-                ipc.click_at(x + 20, y + 41)  # Separator is inert.
+                ipc.click_at(x + 20, y + 41)  # Separator under Always on Top is inert.
                 assert len(ipc.get_windows()) == 2
                 key(1)  # Escape dismisses without closing the window.
                 assert len(ipc.get_windows()) == 2
@@ -215,7 +216,7 @@ def context_menu():
                 ipc.click_at(10, 10)  # Outside press and release are swallowed.
                 assert len(ipc.get_windows()) == 2
                 x, y = menu(wid)
-                ipc.click_at(x + 20, y + 22)
+                ipc.click_at(x + 20, y + 61)
                 wait_for(lambda: len(ipc.get_windows()) == 1, "menu Close did not close the client")
                 assert client.wait(timeout=5) == 0
                 menu(other_id)
@@ -227,8 +228,9 @@ def context_menu():
                 client.send_signal(signal.SIGSTOP)
                 menu(wid)
                 assert next(w for w in ipc.get_windows() if w["id"] == wid)["is_minimized"]
-                key(108)  # Down selects Close.
-                key(108)  # Down skips the separator to Force Close.
+                key(108)  # Down selects Always on Top.
+                key(108)  # Down skips the separator to Close,
+                key(108)  # and to Force Close.
                 key(28)
                 wait_for(lambda: not ipc.get_windows(), "Force Close did not remove hung client")
                 assert client.wait(timeout=5) == -signal.SIGKILL
@@ -251,6 +253,118 @@ def context_menu():
             log.close()
 
 
+def always_on_top():
+    """The window menu's Always on Top row keeps a window above raised ones."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-on-top-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        process, log = spawn_compositor(tmp, scale=float(os.environ.get("REDIWM_TEST_SCALE", "1")),
+            renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
+            config_content='[compositor]\nxwayland = false\n[animations]\nenabled = false\n'
+                '[[window_rules]]\napp_id = "top.rule"\nalways_on_top = true\n', env_extra={
+                "DBUS_SESSION_BUS_ADDRESS": "", "XDG_CACHE_HOME": str(tmp / "cache"),
+                "XDG_CONFIG_HOME": str(tmp / "config"), "XDG_DATA_HOME": str(tmp / "data")})
+        clients = []
+        try:
+            with IPCClient(tmp) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
+
+                def launch(name):
+                    clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", name],
+                        env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display),
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                    window = wait_for(lambda: next((w for w in ipc.get_windows() if w["app_id"] == name), None), name)
+                    return window["id"]
+
+                def window(wid):
+                    return next(w for w in ipc.get_windows() if w["id"] == wid)
+
+                def toggle(wid):
+                    bar = ipc.get_shell_state()["taskbars"][0]
+                    box = next(c["box"] for c in bar["chips"] if c["window_id"] == wid)
+                    ipc.move_cursor(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+                    ipc.action('pointer_button', {"button": 273, "pressed": True})
+                    ipc.action('pointer_button', {"button": 273, "pressed": False})
+                    ipc.wait_for_frame()
+                    for code in (108, 28):  # Down selects Always on Top, Enter runs it.
+                        ipc.key(code, True)
+                        ipc.key(code, False)
+                    ipc.wait_for_frame()
+
+                def on_top_at(x, y):
+                    for w in ipc.get_windows():
+                        if not w["is_minimized"]:
+                            ipc.wait_for("window_geometry_settled", window_id=w["id"])
+                    ipc.wait_for_frame()
+                    return ipc.hit_test(x, y).get("window_id")
+
+                low, high = launch("top.low"), launch("top.high")
+                ipc.action('move_window_to', {"id": low, "x": 100, "y": 100})
+                ipc.action('move_window_to', {"id": high, "x": 140, "y": 140})
+                ipc.focus_window(high)
+                overlap = (180, 180)
+                assert on_top_at(*overlap) == high
+                assert not window(low).get("is_always_on_top")
+
+                toggle(low)
+                assert window(low).get("is_always_on_top") is True, window(low)
+                assert ipc.get_focused_window()["id"] == high, "the menu toggle must not focus"
+                assert on_top_at(*overlap) == low
+                ipc.focus_window(high)  # Raising an ordinary window stops below it.
+                assert ipc.get_focused_window()["id"] == high
+                assert on_top_at(*overlap) == low
+                ipc.fullscreen(high)  # A fullscreen window too.
+                assert on_top_at(*overlap) == low
+                ipc.fullscreen(high)
+                ipc.minimize(low)
+                assert on_top_at(*overlap) == high, "a minimized window stays hidden"
+                ipc.restore(low)
+                assert window(low).get("is_always_on_top") is True
+                assert on_top_at(*overlap) == low
+
+                assert ipc.get_focused_window()["id"] == low  # restore focused it
+                toggle(low)
+                assert not window(low).get("is_always_on_top"), window(low)
+                assert on_top_at(*overlap) == low, "the active window stays on top when unpinned"
+                ipc.focus_window(high)
+                assert on_top_at(*overlap) == high
+
+                # A rule turns it on for a new window, which maps above the
+                # focused one; the user's choice then wins over the rule.
+                ruled = launch("top.rule")
+                assert window(ruled).get("is_always_on_top") is True
+                rules = ipc.request(raw_cmd={"version": 1, "command": 'get_window_rules', "params": {"id": ruled}})
+                assert rules["live"]["always_on_top"] is True, rules
+                ipc.action('move_window_to', {"id": ruled, "x": 160, "y": 160})
+                ipc.focus_window(high)
+                assert on_top_at(*overlap) == ruled
+                # Two pinned windows: unpinning one leaves the other on top,
+                # and an unpinned window goes under the active one at once.
+                toggle(low)
+                assert window(low).get("is_always_on_top") is True
+                assert on_top_at(*overlap) == low
+                toggle(ruled)
+                assert not window(ruled).get("is_always_on_top")
+                assert ipc.get_focused_window()["id"] == high
+                assert on_top_at(*overlap) == low
+                toggle(low)
+                assert not window(low).get("is_always_on_top")
+                assert on_top_at(*overlap) == high, "unpinned windows go under the active window"
+                assert process.poll() is None
+            print("PASS: Always on Top: menu toggle, raise, fullscreen, minimize, rule, override and unpinning")
+        except Exception:
+            log.flush()
+            print((tmp / "compositor.log").read_text()[-3000:])
+            raise
+        finally:
+            for client in clients:
+                stop_process(client)
+            stop_process(process)
+            log.close()
+
+
 if __name__ == "__main__":
     context_menu()
+    always_on_top()
     run()

@@ -31,8 +31,9 @@ test "desktop icon dropped on Trash is trashed but built-ins are protected" {
 /// one answer for hover feedback and release. Ctrl is read at release, so a
 /// change during the drag counts.
 pub const DropAction = enum {
-    /// Grid placement only: empty desktop, a plain file icon, or an icon
-    /// that is itself being dragged.
+    /// Grid placement only: empty desktop, a plain file icon, or a dragged
+    /// icon that is not a folder. A folder in the drag still receives the
+    /// other icons.
     reposition,
     trash,
     /// Into a folder or the Home icon's directory.
@@ -46,13 +47,15 @@ pub const DropAction = enum {
 pub const DropTarget = struct {
     builtin: enum { none, home, trash } = .none,
     folder: bool = false,
-    /// One of the dragged icons: dropping onto itself changes nothing.
+    /// One of the dragged icons. A plain file then stays a grid swap. A
+    /// folder still receives the rest of the drag; the move leaves that
+    /// folder itself out, so dropping it on itself changes nothing.
     dragged: bool = false,
 };
 
 pub fn dropAction(target: ?DropTarget, ctrl: bool) DropAction {
     const found = target orelse return if (ctrl) .duplicate else .reposition;
-    if (found.dragged) return .reposition;
+    if (found.dragged and !(found.folder or found.builtin == .home)) return .reposition;
     return switch (found.builtin) {
         .trash => .trash,
         .home => if (ctrl) .copy_into else .move_into,
@@ -69,9 +72,11 @@ test "desktop drop action: folders and Home take moves or copies, Trash trashes,
     try std.testing.expectEqual(DropAction.copy_into, dropAction(.{ .builtin = .home, .folder = true }, true));
     try std.testing.expectEqual(DropAction.trash, dropAction(.{ .builtin = .trash, .folder = true }, false));
     try std.testing.expectEqual(DropAction.trash, dropAction(.{ .builtin = .trash, .folder = true }, true));
-    // A plain file icon is a grid swap; a dragged folder onto itself is nothing.
+    // A plain file that is part of the drag is a grid swap. A folder that is
+    // part of the drag still takes the other icons (copy with Ctrl).
     try std.testing.expectEqual(DropAction.reposition, dropAction(.{}, true));
-    try std.testing.expectEqual(DropAction.reposition, dropAction(.{ .folder = true, .dragged = true }, true));
+    try std.testing.expectEqual(DropAction.move_into, dropAction(.{ .folder = true, .dragged = true }, false));
+    try std.testing.expectEqual(DropAction.copy_into, dropAction(.{ .folder = true, .dragged = true }, true));
 }
 
 pub fn localPath(a: std.mem.Allocator, uri: []const u8) ![]const u8 {

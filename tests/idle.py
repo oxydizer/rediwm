@@ -3,12 +3,66 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import time
 
 from desktop_zoom import ROOT, wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
+
+
+def wake_failure_environment(tmp):
+    flags = shlex.split(subprocess.check_output(
+        ["pkg-config", "--cflags", "--libs", "wlroots-0.20"], text=True))
+    hook = tmp / "idle_output.so"
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
+                    str(ROOT / "tests/idle_output_hook.c"), "-o", str(hook), *flags, "-ldl"], check=True)
+    return {"LD_PRELOAD": str(hook), "REDIWM_TEST_REJECT_WAKE": str(tmp / "reject-wake")}
+
+
+def check_blanked_batches(ipc, compositor, label, submit):
+    from memory_retention import drm_memory
+
+    ipc.require_renderer("vulkan")
+    samples = []
+    proc = Path(f"/proc/{compositor.pid}")
+    for batch in range(3):
+        submit(batch)
+        assert get_idle_state(ipc)["state"] == "blanked"
+        if (proc / "fdinfo").is_dir():
+            clients = drm_memory(proc) or {}
+            samples.append(sum(value for counters in clients.values() for key, value in counters.items()
+                               if key.startswith("drm-total-")))
+    if samples and all(samples):
+        assert samples[-1] - samples[0] < 32 * 1024, (label, "GPU memory grew while blanked (KiB)", samples)
+        print(f"Vulkan {label} allocations after each batch (KiB): {samples}")
+    else:
+        print(f"{label} GPU measurement skipped because the driver exposes no DRM total")
+
+
+def check_blanked_uploads(ipc, compositor, send, client_log):
+    from PIL import Image
+
+    def repaint(batch):
+        send("repaint")
+        wait_for(lambda: client_log.read_text().count("repainted\n") == batch + 1,
+                 "blanked client stopped submitting buffers")
+
+    check_blanked_batches(ipc, compositor, "client upload", repaint)
+
+    paths = [client_log.parent / f"{color}.png" for color in ("red", "green")]
+    for path in paths:
+        Image.new("RGB", (1024, 1024), path.stem).save(path)
+
+    def replace_wallpapers(_batch):
+        for _ in range(16):
+            for path in paths:
+                ipc.action("set_wallpaper", {"path": str(path), "persist": False})
+                wait_for(lambda: ipc.query("get_wallpaper")["displayed_path"] == str(path),
+                         "wallpaper upload did not complete")
+
+    check_blanked_batches(ipc, compositor, "wallpaper upload", replace_wallpapers)
 
 
 def build_client(tmp):
@@ -48,6 +102,21 @@ def advance_idle_time(ipc, seconds):
     return ipc.action("advance_idle_time", {"seconds": seconds})
 
 
+def check_wake_retry(ipc, marker):
+    marker.touch()
+    ipc.action("key", {"keycode": 30, "pressed": True})
+    assert not marker.exists(), "wake did not attempt an enable commit"
+    assert get_idle_state(ipc)["state"] == "blanked"
+    assert not ipc.get_outputs()[0]["enabled"]
+    ipc.action("key", {"keycode": 30, "pressed": False})
+    assert get_idle_state(ipc)["state"] == "blanked", "wake key release was forwarded"
+    ipc.move_cursor_relative(1, 1)
+    assert get_idle_state(ipc)["state"] == "active"
+    assert ipc.get_outputs()[0]["enabled"]
+    ipc.wait_for_frame(output="HEADLESS-1")
+    assert not ipc.get_input_state()["held_keys"]
+
+
 def run():
     scale = float(os.environ.get("REDIWM_TEST_SCALE", "1"))
     renderer = os.environ.get("REDIWM_TEST_RENDERER", "gles2")
@@ -57,7 +126,8 @@ def run():
         compositor, log = spawn_compositor(
             tmp, scale=str(scale), renderer=renderer,
             config_content="[compositor]\nxwayland = false\n\n[idle]\nenabled = true\nblank_after_seconds = 600\nsuspend_after_seconds = 0\n",
-            env_extra={"XDG_CACHE_HOME": str(tmp / "cache"), "WLR_RENDERER_ALLOW_SOFTWARE": "1"})
+            env_extra={**wake_failure_environment(tmp), "XDG_CACHE_HOME": str(tmp / "cache"),
+                       "WLR_RENDERER_ALLOW_SOFTWARE": "1"})
         client = None
         client_log = tmp / "client.log"
         try:
@@ -148,16 +218,11 @@ def run():
                 cam = ipc.action("get_camera")
                 assert cam["max_x"] > 0 and cam["max_y"] > 0, cam
 
-                # Test wake key absorption: first key press wakes displays and is absorbed
-                ipc.action("key", {"keycode": 30, "pressed": True})
-                state = wait_for(lambda: get_idle_state(ipc) if get_idle_state(ipc)["state"] == "active" else None,
-                                 "key press did not wake displays")
-                assert state["state"] == "active", state
+                assert not ipc.get_outputs()[0]["enabled"], "blanked output still enabled"
+                if renderer == "vulkan":
+                    check_blanked_uploads(ipc, compositor, send, client_log)
 
-                # Matching release event is also absorbed without leaving stuck key
-                ipc.action("key", {"keycode": 30, "pressed": False})
-                input_state = ipc.get_input_state()
-                assert len(input_state["held_keys"]) == 0, input_state
+                check_wake_retry(ipc, tmp / "reject-wake")
 
                 # Blank again
                 advance_idle_time(ipc, 15)
@@ -196,5 +261,31 @@ def run():
                 log.close()
 
 
+def check_partial_wake():
+    with tempfile.TemporaryDirectory(prefix="rediwm-idle-multi-") as directory:
+        tmp = Path(directory)
+        compositor, log = spawn_compositor(tmp, outputs="2", env_extra=wake_failure_environment(tmp),
+                                           config_content="[idle]\nenabled = true\nblank_after_seconds = 600\n")
+        try:
+            with IPCClient(tmp) as ipc:
+                def displays():
+                    return {out["name"]: out["enabled"] for out in ipc.get_outputs()}
+
+                wait_for(lambda: len(displays()) == 2, "headless outputs missing")
+                advance_idle_time(ipc, 601)
+                assert displays() == {"HEADLESS-1": False, "HEADLESS-2": False}
+                (tmp / "reject-wake").touch()
+                ipc.move_cursor_relative(1, 1)
+                assert displays() == {"HEADLESS-1": False, "HEADLESS-2": True}
+                assert get_idle_state(ipc)["state"] == "active"
+                ipc.move_cursor_relative(1, 1)
+                assert displays() == {"HEADLESS-1": True, "HEADLESS-2": True}
+                ipc.wait_for_frame(output="HEADLESS-1")
+        finally:
+            stop_process(compositor)
+            log.close()
+
+
 if __name__ == "__main__":
     run()
+    check_partial_wake()

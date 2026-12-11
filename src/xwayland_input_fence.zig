@@ -66,6 +66,17 @@ pub fn canFence(self: *const Self) bool {
     return self.phase == .ready;
 }
 
+/// Property reads during surface association run on the Wayland dispatch and
+/// pull later X events into libxcb. The kernel socket is then empty, so the
+/// event loop never polls those events and the window's serial is lost.
+/// A flushed marker makes the socket readable again; queued events come out first.
+pub fn kick(self: *Self, owner: *Xwayland) void {
+    if (self.root == 0) return;
+    if (self.sendMarker(owner) == null) return;
+    const conn = owner.wlr_xwayland.getXwmConnection() orelse return;
+    _ = xcb.flush(conn);
+}
+
 fn sendMarker(self: *Self, owner: *Xwayland) ?u32 {
     const conn = owner.wlr_xwayland.getXwmConnection() orelse return null;
     if (xcb.hasError(conn) != 0) return null;

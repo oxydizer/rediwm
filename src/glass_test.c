@@ -179,6 +179,68 @@ static void projection_checks(struct rediwm_scene_outputs *scene, struct glass_e
     rediwm_scene_destroy(own);
     fputs("PASS: projection geometry, input, glass geometry and destruction\n", stderr);
 }
+// A target without pixels cannot contribute damage. Only the glass leaf can
+// account for changes to its inherited reveal.
+struct reveal_events {
+    int count;
+    struct rediwm_damage_event event;
+};
+static void record_reveal_event(const struct rediwm_damage_event *event, void *data) {
+    struct reveal_events *events = data;
+    events->count++;
+    events->event = *event;
+}
+static void expect_glass_strip(struct rediwm_projection *p, uint64_t *cursor,
+        uint64_t leaf, int x, int width) {
+    struct reveal_events events = {0};
+    assert(rediwm_projection_damage_events(p, cursor, record_reveal_event, &events));
+    assert(events.count == 1 && events.event.leaf == leaf);
+    assert(events.event.box.x == x && events.event.box.y == 30);
+    assert(events.event.box.width == width && events.event.box.height == 60);
+}
+static void reveal_checks(struct rediwm_scene_outputs *scene, struct glass_engine *engine) {
+    struct rediwm_scene *own = rediwm_scene_create(NULL, NULL);
+    assert(own);
+    struct rediwm_tree *source = rediwm_tree_create(&own->tree);
+    assert(source);
+    struct rediwm_projection *p = rediwm_projection_create(own, source, scene);
+    assert(p);
+    struct rediwm_tree *frame = rediwm_tree_create(source);
+    assert(frame);
+    rediwm_node_set_position(&frame->node, 20, 30);
+    struct rediwm_buffer *target = rediwm_buffer_create(frame, NULL);
+    assert(target);
+    rediwm_buffer_set_dest_size(target, 200, 60);
+    struct glass_effect *effect = rediwm_glass_attach(engine, target, &target->node, GLASS_PANEL);
+    assert(effect);
+    assert(rediwm_projection_set_reveal_clip(&target->node, &(struct wlr_box){0,0,40,60}));
+    rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+    struct items found = {0};
+    assert(rediwm_projection_for_each_item(p, false, find_items, &found));
+    assert(found.effect.kind == REDIWM_ITEM_EFFECT && found.effect.has_reveal);
+    assert(found.effect.reveal.x1 == 20 && found.effect.reveal.x2 == 60);
+    const uint64_t leaf = found.effect.id;
+    uint64_t cursor = rediwm_projection_damage_cursor(p);
+    assert(rediwm_projection_set_reveal_clip(&target->node, &(struct wlr_box){0,0,100,60}));
+    rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+    expect_glass_strip(p, &cursor, leaf, 60, 60);
+    assert(rediwm_projection_set_reveal_clip(&target->node, &(struct wlr_box){0,0,25,60}));
+    rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+    expect_glass_strip(p, &cursor, leaf, 45, 75);
+    rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+    struct reveal_events unchanged = {0};
+    assert(rediwm_projection_damage_events(p, &cursor, record_reveal_event, &unchanged));
+    assert(unchanged.count == 0);
+    assert(rediwm_projection_set_reveal_clip(&target->node, NULL));
+    rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+    expect_glass_strip(p, &cursor, leaf, 45, 175);
+    rediwm_node_set_enabled(&target->node, false);
+    rediwm_projection_sync(p, 1, 0, 0, 0, 0);
+    expect_glass_strip(p, &cursor, leaf, 20, 200);
+    rediwm_projection_destroy(p);
+    rediwm_scene_destroy(own);
+    fputs("PASS: glass-only reveal damage attribution and lifecycle\n", stderr);
+}
 int main(void)
 {
 	wlr_log_init(WLR_ERROR, NULL);
@@ -192,6 +254,7 @@ int main(void)
 	struct glass_engine *engine = rediwm_glass_create();
 	assert(engine);
 	projection_checks(scene, engine);
+	reveal_checks(scene, engine);
 	rediwm_glass_destroy(engine);
 	rediwm_scene_outputs_destroy(scene);
 	wlr_output_layout_destroy(layout);

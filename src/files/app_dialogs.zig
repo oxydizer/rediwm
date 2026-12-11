@@ -305,6 +305,7 @@ pub fn openRenameDialog(self: *App) void {
     const target_path = self.allocator.dupe(u8, item.path) catch return;
     var dlg = Dialog{
         .kind = .rename,
+        .rename_is_folder = item.is_dir,
         .title = tr("Rename"),
         .target_path = target_path,
     };
@@ -314,8 +315,7 @@ pub fn openRenameDialog(self: *App) void {
     };
     // Select the stem, so typing keeps the extension; folders and dotfiles
     // select the whole name.
-    const dot = std.mem.lastIndexOfScalar(u8, item.name, '.') orelse item.name.len;
-    const end = if (!item.is_dir and dot > 0) dot else item.name.len;
+    const end = if (item.is_dir) item.name.len else @import("editor.zig").Editor.stemLength(item.name);
     dlg.edit.cursor = end;
     dlg.edit.anchor = 0;
     self.dialog = dlg;
@@ -534,6 +534,7 @@ pub fn handleDialogKey(self: *App, sym: u32, utf8: []const u8) void {
         @import("archive_password_dialog.zig").handleKey(self, sym, utf8);
         return;
     }
+    if (@import("app_dialog_buttons.zig").footerKey(self, sym)) return;
     if (dlg.kind == .quit_jobs) {
         if (sym == c.XKB_KEY_Escape) @import("app_quit.zig").choose(self, .cancel);
         if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) @import("app_quit.zig").choose(self, .keep);

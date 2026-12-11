@@ -24,6 +24,16 @@ const nowMs = Toplevel.nowMs;
 /// color/size, so already-open windows must pick it up immediately, same as
 /// border/titlebar colors already do.
 pub fn refreshTheme(toplevel: *Toplevel) void {
+    paintTheme(toplevel, true);
+}
+
+/// Chrome colours and metrics, without moving a tiled window. A settings drag
+/// uses this; the commit refits (`refreshTheme`).
+pub fn repaintTheme(toplevel: *Toplevel) void {
+    paintTheme(toplevel, false);
+}
+
+fn paintTheme(toplevel: *Toplevel, refit: bool) void {
     defer @import("../auto_tiling.zig").observe(toplevel);
     const geometry_changed = if (toplevel.last_titlebar) |memo|
         memo.chrome_height != theme.global.chrome_height or memo.border_width != chrome.frameBorder()
@@ -38,7 +48,7 @@ pub fn refreshTheme(toplevel: *Toplevel) void {
         log.warn("refreshTheme: could not rebuild chrome: {}", .{err});
     };
     // Changed decoration extents must keep tiled frames inside their tile.
-    if (geometry_changed and toplevel.in_world) {
+    if (refit and geometry_changed and toplevel.in_world) {
         if (toplevel.tile) |tile| {
             if (toplevel.currentOutput()) |out| toplevel.setTiledOn(out, tile);
         }

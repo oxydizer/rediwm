@@ -93,14 +93,14 @@ static void shape_for(struct rediwm_pass_shape *s, const struct rediwm_clip *c, 
 }
 // The node's own texture cache. Do not keep an extra buffer lock: shm clients must
 // still update in place.
-static struct wlr_texture *buffer_texture(struct rediwm_buffer *b, struct wlr_renderer *renderer) {
+struct wlr_texture *rediwm_output_buffer_texture(struct rediwm_output_renderer *r, struct rediwm_buffer *b) {
     if (!b->buffer || b->texture) return b->texture;
     struct wlr_client_buffer *client = wlr_client_buffer_get(b->buffer);
     if (client) return client->texture;
-    struct wlr_texture *texture = wlr_texture_from_buffer(renderer, b->buffer);
+    struct wlr_texture *texture = wlr_texture_from_buffer(r->wlr_renderer, b->buffer);
     if (!texture) return NULL;
-    struct wlr_dmabuf_attributes dma;
-    bool uploaded = rediwm_renderer_is_vulkan(renderer) && !wlr_buffer_get_dmabuf(b->buffer, &dma);
+    struct rediwm_upload_observer uploads = rediwm_scene_renderer_upload_observer(r->pass);
+    bool uploaded = uploads.uploaded && uploads.uploaded(uploads.data, b->buffer);
     if (b->own_buffer) {
         b->own_buffer = false;
         wlr_buffer_unlock(b->buffer);
@@ -127,7 +127,6 @@ static void render_effect(struct entry *e, struct wlr_render_pass *pass, const s
         bool backdrop) {
     struct effect_cache *c = e->cache;
     if (!c) return;
-    struct wlr_renderer *renderer = out->output->renderer;
     if (e->reblur && !backdrop && !pixman_region32_not_empty((pixman_region32_t *)clip)) {
         // Hidden here (kept only for another effect's blur): re-take it when shown.
         c->valid = false;
@@ -196,7 +195,7 @@ static void render_effect(struct entry *e, struct wlr_render_pass *pass, const s
         if (f->transport != e->front || f->item.kind == REDIWM_ITEM_RECT) continue;
         struct rediwm_buffer *b = rediwm_buffer_from_node(f->transport);
         if (b->is_single_pixel_buffer || b->transform != WL_OUTPUT_TRANSFORM_NORMAL) break;
-        o.front = buffer_texture(b, renderer);
+        o.front = rediwm_output_buffer_texture(r, b);
         o.front_source = b;
         o.front_box = device_box(f->box, v);
         o.front_opacity = f->item.content.opacity;
@@ -271,6 +270,20 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
     if (e->item.viewport.width) {
         const struct wlr_box bounds = device_box(e->item.viewport, v);
         pixman_region32_intersect_rect(&clip, &clip, bounds.x, bounds.y, bounds.width, bounds.height);
+    }
+    // Apply after device_region: its conservative expansion must not expose
+    // concealed pixels. Both ordinary drawing and backdrop capture use this
+    // scissor, while dst and the source rectangle retain their full geometry.
+    if (e->item.has_reveal) {
+        const struct rediwm_snap reveal = rediwm_edges_snap(e->item.reveal);
+        if (reveal.width <= 0 || reveal.height <= 0) {
+            pixman_region32_clear(&clip);
+        } else {
+            const struct wlr_box bounds = device_box(
+                (struct wlr_box){reveal.x, reveal.y, reveal.width, reveal.height}, v);
+            pixman_region32_intersect_rect(&clip, &clip,
+                bounds.x, bounds.y, bounds.width, bounds.height);
+        }
     }
     pixman_region32_intersect(&clip, &clip, damage);
     bool ok = true;
@@ -361,7 +374,7 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
             if (!shaped) wlr_render_pass_add_rect(pass, &rect);
             else if (pixman_region32_not_empty(&clip)) rediwm_scene_pass_add_rect_shaped(pass, &rect, &shape);
         } else {
-            struct wlr_texture *texture = buffer_texture(b, out->output->renderer);
+            struct wlr_texture *texture = rediwm_output_buffer_texture(r, b);
             if (!texture) { ok = false; goto done; }
             struct wlr_render_texture_options t = {
                 .texture = texture, .dst_box = dst, .src_box = c->src_box,

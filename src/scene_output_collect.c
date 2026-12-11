@@ -58,6 +58,12 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
     struct rediwm_snap s = rediwm_edges_snap(item->edges);
     if (s.width <= 0 || s.height <= 0) { return true; }
     struct wlr_box box = {s.x, s.y, s.width, s.height}, intersection;
+    struct wlr_box footprint = box;
+    if (item->has_reveal) {
+        const struct rediwm_snap reveal = rediwm_edges_snap(item->reveal);
+        const struct wlr_box bounds = {reveal.x, reveal.y, reveal.width, reveal.height};
+        if (!wlr_box_intersection(&footprint, &box, &bounds)) return true;
+    }
     // An overhanging window may intersect a peer geometrically. Only its
     // home draws it or adds it to the opaque cover for that output.
     pixman_region32_t visible;
@@ -73,7 +79,7 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
             pane ? &co->out->panorama.panes[item->pane - 1].capture : &co->logical;
         pixman_region32_t *covered = card ? NULL : pane ? &co->panes[item->pane - 1] : &co->covered;
         if ((item->home_output && co->out->serial != item->home_output) ||
-                !wlr_box_intersection(&part, &box, viewport)) continue;
+                !wlr_box_intersection(&part, &footprint, viewport)) continue;
         if (item->viewport.width && !wlr_box_intersection(&part, &part, &item->viewport)) continue;
         overlaps |= 1ull << i;
         pixman_region32_t shown;
@@ -154,6 +160,9 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
         }
     }
     if (full) pixman_region32_union_rect(&e->opaque, &e->opaque, s.x, s.y, s.width, s.height);
+    if (item->has_reveal)
+        pixman_region32_intersect_rect(&e->opaque, &e->opaque,
+            footprint.x, footprint.y, footprint.width, footprint.height);
     if (item->viewport.width) pixman_region32_intersect_rect(&e->opaque, &e->opaque,
         item->viewport.x, item->viewport.y, item->viewport.width, item->viewport.height);
     if (item->clip) {

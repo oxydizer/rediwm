@@ -945,7 +945,7 @@ test "a second press in the same spot selects a word, a third the whole value" {
     var d = Dispatcher{};
     // Pretend a paint has happened: hit testing needs the geometry, and
     // `offsetAt` has no way to invent it.
-    d.caret.field = .{ .text_x = 0, .font_size = 13, .scale = 1 };
+    d.caret.field = .{ .owner = field, .text_x = 0, .font_size = 13, .scale = 1 };
 
     anim.setNowMs(1000);
     d.pointerButtonDown(&root, 20, 10);
@@ -960,6 +960,11 @@ test "a second press in the same spot selects a word, a third the whole value" {
     anim.setNowMs(1000 + multi_click_ms);
     d.pointerButtonDown(&root, 20, 10);
     try std.testing.expectEqualStrings("alpha beta", field.kind.text_input.selectedText());
+    d.pointerButtonUp(&root, 20, 10);
+
+    anim.setNowMs(1000 + multi_click_ms + 1);
+    d.pointerButtonDown(&root, 20, 10);
+    try std.testing.expect(field.kind.text_input.selection() == null);
     d.pointerButtonUp(&root, 20, 10);
 
     // Too slow to continue the run, so it starts over as a single click.
@@ -996,7 +1001,7 @@ test "dragging across a field sweeps a selection and releasing ends it" {
     const field = &root.children[0];
 
     var d = Dispatcher{};
-    d.caret.field = .{ .text_x = 0, .font_size = 13, .scale = 1 };
+    d.caret.field = .{ .owner = field, .text_x = 0, .font_size = 13, .scale = 1 };
 
     d.pointerButtonDown(&root, 0, 10);
     try std.testing.expect(d.text_drag == field);
@@ -1042,4 +1047,110 @@ test "pointer motion invalidates changed proximity samples but not repeated samp
     try std.testing.expectEqual(revision, layout.paint_revision);
     _ = dispatcher.scrollWheel(&scroll, 10, 10, 40, null);
     try std.testing.expect(revision != layout.paint_revision);
+}
+
+test "text click run cannot cross focus or tree lifetime" {
+    defer anim.setNowMs(null);
+    const Ignore = struct {
+        fn call(_: ?*anyopaque, _: usize, _: []const u8) void {}
+    };
+    var a = "alpha beta".*;
+    var b = "gamma delta".*;
+    var first = Widget{ .kind = .{ .text_input = .{ .placeholder = "", .value = &a, .on_change = &Ignore.call } } };
+    var second = Widget{ .kind = .{ .text_input = .{ .placeholder = "", .value = &b, .on_change = &Ignore.call } } };
+    var d = Dispatcher{};
+    d.bindTree(&first);
+    d.setFocused(&first);
+    anim.setNowMs(1000);
+    d.pressInText(&first, 20, 10);
+    d.setFocused(&second);
+    try std.testing.expect(d.text_drag == null);
+    anim.setNowMs(1010);
+    d.pressInText(&second, 20, 10);
+    try std.testing.expect(second.kind.text_input.selection() == null);
+    anim.setNowMs(1020);
+    d.pressInText(&second, 20, 10);
+    try std.testing.expectEqualStrings("delta", second.kind.text_input.selectedText());
+    d.reset();
+    d.bindTree(&second);
+    d.setFocused(&second);
+    anim.setNowMs(1030);
+    d.pressInText(&second, 20, 10);
+    try std.testing.expect(second.kind.text_input.selection() == null);
+    d.bindTree(&first);
+    d.setFocused(&first);
+    anim.setNowMs(1040);
+    d.pressInText(&first, 20, 10);
+    try std.testing.expect(first.kind.text_input.selection() == null);
+}
+
+test "drag keyboard and shift interrupt text click sequences" {
+    defer anim.setNowMs(null);
+    const Ignore = struct {
+        fn call(_: ?*anyopaque, _: usize, _: []const u8) void {}
+    };
+    var value = "alpha beta".*;
+    var kids = [_]Widget{.{ .kind = .{ .text_input = .{
+        .placeholder = "", .value = &value, .cursor_pos = 0, .on_change = &Ignore.call,
+    } }, .computed_width = 200, .computed_height = 30 }};
+    var root = Widget{ .kind = .container, .children = &kids, .computed_width = 200, .computed_height = 30 };
+    root.linkParents();
+    const field = &kids[0];
+    var d = Dispatcher{};
+    d.caret.field = .{ .owner = field, .text_x = 0, .font_size = 13, .scale = 1 };
+    anim.setNowMs(1000);
+    d.pointerButtonDown(&root, 0, 10);
+    d.pointerMotion(&root, 60, 10);
+    d.pointerButtonUp(&root, 60, 10);
+    anim.setNowMs(1010);
+    d.pointerButtonDown(&root, 0, 10);
+    try std.testing.expect(field.kind.text_input.selection() == null);
+    d.pointerButtonUp(&root, 0, 10);
+    _ = try d.keyEvent(std.testing.allocator, .end, .{});
+    anim.setNowMs(1020);
+    d.pointerButtonDown(&root, 0, 10);
+    try std.testing.expect(field.kind.text_input.selection() == null);
+    d.pointerButtonUp(&root, 0, 10);
+    anim.setNowMs(1030);
+    d.pointerButtonDownWithMods(&root, 190, 10, .{ .shift = true });
+    try std.testing.expectEqualStrings("alpha beta", field.kind.text_input.selectedText());
+    d.pointerButtonUp(&root, 190, 10);
+    anim.setNowMs(1040);
+    d.pointerButtonDown(&root, 190, 10);
+    try std.testing.expect(field.kind.text_input.selection() == null);
+}
+
+test "filename adapter selects explicit hit ranges and preserves anchor" {
+    const selection = @import("text_selection.zig");
+    const widget = @import("widgets/text_input.zig");
+    const Ignore = struct { fn call(_: ?*anyopaque, _: usize, _: []const u8) void {} };
+    var value = "report.final.pdf".*;
+    var field = Widget{ .kind = .{ .text_input = .{ .placeholder = "", .value = &value, .on_change = &Ignore.call, .selection_mode = .filename } } };
+    widget.applySelection(&field, selection.decide(&value, .filename, 2, 13, 12, false));
+    try std.testing.expectEqualStrings(".", field.kind.text_input.selectedText());
+    widget.applySelection(&field, selection.decide(&value, .filename, 2, 14, 13, false));
+    try std.testing.expectEqualStrings("pdf", field.kind.text_input.selectedText());
+    widget.applySelection(&field, selection.decide(&value, .filename, 1, 0, 0, true));
+    try std.testing.expectEqualStrings("report.final.", field.kind.text_input.selectedText());
+    widget.applySelection(&field, selection.decide(&value, .filename, 3, 0, 0, false));
+    try std.testing.expectEqualStrings(&value, field.kind.text_input.selectedText());
+}
+
+test "filename separator hit is independent of caret midpoint and scale" {
+    const text = @import("text.zig");
+    const selection = @import("text_selection.zig");
+    const value = "report.pdf";
+    for ([_]f32{ 1, 1.5, 2 }) |scale| {
+        const left = try text.measureWidthF("report", .manrope, 13, scale);
+        const right = try text.measureWidthF("report.", .manrope, 13, scale);
+        try std.testing.expect(right > left);
+        for ([_]f32{ 0.25, 0.75 }) |fraction| {
+            const x = left + (right - left) * fraction;
+            const hit = try text.characterAtX(value, .manrope, 13, scale, x);
+            const caret = try text.offsetAtX(value, .manrope, 13, scale, x);
+            try std.testing.expectEqual(@as(usize, 6), hit);
+            const range = selection.decide(value, .filename, 2, caret, hit, false).select_range;
+            try std.testing.expectEqualStrings(".", value[range.start..range.end]);
+        }
+    }
 }

@@ -108,6 +108,11 @@ pub const App = struct {
     /// window (owned), and the tab to tear off into one of its own.
     new_window: ?[]u8 = null,
     tear_tab: ?usize = null,
+    /// The window's Always on Top state as the compositor reports it through
+    /// the titlebar strip, for the application menu; null: no such row.
+    window_on_top: ?bool = null,
+    /// The menu asked to change it; `client_tabs.sync` sends the request.
+    window_on_top_request: ?bool = null,
     torrents: @import("torrents.zig").Client = .{},
     children: platform.child.Set = .{},
     chooser: ?chooser_mod.Options = null,
@@ -193,15 +198,23 @@ pub const App = struct {
     folder_views_seen: u64 = 0,
     /// Process-wide search preference; null only in isolated App tests.
     search_scope: ?*search_scope_mod.Store = null,
+    /// Scope of the search restored by history traversal.
+    restored_search_scope: ?search_scope_mod.Scope = null,
     /// Generation of the shared search preference last observed by this window.
     search_scope_seen: u64 = 0,
     /// Process-owned recursive-search engine and this window's independent session.
     search_engine: ?*search_engine_mod.Engine = null,
     search_session_id: u64 = 0,
     recursive_results: std.ArrayList(worker_mod.Item) = .empty,
+    recursive_previous_results: ?std.ArrayList(worker_mod.Item) = null,
+    recursive_previous_bytes: usize = 0,
+    recursive_refresh_pending: bool = false,
+    recursive_refresh_due_ms: i64 = 0,
+    recursive_previous_watch: ?@import("search_sessions.zig").SessionLease = null,
     recursive_query: ?[]u8 = null,
     recursive_root: ?[]u8 = null,
     recursive_generation: u64 = 0,
+    recursive_show_hidden: bool = false,
     recursive_search_active: bool = false,
     recursive_search_running: bool = false,
     recursive_search_dirty: bool = false,
@@ -393,6 +406,7 @@ pub const App = struct {
     /// caret of `preedit_editor` until the input method commits it.
     preedit: std.ArrayList(u8) = .empty,
     preedit_editor: ?*Editor = null,
+    ime_reset_requested: bool = false,
     text_paste_requested: bool = false,
     clipboard_text: std.ArrayList(u8) = .empty,
     clipboard_is_text: bool = false,
@@ -683,38 +697,10 @@ pub const App = struct {
     }
 
     pub fn rememberView(self: *App) void {
-        if (self.loading) return;
-        var view: history_mod.View = .{ .scroll = self.scroll_y };
-        for (self.items.items, 0..) |item, i| {
-            if (item.selected) {
-                const path = self.allocator.dupe(u8, item.path) catch continue;
-                view.selected.append(self.allocator, path) catch self.allocator.free(path);
-            }
-            if (self.focused_index == i) view.focus = self.allocator.dupe(u8, item.path) catch null;
-            if (self.selection_anchor == i) view.anchor = self.allocator.dupe(u8, item.path) catch null;
-        }
-        self.history.view.deinit(self.allocator);
-        self.history.view = view;
+        app_search.captureView(self) catch {};
     }
 
-    pub fn restoreView(self: *App) void {
-        const view = &self.history.view;
-        var selected = std.StringHashMap(void).init(self.allocator);
-        defer selected.deinit();
-        for (view.selected.items) |path| selected.put(path, {}) catch {};
-        for (self.items.items, 0..) |*item, i| {
-            item.selected = selected.contains(item.path);
-            if (view.focus) |path| {
-                if (std.mem.eql(u8, path, item.path)) self.focused_index = i;
-            }
-            if (view.anchor) |path| {
-                if (std.mem.eql(u8, path, item.path)) self.selection_anchor = i;
-            }
-        }
-        self.scroll_y = view.scroll;
-        self.clampScroll();
-        self.restore_view = false;
-    }
+    pub const restoreView = app_search.restoreView;
 
     // app_tabs.zig
     pub const ensureTabs = app_tabs.ensureTabs;
@@ -747,6 +733,7 @@ pub const App = struct {
 
     // app_listing.zig
     pub const navigate = app_listing.navigate;
+    pub const navigateAndReveal = app_listing.navigateAndReveal;
     pub const refresh = app_listing.refresh;
     pub const toggleHidden = app_listing.toggleHidden;
     pub const selectOnLoad = app_listing.selectOnLoad;
@@ -985,6 +972,7 @@ pub const App = struct {
     pub const placeActive = app_places.placeActive;
     pub const deviceAt = app_places.deviceAt;
     pub const deviceBlock = app_places.deviceBlock;
+    pub const deviceBodyOrigin = app_places.deviceBodyOrigin;
     pub const ejectRect = app_places.ejectRect;
     pub const ejectAt = app_places.ejectAt;
     pub const pinBoundary = app_places.pinBoundary;

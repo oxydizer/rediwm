@@ -35,16 +35,15 @@ fn addElapsed(target: *u64, started: u64) void {
 }
 
 pub fn candidate(path: []const u8) bool {
+    for (@import("ui").text_selection.compound_suffixes) |suffix| {
+        if (std.ascii.endsWithIgnoreCase(path, suffix)) return true;
+    }
     inline for (.{
         ".zip",
         ".tar",
-        ".tar.gz",
         ".tgz",
-        ".tar.bz2",
         ".tbz2",
-        ".tar.xz",
         ".txz",
-        ".tar.zst",
         ".7z",
         ".iso",
         ".rar",
