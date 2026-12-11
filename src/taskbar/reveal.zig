@@ -71,6 +71,12 @@ pub fn applyReveal(bar: *Self, now_ms: i64) void {
     bar.buffer_node.setOpacity(progress);
     bar.start_node.setOpacity(progress);
     bar.start_glyph_node.setOpacity(progress);
+    for (bar.chips.items) |chip| {
+        if (chip.title_glyph_node) |glyph| {
+            // Match the existing chip body opacity, including its reveal policy.
+            if (chip.buffer_node) |body| glyph.setOpacity(body.opacity);
+        }
+    }
     bar.clock_node.setOpacity(progress);
     for (bar.tray_nodes) |node| node.setOpacity(progress);
     for (bar.tray_glyph_nodes) |node| node.setOpacity(progress);
