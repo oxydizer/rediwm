@@ -6,7 +6,6 @@ const wl = @import("wayland").server.wl;
 
 const encode = @import("encode.zig");
 const protocol = @import("../ipc/protocol.zig");
-const log = std.log.scoped(.screenshot_worker);
 
 pub const Job = struct {
     job_id: u64,
@@ -48,8 +47,12 @@ pub const Result = struct {
 };
 
 pub const WorkerPool = struct {
+    pub const max_jobs = 2;
+    // Main-thread count, from handoff to delivery of the completed result.
+    outstanding: usize = 0,
+    job_slots: [max_jobs]Job = undefined,
+    result_slots: [max_jobs]Result = undefined,
     allocator: std.mem.Allocator,
-    event_loop: *wl.EventLoop,
     eventfd: posix.fd_t,
     event_source: ?*wl.EventSource = null,
     mutex: c.pthread_mutex_t = c.PTHREAD_MUTEX_INITIALIZER,
@@ -57,7 +60,7 @@ pub const WorkerPool = struct {
     job_queue: std.ArrayList(Job),
     result_queue: std.ArrayList(Result),
     running: bool = true,
-    threads: []std.Thread,
+    threads: [max_jobs]std.Thread = undefined,
     on_complete: *const fn (res: Result) void,
 
     pub fn init(
@@ -73,15 +76,14 @@ pub const WorkerPool = struct {
 
         pool.* = .{
             .allocator = allocator,
-            .event_loop = event_loop,
             .eventfd = efd,
-            .job_queue = std.ArrayList(Job).empty,
-            .result_queue = std.ArrayList(Result).empty,
+            .job_queue = .initBuffer(&pool.job_slots),
+            .result_queue = .initBuffer(&pool.result_slots),
             .running = true,
-            .threads = &.{},
             .on_complete = on_complete,
         };
 
+        errdefer pool.destroySync();
         const source = event_loop.addFd(
             *WorkerPool,
             efd,
@@ -91,16 +93,13 @@ pub const WorkerPool = struct {
         ) catch return error.EventLoopFailed;
         pool.event_source = source;
 
-        const num_workers: usize = 2;
-        const threads = try allocator.alloc(std.Thread, num_workers);
-        errdefer allocator.free(threads);
-
-        for (threads, 0..) |*thread, i| {
-            _ = i;
+        errdefer source.remove();
+        var started: usize = 0;
+        errdefer pool.stopWorkers(pool.threads[0..started]);
+        for (&pool.threads) |*thread| {
             thread.* = try std.Thread.spawn(.{}, workerThreadMain, .{pool});
+            started += 1;
         }
-        pool.threads = threads;
-
         return pool;
     }
 
@@ -120,16 +119,22 @@ pub const WorkerPool = struct {
         _ = c.pthread_cond_broadcast(&pool.cond);
     }
 
-    pub fn deinit(pool: *WorkerPool) void {
+    fn stopWorkers(pool: *WorkerPool, threads: []std.Thread) void {
         pool.lock();
         pool.running = false;
         pool.broadcast();
         pool.unlock();
 
-        for (pool.threads) |thread| {
-            thread.join();
-        }
-        pool.allocator.free(pool.threads);
+        for (threads) |thread| thread.join();
+    }
+
+    fn destroySync(pool: *WorkerPool) void {
+        _ = c.pthread_cond_destroy(&pool.cond);
+        _ = c.pthread_mutex_destroy(&pool.mutex);
+    }
+
+    pub fn deinit(pool: *WorkerPool) void {
+        pool.stopWorkers(&pool.threads);
 
         if (pool.event_source) |source| {
             source.remove();
@@ -143,14 +148,12 @@ pub const WorkerPool = struct {
             if (job.path) |path| pool.allocator.free(path);
             pool.allocator.free(job.pixels);
         }
-        pool.job_queue.deinit(pool.allocator);
 
         for (pool.result_queue.items) |*res| {
             res.deinit(pool.allocator);
         }
-        pool.result_queue.deinit(pool.allocator);
         pool.unlock();
-
+        pool.destroySync();
         pool.allocator.destroy(pool);
     }
 
@@ -158,7 +161,9 @@ pub const WorkerPool = struct {
         pool.lock();
         defer pool.unlock();
 
-        try pool.job_queue.append(pool.allocator, job);
+        if (pool.outstanding == max_jobs) return error.Busy;
+        pool.outstanding += 1;
+        pool.job_queue.appendAssumeCapacity(job);
         pool.signal();
     }
 
@@ -178,9 +183,7 @@ pub const WorkerPool = struct {
             const res = processJob(pool.allocator, job);
 
             pool.lock();
-            pool.result_queue.append(pool.allocator, res) catch |err| {
-                log.err("failed to append worker result: {}", .{err});
-            };
+            pool.result_queue.appendAssumeCapacity(res);
             pool.unlock();
 
             // Notify event loop
@@ -332,6 +335,7 @@ fn handleEventFd(fd: c_int, mask: wl.EventMask, pool: *WorkerPool) c_int {
             break;
         }
         var res = pool.result_queue.orderedRemove(0);
+        pool.outstanding -= 1;
         pool.unlock();
 
         pool.on_complete(res);

@@ -41,9 +41,6 @@ pub const Manager = struct {
         const mgr = try allocator.create(Manager);
         errdefer allocator.destroy(mgr);
 
-        // Store active Manager global reference for worker callback
-        global_mgr = mgr;
-
         const pool = try worker.WorkerPool.init(allocator, server.wl_server.getEventLoop(), onWorkerComplete);
         errdefer pool.deinit();
 
@@ -53,6 +50,7 @@ pub const Manager = struct {
             .worker_pool = pool,
             .pending_jobs = std.ArrayList(PendingJob).empty,
         };
+        global_mgr = mgr;
         return mgr;
     }
 
@@ -95,12 +93,13 @@ pub const Manager = struct {
     pub fn queueRequest(
         mgr: *Manager,
         params: protocol.ScreenshotParams,
+        reply_allocator: std.mem.Allocator,
         client_id: ?u64,
         request_id: ?protocol.RequestId,
     ) !protocol.Response {
         if (mgr.server.locker != null) return .{ .err = "SessionLocked" };
         if (mgr.server.polkit_dialog != null) return .{ .err = "AuthenticationActive" };
-        if (mgr.pending_jobs.items.len >= 2) {
+        if (mgr.pending_jobs.items.len + mgr.worker_pool.outstanding >= worker.WorkerPool.max_jobs) {
             return .{ .err = "Busy" };
         }
 
@@ -111,14 +110,14 @@ pub const Manager = struct {
             !std.mem.eql(u8, mode_str, "visible-region") and
             !std.mem.eql(u8, mode_str, "isolated-window"))
         {
-            const msg = try std.fmt.allocPrint(mgr.allocator, "InvalidMode: unknown mode {s}", .{mode_str});
+            const msg = try std.fmt.allocPrint(reply_allocator, "InvalidMode: unknown mode {s}", .{mode_str});
             return .{ .err = msg };
         }
 
         // Validate output
         const target_output: *Output = if (params.output) |name|
             mgr.server.findOutputByName(name) orelse {
-                const msg = try std.fmt.allocPrint(mgr.allocator, "UnknownOutput: {s}", .{name});
+                const msg = try std.fmt.allocPrint(reply_allocator, "UnknownOutput: {s}", .{name});
                 return .{ .err = msg };
             }
         else
@@ -154,7 +153,7 @@ pub const Manager = struct {
         if (std.mem.eql(u8, mode_str, "visible-region")) {
             const win_id = params.window_id orelse return .{ .err = "InvalidRequest: visible-region mode requires window_id" };
             const toplevel = mgr.server.findToplevelById(win_id) orelse {
-                const msg = try std.fmt.allocPrint(mgr.allocator, "UnknownWindow: {d}", .{win_id});
+                const msg = try std.fmt.allocPrint(reply_allocator, "UnknownWindow: {d}", .{win_id});
                 return .{ .err = msg };
             };
 
@@ -189,7 +188,7 @@ pub const Manager = struct {
         } else if (std.mem.eql(u8, mode_str, "isolated-window")) {
             const win_id = params.window_id orelse return .{ .err = "InvalidRequest: isolated-window mode requires window_id" };
             const toplevel = mgr.server.findToplevelById(win_id) orelse {
-                const msg = try std.fmt.allocPrint(mgr.allocator, "UnknownWindow: {d}", .{win_id});
+                const msg = try std.fmt.allocPrint(reply_allocator, "UnknownWindow: {d}", .{win_id});
                 return .{ .err = msg };
             };
 
@@ -230,7 +229,7 @@ pub const Manager = struct {
             // Check if destination file exists
             if (std.posix.openat(std.posix.AT.FDCWD, path, .{}, 0)) |fd| {
                 _ = std.posix.system.close(fd);
-                const msg = try std.fmt.allocPrint(mgr.allocator, "FileExists: {s}", .{path});
+                const msg = try std.fmt.allocPrint(reply_allocator, "FileExists: {s}", .{path});
                 return .{ .err = msg };
             } else |_| {}
         }
@@ -246,6 +245,7 @@ pub const Manager = struct {
         errdefer mgr.allocator.free(dup_mode);
 
         const dup_path = if (params.path) |path| try mgr.allocator.dupe(u8, path) else null;
+        errdefer if (dup_path) |path| mgr.allocator.free(path);
 
         try mgr.pending_jobs.append(mgr.allocator, .{
             .job_id = job_id,
@@ -272,12 +272,70 @@ pub const Manager = struct {
             if (mgr.pending_jobs.items[idx].output == output) {
                 var job = mgr.pending_jobs.orderedRemove(idx);
                 mgr.processPendingJob(&job);
+                // Requests for the same output can coalesce into one frame.
+                // Only one readback runs per frame, including on a quiet desktop.
+                for (mgr.pending_jobs.items) |next| {
+                    if (next.output == output) {
+                        output.wlr_output.scheduleFrame();
+                        break;
+                    }
+                }
                 return true;
             } else {
                 idx += 1;
             }
         }
         return false;
+    }
+
+    fn readJobPixels(
+        mgr: *Manager,
+        job: *PendingJob,
+        output: *@import("../scene_outputs.zig").SceneOutput,
+        state: *wlr.Output.State,
+        isolated: bool,
+        box: wlr.Box,
+    ) ![]u32 {
+        var hidden: std.ArrayList(*sn.Node) = .empty;
+        defer hidden.deinit(mgr.allocator);
+        if (isolated) {
+            // Collect everything before changing the scene. An allocation failure
+            // must leave even the last window visible.
+            for ([_]*sn.Node{ &mgr.server.background_tree.node, &mgr.server.taskbar_tree.node, &mgr.server.overlay_tree.node }) |node| {
+                if (node.enabled) try hidden.append(mgr.allocator, node);
+            }
+            var windows = mgr.server.world.toplevels.iterator(.forward);
+            while (windows.next()) |window| {
+                if (job.window_id == null or window.id == job.window_id.?) continue;
+                for ([_]*sn.Node{ &window.frame_tree.node, &window.shadow_tree.node }) |node| {
+                    if (node.enabled) try hidden.append(mgr.allocator, node);
+                }
+            }
+            for (hidden.items) |node| node.setEnabled(false);
+            mgr.server.world.syncPresentation();
+        }
+        defer if (isolated) {
+            for (hidden.items) |node| node.setEnabled(true);
+            mgr.server.world.syncPresentation();
+        };
+
+        const buffer = @import("../output/hdr.zig").captureBuffer(job.output, output, state, false) orelse return error.NoBuffer;
+        const texture = wlr.Texture.fromBuffer(mgr.server.renderer, buffer) orelse return error.NoTexture;
+        defer texture.destroy();
+        const width: u32 = @intCast(box.width);
+        const height: u32 = @intCast(box.height);
+        const pixels = try mgr.allocator.alloc(u32, width * height);
+        errdefer mgr.allocator.free(pixels);
+        var options: wlr.Texture.ReadPixelsOptions = .{
+            .data = pixels.ptr,
+            .format = DRM_FORMAT_ARGB8888,
+            .stride = width * 4,
+            .dst_x = 0,
+            .dst_y = 0,
+            .src_box = box,
+        };
+        if (!texture.readPixels(&options)) return error.ReadFailed;
+        return pixels;
     }
 
     fn processPendingJob(mgr: *Manager, job: *PendingJob) void {
@@ -295,63 +353,7 @@ pub const Manager = struct {
             return;
         };
 
-        var disabled_nodes = std.ArrayList(*sn.Node).empty;
-        defer disabled_nodes.deinit(mgr.allocator);
-
         const is_isolated = std.mem.eql(u8, job.capture_mode, "isolated-window");
-        if (is_isolated) {
-            if (mgr.server.background_tree.node.enabled) {
-                mgr.server.background_tree.node.setEnabled(false);
-                disabled_nodes.append(mgr.allocator, &mgr.server.background_tree.node) catch {};
-            }
-            if (mgr.server.taskbar_tree.node.enabled) {
-                mgr.server.taskbar_tree.node.setEnabled(false);
-                disabled_nodes.append(mgr.allocator, &mgr.server.taskbar_tree.node) catch {};
-            }
-            if (mgr.server.overlay_tree.node.enabled) {
-                mgr.server.overlay_tree.node.setEnabled(false);
-                disabled_nodes.append(mgr.allocator, &mgr.server.overlay_tree.node) catch {};
-            }
-            var iterator = mgr.server.world.toplevels.iterator(.forward);
-            while (iterator.next()) |window| {
-                if (job.window_id != null and window.id != job.window_id.?) {
-                    if (window.frame_tree.node.enabled) {
-                        window.frame_tree.node.setEnabled(false);
-                        disabled_nodes.append(mgr.allocator, &window.frame_tree.node) catch {};
-                    }
-                    if (window.shadow_tree.node.enabled) {
-                        window.shadow_tree.node.setEnabled(false);
-                        disabled_nodes.append(mgr.allocator, &window.shadow_tree.node) catch {};
-                    }
-                }
-            }
-        }
-
-        var state = wlr.Output.State.init();
-        defer state.finish();
-
-        if (is_isolated) mgr.server.world.syncPresentation();
-        const buffer = @import("../output/hdr.zig").captureBuffer(job.output, scene_output, &state, false) orelse {
-            if (is_isolated) {
-                for (disabled_nodes.items) |node| node.setEnabled(true);
-                mgr.server.world.syncPresentation();
-            }
-            log.err("processPendingJob: output state has no buffer for {s}", .{job.output_name});
-            failJob(job, "CaptureFailed: missing frame buffer");
-            return;
-        };
-
-        const texture = wlr.Texture.fromBuffer(mgr.server.renderer, buffer) orelse {
-            if (is_isolated) {
-                for (disabled_nodes.items) |node| node.setEnabled(true);
-                mgr.server.world.syncPresentation();
-            }
-            log.err("processPendingJob: failed to create texture from buffer for {s}", .{job.output_name});
-            failJob(job, "CaptureFailed: texture creation failed");
-            return;
-        };
-        defer texture.destroy();
-
         const scale = job.output.wlr_output.scale;
         const buf_w: u32 = @intCast(job.output.wlr_output.width);
         const buf_h: u32 = @intCast(job.output.wlr_output.height);
@@ -385,61 +387,32 @@ pub const Manager = struct {
         }
 
         if (dev_w == 0 or dev_h == 0) {
-            if (is_isolated) {
-                for (disabled_nodes.items) |node| node.setEnabled(true);
-                mgr.server.world.syncPresentation();
-            }
             failJob(job, "CaptureFailed: zero-size crop box");
             return;
         }
-
-        const total_pixels = @as(u64, dev_w) * @as(u64, dev_h);
-        if (total_pixels > 32_000_000) {
-            if (is_isolated) {
-                for (disabled_nodes.items) |node| node.setEnabled(true);
-                mgr.server.world.syncPresentation();
-            }
+        if (@as(u64, dev_w) * dev_h > 32_000_000) {
             failJob(job, "CaptureFailed: image exceeds 32M pixel limit");
             return;
         }
 
-        const pixels = mgr.allocator.alloc(u32, dev_w * dev_h) catch {
-            if (is_isolated) {
-                for (disabled_nodes.items) |node| node.setEnabled(true);
-                mgr.server.world.syncPresentation();
-            }
-            failJob(job, "OutOfMemory");
+        var state = wlr.Output.State.init();
+        defer state.finish();
+        const pixels = mgr.readJobPixels(job, scene_output, &state, is_isolated, .{
+            .x = @intCast(dev_x),
+            .y = @intCast(dev_y),
+            .width = @intCast(dev_w),
+            .height = @intCast(dev_h),
+        }) catch |err| {
+            failJob(job, switch (err) {
+                error.OutOfMemory => "OutOfMemory",
+                error.NoBuffer => "CaptureFailed: missing frame buffer",
+                error.NoTexture => "CaptureFailed: texture creation failed",
+                error.ReadFailed => "CaptureFailed: readPixels failed",
+            });
             return;
         };
-        errdefer mgr.allocator.free(pixels);
-
-        var read_opts = wlr.Texture.ReadPixelsOptions{
-            .data = pixels.ptr,
-            .format = DRM_FORMAT_ARGB8888,
-            .stride = dev_w * 4,
-            .dst_x = 0,
-            .dst_y = 0,
-            .src_box = .{
-                .x = @intCast(dev_x),
-                .y = @intCast(dev_y),
-                .width = @intCast(dev_w),
-                .height = @intCast(dev_h),
-            },
-        };
-
-        if (!texture.readPixels(&read_opts)) {
-            mgr.allocator.free(pixels);
-            if (is_isolated) {
-                for (disabled_nodes.items) |node| node.setEnabled(true);
-                mgr.server.world.syncPresentation();
-            }
-            failJob(job, "CaptureFailed: readPixels failed");
-            return;
-        }
 
         if (is_isolated) {
-            for (disabled_nodes.items) |node| node.setEnabled(true);
-            mgr.server.world.syncPresentation();
             // Render full normal scene cleanly
             var state_normal = wlr.Output.State.init();
             defer state_normal.finish();
@@ -515,10 +488,9 @@ fn failJob(job: *PendingJob, err_msg: []const u8) void {
             .capture_mode = job.capture_mode,
             .frame_seq = 0,
             .crop_applied = null,
-            .err_msg = mgr.allocator.dupe(u8, err_msg) catch null,
+            .err_msg = err_msg,
         };
         onWorkerComplete(res);
-        if (res.err_msg) |err_msg_value| mgr.allocator.free(err_msg_value);
         if (job.path) |path| mgr.allocator.free(path);
     }
 }

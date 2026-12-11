@@ -358,7 +358,9 @@ fn saveInner(server: *Server, output: *Output, crop: ?wlr.Box) !void {
     if (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.REALTIME, &timespec)) != .SUCCESS) return error.ClockFailed;
     const path = try std.fmt.allocPrint(gpa, "{s}/Screenshot-{d}-{d}-{d}.png", .{ directory, timespec.sec, timespec.nsec, mgr.next_job_id });
     defer gpa.free(path);
-    const result = try mgr.queueRequest(.{ .output = std.mem.span(output.wlr_output.name), .path = path, .crop = if (crop) |bounds| .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height } else null }, null, null);
+    var reply = std.heap.ArenaAllocator.init(gpa);
+    defer reply.deinit();
+    const result = try mgr.queueRequest(.{ .output = std.mem.span(output.wlr_output.name), .path = path, .crop = if (crop) |bounds| .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height } else null }, reply.allocator(), null, null);
     if (result == .err) report(server, i18n.tr("Screenshot failed"), result.err);
 }
 

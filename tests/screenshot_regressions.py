@@ -2,12 +2,13 @@
 """Retained picker work and atomic PNG publication, in private headless sessions."""
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 import tempfile
 import time
 from PIL import Image
-from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
+from ipc_client import IPCClient, IPCError, ROOT, spawn_compositor, stop_process
 from screenshot_tool import wait_for
 
 
@@ -109,11 +110,92 @@ def saving(tmp, hook, mode):
         log.close()
 
 
+def isolated_readback(tmp, hook):
+    from desktop_zoom import build_client
+    from scrolling import Session
+
+    build_client(tmp)
+    marker = tmp / "fail-readback"
+    session = Session(tmp, "[compositor]\nxwayland = false\n[animations]\nenabled = false\n",
+                      env_extra={"LD_PRELOAD": str(hook), "REDIWM_TEST_SCREENSHOT_READBACK": str(marker)})
+    try:
+        target = session.launch("capture-target")
+        other = session.launch("other-window")
+        for window, x in ((target, 80), (other, 700)):
+            session.ipc.action("move_window_to", {"id": window, "x": x, "y": 100})
+            session.settled(window)
+        ipc = session.ipc
+        ipc.screenshot(str(tmp / "before.png"))
+        marker.touch()
+        try:
+            ipc.screenshot(str(tmp / "failed.png"), window_id=target, mode="isolated-window")
+        except IPCError as err:
+            assert "readPixels failed" in str(err), err
+        else:
+            raise AssertionError("readback failure was ignored")
+        assert not marker.exists() and not (tmp / "failed.png").exists()
+        ipc.screenshot(str(tmp / "after.png"))
+        with Image.open(tmp / "before.png") as before, Image.open(tmp / "after.png") as after:
+            # Sample the untargeted client's interior and the wallpaper, clear of chrome.
+            box = ipc.get_window_debug(other)["client_box"]
+            patch = (box["x"] + 20, box["y"] + 20, box["x"] + 60, box["y"] + 60)
+            for bounds in (patch, (30, 30, 70, 70)):
+                assert before.crop(bounds).tobytes() == after.crop(bounds).tobytes(), bounds
+        ipc.screenshot(str(tmp / "isolated.png"), window_id=target, mode="isolated-window")
+        print("Isolated screenshot restores the scene on readback failure and succeeds on retry")
+    finally:
+        session.stop()
+
+
+def worker_capacity(tmp, hook):
+    gate = tmp / "hold"
+    gate.touch()
+    env = {"HOME": str(tmp), "LD_PRELOAD": str(hook), "REDIWM_SCREENSHOT_SAVE_FAULT": "hold",
+           "REDIWM_SCREENSHOT_WRITE_MARKER": str(gate)}
+    proc, log = spawn_compositor(tmp, env_extra=env)
+
+    def take(name):
+        with IPCClient(tmp) as client:
+            client.screenshot(str(tmp / name))
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as workers, IPCClient(tmp) as ipc:
+            ipc.wait_for("wallpaper_presented")
+            first = workers.submit(take, "first.png")
+            second = workers.submit(take, "second.png")
+            try:
+                wait_for(lambda: len(list(tmp.glob(".rediwm-screenshot-*"))) == 2, "second PNG writer")
+                try:
+                    ipc.screenshot(str(tmp / "third.png"))
+                except IPCError as err:
+                    assert str(err) == "Busy", err
+                else:
+                    raise AssertionError("another screenshot entered while both workers held images")
+            finally:
+                gate.unlink()
+            first.result()
+            second.result()
+            take("third.png")
+        for name in ("first.png", "second.png", "third.png"):
+            with Image.open(tmp / name) as result:
+                result.verify()
+        print("Screenshot capacity returns after both held PNG writers finish")
+    finally:
+        stop_process(proc)
+        log.close()
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="screenshot-regressions-") as directory:
         tmp = Path(directory)
         hook = tmp / "save_hook.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", str(ROOT / "tests/screenshot_save_hook.c"), "-o", str(hook), "-ldl"], check=True)
+        isolated = tmp / "isolated"
+        isolated.mkdir(mode=0o700)
+        isolated_readback(isolated, hook)
+        capacity = tmp / "capacity"
+        capacity.mkdir(mode=0o700)
+        worker_capacity(capacity, hook)
         perf = tmp / "perf"
         # Private like the runtime dir: the IPC socket refuses group/other access.
         perf.mkdir(mode=0o700)

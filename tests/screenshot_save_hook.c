@@ -2,6 +2,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,11 @@ ssize_t write(int fd, const void *data, size_t len) {
     ssize_t (*real_write)(int, const void *, size_t) = dlsym(RTLD_NEXT, "write");
     const char *mode = getenv("REDIWM_SCREENSHOT_SAVE_FAULT");
     if (!mode || !screenshot_fd(fd)) return real_write(fd, data, len);
+    if (!strcmp(mode, "hold")) {
+        const char *gate = getenv("REDIWM_SCREENSHOT_WRITE_MARKER");
+        for (int i = 0; gate && access(gate, F_OK) == 0 && i < 500; i++) usleep(10000);
+        return real_write(fd, data, len);
+    }
     static int first = 1;
     if (first) {
         first = 0;
@@ -55,4 +61,14 @@ int renameat2(int olddir, const char *oldpath, int newdir, const char *newpath, 
         if (fd >= 0) { write(fd, "existing destination", 20); close(fd); }
     }
     return real_rename(olddir, oldpath, newdir, newpath, flags);
+}
+
+struct wlr_texture;
+struct wlr_texture_read_pixels_options;
+bool wlr_texture_read_pixels(struct wlr_texture *texture, const struct wlr_texture_read_pixels_options *options) {
+    const char *marker = getenv("REDIWM_TEST_SCREENSHOT_READBACK");
+    if (marker && unlink(marker) == 0) return false;
+    bool (*read_pixels)(struct wlr_texture *, const struct wlr_texture_read_pixels_options *) =
+        dlsym(RTLD_NEXT, "wlr_texture_read_pixels");
+    return read_pixels(texture, options);
 }

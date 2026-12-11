@@ -16,7 +16,11 @@ chrome, capture, or retained panel painting. General rules remain in
   When a client keeps drawing with all displays off, the batch submits to the
   offscreen target so wlroots can recycle staging memory. Wallpaper replacement
   uses the same upload path. Window capture borrows the node's cached texture,
-  including after the client drops its original buffer. When GPU work backs up,
+  including after the client drops its original buffer. Each window capture
+  descriptor can serve multiple sessions. The final session releases its
+  swapchain. After the descriptor and sessions are gone, the manager frees
+  the source outside wlroots dispatch. Screenshot slots cover readback, PNG
+  encoding and queued results until delivery. When GPU work backs up,
   display and capture passes share an admission limit. A deferred output waits
   for frame retirement and keeps its damage. The wlroots Vulkan importer
   retains the source of dma-buf textures. Re-run the interop and pixel tests
