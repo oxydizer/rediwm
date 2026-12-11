@@ -110,6 +110,8 @@ refresh_pending: bool = false,
 /// is freed only once a rebuild has dropped those pointers (`retireConfig`).
 retired_configs: std.ArrayList(@import("config").loader.Config) = .empty,
 pointer_down: bool = false,
+/// Appearance and panorama sliders preview into this and commit on release.
+slider_live: @import("slider_live.zig").Live = .{},
 /// The window is activated; keys arrive only with `hasKeyboardFocus`.
 focused: bool = false,
 paste_target: ?*Widget = null,
@@ -267,6 +269,8 @@ pub fn close(cc: *ControlCenter) void {
 }
 
 pub fn destroy(cc: *ControlCenter) void {
+    // A drag can end because the window is closing, with no pointer release.
+    cc.flushSliderLive();
     @import("folder_picker.zig").cancelFor(cc);
     if (cc.shortcut_autosave_timer) |timer| timer.remove();
     cc.shortcut_autosave_timer = null;
@@ -440,6 +444,8 @@ pub const navIndex = cc_relayout.navIndex;
 
 const cc_paint = @import("paint.zig");
 pub const tick = cc_paint.tick;
+pub const applyAppearancePreview = @import("slider_live.zig").applyPreview;
+pub const flushSliderLive = @import("slider_live.zig").flush;
 pub const syncNavHover = cc_paint.syncNavHover;
 pub const stepNavHighlights = cc_paint.stepNavHighlights;
 pub const paintNavHighlights = cc_paint.paintNavHighlights;

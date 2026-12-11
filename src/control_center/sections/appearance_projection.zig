@@ -203,6 +203,7 @@ fn Slider(comptime idx: usize, comptime key: []const u8, comptime scale: f32, co
             self.px[idx].header_children[1].kind.text.content = std.fmt.bufPrint(&self.px[idx].value_buf, "{d}" ++ unit, .{@as(i32, @intFromFloat(@round(raw)))}) catch "?";
             self.px[idx].header_children[1].markDirty();
             server.scheduleFrames();
+            if (@import("../slider_live.zig").hold(self.cc, key)) return;
             setting_save.saveCompositor(main.gpa, server.io, server.config.path, key, value) catch |err| {
                 std.log.warn("could not save " ++ key ++ ": {}", .{err});
             };

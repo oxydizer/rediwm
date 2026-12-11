@@ -240,6 +240,8 @@ pub fn runFrame(output: *Output) void {
     anim.observeBegin();
     const switcher_animating = output.server.switcher.tick(output, now_ms);
     const dock_animating = output.dock.tick(output, now_ms);
+    // A settings slider drag previews here, once a frame, before the bar paints.
+    if (output.server.input.open_control_center) |cc| cc.applyAppearancePreview();
     const taskbar_started = if (observing) stats.nowNs() else 0;
     var bar_animating = false;
     if (output.taskbar) |bar| bar_animating = bar.tick(now_ms);

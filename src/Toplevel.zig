@@ -518,6 +518,7 @@ pub const chromeAcceptsInput = toplevel_info.chromeAcceptsInput;
 
 // toplevel/chrome_sync.zig
 pub const refreshTheme = toplevel_chrome_sync.refreshTheme;
+pub const repaintTheme = toplevel_chrome_sync.repaintTheme;
 pub const updateHeldIcon = toplevel_chrome_sync.updateHeldIcon;
 pub const releaseIcon = toplevel_chrome_sync.releaseIcon;
 pub const syncOutputScale = toplevel_chrome_sync.syncOutputScale;

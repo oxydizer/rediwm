@@ -55,6 +55,11 @@ helpers (and `panel.ControlCenter`); `sections/` one file per page.
   `Debug.Stats` need it).
 * Saving a theme slider rebuilds the page on release: `ControlCenter.rebuildTree` (`relayout.zig`)
   carries named sliders' state across (`src/ui/AGENTS.md`, "Sliders").
+* A slider drag does not write the config or refit windows on each step.
+  `slider_live.zig` previews the taskbar, or the taskbar and window chrome, once
+  a frame, and commits on pointer up, on session deactivate, and when Settings
+  closes. Keyboard and typed values commit immediately. The page still rebuilds
+  on release.
 * A rebuild of Appearance costs milliseconds (preset, wallpaper and icon-theme
   scans) plus a full repaint: background wakes refresh only pages that show
   their state (audio: General and Audio), and wallpaper thumbnails go straight

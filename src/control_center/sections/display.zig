@@ -605,9 +605,11 @@ fn onNightLightTemperatureChanged(owner: ?*anyopaque, _: usize, value: f32) void
     if (server.config.night_light.temperature != temp) {
         server.config.night_light.temperature = temp;
         server.night_light.reconfigure(server.config.night_light);
-        setting_save.saveNightLight(main.gpa, server.io, server.config.path, "temperature", temp) catch |err| {
-            std.log.warn("could not save night_light temperature: {}", .{err});
-        };
+        if (!@import("../slider_live.zig").holdNightLight(section(owner).cc)) {
+            setting_save.saveNightLight(main.gpa, server.io, server.config.path, "temperature", temp) catch |err| {
+                std.log.warn("could not save night_light temperature: {}", .{err});
+            };
+        }
     }
     const self: *Section = @ptrCast(@alignCast(owner orelse return));
     self.nl_temp_readout[1].kind.text.content = std.fmt.bufPrint(&self.nl_temp_value_buf, "{d}", .{temp}) catch "";

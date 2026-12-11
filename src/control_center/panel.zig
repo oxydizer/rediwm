@@ -350,6 +350,7 @@ pub fn pointerButtonUp(cc: *ControlCenter, sx: f64, sy: f64) void {
         appearance_section.endItemDrag(&cc.appearance, true);
     } else ui.input.pointerButtonUp(&cc.root, @floatCast(sx), @floatCast(sy));
     cc.pointer_down = false;
+    cc.flushSliderLive();
     cc.applyPending();
     cc.requestRepaint();
 }
