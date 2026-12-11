@@ -358,7 +358,9 @@ pub fn onReducedMotionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 
 /// Live first, then saved. A Hyprcursor choice keeps the Xcursor companion.
 /// An Xcursor choice clears `hyprcursor_theme` in the same write. A theme
-/// that does not load leaves the previous selection in place.
+/// that does not load leaves the previous selection in place. A selection
+/// that applies but cannot be saved stays live, is reported as temporary,
+/// and picking it again retries the save.
 pub fn onCursorThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
     const self = section(owner);
     const server = self.cc.server;
@@ -366,7 +368,9 @@ pub fn onCursorThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
     if (index >= themes.len) return;
     const picked = themes[index];
     const current = cursor_theme.choiceFor(server.input.cursorThemeName(), server.input.hyprcursorThemeName());
-    if (picked.format == current.format and std.mem.eql(u8, picked.id, current.id)) return;
+    const same = picked.format == current.format and std.mem.eql(u8, picked.id, current.id);
+    // The unchanged fast path skips a save that is still pending.
+    if (same and !self.cursor_save_pending) return;
     const use_hyprcursor = picked.format == .hyprcursor;
     const xcursor = if (use_hyprcursor) server.input.cursorThemeName() else picked.id;
     const hyprcursor = if (use_hyprcursor) picked.id else "";
@@ -379,19 +383,33 @@ pub fn onCursorThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
     }
     if (use_hyprcursor) {
         setting_save.saveInput(main.gpa, server.io, server.config.path, "hyprcursor_theme", hyprcursor) catch |err| {
-            std.log.warn("could not save hyprcursor_theme: {}", .{err});
+            self.cursor_save_pending = true;
+            reportCursorSaveFailed(server, err);
+            return;
         };
     } else {
         setting_save.saveCursorThemes(main.gpa, server.io, server.config.path, xcursor, hyprcursor) catch |err| {
-            std.log.warn("could not save cursor theme: {}", .{err});
+            self.cursor_save_pending = true;
+            reportCursorSaveFailed(server, err);
+            return;
         };
     }
+    self.cursor_save_pending = false;
 }
 
 fn reportCursorFailure(server: *@import("../../Server.zig"), id: []const u8) void {
     std.log.warn("cursor theme '{s}' failed to load", .{id});
     if (server.notifications) |manager| {
         _ = manager.postNotification(i18n.tr("Appearance"), 0, "", i18n.tr("Cursor theme did not load"), id, &.{}, 1, false, true, 5000, "", null) catch {};
+    }
+}
+
+/// The live selection stays, but it could not be written: tell the user it
+/// is temporary and that picking it again retries the save.
+fn reportCursorSaveFailed(server: *@import("../../Server.zig"), err: anyerror) void {
+    std.log.warn("could not save the cursor theme selection: {}", .{err});
+    if (server.notifications) |manager| {
+        _ = manager.postNotification(i18n.tr("Appearance"), 0, "", i18n.tr("Cursor theme not saved"), i18n.tr("The selection is applied but could not be saved, so it is temporary. Pick it again to retry saving."), &.{}, 1, false, true, 8000, "", null) catch {};
     }
 }
 

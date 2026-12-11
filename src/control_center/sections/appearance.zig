@@ -224,6 +224,10 @@ pub const Section = struct {
     /// Installed cursor themes, scanned once per section like the fonts.
     cursor_themes: ?[]cursor_theme.Theme = null,
     cursor_row_children: [2]Widget = undefined,
+    /// The live cursor selection could not be saved: it is temporary, and
+    /// picking it again retries the save instead of taking the unchanged
+    /// fast path.
+    cursor_save_pending: bool = false,
     family_row_children: [2]Widget = undefined,
     row_storage: [row_count]Widget = undefined,
     /// The page: `groups`, each one card with a title over its rows.

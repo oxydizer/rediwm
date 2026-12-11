@@ -109,6 +109,31 @@ def run():
                 wait_for(lambda: loaded("phinger-cursors-light"), "light theme did not load live")
                 pick(3)
                 assert saved() == "aardvark"
+
+                # A selection that applies but cannot be saved stays live,
+                # is reported as temporary, and picking it again retries the
+                # save instead of taking the unchanged-selection fast path.
+                tmp.chmod(0o555)
+                pick(2)
+                wait_for(lambda: "could not save the cursor theme selection" in (tmp / "compositor.log").read_text(),
+                         "failed save was not reported")
+                assert saved() == "aardvark", config_path.read_text()
+                assert cursor_select()["selected_index"] == 2
+                notifs = ipc.get_notifications()
+                assert any("not saved" in toast["summary"] for toast in notifs["toasts"] + notifs["history"]), notifs
+                tmp.chmod(0o755)
+                pick(2)
+                assert saved() == "phinger-cursors-light", config_path.read_text()
+                # The fast path resumes once the save succeeded.
+                before = config_path.read_text()
+                pick(2)
+                time.sleep(.3)
+                assert config_path.read_text() == before
+                # Back to the aardvark companion the rest of the test expects.
+                pick(3)
+                assert saved() == "aardvark"
+                state = ipc.get_input_state()
+                assert state["cursor_theme"] == "aardvark", state
                 # Hyprcursor keeps the Xcursor companion and selects by directory id.
                 pick(4)
                 assert saved("hyprcursor_theme") == "zebra-hypr", config_path.read_text()
@@ -280,6 +305,9 @@ def run():
                 assert state["cursor_source"] == "default" and state["cursor_name"] == "default", state
             stop_process(proc)
             assert proc.returncode == 0, (tmp / "compositor.log").read_text()
+        except Exception:
+            print((tmp / "compositor.log").read_text()[-5000:])
+            raise
         finally:
             if proc.poll() is None:
                 stop_process(proc)

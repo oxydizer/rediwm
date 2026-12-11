@@ -323,6 +323,10 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Them
                 .selected = cursor_theme.indexOf(cursor_themes, active_cursor),
                 .placeholder = arena.dupe(u8, active_cursor.id) catch i18n.tr("Current theme"),
                 .disabled = cursor_labels.len == 0,
+                // A selection whose save failed is retried by picking it
+                // again, so reselecting the shown item must still notify;
+                // the handler's unchanged fast path filters the no-ops.
+                .notify_on_reselect = true,
                 .owner = out,
                 .on_change = &onCursorThemePicked,
             } },
