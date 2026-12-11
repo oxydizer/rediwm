@@ -38,7 +38,7 @@ const CompositorError = Server.CompositorError;
 const loadGreeterConfig = Server.loadGreeterConfig;
 const enablePolygons = Server.enablePolygons;
 
-pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io: std.Io, environ: std.process.Environ, theme_path: ?[]const u8, argv: []const [*:0]const u8, greeter: bool) CompositorError!void {
+pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io: std.Io, environ: std.process.Environ, theme_path: ?[]const u8, argv: []const [*:0]const u8, greeter: bool, retry_gles: bool) CompositorError!void {
     const wl_server = wl.Server.create() catch return error.ServerCreateFailed;
     errdefer wl_server.destroy();
     // Let temporarily busy clients catch up with input/event bursts instead
@@ -58,7 +58,7 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     const backend = wlr.Backend.autocreate(wl_server.getEventLoop(), &session) catch return error.BackendCreateFailed;
     errdefer backend.destroy();
 
-    const selection = @import("renderer.zig").select(loaded.compositor.renderer, greeter, backend, wl_server.getEventLoop(), io, environ, session != null) catch |err| {
+    const selection = @import("renderer.zig").select(loaded.compositor.renderer, greeter or retry_gles, backend, wl_server.getEventLoop(), io, environ, session != null) catch |err| {
         log.err("init: could not create renderer and output pass: {}", .{err});
         return error.RendererInitFailed;
     };
@@ -122,9 +122,9 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
         .renderer = renderer,
         .allocator = selection.allocator,
         .output_renderer = selection.output,
-        .renderer_fallback = selection.fallback,
+        .renderer_fallback = selection.fallback or retry_gles,
         .renderer_hdr_cursor = selection.hdr_cursor,
-        .vulkan_available = if (!renderer.isGles2()) true else if (selection.fallback) false else null,
+        .vulkan_available = if (!renderer.isGles2()) true else if (selection.fallback or retry_gles) false else null,
         .scene_outputs = scene_outputs,
         .nodes = nodes,
         .background_tree = background_tree,

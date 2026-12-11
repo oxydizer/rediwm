@@ -399,9 +399,7 @@ pub fn firstAvailableOutput(server: *Server) ?*Output {
 }
 
 const setup = @import("server/setup.zig");
-pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io: std.Io, environ: std.process.Environ, theme_path: ?[]const u8, argv: []const [*:0]const u8, greeter: bool) CompositorError!void {
-    return setup.init(server, scale, icon_theme_cfg, io, environ, theme_path, argv, greeter);
-}
+pub const init = setup.init;
 
 /// The greeter never writes a config: REDIWM_CONFIG, else the administrator's
 /// <sysconfdir>/rediwm/greeter.toml, else built-in defaults.

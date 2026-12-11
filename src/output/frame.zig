@@ -199,7 +199,7 @@ pub fn handleFrame(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     const output: *Output = @fieldParentPtr("frame", listener);
     // A deferred frame is on its way; this event is damage asking for it.
     // (Not traced: the frame's event is the one that deferred it.)
-    if (output.late_armed) return;
+    if (output.late_armed or output.frame_retry.paused(output)) return;
     trace.frameEvent(output.wlr_output);
     // Only the vblank timer paces frames after a skipped commit.
     if (output.vblank_armed) {
@@ -217,6 +217,8 @@ pub fn handleFrame(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
 pub fn runFrame(output: *Output) void {
     const frame_started = stats.nowNs();
     const late_plan = late.takePlan(output);
+    // Tearing and late rendering can enter here without a frame event.
+    if (output.frame_retry.paused(output)) return;
     if (output.server.output_renderer.deferIfBusy(output.wlr_output)) return;
     if (output.server.commit_timing) |timing| timing.beforeFrame(output, frame_started);
     // Stage timing costs a clock read per boundary (and two per animation
@@ -337,79 +339,9 @@ pub fn runFrame(output: *Output) void {
     if (output.server.screenshot_mgr) |screenshot_mgr| {
         captured = screenshot_mgr.handleOutputFrame(output);
     }
-    var deferred = false;
     var timing = trace.Frame{ .start = frame_started, .active = trace.enabled or late.enabled(output), .plan = late_plan };
     defer timing.finish(output.wlr_output);
-    if (!captured) {
-        const started = stats.nowNs();
-        var state = wlr.Output.State.init();
-        defer state.finish();
-        const vrr_change = vrr.prepare(output);
-        // Before the build: a switch of the HDR signal changes the render
-        // format, and the frame is encoded for it.
-        const hdr_change = hdr.prepare(output, &state);
-        var should_commit = scene_output.needsFrame() or output.color.pending or vrr_change or hdr_change;
-        if (should_commit and commitIsRedundant(output, scene_output)) {
-            // `needs_frame` is a latch only a commit clears; while set,
-            // later cursor moves or capture requests could not schedule.
-            output.wlr_output.needs_frame = false;
-            should_commit = false;
-            deferred = true;
-            stats.global_stats.output_skipped_commits +%= 1;
-        }
-        var committed = true;
-        if (should_commit) {
-            if (output.server.capture_mgr) |capture_mgr| capture_mgr.guardScreencopy(output.wlr_output);
-            scene_output.setTearingBuffers(tearing.buffersWanted(output));
-            const built_ok = output.server.buildOutputState(scene_output, &state);
-            timing.markBuilt();
-            if (built_ok) {
-                if (@import("../startup.zig").marks.first_visible_ns == 0) {
-                    output.startup_commit_seq = output.wlr_output.commit_seq +% 1;
-                    output.startup_presented = false;
-                }
-                if (output.server.greeter_mode and output.lock_view.content_ready and output.greeter_unveiled)
-                    output.greeter_commit_seq = output.wlr_output.commit_seq +% 1;
-                output.startup_committing = true;
-                committed = output.commitFrameState(&state);
-                output.startup_committing = false;
-                timing.markCommitted(if (committed) output.wlr_output.commit_seq else null);
-                if (!committed) {
-                    output.startup_commit_seq = null;
-                    output.greeter_commit_seq = null;
-                }
-            } else {
-                if (hdr.signal(output) and !output.server.output_renderer.deferIfBusy(output.wlr_output)) hdr.buildFailed(output);
-                committed = false;
-            }
-            if (committed) {
-                output.committed_cursor = CursorState.of(output.wlr_output);
-                output.flip_pending = true;
-                if (timing.commit_seq) |seq| late.noteCommitted(output, seq, frame_started, timing.built, timing.done, late_plan);
-                if (output.lock_commit_pending) {
-                    output.lock_commit_pending = false;
-                    if (output.server.locker) |lock| lock.outputCovered();
-                }
-            }
-        }
-        const commit_duration = stats.nowNs() -% started;
-        stats.global_stats.scene_commit_cpu.record(commit_duration);
-        if (!committed) {
-            log.err("handleFrame: scene commit failed for {s}", .{output.wlr_output.name});
-            stats.recordFailedCommit();
-        } else if (should_commit) {
-            stats.recordPresentedFrame(commit_duration, output.wlr_output.refresh);
-            @import("../startup.zig").notePresented(@intCast(output.server.outputs.length()), output.server.maxOutputScale());
-            output.server.session_startup.onPresented();
-            // Headless backends can acknowledge synchronously inside commit.
-            if (output.startup_presented) output.startupVisible();
-        }
-        // A deferred frame's callbacks went out when it was deferred.
-        if (!deferred and late_plan == null) {
-            var now = timestamp();
-            output.server.sendFrameDone(scene_output, &now);
-        }
-    }
+    const deferred = !captured and presentScene(output, scene_output, &timing);
     if (deferred) {
         deferFrameDone(output);
     } else if (late_plan == null) {
@@ -443,6 +375,83 @@ pub fn runFrame(output: *Output) void {
     }
 }
 
+/// Returns true when the vblank timer must deliver callbacks for a skipped frame.
+fn presentScene(output: *Output, scene_output: *SceneOutput, timing: *trace.Frame) bool {
+    var deferred = false;
+    const started = stats.nowNs();
+    var state = wlr.Output.State.init();
+    defer state.finish();
+    const vrr_change = vrr.prepare(output);
+    // Before the build: a switch of the HDR signal changes the render
+    // format, and the frame is encoded for it.
+    const hdr_change = hdr.prepare(output, &state);
+    var should_commit = scene_output.needsFrame() or output.color.pending or vrr_change or hdr_change;
+    if (should_commit and commitIsRedundant(output, scene_output)) {
+        // `needs_frame` is a latch only a commit clears; while set,
+        // later cursor moves or capture requests could not schedule.
+        output.wlr_output.needs_frame = false;
+        should_commit = false;
+        deferred = true;
+        stats.global_stats.output_skipped_commits +%= 1;
+    }
+    var committed = true;
+    if (should_commit) {
+        if (output.server.capture_mgr) |capture_mgr| capture_mgr.guardScreencopy(output.wlr_output);
+        scene_output.setTearingBuffers(tearing.buffersWanted(output));
+        const built_ok = output.server.buildOutputState(scene_output, &state);
+        timing.markBuilt();
+        if (built_ok) {
+            const first = output.startup_commit_seq == null and @import("../startup.zig").marks.first_visible_ns == 0;
+            if (first) {
+                output.startup_commit_seq = output.wlr_output.commit_seq +% 1;
+                output.startup_presented = false;
+            }
+            if (output.server.greeter_mode and output.lock_view.content_ready and output.greeter_unveiled)
+                output.greeter_commit_seq = output.wlr_output.commit_seq +% 1;
+            output.startup_committing = true;
+            committed = output.commitFrameState(&state);
+            output.startup_committing = false;
+            timing.markCommitted(if (committed) output.wlr_output.commit_seq else null);
+            if (!committed) {
+                if (first) output.startup_commit_seq = null;
+                output.greeter_commit_seq = null;
+            }
+        } else {
+            if (hdr.signal(output) and !output.server.output_renderer.deferIfBusy(output.wlr_output)) hdr.buildFailed(output);
+            committed = false;
+        }
+        if (committed) {
+            output.committed_cursor = CursorState.of(output.wlr_output);
+            output.flip_pending = true;
+            if (timing.commit_seq) |seq| late.noteCommitted(output, seq, timing.start, timing.built, timing.done, timing.plan);
+            if (output.lock_commit_pending) {
+                output.lock_commit_pending = false;
+                if (output.server.locker) |lock| lock.outputCovered();
+            }
+        }
+    }
+    const commit_duration = stats.nowNs() -% started;
+    stats.global_stats.scene_commit_cpu.record(commit_duration);
+    if (!committed) {
+        output.frame_retry.failed(output);
+        stats.recordFailedCommit();
+    } else if (should_commit) {
+        if (output.frame_retry.delay_ms != 0) output.frame_retry.reset();
+        stats.recordPresentedFrame(commit_duration, output.wlr_output.refresh);
+        @import("../startup.zig").notePresented(@intCast(output.server.outputs.length()), output.server.maxOutputScale());
+        if (!output.server.session_startup.presented and output.server.renderer.isGles2())
+            output.server.session_startup.onPresented();
+        // Headless backends can acknowledge synchronously inside commit.
+        if (output.startup_presented) output.startupVisible();
+    }
+    // A deferred frame's callbacks went out when it was deferred.
+    if (!deferred and timing.plan == null) {
+        var now = timestamp();
+        output.server.sendFrameDone(scene_output, &now);
+    }
+    return deferred;
+}
+
 /// Apply a validated display mode, then update every output's placement and
 /// shell geometry. This is a modeset, not a scene-built frame commit.
 pub fn setDisplayMode(output: *Output, mode: @import("../output_modes.zig").Choice) bool {
@@ -450,6 +459,7 @@ pub fn setDisplayMode(output: *Output, mode: @import("../output_modes.zig").Choi
     defer state.finish();
     mode.setState(&state);
     if (!output.wlr_output.testState(&state) or !output.wlr_output.commitState(&state)) return false;
+    output.frame_retry.reset();
     late.reset(output);
     syncLayout(output.server);
     @import("gamma.zig").refresh(output);
@@ -483,6 +493,7 @@ pub fn handleRequestState(
         log.err("handleRequestState: commitState failed for {s}", .{output.wlr_output.name});
         return;
     }
+    output.frame_retry.reset();
     late.reset(output);
     output.applyConfig();
     syncLayout(output.server);
@@ -500,7 +511,10 @@ pub fn handlePresent(listener: *wl.Listener(*wlr.Output.event.Present), event: *
         @import("../session/greeter_ready.zig").check(output.server);
     }
     if (@import("../startup.zig").marks.first_visible_ns != 0 or !event.presented) return;
-    if (output.startup_commit_seq == null or event.commit_seq != output.startup_commit_seq.?) return;
+    // Feedback may arrive several frames late. Ignore the initial empty
+    // modeset, but accept any presented frame from the first scene onward.
+    const first = output.startup_commit_seq orelse return;
+    if (@as(i32, @bitCast(event.commit_seq -% first)) < 0) return;
     output.startup_presented = true;
     if (!output.startup_committing) output.startupVisible();
 }
@@ -508,6 +522,7 @@ pub fn handlePresent(listener: *wl.Listener(*wlr.Output.event.Present), event: *
 pub fn startupVisible(output: *Output) void {
     if (@import("../startup.zig").marks.first_visible_ns != 0) return;
     @import("../startup.zig").noteVisible();
+    output.server.session_startup.onPresented();
     output.server.startup_tasks.onVisible();
     output.server.reveal.onVisible();
 }

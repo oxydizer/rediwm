@@ -75,12 +75,17 @@ pub fn main(init: std.process.Init) void {
     defer gpa.free(argv);
     for (args, 0..) |arg, i| argv[i] = arg;
 
+    var next: Next = .restart;
     while (true) {
-        const restart = start(init) catch |err| {
+        next = start(init, next) catch |err| {
             log.err("compositor failed to start: {s}", .{@errorName(err)});
             std.process.exit(1);
         };
-        if (!restart) return;
+        switch (next) {
+            .quit => return,
+            .retry_gles, .retry_gles_locked => continue,
+            .restart => {},
+        }
         // start's defers have released the seat and removed the IPC/Wayland sockets.
         // exec keeps the scheduling policy but not the runtime guard's handler:
         // exec only from verified normal scheduling and with no RTKit request
@@ -102,7 +107,9 @@ pub fn main(init: std.process.Init) void {
 
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 
-fn start(init: std.process.Init) !bool {
+const Next = enum { quit, restart, retry_gles, retry_gles_locked };
+
+fn start(init: std.process.Init, mode: Next) !Next {
     @import("startup.zig").initOrigin(init.minimal.environ);
     const theme_path = ui_theme.resolvePath(init.minimal.environ);
     const argv = init.minimal.args.vector;
@@ -128,6 +135,7 @@ fn start(init: std.process.Init) !bool {
         theme_path,
         init.minimal.args.vector,
         greeter,
+        mode == .retry_gles or mode == .retry_gles_locked,
     );
     // Process-lifetime caches, emptied after the scene has dropped its buffers.
     defer @import("ui").text.deinit();
@@ -157,7 +165,7 @@ fn start(init: std.process.Init) !bool {
             log.err("cannot start the greeter: {}", .{err});
             return error.GreeterStartFailed;
         };
-    } else if (@import("session/activation.zig").takeLockRequest(init.minimal.environ)) {
+    } else if (mode == .retry_gles_locked or @import("session/activation.zig").takeLockRequest(init.minimal.environ)) {
         // rediwm-session restarts a compositor that crashed while locked this
         // way: locked before the first frame, or not at all.
         _ = @import("session/lock.zig").Lock.create(&server, .builtin) catch |err| {
@@ -180,10 +188,12 @@ fn start(init: std.process.Init) !bool {
 
     log.info("Running compositor on WAYLAND_DISPLAY={s}", .{socket});
     if (!server.renderer_device_lost) server.wl_server.run();
+    if (server.session_startup.retry_gles)
+        return if (server.locker != null) .retry_gles_locked else .retry_gles;
     if (server.renderer_device_lost) return error.RendererDeviceLost;
     if (server.startup_tasks.failure) |err| return err;
     if (server.session_startup.failure) |err| return err;
-    return server.restart_requested;
+    return if (server.restart_requested) .restart else .quit;
 }
 
 fn readScale(environ: std.process.Environ) ?f32 {

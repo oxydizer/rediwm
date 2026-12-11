@@ -106,6 +106,11 @@ pub fn reportRendererLost(environ: std.process.Environ) void {
     reportRendererState(environ, "renderer-lost");
 }
 
+pub fn reportFrameWait(environ: std.process.Environ, waiting: bool) void {
+    const state = @import("renderer_state.zig");
+    reportRendererState(environ, if (waiting) state.wait_packet else state.cancel_packet);
+}
+
 fn reportRendererState(environ: std.process.Environ, packet: []const u8) void {
     const fd = sessionFd(environ) orelse return;
     _ = std.posix.system.send(fd, packet.ptr, packet.len, std.posix.MSG.NOSIGNAL);

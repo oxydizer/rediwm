@@ -67,8 +67,8 @@ fn create(kind: RenderingBackend, backend: *wlr.Backend, loop: *wl.EventLoop, io
     return .{ .renderer = renderer, .allocator = allocator, .output = output, .hdr_cursor = policy.hdr_cursor };
 }
 
-pub fn select(setting: RenderingBackend, greeter: bool, backend: *wlr.Backend, loop: *wl.EventLoop, io: std.Io, environ: std.process.Environ, kms: bool) !Selection {
-    const desired: RenderingBackend = if (greeter) .gles2 else if (environ.getPosix("WLR_RENDERER")) |value|
+pub fn select(setting: RenderingBackend, force_gles: bool, backend: *wlr.Backend, loop: *wl.EventLoop, io: std.Io, environ: std.process.Environ, kms: bool) !Selection {
+    const desired: RenderingBackend = if (force_gles) .gles2 else if (environ.getPosix("WLR_RENDERER")) |value|
         std.meta.stringToEnum(RenderingBackend, value) orelse return error.UnexpectedRenderer
     else
         setting;

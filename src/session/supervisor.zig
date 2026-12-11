@@ -111,9 +111,12 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
         var status: ?u32 = null;
         {
             defer {
+                // A first-frame timeout can stop a still-running compositor.
+                // Keep the channel open for any last lock report until exit.
+                status = stopGroup(allocator, pid, process, &preexisting);
+                drainReports(parent, &locked, &renderer_state);
                 sys.close(parent);
                 parent_open = false;
-                status = stopGroup(allocator, pid, process, &preexisting);
                 process.close();
                 if (options.publication) |publication_value| publication_value.restore() catch |err| sys.diagnostic("activation cleanup pending: {t}", .{err});
             }
@@ -136,21 +139,12 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
     return 0;
 }
 
-const RendererState = struct {
-    vulkan: bool = false,
-    lost: bool = false,
-    ready: bool = false,
-
-    fn report(self: *RendererState, packet: []const u8) bool {
-        if (std.mem.eql(u8, packet, "renderer-vulkan")) self.vulkan = true else if (std.mem.eql(u8, packet, "renderer-lost")) self.lost = true else if (std.mem.eql(u8, packet, "renderer-gles2")) self.vulkan = false else return false;
-        return true;
-    }
-};
+const RendererState = @import("renderer_state.zig");
 
 /// Serves readiness handshakes and records lock reports until the compositor
 /// exits (false) or the supervisor is asked to stop (true).
 fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, process: Handle, signals: *login_process.Signals, maybe_publication: anytype, locked: *bool, renderer_state: *RendererState) !bool {
-    var deadline: ?i64 = sys.monotonicMs() + readiness_timeout_ms;
+    const readiness_deadline = sys.monotonicMs() + readiness_timeout_ms;
     var parent_open = true;
     var packet: [16384]u8 = undefined;
     while (true) {
@@ -159,16 +153,19 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             .{ .fd = signals.fd, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = if (parent_open) parent else -1, .events = std.posix.POLL.IN, .revents = 0 },
         };
+        const deadline = if (renderer_state.ready) renderer_state.frame_deadline else readiness_deadline;
         const timeout: i32 = if (deadline) |at| @intCast(@max(0, at - sys.monotonicMs())) else -1;
         const ready = try sys.retry(c.poll, .{ &fds, fds.len, timeout });
         if (ready == 0) {
-            sys.diagnostic("compositor readiness timed out", .{});
+            if (renderer_state.ready) {
+                if (parent_open) drainReports(parent, locked, renderer_state);
+                if (renderer_state.frame_deadline == null) continue;
+                sys.diagnostic("no visible Vulkan frame, restarting with GLES2", .{});
+                renderer_state.lost = true;
+            } else sys.diagnostic("compositor readiness timed out", .{});
             return false;
         }
-        if (fds[0].revents != 0) {
-            if (parent_open) drainReports(parent, locked, renderer_state);
-            return false;
-        }
+        if (fds[0].revents != 0) return false;
         if (fds[1].revents != 0) {
             const sig = signals.next() orelse continue;
             if (sig == .CHLD) {
@@ -197,7 +194,6 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             else => return err,
         };
         renderer_state.ready = true;
-        deadline = null;
     }
 }
 

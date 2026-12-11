@@ -139,7 +139,7 @@ if n == 2:
 
 
 def test_renderer_fallback():
-    for outcome in ("before-ready", "after-ready", "device-lost"):
+    for outcome in ("before-ready", "after-ready", "device-lost", "no-frame"):
         with tempfile.TemporaryDirectory(prefix="rediwm-session-renderer-") as directory:
             tmp = Path(directory)
             wrapper, fake = build_wrapper(tmp, "")
@@ -155,6 +155,9 @@ if not marker.exists():
         sock.send(b"{{}}")
         assert sock.recv(32) == b"ready"
     sock.send(b"locked")
+    if {outcome!r} == "no-frame":
+        sock.send(b"frame-pending")
+        signal.pause()
     if {outcome!r} == "device-lost":
         sock.send(b"renderer-lost")
         raise SystemExit(1)
@@ -165,7 +168,9 @@ assert sock.recv(32) == b"renderer-fallback"
 ''')
             code, log = run_wrapper(tmp, wrapper)
             assert code == 0, (code, log)
-    print("rediwm-session: Vulkan crashes and device loss restart locked on GLES2")
+            if outcome == "no-frame":
+                assert "no visible Vulkan frame" in log, log
+    print("rediwm-session: Vulkan crashes, device loss and stalled presentation restart locked on GLES2")
 
 
 def test_previous_log_rotated_once_per_login():

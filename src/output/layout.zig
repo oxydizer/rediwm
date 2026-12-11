@@ -275,6 +275,7 @@ pub fn applyConfig(output: *Output) void {
     }
 
     const was_disabled = output.user_disabled or !out.enabled;
+    if (was_disabled) output.frame_retry.reset();
     output.user_disabled = false;
     if (was_disabled and !out.enabled) {
         var enable = wlr.Output.State.init();
@@ -329,6 +330,7 @@ pub fn applyConfig(output: *Output) void {
 
 /// Automatic layout can move existing outputs when a neighbour changes size.
 pub fn syncLayout(server: *Server) void {
+    server.session_startup.refreshFrameWait();
     auto_place.arrange(server);
     server.world.mini_map.reconfigure();
     server.screenshot_selector.cancel();

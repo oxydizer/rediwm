@@ -80,6 +80,7 @@ pub fn reactivateSession(server: *Server) void {
 
     var iterator = server.outputs.iterator(.forward);
     while (iterator.next()) |output| {
+        output.frame_retry.reset();
         if (server.scene_outputs.get(output.wlr_output)) |scene_output| {
             scene_output.damageWhole();
         }
@@ -90,6 +91,7 @@ pub fn reactivateSession(server: *Server) void {
 pub fn handleSessionActive(listener: *wl.Listener(void)) void {
     const server: *Server = @fieldParentPtr("session_active", listener);
     const session = server.session orelse return;
+    server.session_startup.refreshFrameWait();
     if (session.active) {
         log.info("session became active (VT switch back)", .{});
         server.reactivateSession();

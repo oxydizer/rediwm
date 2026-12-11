@@ -187,6 +187,7 @@ pub const Lock = struct {
             out.closeBattery();
             out.closeWifi();
             out.closeTransfers();
+            out.frame_retry.reset();
             out.lock_view.cover(out);
             out.lock_commit_pending = out.isAvailable();
         }

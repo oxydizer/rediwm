@@ -88,6 +88,7 @@ transfers_popup: ?*@import("transfers/popup.zig").Popup = null,
 power_menu: ?*PowerMenu = null,
 color: OutputColor = .{},
 frame_seq: u64 = 0,
+frame_retry: @import("output/frame_retry.zig") = .{},
 // Match a scene buffer, excluding the backend's initial empty modeset.
 startup_commit_seq: ?u32 = null,
 startup_committing: bool = false,
@@ -445,6 +446,7 @@ pub fn setIdleBlanked(output: *Output, requested: bool) bool {
     const blanked = requested or output.lid_blanked;
     if (output.user_disabled) return false;
     if (output.idle_blanked == blanked) return true;
+    defer output.server.session_startup.refreshFrameWait();
     output.commit_refresh = .{};
     output.idle_blanked = blanked;
     var state = wlr.Output.State.init();
@@ -484,6 +486,7 @@ pub fn setIdleBlanked(output: *Output, requested: bool) bool {
         }
         const ok = output.wlr_output.commitState(&state);
         if (ok) {
+            output.frame_retry.reset();
             output.applyConfig();
             syncLayout(output.server);
             @import("output/gamma.zig").refresh(output);
@@ -676,6 +679,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     if (output.power_menu) |power_menu| power_menu.destroy();
     @import("effects/laser_scene.zig").outputGone(output);
     output.color.replaceTransform(null);
+    output.frame_retry.reset();
     if (output.vblank_timer) |timer| timer.remove();
     if (output.late_timer) |timer| timer.remove();
     if (output.callback_idle) |idle| idle.remove();

@@ -30,6 +30,14 @@ pub fn newOutput(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
         return;
     }
 
+    // Distinguish a rejected desktop output from a deliberately outputless
+    // session. Output.create may destroy wlr_output on failure.
+    const expected = if (Output.configured(server, wlr_output)) |config| config.enabled else true;
+    var created = false;
+    defer if (!created and expected and !server.renderer.isGles2()) {
+        server.session_startup.output_failed = true;
+        server.session_startup.refreshFrameWait();
+    };
     if (!wlr_output.initRender(server.allocator, server.renderer)) {
         log.err("newOutput: initRender failed for {s}", .{wlr_output.name});
         return;
@@ -91,5 +99,6 @@ pub fn newOutput(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
         wlr_output.destroy();
         return;
     };
+    created = true;
     if (server.xwayland) |xwayland| xwayland.refreshScale();
 }

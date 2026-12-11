@@ -19,6 +19,13 @@ ext-session-lock) are in the root `AGENTS.md`.
   user bus before the supervisor snapshots preexisting children, and stops it
   only after the session. `private_publication.zig` updates that bus without
   systemd's shared-manager lease.
+* Vulkan startup has a separate first-frame deadline. `startup.zig` sends
+  `frame-pending` after the publication request and `frame-idle` on visible
+  presentation, blanking or seat deactivation. The supervisor can recover
+  even if the compositor blocks in a driver. Direct starts use a one-shot
+  Wayland timer. Both paths preserve the lock and retry on GLES2 once.
+  A failed modeset can leave no usable output. Distinguish that failure
+  from an intentionally outputless session.
 
 * Login appearance is a flattened snapshot in
   `/var/lib/rediwm-appearance/<uid>/`, provisioned by the DM and written by
