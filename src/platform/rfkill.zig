@@ -49,7 +49,7 @@ pub const system: Target = .{ .device = "/dev/rfkill", .controllers = "/sys/clas
 
 /// `Unavailable` and `ReadFailed` mean the radios could not be measured, not
 /// that there are none: clearing a block must never report success on either.
-pub const Error = error{ Unsupported, Unavailable, ReadFailed, WriteFailed };
+pub const Error = error{ Unsupported, Unavailable, ReadFailed, WriteFailed, Ambiguous };
 
 pub fn blockAllEvent(block: bool) Event {
     return .{ .idx = 0, .kind = kind_all, .op = op_change_all, .soft = @intFromBool(block), .hard = 0 };
@@ -80,6 +80,12 @@ fn openWrite(target: Target) ?std.posix.fd_t {
 
 /// The radios now present; an unreachable device is an error, not an empty list.
 pub fn read(target: Target) Error!State {
+    return readEvents(target, false);
+}
+
+/// A real non-blocking rfkill device ends its initial event sequence with
+/// WouldBlock. Regular-file fixtures instead end with EOF.
+fn readEvents(target: Target, comptime allow_eof: bool) Error!State {
     if (!supported) return error.Unsupported;
     var state: State = .{};
     const fd = openRead(target) orelse return error.Unavailable;
@@ -91,17 +97,23 @@ pub fn read(target: Target) Error!State {
             error.WouldBlock => break,
             else => return error.ReadFailed,
         };
-        if (got != @sizeOf(Event)) break;
+        if (got == 0 and allow_eof) break;
+        if (got != @sizeOf(Event)) return error.ReadFailed;
         state.add(event);
     }
     return state;
+}
+
+fn sendFd(fd: std.posix.fd_t, event: Event) Error!void {
+    if (std.posix.system.write(fd, @ptrCast(&event), @sizeOf(Event)) != @sizeOf(Event))
+        return error.WriteFailed;
 }
 
 fn send(target: Target, event: Event) Error!void {
     if (!supported) return error.Unsupported;
     const fd = openWrite(target) orelse return error.Unavailable;
     defer _ = std.posix.system.close(fd);
-    if (std.posix.system.write(fd, @ptrCast(&event), @sizeOf(Event)) != @sizeOf(Event)) return error.WriteFailed;
+    try sendFd(fd, event);
 }
 
 pub fn blockAll(block: bool) Error!void {
@@ -119,7 +131,10 @@ pub fn restore(before: *const State) Error!void {
 /// platform without rfkill reports `error.Unsupported` so callers can carry on.
 pub fn unblock(io: std.Io, target: Target, name: []const u8) Error!void {
     if (!supported) return error.Unsupported;
-    const index = (controllerRadio(io, target, name) catch return error.Unavailable) orelse return;
+    const index = (controllerRadio(io, target, name) catch |err| switch (err) {
+        error.Ambiguous => return error.Ambiguous,
+        else => return error.Unavailable,
+    }) orelse return;
     try send(target, changeEvent(index, false));
 }
 
@@ -131,11 +146,15 @@ fn controllerRadio(io: std.Io, target: Target, name: []const u8) !?u32 {
     var dir = try std.Io.Dir.openDirAbsolute(io, path, .{ .iterate = true });
     defer dir.close(io);
     var entries = dir.iterate();
+    var found: ?u32 = null;
     while (try entries.next(io)) |entry| {
         if (!std.mem.startsWith(u8, entry.name, "rfkill")) continue;
-        return std.fmt.parseInt(u32, entry.name["rfkill".len..], 10) catch continue;
+        const index = std.fmt.parseInt(u32, entry.name["rfkill".len..], 10) catch continue;
+        // Never choose an arbitrary controller radio.
+        if (found != null) return error.Ambiguous;
+        found = index;
     }
-    return null;
+    return found;
 }
 
 test "reads the radios already present" {
@@ -151,7 +170,7 @@ test "reads the radios already present" {
     try tmp.dir.writeFile(io, .{ .sub_path = "device", .data = std.mem.asBytes(&events) });
     const device = try tmp.dir.realPathFileAlloc(io, "device", a);
     defer a.free(device);
-    const state = try read(.{ .device = device, .controllers = "/nonexistent-rediwm" });
+    const state = try readEvents(.{ .device = device, .controllers = "/nonexistent-rediwm" }, true);
     try std.testing.expectEqual(@as(usize, 2), state.count);
     try std.testing.expectEqual(@as(u32, 2), state.radios[1].idx);
     try std.testing.expect(state.radios[1].soft and !state.radios[0].soft);
@@ -161,6 +180,72 @@ test "reads the radios already present" {
 test "an unavailable device is an error, not an empty list" {
     if (!supported) return error.SkipZigTest;
     try std.testing.expectError(error.Unavailable, read(.{ .device = "/nonexistent-rediwm/rfkill", .controllers = "/nonexistent-rediwm" }));
+}
+
+test "real rfkill EOF is a read failure" {
+    if (!supported) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "device", .data = "" });
+    const device = try tmp.dir.realPathFileAlloc(io, "device", a);
+    defer a.free(device);
+    const target: Target = .{ .device = device, .controllers = "/nonexistent-rediwm" };
+
+    try std.testing.expectError(error.ReadFailed, read(target));
+    const fixture = try readEvents(target, true);
+    try std.testing.expectEqual(@as(usize, 0), fixture.count);
+}
+
+test "truncated rfkill events are rejected" {
+    if (!supported) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const event: Event = .{
+        .idx = 2,
+        .kind = 2,
+        .op = op_add,
+        .soft = 1,
+        .hard = 0,
+    };
+    var bytes: [@sizeOf(Event) + 1]u8 = undefined;
+    @memcpy(bytes[0..@sizeOf(Event)], std.mem.asBytes(&event));
+    bytes[@sizeOf(Event)] = 0xff;
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "device", .data = &bytes });
+    const device = try tmp.dir.realPathFileAlloc(io, "device", a);
+    defer a.free(device);
+    const target: Target = .{ .device = device, .controllers = "/nonexistent-rediwm" };
+
+    // A complete event followed by a partial event is not a valid snapshot.
+    try std.testing.expectError(error.ReadFailed, readEvents(target, true));
+
+    // A partial first event must fail too.
+    try tmp.dir.writeFile(io, .{ .sub_path = "device", .data = bytes[0..3] });
+    try std.testing.expectError(error.ReadFailed, readEvents(target, true));
+}
+
+test "failed rfkill writes are reported" {
+    if (!supported) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "device", .data = "" });
+    const device = try tmp.dir.realPathFileAlloc(io, "device", a);
+    defer a.free(device);
+
+    // A read-only descriptor must reject the write.
+    // The test never opens the host's rfkill device.
+    const fd = openRead(.{ .device = device, .controllers = "/nonexistent-rediwm" }) orelse return error.TestUnexpectedResult;
+    defer _ = std.posix.system.close(fd);
+    try std.testing.expectError(error.WriteFailed, sendFd(fd, changeEvent(2, false)));
 }
 
 test "unblock clears the radio of one controller" {
@@ -198,6 +283,48 @@ test "unblock reports a controller directory it cannot read" {
     if (!supported) return error.SkipZigTest;
     const io = std.testing.io;
     try std.testing.expectError(error.Unavailable, unblock(io, .{ .device = "/nonexistent-rediwm/rfkill", .controllers = "/nonexistent-rediwm" }, "hci0"));
+}
+
+test "ambiguous controller radios are rejected without a write" {
+    if (!supported) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "class/hci0/rfkill2");
+    try tmp.dir.createDirPath(io, "class/hci0/rfkill3");
+    try tmp.dir.writeFile(io, .{ .sub_path = "device", .data = "" });
+
+    const device = try tmp.dir.realPathFileAlloc(io, "device", a);
+    defer a.free(device);
+    const controllers = try tmp.dir.realPathFileAlloc(io, "class", a);
+    defer a.free(controllers);
+    const target: Target = .{ .device = device, .controllers = controllers };
+
+    try std.testing.expectError(error.Ambiguous, unblock(io, target, "hci0"));
+
+    const contents = try tmp.dir.readFileAlloc(io, "device", a, .limited(64));
+    defer a.free(contents);
+    try std.testing.expectEqual(@as(usize, 0), contents.len);
+}
+
+test "unblock reports an unavailable rfkill write device" {
+    if (!supported) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "class/hci0/rfkill2");
+    const controllers = try tmp.dir.realPathFileAlloc(io, "class", a);
+    defer a.free(controllers);
+
+    const target: Target = .{
+        .device = "/nonexistent-rediwm/rfkill",
+        .controllers = controllers,
+    };
+    try std.testing.expectError(error.Unavailable, unblock(io, target, "hci0"));
 }
 
 test "radio states" {
