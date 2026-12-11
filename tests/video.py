@@ -376,6 +376,8 @@ def main():
                 errors = timed_presentations(log.read_text())
                 assert len(errors) >= 5 and min(errors) >= 0, errors
                 print(f"Video commit timing: {len(errors)} matched presentations, none early")
+                from video_mpris import check as check_mpris
+                check_mpris(ipc, env, tmp, fixture or PLAYER)
                 check_controls(ipc, env, tmp, fixture)
                 from video_controls import controls
                 controls(ipc, env, tmp, fixture)

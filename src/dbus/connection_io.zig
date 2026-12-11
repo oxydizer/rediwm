@@ -94,6 +94,10 @@ pub fn dispatch(self: *Connection, message: wire.Message) !void {
                 };
             }
             self.complete(call, message);
+            // The completed reply may have been the last pending call. Do
+            // not leave its timeout armed: it would wake an idle consumer.
+            // Rearm after the callback, which may submit another call.
+            if (!self.closed) try self.armTimer();
             return;
         }
     } else if (message.kind == .method_call) {
@@ -295,4 +299,97 @@ pub fn armTimer(self: *Connection) !void {
     for (self.pending.items[1..]) |call| earliest = @min(earliest, call.deadline);
     const delay = std.math.clamp(earliest - nowMs(), 1, std.math.maxInt(c_int));
     try timer.timerUpdate(@intCast(delay));
+}
+
+extern "wayland-server" fn wl_event_loop_get_fd(loop: *wl.EventLoop) c_int;
+
+test "completed reply disarms D-Bus timeout without an idle wakeup" {
+    const allocator = std.testing.allocator;
+    const server = try wl.Server.create();
+    defer server.destroy();
+    const loop = server.getEventLoop();
+    var conn: Connection = .{ .allocator = allocator, .fd = -1, .event_loop = loop };
+    defer conn.pending.deinit(allocator);
+    const timer = try loop.addTimer(*Connection, Connection.onTimer, &conn);
+    conn.timer = timer;
+    defer timer.remove();
+
+    const Fixture = struct {
+        fn complete(owner: ?*anyopaque, _: *Connection, result: Connection.Failure!wire.Message) void {
+            const count: *usize = @ptrCast(@alignCast(owner.?));
+            _ = result catch unreachable;
+            count.* += 1;
+        }
+    };
+    var completions: usize = 0;
+    try conn.pending.append(allocator, .{
+        .serial = 7,
+        .deadline = nowMs() + 30,
+        .owner = &completions,
+        .callback = Fixture.complete,
+    });
+    try conn.armTimer();
+    try conn.dispatch(.{
+        .kind = .method_return,
+        .serial = 8,
+        .headers = .{ .reply_serial = 7 },
+        .body = .{ .bytes = &.{} },
+    });
+    try std.testing.expectEqual(@as(usize, 1), completions);
+    try std.testing.expectEqual(@as(usize, 0), conn.pending.items.len);
+
+    // Wait beyond the original reply deadline. A stale timer would wake
+    // this otherwise empty event loop even though the reply succeeded.
+    var fds = [_]std.posix.pollfd{.{
+        .fd = wl_event_loop_get_fd(loop),
+        .events = std.posix.POLL.IN,
+        .revents = 0,
+    }};
+    try std.testing.expectEqual(@as(usize, 0), try std.posix.poll(&fds, 75));
+}
+
+
+test "Hello rejects malformed correlated replies and ignores unrelated replies" {
+    const allocator = std.testing.allocator;
+    const server = try wl.Server.create();
+    defer server.destroy();
+    const Fixture = struct {
+        fn complete(owner: ?*anyopaque, _: *Connection, result: Connection.Failure!wire.Message) void {
+            const count: *usize = @ptrCast(@alignCast(owner.?));
+            if (result) |_| unreachable else |err| {
+                std.testing.expectEqual(error.InvalidReply, err) catch unreachable;
+                count.* += 1;
+            }
+        }
+    };
+    for ([_][]const u8{ "", "s" }) |signature| {
+        var conn: Connection = .{ .allocator = allocator, .fd = -1, .event_loop = server.getEventLoop() };
+        defer conn.pending.deinit(allocator);
+        var completions: usize = 0;
+        try conn.pending.append(allocator, .{
+            .serial = 7,
+            .deadline = nowMs() + 1000,
+            .owner = &completions,
+            .callback = Fixture.complete,
+            .hello = true,
+        });
+        try conn.dispatch(.{
+            .kind = .method_return,
+            .serial = 8,
+            .headers = .{ .reply_serial = 6, .signature = signature },
+            .body = .{ .bytes = &.{} },
+        });
+        try std.testing.expectEqual(@as(usize, 0), completions);
+        try std.testing.expectEqual(@as(usize, 1), conn.pending.items.len);
+        try std.testing.expect(!conn.closed);
+        try conn.dispatch(.{
+            .kind = .method_return,
+            .serial = 9,
+            .headers = .{ .reply_serial = 7, .signature = signature },
+            .body = .{ .bytes = &.{} },
+        });
+        try std.testing.expectEqual(@as(usize, 1), completions);
+        try std.testing.expectEqual(@as(usize, 0), conn.pending.items.len);
+        try std.testing.expect(conn.closed and conn.unique_name == null);
+    }
 }
