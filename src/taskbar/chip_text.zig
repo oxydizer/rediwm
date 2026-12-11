@@ -271,14 +271,18 @@ fn drawPartTextImpl(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
 
 /// Mean premultiplied sRGB of the actual painted body in the title rectangle.
 pub fn titleUnder(buf: *const BarBuffer, rect: text.Rect, scale: f32) [4]f32 {
-    const xs = titleColumns(rect, buf.width, scale);
-    const y0: usize = @intCast(std.math.clamp(@as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(rect.y)) * scale))), 0, buf.height));
-    const y1: usize = @intCast(std.math.clamp(@as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(rect.y + rect.h)) * scale))), 0, buf.height));
+    return titleUnderPixels(buf.pixels, buf.width, buf.height, rect, scale);
+}
+
+fn titleUnderPixels(pixels: []const u32, width: i32, height: i32, rect: text.Rect, scale: f32) [4]f32 {
+    const xs = titleColumns(rect, width, scale);
+    const y0: usize = @intCast(std.math.clamp(@as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(rect.y)) * scale))), 0, height));
+    const y1: usize = @intCast(std.math.clamp(@as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(rect.y + rect.h)) * scale))), 0, height));
     if (xs[0] == xs[1] or y1 <= y0) return @splat(0);
     var sums: [4]u64 = @splat(0);
-    const stride: usize = @intCast(buf.width);
+    const stride: usize = @intCast(width);
     for (y0..y1) |y| {
-        for (buf.pixels[y * stride + xs[0] .. y * stride + xs[1]]) |pixel| {
+        for (pixels[y * stride + xs[0] .. y * stride + xs[1]]) |pixel| {
             inline for (.{ 16, 8, 0, 24 }, 0..) |shift, i| sums[i] += (pixel >> shift) & 255;
         }
     }
@@ -286,4 +290,25 @@ pub fn titleUnder(buf: *const BarBuffer, rect: text.Rect, scale: f32) [4]f32 {
     var result: [4]f32 = undefined;
     for (&result, sums) |*channel, sum| channel.* = @as(f32, @floatFromInt(sum)) / denom;
     return result;
+}
+
+test "title under samples uniform and mixed premultiplied body pixels" {
+    const rect: text.Rect = .{ .x = 0, .y = 0, .w = 2, .h = 1 };
+    const uniform = titleUnderPixels(&.{ 0x80402010, 0x80402010 }, 2, 1, rect, 1);
+    const expected = [4]f32{ 64.0 / 255, 32.0 / 255, 16.0 / 255, 128.0 / 255 };
+    for (uniform, expected) |actual, want| try std.testing.expectApproxEqAbs(want, actual, 1e-6);
+    const mixed = titleUnderPixels(&.{ 0xff000000, 0x80804020 }, 2, 1, rect, 1);
+    const mixed_expected = [4]f32{ 64.0 / 255, 32.0 / 255, 16.0 / 255, 191.5 / 255 };
+    for (mixed, mixed_expected) |actual, want| try std.testing.expectApproxEqAbs(want, actual, 1e-6);
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, titleUnderPixels(&.{ 0, 0 }, 2, 1, rect, 1));
+}
+
+test "title under clips rectangles and respects fractional device bounds" {
+    const pixels = [_]u32{ 0xffffffff, 0, 0xff000000, 0xffffffff, 0, 0xff000000, 0xffffffff, 0, 0xff000000 };
+    const clipped: text.Rect = .{ .x = -2, .y = -1, .w = 3, .h = 4 };
+    try std.testing.expectEqual([4]f32{ 1, 1, 1, 1 }, titleUnderPixels(&pixels, 3, 3, clipped, 1));
+    const outside: text.Rect = .{ .x = 4, .y = 0, .w = 2, .h = 2 };
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, titleUnderPixels(&pixels, 3, 3, outside, 1));
+    const fractional: text.Rect = .{ .x = 1, .y = 0, .w = 1, .h = 2 };
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 1 }, titleUnderPixels(&pixels, 3, 3, fractional, 1.5));
 }

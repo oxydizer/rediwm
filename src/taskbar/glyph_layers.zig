@@ -144,3 +144,51 @@ test "title adaptation respects orientation, layout and resting opacity" {
     try std.testing.expect(!titleAdapts(true, false, false, -0.1));
     try std.testing.expect(!titleAdapts(true, false, false, std.math.nan(f32)));
 }
+
+/// Raster inputs only; body hover, relief and backdrop are deliberately absent.
+pub const TitleKey = struct {
+    rect: [4]i32,
+    box: [3]i32,
+    scale: u32,
+    title: []const u8,
+    font_generation: u32,
+    size: u32,
+    color: [4]u32,
+};
+
+pub fn titleKey(inputs: TitleKey) u64 {
+    return key(inputs);
+}
+
+test "title raster identity tracks text font color and device geometry" {
+    const base: TitleKey = .{
+        .rect = .{ 32, 8, 100, 38 },
+        .box = .{ 10, 150, 54 },
+        .scale = @bitCast(@as(f32, 1)),
+        .title = "Terminal",
+        .font_generation = 1,
+        .size = @bitCast(@as(f32, 12)),
+        .color = @splat(@bitCast(@as(f32, 1))),
+    };
+    const original = titleKey(base);
+    try std.testing.expect(original != 0);
+    try std.testing.expectEqual(original, titleKey(base));
+    var changed = base;
+    changed.title = "Terminal 2";
+    try std.testing.expect(original != titleKey(changed));
+    changed = base;
+    changed.font_generation += 1;
+    try std.testing.expect(original != titleKey(changed));
+    changed = base;
+    changed.scale = @bitCast(@as(f32, 1.5));
+    try std.testing.expect(original != titleKey(changed));
+    changed = base;
+    changed.rect[2] -= 1;
+    try std.testing.expect(original != titleKey(changed));
+    changed = base;
+    changed.color[3] = @bitCast(@as(f32, 0.5));
+    try std.testing.expect(original != titleKey(changed));
+    changed = base;
+    changed.size = @bitCast(@as(f32, 14));
+    try std.testing.expect(original != titleKey(changed));
+}

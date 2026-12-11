@@ -174,13 +174,13 @@ fn renderSplitTitle(bar: *Taskbar, now_ms: i64, chip: *Taskbar.ChipState, memo: 
     const rect = Taskbar.chipTitleRect(bar.chipLocalBox(chip, now_ms).x, bar.box.height, chip.width, key.left, 0) orelse return false;
     const scale = bar.wlr_output.scale;
     const color = Taskbar.chipTitleColor(bar, chip);
-    const identity = glyph_layers.key(.{
+    const identity = glyph_layers.titleKey(.{
         .rect = [4]i32{ rect.x, rect.y, rect.w, rect.h },
         .box = [3]i32{ key.left, key.width, height },
-        .scale = @as(u32, @bitCast(scale)),
+        .scale = @bitCast(scale),
         .title = Taskbar.chipTitle(chip.toplevel),
         .font_generation = @import("ui").text.font_generation,
-        .size = @as(u32, @bitCast(ui_theme.global.taskbar_title_size)),
+        .size = @bitCast(ui_theme.global.taskbar_title_size),
         .color = [4]u32{ @bitCast(color.r), @bitCast(color.g), @bitCast(color.b), @bitCast(color.a) },
     });
     var old_memo = chip.painted orelse memo;
