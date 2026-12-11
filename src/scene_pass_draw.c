@@ -174,8 +174,21 @@ static void texture_draw(struct pass *p, const struct wlr_render_texture_options
         for (int i = 0; i < 4; i++) fill_ok = fill_ok && isfinite(u[i]) && u[i] >= 0 && u[i] <= u[3] + 1e-4f;
         if (!fill_ok) { p->failed = true; return; }
     }
+    const bool requested = contrast != NULL;
+    const char *trace = requested ? getenv("REDIWM_D3_GPU") : NULL;
+    const bool diagnostic = trace && strcmp(trace, "1") == 0 && !p->vk;
+    const struct rediwm_backdrop *candidate = requested ? contrast->backdrop : NULL;
     if (!contrast_usable(p, contrast, dst)) contrast = NULL;
-    uniform_1f(program, program->loc.mode, fog ? -1.f : contrast ? 4.f : 0.f);
+    if (diagnostic) {
+        wlr_log(WLR_INFO, "D3_GPU usable=%d dst=%d,%d,%d,%d tex=%u image=%d,%d origin=%d,%d extent=%g,%g linear=%d pass_linear=%d redirected=%d",
+            contrast != NULL, dst.x, dst.y, dst.width, dst.height,
+            candidate ? candidate->image.tex : 0, candidate ? candidate->image.width : 0,
+            candidate ? candidate->image.height : 0, candidate ? candidate->x : 0,
+            candidate ? candidate->y : 0, candidate ? candidate->extent_w : 0.,
+            candidate ? candidate->extent_h : 0., candidate ? candidate->image.linear : 0,
+            p->linear != NULL, p->redirected);
+    }
+    uniform_1f(program, program->loc.mode, fog ? -1.f : contrast ? (diagnostic ? 5.f : 4.f) : diagnostic ? 6.f : 0.f);
     const struct rediwm_backdrop *blur = contrast ? contrast->backdrop : NULL;
     if (contrast) {
         // dst as the backdrop's own corner and extent measure it (device pixels).
