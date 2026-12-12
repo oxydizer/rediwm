@@ -39,6 +39,7 @@ pub const widgets = struct {
     pub const swatch = @import("widgets/swatch.zig");
     pub const stepper = @import("widgets/stepper.zig");
     pub const arrangement = @import("widgets/arrangement.zig");
+    pub const clock_face = @import("widgets/clock_face.zig");
     pub const progress_ring = @import("widgets/progress_ring.zig");
     pub const title_tabs = @import("widgets/title_tabs.zig");
 };

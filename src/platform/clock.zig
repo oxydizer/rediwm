@@ -15,3 +15,11 @@ pub fn monotonicNs() u64 {
 pub fn monotonicMs() i64 {
     return @intCast(monotonicNs() / std.time.ns_per_ms);
 }
+
+/// Elapsed time within this boot, including suspend where supported. A
+/// countdown must survive a wall clock correction and expire over sleep.
+pub fn bootMs() i64 {
+    var timespec: std.posix.timespec = undefined;
+    if (std.posix.errno(std.posix.system.clock_gettime(@import("system.zig").boot_clock, &timespec)) != .SUCCESS) return 0;
+    return timespec.sec * std.time.ms_per_s + @divTrunc(timespec.nsec, std.time.ns_per_ms);
+}

@@ -78,6 +78,8 @@ pub fn configure(io: std.Io, root: []const u8) void {
         .{ IconId.volume, "speaker-high" },
         .{ IconId.volume_muted, "speaker-xmark" },
         .{ IconId.clock, "clock" },
+        .{ IconId.hourglass, "hourglass" },
+        .{ IconId.stopwatch, "stopwatch" },
         .{ IconId.cpu, "cpu" },
         .{ IconId.ram, "ram" },
         .{ IconId.lock, "lock" },
@@ -188,6 +190,8 @@ fn builtinSource(id: IconId) ?[]const u8 {
         .volume_medium => @embedFile("shell-icon-speaker-medium"),
         .volume_muted => @embedFile("shell-icon-speaker-xmark"),
         .clock => @embedFile("shell-icon-clock"),
+        .hourglass => @embedFile("shell-icon-hourglass"),
+        .stopwatch => @embedFile("shell-icon-stopwatch"),
         .cpu => @embedFile("shell-icon-cpu"),
         .ram => @embedFile("shell-icon-ram"),
         .lock => @embedFile("shell-icon-lock"),
@@ -289,7 +293,7 @@ fn rasterize(svg: []const u8, size: i32) ?Mask {
 
 test "bundled shell SVGs render nonempty transparent masks at fractional scales" {
     defer deinit();
-    for ([_]IconId{ .print, .usb_stick, .drive, .eject, .home, .settings, .mouse, .touchpad, .trackball, .display, .music, .headphones, .wifi, .bluetooth, .battery, .notification, .volume, .volume_muted, .power, .clock, .cpu, .ram, .lock, .logout, .reboot, .divide }) |id| {
+    for ([_]IconId{ .print, .usb_stick, .drive, .eject, .home, .settings, .mouse, .touchpad, .trackball, .display, .music, .headphones, .wifi, .bluetooth, .battery, .notification, .volume, .volume_muted, .power, .clock, .hourglass, .stopwatch, .cpu, .ram, .lock, .logout, .reboot, .divide }) |id| {
         for ([_]i32{ 24, 36, 48 }) |size| {
             const mask = get(id, size) orelse return error.InvalidShellIcon;
             var visible = false;

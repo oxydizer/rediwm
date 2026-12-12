@@ -177,6 +177,7 @@ def walk(language, destination, scale, apps=True):
                                 ("images", "rediwm-images", [str(home / "Picture.png")]),
                                 ("pdf", "rediwm-pdf", [str(home / "Document.pdf")]),
                                 ("calculator", "rediwm-calculator", []),
+                                ("clock", "rediwm-clock", []),
                                 ("system-monitor", "rediwm-monitor", []),
                                 ("share-picker", "rediwm-share-picker", []))
                     for name, app_id, arguments in launches:
