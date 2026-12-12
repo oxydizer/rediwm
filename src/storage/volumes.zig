@@ -308,3 +308,12 @@ test "volumes: failures read as sentences" {
     result.unmount = 0;
     try std.testing.expectEqualStrings("Could not mount BACKUP", failureMessage(&buf, &result, "BACKUP"));
 }
+
+test "volumes: invalid request IDs never reach the transport" {
+    const monitor: Monitor = .{ .handle = undefined };
+    const oversized = [_]u8{'a'} ** 160;
+    for ([_][]const u8{ "", &oversized, "/bad\x00id" }) |id| {
+        try std.testing.expect(!monitor.tryMount(id));
+        try std.testing.expect(!monitor.tryUnmount(id));
+    }
+}
