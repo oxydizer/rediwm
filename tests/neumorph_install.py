@@ -3,6 +3,9 @@
 from pathlib import Path
 import hashlib
 import sys
+import os
+import subprocess
+import tempfile
 import tarfile
 import zipfile
 
@@ -55,7 +58,28 @@ def check_install(root):
     print("PASS: four installed Neumorph hybrid themes, aliases, native archives and licenses")
 
 
+def check_session_install(root):
+    repo = Path(__file__).resolve().parents[1]
+    prefix = root.resolve().parent.parent
+    runtime_prefix = (prefix / "install-prefix").read_text().strip()
+    assert runtime_prefix.startswith("/"), runtime_prefix
+    with tempfile.TemporaryDirectory(prefix="rediwm-neumorph-stage-") as stage:
+        env = dict(os.environ, DESTDIR=stage)
+        subprocess.run(
+            ["sh", str(repo / "scripts/install-session-root.sh"),
+             str(repo), str(prefix), "no"],
+            env=env, check=True,
+        )
+        icons = Path(stage) / runtime_prefix.lstrip("/") / "share/icons"
+        check_install(icons)
+        for variant in ("dark", "dark-left", "light", "light-left"):
+            assert (icons / ("phinger-cursors-" + variant) / "cursors/default").is_file()
+        print("PASS: session installer stages all eight bundled cursor themes")
+
+
 if __name__ == "__main__":
     source = Path("assets/neumorph/themes.tar.xz")
     check_archive(source)
-    check_install(Path(sys.argv[1]) if len(sys.argv) > 1 else Path("zig-out/share/icons"))
+    root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("zig-out/share/icons")
+    check_install(root)
+    check_session_install(root)
