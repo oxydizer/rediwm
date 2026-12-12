@@ -47,12 +47,27 @@ Desktop keyboard focus and compositor drop targets are in the
   `iconPattern`), so nothing outside `grid.zig` may assume a 96px cell or
   derive x from a column. The column count is deliberately unchanged
   (`reserve`): changing it moves every saved position.
+* Home and Trash use typed layout keys. Visibility only changes grid
+  membership on the compositor thread. Hidden items retain their placement
+  preference and consume worker snapshots. A collision can change the visible
+  cell without replacing the saved preference.
+* Mounted volume icons use the Files storage monitor and verify its reported
+  mount roots against the kernel table on the worker. Their runtime target
+  and stable layout key have separate lifetimes. Save merges disconnected
+  volume positions. Volume icons can be repositioned, but neither drag
+  direction carries file authority. The desktop menu only opens Files;
+  UDisks has no unmount method conditional on the captured mount identity.
 * A `.desktop` file runs only if `Worker.trustedLauncher` (`watcher.zig`)
   accepts it (installed or linked into the menus, root-owned, executable, or
   an exact copy of the installed entry); otherwise it is an `untrusted` plain
   file whose own Name/Icon are never shown. Allow Launching is `chmod u+x`.
 * Launches go through `app_scope.place` like every other user app: the worker
   hands pids over with `Worker.takeStarted`.
+* `trash_monitor.zig` observes the home Trash through Files' native presence
+  check and `platform.watch`. Its thread owns its path and wake descriptors and
+  may outlive Desktop destruction if a filesystem call stalls. Desktop stops
+  polling before releasing it. Snapshot acceptance checks both theme and Trash
+  state. An unreadable Trash retains its last known artwork.
 * The Trash icon's Properties is Files' window, not a desktop popup:
   `files/trash_properties.zig`, held in `App.trash_card` (`edit ==
   .trash_properties`) and routed like the delete dialog (paint, `promptRect`,

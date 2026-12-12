@@ -1,10 +1,11 @@
 //! URI-list transfer parsing. The worker owns received pipes and filesystem mutations.
 const std = @import("std");
 
-pub const Destination = enum { trash, folder, link };
+pub const Destination = enum { trash, folder, link, blocked };
 
 /// The built-in Trash icon must win over its folder-like representation.
-pub fn destination(is_trash: bool, is_folder: bool) Destination {
+pub fn destination(is_trash: bool, is_folder: bool, is_volume: bool) Destination {
+    if (is_volume) return .blocked;
     if (is_trash) return .trash;
     return if (is_folder) .folder else .link;
 }
@@ -15,12 +16,17 @@ pub fn shouldTrashDesktopDrop(source_is_builtin: bool, target: Destination) bool
 }
 
 test "desktop drop destination gives Trash precedence over folders" {
-    try std.testing.expectEqual(Destination.trash, destination(true, true));
-    try std.testing.expectEqual(Destination.trash, destination(true, false));
-    try std.testing.expectEqual(Destination.folder, destination(false, true));
-    try std.testing.expectEqual(Destination.link, destination(false, false));
+    try std.testing.expectEqual(Destination.trash, destination(true, true, false));
+    try std.testing.expectEqual(Destination.trash, destination(true, false, false));
+    try std.testing.expectEqual(Destination.folder, destination(false, true, false));
+    try std.testing.expectEqual(Destination.link, destination(false, false, false));
 }
 
+test "mounted volumes explicitly refuse inbound and internal drops" {
+    try std.testing.expectEqual(Destination.blocked, destination(false, true, true));
+    try std.testing.expectEqual(DropAction.refuse, dropAction(.{ .blocked = true, .folder = true }, false));
+    try std.testing.expectEqual(DropAction.refuse, dropAction(.{ .blocked = true, .folder = true }, true));
+}
 test "desktop icon dropped on Trash is trashed but built-ins are protected" {
     try std.testing.expect(shouldTrashDesktopDrop(false, .trash));
     try std.testing.expect(!shouldTrashDesktopDrop(true, .trash));
@@ -31,6 +37,7 @@ test "desktop icon dropped on Trash is trashed but built-ins are protected" {
 /// one answer for hover feedback and release. Ctrl is read at release, so a
 /// change during the drag counts.
 pub const DropAction = enum {
+    refuse,
     /// Grid placement only: empty desktop, a plain file icon, or a dragged
     /// icon that is not a folder. A folder in the drag still receives the
     /// other icons.
@@ -45,6 +52,7 @@ pub const DropAction = enum {
 
 /// The icon under the pointer at release, if any.
 pub const DropTarget = struct {
+    blocked: bool = false,
     builtin: enum { none, home, trash } = .none,
     folder: bool = false,
     /// One of the dragged icons. A plain file then stays a grid swap. A
@@ -55,6 +63,7 @@ pub const DropTarget = struct {
 
 pub fn dropAction(target: ?DropTarget, ctrl: bool) DropAction {
     const found = target orelse return if (ctrl) .duplicate else .reposition;
+    if (found.blocked) return .refuse;
     if (found.dragged and !(found.folder or found.builtin == .home)) return .reposition;
     return switch (found.builtin) {
         .trash => .trash,

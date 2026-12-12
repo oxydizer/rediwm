@@ -18,6 +18,8 @@ const app_keyboard = @import("app_keyboard.zig");
 const app_actions = @import("app_actions.zig");
 const app_transfer = @import("app_transfer.zig");
 const app_paint = @import("app_paint.zig");
+const system_icons = @import("app_system_icons.zig");
+const mounted_icons = @import("app_mounted_volumes.zig");
 const app_draw = @import("app_draw.zig");
 const sameImage = app_draw.sameImage;
 const copyItem = app_draw.copyItem;
@@ -61,6 +63,10 @@ pub const App = struct {
     /// `bottom_exclusion` from the desktop config, which beats the host's.
     bottom_config: ?i32 = null,
     icons: std.ArrayList(Icon) = .empty,
+    show_home: bool = true,
+    show_trash: bool = true,
+    show_mounted_volumes: bool = false,
+    hidden_builtins: system_icons.Hidden = .initFill(null),
     /// Borrowed from the icon cache and refreshed with the worker snapshot.
     new_folder_icon: ?@import("../icon_cache.zig").Entry = null,
     new_file_icon: ?@import("../icon_cache.zig").Entry = null,
@@ -175,8 +181,8 @@ pub const App = struct {
         if (source >= self.icons.items.len or index >= self.icons.items.len) return false;
         const grabbed = self.icons.items[source];
         const candidate = self.icons.items[index];
-        if (grabbed.removed != null or grabbed.item.builtin != .none or
-            candidate.removed != null or candidate.item.builtin != .none) return false;
+        if (grabbed.removed != null or !grabbed.item.isFile() or
+            candidate.removed != null or !candidate.item.isFile()) return false;
         return index == source or (grabbed.selected and candidate.selected);
     }
 
@@ -199,6 +205,7 @@ pub const App = struct {
             freeItem(icon.item);
         }
         self.icons.deinit(a);
+        system_icons.deinit(self);
         self.edit_text.deinit(a);
         for (self.clipboard.items) |item| a.free(item);
         self.clipboard.deinit(a);
@@ -279,9 +286,14 @@ pub const App = struct {
         if (self.edit == .add_app) {
             if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
         }
+        if (self.syncIcons(snap.items, now)) self.persist();
+    }
+
+    pub fn syncIcons(self: *App, items: []const watcher.Item, now: i64) bool {
         for (self.icons.items) |*icon| {
+            if (!icon.item.isFile()) continue;
             var found = false;
-            for (snap.items) |item| if (std.mem.eql(u8, item.path, icon.item.path)) {
+            for (items) |item| if (item.isFile() and std.mem.eql(u8, item.path, icon.item.path)) {
                 found = true;
                 break;
             };
@@ -291,19 +303,27 @@ pub const App = struct {
             }
         }
         var layout_changed = false;
-        for (snap.items) |item| {
+        for (items) |item| {
+            if (item.volume != null) continue;
+            if (item.builtin != .none) {
+                system_icons.update(self, item);
+                continue;
+            }
             var found = false;
-            for (self.icons.items) |*icon| if (std.mem.eql(u8, item.path, icon.item.path) or (icon.removed != null and item.inode != 0 and item.inode == icon.item.inode and item.device == icon.item.device)) {
+            for (self.icons.items) |*icon| {
+                if (!icon.item.isFile()) continue;
+                const same_path = std.mem.eql(u8, item.path, icon.item.path);
+                const renamed = icon.removed != null and item.inode != 0 and item.inode == icon.item.inode and item.device == icon.item.device;
+                if (!same_path and !renamed) continue;
                 const owned = copyItem(item) catch continue;
-                if (!std.mem.eql(u8, item.path, icon.item.path)) layout_changed = true;
+                if (!same_path) layout_changed = true;
                 icon.replaceItem(owned);
                 icon.removed = null;
                 found = true;
                 break;
-            };
+            }
             if (found) continue;
-            const fallback = if (item.builtin != .none and self.valid(self.defaultCell(item.builtin))) self.defaultCell(item.builtin) else self.firstEmpty();
-            const cell = if (item.cell) |pos| if (self.valid(pos) and !self.occupied(pos, null)) pos else fallback else fallback;
+            const cell = if (item.cell) |pos| if (self.valid(pos) and !self.occupied(pos, null)) pos else self.firstEmpty() else self.firstEmpty();
             const owned = copyItem(item) catch continue;
             self.icons.append(a, .{ .item = owned, .cell = cell, .born = now }) catch {
                 freeItem(owned);
@@ -311,8 +331,24 @@ pub const App = struct {
             };
             layout_changed = true;
         }
+        system_icons.reconcile(self, now);
+        mounted_icons.sync(self, items, now);
+        self.syncCursor();
         self.invalidate();
-        if (layout_changed) self.persist();
+        return layout_changed;
+    }
+
+    pub const setIconVisibility = system_icons.setVisibility;
+    pub const rememberSystemPosition = system_icons.rememberPosition;
+
+    pub fn setMountedVolumes(self: *App, enabled: bool) bool {
+        if (self.show_mounted_volumes == enabled) return false;
+        self.show_mounted_volumes = enabled;
+        if (!enabled) mounted_icons.sync(self, &.{}, nowMs());
+        self.worker.setMountedVolumes(enabled);
+        self.syncCursor();
+        self.invalidate();
+        return true;
     }
     // app_layout.zig
     pub const refreshBottom = app_layout.refreshBottom;
@@ -347,18 +383,31 @@ pub const App = struct {
     pub const keyboardLeft = app_keyboard.keyboardLeft;
 
     pub fn persist(self: *App) void {
-        var positions: std.ArrayList(config.Position) = .empty;
-        defer positions.deinit(a);
-        for (self.icons.items) |icon| if (icon.removed == null) {
-            if (icon.item.builtin != .none) {
-                const home = self.defaultCell(icon.item.builtin);
-                if (icon.cell.col == home.col and icon.cell.row == home.row) continue;
-            }
-            positions.append(a, .{ .path = icon.item.path, .cell = icon.cell }) catch return;
-        };
-        const data = config.encode(a, positions.items) catch return;
+        const data = self.encodePositions() catch return;
         defer a.free(data);
         self.worker.enqueue(.{ .kind = .save, .path = "", .value = data });
+    }
+
+    pub fn encodePositions(self: *const App) ![]const u8 {
+        var positions: std.ArrayList(config.Position) = .empty;
+        defer positions.deinit(a);
+        for (self.icons.items) |icon| {
+            if (icon.removed != null) continue;
+            if (icon.item.volume) |volume| {
+                if (volume.layout_key.len != 0) if (icon.item.cell) |saved| {
+                    try positions.append(a, .{ .key = .{ .volume = volume.layout_key }, .cell = saved });
+                };
+            } else if (icon.item.builtin == .none) {
+                try positions.append(a, .{ .key = .{ .file = icon.item.path }, .cell = icon.cell });
+            } else if (icon.item.cell) |saved| {
+                try positions.append(a, .{ .key = .{ .builtin = icon.item.builtin }, .cell = saved });
+            }
+        }
+        for (watcher.Builtin.fixed) |kind| {
+            const item = self.hidden_builtins.get(kind) orelse continue;
+            if (item.cell) |saved| try positions.append(a, .{ .key = .{ .builtin = kind }, .cell = saved });
+        }
+        return config.encode(a, positions.items);
     }
     // app_keyboard.zig
     pub const keyRepeats = app_keyboard.keyRepeats;
@@ -412,7 +461,10 @@ pub const App = struct {
     }
     pub fn tick(self: *App) bool {
         const now = nowMs();
-        if (self.trash_card) |*card| if (card.poll()) self.invalidate();
+        if (self.trash_card) |*card| {
+            if (card.poll()) self.invalidate();
+            if (self.edit != .trash_properties and card.task == null) self.closeTrashCard();
+        }
         const error_len = self.worker.takeError(&self.notice);
         if (error_len > 0) {
             self.notice_len = error_len;

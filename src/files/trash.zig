@@ -15,6 +15,33 @@ const c = @import("c_gfx");
 const ops = @import("ops.zig");
 const Allocator = std.mem.Allocator;
 
+pub fn filesPath(a: Allocator, environ: std.process.Environ, home: []const u8) ![]u8 {
+    if (environ.getPosix("XDG_DATA_HOME")) |data_home| {
+        if (std.fs.path.isAbsolute(data_home)) return std.fs.path.join(a, &.{ data_home, "Trash", "files" });
+    }
+    return std.fs.path.join(a, &.{ home, ".local", "share", "Trash", "files" });
+}
+
+pub const Presence = enum(u2) { unknown, empty, full };
+
+/// A missing or unreadable files directory cannot confirm that Trash is empty.
+pub fn presence(files_dir: [:0]const u8) Presence {
+    io_thread_guard.blocking("trash.presence");
+    const dir = c.opendir(files_dir) orelse return .unknown;
+    defer _ = c.closedir(dir);
+    return if ((nextEntry(dir) catch return .unknown) != null) .full else .empty;
+}
+
+fn nextEntry(dir: *c.DIR) error{ReadDirectory}!?[]const u8 {
+    while (true) {
+        std.c._errno().* = 0;
+        const entry = c.readdir(dir) orelse
+            return if (std.c._errno().* != 0) error.ReadDirectory else null;
+        const name = std.mem.span(@as([*:0]const u8, @ptrCast(&entry.*.d_name)));
+        if (!std.mem.eql(u8, name, ".") and !std.mem.eql(u8, name, "..")) return name;
+    }
+}
+
 /// Where a path lies relative to the trash's `files/` directory.
 pub const Relation = enum {
     /// Not in the trash.
@@ -400,11 +427,7 @@ pub fn listEntries(a: Allocator, files_dir: []const u8) ![][]u8 {
     const path_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{files_dir}, 0) catch return error.PathTooLong;
     const dir = c.opendir(path_z) orelse return names.toOwnedSlice(a);
     defer _ = c.closedir(dir);
-    while (true) {
-        std.c._errno().* = 0;
-        const entry = c.readdir(dir) orelse break;
-        const name = std.mem.span(@as([*:0]const u8, @ptrCast(&entry.*.d_name)));
-        if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+    while (nextEntry(dir) catch null) |name| {
         const owned = try a.dupe(u8, name);
         errdefer a.free(owned);
         try names.append(a, owned);

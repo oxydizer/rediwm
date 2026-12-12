@@ -418,7 +418,7 @@ pub fn openSelected(self: *App) void {
             self.notify("This launcher is not trusted. Right-click it and choose Allow Launching.", .{});
             continue;
         }
-        self.worker.enqueue(.{ .kind = .launch, .path = icon.item.path, .value = icon.item.exec, .terminal = icon.item.terminal, .folder = icon.item.folder, .token = self.launch_token });
+        self.worker.enqueue(.{ .kind = .launch, .path = icon.item.path, .value = icon.item.exec, .terminal = icon.item.terminal, .folder = icon.item.folder, .prepare_trash = icon.item.builtin == .trash, .volume = if (icon.item.volume) |volume| volume.target else null, .token = self.launch_token });
         launching = true;
     };
     if (!launching) return;

@@ -7,6 +7,7 @@ const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const c = @import("c_volumes");
+pub const Record = c.vol_record;
 
 pub const Kind = enum {
     /// Flash media: USB sticks and memory cards.
@@ -30,11 +31,11 @@ pub const Volume = struct {
 /// anywhere else (/, /home, /boot) are not the user's to browse as devices.
 const user_roots = [_][]const u8{ "/run/media/", "/media/", "/mnt/" };
 
-fn text(field: []const u8) []const u8 {
+pub fn text(field: []const u8) []const u8 {
     return std.mem.sliceTo(field, 0);
 }
 
-fn inUserRoot(path: []const u8) bool {
+pub fn inUserRoot(path: []const u8) bool {
     for (user_roots) |root| if (std.mem.startsWith(u8, path, root)) return true;
     return false;
 }
@@ -52,10 +53,22 @@ pub fn kindOf(record: *const c.vol_record) Kind {
     return if (record.removable != 0 or std.mem.startsWith(u8, text(&record.media), "flash")) .stick else .drive;
 }
 
+pub fn nameOf(record: *const Record) []const u8 {
+    const label = text(&record.label);
+    return if (label.len > 0) label else text(&record.hint_name);
+}
+
+pub fn deviceLabel(label: []const u8, bytes: u64, buf: []u8) []const u8 {
+    if (label.len > 0) return label;
+    var size: [32]u8 = undefined;
+    const formatted = @import("ui").value_format.formatSize(@intCast(@min(bytes, std.math.maxInt(i64))), &size);
+    return i18n.fmt(buf, tr("{size} Volume"), .{ .size = formatted }) catch tr("Volume");
+}
+
 /// Null for volumes that are not listed. Strings are copied into `arena`.
 pub fn classify(arena: std.mem.Allocator, record: *const c.vol_record) !?Volume {
     if (!shown(record)) return null;
-    const label = if (text(&record.label).len > 0) text(&record.label) else text(&record.hint_name);
+    const label = nameOf(record);
     const mount = text(&record.mount);
     return .{
         .id = try arena.dupe(u8, text(&record.object)),
@@ -170,12 +183,17 @@ pub const Monitor = struct {
 
     /// Updates `list` if the volumes changed since the last call; true if so.
     pub fn take(self: Monitor, allocator: std.mem.Allocator, list: *List) !bool {
+        const records = self.takeRecords() orelse return false;
+        defer freeRecords(records);
+        try list.replace(allocator, records);
+        return true;
+    }
+
+    pub fn takeRecords(self: Monitor) ?[]const Record {
         var records: [*c]c.vol_record = null;
         var count: usize = 0;
-        if (c.vol_take(self.handle, &records, &count) == 0) return false;
-        defer std.c.free(records);
-        try list.replace(allocator, if (count == 0) &.{} else records[0..count]);
-        return true;
+        if (c.vol_take(self.handle, &records, &count) == 0) return null;
+        return if (count == 0) &.{} else records[0..count];
     }
 
     pub fn mount(self: Monitor, id: []const u8) void {
@@ -199,6 +217,10 @@ pub const Monitor = struct {
         return if (c.vol_next_result(self.handle, &result) != 0) result else null;
     }
 };
+
+pub fn freeRecords(records: []const Record) void {
+    if (records.len != 0) std.c.free(@constCast(records.ptr));
+}
 
 fn testRecord(object: []const u8) c.vol_record {
     var record = std.mem.zeroes(c.vol_record);

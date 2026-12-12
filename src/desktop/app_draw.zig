@@ -108,12 +108,15 @@ pub fn copyItem(item: watcher.Item) !watcher.Item {
     out.name = try a.dupe(u8, item.name);
     errdefer a.free(out.name);
     out.exec = try a.dupe(u8, item.exec);
+    errdefer a.free(out.exec);
+    if (out.volume) |*volume| volume.layout_key = try a.dupe(u8, volume.layout_key);
     return out;
 }
 pub fn freeItem(item: watcher.Item) void {
     a.free(item.path);
     a.free(item.name);
     a.free(item.exec);
+    if (item.volume) |volume| a.free(volume.layout_key);
 }
 pub const nowMs = @import("platform").clock.monotonicMs;
 pub fn rounded(cr: *c.cairo_t, x: i32, y: i32, w: i32, h: i32, radius: f64) void {

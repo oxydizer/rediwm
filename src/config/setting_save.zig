@@ -40,6 +40,10 @@ pub fn saveCompositor(allocator: std.mem.Allocator, io: Io, path: []const u8, co
     } else try save(allocator, io, path, "compositor", key, value);
 }
 
+pub fn saveDesktop(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, value: bool) !void {
+    try save(allocator, io, path, "desktop", key, value);
+}
+
 /// Files can run before RediWM creates its config. Publish a minimal file
 /// only if the path is still absent, preserving any competing first save.
 pub fn saveFilesAutoFolderSizes(a: std.mem.Allocator, io: Io, path: []const u8, on: bool) !void {
@@ -561,6 +565,29 @@ test "Files auto folder sizes saves to a new and an existing configuration" {
     try std.testing.expect(!cfg.compositor.files_auto_folder_sizes);
     try std.testing.expect(!cfg.compositor.files_folders_first);
     try std.testing.expect(cfg.compositor.files_single_click_open);
+}
+
+test "desktop visibility saves independently and survives reloading the config" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const original = "[desktop]\nenabled = true\n\n[compositor]\nfiles_folders_first = false\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
+    const path = try tmp.dir.realPathFileAlloc(io, "config.toml", a);
+    defer a.free(path);
+    inline for (.{ "show_home", "show_trash", "show_home" }, .{ false, false, true }, .{ true, false, false }) |key, on, other_on| {
+        try saveDesktop(a, io, path, key, on);
+        const contents = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+        defer a.free(contents);
+        var reloaded = try loader.parse(a, contents, path);
+        defer reloaded.deinit();
+        try std.testing.expect(loader.desktopEnabled(&reloaded));
+        try std.testing.expect(!reloaded.compositor.files_folders_first);
+        try std.testing.expectEqual(on, @field(reloaded.desktop, key));
+        const other_key = comptime if (std.mem.eql(u8, key, "show_home")) "show_trash" else "show_home";
+        try std.testing.expectEqual(other_on, @field(reloaded.desktop, other_key));
+    }
 }
 
 test "setting saves leave a concurrently updated configuration intact" {

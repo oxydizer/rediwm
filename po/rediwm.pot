@@ -2810,8 +2810,24 @@ msgstr ""
 msgid "Current: {locale}"
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Cursor appearance"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Cursor handedness"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Cursor theme"
+msgstr ""
+
+#: src/control_center/sections/appearance_chrome.zig
+msgid "Cursor theme did not load"
+msgstr ""
+
+#: src/control_center/sections/appearance_chrome.zig
+msgid "Cursor theme not saved"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
@@ -2874,6 +2890,10 @@ msgstr ""
 
 #: src/files/app_sidebar_paint.zig
 msgid "DRIVES"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Dark"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -3006,6 +3026,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Desktop Switching"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Desktop icons"
 msgstr ""
 
 #: src/control_center/sections/display_arrangement.zig
@@ -4380,6 +4404,10 @@ msgstr ""
 msgid "Hybrid zones"
 msgstr ""
 
+#: src/cursor_theme.zig
+msgid "Hyprcursor"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "IP address and DNS"
 msgstr ""
@@ -4904,7 +4932,7 @@ msgstr ""
 msgid "Leave unchanged"
 msgstr ""
 
-#: src/control_center/sections/appearance_sections.zig
+#: src/control_center/sections/appearance_rows.zig
 msgid "Left"
 msgstr ""
 
@@ -4926,6 +4954,10 @@ msgstr ""
 
 #: src/control_center/sections/power.zig
 msgid "Lid closed with external display"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Light"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
@@ -7672,7 +7704,7 @@ msgstr ""
 msgid "Review the suggested resolution, then apply it explicitly."
 msgstr ""
 
-#: src/control_center/sections/appearance_sections.zig
+#: src/control_center/sections/appearance_rows.zig
 msgid "Right"
 msgstr ""
 
@@ -8208,11 +8240,15 @@ msgstr ""
 msgid "Show"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Show Home"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Show Paired Devices"
 msgstr ""
 
-#: src/control_center/sections/appearance_sections.zig
+#: src/control_center/search_index.zig
 msgid "Show Trash"
 msgstr ""
 
@@ -8262,6 +8298,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Show more"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Show mounted volumes"
 msgstr ""
 
 #: src/control_center/sections/region.zig
@@ -9236,6 +9276,10 @@ msgstr ""
 msgid "The selected queue was not found."
 msgstr ""
 
+#: src/control_center/sections/appearance_chrome.zig
+msgid "The selection is applied but could not be saved, so it is temporary. Pick it again to retry saving."
+msgstr ""
+
 #: src/printing/admin.zig
 msgid "The system service manager is unavailable."
 msgstr ""
@@ -9402,6 +9446,10 @@ msgstr ""
 
 #: src/control_center/tree.zig
 msgid "This setting is unavailable on this device or in the current mode."
+msgstr ""
+
+#: src/desktop/watcher.zig
+msgid "This volume is no longer available."
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -9932,7 +9980,7 @@ msgstr ""
 msgid "View its connection, battery and device settings."
 msgstr ""
 
-#: src/files/app_places.zig
+#: src/files/volumes.zig
 msgid "Volume"
 msgstr ""
 
@@ -10231,6 +10279,10 @@ msgstr ""
 
 #: src/control_center/sections/input_sources.zig
 msgid "XKB switch keys change keyboard layouts only."
+msgstr ""
+
+#: src/cursor_theme.zig
+msgid "Xcursor"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -11489,7 +11541,7 @@ msgid_plural "{size} ({bytes} bytes)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/files/app_places.zig
+#: src/files/volumes.zig
 msgid "{size} Volume"
 msgstr ""
 

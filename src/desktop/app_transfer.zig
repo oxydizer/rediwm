@@ -98,16 +98,18 @@ pub fn dropSnapshot(self: *App, snap: DragSnapshot, ctrl: bool) void {
 fn dropAt(self: *App, snap: DragSnapshot, ctrl: bool, grabbed: ?usize) void {
     const target_index = self.hit(self.x, self.y);
     const target: ?dnd.DropTarget = if (target_index) |i| .{
+        .blocked = self.icons.items[i].item.volume != null,
         .builtin = switch (self.icons.items[i].item.builtin) {
             .none => .none,
             .home => .home,
             .trash => .trash,
         },
         .folder = self.icons.items[i].item.folder,
-        .dragged = self.icons.items[i].item.builtin == .none and snap.holds(self.icons.items[i].item.path),
+        .dragged = self.icons.items[i].item.isFile() and snap.holds(self.icons.items[i].item.path),
     } else null;
     const action = dnd.dropAction(target, ctrl);
     const operation: transfers.Operation = switch (action) {
+        .refuse => return,
         .reposition => {
             const index = grabbed orelse iconOf(self, snap.paths[0]) orelse return;
             return reposition(self, index);
@@ -152,7 +154,7 @@ fn dropAt(self: *App, snap: DragSnapshot, ctrl: bool, grabbed: ?usize) void {
 
 fn iconOf(self: *App, path: []const u8) ?usize {
     for (self.icons.items, 0..) |icon, i| {
-        if (icon.removed == null and icon.item.builtin == .none and std.mem.eql(u8, icon.item.path, path)) return i;
+        if (icon.removed == null and icon.item.isFile() and std.mem.eql(u8, icon.item.path, path)) return i;
     }
     return null;
 }
@@ -172,10 +174,15 @@ fn dropPlaces(self: *App, cells: []const grid.Cell) ?[]const grid.Cell {
 fn reposition(self: *App, index: usize) void {
     const cell = self.geometry.snap(self.x, self.y);
     const old = self.icons.items[index].cell;
+    if (std.meta.eql(old, cell)) return;
     for (self.icons.items, 0..) |*icon, i| {
-        if (i != index and icon.cell.col == cell.col and icon.cell.row == cell.row) icon.cell = old;
+        if (i != index and icon.removed == null and std.meta.eql(icon.cell, cell)) {
+            icon.cell = old;
+            self.rememberSystemPosition(i);
+        }
     }
     self.icons.items[index].cell = cell;
+    self.rememberSystemPosition(index);
     self.persist();
 }
 
@@ -269,7 +276,7 @@ pub fn stepTransfers(self: *App, now: i64) void {
 /// stays where they put it.
 fn placeNow(self: *App, path: []const u8, place: grid.Cell) bool {
     for (self.icons.items, 0..) |*icon, i| {
-        if (icon.removed != null or !std.mem.eql(u8, icon.item.path, path)) continue;
+        if (icon.removed != null or !icon.item.isFile() or !std.mem.eql(u8, icon.item.path, path)) continue;
         if (@import("app_draw.zig").nowMs() - icon.born > placement_ttl_ms) return true;
         if (nearestFree(self, place, i)) |cell| {
             icon.cell = cell;
