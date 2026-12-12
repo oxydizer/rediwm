@@ -76,3 +76,25 @@ Arch Linux Debug build and `desktop_damage.py` run on AMD RX 6700 XT with GLES2.
 `desktop_icons.py` failed at the same camera-invariance assertion (line 184) on
 that head and baseline `897e65a84f3e14a756c5a9eeb406fe0fb54da`. The cause remains
 unconfirmed. Full Desktop icons integration remains a release gate.
+
+## F1. Read-only mounted-volume Properties (follow-up)
+
+Branch `feat/desktop-volume-actions`, based on merged Desktop system icons at
+`260792b3`. The menu adds Properties beside Open; Eject is not implemented.
+The read-only card uses `src/files/properties_card.zig` for identity, Open,
+and metadata rows. Display mount location and filesystem type, plus capacity,
+used and available bytes. No recursive totals, permissions, rename or writes.
+
+A tokenized worker command validates the current monitor revision and mount root,
+opens a directory descriptor, checks its Linux mount ID, queries `fstatvfs`
+and checks identity again. It returns an explicit unavailable result on failures
+or unsupported platforms. The dialog is closed on mount disappearance; closed
+and replaced dialogs reject late results. The worker can still stall on a sick
+filesystem and must be assessed against Desktop's worker retirement policy.
+
+Qualification is **not yet recorded**. Run native Debug build and tests, the
+Desktop integration and properties lifecycle tests, live device visibility,
+capacity correctness, removal/remount during an outstanding probe, and no stale
+metadata disclosure. FreeBSD capacity support is deliberately unavailable
+pending a safe descriptor identity probe. Eject remains an independent safety
+batch requiring a mount-instance-bound service operation.
