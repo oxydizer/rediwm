@@ -1,11 +1,11 @@
 #define _POSIX_C_SOURCE 200809L
-// RGB render attachments, including wlroots swapchain dma-bufs. Client textures
-// use wlroots' public VkImage accessor and have independent frame ownership.
+// Optimal images and explicit-modifier DMA-BUF imports. An attachment and
+// a sampled import can have different usage masks and independent lifetimes.
 #include "internal.h"
 #include <fcntl.h>
 #include <sys/stat.h>
 
-static VkFormat drm_format(uint32_t fourcc) {
+VkFormat vk_drm_format(uint32_t fourcc) {
     switch (fourcc) {
     case DRM_FORMAT_XRGB8888:
     case DRM_FORMAT_ARGB8888:
@@ -45,7 +45,7 @@ bool vk_attachment_backing(const struct wlr_dmabuf_attributes *dma) {
     return true;
 }
 
-static bool attachment_modifiers(struct vk_device *device, VkFormat format, VkDrmFormatModifierPropertiesListEXT *list) {
+bool vk_format_modifiers(struct vk_device *device, VkFormat format, VkDrmFormatModifierPropertiesListEXT *list) {
     *list = (VkDrmFormatModifierPropertiesListEXT){.sType = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT};
     VkFormatProperties2 props = {.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, .pNext = list};
     vkGetPhysicalDeviceFormatProperties2(device->physical, format, &props);
@@ -57,10 +57,9 @@ static bool attachment_modifiers(struct vk_device *device, VkFormat format, VkDr
     return true;
 }
 
-static uint32_t attachment_planes(const VkDrmFormatModifierPropertiesListEXT *list, uint64_t modifier) {
+uint32_t vk_modifier_planes(const VkDrmFormatModifierPropertiesListEXT *list, uint64_t modifier,
+                            VkFormatFeatureFlags required) {
     if (modifier == DRM_FORMAT_MOD_INVALID) return 0;
-    const VkFormatFeatureFlags required = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
-                                          VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
     for (uint32_t i = 0; i < list->drmFormatModifierCount; i++) {
         const VkDrmFormatModifierPropertiesEXT *candidate = &list->pDrmFormatModifierProperties[i];
         if (candidate->drmFormatModifier == modifier &&
@@ -71,17 +70,20 @@ static uint32_t attachment_planes(const VkDrmFormatModifierPropertiesListEXT *li
     return 0;
 }
 
+static const VkFormatFeatureFlags attachment_features =
+    VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
+
 struct wlr_buffer *vk_allocate_buffer(struct vk_device *device, uint32_t fourcc, int width, int height) {
     const struct wlr_drm_format_set *formats =
         wlr_renderer_get_texture_formats(device->renderer, WLR_BUFFER_CAP_DMABUF);
     const struct wlr_drm_format *available = formats ? wlr_drm_format_set_get(formats, fourcc) : NULL;
-    const VkFormat pixel_format = drm_format(fourcc);
+    const VkFormat pixel_format = vk_drm_format(fourcc);
     if (!available || !available->len || pixel_format == VK_FORMAT_UNDEFINED) return NULL;
     VkDrmFormatModifierPropertiesListEXT modifiers;
-    if (!attachment_modifiers(device, pixel_format, &modifiers)) return NULL;
+    if (!vk_format_modifiers(device, pixel_format, &modifiers)) return NULL;
     struct wlr_drm_format_set candidates = {0};
     for (size_t i = 0; i < available->len; i++) {
-        if (attachment_planes(&modifiers, available->modifiers[i]))
+        if (vk_modifier_planes(&modifiers, available->modifiers[i], attachment_features))
             wlr_drm_format_set_add(&candidates, fourcc, available->modifiers[i]);
     }
     struct wlr_buffer *buffer = NULL;
@@ -94,7 +96,7 @@ struct wlr_buffer *vk_allocate_buffer(struct vk_device *device, uint32_t fourcc,
         struct wlr_dmabuf_attributes dma;
         const bool exported = wlr_buffer_get_dmabuf(buffer, &dma);
         if (exported && vk_attachment_backing(&dma) &&
-            attachment_planes(&modifiers, dma.modifier) == (uint32_t)dma.n_planes)
+            vk_modifier_planes(&modifiers, dma.modifier, attachment_features) == (uint32_t)dma.n_planes)
             break;
         wlr_buffer_drop(buffer);
         buffer = NULL;
@@ -139,8 +141,8 @@ static bool bind_memory(struct vk_image *image, const struct wlr_dmabuf_attribut
     return vk_ok(device, vkBindImageMemory(device->dev, image->image, image->memory, 0), "bind image memory");
 }
 
-struct vk_image *vk_make_image(struct vk_device *device, VkFormat format, int width, int height,
-                               const struct wlr_dmabuf_attributes *dma) {
+static struct vk_image *create_image(struct vk_device *device, VkFormat format, int width, int height,
+                                      const struct wlr_dmabuf_attributes *dma, VkImageUsageFlags usage) {
     if (format == VK_FORMAT_UNDEFINED || width <= 0 || height <= 0) return NULL;
     VkSubresourceLayout planes[WLR_DMABUF_MAX_PLANES] = {0};
     VkImageDrmFormatModifierExplicitCreateInfoEXT modifier = {
@@ -151,8 +153,10 @@ struct vk_image *vk_make_image(struct vk_device *device, VkFormat format, int wi
     if (dma) {
         // Output swapchains are supplied by wlroots, outside vk_allocate_buffer.
         VkDrmFormatModifierPropertiesListEXT modifiers;
-        if (!vk_attachment_backing(dma) || !attachment_modifiers(device, format, &modifiers)) return NULL;
-        const uint32_t count = attachment_planes(&modifiers, dma->modifier);
+        if (!vk_attachment_backing(dma) || !vk_format_modifiers(device, format, &modifiers)) return NULL;
+        VkFormatFeatureFlags required = usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT ?
+            attachment_features : VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        const uint32_t count = vk_modifier_planes(&modifiers, dma->modifier, required);
         free(modifiers.pDrmFormatModifierProperties);
         if (count != (uint32_t)dma->n_planes) return NULL;
         modifier.drmFormatModifier = dma->modifier;
@@ -167,9 +171,7 @@ struct vk_image *vk_make_image(struct vk_device *device, VkFormat format, int wi
     image->width = width;
     image->height = height;
     image->external = dma != NULL;
-    image->format = vk_render_format(device, format);
-    if (!image->format ||
-        !vk_ok(
+    if (!vk_ok(
             device,
             vkCreateImage(device->dev,
                           &(VkImageCreateInfo){
@@ -182,14 +184,31 @@ struct vk_image *vk_make_image(struct vk_device *device, VkFormat format, int wi
                               .arrayLayers = 1,
                               .samples = VK_SAMPLE_COUNT_1_BIT,
                               .tiling = dma ? VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT : VK_IMAGE_TILING_OPTIMAL,
-                              .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (dma ? 0 : VK_IMAGE_USAGE_SAMPLED_BIT),
+                              .usage = usage,
                               .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
                               .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED},
                           NULL, &image->image),
-            "create attachment") ||
-        !bind_memory(image, dma))
-        goto fail;
-    if (!vk_ok(
+            "create image") ||
+        !bind_memory(image, dma)) {
+        vk_image_unref(image);
+        return NULL;
+    }
+    return image;
+}
+
+struct vk_image *vk_upload_image(struct vk_device *device, VkFormat format, int width, int height) {
+    return create_image(device, format, width, height, NULL,
+        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+}
+
+struct vk_image *vk_make_image(struct vk_device *device, VkFormat format, int width, int height,
+                               const struct wlr_dmabuf_attributes *dma) {
+    struct vk_image *image = create_image(device, format, width, height, dma,
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (dma ? 0 : VK_IMAGE_USAGE_SAMPLED_BIT));
+    if (!image) return NULL;
+    image->format = vk_render_format(device, format);
+    if (!image->format ||
+        !vk_ok(
             device,
             vkCreateImageView(device->dev,
                               &(VkImageViewCreateInfo){.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -227,17 +246,20 @@ void vk_image_unref(struct vk_image *image) {
     free(image);
 }
 
-static void forget_target(struct wlr_addon *addon) {
+static void forget_image(struct wlr_addon *addon) {
     struct vk_import *entry = wl_container_of(addon, entry, addon);
     wlr_addon_finish(addon);
     wl_list_remove(&entry->link);
     vk_image_unref(entry->image);
     free(entry);
 }
-static const struct wlr_addon_interface target_impl = {.name = "rediwm-vk-target", .destroy = forget_target};
+static const struct wlr_addon_interface image_impl = {.name = "rediwm-vk-image", .destroy = forget_image};
 
-struct vk_image *vk_output_image(struct vk_device *device, struct wlr_buffer *buffer) {
-    struct wlr_addon *existing = wlr_addon_find(&buffer->addons, device, &target_impl);
+// Cache entries borrow the producer. The frame or texture separately locks
+// the buffer while the device is reading or writing it.
+static struct vk_image *import_image(struct vk_device *device, struct wlr_buffer *buffer,
+                                      struct wl_list *cache, VkImageUsageFlags usage) {
+    struct wlr_addon *existing = wlr_addon_find(&buffer->addons, cache, &image_impl);
     if (existing) {
         struct vk_import *entry = wl_container_of(existing, entry, addon);
         return entry->image;
@@ -246,18 +268,33 @@ struct vk_image *vk_output_image(struct vk_device *device, struct wlr_buffer *bu
     if (!wlr_buffer_get_dmabuf(buffer, &dma)) return NULL;
     struct vk_import *entry = calloc(1, sizeof(*entry));
     if (!entry) return NULL;
-    entry->image = vk_make_image(device, drm_format(dma.format), dma.width, dma.height, &dma);
+    const VkFormat format = vk_drm_format(dma.format);
+    entry->image = usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT ?
+        vk_make_image(device, format, dma.width, dma.height, &dma) :
+        create_image(device, format, dma.width, dma.height, &dma, usage);
     if (!entry->image) {
         free(entry);
         return NULL;
     }
-    wlr_addon_init(&entry->addon, &buffer->addons, device, &target_impl);
-    wl_list_insert(&device->targets, &entry->link);
+    wlr_addon_init(&entry->addon, &buffer->addons, cache, &image_impl);
+    wl_list_insert(cache, &entry->link);
     return entry->image;
 }
-void vk_imports_finish(struct vk_device *device) {
+
+struct vk_image *vk_output_image(struct vk_device *device, struct wlr_buffer *buffer) {
+    return import_image(device, buffer, &device->targets, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+}
+
+struct vk_image *vk_sample_image(struct vk_device *device, struct wlr_buffer *buffer,
+                                  struct wl_list *cache, VkImageUsageFlags usage) {
+    struct vk_image *image = import_image(device, buffer, cache, usage);
+    if (image) image->refs++;
+    return image;
+}
+
+void vk_imports_finish(struct wl_list *cache) {
     struct vk_import *entry, *next;
-    wl_list_for_each_safe(entry, next, &device->targets, link) forget_target(&entry->addon);
+    wl_list_for_each_safe(entry, next, cache, link) forget_image(&entry->addon);
 }
 
 bool vk_target_size(struct vk_device *device, struct rediwm_linear_target *target, bool linear, int width,

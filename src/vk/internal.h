@@ -152,12 +152,17 @@ struct vk_layout *vk_layout(struct vk_device *, VkFormat yuv, enum wlr_color_enc
 VkPipeline vk_pipeline(struct vk_device *, struct vk_render_format *, struct vk_layout *, const struct program *,
                        bool blend);
 void vk_pipelines_finish(struct vk_device *);
+VkFormat vk_drm_format(uint32_t);
+bool vk_format_modifiers(struct vk_device *, VkFormat, VkDrmFormatModifierPropertiesListEXT *);
+uint32_t vk_modifier_planes(const VkDrmFormatModifierPropertiesListEXT *, uint64_t, VkFormatFeatureFlags);
 bool vk_attachment_backing(const struct wlr_dmabuf_attributes *);
 struct wlr_buffer *vk_allocate_buffer(struct vk_device *, uint32_t format, int width, int height);
 struct vk_image *vk_make_image(struct vk_device *, VkFormat, int, int, const struct wlr_dmabuf_attributes *);
 struct vk_image *vk_output_image(struct vk_device *, struct wlr_buffer *);
 void vk_image_unref(struct vk_image *);
-void vk_imports_finish(struct vk_device *);
+struct vk_image *vk_upload_image(struct vk_device *, VkFormat, int, int);
+struct vk_image *vk_sample_image(struct vk_device *, struct wlr_buffer *, struct wl_list *, VkImageUsageFlags);
+void vk_imports_finish(struct wl_list *);
 bool vk_target_size(struct vk_device *, struct rediwm_linear_target *, bool, int, int);
 bool vk_keep_image(struct vk_frame *, struct vk_image *);
 bool vk_target(struct vk_frame *, struct vk_image *, int, int);

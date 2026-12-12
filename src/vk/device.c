@@ -24,7 +24,7 @@ static void device_destroy(struct vk_device *device) {
     if (!wl_list_empty(&device->pending)) vkDeviceWaitIdle(device->dev);
     struct vk_frame *frame, *next;
     wl_list_for_each_safe(frame, next, &device->pending, link) vk_frame_destroy(frame);
-    vk_imports_finish(device);
+    vk_imports_finish(&device->targets);
     if (device->upload_target) wlr_buffer_drop(device->upload_target);
     wlr_color_transform_unref(device->identity);
     vk_image_unref(device->dummy);
