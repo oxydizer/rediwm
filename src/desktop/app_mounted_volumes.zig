@@ -108,6 +108,7 @@ test "volume entries offer Open and never form file payloads or drop destination
     _ = self.syncIcons(&.{volume}, 0);
     self.menu_icon = 0;
     try std.testing.expectEqual(@as(usize, 2), self.menuLabels().len);
+    try std.testing.expectEqualStrings("Properties", self.menuLabels()[1]);
     self.menu_icon = null;
     self.icons.items[0].selected = true;
     self.copy(true);
