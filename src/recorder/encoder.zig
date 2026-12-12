@@ -16,6 +16,10 @@ const Encoder = @This();
 
 path: [:0]const u8,
 temporary: [:0]u8,
+/// Whether the destination is a default capture base (publish through the
+/// shared no-replace suffix retry and report the actual path) or an
+/// explicitly named file (one no-replace publish; a collision fails).
+auto_destination: bool,
 fd: c_int,
 format: *av.AVFormatContext,
 io: *av.AVIOContext,
@@ -30,7 +34,7 @@ hardware: ?vaapi.Hardware = null,
 start_ms: ?i64 = null,
 pending_ms: i64 = 0,
 
-pub fn init(self: *Encoder, path: [:0]const u8, width: i32, height: i32) !void {
+pub fn init(self: *Encoder, path: [:0]const u8, width: i32, height: i32, auto_destination: bool) !void {
     av.av_log_set_level(av.AV_LOG_WARNING);
     const temporary = try std.fmt.allocPrintSentinel(a, "{s}.part-XXXXXX", .{path}, 0);
     errdefer a.free(temporary);
@@ -115,7 +119,7 @@ pub fn init(self: *Encoder, path: [:0]const u8, width: i32, height: i32) !void {
     const packet: *av.AVPacket = av.av_packet_alloc() orelse return error.OutOfMemory;
     errdefer freePacket(packet);
 
-    self.* = .{ .path = path, .temporary = temporary, .fd = fd, .format = format, .io = undefined, .codec = codec, .stream = stream, .frame = frame, .packet = packet, .hardware = hardware };
+    self.* = .{ .path = path, .temporary = temporary, .auto_destination = auto_destination, .fd = fd, .format = format, .io = undefined, .codec = codec, .stream = stream, .frame = frame, .packet = packet, .hardware = hardware };
     const io_buffer_size = 64 * 1024;
     const io_buffer = av.av_malloc(io_buffer_size) orelse return error.OutOfMemory;
     self.io = av.avio_alloc_context(@ptrCast(io_buffer), io_buffer_size, 1, &self.fd, null, write, seek) orelse {
@@ -159,7 +163,16 @@ pub fn add(self: *Encoder, pixels: [*]const u8, stride: i32, width: i32, height:
         return error.CannotConvertVideo;
 }
 
-pub fn finish(self: *Encoder, now_ms: i64) !void {
+/// Finalizes the stream and publishes the recording onto its destination,
+/// returning the path actually used. An `auto_destination` recording claims
+/// the first free candidate of its base with the shared no-replace suffix
+/// retry — a name taken by an existing capture, a concurrent one, or an
+/// unrelated file that appeared mid-recording is never overwritten — so the
+/// returned path may carry a collision suffix. An explicitly named
+/// destination publishes once, no-replace: a collision fails the recording
+/// instead of overwriting it. Either way the caller learns exactly where the
+/// recording lives; the returned path is owned by this allocator.
+pub fn finish(self: *Encoder, now_ms: i64) ![]const u8 {
     const start = self.start_ms orelse return error.NoFramesCaptured;
     const duration_ms = @max(frame_interval_ms, now_ms - start - self.pending_ms);
     try self.encode(duration_ms);
@@ -168,9 +181,10 @@ pub fn finish(self: *Encoder, now_ms: i64) !void {
     if (av.av_write_trailer(self.format) < 0) return error.CannotFinishVideo;
     av.avio_flush(self.io);
     if (self.io.*.@"error" < 0 or c.fsync(self.fd) != 0) return error.CannotFinishVideo;
-    // The destination was reserved (O_EXCL) by the compositor at start; the
-    // atomic replace publishes onto our own reservation and nothing else.
-    try fs.renameReplace(self.temporary.ptr, self.path.ptr);
+    if (self.auto_destination)
+        return @import("../capture/destination.zig").publishStaged(a, self.temporary.ptr, self.path);
+    try fs.renameNoReplace(self.temporary.ptr, self.path.ptr);
+    return try a.dupe(u8, self.path);
 }
 
 fn encode(self: *Encoder, duration_ms: i64) !void {

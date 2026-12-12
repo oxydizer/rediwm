@@ -1,9 +1,15 @@
 //! Capture destinations shared by screenshots and screen recordings: the
 //! XDG user directory with its `Screenshots`/`Recordings` subdirectory, one
-//! local-time filename policy, and collision-safe destination allocation.
-//! Nothing here touches a compositor — callers pass their environment and
-//! I/O and own the returned paths — so both capture types name and reserve
-//! their destinations through the same code and never drift.
+//! local-time filename policy, and collision-safe publication. Nothing here
+//! touches a compositor — callers pass their environment and I/O and own the
+//! returned paths — so both capture types name and publish their
+//! destinations through the same code and never drift.
+//!
+//! Both capture types publish the same way: bytes go to an exclusively owned
+//! staging file, and the destination is claimed at publication with an
+//! atomic no-replace rename that retries numeric suffixes (`-001` … `-999`)
+//! around collisions. No file is ever created at a destination name before
+//! publication, and nothing removes a name it does not own.
 const std = @import("std");
 const platform = @import("platform");
 const c = @import("c");
@@ -99,6 +105,10 @@ pub fn baseName(kind: Kind, fields: Civil, buf: []u8) error{NameTooLong}![]const
 /// directory — or `$HOME/<fallback>` when the entry is missing or invalid —
 /// plus the subdirectory. Creation and permission failures propagate to the
 /// caller's error reporting; a capture is never silently redirected.
+///
+/// Freezing this directory (with the timestamped base name from
+/// `defaultDestination`) at capture start is all the planning a capture
+/// does: the destination itself is only claimed at publication.
 pub fn prepareDirectory(a: std.mem.Allocator, io: std.Io, env: std.process.Environ, kind: Kind) Error![]u8 {
     const home = env.getPosix("HOME") orelse return error.NoHomeDirectory;
     if (home.len == 0) return error.NoHomeDirectory;
@@ -140,42 +150,6 @@ fn candidate(buf: []u8, base: []const u8, attempt: usize) error{NameTooLong}![:0
     return std.fmt.bufPrintSentinel(buf, "{s}-{d:0>3}{s}", .{ stem, attempt, extension }, 0) catch error.NameTooLong;
 }
 
-pub const ClaimError = error{
-    OutOfMemory,
-    NameTooLong,
-    /// Every candidate name from `base` to `base-999` is taken.
-    DestinationTaken,
-    /// The destination directory refused the exclusive create.
-    DestinationUnavailable,
-};
-
-/// Reserves a destination exclusively: the first free candidate of `base`
-/// (plain name, then `-001` … `-999` before the extension) is created empty
-/// and mode 0600 with `O_EXCL`, and its path is returned. The reservation
-/// marks the name as owned — a recording publishes onto it, and the owner
-/// removes it (`platform.fs.removeEmptyFile`) when the capture fails or is
-/// cancelled. A name that is taken, by an existing capture or a concurrent
-/// one, is never touched: the next suffix is tried instead.
-pub fn claimExclusive(a: std.mem.Allocator, base: []const u8) ClaimError![]u8 {
-    var attempt: usize = 0;
-    while (attempt <= max_suffix) : (attempt += 1) {
-        var buf: [max_path]u8 = undefined;
-        const path = try candidate(&buf, base, attempt);
-        const fd = std.posix.openat(std.posix.AT.FDCWD, path, .{
-            .ACCMODE = .WRONLY,
-            .CREAT = true,
-            .EXCL = true,
-            .CLOEXEC = true,
-        }, 0o600) catch |err| switch (err) {
-            error.PathAlreadyExists => continue,
-            else => return error.DestinationUnavailable,
-        };
-        _ = std.posix.system.close(fd);
-        return try a.dupe(u8, path);
-    }
-    return error.DestinationTaken;
-}
-
 pub const PublishError = error{
     OutOfMemory,
     NameTooLong,
@@ -185,9 +159,12 @@ pub const PublishError = error{
 
 /// Publishes a fully written staging file onto the first free candidate of
 /// `base` with an atomic no-replace rename, and returns the actual
-/// destination, collision suffix included — the name consumers must use.
-/// On success the staging file is gone; on failure it is left for the
-/// caller's cleanup and no destination was touched.
+/// destination, collision suffix included — the name every consumer must
+/// use. On success the staging file is gone; on failure it is left for the
+/// caller's cleanup and no destination was touched. A name that is taken —
+/// by an existing capture, a concurrent one, or an unrelated file that
+/// appeared during the capture — is never overwritten: the next suffix is
+/// tried, and exhaustion fails the publication.
 pub fn publishStaged(a: std.mem.Allocator, staging: [*:0]const u8, base: []const u8) PublishError![]u8 {
     var attempt: usize = 0;
     while (attempt <= max_suffix) : (attempt += 1) {
@@ -324,33 +301,7 @@ test "the default destination falls back without XDG configuration" {
     try t.expectError(error.NoHomeDirectory, defaultDestination(t.allocator, t.io, .empty, recording, 0));
 }
 
-test "an exclusive claim suffixes around an existing file and never touches it" {
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    const root = try tmp.dir.realPathFileAlloc(t.io, ".", t.allocator);
-    defer t.allocator.free(root);
-    const base = try std.fmt.allocPrint(t.allocator, "{s}/Recording-2026-12-12_16-46-00.mp4", .{root});
-    defer t.allocator.free(base);
-
-    try tmp.dir.writeFile(t.io, .{ .sub_path = "Recording-2026-12-12_16-46-00.mp4", .data = "existing capture" });
-    const first = try claimExclusive(t.allocator, base);
-    defer t.allocator.free(first);
-    const second = try claimExclusive(t.allocator, base);
-    defer t.allocator.free(second);
-    // The base name is occupied by an existing capture, so claims suffix
-    // past it, in order, without ever touching the file.
-    const first_suffix = try std.fmt.allocPrint(t.allocator, "{s}/Recording-2026-12-12_16-46-00-001.mp4", .{root});
-    defer t.allocator.free(first_suffix);
-    const second_suffix = try std.fmt.allocPrint(t.allocator, "{s}/Recording-2026-12-12_16-46-00-002.mp4", .{root});
-    defer t.allocator.free(second_suffix);
-    try t.expectEqualStrings(first_suffix, first);
-    try t.expectEqualStrings(second_suffix, second);
-
-    var kept: [16]u8 = undefined;
-    try t.expectEqualStrings("existing capture", try tmp.dir.readFile(t.io, "Recording-2026-12-12_16-46-00.mp4", &kept));
-}
-
-test "a claim is empty and mode 0600, and exhausts the suffixes" {
+test "publish exhaustion fails safely, touching no destination" {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     const root = try tmp.dir.realPathFileAlloc(t.io, ".", t.allocator);
@@ -358,17 +309,27 @@ test "a claim is empty and mode 0600, and exhausts the suffixes" {
     const base = try std.fmt.allocPrint(t.allocator, "{s}/Screenshot-2026-12-12_16-46-00.png", .{root});
     defer t.allocator.free(base);
 
+    // Every candidate name already holds someone's bytes.
+    var name_buf: [max_path]u8 = undefined;
     var attempt: usize = 0;
     while (attempt <= max_suffix) : (attempt += 1) {
-        const claimed = try claimExclusive(t.allocator, base);
-        defer t.allocator.free(claimed);
-        const claimed_z = try std.fmt.allocPrintSentinel(t.allocator, "{s}", .{claimed}, 0);
-        defer t.allocator.free(claimed_z);
-        const info = platform.fs.stat(claimed_z.ptr) orelse return error.TestUnexpectedResult;
-        try t.expect(info.size == 0);
-        try t.expect(info.mode & 0o777 == 0o600);
+        const name = if (attempt == 0)
+            try std.fmt.bufPrint(&name_buf, "Screenshot-2026-12-12_16-46-00.png", .{})
+        else
+            try std.fmt.bufPrint(&name_buf, "Screenshot-2026-12-12_16-46-00-{d:0>3}.png", .{attempt});
+        try tmp.dir.writeFile(t.io, .{ .sub_path = name, .data = "occupied" });
     }
-    try t.expectError(error.DestinationTaken, claimExclusive(t.allocator, base));
+
+    const staging_z = try std.fmt.allocPrintSentinel(t.allocator, "{s}/.rediwm-screenshot-XXXXXX", .{root}, 0);
+    defer t.allocator.free(staging_z);
+    try tmp.dir.writeFile(t.io, .{ .sub_path = ".rediwm-screenshot-XXXXXX", .data = "new capture" });
+
+    try t.expectError(error.PublishFailed, publishStaged(t.allocator, staging_z.ptr, base));
+    // Nothing was overwritten and the staging file is left for its owner.
+    var kept: [12]u8 = undefined;
+    try t.expectEqualStrings("occupied", (try tmp.dir.readFile(t.io, "Screenshot-2026-12-12_16-46-00.png", &kept))[0.."occupied".len]);
+    try t.expectEqualStrings("occupied", (try tmp.dir.readFile(t.io, "Screenshot-2026-12-12_16-46-00-999.png", &kept))[0.."occupied".len]);
+    try t.expectEqualStrings("new capture", (try tmp.dir.readFile(t.io, ".rediwm-screenshot-XXXXXX", &kept))[0.."new capture".len]);
 }
 
 test "a staged publish lands on the first free name and reports it" {

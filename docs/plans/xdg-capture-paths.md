@@ -3,20 +3,32 @@
 Status: implemented and qualified (Debug), 2026-12-12. Branch
 `fix/xdg-capture-paths`, based on `origin/master` (`897e65a8`); one commit per
 batch (A1 plan, A2 shared infrastructure, B1 screenshots, B2 recordings, C1
-consumers). Physical-display manual verification and the ReleaseSafe build
-wait for PR preparation, per the development procedure.
+consumers). **C3** supersedes B2's reservation design after review: an
+`O_EXCL` placeholder proves exclusive *creation*, not continued *ownership* of
+the pathname — a file that replaces the placeholder mid-recording would be
+overwritten by the final plain rename, and an empty-file cleanup cannot prove
+ownership before deleting. Recordings now publish exactly like screenshots:
+exclusive staging, no-replace suffix-retry publication, and the actual path
+reported back over the recorder's stdout. Physical-display manual
+verification and the ReleaseSafe build wait for PR preparation, per the
+development procedure.
 
-Qualification record (headless, nested sessions, Debug builds):
+Qualification record, after C3 (headless, nested sessions, Debug builds):
 `zig build test` green (838 passed, 2 skipped — the pre-existing skips);
-`test-platform` (resolver + `fs.removeEmptyFile`) and
-`test-capture-destination` (timestamps, default destinations, reservation
-suffixes, atomic publish, six-thread same-second publish) green;
-`tests/recording.py` (picker, fractional crop, targeted stop, lock
-finalize, configured XDG destination, failed-capture placeholder cleanup),
+`test-platform` (resolver) and `test-capture-destination` (timestamps,
+default destinations, staged publish, suffix exhaustion, six-thread
+same-second publish) green; `tests/recording.py` (picker, fractional crop,
+targeted stop, lock finalize, configured XDG destination, intervening
+writers suffixed past — content and empty — with the notification naming
+the actual path, concurrent recordings racing one timestamp, and
+failed-capture cleanup that removes only its staging file while
+destination-name squatters survive byte for byte),
 `tests/screenshot_tool.py` (scales 1/1.5/dual, clipboard equality, configured
 XDG destination), `tests/screenshot_regressions.py` (atomic publication in
 every fault mode, publish-race suffix) and `tests/terminal_tabs.py` (paste
-path) all pass against the rebuilt compositor and recorder.
+path) all pass against the rebuilt compositor and recorder. The
+pre-C3 qualification ran the same suites green against the B2 design;
+C3 reopened only the recording publication path and its tests.
 
 Default screenshot and recording destinations follow the XDG user directories,
 and both capture types get one shared, human-readable filename policy:
@@ -140,7 +152,7 @@ is the codebase's established mechanism and adds no dependency.
 | `tests/recording.py:340` | `shots = tmp / "Videos"`; `.part-*` staging assertions stay valid |
 | `tests/terminal_tabs.py:72` | globs `$HOME/Screenshots/*.png` |
 | `tests/screenshot_save_hook.c:19` | keys on the `.rediwm-screenshot-` staging name — unchanged by this plan |
-| `tests/recorder_failpoints.c` | recorder fault injection — unchanged, extended use for placeholder cleanup |
+| `tests/recorder_failpoints.c` | recorder fault injection — unchanged, extended use for failed-capture cleanup |
 
 No Zig unit test asserts the old filename format (suites glob `*.png`/`*.mp4`),
 and no `*_tests.zig` exists under `src/screenshot/` or `src/capture/`. The
@@ -186,44 +198,41 @@ pub fn resolve(a, io, env, key) ![]u8   // key: "XDG_PICTURES_DIR" | "XDG_VIDEOS
   monotonic-only, as its contract says. Local conversion goes through
   the compositor's existing translated libc bindings (`c.localtime_r`, the
   `calendar.zig`/`taskbar/clock.zig` pattern), which numeric-fields use
-  keeps locale-free. `platform/fs.zig` gains `Stat.size` and
-  `removeEmptyFile` (stat, then unlink only an empty regular file): both the
-  compositor and the recorder child import `platform`, so the reservation
-  cleanup is one function on both sides of the process boundary.
+  keeps locale-free.
 
 **3. `src/capture/destination.zig`** — capture naming policy shared by
-  `screenshot/selector.zig` and `capture/recording.zig` (imports `platform`
-  and std only, never `Server`, so it unit-tests standalone):
+  `screenshot/selector.zig`, `capture/recording.zig` and the recorder child
+  (imports `platform`, the translated libc and std only, never `Server`, so
+  it unit-tests standalone and links in both processes):
 
 * `formatTimestamp(fields, buf) []const u8` — `YYYY-MM-DD_HH-MM-SS`,
-  zero-padded, pure, fed by `clock.localFields`.
-* `screenshotBase(a, io, env, now) ![]u8` — resolve `XDG_PICTURES_DIR`, join
-  `Screenshots`, build `Screenshot-<timestamp>.png`.
-* `recordingBase(...)` — same with `XDG_VIDEOS_DIR`, `Recordings`,
-  `Recording-<timestamp>.mp4`.
-* `claimExclusive(dir, base, ext, a) ![]u8` — reserve a destination name:
-  try `base.ext`, then `base-001.ext` … `base-999.ext`, each with an
-  `O_EXCL` `openat` create (mode 0600); the first success closes the fd and
-  returns the path. A taken name (existing capture, concurrent capture,
-  external file) advances the suffix; the existing file is never touched.
-  Exhausting the suffixes or a creation failure is an error — the caller
-  reports it through the existing notification path.
-* `publishWithSuffix(temp, dir, base, ext, a) ![]u8` — screenshot-side
-  atomic publish: `renameNoReplace(temp, candidate)` per candidate in the
-  same suffix order; the first success is the final path. Atomic on Linux,
-  and on FreeBSD the link/unlink form still never overwrites; a race loser
-  gets the next suffix. No placeholder ever exists.
+  zero-padded, pure, fed by `localFields`.
+* `prepareDirectory` / `defaultDestination(a, io, env, kind, epoch_sec)` —
+  resolve `XDG_PICTURES_DIR`/`XDG_VIDEOS_DIR`, join `Screenshots`/
+  `Recordings`, create the directory, and name the capture from the given
+  wall-clock instant. This *base* freezes the directory and timestamp at
+  capture start; it is a starting candidate, never a created file.
+* `publishStaged(a, staging, base) ![]u8` — the one publication primitive
+  both capture types share: an atomic no-replace rename of the fully
+  written staging file onto the first free candidate of `base` (plain name,
+  then `-001` … `-999` before the extension), returning the actual
+  destination. Atomic on Linux; on FreeBSD the link/unlink form still
+  never overwrites, and a race loser moves to the next suffix. A taken
+  name — an existing capture, a concurrent capture, or an unrelated file
+  that appeared mid-capture — is never overwritten, and exhaustion fails
+  the publication without touching anything.
 
-Directory creation stays at the call sites (`createDirPath`, existing
-permission-failure reporting); `destination.zig` only names and reserves.
+No file is ever created at a destination name before publication, for
+either capture type.
 
 ### Screenshot integration (B1)
 
-`saveInner` builds the base destination via `screenshotBase` and marks the
+`saveInner` builds the base destination via `defaultDestination` and marks the
 queued job `auto_path: true` (`PendingJob`/`Job` gain the flag; `path`
 carries the base). `queueRequest`'s existence pre-check applies to explicit
 paths only — an auto path has no final name until publication. The worker, on
-publish, calls `publishWithSuffix` and puts the **actual** path in
+publish, calls `publishStaged` (through `save.zig`'s `writePngAuto`) and puts
+the **actual** path in
 `Result.path`; the notification (and IPC reply, which for shell captures is
 not used, and for explicit captures is unchanged) therefore names the file
 that exists, suffix included. Failure modes keep today's staging-file
@@ -231,33 +240,46 @@ cleanup and error strings. Explicit-path captures (`params.path` given)
 take none of the new code: pre-check, `writePngFile`, `renameNoReplace` and
 the `FileExists` reply are byte-identical. Clipboard behavior is untouched.
 
-### Recording integration (B2)
+### Recording integration (B2, corrected by C3)
 
-`launch` builds the base via `recordingBase`, then **reserves** it with
-`claimExclusive` — an empty 0600 placeholder at the final path, created at
-recording start, passed to the child unchanged through `argv`. This is the
-one place a placeholder exists, and it is the mechanism that makes
-start-time naming safe: the name is exclusively owned before the first frame,
-so concurrent or same-second captures cannot collide, and the notification
-path is exact. The child records into its `.part-*` staging file as today;
-`encoder.finish` publishes with a plain `rename` (atomic replace) onto
-**our own placeholder** instead of `renameNoReplace` — the only writer that
-can be replaced is the reservation itself. Failed or cancelled recordings
-must not leave the placeholder:
+Recordings follow the screenshot publication model exactly. At recording
+start, `launch` freezes the destination: the created XDG videos directory
+plus the `Recording-<timestamp>.mp4` base built from the start instant —
+only a candidate, never a created file. The child records into its own
+exclusively owned `.part-*` staging file (mkstemp, 0600) as it always has.
 
-* The compositor unlinks it in `exited` when the child did not exit
-  successfully (stop-and-save is a *successful* exit; `RecordingInProgress`
-  still means one recording at a time, so the reservation's owner is
-  unambiguous).
-* The child unlinks the placeholder itself on any path that returns/errs
-  before the final rename (only when the destination is still a 0-byte
-  file), so a compositor death does not orphan it either.
+At finalization the child publishes with the shared `publishStaged`:
+no-replace onto the base, suffixing past collisions, and *reports the
+actual published path back to the compositor*. The compositor–recorder
+boundary audit found one usable return channel: `stdin` carries the private
+Wayland connection and `stderr` the log, but `stdout` — previously
+discarded — is free. The compositor passes a pipe as the child's stdout;
+the child writes one line (the published path) before exiting, and the
+compositor reads it after reaping the exit. The child is trusted with
+pixels, not names: the reported path must stay inside the frozen
+destination directory and keep the recording's extension, or the
+compositor falls back to the frozen base with a warning.
 
-The staging-file assertions in `tests/recording.py` are unaffected: a
-recording in progress still shows only `.part-*`; the placeholder differs
-from a published capture in that it is 0 bytes, which the updated suites
-assert. Filename generation stays at start (already the case for the
-lifecycle: `self.path` is set in `launch` and used by `exited`).
+Ownership follows from this structure rather than from any identity check:
+
+* The only file any capture owns is its staging file. Failure and
+  cancellation cleanup (the encoder's existing errdefer `unlink`) touches
+  staging alone — never a destination pathname, so it cannot remove an
+  unrelated file, however empty.
+* A destination name taken between freeze and publish — by an existing
+  capture, a concurrent recording, or an unrelated writer, empty or not —
+  is suffix-past, never overwritten; exhaustion fails the recording safely.
+* The completion notification reports the child's actual published path,
+  collision suffix included.
+
+Direct `rediwm-recorder` invocations without `--auto-destination` keep the
+exact-name contract: one no-replace publish, and a collision fails the
+recording instead of overwriting it. Screenshot `--path` and
+`rediwm-msg --save` behavior is untouched by any of this.
+
+The pure atomic-publication invariant returns for recordings as well: a
+recording in progress shows only `.part-*`; no file exists at a final name
+until it is complete.
 
 ### Consumer integration (C1)
 
@@ -285,24 +307,29 @@ screenshot (region and full output) lands in the XDG destination with the new
 name and reaches the clipboard; a same-second repeat suffixes correctly; an
 explicit `--path` behaves exactly as before; a recording started, stopped
 and cancelled behaves as specified; a failed recording (failpoints) leaves
-no placeholder; a user-created file at the base name stays untouched.
-ReleaseSafe qualification is deferred to PR preparation.
+no destination file and its staging file is gone; a user-created file at
+the base name stays untouched. ReleaseSafe qualification is deferred to PR
+preparation.
 
 ## Ownership rules
 
-* `claimExclusive` closes its fd before returning; only the path string is
-  owned thereafter, by `recording.path` (freed and unlinked in `exited`) or
-  by the worker `Job.path` → `Result.path` chain, whose existing free rules
-  are unchanged.
-* The screenshot staging file is owned by `save.zig`'s existing
-  errdefer-`unlink` flow; `publishWithSuffix` moves the name, not the bytes,
-  and its caller frees the returned path with the result.
-* No empty file survives a failed or cancelled capture on either side; the
-  placeholder is removed by the compositor on abnormal child exit and by the
-  child on its own failure paths, and never exists at all for screenshots.
-* Existing captures are never renamed, moved or overwritten; the suffix
-  candidates probe with `O_EXCL`/`renameNoReplace` and leave a taken name
-  untouched.
+* A capture owns exactly one file: its staging file (the screenshot's
+  `.rediwm-screenshot-XXXXXX`, the recorder's `.part-XXXXXX`), created
+  exclusively and removed by the existing errdefer-`unlink` flows on every
+  failure and cancellation path. No cleanup ever removes a destination
+  pathname, so no cleanup can remove an unrelated file.
+* The destination directory is created (and permission failures reported)
+  at capture start; the timestamped base is frozen with it. Nothing is
+  created at a destination name until publication.
+* `publishStaged` moves the staging file's name, not bytes it does not own:
+  every candidate is probed with an atomic no-replace rename, so existing
+  captures, concurrent captures and intervening writers are untouched, and
+  suffix exhaustion fails the publication.
+* The recorder reports the actual published path on stdout; the compositor
+  validates it against the frozen destination and reports it verbatim in
+  the completion notification. `Job.path` → `Result.path` and
+  `recording.path` ownership and free rules are otherwise unchanged.
+* Existing captures are never renamed, moved or overwritten.
 
 ## Test targets
 
@@ -315,17 +342,22 @@ ReleaseSafe qualification is deferred to PR preparation.
   `test-capture-destination` build step importing `platform_mod` and the
   translated libc): timestamp formatting with fixed fields and epochs under a
   pinned `TZ` (including a midnight/year transition), default-destination
-  resolution against a fixture `user-dirs.dirs`, suffix sequence order,
-  `O_EXCL` reservation against pre-created files (existing file unchanged,
-  next suffix claimed; empty and mode 0600; suffix exhaustion), staged
-  publish against an occupied name, and a multi-thread same-second publish
-  (`std.Thread`) proving concurrent captures get unique names with no
-  overwrite and no lost bytes.
-* **`src/platform/fs.zig` tests** (in the platform module's test root):
-  `removeEmptyFile` removes only an empty regular file.
-* **Python suites**: folder updates plus the XDG-config fixtures and
-  same-second case described in C1; `recording.py` failpoints extended with
-  a placeholder-cleanup assertion.
+  resolution against a fixture `user-dirs.dirs`, staged publish against an
+  occupied name, suffix exhaustion with every candidate pre-created (nothing
+  overwritten, staging left for its owner), and a multi-thread same-second
+  publish (`std.Thread`) proving concurrent captures get unique names with
+  no overwrite and no lost bytes.
+* **`tests/recording.py`**: the picker/fractional/lock flow (pure atomic
+  publication restored — no final name while `.part-*` holds the bytes); a
+  configured `user-dirs.dirs` destination; an intervening writer that takes
+  the intended destination mid-recording, with content and empty variants
+  (the recording publishes past it with a suffix, the intervening file keeps
+  its exact bytes, and the completion notification reports the actual
+  suffixed path); two recorder processes racing for one timestamp through
+  `--auto-destination` (distinct names, both reporting their own published
+  path); and a failed capture (failpoint through the compositor) that
+  removes nothing it does not own — pre-created files at the destination
+  names, empty and not, survive byte for byte.
 
 Deterministic clock inputs everywhere a timestamp or suffix is tested;
 automated tests never read the developer's real XDG configuration.
@@ -339,12 +371,13 @@ automated tests never read the developer's real XDG configuration.
 | Custom `XDG_CONFIG_HOME` / missing file / invalid entry | unit resolver tests |
 | Missing destination subdirectory → created | `saveInner`/`launch` `createDirPath` (unchanged), suites |
 | Unwritable destination → explicit failure, no redirect | suites (failure notification), manual |
-| Same-second captures → unique names | unit suffix + concurrency tests, manual |
-| Concurrent captures → no overwrite / ownership conflict | unit threaded test (`renameNoReplace`/`O_EXCL`) |
-| Existing filename → unchanged, suffix used | unit, manual |
+| Same-second captures → unique names | unit suffix + concurrency tests, `recording.py` race, manual |
+| Concurrent captures → no overwrite / ownership conflict | unit threaded publish, `recording.py` concurrent recordings |
+| Existing or intervening filename → unchanged, suffix used | unit, `recording.py` intervening writers (content and empty) |
 | Midnight / year transition → correct local date | unit fixed-epoch test |
-| Explicit output path → caller behavior preserved | `screenshot_regressions.py` IPC path cases, msg CLI |
-| Failed capture → no orphaned placeholder | `recording.py` failpoints, unit |
+| Explicit output path → caller behavior preserved | `screenshot_regressions.py` IPC path cases, msg CLI, direct recorder spawns |
+| Failed capture → removes only its staging file | `recording.py` failed-capture cleanup (squatters survive), unit |
 | Cancelled recording → correct cleanup | `recording.py` cancel case |
-| Notification names the actual capture | exact-path design, suites' notification text |
-| Existing captures → untouched | by construction (no-replace probing), manual check |
+| Notification names the actual capture | `recording.py` intervening-writer notification assert, unit publish return |
+| Suffix exhaustion → safe failure, nothing overwritten | unit exhaustion test |
+| Existing captures → untouched | by construction (no-replace publication), `recording.py` squatters |

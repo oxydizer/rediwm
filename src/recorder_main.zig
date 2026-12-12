@@ -1,22 +1,29 @@
 //! rediwm-recorder: capture a monitor or a region to a local MP4.
 const std = @import("std");
 const c = @import("c");
-const platform = @import("platform");
 const capture = @import("recorder/capture.zig");
+const destination = @import("capture/destination.zig");
 
 const usage =
     \\rediwm-recorder is launched by RediWM's screen recording shortcut (Ctrl+Shift+R).
+    \\rediwm-recorder --managed <output> <path> [x y w h scale] [--auto-destination]
     \\
 ;
 
 var stop_fd: std.atomic.Value(c_int) = .init(-1);
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    const args = init.args.vector[1..];
+    var args = init.args.vector[1..];
     if (args.len == 1 and std.mem.eql(u8, std.mem.span(args[0]), "--help")) {
         std.debug.print("{s}", .{usage});
         return;
     }
+    // With `--auto-destination` (always last) the path is the compositor's
+    // default capture base: publication suffixes around collisions and the
+    // actual destination is reported on stdout. Without it the path is the
+    // exact destination, and a collision fails the recording.
+    const auto_destination = args.len > 0 and std.mem.eql(u8, std.mem.span(args[args.len - 1]), "--auto-destination");
+    if (auto_destination) args = args[0 .. args.len - 1];
     if ((args.len != 3 and args.len != 8) or !std.mem.eql(u8, std.mem.span(args[0]), "--managed")) {
         std.debug.print("{s}", .{usage});
         return error.InvalidArguments;
@@ -42,14 +49,20 @@ pub fn main(init: std.process.Init.Minimal) !void {
     std.posix.sigaction(.INT, &action, null);
     std.posix.sigaction(.TERM, &action, null);
 
-    capture.run(std.mem.span(values[0]), std.mem.span(values[1]), region, c.STDIN_FILENO, signals[0]) catch |err| {
+    const published = capture.run(std.mem.span(values[0]), std.mem.span(values[1]), region, c.STDIN_FILENO, signals[0], auto_destination) catch |err| {
+        // A failed capture removed its staging file and touched no
+        // destination name; nothing else needs cleaning up.
         std.log.warn("recording failed: {s}", .{@errorName(err)});
-        // A failed capture leaves no empty placeholder behind: the
-        // destination was reserved by the compositor, and the compositor
-        // also removes it when it sees this abnormal exit.
-        _ = platform.fs.removeEmptyFile(values[1]);
         return err;
     };
+    defer std.heap.c_allocator.free(published);
+    // One line on stdout — where the recording actually lives, collision
+    // suffix included. The compositor reads it after this process exits;
+    // stdout is this protocol and nothing else.
+    var line: [destination.max_path + 1]u8 = undefined;
+    if (std.fmt.bufPrint(&line, "{s}\n", .{published})) |reported| {
+        _ = c.write(c.STDOUT_FILENO, reported.ptr, reported.len);
+    } else |_| std.log.warn("published path too long to report: {s}", .{published});
 }
 
 fn stop(_: std.posix.SIG) callconv(.c) void {
