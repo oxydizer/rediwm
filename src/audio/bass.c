@@ -376,7 +376,15 @@ struct rediwm_bass *rediwm_bass_create(void (*notify)(void *), void *data) {
     pw_init(NULL, NULL);
     b->loop = pw_thread_loop_new("rediwm-bass", NULL);
     if (!b->loop) goto fail;
-    b->context = pw_context_new(pw_thread_loop_get_loop(b->loop), NULL, 0);
+    struct pw_properties *props = NULL;
+#ifdef __linux__
+    /* PipeWire's RT module can asynchronously raise the process-wide
+     * RLIMIT_RTTIME soft limit to the hard limit, leaving the compositor's
+     * SIGXCPU handler no time to drop real-time scheduling. */
+    props = pw_properties_new("module.rt", "false", NULL);
+    if (!props) goto fail;
+#endif
+    b->context = pw_context_new(pw_thread_loop_get_loop(b->loop), props, 0);
     if (!b->context) goto fail;
     struct pw_loop *loop = pw_thread_loop_get_loop(b->loop);
     b->save_timer = pw_loop_add_timer(loop, save_timer, b);

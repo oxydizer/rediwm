@@ -340,6 +340,12 @@ qualify lid close/open, external-monitor removal with the lid closed, suspend
 and resume after unplugging, keyboard lighting and firmware charging-limit
 readback. Keep real power actions out of automated tests.
 
+Run `python3 tests/audio_mute_fade.py` to check the bass and treble filter
+with a private PipeWire server and WirePlumber. It checks mute fades, daemon
+reconnection and uninterrupted playback across a shell restart. On Linux it
+also checks that the compositor keeps its early `RLIMIT_RTTIME` warning
+while the filter is active, before and after the restart.
+
 Run `python3 tests/desktop_canvas.py` for Canvas fit zoom, edge panning,
 arrow pixels, drag suppression, Settings persistence and live reload. Repeat with
 `REDIWM_TEST_OUTPUTS=2 REDIWM_TEST_SCALE=1.5` to check shared monitor edges.

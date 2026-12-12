@@ -12,6 +12,7 @@ import json
 import math
 import os
 from pathlib import Path
+import resource
 import signal
 import subprocess
 import sys
@@ -93,7 +94,25 @@ def check_restart_keeps_playing(tmp, extra, config, command, bus_env):
     def pauses():
         return events.read_text().count("PAUSE")
 
-    process, log = spawn_compositor(directory, env_extra={**extra, "REDIWM_BASS_FILTER": "1"}, config_content=config)
+    def check_runtime_limit():
+        if sys.platform == "linux":
+            soft, hard = resource.prlimit(process.pid, resource.RLIMIT_RTTIME)
+            assert 0 < soft <= hard // 2, f"unexpected real-time CPU limits in microseconds ({soft}, {hard})"
+
+    extra = dict(extra, REDIWM_BASS_FILTER="1")
+    if sys.platform == "linux":
+        # A reachable private bus makes PipeWire try RTKit. Without the
+        # service it falls back to these module arguments. Only the
+        # compositor sees this client config.
+        extra["DBUS_SYSTEM_BUS_ADDRESS"] = bus_env["DBUS_SESSION_BUS_ADDRESS"]
+        extra["XDG_CONFIG_HOME"] = str(directory / "config")
+        dropins = Path(extra["XDG_CONFIG_HOME"]) / "pipewire/client.conf.d"
+        dropins.mkdir(parents=True)
+        rtkit_limit_us = 200_000
+        (dropins / "rt.conf").write_text(
+            f"module.rt.args = {{ rt.time.soft = {rtkit_limit_us} rt.time.hard = {rtkit_limit_us} }}\n")
+
+    process, log = spawn_compositor(directory, env_extra=extra, config_content=config)
     player = None
     try:
         def ready():
@@ -109,6 +128,7 @@ def check_restart_keeps_playing(tmp, extra, config, command, bus_env):
         wait(lambda: plays_into("rediwm.bass."), "the player's stream on the filter")
         time.sleep(1)
 
+        check_runtime_limit()
         first = filter_id()
         with IPCClient(directory, timeout=5) as ipc:
             try:
@@ -119,6 +139,7 @@ def check_restart_keeps_playing(tmp, extra, config, command, bus_env):
              "the stream on the restarted filter", timeout=20)
         wait(ready, "restarted audio state")
         time.sleep(1)  # A pause would have arrived by now.
+        check_runtime_limit()
         assert pauses() == 0, "restarting paused the player"
 
         with IPCClient(directory, timeout=5) as ipc:
@@ -132,7 +153,7 @@ def check_restart_keeps_playing(tmp, extra, config, command, bus_env):
         assert pauses() == 0, "quitting paused the player"
 
         # Control: a killed compositor cannot step out, so the pause must come.
-        process, killed_log = spawn_compositor(directory, env_extra={**extra, "REDIWM_BASS_FILTER": "1"}, config_content=config)
+        process, killed_log = spawn_compositor(directory, env_extra=extra, config_content=config)
         log.close()
         log = killed_log
         wait(lambda: plays_into("rediwm.bass."), "the stream on a new filter")
