@@ -109,7 +109,7 @@ const family_entries = [_]FamilyEntry{
 
 pub fn familyLabel(family: Family) []const u8 {
     return switch (family) {
-        .phinger => "Phinger Cursors",
+        .phinger => "RediWM Default",
         .neumorph => "Phinger Cursors Neumorph",
     };
 }
