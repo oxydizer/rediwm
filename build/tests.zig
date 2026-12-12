@@ -612,6 +612,7 @@ fn addScenePassTests(ctx: Context) void {
         .name = "scene-pass-tests",
         .root_module = b.createModule(.{ .target = ctx.target, .optimize = ctx.optimize, .link_libc = true }),
     });
+    support.addGles(scene_pass_tests.root_module);
     support.addVulkan(scene_pass_tests.root_module, ctx.vulkan);
     // The pass fixture includes the drawing backend directly. Link only the
     // additional production scene layers, not another copy of the pass.

@@ -177,13 +177,12 @@ static void texture_add(struct wlr_render_pass *base, const struct wlr_render_te
         texture_draw(p, o, NULL, shape, fog);
         return;
     }
-    if (!wlr_texture_is_gles2(o->texture) || o->texture->renderer != p->renderer->renderer ||
+    struct wlr_gles2_texture_attribs a;
+    if (!gles_texture_get(p->renderer->renderer, o->texture, &a) ||
             !wait_point(p, o->wait_timeline, o->wait_point)) {
         p->failed = true;
         return;
     }
-    struct wlr_gles2_texture_attribs a;
-    wlr_gles2_texture_get_attribs(o->texture, &a);
     if (p->source && !scene_pass_yuv_texture(p, &a) && !p->renderer->yuv_warned) {
         wlr_log(WLR_ERROR, "Cannot import declared YCbCr representation; using driver-default conversion");
         p->renderer->yuv_warned = true;
@@ -246,7 +245,7 @@ struct wlr_render_pass *rediwm_scene_pass_begin(struct rediwm_scene_renderer *r,
         if (!p->vk) { free(p); return NULL; }
     } else {
         if (!scene_pass_enter(r, &p->state)) { free(p); return NULL; }
-        fbo = wlr_gles2_renderer_get_buffer_fbo(r->renderer, buffer);
+        fbo = gles_buffer_fbo(r->renderer, buffer);
         if (!fbo) { scene_pass_leave(r, &p->state); free(p); return NULL; }
     }
     p->renderer = r;

@@ -106,11 +106,10 @@ void rediwm_scene_pass_add_backdrop(struct wlr_render_pass *base, const struct r
     }
     struct wlr_gles2_texture_attribs front = {0};
     if (o->front) {
-        if ((!p->vk && !wlr_texture_is_gles2(o->front)) || o->front_box.width <= 0 || o->front_box.height <= 0) {
+        if ((!p->vk && !gles_texture_get(p->renderer->renderer, o->front, &front)) || o->front_box.width <= 0 || o->front_box.height <= 0) {
             p->failed = true;
             return;
         }
-        if (!p->vk) wlr_gles2_texture_get_attribs(o->front, &front);
     }
     const bool has_front = o->front && (p->vk ? scene_vk.supports_front(o->front) : front.target == GL_TEXTURE_2D);
     scene_pass_setup(p, g, box, WLR_RENDER_BLEND_MODE_PREMULTIPLIED);

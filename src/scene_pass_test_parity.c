@@ -357,7 +357,7 @@ static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *act
     if (texture && r->vk) {
         a.target = GL_TEXTURE_EXTERNAL_OES;
         a.has_alpha = scene_vk.has_alpha(texture);
-    } else if (texture) wlr_gles2_texture_get_attribs(texture, &a);
+    } else if (texture) assert(gles_texture_get(r->renderer, texture, &a));
     if (!texture || a.target != GL_TEXTURE_EXTERNAL_OES) {
         printf("SKIP: no external sampler for %s\n", deep ? "P010" : "NV12");
     } else {

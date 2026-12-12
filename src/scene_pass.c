@@ -15,8 +15,7 @@ static bool scene_pass_is_own(const struct gl_state *s, EGLContext own) {
 }
 bool scene_pass_enter(struct rediwm_scene_renderer *r, struct gl_state *s) {
     if (r->vk) return true;
-    struct wlr_egl *egl = wlr_gles2_renderer_get_egl(r->renderer);
-    s->display = wlr_egl_get_display(egl);
+    s->display = r->egl.display;
     s->previous_display = eglGetCurrentDisplay();
     s->context = eglGetCurrentContext();
     s->draw = eglGetCurrentSurface(EGL_DRAW);
@@ -25,7 +24,7 @@ bool scene_pass_enter(struct rediwm_scene_renderer *r, struct gl_state *s) {
     // wlroots upload and pass saves the current context and restores it; restoring
     // "none" unbinds, which makes Mesa flush and rebind on the next call (6% of a
     // frame's instructions, kernel time on top). Bound, the restores are no-ops.
-    const EGLContext own = wlr_egl_get_context(egl);
+    const EGLContext own = r->egl.context;
     if (s->context == EGL_NO_CONTEXT) {
         s->previous_display = s->display;
         s->context = own;
@@ -89,7 +88,7 @@ void scene_pass_leave(struct rediwm_scene_renderer *r, struct gl_state *s) {
     glBlendEquationSeparate(s->equation_rgb, s->equation_alpha);
     (s->blend ? glEnable : glDisable)(GL_BLEND);
     (s->scissor ? glEnable : glDisable)(GL_SCISSOR_TEST);
-    if (scene_pass_is_own(s, wlr_egl_get_context(wlr_gles2_renderer_get_egl(r->renderer)))) return;
+    if (scene_pass_is_own(s, r->egl.context)) return;
     if (s->previous_display != EGL_NO_DISPLAY)
         eglMakeCurrent(s->previous_display, s->draw, s->read, s->context);
     else
@@ -194,16 +193,18 @@ struct rediwm_scene_renderer *rediwm_scene_renderer_create_for_output(struct wlr
     return r;
 }
 struct rediwm_scene_renderer *rediwm_scene_renderer_create(struct wlr_renderer *renderer) {
-    if (!wlr_renderer_is_gles2(renderer)) return NULL;
+    struct gles_context egl;
+    if (!gles_context_get(renderer, &egl)) return NULL;
     struct rediwm_scene_renderer *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
     r->renderer = renderer;
+    r->egl = egl;
     wl_list_init(&r->yuv_images);
-    r->has_external = wlr_gles2_renderer_check_ext(renderer, "GL_OES_EGL_image_external");
+    r->has_external = gles_extension(renderer, "GL_OES_EGL_image_external");
     r->gen_vertex_arrays = (PFNGLGENVERTEXARRAYSOESPROC)eglGetProcAddress("glGenVertexArraysOES");
     r->bind_vertex_array = (PFNGLBINDVERTEXARRAYOESPROC)eglGetProcAddress("glBindVertexArrayOES");
     r->delete_vertex_arrays = (PFNGLDELETEVERTEXARRAYSOESPROC)eglGetProcAddress("glDeleteVertexArraysOES");
-    r->has_vao = wlr_gles2_renderer_check_ext(renderer, "GL_OES_vertex_array_object") &&
+    r->has_vao = gles_extension(renderer, "GL_OES_vertex_array_object") &&
         r->gen_vertex_arrays && r->bind_vertex_array && r->delete_vertex_arrays;
     r->create_sync = (PFNEGLCREATESYNCKHRPROC)eglGetProcAddress("eglCreateSyncKHR");
     r->destroy_sync = (PFNEGLDESTROYSYNCKHRPROC)eglGetProcAddress("eglDestroySyncKHR");

@@ -19,8 +19,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <wlr/render/drm_syncobj.h>
-#include <wlr/render/egl.h>
-#include <wlr/render/gles2.h>
+#include "gles/interop.h"
 #include <wlr/render/interface.h>
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/util/log.h>
@@ -90,6 +89,7 @@ struct gl_state {
 struct rediwm_scene_renderer {
     struct vk_device *vk;
     struct wlr_renderer *renderer;
+    struct gles_context egl;
     // Rounded-rectangle shapes (stage 4b), built with the renderer: one program for
     // a 2D texture, a solid colour and the shape's shadow (they differ in a mode
     // uniform, which every fragment of a draw reads the same). The one for external

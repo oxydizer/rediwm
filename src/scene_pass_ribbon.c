@@ -54,10 +54,8 @@ void rediwm_scene_pass_add_ribbon(struct wlr_render_pass *base, struct wlr_box b
     if (mesh->edge == 2 && p->vk) {
         if (!scene_vk.texture(p->vk, 0, texture, p->source, NULL, 0, false)) { p->failed = true; return; }
     } else if (mesh->edge == 2) {
-        if (!texture || !wlr_texture_is_gles2(texture)) { p->failed = true; return; }
         struct wlr_gles2_texture_attribs a;
-        wlr_gles2_texture_get_attribs(texture, &a);
-        if (a.target != GL_TEXTURE_2D) { p->failed = true; return; }
+        if (!gles_texture_get(r->renderer, texture, &a) || a.target != GL_TEXTURE_2D) { p->failed = true; return; }
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, a.tex);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);

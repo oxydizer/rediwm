@@ -8,8 +8,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <wlr/render/egl.h>
-#include <wlr/render/gles2.h>
+#include "gles/interop.h"
 
 #include "vk/timing.h"
 #ifdef REDIWM_HAS_VULKAN
@@ -24,7 +23,7 @@ struct query_pair {
 };
 struct gpu_timer {
     struct vk_timer *vk;
-    struct wlr_egl *egl;
+    struct gles_context egl;
     struct query_pair slots[SLOTS];
     int active;
     PFNGLGENQUERIESEXTPROC gen;
@@ -43,14 +42,14 @@ static bool enter(struct gpu_timer *timer, struct saved_context *saved) {
     saved->context = eglGetCurrentContext();
     saved->draw = eglGetCurrentSurface(EGL_DRAW);
     saved->read = eglGetCurrentSurface(EGL_READ);
-    return eglMakeCurrent(wlr_egl_get_display(timer->egl), EGL_NO_SURFACE,
-        EGL_NO_SURFACE, wlr_egl_get_context(timer->egl));
+    return eglMakeCurrent(timer->egl.display, EGL_NO_SURFACE,
+        EGL_NO_SURFACE, timer->egl.context);
 }
 static void leave(struct gpu_timer *timer, const struct saved_context *saved) {
     if (saved->context != EGL_NO_CONTEXT)
         eglMakeCurrent(saved->display, saved->draw, saved->read, saved->context);
     else
-        eglMakeCurrent(wlr_egl_get_display(timer->egl), EGL_NO_SURFACE,
+        eglMakeCurrent(timer->egl.display, EGL_NO_SURFACE,
             EGL_NO_SURFACE, EGL_NO_CONTEXT);
 }
 static bool has_extension(const char *extensions, const char *name) {
@@ -74,10 +73,11 @@ struct gpu_timer *rediwm_gpu_timer_create(struct wlr_renderer *renderer) {
         return timer;
     }
 #endif
-    if (!wlr_renderer_is_gles2(renderer)) return NULL;
+    struct gles_context egl;
+    if (!gles_context_get(renderer, &egl)) return NULL;
     struct gpu_timer *timer = calloc(1, sizeof(*timer));
     if (!timer) return NULL;
-    timer->egl = wlr_gles2_renderer_get_egl(renderer);
+    timer->egl = egl;
     timer->active = -1;
     struct saved_context saved;
     if (!enter(timer, &saved)) { free(timer); return NULL; }

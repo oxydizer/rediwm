@@ -45,7 +45,7 @@ void scene_target_finish(struct rediwm_scene_renderer *r, struct rediwm_linear_t
 void scene_pass_target(struct pass *p, struct rediwm_linear_target *target, int width, int height) {
     if (p->vk) { if (!scene_vk.target(p->vk, target ? target->vk : NULL, width, height)) p->failed = true; return; }
     glBindFramebuffer(GL_FRAMEBUFFER, target ? target->fbo :
-        wlr_gles2_renderer_get_buffer_fbo(p->renderer->renderer, p->buffer));
+        gles_buffer_fbo(p->renderer->renderer, p->buffer));
     glViewport(0, 0, width, height);
 }
 

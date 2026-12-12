@@ -48,7 +48,7 @@ static void read_pixels(struct rediwm_scene_renderer *r, struct wlr_buffer *b, u
     }
     struct gl_state state;
     assert(scene_pass_enter(r, &state));
-    glBindFramebuffer(GL_FRAMEBUFFER, wlr_gles2_renderer_get_buffer_fbo(r->renderer, b));
+    glBindFramebuffer(GL_FRAMEBUFFER, gles_buffer_fbo(r->renderer, b));
     glReadPixels(0, 0, b->width, b->height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     assert(glGetError() == GL_NO_ERROR);
     scene_pass_leave(r, &state);

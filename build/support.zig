@@ -94,8 +94,13 @@ pub fn addVulkan(module: *std.Build.Module, enabled: bool) void {
     module.addCSourceFiles(.{ .files = &.{ "src/vk/device.c", "src/vk/cache.c", "src/vk/timing.c", "src/vk/pipeline.c", "src/vk/policy.c", "src/vk/image.c", "src/vk/frame.c", "src/vk/texture.c", "src/vk/draw.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
 }
 
+pub fn addGles(module: *std.Build.Module) void {
+    module.addCSourceFiles(.{ .files = &.{"src/gles/interop.c"}, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+}
+
 pub fn addGlass(build: *std.Build, module: *std.Build.Module, damage_audit: bool) void {
     module.linkSystemLibrary("wlroots-0.20", .{});
+    addGles(module);
     module.linkSystemLibrary("egl", .{});
     module.linkSystemLibrary("glesv2", .{});
     module.linkSystemLibrary("libdrm", .{}); // scene_output_async.c reads plane properties
