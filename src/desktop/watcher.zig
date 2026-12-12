@@ -110,6 +110,12 @@ pub const VolumeCapacityResult = struct {
     target: mounted_volumes.Target,
     capacity: ?@import("volume_capacity.zig").Capacity = null,
     error: ?@import("volume_capacity.zig").Error = null,
+    filesystem: [64]u8 = @splat(0),
+    filesystem_len: usize = 0,
+
+    pub fn filesystemType(self: *const VolumeCapacityResult) []const u8 {
+        return self.filesystem[0..self.filesystem_len];
+    },
 };
 
 pub const Command = struct {
@@ -796,6 +802,10 @@ pub const Worker = struct {
                 if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path)) {
                     result.error = error.MountChanged;
                 } else {
+                    if (self.volume_storage.filesystemType(target, cmd.path)) |kind| {
+                        result.filesystem_len = @min(kind.len, result.filesystem.len);
+                        @memcpy(result.filesystem[0..result.filesystem_len], kind[0..result.filesystem_len]);
+                    }
                     result.capacity = @import("volume_capacity.zig").probe(cmd.path, target.mount_id) catch |err| blk: {
                         result.error = err;
                         break :blk null;
@@ -804,6 +814,7 @@ pub const Worker = struct {
                 // Revocation while probing wins; never publish stats for a stale session.
                 if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path)) {
                     result.capacity = null;
+                    result.filesystem_len = 0;
                     result.error = error.MountChanged;
                 }
                 _ = c.pthread_mutex_lock(&self.mutex);
