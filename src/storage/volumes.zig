@@ -196,6 +196,21 @@ pub const Monitor = struct {
         return if (count == 0) &.{} else records[0..count];
     }
 
+    /// True means the request was accepted, not that it succeeded.
+    pub fn tryMount(self: Monitor, id: []const u8) bool {
+        if (id.len == 0 or id.len >= 160 or std.mem.indexOfScalar(u8, id, 0) != null) return false;
+        var buf: [160]u8 = @splat(0);
+        @memcpy(buf[0..id.len], id);
+        return c.vol_try_mount(self.handle, &buf) != 0;
+    }
+
+    pub fn tryUnmount(self: Monitor, id: []const u8) bool {
+        if (id.len == 0 or id.len >= 160 or std.mem.indexOfScalar(u8, id, 0) != null) return false;
+        var buf: [160]u8 = @splat(0);
+        @memcpy(buf[0..id.len], id);
+        return c.vol_try_unmount(self.handle, &buf) != 0;
+    }
+
     pub fn mount(self: Monitor, id: []const u8) void {
         var buf: [160]u8 = undefined;
         if (id.len >= buf.len) return;
