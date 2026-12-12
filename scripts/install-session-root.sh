@@ -80,8 +80,23 @@ if [ -d "$release_dir/lib/rediwm" ]; then
 fi
 # Bundled Xcursor themes (aliases are symlinks); the compositor finds them
 # through $ORIGIN/../share/icons, which it adds to XCURSOR_PATH.
-for theme in "$release_dir"/share/icons/phinger-cursors-*/; do
-    name=$(basename "$theme")
+# Validate the complete inventory before replacing any cursor theme.
+cursor_themes='phinger-cursors-dark
+phinger-cursors-dark-left
+phinger-cursors-light
+phinger-cursors-light-left
+phinger-cursors-neumorph-dark
+phinger-cursors-neumorph-light
+phinger-cursors-neumorph-light-left
+phinger-neumorph-dark-left-inverted-hybrid'
+for name in $cursor_themes; do
+    if [ ! -d "$release_dir/share/icons/$name/cursors" ]; then
+        echo "Missing bundled cursor theme: $name" >&2
+        exit 1
+    fi
+done
+for name in $cursor_themes; do
+    theme="$release_dir/share/icons/$name"
     rm -rf "${datadir}/icons/.$name-new"
     install -d "${datadir}/icons"
     cp -a "$theme" "${datadir}/icons/.$name-new"
