@@ -284,6 +284,38 @@ builds contain none of it. Headless presents synchronously, so only the cost
 columns mean anything there; presentation latency needs DRM (a spare VT) and
 the `present flags` line showing vsync with a hardware clock.
 
+Compare a filesystem-primed Firefox launch with a retained Firefox window
+using [warm_applications.py](tests/warm_applications.py). Build ReleaseSafe as
+above. The test uses native Wayland Firefox, Python with Pillow and psutil,
+and a GLES2 render node on Linux.
+
+```sh
+python3 tests/warm_applications.py --trials 10 --dwell 3 --out /tmp/rediwm-warm.json
+```
+
+Each click uses the real pinned launcher in a private headless compositor.
+A temporary offline profile contains a local page and a stylesheet to detect
+address-bar focus and typing. The first launch primes the profile. Each pair
+then tests a full process restart and an offscreen prelaunch, alternating
+order. The latter uses minimize and dock restore after the page loads.
+Results are frame-paced IPC observations. See the [experiment notes](docs/plans/warm-applications.md#firefox-experiment)
+for the limitations and the distinction from physical display latency.
+
+To locate the delay after reveal, use `--diagnose`. This requires Wayland
+client logs with `HH:MM:SS.us` timestamps (tested with libwayland 1.26).
+It alternates the address-bar sequence with a separate page that timestamps
+direct typing. Both run again in the focused window. The minimized variant
+also measures a second restore after use. Add `--offscreen` to skip minimize
+and time the move into view along with the pin release. Logs stay in the
+private fixture unless `REDIWM_TEST_LOG_DIR` is set. The JSON records times
+relative to the start of each action. Each `frames_ms` pair is the frame
+barrier reply and the subsequent pixel sample reply.
+
+```sh
+python3 tests/warm_applications.py --diagnose --trials 6 --dwell 3 --out /tmp/rediwm-trace.json
+python3 tests/warm_applications.py --diagnose --offscreen --trials 8 --dwell 3 --out /tmp/rediwm-offscreen.json
+```
+
 Audit memory retention with [memory_retention.py](tests/memory_retention.py):
 
 ```sh
