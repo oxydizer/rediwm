@@ -131,7 +131,7 @@ struct vk_frame {
     struct vk_commands *commands;
     struct wl_event_source *completion;
     int sync_fd;
-    bool rendering, flush_uploads;
+    bool rendering, flush_uploads, transfer_complete;
     struct wl_list images, samples, chunks;
     struct wl_array waits;
     struct vk_binding bindings[2], last_bindings[2];
@@ -170,6 +170,8 @@ bool vk_wait_fd(struct vk_frame *, int fd);
 void vk_barrier(VkCommandBuffer, VkImage, uint32_t from_family, uint32_t to_family, VkImageLayout from,
                 VkImageLayout to, VkAccessFlags before, VkAccessFlags after);
 struct wl_signal *vk_frame_busy(struct vk_device *);
+struct vk_frame *vk_transfer_begin(struct vk_device *);
+bool vk_transfer_finish(struct vk_frame *);
 struct vk_frame *vk_frame_begin(struct vk_device *, struct wlr_buffer *);
 bool vk_frame_submit(struct pass *);
 bool vk_buffer_uploaded(void *, struct wlr_buffer *);
