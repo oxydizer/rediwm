@@ -263,13 +263,9 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
     wlr_buffer_drop(source);
     puts("PASS: external-OES EGLImage matches wlroots across all transforms and filters, plain and shaped");
 }
-// Driver-converted YUV. A linear NV12 dmabuf is imported by wlroots exactly as a
-// video client's would be. Mesa reports it external-only, so both passes must
-// sample it through samplerExternalOES and leave the YUV->RGB conversion to the
-// driver. Mesa's gbm cannot allocate NV12, so a linear R8 buffer 1.5x as tall is
-// described as two planes of one dmabuf (chroma on a page boundary), as a video
-// client would send it. This covers the external program with real YUV; it does
-// not cover other drivers' conversion or any tiled/compressed modifier.
+// A decoder can supply both planes in one explicit linear DMA-BUF. Give
+// the fallback R8 storage enough space for the padded 64 KiB planes used by
+// NVIDIA. Mesa and NVIDIA both accept a 256-byte pitch for the 64-pixel test.
 static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *actual,
         struct wlr_buffer *expected, bool deep) {
     enum { YW = 64, YH = 64 };
@@ -277,7 +273,7 @@ static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *act
     const uint32_t format = deep ? DRM_FORMAT_P010 : DRM_FORMAT_NV12;
     const struct wlr_drm_format_set *formats = wlr_renderer_get_texture_formats(r->renderer, WLR_BUFFER_CAP_DMABUF);
     if (r->vk && (!formats || !wlr_drm_format_set_has(formats, format, DRM_FORMAT_MOD_LINEAR))) {
-        printf("SKIP: wlroots does not advertise linear %s\n", deep ? "P010" : "NV12");
+        printf("SKIP: renderer does not advertise linear %s\n", deep ? "P010" : "NV12");
         return;
     }
     int drm_fd = wlr_renderer_get_drm_fd(r->renderer);
@@ -295,7 +291,8 @@ static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *act
         assert(wlr_dmabuf_attributes_copy(&dma, &borrowed));
     } else {
         gbm = drm_fd >= 0 ? gbm_create_device(drm_fd) : NULL;
-        bo = gbm ? gbm_bo_create(gbm, deep ? YW * 2 : YW, YH * 3 / 2, GBM_FORMAT_R8, GBM_BO_USE_LINEAR) : NULL;
+        enum { pitch = 256, padded_rows = 256 };
+        bo = gbm ? gbm_bo_create(gbm, pitch, padded_rows * 2, GBM_FORMAT_R8, GBM_BO_USE_LINEAR) : NULL;
         if (!bo || gbm_bo_get_modifier(bo) != DRM_FORMAT_MOD_LINEAR) {
             printf("SKIP: gbm cannot allocate a linear buffer for %s\n", deep ? "P010" : "NV12");
             if (bo) gbm_bo_destroy(bo);
@@ -304,7 +301,7 @@ static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *act
         }
         uint32_t stride = gbm_bo_get_stride(bo);
         dma = (struct wlr_dmabuf_attributes){.width = YW, .height = YH, .format = format,
-            .modifier = linear, .n_planes = 2, .offset = {0, stride * YH}, .stride = {stride, stride}};
+            .modifier = linear, .n_planes = 2, .offset = {0, stride * padded_rows}, .stride = {stride, stride}};
         for (int i = 0; i < 2; i++) {
             dma.fd[i] = gbm_bo_get_fd(bo);
             assert(dma.fd[i] >= 0);
