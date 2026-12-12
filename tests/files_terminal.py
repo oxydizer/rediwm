@@ -521,6 +521,10 @@ def ui_tests(tmp, home, env):
             assert session_members(), 'foreground job survives cancellation'
             ipc.action('close_window', {'id': ident})
             time.sleep(.15)
+            # Ending a running job has no Enter default. Tab through the
+            # default footer order to focus Close explicitly.
+            key(15)  # Cancel
+            key(15)  # Close
             key(28)
             wait_for(lambda: not window_exists(ident), 'confirmed window closed')
             wait_for(lambda: not Path(f'/proc/{shell}').exists(), 'shell reaped on close')
