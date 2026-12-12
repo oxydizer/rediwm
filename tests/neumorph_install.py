@@ -21,7 +21,7 @@ def check_archive(path):
     with tarfile.open(path, "r:xz") as archive:
         for member in archive:
             parts = Path(member.name).parts
-            assert parts and parts[0] not in ("..", "/"), member.name
+            if not parts:  # Tar root entry: "."\n                assert member.isdir(), member.name\n                continue
             assert not Path(member.name).is_absolute() and ".." not in parts, member.name
             assert not member.islnk(), member.name
             if member.issym():
