@@ -146,6 +146,18 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
         wait_for(lambda: read_selection(True) == b"three", "turning auto copy off changed primary selection")
         assert read_selection(False) == b"kept clipboard", "auto copy stayed enabled"
 
+        x, y = client["x"] + 160, client["y"] + 66
+        ipc.click_at(x, y, button=0x111)
+        ipc.wait_for_frame()
+        ipc.click_at(x + 40, y + 22)  # Copy.
+        wait_for(lambda: read_selection(False) == b"three", "context menu did not copy the selection")
+
+        before = pasted()
+        ipc.click_at(x, y, button=0x111)
+        ipc.wait_for_frame()
+        ipc.click_at(x + 40, y + 54)  # Paste.
+        wait_for(lambda: pasted() == before + b"three", "context menu did not paste into the PTY")
+
         # A fresh process must not overwrite the regular clipboard either.
         reopened = launch("-e", sys.executable, "-c", SELECTION_PROBE)
         try:
@@ -170,18 +182,6 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
             ipc.focus_window(wid)
             ipc.wait_for("window_geometry_settled", window_id=wid)
             ipc.wait_for_frame()
-
-        x, y = client["x"] + 160, client["y"] + 66
-        ipc.click_at(x, y, button=0x111)
-        ipc.wait_for_frame()
-        ipc.click_at(x + 40, y + 22)  # Copy.
-        wait_for(lambda: read_selection(False) == b"three", "context menu did not copy the selection")
-
-        before = pasted()
-        ipc.click_at(x, y, button=0x111)
-        ipc.wait_for_frame()
-        ipc.click_at(x + 40, y + 54)  # Paste.
-        wait_for(lambda: pasted() == before + b"three", "context menu did not paste into the PTY")
 
         own_selection("other client", primary=True)
         ipc.key_down_up(15)  # Tab enables xterm mouse reporting in the probe.
