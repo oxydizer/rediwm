@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Present an owned GLES Wayland output to a private wlroots GLES compositor."""
+import argparse
 from contextlib import ExitStack
 import os
 from pathlib import Path
@@ -7,7 +8,7 @@ import subprocess
 import tempfile
 
 from desktop_zoom import ROOT, build_client, wait_for
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, isolated_env, spawn_compositor, stop_process
 from xwayland_support import wayland_display_name
 
 CONFIG = """[compositor]
@@ -20,11 +21,10 @@ enabled = false
 """
 
 
-def compositor(stack, directory, renderer, **extra):
+def compositor(stack, directory, renderer, binary, **extra):
     directory.mkdir(mode=0o700)
-    proc, log = spawn_compositor(directory, renderer=renderer, config_content=CONFIG, env_extra=dict(
-        HOME=str(directory), XDG_CONFIG_HOME=str(directory / "config"), XDG_CACHE_HOME=str(directory / "cache"),
-        DBUS_SESSION_BUS_ADDRESS="", DISPLAY="", **extra))
+    proc, log = spawn_compositor(directory, renderer=renderer, config_content=CONFIG, binary=binary,
+                                 env_extra={**isolated_env(directory), "DISPLAY": "", **extra})
     stack.callback(log.close)
     stack.callback(stop_process, proc)
     wait_for(lambda: proc.poll() is not None or next(directory.glob("rediwm-*.sock"), None), "IPC socket")
@@ -35,19 +35,19 @@ def compositor(stack, directory, renderer, **extra):
     return ipc
 
 
-def run(tmp, stack):
+def run(tmp, stack, binary):
     outer = tmp / "outer"
     inner = tmp / "inner"
-    host = compositor(stack, outer, "gles2")
-    nested = compositor(stack, inner, "owned-gles2", WLR_BACKENDS="wayland", WLR_WL_OUTPUTS="1",
+    host = compositor(stack, outer, "gles2", binary)
+    nested = compositor(stack, inner, "owned-gles2", binary, WLR_BACKENDS="wayland", WLR_WL_OUTPUTS="1",
                         WAYLAND_DISPLAY=str(outer / wayland_display_name(outer)))
     output = wait_for(lambda: next(iter(host.get_windows()), None), "Wayland backend window")
     host.wait_for("window_geometry_settled", window_id=output["id"])
-    env = dict(os.environ, HOME=str(inner), XDG_RUNTIME_DIR=str(inner), WAYLAND_DISPLAY=wayland_display_name(inner),
-               XDG_CONFIG_HOME=str(inner / "config"), XDG_CACHE_HOME=str(inner / "cache"),
-               DBUS_SESSION_BUS_ADDRESS="", DISPLAY="", REDIWM_TEST_DECORATION="server")
+    env = dict(os.environ, **isolated_env(inner), XDG_RUNTIME_DIR=str(inner),
+               WAYLAND_DISPLAY=wayland_display_name(inner), DISPLAY="", REDIWM_TEST_DECORATION="server",
+               REDIWM_FILES_DEVICES="0")
     build_client(tmp)
-    for command in ([ROOT / "zig-out/bin/rediwm-editor"], [ROOT / "zig-out/bin/rediwm-files", tmp],
+    for command in ([binary.with_name("rediwm-editor")], [binary.with_name("rediwm-files"), tmp],
                     [tmp / "client", "--app-id", "stripes"]):
         app_id = "stripes" if command[0] == tmp / "client" else command[0].name
         proc = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL)
@@ -57,7 +57,10 @@ def run(tmp, stack):
         for width, height in [(680, 480), (760, 520), (640, 430)]:
             nested.action("set_window_size", {"id": window_id, "width": width, "height": height})
             nested.action("move_window_to", {"id": window_id, "x": 55, "y": 55})
-            wait_for(lambda: nested.get_window_debug(window_id)["client_box"]["width"] == width, "client resize")
+            def resized():
+                box = nested.get_window_debug(window_id)["client_box"]
+                return (box["width"], box["height"]) == (width, height)
+            wait_for(resized, "client resize")
             nested.wait_for("window_geometry_settled", window_id=window_id)
             if window["app_id"] != "stripes":
                 continue
@@ -76,5 +79,8 @@ def run(tmp, stack):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=ROOT / "zig-out/bin/rediwm")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="rediwm-owned-") as folder, ExitStack() as stack:
-        run(Path(folder), stack)
+        run(Path(folder), stack, args.binary.resolve(strict=True))

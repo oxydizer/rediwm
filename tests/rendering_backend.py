@@ -91,6 +91,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check("auto", "", "gles2", False, binary=args.binary)
     check("vulkan", "gles2", "gles2", False, binary=args.binary)
+    check("vulkan", "owned-gles2", "owned-gles2", False, binary=args.binary)
     check("vulkan", "", "gles2", True, missing_icd=True, binary=args.binary)
     if args.gles_only:
         check("vulkan", "", "gles2", True, binary=args.binary)

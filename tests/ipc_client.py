@@ -518,6 +518,19 @@ class IPCClient:
 
 
 
+def isolated_env(tmp):
+    return {
+        "HOME": str(tmp),
+        "XDG_CONFIG_HOME": str(tmp / "config"),
+        "XDG_DATA_HOME": str(tmp / "data"),
+        "XDG_CACHE_HOME": str(tmp / "cache"),
+        "XDG_STATE_HOME": str(tmp / "state"),
+        "DBUS_SESSION_BUS_ADDRESS": "",
+        "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent-rediwm-test-system-bus",
+        "PULSE_SERVER": "unix:/nonexistent-rediwm-test-audio",
+    }
+
+
 def spawn_compositor(
     tmp_dir: Path,
     scale: str = "1",

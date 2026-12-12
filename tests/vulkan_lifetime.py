@@ -13,7 +13,7 @@ import tempfile
 from capture import rgba, wait_for_capture_sessions
 from capture_fixture import build_client
 from desktop_zoom import wait_for
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, isolated_env, spawn_compositor, stop_process
 from presentation_time import build_client as build_egl
 from vulkan_drm import read_presentation
 
@@ -230,19 +230,6 @@ def build_hook(tmp, name):
     subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
                     str(Path(__file__).with_name(f"{name}_hook.c")), "-o", str(hook), "-ldl"], check=True)
     return hook
-
-
-def isolated_env(tmp):
-    return {
-        "HOME": str(tmp),
-        "XDG_CONFIG_HOME": str(tmp / "config"),
-        "XDG_DATA_HOME": str(tmp / "data"),
-        "XDG_CACHE_HOME": str(tmp / "cache"),
-        "XDG_STATE_HOME": str(tmp / "state"),
-        "DBUS_SESSION_BUS_ADDRESS": "",
-        "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent-rediwm-test-system-bus",
-        "PULSE_SERVER": "unix:/nonexistent-rediwm-test-audio",
-    }
 
 
 def check_spanning_release(tmp, renderer):
