@@ -17,8 +17,10 @@ pub fn keyboardLeft(self: *App, refocusing: bool) void {
         self.menu = false;
         self.deletion.deinit();
         self.closeTrashCard();
+        self.closeVolumeCard();
         self.closePicker();
         self.properties_dialog.close();
+        self.closeVolumeCard();
         self.edit = .none;
     }
     self.invalidate();
@@ -28,7 +30,7 @@ pub fn keyboardLeft(self: *App, refocusing: bool) void {
 /// menu, list and icon navigation otherwise. The delete dialog, Return,
 /// Escape and Ctrl shortcuts fire once.
 pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
-    if (self.edit == .trash or self.edit == .trash_properties or self.edit == .properties or self.ctrl) return false;
+    if (self.edit == .trash or self.edit == .trash_properties or self.edit == .volume_properties or self.edit == .properties or self.ctrl) return false;
     const vertical = sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Down;
     if (self.menu) return vertical;
     const typing = switch (sym) {
@@ -55,6 +57,10 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
     }
     if (self.edit == .trash_properties) {
         if (self.trash_card) |*card| self.trashPropertiesAction(card.key(sym));
+        return;
+    }
+    if (self.edit == .volume_properties) {
+        if (self.volume_card) |*card| self.volumePropertiesAction(card.key(sym));
         return;
     }
     if (self.edit == .open_with) {
