@@ -1,4 +1,4 @@
-//! Files' device list: which of UDisks2's volumes the sidebar shows and how it
+//! Shared storage discovery, classification and operations for Files and Desktop.
 //! names them, over the GLib thread in volumes.c (which only transports).
 //!
 //! A volume stays listed while its device is attached, mounted or not, so

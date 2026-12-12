@@ -1,6 +1,6 @@
 //! The desktop consumes the same storage records as the Files sidebar.
 const std = @import("std");
-const volumes = @import("../files/volumes.zig");
+const volumes = @import("../storage/volumes.zig");
 const mounts = @import("platform").mounts;
 const icons = @import("../icon_cache.zig");
 const theme = @import("../icon_theme.zig");

@@ -2186,7 +2186,7 @@ msgstr ""
 msgid "Could not delete. The file was kept."
 msgstr ""
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not eject {name}"
 msgstr ""
 
@@ -2226,7 +2226,7 @@ msgstr ""
 msgid "Could not load this wallpaper."
 msgstr ""
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not mount {name}"
 msgstr ""
 
@@ -2694,7 +2694,7 @@ msgstr ""
 msgid "Could not update archive name"
 msgstr ""
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not use the device"
 msgstr ""
 
@@ -6048,11 +6048,11 @@ msgstr ""
 msgid "Not assigned"
 msgstr ""
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to eject {name}"
 msgstr ""
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to mount {name}"
 msgstr ""
 
@@ -9980,7 +9980,7 @@ msgstr ""
 msgid "View its connection, battery and device settings."
 msgstr ""
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Volume"
 msgstr ""
 
@@ -11449,11 +11449,11 @@ msgstr ""
 msgid "{name} could not be loaded · showing the default R"
 msgstr ""
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is already mounted"
 msgstr ""
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is busy"
 msgstr ""
 
@@ -11461,7 +11461,7 @@ msgstr ""
 msgid "{name} is installed but not filtering. Unprotected."
 msgstr ""
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is no longer available"
 msgstr ""
 
@@ -11541,7 +11541,7 @@ msgid_plural "{size} ({bytes} bytes)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{size} Volume"
 msgstr ""
 
