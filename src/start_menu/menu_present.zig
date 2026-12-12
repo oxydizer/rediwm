@@ -33,6 +33,7 @@ const Widget = ui.layout.Widget;
 pub fn wantedSize(menu: *StartMenu) size_mod.Size {
     var box: wlr.Box = undefined;
     menu.server.output_layout.getBox(menu.wlr_output, &box);
+    if (menu.mode == .clipboard) return .{ .width = 680, .height = 628 };
     if (menu.mode == .launcher) return .{
         .width = if (theme.global.start_menu_width > 0) theme.global.start_menu_width else 768,
         .height = if (theme.global.start_menu_max_height > 0) theme.global.start_menu_max_height else 540,
@@ -57,8 +58,8 @@ pub fn targetSize(menu: *StartMenu) size_mod.Size {
     }
     const max_allowed_w = @min(wanted.width, @as(f32, @floatFromInt(output_box.width)) - 40);
     return .{
-        .width = if (menu.mode == .launcher) @max(1, max_allowed_w) else @max(320, max_allowed_w),
-        .height = if (menu.mode == .launcher) @max(1, max_allowed_h) else @max(240, max_allowed_h),
+        .width = if (menu.mode != .start) @max(1, max_allowed_w) else @max(320, max_allowed_w),
+        .height = if (menu.mode != .start) @max(1, max_allowed_h) else @max(240, max_allowed_h),
     };
 }
 
@@ -118,7 +119,7 @@ pub fn relayout(menu: *StartMenu) void {
             menu.panel_box.y = if (menu.server.config.compositor.taskbar_position == .top) y + chevron_tail else y;
         }
     }
-    if (menu.mode == .launcher) {
+    if (menu.mode != .start) {
         menu.panel_box.x = output_box.x + @divTrunc(output_box.width - menu.panel_box.width, 2);
         menu.panel_box.y = output_box.y + @divTrunc(output_box.height - menu.panel_box.height, 2);
     }
@@ -135,7 +136,7 @@ pub fn iconsReady(menu: *StartMenu) void {
 }
 
 pub fn loadVisibleIcons(menu: *StartMenu) bool {
-    return loadStartIcons(menu);
+    return menu.mode != .clipboard and loadStartIcons(menu);
 }
 
 /// The tiles, list rows and an open app's icon. An item's id is its slot in

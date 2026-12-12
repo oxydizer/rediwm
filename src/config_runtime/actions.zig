@@ -66,7 +66,8 @@ pub fn executeAction(server: *Server, action: Action) void {
         .tile_right => tileFocused(server, .right),
         .tile_up => tileFocused(server, .up),
         .tile_down => tileFocused(server, .down),
-        .toggle_start_menu => toggleStartMenu(server),
+        .toggle_start_menu => toggleStartMenu(server, .launcher),
+        .toggle_clipboard => toggleStartMenu(server, .clipboard),
         .open_system_monitor => openSystemMonitor(server),
         .set_depth => |band| setFocusedDepth(server, band),
         .zoom_in => zoomFocused(server, -1),
@@ -268,7 +269,14 @@ pub fn spawnAutostart(server: *Server) void {
     for (server.config.autostart) |cmd| spawnAutostartCommand(server, cmd);
 }
 
-fn toggleStartMenu(server: *Server) void {
+fn toggleStartMenu(server: *Server, mode: @import("../start_menu/StartMenu.zig").Mode) void {
+    if (mode == .clipboard) {
+        if (server.greeter_mode or !server.config.compositor.clipboard_history or server.polkit_dialog != null or server.input.seat.drag != null) return;
+        if (server.input.open_start_menu) |menu| if (menu.mode == .clipboard) {
+            if (Output.fromWlr(menu.wlr_output)) |owner| owner.closeStartMenu();
+            return;
+        };
+    }
     const output = Output.atLayout(server, server.input.cursor.x, server.input.cursor.y) orelse blk: {
         var top_it = server.world.toplevels.iterator(.forward);
         if (top_it.next()) |toplevel| {
@@ -279,7 +287,7 @@ fn toggleStartMenu(server: *Server) void {
         var out_it = server.outputs.iterator(.forward);
         break :blk out_it.next();
     };
-    if (output) |out| out.toggleAppLauncher();
+    if (output) |out| if (mode == .clipboard) out.openMenu(mode) else out.toggleAppLauncher();
 }
 
 fn setFocusedDepth(server: *Server, band: u8) void {

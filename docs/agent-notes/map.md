@@ -171,6 +171,12 @@ and `effects/minimize_mesh.zig` (minimize snapshots and deformation),
   Opening a running app shows its windows and actions
   (`menu_view_windows.zig`, fed by `menu_windows.zig`); `refreshTaskbars`
   tells the open menu when windows change.
+* **Clipboard history** uses the centred menu host in clipboard mode.
+  `clipboard_history.zig` watches seat selections with `clipboard.zig`'s
+  asynchronous reader and builds PNG previews off-thread.
+  `start_menu/menu_clipboard.zig` owns input and `clipboard_view.zig` the
+  shared widget tree. Keep queries outside the launcher model and exclude
+  this tree from IPC inspection.
 * **Settings** (`control_center/`, `AGENTS.md` there): the window is
   `ControlCenter.zig` (+ `tree`, `keys`, `relayout`, `paint.zig`); `panel.zig`
   has shared helpers; one `sections/*.zig` per page, the big ones split into

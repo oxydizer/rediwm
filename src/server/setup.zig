@@ -233,6 +233,8 @@ fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
     errdefer server.shell.deinit();
     try server.input.init(server);
     errdefer server.input.deinit();
+    if (!greeter) server.clipboard_history.start(server);
+    errdefer server.clipboard_history.deinit();
     if (!greeter) server.extra_protocols = @import("../extra_protocols.zig").create(server) orelse return error.ExtraProtocolsCreateFailed;
     errdefer @import("../extra_protocols.zig").rediwm_protocols_destroy(server.extra_protocols);
     if (!greeter) server.fifo = @import("../fifo.zig").Manager.create(server) catch return error.FifoManagerCreateFailed;

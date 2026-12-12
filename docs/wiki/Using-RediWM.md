@@ -5,6 +5,7 @@
 | Keys | Action |
 | --- | --- |
 | Super+Space | centered app launcher |
+| Super+V | clipboard history |
 | Super+Shift+Space | next keyboard layout or input method |
 | Super+T / E / B | terminal / Files / browser |
 | Super+Q, Super+F, Super+M | close, fullscreen, maximize |
@@ -38,6 +39,37 @@ The taskbar's **Desktop mode** item (off by default; turn it on in Settings →
 Appearance) shows the current mode. Left-click it to switch modes, or
 right-click it to choose **Classic**, **Canvas**, **Tiling** or **Scrolling** from a menu. A checkmark
 shows which mode is active.
+
+### Clipboard history
+
+Press **Super+V** to open the clipboard. Type to filter, move with the arrow
+keys and press **Enter** or click a row to paste. **Ctrl+C** puts the item on
+the clipboard without pasting. **Esc** or **Super+V** closes the panel.
+
+Paste sends **Ctrl+V** to the focused application or **Ctrl+Shift+V** to
+RediTerm. If an application expects another shortcut, use **Ctrl+C**, close
+the panel and paste with the application’s own shortcut.
+
+**P** pins or unpins the selected row. Use **Ctrl+P** while typing in the
+search field, or **Ctrl+F** to start a search with the letter P. **Delete**
+removes a history entry and leaves the current clipboard unchanged. Click
+the Pinned or Recent heading to collapse that section.
+
+History keeps up to 50 items and 32 MiB of content in memory. Pins survive
+new copies, and all entries expire when RediWM exits. Text and file lists
+can be up to 1 MiB each and PNG images up to 16 MiB. Search checks the
+first 8 KiB of each entry. Restoring a cut file list copies the files. The primary selection used for middle-click stays
+separate.
+
+Turn off **Clipboard history** in **Settings → Desktop** to stop collection
+and clear the list, including pins. The equivalent setting is
+`clipboard_history = false` under `[compositor]`. To change the shortcut, look
+for **Clipboard History** in **Settings → Keyboard Shortcuts** or bind
+`toggle_clipboard` in the config.
+
+RediWM skips selections marked sensitive. For one-time pastes use
+`wl-copy --sensitive --paste-once`. Without the sensitive hint the history
+read can consume the one allowed paste.
 
 ### Hybrid zones
 
@@ -81,7 +113,7 @@ the layout of individual workspaces.
 
 ### Floating windows
 
-Super+V floats the focused window or puts it back in the layout. The same
+Super+Ctrl+V floats the focused window or puts it back in the layout. The same
 choice is in the window menu: click the app icon at the left of a titlebar,
 or right-click the window's taskbar button (the way in for apps that draw
 their own titlebar). The menu can also save a choice for the whole app:
@@ -106,7 +138,7 @@ Reconnecting it returns its strip and restores each display's workspace selectio
 | Super+Ctrl+arrows | Adjust column width or window height in 32 px steps |
 | Super+W | Cycle the focused column through the width presets |
 | Super+[ / ] | Join the adjacent column or leave a shared column on that side |
-| Super+V | Float the focused window or return it to the strip |
+| Super+Ctrl+V | Float the focused window or return it to the strip |
 
 With a touchpad or mouse:
 

@@ -65,15 +65,22 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
         self.header_zone = null;
     }
     const cfg = cc.server.config.compositor;
+    const history_row = try a.create([2]W);
+    history_row.* = .{
+        panel.settingLabel(i18n.tr("Clipboard history")),
+        .{ .name = "clipboard_history", .kind = .{ .toggle = .{ .on = cfg.clipboard_history, .owner = cc, .on_change = &historyChanged } } },
+    };
     const mode_items = [_]W{
         panel.sectionTitle(i18n.tr("Desktop mode")),
         .{ .name = "desktop_mode", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Classic"), i18n.msg("Canvas"), i18n.msg("Tiling"), i18n.msg("Scrolling") }), .selected = @backingInt(cfg.desktop_mode), .owner = cc, .on_change = modeChanged } }, .width = .{ .percent = 1 } },
         text(switch (cfg.desktop_mode) {
             .classic => i18n.tr("Move, resize and overlap windows."),
-            .tiling => i18n.tr("Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+V toggles floating."),
+            .tiling => i18n.tr("Automatic tiles with a fixed view and Hyprland-style shortcuts. Drag tiles to rearrange; Super+Ctrl+V toggles floating."),
             .scrolling => i18n.tr("New windows open as columns on a strip that scrolls. Super+arrows move along it; Super+W changes a column's width."),
             .canvas => i18n.tr("Pan and zoom the canvas."),
         }, 12, true),
+        panel.settingRow(history_row),
+        text(i18n.tr("Keep copied items for this session. Turning this off clears history and pins."), 12, true),
         .{ .name = "workspace_window_chrome", .kind = .{ .checkbox = .{ .label = i18n.tr("Show window chrome"), .checked = cfg.workspace_window_chrome, .owner = cc, .on_change = windowChromeChanged } }, .width = .{ .percent = 1 } },
     };
     const mode_card = try card(a, mode_items[0..if (cfg.desktop_mode.tiled()) mode_items.len else mode_items.len - 1]);
@@ -192,20 +199,24 @@ fn mapDelayChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     if (index < map_delays.len) saveMap(owner, "mini_map_hide_ms", map_delays[index]);
 }
 
+fn historyChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    saveDesktopSetting(owner, "clipboard_history", on);
+}
+
 fn fixedChanged(owner: ?*anyopaque, _: usize, on: bool) void {
-    saveCanvasSetting(owner, "desktop_icons_fixed", on);
+    saveDesktopSetting(owner, "desktop_icons_fixed", on);
 }
 
 fn gridChanged(owner: ?*anyopaque, _: usize, on: bool) void {
-    saveCanvasSetting(owner, "canvas_scroll_grid", on);
+    saveDesktopSetting(owner, "canvas_scroll_grid", on);
 }
 
 fn edgeScrollSpeedChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     const speeds = std.enums.values(@import("config").types.CanvasEdgeScrollSpeed);
-    if (index < speeds.len) saveCanvasSetting(owner, "canvas_edge_scroll_speed", speeds[index]);
+    if (index < speeds.len) saveDesktopSetting(owner, "canvas_edge_scroll_speed", speeds[index]);
 }
 
-fn saveCanvasSetting(owner: ?*anyopaque, comptime key: []const u8, value: @FieldType(@import("config").loader.CompositorConfig, key)) void {
+fn saveDesktopSetting(owner: ?*anyopaque, comptime key: []const u8, value: @FieldType(@import("config").loader.CompositorConfig, key)) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
     @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, key, value) catch {
         cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
@@ -213,6 +224,9 @@ fn saveCanvasSetting(owner: ?*anyopaque, comptime key: []const u8, value: @Field
         return;
     };
     @field(cc.server.config.compositor, key) = value;
+    if (comptime std.mem.eql(u8, key, "clipboard_history")) {
+        if (!value) cc.server.clipboard_history.clear();
+    }
     cc.server.scheduleFrames();
     cc.desktop.message = "";
 }
@@ -302,7 +316,7 @@ fn workspaceTree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocat
     // No list of apps here: choices are made from each window's menu.
     const floating = try card(a, &.{
         panel.sectionTitle(i18n.tr("Floating windows")),
-        text(i18n.tr("Use the window menu or Super+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."), 12, true),
+        text(i18n.tr("Use the window menu or Super+Ctrl+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."), 12, true),
     });
     if (cc.server.config.compositor.desktop_mode == .scrolling)
         return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, try scrollingCard(cc, a), spacing, floating, text(section.message, 12, true) });

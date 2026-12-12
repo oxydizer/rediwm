@@ -108,6 +108,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         if (server.input.open_control_center) |cc| cc.refresh();
     }
 
+    if (old.compositor.clipboard_history and !new.compositor.clipboard_history) server.clipboard_history.clear();
     if (old.compositor.desktop_icons_fixed != new.compositor.desktop_icons_fixed) {
         server.scheduleFrames();
         if (server.input.open_control_center) |cc| cc.refresh();

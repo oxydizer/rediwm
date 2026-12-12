@@ -140,6 +140,7 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .default_file_manager = .string,
     .default_terminal = .string,
     .focus_follows_mouse = .boolean,
+    .clipboard_history = .boolean,
     .canvas_columns = .{ .uint = .{ .min = 1, .max = 10 } },
     .canvas_rows = .{ .uint = .{ .min = 1, .max = 10 } },
     .desktop_switch_ms = .{ .uint = .{ .min = 100, .max = 3000 } },

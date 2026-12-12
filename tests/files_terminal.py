@@ -402,7 +402,8 @@ def ui_tests(tmp, home, env):
             if shutil.which('wl-copy') and shutil.which('wl-paste'):
                 clipboard_env = dict(env, WAYLAND_DISPLAY=display)
                 pasted = home / 'clipboard-pasted'
-                copy = subprocess.Popen(['wl-copy', '--foreground', '--paste-once'], stdin=subprocess.PIPE,
+                # Reserve the single read for Files, excluding clipboard history.
+                copy = subprocess.Popen(['wl-copy', '--foreground', '--sensitive', '--paste-once'], stdin=subprocess.PIPE,
                                         env=clipboard_env)
                 procs.append(copy)
                 copy.stdin.write(('printf pasted > ' + shlex.quote(str(pasted))).encode())

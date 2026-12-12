@@ -89,6 +89,7 @@ test {
     _ = @import("start_menu/launch.zig");
     _ = @import("start_menu/search.zig");
     _ = @import("start_menu/model.zig");
+    _ = @import("clipboard_history.zig");
     _ = @import("start_menu/history.zig");
     _ = @import("start_menu/panel.zig");
     _ = @import("start_menu/menu_view.zig");
