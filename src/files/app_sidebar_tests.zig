@@ -612,6 +612,14 @@ test "Sidebar separates Disks from Places; only mounted volumes eject" {
     result.unmount = 1;
     app.device_op = .{ .id = try std.testing.allocator.dupe(u8, "/b/sdb1"), .unmount = true, .open = false, .navigation = app.navigation_count };
     result.ok = 1;
+    result.unmount = 0;
+    app.deviceResult(&result);
+    try std.testing.expect(app.device_op != null);
+    result.unmount = 1;
+    result.object[3] = 'x';
+    app.deviceResult(&result);
+    try std.testing.expect(app.device_op != null);
+    @memcpy(result.object[0..7], "/b/sdb1");
     app.deviceResult(&result);
     try std.testing.expect(app.device_op == null);
     try std.testing.expectEqualStrings("STICK can be safely removed", app.status_notice.?);
