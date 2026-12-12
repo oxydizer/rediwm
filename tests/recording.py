@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Record real Wayland frames from the desktop picker and verify the saved MP4s."""
 import json
+import os
 import socket
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -33,6 +35,281 @@ def recording_shortcut(ipc):
     ipc.key_down_up(19)
     ipc.key(42, False)
     ipc.key(29, False)
+
+
+# The packed 10-bit wl_shm formats an HDR output's swapchain can negotiate.
+DEEP_FORMATS = ("xrgb2101010", "argb2101010", "xbgr2101010", "abgr2101010")
+
+
+def hardware_encoding_available():
+    """Whether this machine can plausibly offer the VAAPI encoder."""
+    try:
+        encoders = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"],
+                                  capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return False
+    return "h264_vaapi" in encoders and bool(list(Path("/dev/dri").glob("renderD*")))
+
+
+def run_hdr():
+    """A 10-bit HDR output negotiates a packed format the recorder must accept.
+
+    `tests/hdr_capture_format.c` (as in `hdr_linear.py --ten-bit-capture`)
+    makes the headless output take a real 10-bit swapchain, so wlroots
+    advertises exactly what a physical HDR display would. The saved video
+    must be the compositor's tone-mapped SDR picture, not PQ, and must
+    finalize and publish atomically on stop.
+    """
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-hdr-") as directory:
+        tmp = Path(directory)
+        hook = tmp / "hdr-capture-format.so"
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "wlroots-0.20", "libdrm"],
+                                        text=True).split()
+        subprocess.run(["cc", "-shared", "-fPIC", str(Path(__file__).with_name("hdr_capture_format.c")),
+                        "-o", str(hook), *flags, "-ldl"], check=True)
+        config = ('[compositor]\nxwayland = false\n[animations]\nenabled = false\n'
+                  '[[outputs]]\nname = "HEADLESS-1"\nhdr = "on"\n')
+        process, log = spawn_compositor(
+            tmp, scale="1", config_content=config,
+            env_extra={"HOME": str(tmp), "XDG_CACHE_HOME": str(tmp / "cache"),
+                       "LD_PRELOAD": str(hook)},
+        )
+        other = None
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.require_renderer()
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                assert next(o for o in ipc.get_outputs() if o["name"] == "HEADLESS-1")["hdr_linear"], \
+                    "the output did not blend in linear light"
+                clean_path = tmp / "sdr.png"
+                ipc.screenshot(path=str(clean_path), output="HEADLESS-1")
+                clean = Image.open(clean_path).convert("RGB")
+
+                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                movie = tmp / "hdr.mp4"
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                    connection.connect(str(tmp / display))
+                    other = subprocess.Popen(
+                        [str(ROOT / "zig-out/bin/rediwm-recorder"), "--managed", "HEADLESS-1", str(movie)],
+                        stdin=connection, stdout=log, stderr=log,
+                    )
+                wait_for_capture_sessions(ipc, 1, "HDR capture did not start")
+                wait_for(lambda: next(tmp.glob("hdr.mp4.part-*"), None), "HDR recorder received no frames")
+                assert not movie.exists(), "unfinished file was published"
+                time.sleep(1.05)
+                other.terminate()
+                assert other.wait(timeout=10) == 0, "HDR recorder did not finalize"
+                assert not list(tmp.glob("hdr.mp4.part-*")), "recorder left a temporary file behind"
+                assert probe(movie, minimum_duration=0.95) == clean.size, "HDR recording has the wrong dimensions"
+                png = tmp / "frame.png"
+                subprocess.run(["ffmpeg", "-v", "error", "-i", str(movie),
+                                "-frames:v", "1", "-threads", "1", str(png)], check=True, timeout=8)
+                frame = Image.open(png).convert("RGB")
+                assert max(ImageStat.Stat(ImageChops.difference(frame, clean)).mean) < 7, \
+                    "the HDR recording is not the screen's SDR picture"
+                wait_for_capture_sessions(ipc, 0, "HDR capture did not stop")
+
+                # An output change mid-recording ends the clip cleanly instead
+                # of corrupting or abandoning it: here a transform change,
+                # whose first frame carries the new transform event and the
+                # recorder finalizes what it has. A re-negotiated format or
+                # size change takes the same stop path; its signal-side
+                # source (the HDR10 transition) is DRM-only, so it is left
+                # to physical-display qualification.
+                switched = tmp / "hdr-switch.mp4"
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                    connection.connect(str(tmp / display))
+                    other = subprocess.Popen(
+                        [str(ROOT / "zig-out/bin/rediwm-recorder"), "--managed", "HEADLESS-1", str(switched)],
+                        stdin=connection, stdout=log, stderr=log,
+                    )
+                wait_for_capture_sessions(ipc, 1, "second HDR capture did not start")
+                wait_for(lambda: next(tmp.glob("hdr-switch.mp4.part-*"), None), "second HDR recorder received no frames")
+                time.sleep(0.5)
+                ipc.request(query="set_output_config", params={"output": "HEADLESS-1", "transform": "90"})
+                assert other.wait(timeout=15) == 0, "a mid-recording output change did not finalize the clip"
+                assert not list(tmp.glob("hdr-switch.mp4.part-*")), "recorder left a temporary file behind"
+                assert probe(switched) == clean.size, "the finalized clip has the wrong dimensions"
+                wait_for_capture_sessions(ipc, 0, "second HDR capture did not stop")
+
+                # The recorder must have taken the negotiated 10-bit format,
+                # not fallen back to some 8-bit path the hook did not cover.
+                log.flush()
+                text = (tmp / "compositor.log").read_text()
+                offered = [name for name in DEEP_FORMATS if f"capture offers {name}" in text]
+                assert offered, "the recorder never logged a 10-bit capture offer:\n" + text[-2000:]
+                assert any(f"recording from {name}" in text for name in DEEP_FORMATS), \
+                    "the recorder did not select the 10-bit format:\n" + text[-2000:]
+                backends = [line for line in text.splitlines() if "recording with" in line]
+                assert backends, "the recorder never named its encoding backend:\n" + text[-2000:]
+                if hardware_encoding_available():
+                    assert any("VAAPI H.264 on /dev/dri/renderD" in line for line in backends), \
+                        "a VAAPI-capable machine recorded in software:\n" + text[-2000:]
+        except Exception:
+            log.flush()
+            print((tmp / "compositor.log").read_text()[-10000:] if (tmp / "compositor.log").exists() else "")
+            raise
+        finally:
+            if other is not None and other.poll() is None:
+                stop_process(other)
+            stop_process(process)
+            log.close()
+    print("screen recording: HDR output records its tone-mapped SDR picture passed")
+
+
+def run_software_fallback():
+    """A failing VAAPI device open must record through the software encoder.
+
+    `tests/hw_encode_unavailable.c` (an LD_PRELOAD fixture, like
+    `hdr_capture_format.c`) fails every VAAPI hardware-device open in the
+    recorder alone: the recording must still be made, published atomically
+    and reported as the software backend.
+    """
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-sw-") as directory:
+        tmp = Path(directory)
+        hook = tmp / "hw-encode-unavailable.so"
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libavutil"],
+                                        text=True).split()
+        subprocess.run(["cc", "-shared", "-fPIC", str(Path(__file__).with_name("hw_encode_unavailable.c")),
+                        "-o", str(hook), *flags, "-ldl"], check=True)
+        process, log = spawn_compositor(
+            tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
+            env_extra={"HOME": str(tmp), "XDG_CACHE_HOME": str(tmp / "cache")},
+        )
+        other = None
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                output = ipc.get_outputs()[0]["name"]
+                baseline = tmp / "screen.png"
+                ipc.screenshot(path=str(baseline), output=output)
+                clean = Image.open(baseline).convert("RGB")
+
+                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                movie = tmp / "software.mp4"
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                    connection.connect(str(tmp / display))
+                    other = subprocess.Popen(
+                        [str(ROOT / "zig-out/bin/rediwm-recorder"), "--managed", output, str(movie)],
+                        stdin=connection, stdout=log, stderr=log,
+                        env=dict(os.environ, LD_PRELOAD=str(hook)),
+                    )
+                wait_for_capture_sessions(ipc, 1, "fallback capture did not start")
+                wait_for(lambda: next(tmp.glob("software.mp4.part-*"), None), "fallback recorder received no frames")
+                time.sleep(1.05)
+                other.terminate()
+                assert other.wait(timeout=10) == 0, "the software fallback did not finalize"
+                assert not list(tmp.glob("software.mp4.part-*")), "recorder left a temporary file behind"
+                assert probe(movie, minimum_duration=0.95) == clean.size, "fallback recording has the wrong dimensions"
+                png = tmp / "frame.png"
+                subprocess.run(["ffmpeg", "-v", "error", "-i", str(movie),
+                                "-frames:v", "1", "-threads", "1", str(png)], check=True, timeout=8)
+                frame = Image.open(png).convert("RGB")
+                assert max(ImageStat.Stat(ImageChops.difference(frame, clean)).mean) < 7, \
+                    "the software fallback is not the screen's picture"
+                wait_for_capture_sessions(ipc, 0, "fallback capture did not stop")
+
+                log.flush()
+                text = (tmp / "compositor.log").read_text()
+                assert "recording with software H.264" in text, \
+                    "the recorder did not report its software fallback:\n" + text[-2000:]
+                assert "recording with VAAPI" not in text and "recording with NVENC" not in text, \
+                    "the recorder used hardware despite the failing device open:\n" + text[-2000:]
+        except Exception:
+            log.flush()
+            print((tmp / "compositor.log").read_text()[-10000:] if (tmp / "compositor.log").exists() else "")
+            raise
+        finally:
+            if other is not None and other.poll() is None:
+                stop_process(other)
+            stop_process(process)
+            log.close()
+    print("screen recording: software fallback after a failed hardware open passed")
+
+
+def run_failpoints():
+    """Deterministic backend-selection and partial-initialization cleanup.
+
+    `tests/recorder_failpoints.c` fails one named FFmpeg call inside the
+    recorder alone, so every selection and cleanup path is driven by the
+    test instead of by whatever hardware happens to be present: a VAAPI
+    frame-pool or encoder-open failure must fall through to the next
+    backend and still record; a failure after the encoder is fully
+    initialized must exit non-zero leaving no temporary or published file.
+    A backend's success path still needs real hardware: on this machine
+    the fallthrough ends in software, on NVIDIA it would end in NVENC.
+    """
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-fail-") as directory:
+        tmp = Path(directory)
+        hook = tmp / "recorder-failpoints.so"
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libavformat", "libavcodec", "libavutil"],
+                                        text=True).split()
+        subprocess.run(["cc", "-shared", "-fPIC", str(Path(__file__).with_name("recorder_failpoints.c")),
+                        "-o", str(hook), *flags, "-ldl"], check=True)
+        process, log = spawn_compositor(
+            tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
+            env_extra={"HOME": str(tmp), "XDG_CACHE_HOME": str(tmp / "cache")},
+        )
+        recorder = None
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                output = ipc.get_outputs()[0]["name"]
+                baseline = tmp / "screen.png"
+                ipc.screenshot(path=str(baseline), output=output)
+                clean = Image.open(baseline).convert("RGB")
+                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+
+                def launch(movie, failpoint):
+                    env = dict(os.environ, LD_PRELOAD=str(hook), REDIWM_TEST_FAILPOINT=failpoint)
+                    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    connection.connect(str(tmp / display))
+                    return subprocess.Popen(
+                        [str(ROOT / "zig-out/bin/rediwm-recorder"), "--managed", output, str(movie)],
+                        stdin=connection, stdout=log, stderr=log, env=env,
+                    )
+
+                def fallthrough_case(failpoint, reason):
+                    """A failing VAAPI step must fall through and still record."""
+                    movie = tmp / f"fallthrough-{failpoint}.mp4"
+                    recorder = launch(movie, failpoint)
+                    wait_for_capture_sessions(ipc, 1, f"{failpoint}: capture did not start")
+                    wait_for(lambda: next(tmp.glob(movie.name + ".part-*"), None),
+                             f"{failpoint}: recorder received no frames")
+                    time.sleep(1.05)
+                    recorder.terminate()
+                    assert recorder.wait(timeout=10) == 0, f"{failpoint}: the fallback did not finalize"
+                    assert not list(tmp.glob(movie.name + ".part-*")), f"{failpoint}: temporary file left behind"
+                    assert probe(movie, minimum_duration=0.95) == clean.size, f"{failpoint}: wrong dimensions"
+                    log.flush()
+                    text = (tmp / "compositor.log").read_text()
+                    assert f"VAAPI: {reason}" in text, f"{failpoint}: the VAAPI failure reason was not reported:\n" + text[-2000:]
+                    return recorder
+
+                fallthrough_case("av_hwframe_ctx_init", "the NV12 frame pool did not initialise")
+                fallthrough_case("avcodec_open2", "the h264_vaapi encoder did not open")
+
+                # A failure after the encoder fully initialized must leave
+                # nothing behind: no temporary file, no published recording.
+                movie = tmp / "aborted.mp4"
+                recorder = launch(movie, "avformat_write_header")
+                assert recorder.wait(timeout=15) != 0, "the recorder survived an unwritable MP4 header"
+                assert not list(tmp.glob("aborted.mp4.part-*")), "a failed recording left its temporary file"
+                assert not movie.exists(), "a failed recording published a file"
+                log.flush()
+                text = (tmp / "compositor.log").read_text()
+                assert "recording failed: CannotWriteMp4" in text, \
+                    "the failure was not named in the log:\n" + text[-2000:]
+        except Exception:
+            log.flush()
+            print((tmp / "compositor.log").read_text()[-10000:] if (tmp / "compositor.log").exists() else "")
+            raise
+        finally:
+            if recorder is not None and recorder.poll() is None:
+                stop_process(recorder)
+            stop_process(process)
+            log.close()
+    print("screen recording: deterministic backend selection and init-failure cleanup passed")
 
 
 def run():
@@ -129,4 +406,11 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    if "--hdr-capture" in sys.argv:
+        run_hdr()
+    elif "--software-fallback" in sys.argv:
+        run_software_fallback()
+    elif "--failpoints" in sys.argv:
+        run_failpoints()
+    else:
+        run()

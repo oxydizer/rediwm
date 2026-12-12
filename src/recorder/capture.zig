@@ -140,11 +140,22 @@ const Capture = struct {
                 } else self.failure = error.InvalidBufferSize;
             },
             .shm_format => |shm| {
-                if (pixelFormat(shm.format) != null and (self.format == null or shm.format == .xrgb8888)) self.format = shm.format;
+                if (pixelFormat(shm.format)) |_| {
+                    // Prefer 8-bit where offered; an HDR output offers only
+                    // its packed 10-bit swapchain format, holding the
+                    // compositor's tone-mapped SDR encode, not PQ.
+                    if (self.format == null or shm.format == .xrgb8888) self.format = shm.format;
+                    std.log.info("capture offers {s}, supported", .{formatName(shm.format)});
+                } else std.log.info("capture offers {s}, unsupported", .{formatName(shm.format)});
             },
             .done => {
                 self.constraints_ready = true;
-                if (self.format == null) self.failure = error.NoSupportedCaptureFormat;
+                if (self.format) |format| {
+                    std.log.info("recording from {s} capture buffers", .{formatName(format)});
+                } else {
+                    std.log.warn("no supported capture format; see the formats offered above", .{});
+                    self.failure = error.NoSupportedCaptureFormat;
+                }
             },
             .stopped => self.stopped = true,
             .dmabuf_device, .dmabuf_format => {},
@@ -170,10 +181,17 @@ const Capture = struct {
                 self.frame = null;
                 self.ready = true;
             },
-            .failed => {
+            .failed => |info| {
                 frame.destroy();
                 self.frame = null;
                 self.stopped = true;
+                const reason = @backingInt(info.reason);
+                self.failure = switch (reason) {
+                    @backingInt(ext.ImageCopyCaptureFrameV1.FailureReason.buffer_constraints) => error.CaptureBufferConstraints,
+                    @backingInt(ext.ImageCopyCaptureFrameV1.FailureReason.stopped) => error.CaptureSourceStopped,
+                    else => error.CaptureFrameFailed,
+                };
+                std.log.warn("capture frame failed (reason {d})", .{reason});
             },
             .damage => {},
         }
@@ -346,6 +364,25 @@ fn pixelFormat(format: wl.Shm.Format) ?av.AVPixelFormat {
     return switch (format) {
         .xrgb8888, .argb8888 => if (little) av.AV_PIX_FMT_BGRA else av.AV_PIX_FMT_ARGB,
         .xbgr8888, .abgr8888 => if (little) av.AV_PIX_FMT_RGBA else av.AV_PIX_FMT_ABGR,
+        // The packed 10-bit formats an HDR output's swapchain negotiates.
+        // Their capture buffers hold the compositor's tone-mapped SDR
+        // encode (src/capture_sdr.c), never PQ-encoded values.
+        .xrgb2101010, .argb2101010 => if (little) av.AV_PIX_FMT_X2RGB10LE else av.AV_PIX_FMT_X2RGB10BE,
+        .xbgr2101010, .abgr2101010 => if (little) av.AV_PIX_FMT_X2BGR10LE else av.AV_PIX_FMT_X2BGR10BE,
         else => null,
+    };
+}
+
+fn formatName(format: wl.Shm.Format) []const u8 {
+    return switch (format) {
+        .xrgb8888 => "xrgb8888",
+        .argb8888 => "argb8888",
+        .xbgr8888 => "xbgr8888",
+        .abgr8888 => "abgr8888",
+        .xrgb2101010 => "xrgb2101010",
+        .argb2101010 => "argb2101010",
+        .xbgr2101010 => "xbgr2101010",
+        .abgr2101010 => "abgr2101010",
+        else => "an unhandled format",
     };
 }
