@@ -157,7 +157,8 @@ class Session:
         spec = CONFIGS[config]
         wallpaper = tmp / "wallpaper.png"
         make_wallpaper(wallpaper)
-        text = (f'[compositor]\nxwayland = false\nwallpaper = "{wallpaper}"\n'
+        # The workload visits 55% and holds a pinch below the default 60% limit.
+        text = (f'[compositor]\ncamera_zoom_min = 0.25\nxwayland = false\nwallpaper = "{wallpaper}"\n'
                 '[desktop]\nenabled = false\n[animations]\nenabled = false\n' + spec["toml"])
         self.process, self.log = spawn_compositor(
             tmp, scale=spec["scale"], outputs=spec["outputs"], config_content=text, renderer=renderer, binary=binary,
