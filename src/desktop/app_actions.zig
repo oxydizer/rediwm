@@ -300,6 +300,7 @@ pub fn closeVolumeCard(self: *App) void {
     if (self.volume_card) |*card| card.deinit();
     self.volume_card = null;
     self.volume_card_target = null;
+    self.volume_card_token +%= 1;
 }
 
 pub fn volumePropertiesAction(self: *App, action: volume_properties.Action) void {
