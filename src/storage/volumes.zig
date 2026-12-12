@@ -311,7 +311,7 @@ test "volumes: failures read as sentences" {
 
 test "volumes: invalid request IDs never reach the transport" {
     const monitor: Monitor = .{ .handle = undefined };
-    const oversized = [_]u8{'a'} ** 160;
+    const oversized = @as([160]u8, @splat('a'));
     for ([_][]const u8{ "", &oversized, "/bad\x00id" }) |id| {
         try std.testing.expect(!monitor.tryMount(id));
         try std.testing.expect(!monitor.tryUnmount(id));
