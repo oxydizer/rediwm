@@ -212,5 +212,7 @@ test "volume properties accept capacity and support unknown values" {
     try std.testing.expectEqualStrings("ext4", state.filesystem);
     try std.testing.expectEqual(@as(u64, 896), state.capacity.?.used());
     state.accept("", null, error.MountChanged);
-    try std.testing.expect(state.capacity == null and state.failure == error.MountChanged);
+    try std.testing.expect(state.capacity == null);
+    try std.testing.expect(state.failure != null);
+    try std.testing.expect(state.failure.? == error.MountChanged);
 }
