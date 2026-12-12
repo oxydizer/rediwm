@@ -80,8 +80,9 @@ pub const State = struct {
     }
 
     pub fn accept(self: *State, filesystem: []const u8, value: ?capacity.Capacity, failure: ?capacity.Error) void {
+        const updated = if (filesystem.len != 0) a.dupe(u8, filesystem) catch "" else "";
         if (self.filesystem.len != 0) a.free(self.filesystem);
-        self.filesystem = if (filesystem.len != 0) a.dupe(u8, filesystem) catch "" else "";
+        self.filesystem = updated;
         self.capacity = value;
         self.error = failure;
     }
