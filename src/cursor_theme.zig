@@ -97,6 +97,10 @@ const family_entries = [_]FamilyEntry{
     .{ .id = "phinger-cursors-dark", .variant = .{ .family = .phinger, .appearance = .dark, .hand = .right } },
     .{ .id = "phinger-cursors-light-left", .variant = .{ .family = .phinger, .appearance = .light, .hand = .left } },
     .{ .id = "phinger-cursors-dark-left", .variant = .{ .family = .phinger, .appearance = .dark, .hand = .left } },
+    // Physical desktop trial approved by the owner. Preserve this appearance
+    // when it is installed alongside the original dark-left design.
+    .{ .id = "phinger-neumorph-dark-left-inverted-hybrid", .variant = .{ .family = .neumorph, .appearance = .dark, .hand = .left } },
+    .{ .id = "phinger-cursors-neumorph-dark-left-inverted", .variant = .{ .family = .neumorph, .appearance = .dark, .hand = .left } },
     .{ .id = "phinger-cursors-neumorph-light", .variant = .{ .family = .neumorph, .appearance = .light, .hand = .right } },
     .{ .id = "phinger-cursors-neumorph-dark", .variant = .{ .family = .neumorph, .appearance = .dark, .hand = .right } },
     .{ .id = "phinger-cursors-neumorph-light-left", .variant = .{ .family = .neumorph, .appearance = .light, .hand = .left } },
@@ -122,15 +126,21 @@ pub fn variantFor(id: []const u8) ?Variant {
 /// Choose a concrete installed variant, preferring native Hyprcursor over
 /// the Xcursor companion when both are present. Missing variants are null.
 pub fn choiceForVariant(themes: []const Theme, wanted: Variant) ?Choice {
-    var fallback: ?Choice = null;
-    for (themes) |candidate| {
-        const variant = variantFor(candidate.id) orelse continue;
-        if (!std.meta.eql(variant, wanted)) continue;
-        const choice: Choice = .{ .id = candidate.id, .format = candidate.format };
-        if (candidate.format == .hyprcursor) return choice;
-        if (fallback == null) fallback = choice;
+    // Explicit registry order is the artwork preference. A compiled native
+    // match wins over its Xcursor companion, but does not displace an
+    // intentionally preferred different artwork variant.
+    for (family_entries) |entry| {
+        if (!std.meta.eql(entry.variant, wanted)) continue;
+        var fallback: ?Choice = null;
+        for (themes) |candidate| {
+            if (!std.mem.eql(u8, candidate.id, entry.id)) continue;
+            const choice: Choice = .{ .id = candidate.id, .format = candidate.format };
+            if (candidate.format == .hyprcursor) return choice;
+            if (fallback == null) fallback = choice;
+        }
+        if (fallback) |choice| return choice;
     }
-    return fallback;
+    return null;
 }
 
 /// Select a family without silently choosing an unrelated installed theme.
@@ -457,4 +467,15 @@ test "family selection retains appearance and hand when available" {
     const fallback = choiceForFamily(&themes, .neumorph, null) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("phinger-cursors-neumorph-light", fallback.id);
     try std.testing.expect(choiceForFamily(&themes, .phinger, null) == null);
+}
+
+test "approved inverted dark-left theme wins over the original artwork" {
+    const themes = [_]Theme{
+        .{ .id = "phinger-cursors-neumorph-dark-left", .label = "Original", .format = .hyprcursor },
+        .{ .id = "phinger-neumorph-dark-left-inverted-hybrid", .label = "Approved inverted", .format = .xcursor },
+    };
+    const wanted: Variant = .{ .family = .neumorph, .appearance = .dark, .hand = .left };
+    const chosen = choiceForVariant(&themes, wanted) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("phinger-neumorph-dark-left-inverted-hybrid", chosen.id);
+    try std.testing.expectEqual(Format.xcursor, chosen.format);
 }
