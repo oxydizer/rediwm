@@ -290,7 +290,7 @@ pub fn beginVolumeProperties(self: *App) void {
     self.volume_card_token +%= 1;
     if (self.volume_card_token == 0) self.volume_card_token = 1;
     self.edit = .volume_properties;
-    if (self.worker.thread != null and !self.worker.requestVolumeCapacity(item.path, volume.target, self.volume_card_token)) {
+    if (!self.worker.requestVolumeCapacity(item.path, volume.target, self.volume_card_token)) {
         if (self.volume_card) |*card| card.accept("", null, error.CapacityUnavailable);
     }
     self.invalidate();
