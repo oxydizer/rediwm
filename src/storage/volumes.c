@@ -476,16 +476,6 @@ int vol_try_unmount(vol_monitor *m, const char *object)
     return submit(m, object, 1);
 }
 
-void vol_mount(vol_monitor *m, const char *object)
-{
-    submit(m, object, 0);
-}
-
-void vol_unmount(vol_monitor *m, const char *object)
-{
-    submit(m, object, 1);
-}
-
 int vol_next_result(vol_monitor *m, vol_result *out)
 {
     g_mutex_lock(&m->lock);
