@@ -97,7 +97,7 @@ pub fn addVulkan(module: *std.Build.Module, enabled: bool) void {
 pub fn addGles(module: *std.Build.Module) void {
     module.linkSystemLibrary("gbm", .{});
     module.linkSystemLibrary("libdrm", .{});
-    module.addCSourceFiles(.{ .files = &.{ "src/gles/interop.c", "src/gles/renderer.c", "src/gles/buffer.c", "src/gles/formats.c", "src/gles/read.c", "src/gles/texture.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.addCSourceFiles(.{ .files = &.{ "src/gles/interop.c", "src/gles/renderer.c", "src/gles/allocator.c", "src/gles/buffer.c", "src/gles/formats.c", "src/gles/read.c", "src/gles/texture.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
 }
 
 pub fn addGlass(build: *std.Build, module: *std.Build.Module, damage_audit: bool) void {

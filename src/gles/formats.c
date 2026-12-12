@@ -60,7 +60,8 @@ static bool add_pair(struct owned_gles *renderer, uint32_t format, uint64_t modi
     case DRM_FORMAT_XRGB2101010:
     case DRM_FORMAT_ABGR2101010:
     case DRM_FORMAT_XBGR2101010:
-        return wlr_drm_format_set_add(&renderer->render, format, modifier);
+        if (!gbm_device_is_format_supported(renderer->device->gbm, format, GBM_BO_USE_RENDERING)) return true;
+        return wlr_drm_format_set_add(&renderer->device->render, format, modifier);
     default:
         return true;
     }
@@ -99,6 +100,6 @@ bool owned_gles_init_formats(struct owned_gles *renderer) {
     bool ok = formats && query(renderer->egl.display, count, formats, &count);
     for (int i = 0; ok && i < count; i++) ok = add_format(renderer, modifiers, formats[i]);
     free(formats);
-    return ok && wlr_drm_format_set_get(&renderer->render, DRM_FORMAT_XRGB8888) &&
-        wlr_drm_format_set_get(&renderer->render, DRM_FORMAT_ARGB8888);
+    return ok && wlr_drm_format_set_get(&renderer->device->render, DRM_FORMAT_XRGB8888) &&
+        wlr_drm_format_set_get(&renderer->device->render, DRM_FORMAT_ARGB8888);
 }

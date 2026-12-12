@@ -138,7 +138,8 @@ int main(int argc, char **argv) {
     assert(backend);
     struct wlr_renderer *renderer = owned ? rediwm_owned_gles_create(backend) : wlr_renderer_autocreate(backend);
     assert(renderer && (owned ? rediwm_renderer_is_owned_gles(renderer) : vulkan ? rediwm_renderer_is_vulkan(renderer) : wlr_renderer_is_gles2(renderer)));
-    struct wlr_allocator *allocator = wlr_allocator_autocreate(backend, renderer);
+    struct wlr_allocator *allocator = owned ? rediwm_owned_gles_allocator(renderer) :
+        wlr_allocator_autocreate(backend, renderer);
     assert(allocator);
     fixture_loop = wl_display_get_event_loop(display);
     struct rediwm_scene_renderer *r = rediwm_scene_renderer_create_for_output(renderer, allocator, fixture_loop);

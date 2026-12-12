@@ -50,7 +50,7 @@ static struct gles_image *image_for(struct owned_gles *renderer, struct wlr_buff
         return NULL;
     }
     image->renderer = renderer;
-    image->renderable = wlr_drm_format_set_has(&renderer->render, dma.format, dma.modifier);
+    image->renderable = wlr_drm_format_set_has(&renderer->device->render, dma.format, dma.modifier);
     wlr_addon_init(&image->addon, &buffer->addons, renderer, &image_impl);
     wl_list_insert(&renderer->images, &image->link);
     return image;

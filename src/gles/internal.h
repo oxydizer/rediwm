@@ -12,13 +12,23 @@
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/util/log.h>
 
+struct owned_device {
+    struct gbm_device *gbm;
+    int fd;
+    unsigned refs;
+    int max_size;
+    struct wlr_drm_format_set render;
+};
+
+struct owned_device *owned_device_create(int fd);
+void owned_device_unref(struct owned_device *);
+
 struct owned_gles {
     struct wlr_renderer base;
     struct gles_context egl;
-    struct gbm_device *device;
-    int fd;
+    struct owned_device *device;
     struct rediwm_scene_renderer *scene; // borrowed while the output renderer is alive
-    struct wlr_drm_format_set shm, sample, external, render;
+    struct wlr_drm_format_set shm, sample, external;
     const char *extensions;
     bool es3;
     GLint max_texture_size;

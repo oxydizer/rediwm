@@ -38,11 +38,11 @@ static const struct wlr_drm_format_set *texture_formats(struct wlr_renderer *bas
 }
 
 static const struct wlr_drm_format_set *render_formats(struct wlr_renderer *base) {
-    return &owned_gles_from_renderer(base)->render;
+    return &owned_gles_from_renderer(base)->device->render;
 }
 
 static int drm_fd(struct wlr_renderer *base) {
-    return owned_gles_from_renderer(base)->fd;
+    return owned_gles_from_renderer(base)->device->fd;
 }
 
 static void destroy(struct wlr_renderer *base) {
@@ -52,7 +52,6 @@ static void destroy(struct wlr_renderer *base) {
         wlr_texture_destroy(&texture->base);
     owned_gles_finish_images(renderer);
     wlr_drm_format_set_finish(&renderer->shm);
-    wlr_drm_format_set_finish(&renderer->render);
     wlr_drm_format_set_finish(&renderer->sample);
     wlr_drm_format_set_finish(&renderer->external);
     EGLDisplay display = renderer->egl.display;
@@ -63,8 +62,7 @@ static void destroy(struct wlr_renderer *base) {
         eglDestroyContext(display, context);
     }
     if (display != EGL_NO_DISPLAY) eglTerminate(display);
-    if (renderer->device) gbm_device_destroy(renderer->device);
-    if (renderer->fd >= 0) close(renderer->fd);
+    owned_device_unref(renderer->device);
     free(renderer);
 }
 
@@ -119,12 +117,10 @@ static int render_node(struct wlr_backend *backend) {
 }
 
 static bool init_egl(struct owned_gles *renderer) {
-    renderer->device = gbm_create_device(renderer->fd);
-    if (!renderer->device) return false;
     PFNEGLGETPLATFORMDISPLAYEXTPROC platform =
         (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
     if (!platform) return false;
-    EGLDisplay display = platform(EGL_PLATFORM_GBM_KHR, renderer->device, NULL);
+    EGLDisplay display = platform(EGL_PLATFORM_GBM_KHR, renderer->device->gbm, NULL);
     if (display == EGL_NO_DISPLAY || !eglInitialize(display, NULL, NULL)) return false;
     renderer->egl.display = display;
     const char *extensions = eglQueryString(display, EGL_EXTENSIONS);
@@ -146,7 +142,7 @@ static bool init_egl(struct owned_gles *renderer) {
         gles_has_extension(extensions, "EGL_KHR_wait_sync") &&
         eglGetProcAddress("eglCreateSyncKHR") && eglGetProcAddress("eglDestroySyncKHR") &&
         eglGetProcAddress("eglDupNativeFenceFDANDROID") && eglGetProcAddress("eglWaitSyncKHR") &&
-        drmGetCap(renderer->fd, DRM_CAP_SYNCOBJ_TIMELINE, &cap) == 0 && cap != 0;
+        drmGetCap(renderer->device->fd, DRM_CAP_SYNCOBJ_TIMELINE, &cap) == 0 && cap != 0;
     return renderer->create_image && renderer->destroy_image && renderer->bind_storage && renderer->bind_texture;
 }
 
@@ -160,20 +156,23 @@ struct wlr_renderer *rediwm_owned_gles_create(struct wlr_backend *backend) {
     wlr_renderer_init(&renderer->base, &renderer_impl, WLR_BUFFER_CAP_DMABUF);
     wl_list_init(&renderer->images);
     wl_list_init(&renderer->textures);
-    renderer->fd = render_node(backend);
+    renderer->device = owned_device_create(render_node(backend));
     struct saved_context saved;
-    if (renderer->fd < 0 || !init_egl(renderer) || !gles_enter(&renderer->egl, &saved)) {
+    if (!renderer->device || !init_egl(renderer) || !gles_enter(&renderer->egl, &saved)) {
         wlr_log(WLR_ERROR, "Owned GLES device initialization failed (EGL %#x)", eglGetError());
         goto fail;
     }
     renderer->es3 = gles_is_es3();
     renderer->extensions = (const char *)glGetString(GL_EXTENSIONS);
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &renderer->max_texture_size);
+    glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &renderer->device->max_size);
+    if (renderer->device->max_size > renderer->max_texture_size)
+        renderer->device->max_size = renderer->max_texture_size;
     bool ok = gles_extension(&renderer->base, "GL_OES_EGL_image") &&
         gles_extension(&renderer->base, "GL_EXT_texture_format_BGRA8888") &&
         gles_extension(&renderer->base, "GL_EXT_unpack_subimage") && owned_gles_init_formats(renderer);
     if (ok) wlr_log(WLR_INFO, "RediWM GLES on %s (%s), %zu texture, %zu render formats, timelines %s",
-        glGetString(GL_RENDERER), glGetString(GL_VERSION), renderer->sample.len, renderer->render.len,
+        glGetString(GL_RENDERER), glGetString(GL_VERSION), renderer->sample.len, renderer->device->render.len,
         renderer->base.features.timeline ? "on" : "off");
     gles_leave(&renderer->egl, &saved);
     if (ok) return &renderer->base;

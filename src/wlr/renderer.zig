@@ -1,5 +1,5 @@
 //! Renderer lifecycle and capabilities from the installed wlroots headers.
-//! wlroots owns the renderer allocation, so its private tail is omitted.
+//! Renderers are created on the C side, so the private tail is omitted.
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlr.zig");
 const c = @import("c.zig").c;

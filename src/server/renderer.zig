@@ -12,6 +12,7 @@ const Server = @import("../Server.zig");
 extern "c" fn setenv([*:0]const u8, [*:0]const u8, c_int) c_int;
 extern "c" fn unsetenv([*:0]const u8) c_int;
 extern fn rediwm_owned_gles_create(backend: *wlr.Backend) ?*wlr.Renderer;
+extern fn rediwm_owned_gles_allocator(renderer: *wlr.Renderer) ?*wlr.Allocator;
 extern fn rediwm_renderer_is_owned_gles(renderer: *wlr.Renderer) bool;
 extern fn rediwm_renderer_is_vulkan(renderer: *wlr.Renderer) bool;
 extern fn rediwm_vulkan_available(drm_fd: c_int, allocator: *wlr.Allocator) bool;
@@ -80,7 +81,10 @@ fn create(kind: RenderingBackend, backend: *wlr.Backend, loop: *wl.EventLoop, io
 }
 
 fn finish(renderer: *wlr.Renderer, backend: *wlr.Backend, loop: *wl.EventLoop, hdr_cursor: bool) !Selection {
-    const allocator = try wlr.Allocator.autocreate(backend, renderer);
+    const allocator = if (rediwm_renderer_is_owned_gles(renderer))
+        rediwm_owned_gles_allocator(renderer) orelse return error.AllocatorCreateFailed
+    else
+        try wlr.Allocator.autocreate(backend, renderer);
     errdefer allocator.destroy();
     const output = OutputRenderer.create(renderer, allocator, loop) orelse return error.PassUnavailable;
     return .{ .renderer = renderer, .allocator = allocator, .output = output, .hdr_cursor = hdr_cursor };

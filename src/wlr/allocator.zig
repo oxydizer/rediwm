@@ -1,6 +1,5 @@
 //! The allocator's public layout and lifecycle, backed by wlroots headers.
-//! RediWM uses wlroots-created allocators; their implementation callbacks
-//! remain C types because the compositor never supplies an implementation.
+//! Both wlroots and the optional RediWM GBM allocator implement the C interface.
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlr.zig");
 const c = @import("c.zig").c;
