@@ -105,9 +105,13 @@ vec3 grade(vec3 c) {
 // own fill under its glyph (premultiplied, zero for none), composited over each
 // sample as the pass would draw it. Five fixed points of the control's box
 // (bmap.xy: its corner in the blur's device pixels, fmap.xy: its size, bmap.zw:
-// one over the blur's extent) give one relative luminance, the same in every
+// one over the blur's extent) each give a relative luminance, the same in every
 // fragment of the draw, so the whole control turns black or white together.
-// 0.179 is where black and white text have equal contrast.
+// The decision follows the dominant luminance: black only when at least three
+// of the five samples (the median) exceed 0.179, where black and white text
+// have equal contrast, so an isolated bright or dark feature cannot flip it.
+// The D3.5 arithmetic mean stays available for comparison: scene_pass_draw.c
+// swaps it in (modes 7 and 8) while REDIWM_D3_CONTRAST_MEAN names it.
 // Outside linear passes the sample is decoded from gamma 2.2 by a cubic fit
 // (within 0.01 of x^2.2 on 0..1 and 0.002 near the threshold, so the choice
 // moves by at most one 8-bit gray), not by pow(): llvmpipe's JIT crashes on
@@ -124,16 +128,46 @@ float contrast_tap(vec4 fill, vec2 at) {
     vec3 below = texture2D(front, clamp((bmap.xy + at * fmap.xy) * bmap.zw, 0., 1.)).rgb;
     return relative_y(fill.rgb + (1. - fill.a) * below);
 }
+// The median of five taps: the third of them sorted ascending, by the classic
+// nine-exchange network. Only the diagnostic grayscale needs the value; the
+// production decision counts votes, which no sort can get wrong.
+void contrast_exchange(inout float x, inout float y) {
+    float lo = min(x, y), hi = max(x, y);
+    x = lo;
+    y = hi;
+}
+float contrast_median(float a, float b, float c, float d, float e) {
+    contrast_exchange(a, b);
+    contrast_exchange(d, e);
+    contrast_exchange(c, e);
+    contrast_exchange(c, d);
+    contrast_exchange(a, d);
+    contrast_exchange(a, c);
+    contrast_exchange(b, e);
+    contrast_exchange(b, d);
+    contrast_exchange(b, c);
+    return c;
+}
 float contrast_level() {
     vec4 fill = LIN(color);
-    float y = contrast_tap(fill, vec2(.5, .5)) + contrast_tap(fill, vec2(.2, .3)) + contrast_tap(fill, vec2(.8, .3)) +
-        contrast_tap(fill, vec2(.2, .7)) + contrast_tap(fill, vec2(.8, .7));
-    // GLES diagnostic mode: amplify the threshold neighbourhood continuously.
-    // 0.179 maps to mid-gray; +/- 0.05 spans the full grayscale range.
+    float y0 = contrast_tap(fill, vec2(.5, .5)), y1 = contrast_tap(fill, vec2(.2, .3)),
+        y2 = contrast_tap(fill, vec2(.8, .3)), y3 = contrast_tap(fill, vec2(.2, .7)),
+        y4 = contrast_tap(fill, vec2(.8, .7));
+    // A majority against the threshold is the median decision for five taps:
+    // black only when at least three exceed 0.179, strictly, so a tap at
+    // exactly the threshold does not vote and the median stays white there.
+    float votes = (y0 > .179 ? 1. : 0.) + (y1 > .179 ? 1. : 0.) + (y2 > .179 ? 1. : 0.) +
+        (y3 > .179 ? 1. : 0.) + (y4 > .179 ? 1. : 0.);
 #ifndef VULKAN
-    if (mode > 4.5) return clamp(.5 + (y * .2 - .179) * 10., 0., 1.);
+    float mean = (y0 + y1 + y2 + y3 + y4) * .2;
+    // 8/7: the mean baseline; 5: the median's diagnostic. 0.179 maps to
+    // mid-gray and +/- 0.05 spans the full grayscale range, so the threshold
+    // neighbourhood is visible continuously.
+    if (mode > 7.5) return clamp(.5 + (mean - .179) * 10., 0., 1.);
+    if (mode > 6.5) return mean > .179 ? 0. : 1.;
+    if (mode > 4.5) return clamp(.5 + (contrast_median(y0, y1, y2, y3, y4) - .179) * 10., 0., 1.);
 #endif
-    return y * .2 > .179 ? 0. : 1.;
+    return votes >= 3. ? 0. : 1.;
 }
 
 void main() {
@@ -189,8 +223,10 @@ void main() {
         c = SAMPLE(c);
         // The texture's alpha is the glyph coverage; its colour is replaced.
         // Black and white are the same in every encoding, so no LIN().
+        // Mode 6 is the fallback diagnostic; 7 and 8 (the mean baseline)
+        // take the contrast path below like 4 and 5.
 #ifndef VULKAN
-        if (mode > 5.5) c = vec4(c.a, 0., c.a, c.a);
+        if (mode > 5.5 && mode < 6.5) c = vec4(c.a, 0., c.a, c.a);
         else
 #endif
         if (mode > 3.5) c = c.a > 0. ? vec4(vec3(contrast_level() * c.a), c.a) : vec4(0.);

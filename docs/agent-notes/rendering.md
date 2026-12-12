@@ -175,7 +175,14 @@ chrome, capture, or retained panel painting. General rules remain in
 * **Adaptive contrast** (`rediwm_scene_pass_add_texture_contrast`, shaped
   mode 4): a buffer whose `contrast_effect` names a glass effect by serial
   (`Buffer.setContrastEffect(glass.Effect.serial(e))`) draws its alpha in
-  black or white, as chosen from five points of that effect's blur. The effect
+  black or white, as chosen from five points of that effect's blur. The
+  decision is the spatial **median** of the five taps' relative luminance
+  (black iff at least three exceed 0.179, strictly — D3.6a), so isolated
+  bright or dark features cannot flip a control; the D3.5 arithmetic mean
+  stays selectable for native A/B comparison while
+  `REDIWM_D3_CONTRAST_MEAN=1` is set (modes 7 and 8), read once per process
+  like the other `REDIWM_D3_*` diagnostics. Mode 5's grayscale diagnostic
+  shows the median's own value. The effect
   is resolved per frame from the entries below the item
   (`scene_output_contrast.c`), so no other effect is ever read, and an effect
   above the item, on another output or destroyed is not read at all. The item

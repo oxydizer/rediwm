@@ -1,5 +1,7 @@
 // Compare the actual owned drawing backend with wlroots, independently of
 // scene traversal and output policy. A noninstalled, real-GPU fixture.
+// The D3.6 contrast gate toggles REDIWM_D3_GPU around its diagnostic draws.
+#define _POSIX_C_SOURCE 200809L
 #include "scene_pass.c"
 #include "scene_pass_draw.c"
 #include "scene_pass_target.c"

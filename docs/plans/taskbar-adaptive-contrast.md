@@ -743,3 +743,69 @@ prompt-adaptation positive cases). Each batch qualifies before the next
 begins; no denser sampling until the five-point median comparison is
 qualified.
 
+### D3.6a: five-point spatial median (2026-12-12)
+
+The decision method only; sample positions, luminance conversion,
+threshold, backdrop mapping, underlay composition and foreground colour
+policy are untouched.
+
+- **Shader** (`shaped.frag.glsl`, `contrast_level`): the five taps are taken
+  as before, then the decision counts them — black iff at least three
+  exceed 0.179, strictly, which for five taps is the median's binary form
+  and needs no sort. A tap at exactly the threshold does not vote, and a
+  background whose median sits exactly at the threshold stays white, as
+  the mean's `>` did. Mode 5's continuous diagnostic now shows the median's
+  own value, by the classic nine-exchange network (brute-force checked
+  over all 120 arrangements, ties included); the production decision never
+  sorts.
+- **Mean baseline** (`scene_pass_draw.c`): `REDIWM_D3_CONTRAST_MEAN=1`,
+  read once per process and logged once, swaps in the D3.5 arithmetic mean
+  as mode 7 (decision) and mode 8 (diagnostic grayscale) for native A/B
+  comparison. No uniform or layout change: the modes travel in the
+  existing `mode` float, and the mode-6 fallback diagnostic is now
+  range-gated so 7/8 take the contrast path. Unset, the build behaves as
+  the median alone.
+- **Gates** (`scene_pass_test_backdrop.c`): a per-tap-cell gate whose box
+  equals its capture region, so each tap sits at the centre of its own
+  3×3 cell and per-cell grays set the taps independently (the σ-8 blur's
+  discrete kernel is under one percent at the cell borders; the centre
+  cell, 5 image px from its edge, loses 2 % — the median-value cell is a
+  corner). Cases: uniform dark/bright; 0–5 bright taps (the majority
+  transition, at three); a lone bright tap at each position, adjacent and
+  opposite pairs, and the inverse dark-among-bright cases (order
+  independence and resistance); premultiplied fill composition (30 %
+  white lifts dark taps over the threshold, an opaque dark fill decides
+  alone); the diagnostic readout at the threshold-adjacent gray and over
+  a mixed multiset in two arrangements; and the fallbacks. The gate
+  asserts whichever decision the process selected, so
+  `REDIWM_D3_CONTRAST_MEAN=1 zig build test-scene-pass` gates the
+  baseline with the same cases. A host oracle (IEEE single precision,
+  the ramp's `pow()` plays this role for the crossing) checks the vote
+  contract exactly: equality at 0.179 never votes, one ulp above does,
+  and all 120 arrangements of each multiset vote identically and agree
+  with the true median's comparison.
+- **Qualification (Debug, GLES2, headless)**: `git diff --check` clean;
+  `zig build`, `zig build test` (all suites), `zig build test-scene-pass`
+  (mean baseline run too), `REDIWM_TEST_RENDERER=gles2
+  tests/taskbar_contrast.py` 25/25 — identical scenario set to the D2
+  checkpoint — and `tests/taskbar_backdrop.py` 4/4. The existing mixed
+  scenario (3 light taps, 2 dark) decides black under both methods; the
+  hover ramp and threshold scenarios are uniform per control, where
+  median and mean agree, so no harness assertion needed weakening.
+
+### D3.6a native comparison
+
+On the native desktop (GLES2, RX 6700 XT), the same build twice:
+
+```bash
+rediwm                      # the median decision (production)
+REDIWM_D3_CONTRAST_MEAN=1 rediwm    # the D3.5 mean baseline
+```
+
+Drag the bordered dark window towards and across the bar, both ways, and
+watch a title and the clock. For the capture matrix, add the experimental
+capture factor (`src/scene_output_draw.c`,
+`rediwm_scene_pass_begin_backdrop(pass, c->region, 4 * (float)v->scale)`
+→ `1.0f`, sigma unchanged) in a throwaway build of each. The grayscale
+diagnostic (`REDIWM_D3_GPU=1`) shows the median's (or, under the baseline,
+the mean's) value around 0.179 as mid-gray, ±0.05 to black or white.

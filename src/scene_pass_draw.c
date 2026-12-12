@@ -128,6 +128,20 @@ static bool wait_point(struct pass *p, struct wlr_drm_syncobj_timeline *timeline
     r->destroy_sync(p->state.display, sync);
     return ok;
 }
+// D3.6: whether REDIWM_D3_CONTRAST_MEAN keeps the D3.5 arithmetic-mean
+// decision (mode 7) in place of the median for native A/B comparison.
+// Read once per process, like the D3.5d experiments; the build is
+// byte-identical in behaviour with it unset.
+static bool contrast_mean_baseline(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        const char *value = getenv("REDIWM_D3_CONTRAST_MEAN");
+        cached = value && value[0] == '1' && value[1] == 0;
+        if (cached)
+            wlr_log(WLR_INFO, "D3 contrast: arithmetic-mean baseline active (median decision off)");
+    }
+    return cached != 0;
+}
 // Whether the contrast's blur can choose the colour of a draw at `dst` in this pass.
 // Anything else draws the texture as it is (rediwm_scene_pass_add_texture_contrast).
 static bool contrast_usable(const struct pass *p, const struct rediwm_pass_contrast *contrast, struct wlr_box dst) {
@@ -188,7 +202,12 @@ static void texture_draw(struct pass *p, const struct wlr_render_texture_options
             candidate ? candidate->extent_h : 0., candidate ? candidate->image.linear : 0,
             p->linear != NULL, p->redirected);
     }
-    uniform_1f(program, program->loc.mode, fog ? -1.f : contrast ? (diagnostic ? 5.f : 4.f) : diagnostic ? 6.f : 0.f);
+    // 4 decides by the median of the five taps, 5 is its diagnostic grayscale;
+    // 7/8 are the mean baseline's pair while REDIWM_D3_CONTRAST_MEAN is set.
+    const bool mean = contrast != NULL && contrast_mean_baseline();
+    uniform_1f(program, program->loc.mode, fog ? -1.f
+        : contrast ? (mean ? (diagnostic ? 8.f : 7.f) : (diagnostic ? 5.f : 4.f))
+                   : diagnostic ? 6.f : 0.f);
     const struct rediwm_backdrop *blur = contrast ? contrast->backdrop : NULL;
     if (contrast) {
         // dst as the backdrop's own corner and extent measure it (device pixels).
