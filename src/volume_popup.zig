@@ -654,7 +654,7 @@ pub fn routeButton(input: *Input, code: u32, state: wl.Pointer.ButtonState) bool
         input.volume_buttons |= mask;
         return true;
     }
-    if (hit == .taskbar and code == Input.btn_left) {
+    if (hit == .taskbar and (code == Input.btn_left or code == Input.btn_middle)) {
         const target = hit.taskbar;
         const item = target.bar.hitTest(target.sx, target.sy);
         if (item == .tray and item.tray == @backingInt(Taskbar.TrayKind.volume)) return false;
