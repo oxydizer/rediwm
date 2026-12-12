@@ -54,8 +54,25 @@ Audit every source-producing path, including clipboard publication, keyboard sho
 
 Batch E crosses the Files storage monitor, common build wiring and platform identity support. Coordinate storage record changes, checked device operations and FreeBSD provider qualification with their owners. The current build adds the volumes C transport to Files targets. Reuse that build helper for the compositor and its relevant test roots and confirm it introduces no GVfs dependency. Review storage-bus lifetime and device capabilities before exposing actions.
 
+Batch E exposes **Open** on verified mounts. The current UDisks unmount call
+accepts no expected mount identity. A preflight comparison still leaves a race
+while the provider resolves or authorizes the request, so the desktop withholds
+unmount on this backend. Files retains its existing device operations.
+
 ## F. Qualification and commit boundaries
 
 Keep B through E as separate commits. Run Debug builds and targeted unit tests through development. At qualification run `zig build test` and the affected desktop and Files integrations, including `tests/desktop_icons.py`, `tests/desktop_damage.py`, `tests/desktop_properties_lifecycle.py`, and `tests/files_trash.py`. Compare unexpected failures to the audited baseline. Run storage lifecycle coverage with the monitor against an isolated fake system bus and qualify action behavior with disposable mounted media. Cover duplicate records, system mounts, label collisions, missing UUID, disabled discovery, restart placement, mount/unmount/remount, device removal with pending work, and stale device operation results. Verify both inbound and internal drops reject volumes while file transfer remains unsupported there. Obtain FreeBSD evidence for the watcher and storage provider before claiming platform qualification.
 
 Visually qualify the bundled Home and both Trash states in a controlled icon search path, then with an installed external icon theme and a live switch. Capture the same desktop cells at scale 1. Check the volume art and menu with the storage fixture. Defer ReleaseSafe qualification to PR preparation. Keep the feature branch unmerged pending owner approval.
+
+`zig build test-desktop-volume-monitor -Doptimize=Debug` runs the shared
+monitor against a private fake UDisks daemon. It covers mount changes,
+unmount, removal and retirement while the monitor starts. The Zig unit suite
+checks kernel mount attribution, placement keys, stale targets and drag policy.
+Real mounted media and native FreeBSD remain separate qualification.
+
+The owner accepted D1 continuation qualification at `52373380` after a native
+Arch Linux Debug build and `desktop_damage.py` run on AMD RX 6700 XT with GLES2.
+`desktop_icons.py` failed at the same camera-invariance assertion (line 184) on
+that head and baseline `897e65a84f3e14a756c5a9eeb406fe0fb54da`. The cause remains
+unconfirmed. Full Desktop icons integration remains a release gate.

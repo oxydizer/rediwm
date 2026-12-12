@@ -11,10 +11,29 @@ const grid = @import("grid.zig");
 const config = @import("config.zig");
 const trash = @import("../files/trash.zig");
 const trash_watch = @import("trash_monitor.zig");
+const mounted_volumes = @import("mounted_volumes.zig");
 const a = std.heap.c_allocator;
 /// `untrusted`: a launcher (.desktop file) shown as the plain file it is,
 /// which never runs until the user allows it (`trustedLauncher`).
-pub const Item = struct { inode: u64 = 0, device: u64 = 0, bytes: i64 = 0, path: []const u8, name: []const u8, icon: ?icons.Entry, exec: []const u8 = "", terminal: bool = false, folder: bool = false, cell: ?grid.Cell = null, builtin: Builtin = .none, untrusted: bool = false };
+pub const Item = struct {
+    inode: u64 = 0,
+    device: u64 = 0,
+    bytes: i64 = 0,
+    path: []const u8,
+    name: []const u8,
+    icon: ?icons.Entry,
+    exec: []const u8 = "",
+    terminal: bool = false,
+    folder: bool = false,
+    cell: ?grid.Cell = null,
+    builtin: Builtin = .none,
+    volume: ?mounted_volumes.Entry = null,
+    untrusted: bool = false,
+
+    pub fn isFile(self: Item) bool {
+        return self.builtin == .none and self.volume == null;
+    }
+};
 /// Icons the desktop always shows: they are not files in the desktop folder,
 /// so they cannot be renamed, moved to the Trash or dropped onto.
 pub const Builtin = config.Builtin;
@@ -24,6 +43,7 @@ pub const Snapshot = struct {
     items: []Item,
     theme_generation: u64 = 0,
     trash_state: trash_watch.State = .{},
+    volume_revision: u64 = 0,
     wallpaper: ?@import("wallpaper.zig").Image = null,
     catalog: []const applications.AppEntry = &.{},
     /// `bottom_exclusion` from the desktop config; null defers to the host.
@@ -94,6 +114,7 @@ pub const Command = struct {
     fd: i32 = -1,
     launch_file: bool = false,
     prepare_trash: bool = false,
+    volume: ?mounted_volumes.Target = null,
     token: u64 = 0,
     file_cell: ?grid.Cell = null,
     /// Explicit operation negotiated by an inbound desktop drop.
@@ -138,7 +159,7 @@ pub fn deinitIcons() void {
     builtin_icons.deinit(a);
     builtin_icons = .empty;
 }
-fn builtinIcon(glyph: @import("ui").layout.IconId, size: i32) ?icons.Entry {
+pub fn builtinIcon(glyph: @import("ui").layout.IconId, size: i32) ?icons.Entry {
     for (builtin_icons.items) |builtin_icon| if (builtin_icon.glyph == glyph and builtin_icon.entry.size == size) return builtin_icon.entry;
     const inner = @divTrunc(size * 3, 4);
     const mask = @import("ui").shell_icons.getOwned(glyph, inner) orelse return null;
@@ -197,6 +218,8 @@ pub const Worker = struct {
     catalog: []const applications.AppEntry = &.{},
     icon_size: std.atomic.Value(i32) = .init(56),
     trash_monitor: ?*trash_watch.Monitor = null,
+    volume_revision: std.atomic.Value(u64) = .init(0),
+    volume_storage: mounted_volumes.Storage = .{},
     launched: ?Launched = null,
     open_with_result: ?OpenWithResult = null,
     open_with_launch_result: ?OpenWithLaunchResult = null,
@@ -324,6 +347,13 @@ pub const Worker = struct {
         self.refresh.store(true, .release);
         signal(self.wake_worker);
     }
+    /// The low bit is visibility. Other bits fence an earlier monitor instance.
+    pub fn setMountedVolumes(self: *Worker, enabled: bool) void {
+        const current = self.volume_revision.load(.monotonic);
+        if ((current & 1 != 0) == enabled) return;
+        self.volume_revision.store(current +% 1, .release);
+        self.requestRefresh();
+    }
     pub fn takeError(self: *Worker, out: []u8) usize {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
@@ -335,7 +365,10 @@ pub const Worker = struct {
     fn reportError(self: *Worker, operation: []const u8, err: anyerror) void {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        const message = i18n.fmt(&self.error_message, i18n.tr("Could not {operation}: {error}"), .{ .operation = operation, .@"error" = @errorName(err) }) catch i18n.tr("File operation failed");
+        const message = if (err == error.VolumeGone)
+            i18n.tr("This volume is no longer available.")
+        else
+            i18n.fmt(&self.error_message, i18n.tr("Could not {operation}: {error}"), .{ .operation = operation, .@"error" = @errorName(err) }) catch i18n.tr("File operation failed");
         self.error_len = message.len;
         if (message.ptr != &self.error_message) @memcpy(self.error_message[0..message.len], message);
         signal(self.wake_main);
@@ -400,6 +433,7 @@ pub const Worker = struct {
         // Leave any created-folder result for the next snapshot to carry forward.
         if (self.pending_theme != null or result.theme_generation != self.theme_cfg.generation) return null;
         if (!std.meta.eql(result.trash_state, self.trashState())) return null;
+        if (result.volume_revision != self.volume_revision.load(.acquire)) return null;
         self.pending = null;
         return result;
     }
@@ -505,7 +539,7 @@ pub const Worker = struct {
         _ = c.pthread_mutex_unlock(&self.mutex);
 
         const snap = try a.create(Snapshot);
-        snap.* = .{ .arena = std.heap.ArenaAllocator.init(a), .items = &.{}, .theme_generation = self.theme_cfg.generation, .trash_state = self.trashState() };
+        snap.* = .{ .arena = std.heap.ArenaAllocator.init(a), .items = &.{}, .theme_generation = self.theme_cfg.generation, .trash_state = self.trashState(), .volume_revision = self.volume_storage.revision };
         errdefer snap.destroy();
         snap.catalog = self.catalog;
         // Icon lookup and decoding belong to the worker, never the paint path.
@@ -571,6 +605,7 @@ pub const Worker = struct {
                 return std.ascii.lessThanIgnoreCase(left.name, right.name);
             }
         }.less);
+        try self.volume_storage.append(mem, &list, saved, self.theme_cfg, self.io, self.icon_size.load(.acquire));
         snap.items = try list.toOwnedSlice(mem);
         return snap;
     }
@@ -617,7 +652,10 @@ pub const Worker = struct {
         var watch = platform.watch.none;
         var scanned_trash: trash_watch.State = .{};
         const trash_fd = if (self.trash_monitor) |monitor| monitor.ready_fd else -1;
+        defer self.volume_storage.deinit();
         while (!self.stop.load(.acquire)) {
+            if (self.volume_storage.setRevision(self.volume_revision.load(.acquire), self.environ))
+                self.refresh.store(true, .release);
             if (watcher.fd >= 0 and watch < 0) {
                 _ = c.mkdir(zdir, 0o755);
                 watch = watcher.add(self.dir, .listing) orelse platform.watch.none;
@@ -667,12 +705,17 @@ pub const Worker = struct {
                 .{ .fd = self.wake_worker, .events = c.POLLIN, .revents = 0 },
                 .{ .fd = watcher.fd, .events = c.POLLIN, .revents = 0 },
                 .{ .fd = trash_fd, .events = c.POLLIN, .revents = 0 },
+                .{ .fd = self.volume_storage.monitorFd(), .events = c.POLLIN, .revents = 0 },
+                .{ .fd = self.volume_storage.mount_fd, .events = c.POLLPRI, .revents = 0 },
             };
             // Only a failed watch retry needs a clock; commands and
             // filesystem changes wake the poll directly.
             const timeout: c_int = if (watcher.fd >= 0 and watch < 0) 1000 else -1;
             _ = c.poll(&fds, fds.len, timeout);
             if (fds[0].revents & c.POLLIN != 0) drain(self.wake_worker);
+            if (fds[3].revents & c.POLLIN != 0 and self.volume_storage.drain())
+                self.refresh.store(true, .release);
+            if (fds[4].revents & (c.POLLPRI | c.POLLERR) != 0) self.refresh.store(true, .release);
             if (fds[2].revents & c.POLLIN != 0) {
                 drain(trash_fd);
                 if (!std.meta.eql(scanned_trash, self.trashState())) self.refresh.store(true, .release);
@@ -910,9 +953,18 @@ pub const Worker = struct {
             },
             .save => {
                 try std.Io.Dir.cwd().createDirPath(self.io, std.fs.path.dirname(self.layout).?);
+                const limit = 4 * 1024 * 1024;
+                const old = std.Io.Dir.cwd().readFileAlloc(self.io, self.layout, a, .limited(limit)) catch |err| switch (err) {
+                    error.FileNotFound => "",
+                    else => return err,
+                };
+                defer a.free(old);
+                const data = try config.keepVolumePositions(a, old, cmd.value);
+                defer a.free(data);
+                if (data.len > limit) return error.LayoutTooLarge;
                 const temp = try std.fmt.allocPrint(a, "{s}.tmp", .{self.layout});
                 defer a.free(temp);
-                try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = temp, .data = cmd.value });
+                try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = temp, .data = data });
                 try std.Io.Dir.renameAbsolute(temp, self.layout, self.io);
             },
             .launch => {
@@ -929,7 +981,7 @@ pub const Worker = struct {
                     "rediwm-pdf"
                 else
                     null;
-                if (!cmd.folder and cmd.value.len == 0 and bundled == null) return self.launchAssociated(cmd, mem);
+                if (cmd.volume == null and !cmd.folder and cmd.value.len == 0 and bundled == null) return self.launchAssociated(cmd, mem);
                 var sibling: [platform.exe.max_path]u8 = undefined;
                 var args: std.ArrayList([]const u8) = .empty;
                 const defaults = @import("../config_runtime/default_apps.zig");
@@ -939,7 +991,9 @@ pub const Worker = struct {
                 else
                     &.{};
                 var cwd: std.process.Child.Cwd = .inherit;
-                if (bundled) |program| {
+                if (cmd.volume != null) {
+                    try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, "rediwm-files"), cmd.path });
+                } else if (bundled) |program| {
                     try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, program), "--", cmd.path });
                 } else if (cmd.value.len > 0) {
                     if (cmd.terminal) try args.appendSlice(mem, try defaults.terminalPrefix(mem, defaults.find(entries, preferences.terminal), self.environ));
@@ -973,6 +1027,10 @@ pub const Worker = struct {
                         defer cfg.deinit();
                         themed = try @import("config").terminal_theme.wrap(mem, self.io, args.items, cfg.theme, cfg.compositor.terminal_opacity);
                     } else |_| {}
+                }
+                if (cmd.volume) |target| {
+                    if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path))
+                        return error.VolumeGone;
                 }
                 var child = try std.process.spawn(self.io, .{ .argv = themed, .cwd = cwd, .environ_map = &self.child_env });
                 var launched = Launched{ .token = cmd.token, .pid = child.id orelse 0 };
@@ -1175,4 +1233,9 @@ test "desktop system icons follow theme inheritance and reject stale snapshots" 
     try std.testing.expectEqual(builtinIcon(.home, 56).?.pixels.ptr, fallback.items[0].icon.?.pixels.ptr);
     try std.testing.expectEqual(builtinIcon(.trash_can, 56).?.pixels.ptr, fallback.items[1].icon.?.pixels.ptr);
     try std.testing.expectEqual(builtinIcon(.trash_can_full, 56).?.pixels.ptr, systemIcon(worker.theme_cfg, io, .trash, true, 56).?.pixels.ptr);
+    worker.pending = fallback;
+    worker.setMountedVolumes(true);
+    try std.testing.expect(worker.take() == null);
+    worker.setMountedVolumes(false);
+    try std.testing.expect(worker.take() == null);
 }

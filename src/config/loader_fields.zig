@@ -228,6 +228,7 @@ pub const desktop_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(DesktopCon
     .enabled = .boolean,
     .show_home = .boolean,
     .show_trash = .boolean,
+    .show_mounted_volumes = .boolean,
 };
 
 pub const ipc_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(IpcConfig), FieldRule, null) = .{

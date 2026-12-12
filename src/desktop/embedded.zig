@@ -579,7 +579,7 @@ pub const Desktop = struct {
         const index = self.app.hit(self.app.x, self.app.y) orelse return .{ .destination = .link };
         const item = self.app.icons.items[index].item;
         return .{
-            .destination = dnd.destination(item.builtin == .trash, item.folder),
+            .destination = dnd.destination(item.builtin == .trash, item.folder, item.volume != null),
             .path = item.path,
         };
     }
@@ -589,6 +589,7 @@ pub const Desktop = struct {
     pub fn dragHover(self: *Desktop) void {
         const target = self.dropAt();
         const seat = self.server.input.seat;
+        if (target.destination == .blocked) return self.drop_target.refuse(seat);
         const ctrl = if (seat.getKeyboard()) |keyboard| keyboard.getModifiers().ctrl else false;
         const preferred = self.drop_target.preferredAction(seat, target.destination == .trash, ctrl);
         if (target.destination == .trash and !self.drop_target.nativeSource(seat)) return self.drop_target.refuse(seat);
@@ -602,6 +603,7 @@ pub const Desktop = struct {
         if (self.dropOwn(button)) return true;
         if (self.transfer != .none) return false;
         const target = self.dropAt();
+        if (target.destination == .blocked) return false;
         const is_trash = target.destination == .trash;
         const is_folder = target.destination == .folder;
         const seat = self.server.input.seat;

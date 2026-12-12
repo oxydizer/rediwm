@@ -16,7 +16,6 @@ const app_requests = @import("app_requests.zig");
 const places_start = App.places_start;
 const pin_base = App.pin_base;
 const Row = App.Row;
-const formatSize = @import("app_draw.zig").formatSize;
 
 pub fn deviceBase(self: *const App) usize {
     return pin_base + self.pins.items.items.len;
@@ -515,10 +514,7 @@ pub fn cancelBookmarkPress(self: *App) void {
 
 /// What the sidebar and status line call a volume.
 pub fn deviceLabel(volume: *const volumes_mod.Volume, buf: []u8) []const u8 {
-    if (volume.label.len > 0) return volume.label;
-    var size: [32]u8 = undefined;
-    const bytes: i64 = @intCast(@min(volume.size, std.math.maxInt(i64)));
-    return i18n.fmt(buf, tr("{size} Volume"), .{ .size = formatSize(bytes, &size) }) catch tr("Volume");
+    return volumes_mod.deviceLabel(volume.label, volume.size, buf);
 }
 
 /// Starts watching for volumes. Once, after the window exists.

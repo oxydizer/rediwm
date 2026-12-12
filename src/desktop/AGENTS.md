@@ -51,6 +51,12 @@ Desktop keyboard focus and compositor drop targets are in the
   membership on the compositor thread. Hidden items retain their placement
   preference and consume worker snapshots. A collision can change the visible
   cell without replacing the saved preference.
+* Mounted volume icons use the Files storage monitor and verify its reported
+  mount roots against the kernel table on the worker. Their runtime target
+  and stable layout key have separate lifetimes. Save merges disconnected
+  volume positions. Volume icons can be repositioned, but neither drag
+  direction carries file authority. The desktop menu only opens Files;
+  UDisks has no unmount method conditional on the captured mount identity.
 * A `.desktop` file runs only if `Worker.trustedLauncher` (`watcher.zig`)
   accepts it (installed or linked into the menus, root-owned, executable, or
   an exact copy of the installed entry); otherwise it is an `untrusted` plain

@@ -13,7 +13,7 @@ pub fn copy(self: *App, cut: bool) void {
     for (self.clipboard.items) |item| a.free(item);
     self.clipboard.clearRetainingCapacity();
     self.cut = cut;
-    for (self.icons.items) |icon| if (icon.selected and icon.item.builtin == .none) {
+    for (self.icons.items) |icon| if (icon.selected and icon.removed == null and icon.item.isFile()) {
         self.clipboard.append(a, a.dupe(u8, icon.item.path) catch continue) catch {};
     };
     self.host.publishSelection(self.clipboard.items, cut);
@@ -28,11 +28,20 @@ pub fn menuBuiltin(self: *const App) watcher.Builtin {
     return if (index < self.icons.items.len) self.icons.items[index].item.builtin else .none;
 }
 
+fn menuVolume(self: *const App) bool {
+    const index = self.menu_icon orelse return false;
+    return index < self.icons.items.len and self.icons.items[index].item.volume != null;
+}
+
 pub fn menuLabels(self: *App) []const []const u8 {
     const icon_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Open With…"), i18n.msg("Cut"), i18n.msg("Copy"), i18n.msg("Rename"), i18n.msg("Move to Trash"), i18n.msg("Properties"), i18n.msg("Allow Launching") };
     const desktop_labels = [_]i18n.Message{ i18n.msg("New Folder"), i18n.msg("New File"), i18n.msg("Add Application…"), i18n.msg("Paste"), i18n.msg("Refresh"), i18n.msg("Change Wallpaper"), i18n.msg("Desktop Settings") };
     const home_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Properties") };
     const trash_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Empty Trash…"), i18n.msg("Properties") };
+    if (menuVolume(self)) {
+        self.menu_labels[0] = i18n.tr("Open");
+        return self.menu_labels[0..1];
+    }
     const messages: []const i18n.Message = switch (self.menuBuiltin()) {
         .home => &home_labels,
         .trash => &trash_labels,
@@ -44,6 +53,7 @@ pub fn menuLabels(self: *App) []const []const u8 {
 
 pub fn menuIcon(self: *App, row: usize) @import("ui").layout.IconId {
     const IconId = @import("ui").layout.IconId;
+    if (menuVolume(self)) return .chevron_right;
     if (self.menuBuiltin() == .home) return ([_]IconId{ .chevron_right, .view_list })[row];
     if (self.menuBuiltin() != .none) return ([_]IconId{ .chevron_right, .trash, .view_list })[row];
     return if (self.menu_icon != null)
@@ -53,6 +63,7 @@ pub fn menuIcon(self: *App, row: usize) @import("ui").layout.IconId {
 }
 
 pub fn menuHint(self: *App, row: usize) ?[]const u8 {
+    if (menuVolume(self)) return if (row == 0) "ENTER" else null;
     if (self.menuBuiltin() != .none) return if (row == 0) "ENTER" else null;
     return if (self.menu_icon != null)
         ([_]?[]const u8{ "ENTER", null, "CTRL+X", "CTRL+C", "F2", "DELETE", null, null })[row]
@@ -64,6 +75,10 @@ pub fn untrustedLauncher(self: *const App, index: usize) bool {
 }
 
 pub fn menuAction(self: *App, row: usize) void {
+    if (menuVolume(self)) {
+        if (row == 0) self.openSelected();
+        return;
+    }
     const builtin = self.menuBuiltin();
     if (builtin != .none) {
         if (row == 0) self.openSelected() else if (builtin == .trash and row == 1) {
@@ -84,7 +99,7 @@ pub fn menuAction(self: *App, row: usize) void {
             6 => self.beginEdit(.properties),
             // Allow Launching: the user marks the launcher executable,
             // after which it shows and runs as the application it names.
-            7 => for (self.icons.items) |icon| if (icon.selected and icon.removed == null and icon.item.untrusted) {
+            7 => for (self.icons.items) |icon| if (icon.selected and icon.removed == null and icon.item.isFile() and icon.item.untrusted) {
                 self.worker.enqueue(.{ .kind = .trust, .path = icon.item.path });
             },
             else => {},
@@ -148,7 +163,7 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
         var preview: ?@import("../icon_cache.zig").Entry = null;
         var protected_home = false;
         for (self.icons.items) |ic| {
-            if (!ic.selected or ic.removed != null or ic.item.builtin == .trash) continue;
+            if (!ic.selected or ic.removed != null or ic.item.builtin == .trash or ic.item.volume != null) continue;
             protected_home = protected_home or ic.item.builtin == .home;
             paths.append(a, ic.item.path) catch {
                 self.edit = .none;
@@ -175,7 +190,7 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
     }
     if (kind == .trash) {
         for (self.icons.items) |icon| {
-            if (!icon.selected or icon.removed != null or icon.item.builtin != .none) continue;
+            if (!icon.selected or icon.removed != null or !icon.item.isFile()) continue;
             self.deletion.add(icon.item.path, icon.item.name, icon.item.folder, icon.item.bytes, if (self.deletion.paths.items.len == 0) icon.item.icon else null) catch {
                 self.deletion.deinit();
                 self.edit = .none;
@@ -190,7 +205,7 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
         var paths: std.ArrayList([]const u8) = .empty;
         defer paths.deinit(a);
         for (self.icons.items) |ic| {
-            if (ic.selected and ic.removed == null) paths.append(a, ic.item.path) catch {
+            if (ic.selected and ic.removed == null and ic.item.isFile()) paths.append(a, ic.item.path) catch {
                 self.edit = .none;
                 return;
             };
@@ -209,7 +224,7 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
     if (kind == .add_app) self.worker.enqueue(.{ .kind = .catalog, .path = "" });
     self.edit_text.clearRetainingCapacity();
     if (kind == .rename) {
-        for (self.icons.items, 0..) |icon, i| if (icon.selected and icon.removed == null and icon.item.builtin == .none) {
+        for (self.icons.items, 0..) |icon, i| if (icon.selected and icon.removed == null and icon.item.isFile()) {
             self.rename_editor.begin(std.fs.path.basename(icon.item.path), icon.item.folder) catch {
                 self.edit = .none;
                 return;
@@ -268,8 +283,8 @@ pub fn propertiesAction(self: *App, action: @import("../files/properties.zig").A
             // Resolve the snapshot against the current desktop item, preserving
             // launcher trust and the existing desktop opening policy.
             for (self.icons.items) |ic| {
-                if (ic.removed == null and std.mem.eql(u8, ic.item.path, card.path)) {
-                    for (self.icons.items) |*item| item.selected = item.removed == null and std.mem.eql(u8, item.item.path, card.path);
+                if (ic.removed == null and ic.item.volume == null and std.mem.eql(u8, ic.item.path, card.path)) {
+                    for (self.icons.items) |*item| item.selected = item.removed == null and item.item.volume == null and std.mem.eql(u8, item.item.path, card.path);
                     self.properties_dialog.close();
                     self.edit = .none;
                     self.openSelected();
@@ -381,7 +396,7 @@ pub fn finishEdit(self: *App) void {
     defer a.free(dest);
     if (self.edit == .rename) {
         defer self.edit = .none;
-        for (self.icons.items) |icon| if (icon.selected and icon.removed == null) {
+        for (self.icons.items) |icon| if (icon.selected and icon.removed == null and icon.item.isFile()) {
             if (std.mem.eql(u8, icon.item.path, dest)) return;
             self.worker.enqueue(.{ .kind = .rename, .path = icon.item.path, .value = dest });
             break;

@@ -120,6 +120,9 @@ static void fill_drive(vol_monitor *m, const char *drive_path, vol_record *r)
     GDBusProxy *proxy = interface_of(drive, UD_DRIVE);
     text_property(proxy, "ConnectionBus", r->bus, sizeof r->bus, 0);
     text_property(proxy, "Media", r->media, sizeof r->media, 0);
+    text_property(proxy, "WWN", r->hardware, sizeof r->hardware, 1);
+    if (!r->hardware[0])
+        text_property(proxy, "Serial", r->hardware, sizeof r->hardware, 1);
     r->removable = flag_property(proxy, "Removable");
     r->optical = flag_property(proxy, "Optical");
     if (proxy)
@@ -138,6 +141,8 @@ static gboolean fill_record(vol_monitor *m, GDBusObject *object, vol_record *r)
     if (usable) {
         copy_path(r->object, sizeof r->object, path);
         text_property(block, "Device", r->device, sizeof r->device, 1);
+        text_property(block, "PreferredDevice", r->preferred_device, sizeof r->preferred_device, 1);
+        text_property(block, "IdUUID", r->uuid, sizeof r->uuid, 1);
         text_property(block, "IdLabel", r->label, sizeof r->label, 0);
         text_property(block, "HintName", r->hint_name, sizeof r->hint_name, 0);
         text_property(block, "IdType", r->fstype, sizeof r->fstype, 0);
@@ -328,8 +333,20 @@ static gpointer monitor_thread(gpointer data)
     g_main_context_push_thread_default(m->context);
 
     GError *error = NULL;
-    m->manager = g_dbus_object_manager_client_new_for_bus_sync(G_BUS_TYPE_SYSTEM, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_NONE, UD_NAME,
+    char *address = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SYSTEM, NULL, &error);
+    if (address) {
+        GDBusConnection *connection = g_dbus_connection_new_for_address_sync(address,
+            G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+            NULL, NULL, &error);
+        g_free(address);
+        if (connection) {
+            /* Losing optional storage discovery must never terminate its host. */
+            g_dbus_connection_set_exit_on_close(connection, FALSE);
+            m->manager = g_dbus_object_manager_client_new_sync(connection, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_NONE, UD_NAME,
                                                                UD_ROOT, NULL, NULL, NULL, NULL, &error);
+            g_object_unref(connection);
+        }
+    }
     if (error)
         g_error_free(error);
     if (m->manager) {
@@ -453,5 +470,10 @@ int vol_next_result(vol_monitor *m, vol_result *out)
 
 void vol_stop(vol_monitor *m)
 {
-    g_main_context_invoke(m->context, quit_loop, m->loop);
+    /* Invoke could run inline before the new monitor enters its loop. */
+    GSource *source = g_idle_source_new();
+    g_source_set_priority(source, G_PRIORITY_HIGH);
+    g_source_set_callback(source, quit_loop, m->loop, NULL);
+    g_source_attach(source, m->context);
+    g_source_unref(source);
 }

@@ -26,6 +26,9 @@ typedef struct vol_monitor vol_monitor;
 typedef struct {
     char object[160];   /* block object path: the volume's identity */
     char device[64];    /* /dev node */
+    char preferred_device[128]; /* a persistent /dev alias, if supplied */
+    char uuid[128];     /* filesystem IdUUID */
+    char hardware[128]; /* drive WWN or serial */
     char label[128];    /* IdLabel */
     char hint_name[96]; /* HintName */
     char fstype[24];    /* IdType */

@@ -46,6 +46,18 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const session_supervisor = session.session_supervisor;
     const dm_ipc_mod = session.dm_ipc_mod;
     const ws_mod = session.ws_mod;
+    const volume_monitor_test = b.addExecutable(.{
+        .name = "test-desktop-volume-monitor",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/desktop_volume_monitor.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    volume_monitor_test.root_module.addCSourceFile(.{ .file = b.path("tests/desktop_volume_monitor.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    addVolumes(b, volume_monitor_test.root_module);
+    b.step("test-desktop-volume-monitor", "Test storage discovery on a private D-Bus").dependOn(&b.addRunArtifact(volume_monitor_test).step);
     // The UI layout engine (src/ui/) isn't wired into the compositor's
     // render loop yet, but its files reach into the rest of src/ (chrome.zig
     // for its SDF primitives, text.zig for glyph metrics, ...), so its test
@@ -74,6 +86,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     ui_tests_module.linkSystemLibrary("png16", .{});
     ui_tests_module.linkSystemLibrary("libarchive", .{});
     support.addWallpaperCodec(b, ui_tests_module);
+    addVolumes(b, ui_tests_module);
     ui_tests_module.linkSystemLibrary("libpulse", .{});
     inline for (.{ .{ "c_pulse", ctx.c.pulse }, .{ "c_libinput", ctx.c.libinput }, .{ "c_png", ctx.c.png }, .{ "c_archive", ctx.c.archive } }) |entry| ui_tests_module.addImport(entry[0], entry[1]);
     ui_tests_module.linkSystemLibrary("xcb", .{});

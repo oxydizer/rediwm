@@ -8300,6 +8300,10 @@ msgstr ""
 msgid "Show more"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Show mounted volumes"
+msgstr ""
+
 #: src/control_center/sections/region.zig
 msgid "Show seconds"
 msgstr ""
@@ -9444,6 +9448,10 @@ msgstr ""
 msgid "This setting is unavailable on this device or in the current mode."
 msgstr ""
 
+#: src/desktop/watcher.zig
+msgid "This volume is no longer available."
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Three-finger Canvas pan"
 msgstr ""
@@ -9972,7 +9980,7 @@ msgstr ""
 msgid "View its connection, battery and device settings."
 msgstr ""
 
-#: src/files/app_places.zig
+#: src/files/volumes.zig
 msgid "Volume"
 msgstr ""
 
@@ -11533,7 +11541,7 @@ msgid_plural "{size} ({bytes} bytes)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/files/app_places.zig
+#: src/files/volumes.zig
 msgid "{size} Volume"
 msgstr ""
 

@@ -421,6 +421,7 @@ pub const DesktopConfig = struct {
     enabled: ?bool = null,
     show_home: bool = true,
     show_trash: bool = true,
+    show_mounted_volumes: bool = false,
 };
 
 pub const IpcConfig = struct {

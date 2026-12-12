@@ -539,7 +539,9 @@ pub fn syncDesktop(server: *Server) void {
         break :blk created;
     };
     const settings = server.config.desktop;
-    if (desktop.app.setIconVisibility(settings.show_home, settings.show_trash)) desktop.schedule();
+    const visibility_changed = desktop.app.setIconVisibility(settings.show_home, settings.show_trash);
+    const volumes_changed = desktop.app.setMountedVolumes(settings.show_mounted_volumes and !server.greeter_mode);
+    if (visibility_changed or volumes_changed) desktop.schedule();
 }
 
 /// Shows the control center's Appearance page on the output under the cursor.

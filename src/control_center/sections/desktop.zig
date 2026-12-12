@@ -162,6 +162,11 @@ fn systemIconsCard(cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             .owner = cc,
             .on_change = showTrashChanged,
         } } }),
+        try panel.allocatedRow(a, i18n.tr("Show mounted volumes"), .{ .name = "show_mounted_volumes", .kind = .{ .toggle = .{
+            .on = settings.show_mounted_volumes,
+            .owner = cc,
+            .on_change = showMountedVolumesChanged,
+        } } }),
     });
 }
 
@@ -171,6 +176,10 @@ fn showHomeChanged(owner: ?*anyopaque, _: usize, on: bool) void {
 
 fn showTrashChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     saveIconVisibility(owner, "show_trash", on);
+}
+
+fn showMountedVolumesChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    saveIconVisibility(owner, "show_mounted_volumes", on);
 }
 
 fn saveIconVisibility(owner: ?*anyopaque, comptime key: []const u8, on: bool) void {

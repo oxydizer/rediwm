@@ -19,6 +19,7 @@ const app_actions = @import("app_actions.zig");
 const app_transfer = @import("app_transfer.zig");
 const app_paint = @import("app_paint.zig");
 const system_icons = @import("app_system_icons.zig");
+const mounted_icons = @import("app_mounted_volumes.zig");
 const app_draw = @import("app_draw.zig");
 const sameImage = app_draw.sameImage;
 const copyItem = app_draw.copyItem;
@@ -64,6 +65,7 @@ pub const App = struct {
     icons: std.ArrayList(Icon) = .empty,
     show_home: bool = true,
     show_trash: bool = true,
+    show_mounted_volumes: bool = false,
     hidden_builtins: system_icons.Hidden = .initFill(null),
     /// Borrowed from the icon cache and refreshed with the worker snapshot.
     new_folder_icon: ?@import("../icon_cache.zig").Entry = null,
@@ -179,8 +181,8 @@ pub const App = struct {
         if (source >= self.icons.items.len or index >= self.icons.items.len) return false;
         const grabbed = self.icons.items[source];
         const candidate = self.icons.items[index];
-        if (grabbed.removed != null or grabbed.item.builtin != .none or
-            candidate.removed != null or candidate.item.builtin != .none) return false;
+        if (grabbed.removed != null or !grabbed.item.isFile() or
+            candidate.removed != null or !candidate.item.isFile()) return false;
         return index == source or (grabbed.selected and candidate.selected);
     }
 
@@ -289,9 +291,9 @@ pub const App = struct {
 
     pub fn syncIcons(self: *App, items: []const watcher.Item, now: i64) bool {
         for (self.icons.items) |*icon| {
-            if (icon.item.builtin != .none) continue;
+            if (!icon.item.isFile()) continue;
             var found = false;
-            for (items) |item| if (item.builtin == .none and std.mem.eql(u8, item.path, icon.item.path)) {
+            for (items) |item| if (item.isFile() and std.mem.eql(u8, item.path, icon.item.path)) {
                 found = true;
                 break;
             };
@@ -302,13 +304,14 @@ pub const App = struct {
         }
         var layout_changed = false;
         for (items) |item| {
+            if (item.volume != null) continue;
             if (item.builtin != .none) {
                 system_icons.update(self, item);
                 continue;
             }
             var found = false;
             for (self.icons.items) |*icon| {
-                if (icon.item.builtin != .none) continue;
+                if (!icon.item.isFile()) continue;
                 const same_path = std.mem.eql(u8, item.path, icon.item.path);
                 const renamed = icon.removed != null and item.inode != 0 and item.inode == icon.item.inode and item.device == icon.item.device;
                 if (!same_path and !renamed) continue;
@@ -329,12 +332,24 @@ pub const App = struct {
             layout_changed = true;
         }
         system_icons.reconcile(self, now);
+        mounted_icons.sync(self, items, now);
+        self.syncCursor();
         self.invalidate();
         return layout_changed;
     }
 
     pub const setIconVisibility = system_icons.setVisibility;
     pub const rememberSystemPosition = system_icons.rememberPosition;
+
+    pub fn setMountedVolumes(self: *App, enabled: bool) bool {
+        if (self.show_mounted_volumes == enabled) return false;
+        self.show_mounted_volumes = enabled;
+        if (!enabled) mounted_icons.sync(self, &.{}, nowMs());
+        self.worker.setMountedVolumes(enabled);
+        self.syncCursor();
+        self.invalidate();
+        return true;
+    }
     // app_layout.zig
     pub const refreshBottom = app_layout.refreshBottom;
     pub const defaultCell = app_layout.defaultCell;
@@ -378,7 +393,11 @@ pub const App = struct {
         defer positions.deinit(a);
         for (self.icons.items) |icon| {
             if (icon.removed != null) continue;
-            if (icon.item.builtin == .none) {
+            if (icon.item.volume) |volume| {
+                if (volume.layout_key.len != 0) if (icon.item.cell) |saved| {
+                    try positions.append(a, .{ .key = .{ .volume = volume.layout_key }, .cell = saved });
+                };
+            } else if (icon.item.builtin == .none) {
                 try positions.append(a, .{ .key = .{ .file = icon.item.path }, .cell = icon.cell });
             } else if (icon.item.cell) |saved| {
                 try positions.append(a, .{ .key = .{ .builtin = icon.item.builtin }, .cell = saved });

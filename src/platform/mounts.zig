@@ -57,6 +57,88 @@ pub const Table = struct {
 
 pub const Borrowed = struct { point: []const u8, anonymous: bool, remote: bool = false };
 
+/// The kernel signals changes to the mount namespace through this descriptor.
+/// Poll for POLLPRI on Linux. Other systems use the storage provider's events.
+pub fn openChanges() ?c_int {
+    if (builtin.os.tag != .linux) return null;
+    const fd = std.posix.system.open("/proc/self/mountinfo", .{ .CLOEXEC = true }, @as(std.posix.mode_t, 0));
+    return if (fd >= 0) fd else null;
+}
+
+extern fn rediwm_mounted_root_freebsd([*:0]const u8, [*:0]const u8, [*:0]const u8, [*:0]const u8) u64;
+
+/// Verify the provider's mount against the current kernel table without
+/// opening the mounted filesystem. The returned identity is session-only.
+pub fn rootId(table: ?*const Table, path: []const u8, source: []const u8, preferred: []const u8, fstype: []const u8) ?u64 {
+    if (!std.mem.startsWith(u8, source, "/dev/") or fstype.len == 0 or remoteType(fstype)) return null;
+    switch (builtin.os.tag) {
+        .linux => return linuxRootId((table orelse return null).bytes, path, source, preferred, fstype),
+        .freebsd => {
+            var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+            var source_buf: [std.fs.max_path_bytes]u8 = undefined;
+            var preferred_buf: [std.fs.max_path_bytes]u8 = undefined;
+            var type_buf: [64]u8 = undefined;
+            const mount = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0) catch return null;
+            const device = std.fmt.bufPrintSentinel(&source_buf, "{s}", .{source}, 0) catch return null;
+            const alias = std.fmt.bufPrintSentinel(&preferred_buf, "{s}", .{preferred}, 0) catch return null;
+            const kind = std.fmt.bufPrintSentinel(&type_buf, "{s}", .{fstype}, 0) catch return null;
+            const id = rediwm_mounted_root_freebsd(mount, device, alias, kind);
+            return if (id != 0) id else null;
+        },
+        else => return null,
+    }
+}
+
+fn linuxRootId(mountinfo: []const u8, path: []const u8, source: []const u8, preferred: []const u8, wanted_type: []const u8) ?u64 {
+    var id: ?u64 = null;
+    var lines = std.mem.splitScalar(u8, mountinfo, '\n');
+    while (lines.next()) |line| {
+        var fields = std.mem.splitScalar(u8, line, ' ');
+        const mount_id = fields.next() orelse continue;
+        _ = fields.next() orelse continue;
+        const device = fields.next() orelse continue;
+        const root = fields.next() orelse continue;
+        const point = fields.next() orelse continue;
+        var scratch: [4096]u8 = undefined;
+        const decoded = unescapeInto(&scratch, point) orelse continue;
+        if (!std.mem.eql(u8, path, decoded)) continue;
+        // Stacked mounts cannot be attributed safely from a pathname.
+        if (id != null) return null;
+        const separator = std.mem.indexOf(u8, line, " - ") orelse return null;
+        var tail = std.mem.splitScalar(u8, line[separator + 3 ..], ' ');
+        const fstype = tail.next() orelse return null;
+        const backing = unescapeInto(&scratch, tail.next() orelse return null) orelse return null;
+        if (!std.mem.eql(u8, source, backing) and !std.mem.eql(u8, preferred, backing)) return null;
+        const btrfs = std.mem.eql(u8, fstype, "btrfs");
+        const fuse_block = std.mem.eql(u8, fstype, "fuseblk") and
+            (std.mem.eql(u8, wanted_type, "ntfs") or std.mem.eql(u8, wanted_type, "exfat"));
+        const ntfs = std.mem.eql(u8, fstype, "ntfs3") and std.mem.eql(u8, wanted_type, "ntfs");
+        if (!fuse_block and !ntfs and !std.mem.eql(u8, fstype, wanted_type)) return null;
+        if (std.mem.startsWith(u8, device, "0:") and !btrfs and !fuse_block) return null;
+        if (!std.mem.eql(u8, root, "/") and !btrfs) return null;
+        id = std.fmt.parseInt(u64, mount_id, 10) catch return null;
+    }
+    return id;
+}
+
+test "volume mount identity requires an exact, unstacked filesystem root" {
+    const table =
+        \\42 0 8:1 / /media/My\040Disk rw - ext4 /dev/sdb1 rw
+        \\43 0 8:1 /folder /media/Bind rw - ext4 /dev/sdb1 rw
+        \\44 0 0:12 / /media/Fake rw - tmpfs /dev/sdb1 rw
+        \\45 0 0:31 /subvolume /mnt/Backup rw - btrfs /dev/sdc1 rw
+        \\46 0 8:2 / /media/Stack rw - ext4 /dev/sdb2 rw
+        \\47 0 8:3 / /media/Stack rw - ext4 /dev/sdb3 rw
+    ;
+    try std.testing.expectEqual(@as(?u64, 42), linuxRootId(table, "/media/My Disk", "/dev/sdb1", "", "ext4"));
+    try std.testing.expectEqual(null, linuxRootId(table, "/media/My Disk/inside", "/dev/sdb1", "", "ext4"));
+    try std.testing.expectEqual(null, linuxRootId(table, "/media/My Disk", "/dev/sdc1", "", "ext4"));
+    try std.testing.expectEqual(null, linuxRootId(table, "/media/Bind", "/dev/sdb1", "", "ext4"));
+    try std.testing.expectEqual(null, linuxRootId(table, "/media/Fake", "/dev/sdb1", "", "tmpfs"));
+    try std.testing.expectEqual(@as(?u64, 45), linuxRootId(table, "/mnt/Backup", "/dev/sdc1", "", "btrfs"));
+    try std.testing.expectEqual(null, linuxRootId(table, "/media/Stack", "/dev/sdb2", "", "ext4"));
+}
+
 /// The disk a filesystem lives on, for limiting how much runs on it at once
 /// (worker-pools §4.4).
 pub const Disk = struct {

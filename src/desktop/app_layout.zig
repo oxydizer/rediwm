@@ -71,7 +71,7 @@ pub fn renameGeometry(self: *App) ?rename.Geometry {
     if (self.edit == .file or self.edit == .folder) return rename.Geometry.init(self.geometry.rect(self.newFileCell()), self.geometry);
     if (self.edit != .rename) return null;
     for (self.icons.items) |icon| {
-        if (icon.selected and icon.removed == null) return rename.Geometry.init(self.geometry.rect(icon.cell), self.geometry);
+        if (icon.selected and icon.removed == null and icon.item.isFile()) return rename.Geometry.init(self.geometry.rect(icon.cell), self.geometry);
     }
     return null;
 }
