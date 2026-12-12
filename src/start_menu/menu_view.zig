@@ -571,8 +571,8 @@ pub fn categoryLabel(categories: []const u8) []const u8 {
         .{ "Settings", i18n.msg("Settings") },     .{ "System", i18n.msg("System") },
         .{ "Utility", i18n.msg("Utilities") },
     };
-    var words = std.mem.tokenizeScalar(u8, categories, ';');
-    while (words.next()) |category| {
+    var words: @import("key_file").List = .{ .raw = categories };
+    while (words.nextRaw()) |category| {
         inline for (names) |pair| if (std.mem.eql(u8, category, pair[0])) return pair[1].get();
     }
     return "";

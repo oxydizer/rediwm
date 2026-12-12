@@ -69,7 +69,7 @@ def test_responsive_before_publication():
                 client.wait_for("menu_opened", timeout_ms=5000)
                 shell = client.get_shell_state()
                 menu = shell.get("start_menu") or shell
-                # Settings is available while the scan is still running.
+                # The loading row is available while the scan is still running.
                 assert (menu.get("result_count") or 0) >= 1, menu
 
                 client.wait_for("catalog_published", timeout_ms=5000)
@@ -88,7 +88,8 @@ def test_responsive_before_publication():
 
                 client.wait_for_frame(timeout_ms=2000)
                 after = client.get_shell_state().get("start_menu") or {}
-                assert (after.get("result_count") or 0) >= 5, after  # 4 apps + Settings
+                # Settings is a separate button in the Apps view.
+                assert after["category"] == "apps" and after["result_count"] == published["catalog_entries"], after
                 print("startup: first presented/IPC before catalogue and wallpaper; open menu refreshed")
         except Exception:
             print((tmp / "compositor.log").read_text())

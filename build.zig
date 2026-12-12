@@ -114,6 +114,7 @@ pub fn build(b: *std.Build) void {
     const border_glow_mod = b.createModule(.{ .root_source_file = b.path("src/border_glow.zig"), .target = target, .optimize = optimize });
     // Public (addModule) so apps in other repositories can depend on this
     // package; see docs/app-kit.md.
+    const key_file_mod = b.addModule("key_file", .{ .root_source_file = b.path("src/key_file/mod.zig"), .target = target, .optimize = optimize });
     const ui_mod = b.addModule("ui", .{ .root_source_file = b.path("src/ui/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
     ui_mod.addImport("border_glow", border_glow_mod);
     ui_mod.addImport("i18n", i18n_mod);
@@ -193,6 +194,7 @@ pub fn build(b: *std.Build) void {
     media_mod.addImport("wayland", wayland);
     media_mod.addImport("platform", platform_mod);
     const config_mod = b.createModule(.{ .root_source_file = b.path("src/config/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    config_mod.addImport("key_file", key_file_mod);
     config_mod.addImport("ui", ui_mod);
     config_mod.addImport("i18n", i18n_mod);
     config_mod.addImport("xkbcommon", xkbcommon);
@@ -395,9 +397,13 @@ pub fn build(b: *std.Build) void {
     data.add(ctx);
 
     const session = session_build.add(ctx);
+    session.ws_mod.addImport("key_file", key_file_mod);
     const session_supervisor = session.session_supervisor;
 
     const zig_tests = tests.addZig(ctx, session);
+    const run_key_file_tests = b.addRunArtifact(b.addTest(.{ .root_module = key_file_mod }));
+    b.step("test-key-file", "Test INI, desktop entries and MIME associations").dependOn(&run_key_file_tests.step);
+    zig_tests.test_step.dependOn(&run_key_file_tests.step);
     zig_tests.test_step.dependOn(&run_media_tests.step);
     video_build.addTests(ctx, zig_tests.test_step, video.executable);
     @import("build/keys.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
@@ -415,6 +421,10 @@ pub fn build(b: *std.Build) void {
     const dbus_tests = zig_tests.dbus_tests;
     const dbus_service = zig_tests.dbus_service;
     const polkit_service = zig_tests.polkit_service;
+
+    inline for (.{ compositor.root_module, ui_tests_module, files.root_module, files_tests.root_module, images.root_module, images_tests.root_module }) |module| {
+        module.addImport("key_file", key_file_mod);
+    }
 
     inline for (.{ files.root_module, images.root_module, editor.root_module, pdf.root_module, share_picker.root_module, monitor.root_module, calculator.root_module, rediterm.root_module, files_tests.root_module, images_tests.root_module, editor_tests.root_module, pdf_tests.root_module }) |module| {
         module.addImport("app_kit", app_kit_mod);

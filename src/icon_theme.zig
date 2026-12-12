@@ -9,6 +9,7 @@
 // `index.theme` files, both of which need an explicit `std.Io` value on this
 // Zig toolchain (there is no ambient/global env or file-I/O accessor).
 const std = @import("std");
+const ini = @import("key_file");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
@@ -293,22 +294,10 @@ fn parseIndexTheme(allocator: Allocator, contents: []const u8) !ParsedIndex {
     var dir_names: std.ArrayList([]const u8) = .empty;
     defer dir_names.deinit(allocator);
 
-    var section: []const u8 = "";
-    var lines = std.mem.splitScalar(u8, contents, '\n');
-    while (lines.next()) |raw_line| {
-        const line = std.mem.trim(u8, raw_line, " \t\r");
-        if (line.len == 0 or line[0] == '#') continue;
-        if (line[0] == '[') {
-            const end = std.mem.indexOfScalar(u8, line, ']') orelse continue;
-            section = line[1..end];
-            continue;
-        }
-        if (!std.mem.eql(u8, section, "Icon Theme")) continue;
-
-        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..equals], " \t");
-        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
-
+    var pairs = ini.entries(contents, "Icon Theme");
+    while (pairs.next()) |pair| {
+        const key = pair.key;
+        const value = pair.value;
         if (std.mem.eql(u8, key, "Inherits")) {
             var parts = std.mem.splitScalar(u8, value, ',');
             while (parts.next()) |name| {
@@ -339,12 +328,12 @@ fn parseIndexTheme(allocator: Allocator, contents: []const u8) !ParsedIndex {
     var offset: usize = 0;
     var section_lines = std.mem.splitScalar(u8, contents, '\n');
     while (section_lines.next()) |raw_line| {
-        const line = std.mem.trim(u8, raw_line, " \t\r");
-        if (line.len > 0 and line[0] == '[') {
-            if (std.mem.indexOfScalar(u8, line, ']')) |end| {
-                const entry = try sections.getOrPut(allocator, line[1..end]);
+        switch (ini.Line.parse(raw_line)) {
+            .header => |name| {
+                const entry = try sections.getOrPut(allocator, name);
                 if (!entry.found_existing) entry.value_ptr.* = offset;
-            }
+            },
+            else => {},
         }
         offset += raw_line.len + 1;
     }
@@ -372,20 +361,19 @@ fn parseSubdirSection(allocator: Allocator, contents: []const u8, name: []const 
 
     var lines = std.mem.splitScalar(u8, contents, '\n');
     while (lines.next()) |raw_line| {
-        const line = std.mem.trim(u8, raw_line, " \t\r");
-        if (line.len == 0 or line[0] == '#') continue;
-        if (line[0] == '[') {
-            if (found) break; // a new section ends ours
-            const end = std.mem.indexOfScalar(u8, line, ']') orelse continue;
-            found = std.mem.eql(u8, line[1..end], name);
-            continue;
-        }
+        const pair = switch (ini.Line.parse(raw_line)) {
+            .header => |header| {
+                if (found) break;
+                found = std.mem.eql(u8, header, name);
+                continue;
+            },
+            .pair => |pair| pair,
+            .ignored => continue,
+            .invalid_header => break,
+        };
         if (!found) continue;
-
-        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..equals], " \t");
-        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
-
+        const key = pair.key;
+        const value = pair.value;
         if (std.mem.eql(u8, key, "Size")) {
             size = std.fmt.parseInt(i32, value, 10) catch size;
         } else if (std.mem.eql(u8, key, "Scale")) {

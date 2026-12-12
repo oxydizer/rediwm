@@ -4,19 +4,11 @@ const std = @import("std");
 const tr = @import("i18n").tr;
 const c = @import("c_gfx");
 const Allocator = std.mem.Allocator;
+const key_file = @import("key_file");
+const DesktopEntry = key_file.DesktopEntry;
 
-extern fn g_key_file_new() *anyopaque;
-extern fn g_key_file_unref(key_file: *anyopaque) void;
-extern fn g_key_file_load_from_data(key_file: *anyopaque, data: [*]const u8, length: usize, flags: c_int, err: ?*?*anyopaque) c_int;
-extern fn g_key_file_get_keys(key_file: *anyopaque, group: [*:0]const u8, length: ?*usize, err: ?*?*anyopaque) ?[*:null]?[*:0]u8;
-extern fn g_key_file_get_string(key_file: *anyopaque, group: [*:0]const u8, key: [*:0]const u8, err: ?*?*anyopaque) ?[*:0]u8;
-extern fn g_key_file_set_string(key_file: *anyopaque, group: [*:0]const u8, key: [*:0]const u8, value: [*:0]const u8) void;
-extern fn g_key_file_to_data(key_file: *anyopaque, length: ?*usize, err: ?*?*anyopaque) ?[*:0]u8;
-extern fn g_strfreev(strings: ?[*:null]?[*:0]u8) void;
-extern fn g_free(memory: ?*anyopaque) void;
 extern fn g_object_unref(object: *anyopaque) void;
 extern fn g_desktop_app_info_new_from_filename(filename: [*:0]const u8) ?*anyopaque;
-extern fn g_desktop_app_info_new_from_keyfile(key_file: *anyopaque) ?*anyopaque;
 extern fn g_app_info_get_default_for_type(content_type: [*:0]const u8, must_support_uris: c_int) ?*anyopaque;
 extern fn g_app_info_add_supports_type(app: *anyopaque, content_type: [*:0]const u8, err: ?*?*anyopaque) c_int;
 extern fn g_app_info_set_as_default_for_type(app: *anyopaque, content_type: [*:0]const u8, err: ?*?*anyopaque) c_int;
@@ -104,43 +96,10 @@ const Image = struct {
     }
 };
 
-fn get(file: *anyopaque, key: [*:0]const u8) ?[*:0]u8 {
-    return g_key_file_get_string(file, "Desktop Entry", key, null);
-}
-
-fn set(a: Allocator, file: *anyopaque, key: [*:0]const u8, value: []const u8) !void {
-    const value_z = try a.dupeSentinel(u8, value, 0);
-    defer a.free(value_z);
-    g_key_file_set_string(file, "Desktop Entry", key, value_z);
-}
-
-/// Quote for Desktop Entry Exec, before the key-file layer escapes backslashes.
-fn quotedExecutable(a: Allocator, path: []const u8) ![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(a);
-    try out.append(a, '"');
-    for (path) |char| {
-        if (char < 32 or char == 127) return error.InvalidDesktopEntry;
-        if (std.mem.indexOfScalar(u8, "\\\"`$", char) != null) try out.append(a, '\\');
-        try out.append(a, char);
-        if (char == '%') try out.append(a, '%');
-    }
-    try out.append(a, '"');
-    return out.toOwnedSlice(a);
-}
-
 /// Keep the bundled argument template, replacing only its executable. Desktop
 /// actions, TryExec, Path and D-Bus activation must not refer into the image.
-fn launcher(a: Allocator, source: *anyopaque, path: []const u8, icon: []const u8) ![]const u8 {
-    const kind = get(source, "Type") orelse return error.InvalidDesktopEntry;
-    defer g_free(kind);
-    if (!std.mem.eql(u8, std.mem.span(kind), "Application")) return error.InvalidDesktopEntry;
-    const name = get(source, "Name") orelse return error.InvalidDesktopEntry;
-    defer g_free(name);
-    if (std.mem.span(name).len == 0) return error.InvalidDesktopEntry;
-    const exec_z = get(source, "Exec") orelse return error.InvalidDesktopEntry;
-    defer g_free(exec_z);
-    const exec = std.mem.trim(u8, std.mem.span(exec_z), " \t");
+fn launcher(a: Allocator, content: []const u8, command_template: []const u8, path: []const u8, icon: []const u8) ![]const u8 {
+    const exec = std.mem.trim(u8, command_template, " \t");
     var end: usize = 0;
     var quote = false;
     while (end < exec.len) : (end += 1) {
@@ -153,41 +112,34 @@ fn launcher(a: Allocator, source: *anyopaque, path: []const u8, icon: []const u8
         } else if (!quote and (char == ' ' or char == '\t')) break;
     }
     if (quote or end == 0) return error.InvalidDesktopEntry;
-    const quoted = try quotedExecutable(a, path);
+    const quoted = try DesktopEntry.quoteArgument(a, path);
     defer a.free(quoted);
     // GIO checks argv[0] before expanding %% field escapes. Putting the path
     // in env's argv lets filenames containing '%' pass both loading and launch.
     const new_exec = try std.fmt.allocPrint(a, "/usr/bin/env -- {s}{s}", .{ quoted, exec[end..] });
     defer a.free(new_exec);
-    const target = g_key_file_new();
-    defer g_key_file_unref(target);
-    const keys = g_key_file_get_keys(source, "Desktop Entry", null, null) orelse return error.InvalidDesktopEntry;
-    defer g_strfreev(keys);
-    var i: usize = 0;
-    while (keys[i]) |key| : (i += 1) {
-        const k = std.mem.span(key);
+    var target = key_file.Writer.init(a);
+    defer target.deinit();
+    try target.section(DesktopEntry.section);
+    var pairs = key_file.entries(content, DesktopEntry.section);
+    while (pairs.next()) |pair| {
+        const key = DesktopEntry.Key.parse(pair.key) orelse continue;
         const keep = for ([_][]const u8{ "Name", "GenericName", "Comment", "Keywords", "Categories", "StartupWMClass", "Terminal", "MimeType", "PrefersNonDefaultGPU" }) |allowed| {
-            if (std.mem.eql(u8, k, allowed) or
-                (std.mem.startsWith(u8, k, allowed) and k.len > allowed.len and k[allowed.len] == '[')) break true;
+            if (std.mem.eql(u8, key.name, allowed)) break true;
         } else false;
-        if (!keep) continue;
-        const value = get(source, key) orelse continue;
-        defer g_free(value);
-        try set(a, target, key, std.mem.span(value));
+        // Keep translations and list escapes exactly as written.
+        if (keep) try target.put(pair.key, .{ .raw = pair.value });
     }
-    try set(a, target, "Type", "Application");
-    try set(a, target, "Exec", new_exec);
-    try set(a, target, "Icon", icon);
-    try set(a, target, "X-RediWM-AppImage", path);
-    const checked = g_desktop_app_info_new_from_keyfile(target) orelse return error.InvalidDesktopEntry;
-    g_object_unref(checked);
-    var length: usize = 0;
-    const data = g_key_file_to_data(target, &length, null) orelse return error.InvalidDesktopEntry;
-    defer g_free(data);
-    return a.dupe(u8, data[0..length]);
+    try target.put("Type", .{ .raw = "Application" });
+    try target.put("Exec", .{ .string = new_exec });
+    try target.put("Icon", .{ .string = icon });
+    try target.put("X-RediWM-AppImage", .{ .string = path });
+    return target.toOwnedSlice();
 }
 
-fn atomicWrite(a: Allocator, io: std.Io, path: []const u8, bytes: []const u8) !void {
+const Executable = struct { fd: c_int, path: [:0]const u8, mode: c.mode_t };
+
+fn atomicWrite(a: Allocator, io: std.Io, path: []const u8, bytes: []const u8, executable: ?Executable) !void {
     const tmp = try std.fmt.allocPrintSentinel(a, "{s}.XXXXXX", .{path}, 0);
     defer a.free(tmp);
     const fd = c.mkstemp(tmp);
@@ -200,6 +152,15 @@ fn atomicWrite(a: Allocator, io: std.Io, path: []const u8, bytes: []const u8) !v
         if (wrote < 0 and std.posix.errno(wrote) == .INTR) continue;
         if (wrote <= 0) return error.WriteFailed;
         sent += @intCast(wrote);
+    }
+    if (executable) |image| {
+        // Check the serialized launcher with the system's consumer before
+        // publishing it. Only the final filename is used for registration.
+        const checked = g_desktop_app_info_new_from_filename(tmp) orelse return error.InvalidDesktopEntry;
+        g_object_unref(checked);
+        // Only a valid launcher may make the image executable. Leave an
+        // already executable image in a read-only/shared location alone.
+        if (c.access(image.path, c.X_OK) != 0 and c.fchmod(image.fd, (image.mode & 0o777) | 0o100) != 0) return error.WriteFailed;
     }
     try std.Io.Dir.rename(.cwd(), tmp, .cwd(), path, io);
 }
@@ -230,9 +191,8 @@ pub fn install(a: Allocator, io: std.Io, environ: std.process.Environ, path: []c
         desktop = member;
     }
     const data = try image.cat(a, io, desktop orelse return error.MissingDesktopEntry, 64 * 1024);
-    const source = g_key_file_new();
-    defer g_key_file_unref(source);
-    if (g_key_file_load_from_data(source, data.ptr, data.len, 2, null) == 0) return error.InvalidDesktopEntry;
+    const source = try DesktopEntry.application(a, data, .{}) orelse return error.InvalidDesktopEntry;
+    const exec = source.exec orelse return error.InvalidDesktopEntry;
 
     const home = environ.getPosix("HOME") orelse return error.NoHome;
     const data_home = if (environ.getPosix("XDG_DATA_HOME")) |dir| (if (std.fs.path.isAbsolute(dir)) dir else null) else null;
@@ -248,9 +208,7 @@ pub fn install(a: Allocator, io: std.Io, environ: std.process.Environ, path: []c
 
     var icon_bytes: ?[]const u8 = image.cat(a, io, ".DirIcon", 4 * 1024 * 1024) catch null;
     if (icon_bytes == null) {
-        if (get(source, "Icon")) |icon| {
-            defer g_free(icon);
-            const name = std.mem.span(icon);
+        if (source.icon) |name| {
             if (name.len > 0 and std.mem.indexOfAny(u8, name, "/\\\n\r") == null) {
                 for ([_][]const u8{ "", ".png", ".svg", ".xpm" }) |extension| {
                     icon_bytes = image.cat(a, io, try std.fmt.allocPrint(a, "{s}{s}", .{ name, extension }), 4 * 1024 * 1024) catch continue;
@@ -265,34 +223,27 @@ pub fn install(a: Allocator, io: std.Io, environ: std.process.Environ, path: []c
         if (extension) |ext| {
             try std.Io.Dir.cwd().createDirPath(io, icon_dir);
             icon_path = try std.fmt.allocPrint(a, "{s}/{s}.{s}", .{ icon_dir, id, ext });
-            try atomicWrite(a, io, icon_path, bytes);
+            try atomicWrite(a, io, icon_path, bytes, null);
         }
     }
-    const output = try launcher(a, source, image_path, icon_path);
+    const output = try launcher(a, data, exec, image_path, icon_path);
     try std.Io.Dir.cwd().createDirPath(io, applications);
-    // An already executable image can live in a read-only/shared location.
-    // Otherwise grant owner execute, preserving ordinary access bits only.
-    if (c.access(canonical, c.X_OK) != 0 and c.fchmod(fd, (stat.st_mode & 0o777) | 0o100) != 0) return error.WriteFailed;
-    try atomicWrite(a, io, desktop_path, output);
+    try atomicWrite(a, io, desktop_path, output, .{ .fd = fd, .path = image_path, .mode = stat.st_mode });
     const app = g_desktop_app_info_new_from_filename(desktop_path) orelse return error.InvalidDesktopEntry;
     defer g_object_unref(app);
-    if (get(source, "MimeType")) |types| {
-        defer g_free(types);
-        var entries = std.mem.splitScalar(u8, std.mem.span(types), ';');
-        var failed = false;
-        while (entries.next()) |entry| {
-            if (entry.len == 0) continue;
-            if (entry.len > 255 or std.mem.indexOfScalar(u8, entry, '/') == null or std.mem.indexOfAny(u8, entry, " \t\r\n\\") != null) continue;
-            const mime = try a.dupeSentinel(u8, entry, 0);
-            if (g_app_info_add_supports_type(app, mime, null) == 0) failed = true;
-            // Claim unhandled URL schemes (including Unity's sign-in callback),
-            // preserving an existing user choice and all file-type defaults.
-            if (std.mem.startsWith(u8, entry, "x-scheme-handler/")) {
-                if (g_app_info_get_default_for_type(mime, 0)) |existing| {
-                    g_object_unref(existing);
-                } else if (g_app_info_set_as_default_for_type(app, mime, null) == 0) failed = true;
-            }
+    var entries = source.mime_types;
+    var failed = false;
+    while (try entries.next(a)) |entry| {
+        if (entry.len > 255 or std.mem.indexOfScalar(u8, entry, '/') == null or std.mem.indexOfAny(u8, entry, " \t\r\n\\;") != null) continue;
+        const mime = try a.dupeSentinel(u8, entry, 0);
+        if (g_app_info_add_supports_type(app, mime, null) == 0) failed = true;
+        // Claim unhandled URL schemes (including Unity's sign-in callback),
+        // preserving an existing user choice and all file-type defaults.
+        if (std.mem.startsWith(u8, entry, "x-scheme-handler/")) {
+            if (g_app_info_get_default_for_type(mime, 0)) |existing| {
+                g_object_unref(existing);
+            } else if (g_app_info_set_as_default_for_type(app, mime, null) == 0) failed = true;
         }
-        if (failed) return error.AssociationFailed;
     }
+    if (failed) return error.AssociationFailed;
 }

@@ -3,6 +3,7 @@
 //! that is a symlink (another tool's generated output) is replaced by a regular
 //! file holding its current contents; a rollback puts the link back.
 const std = @import("std");
+const ini = @import("key_file");
 const theme = @import("ui").theme;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -45,7 +46,7 @@ pub fn qtEnabled(a: Allocator, io: Io, home: []const u8) !bool {
     defer a.free(path);
     const content = try readOptional(a, io, path) orelse return false;
     defer a.free(content);
-    return std.mem.eql(u8, iniValue(content, "Applications", "qt") orelse "false", "true");
+    return std.mem.eql(u8, ini.get(content, "Applications", "qt") orelse "false", "true");
 }
 
 const Color = [3]u8;
@@ -333,57 +334,11 @@ pub fn kdeGlobals(a: Allocator, content: []const u8, palette: Palette) ![]u8 {
     for (groups) |group| for ([_][]const Role{ group.roles, &shared }) |roles| for (roles) |role| {
         var buf: [11]u8 = undefined;
         const value = std.fmt.bufPrint(&buf, "{d},{d},{d}", .{ role.color[0], role.color[1], role.color[2] }) catch unreachable;
-        const next = try patchIni(a, current, group.section, role.key, value);
+        const next = try ini.set(a, current, group.section, role.key, .{ .raw = value });
         a.free(current);
         current = next;
     };
     return current;
-}
-
-pub fn iniValue(content: []const u8, section: []const u8, key: []const u8) ?[]const u8 {
-    var lines = std.mem.splitScalar(u8, content, '\n');
-    var inside = false;
-    var result: ?[]const u8 = null;
-    while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t\r");
-        if (line.len == 0 or line[0] == '#' or line[0] == ';') continue;
-        if (line[0] == '[') {
-            inside = std.mem.eql(u8, std.mem.trim(u8, line, "[]"), section);
-            continue;
-        }
-        if (!inside) continue;
-        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        if (std.mem.eql(u8, std.mem.trim(u8, line[0..equals], " \t"), key)) result = std.mem.trim(u8, line[equals + 1 ..], " \t\r");
-    }
-    return result;
-}
-
-pub fn patchIni(a: Allocator, content: []const u8, section: []const u8, key: []const u8, value: []const u8) ![]u8 {
-    if (std.mem.indexOfAny(u8, value, "\n\r\x00") != null) return error.InvalidValue;
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(a);
-    var inside = false;
-    var inserted = false;
-    var lines = std.mem.splitScalar(u8, content, '\n');
-    while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t\r");
-        if (std.mem.startsWith(u8, line, "[")) {
-            inside = std.mem.eql(u8, std.mem.trim(u8, line, "[]"), section);
-            try appendFmt(&out, a, "{s}\n", .{raw});
-            if (inside and !inserted) {
-                try appendFmt(&out, a, "{s}={s}\n", .{ key, value });
-                inserted = true;
-            }
-            continue;
-        }
-        if (inside) if (std.mem.indexOfScalar(u8, line, '=')) |equals| {
-            if (std.mem.eql(u8, std.mem.trim(u8, line[0..equals], " \t"), key)) continue;
-        };
-        if (raw.len == 0 and lines.index == null) break;
-        try appendFmt(&out, a, "{s}\n", .{raw});
-    }
-    if (!inserted) try appendFmt(&out, a, "[{s}]\n{s}={s}\n", .{ section, key, value });
-    return out.toOwnedSlice(a);
 }
 
 const css_begin = "/* BEGIN REDIWM APP COLORS */";
@@ -538,17 +493,17 @@ pub fn applyRevision(a: Allocator, io: Io, home: []const u8, toolkit: Toolkit, p
                 const scheme = try std.fs.path.join(alloc, &.{ home, version, "colors/rediwm.conf" });
                 const config = try std.fmt.allocPrint(alloc, "{s}/{s}/{s}.conf", .{ home, version, version });
                 var content: []const u8 = try readOptional(alloc, io, config) orelse "";
-                content = try patchIni(alloc, content, "Appearance", "custom_palette", "true");
-                content = try patchIni(alloc, content, "Appearance", "color_scheme_path", try quotedPath(alloc, scheme));
-                content = try patchIni(alloc, content, "Appearance", "style", if (styled) qt_style else "Fusion");
-                if (revision) |value| content = try patchIni(alloc, content, "RediWM", "palette_revision", value);
+                content = try ini.set(alloc, content, "Appearance", "custom_palette", .{ .raw = "true" });
+                content = try ini.set(alloc, content, "Appearance", "color_scheme_path", .{ .raw = try quotedPath(alloc, scheme) });
+                content = try ini.set(alloc, content, "Appearance", "style", .{ .raw = if (styled) qt_style else "Fusion" });
+                if (revision) |value| content = try ini.set(alloc, content, "RediWM", "palette_revision", .{ .raw = value });
                 try transaction.add(scheme, colors, false);
                 try transaction.add(config, content, true);
             }
             const kdeglobals = try std.fs.path.join(alloc, &.{ home, "kdeglobals" });
             try transaction.add(kdeglobals, try kdeGlobals(alloc, try readOptional(alloc, io, kdeglobals) orelse "", palette), true);
             const state = try std.fs.path.join(alloc, &.{ home, "rediwm/app-colors.conf" });
-            try transaction.add(state, try patchIni(alloc, try readOptional(alloc, io, state) orelse "", "Applications", "qt", "true"), true);
+            try transaction.add(state, try ini.set(alloc, try readOptional(alloc, io, state) orelse "", "Applications", "qt", .{ .raw = "true" }), true);
         },
     }
     try transaction.commit();
@@ -623,20 +578,20 @@ test "browser colours match the preference with muted levels, keeping the accent
     try std.testing.expectEqual(light, browserPalette(light, false));
     const qt = try qtColorsWithBrowser(std.testing.allocator, dark, light);
     defer std.testing.allocator.free(qt);
-    try std.testing.expectEqualStrings(&hex(light.fg), iniValue(qt, "Chromium", "active_colors").?[0..7]);
-    try std.testing.expectEqualStrings(&hex(dark.fg), iniValue(qt, "ColorScheme", "active_colors").?[0..7]);
+    try std.testing.expectEqualStrings(&hex(light.fg), ini.get(qt, "Chromium", "active_colors").?[0..7]);
+    try std.testing.expectEqualStrings(&hex(dark.fg), ini.get(qt, "ColorScheme", "active_colors").?[0..7]);
 }
 
 test "app colors edits are idempotent and scoped to their INI section" {
     const a = std.testing.allocator;
     const original = "# keep\n[Other]\ncustom_palette=false\n[Appearance]\nstyle=Old\ncustom_palette=false\n[Fonts]\ngeneral=Example\n";
-    const first = try patchIni(a, original, "Appearance", "custom_palette", "true");
+    const first = try ini.set(a, original, "Appearance", "custom_palette", .{ .raw = "true" });
     defer a.free(first);
-    const second = try patchIni(a, first, "Appearance", "custom_palette", "true");
+    const second = try ini.set(a, first, "Appearance", "custom_palette", .{ .raw = "true" });
     defer a.free(second);
     try std.testing.expectEqualStrings(first, second);
-    try std.testing.expectEqualStrings("false", iniValue(second, "Other", "custom_palette").?);
-    try std.testing.expectEqualStrings("Example", iniValue(second, "Fonts", "general").?);
+    try std.testing.expectEqualStrings("false", ini.get(second, "Other", "custom_palette").?);
+    try std.testing.expectEqualStrings("Example", ini.get(second, "Fonts", "general").?);
     const css = try patchCss(a, "/* user */\nbutton { color: red; }\n");
     defer a.free(css);
     const again = try patchCss(a, css);
@@ -718,9 +673,9 @@ test "kdeglobals export replaces stale roles in place and is idempotent" {
     const second = try kdeGlobals(a, first, p);
     defer a.free(second);
     try std.testing.expectEqualStrings(first, second);
-    try std.testing.expectEqualStrings("51,26,0", iniValue(first, "Colors:Window", "BackgroundNormal").?);
-    try std.testing.expectEqualStrings("1,2,3", iniValue(first, "Colors:Window", "ForegroundNeutral").?);
-    try std.testing.expectEqualStrings("Old", iniValue(first, "General", "ColorScheme").?);
-    try std.testing.expect(iniValue(first, "Colors:Header][Inactive", "BackgroundNormal") != null);
+    try std.testing.expectEqualStrings("51,26,0", ini.get(first, "Colors:Window", "BackgroundNormal").?);
+    try std.testing.expectEqualStrings("1,2,3", ini.get(first, "Colors:Window", "ForegroundNeutral").?);
+    try std.testing.expectEqualStrings("Old", ini.get(first, "General", "ColorScheme").?);
+    try std.testing.expect(ini.get(first, "Colors:Header][Inactive", "BackgroundNormal") != null);
     try std.testing.expect(std.mem.indexOf(u8, first, "[Colors:Header][Inactive]\n") != null);
 }

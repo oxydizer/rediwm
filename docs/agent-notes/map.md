@@ -87,6 +87,9 @@ around `helper.hpp`, all in `namespace helper`.
 
 ## Shared modules
 
+The public [key_file module](../key-file.md) in `src/key_file/` handles INI
+edits, desktop entries, localised fields, escaped lists and MIME associations.
+
 No compositor imports (`build.zig` enforces the direction): `ui` (`src/ui/`:
 widgets, layout, text, theme, animation), `config` (`src/config/`: parsing and
 saving `config.toml`), `dbus`, `i18n`, `memory` and `protocol`
@@ -156,7 +159,7 @@ and `effects/minimize_mesh.zig` (minimize snapshots and deformation),
 
 * **Start menu** (`start_menu/`): `panel.zig` re-exports `StartMenu`
   (`StartMenu.zig` + `menu_*.zig`); the app catalog is `applications.zig`
-  with `desktop_file.zig` and `scan.zig`; `launch.zig`, `search.zig`.
+  with `key_file/desktop.zig` and `scan.zig`; `launch.zig`, `search.zig`.
   The start menu and the centred launcher (`Mode.launcher`: wider, 6 tile
   columns, All two by two) are one tree, built by `menu_view.zig`, which
   knows nothing of the compositor and is painted off screen by

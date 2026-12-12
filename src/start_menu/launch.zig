@@ -6,7 +6,6 @@
 const i18n = @import("i18n");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Io = std.Io;
 
 const applications = @import("applications.zig");
 const AppEntry = applications.AppEntry;
@@ -248,33 +247,16 @@ fn launchRevalidated(
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const content = Io.Dir.cwd().readFileAlloc(server.io, entry.desktop_file_path, a, .limited(512 * 1024)) catch {
-        return error.EntryNoLongerAvailable;
-    };
-    const parsed = applications.parseDesktopFile(a, content, applications.Locale.forLanguage(i18n.resolve(server.config.region.language, server.environ))) orelse {
-        return error.EntryNoLongerAvailable;
-    };
-    if (!applications.checkDesktopVisibility(parsed, server.environ.getPosix("XDG_CURRENT_DESKTOP"))) {
+    const locale = applications.catalogLocale(i18n.resolve(server.config.region.language, server.environ));
+    const parsed = (applications.readLauncher(a, server.io, entry.desktop_file_path, locale) catch
+        return error.EntryNoLongerAvailable) orelse return error.EntryNoLongerAvailable;
+    if (!parsed.visibleIn(server.environ.getPosix("XDG_CURRENT_DESKTOP"))) {
         return error.EntryNoLongerAvailable;
     }
     if (parsed.try_exec) |try_exec| {
         if (!applications.checkTryExec(try_exec, server.environ)) return error.EntryNoLongerAvailable;
     }
-    const live = AppEntry{
-        .id = entry.id,
-        .desktop_file_path = entry.desktop_file_path,
-        .name = parsed.name orelse entry.name,
-        .generic_name = parsed.generic_name,
-        .comment = parsed.comment,
-        .icon = parsed.icon,
-        .exec = parsed.exec orelse "",
-        .path = parsed.path,
-        .try_exec = parsed.try_exec,
-        .terminal = parsed.terminal,
-        .keywords = parsed.keywords orelse "",
-        .categories = parsed.categories orelse "",
-        .dbus_activatable = parsed.dbus_activatable,
-    };
+    const live = AppEntry.fromDesktop(entry.id, entry.desktop_file_path, parsed);
     return launchReady(allocator, server, &live, uris);
 }
 

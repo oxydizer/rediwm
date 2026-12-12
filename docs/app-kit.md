@@ -7,6 +7,9 @@ built-in ones. The app is an ordinary Wayland client, so it needs nothing
 from the compositor and runs elsewhere too (it draws its own titlebar when
 the compositor doesn't decorate windows).
 
+For INI settings, localised desktop entries and MIME associations, the
+same package exports a standalone [key_file module](key-file.md).
+
 ## What you get
 
 `@import("app_kit")` provides:

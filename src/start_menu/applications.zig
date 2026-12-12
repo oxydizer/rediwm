@@ -16,7 +16,9 @@ const platform = @import("platform");
 
 const catalog_cache = @import("catalog_cache.zig");
 const startup = @import("../startup.zig");
-const i18n = @import("i18n");
+const key_file = @import("key_file");
+const DesktopEntry = key_file.DesktopEntry;
+const Locale = key_file.Locale;
 const stats = @import("../ipc/stats.zig");
 
 const log = std.log.scoped(.catalog);
@@ -37,17 +39,68 @@ pub const AppEntry = struct {
     path: ?[]const u8 = null,
     try_exec: ?[]const u8 = null,
     terminal: bool = false,
+    /// Encoded lists, also stored in the catalogue cache.
     keywords: []const u8 = "",
     categories: []const u8 = "",
     dbus_activatable: bool = false,
+
+    pub fn fromDesktop(id: []const u8, file_path: []const u8, entry: DesktopEntry) AppEntry {
+        return .{
+            .id = id,
+            .desktop_file_path = file_path,
+            .name = entry.name.?,
+            .generic_name = entry.generic_name,
+            .comment = entry.comment,
+            .icon = entry.icon,
+            .startup_wm_class = entry.startup_wm_class,
+            .exec = entry.exec orelse "",
+            .path = entry.path,
+            .try_exec = entry.try_exec,
+            .terminal = entry.terminal,
+            .keywords = entry.keywords.raw,
+            .categories = entry.categories.raw,
+            .dbus_activatable = entry.dbus_activatable,
+        };
+    }
 };
 
-const desktop_file = @import("desktop_file.zig");
-pub const Locale = desktop_file.Locale;
-pub const ParsedEntry = desktop_file.ParsedEntry;
-pub const parseDesktopFile = desktop_file.parseDesktopFile;
-pub const checkTryExec = desktop_file.checkTryExec;
-pub const checkDesktopVisibility = desktop_file.checkDesktopVisibility;
+/// RediWM's bare Portuguese selection follows Brazilian Portuguese. Keep
+/// this policy out of the locale parser used to match keys in the file.
+pub fn catalogLocale(language: []const u8) Locale {
+    var locale = Locale.parse(language);
+    if (locale.country.len == 0 and std.ascii.eqlIgnoreCase(locale.lang, "pt")) locale.country = "BR";
+    return locale;
+}
+
+/// The launcher, provisional cache check and desktop trust check all read
+/// application files with the same limit. A present invalid file masks
+/// lower-priority installations, so keep it distinct from a read error.
+pub fn readLauncher(arena: Allocator, io: Io, path: []const u8, locale: Locale) !?DesktopEntry {
+    const content = try Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(512 * 1024));
+    return DesktopEntry.application(arena, content, locale);
+}
+
+pub fn checkTryExec(try_exec: []const u8, environ: std.process.Environ) bool {
+    if (try_exec.len == 0) return true;
+    if (try_exec[0] == '/') {
+        var buf: [std.posix.PATH_MAX]u8 = undefined;
+        if (try_exec.len >= buf.len) return false;
+        @memcpy(buf[0..try_exec.len], try_exec);
+        buf[try_exec.len] = 0;
+        const zpath: [*:0]const u8 = buf[0..try_exec.len :0];
+        return c.access(zpath, c.X_OK) == 0;
+    }
+
+    const path_env = environ.getPosix("PATH") orelse "/usr/local/bin:/usr/bin:/bin";
+    var parts = std.mem.splitScalar(u8, path_env, ':');
+    while (parts.next()) |dir| {
+        if (dir.len == 0) continue;
+        var buf: [std.posix.PATH_MAX]u8 = undefined;
+        const candidate = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, try_exec }, 0) catch continue;
+        if (c.access(candidate.ptr, c.X_OK) == 0) return true;
+    }
+    return false;
+}
 
 pub const Snapshot = struct {
     refs: std.atomic.Value(u32) = std.atomic.Value(u32).init(1),
@@ -555,13 +608,13 @@ test "desktop file parsing and localization" {
     defer arena.deinit();
 
     const loc_de = Locale{ .lang = "de", .country = "DE" };
-    const parsed_de = parseDesktopFile(arena.allocator(), fixture, loc_de) orelse return error.TestFailed;
+    const parsed_de = try DesktopEntry.application(arena.allocator(), fixture, loc_de) orelse return error.TestFailed;
     try std.testing.expectEqualStrings("Dateien", parsed_de.name.?);
     try std.testing.expectEqualStrings("File Manager", parsed_de.generic_name.?);
     try std.testing.expectEqualStrings("nautilus %U", parsed_de.exec.?);
 
     const loc_en = Locale{ .lang = "en" };
-    const parsed_en = parseDesktopFile(arena.allocator(), fixture, loc_en) orelse return error.TestFailed;
+    const parsed_en = try DesktopEntry.application(arena.allocator(), fixture, loc_en) orelse return error.TestFailed;
     try std.testing.expectEqualStrings("Files", parsed_en.name.?);
 }
 
@@ -583,23 +636,23 @@ test "desktop file hidden override" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
 
-    const parsed = parseDesktopFile(arena.allocator(), fixture, .{}) orelse return error.TestFailed;
+    const parsed = try DesktopEntry.application(arena.allocator(), fixture, .{}) orelse return error.TestFailed;
     try std.testing.expect(parsed.hidden);
-    try std.testing.expect(!checkDesktopVisibility(parsed, null));
+    try std.testing.expect(!parsed.visibleIn(null));
 }
 
 test "bare Portuguese requests Brazil without promoting generic desktop keys" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const entry = parseDesktopFile(arena.allocator(),
+    const entry = (try DesktopEntry.application(arena.allocator(),
         \\[Desktop Entry]
         \\Type=Application
         \\Name=Files
         \\Name[pt_BR]=Arquivos
         \\Name[pt]=Ficheiros
         \\Exec=/bin/true
-    , Locale.forLanguage("pt.UTF-8")).?;
+    , catalogLocale("pt.UTF-8"))).?;
     try std.testing.expectEqualStrings("Arquivos", entry.name.?);
-    try std.testing.expectEqualStrings("", Locale.parseLocale("pt").country);
-    try std.testing.expectEqualStrings("PT", Locale.forLanguage("pt_PT.UTF-8").country);
+    try std.testing.expectEqualStrings("", Locale.parse("pt").country);
+    try std.testing.expectEqualStrings("PT", catalogLocale("pt_PT.UTF-8").country);
 }

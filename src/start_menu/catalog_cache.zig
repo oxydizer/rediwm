@@ -11,7 +11,8 @@ const AppEntry = applications.AppEntry;
 
 const log = std.log.scoped(.catalog_cache);
 
-pub const schema_version: u16 = 2;
+// v3 keeps desktop list escapes intact and uses the new locale matching rules.
+pub const schema_version: u16 = 3;
 pub const max_bytes: usize = 4 * 1024 * 1024;
 pub const max_string: usize = 64 * 1024;
 pub const max_entries: u32 = 4096;

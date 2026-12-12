@@ -114,19 +114,9 @@ pub fn indexOf(themes: []const Theme, id: []const u8) ?usize {
 
 /// `Name=` in the `[Icon Theme]` group.
 fn themeName(index: []const u8) ?[]const u8 {
-    var in_group = false;
-    var lines = std.mem.splitScalar(u8, index, '\n');
-    while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t\r");
-        if (line.len > 0 and line[0] == '[') {
-            in_group = std.mem.eql(u8, line, "[Icon Theme]");
-            continue;
-        }
-        if (!in_group or !std.mem.startsWith(u8, line, "Name")) continue;
-        const rest = std.mem.trimStart(u8, line["Name".len..], " \t");
-        if (rest.len == 0 or rest[0] != '=') continue;
-        const name = std.mem.trim(u8, rest[1..], " \t");
-        if (name.len > 0) return name;
+    var pairs = @import("key_file").entries(index, "Icon Theme");
+    while (pairs.next()) |pair| {
+        if (std.mem.eql(u8, pair.key, "Name") and pair.value.len > 0) return pair.value;
     }
     return null;
 }

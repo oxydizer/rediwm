@@ -18,8 +18,8 @@ pub const Preferences = struct { file_manager: []const u8 = "", terminal: []cons
 
 pub fn matches(entry: apps.AppEntry, kind: Kind) bool {
     const category = if (kind == .file_manager) "FileManager" else "TerminalEmulator";
-    var parts = std.mem.splitScalar(u8, entry.categories, ';');
-    while (parts.next()) |part| if (std.mem.eql(u8, part, category)) return true;
+    var parts: @import("key_file").List = .{ .raw = entry.categories };
+    while (parts.nextRaw()) |part| if (std.mem.eql(u8, part, category)) return true;
     return kind == .file_manager and std.mem.eql(u8, entry.id, "rediwm-files.desktop");
 }
 

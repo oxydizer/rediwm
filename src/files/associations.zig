@@ -4,6 +4,7 @@
 //! Icon candidates run on the directory worker; application snapshots belong
 //! to the Open With dialog. Neither owns the UI icon cache.
 const std = @import("std");
+const key_file = @import("key_file");
 const mime_db = @import("../mime_db.zig");
 const collation = @import("collation.zig");
 const Allocator = std.mem.Allocator;
@@ -124,11 +125,6 @@ extern fn g_app_info_supports_files(app: *anyopaque) c_int;
 extern fn g_app_info_supports_uris(app: *anyopaque) c_int;
 extern fn g_app_info_set_as_default_for_type(app: *anyopaque, content_type: [*:0]const u8, err: ?*?*anyopaque) c_int;
 extern fn g_get_user_config_dir() [*:0]const u8;
-extern fn g_key_file_new() *anyopaque;
-extern fn g_key_file_unref(key_file: *anyopaque) void;
-extern fn g_key_file_load_from_file(key_file: *anyopaque, filename: [*:0]const u8, flags: c_int, err: ?*?*anyopaque) c_int;
-extern fn g_key_file_get_keys(key_file: *anyopaque, group: [*:0]const u8, length: ?*usize, err: ?*?*anyopaque) ?[*:null]?[*:0]u8;
-extern fn g_strfreev(strings: ?[*:null]?[*:0]u8) void;
 extern fn g_file_new_for_path(path: [*:0]const u8) *anyopaque;
 extern fn g_app_info_launch(app: *anyopaque, files: ?*List, context: ?*anyopaque, err: ?*?*GError) c_int;
 
@@ -242,29 +238,6 @@ pub const Applications = struct {
         self.arena.deinit();
     }
 
-    fn saveDefault(self: *Applications, app: *anyopaque) !void {
-        // GIO merges aliases in file order when reading defaults, but its
-        // setter updates only the exact key. An older video/x-matroska entry
-        // can therefore override a newly saved video/matroska preference.
-        const a = self.arena.child_allocator;
-        const filename = try std.fmt.allocPrintSentinel(a, "{s}/mimeapps.list", .{g_get_user_config_dir()}, 0);
-        defer a.free(filename);
-        const key_file = g_key_file_new();
-        defer g_key_file_unref(key_file);
-        if (g_key_file_load_from_file(key_file, filename, 0, null) != 0) {
-            if (g_key_file_get_keys(key_file, "Default Applications", null, null)) |keys| {
-                defer g_strfreev(keys);
-                var i: usize = 0;
-                while (keys[i]) |key| : (i += 1) {
-                    if (std.mem.eql(u8, std.mem.span(key), self.content_type)) continue;
-                    if (!mime_db.equals(std.mem.span(key), self.content_type)) continue;
-                    if (g_app_info_set_as_default_for_type(app, key, null) == 0) return error.DefaultFailed;
-                }
-            }
-        }
-        if (g_app_info_set_as_default_for_type(app, self.content_type, null) == 0) return error.DefaultFailed;
-    }
-
     /// Creates an owned launch request that can safely cross a worker boundary.
     /// The request holds its own GIO reference and path copies; it does not borrow
     /// this dialog's snapshot or allocator.
@@ -368,66 +341,49 @@ pub const LaunchIntent = struct {
     }
 };
 
+fn userMimeApps(arena: Allocator) !key_file.MimeApps {
+    const filename = try std.fs.path.join(arena, &.{ std.mem.span(g_get_user_config_dir()), "mimeapps.list" });
+    var threaded: std.Io.Threaded = .init_single_threaded;
+    const content = std.Io.Dir.cwd().readFileAlloc(threaded.io(), filename, arena, .limited(16 * 1024 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => return .{ .content = "" },
+        else => return err,
+    };
+    if (std.mem.indexOfScalar(u8, content, 0) != null) return error.InvalidMimeApps;
+    return .{ .content = content };
+}
+
 fn saveDefaultForType(allocator: Allocator, app: *anyopaque, content_type: [:0]const u8) !void {
     // GIO merges aliases in file order when reading defaults, but its setter
     // updates only the exact key. Update every existing MIME alias as well.
-    const filename = try std.fmt.allocPrintSentinel(allocator, "{s}/mimeapps.list", .{g_get_user_config_dir()}, 0);
-    defer allocator.free(filename);
-    const key_file = g_key_file_new();
-    defer g_key_file_unref(key_file);
-    if (g_key_file_load_from_file(key_file, filename, 0, null) != 0) {
-        if (g_key_file_get_keys(key_file, "Default Applications", null, null)) |keys| {
-            defer g_strfreev(keys);
-            var i: usize = 0;
-            while (keys[i]) |key| : (i += 1) {
-                if (std.mem.eql(u8, std.mem.span(key), content_type)) continue;
-                if (!mime_db.equals(std.mem.span(key), content_type)) continue;
-                if (g_app_info_set_as_default_for_type(app, key, null) == 0) return error.DefaultFailed;
-            }
-        }
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const file = try userMimeApps(arena.allocator());
+    var defaults = file.entries(.defaults);
+    while (defaults.next()) |pair| {
+        if (std.mem.eql(u8, pair.key, content_type) or !mime_db.equals(pair.key, content_type)) continue;
+        var alias: TypeZ = undefined;
+        const key = alias.set(pair.key) orelse continue;
+        if (g_app_info_set_as_default_for_type(app, key, null) == 0) return error.DefaultFailed;
     }
     if (g_app_info_set_as_default_for_type(app, content_type, null) == 0) return error.DefaultFailed;
 }
 
 extern fn g_app_info_get_id(app: *anyopaque) ?[*:0]const u8;
-extern fn g_key_file_get_string(key_file: *anyopaque, group: [*:0]const u8, key: [*:0]const u8, err: ?*?*anyopaque) ?[*:0]u8;
 
 /// Whether the user chose, in their own mimeapps.list, a default application
 /// for this file's type other than `bundled_id`. GIO's own default also names
 /// whatever happens to be installed first, which is not a choice: a bundled
 /// app that has no explicit rival keeps its files.
 pub fn hasExplicitDefault(path: []const u8, bundled_id: []const u8) bool {
-    const filename = std.heap.c_allocator.dupeSentinel(u8, path, 0) catch return false;
-    defer std.heap.c_allocator.free(filename);
-    const content_type = mime_db.guess(filename);
-    const list = std.fmt.allocPrintSentinel(std.heap.c_allocator, "{s}/mimeapps.list", .{g_get_user_config_dir()}, 0) catch return false;
-    defer std.heap.c_allocator.free(list);
-    const key_file = g_key_file_new();
-    defer g_key_file_unref(key_file);
-    if (g_key_file_load_from_file(key_file, list, 0, null) == 0) return false;
-    const keys = g_key_file_get_keys(key_file, "Default Applications", null, null) orelse return false;
-    defer g_strfreev(keys);
-    var i: usize = 0;
-    while (keys[i]) |key| : (i += 1) {
-        if (!mime_db.equals(std.mem.span(key), content_type)) continue;
-        const value = g_key_file_get_string(key_file, "Default Applications", key, null) orelse continue;
-        defer g_free(value);
-        if (choosesOther(std.mem.span(value), bundled_id, installed)) return true;
-    }
-    return false;
-}
-
-/// Whether a `mimeapps.list` value (desktop ids, preferred first) picks an
-/// app other than `bundled_id`. Like GIO, it skips ids no longer installed:
-/// an app the user chose and then removed is no choice now, and with every
-/// listed app gone the bundled one keeps the file.
-pub fn choosesOther(value: []const u8, bundled_id: []const u8, isInstalled: *const fn ([]const u8) bool) bool {
-    var ids = std.mem.tokenizeScalar(u8, value, ';');
-    while (ids.next()) |raw| {
-        const id = std.mem.trim(u8, raw, " \t");
-        if (id.len == 0) continue;
-        if (std.mem.eql(u8, id, bundled_id)) return false;
-        if (isInstalled(id)) return true;
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const file = userMimeApps(arena.allocator()) catch return false;
+    const content_type = mime_db.guess(path);
+    var defaults = file.entries(.defaults);
+    while (defaults.next()) |pair| {
+        if (!mime_db.equals(pair.key, content_type)) continue;
+        const chosen = key_file.MimeApps.preferred(arena.allocator(), .{ .raw = pair.value }, bundled_id, installed) catch return false;
+        if (!std.mem.eql(u8, chosen.?, bundled_id)) return true;
     }
     return false;
 }
@@ -440,20 +396,6 @@ fn installed(id: []const u8) bool {
     const app = g_desktop_app_info_new(id_z) orelse return false;
     g_object_unref(app);
     return true;
-}
-
-test "a removed app in mimeapps.list is no choice; the first installed one is" {
-    const fake = struct {
-        fn isInstalled(id: []const u8) bool {
-            return std.mem.eql(u8, id, "vim.desktop") or std.mem.eql(u8, id, "rediwm-editor.desktop");
-        }
-    }.isInstalled;
-    const bundled = "rediwm-editor.desktop";
-    try std.testing.expect(!choosesOther("org.gnome.TextEditor.desktop;", bundled, fake));
-    try std.testing.expect(!choosesOther("org.gnome.TextEditor.desktop;rediwm-editor.desktop;", bundled, fake));
-    try std.testing.expect(choosesOther("org.gnome.TextEditor.desktop;vim.desktop;", bundled, fake));
-    try std.testing.expect(!choosesOther("rediwm-editor.desktop;vim.desktop", bundled, fake));
-    try std.testing.expect(!choosesOther("", bundled, fake));
 }
 
 /// Launch through the same MIME default that Open With displays. A URI-based

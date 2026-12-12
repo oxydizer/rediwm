@@ -7,10 +7,8 @@ const catalog_cache = @import("catalog_cache.zig");
 const i18n = @import("i18n");
 const applications = @import("applications.zig");
 const AppEntry = applications.AppEntry;
-const Locale = applications.Locale;
-const parseDesktopFile = applications.parseDesktopFile;
+const key_file = @import("key_file");
 const checkTryExec = applications.checkTryExec;
-const checkDesktopVisibility = applications.checkDesktopVisibility;
 
 pub fn copyFiltered(arena: Allocator, entries: []const AppEntry, environ: std.process.Environ) ![]AppEntry {
     var out: std.ArrayList(AppEntry) = .empty;
@@ -71,7 +69,7 @@ pub fn scanAll(arena: Allocator, io: Io, environ: std.process.Environ) !ScanOutc
 }
 
 pub fn scanAllWithLocale(arena: Allocator, io: Io, environ: std.process.Environ, locale_tag: []const u8) !ScanOutcome {
-    const locale = Locale.forLanguage(locale_tag);
+    const locale = applications.catalogLocale(locale_tag);
     const current_desktop = environ.getPosix("XDG_CURRENT_DESKTOP");
     const app_dirs = try resolveApplicationDirs(arena, environ);
 
@@ -140,7 +138,7 @@ pub fn scanDirectory(
     environ: std.process.Environ,
     base_dir: []const u8,
     rel_sub: []const u8,
-    locale: Locale,
+    locale: key_file.Locale,
     current_desktop: ?[]const u8,
     seen: *std.StringHashMapUnmanaged(void),
     results: *std.ArrayList(AppEntry),
@@ -188,35 +186,17 @@ pub fn scanDirectory(
         if (seen.contains(desktop_id)) continue;
         try seen.put(arena, desktop_id, {});
 
-        const content = Io.Dir.cwd().readFileAlloc(io, full_file_path, arena, .limited(512 * 1024)) catch continue;
-
-        const parsed = parseDesktopFile(arena, content, locale) orelse continue;
+        const parsed = (applications.readLauncher(arena, io, full_file_path, locale) catch continue) orelse continue;
 
         // Visibility rules
-        if (!checkDesktopVisibility(parsed, current_desktop)) continue;
+        if (!parsed.visibleIn(current_desktop)) continue;
 
         // TryExec check
         if (parsed.try_exec) |try_exec| {
             if (!checkTryExec(try_exec, environ)) continue;
         }
 
-        const exec_cmd = parsed.exec orelse continue;
-
-        try results.append(arena, .{
-            .id = desktop_id,
-            .desktop_file_path = full_file_path,
-            .name = parsed.name.?,
-            .generic_name = parsed.generic_name,
-            .comment = parsed.comment,
-            .icon = parsed.icon,
-            .startup_wm_class = parsed.startup_wm_class,
-            .exec = exec_cmd,
-            .path = parsed.path,
-            .try_exec = parsed.try_exec,
-            .terminal = parsed.terminal,
-            .keywords = parsed.keywords orelse "",
-            .categories = parsed.categories orelse "",
-            .dbus_activatable = parsed.dbus_activatable,
-        });
+        if (parsed.exec == null) continue;
+        try results.append(arena, AppEntry.fromDesktop(desktop_id, full_file_path, parsed));
     }
 }

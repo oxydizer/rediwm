@@ -23,6 +23,7 @@ def appimage_fixture(tmp):
     appdir.mkdir()
     (appdir / 'portable.desktop').write_text(
         '[Desktop Entry]\nType=Application\nName=Portable Hub\nName[en_NZ]=Portable Hub NZ\n'
+        'Comment[de]=Alles\\san einem Ort\nKeywords[de]=Apps\\;Spiele;Werkzeuge;\n'
         'Exec="AppRun" --fixture %U\nIcon=portable\nTerminal=false\n'
         'Categories=Development;\nMimeType=x-scheme-handler/rediwm-appimage-test;x-scheme-handler/rediwm-existing-test;application/x-rediwm-specific;\n'
         'TryExec=/nonexistent/appimage\nPath=/nonexistent/appdir\nDBusActivatable=true\n'
@@ -74,6 +75,8 @@ def check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimag
     entry = registered()[0]
     text = entry.read_text()
     assert 'Name=Portable Hub\n' in text and 'Name[en_NZ]=Portable Hub NZ\n' in text, text
+    assert 'Comment[de]=Alles\\san einem Ort\n' in text, text
+    assert 'Keywords[de]=Apps\\;Spiele;Werkzeuge;\n' in text, text
     for unsafe in ('TryExec=', 'Path=', 'DBusActivatable=', 'Actions=', '[Desktop Action'):
         assert unsafe not in text, text
     assert not appimage_marker.exists(), 'registration executed the AppImage'
@@ -362,13 +365,14 @@ def run():
                     return
 
                 screenshot = tmp / "icons.png"
+                grid_row_height = 80  # 72 px card plus 8 px gap
                 expected = [(255, 0, 0), (0, 0, 255), (255, 0, 255), (0, 255, 0)]
                 def correct_icons():
                     screenshot.unlink(missing_ok=True)
                     ipc.screenshot(path=str(screenshot))
                     with Image.open(screenshot) as image:
                         return all(image.convert("RGB").getpixel((int(box["x"] + 278 + i % 3 * 239),
-                            int(box["y"] + 146 + i // 3 * 156))) == colour for i, colour in enumerate(expected))
+                            int(box["y"] + 146 + i // 3 * grid_row_height))) == colour for i, colour in enumerate(expected))
                 if "--properties-only" not in sys.argv:
                     wait_for(correct_icons, "MIME/app/fallback icon pixels differ")
                     # Real GIO opening must honor the same association, including %f
@@ -503,7 +507,7 @@ def run():
                 # Cancel preserves the association and launches nothing.
                 marker.unlink()
                 picker()
-                drag_title(300, 66, 70, 30)
+                drag_title(300, 47, 70, 0)  # The six-row picker has little vertical travel.
                 preview = os.environ.get("REDIWM_OPEN_WITH_PREVIEW")
                 if preview:
                     ipc.screenshot(path=preview)
@@ -562,8 +566,8 @@ def run():
                 key(63)  # Refresh the directory listing.
                 time.sleep(.4)
                 marker.unlink(missing_ok=True)
-                click(738, 286)
-                click(738, 286)
+                click(738, 130 + grid_row_height)
+                click(738, 130 + grid_row_height)
                 wait_for(marker.exists, "double-click ignored the video MIME default")
                 assert marker.read_text() == 'celluloid\n' + str(video)
 
@@ -575,8 +579,8 @@ def run():
                 key(63)  # Refresh the directory listing.
                 time.sleep(.4)
                 marker.unlink(missing_ok=True)
-                click(738, 286)
-                click(738, 286)
+                click(738, 130 + grid_row_height)
+                click(738, 130 + grid_row_height)
                 time.sleep(.2)
                 key(28)  # Alternate Editor is first in the unfiltered app list.
                 wait_for(marker.exists,

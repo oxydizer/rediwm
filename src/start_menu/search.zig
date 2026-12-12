@@ -99,10 +99,14 @@ pub fn searchWithOptions(
         return results.toOwnedSlice(allocator);
     }
 
+    // Only keywords containing escapes need scratch storage.
+    var scratch = std.heap.ArenaAllocator.init(allocator);
+    defer scratch.deinit();
+    const arena = scratch.allocator();
     // Score applications
     for (catalog) |*app| {
         const desc = app.generic_name orelse app.comment orelse "";
-        if (scoreItem(app.name, app.generic_name, app.keywords, app.comment, trimmed, options)) |score| {
+        if (try scoreItem(arena, app.name, app.generic_name, app.keywords, app.comment, trimmed, options)) |score| {
             try results.append(allocator, .{
                 .id = app.id,
                 .name = app.name,
@@ -117,8 +121,8 @@ pub fn searchWithOptions(
 
     // Score Settings if in .all
     if (category == .all) {
-        const localized = scoreItem(settings_name.get(), null, settings_keywords.get(), settings_description.get(), trimmed, options);
-        const english = scoreItem(settings_name.source, null, settings_keywords.source, settings_description.source, trimmed, options);
+        const localized = try scoreItem(arena, settings_name.get(), null, settings_keywords.get(), settings_description.get(), trimmed, options);
+        const english = try scoreItem(arena, settings_name.source, null, settings_keywords.source, settings_description.source, trimmed, options);
         if (localized orelse english) |score| {
             try results.append(allocator, .{
                 .id = settings_id,
@@ -139,13 +143,14 @@ pub fn searchWithOptions(
 }
 
 fn scoreItem(
+    arena: Allocator,
     name: []const u8,
     generic_name: ?[]const u8,
     keywords: []const u8,
     comment: ?[]const u8,
     query: []const u8,
     options: fold.Options,
-) ?i32 {
+) !?i32 {
     const name_len = name.len;
 
     const len_penalty: i32 = @intCast(@min(name_len, 50));
@@ -178,8 +183,8 @@ fn scoreItem(
     }
 
     if (keywords.len > 0) {
-        var parts = std.mem.splitScalar(u8, keywords, ';');
-        while (parts.next()) |keyword| {
+        var parts: @import("key_file").List = .{ .raw = keywords };
+        while (try parts.next(arena)) |keyword| {
             const kw_trim = std.mem.trim(u8, keyword, " \t");
             if (kw_trim.len == 0) continue;
             if (fold.startsWith(kw_trim, query, options)) {
@@ -274,7 +279,7 @@ test "search folds translated names aliases and arbitrarily long fields" {
         .{ .id = "camera", .desktop_file_path = "", .name = "Cámara", .exec = "camera" },
         .{ .id = "terminal", .desktop_file_path = "", .name = "Терминал", .exec = "terminal" },
         .{ .id = "photo", .desktop_file_path = "", .name = "Photos", .generic_name = "Álbum", .exec = "photo" },
-        .{ .id = "street", .desktop_file_path = "", .name = "Maps", .keywords = "Straße;Œuvre", .exec = "maps" },
+        .{ .id = "street", .desktop_file_path = "", .name = "Maps", .keywords = "Straße;Œuvre;Maps\\;Routes", .exec = "maps" },
         .{ .id = "long", .desktop_file_path = "", .name = long_prefix ++ "Éditeur", .comment = long_prefix ++ "Удобный", .exec = "editor" },
     };
     const cases = .{
@@ -283,6 +288,7 @@ test "search folds translated names aliases and arbitrarily long fields" {
         .{ "album", "photo" },
         .{ "STRASSE", "street" },
         .{ "oeuv", "street" },
+        .{ "maps;ro", "street" },
         .{ "editeur", "long" },
         .{ "удоб", "long" },
     };
@@ -292,8 +298,8 @@ test "search folds translated names aliases and arbitrarily long fields" {
         try std.testing.expectEqual(@as(usize, 1), results.len);
         try std.testing.expectEqualStrings(case[1], results[0].id);
     }
-    try std.testing.expectEqual(@as(?i32, 1000), scoreItem("IŞIK", null, "", null, "ışık", .{ .turkish = true }));
-    try std.testing.expectEqual(@as(?i32, null), scoreItem("IŞIK", null, "", null, "ışık", .{}));
+    try std.testing.expectEqual(@as(?i32, 1000), try scoreItem(std.testing.allocator, "IŞIK", null, "", null, "ışık", .{ .turkish = true }));
+    try std.testing.expectEqual(@as(?i32, null), try scoreItem(std.testing.allocator, "IŞIK", null, "", null, "ışık", .{}));
 }
 
 test "search empty query and category filtering" {

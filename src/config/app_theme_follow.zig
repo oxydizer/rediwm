@@ -1,6 +1,7 @@
 //! Reloadable GTK themes. Two bounded slots give GtkSettings a new name when
 //! colors change; GTK caches user gtk.css for the lifetime of an application.
 const std = @import("std");
+const ini = @import("key_file");
 const app = @import("app_theme.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -23,7 +24,7 @@ pub fn current(a: Allocator, io: Io, home: []const u8) !?u1 {
     defer a.free(path);
     const bytes = try app.readOptional(a, io, path) orelse return null;
     defer a.free(bytes);
-    const selected = app.iniValue(bytes, "Settings", "gtk-theme-name") orelse return null;
+    const selected = ini.get(bytes, "Settings", "gtk-theme-name") orelse return null;
     for (names, 0..) |value, slot| if (std.mem.eql(u8, selected, value)) return @intCast(slot);
     return null;
 }
@@ -199,7 +200,7 @@ pub fn apply(a: Allocator, io: Io, home: []const u8, data: []const u8, palette: 
         }
         const settings_path = try std.fs.path.join(mem, &.{ home, version, "settings.ini" });
         const settings = try app.readOptional(mem, io, settings_path) orelse "";
-        try transaction.add(settings_path, try app.patchIni(mem, settings, "Settings", "gtk-theme-name", name(slot)), true);
+        try transaction.add(settings_path, try ini.set(mem, settings, "Settings", "gtk-theme-name", .{ .raw = name(slot) }), true);
         const user_path = try std.fs.path.join(mem, &.{ home, version, "gtk.css" });
         if (try app.readOptional(mem, io, user_path)) |user| {
             const patched = if (std.mem.eql(u8, version, "gtk-3.0"))

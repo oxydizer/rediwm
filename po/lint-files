@@ -129,7 +129,6 @@ src/share_picker/main.zig
 src/start_menu/StartMenu.zig
 src/start_menu/applications.zig
 src/start_menu/catalog_cache.zig
-src/start_menu/desktop_file.zig
 src/start_menu/launch.zig
 src/start_menu/menu_anim.zig
 src/start_menu/menu_cards.zig

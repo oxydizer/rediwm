@@ -59,13 +59,10 @@ fn lookup(server: *Server, a: std.mem.Allocator, dirs: []const []const u8, theme
     for (dirs) |dir| {
         const index = try std.fmt.allocPrint(a, "{s}/sounds/{s}/index.theme", .{ dir, theme_name });
         const contents = std.Io.Dir.cwd().readFileAlloc(server.io, index, a, .limited(65536)) catch continue;
-        var lines = std.mem.splitScalar(u8, contents, '\n');
-        var section = false;
-        while (lines.next()) |line| {
-            const trimmed = std.mem.trim(u8, line, " \t\r");
-            if (std.mem.startsWith(u8, trimmed, "[")) section = std.mem.eql(u8, trimmed, "[Sound Theme]");
-            if (!section or !std.mem.startsWith(u8, trimmed, "Inherits=")) continue;
-            var parents = std.mem.tokenizeAny(u8, trimmed[9..], ",; ");
+        var pairs = @import("key_file").entries(contents, "Sound Theme");
+        while (pairs.next()) |pair| {
+            if (!std.mem.eql(u8, pair.key, "Inherits")) continue;
+            var parents = std.mem.tokenizeAny(u8, pair.value, ",; ");
             while (parents.next()) |parent| {
                 const result = try lookup(server, a, dirs, parent, event, depth + 1, budget);
                 if (result.path != null or result.disabled) return result;

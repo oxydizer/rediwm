@@ -509,9 +509,9 @@ pub const Worker = struct {
             const target_name = if (resolved != null) std.mem.span(resolved) else entry.name;
             var icon_name: []const u8 = if (folder) theme.folderName(mem, self.io, self.environ, path) else mimeIcon(target_name);
             if (!folder and std.mem.endsWith(u8, target_name, ".desktop")) {
-                const content = std.Io.Dir.cwd().readFileAlloc(self.io, path, mem, .limited(512 * 1024)) catch continue;
-                const parsed = applications.parseDesktopFile(mem, content, applications.Locale.fromEnv(self.environ)) orelse continue;
-                if (parsed.hidden or parsed.no_display or !parsed.is_application) continue;
+                const locale = applications.catalogLocale(i18n.resolve("", self.environ));
+                const parsed = (applications.readLauncher(mem, self.io, path, locale) catch continue) orelse continue;
+                if (parsed.hidden or parsed.no_display) continue;
                 if (self.trustedLauncher(mem, path, entry.name, parsed)) {
                     item.name = parsed.name orelse entry.name;
                     item.exec = parsed.exec orelse "";
@@ -541,7 +541,7 @@ pub const Worker = struct {
     /// exact copy of an installed entry (what Add Application… makes), which
     /// can only start that installed program. Anything else that lands on the
     /// desktop (a download, an archive, a USB stick) stays a plain file.
-    fn trustedLauncher(self: *Worker, mem: std.mem.Allocator, path: [:0]const u8, file_name: []const u8, parsed: applications.ParsedEntry) bool {
+    fn trustedLauncher(self: *Worker, mem: std.mem.Allocator, path: [:0]const u8, file_name: []const u8, parsed: @import("key_file").DesktopEntry) bool {
         const app_dirs = applications.resolveApplicationDirs(mem, self.environ) catch return false;
         if (c.realpath(path, null)) |real| {
             defer c.free(real);
@@ -559,8 +559,8 @@ pub const Worker = struct {
         if (stat.st_uid == 0 or c.access(path, c.X_OK) == 0) return true;
         for (app_dirs) |dir| {
             const installed_path = std.fmt.allocPrint(mem, "{s}/{s}", .{ dir, file_name }) catch continue;
-            const content = std.Io.Dir.cwd().readFileAlloc(self.io, installed_path, mem, .limited(512 * 1024)) catch continue;
-            const installed = applications.parseDesktopFile(mem, content, applications.Locale.fromEnv(self.environ)) orelse return false;
+            const locale = applications.catalogLocale(i18n.resolve("", self.environ));
+            const installed = (applications.readLauncher(mem, self.io, installed_path, locale) catch continue) orelse return false;
             // The first match is the entry the menus use.
             return sameText(installed.exec, parsed.exec) and sameText(installed.path, parsed.path) and installed.terminal == parsed.terminal;
         }

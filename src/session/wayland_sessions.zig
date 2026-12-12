@@ -1,6 +1,7 @@
 //! Wayland session desktop entry discovery, parsing, validation and login rules.
 //! Shared by rediwm-dm and rediwm --greeter so session resolution and rules can never disagree.
 const std = @import("std");
+const key_file = @import("key_file");
 
 pub const standard_data_dirs: []const []const u8 = &.{
     @import("install_paths").data,
@@ -47,40 +48,33 @@ pub const Session = struct {
     desktops: []const u8,
 };
 
-pub const DesktopEntry = struct {
-    name: []const u8 = "",
-    exec: []const u8 = "",
-    try_exec: []const u8 = "",
-    desktop_names: []const u8 = "",
-};
+fn parseDesktopEntry(bytes: []const u8) ?key_file.DesktopEntry {
+    // Sessions may omit Type and Name. Preserve Exec for the user's shell.
+    const entry = key_file.DesktopEntry.parseRaw(bytes, .{}) orelse return null;
+    if (entry.hidden or entry.no_display or entry.exec == null or entry.exec.?.len == 0) return null;
+    return entry;
+}
 
-pub fn parseDesktopEntry(bytes: []const u8) ?DesktopEntry {
-    var entry: DesktopEntry = .{};
-    var in_group = false;
-    var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
-    while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t\r");
-        if (line.len == 0 or line[0] == '#') continue;
-        if (line[0] == '[') {
-            in_group = std.mem.eql(u8, line, "[Desktop Entry]");
-            continue;
-        }
-        if (!in_group) continue;
-        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..equals], " \t");
-        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
-        if (std.mem.eql(u8, key, "Name")) entry.name = value;
-        if (std.mem.eql(u8, key, "Exec")) entry.exec = value;
-        if (std.mem.eql(u8, key, "TryExec")) entry.try_exec = value;
-        if (std.mem.eql(u8, key, "DesktopNames")) entry.desktop_names = value;
-        if ((std.mem.eql(u8, key, "Hidden") or std.mem.eql(u8, key, "NoDisplay")) and std.mem.eql(u8, value, "true")) return null;
-    }
-    return if (entry.exec.len > 0) entry else null;
+fn sessionFromEntry(a: std.mem.Allocator, entry: key_file.DesktopEntry, id: []const u8) !Session {
+    const name = entry.name orelse id;
+    const owned_id = try a.dupe(u8, id);
+    errdefer a.free(owned_id);
+    const owned_name = try a.dupe(u8, if (name.len > 0) name else id);
+    errdefer a.free(owned_name);
+    const exec = try stripFieldCodes(a, entry.exec.?);
+    errdefer a.free(exec);
+    return .{
+        .id = owned_id,
+        .name = owned_name,
+        .exec = exec,
+        .desktops = if (entry.desktop_names.raw.len > 0) try desktopList(a, entry.desktop_names) else try a.dupe(u8, id),
+    };
 }
 
 /// Sessions take no files or URLs; drop %f-style field codes.
 pub fn stripFieldCodes(a: std.mem.Allocator, exec: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(a);
     var i: usize = 0;
     while (i < exec.len) : (i += 1) {
         if (exec[i] == '%' and i + 1 < exec.len) {
@@ -90,14 +84,24 @@ pub fn stripFieldCodes(a: std.mem.Allocator, exec: []const u8) ![]const u8 {
         }
         try out.append(a, exec[i]);
     }
-    return std.mem.trim(u8, out.items, " \t");
+    const trimmed = std.mem.trim(u8, out.items, " \t");
+    std.mem.copyForwards(u8, out.items[0..trimmed.len], trimmed);
+    out.shrinkRetainingCapacity(trimmed.len);
+    return out.toOwnedSlice(a);
 }
 
-pub fn desktopList(a: std.mem.Allocator, names: []const u8) ![]const u8 {
-    const trimmed = std.mem.trim(u8, names, ";");
-    const out = try a.dupe(u8, trimmed);
-    std.mem.replaceScalar(u8, out, ';', ':');
-    return out;
+fn desktopList(a: std.mem.Allocator, names: key_file.List) ![]const u8 {
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    var list = names;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(a);
+    while (try list.next(scratch.allocator())) |name| {
+        if (name.len == 0) continue;
+        if (out.items.len > 0) try out.append(a, ':');
+        try out.appendSlice(a, name);
+    }
+    return out.toOwnedSlice(a);
 }
 
 const c = @import("c");
@@ -154,23 +158,7 @@ pub fn lookupSession(a: std.mem.Allocator, io: std.Io, id: []const u8, search_di
         defer a.free(bytes);
         const parsed = parseDesktopEntry(bytes) orelse continue;
 
-        const owned_id = try a.dupe(u8, id);
-        errdefer a.free(owned_id);
-        const owned_name = try a.dupe(u8, if (parsed.name.len > 0) parsed.name else id);
-        errdefer a.free(owned_name);
-        const stripped_exec = try stripFieldCodes(a, parsed.exec);
-        errdefer a.free(stripped_exec);
-        const desktops = if (parsed.desktop_names.len > 0)
-            try desktopList(a, parsed.desktop_names)
-        else
-            try a.dupe(u8, owned_id);
-
-        return Session{
-            .id = owned_id,
-            .name = owned_name,
-            .exec = stripped_exec,
-            .desktops = desktops,
-        };
+        return try sessionFromEntry(a, parsed, id);
     }
     return null;
 }
@@ -196,14 +184,10 @@ pub fn loadSessions(a: std.mem.Allocator, io: std.Io, data_dirs: []const u8, sea
             const bytes = dir.readFileAlloc(io, entry.name, a, .limited(64 * 1024)) catch continue;
             defer a.free(bytes);
             const parsed = parseDesktopEntry(bytes) orelse continue;
-            if (parsed.try_exec.len > 0 and !executable(parsed.try_exec, search)) continue;
-            const owned_id = try a.dupe(u8, id);
-            try sessions.append(a, .{
-                .id = owned_id,
-                .name = try a.dupe(u8, if (parsed.name.len > 0) parsed.name else id),
-                .exec = try stripFieldCodes(a, parsed.exec),
-                .desktops = if (parsed.desktop_names.len > 0) try desktopList(a, parsed.desktop_names) else owned_id,
-            });
+            if (parsed.try_exec) |program| {
+                if (program.len > 0 and !executable(program, search)) continue;
+            }
+            try sessions.append(a, try sessionFromEntry(a, parsed, id));
         }
     }
     std.mem.sort(Session, sessions.items, {}, sessionLess);
@@ -224,8 +208,8 @@ test "desktop entries become sessions" {
         \\[Desktop Action other]
         \\Exec=ignored
     ).?;
-    try std.testing.expectEqualStrings("RediWM", entry.name);
-    try std.testing.expectEqualStrings("/usr/local/bin/rediwm-session", try stripFieldCodes(arena.allocator(), entry.exec));
+    try std.testing.expectEqualStrings("RediWM", entry.name.?);
+    try std.testing.expectEqualStrings("/usr/local/bin/rediwm-session", try stripFieldCodes(arena.allocator(), entry.exec.?));
     try std.testing.expectEqualStrings("rediwm:wlroots", try desktopList(arena.allocator(), entry.desktop_names));
     try std.testing.expectEqualStrings("env A=100% sway", try stripFieldCodes(arena.allocator(), "env A=100%% sway %f"));
     try std.testing.expect(parseDesktopEntry("[Desktop Entry]\nExec=x\nNoDisplay=true\n") == null);
