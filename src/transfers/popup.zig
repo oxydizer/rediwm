@@ -49,7 +49,7 @@ test "footer reserves the bottom pointer outside the controls" {
     try std.testing.expectEqual(footer, footerHeight(true, true));
 }
 
-pub const Focus = enum { pause_all, row, pause, cancel, resolve, choose, stop_seeding, destination, done_row, dismiss_done, show, open_files, clear_done };
+pub const Focus = enum { pause_all, row, pause, @"resume", cancel, resolve, choose, stop_seeding, destination, done_row, dismiss_done, show, open_files, clear_done };
 pub const Hit = struct { box: Rect, focus: Focus, id: u64 = 0 };
 
 pub const Popup = struct {
@@ -243,6 +243,9 @@ pub const Popup = struct {
             },
             .row => self.selected = if (self.selected == h.id) null else h.id,
             .pause => if (found.model.find(h.id)) |job| found.control(if (job.state == .paused) .@"resume" else .pause, job.id),
+            .@"resume" => if (found.model.find(h.id)) |job| {
+                if (job.canRetry()) found.control(.@"resume", job.id);
+            },
             .cancel => {
                 if (self.armed_cancel == h.id) {
                     self.armed_cancel = null;

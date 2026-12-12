@@ -80,6 +80,16 @@ void persist(Transfer &t) {
   g_key_file_set_boolean(key, "transfer", "published", t.published);
   g_key_file_set_integer(key, "transfer", "ratio", t.ratio);
   g_key_file_set_integer(key, "transfer", "limit", t.limit);
+  if (!t.error.empty() && t.can_resume()) {
+    g_key_file_set_string(key, "transfer", "error", t.error.c_str());
+    // A failed priority change is absent from libtorrent's resume data.
+    if (!t.requested_priorities.empty()) {
+      std::string wanted;
+      for (auto priority : t.requested_priorities)
+        wanted += priority == lt::dont_download ? '0' : '1';
+      g_key_file_set_string(key, "transfer", "retry_files", wanted.c_str());
+    }
+  }
   g_key_file_set_integer(key, "transfer", "deletion_mode",
                          static_cast<int>(t.deletion_mode));
   g_key_file_set_boolean(key, "transfer", "deletion_probe",
@@ -237,10 +247,15 @@ static bool any_wanted(std::vector<lt::download_priority_t> const &p) {
 static void configure(Transfer &t,
                       std::vector<lt::download_priority_t> const &priorities,
                       bool run) {
+  bool retry = !t.configuring && !t.requested_priorities.empty();
   t.configuring = true;
   t.start_after_priority = run;
   t.requested_priorities = priorities;
   t.handle.set_flags(lt::torrent_flags::upload_mode);
+  if (retry) {
+    t.error.clear();
+    t.handle.clear_error();
+  }
   t.handle.pause();
   if (t.handle.get_file_priorities() == priorities)
     finish_configuration(t);
@@ -377,10 +392,15 @@ std::string command(JsonObject *o) {
     t.start_after_priority = false;
     t.handle.pause();
   } else if (op == "resume") {
-    if (t.pending)
+    if (!t.can_resume())
       throw std::runtime_error("Choose files and start the download first");
+    if (!t.requested_priorities.empty()) {
+      configure(t, t.requested_priorities, true);
+      return {};
+    }
     t.error.clear();
     t.handle.clear_error();
+    t.handle.unset_flags(lt::torrent_flags::upload_mode);
     t.handle.resume();
   } else if (op == "start") {
     start(t, o);
@@ -413,9 +433,11 @@ void publish_storage(Transfer &t) {
       verify_storage_identity(t, deletion_root(t));
     persist(t); // recovery knows both locations before the rename
     if (syscall(SYS_renameat2, AT_FDCWD, s.save_path.c_str(), AT_FDCWD,
-                t.publication.c_str(), RENAME_NOREPLACE))
-      throw std::runtime_error("Destination already exists or cannot be "
-                               "written; partial files are kept");
+                t.publication.c_str(), RENAME_NOREPLACE)) {
+      if (errno == EEXIST || errno == ENOTEMPTY)
+        throw std::runtime_error("Destination exists. Rename it first.");
+      throw std::runtime_error(g_strerror(errno));
+    }
     t.handle.move_storage(t.publication,
                           lt::move_flags_t::reset_save_path_unchecked);
     t.storage_move_submitted = true;
@@ -453,6 +475,8 @@ void restore() {
       t.source = get("source");
       t.destination = get("destination");
       t.publication = get("publication");
+      t.error = get("error");
+      auto retry_files = get("retry_files");
       t.storage_device =
           g_key_file_get_uint64(key, "transfer", "storage_device", nullptr);
       t.storage_inode =
@@ -522,6 +546,18 @@ void restore() {
         continue;
       if (p.ti)
         validate(*p.ti);
+      if (!t.error.empty()) {
+        p.flags |= lt::torrent_flags::paused;
+        if (!retry_files.empty()) {
+          if (!p.ti || retry_files.size() != size_t(p.ti->num_files()) ||
+              retry_files.find_first_not_of("01") != std::string::npos ||
+              retry_files.find('1') == std::string::npos)
+            throw std::runtime_error("Invalid saved torrent file selection");
+          for (char wanted : retry_files)
+            t.requested_priorities.push_back(
+                wanted == '1' ? lt::default_priority : lt::dont_download);
+        }
+      }
       // A crash between atomic publication and the next resume alert must
       // not redownload into the now-missing staging directory.
       if (!t.publication.empty() && !fs::exists(p.save_path) &&

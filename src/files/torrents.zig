@@ -17,6 +17,9 @@ pub const Transfer = struct {
     pending: bool,
     metadata: bool,
     paused: bool,
+    /// Older helpers can only resume downloads that have already started.
+    can_resume: ?bool = null,
+    deletion_phase: []const u8 = "none",
     finished: bool,
     published: bool,
     progress: i32,
@@ -30,6 +33,16 @@ pub const Transfer = struct {
     limit: i32,
     @"error": []const u8,
     files: []const File,
+
+    pub fn canResume(self: Transfer) bool {
+        return std.mem.eql(u8, self.deletion_phase, "none") and (self.can_resume orelse !self.pending);
+    }
+
+    pub fn toggle(self: Transfer) enum { choose, pause, @"resume", disabled } {
+        if (self.pending and self.@"error".len == 0 and std.mem.eql(u8, self.deletion_phase, "none")) return .choose;
+        if (!self.canResume()) return .disabled;
+        return if (self.paused or self.@"error".len > 0) .@"resume" else .pause;
+    }
 };
 /// One file of a torrent as `inspect` and `files` list it.
 pub const Entry = struct {
@@ -197,7 +210,7 @@ fn sameRows(first: []const Transfer, second: []const Transfer) bool {
 }
 
 pub fn etaSeconds(transfer: Transfer) ?i64 {
-    if (transfer.pending) return null;
+    if (transfer.pending or transfer.@"error".len > 0) return null;
     if (transfer.finished) return 0;
     if (transfer.paused or transfer.download_rate <= 0 or transfer.total <= 0) return null;
     const remaining = transfer.total -| @max(0, transfer.done);

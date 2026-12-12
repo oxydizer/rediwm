@@ -82,6 +82,11 @@ struct Transfer {
     return deleting() && deletion_phase != DeletionPhase::failed;
   }
 
+  bool can_resume() const {
+    return !deleting() && !configuring && !moving &&
+           (!pending || !requested_priorities.empty());
+  }
+
   void cache_transfer() {
     cached = handle.status();
     cached_info = handle.torrent_file();

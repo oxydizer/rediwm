@@ -440,6 +440,8 @@ const Job = struct {
     ratio_limit: u8,
     peers: u32,
     choose_files: bool,
+    retryable: ?bool = null,
+    download_error: ?[]const u8 = null,
     error_code: u8,
     /// Why it failed or was refused, by name (`io_coordinator_codes.zig`);
     /// absent when it did not.
@@ -477,6 +479,8 @@ const Job = struct {
             .ratio_limit = record.ratio_limit,
             .peers = record.peers,
             .choose_files = record.choose_files,
+            .retryable = if (record.kind == .download and record.state == .failed) record.retryable else null,
+            .download_error = if (record.download_error_len > 0) record.download_error_buf[0..record.download_error_len] else null,
             .error_code = record.error_code,
             .@"error" = errorName(record.error_code),
             .tag = if (record.client_tag_len > 0) record.clientTag() else null,

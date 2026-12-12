@@ -210,9 +210,51 @@ def run():
             client.send(op='start', id=tid, files=[wanted], ratio=0, limit=131072)
             rows = client.until(lambda r: r if r and 'Destination' in r[0]['error'] else None, 'collision rejected', 50)
             assert (Path(completed['destination'])/'bundle/wanted.bin').read_bytes() == payload
-            assert rows[0]['paused']
+            assert rows[0]['paused'] and rows[0]['can_resume']
+            original = Path(completed['destination'])
+            previous = dest/'previous'
+            original.rename(previous)
+            staged_inode = (storage/'bundle/wanted.bin').stat().st_ino
+            client.send(op='resume', id=tid)
+            rows = client.until(lambda r: r if r and r[0]['published'] else None,
+                                'Resume publishes the staged download after a collision')
+            assert rows[0]['id'] == tid and not rows[0]['error'], rows
+            assert (original/'bundle/wanted.bin').stat().st_ino == staged_inode
+            assert (original/'bundle/wanted.bin').read_bytes() == payload
+            assert (previous/skipped).read_bytes() == extra
+            assert not (original/skipped).exists()
             client.send(op='remove', id=tid)
             client.until(lambda r: not r, 'remove second transfer')
+
+            # A disk failure can interrupt applying the file selection itself.
+            retry_dest = tmp/'retry'
+            retry_dest.mkdir()
+            client.send(op='add', source=str(torrent_path), destination=str(retry_dest))
+            rows = client.until(lambda r: r if r else None, 'add retry fixture')
+            assert not rows[0]['can_resume'], rows
+            storage = Path(rows[0]['storage'])
+            storage.chmod(0o500)
+            try:
+                client.send(op='start', id=tid, files=[wanted], ratio=0, limit=131072)
+                rows = client.until(lambda r: r if r and r[0]['error'] and r[0]['paused'] else None,
+                                    'write failure surfaced')
+                assert rows[0]['can_resume'], rows
+                client.close()
+                helper.wait(timeout=12)
+            finally:
+                storage.chmod(0o700)
+            helper = launch(); client = Client(runtime)
+            rows = client.until(lambda r: r if r else None, 'failed selection restored')
+            assert rows[0]['error'] and rows[0]['can_resume'] and rows[0]['paused'], rows
+            client.send(op='resume', id=tid)
+            rows = client.until(lambda r: r if r and r[0]['published'] else None, 'retry after write failure', 50)
+            assert rows[0]['id'] == tid and not rows[0]['error'], rows
+            retried = Path(rows[0]['destination'])
+            assert (retried/'bundle/wanted.bin').read_bytes() == payload
+            assert not (retried/skipped).exists()
+            client.send(op='remove', id=tid)
+            client.until(lambda r: not r, 'remove retried transfer')
+            print('PASS: Resume retries publication and a failed file selection without losing data')
             magnet_dest=tmp/'magnet'; magnet_dest.mkdir()
             client.send(op='add',source=lt.make_magnet_uri(lt.torrent_info(str(torrent_path))),destination=str(magnet_dest))
             rows=client.until(lambda r:r if r and r[0]['metadata'] else None,'magnet metadata',30)
@@ -440,6 +482,7 @@ def run():
             assert rows[0]['deletion_phase'] == 'failed', rows
             assert rows[0]['paused'], rows
             assert 'interrupted' in rows[0]['error'], rows
+            assert not rows[0]['can_resume'], rows
             client.send(op='resume', id=probe_id)
             client.until(lambda _: 'deletion' in client.error,
                          'interrupted deletion cannot resume')

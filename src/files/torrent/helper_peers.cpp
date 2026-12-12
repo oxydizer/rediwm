@@ -74,6 +74,7 @@ std::string snapshot() {
     boolean(b, "pending", t.pending);
     boolean(b, "metadata", bool(info));
     boolean(b, "paused", bool(s.flags & lt::torrent_flags::paused));
+    boolean(b, "can_resume", t.can_resume());
     boolean(b, "finished", s.is_finished);
     boolean(b, "published", t.published);
     number(b, "progress", s.progress_ppm);
@@ -138,16 +139,16 @@ std::string inspection(lt::torrent_info const &info, std::string const &id,
 std::string detail(Transfer &t) {
   auto info = t.info();
   std::vector<int64_t> progress;
-  std::vector<lt::download_priority_t> priorities;
   if (t.handle.is_valid()) {
     if (info)
       t.handle.file_progress(progress, lt::torrent_handle::piece_granularity);
-    priorities = t.configuring ? t.requested_priorities
-                               : t.handle.get_file_priorities();
   } else {
     progress = t.cached_progress;
-    priorities = t.cached_priorities;
   }
+  bool requested = !t.requested_priorities.empty();
+  auto priorities = requested ? t.requested_priorities
+                    : t.handle.is_valid() ? t.handle.get_file_priorities()
+                                          : t.cached_priorities;
   auto b = json_builder_new();
   json_builder_begin_object(b);
   json_builder_set_member_name(b, "detail");
@@ -168,7 +169,7 @@ std::string detail(Transfer &t) {
       number(b, "size", info->files().file_size(index));
       number(b, "done", i < progress.size() ? progress[i] : 0);
       boolean(b, "wanted",
-              (!t.pending || t.configuring) && i < priorities.size() &&
+              (!t.pending || requested) && i < priorities.size() &&
                   priorities[i] != lt::dont_download);
       json_builder_end_object(b);
     }

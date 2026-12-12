@@ -182,8 +182,8 @@ static void maintain() {
     if (!session)
       continue;
     auto s = t.status();
-    if (!t.pending && s.is_finished && !t.published && !t.moving &&
-        t.error.empty()) {
+    if (!t.pending && !t.configuring && s.is_finished && !t.published &&
+        !t.moving && !s.errc && t.error.empty()) {
       t.moving = true;
       t.resume_after_publish =
           !(s.flags & lt::torrent_flags::paused) && t.ratio != 0;
@@ -247,6 +247,19 @@ void schedule() {
         },
         nullptr);
 }
+// A write error can leave a manually managed torrent in upload-only mode.
+// A failed priority change may never receive a successful file_prio_alert.
+// Keep the requested files for Resume, but let the idle engine sleep.
+static void download_error(Transfer &t, lt::error_code const &error) {
+  if (t.deleting() || !error || !t.error.empty())
+    return;
+  t.error = error.message();
+  t.configuring = false;
+  t.start_after_priority = false;
+  t.handle.pause();
+  request_save(t);
+}
+
 static gboolean alerts(gint, GIOCondition, gpointer) {
   uint64_t value;
   while (read(wake_fd, &value, sizeof value) > 0) {
@@ -305,14 +318,23 @@ static gboolean alerts(gint, GIOCondition, gpointer) {
           auto bytes = lt::write_resume_data_buf(a->params);
           atomic_write(state_dir + "/" + t->id + ".resume",
                        std::string(bytes.data(), bytes.size()));
+          if (!t->error.empty() && t->can_resume())
+            persist(*t);
         }
         saved(t->id);
       }
       if (lt::alert_cast<lt::save_resume_data_failed_alert>(alert))
         saved(t->id);
-      if (t->configuring && lt::alert_cast<lt::file_prio_alert>(alert) &&
-          t->handle.get_file_priorities() == t->requested_priorities) {
-        finish_configuration(*t);
+      if (auto a = lt::alert_cast<lt::file_error_alert>(alert))
+        download_error(*t, a->error);
+      if (auto a = lt::alert_cast<lt::torrent_error_alert>(alert))
+        download_error(*t, a->error);
+      if (auto a = lt::alert_cast<lt::file_prio_alert>(alert);
+          a && t->configuring) {
+        if (a->error)
+          download_error(*t, a->error);
+        else if (t->handle.get_file_priorities() == t->requested_priorities)
+          finish_configuration(*t);
       }
       if (!t->deleting() && t->pending &&
           lt::alert_cast<lt::metadata_received_alert>(alert)) {

@@ -6,10 +6,14 @@ const bridge_mod = @import("io_torrent_bridge.zig");
 
 const base = io_service.torrent_job_base;
 
-fn transfer(comptime id: []const u8, comptime flags: []const u8) []const u8 {
+fn transfer(comptime id: []const u8, comptime flags: []const u8, comptime failure: []const u8) []const u8 {
     return "{\"id\":\"" ++ id ++ "\",\"name\":\"" ++ id ++ ".iso\",\"destination\":\"/d\",\"download_directory\":\"/home/u/Downloads\",\"storage\":\"/s\"," ++
-        "\"published\":false,\"progress\":0,\"download_rate\":2048,\"upload_rate\":512,\"total\":1000,\"done\":250,\"uploaded\":300,\"ratio\":1,\"limit\":1048576,\"error\":\"\",\"files\":[]," ++ flags ++ "}";
+        "\"progress\":0,\"download_rate\":2048,\"upload_rate\":512,\"total\":1000,\"done\":250,\"uploaded\":300,\"ratio\":1,\"limit\":1048576,\"error\":\"" ++ failure ++ "\",\"files\":[]," ++ flags ++ "}";
 }
+
+const downloading = "\"pending\":false,\"metadata\":true,\"paused\":false,\"finished\":false,\"published\":false";
+const publishing = "\"pending\":false,\"metadata\":true,\"paused\":true,\"finished\":true,\"published\":false";
+const published = "\"pending\":false,\"metadata\":true,\"paused\":true,\"finished\":true,\"published\":true";
 
 fn feed(bridge: *bridge_mod.Bridge, json: []const u8, now: i64) !void {
     if (bridge.client.snapshot) |*s| s.deinit();
@@ -24,9 +28,9 @@ test "downloads mirror into the job table and leave it as they stop" {
     var bridge: bridge_mod.Bridge = .{ .service = &service };
     defer if (bridge.client.snapshot) |*s| s.deinit();
 
-    const running = comptime transfer("a", "\"pending\":false,\"metadata\":true,\"paused\":false,\"finished\":false");
-    const choosing = comptime transfer("b", "\"pending\":true,\"metadata\":true,\"paused\":true,\"finished\":false");
-    const old = comptime transfer("c", "\"pending\":false,\"metadata\":true,\"paused\":true,\"finished\":true");
+    const running = comptime transfer("a", downloading, "");
+    const choosing = comptime transfer("b", "\"pending\":true,\"metadata\":true,\"paused\":true,\"finished\":false,\"published\":false", "");
+    const old = comptime transfer("c", published, "");
     try feed(&bridge, "{\"transfers\":[" ++ running ++ "," ++ choosing ++ "," ++ old ++ "]}", 1000);
     const a = service.getJobRecord(base).?;
     try std.testing.expectEqual(io_service.JobState.running, a.state);
@@ -40,7 +44,7 @@ test "downloads mirror into the job table and leave it as they stop" {
     // Stopped before this process saw it: not a job.
     try std.testing.expect(service.getJobRecord(base + 2) == null);
 
-    const seeding = comptime transfer("a", "\"pending\":false,\"metadata\":true,\"paused\":false,\"finished\":true");
+    const seeding = comptime transfer("a", "\"pending\":false,\"metadata\":true,\"paused\":false,\"finished\":true,\"published\":true", "");
     try feed(&bridge, "{\"transfers\":[" ++ seeding ++ "," ++ old ++ "]}", 2000);
     const s = service.getJobRecord(base).?;
     try std.testing.expectEqual(io_service.JobState.seeding, s.state);
@@ -48,7 +52,7 @@ test "downloads mirror into the job table and leave it as they stop" {
     // Removed from the helper: gone.
     try std.testing.expect(service.getJobRecord(base + 1) == null);
 
-    const stopped = comptime transfer("a", "\"pending\":false,\"metadata\":true,\"paused\":true,\"finished\":true");
+    const stopped = comptime transfer("a", published, "");
     try feed(&bridge, "{\"transfers\":[" ++ stopped ++ "," ++ old ++ "]}", 3000);
     try std.testing.expect(service.getJobRecord(base) == null);
     try std.testing.expect(!bridge.active());
@@ -149,10 +153,7 @@ test "bridge sends every typed torrent control with the correct helper operation
     bridge.client.fd = sockets[0];
 
     // Mirror a transfer first so the bridge has a job-to-transfer association.
-    const running = comptime transfer(
-        "bridge-transfer",
-        "\"pending\":false,\"metadata\":true,\"paused\":false,\"finished\":false",
-    );
+    const running = comptime transfer("bridge-transfer", downloading, "");
     try feed(
         &bridge,
         "{\"transfers\":[" ++ running ++ "]}",
@@ -198,4 +199,25 @@ test "bridge sends every typed torrent control with the correct helper operation
     }
 
     try std.testing.expect(service.takeTorrentControl() == null);
+
+    // The pause before publication must not retire the job or let Files
+    // exit before a destination collision can be reported and retried.
+    const moving = comptime transfer("bridge-transfer", publishing, "");
+    try feed(&bridge, "{\"transfers\":[" ++ moving ++ "]}", 3000);
+    try std.testing.expect(bridge.active());
+    try std.testing.expectEqual(io_service.JobState.finalizing, service.getJobRecord(job_id).?.state);
+    const failed = comptime transfer("bridge-transfer", publishing, "Destination already exists");
+    try feed(&bridge, "{\"transfers\":[" ++ failed ++ "]}", 4000);
+    const record = service.getJobRecord(job_id).?;
+    try std.testing.expect(record.state == .failed and record.retryable and bridge.active());
+    try service.sendControl(.@"resume", job_id);
+    bridge.step(4000);
+    const received = c.recv(sockets[1], &buffer, buffer.len, c.MSG_DONTWAIT);
+    try std.testing.expect(received > 0);
+    try std.testing.expectEqualStrings("{\"op\":\"resume\",\"id\":\"bridge-transfer\"}", buffer[0..@intCast(received)]);
+    try feed(&bridge, "{\"transfers\":[" ++ moving ++ "]}", 5000);
+    try std.testing.expectEqual(0, service.getJobRecord(job_id).?.download_error_len);
+    const done = comptime transfer("bridge-transfer", published, "");
+    try feed(&bridge, "{\"transfers\":[" ++ done ++ "]}", 6000);
+    try std.testing.expect(!bridge.active() and service.getJobRecord(job_id) == null);
 }

@@ -18,6 +18,7 @@ pub const tombstone_capacity = 64;
 pub const outcome_slots_per_window = 16;
 pub const label_capacity = 96;
 pub const waiting_for_capacity = 48;
+const download_error_capacity = 128;
 /// A destination longer than this is not kept: a cut path names nothing.
 pub const destination_capacity = 256;
 /// An endpoint client's own name for a job it submitted (`SubmitJob` `tag`).
@@ -107,6 +108,10 @@ pub const Record = struct {
     peers: u32 = 0,
     /// A download waits for its files to be chosen in a Files window.
     choose_files: bool = false,
+    /// A failed torrent may still be resumed through the helper.
+    retryable: bool = false,
+    download_error_len: u8 = 0,
+    download_error_buf: [download_error_capacity]u8 = @splat(0),
     /// Set by an endpoint client at submit and echoed in its events, so it
     /// can find the job again after losing the answer; empty for windows.
     client_tag_len: u8 = 0,
@@ -120,6 +125,12 @@ pub const Record = struct {
 
     pub fn waitingFor(self: *const Record) []const u8 {
         return self.waiting_for_buf[0..self.waiting_for_len];
+    }
+
+    pub fn setDownloadError(self: *Record, message: []const u8) void {
+        const len = utf8Prefix(message, download_error_capacity);
+        @memcpy(self.download_error_buf[0..len], message[0..len]);
+        self.download_error_len = @intCast(len);
     }
 
     pub fn destination(self: *const Record) []const u8 {

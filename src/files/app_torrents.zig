@@ -133,11 +133,13 @@ pub fn confirmTorrent(self: *App) void {
     } else self.setStatusNotice(self.torrents.message(), true);
 }
 pub fn toggleTorrent(self: *App, transfer: Transfer) void {
-    if (transfer.pending) {
-        self.openTorrentDetails(transfer.id);
-        return;
+    const action = transfer.toggle();
+    switch (action) {
+        .disabled => return,
+        .choose => return self.openTorrentDetails(transfer.id),
+        .pause, .@"resume" => if (!self.torrents.send(.{ .op = @tagName(action), .id = transfer.id }))
+            return self.setStatusNotice(self.torrents.message(), true),
     }
-    _ = self.torrents.send(.{ .op = if (transfer.paused) @as([]const u8, "resume") else "pause", .id = transfer.id });
     self.invalidate();
 }
 

@@ -118,6 +118,24 @@ test "downloads: seeding is apart from the active count, and choosing asks for a
     try std.testing.expectEqual(@as(u64, 50), m.total.values()[2]);
 }
 
+test "a failed download waits for Resume without ticking or joining finished jobs" {
+    var m: Model = .{};
+    _ = try m.applyLine(a,
+        \\{"event":"snapshot","jobs":[{"id":1,"kind":"download","state":"failed","download_error":"Permission denied","retryable":true,"total_bytes":100,"completed_bytes":25}]}
+    );
+    const job = m.find(1).?;
+    try std.testing.expect(job.canRetry() and !m.needsTick());
+    try std.testing.expectEqualStrings("Permission denied", job.download_error.slice());
+    try std.testing.expectEqual(@as(?f32, 0.25), job.fraction());
+    try std.testing.expect(m.summary().failed == 1 and m.summary().pausable == 0);
+    _ = try m.applyLine(a,
+        \\{"event":"jobs","jobs":[{"id":1,"kind":"download","state":"running","total_bytes":100,"completed_bytes":25}]}
+    );
+    try std.testing.expect(!job.canRetry() and m.needsTick());
+    try std.testing.expect(job.download_error.len == 0 and m.summary().failed == 0);
+    try std.testing.expect(m.doneJobs().len == 0 and m.liveJobs().len == 1);
+}
+
 test "dismiss one finished transfer preserves order and live jobs" {
     var m: Model = .{};
     _ = try m.applyLine(a,

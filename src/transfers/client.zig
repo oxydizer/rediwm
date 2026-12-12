@@ -283,7 +283,7 @@ pub const Client = struct {
 
     fn onTick(self: *Client) c_int {
         self.ticking = false;
-        if (self.model.live_len == 0) return 0;
+        if (!self.model.needsTick()) return 0;
         self.model.tick();
         self.changed();
         return 0;
@@ -301,7 +301,7 @@ pub const Client = struct {
 
     /// Something shown changed: the taskbar item, its icon and the panel.
     fn changed(self: *Client) void {
-        if (self.model.live_len > 0 and !self.ticking) {
+        if (!self.ticking and self.model.needsTick()) {
             if (self.timer) |timer| timer.timerUpdate(tick_ms) catch {};
             self.ticking = true;
         }

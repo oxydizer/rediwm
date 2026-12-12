@@ -235,7 +235,7 @@ def run(scale, theme=None):
                                 if ipc.hit_test(x, y).get("widget") == widget:
                                     return x, y
                         ipc.move_cursor(*point)
-                        ipc.scroll(0, -300)  # natural scrolling: negative pages down
+                        ipc.scroll(0, 300)
                         ipc.wait_for_frame()
                     raise AssertionError(f"no {widget} in the panel")
 
@@ -255,15 +255,20 @@ def run(scale, theme=None):
                 assert opened[0].get("activation_token"), opened
                 wait_for(lambda: ipc.hit_test(*point)["target_type"] != "transfers_popup", "the panel to close")
 
-                # Downloads: stop seeding, and choose a download's files in Files.
-                # The copies dealt with above end first, so the panel fits the
-                # output without scrolling.
-                fake.change([job(i, state="cancelled", removed=True) for i in (2, 3, 4)])
+                # Stop seeding, resume a failed download and choose another's files.
+                failed = job(TORRENT + 3, kind="download", state="failed", label="Recording",
+                             completed_bytes=40 * MB, total_bytes=100 * MB,
+                             retryable=True, download_error="Permission denied")
+                fake.change([job(i, state="cancelled", removed=True) for i in (2, 3, 4)] + [failed])
                 ipc.click_at(*icon)
                 time.sleep(0.35)
                 hit = wait_for(lambda: (lambda h: h if h["target_type"] == "transfers_popup" else None)(ipc.hit_test(*point)), "the panel for downloads")
                 ipc.click_at(*find("stop_seeding"))
                 wait_for(lambda: ("PauseJob", {"job_id": TORRENT + 1}) in fake.commands(), "PauseJob for the seeding download")
+                ipc.click_at(*find("resume"))
+                wait_for(lambda: ("ResumeJob", {"job_id": TORRENT + 3}) in fake.commands(), "ResumeJob for the failed download")
+                fake.change([job(TORRENT + 3, kind="download", state="running", label="Recording",
+                                 completed_bytes=40 * MB, total_bytes=100 * MB)])
                 ipc.click_at(*find("choose"))
                 chosen = wait_for(lambda: [p for c, p in fake.commands() if c == "OpenWindow" and p.get("job_id") == TORRENT + 2], "OpenWindow for the download")
                 assert "transfers" not in chosen[0] and chosen[0]["path"] == f"{home}/Downloads", chosen

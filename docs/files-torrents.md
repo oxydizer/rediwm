@@ -49,6 +49,19 @@ tray icon of its own. A completion notification is sent when
 a notification service is already running. Transfers recover when Files next
 starts after logout or a helper crash; there is no new login autostart service.
 
+## Resuming a failed download
+
+The Transfers panel shows the error beside the failed download. Fix the
+problem, then click **Resume** on that row. The row stays available even
+after the last Files window closes. In Files you can also click the play
+button or press Space on the transfer in its destination folder.
+
+Resume keeps the same download, its selected files and the pieces already
+on disk. If the destination folder already exists, rename that folder
+before resuming. Files can then finish moving the staged download into
+place. A torrent awaiting its first file selection still needs files
+chosen, and a torrent being deleted cannot be resumed.
+
 ## Build
 
 Install development packages for **libtorrent-rasterbar**, **gio-unix-2.0**

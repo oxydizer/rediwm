@@ -548,15 +548,19 @@ See `docs/files-torrents.md` for dependencies, storage and lifecycle.
 * **Downloads are jobs.** `io_torrent_bridge.zig` is the process's own
   connection to the helper, on the UI thread (`main.zig`, the poll slot after
   the endpoint's), mirroring each torrent into the job table as a `download`
-  with ids from `torrent_job_base`: fetching the list is `planning`, files to
-  choose `queued` with `choose_files`, a finished download that shares
-  `seeding`, a stopped one completes and retires. Windows' job models skip
+  with ids from `torrent_job_base`. Fetching the list is `planning`, file
+  selection is `queued` with `choose_files`, and publication is `finalizing`.
+  A finished download that shares is `seeding`. A stopped one completes
+  and retires. Windows' job models skip
   downloads (they list torrents from their own connection); the endpoint's
   subscribers, the shell's panel, see them. Pause, resume and cancel
   (`remove`, keeping payload) of a download go to `Service.torrent_controls`
   instead of the coordinator. It never starts the helper: it connects at
   start and once a window has. With no window, the process stays headless
-  while the helper downloads or seeds (`Bridge.active`).
+  while the helper downloads, publishes, seeds or waits for a retry
+  (`Bridge.active`). Failed downloads carry `download_error` and `retryable`
+  to the shell. Resume keeps their job id. The helper's `can_resume` rules
+  exclude deletion and pending transfers with no file selection.
 
 * **A torrent is a folder.** `app_torrent_browse.zig` shows a torrent's
   files as rows: the location is the `.torrent` path (a magnet's: its
@@ -581,6 +585,8 @@ See `docs/files-torrents.md` for dependencies, storage and lifecycle.
   bytes and payload rate; no estimate while paused or stalled.
 * File priorities apply asynchronously: keep payload paused/upload-only until
   `file_prio_alert` confirms the requested priorities, then save and resume.
+  On a disk error the requested priorities survive as `retry_files` in the
+  transfer's `.ini` until they can be applied successfully.
   Treat duplicate v1/v2 aliases as errors in libtorrent too, not just by UI ID.
 * Payload starts in a private staging directory. Metadata alone never starts
   payload downloading. Pause before publication, rename the whole directory

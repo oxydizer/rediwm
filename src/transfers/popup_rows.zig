@@ -134,6 +134,10 @@ fn paintRow(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32, h
             buttons_left -= 112;
             const choose_box: Rect = .{ .x = buttons_left, .y = y + 6, .w = 112, .h = 30 };
             button.paint(renderer, choose_box, .{ .variant = .primary, .size = .sm, .label = i18n.tr("Choose files…") }, popup.addHit(choose_box, .choose, job.id));
+        } else if (job.canRetry()) {
+            buttons_left -= 96;
+            const resume_box: Rect = .{ .x = buttons_left, .y = y + 6, .w = 96, .h = 30 };
+            button.paint(renderer, resume_box, .{ .variant = .primary, .size = .sm, .leading_icon = .play, .label = i18n.tr("Resume") }, popup.addHit(resume_box, .@"resume", job.id));
         } else if (job.kind != .extract and job.state != .planning and job.state != .finalizing and !job.state.isTerminal()) {
             buttons_left -= 30;
             const pause_box: Rect = .{ .x = buttons_left, .y = y + 6, .w = 30, .h = 30 };
@@ -261,6 +265,7 @@ fn statusLine(buf: []u8, job: *const Job) []const u8 {
     if (job.choose_files) return i18n.tr("Choose the files to download");
     if (job.kind == .download) switch (job.state) {
         .planning => return i18n.tr("Fetching file list…"),
+        .failed => if (job.download_error.len > 0) return std.fmt.bufPrint(buf, "{s} · {s}", .{ i18n.tr("Failed"), job.download_error.slice() }) catch i18n.tr("Failed"),
         .seeding => {
             var ratio_buf: [16]u8 = undefined;
             const shared = std.fmt.bufPrint(&ratio_buf, "{d:.2}", .{job.ratio() orelse 0}) catch "";

@@ -335,7 +335,18 @@ test "torrent ETA uses remaining selected bytes and is unknown while paused or s
     try std.testing.expect(eta(transfer) == null);
     transfer.finished = true;
     try std.testing.expectEqual(@as(?i64, 0), eta(transfer));
+    transfer.@"error" = "Destination already exists";
+    transfer.paused = false;
+    try std.testing.expect(eta(transfer) == null and transfer.toggle() == .@"resume");
+    transfer.deletion_phase = "failed";
+    try std.testing.expect(transfer.toggle() == .disabled);
+    transfer.deletion_phase = "none";
     transfer.pending = true;
+    try std.testing.expect(transfer.toggle() == .disabled);
+    transfer.can_resume = true;
+    try std.testing.expect(transfer.toggle() == .@"resume");
+    transfer.@"error" = "";
+    try std.testing.expect(transfer.toggle() == .choose);
     try std.testing.expect(eta(transfer) == null);
 }
 

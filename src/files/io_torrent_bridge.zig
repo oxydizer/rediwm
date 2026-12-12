@@ -13,7 +13,7 @@
 //! States: fetching the file list is `planning`; waiting for files to be
 //! chosen is `queued` with `choose_files`; a finished download that shares
 //! is `seeding`; a finished, stopped one has completed and retires. An
-//! error is `failed`, kept live until the download is removed. Pause,
+//! error is `failed`, kept live for retry or removal. Pause,
 //! resume and cancel (remove, keeping what was downloaded) come back
 //! through the Service (`takeTorrentControl`).
 const std = @import("std");
@@ -77,10 +77,12 @@ pub const Bridge = struct {
     /// Whether the helper has work this process should stay up for.
     pub fn active(self: *const Bridge) bool {
         if (!self.connected()) return false;
-        for (self.client.items()) |transfer| {
-            if (transfer.@"error".len > 0) continue;
-            if (!transfer.paused or transfer.pending) return true;
-        }
+        for (self.client.items()) |transfer| switch (state(transfer)) {
+            .paused, .completed => continue,
+            // Keep the endpoint available for Resume even with no windows.
+            .failed => if (transfer.canResume()) return true,
+            else => return true,
+        };
         return false;
     }
 
@@ -130,7 +132,7 @@ pub const Bridge = struct {
         for (&self.entries) |*entry| entry.seen = false;
         for (self.client.items()) |transfer| {
             if (transfer.id.len == 0 or transfer.id.len > 64) continue;
-            const stopped = transfer.finished and transfer.paused and transfer.@"error".len == 0;
+            const stopped = state(transfer) == .completed;
             var entry = self.byId(transfer.id);
             if (entry == null) {
                 // Stopped before this process saw it: history, not a job.
@@ -215,7 +217,11 @@ pub fn record(job: JobId, transfer: torrents.Transfer) JobRecord {
     job_record.setLabel(transfer.name);
     job_record.setDestination(transfer.download_directory);
     job_record.state = state(transfer);
-    job_record.choose_files = transfer.pending and transfer.metadata and transfer.@"error".len == 0;
+    job_record.choose_files = job_record.state == .queued;
+    if (job_record.state == .failed) {
+        job_record.retryable = transfer.canResume();
+        job_record.setDownloadError(transfer.@"error");
+    }
     job_record.completed_bytes = @intCast(@max(0, transfer.done));
     job_record.total_bytes = @intCast(@max(0, transfer.total));
     const down: u64 = @intCast(@max(0, transfer.download_rate));
@@ -232,6 +238,9 @@ pub fn record(job: JobId, transfer: torrents.Transfer) JobRecord {
 fn state(transfer: torrents.Transfer) io_service.JobState {
     if (transfer.@"error".len > 0) return .failed;
     if (transfer.pending) return if (transfer.metadata) .queued else .planning;
+    // The helper pauses disk activity before publishing. A collision can
+    // still fail here, so keep the same live job until the rename succeeds.
+    if (transfer.finished and !transfer.published) return .finalizing;
     if (transfer.finished) return if (transfer.paused) .completed else .seeding;
     if (transfer.paused) return .paused;
     return .running;

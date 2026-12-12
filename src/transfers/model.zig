@@ -124,6 +124,8 @@ pub const Job = struct {
     ratio_limit: u8 = 0,
     peers: u32 = 0,
     choose_files: bool = false,
+    retryable: bool = false,
+    download_error: Text(128) = .{},
     history: History = .{},
 
     /// Deletions count items; everything else counts bytes. Null until
@@ -151,6 +153,10 @@ pub const Job = struct {
     /// are to be chosen.
     pub fn needsAttention(self: *const Job) bool {
         return self.conflict or self.choose_files;
+    }
+
+    pub fn canRetry(self: *const Job) bool {
+        return self.kind == .download and self.state == .failed and self.retryable and !self.cancel_requested;
     }
 
     /// Shared over size, the share ratio; null before anything was shared.
@@ -222,6 +228,12 @@ pub const Model = struct {
         return self.live_len > 0 or self.done_len > 0;
     }
 
+    /// Failed downloads can stay live indefinitely waiting for a retry.
+    pub fn needsTick(self: *const Model) bool {
+        for (self.liveJobs()) |job| if (!job.state.isTerminal()) return true;
+        return false;
+    }
+
     pub fn find(self: *Model, id: u64) ?*Job {
         for (self.live[0..self.live_len]) |*job| if (job.id == id) return job;
         return null;
@@ -235,6 +247,7 @@ pub const Model = struct {
         var fraction_count: usize = 0;
         for (self.live[0..self.live_len]) |*job| {
             if (job.needsAttention()) result.attention = true;
+            if (job.state == .failed) result.failed += 1;
             result.upload_rate +|= job.upload_rate;
             if (job.state == .seeding) {
                 result.seeding += 1;
@@ -418,6 +431,8 @@ fn fill(job: *Job, wire: *const WireJob) void {
     job.ratio_limit = wire.ratio_limit;
     job.peers = wire.peers;
     job.choose_files = wire.choose_files;
+    job.retryable = wire.retryable;
+    job.download_error.set(wire.download_error);
 }
 
 const WireJob = struct {
@@ -446,6 +461,9 @@ const WireJob = struct {
     ratio_limit: u8 = 0,
     peers: u32 = 0,
     choose_files: bool = false,
+    // Older versions of Files kept failed downloads live without this flag.
+    retryable: bool = true,
+    download_error: []const u8 = "",
 };
 
 const WireLine = struct {

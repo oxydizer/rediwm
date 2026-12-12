@@ -112,7 +112,17 @@ pub fn renderInlineTorrent(self: *App, cr: *c.cairo_t, index: usize) void {
     var layer = ui.Layer.begin(cr, .{ .x = @floatCast(layout.toggle.x), .y = @floatCast(layout.toggle.y), .w = 28, .h = 28 }) orelse return;
     defer layer.finish();
     const hover = self.dialog == null and self.menu == null and layout.toggle.contains(self.mouse_x, self.mouse_y);
-    button.paint(&layer.renderer, layer.local(), .{ .variant = .ghost, .size = .sm, .icon = if (transfer.paused or transfer.pending) .play else .pause, .label = if (transfer.pending) tr("Choose files") else if (transfer.paused) tr("Resume") else tr("Pause") }, .{ .pointer = if (self.torrents.fd < 0) .disabled else if (hover) .hover else .idle });
+    const action = transfer.toggle();
+    button.paint(&layer.renderer, layer.local(), .{
+        .variant = .ghost,
+        .size = .sm,
+        .icon = if (action == .pause) .pause else .play,
+        .label = switch (action) {
+            .choose => tr("Choose files"),
+            .pause => tr("Pause"),
+            .@"resume", .disabled => tr("Resume"),
+        },
+    }, .{ .pointer = if (self.torrents.fd < 0 or action == .disabled) .disabled else if (hover) .hover else .idle });
 }
 
 pub const InlineHit = struct { index: usize, toggle: bool };
@@ -170,6 +180,6 @@ pub fn renderTorrentTip(self: *App, cr: *c.cairo_t) void {
     const eta = if (@import("torrents.zig").etaSeconds(transfer)) |seconds|
         if (seconds == 0) @as([]const u8, tr("ETA: Complete")) else if (seconds >= 3600) i18n.fmt(&eta_buf, tr("ETA: {value}h {value2}m"), .{ .value = @divTrunc(seconds, 3600), .value2 = @divTrunc(@mod(seconds, 3600), 60) }) catch "" else if (seconds >= 60) i18n.fmt(&eta_buf, tr("ETA: {value}m {value2}s"), .{ .value = @divTrunc(seconds, 60), .value2 = @mod(seconds, 60) }) catch "" else i18n.fmt(&eta_buf, tr("ETA: {value}s"), .{ .value = seconds }) catch ""
     else if (transfer.pending) tr("ETA: Choose files first") else if (transfer.paused) tr("ETA: Paused") else tr("ETA: Unknown · waiting for data");
-    const labels = [_][]const u8{ transfer.name, state, rates, connected, known, eta };
+    const labels = [_][]const u8{ transfer.name, state, rates, connected, known, if (transfer.@"error".len > 0) transfer.@"error" else eta };
     for (labels, 0..) |label, i| layer.renderer.drawText(14, 10 + @as(f32, @floatFromInt(i)) * 24, width - 28, 24, .{ .content = label, .font_size = if (i == 0) ui.textSize() else ui.statusSize(), .color = palette.fg });
 }
