@@ -9,6 +9,7 @@ const Output = @import("../Output.zig");
 const Dock = @import("../Dock.zig");
 const Buffer = @import("../panel_buffer.zig").PanelBuffer;
 const ui = @import("ui");
+const interaction_surface = @import("ui").interaction_surface;
 const glass = @import("../glass.zig");
 const popup_style = @import("../popup_style.zig");
 const material_scene = @import("../effects/material_scene.zig");
@@ -42,6 +43,15 @@ pub const Menu = struct {
     /// The rows, fixed when the menu opens.
     rows: [max_rows]Action = undefined,
     row_count: usize = 0,
+    /// Pointer position in menu-local logical coordinates, refreshed by
+    /// every motion while the menu is open. Drives the shared proximity
+    /// glow; keyboard navigation never touches it.
+    pointer: ?[2]f32 = null,
+    /// Glow state for the rows and close buttons of the last paint,
+    /// recorded in paint order. `close` resets the whole menu, so a
+    /// reopen starts without stale proximity.
+    glow: [128]interaction_surface.GlowEntry = @splat(.{}),
+    glow_count: usize = 0,
 
     const TrayMenu = union(enum) { none, sources: usize, desktop_mode };
     const padding = 6;
@@ -334,10 +344,32 @@ pub const Menu = struct {
     pub fn motion(self: *Menu, x: f64, y: f64) void {
         const next = self.hit(x, y);
         const close_hover = if (self.closeButtonAt(x, y)) |button| button.kind.button.id else null;
-        if (self.selected == next and self.close_hover == close_hover) return;
+        self.pointer = .{
+            @floatCast(x - @as(f64, @floatFromInt(self.box.x))),
+            @floatCast(y - @as(f64, @floatFromInt(self.box.y))),
+        };
+        // Proximity follows every motion, not only row and close-button
+        // transitions: samples compare equal beyond glow reach, so distant
+        // or stationary pointers still request nothing.
+        if (self.selected == next and self.close_hover == close_hover and !self.glowMoved()) return;
         self.selected = next;
         self.close_hover = close_hover;
         self.paint();
+    }
+
+    fn glowMoved(self: *Menu) bool {
+        return interaction_surface.resampleGlow(self.glow[0..self.glow_count], self.pointer);
+    }
+
+    /// Records one control's glow surface in paint order and samples it
+    /// against the stored pointer.
+    fn glowSample(self: *Menu, rect: interaction_surface.Rect) interaction_surface.ProximitySample {
+        if (self.glow_count == self.glow.len) return interaction_surface.inactive_sample;
+        const entry = &self.glow[self.glow_count];
+        entry.rect = rect;
+        entry.enabled = true;
+        self.glow_count += 1;
+        return interaction_surface.glowEntrySample(entry, self.pointer);
     }
 
     fn closeButtonAt(self: *Menu, x: f64, y: f64) ?*ui.layout.Widget {
@@ -451,6 +483,7 @@ pub const Menu = struct {
     fn paint(self: *Menu) void {
         const output = self.output orelse return;
         const node = self.node orelse return;
+        self.glow_count = 0;
         const scale = output.wlr_output.scale;
         const buf = Buffer.create(self.box.width, self.box.height, scale) catch return;
         defer buf.base.drop();
@@ -474,6 +507,13 @@ pub const Menu = struct {
                 else => false,
             };
             if (i > 0 and self.tray_menu == .none) renderer.fillRect(12, y - 4, @max(0, width - 24), 1, .{ .color = palette.border_soft });
+            const row_rect: interaction_surface.Rect = .{
+                .x = padding,
+                .y = y,
+                .w = @max(0, width - 2 * padding),
+                .h = row_height,
+            };
+            const sample = self.glowSample(row_rect);
             const row: ui.layout.Widget = .{
                 // A chosen mode reads as the selected row; a toggle only shows its check.
                 .kind = .{ .row = .{ .state = if (self.selected == i) .hover else .idle, .selected = checked and action == .desktop_mode } },
@@ -481,6 +521,12 @@ pub const Menu = struct {
                 .computed_y = y,
                 .computed_width = @max(0, width - 2 * padding),
                 .computed_height = row_height,
+                .proximity = .{
+                    .rect = .{ .x = row_rect.x, .y = row_rect.y, .w = row_rect.w, .h = row_rect.h },
+                    .distance = sample.distance,
+                    .x = sample.x,
+                    .y = sample.y,
+                },
             };
             ui.paint.paint(&row, &renderer);
             const label_insets: f32 = if (action == .desktop_mode or action == .always_on_top) 58 else 36;
@@ -520,6 +566,13 @@ pub const Menu = struct {
         for (rows, 0..) |*row, index| {
             const y: f32 = @floatFromInt(self.rowY(index));
             const is_source = index < count;
+            const row_rect: interaction_surface.Rect = .{
+                .x = padding,
+                .y = y,
+                .w = @max(0, width - 2 * padding),
+                .h = row_height,
+            };
+            const sample = self.glowSample(row_rect);
             row.* = .{
                 .name = if (is_source) std.fmt.allocPrint(a, "source_{d}", .{index}) catch return else "input_settings",
                 .kind = .{ .row = .{ .state = if (self.selected == index) .hover else .idle, .selected = is_source and active == index } },
@@ -527,6 +580,12 @@ pub const Menu = struct {
                 .computed_y = y,
                 .computed_width = @max(0, width - 2 * padding),
                 .computed_height = row_height,
+                .proximity = .{
+                    .rect = .{ .x = row_rect.x, .y = row_rect.y, .w = row_rect.w, .h = row_rect.h },
+                    .distance = sample.distance,
+                    .x = sample.x,
+                    .y = sample.y,
+                },
             };
             if (index == count and count > 0) renderer.fillRect(12, y - 1, @max(0, width - 24), 1, .{ .color = tokens.border_soft });
             ui.paint.paint(row, renderer);
@@ -563,6 +622,7 @@ pub const Menu = struct {
             const y: f32 = @floatFromInt(self.rowY(index));
             const children = a.alloc(ui.layout.Widget, 2) catch return;
             const close_x = @max(padding, width - padding - 32);
+            const button_sample = self.glowSample(.{ .x = close_x, .y = y + 6, .w = 28, .h = 28 });
             children[0] = .{
                 .kind = .{ .text = .{ .content = a.dupe(u8, top.title()) catch return, .font_size = palette.font_size, .weight = 600, .color = palette.window_fg } },
                 .computed_x = 50,
@@ -581,12 +641,22 @@ pub const Menu = struct {
                     .owner = self,
                     .id = index,
                     .on_click = closeWindow,
+                    .proximity_distance = button_sample.distance,
+                    .proximity_x = button_sample.x,
+                    .proximity_y = button_sample.y,
                 } },
                 .computed_x = close_x,
                 .computed_y = y + 6,
                 .computed_width = 28,
                 .computed_height = 28,
             };
+            const row_rect: interaction_surface.Rect = .{
+                .x = padding,
+                .y = y,
+                .w = @max(0, width - 2 * padding),
+                .h = 40,
+            };
+            const row_sample = self.glowSample(row_rect);
             row.* = .{
                 .name = std.fmt.allocPrint(a, "window_{d}", .{top.id}) catch return,
                 .kind = .{ .row = .{ .state = if (self.selected == index) .hover else .idle, .selected = top == focused } },
@@ -595,6 +665,12 @@ pub const Menu = struct {
                 .computed_width = @max(0, width - 2 * padding),
                 .computed_height = 40,
                 .children = children,
+                .proximity = .{
+                    .rect = .{ .x = row_rect.x, .y = row_rect.y, .w = row_rect.w, .h = row_rect.h },
+                    .distance = row_sample.distance,
+                    .x = row_sample.x,
+                    .y = row_sample.y,
+                },
             };
             ui.paint.paint(row, renderer);
             const lookup = output.server.iconLookup(top.appId(), @intFromFloat(@ceil(24 * output.wlr_output.scale)));
@@ -613,3 +689,34 @@ pub const Menu = struct {
         if (self.first_row + self.visible_rows < self.window_ids.len) renderer.drawIcon(width / 2 - 5, @floatFromInt(self.box.height - 6), 10, 5, .{ .id = .chevron_down, .color = palette.window_fg });
     }
 };
+
+test "window menu glow follows rows and close buttons and resets on close" {
+    var menu: Menu = .{};
+    menu.box = .{ .x = 100, .y = 200, .width = 216, .height = 88 };
+    // Paint order for one window row: its close button, then the row.
+    menu.pointer = .{ 40, 30 };
+    _ = menu.glowSample(.{ .x = 184, .y = 12, .w = 28, .h = 28 });
+    _ = menu.glowSample(.{ .x = 6, .y = 6, .w = 204, .h = 40 });
+
+    // The paint just sampled this position: nothing more to do.
+    try std.testing.expect(!menu.glowMoved());
+    try std.testing.expectEqual(@as(f32, 0), menu.glow[1].sample.distance);
+
+    // Movement inside the same row still repaints.
+    menu.pointer = .{ 60, 30 };
+    try std.testing.expect(menu.glowMoved());
+
+    // Beyond the menu every position is the same inactive sample.
+    menu.pointer = .{ 300, 300 };
+    try std.testing.expect(menu.glowMoved());
+    try std.testing.expect(std.math.isInf(menu.glow[1].sample.distance));
+    try std.testing.expect(!menu.glowMoved());
+    menu.pointer = .{ 400, 350 };
+    try std.testing.expect(!menu.glowMoved());
+
+    // Close resets the whole menu: a reopen starts without stale proximity.
+    menu.close();
+    try std.testing.expect(menu.pointer == null);
+    try std.testing.expectEqual(@as(usize, 0), menu.glow_count);
+    try std.testing.expect(std.math.isInf(menu.glow[1].sample.distance));
+}

@@ -448,6 +448,18 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
         if (input.server.desktop) |desktop| desktop.pointerLeave();
     }
     if (hit != .taskbar_preview and hit != .taskbar) @import("../taskbar/preview.zig").pointerAway(input.server);
+    if (hit != .battery_popup) {
+        if (input.open_battery) |popup| popup.pointerLeave();
+    }
+    if (hit != .calendar) {
+        if (input.open_calendar) |calendar| calendar.pointerLeave();
+    }
+    if (hit != .wifi_popup) {
+        if (input.open_wifi) |popup| popup.pointerLeave();
+    }
+    if (hit != .transfers_popup) {
+        if (input.open_transfers) |popup| popup.pointerLeave();
+    }
     switch (hit) {
         .taskbar_preview => |preview| {
             input.hovered_resize_edges = null;
@@ -553,7 +565,23 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             res.popup.motion(res.sx, res.sy);
             input.seat.pointerClearFocus();
         },
-        .calendar, .battery_popup, .volume_popup => {
+        .battery_popup => |res| {
+            input.hovered_resize_edges = null;
+            input.clearTaskbarHover();
+            input.setHover(null, null);
+            input.setDefaultCursor();
+            res.popup.pointerMotion(res.sx, res.sy);
+            input.seat.pointerClearFocus();
+        },
+        .calendar => |res| {
+            input.hovered_resize_edges = null;
+            input.clearTaskbarHover();
+            input.setHover(null, null);
+            input.setDefaultCursor();
+            res.calendar.pointerMotion(res.sx, res.sy);
+            input.seat.pointerClearFocus();
+        },
+        .volume_popup => {
             input.hovered_resize_edges = null;
             input.clearTaskbarHover();
             input.setHover(null, null);

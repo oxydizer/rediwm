@@ -437,6 +437,15 @@ pub const Toast = struct {
         toast.dirty = true;
     }
 
+    /// The pointer left the toast: clear its hover and glow samples. The
+    /// retained buffer otherwise keeps the last painted glow until the
+    /// next age update repaints it.
+    pub fn pointerLeave(toast: *Toast) void {
+        const revision = ui.layout.paint_revision;
+        ui.input.pointerLeave(&toast.root);
+        if (revision != ui.layout.paint_revision) toast.dirty = true;
+    }
+
     pub fn pointerButtonDown(toast: *Toast, sx: f64, sy: f64) void {
         toast.button_clicked = false;
         ui.input.pointerButtonDown(&toast.root, @floatCast(sx), @floatCast(sy));
