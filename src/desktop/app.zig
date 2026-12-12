@@ -242,7 +242,7 @@ pub const App = struct {
         if (self.worker.takeVolumeCapacityResult()) |result| {
             if (self.acceptsVolumeCapacity(result)) {
                 if (self.volume_card) |*card| {
-                    card.accept(result.filesystemType(), result.capacity, result.error);
+                    card.accept(result.filesystemType(), result.capacity, result.failure);
                     self.invalidate();
                 }
             }
