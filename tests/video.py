@@ -190,6 +190,29 @@ def check_idle(proc, duration):
     assert proc.poll() is None
 
 
+def check_paused_hardware(ipc, env, tmp, clip):
+    # Keep VAAPI enabled throughout. A decoder that wakes when the player
+    # is paused must release its device and still resume on the same GPU.
+    with playing(ipc, dict(env, WAYLAND_DEBUG="client"), tmp, PLAYER,
+                 ["--paused", "--start", 1, clip]) as (win, proc, log):
+        ipc.focus_window(win)
+        wait(lambda: "(VAAPI)" in log.read_text(), "hardware decode")
+        check_idle(proc, .6)
+        pixels(ipc, win, tmp, clip, 1, "hardware-still")
+        for _ in range(2):
+            start = log.stat().st_size
+            ipc.key_down_up(57)
+            wait(lambda: log.read_bytes()[start:].count(b".set_timestamp(") >= 8,
+                 "resumed video submissions")
+            ipc.key_down_up(57)
+            check_idle(proc, .6)
+            still = capture(ipc, win, tmp / "paused.png")
+            center = still.crop((still.width // 4, still.height // 4, still.width * 3 // 4, still.height // 2))
+            assert max(center.getextrema()[0]) > 32, "last hardware frame lost while paused"
+            assert "switching to software" not in log.read_text()
+    print("VAAPI preview, repeated pause and resume, retained pixels and all idle threads OK")
+
+
 def check_paused_vp9(ipc, env, tmp, clip):
     # Decoding ahead while the first surface was still resolving could hang
     # vaSyncSurface on NVIDIA. Vary the relative worker and display timing.
@@ -356,6 +379,7 @@ def main():
                                     hardware = "(VAAPI)" in log.read_text() and "switching to software" not in log.read_text()
                 clip = tmp / "h264.mp4"
                 if hardware:
+                    check_paused_hardware(ipc, env, tmp, clip)
                     check_paused_vp9(ipc, env, tmp, tmp / "vp9.webm")
                     check_modifier_fallback(ipc, env, tmp, clip)
                 # Exercise default selection with an unavailable VAAPI driver.

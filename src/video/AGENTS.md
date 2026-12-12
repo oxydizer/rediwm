@@ -55,7 +55,14 @@ the plan and its decisions are in `docs/plans/video-player.md`.
   subsurface stays mapped while a cue is active even when the OSD hides.
 * **Idle makes no wakeups.** Play and seek use one-shot timerfd deadlines
   and worker eventfds. Pause and EOF stop audio and disarm the timer.
-  `zig build test-video-integration` measures all player threads.
+  The NVDEC VA driver also wakes worker threads while an unused device
+  is open. After a short grace period on a still frame, retire its decode
+  generation. The video worker must acknowledge codec teardown before
+  the Wayland thread releases cached frames and closes the VA device.
+  The compositor keeps the submitted DMA-BUF. Playback or a seek opens
+  a fresh device unless the player already fell back to software.
+  `zig build test-video-integration` checks the paused image, all player
+  threads, and continued hardware playback after resume.
 * **Timed playback** uses `wp_commit_timer_v1` on the desynchronized video
   surface when presentation feedback names CLOCK_MONOTONIC. The timestamp
   is the picture's media PTS mapped through the current playhead. Queue at
