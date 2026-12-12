@@ -3,7 +3,7 @@
 
 Development-only audit: requires Pillow and NumPy (already used by the
 preserved source generator). Runtime installation never needs either.
-Use --strict to make even the three known inverted 48px differences fatal.
+All shapes must pass the pixel comparison.
 """
 from pathlib import Path
 import io
@@ -22,13 +22,6 @@ THEMES = (
     "phinger-neumorph-dark-left-inverted-hybrid",
 )
 INVERTED = THEMES[-1]
-# Existing physical-test package contains three mismatched nominal-48 frames.
-# Keep this exception narrow and visible; do not broaden without qualification.
-KNOWN_DIFFERENCES = {
-    (INVERTED, "pointer", 48),
-    (INVERTED, "zoom-in", 48),
-    (INVERTED, "zoom-out", 48),
-}
 
 
 def xcursor_frames(data):
@@ -85,7 +78,7 @@ def check_shape(xcursor, hlc):
                 yield nominal, int(np.count_nonzero(rgb_errors | alpha_errors))
 
 
-def run(root, strict):
+def run(root):
     differences = set()
     counts = {}
     for theme in THEMES:
@@ -106,18 +99,12 @@ def run(root, strict):
         counts[theme] = checked
         assert checked == 44, (theme, checked)
 
-    unexpected = differences - KNOWN_DIFFERENCES
-    assert not unexpected, f"new pixel parity defects: {sorted(unexpected)}"
-    if strict:
-        assert not differences, f"pixel parity not exact: {sorted(differences)}"
-    print(f"PASS: {sum(counts.values())} native/Xcursor shapes audited"
-          + (" (strict parity)" if strict else
-             f"; {len(differences)} known pixel divergence(s) remain"))
+    assert not differences, f"pixel parity defects: {sorted(differences)}"
+    print(f"PASS: {sum(counts.values())} native/Xcursor shapes audited (strict parity)")
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    strict = "--strict" in args
     args = [arg for arg in args if arg != "--strict"]
     assert len(args) <= 1, "usage: neumorph_pixel_parity.py [root] [--strict]"
-    run(Path(args[0]) if args else Path("zig-out/share/icons"), strict)
+    run(Path(args[0]) if args else Path("zig-out/share/icons"))
