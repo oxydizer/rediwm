@@ -34,6 +34,8 @@ const onAnimationsEnabledChanged = appearance_chrome.onAnimationsEnabledChanged;
 const onAnimSpeedChanged = appearance_chrome.onAnimSpeedChanged;
 const onReducedMotionChanged = appearance_chrome.onReducedMotionChanged;
 const onCursorThemePicked = appearance_chrome.onCursorThemePicked;
+const onCursorAppearanceChanged = appearance_chrome.onCursorAppearanceChanged;
+const onCursorHandChanged = appearance_chrome.onCursorHandChanged;
 const onDarkModeChanged = appearance_chrome.onDarkModeChanged;
 const onSplashStartupChanged = appearance_chrome.onSplashStartupChanged;
 const onDodgeFileDragsChanged = appearance_chrome.onDodgeFileDragsChanged;
@@ -327,9 +329,13 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Them
         out.cursor_themes = cursor_theme.list(out.font_arena.allocator(), out.cc.server.io) catch null;
     }
     const cursor_themes = out.cursor_themes orelse &.{};
+    if (out.cursor_options == null) {
+        out.cursor_options = cursor_theme.pickerOptions(out.font_arena.allocator(), cursor_themes) catch null;
+    }
+    const cursor_options = out.cursor_options orelse &.{};
     var cursor_labels: [][]const u8 = &.{};
-    if (arena.alloc([]const u8, cursor_themes.len)) |labels| {
-        for (cursor_themes, labels) |cursor_theme_value, *label| label.* = cursor_theme_value.label;
+    if (arena.alloc([]const u8, cursor_options.len)) |labels| {
+        for (cursor_options, labels) |option, *label| label.* = option.label(cursor_themes);
         cursor_labels = labels;
     } else |_| {}
     const active_cursor = cursor_theme.choiceFor(out.cc.server.input.cursorThemeName(), out.cc.server.input.hyprcursorThemeName());
@@ -339,17 +345,61 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Them
             .name = "cursor_theme",
             .kind = .{ .select = .{
                 .labels = cursor_labels,
-                .selected = cursor_theme.indexOf(cursor_themes, active_cursor),
+                .selected = cursor_theme.pickerIndex(cursor_options, active_cursor),
                 .placeholder = arena.dupe(u8, active_cursor.id) catch i18n.tr("Current theme"),
                 .disabled = cursor_labels.len == 0,
-                // A selection whose save failed is retried by picking it
-                // again, so reselecting the shown item must still notify;
-                // the handler's unchanged fast path filters the no-ops.
+                // A save failure is retried by selecting the same family again.
                 .notify_on_reselect = true,
                 .owner = out,
                 .on_change = &onCursorThemePicked,
             } },
+            .width = .{ .percent = 1 },
+            .height = .{ .fixed = panel.metrics.control_height },
+        },
+    };
+    const active_variant = cursor_theme.variantFor(active_cursor.id);
+    var can_toggle_appearance = false;
+    var can_toggle_hand = false;
+    if (active_variant) |variant| {
+        const other_appearance: cursor_theme.Appearance = if (variant.appearance == .light) .dark else .light;
+        const other_hand: cursor_theme.Hand = if (variant.hand == .right) .left else .right;
+        can_toggle_appearance = cursor_theme.choiceForVariant(cursor_themes, .{
+            .family = variant.family, .appearance = other_appearance, .hand = variant.hand,
+        }) != null;
+        can_toggle_hand = cursor_theme.choiceForVariant(cursor_themes, .{
+            .family = variant.family, .appearance = variant.appearance, .hand = other_hand,
+        }) != null;
+    }
+    out.cursor_appearance_children = .{
+        labelWidget(i18n.tr("Cursor appearance")),
+        if (can_toggle_appearance) .{
+            .name = "cursor_appearance",
+            .kind = .{ .segmented = .{
+                .labels = panel.translatedLabels(&.{ i18n.msg("Light"), i18n.msg("Dark") }),
+                .selected = @intFromEnum(active_variant.?.appearance),
+                .owner = out,
+                .on_change = &onCursorAppearanceChanged,
+            } },
             .width = .{ .fixed = segmented_width },
+        } else .{
+            .name = "cursor_appearance_unavailable",
+            .kind = .{ .text = .{ .content = i18n.tr("Unavailable"), .font_size = theme.global.app_text_size, .color = pal.dim } },
+        },
+    };
+    out.cursor_hand_children = .{
+        labelWidget(i18n.tr("Cursor handedness")),
+        if (can_toggle_hand) .{
+            .name = "cursor_hand",
+            .kind = .{ .segmented = .{
+                .labels = panel.translatedLabels(&.{ i18n.msg("Right"), i18n.msg("Left") }),
+                .selected = @intFromEnum(active_variant.?.hand),
+                .owner = out,
+                .on_change = &onCursorHandChanged,
+            } },
+            .width = .{ .fixed = segmented_width },
+        } else .{
+            .name = "cursor_hand_unavailable",
+            .kind = .{ .text = .{ .content = i18n.tr("Unavailable"), .font_size = theme.global.app_text_size, .color = pal.dim } },
         },
     };
     out.font_row_children = .{
