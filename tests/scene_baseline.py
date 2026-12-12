@@ -324,7 +324,10 @@ class Session:
     def capture(self, label):
         """Full-output screenshots with the taskbar (a clock) listed as a mask."""
         self.pointer(self.outputs[0]["x"] + 4, 4)
-        self.settle(0.4)
+        # A 0.6 s settle plus 0.4 s before capture straddles the 1.1 s
+        # zoom overlay timeout on slower frames (especially damage audits).
+        # Let it expire on all outputs. The held pinch keeps its overlay.
+        self.settle(1.0 if label == "zoom70" else 0.4)
         state = self.ipc.get_shell_state()
         for output in self.outputs:
             path = self.tmp / f"{label}-{output['name']}.png"
