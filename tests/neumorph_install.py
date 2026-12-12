@@ -58,6 +58,20 @@ def check_install(root):
     print("PASS: four installed Neumorph hybrid themes, aliases, native archives and licenses")
 
 
+def check_shared_storage(root):
+    from cursor_deduplicate import inventory, unique_bytes
+    from cursor_storage_audit import audit_xcursor
+    assets = inventory(root)
+    logical = sum(key[1] for key in assets.values())
+    physical = unique_bytes(root, assets)
+    assert len(assets) == 528, len(assets)
+    assert logical - physical == 12653840, (logical, physical)
+    for relative, key in assets.items():
+        if key[0] == "cursors":
+            assert audit_xcursor((root / relative).read_bytes())[0] == 0, relative
+    print(f"PASS: optimized cursor storage: {logical} logical, {physical} unique bytes")
+
+
 def check_session_install(root):
     repo = Path(__file__).resolve().parents[1]
     prefix = root.resolve().parent.parent
@@ -72,6 +86,7 @@ def check_session_install(root):
         )
         icons = Path(stage) / runtime_prefix.lstrip("/") / "share/icons"
         check_install(icons)
+        check_shared_storage(icons)
         for variant in ("dark", "dark-left", "light", "light-left"):
             assert (icons / ("phinger-cursors-" + variant) / "cursors/default").is_file()
         print("PASS: session installer stages all eight bundled cursor themes")
@@ -82,4 +97,5 @@ if __name__ == "__main__":
     check_archive(source)
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("zig-out/share/icons")
     check_install(root)
+    check_shared_storage(root)
     check_session_install(root)
