@@ -108,36 +108,61 @@ pub fn main(init: std.process.Init) !void {
 
     try mkdirs(allocator, out_dir);
     for (parsed.value.variants) |variant| {
-        const theme_dir = try std.fmt.allocPrint(allocator, "{s}/phinger-cursors-{s}", .{ out_dir, variant.name });
-        const cursors_dir = try std.fmt.allocPrint(allocator, "{s}/cursors", .{theme_dir});
-        try mkdirs(allocator, cursors_dir);
-        const index = try std.fmt.allocPrint(allocator,
-            \\[Icon Theme]
-            \\Name={c}{s}
-            \\Comment=Phinger Cursors by Philipp Schaffrath, CC BY-SA 4.0; built for RediWM
-            \\
-        , .{ std.ascii.toUpper(variant.name[0]), variant.name[1..] });
-        try writeFile(allocator, theme_dir, "index.theme", index);
+        try generateVariant(allocator, io, src_dir, out_dir, variant, false);
+        try generateVariant(allocator, io, src_dir, out_dir, variant, true);
+    }
+}
 
-        for (variant.cursors) |cursor| {
-            var images: std.ArrayList(Image) = .empty;
-            for (sizes) |size| {
-                const sprite = findSprite(cursor, size.design) orelse return error.MissingSprite;
-                const path = try std.fs.path.join(allocator, &.{ src_dir, sprite.file });
-                const svg = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
-                const animated = sprite.animations != null and sprite.animations.?.len > 0;
-                const frames: u32 = if (animated) spin_frames else 1;
-                for (0..frames) |frame| {
-                    try images.append(allocator, try renderFrame(allocator, svg, size, frame, frames));
-                }
-            }
-            try writeCursor(allocator, cursors_dir, cursor.name, images.items);
-            if (cursor.aliases) |aliases| for (aliases) |alias| try link(allocator, cursors_dir, cursor.name, alias);
-            for (extra_aliases) |extra| {
-                if (std.mem.eql(u8, extra[0], cursor.name)) try link(allocator, cursors_dir, cursor.name, extra[1]);
+fn generateVariant(allocator: std.mem.Allocator, io: Io, src_dir: []const u8, out_dir: []const u8, variant: Variant, left: bool) !void {
+    const theme_dir = try std.fmt.allocPrint(allocator, "{s}/phinger-cursors-{s}{s}", .{ out_dir, variant.name, if (left) "-left" else "" });
+    const cursors_dir = try std.fmt.allocPrint(allocator, "{s}/cursors", .{theme_dir});
+    try mkdirs(allocator, cursors_dir);
+    const index = try std.fmt.allocPrint(allocator,
+        \\[Icon Theme]
+        \\Name={c}{s}{s}
+        \\Comment=Phinger Cursors by Philipp Schaffrath, CC BY-SA 4.0; built for RediWM
+        \\
+    , .{ std.ascii.toUpper(variant.name[0]), variant.name[1..], if (left) " (left-handed)" else "" });
+    try writeFile(allocator, theme_dir, "index.theme", index);
+
+    for (variant.cursors) |cursor| {
+        var images: std.ArrayList(Image) = .empty;
+        for (sizes) |size| {
+            const sprite = findSprite(cursor, size.design) orelse return error.MissingSprite;
+            const path = try std.fs.path.join(allocator, &.{ src_dir, sprite.file });
+            const svg = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+            const animated = sprite.animations != null and sprite.animations.?.len > 0;
+            const frames: u32 = if (animated) spin_frames else 1;
+            for (0..frames) |frame| {
+                var image = try renderFrame(allocator, svg, size, frame, frames);
+                if (left and shouldMirror(cursor.name)) mirrorImage(&image);
+                try images.append(allocator, image);
             }
         }
+        try writeCursor(allocator, cursors_dir, cursor.name, images.items);
+        if (cursor.aliases) |aliases| for (aliases) |alias| try link(allocator, cursors_dir, cursor.name, alias);
+        for (extra_aliases) |extra| {
+            if (std.mem.eql(u8, extra[0], cursor.name)) try link(allocator, cursors_dir, cursor.name, extra[1]);
+        }
     }
+}
+
+// Directional shapes describe screen coordinates, not the user's hand.
+// Preserve their artwork and hotspots, including their legacy aliases.
+fn shouldMirror(name: []const u8) bool {
+    if (std.mem.endsWith(u8, name, "-resize")) return false;
+    for ([_][]const u8{ "up", "down", "left", "right" }) |direction| {
+        if (std.mem.eql(u8, name, direction)) return false;
+    }
+    return true;
+}
+
+fn mirrorImage(image: *Image) void {
+    const width: usize = image.width;
+    for (0..image.height) |y| {
+        std.mem.reverse(u32, image.pixels[y * width ..][0..width]);
+    }
+    image.xhot = image.width - 1 - image.xhot;
 }
 
 fn findSprite(cursor: Cursor, design: u32) ?Sprite {

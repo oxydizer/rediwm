@@ -104,6 +104,8 @@ pub const onAnimationsEnabledChanged = appearance_chrome.onAnimationsEnabledChan
 pub const onAnimSpeedChanged = appearance_chrome.onAnimSpeedChanged;
 pub const onReducedMotionChanged = appearance_chrome.onReducedMotionChanged;
 pub const onCursorThemePicked = appearance_chrome.onCursorThemePicked;
+pub const onCursorAppearanceChanged = appearance_chrome.onCursorAppearanceChanged;
+pub const onCursorHandChanged = appearance_chrome.onCursorHandChanged;
 pub const onDarkModeChanged = appearance_chrome.onDarkModeChanged;
 pub const onSplashStartupChanged = appearance_chrome.onSplashStartupChanged;
 pub const onDodgeFileDragsChanged = appearance_chrome.onDodgeFileDragsChanged;
@@ -223,7 +225,10 @@ pub const Section = struct {
     font_families: ?[][]const u8 = null,
     /// Installed cursor themes, scanned once per section like the fonts.
     cursor_themes: ?[]cursor_theme.Theme = null,
+    cursor_options: ?[]cursor_theme.PickerOption = null,
     cursor_row_children: [2]Widget = undefined,
+    cursor_appearance_children: [2]Widget = undefined,
+    cursor_hand_children: [2]Widget = undefined,
     /// The live cursor selection could not be saved: it is temporary, and
     /// picking it again retries the save instead of taking the unchanged
     /// fast path.
@@ -591,7 +596,9 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
         panel.settingRow(&out.effect_row_children[0]),
         panel.settingRow(&out.effect_row_children[1]),
         panel.settingRow(&out.effect_row_children[2]),
-        panel.settingRow(&out.cursor_row_children),
+        .{ .kind = .container, .direction = .column, .gap = 8, .width = .{ .percent = 1 }, .children = &out.cursor_row_children },
+        panel.settingRow(&out.cursor_appearance_children),
+        panel.settingRow(&out.cursor_hand_children),
         panel.settingRow(&out.family_row_children),
         panel.settingRow(&out.font_row_children),
         panel.settingRow(&out.font_rendering_children),
@@ -672,6 +679,8 @@ pub const Row = enum {
     effect_window_resize,
     effect_window_minimize,
     cursor,
+    cursor_appearance,
+    cursor_hand,
     font_family,
     font_size,
     font_rendering,
@@ -697,7 +706,7 @@ pub const groups = [_]struct { title: ?i18n.Message, rows: []const Row, full_wid
     .{ .title = i18n.msg("Themes & colours"), .rows = &.{ .theme, .taskbar_theme, .theme_pack, .icon_theme, .dark_mode, .app_colors } },
     .{ .title = i18n.msg("Wallpaper"), .rows = &.{.wallpaper} },
     .{ .title = i18n.msg("Windows"), .full_width = true, .rows = &.{ .radius, .shadow, .edge_glow, .button_hover_glow, .chrome_height, .inactive_dim, .window_gap, .scrollbar_width, .dialog_button_order, .window_advanced } },
-    .{ .title = i18n.msg("Fonts & cursor"), .rows = &.{ .font_family, .font_size, .font_rendering, .cursor } },
+    .{ .title = i18n.msg("Fonts & cursor"), .rows = &.{ .font_family, .font_size, .font_rendering, .cursor, .cursor_appearance, .cursor_hand } },
     .{ .title = i18n.msg("Motion & feedback"), .rows = &.{ .animations, .reduced_motion, .focus_zoom, .switcher_style, .drag_feedback, .dodge_file_drags, .launch_splash, .animation_speed } },
     .{ .title = i18n.msg("Effects"), .rows = &.{ .effect_window_move, .effect_window_resize, .effect_window_minimize } },
     .{ .title = null, .rows = &.{.dock} },

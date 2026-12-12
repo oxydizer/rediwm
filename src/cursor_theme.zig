@@ -75,6 +75,144 @@ pub const Choice = struct {
     format: Format,
 };
 
+/// Explicit metadata for cursor families shipped by RediWM. Do not infer
+/// variants from arbitrary third-party directory or display names.
+pub const Family = enum { phinger, neumorph };
+pub const Appearance = enum { light, dark };
+pub const Hand = enum { right, left };
+
+pub const Variant = struct {
+    family: Family,
+    appearance: Appearance,
+    hand: Hand,
+};
+
+const FamilyEntry = struct {
+    id: []const u8,
+    variant: Variant,
+};
+
+const family_entries = [_]FamilyEntry{
+    .{ .id = "phinger-cursors-light", .variant = .{ .family = .phinger, .appearance = .light, .hand = .right } },
+    .{ .id = "phinger-cursors-dark", .variant = .{ .family = .phinger, .appearance = .dark, .hand = .right } },
+    .{ .id = "phinger-cursors-light-left", .variant = .{ .family = .phinger, .appearance = .light, .hand = .left } },
+    .{ .id = "phinger-cursors-dark-left", .variant = .{ .family = .phinger, .appearance = .dark, .hand = .left } },
+    // Physical desktop trial approved by the owner. Preserve this appearance
+    // when it is installed alongside the original dark-left design.
+    .{ .id = "phinger-neumorph-dark-left-inverted-hybrid", .variant = .{ .family = .neumorph, .appearance = .dark, .hand = .left } },
+    .{ .id = "phinger-cursors-neumorph-dark-left-inverted", .variant = .{ .family = .neumorph, .appearance = .dark, .hand = .left } },
+    .{ .id = "phinger-cursors-neumorph-light", .variant = .{ .family = .neumorph, .appearance = .light, .hand = .right } },
+    .{ .id = "phinger-cursors-neumorph-dark", .variant = .{ .family = .neumorph, .appearance = .dark, .hand = .right } },
+    .{ .id = "phinger-cursors-neumorph-light-left", .variant = .{ .family = .neumorph, .appearance = .light, .hand = .left } },
+    .{ .id = "phinger-cursors-neumorph-dark-left", .variant = .{ .family = .neumorph, .appearance = .dark, .hand = .left } },
+};
+
+pub fn familyLabel(family: Family) []const u8 {
+    return switch (family) {
+        .phinger => "RediWM Default",
+        .neumorph => "Phinger Cursors Neumorph",
+    };
+}
+
+/// Exact-ID registry: a third-party theme with a similar display name is
+/// never silently folded into a bundled family.
+pub fn variantFor(id: []const u8) ?Variant {
+    for (family_entries) |entry| {
+        if (std.mem.eql(u8, id, entry.id)) return entry.variant;
+    }
+    return null;
+}
+
+/// Choose a concrete installed variant, preferring native Hyprcursor over
+/// the Xcursor companion when both are present. Missing variants are null.
+pub fn choiceForVariant(themes: []const Theme, wanted: Variant) ?Choice {
+    // Explicit registry order is the artwork preference. A compiled native
+    // match wins over its Xcursor companion, but does not displace an
+    // intentionally preferred different artwork variant.
+    for (family_entries) |entry| {
+        if (!std.meta.eql(entry.variant, wanted)) continue;
+        var fallback: ?Choice = null;
+        for (themes) |candidate| {
+            if (!std.mem.eql(u8, candidate.id, entry.id)) continue;
+            const choice: Choice = .{ .id = candidate.id, .format = candidate.format };
+            if (candidate.format == .hyprcursor) return choice;
+            if (fallback == null) fallback = choice;
+        }
+        if (fallback) |choice| return choice;
+    }
+    return null;
+}
+
+/// Select a family without silently choosing an unrelated installed theme.
+/// The active appearance and handedness win when that variant is available.
+pub fn choiceForFamily(themes: []const Theme, family: Family, preferred: ?Variant) ?Choice {
+    if (preferred) |current| {
+        if (choiceForVariant(themes, .{ .family = family, .appearance = current.appearance, .hand = current.hand })) |choice| return choice;
+    }
+    for ([_]Appearance{ .light, .dark }) |appearance| {
+        for ([_]Hand{ .right, .left }) |hand| {
+            if (choiceForVariant(themes, .{ .family = family, .appearance = appearance, .hand = hand })) |choice| return choice;
+        }
+    }
+    return null;
+}
+
+/// One entry per known family, plus individual entries for unrecognized
+/// themes. The identity remains a concrete Choice when not grouped.
+pub const PickerOption = union(enum) {
+    family: Family,
+    concrete: Choice,
+
+    pub fn label(self: PickerOption, themes: []const Theme) []const u8 {
+        return switch (self) {
+            .family => |family| familyLabel(family),
+            .concrete => |choice| blk: {
+                const index = indexOf(themes, choice) orelse break :blk choice.id;
+                break :blk themes[index].label;
+            },
+        };
+    }
+};
+
+pub fn pickerOptions(arena: std.mem.Allocator, themes: []const Theme) ![]PickerOption {
+    var options: std.ArrayList(PickerOption) = .empty;
+    errdefer options.deinit(arena);
+    for (themes) |installed| {
+        if (variantFor(installed.id)) |variant| {
+            var known = false;
+            for (options.items) |option| {
+                switch (option) {
+                    .family => |family| {
+                        if (family == variant.family) known = true;
+                    },
+                    .concrete => {},
+                }
+            }
+            if (!known) try options.append(arena, .{ .family = variant.family });
+        } else {
+            try options.append(arena, .{ .concrete = .{ .id = installed.id, .format = installed.format } });
+        }
+    }
+    return try options.toOwnedSlice(arena);
+}
+
+pub fn pickerIndex(options: []const PickerOption, active: Choice) ?usize {
+    const active_variant = variantFor(active.id);
+    for (options, 0..) |option, i| {
+        switch (option) {
+            .family => |family| {
+                if (active_variant) |variant| {
+                    if (variant.family == family) return i;
+                }
+            },
+            .concrete => |choice| {
+                if (choice.format == active.format and std.mem.eql(u8, choice.id, active.id)) return i;
+            },
+        }
+    }
+    return null;
+}
+
 /// Installed Xcursor themes (directories on XCURSOR_PATH with a `cursors/`
 /// subdirectory): the system entry, then RediWM's bundled themes, then the
 /// rest, each group sorted by label. First path
@@ -274,4 +412,71 @@ test "theme names come from the Icon Theme group only" {
     try std.testing.expectEqualStrings("Phinger Cursors (dark)", themeName("[Icon Theme]\nName=Phinger Cursors (dark)\nComment=x\n").?);
     try std.testing.expectEqualStrings("Real", themeName("[Other]\nName=Wrong\n[Icon Theme]\nName[de]=Nein\nName = Real\n").?);
     try std.testing.expectEqual(@as(?[]const u8, null), themeName("[Icon Theme]\nInherits=Adwaita\n"));
+}
+
+test "known cursor families use explicit variant metadata" {
+    for (family_entries) |entry| {
+        const actual = variantFor(entry.id) orelse return error.TestUnexpectedResult;
+        try std.testing.expect(std.meta.eql(entry.variant, actual));
+    }
+    try std.testing.expect(variantFor("phinger-cursors-neumorph-dark-left-custom") == null);
+    try std.testing.expect(variantFor("another-phinger-cursors-dark") == null);
+    try std.testing.expect(variantFor("Adwaita") == null);
+}
+
+test "variant selection prefers Hyprcursor and never substitutes another variant" {
+    const themes = [_]Theme{
+        .{ .id = "default", .label = "System", .format = .system },
+        .{ .id = "phinger-cursors-neumorph-dark-left", .label = "Neumorph X", .format = .xcursor },
+        .{ .id = "phinger-cursors-neumorph-dark", .label = "Neumorph Dark", .format = .hyprcursor },
+        .{ .id = "phinger-cursors-neumorph-dark-left", .label = "Neumorph H", .format = .hyprcursor },
+    };
+    const wanted: Variant = .{ .family = .neumorph, .appearance = .dark, .hand = .left };
+    const chosen = choiceForVariant(&themes, wanted) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(Format.hyprcursor, chosen.format);
+    try std.testing.expectEqualStrings("phinger-cursors-neumorph-dark-left", chosen.id);
+    try std.testing.expect(choiceForVariant(&themes, .{ .family = .neumorph, .appearance = .light, .hand = .left }) == null);
+    const xonly = choiceForVariant(themes[0..2], wanted) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(Format.xcursor, xonly.format);
+}
+
+test "picker collapses known cursor variants and keeps third-party choices" {
+    const a = std.testing.allocator;
+    const themes = [_]Theme{
+        .{ .id = "default", .label = "System", .format = .system },
+        .{ .id = "phinger-cursors-neumorph-light", .label = "Neumorph Light", .format = .xcursor },
+        .{ .id = "phinger-cursors-neumorph-light", .label = "Neumorph Light (Hypr)", .format = .hyprcursor },
+        .{ .id = "phinger-cursors-neumorph-dark-left", .label = "Neumorph Dark Left", .format = .xcursor },
+        .{ .id = "third-party-neumorph", .label = "Other Neumorph", .format = .xcursor },
+    };
+    const options = try pickerOptions(a, &themes);
+    defer a.free(options);
+    try std.testing.expectEqual(@as(usize, 3), options.len);
+    try std.testing.expectEqual(@as(?usize, 1), pickerIndex(options, .{ .id = "phinger-cursors-neumorph-dark-left", .format = .xcursor }));
+    try std.testing.expectEqual(@as(?usize, 2), pickerIndex(options, .{ .id = "third-party-neumorph", .format = .xcursor }));
+    try std.testing.expectEqualStrings("Phinger Cursors Neumorph", options[1].label(&themes));
+    try std.testing.expectEqualStrings("Other Neumorph", options[2].label(&themes));
+}
+
+test "family selection retains appearance and hand when available" {
+    const themes = [_]Theme{
+        .{ .id = "phinger-cursors-neumorph-light", .label = "Light" },
+        .{ .id = "phinger-cursors-neumorph-dark-left", .label = "Dark Left", .format = .hyprcursor },
+    };
+    const selected = choiceForFamily(&themes, .neumorph, .{ .family = .phinger, .appearance = .dark, .hand = .left }) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("phinger-cursors-neumorph-dark-left", selected.id);
+    const fallback = choiceForFamily(&themes, .neumorph, null) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("phinger-cursors-neumorph-light", fallback.id);
+    try std.testing.expect(choiceForFamily(&themes, .phinger, null) == null);
+}
+
+test "approved inverted dark-left theme wins over the original artwork" {
+    const themes = [_]Theme{
+        .{ .id = "phinger-cursors-neumorph-dark-left", .label = "Original", .format = .hyprcursor },
+        .{ .id = "phinger-neumorph-dark-left-inverted-hybrid", .label = "Approved inverted", .format = .xcursor },
+    };
+    const wanted: Variant = .{ .family = .neumorph, .appearance = .dark, .hand = .left };
+    const chosen = choiceForVariant(&themes, wanted) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("phinger-neumorph-dark-left-inverted-hybrid", chosen.id);
+    try std.testing.expectEqual(Format.xcursor, chosen.format);
 }
