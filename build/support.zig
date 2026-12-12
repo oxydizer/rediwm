@@ -134,7 +134,7 @@ pub fn addWallpaperCodec(build: *std.Build, module: *std.Build.Module) void {
     inline for (.{ "libjpeg", "libpng16", "libwebp" }) |lib| module.linkSystemLibrary(lib, .{});
 }
 
-// Pinned, Files-only emulator. No dependency on the compositor or distro ABI.
+// Pinned emulator shared by Files and RediTerm.
 pub fn addFilesTerminal(build: *std.Build, module: *std.Build.Module, for_tests: bool) void {
     const vterm = build.dependency("vterm", .{});
     module.addIncludePath(vterm.path("include"));
@@ -157,8 +157,7 @@ pub fn addFilesTerminal(build: *std.Build, module: *std.Build.Module, for_tests:
     module.addCSourceFile(.{ .file = build.path("src/files/terminal/graphics_cell.c"), .flags = flags });
     // PNG placements reuse the wallpaper decoder (premultiplied ARGB32, every PNG variant).
     module.addIncludePath(build.path("src"));
-    module.addCSourceFile(.{ .file = build.path("src/wallpaper_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    inline for (.{ "libjpeg", "libpng16", "libwebp", "z" }) |lib| module.linkSystemLibrary(lib, .{});
+    addWallpaperCodec(build, module);
     const engine = cTranslation(build, module.resolved_target.?, module.optimize.?, build.path("src/files/terminal/engine.h"), &.{});
     if (for_tests) engine.defineCMacro("FT_TEST", "1");
     module.addImport("c_terminal", build.createModule(.{ .root_source_file = engine.getOutput() }));

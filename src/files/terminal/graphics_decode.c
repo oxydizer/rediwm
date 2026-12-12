@@ -1,14 +1,18 @@
-/* Base64 assembly, zlib inflation and PNG/RGB decode for kitty graphics.
+/* Base64 assembly and PNG/RGB decode for kitty graphics.
  * The returned image is not on the terminal's list; the caller adopts it.
  */
 #include "graphics_internal.h"
 #include "wallpaper_codec.h"
 
+#include <errno.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <zlib.h>
+
+/* graphics_inflate.zig returns a malloc-owned buffer on success. */
+extern int ft_graphics_inflate(const uint8_t *src, size_t len, size_t room,
+                               uint8_t **data, size_t *size);
 
 static int b64_value(int ch) {
     if (ch >= 'A' && ch <= 'Z') return ch - 'A';
@@ -121,90 +125,6 @@ static int decode_raw(struct ft_graphics *g, const uint8_t *src, size_t n, int f
     return ERR_OK;
 }
 
-static int inflate_budget(struct ft_graphics *g, const uint8_t *src, size_t src_len, struct buf *out) {
-    if (!src_len || src_len > UINT_MAX) return ERR_INVAL;
-    size_t room = gfx_fits(g, 1) ? g->budget - g->used : 0;
-    if (!room) return ERR_NOMEM;
-    size_t cap = src_len <= SIZE_MAX / 4 ? src_len * 4 : room;
-    if (cap < 64) cap = 64;
-    if (cap > room) cap = room;
-    uint8_t *buf = malloc(cap);
-    if (!buf) return ERR_NOMEM;
-    g->used += cap;
-    z_stream z;
-    memset(&z, 0, sizeof z);
-    z.next_in = (Bytef *)src;
-    z.avail_in = (uInt)src_len;
-    if (inflateInit(&z) != Z_OK) {
-        gfx_release_bytes(g, cap);
-        free(buf);
-        return ERR_INVAL;
-    }
-    z.next_out = buf;
-    z.avail_out = (uInt)cap;
-    int rc;
-    for (;;) {
-        rc = inflate(&z, Z_NO_FLUSH);
-        if (rc == Z_STREAM_END) break;
-        if (rc != Z_OK && rc != Z_BUF_ERROR) {
-            inflateEnd(&z);
-            gfx_release_bytes(g, cap);
-            free(buf);
-            return rc == Z_DATA_ERROR ? ERR_INVAL : ERR_NOMEM;
-        }
-        if (z.avail_out == 0) {
-            if ((size_t)z.total_out >= room || cap >= room) {
-                inflateEnd(&z);
-                gfx_release_bytes(g, cap);
-                free(buf);
-                return ERR_NOMEM;
-            }
-            size_t ncap = cap <= room / 2 ? cap * 2 : room;
-            if (ncap <= cap) {
-                inflateEnd(&z);
-                gfx_release_bytes(g, cap);
-                free(buf);
-                return ERR_NOMEM;
-            }
-            uint8_t *next = realloc(buf, ncap);
-            if (!next) {
-                inflateEnd(&z);
-                gfx_release_bytes(g, cap);
-                free(buf);
-                return ERR_NOMEM;
-            }
-            g->used += ncap - cap;
-            buf = next;
-            z.next_out = buf + z.total_out;
-            z.avail_out = (uInt)(ncap - (size_t)z.total_out);
-            cap = ncap;
-            continue;
-        }
-        inflateEnd(&z);
-        gfx_release_bytes(g, cap);
-        free(buf);
-        return ERR_INVAL;
-    }
-    inflateEnd(&z);
-    size_t n = (size_t)z.total_out;
-    if (!n) {
-        gfx_release_bytes(g, cap);
-        free(buf);
-        return ERR_INVAL;
-    }
-    uint8_t *exact = realloc(buf, n);
-    if (!exact) {
-        gfx_release_bytes(g, cap);
-        free(buf);
-        return ERR_NOMEM;
-    }
-    gfx_release_bytes(g, cap - n);
-    out->data = exact;
-    out->len = n;
-    out->cap = n;
-    return ERR_OK;
-}
-
 static int png_signature(const uint8_t *d) {
     static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
     return memcmp(d, sig, 8) != 0;
@@ -249,22 +169,24 @@ int gfx_decode(struct ft_graphics *g, const struct cmd *c, const uint8_t *src, s
     int format = c->format < 0 ? 32 : c->format;
     if (c->has_o && c->compression != 'z') return ERR_NOTSUP;
     if (c->has_t && c->medium != 'd') return ERR_NOTSUP;
-    struct buf inflated = {0};
+    uint8_t *inflated = NULL;
     const uint8_t *data = src;
     size_t len = n;
     if (c->compression == 'z') {
-        int err = inflate_budget(g, src, n, &inflated);
-        if (err) return err;
-        data = inflated.data;
-        len = inflated.len;
+        if (!n || n > UINT_MAX) return ERR_INVAL;
+        if (!gfx_fits(g, 1)) return ERR_NOMEM;
+        int status = ft_graphics_inflate(src, n, g->budget - g->used, &inflated, &len);
+        if (status) return status == ENOMEM ? ERR_NOMEM : ERR_INVAL;
+        g->used += len;
+        data = inflated;
     }
     int err;
     if (format == 100) err = decode_png(g, data, len, out);
     else if (format == 24 || format == 32) err = decode_raw(g, data, len, format, c->width, c->height, out);
     else err = ERR_NOTSUP;
-    if (inflated.data) {
-        gfx_release_bytes(g, inflated.cap);
-        free(inflated.data);
+    if (inflated) {
+        gfx_release_bytes(g, len);
+        free(inflated);
     }
     return err;
 }

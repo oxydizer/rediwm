@@ -37,15 +37,18 @@ def build_engine(tmp):
     for name in ('state', 'screen'):
         subprocess.run(['patch', '-s', '-F', '0', '-o', str(tmp / (name + '.c')), '-i',
                         str(terminal / (name + '.patch')), str(vterm / 'src' / (name + '.c'))], check=True)
+    inflater = tmp / 'graphics_inflate.o'
+    subprocess.run(['zig', 'build-obj', str(terminal / 'graphics_inflate.zig'), '-lc', '-fPIC',
+                    '-OReleaseSafe', '-fcompiler-rt', f'-femit-bin={inflater}'], check=True)
     codecs = shlex.split(subprocess.check_output(
-        ['pkg-config', '--cflags', '--libs', 'libjpeg', 'libpng16', 'libwebp', 'zlib'], text=True))
+        ['pkg-config', '--cflags', '--libs', 'libjpeg', 'libpng16', 'libwebp'], text=True))
     engine_sources = ('engine.c', 'engine_sequences.c', 'engine_keys.c', 'sync_output.c', 'links.c', 'screen_reflow.c',
                       'graphics.c', 'graphics_cell.c', 'graphics_decode.c')
     subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-std=c99', '-Wl,-z,defs',
                     '-I' + str(tmp), '-I' + str(vterm / 'include'), '-I' + str(vterm / 'src'), '-I' + str(src),
                     *[str(terminal / name) for name in engine_sources], str(state), str(src / 'wallpaper_codec.c'),
                     *[str(p) for p in sorted((vterm / 'src').glob('*.c')) if p.name not in ('screen.c', 'state.c')],
-                    *codecs, '-lxkbcommon', '-lutil', '-o', str(out)], check=True)
+                    str(inflater), *codecs, '-lxkbcommon', '-lutil', '-o', str(out)], check=True)
     lib = C.CDLL(str(out))
     signatures = {
         'ft_new': ([C.c_int, C.c_int], C.c_void_p),

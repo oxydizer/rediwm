@@ -152,6 +152,82 @@ test "kitty crops clamp large extents and reject invalid origins" {
     try std.testing.expectEqualStrings("\x1b_Gi=42;EINVAL\x1b\\", take(t, &buf));
 }
 
+test "kitty zlib uploads span APCs and preserve RGBA and PNG pixels" {
+    const terminal = tc.ft_new(4, 8) orelse return error.OutOfMemory;
+    defer tc.ft_free(terminal);
+    tc.ft_cell_pixels(terminal, 1, 1);
+    var reply: [64]u8 = undefined;
+
+    // zlib-compressed fb 1f b7 80, split in the middle of the DEFLATE block.
+    apc(terminal, "a=T,i=7,f=32,o=z,s=1,v=1,C=1,m=1;eJz7Lb+9");
+    try std.testing.expectEqual(0, take(terminal, &reply).len);
+    apc(terminal, "m=0;AQAGOwJS");
+    try std.testing.expectEqualStrings("\x1b_Gi=7;OK\x1b\\", take(terminal, &reply));
+    var prev = std.mem.zeroes(tc.FT_PlaceholderPrev);
+    const rgba = cellImage(terminal, 0, 0, &prev) orelse return error.Missing;
+    try std.testing.expectEqual(0x807e105c, rgba.pixels[0]);
+    try std.testing.expectEqual(4, tc.ft_graphics_bytes(terminal));
+
+    // The outer zlib wrapper is independent of PNG's own compression.
+    apc(terminal, "a=T,i=7,f=100,o=z,C=1;eJzrDPBz5+WS4mJgYOD19HAJAtKMIMzBBiTlRY90giVcHEMq5iT/OH/ggzwDKwPj/86ZtrJACQZPVz+XdU4JTQDMxBAe");
+    try std.testing.expectEqualStrings("\x1b_Gi=7;OK\x1b\\", take(terminal, &reply));
+    prev = std.mem.zeroes(tc.FT_PlaceholderPrev);
+    const png = cellImage(terminal, 0, 0, &prev) orelse return error.Missing;
+    try std.testing.expectEqual(0xffff0000, png.pixels[0]);
+    try std.testing.expectEqual(4, tc.ft_graphics_bytes(terminal));
+}
+
+test "kitty zlib rejects damaged or incomplete streams and releases the transfer" {
+    const terminal = tc.ft_new(4, 8) orelse return error.OutOfMemory;
+    defer tc.ft_free(terminal);
+    const rgb = [_]u8{ 0x78, 0x9c, 0x13, 0x54, 0x32, 0x06, 0, 0, 0xad, 0, 0x67 };
+    const query = "a=q,i=5,f=24,s=1,v=1,o=z;";
+    const invalid = "\x1b_Gi=5;EINVAL\x1b\\";
+    var encoded: [32]u8 = undefined;
+    var body: [96]u8 = undefined;
+    var reply: [64]u8 = undefined;
+    for (0..rgb.len) |length| {
+        apc(terminal, try std.fmt.bufPrint(&body, query ++ "{s}", .{b64(&encoded, rgb[0..length])}));
+        try std.testing.expectEqualStrings(invalid, take(terminal, &reply));
+        try std.testing.expectEqual(0, tc.ft_graphics_bytes(terminal));
+    }
+    const flags = 1;
+    const block = 2;
+    const checksum = rgb.len - 1;
+    for ([_]usize{ flags, block, checksum }) |at| {
+        var corrupted = rgb;
+        corrupted[at] ^= 1;
+        apc(terminal, try std.fmt.bufPrint(&body, query ++ "{s}", .{b64(&encoded, &corrupted)}));
+        try std.testing.expectEqualStrings(invalid, take(terminal, &reply));
+        try std.testing.expectEqual(0, tc.ft_graphics_bytes(terminal));
+    }
+    apc(terminal, query ++ "eLsBAgM="); // Truncated dictionary ID.
+    try std.testing.expectEqualStrings(invalid, take(terminal, &reply));
+    apc(terminal, query ++ "eLsBAgME"); // Unsupported preset dictionary.
+    try std.testing.expectEqualStrings("\x1b_Gi=5;ENOMEM\x1b\\", take(terminal, &reply));
+    apc(terminal, try std.fmt.bufPrint(&body, query ++ "{s}", .{b64(&encoded, &rgb)}));
+    try std.testing.expectEqualStrings("\x1b_Gi=5;OK\x1b\\", take(terminal, &reply));
+    try std.testing.expectEqual(0, tc.ft_graphics_bytes(terminal));
+}
+
+test "kitty zlib growth shares the exact graphics budget with input and output pixels" {
+    const terminal = tc.ft_new(4, 8) orelse return error.OutOfMemory;
+    defer tc.ft_free(terminal);
+    const transfer_capacity = 64;
+    const samples = 800;
+    const budget = transfer_capacity + samples * 3 + samples * 4;
+    const query = "a=q,i=8,f=24,s=800,v=1,o=z;eJwTVDIWHEWjaBSNolE0ikbRKBpF1EMAugo+0A==";
+    var reply: [64]u8 = undefined;
+    tc.ft_graphics_set_budget(terminal, budget - 1);
+    apc(terminal, query);
+    try std.testing.expectEqualStrings("\x1b_Gi=8;ENOMEM\x1b\\", take(terminal, &reply));
+    try std.testing.expectEqual(0, tc.ft_graphics_bytes(terminal));
+    tc.ft_graphics_set_budget(terminal, budget);
+    apc(terminal, query);
+    try std.testing.expectEqualStrings("\x1b_Gi=8;OK\x1b\\", take(terminal, &reply));
+    try std.testing.expectEqual(0, tc.ft_graphics_bytes(terminal));
+}
+
 test "oversized PNGs and decompression bombs are rejected without retained buffers" {
     const t = tc.ft_new(4, 8) orelse return error.OutOfMemory;
     defer tc.ft_free(t);

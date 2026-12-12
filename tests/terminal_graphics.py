@@ -1,6 +1,7 @@
 """Kitty graphics placement through the standalone RediTerm window."""
 import base64
 import sys
+import zlib
 
 from PIL import Image
 
@@ -20,7 +21,7 @@ def check_image_placement(ipc, tmp, launch, windows, title):
 
     output = (b"\x1b[?25l\x1b[H"
               + upload(b"s=2,x=1,X=3,Y=2", bytes((*hidden, 255, *native, 255)))
-              + b"\x1b[3;1H" + upload(b"s=1,c=3,r=3", bytes((*fitted, 255)))
+              + b"\x1b[3;1H" + upload(b"s=1,c=3,r=3,o=z", zlib.compress(bytes((*fitted, 255))))
               + b"\x1b]2;image probe ready\x07")
     app = launch("-e", sys.executable, "-c",
                  f"import os, tty; tty.setraw(0); os.write(1, {output!r}); os.read(0, 1)")

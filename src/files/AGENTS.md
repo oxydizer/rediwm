@@ -264,7 +264,11 @@ does, with Shift copies it.
   omitted diacritics inherit from the cell to the left. Pixels stay while any
   placement, including one in the scrollback, still references them. The byte
   budget counts the in-progress payload and the decompression buffer together
-  with the decoded pixels. File, shared-memory and animation transfers are
+  with the decoded pixels. For `o=z`, `graphics_inflate.zig` writes directly
+  into a bounded buffer, checks the zlib header and verifies the Adler-32
+  trailer before passing ownership to `graphics_decode.c`. The shared
+  `model.zig` imports the export and `tests/files_terminal.py` links it into
+  its standalone engine. File, shared-memory and animation transfers are
   refused. Cell size for `TIOCSWINSZ` comes from `ft_cell_pixels`.
 
 ## Text input

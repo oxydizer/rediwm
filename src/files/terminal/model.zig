@@ -2,6 +2,12 @@
 const std = @import("std");
 const ui = @import("ui");
 pub const c = @import("c_terminal");
+
+// The shared C graphics decoder calls this Zig export in both clients.
+comptime {
+    _ = @import("graphics_inflate.zig");
+}
+
 pub const Point = struct {
     line: i64,
     col: i32,
