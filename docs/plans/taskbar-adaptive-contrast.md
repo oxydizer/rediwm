@@ -480,3 +480,189 @@ identically on master `d52ee643` and reported as issue #251. No assertion
 was weakened. This is an independent baseline failure. Native interactive
 visual checks and release qualification remain pending. D3 resting-alpha
 threshold requires owner confirmation before implementation.
+
+## D3.5d: taskbar backdrop integrity (2026-12-12)
+
+Investigation of the taskbar surface flicker when a floating window moves
+towards, across or away from the bar under Clear Air (batch D3.5d.1–.4).
+The earlier title-glyph flicker did not reproduce again; the surface
+flicker remains, in recordings with shadows on and off. Shadows are not
+necessary for it. The recordings do not establish whether the backdrop
+changes are legitimate optics or incorrect rendering, so this batch
+establishes the mechanism first and defers any production correction.
+
+### What the source audit confirmed (D3.5d.1)
+
+Complete path from window movement to presentation, with the
+reproduction's geometry (bar 44 px, sigma 24, capture pad 72, quarter-size
+image 292×47):
+
+- **Stacking.** The root trees are created background → desktop → world →
+  taskbar → overlay → ime → lock (`server/setup.zig:79-88`): the taskbar
+  composites *above* world windows. A floating window is below the bar's
+  glass effect in paint order, so the bar's blur legitimately reads the
+  window as it slides under the bar and as it crosses the 72 px padded
+  strip above it (`scene_output_collect.c:131-147` builds the padded
+  region; entries the blur reads stay collected even where hidden,
+  `reads`, `scene_output_collect.c:101-103`).
+- **Backdrop reconstruction.** `render_effect()` (`scene_output_draw.c:125-210`)
+  replays the entries below the effect bottom-up into a scratch image
+  cleared opaque (`scene_pass_backdrop.c:43-44`), culls within the region
+  exactly as the screen is culled — an item hidden by an opaque item
+  above it (below the glass) is skipped (`scene_output_draw.c:148-172`)
+  — then blurs separably with reads clamped to the part of the region
+  inside the buffer (`scene_pass_backdrop.c:76-92`). Verified: the
+  opaque-cover culling is resolution-independent (decisions are in device
+  pixels; only the image is quarter size), the redirected scissor rounds
+  outward (`scene_pass_front.h:64-71`), and the composite's mappings
+  (`bmap`, `fmap`, `local`) are region-relative and identical between the
+  redirected capture and the screen (`shaped.vert.glsl`,
+  `scene_pass_draw.c:55-86`, `scene_pass_backdrop.c:120-137`).
+- **Self-inclusion and recursion.** The bar's effect node is created below
+  the body node and is never re-placed (`glass.c:111-138`,
+  `Taskbar.zig:315`); the Clear Air mesh and every glyph node sit above
+  the effect (`material_scene.zig:132-135` inserts immediately below the
+  body, i.e. between body and glass). Under Clear Air the mesh draws
+  nothing at all (`popup_material.zig:34-38, 74-76`), so the visible bar
+  surface is exactly the glass composite plus the outline-only body
+  raster. Capture replays only entries *below* the effect
+  (`scene_output_draw.c:169-170`), and adaptive contrast is disabled
+  inside a capture (`scene_output_draw.c:399`), so the bar captures
+  neither its own surface nor its glyphs and cannot recurse.
+- **Invalidation.** `scene_output_decide_effects()` re-takes a blur when
+  its region or sigma changed, when a damage event of a leaf *below* the
+  effect meets the padded region (`at > here`, position test
+  `scene_output_effects.c:114-121`), when damage no event explains meets
+  it (`:122-124`), or when a lower effect re-blurs within it (`:126-132`).
+  A window moving within the padded region therefore re-takes the bar's
+  blur every frame — correct and expected. The re-blur damages the effect's
+  whole box and every adaptive reader of its serial (`:141-147`), which
+  reaches the damage ring and the pending commit damage
+  (`scene_output.c:444-461`).
+- **Holds.** A plain titlebar drag holds only the *dragged window's* glass
+  (`input/grabs.zig:205-210`); the bar's glass is held only by camera
+  motion (`world/camera.zig:62-65`, `output/frame.zig:336-337`). During a
+  window drag the bar's blur is therefore re-taken per frame. During
+  camera motion (edge pan, overscroll, workspace strip glides) every
+  glass is held: the bar keeps its old blur (`carried`,
+  `scene_output_effects.c:103-139`) and **refreshes it in a single frame
+  when the hold ends** (`:104`, `scene_outputs.c:85-87`).
+- **Failure recovery.** A failed frame keeps all damage, invalidates every
+  seen cache and repaints the output whole (`scene_output.c:565-573`,
+  `:47-53`), so a transient failure produces one corrected frame, not a
+  sustained flicker.
+
+### Confirmed defects
+
+None. Every mechanism the audit traced behaves as designed for the
+reported scenario. In particular the per-frame re-take during a window
+move is *correct*, and the blur's content changing as a window crosses
+the padded strip is the designed optical behaviour, not a defect.
+
+### Remaining hypotheses (ranked, each with its discriminator)
+
+1. **End-of-hold refresh.** During camera motion every glass is held; the
+   bar shows a stale blur and one frame after the hold ends the true
+   backdrop appears at once — an abrupt whole-surface transition like the
+   recording's 10–11 s olive→dark-gray change. Repeated hold
+   engage/release near an edge would look like flicker. Discriminated by
+   experiment B with the hold override (below): if the flicker stops only
+   with held blurs re-taking too, this is the source.
+2. **Cache lifetime / missed re-take.** A condition the attribution misses
+   (an event attributed above the effect, a carried blur that should not
+   have been) leaves the bar showing stale content that later corrects
+   abruptly. Discriminated by plain experiment B.
+3. **Output damage history.** A swapchain buffer presents pixels the
+   damage ring believes current but a missed region left stale.
+   Discriminated by experiment A (a full repaint rebuilds every buffer
+   wholly each frame).
+4. **Capture correctness at native timing.** A defect only in conditions
+   the headless sweep does not reach (real vsync cadence, DRM scanout
+   rotation, an interactive grab). If no experiment resolves the flicker,
+   the capture itself is suspect and the next batch instruments capture
+   geometry and per-frame content identity.
+5. **Legitimate optics.** The recordings may show the designed behaviour:
+   a window's blurred image sweeping through the bar's backdrop, with the
+   surface change misread as a defect. The owner's native comparison
+   against a photograph of the same wallpaper unblurred decides this.
+
+### Diagnostic experiments (D3.5d.2)
+
+`REDIWM_D3_EXPERIMENT`, read once per process, disabled by default; the
+build is byte-identical in behaviour with it unset. Selection is logged
+once (`D3 experiment ... active`), never per frame.
+
+| Value | Output repaint | Backdrop refresh |
+|---|---|---|
+| unset | normal | normal (control) |
+| `A` | full, every frame | normal |
+| `B` | normal | forced, every frame; held blurs keep their carry |
+| `C` | full, every frame | forced, every frame |
+
+`REDIWM_D3_HOLD_OVERRIDE=1` combines with `B`/`C` to re-take **held** blurs
+too. This deliberately overrides hold semantics (a held blur exists to
+stay cheap during camera motion); it is separately selectable for that
+reason and does nothing without a forced refresh.
+
+A forced refresh goes through the normal decision's damage path, so the
+affected surface and its contrast readers are damaged every frame and the
+effect-below dependency ordering is preserved (the forcing happens after
+the held/carried decision in the same bottom-to-top walk). No
+unconditional full repaint or forced refresh exists outside these
+variables. Exact commands (nested or native):
+
+```bash
+REDIWM_D3_EXPERIMENT=A rediwm            # experiment A
+REDIWM_D3_EXPERIMENT=B rediwm            # experiment B
+REDIWM_D3_EXPERIMENT=B REDIWM_D3_HOLD_OVERRIDE=1 rediwm   # B + held blurs
+REDIWM_D3_EXPERIMENT=C rediwm            # experiment C
+REDIWM_D3_EXPERIMENT=C REDIWM_D3_HOLD_OVERRIDE=1 rediwm   # C + held blurs
+```
+
+`rediwm-msg perf` shows `glass_reblurs` rising every frame under B/C while
+anything shows glass, which confirms the experiment took effect. Cost: A
+gives up damage tracking for the frame (a full-output draw per commit), B
+re-blurs every effect per frame; both are diagnostics only.
+
+Interpretation, per the batch instructions: A resolving points at output
+damage and buffer history; B at backdrop invalidation and cache lifetime;
+only C at their interaction; B resolving only with the hold override at
+end-of-hold staleness; neither resolving leaves scene reconstruction,
+capture geometry, sampling and render state — or legitimate optics.
+
+### Regression test (D3.5d.3)
+
+`tests/taskbar_backdrop.py`, reusing `taskbar_contrast.py`'s sessions,
+pixel sampling and verdict machinery. A uniform dark window (and, in
+`sweep_framed`, a server-framed one whose shadow and glass titlebar are
+below the bar) sweeps through the bar's padded capture region in
+controlled increments — clear of it, entering the padded strip, under the
+bar, past the output edge and back out — over a light wallpaper. At every
+step, both the bar's mid-height strip and the clock's box as damage
+tracking left them must equal a full reconstruction of the same scene
+(an identical-pixel wallpaper switch) within the tolerance the damage
+audit itself uses (2 levels at integral scale, 3 at fractional); the
+clock must be one colour and match the reference; the stationary bar
+must hold still across frames; a move inside the capture region must
+re-take the blur while a move far outside re-takes none; and the reverse
+sweep must not leave the window's pixels behind.
+
+Result on this batch's HEAD: **4 passed, 0 failed** (scale 1 and 1.5,
+plain and framed; GLES2). The test does not reproduce the native
+flicker. That is a finding, not a gap in coverage: with IPC-paced moves
+the incremental and fully reconstructed renders agree everywhere, which
+rules out a deterministic capture or invalidation defect on the headless
+present path and narrows the native search to what it cannot engage —
+an interactive grab's hold, camera-motion holds, real vsync cadence and
+DRM scanout. Limitations documented for the owner: no interactive
+titlebar drag (no grab, so no held glass), single output, no rotation
+profile, and headless presentation only.
+
+### Checkpoint
+
+Experiments and test as above, awaiting the owner's native runs on the
+RX 6700 XT to discriminate the hypotheses. No production correction is
+proposed yet: nothing confirmed is broken, and every candidate fix
+(threshold hysteresis, forced refresh, wider damage) either changes
+designed behaviour or costs the damage tracking this renderer exists to
+keep. Production changes follow the experiments' verdict.

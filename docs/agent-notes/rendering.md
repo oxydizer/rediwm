@@ -166,7 +166,12 @@ chrome, capture, or retained panel painting. General rules remain in
   effect reads even where surfaces above hide them (`reads`). Holds (a dragged
   titlebar at ≥ 0.98 opacity, camera motion) carry the blur and re-take it once
   released. Per output, so mixed scales stay idle (`glass_hold.py`); attribution
-  is checked by `glass_reblur.py`.
+  is checked by `glass_reblur.py`. `REDIWM_D3_EXPERIMENT` (`A` full repaint,
+  `B` forced refresh, `C` both) and `REDIWM_D3_HOLD_OVERRIDE=1` are D3.5d's
+  opt-in taskbar-flicker diagnostics
+  ([plan](../plans/taskbar-adaptive-contrast.md)); both are off unless set,
+  and `tests/taskbar_backdrop.py` gates backdrop integrity on the contrast
+  harness.
 * **Adaptive contrast** (`rediwm_scene_pass_add_texture_contrast`, shaped
   mode 4): a buffer whose `contrast_effect` names a glass effect by serial
   (`Buffer.setContrastEffect(glass.Effect.serial(e))`) draws its alpha in
