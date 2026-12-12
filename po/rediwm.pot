@@ -3933,10 +3933,6 @@ msgid "Flames when minimizing windows"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "Flames while moving windows"
-msgstr ""
-
-#: src/control_center/search_index.zig
 msgid "Flames while resizing windows"
 msgstr ""
 
@@ -4282,6 +4278,10 @@ msgstr ""
 
 #: src/files/git.zig
 msgid "Git status is not shown: this repository's own settings run programs. Use Git in a terminal."
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Glow while moving windows"
 msgstr ""
 
 #: src/control_center/sections/network.zig
@@ -9256,6 +9256,10 @@ msgstr ""
 msgid "The raw sample printed but the driver test did not: investigate the driver, filters, paper size and resolution."
 msgstr ""
 
+#: src/capture/recording.zig
+msgid "The recorder could not confirm the saved video's location."
+msgstr ""
+
 #: src/files/git_ops.zig
 msgid "The repository changed meanwhile; nothing was committed"
 msgstr ""
@@ -10582,11 +10586,11 @@ msgid "edge pan transitions"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "effects fire trail ribbon animation"
+msgid "effects fire flame flames trail ribbon drag animation glow"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "effects fire trail ribbon drag animation"
+msgid "effects fire trail ribbon animation"
 msgstr ""
 
 #: src/control_center/search_index.zig

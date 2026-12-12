@@ -207,7 +207,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .appearance, .title = i18n.msg("Follow RediWM application colors"), .target = "follow_app_colors", .keywords = i18n.msg("browser brave chrome firefox falkon gtk qt colours theme sync") },
     .{ .page = .appearance, .title = i18n.msg("Apply Qt colors"), .target = "apply_qt_colors", .keywords = i18n.msg("application colours theme") },
     .{ .page = .appearance, .title = i18n.msg("Launch splash"), .target = "launch_splash", .keywords = i18n.msg("startup welcome animation") },
-    .{ .page = .appearance, .title = i18n.msg("Flames while moving windows"), .target = "effect_window_move", .keywords = i18n.msg("effects fire trail ribbon drag animation") },
+    .{ .page = .appearance, .title = i18n.msg("Glow while moving windows"), .target = "effect_window_move", .keywords = i18n.msg("effects fire flame flames trail ribbon drag animation glow") },
     .{ .page = .appearance, .title = i18n.msg("Flames while resizing windows"), .target = "effect_window_resize", .keywords = i18n.msg("effects fire trail ribbon animation") },
     .{ .page = .appearance, .title = i18n.msg("Flames when minimizing windows"), .target = "effect_window_minimize", .keywords = i18n.msg("effects fire trail ribbon animation") },
     .{ .page = .appearance, .title = i18n.msg("Dodge file drags"), .target = "dodge_file_drags", .keywords = i18n.msg("drag drop windows") },
