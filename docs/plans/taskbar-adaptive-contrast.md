@@ -743,6 +743,121 @@ prompt-adaptation positive cases). Each batch qualifies before the next
 begins; no denser sampling until the five-point median comparison is
 qualified.
 
+### D3.6b: spatial coverage (2026-12-12)
+
+Selection candidates, all opt-in for native comparison and all deciding
+by the same vote contract (strict majority against 0.179, majority
+(count + 1) / 2):
+
+| Strategy | Taps | Production mode | Diagnostic mode | Selection |
+|---|---:|---:|---:|---|
+| Five-point mean (the D3.5 control) | 5 | 7 | 8 | `REDIWM_D3_CONTRAST_MEAN=1` |
+| Five-point median | 5 | 4 | 5 | default |
+| Stratified 3×3 median | 9 | 9 | 10 | `REDIWM_D3_CONTRAST_GRID=3x3` |
+| Stratified 5×3 median | 15 | 11 | 12 | `REDIWM_D3_CONTRAST_GRID=5x3` |
+
+Grid taps sit at cell centres, ((i + .5) / columns, (j + .5) / rows); the
+mean baseline is the control and takes precedence over a grid. Both
+variables are read once per process and logged once, like the other
+`REDIWM_D3_*` diagnostics; unset, the build behaves as the five-point
+median alone. The grids are GLES-only shader branches (Vulkan keeps its
+unchanged SPIR-V body minus them); the five-point path is textually
+identical to D3.6a's. The grid diagnostic computes its median by
+counting (the tap with (count − 1) / 2 others at or below it and as many
+above), which ties cannot confuse and no sort network needs to.
+
+**Classification accuracy** (`tools/contrast_coverage.py`, deterministic,
+re-runnable): every strategy's taps and a 101×101 dense reference read
+the same field, so the comparison isolates sampling geometry. The field
+is what the shader really sees — every shape through its exact
+Gaussian-smoothed closed form — swept from idealized (σ = 0) to the
+reproduction bar's production blur (σ = 24 px ≈ 0.25 of a title box).
+
+| Family (σ = 0) | 5-mean | 5-median | 3×3 | 5×3 |
+|---|---:|---:|---:|---:|
+| Thin vertical / horizontal / diagonal | 77–85 % | 100 % | 100 % | 100 % |
+| Band pair, bordered window | 91–100 % | 100 % | 100 % | 100 % |
+| Window edge | 35 % | 89 % | 89 % | 100 % |
+| Overall, all blur levels | 86.9 % | 96.5 % | 97.2 % | 98.2 % |
+
+| Family (σ = 0.25, production) | 5-mean | 5-median | 3×3 | 5×3 |
+|---|---:|---:|---:|---:|
+| Every thin-feature family | 100 % | 100 % | 100 % | 100 % |
+| Window edge | 96 % | 100 % | 100 % | 100 % |
+| Window corner | 86 % | 93 % | 93 % | 95 % |
+
+Reading: the mean misclassifies thin features exactly as D3.5 found —
+but only before the blur. Under the production σ = 0.25 blur a thin
+border's peak luminance over dark content is ≈ 0.75 × (2/24) / √2π ≈
+0.025, so **no** strategy can flip on it; the native matrix's agreement
+(mean and median identical) is reproduced. All three medians then agree
+with the dense area median on every thin-feature family; their residual
+disagreements are broad-edge and corner phase bands where a strategy's
+decision turns at a slightly different edge position than the area
+median's — one turn per pass as the edge sweeps, not instability. The
+3×3 and 5×3 improve those bands by ≈ 1–2 % of cases overall, at 1.8×
+and 3× the tap count.
+
+**Incremental cost**: each mode-4 covered fragment evaluates one
+texture tap per sample — 5 → 9 → 15 (1.8×, 3×) on glyph-covered pixels
+only. Headless GLES2 (llvmpipe, the contrast harness's own
+`drag_across_bar` and `light_dark_swap`, 10 s each): gpu_elapsed p95
+0.120–0.138 ms for all three strategies, averages within run-to-run
+noise — no measurable increment, consistent with D5, where whole tray
+layers moved p95 by ≤ 0.25 ms. Native GPU timing is D3.6d's, on the D5
+scene-baseline infrastructure; software-renderer numbers are kept
+separate from native ones.
+
+**Sampling-domain investigation**: the sampling rectangle is the draw's
+box, and for chip titles that box is the whole chip part
+(`renderSplitTitle`: `glyph.setDestSize(key.width, height)`, the chip's
+part width and the full band height), not the title ink. The visible
+text is `chipTitleRect` (title rect) ⊂ part box; the `.2` and `.8` tap
+columns sit over the icon tile and padding on narrow chips, and the
+`under` fill, measured over the title rect alone, is composited box-wide.
+The same holds for the tray (a glyph raster of the body's box) and the
+clock (its part box, where the ink is centred). Denser x-stratification
+would put proportionally more taps over the icon region, which argues
+against 5 columns without first revisiting the domain. Changing the
+sampling rectangle to the title rect is a separate change with its own
+re-qualification (device-pixel phase, damage and fallback), deliberately
+not part of this batch; D3.6e's regression cases can cover it if the
+owner wants it.
+
+**Selection**: retain the five-point median. It resists every thin
+feature the study throws at it, matches the dense area median on all
+thin families under the production blur, and its only disagreements are
+transient flip-position offsets on broad edges where one turn per pass
+is the designed behaviour. The 3×3 and 5×3 buy ≈ 1–2 % of cases at 1.8×
+and 3× the per-fragment taps, and the 5×3's extra columns land mostly
+outside the title ink. The grids stay available for native confirmation.
+
+Qualification (Debug, GLES2, headless): `git diff --check` clean;
+`zig build`; `zig build test`; `test-scene-pass` under the default, the
+mean baseline, `3x3` and `5x3` (the sampling gate asserts whichever
+strategy the process selected, and the vote oracle now covers all three
+tap counts — equality, one-ulp strictness, order independence and the
+vote/median equivalence); `tests/taskbar_contrast.py` 25/25;
+`tests/taskbar_backdrop.py` 4/4. Shader artifacts regenerated with the
+pinned glslang and verified.
+
+### D3.6b native comparison
+
+On the native desktop (GLES2, RX 6700 XT), the same build:
+
+```bash
+rediwm                              # five-point median (retained)
+REDIWM_D3_CONTRAST_GRID=3x3 rediwm   # stratified 3x3 median
+REDIWM_D3_CONTRAST_GRID=5x3 rediwm   # stratified 5x3 median
+REDIWM_D3_CONTRAST_MEAN=1 rediwm     # the D3.5 mean control
+```
+
+Drag the bordered dark window under the bar at several speeds, both
+directions, watching a chip title and the clock; then a broad bright
+window for prompt adaptation. `REDIWM_D3_GPU=1` adds any strategy's
+continuous grayscale around 0.179. D3.6c (sentinel) stays pending these
+results.
+
 ### D3.6a: five-point spatial median (2026-12-12)
 
 The decision method only; sample positions, luminance conversion,

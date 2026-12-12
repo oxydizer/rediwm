@@ -129,9 +129,12 @@ static bool wait_point(struct pass *p, struct wlr_drm_syncobj_timeline *timeline
     return ok;
 }
 // D3.6: whether REDIWM_D3_CONTRAST_MEAN keeps the D3.5 arithmetic-mean
-// decision (mode 7) in place of the median for native A/B comparison.
-// Read once per process, like the D3.5d experiments; the build is
-// byte-identical in behaviour with it unset.
+// decision (mode 7) in place of the median for native A/B comparison, and
+// which stratified grid REDIWM_D3_CONTRAST_GRID names for D3.6b (3x3 as
+// mode 9, 5x3 as mode 11; the five-point layout is the default). Both are
+// read once per process, like the D3.5d experiments; the build is
+// byte-identical in behaviour with them unset. The mean baseline is the
+// D3.5 control and takes precedence over a grid.
 static bool contrast_mean_baseline(void) {
     static int cached = -1;
     if (cached < 0) {
@@ -141,6 +144,20 @@ static bool contrast_mean_baseline(void) {
             wlr_log(WLR_INFO, "D3 contrast: arithmetic-mean baseline active (median decision off)");
     }
     return cached != 0;
+}
+static int contrast_grid(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        cached = 0;
+        const char *value = getenv("REDIWM_D3_CONTRAST_GRID");
+        if (value && strcmp(value, "3x3") == 0) cached = 1;
+        else if (value && strcmp(value, "5x3") == 0) cached = 2;
+        else if (value && *value)
+            wlr_log(WLR_INFO, "D3 contrast: ignoring unknown grid '%s' (want 3x3 or 5x3)", value);
+        if (cached == 1) wlr_log(WLR_INFO, "D3 contrast: 3x3 stratified grid active");
+        if (cached == 2) wlr_log(WLR_INFO, "D3 contrast: 5x3 stratified grid active");
+    }
+    return cached;
 }
 // Whether the contrast's blur can choose the colour of a draw at `dst` in this pass.
 // Anything else draws the texture as it is (rediwm_scene_pass_add_texture_contrast).
@@ -203,11 +220,17 @@ static void texture_draw(struct pass *p, const struct wlr_render_texture_options
             p->linear != NULL, p->redirected);
     }
     // 4 decides by the median of the five taps, 5 is its diagnostic grayscale;
-    // 7/8 are the mean baseline's pair while REDIWM_D3_CONTRAST_MEAN is set.
+    // 7/8 are the mean baseline's pair while REDIWM_D3_CONTRAST_MEAN is set;
+    // 9/10 and 11/12 are the D3.6b grids while REDIWM_D3_CONTRAST_GRID names
+    // one (the mean baseline is the control and wins over a grid).
     const bool mean = contrast != NULL && contrast_mean_baseline();
+    const int grid = contrast != NULL && !mean ? contrast_grid() : 0;
     uniform_1f(program, program->loc.mode, fog ? -1.f
-        : contrast ? (mean ? (diagnostic ? 8.f : 7.f) : (diagnostic ? 5.f : 4.f))
-                   : diagnostic ? 6.f : 0.f);
+        : !contrast ? (diagnostic ? 6.f : 0.f)
+        : mean ? (diagnostic ? 8.f : 7.f)
+        : grid == 1 ? (diagnostic ? 10.f : 9.f)
+        : grid == 2 ? (diagnostic ? 12.f : 11.f)
+        : (diagnostic ? 5.f : 4.f));
     const struct rediwm_backdrop *blur = contrast ? contrast->backdrop : NULL;
     if (contrast) {
         // dst as the backdrop's own corner and extent measure it (device pixels).

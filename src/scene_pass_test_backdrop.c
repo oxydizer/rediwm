@@ -441,28 +441,57 @@ static void gate_backdrop_contrast(struct rediwm_scene_renderer *r, struct wlr_a
         : "PASS: adaptive contrast falls back to the text's own colour on Vulkan");
 }
 
-// D3.6a: the median decision. The box equals its capture region, so each of the
-// five taps (.2,.3),(.8,.3),(.5,.5),(.2,.7),(.8,.7) sits at the centre of its
-// own cell of the box's 3x3 grid; per-cell colours set the taps independently,
-// the base colour fills everything else, and a tap is never less than 20 px from
-// a cell edge, so the sigma-8 blur moves it by under one percent. A solid
-// glyph makes the box itself show the decision (or the diagnostic grayscale),
-// and without a blur the glyph's own gray.
-static void contrast_draw_cells(struct rediwm_scene_renderer *r, struct wlr_buffer *buf,
-        struct rediwm_backdrop **b, struct wlr_texture *glyph, struct wlr_box box,
-        const float base[4], const float cells[5][4], bool use_blur, const float under[4]) {
-    const struct wlr_box region = {100, 100, 200, 200};
-    static const struct wlr_box tap_cell[5] = {
+// D3.6b: the sampling strategies, as the gate sees them. The box equals its
+// capture region, so every tap sits at the centre of its own cell (the
+// five-point layout's cells are the midpoints between its taps, the grids'
+// are their own columns x rows); per-cell colours set the taps independently,
+// the base colour fills everything else, and a tap is never less than 20 px
+// from a cell edge, so the sigma-8 blur moves it by at most a few percent (2 %
+// at 5 image px: the 5x3 columns). A solid glyph makes the box itself show
+// the decision (or the diagnostic grayscale), and without a blur the glyph's
+// own gray.
+struct contrast_taps {
+    int count, majority;
+    struct wlr_box cell[15];
+    int x[15], y[15];
+};
+static struct contrast_taps contrast_taps_five(void) {
+    struct contrast_taps t = {.count = 5, .majority = 3};
+    static const struct wlr_box cell[5] = {
         {100, 100, 70, 80}, {230, 100, 70, 80}, {170, 180, 60, 40}, {100, 220, 70, 80}, {230, 220, 70, 80},
     };
+    static const int x[5] = {140, 260, 200, 140, 260}, y[5] = {160, 160, 200, 240, 240};
+    memcpy(t.cell, cell, sizeof(cell));
+    memcpy(t.x, x, sizeof(x));
+    memcpy(t.y, y, sizeof(y));
+    return t;
+}
+static struct contrast_taps contrast_taps_grid(int columns) {
+    struct contrast_taps t = {.count = columns * 3, .majority = (columns * 3 + 1) / 2};
+    int bx[6] = {100}, by[4] = {100};
+    for (int i = 1; i <= columns; i++) bx[i] = 100 + (int)roundf(200.f * i / columns);
+    for (int j = 1; j <= 3; j++) by[j] = 100 + (int)roundf(200.f * j / 3.f);
+    for (int k = 0, i = 0; i < columns; i++)
+        for (int j = 0; j < 3; j++, k++) {
+            t.cell[k] = (struct wlr_box){bx[i], by[j], bx[i + 1] - bx[i], by[j + 1] - by[j]};
+            t.x[k] = 100 + (int)roundf(200.f * (i + .5f) / columns);
+            t.y[k] = 100 + (int)roundf(200.f * (j + .5f) / 3.f);
+        }
+    return t;
+}
+static void contrast_draw_cells(struct rediwm_scene_renderer *r, struct wlr_buffer *buf,
+        struct rediwm_backdrop **b, struct wlr_texture *glyph, struct wlr_box box,
+        const struct contrast_taps *taps, const float base[4], const float cells[][4],
+        bool use_blur, const float under[4]) {
+    const struct wlr_box region = {100, 100, 200, 200};
     struct wlr_render_pass *pass = begin_fill(r, buf, base, NULL);
-    for (int i = 0; i < 5; i++)
-        wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = tap_cell[i],
+    for (int i = 0; i < taps->count; i++)
+        wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = taps->cell[i],
             .color = {cells[i][0], cells[i][1], cells[i][2], cells[i][3]}});
     rediwm_scene_pass_begin_backdrop(pass, region, 4);
     fill(pass, base);
-    for (int i = 0; i < 5; i++)
-        wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = tap_cell[i],
+    for (int i = 0; i < taps->count; i++)
+        wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = taps->cell[i],
             .color = {cells[i][0], cells[i][1], cells[i][2], cells[i][3]}});
     rediwm_scene_pass_end_backdrop(pass, b, 8);
     float alpha = 1;
@@ -473,18 +502,21 @@ static void contrast_draw_cells(struct rediwm_scene_renderer *r, struct wlr_buff
         .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED}, NULL, &contrast);
     finish(pass);
 }
-static void cells_all(float cells[5][4], const float color[4]) {
-    for (int i = 0; i < 5; i++) memcpy(cells[i], color, sizeof(cells[i]));
+static void cells_all(float cells[][4], const float color[4], int count) {
+    for (int i = 0; i < count; i++) memcpy(cells[i], color, sizeof(cells[i]));
 }
 // What the whole box drew: one value everywhere, or the check has failed.
-static int box_ink(struct rediwm_scene_renderer *r, struct wlr_buffer *buf, struct image *img) {
+static int box_ink(struct rediwm_scene_renderer *r, struct wlr_buffer *buf, struct image *img,
+        const struct contrast_taps *taps) {
     read_image(r, buf, img);
-    static const int xs[9] = {140, 260, 200, 140, 260, 170, 120, 280, 200};
-    static const int ys[9] = {160, 160, 200, 240, 240, 120, 200, 200, 280};
-    const int ink = at(img, xs[0], ys[0])[0];
-    for (int i = 1; i < 9; i++)
-        check(at(img, xs[i], ys[i])[0] == ink, "the contrast box is not one colour: %d at %d,%d",
-            at(img, xs[i], ys[i])[0], xs[i], ys[i]);
+    static const int spread_x[4] = {170, 120, 280, 200}, spread_y[4] = {120, 200, 200, 280};
+    const int ink = at(img, taps->x[0], taps->y[0])[0];
+    for (int i = 1; i < taps->count; i++)
+        check(at(img, taps->x[i], taps->y[i])[0] == ink, "the contrast box is not one colour: %d at %d,%d",
+            at(img, taps->x[i], taps->y[i])[0], taps->x[i], taps->y[i]);
+    for (int i = 0; i < 4; i++)
+        check(at(img, spread_x[i], spread_y[i])[0] == ink, "the contrast box is not one colour: %d at %d,%d",
+            at(img, spread_x[i], spread_y[i])[0], spread_x[i], spread_y[i]);
     return ink;
 }
 // The shader's gamma fit and luminance weights (shaped.frag.glsl), this gate's
@@ -499,36 +531,42 @@ static int diagnostic_gray(float y) {
     return (int)roundf(g * 255.f);
 }
 // The decision's host oracle, in IEEE single precision as the shader computes it:
-// black iff at least three of five taps exceed 0.179 strictly, so a tap at
-// exactly the threshold never votes.
-static int votes_above(const float taps[5]) {
+// black iff a majority of the taps exceed 0.179 strictly — (count + 1) / 2 —
+// so a tap at exactly the threshold never votes.
+static int votes_above(const float *taps, int n) {
     int votes = 0;
-    for (int i = 0; i < 5; i++) votes += taps[i] > .179f;
+    for (int i = 0; i < n; i++) votes += taps[i] > .179f;
     return votes;
 }
-static void check_arrangements(const float taps[5]) {
-    // Every arrangement of one multiset votes identically, and the vote
-    // majority always agrees with the true median's comparison.
-    float v[5], sorted[5];
-    memcpy(v, taps, sizeof(v));
-    memcpy(sorted, v, sizeof(sorted));
-    for (int i = 1; i < 5; i++) {
+// Every arrangement of one multiset votes identically (the sum cannot see
+// order), and the vote majority always agrees with the true median's
+// comparison. `visits` caps the enumerated arrangements: all 120 for five
+// taps, a deterministic prefix for the grids.
+static void check_arrangements(const float *taps, int n, int visits) {
+    float v[15], sorted[15];
+    memcpy(v, taps, sizeof(float) * n);
+    memcpy(sorted, v, sizeof(float) * n);
+    for (int i = 1; i < n; i++) {
         const float key = sorted[i];
         int j = i - 1;
         while (j >= 0 && sorted[j] > key) { sorted[j + 1] = sorted[j]; j--; }
         sorted[j + 1] = key;
     }
-    const int want = votes_above(v);
-    check((sorted[2] > .179f) == (want >= 3), "the vote majority and the median disagree: %d votes, median %.9g",
-        want, sorted[2]);
-    int c[5] = {0};
-    for (int i = 0; i < 5; ) { // Heap's algorithm: all 120 arrangements.
+    const int majority = (n + 1) / 2;
+    const int want = votes_above(v, n);
+    check((sorted[n / 2] > .179f) == (want >= majority),
+        "the vote majority and the median disagree: %d votes, median %.9g", want, sorted[n / 2]);
+    check(visits >= 1, "no arrangements to check");
+    int seen = 0;
+    int c[15] = {0};
+    for (int i = 0; i < n && seen < visits; ) { // Heap's algorithm.
         if (c[i] < i) {
             const int j = i % 2 ? c[i] : 0;
             const float tmp = v[j];
             v[j] = v[i];
             v[i] = tmp;
-            check(votes_above(v) == want, "an arrangement of the same taps votes %d", votes_above(v));
+            if (++seen <= visits)
+                check(votes_above(v, n) == want, "an arrangement of the same taps votes %d", votes_above(v, n));
             c[i]++;
             i = 0;
         } else c[i++] = 0;
@@ -536,168 +574,204 @@ static void check_arrangements(const float taps[5]) {
 }
 static void gate_contrast_votes_oracle(void) {
     const float threshold = .179f, dark = .051f, bright = .75f;
-    check(votes_above((const float[5]){dark, dark, dark, dark, dark}) == 0, "uniform dark votes");
-    check(votes_above((const float[5]){bright, bright, bright, bright, bright}) == 5, "uniform bright votes");
-    for (int k = 1; k <= 5; k++) {
-        float taps[5];
-        for (int i = 0; i < 5; i++) taps[i] = i < k ? bright : dark;
-        check(votes_above(taps) == k, "%d bright taps cast %d votes", k, votes_above(taps));
-    }
-    // Exact threshold equality: the threshold itself never votes, so three taps
-    // at exactly 0.179 with two bright stay white, and one ulp above it, three
-    // times, turns black. Strictness is the whole contract here.
     const float t = threshold;
-    check(votes_above((const float[5]){t, t, t, t, t}) == 0, "a background at exactly the threshold votes");
-    check(votes_above((const float[5]){t, t, t, t, bright}) == 1, "three at the threshold and one bright cast %d votes",
-        votes_above((const float[5]){t, t, t, t, bright}));
-    check(votes_above((const float[5]){t, t, t, bright, bright}) == 2, "three at the threshold turn black");
-    check(votes_above((const float[5]){t, t, bright, bright, bright}) == 3, "two at the threshold stay white");
     const float up = nextafterf(t, 1.f), down = nextafterf(t, 0.f);
-    check(votes_above((const float[5]){t, t, t, up, up}) == 2, "two taps one ulp above vote twice");
-    check(votes_above((const float[5]){t, t, up, up, up}) == 3, "three taps one ulp above vote three times");
-    check(votes_above((const float[5]){t, t, t, down, down}) == 0, "taps below the threshold vote");
-    // Sample-order independence and the median/vote equivalence, over all 120
-    // arrangements of each multiset, including one with an exact-threshold tap.
-    check_arrangements((const float[5]){dark, dark, dark, dark, bright});
-    check_arrangements((const float[5]){dark, dark, dark, bright, bright});
-    check_arrangements((const float[5]){dark, dark, t, bright, bright});
-    check_arrangements((const float[5]){dark, t, bright, bright, bright});
-    check_arrangements((const float[5]){t, t, t, t, bright});
-    puts("PASS: the five-tap decision is a strict majority against 0.179, equal at the threshold to white, order-independent and equivalent to the median");
+    for (int which = 0; which < 3; which++) {
+        const int n = (const int[3]){5, 9, 15}[which];
+        const int majority = (n + 1) / 2;
+        float taps[15];
+        // Uniform backgrounds, and k bright taps among dark: the majority
+        // transition sits exactly at (count + 1) / 2.
+        for (int i = 0; i < n; i++) taps[i] = dark;
+        check(votes_above(taps, n) == 0, "%d taps on uniform dark vote", n);
+        for (int i = 0; i < n; i++) taps[i] = bright;
+        check(votes_above(taps, n) == n, "%d taps on uniform bright vote", n);
+        for (int k = 0; k <= n; k++) {
+            for (int i = 0; i < n; i++) taps[i] = i < k ? bright : dark;
+            check(votes_above(taps, n) == k, "%d bright taps cast %d votes", k, votes_above(taps, n));
+        }
+        // Exact threshold equality: the threshold itself never votes, so a
+        // minority of bright taps over a background at exactly 0.179 stays
+        // white, and one ulp above it, a majority, turns black.
+        for (int i = 0; i < n; i++) taps[i] = t;
+        check(votes_above(taps, n) == 0, "a background at exactly the threshold votes");
+        for (int k = 1; k <= n; k++) {
+            for (int i = 0; i < n; i++) taps[i] = i < k ? bright : t;
+            check(votes_above(taps, n) == k, "%d bright taps over the exact threshold cast %d votes",
+                k, votes_above(taps, n));
+        }
+        for (int i = 0; i < n; i++) taps[i] = t;
+        for (int i = 0; i < majority; i++) taps[i] = up;
+        check(votes_above(taps, n) == majority, "a majority one ulp above votes %d", votes_above(taps, n));
+        for (int i = 0; i < n; i++) taps[i] = t;
+        taps[0] = taps[1] = down;
+        check(votes_above(taps, n) == 0, "taps below the threshold vote");
+        // Sample-order independence and the median/vote equivalence: all 120
+        // arrangements for five taps, a 128-arrangement prefix for the grids,
+        // each multiset including an exact-threshold tap.
+        for (int half = 0; half < majority; half++) {
+            int k = 0;
+            for (; k < half; k++) taps[k] = dark;
+            taps[k++] = t;
+            for (; k < n; k++) taps[k] = bright;
+            check_arrangements(taps, n, n == 5 ? 120 : 128);
+            for (k = 0; k < half; k++) taps[k] = dark;
+            taps[k++] = bright;
+            for (; k < n; k++) taps[k] = t;
+            check_arrangements(taps, n, n == 5 ? 120 : 128);
+        }
+    }
+    puts("PASS: every strategy's decision is a strict majority against 0.179, equal at the threshold to white, order-independent and equivalent to the median");
 }
-static void gate_backdrop_contrast_median(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator, struct image *img) {
+static void gate_backdrop_contrast_sampling(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator, struct image *img) {
     struct wlr_buffer *buf = target_sized(allocator, GW, GH);
     const uint32_t solid = 0xff808080;
     struct wlr_texture *glyph = wlr_texture_from_pixels(r->renderer, DRM_FORMAT_ARGB8888, 4, 1, 1, &solid);
     assert(glyph);
     struct rediwm_backdrop *b = NULL;
     const bool adaptive = r->vk == NULL;
-    // The D3.5 mean baseline stays selectable for comparison; the gate asserts
-    // whichever decision is active, and its grays are chosen so one or two
-    // bright taps cross the mean's threshold but never the median's.
+    // The mean baseline and the D3.6b grids stay selectable for comparison; the
+    // gate asserts whichever strategy the process selected. Its grays are
+    // chosen so one or two bright taps cross the mean's threshold but never
+    // any median majority's.
     const bool mean = adaptive && contrast_mean_baseline();
+    const int grid = adaptive && !mean ? contrast_grid() : 0;
+    const struct contrast_taps taps = mean || grid == 0 ? contrast_taps_five() : contrast_taps_grid(grid == 1 ? 3 : 5);
+    const char *name = mean ? "the mean baseline" : grid == 1 ? "the 3x3 median" : grid == 2 ? "the 5x3 median" : "the five-point median";
     const float none[4] = {0, 0, 0, 0};
     const float dark[4] = {64 / 255.f, 64 / 255.f, 64 / 255.f, 1};
     const float bright[4] = {1, 1, 1, 1};
     const int own = 128;
     const struct wlr_box box = {100, 100, 200, 200};
-    float cells[5][4];
+    float cells[15][4];
     if (adaptive) {
         // Uniform backgrounds: white over dark, black over bright.
-        cells_all(cells, dark);
-        contrast_draw_cells(r, buf, &b, glyph, box, dark, cells, true, none);
-        int ink = box_ink(r, buf, img);
+        cells_all(cells, dark, taps.count);
+        contrast_draw_cells(r, buf, &b, glyph, box, &taps, dark, cells, true, none);
+        int ink = box_ink(r, buf, img, &taps);
         check(ink == 255, "uniform dark: ink is %d", ink);
-        cells_all(cells, bright);
-        contrast_draw_cells(r, buf, &b, glyph, box, bright, cells, true, none);
-        ink = box_ink(r, buf, img);
+        cells_all(cells, bright, taps.count);
+        contrast_draw_cells(r, buf, &b, glyph, box, &taps, bright, cells, true, none);
+        ink = box_ink(r, buf, img, &taps);
         check(ink == 0, "uniform bright: ink is %d", ink);
-        // The majority transition: k bright taps among dark, k = 0..5. The
-        // median turns exactly at three; the mean baseline crosses at one.
-        for (int k = 0; k <= 5; k++) {
-            cells_all(cells, dark);
+        // The majority transition: k bright taps among dark, k = 0..count.
+        // A median turns exactly at its majority; the mean baseline at one.
+        for (int k = 0; k <= taps.count; k++) {
+            cells_all(cells, dark, taps.count);
             for (int i = 0; i < k; i++) memcpy(cells[i], bright, sizeof(bright));
-            contrast_draw_cells(r, buf, &b, glyph, box, dark, cells, true, none);
-            ink = box_ink(r, buf, img);
-            check(ink == (mean ? (k >= 1 ? 0 : 255) : (k >= 3 ? 0 : 255)),
+            contrast_draw_cells(r, buf, &b, glyph, box, &taps, dark, cells, true, none);
+            ink = box_ink(r, buf, img, &taps);
+            check(ink == (mean ? (k >= 1 ? 0 : 255) : (k >= taps.majority ? 0 : 255)),
                 "%d bright taps: ink is %d", k, ink);
         }
         // The same count at different positions decides the same: a lone bright
-        // tap at each position in turn, then adjacent and opposite pairs.
-        for (int i = 0; i < 5; i++) {
-            cells_all(cells, dark);
+        // tap at each position in turn, then adjacent, opposite and straddling
+        // pairs.
+        for (int i = 0; i < taps.count; i++) {
+            cells_all(cells, dark, taps.count);
             memcpy(cells[i], bright, sizeof(bright));
-            contrast_draw_cells(r, buf, &b, glyph, box, dark, cells, true, none);
-            ink = box_ink(r, buf, img);
+            contrast_draw_cells(r, buf, &b, glyph, box, &taps, dark, cells, true, none);
+            ink = box_ink(r, buf, img, &taps);
             check(ink == (mean ? 0 : 255), "one bright tap at position %d: ink is %d", i, ink);
         }
-        static const int pairs[3][2] = {{0, 1}, {0, 4}, {1, 3}};
+        static const int pair_kinds[3][2] = {{0, 1}, {0, -1}, {-2, -1}};
         for (int p = 0; p < 3; p++) {
-            cells_all(cells, dark);
-            memcpy(cells[pairs[p][0]], bright, sizeof(bright));
-            memcpy(cells[pairs[p][1]], bright, sizeof(bright));
-            contrast_draw_cells(r, buf, &b, glyph, box, dark, cells, true, none);
-            ink = box_ink(r, buf, img);
-            check(ink == (mean ? 0 : 255), "two bright taps at %d and %d: ink is %d",
-                pairs[p][0], pairs[p][1], ink);
+            const int first = pair_kinds[p][0] < 0 ? taps.count + pair_kinds[p][0] : pair_kinds[p][0];
+            const int second = pair_kinds[p][1] < 0 ? taps.count + pair_kinds[p][1] : pair_kinds[p][1];
+            cells_all(cells, dark, taps.count);
+            memcpy(cells[first], bright, sizeof(bright));
+            memcpy(cells[second], bright, sizeof(bright));
+            contrast_draw_cells(r, buf, &b, glyph, box, &taps, dark, cells, true, none);
+            ink = box_ink(r, buf, img, &taps);
+            check(ink == (mean ? 0 : 255), "two bright taps at %d and %d: ink is %d", first, second, ink);
         }
         // The inverse: one or two dark taps among bright keep it black.
-        for (int i = 0; i < 5; i++) {
-            cells_all(cells, bright);
+        for (int i = 0; i < taps.count; i++) {
+            cells_all(cells, bright, taps.count);
             memcpy(cells[i], dark, sizeof(dark));
-            contrast_draw_cells(r, buf, &b, glyph, box, bright, cells, true, none);
-            ink = box_ink(r, buf, img);
+            contrast_draw_cells(r, buf, &b, glyph, box, &taps, bright, cells, true, none);
+            ink = box_ink(r, buf, img, &taps);
             check(ink == 0, "one dark tap at position %d: ink is %d", i, ink);
         }
+        cells_all(cells, bright, taps.count);
+        memcpy(cells[0], dark, sizeof(dark));
+        memcpy(cells[taps.count - 1], dark, sizeof(dark));
+        contrast_draw_cells(r, buf, &b, glyph, box, &taps, bright, cells, true, none);
+        ink = box_ink(r, buf, img, &taps);
+        check(ink == 0, "dark taps at both ends among bright: ink is %d", ink);
         // The premultiplied fill composites into every tap: two bright taps
         // stay white without one (the mean baseline turns), a 30 % white fill
         // lifts the dark taps over the threshold, and an opaque dark fill
         // decides alone whatever the glass below.
-        cells_all(cells, dark);
+        cells_all(cells, dark, taps.count);
         memcpy(cells[0], bright, sizeof(bright));
         memcpy(cells[1], bright, sizeof(bright));
-        contrast_draw_cells(r, buf, &b, glyph, box, dark, cells, true, none);
-        ink = box_ink(r, buf, img);
+        contrast_draw_cells(r, buf, &b, glyph, box, &taps, dark, cells, true, none);
+        ink = box_ink(r, buf, img, &taps);
         check(ink == (mean ? 0 : 255), "two bright taps without a fill: ink is %d", ink);
         const float fill30[4] = {.3f, .3f, .3f, .3f};
-        contrast_draw_cells(r, buf, &b, glyph, box, dark, cells, true, fill30);
-        ink = box_ink(r, buf, img);
+        contrast_draw_cells(r, buf, &b, glyph, box, &taps, dark, cells, true, fill30);
+        ink = box_ink(r, buf, img, &taps);
         check(ink == 0, "a 30%% white fill over two bright taps: ink is %d", ink);
-        cells_all(cells, bright);
+        cells_all(cells, bright, taps.count);
         const float opaque_dark[4] = {64 / 255.f, 64 / 255.f, 64 / 255.f, 1};
-        contrast_draw_cells(r, buf, &b, glyph, box, bright, cells, true, opaque_dark);
-        ink = box_ink(r, buf, img);
+        contrast_draw_cells(r, buf, &b, glyph, box, &taps, bright, cells, true, opaque_dark);
+        ink = box_ink(r, buf, img, &taps);
         check(ink == 255, "an opaque dark fill over bright glass: ink is %d", ink);
-        // The diagnostic grayscale (mode 5, REDIWM_D3_GPU=1) shows the median's
-        // own value: read it at the threshold-adjacent gray, then over a mixed
-        // box whose median is that gray but whose mean is bright, twice, in two
-        // arrangements of the same multiset.
+        // The diagnostic grayscale (mode 5/8/10/12, REDIWM_D3_GPU=1) shows the
+        // active statistic's own value: read it at the threshold-adjacent gray,
+        // then over a mixed box whose median is that gray but whose mean is
+        // bright, twice, in two arrangements of the same multiset.
         setenv("REDIWM_D3_GPU", "1", 1);
         const float mid[4] = {117 / 255.f, 117 / 255.f, 117 / 255.f, 1};
-        cells_all(cells, mid);
-        contrast_draw_cells(r, buf, &b, glyph, box, mid, cells, true, none);
-        const int uniform_mid = box_ink(r, buf, img);
+        cells_all(cells, mid, taps.count);
+        contrast_draw_cells(r, buf, &b, glyph, box, &taps, mid, cells, true, none);
+        const int uniform_mid = box_ink(r, buf, img, &taps);
         check(diff(uniform_mid, diagnostic_gray(fit_luminance(117 / 255.f))) <= 4,
             "the uniform diagnostic over threshold gray reads %d", uniform_mid);
         const float y_dark = fit_luminance(64 / 255.f), y_mid = fit_luminance(117 / 255.f), y_bright = fit_luminance(1.f);
         const float want_y = mean ? (2 * y_dark + y_mid + 2 * y_bright) / 5 : y_mid;
-        // The median-value cell is a corner cell both times: a corner tap is
-        // 8 image px or more from every cell edge, where the sigma-2 kernel's
-        // discrete weight is already negligible (the centre cell, only 5 px
-        // from its edge, loses 2 % of the step to it).
-        cells_all(cells, dark);
+        // The median-value cell's immediate neighbours stay the base colour in
+        // both arrangements (the sigma-8 kernel still carries 2 % of a step at
+        // 5 image px, and the 5x3's narrow columns put every tap that far from
+        // an edge), so its readout is arrangement-independent up to the same
+        // small tail. First arrangement: the mid at the first cell, the bright
+        // half at the far end; second: the mid at the last cell, the bright
+        // half moved to the near end.
+        const int half = (taps.count - 1) / 2;
+        const int mixed_tolerance = grid == 2 ? 16 : 8;
+        cells_all(cells, dark, taps.count);
         memcpy(cells[0], mid, sizeof(mid));
-        memcpy(cells[3], bright, sizeof(bright));
-        memcpy(cells[4], bright, sizeof(bright));
-        contrast_draw_cells(r, buf, &b, glyph, box, dark, cells, true, none);
-        const int first_arrangement = box_ink(r, buf, img);
-        check(diff(first_arrangement, diagnostic_gray(want_y)) <= 8,
+        for (int i = taps.count - half; i < taps.count; i++) memcpy(cells[i], bright, sizeof(bright));
+        contrast_draw_cells(r, buf, &b, glyph, box, &taps, dark, cells, true, none);
+        const int first_arrangement = box_ink(r, buf, img, &taps);
+        check(diff(first_arrangement, diagnostic_gray(want_y)) <= mixed_tolerance,
             "the mixed diagnostic reads %d, expected near %d", first_arrangement, diagnostic_gray(want_y));
-        cells_all(cells, dark);
-        memcpy(cells[3], mid, sizeof(mid));
-        memcpy(cells[1], bright, sizeof(bright));
-        memcpy(cells[4], bright, sizeof(bright));
-        contrast_draw_cells(r, buf, &b, glyph, box, dark, cells, true, none);
-        const int second_arrangement = box_ink(r, buf, img);
+        cells_all(cells, dark, taps.count);
+        memcpy(cells[taps.count - 1], mid, sizeof(mid));
+        for (int i = 0; i < half; i++) memcpy(cells[i], bright, sizeof(bright));
+        contrast_draw_cells(r, buf, &b, glyph, box, &taps, dark, cells, true, none);
+        const int second_arrangement = box_ink(r, buf, img, &taps);
         check(diff(first_arrangement, second_arrangement) <= 3,
             "the same multiset reads %d and %d in two arrangements", first_arrangement, second_arrangement);
         unsetenv("REDIWM_D3_GPU");
     }
     // Fallbacks: no blur, and a box beyond it, keep the glyph's own colour.
-    cells_all(cells, dark);
-    contrast_draw_cells(r, buf, &b, glyph, box, dark, cells, false, none);
+    cells_all(cells, dark, taps.count);
+    contrast_draw_cells(r, buf, &b, glyph, box, &taps, dark, cells, false, none);
     read_image(r, buf, img);
     check(diff(at(img, 200, 200)[0], own) <= 1, "without a blur the box is %d", at(img, 200, 200)[0]);
-    contrast_draw_cells(r, buf, &b, glyph, (struct wlr_box){20, 20, 96, 48}, dark, cells, true, none);
+    contrast_draw_cells(r, buf, &b, glyph, (struct wlr_box){20, 20, 96, 48}, &taps, dark, cells, true, none);
     read_image(r, buf, img);
     check(diff(at(img, 68, 44)[0], own) <= 1, "beyond its blur the box is %d", at(img, 68, 44)[0]);
     wlr_texture_destroy(glyph);
     rediwm_scene_renderer_destroy_backdrop(r, b);
     wlr_buffer_drop(buf);
-    puts(adaptive ? (mean
-        ? "PASS: the mean baseline draws black from one bright tap, follows fills and falls back without a blur"
-        : "PASS: the median decision resists one and two bright or dark taps, turns at three, follows fills, reads the median in its diagnostic and falls back without a blur")
-        : "PASS: the median gate falls back to the glyph's own colour on Vulkan");
+    if (!adaptive) {
+        puts("PASS: the sampling gate falls back to the glyph's own colour on Vulkan");
+        return;
+    }
+    printf("PASS: %s resists isolated bright and dark taps, turns exactly at its majority, follows fills, reads its own statistic in its diagnostic and falls back without a blur\n", name);
 }
 static void backdrop_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator) {
     struct image img = {0};
@@ -708,6 +782,6 @@ static void backdrop_gates(struct rediwm_scene_renderer *r, struct wlr_allocator
     gate_backdrop_dim(r, allocator, &img);
     gate_backdrop_contrast(r, allocator, &img);
     gate_contrast_votes_oracle();
-    gate_backdrop_contrast_median(r, allocator, &img);
+    gate_backdrop_contrast_sampling(r, allocator, &img);
     free(img.p);
 }

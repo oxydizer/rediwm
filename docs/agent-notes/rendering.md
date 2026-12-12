@@ -179,10 +179,13 @@ chrome, capture, or retained panel painting. General rules remain in
   decision is the spatial **median** of the five taps' relative luminance
   (black iff at least three exceed 0.179, strictly — D3.6a), so isolated
   bright or dark features cannot flip a control; the D3.5 arithmetic mean
-  stays selectable for native A/B comparison while
-  `REDIWM_D3_CONTRAST_MEAN=1` is set (modes 7 and 8), read once per process
-  like the other `REDIWM_D3_*` diagnostics. Mode 5's grayscale diagnostic
-  shows the median's own value. The effect
+  and the D3.6b stratified grids (3×3, 5×3) stay selectable for native
+  A/B comparison while `REDIWM_D3_CONTRAST_MEAN=1` or
+  `REDIWM_D3_CONTRAST_GRID=3x3|5x3` is set (modes 7–12, mean winning over
+  a grid), read once per process like the other `REDIWM_D3_*`
+  diagnostics. Mode 5's grayscale diagnostic shows the active statistic's
+  own value (`tools/contrast_coverage.py` measured the strategies against
+  a dense area median; the five-point median was retained, D3.6b). The effect
   is resolved per frame from the entries below the item
   (`scene_output_contrast.c`), so no other effect is ever read, and an effect
   above the item, on another output or destroyed is not read at all. The item
