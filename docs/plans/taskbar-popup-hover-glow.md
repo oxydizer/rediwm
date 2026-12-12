@@ -1,8 +1,15 @@
 # Plan: taskbar popup proximity glow
 
-Status: A0 audit complete on `feat/taskbar-popup-hover-glow` (master `a6dee57d`).
-All in-scope popups enumerated below; implementation proceeds in batches
-A1–A6. Board registration: PETAR-02 (Mel34/rediwm-coordination).
+Status: A0–A5 committed on `feat/taskbar-popup-hover-glow`; A6
+qualification in progress. Debug `zig build` and `zig build test
+--summary all` pass (112/112 steps). Popup integration suites with
+`REDIWM_TEST_RENDERER=gles2`: battery, transfers (1× and 1.5× crops), tray
+(1× and 1.5×), power menu, start menu and the calendar popup's own
+assertions pass; `wifi_popup`, `volume_popup`, `notifications` and the
+calendar suite's control-center locale section fail identically on clean
+master `a6dee57d` (verified by running the same suites there), so they
+are pre-existing failures outside this work, not regressions. Board
+registration: PETAR-02 (Mel34/rediwm-coordination).
 
 ## Goal
 
@@ -159,7 +166,12 @@ theme changes even where other captured colours do not.
   repaint with current geometry.
 * **A5 Existing integration**: verify volume/start/power coverage (audited as
   complete); fix the toast leave-clear gap; confirm no hand-laid controls
-  hide in those trees.
+  hide in those trees. **Done**: the audit found exactly one gap — toasts
+  never learned the pointer had left, so their last glow sample stayed
+  painted; `clearToastHover` now clears it. The volume popup, start menu
+  and power menu are fully wired already; the power menu's captured row
+  colours going stale across a live theme change is pre-existing and
+  outside this work.
 * **A6 Qualification**: `git diff --check origin/master...HEAD`, `zig build`,
   `zig build test --summary all` in Debug; popup integration tests with
   `REDIWM_TEST_RENDERER=gles2` (battery, calendar, wifi, transfers, tray,
