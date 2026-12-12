@@ -114,6 +114,16 @@ It needs PyGObject with Gio, dbus-daemon, pw-metadata, the PipeWire development
 headers and the Wayland EGL fixture dependencies. `tests/screencast.py` runs
 this case automatically when available and reports missing dependencies.
 
+Add `--gstreamer` to `tests/portal_screencast.py` to check a second consumer
+with GStreamer's PipeWire, video conversion and appsink plugins, plus Gst
+and GstVideo introspection. The sink reads pixels immediately without
+scheduling them for playback. This client can briefly pause the stream
+during negotiation. With xdg-desktop-portal-wlr 0.8.4 we saw a duplicate
+frame request on that transition even on clean HEAD. The same workload
+passed with [0.9.0](https://github.com/emersion/xdg-desktop-portal-wlr/releases/tag/v0.9.0).
+To test a private build, prepend its binary directory to `PATH` for the
+test command. The fixture prints the selected backend path.
+
 For a pixel comparison set `BASE` to a clean baseline compositor binary.
 Make fresh captures on each GPU. First check the baseline against itself.
 The harness masks the changing taskbar and covers scale 1, 1.5 and mixed outputs.

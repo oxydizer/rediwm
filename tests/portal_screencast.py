@@ -37,14 +37,21 @@ def executable(name):
         "/usr/lib/xdg-desktop-portal", "/usr/lib/xdg-desktop-portal-wlr"]))
 
 
-def missing_dependencies():
+def missing_dependencies(gstreamer=False):
     missing = [name for name in (PORTAL, BACKEND, "xdg-permission-store", "pipewire", "wireplumber",
                                  "pw-metadata", "dbus-daemon") if not executable(name)]
     try:
         from gi.repository import Gio
-    except ImportError:
-        missing.append("PyGObject with Gio")
-    for package in ("libpipewire-0.3", "wayland-egl", "egl", "glesv2"):
+        if gstreamer:
+            import gi
+            gi.require_version("Gst", "1.0")
+            gi.require_version("GstVideo", "1.0")
+    except (ImportError, ValueError):
+        missing.append("PyGObject with Gio" + (" and Gst/GstVideo" if gstreamer else ""))
+    packages = ["wayland-egl", "egl", "glesv2"]
+    if not gstreamer:
+        packages.append("libpipewire-0.3")
+    for package in packages:
         if subprocess.run(["pkg-config", "--exists", package]).returncode:
             missing.append(package)
     return missing
@@ -83,14 +90,14 @@ def pixels(consumer, expected=None):
         if not select.select([consumer.stdout], [], [], remaining)[0]:
             break
         line = consumer.stdout.readline()
-        assert line, f"PipeWire consumer exited with {consumer.poll()}"
+        assert line, f"PipeWire consumer exited with {consumer.wait(timeout=2)}"
         actual = tuple(map(int, line.split()))
         if expected is None or actual == expected:
             return
     raise AssertionError(("unexpected portal pixels", expected, actual))
 
 
-def stream(bus, node, session, ipc, source, probe, feedback, box, output, alpha):
+def stream(bus, node, session, ipc, source, probe, feedback, box, output, alpha, command):
     from gi.repository import Gio, GLib
     result, fds = bus.call_with_unix_fd_list_sync(DESKTOP, PATH, CAST, "OpenPipeWireRemote",
         GLib.Variant("(oa{sv})", (session, {})), None, Gio.DBusCallFlags.NONE, 10000, None, None)
@@ -103,7 +110,7 @@ def stream(bus, node, session, ipc, source, probe, feedback, box, output, alpha)
         x, y = 0, 0
     args = [fd, node, width, height, x + box["width"] // 4, x + 3 * box["width"] // 4, y + box["height"] // 2, int(alpha)]
     try:
-        consumer = subprocess.Popen([feedback.with_name("consumer"), *map(str, args)], pass_fds=(fd,),
+        consumer = subprocess.Popen([*command, *map(str, args)], pass_fds=(fd,),
                                     stdout=subprocess.PIPE, bufsize=0)
     finally:
         os.close(fd)
@@ -118,7 +125,7 @@ def stream(bus, node, session, ipc, source, probe, feedback, box, output, alpha)
         consumer.stdout.close()
 
 
-def exercise(bus, ipc, source, probe, feedback, box, output, alpha=False):
+def exercise(bus, ipc, source, probe, feedback, box, output, command, alpha=False):
     from gi.repository import Gio, GLib
     session = request(bus, "CreateSession", "(a{sv})", ({
         "session_handle_token": GLib.Variant("s", f"rediwm_session_{source}_{int(alpha)}")},))["session_handle"]
@@ -130,7 +137,7 @@ def exercise(bus, ipc, source, probe, feedback, box, output, alpha=False):
         label = "monitor" if source == 1 else "window with alpha" if alpha else "opaque window"
         print("Portal stream", label, node, properties, flush=True)
         assert properties["source_type"] == source, properties
-        stream(bus, node, session, ipc, source, probe, feedback, box, output, alpha)
+        stream(bus, node, session, ipc, source, probe, feedback, box, output, alpha, command)
     finally:
         failed = sys.exc_info()[0] is not None
         try:
@@ -142,7 +149,7 @@ def exercise(bus, ipc, source, probe, feedback, box, output, alpha=False):
     wait_for_capture_sessions(ipc, 0, "portal session did not release the source")
 
 
-def run(tmp, stack, renderer):
+def run(tmp, stack, renderer, gstreamer):
     env = dict(isolated_env(tmp), XDG_RUNTIME_DIR=str(tmp), XDG_CURRENT_DESKTOP="rediwm",
                XDG_SESSION_TYPE="wayland", REDIWM_APP_SCOPES="0", PIPEWIRE_RUNTIME_DIR=str(tmp),
                GIO_USE_VFS="local", GSETTINGS_BACKEND="memory", XDG_CONFIG_DIRS=str(tmp / "config"))
@@ -151,9 +158,13 @@ def run(tmp, stack, renderer):
         os.environ.pop(key, None)
     os.environ.update(env)
     build_client(tmp, scanout=True)
-    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libpipewire-0.3"], text=True)
-    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", ROOT / "tests/portal_consumer.c",
-                    "-o", tmp / "consumer", *shlex.split(flags)], check=True)
+    if gstreamer:
+        command = [sys.executable, Path(__file__).with_name("portal_gstreamer.py")]
+    else:
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libpipewire-0.3"], text=True)
+        subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", ROOT / "tests/portal_consumer.c",
+                        "-o", tmp / "consumer", *shlex.split(flags)], check=True)
+        command = [tmp / "consumer"]
     proc, log = spawn_compositor(tmp, renderer=renderer, env_extra=env,
         config_content="[compositor]\nxwayland = false\ninactive_dim = false\n[animations]\nenabled = false\n")
     stack.callback(log.close)
@@ -216,25 +227,27 @@ def run(tmp, stack, renderer):
     launch("wireplumber", "--profile=policy")
     wait_for(lambda: "filters" in subprocess.check_output(["pw-metadata", "-l"], text=True, timeout=3),
              "WirePlumber policy metadata")
+    print("Portal backend", executable(BACKEND), flush=True)
     service("org.freedesktop.impl.portal.desktop.wlr", executable(BACKEND), "-l", "DEBUG", "-c", xdpw)
     service(DESKTOP, executable(PORTAL), "--verbose")
-    exercise(bus, ipc, 1, probe, feedback, box, output)
-    exercise(bus, ipc, 2, probe, feedback, box, output, alpha=True)
-    exercise(bus, ipc, 2, probe, feedback, box, output)
+    exercise(bus, ipc, 1, probe, feedback, box, output, command)
+    exercise(bus, ipc, 2, probe, feedback, box, output, command, alpha=True)
+    exercise(bus, ipc, 2, probe, feedback, box, output, command)
     print(f"PASS: {renderer} live ScreenCast, PipeWire pixels and session release")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--renderer", default=os.environ.get("REDIWM_TEST_RENDERER", "gles2"))
+    parser.add_argument("--gstreamer", action="store_true", help="test pipewiresrc stream renegotiation")
     args = parser.parse_args()
-    if missing := missing_dependencies():
+    if missing := missing_dependencies(args.gstreamer):
         parser.error("missing " + ", ".join(missing))
     with tempfile.TemporaryDirectory(prefix="rediwm-portal-") as directory:
         tmp = Path(directory)
         try:
             with ExitStack() as stack:
-                run(tmp, stack, args.renderer)
+                run(tmp, stack, args.renderer, args.gstreamer)
         except Exception:
             for path in tmp.glob("*.log"):
                 print(path.read_text(errors="replace")[-4000:])
