@@ -119,7 +119,7 @@ pub const VolumeCapacityResult = struct {
 };
 
 pub const Command = struct {
-    kind: enum { launch, launch_intent, open_with_discover, volume_capacity, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust },
+    kind: enum { launch, launch_intent, open_with_discover, volume_capacity, volume_eject, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust },
     path: []const u8,
     value: []const u8 = "",
     terminal: bool = false,
@@ -426,6 +426,18 @@ pub const Worker = struct {
         return result;
     }
 
+    pub fn requestVolumeEject(self: *Worker, path: []const u8, name: []const u8, target: mounted_volumes.Target) bool {
+        return self.enqueueOwned(.{ .kind = .volume_eject, .path = path, .value = name, .volume = target });
+    }
+
+    fn publishVolumeNotice(self: *Worker, message: []const u8) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        self.error_len = @min(message.len, self.error_message.len);
+        @memcpy(self.error_message[0..self.error_len], message[0..self.error_len]);
+        signal(self.wake_main);
+    }
+
     pub fn requestVolumeCapacity(self: *Worker, path: []const u8, target: mounted_volumes.Target, token: u64) bool {
         return self.enqueueOwned(.{ .kind = .volume_capacity, .path = path, .volume = target, .token = token });
     }
@@ -708,6 +720,16 @@ pub const Worker = struct {
                 self.refresh.store(true, .release);
             }
             cmds.deinit(a);
+            // A command may have cleared the shared wake fd while validating a mount.
+            // Always consume both records and completions before blocking again.
+            if (self.volume_storage.drain()) self.refresh.store(true, .release);
+            var eject_notice: [256]u8 = undefined;
+            if (self.volume_storage.takeEjectNotice(&eject_notice)) |message| {
+                self.publishVolumeNotice(message);
+                self.refresh.store(true, .release);
+                if (self.volume_storage.setRevision(self.volume_revision.load(.acquire), self.environ))
+                    self.refresh.store(true, .release);
+            }
             if (self.refresh.swap(false, .acq_rel)) {
                 if (self.scan()) |snap| {
                     scanned_trash = snap.trash_state;
@@ -796,6 +818,19 @@ pub const Worker = struct {
 
     fn execute(self: *Worker, cmd: Command) !void {
         switch (cmd.kind) {
+            .volume_eject => {
+                const target = cmd.volume orelse return error.MissingVolumeTarget;
+                if (target.revision != self.volume_revision.load(.acquire)) return error.VolumeGone;
+                self.volume_storage.eject(target, cmd.path, cmd.value) catch |err| {
+                    self.publishVolumeNotice(switch (err) {
+                        error.VolumeGone => i18n.tr("This volume is no longer available."),
+                        error.DeviceOperationPending => i18n.tr("Ejecting…"),
+                        else => i18n.tr("Could not start device operation"),
+                    });
+                    return;
+                };
+                self.publishVolumeNotice(i18n.tr("Ejecting…"));
+            },
             .volume_capacity => {
                 const target = cmd.volume orelse return error.MissingVolumeTarget;
                 var result: VolumeCapacityResult = .{ .token = cmd.token, .target = target };
