@@ -167,7 +167,7 @@ pub const State = struct {
         renderer.palette = palette;
         renderer.clip = card.bodyClip(geo.box, contentShift());
         const shift = -contentShift();
-        const art = icons.getPack(cfg, io, "drive-removable-media", @intFromFloat(44 * shell_ui.scaleOf(cr)));
+        const art = icons.get(cfg, io, "drive-removable-media", @intFromFloat(44 * shell_ui.scaleOf(cr)));
         card.paintIdentity(renderer, geo.box.w, shift, .{
             .image = if (art) |image| .{ .pixels = image.pixels, .width = @intCast(image.size), .height = @intCast(image.size) } else null,
             .glyph = .drive,
