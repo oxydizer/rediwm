@@ -31,7 +31,11 @@ struct scene_driver_policy vk_driver_policy(struct wlr_renderer *renderer) {
     wlr_log(WLR_INFO, "Vulkan scene device: %s (vendor=0x%04x device=0x%04x driver=%u version=0x%08x, %s)",
             props.deviceName, props.vendorID, props.deviceID, (unsigned)driver.driverID, props.driverVersion,
             driver.driverInfo);
-    if (owner) return (struct scene_driver_policy){0};
+    // The NVIDIA Vulkan allocator exports XR30 but its GBM capture clients
+    // cannot allocate it. wlroots offers the swapchain order plus 8-bit
+    // fallbacks. Prefer the interoperable 10-bit order when KMS accepts both.
+    if (owner) return (struct scene_driver_policy){
+        .prefer_xb30 = driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY};
     for (size_t i = 0; qualified[i].vendor; i++) {
         const struct qualified_driver *record = &qualified[i];
         if (props.vendorID == record->vendor && props.deviceID == record->device &&

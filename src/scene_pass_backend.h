@@ -16,7 +16,7 @@ struct pass;
 struct program;
 struct rediwm_buffer;
 struct rediwm_linear_target;
-struct scene_driver_policy { bool automatic, hdr_cursor; };
+struct scene_driver_policy { bool automatic, hdr_cursor, prefer_xb30; };
 struct scene_vk_backend {
     bool (*automatic_candidate)(void);
     struct scene_driver_policy (*policy)(struct wlr_renderer *);

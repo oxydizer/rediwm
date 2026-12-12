@@ -123,7 +123,7 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
         .allocator = selection.allocator,
         .output_renderer = selection.output,
         .renderer_fallback = selection.fallback or retry_gles,
-        .renderer_hdr_cursor = selection.hdr_cursor,
+        .renderer_policy = selection.policy,
         .vulkan_available = selection.vulkanAvailable(retry_gles),
         .scene_outputs = scene_outputs,
         .nodes = nodes,
