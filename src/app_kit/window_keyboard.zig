@@ -16,6 +16,8 @@ pub const KeyEvent = struct {
     /// The XKB keycode (evdev + 8).
     keycode: u32,
     state: *c.xkb_state,
+    /// The clipboard offers an image but no text the host can paste.
+    clipboard_image_only: bool = false,
 
     pub const Kind = enum { press, repeat, release };
 };
@@ -25,7 +27,12 @@ pub fn Keyboard(comptime Client: type) type {
         fn notifyKey(self: *Client, key: u32, kind: KeyEvent.Kind) void {
             if (!@hasDecl(@TypeOf(self.app.*), "keyEvent")) return;
             const state = self.xkb_state orelse return;
-            self.app.keyEvent(.{ .kind = kind, .keycode = key + 8, .state = state });
+            self.app.keyEvent(.{
+                .kind = kind,
+                .keycode = key + 8,
+                .state = state,
+                .clipboard_image_only = self.selections.clipboard.imageWithoutText(),
+            });
         }
 
         fn keysym(self: *Client, state: *c.xkb_state, keycode: u32) u32 {

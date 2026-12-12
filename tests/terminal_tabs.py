@@ -1,7 +1,12 @@
 """RediTerm windows, saved paste shortcut and live PTY moves between titlebar strips."""
 import base64
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 
+from ipc_client import stop_process
+from screenshot_tool import screenshot_shortcut
 from xwayland_support import wait_for
 
 
@@ -29,6 +34,51 @@ def check_new_windows(ipc, work, windows, chord, run, open_menu, original):
         ipc.focus_window(original)
         ipc.wait_for("window_focused", window_id=original)
     run("cd ..")
+
+
+def check_screenshot_paste(ipc, work, launch, windows, chord, env):
+    """Image-aware programs need the key to read the PNG themselves."""
+    if not shutil.which("wl-paste"):
+        return
+    probe = r"""
+import os, subprocess, tty
+from pathlib import Path
+tty.setraw(0)
+os.write(1, b"\x1b[?2004h\x1b]2;image paste ready\x07")
+key = os.read(0, 1)
+assert key == b"\x16", key
+png = subprocess.check_output(["wl-paste", "--no-newline", "--type", "image/png"], timeout=5)
+Path("pasted.png").write_bytes(png)
+os.write(1, b"\x1b[>3u\x1b]2;kitty paste ready\x07")
+with Path("image-keys.bin").open("wb", buffering=0) as keys:
+    while data := os.read(0, 256):
+        keys.write(data)
+"""
+    app = launch("-e", sys.executable, "-c", probe)
+    try:
+        wid = wait_for(lambda: next((w["id"] for w in windows() if w["title"] == "image paste ready"), None),
+                       "image paste probe did not start")
+        ipc.focus_window(wid)
+        ipc.wait_for("window_geometry_settled", window_id=wid)
+        screenshot_shortcut(ipc)
+        ipc.wait_for_frame()
+        ipc.drag(101, 201, 501, 401)
+        wait_for(lambda: b"image/png" in subprocess.run(["wl-paste", "--list-types"], env=env,
+                                                       capture_output=True, timeout=3).stdout,
+                 "screenshot did not reach the clipboard")
+        chord(29, 47)
+        wait_for(lambda: any(w["title"] == "kitty paste ready" for w in windows()),
+                 "the program did not receive Ctrl+V and read the screenshot")
+        saved = next((Path(env["HOME"]) / "Screenshots").glob("*.png"))
+        assert (work / "pasted.png").read_bytes() == saved.read_bytes()
+        chord(29, 42, 47)  # Explicit text paste stays in RediTerm.
+        chord(29, 47)
+        keys = work / "image-keys.bin"
+        wait_for(lambda: keys.exists() and keys.read_bytes() == b"\x1b[118;5u\x1b[118;5:3u",
+                 "missing or extra kitty Ctrl+V events")
+    finally:
+        stop_process(app)
+    ipc.wait_for("window_closed", window_id=wid)
 
 
 def check_tab_transfer(ipc, work, launch, windows, chord, run, env):
@@ -129,6 +179,8 @@ def check_tab_transfer(ipc, work, launch, windows, chord, run, env):
     run("printf '%s' \"$tab_value\" > remaining-tab; exit")
     expect_file("remaining-tab", "original")
     assert app.wait(timeout=5) == 0
+
+    check_screenshot_paste(ipc, work, launch, windows, chord, env)
 
     app = launch("--osc52-copy")
     ipc.wait_for("window_mapped", app_id="rediwm-terminal")

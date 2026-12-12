@@ -164,6 +164,11 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     const running = tc.ft_running(session);
 
     self.repeat_tab = tab.id;
+    // An image-aware program reads the clipboard itself on Ctrl+V.
+    // Send the original key through the program's chosen keyboard protocol.
+    if (self.kitty.pending) |key| {
+        if (action == .paste and self.ctrl and !self.shift and key.clipboard_image_only) action = null;
+    }
     if (action == .previous_prompt or action == .next_prompt) {
         if (jumpToPrompt(self, action == .previous_prompt)) return;
         action = null;

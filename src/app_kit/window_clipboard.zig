@@ -73,8 +73,16 @@ fn Channel(comptime primary: bool) type {
             utf8: bool = false,
             text: bool = false,
             utf8_string: bool = false,
+            image: bool = false,
             uri: bool = false,
             copy: bool = false,
+
+            fn textMime(offer: *const Offer) ?[:0]const u8 {
+                if (offer.utf8) return "text/plain;charset=utf-8";
+                if (offer.text) return "text/plain";
+                if (primary and offer.utf8_string) return "UTF8_STRING";
+                return null;
+            }
         };
         const Source = struct { owner: *Self, proxy: *SourceProxy, bytes: []u8 };
         const Drag = struct { handler: DropHandler, offer: *Offer, serial: u32, x: f64, y: f64, accepting: bool = false };
@@ -138,6 +146,12 @@ fn Channel(comptime primary: bool) type {
             self.source = source;
         }
 
+        pub fn imageWithoutText(self: *const Self) bool {
+            if (self.source != null) return false;
+            const offer = self.selection orelse return false;
+            return offer.image and offer.textMime() == null;
+        }
+
         /// Starts reading the selection. Our own selection is returned at once
         /// (valid until the next publish); another client's arrives through
         /// `dispatch`. Null when there is nothing to paste or it is pending.
@@ -145,7 +159,7 @@ fn Channel(comptime primary: bool) type {
             self.cancelPaste();
             if (self.source) |source| return source.bytes;
             const offer = self.selection orelse return null;
-            const mime: [:0]const u8 = if (offer.utf8) "text/plain;charset=utf-8" else if (offer.text) "text/plain" else if (primary and offer.utf8_string) "UTF8_STRING" else return null;
+            const mime = offer.textMime() orelse return null;
             self.receive = try Receive.start(offer.proxy, mime);
             return null;
         }
@@ -316,6 +330,7 @@ fn Channel(comptime primary: bool) type {
                 if (std.mem.eql(u8, mime, "text/plain;charset=utf-8")) offer.utf8 = true;
                 if (std.mem.eql(u8, mime, "text/plain")) offer.text = true;
                 if (primary and std.mem.eql(u8, mime, "UTF8_STRING")) offer.utf8_string = true;
+                if (!primary and std.mem.startsWith(u8, mime, "image/")) offer.image = true;
                 if (!primary and std.mem.eql(u8, mime, uri_list)) offer.uri = true;
             }
             if (!primary and event == .action) offer.copy = event.action.dnd_action.copy;
