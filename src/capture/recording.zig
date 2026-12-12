@@ -161,6 +161,8 @@ fn exited(owner: ?*anyopaque, _: *Child, status: ?u32) void {
             report(server, i18n.tr("Recording saved"), path);
             return;
         }
+        // The recorder's own log lines (same stderr) say why it failed.
+        std.log.warn("screen recorder exited abnormally (status {d})", .{value});
     }
     report(server, i18n.tr("Recording failed"), i18n.tr("The screen recorder did not save a video."));
 }

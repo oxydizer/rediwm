@@ -41,7 +41,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     std.posix.sigaction(.INT, &action, null);
     std.posix.sigaction(.TERM, &action, null);
 
-    try capture.run(std.mem.span(values[0]), std.mem.span(values[1]), region, c.STDIN_FILENO, signals[0]);
+    capture.run(std.mem.span(values[0]), std.mem.span(values[1]), region, c.STDIN_FILENO, signals[0]) catch |err| {
+        std.log.warn("recording failed: {s}", .{@errorName(err)});
+        return err;
+    };
 }
 
 fn stop(_: std.posix.SIG) callconv(.c) void {
