@@ -111,11 +111,12 @@ fn tree(section: *Section, cc: *panel.ControlCenter, a: A) !W {
     const enabled = if (chosen) |adapter| adapter.powered else false;
     const busy = if (maybe_manager) |manager| manager.busy else false;
     var children: std.ArrayList(W) = .empty;
-    try children.append(a, panel.pageTitle(i18n.tr("Bluetooth")));
+    var heading = panel.pageTitle(i18n.tr("Bluetooth"));
+    heading.width = .{ .flex = 1 };
+    var controls = try group(a, .row, &.{ heading, toggle(cc, "bluetooth_enabled", 0, enabled, chosen == null or busy) });
+    controls.stack_below = 540;
+    try children.append(a, controls);
     try children.append(a, panel.description(i18n.tr("Connect and manage your Bluetooth devices.")));
-    const controls = try a.create([2]W);
-    controls.* = .{ panel.sectionTitle(i18n.tr("Bluetooth")), toggle(cc, "bluetooth_enabled", 0, enabled, chosen == null or busy) };
-    try children.append(a, try card(a, &.{panel.settingRow(controls)}));
     if (maybe_manager) |manager| if (manager.adapter_count > 1) {
         const labels = try a.alloc([]const u8, manager.adapter_count);
         var selected: usize = 0;
