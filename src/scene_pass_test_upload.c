@@ -111,7 +111,7 @@ static void unmap_pixels(struct wlr_buffer *base) {
     shm->mapped = false;
 }
 
-static void check_shm_damage(struct wlr_renderer *renderer) {
+static void check_shm_damage(struct wlr_renderer *renderer, struct wlr_buffer *output) {
     struct padded_shm shm = {0};
     const struct wlr_buffer_impl impl = {.destroy = wlr_buffer_finish,
         .begin_data_ptr_access = map_pixels, .end_data_ptr_access = unmap_pixels};
@@ -124,6 +124,31 @@ static void check_shm_damage(struct wlr_renderer *renderer) {
     pixman_region32_t damage;
     pixman_region32_init_rect(&damage, 1, 1, 1, 1);
     pixman_region32_union_rect(&damage, &damage, 3, 2, 2, 1);
+    if (rediwm_renderer_is_owned_vulkan(renderer)) {
+        // A discarded draw must leave the initial upload intact. Replacing
+        // pixels underneath a live sample is unsafe, even before submission.
+        struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(renderer, output, NULL);
+        assert(pass);
+        wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+            .texture = texture, .dst_box = {0, 0, 5, 4}, .blend_mode = WLR_RENDER_BLEND_MODE_NONE});
+        assert(!wlr_texture_update_from_buffer(texture, &shm.base, &damage));
+        struct pass *recording = wl_container_of(pass, recording, base);
+        assert(!recording->failed);
+        recording->failed = true;
+        assert(!wlr_render_pass_submit(pass));
+        uint32_t first[4][5] = {0};
+        assert(wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
+            .data = first, .format = DRM_FORMAT_ARGB8888, .stride = sizeof(first[0])}));
+        for (int y = 0; y < 4; y++) for (int x = 0; x < 5; x++) assert(first[y][x] == original);
+        // Merge two updates before the next submission. Only their exact
+        // union can differ from the initialized texture.
+        pixman_region32_t first_update;
+        pixman_region32_init_rect(&first_update, 1, 1, 1, 1);
+        assert(wlr_texture_update_from_buffer(texture, &shm.base, &first_update));
+        pixman_region32_subtract(&damage, &damage, &first_update);
+        pixman_region32_fini(&first_update);
+        puts("PASS: discarded Vulkan draw preserves uploads and busy textures reject mutation");
+    }
     assert(wlr_texture_update_from_buffer(texture, &shm.base, &damage));
     assert(!shm.mapped && shm.base.n_locks == 0);
     pixman_region32_fini(&damage);
@@ -166,6 +191,23 @@ static void check_output_storage(struct wlr_renderer *renderer, struct wlr_alloc
     wlr_texture_destroy(texture);
     assert(second->n_locks == 1 && wlr_buffer_get_dmabuf(second, &dma));
     wlr_texture_destroy(other);
+    if (rediwm_renderer_is_owned_vulkan(renderer)) {
+        modifier = DRM_FORMAT_MOD_LINEAR;
+        if (wlr_drm_format_set_has(wlr_renderer_get_texture_formats(renderer, WLR_BUFFER_CAP_DMABUF),
+                request.format, modifier)) {
+            // Borrow a live FD, then supply impossible row and offset values.
+            assert(wlr_buffer_get_dmabuf(output, &dma));
+            dma.modifier = modifier;
+            dma.n_planes = 1;
+            dma.stride[0] = WIDTH * 4 - 1;
+            assert(!wlr_texture_from_dmabuf(renderer, &dma));
+            dma.stride[0] = WIDTH * 4;
+            dma.offset[0] = INT32_MAX;
+            assert(!wlr_texture_from_dmabuf(renderer, &dma));
+            assert(fcntl(dma.fd[0], F_GETFD) >= 0);
+            puts("PASS: truncated linear DMA-BUF rows and out-of-range offsets are rejected");
+        }
+    }
     modifier = UINT64_MAX;
     assert(!wlr_allocator_create_buffer(allocator, WIDTH, HEIGHT, &request));
     puts("PASS: explicit allocation modifiers, rejected unsupported layout and independent import locks");

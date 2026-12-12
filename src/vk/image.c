@@ -1,7 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 // Optimal images and explicit-modifier DMA-BUF imports. An attachment and
 // a sampled import can have different usage masks and independent lifetimes.
-#include "internal.h"
+#include "owned.h"
 #include <fcntl.h>
 #include <sys/stat.h>
 
@@ -292,6 +292,37 @@ fail:
     return NULL;
 }
 
+// Explicit linear planes have a known footprint. Reject truncated rows
+// and buffers before handing the layout to the driver. For tiled images
+// only the driver knows the storage and metadata plane sizes.
+static bool valid_layout(struct owned_vk *owner, struct wlr_buffer *buffer,
+        const struct wlr_dmabuf_attributes *dma, VkImageUsageFlags usage) {
+    if (dma->width != buffer->width || dma->height != buffer->height ||
+            dma->width < 1 || dma->height < 1 || dma->width > owner->display->max_size ||
+            dma->height > owner->display->max_size || dma->n_planes < 1 ||
+            dma->n_planes > WLR_DMABUF_MAX_PLANES) return false;
+    const struct wlr_drm_format_set *formats =
+        usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT ? &owner->display->render : &owner->sample;
+    if (!wlr_drm_format_set_has(formats, dma->format, dma->modifier)) return false;
+    const struct vk_pixels *pixels = vk_pixels(dma->format);
+    if (!pixels || (!pixels->bytes && (dma->width % 2 || dma->height % 2))) return false;
+    if (dma->modifier != DRM_FORMAT_MOD_LINEAR) return true;
+    const bool three_planes = dma->format == DRM_FORMAT_YUV420;
+    const int planes = pixels->bytes ? 1 : three_planes ? 3 : 2;
+    if (dma->n_planes != planes) return false;
+    const unsigned bytes = pixels->bytes ? pixels->bytes :
+        (three_planes || dma->format == DRM_FORMAT_NV12) ? 1 : 2;
+    for (int i = 0; i < planes; i++) {
+        const uint64_t row = (uint64_t)dma->width * bytes / (i && three_planes ? 2 : 1);
+        const uint64_t rows = dma->height / (i ? 2 : 1);
+        if (dma->stride[i] < row) return false;
+        const uint64_t end = dma->offset[i] + (rows - 1) * dma->stride[i] + row;
+        struct stat backing;
+        if (fstat(dma->fd[i], &backing) < 0 || (backing.st_size > 0 && end > (uint64_t)backing.st_size)) return false;
+    }
+    return true;
+}
+
 // Cache entries borrow the producer. The frame or texture separately locks
 // the buffer while the device is reading or writing it.
 static struct vk_image *import_image(struct vk_device *device, struct wlr_buffer *buffer,
@@ -302,7 +333,8 @@ static struct vk_image *import_image(struct vk_device *device, struct wlr_buffer
         return entry->image;
     }
     struct wlr_dmabuf_attributes dma;
-    if (!wlr_buffer_get_dmabuf(buffer, &dma)) return NULL;
+    if (!wlr_buffer_get_dmabuf(buffer, &dma) ||
+            (device->owned && !valid_layout(device->owned, buffer, &dma, usage))) return NULL;
     struct vk_import *entry = calloc(1, sizeof(*entry));
     if (!entry) return NULL;
     const VkFormat format = vk_drm_format(dma.format);

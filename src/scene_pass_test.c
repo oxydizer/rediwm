@@ -217,7 +217,7 @@ int main(int argc, char **argv) {
     assert(rediwm_scene_renderer_enable_external(r)); // idempotent
     struct wlr_buffer *actual = target(allocator), *expected = target(allocator);
     if (owned) {
-        check_shm_damage(renderer);
+        check_shm_damage(renderer, actual);
         check_output_storage(renderer, allocator, actual);
     }
     if (vulkan) {

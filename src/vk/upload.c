@@ -73,6 +73,7 @@ static bool copy_damage(struct owned_vk_texture *texture, const void *data, uint
     if (!data || !wlr_drm_format_set_get(&owner->shm, fourcc)) return false;
     const struct vk_pixels *pixels = vk_pixels(fourcc);
     if (!pixels || !pixels->bytes || (texture->pixels && texture->pixels != pixels)) return false;
+    if ((uint64_t)width * height > SIZE_MAX / pixels->bytes) return false;
     const size_t row = (size_t)width * pixels->bytes;
     if (stride < row || stride > SIZE_MAX / height) return false;
     if (!texture->image) {
@@ -128,11 +129,10 @@ static const struct wlr_texture_impl texture_impl = {
 static bool import_texture(struct owned_vk_texture *texture, struct wlr_buffer *buffer,
         const struct wlr_dmabuf_attributes *dma) {
     struct owned_vk *owner = vk_owner(texture->base.renderer);
-    if (dma->width != buffer->width || dma->height != buffer->height ||
-            !wlr_drm_format_set_has(&owner->sample, dma->format, dma->modifier)) return false;
     texture->pixels = vk_pixels(dma->format);
-    if (!texture->pixels || (!texture->pixels->bytes && (dma->width % 2 || dma->height % 2))) return false;
-    texture->image = vk_sample_image(&owner->gpu, buffer, &owner->imports, vk_sample_usage(owner, texture->pixels, dma->modifier));
+    if (!texture->pixels) return false;
+    VkImageUsageFlags usage = vk_sample_usage(owner, texture->pixels, dma->modifier);
+    texture->image = vk_sample_image(&owner->gpu, buffer, &owner->imports, usage);
     if (!texture->image) return false;
     texture->source = wlr_buffer_lock(buffer);
     return true;

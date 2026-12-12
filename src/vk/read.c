@@ -95,8 +95,9 @@ static void copy_rows(const uint8_t *data, const struct vk_pixels *source, const
     const bool opaque = !source->alpha && dest->alpha;
     const bool swap = blue_first(source->format) != blue_first(dest->format);
     const unsigned bits = depth(dest->format);
-    uint8_t *row = (uint8_t *)options->data + (size_t)options->dst_y * options->stride + (size_t)options->dst_x * 4;
+    uint8_t *start = (uint8_t *)options->data + (size_t)options->dst_y * options->stride + (size_t)options->dst_x * 4;
     for (int y = 0; y < box->height; y++) {
+        uint8_t *row = start + (size_t)y * options->stride;
         if (source->format == dest->format && !opaque) {
             memcpy(row, data, (size_t)box->width * 4);
         } else if (source->bytes == 4 && bits == depth(source->format)) {
@@ -119,7 +120,6 @@ static void copy_rows(const uint8_t *data, const struct vk_pixels *source, const
             }
         }
         data += (size_t)box->width * source->bytes;
-        row += options->stride;
     }
 }
 
@@ -134,6 +134,7 @@ bool vk_texture_read(struct wlr_texture *base, const struct wlr_texture_read_pix
             (uint64_t)box.x + box.width > base->width || (uint64_t)box.y + box.height > base->height ||
             ((uint64_t)options->dst_x + box.width) * sizeof(uint32_t) > options->stride ||
             (uint64_t)options->dst_y + box.height > SIZE_MAX / options->stride) return false;
+    if ((uint64_t)box.width * box.height > SIZE_MAX / texture->pixels->bytes) return false;
     size_t size = (size_t)box.width * box.height * texture->pixels->bytes;
     if (!vk_stage_create(&owner->gpu, &owner->readback, size, true)) return false;
     struct vk_frame *frame = vk_transfer_begin(&owner->gpu);
