@@ -902,6 +902,51 @@ This is the D3.6 plan's own escape clause: robust spatial sampling
 already solves the problem the sentinel was proposed for, so the
 complexity is avoided. No sentinel code, no extra samples, no state.
 
+### D3.6d: performance qualification — suspended (2026-12-12)
+
+Suspended by the owner mid-batch; the compositor is reprioritized onto
+coverage-preserving backdrop capture, and no further D3.6 qualification
+runs before a revised design plan. What stands:
+
+- **Analytical**: the retained median and the mean control fetch the same
+  five taps per covered fragment and differ by a handful of scalar
+  compares — no CPU-side work, raster, allocation or damage difference
+  exists by construction (the decision is a GPU-side colour choice over
+  unchanged glyph rasters). The retained-but-unqualified grids cost 1.8×
+  and 3× the fragment taps.
+- **Headless (complete before suspension)**: the D5 methodology — one
+  build, `REDIWM_D3_CONTRAST_MEAN=1` selecting the control, AB/BA, two
+  repeats — over the contrast harness's own workloads. Medians of
+  per-run `gpu_elapsed` p95:
+
+  | Workload | median | mean |
+  |---|---:|---:|
+  | idle (12 s) | 0.053 ms | 0.053 ms |
+  | drag across bar | 0.118 ms | 0.120 ms |
+  | light/dark swap | 0.137 ms | 0.137 ms |
+  | reveal cycles | 0.141 ms | 0.141 ms |
+
+  Deltas ≤ 0.003 ms; `cpu_frame` and `taskbar_cpu` p95 agree to the same
+  tolerance; idle commits (5 per 12 s), taskbar paints, raster pixels and
+  glass reblurs are equal between configurations (single-run outliers
+  trace to workload timing, not the method). Headless numbers are
+  behavioural only (software renderer).
+- **Not performed**: the scene-baseline whole-frame run and every native
+  quantitative timing (the RX 6700 XT commands, when wanted: run the same
+  drag for ~20 s under `rediwm` and under
+  `REDIWM_D3_CONTRAST_MEAN=1 rediwm`, then `rediwm-msg perf` and compare
+  the `gpu_elapsed` and `cpu_frame` p95 windows; `rediwm-msg perf-reset`
+  between runs).
+
+Nothing in this batch changed backdrop capture resolution, sampling
+geometry or material composition, per instruction. The experimental grid
+selectors and the mean baseline are preserved; the residual flicker
+stays with the separate backdrop capture investigation, which the owner
+has now prioritized: filtered downsampling of a full-resolution capture,
+as game engines and desktop compositors use, is the candidate for the
+observed spatial aliasing. A revised design plan is awaited before any
+renderer modification.
+
 ### D3.6a: five-point spatial median (2026-12-12)
 
 The decision method only; sample positions, luminance conversion,
