@@ -806,10 +806,11 @@ pub const Worker = struct {
                         result.filesystem_len = @min(kind.len, result.filesystem.len);
                         @memcpy(result.filesystem[0..result.filesystem_len], kind[0..result.filesystem_len]);
                     }
-                    result.capacity = @import("volume_capacity.zig").probe(cmd.path, target.mount_id) catch |err| blk: {
+                    if (@import("volume_capacity.zig").probe(cmd.path, target.mount_id)) |value| {
+                        result.capacity = value;
+                    } else |err| {
                         result.error = err;
-                        break :blk null;
-                    };
+                    }
                 }
                 // Revocation while probing wins; never publish stats for a stale session.
                 if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path)) {
