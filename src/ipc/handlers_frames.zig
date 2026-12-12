@@ -26,7 +26,7 @@ pub fn handleFrameAction(
     switch (action) {
         .screenshot => |args| {
             const screenshot_mgr = server.screenshot_mgr orelse return .{ .err = "Unsupported" };
-            return screenshot_mgr.queueRequest(args, allocator, if (client) |connected| connected.id else null, request_id);
+            return screenshot_mgr.queueRequest(args, allocator, if (client) |connected| connected.id else null, request_id, false);
         },
         .stop_all_capture => {
             const capture_mgr = server.capture_mgr orelse return .{ .err = "Unsupported" };

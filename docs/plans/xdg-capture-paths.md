@@ -165,10 +165,10 @@ pub fn resolve(a, io, env, key) ![]u8   // key: "XDG_PICTURES_DIR" | "XDG_VIDEOS
   `XDG_CONFIG_HOME` and the config file contents explicitly and never depend
   on the developer's real XDG configuration.
 
-**2. Time** — the wall clock joins std: filenames read it through
-  `std.time.timestamp()` (std's `CLOCK_REALTIME`), ending the two private
-  `clock_gettime(CLOCK_REALTIME)`/`Clock.real` uses; `platform/clock.zig`
-  stays monotonic-only, as its contract says. Local conversion goes through
+**2. Time** — the wall clock keeps its one existing reader: callers pass
+  `std.Io.Clock.real` seconds into the shared naming policy, ending the
+  private `clock_gettime(CLOCK_REALTIME)` use; `platform/clock.zig` stays
+  monotonic-only, as its contract says. Local conversion goes through
   the compositor's existing translated libc bindings (`c.localtime_r`, the
   `calendar.zig`/`taskbar/clock.zig` pattern), which numeric-fields use
   keeps locale-free. `platform/fs.zig` gains `Stat.size` and

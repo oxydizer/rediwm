@@ -27,6 +27,8 @@ pub const PendingJob = struct {
     crop_box: ?wlr.Box, // logical box relative to output
     is_device_crop: bool = false,
     device_crop: ?protocol.RectData = null,
+    /// `path` is the shared default-destination base; see `worker.Job`.
+    auto_path: bool = false,
 };
 
 pub const Manager = struct {
@@ -96,6 +98,7 @@ pub const Manager = struct {
         reply_allocator: std.mem.Allocator,
         client_id: ?u64,
         request_id: ?protocol.RequestId,
+        auto_path: bool,
     ) !protocol.Response {
         if (mgr.server.locker != null) return .{ .err = "SessionLocked" };
         if (mgr.server.polkit_dialog != null) return .{ .err = "AuthenticationActive" };
@@ -220,8 +223,10 @@ pub const Manager = struct {
             };
         }
 
-        // Validate path if provided
-        if (params.path) |path| {
+        // Validate an explicitly chosen path. The shared default destination
+        // (auto_path) has no final name until the worker publishes past
+        // collisions, so it is not checked here.
+        if (!auto_path) if (params.path) |path| {
             if (!std.fs.path.isAbsolute(path)) {
                 return .{ .err = "InvalidPath: compositor path must be absolute" };
             }
@@ -232,7 +237,7 @@ pub const Manager = struct {
                 const msg = try std.fmt.allocPrint(reply_allocator, "FileExists: {s}", .{path});
                 return .{ .err = msg };
             } else |_| {}
-        }
+        };
 
         const job_id = mgr.next_job_id;
         mgr.next_job_id += 1;
@@ -256,6 +261,7 @@ pub const Manager = struct {
             .capture_mode = dup_mode,
             .window_id = params.window_id,
             .path = dup_path,
+            .auto_path = auto_path,
             .include_cursor = params.include_cursor,
             .crop_box = crop_box,
             .is_device_crop = is_device_crop,
@@ -463,6 +469,7 @@ pub const Manager = struct {
             .capture_mode = job.capture_mode,
             .frame_seq = job.output.frame_seq,
             .path = job.path,
+            .auto_path = job.auto_path,
             .pixels = pixels,
             .crop_applied = crop_applied,
         }) catch {
