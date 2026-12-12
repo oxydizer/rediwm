@@ -1,9 +1,6 @@
-//! Properties window of the Trash itself, shown by Files (sidebar Trash) and
-//! by the desktop's Trash icon. It is the file Properties window
-//! (`properties.zig`) with the Trash's own facts in place of an inode's: its
-//! icon, how many items it holds and how much they weigh, and no permissions.
-//! The items and size come from `trash_totals.zig` on a thread that lives as
-//! long as the window; until it answers the rows read "Calculating…".
+//! Read-only Desktop volume Properties. Uses the Files shared Properties card
+//! and its interaction controls, never file permissions or recursive totals.
+//! Capacity is delivered by the Desktop filesystem worker, not the UI thread.
 const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
@@ -59,7 +56,7 @@ fn contains(rect: Rect, x: f32, y: f32) bool {
 pub const State = struct {
     buttons: card.Buttons = .{},
     placement: dialog.Placement = .{},
-    /// The Trash's `files` directory, shown as its location.
+    /// Exact verified mount root, shown as its location.
     path: []const u8 = "",
     name: []const u8 = "",
     filesystem: []const u8 = "",
