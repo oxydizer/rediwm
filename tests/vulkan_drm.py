@@ -249,6 +249,20 @@ def run(args, tmp):
         log.close()
 
 
+def list_connectors():
+    """Read-only inventory for choosing the render node before changing VTs."""
+    found = False
+    for status in sorted(Path("/sys/class/drm").glob("card*-*/status")):
+        card, _, connector = status.parent.name.partition("-")
+        nodes = sorted((status.parent.parent / card / "device/drm").glob("renderD*"))
+        paths = ", ".join(f"/dev/dri/{node.name}" for node in nodes) or "no render node"
+        state = status.read_text().strip()
+        print(f"{connector:<15} {state:<13} /dev/dri/{card}  {paths}")
+        found = True
+    if not found:
+        raise SystemExit("No DRM connectors found in /sys/class/drm")
+
+
 def require_dedicated_vt(parser, output):
     try:
         vt = os.ttyname(0)
@@ -269,18 +283,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--output", metavar="DRM_CONNECTOR", help="physical output, from a dedicated text VT")
+    mode.add_argument("--list-connectors", action="store_true", help="list connectors and render nodes without taking the seat")
     mode.add_argument("--headless", action="store_true", help="exercise the probe without physical qualification")
     parser.add_argument("--renderer", choices=("vulkan", "owned-gles2", "gles2"), default="vulkan")
     parser.add_argument("--virtio", action="store_true", help="virtual KMS run on a virtio_gpu guest VT")
     parser.add_argument("--binary", type=Path, help="rediwm binary (default: zig-out/bin/rediwm)")
-    parser.add_argument("--reconnect", action="store_true", help="prompt for a physical unplug and reconnect")
+    parser.add_argument("--reconnect", action="store_true", help="prompt for an unplug and reconnect")
     parser.add_argument("--observe-seconds", type=int, default=4, help="time to observe fullscreen, blanking and cursor recovery")
     parser.add_argument("--hotplug-timeout", type=int, default=60, help="seconds allowed for each physical hotplug step")
     args = parser.parse_args()
+    if args.list_connectors:
+        if args.virtio or args.reconnect:
+            parser.error("--list-connectors only reads connector status")
+        list_connectors()
+        return
     if args.observe_seconds < 0 or args.hotplug_timeout <= 0:
         parser.error("observation time must be nonnegative and hotplug timeout positive")
     if args.headless and args.reconnect:
-        parser.error("--reconnect needs a physical --output")
+        parser.error("--reconnect needs a DRM --output")
     if not args.headless:
         require_dedicated_vt(parser, args.output)
     if args.virtio:

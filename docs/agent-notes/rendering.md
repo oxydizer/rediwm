@@ -33,10 +33,15 @@ chrome, capture, or retained panel painting. General rules remain in
   renderer callback borrows that same pass for wlroots cursor and copy draws.
   The swapchain still acquires ordinary `wlr_buffer` objects. The output
   state carries the submitted buffer and applicable DRM timelines.
-* **Owned GLES lifetimes.** A GBM buffer owns its plane FDs and storage.
-  The device outlives its renderer, allocator or buffers until the final
-  reference drops. EGLImage and FBO addons follow storage without locking
-  it. Each imported texture locks its producer. A CPU upload ends access
+* **Owned GLES lifetimes.** The allocator returns a DMA-BUF with owned plane
+  FDs. NVIDIA's direct EGLDevice path matches the exact DRM render node,
+  exports renderbuffer storage and accepts only an offered modifier and
+  matching format (allowing the unused X bits of an opaque view). The
+  exported FD keeps storage alive independently of EGL. GBM provides other
+  driver and modifier paths. Keep it lazy on NVIDIA because the GBM driver
+  can retain memory on teardown. The device lives until the renderer,
+  allocator and final buffer have all released it. EGLImage and FBO addons
+  follow storage without locking it. Each imported texture locks its producer. A CPU upload ends access
   immediately. Keep renderable modifiers separate from external-only sample
   formats. On supported kernels `scene_pass_sync.c` publishes the native
   completion fence to the destination and implicit sources before releasing
@@ -334,6 +339,11 @@ chrome, capture, or retained panel painting. General rules remain in
   colour serial. wlroots initialises late feedback objects to SDR, so
   `surface_feedback.c` refreshes them before a preferred-description query.
   `zig build test-hdr` and `tests/hdr_content.py` exercise these paths.
+* **Window capture formats.** Keep the alpha-preserving SHM layout first.
+  The constraints listener offers its opaque counterpart when supported,
+  before the sessions see a resize. xdg-desktop-portal-wlr may negotiate
+  that counterpart for opaque PipeWire consumers and then require an
+  exact match in the capture source. Check both with `tests/portal_screencast.py`.
 * **Captures of linear outputs are SDR** (phase 5, `capture_sdr.c`): an
   output whose frames come from the linear pass is captured from an sRGB
   encode of its FP16 image (`rediwm_scene_output_sdr_copy`, once per build),

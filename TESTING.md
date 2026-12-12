@@ -76,6 +76,8 @@ export WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
 zig build --cache-poison=poisoned test-owned-gles test-scene-pass test-hdr test-vulkan
 python3 tests/owned_gles.py
 python3 tests/owned_gles.py --binary zig-out/release-safe/bin/rediwm
+REDIWM_TEST_RENDERER=owned-gles2 python3 tests/screencast.py
+REDIWM_TEST_RENDERER=owned-gles2 zig build --cache-poison=poisoned test-video-integration
 python3 tests/vulkan_lifetime.py --renderer owned-gles2
 REDIWM_TEST_SCALE=1.5 python3 tests/vulkan_lifetime.py --renderer owned-gles2
 python3 tests/vulkan_drm.py --renderer owned-gles2 --headless
@@ -91,6 +93,26 @@ then XB30, as the compositor does. The lifetime test also needs Wayland EGL.
 It verifies both halves of 24 distinct frames through the open output share
 and requires reuse of the EGL client's buffer IDs. Its default renderer
 remains Vulkan.
+
+`zig build test-owned-gles-lifetime` creates, draws, reads back and destroys
+50 independent renderers on the selected device. It excludes the reference
+renderer and video fixtures so their separate driver allocations do not
+affect leak checks. On Linux with LeakSanitizer installed, run
+
+```sh
+REDIWM_TEST_LSAN="$(cc -print-file-name=liblsan.so)" \
+  zig build --cache-poison=poisoned test-owned-gles-lifetime
+```
+
+`python3 tests/portal_screencast.py --renderer owned-gles2` requires a
+working ScreenCast stack. It starts a private compositor, D-Bus session,
+permission store, xdg-desktop-portal and xdg-desktop-portal-wlr, PipeWire
+and policy-only WirePlumber. A native consumer uses the file descriptor
+from `OpenPipeWireRemote` and checks four two-color patterns in a monitor
+stream and in both alpha and opaque window streams, including session release.
+It needs PyGObject with Gio, dbus-daemon, pw-metadata, the PipeWire development
+headers and the Wayland EGL fixture dependencies. `tests/screencast.py` runs
+this case automatically when available and reports missing dependencies.
 
 For a pixel comparison set `BASE` to a clean baseline compositor binary.
 Make fresh captures on each GPU. First check the baseline against itself.
@@ -140,17 +162,38 @@ probe uses scale 1 so client and output pixels match. Headless uses implicit
 sync because the backend has no KMS release timeline. The physical probe
 keeps normal sync negotiation.
 
-For physical qualification, start the probe as a regular user from a
-dedicated text VT and name the actual DRM connector. The test starts a
-private compositor on the seat. F12 exits it.
+For virtual KMS, use a dedicated text VT inside a virgl guest. Choose the
+guest connector and the guest render node. For example, run
 
 ```sh
-python3 -u tests/vulkan_drm.py --output DP-1 --reconnect > /tmp/rediwm-vulkan-drm.log 2>&1
+python3 -u tests/vulkan_drm.py --renderer owned-gles2 --output Virtual-1 --virtio
 ```
+
+The guest must use virtio_gpu. It can report a zero refresh counter and
+RediWM draws its software cursor, which the probe client hides to allow
+scanout. The test still checks advancing hardware timestamps, zero-copy
+feedback, capture, blanking and wake. Add `--reconnect` when the virtual
+display can disconnect. A VM cannot qualify a physical cursor plane, cable
+or monitor power transition.
+
+For physical qualification, first run `python3 tests/vulkan_drm.py --list-connectors`
+from your desktop. It only reads sysfs. On a hybrid system, match
+`WLR_RENDER_DRM_DEVICE` to the connector's render node. Then start the
+probe as a regular user from a dedicated text VT. The test starts a
+private compositor on the seat. F12 exits it. Replace the example node
+and connector with the pair from your machine.
+
+```sh
+WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 python3 -u tests/vulkan_drm.py \
+  --renderer owned-gles2 --output DP-1 --reconnect > /tmp/rediwm-owned-drm.log 2>&1
+```
+
+Use `--renderer vulkan` for the Vulkan pass.
 
 Follow the log over SSH so the test VT stays active. Unplug and reconnect
 the selected monitor when prompted. Omit `--reconnect` for a fixed panel.
-The probe requires hardware-timed vsync presentation on the selected output
+The probe repeats fullscreen scanout and capture after wake and reconnect.
+It requires hardware-timed vsync presentation on the selected output
 before and after fullscreen, blank/wake and reconnect, plus forward progress
 without failed output commits. It verifies zero-copy presentation on the
 fullscreen client, checks both halves of the green and blue image through
