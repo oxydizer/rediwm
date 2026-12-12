@@ -100,14 +100,18 @@ test "mounted icons are opt-in, keep positions, and clear a stale menu on remoun
     try std.testing.expectEqual(null, self.icons.items[0].removed);
 }
 
-test "volume entries offer Open and never form file payloads or drop destinations" {
+test "volume entries offer Open, Eject and Properties without file payloads or drop destinations" {
     const c = @import("c_gfx");
     var self: App = .{ .worker = undefined, .show_mounted_volumes = true };
     defer self.deinit();
     const volume: Item = .{ .path = "/mnt/Backup", .name = "Disk", .icon = null, .volume = .{ .target = .{ .mount_id = 41, .revision = 1 } } };
     _ = self.syncIcons(&.{volume}, 0);
     self.menu_icon = 0;
-    try std.testing.expectEqual(@as(usize, 2), self.menuLabels().len);
+    const labels = self.menuLabels();
+    try std.testing.expectEqual(@as(usize, 3), labels.len);
+    try std.testing.expectEqualStrings("Open", labels[0]);
+    try std.testing.expectEqualStrings("Eject", labels[1]);
+    try std.testing.expectEqualStrings("Properties", labels[2]);
     self.menu_icon = null;
     self.icons.items[0].selected = true;
     self.copy(true);
