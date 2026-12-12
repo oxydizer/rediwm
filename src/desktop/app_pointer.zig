@@ -75,6 +75,7 @@ pub fn stepPromptButtons(self: *App, now: i64) bool {
         .trash => self.deletion.stepButtons(now, w, h, x, y),
         .properties => if (self.properties_dialog.state) |*card| card.stepButtons(now, w, h, x, y) else return false,
         .trash_properties => if (self.trash_card) |*card| card.stepButtons(now, w, h, x, y) else return false,
+        .volume_properties => if (self.volume_card) |*card| card.stepButtons(now, w, h, x, y) else return false,
         else => return false,
     };
     for (frame.damage.slice()) |rect| self.damageRect(.{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h });
@@ -82,6 +83,15 @@ pub fn stepPromptButtons(self: *App, now: i64) bool {
 }
 
 pub fn pointerMotion(self: *App, x: f64, y: f64) void {
+    if (self.edit == .volume_properties) {
+        if (self.volume_card) |*card| {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
+            const old_hit = card.hit(w, h, self.x, self.y);
+            if (card.motion(w, h, x, y) or old_hit != card.hit(w, h, x, y)) self.invalidate();
+        }
+        return;
+    }
     if (self.edit == .properties) {
         if (self.properties_dialog.state) |*card| {
             const w = self.geometry.w;
@@ -206,7 +216,7 @@ pub fn deselect(self: *App) void {
 pub fn button(self: *App, button_code: u32, pressed: bool) void {
     const completing_lasso = !pressed and button_code == 272 and self.rubber;
     const was_menu = self.menu;
-    const was_delete_dialog = self.edit == .trash or self.edit == .trash_properties;
+    const was_delete_dialog = self.edit == .trash or self.edit == .trash_properties or self.edit == .volume_properties;
     const was_editing_name = self.editingName();
     const menu_hit = was_menu and self.menu_layout.hit(self.x, self.y) != null;
     if (pressed) self.endLaunch();
@@ -228,6 +238,20 @@ pub fn button(self: *App, button_code: u32, pressed: bool) void {
 
 pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     self.invalidate();
+    if (self.edit == .volume_properties) {
+        if (button_code == 272) if (self.volume_card) |*card| {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
+            if (card.pointerButton(w, h, self.x, self.y, pressed)) return;
+            if (pressed) self.volumePropertiesAction(card.click(w, h, self.x, self.y));
+        };
+        if (pressed and self.edit == .volume_properties) {
+            if (self.promptRect()) |r| {
+                if (!r.contains(self.x, self.y)) self.volumePropertiesAction(.close);
+            }
+        }
+        return;
+    }
     if (self.edit == .properties) {
         if (button_code != 272) return;
         if (self.properties_dialog.state) |*card| {
