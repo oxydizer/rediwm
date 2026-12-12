@@ -3,6 +3,7 @@
 //
 // The parts: this file holds the engine, its alerts and the main loop;
 // helper_transfers.cpp adds, configures, persists and restores transfers;
+// helper_deletion.cpp checks storage identity and handles deletion;
 // helper_peers.cpp publishes snapshots to the Files windows that subscribe
 // and takes their commands; helper_session.cpp places app scopes and opens
 // the session bus for notifications. helper.hpp has what they share. There

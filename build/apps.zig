@@ -83,7 +83,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
             torrents.addArg("-U_FORTIFY_SOURCE");
             torrents.addArg("-D_FORTIFY_SOURCE=3");
         }
-        inline for (.{ "helper.cpp", "helper_transfers.cpp", "helper_peers.cpp", "helper_session.cpp" }) |part| torrents.addFileArg(b.path("src/files/torrent/" ++ part));
+        inline for (.{ "helper.cpp", "helper_transfers.cpp", "helper_deletion.cpp", "helper_peers.cpp", "helper_session.cpp" }) |part| torrents.addFileArg(b.path("src/files/torrent/" ++ part));
         torrents.addFileInput(b.path("src/files/torrent/helper.hpp"));
         torrents.addFileInput(b.path("src/platform/peer.h"));
         torrents.addArg("-o");

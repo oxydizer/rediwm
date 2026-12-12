@@ -537,10 +537,11 @@ control bytes are refused because terminal paste would alter them.
 Transfers panel, not in Files;
 `app_torrent_rows.zig` owns folder-row matching, controls and hover details; `torrents.zig` is a bounded,
 nonblocking SOCK_SEQPACKET subscriber (`slot.torrents`). `torrent/helper.cpp`
-owns libtorrent and persistent resume data, and has no tray icon of its own;
-its parts are `helper_transfers`, `helper_peers` and `helper_session.cpp`, sharing
-`helper.hpp` (everything in `namespace helper`; new state shared between parts
-is an `inline` variable there, state of one part stays `static` in it).
+owns libtorrent and persistent resume data, and has no tray icon of its own.
+Its parts are `helper_transfers.cpp`, `helper_deletion.cpp`, `helper_peers.cpp`
+and `helper_session.cpp`. All share `helper.hpp` in `namespace helper`. State
+shared between parts is an `inline` variable there. State of one part stays
+`static` in it.
 The helper survives Files closing; no torrent state belongs to a window.
 See `docs/files-torrents.md` for dependencies, storage and lifecycle.
 

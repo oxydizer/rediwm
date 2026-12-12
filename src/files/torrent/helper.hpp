@@ -123,16 +123,25 @@ void request_save(Transfer &t);
 void finish_configuration(Transfer &t);
 void atomic_write(std::string const &path, std::string const &data);
 void persist(Transfer &t);
-void persist_deletion_manifest(Transfer &t);
-void authorize_deletion_cleanup(Transfer &t);
-void execute_deletion_cleanup(Transfer const &t);
-void finish_deletion_registration(Transfer const &t);
 void validate(lt::torrent_info const &info);
 /// Runs one request. A non-empty result is a reply for the requester alone
 /// (and nothing changed, so nothing is published).
 std::string command(JsonObject *o);
 void publish_storage(Transfer &t);
 void restore();
+
+// helper_deletion.cpp
+fs::path normalized_directory(fs::path path);
+fs::path deletion_root(Transfer const &t);
+int open_deletion_root(fs::path const &path);
+void verify_storage_identity(Transfer const &t, fs::path const &path);
+bool manifest_boolean(GKeyFile *key, char const *name);
+fs::path validate_deletion_manifest(Transfer const &t, GKeyFile *key);
+void clear_deletion_manifest(std::string const &id);
+void persist_deletion_manifest(Transfer &t);
+void authorize_deletion_cleanup(Transfer &t);
+void execute_deletion_cleanup(Transfer const &t);
+void finish_deletion_registration(Transfer const &t);
 
 // helper_peers.cpp
 std::string snapshot();
