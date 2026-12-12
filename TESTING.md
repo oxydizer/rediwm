@@ -25,6 +25,14 @@ fallback to NVENC or software and cleanup after a failed MP4 header.
 The tests probe H.264 encoding with FFmpeg at the capture size. The
 frame pool and codec failure cases need a working VAAPI encoder.
 
+On hybrid machines, select the capture GPU with `WLR_RENDER_DRM_DEVICE`.
+The recorder probes VAAPI on all render nodes independently of that
+selection. To exercise NVENC with Intel VAAPI also present, set
+`LIBVA_DRIVERS_PATH` to an empty directory for the test process. Run
+the default recording test on NVIDIA GLES to check packed BGR888 crops
+and compare the recorder PID with `nvidia-smi encodersessions` during
+a recording. Use a node offering 10-bit SHM for `--hdr-capture`.
+
 For a scene pass change, pin `WLR_RENDER_DRM_DEVICE` to the same render node
 and run `zig build --cache-poison=poisoned test-scene-pass test-hdr test-vulkan`.
 Reconfigure when switching nodes or private wlroots builds. Zig 0.17 can

@@ -12,7 +12,7 @@ const a = std.heap.c_allocator;
 
 const frame_interval_ms = 33;
 // FFmpeg SIMD reads may reach past the last input pixel.
-const padding_pixels = 16;
+const padding_bytes = av.AV_INPUT_BUFFER_PADDING_SIZE;
 
 pub const Region = struct {
     x: u31,
@@ -36,14 +36,16 @@ const Output = struct {
 const Size = struct { width: i32, height: i32 };
 const Buffer = struct {
     proxy: *wl.Buffer,
-    pixels: []u32,
+    pixels: []u8,
+    stride: i32,
     size: Size,
     format: wl.Shm.Format,
 
     fn init(shm: *wl.Shm, size: Size, format: wl.Shm.Format) !Buffer {
         if (size.width == 0 or size.height == 0 or size.width > 16384 or size.height > 16384 or
             @as(i64, size.width) * size.height > 100_000_000) return error.InvalidBufferSize;
-        const len = (size.width * size.height + padding_pixels) * 4;
+        const stride = size.width * bytesPerPixel(format);
+        const len = stride * size.height + padding_bytes;
         const fd = c.memfd_create("rediwm-recorder", c.MFD_CLOEXEC);
         if (fd < 0) return error.CannotAllocateCaptureBuffer;
         defer _ = c.close(fd);
@@ -54,14 +56,14 @@ const Buffer = struct {
 
         const pool = try shm.createPool(fd, len);
         defer pool.destroy();
-        const proxy = try pool.createBuffer(0, size.width, size.height, size.width * 4, format);
-        const pixels: [*]u32 = @ptrCast(@alignCast(mapping.?));
-        return .{ .proxy = proxy, .pixels = pixels[0..@intCast(@divExact(len, 4))], .size = size, .format = format };
+        const proxy = try pool.createBuffer(0, size.width, size.height, stride, format);
+        const pixels: [*]u8 = @ptrCast(mapping.?);
+        return .{ .proxy = proxy, .pixels = pixels[0..@intCast(len)], .stride = stride, .size = size, .format = format };
     }
 
     fn deinit(self: Buffer) void {
         self.proxy.destroy();
-        _ = c.munmap(self.pixels.ptr, self.pixels.len * 4);
+        _ = c.munmap(self.pixels.ptr, self.pixels.len);
     }
 };
 
@@ -246,7 +248,7 @@ pub fn run(name: []const u8, path: [:0]const u8, region: ?Region, display_fd: c_
     capture.session = session;
     session.setListener(*Capture, Capture.sessionEvent, &capture);
 
-    var scratch: std.ArrayList(u32) = .empty;
+    var scratch: std.ArrayList(u8) = .empty;
     defer scratch.deinit(a);
     var encoder: Encoder = undefined;
     var transform: ?wl.Output.Transform = null;
@@ -306,7 +308,7 @@ fn poll(display: *wl.Display, stop_fd: c_int, wait: ?i64) !bool {
 
 const View = struct { pixels: [*]const u8, stride: i32, size: Size };
 
-fn view(buffer: Buffer, transform: wl.Output.Transform, region: ?Region, scratch: *std.ArrayList(u32)) !View {
+fn view(buffer: Buffer, transform: wl.Output.Transform, region: ?Region, scratch: *std.ArrayList(u8)) !View {
     const source = buffer.size;
     const rotated = switch (transform) {
         .@"90", .@"270", .flipped_90, .flipped_270 => true,
@@ -319,23 +321,32 @@ fn view(buffer: Buffer, transform: wl.Output.Transform, region: ?Region, scratch
     const bottom = if (region) |box| mapEdge(@as(u32, box.y) + box.height, box.scale, upright.height) else upright.height;
     const size: Size = .{ .width = right - left, .height = bottom - top };
     if (size.width <= 0 or size.height <= 0) return error.InvalidRegion;
+    const pixel_bytes = bytesPerPixel(buffer.format);
     if (transform == .normal) {
-        const offset: usize = @intCast(top * source.width + left);
-        return .{ .pixels = @ptrCast(buffer.pixels.ptr + offset), .stride = source.width * 4, .size = size };
+        const offset: usize = @intCast(top * buffer.stride + left * pixel_bytes);
+        return .{ .pixels = buffer.pixels.ptr + offset, .stride = buffer.stride, .size = size };
     }
 
-    const pixel_count: usize = @intCast(size.width * size.height);
-    try scratch.resize(a, pixel_count + padding_pixels);
-    @memset(scratch.items[pixel_count..], 0);
-    var offset: usize = 0;
-    for (@intCast(top)..@intCast(bottom)) |y| {
-        for (@intCast(left)..@intCast(right)) |x| {
-            const source_x, const source_y = sourcePoint(@intCast(x), @intCast(y), source, transform);
-            scratch.items[offset] = buffer.pixels[@intCast(source_y * source.width + source_x)];
-            offset += 1;
-        }
+    const stride = size.width * pixel_bytes;
+    const len: usize = @intCast(stride * size.height);
+    try scratch.resize(a, len + padding_bytes);
+    @memset(scratch.items[len..], 0);
+    // Keep each rotated pixel copy a fixed size, including packed RGB24.
+    switch (pixel_bytes) {
+        inline 3, 4 => |step| {
+            var offset: usize = 0;
+            for (@intCast(top)..@intCast(bottom)) |y| {
+                for (@intCast(left)..@intCast(right)) |x| {
+                    const source_x, const source_y = sourcePoint(@intCast(x), @intCast(y), source, transform);
+                    const start: usize = @intCast(source_y * buffer.stride + source_x * step);
+                    @memcpy(scratch.items[offset..][0..step], buffer.pixels[start..][0..step]);
+                    offset += step;
+                }
+            }
+        },
+        else => unreachable,
     }
-    return .{ .pixels = @ptrCast(scratch.items.ptr), .stride = size.width * 4, .size = size };
+    return .{ .pixels = scratch.items.ptr, .stride = stride, .size = size };
 }
 
 fn sourcePoint(x: i32, y: i32, source: Size, transform: wl.Output.Transform) struct { i32, i32 } {
@@ -359,9 +370,19 @@ fn mapEdge(edge: u32, scale: f64, device: i32) i32 {
     return @intFromFloat(@min(pixels, @as(f64, @floatFromInt(device))));
 }
 
+fn bytesPerPixel(format: wl.Shm.Format) i32 {
+    return switch (format) {
+        .rgb888, .bgr888 => 3,
+        else => 4,
+    };
+}
+
 fn pixelFormat(format: wl.Shm.Format) ?av.AVPixelFormat {
     const little = @import("builtin").cpu.arch.endian() == .little;
     return switch (format) {
+        // NVIDIA GLES can offer only BGR888. Its little-endian bytes are R, G, B.
+        .bgr888 => av.AV_PIX_FMT_RGB24,
+        .rgb888 => av.AV_PIX_FMT_BGR24,
         .xrgb8888, .argb8888 => if (little) av.AV_PIX_FMT_BGRA else av.AV_PIX_FMT_ARGB,
         .xbgr8888, .abgr8888 => if (little) av.AV_PIX_FMT_RGBA else av.AV_PIX_FMT_ABGR,
         // The packed 10-bit formats an HDR output's swapchain negotiates.
@@ -375,6 +396,8 @@ fn pixelFormat(format: wl.Shm.Format) ?av.AVPixelFormat {
 
 fn formatName(format: wl.Shm.Format) []const u8 {
     return switch (format) {
+        .bgr888 => "bgr888",
+        .rgb888 => "rgb888",
         .xrgb8888 => "xrgb8888",
         .argb8888 => "argb8888",
         .xbgr8888 => "xbgr8888",
