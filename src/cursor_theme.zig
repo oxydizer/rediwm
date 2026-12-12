@@ -176,6 +176,7 @@ pub const PickerOption = union(enum) {
 
 pub fn pickerOptions(arena: std.mem.Allocator, themes: []const Theme) ![]PickerOption {
     var options: std.ArrayList(PickerOption) = .empty;
+    errdefer options.deinit(arena);
     for (themes) |installed| {
         if (variantFor(installed.id)) |variant| {
             var known = false;
@@ -192,7 +193,7 @@ pub fn pickerOptions(arena: std.mem.Allocator, themes: []const Theme) ![]PickerO
             try options.append(arena, .{ .concrete = .{ .id = installed.id, .format = installed.format } });
         }
     }
-    return options.items;
+    return try options.toOwnedSlice(arena);
 }
 
 pub fn pickerIndex(options: []const PickerOption, active: Choice) ?usize {
