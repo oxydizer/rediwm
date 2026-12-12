@@ -85,3 +85,87 @@ static void attachment_backing(struct wlr_buffer *output, struct wlr_buffer *oth
     puts("PASS: RGB attachment planes must refer to one backing object");
 }
 #endif
+
+// Unlike the static textures in parity(), exercise in-place damage and the
+// readback destination offsets used by capture clients with padded rows.
+struct padded_shm {
+    struct wlr_buffer base;
+    uint32_t pixels[4][7];
+    bool mapped;
+};
+
+static bool map_pixels(struct wlr_buffer *base, uint32_t flags, void **data, uint32_t *format, size_t *stride) {
+    struct padded_shm *shm = wl_container_of(base, shm, base);
+    assert(!shm->mapped && flags == WLR_BUFFER_DATA_PTR_ACCESS_READ);
+    shm->mapped = true;
+    *data = shm->pixels;
+    *stride = sizeof(shm->pixels[0]);
+    *format = DRM_FORMAT_ARGB8888;
+    return true;
+}
+
+static void unmap_pixels(struct wlr_buffer *base) {
+    struct padded_shm *shm = wl_container_of(base, shm, base);
+    assert(shm->mapped);
+    shm->mapped = false;
+}
+
+static void check_shm_damage(struct wlr_renderer *renderer) {
+    struct padded_shm shm = {0};
+    const struct wlr_buffer_impl impl = {.destroy = wlr_buffer_finish,
+        .begin_data_ptr_access = map_pixels, .end_data_ptr_access = unmap_pixels};
+    wlr_buffer_init(&shm.base, &impl, 5, 4);
+    const uint32_t original = 0xff123456, updated = 0xffdabc12;
+    for (int y = 0; y < 4; y++) for (int x = 0; x < 5; x++) shm.pixels[y][x] = original;
+    struct wlr_texture *texture = wlr_texture_from_buffer(renderer, &shm.base);
+    assert(texture && !shm.mapped && shm.base.n_locks == 0);
+    for (int y = 0; y < 4; y++) for (int x = 0; x < 5; x++) shm.pixels[y][x] = updated;
+    pixman_region32_t damage;
+    pixman_region32_init_rect(&damage, 1, 1, 1, 1);
+    pixman_region32_union_rect(&damage, &damage, 3, 2, 2, 1);
+    assert(wlr_texture_update_from_buffer(texture, &shm.base, &damage));
+    assert(!shm.mapped && shm.base.n_locks == 0);
+    pixman_region32_fini(&damage);
+    wlr_buffer_drop(&shm.base);
+    uint32_t pixels[4][9] = {0};
+    struct wlr_texture_read_pixels_options read = {.data = pixels, .format = DRM_FORMAT_ARGB8888,
+        .src_box = {1, 1, 4, 2}, .stride = sizeof(pixels[0]), .dst_x = 2, .dst_y = 1};
+    assert(wlr_texture_read_pixels(texture, &read));
+    for (int y = 0; y < 4; y++) for (int x = 0; x < 9; x++) {
+        bool inside = y >= 1 && y < 3 && x >= 2 && x < 6;
+        bool painted = (y == 1 && x == 2) || (y == 2 && x >= 4);
+        assert(pixels[y][x] == (inside ? (painted ? updated : original) : 0));
+    }
+    read.stride = 5 * sizeof(uint32_t);
+    assert(!wlr_texture_read_pixels(texture, &read));
+    read.stride = sizeof(pixels[0]);
+    read.dst_x = UINT32_MAX;
+    assert(!wlr_texture_read_pixels(texture, &read));
+    wlr_texture_destroy(texture);
+    puts("PASS: padded shm damage, immediate release, cropped readback and destination bounds");
+}
+
+static void check_output_storage(struct wlr_renderer *renderer, struct wlr_allocator *allocator,
+        struct wlr_buffer *output) {
+    struct wlr_dmabuf_attributes dma;
+    assert(wlr_buffer_get_dmabuf(output, &dma));
+    assert(dma.format == DRM_FORMAT_ARGB8888 && dma.n_planes > 0);
+    assert(dma.modifier != DRM_FORMAT_MOD_INVALID);
+    assert(wlr_drm_format_set_has(wlr_renderer_get_texture_formats(renderer, WLR_BUFFER_CAP_DMABUF),
+        dma.format, dma.modifier));
+    uint64_t modifier = dma.modifier;
+    struct wlr_drm_format request = {.format = dma.format, .modifiers = &modifier, .len = 1};
+    struct wlr_buffer *second = wlr_allocator_create_buffer(allocator, WIDTH, HEIGHT, &request);
+    assert(second && wlr_buffer_get_dmabuf(second, &dma) && dma.modifier == modifier);
+    struct wlr_texture *texture = wlr_texture_from_buffer(renderer, second);
+    assert(texture && second->n_locks == 1);
+    struct wlr_texture *other = wlr_texture_from_buffer(renderer, second);
+    assert(other && second->n_locks == 2);
+    wlr_buffer_drop(second);
+    wlr_texture_destroy(texture);
+    assert(second->n_locks == 1 && wlr_buffer_get_dmabuf(second, &dma));
+    wlr_texture_destroy(other);
+    modifier = UINT64_MAX;
+    assert(!wlr_allocator_create_buffer(allocator, WIDTH, HEIGHT, &request));
+    puts("PASS: explicit GBM modifiers, rejected unsupported layout and independent import locks");
+}

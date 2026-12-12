@@ -9,6 +9,7 @@
 #include "scene_pass_color.c"
 #include "scene_pass_yuv.c"
 #include "scene_graph.h"
+#include <fcntl.h>
 #include <math.h>
 #include <poll.h>
 #include <stdarg.h>
@@ -151,6 +152,10 @@ int main(int argc, char **argv) {
     assert(rediwm_scene_renderer_enable_external(r));
     assert(rediwm_scene_renderer_enable_external(r)); // idempotent
     struct wlr_buffer *actual = target(allocator), *expected = target(allocator);
+    if (owned) {
+        check_shm_damage(renderer);
+        check_output_storage(renderer, allocator, actual);
+    }
     if (vulkan) {
 #ifdef REDIWM_HAS_VULKAN
         attachment_backing(actual, expected);
@@ -204,11 +209,20 @@ int main(int argc, char **argv) {
     }
 done:
     rediwm_scene_renderer_destroy(r);
+    if (owned) wlr_buffer_lock(actual); // simulate presentation outliving the swapchain
     wlr_buffer_drop(actual);
     wlr_buffer_drop(expected);
     wlr_allocator_destroy(allocator);
     if (reference_renderer != renderer) wlr_renderer_destroy(reference_renderer);
     wlr_renderer_destroy(renderer);
+    if (owned) {
+        struct wlr_dmabuf_attributes dma;
+        assert(wlr_buffer_get_dmabuf(actual, &dma));
+        for (int i = 0; i < dma.n_planes; i++) assert(fcntl(dma.fd[i], F_GETFD) >= 0);
+        wlr_buffer_unlock(actual);
+        for (int i = 0; i < dma.n_planes; i++) assert(fcntl(dma.fd[i], F_GETFD) == -1);
+        puts("PASS: presentation retains storage across allocator and renderer teardown");
+    }
     wlr_backend_destroy(backend);
     wl_display_destroy(display);
     puts("scene pass gates passed");
