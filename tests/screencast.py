@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Portal packaging, picker, child environment and Stop sharing integration.
-See docs/screen-sharing.md. The full portal/PipeWire consumer path is not
-exercised here, even when xdg-desktop-portal-wlr is installed.
+The live portal and PipeWire probe runs when its dependencies are available.
 """
 import os
 from pathlib import Path
-import shutil
+import sys
 import subprocess
 import tempfile
 
@@ -300,11 +299,12 @@ def test_picker_gui_select_and_escape():
     run_gui(False)
 
 
-def test_portal_screencast_skipped_without_xdpw():
-    if shutil.which("xdg-desktop-portal-wlr"):
-        print("screencast: xdg-desktop-portal-wlr is installed; isolated portal/PipeWire drive is not automated here yet")
+def test_portal_screencast():
+    from portal_screencast import missing_dependencies
+    if missing := missing_dependencies():
+        print("SKIP: live portal screencast needs " + ", ".join(missing))
         return
-    print("screencast: xdg-desktop-portal-wlr not installed — portal/PipeWire consumer path untested, not passing")
+    subprocess.run([sys.executable, Path(__file__).with_name("portal_screencast.py")], check=True)
 
 
 def main():
@@ -320,7 +320,7 @@ def main():
         test_capture_indicator_stops_sharing(tmp / "client")
 
     test_picker_gui_select_and_escape()
-    test_portal_screencast_skipped_without_xdpw()
+    test_portal_screencast()
     print("screencast: stage 2 desktop integration checks passed")
 
 
