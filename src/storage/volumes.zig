@@ -211,22 +211,6 @@ pub const Monitor = struct {
         return c.vol_try_unmount(self.handle, &buf) != 0;
     }
 
-    pub fn mount(self: Monitor, id: []const u8) void {
-        var buf: [160]u8 = undefined;
-        if (id.len >= buf.len) return;
-        @memcpy(buf[0..id.len], id);
-        buf[id.len] = 0;
-        c.vol_mount(self.handle, &buf);
-    }
-
-    pub fn unmount(self: Monitor, id: []const u8) void {
-        var buf: [160]u8 = undefined;
-        if (id.len >= buf.len) return;
-        @memcpy(buf[0..id.len], id);
-        buf[id.len] = 0;
-        c.vol_unmount(self.handle, &buf);
-    }
-
     pub fn nextResult(self: Monitor) ?Result {
         var result: Result = undefined;
         return if (c.vol_next_result(self.handle, &result) != 0) result else null;
