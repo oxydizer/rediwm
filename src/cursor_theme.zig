@@ -133,6 +133,61 @@ pub fn choiceForVariant(themes: []const Theme, wanted: Variant) ?Choice {
     return fallback;
 }
 
+/// One entry per known family, plus individual entries for unrecognized
+/// themes. The identity remains a concrete Choice when not grouped.
+pub const PickerOption = union(enum) {
+    family: Family,
+    concrete: Choice,
+
+    pub fn label(self: PickerOption, themes: []const Theme) []const u8 {
+        return switch (self) {
+            .family => |family| familyLabel(family),
+            .concrete => |choice| blk: {
+                const index = indexOf(themes, choice) orelse break :blk choice.id;
+                break :blk themes[index].label;
+            },
+        };
+    }
+};
+
+pub fn pickerOptions(arena: std.mem.Allocator, themes: []const Theme) ![]PickerOption {
+    var options: std.ArrayList(PickerOption) = .empty;
+    for (themes) |installed| {
+        if (variantFor(installed.id)) |variant| {
+            var known = false;
+            for (options.items) |option| {
+                switch (option) {
+                    .family => |family| {
+                        if (family == variant.family) known = true;
+                    },
+                    .concrete => {},
+                }
+            }
+            if (!known) try options.append(arena, .{ .family = variant.family });
+        } else {
+            try options.append(arena, .{ .concrete = .{ .id = installed.id, .format = installed.format } });
+        }
+    }
+    return options.items;
+}
+
+pub fn pickerIndex(options: []const PickerOption, active: Choice) ?usize {
+    const active_variant = variantFor(active.id);
+    for (options, 0..) |option, i| {
+        switch (option) {
+            .family => |family| {
+                if (active_variant) |variant| {
+                    if (variant.family == family) return i;
+                }
+            },
+            .concrete => |choice| {
+                if (choice.format == active.format and std.mem.eql(u8, choice.id, active.id)) return i;
+            },
+        }
+    }
+    return null;
+}
+
 /// Installed Xcursor themes (directories on XCURSOR_PATH with a `cursors/`
 /// subdirectory): the system entry, then RediWM's bundled themes, then the
 /// rest, each group sorted by label. First path
@@ -358,4 +413,22 @@ test "variant selection prefers Hyprcursor and never substitutes another variant
     try std.testing.expect(choiceForVariant(&themes, .{ .family = .neumorph, .appearance = .light, .hand = .left }) == null);
     const xonly = choiceForVariant(themes[0..2], wanted) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(Format.xcursor, xonly.format);
+}
+
+test "picker collapses known cursor variants and keeps third-party choices" {
+    const a = std.testing.allocator;
+    const themes = [_]Theme{
+        .{ .id = "default", .label = "System", .format = .system },
+        .{ .id = "phinger-cursors-neumorph-light", .label = "Neumorph Light", .format = .xcursor },
+        .{ .id = "phinger-cursors-neumorph-light", .label = "Neumorph Light (Hypr)", .format = .hyprcursor },
+        .{ .id = "phinger-cursors-neumorph-dark-left", .label = "Neumorph Dark Left", .format = .xcursor },
+        .{ .id = "third-party-neumorph", .label = "Other Neumorph", .format = .xcursor },
+    };
+    const options = try pickerOptions(a, &themes);
+    defer a.free(options);
+    try std.testing.expectEqual(@as(usize, 3), options.len);
+    try std.testing.expectEqual(@as(?usize, 1), pickerIndex(options, .{ .id = "phinger-cursors-neumorph-dark-left", .format = .xcursor }));
+    try std.testing.expectEqual(@as(?usize, 2), pickerIndex(options, .{ .id = "third-party-neumorph", .format = .xcursor }));
+    try std.testing.expectEqualStrings("Phinger Cursors Neumorph", options[1].label(&themes));
+    try std.testing.expectEqualStrings("Other Neumorph", options[2].label(&themes));
 }
