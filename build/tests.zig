@@ -625,11 +625,15 @@ fn addScenePassTests(ctx: Context) void {
     }
     const run_scene_pass_tests = b.addRunArtifact(scene_pass_tests);
     run_scene_pass_tests.setEnvironmentVariable("WLR_RENDERER", "gles2");
+    const run_owned = b.addRunArtifact(scene_pass_tests);
+    run_owned.addArg("--owned-gles");
+    b.step("test-owned-gles", "Compare the RediWM GLES renderer with wlroots GLES on the same device").dependOn(&run_owned.step);
     const run_hdr_tests = b.addRunArtifact(scene_pass_tests);
     run_hdr_tests.addArg("--hdr");
     run_hdr_tests.setEnvironmentVariable("WLR_RENDERER", "gles2");
     if (b.graph.environ_map.get("WLR_RENDER_DRM_DEVICE")) |device| {
         run_scene_pass_tests.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
+        run_owned.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
         run_hdr_tests.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
     }
     if (ctx.vulkan) {

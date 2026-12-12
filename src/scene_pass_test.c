@@ -128,21 +128,22 @@ static struct wlr_texture *texture_create(struct wlr_renderer *renderer, bool op
 
 int main(int argc, char **argv) {
     const bool hdr_only = argc == 2 && strcmp(argv[1], "--hdr") == 0;
+    const bool owned = argc == 2 && strcmp(argv[1], "--owned-gles") == 0;
     const bool vulkan = argc == 2 && strcmp(argv[1], "--vulkan") == 0;
-    wlr_log_init(WLR_ERROR, NULL);
+    wlr_log_init(owned ? WLR_INFO : WLR_ERROR, NULL);
     struct wl_display *display = wl_display_create();
     assert(display);
     struct wlr_backend *backend = wlr_headless_backend_create(wl_display_get_event_loop(display));
     assert(backend);
-    struct wlr_renderer *renderer = wlr_renderer_autocreate(backend);
-    assert(renderer && (vulkan ? rediwm_renderer_is_vulkan(renderer) : wlr_renderer_is_gles2(renderer)));
+    struct wlr_renderer *renderer = owned ? rediwm_owned_gles_create(backend) : wlr_renderer_autocreate(backend);
+    assert(renderer && (owned ? rediwm_renderer_is_owned_gles(renderer) : vulkan ? rediwm_renderer_is_vulkan(renderer) : wlr_renderer_is_gles2(renderer)));
     struct wlr_allocator *allocator = wlr_allocator_autocreate(backend, renderer);
     assert(allocator);
     fixture_loop = wl_display_get_event_loop(display);
     struct rediwm_scene_renderer *r = rediwm_scene_renderer_create_for_output(renderer, allocator, fixture_loop);
     fixture_renderer = r;
     fixture_allocator = allocator;
-    reference_renderer = vulkan ? wlr_gles2_renderer_create_with_drm_fd(wlr_renderer_get_drm_fd(renderer)) : renderer;
+    reference_renderer = vulkan || owned ? wlr_gles2_renderer_create_with_drm_fd(wlr_renderer_get_drm_fd(renderer)) : renderer;
     assert(reference_renderer);
     assert(r);
     assert(rediwm_scene_renderer_enable_external(r));
