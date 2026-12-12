@@ -240,7 +240,7 @@ pub const WindowCaptureSource = struct {
         const server = self.manager.server;
         if (self.swapchain == null or self.swap_width != geom.width or self.swap_height != geom.height) {
             self.releaseSwapchain();
-            const format = try pickFormat(server.renderer);
+            const format = rediwm_scene_render_format(server.renderer, DRM_FORMAT_ARGB8888) orelse return error.UnsupportedCaptureFormat;
             self.swapchain = try wlr.Swapchain.create(server.allocator, geom.width, geom.height, @constCast(format));
             self.swap_width = geom.width;
             self.swap_height = geom.height;
@@ -371,7 +371,4 @@ pub const WindowCaptureSource = struct {
     }
 };
 
-fn pickFormat(renderer: *wlr.Renderer) !*const wlr.DrmFormat {
-    const set = renderer.getTextureFormats(renderer.render_buffer_caps) orelse return error.NoTextureFormats;
-    return set.get(DRM_FORMAT_ARGB8888) orelse error.UnsupportedCaptureFormat;
-}
+extern fn rediwm_scene_render_format(renderer: *wlr.Renderer, format: u32) ?*const wlr.DrmFormat;

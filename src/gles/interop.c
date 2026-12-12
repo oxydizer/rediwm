@@ -21,14 +21,6 @@ bool gles_extension(struct wlr_renderer *renderer, const char *name) {
     return wlr_gles2_renderer_check_ext(renderer, name);
 }
 
-// wlroots 0.20 exposes this renderer callback but no public getter.
-// Keep the interface lookup here, beside the renderer type check.
-const struct wlr_drm_format *gles_render_format(struct wlr_renderer *renderer, uint32_t format) {
-    const struct wlr_renderer_impl *impl = renderer->private.impl;
-    const struct wlr_drm_format_set *set = impl->get_render_formats(renderer);
-    return set ? wlr_drm_format_set_get(set, format) : NULL;
-}
-
 GLuint gles_buffer_fbo(struct wlr_renderer *renderer, struct wlr_buffer *buffer) {
     struct owned_gles *owned = owned_gles_from_renderer(renderer);
     if (owned) return owned_gles_fbo(owned, buffer);

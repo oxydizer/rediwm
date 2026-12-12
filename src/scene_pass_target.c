@@ -4,12 +4,20 @@
 #include <wlr/render/allocator.h>
 #include <wlr/render/drm_format_set.h>
 
+// wlroots 0.20 exposes this renderer callback but no public getter.
+// Window capture and offscreen passes both need renderable modifiers.
+const struct wlr_drm_format *rediwm_scene_render_format(struct wlr_renderer *renderer, uint32_t format) {
+    const struct wlr_renderer_impl *impl = renderer->private.impl;
+    const struct wlr_drm_format_set *set = impl->get_render_formats ? impl->get_render_formats(renderer) : NULL;
+    return set ? wlr_drm_format_set_get(set, format) : NULL;
+}
+
 struct wlr_buffer *rediwm_scene_allocate_buffer(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator,
         uint32_t fourcc, int width, int height) {
     if (r->vk) return scene_vk.allocate(r->vk, fourcc, width, height);
     // Match output negotiation. Forcing implicit tiling can produce a
     // buffer GBM exports successfully but EGL cannot bind (NVIDIA).
-    const struct wlr_drm_format *format = gles_render_format(r->renderer, fourcc);
+    const struct wlr_drm_format *format = rediwm_scene_render_format(r->renderer, fourcc);
     return format ? wlr_allocator_create_buffer(allocator, width, height, format) : NULL;
 }
 

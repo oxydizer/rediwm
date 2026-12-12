@@ -23,6 +23,7 @@ struct rediwm_upload_observer rediwm_scene_renderer_upload_observer(struct rediw
 bool rediwm_renderer_is_vulkan(struct wlr_renderer *);
 struct rediwm_scene_renderer *rediwm_scene_renderer_create_for_output(struct wlr_renderer *,
     struct wlr_allocator *, struct wl_event_loop *);
+const struct wlr_drm_format *rediwm_scene_render_format(struct wlr_renderer *, uint32_t format);
 struct wlr_buffer *rediwm_scene_allocate_buffer(struct rediwm_scene_renderer *, struct wlr_allocator *,
     uint32_t fourcc, int width, int height);
 struct rediwm_ribbon;
