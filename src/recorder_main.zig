@@ -60,7 +60,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // suffix included. The compositor reads it after this process exits;
     // stdout is this protocol and nothing else.
     var line: [destination.max_path + 1]u8 = undefined;
-    const reported = std.fmt.bufPrint(&line, "{s}\\n", .{published}) catch {
+    const reported = std.fmt.bufPrint(&line, "{s}\n", .{published}) catch {
         std.log.warn("published path too long to report", .{});
         return error.CannotReportRecording;
     };
