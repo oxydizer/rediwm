@@ -87,6 +87,14 @@ RediWM comes with its own application suite, developed around a shared UI toolki
 | Terminal emulator | Image viewer | Torrent client |
 | Text editor | PDF viewer | System monitor |
 | Calculator | | Settings |
+| Clock | | |
+
+**Clock** compares local times, schedules alarms, runs a countdown and records
+stopwatch laps. Open it from the application menu or run `rediwm-clock`.
+Press Ctrl+1 through Ctrl+4 to switch pages, Ctrl+F to find a city or Ctrl+N
+to create an alarm on the Alarms page. Timers keep running after the window
+closes until logout. Enabled alarms return at the next RediWM login. Clock
+does not wake a sleeping machine.
 
 <table align="center" width="100%">
   <tr>

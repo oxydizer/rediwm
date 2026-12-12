@@ -194,6 +194,12 @@ and rendering with blur disabled. `python3 tests/night_light.py` uses wlsunset
 or gammastep when installed to test gamma ownership, rejection and restoration
 against simulated per-output gamma tables.
 
+Run `zig build test-clock` for time zone conversion, alarm recurrence, saved
+places, countdowns and lap timing. Run `python3 tests/clock.py` and repeat
+with `REDIWM_TEST_SCALE=1.5` for keyboard and pointer interaction, resizing,
+theme reload, helper recovery and notification actions with the window closed.
+Set `REDIWM_CLOCK_SHOTS` to a directory to keep the IPC screenshots.
+
 App checks include [calculator](tests/calculator.py), [RediTerm](tests/terminal.py)
 (its Bash and zsh integration alone, no compositor:
 [shell integration](tests/terminal_shell_integration.py)),

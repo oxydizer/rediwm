@@ -23,6 +23,7 @@ pub const ThemeUpdate = struct {
     io: std.Io,
     single_click_open: bool = true,
     audio_player: bool = true,
+    do_not_disturb: bool = false,
     folders_first: bool = true,
     auto_folder_sizes: bool = false,
     terminal_opacity: ?f32 = null,
@@ -80,6 +81,16 @@ var region: config.RegionConfig = .{};
 /// asks newlocale to inherit the process LC_COLLATE environment.
 pub fn formatsLocale() []const u8 {
     return region.formats;
+}
+
+/// Configured regional IANA zone. Empty inherits the session. Borrowed until
+/// the next settings reload, just like formatsLocale().
+pub fn timezone() []const u8 {
+    return region.timezone;
+}
+
+pub fn dnd() bool {
+    return if (applied_theme) |applied| applied.do_not_disturb else false;
 }
 
 pub fn deinitTheme() void {
@@ -164,6 +175,7 @@ pub const Settings = struct {
         var prefs: config.RegionConfig = .{};
         var single_click_open = true;
         var audio_player = true;
+        var do_not_disturb = false;
         var folders_first = true;
         var auto_folder_sizes = false;
         var terminal_opacity: ?f32 = null;
@@ -188,6 +200,7 @@ pub const Settings = struct {
                     result = value.theme;
                     single_click_open = value.compositor.files_single_click_open;
                     audio_player = value.compositor.files_audio_player;
+                    do_not_disturb = value.notifications.dnd;
                     folders_first = value.compositor.files_folders_first;
                     auto_folder_sizes = value.compositor.files_auto_folder_sizes;
                     terminal_opacity = value.compositor.terminal_opacity;
@@ -210,6 +223,7 @@ pub const Settings = struct {
         var update = ThemeUpdate.init(a, result, prefs, root, icon_name, io) catch return null;
         update.single_click_open = single_click_open;
         update.audio_player = audio_player;
+        update.do_not_disturb = do_not_disturb;
         update.folders_first = folders_first;
         update.auto_folder_sizes = auto_folder_sizes;
         update.terminal_opacity = terminal_opacity;
@@ -277,13 +291,14 @@ test "Files follows config edits, theme overrides and file removal" {
     defer update2.deinit();
     try std.testing.expectEqual(@as(f32, 12), update2.value.scrollbar_width);
     try std.testing.expectEqualStrings("Noto Sans", update2.value.font);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = &config_path, .data = "[compositor]\nfiles_single_click_open = false\nfiles_auto_folder_sizes = true\ndialog_button_order = \"leading\"\n[theme]\nscrollbar_width = 4\n[region]\nclock_24h = true\ntimezone = \"Pacific/Auckland\"\nlanguage = \"C.utf8\"\nformats = \"en_NZ.utf8\"\n" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = &config_path, .data = "[compositor]\nfiles_single_click_open = false\nfiles_auto_folder_sizes = true\ndialog_button_order = \"leading\"\n[theme]\nscrollbar_width = 4\n[notifications]\ndnd = true\n[region]\nclock_24h = true\ntimezone = \"Pacific/Auckland\"\nlanguage = \"C.utf8\"\nformats = \"en_NZ.utf8\"\n" });
     settings.last_second = -1;
     const update3 = settings.poll(a, io).?;
     defer update3.deinit();
     try std.testing.expectEqual(@as(f32, 4), update3.value.scrollbar_width);
     try std.testing.expectEqualStrings((theme.Theme{}).font, update3.value.font);
     try std.testing.expect(update3.region.clock_24h);
+    try std.testing.expect(update3.do_not_disturb);
     try std.testing.expect(!update3.single_click_open);
     try std.testing.expect(update3.auto_folder_sizes);
     try std.testing.expectEqual(dialog_footer.Order.leading, update3.dialog_button_order);

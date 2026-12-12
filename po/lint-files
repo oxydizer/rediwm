@@ -7,6 +7,14 @@ src/calculator/client.zig
 src/calculator/model.zig
 src/calendar.zig
 src/chrome_tabs.zig
+src/clock/alert_notices.zig
+src/clock/app.zig
+src/clock/controls.zig
+src/clock/dialog.zig
+src/clock/layout.zig
+src/clock/menus.zig
+src/clock/paint.zig
+src/clock/world.zig
 src/control_center/ControlCenter.zig
 src/control_center/folder_picker.zig
 src/control_center/keys.zig

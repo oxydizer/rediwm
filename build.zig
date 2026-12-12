@@ -381,6 +381,7 @@ pub fn build(b: *std.Build) void {
     const images = app.images;
     const monitor = app.monitor;
     const calculator = app.calculator;
+    const clock = app.clock;
     const rediterm = app.rediterm;
     const editor = app.editor;
     const pdf = app.pdf;
@@ -392,7 +393,7 @@ pub fn build(b: *std.Build) void {
             .install_dir = .lib,
             .install_subdir = "rediwm",
         });
-        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, rediterm, theme_helper, video.executable, recorder }) |exe|
+        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, clock, rediterm, theme_helper, video.executable, recorder }) |exe|
             exe.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm");
     }
     data.add(ctx);
@@ -416,6 +417,7 @@ pub fn build(b: *std.Build) void {
     const files_tests = zig_tests.files_tests;
     const images_tests = zig_tests.images_tests;
     const editor_tests = zig_tests.editor_tests;
+    const clock_tests = zig_tests.clock_tests;
     const pdf_tests = zig_tests.pdf_tests;
     const session_tests = zig_tests.session_tests;
     const share_picker_tests = zig_tests.share_picker_tests;
@@ -427,14 +429,21 @@ pub fn build(b: *std.Build) void {
         module.addImport("key_file", key_file_mod);
     }
 
-    inline for (.{ files.root_module, images.root_module, editor.root_module, pdf.root_module, share_picker.root_module, monitor.root_module, calculator.root_module, rediterm.root_module, files_tests.root_module, images_tests.root_module, editor_tests.root_module, pdf_tests.root_module }) |module| {
+    const app_modules = .{
+        files.root_module, images.root_module, editor.root_module, pdf.root_module, share_picker.root_module,
+        monitor.root_module, calculator.root_module, clock.root_module, rediterm.root_module,
+        files_tests.root_module, images_tests.root_module, editor_tests.root_module, pdf_tests.root_module, clock_tests.root_module,
+    };
+    inline for (app_modules) |module| {
         module.addImport("app_kit", app_kit_mod);
-    }
-    // Hosts also rasterize app-specific content through their own C imports.
-    inline for (.{ files.root_module, images.root_module, editor.root_module, pdf.root_module, share_picker.root_module, monitor.root_module, calculator.root_module, rediterm.root_module, files_tests.root_module, images_tests.root_module, editor_tests.root_module, pdf_tests.root_module }) |module| {
+        // Hosts also rasterize app-specific content through their own C imports.
         inline for (.{ "cairo", "librsvg-2.0", "freetype2", "harfbuzz", "fontconfig" }) |lib| module.linkSystemLibrary(lib, .{});
     }
-    inline for (.{ compositor.root_module, ui_tests_module, files.root_module, images.root_module, editor.root_module, pdf.root_module, share_picker.root_module, monitor.root_module, calculator.root_module, rediterm.root_module, editor_tests.root_module, images_tests.root_module, pdf_tests.root_module, files_tests.root_module, ipc_tests_module, protocol_mod, session_supervisor.root_module, session_tests.root_module, share_picker_tests.root_module, dbus_tests.root_module }) |module| {
+    inline for (.{ clock.root_module, clock_tests.root_module }) |module| {
+        module.addImport("dbus", dbus_mod);
+        inline for (.{ "wayland-server", "glib-2.0" }) |lib| module.linkSystemLibrary(lib, .{});
+    }
+    inline for (app_modules ++ .{ compositor.root_module, ui_tests_module, ipc_tests_module, protocol_mod, session_supervisor.root_module, session_tests.root_module, share_picker_tests.root_module, dbus_tests.root_module }) |module| {
         module.addImport("install_paths", layout.options);
         module.addImport("trace", trace_mod);
         module.addImport("ui", ui_mod);

@@ -48,15 +48,8 @@ fn loadOptions(section: *Section, cc: *panel.ControlCenter) !void {
     section.loaded = true;
     const a = section.options.allocator();
     try section.zones.append(a, "UTC");
-    const table = std.Io.Dir.readFileAlloc(.cwd(), cc.server.io, "/usr/share/zoneinfo/zone.tab", a, .limited(1 << 20)) catch "";
-    var lines = std.mem.splitScalar(u8, table, '\n');
-    while (lines.next()) |line| {
-        if (line.len == 0 or line[0] == '#') continue;
-        var columns = std.mem.splitScalar(u8, line, '\t');
-        _ = columns.next();
-        _ = columns.next();
-        if (columns.next()) |zone| try section.zones.append(a, zone);
-    }
+    var zones = config.zones.read(a, cc.server.io);
+    while (zones.next()) |entry| try section.zones.append(a, entry.zone);
     std.mem.sort([]const u8, section.zones.items, {}, less);
     var child = try std.process.spawn(cc.server.io, .{ .argv = &.{ "locale", "-a" }, .stdout = .pipe, .stderr = .ignore });
     errdefer {
