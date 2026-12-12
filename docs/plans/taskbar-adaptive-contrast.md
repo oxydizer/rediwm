@@ -666,3 +666,80 @@ proposed yet: nothing confirmed is broken, and every candidate fix
 (threshold hysteresis, forced refresh, wider damage) either changes
 designed behaviour or costs the damage tracking this renderer exists to
 keep. Production changes follow the experiments' verdict.
+
+## D3.5 native results (2026-12-12)
+
+The owner ran the experiments natively (GLES2, RX 6700 XT, Debug, the
+reproduction window: dark gray content with a thin golden-yellow border).
+
+| Experiment | Result |
+|---|---|
+| Original reduced-resolution capture | Flicker |
+| Window shadows disabled | Flicker |
+| A (full repaint every frame) | Flicker |
+| B (forced backdrop refresh) | Flicker |
+| B + hold override | Flicker |
+| C (full repaint + forced refresh) | Flicker |
+| C + hold override | Flicker |
+| Transparent window border (`windowBorderFill` returning zero alpha) | No flicker |
+| Full-resolution capture (factor 1.0), original border | No repeated flicker; one isolated yellow flash at a specific position |
+
+Reading: hypotheses 1–4 (end-of-hold refresh, cache lifetime, output
+damage history, native-only capture timing) are all excluded — none of A,
+B, C nor the hold override changed anything. The two interventions that
+remove the flicker both act on the thin bright border itself: making it
+invisible, and capturing it at full resolution. This strongly implicates
+**reduced-resolution sampling of thin geometry in the backdrop capture**:
+a quarter-size image cannot represent a one-pixel border, and where the
+device pixels phase against the capture grid the border appears and
+disappears from the blurred image frame to frame. The exact renderer
+defect is not yet identified; the isolated yellow flash that remains at
+one specific position under full-resolution capture is consistent with a
+sampling-phase artefact but is single-frame, not the repeating flicker.
+
+Working tree on handoff: the full-resolution experiment was still applied
+uncommitted (`src/scene_output_draw.c`: capture factor `4 * (float)v->scale`
+→ `1.0f`, sigma unchanged). It has been **restored to the committed
+quarter-size capture**; D3.6 qualifies against that baseline. Re-apply it
+for the native capture matrix (below) by making that one change again.
+
+Backdrop capture filtering stays a **separate investigation item** from
+foreground contrast: a median decision cannot recover pixels the capture
+never sampled, and must not mask capture instability. Candidate renderer
+approaches: full-resolution capture followed by area-filtered
+downsampling, or a cheaper coverage-preserving filter. Full-resolution
+capture is not a production solution without performance evidence and
+owner approval. The D3.6 qualification matrix therefore separates the two
+improvements:
+
+| Configuration | Capture | Decision |
+|---|---|---|
+| D3.5 baseline | quarter | mean |
+| D3.6a | quarter | median |
+| capture experiment | full | mean |
+| combined | full | median |
+
+## D3.6: spatially robust adaptive contrast (2026-12-12)
+
+Approved policy: adaptive contrast follows the **dominant local
+luminance**, not isolated bright or dark features. The objective is the
+spatial median of relative luminance over the relevant background area —
+never the median RGB colour. A thin golden line surrounded by dark gray
+(window border, text or image content alike) must not turn white
+foreground ink black.
+
+The owner also proposed a sentinel sample outside the taskbar on the
+incoming-content side of its edge, providing spatial context without
+contributing to the ordinary contrast decision. That is batch D3.6c, an
+experimental candidate: if robust spatial sampling already solves the
+problem, the evidence is documented and the complexity avoided.
+
+Batches: **a** five-point median (decision method only); **b** spatial
+coverage (5-point mean vs 5-point median vs 3×3 vs 5×3 grids); **c**
+sentinel/spatial continuity; **d** performance qualification; **e**
+integration and qualification (`tests/taskbar_contrast.py`,
+`tests/taskbar_backdrop.py`, plus thin-geometry regression cases and
+prompt-adaptation positive cases). Each batch qualifies before the next
+begins; no denser sampling until the five-point median comparison is
+qualified.
+
