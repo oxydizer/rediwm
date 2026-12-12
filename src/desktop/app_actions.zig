@@ -41,8 +41,9 @@ pub fn menuLabels(self: *App) []const []const u8 {
     const trash_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Empty Trash…"), i18n.msg("Properties") };
     if (menuVolume(self)) {
         self.menu_labels[0] = i18n.tr("Open");
-        self.menu_labels[1] = i18n.tr("Properties");
-        return self.menu_labels[0..2];
+        self.menu_labels[1] = i18n.tr("Eject");
+        self.menu_labels[2] = i18n.tr("Properties");
+        return self.menu_labels[0..3];
     }
     const messages: []const i18n.Message = switch (self.menuBuiltin()) {
         .home => &home_labels,
@@ -55,7 +56,7 @@ pub fn menuLabels(self: *App) []const []const u8 {
 
 pub fn menuIcon(self: *App, row: usize) @import("ui").layout.IconId {
     const IconId = @import("ui").layout.IconId;
-    if (menuVolume(self)) return if (row == 0) .chevron_right else .view_list;
+    if (menuVolume(self)) return ([_]IconId{ .chevron_right, .eject, .view_list })[row];
     if (self.menuBuiltin() == .home) return ([_]IconId{ .chevron_right, .view_list })[row];
     if (self.menuBuiltin() != .none) return ([_]IconId{ .chevron_right, .trash, .view_list })[row];
     return if (self.menu_icon != null)
@@ -78,7 +79,13 @@ pub fn untrustedLauncher(self: *const App, index: usize) bool {
 
 pub fn menuAction(self: *App, row: usize) void {
     if (menuVolume(self)) {
-        if (row == 0) self.openSelected() else if (row == 1) self.beginVolumeProperties();
+        if (row == 0) self.openSelected() else if (row == 1) {
+            const index = self.menu_icon orelse return;
+            const item = self.icons.items[index].item;
+            const volume = item.volume orelse return;
+            if (!self.worker.requestVolumeEject(item.path, item.name, volume.target))
+                self.notify("{s}", .{i18n.tr("Could not start device operation")});
+        } else if (row == 2) self.beginVolumeProperties();
         return;
     }
     const builtin = self.menuBuiltin();
