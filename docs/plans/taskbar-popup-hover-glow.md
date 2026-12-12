@@ -1,15 +1,24 @@
 # Plan: taskbar popup proximity glow
 
-Status: A0–A5 committed on `feat/taskbar-popup-hover-glow`; A6
-qualification in progress. Debug `zig build` and `zig build test
---summary all` pass (112/112 steps). Popup integration suites with
-`REDIWM_TEST_RENDERER=gles2`: battery, transfers (1× and 1.5× crops), tray
-(1× and 1.5×), power menu, start menu and the calendar popup's own
-assertions pass; `wifi_popup`, `volume_popup`, `notifications` and the
-calendar suite's control-center locale section fail identically on clean
-master `a6dee57d` (verified by running the same suites there), so they
-are pre-existing failures outside this work, not regressions. Board
-registration: PETAR-02 (Mel34/rediwm-coordination).
+Status: A0–A6 complete and PR-prepared on `feat/taskbar-popup-hover-glow`.
+Implementation qualified at `6c3c24c9` (merge of master `26a4c0c4` into
+`b0e23c59`); the commits after it are documentation and this record.
+Debug `zig build` and `zig build test --summary all` pass (112/112 steps;
+the intermittent `files.git_ops`/`files.app_git` flake under load is
+documented on the board and passes on re-run and in ReleaseSafe).
+ReleaseSafe `zig build` and `zig build test -Doptimize=ReleaseSafe
+--summary all` pass (112/112 steps, 531/532 tests, 1 skipped). Popup
+integration suites with `REDIWM_TEST_RENDERER=gles2` at the candidate:
+battery, transfers, tray (1× and 1.5×), power menu, start menu PASS, and
+the calendar popup's own assertions pass; `wifi_popup`, `volume_popup`,
+`notifications` and the calendar suite's control-center locale section
+fail with identical assertions on clean master at both `a6dee57d` and
+`26a4c0c4` (same suites run there to verify) — pre-existing failures
+outside this work, not regressions. Visual evidence:
+`Mel34/rediwm` branch `popup-glow-evidence` (`~/Projects/glow-evidence`
+locally), pairs pixel-diff verified to differ only at the parked
+control's edge band and the clock's time digits. Board registration:
+PETAR-02 (Mel34/rediwm-coordination).
 
 ## Goal
 
