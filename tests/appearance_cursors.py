@@ -87,7 +87,11 @@ def run():
                 def saved(key="cursor_theme"):
                     return tomllib.loads(config_path.read_text())["input"].get(key, "")
 
-                def pick(downs):
+                # Isolated roots contain two bundled families, followed by the fixtures.
+                order = ("system", "default", "neumorph", "aardvark", "zebra", "broken", "animated")
+
+                def pick(name):
+                    downs = order.index(name)
                     click(cursor_select())
                     ipc.key_press("Home")
                     for _ in range(downs):
@@ -100,8 +104,8 @@ def run():
 
                 click(next(w for w in widgets() if w["label"] == "Appearance"))
                 assert not cursor_select()["is_disabled"]
-                # System default, bundled Phinger family, then Aardvark.
-                pick(1)
+                # System default, both bundled families, then third-party fixtures.
+                pick("default")
                 assert saved() == "phinger-cursors-light", config_path.read_text()
                 def pick_variant(name, index):
                     widget = UIDriver(ipc).scroll_into_view(name)
@@ -127,35 +131,57 @@ def run():
                 assert saved() == "phinger-cursors-dark", config_path.read_text()
                 pick_variant("cursor_appearance", 0)
                 assert saved() == "phinger-cursors-light", config_path.read_text()
-                pick(2)
+                # Bundled hybrids must select both backends with the same ID.
+                def check_hybrid(theme):
+                    assert saved() == theme, config_path.read_text()
+                    assert saved("hyprcursor_theme") == theme, config_path.read_text()
+                    wait_for(lambda: ipc.get_input_state()["hyprcursor_visible"],
+                             f"native cursor did not become visible: {theme}")
+                    state = ipc.get_input_state()
+                    assert state["hyprcursor_theme"] == theme and not state["hyprcursor_failed"], state
+
+                pick("neumorph")
+                check_hybrid("phinger-cursors-neumorph-light")
+                pick_variant("cursor_appearance", 1)
+                check_hybrid("phinger-cursors-neumorph-dark")
+                pick_variant("cursor_hand", 1)
+                check_hybrid("phinger-neumorph-dark-left-inverted-hybrid")
+                pick_variant("cursor_appearance", 0)
+                check_hybrid("phinger-cursors-neumorph-light-left")
+                pick_variant("cursor_hand", 0)
+                check_hybrid("phinger-cursors-neumorph-light")
+                pick("default")
+                assert saved() == "phinger-cursors-light", config_path.read_text()
+                assert saved("hyprcursor_theme") == "", config_path.read_text()
+                pick("aardvark")
                 assert saved() == "aardvark"
 
                 # A selection that applies but cannot be saved stays live,
                 # is reported as temporary, and picking it again retries the
                 # save instead of taking the unchanged-selection fast path.
                 tmp.chmod(0o555)
-                pick(1)
+                pick("default")
                 wait_for(lambda: "could not save the cursor theme selection" in (tmp / "compositor.log").read_text(),
                          "failed save was not reported")
                 assert saved() == "aardvark", config_path.read_text()
-                assert cursor_select()["selected_index"] == 1
+                assert cursor_select()["selected_index"] == order.index("default")
                 notifs = ipc.get_notifications()
                 assert any("not saved" in toast["summary"] for toast in notifs["toasts"] + notifs["history"]), notifs
                 tmp.chmod(0o755)
-                pick(1)
+                pick("default")
                 assert saved() == "phinger-cursors-light", config_path.read_text()
                 # The fast path resumes once the save succeeded.
                 before = config_path.read_text()
-                pick(1)
+                pick("default")
                 time.sleep(.3)
                 assert config_path.read_text() == before
                 # Back to the aardvark companion the rest of the test expects.
-                pick(2)
+                pick("aardvark")
                 assert saved() == "aardvark"
                 state = ipc.get_input_state()
                 assert state["cursor_theme"] == "aardvark", state
                 # Hyprcursor keeps the Xcursor companion and selects by directory id.
-                pick(3)
+                pick("zebra")
                 assert saved("hyprcursor_theme") == "zebra-hypr", config_path.read_text()
                 assert saved() == "aardvark"
                 wait_for(lambda: "Loaded Hyprcursor theme 'zebra-hypr'" in (tmp / "compositor.log").read_text(),
@@ -224,13 +250,13 @@ def run():
                 ipc.action("set_output_config", {"output": "HEADLESS-1", "scale": 1})
                 wait_for(lambda: ipc.get_input_state()["hyprcursor_visible"], "zebra raster did not land at 1x")
 
-                pick(4)
+                pick("broken")
                 wait_for(lambda: "Hyprcursor theme 'zulu-broken' did not load" in (tmp / "compositor.log").read_text(),
                          "broken hyprcursor theme was accepted")
-                assert cursor_select()["selected_index"] == 3
+                assert cursor_select()["selected_index"] == order.index("zebra")
                 assert saved("hyprcursor_theme") == "zebra-hypr"
                 assert saved() == "aardvark"
-                pick(0)
+                pick("system")
                 assert saved() == "default"
                 assert saved("hyprcursor_theme") == ""
                 assert tomllib.loads(config_path.read_text())["input"]["pointer_speed"] == .4
