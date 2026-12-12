@@ -34,6 +34,7 @@ static void texture_destroy(struct wlr_texture *base) {
         glDeleteTextures(1, &texture->gl.tex);
         gles_leave(&renderer->egl, &saved);
     }
+    wlr_buffer_unlock(texture->buffer);
     free(texture);
 }
 
@@ -88,6 +89,7 @@ static bool upload(struct owned_texture *texture, const struct upload_format *fo
 static bool texture_update(struct wlr_texture *base, struct wlr_buffer *buffer,
         const pixman_region32_t *damage) {
     struct owned_texture *texture = wl_container_of(base, texture, base);
+    if (texture->buffer) return false;
     void *data;
     size_t stride;
     uint32_t format;
@@ -120,7 +122,10 @@ struct wlr_texture *owned_gles_texture(struct wlr_renderer *base, struct wlr_buf
     if (!texture) return NULL;
     wlr_texture_init(&texture->base, base, &texture_impl, buffer->width, buffer->height);
     wl_list_insert(&renderer->textures, &texture->link);
-    if (!texture_update(&texture->base, buffer, NULL)) {
+    struct wlr_dmabuf_attributes dma;
+    bool ok = wlr_buffer_get_dmabuf(buffer, &dma) ?
+        owned_gles_bind_image(renderer, buffer, &dma, texture) : texture_update(&texture->base, buffer, NULL);
+    if (!ok) {
         texture_destroy(&texture->base);
         return NULL;
     }

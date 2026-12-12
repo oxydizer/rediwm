@@ -33,6 +33,7 @@ static struct wlr_render_pass *begin_pass(struct wlr_renderer *base,
 
 static const struct wlr_drm_format_set *texture_formats(struct wlr_renderer *base, uint32_t caps) {
     struct owned_gles *renderer = owned_gles_from_renderer(base);
+    if (caps & WLR_BUFFER_CAP_DMABUF) return &renderer->sample;
     return caps & WLR_BUFFER_CAP_DATA_PTR ? &renderer->shm : NULL;
 }
 
@@ -52,6 +53,8 @@ static void destroy(struct wlr_renderer *base) {
     owned_gles_finish_images(renderer);
     wlr_drm_format_set_finish(&renderer->shm);
     wlr_drm_format_set_finish(&renderer->render);
+    wlr_drm_format_set_finish(&renderer->sample);
+    wlr_drm_format_set_finish(&renderer->external);
     EGLDisplay display = renderer->egl.display;
     EGLContext context = renderer->egl.context;
     if (context != EGL_NO_CONTEXT) {
@@ -136,33 +139,15 @@ static bool init_egl(struct owned_gles *renderer) {
     renderer->destroy_image = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
     renderer->bind_storage = (PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC)
         eglGetProcAddress("glEGLImageTargetRenderbufferStorageOES");
-    return renderer->create_image && renderer->destroy_image && renderer->bind_storage;
-}
-
-static bool init_formats(struct owned_gles *renderer) {
-    PFNEGLQUERYDMABUFMODIFIERSEXTPROC query =
-        (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)eglGetProcAddress("eglQueryDmaBufModifiersEXT");
-    if (!query || !owned_gles_init_shm(renderer)) return false;
-    static const uint32_t formats[] = {DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888,
-        DRM_FORMAT_XBGR8888, DRM_FORMAT_ABGR8888, DRM_FORMAT_XRGB2101010, DRM_FORMAT_XBGR2101010};
-    for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
-        EGLint count;
-        uint32_t format = formats[i];
-        if (!query(renderer->egl.display, format, 0, NULL, NULL, &count) || count <= 0) continue;
-        EGLuint64KHR *modifiers = calloc(count, sizeof(*modifiers));
-        EGLBoolean *external = calloc(count, sizeof(*external));
-        bool ok = modifiers && external && query(renderer->egl.display, format,
-            count, modifiers, external, &count);
-        for (int j = 0; ok && j < count; j++) {
-            if (!external[j]) ok = wlr_drm_format_set_add(&renderer->render, format, modifiers[j]);
-        }
-        free(modifiers);
-        free(external);
-        if (!ok || (wlr_drm_format_set_get(&renderer->render, format) &&
-                !wlr_drm_format_set_add(&renderer->render, format, DRM_FORMAT_MOD_INVALID))) return false;
-    }
-    return wlr_drm_format_set_get(&renderer->render, DRM_FORMAT_XRGB8888) &&
-        wlr_drm_format_set_get(&renderer->render, DRM_FORMAT_ARGB8888);
+    renderer->bind_texture = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+    uint64_t cap;
+    renderer->base.features.timeline =
+        gles_has_extension(extensions, "EGL_ANDROID_native_fence_sync") &&
+        gles_has_extension(extensions, "EGL_KHR_wait_sync") &&
+        eglGetProcAddress("eglCreateSyncKHR") && eglGetProcAddress("eglDestroySyncKHR") &&
+        eglGetProcAddress("eglDupNativeFenceFDANDROID") && eglGetProcAddress("eglWaitSyncKHR") &&
+        drmGetCap(renderer->fd, DRM_CAP_SYNCOBJ_TIMELINE, &cap) == 0 && cap != 0;
+    return renderer->create_image && renderer->destroy_image && renderer->bind_storage && renderer->bind_texture;
 }
 
 struct wlr_renderer *rediwm_owned_gles_create(struct wlr_backend *backend) {
@@ -185,9 +170,10 @@ struct wlr_renderer *rediwm_owned_gles_create(struct wlr_backend *backend) {
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &renderer->max_texture_size);
     bool ok = gles_extension(&renderer->base, "GL_OES_EGL_image") &&
         gles_extension(&renderer->base, "GL_EXT_texture_format_BGRA8888") &&
-        gles_extension(&renderer->base, "GL_EXT_unpack_subimage") && init_formats(renderer);
-    if (ok) wlr_log(WLR_INFO, "RediWM GLES on %s (%s), %zu render formats",
-        glGetString(GL_RENDERER), glGetString(GL_VERSION), renderer->render.len);
+        gles_extension(&renderer->base, "GL_EXT_unpack_subimage") && owned_gles_init_formats(renderer);
+    if (ok) wlr_log(WLR_INFO, "RediWM GLES on %s (%s), %zu texture, %zu render formats, timelines %s",
+        glGetString(GL_RENDERER), glGetString(GL_VERSION), renderer->sample.len, renderer->render.len,
+        renderer->base.features.timeline ? "on" : "off");
     gles_leave(&renderer->egl, &saved);
     if (ok) return &renderer->base;
     wlr_log(WLR_ERROR, "Owned GLES requires EGLImage, BGRA, unpack subimages and renderable ARGB/XRGB");

@@ -18,12 +18,13 @@ struct owned_gles {
     struct gbm_device *device;
     int fd;
     struct rediwm_scene_renderer *scene; // borrowed while the output renderer is alive
-    struct wlr_drm_format_set shm, render;
+    struct wlr_drm_format_set shm, sample, external, render;
     const char *extensions;
     GLint max_texture_size;
     PFNEGLCREATEIMAGEKHRPROC create_image;
     PFNEGLDESTROYIMAGEKHRPROC destroy_image;
     PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC bind_storage;
+    PFNGLEGLIMAGETARGETTEXTURE2DOESPROC bind_texture;
     struct wl_list images;
     struct wl_list textures;
 };
@@ -33,9 +34,14 @@ struct owned_texture {
     struct wl_list link;
     struct wlr_gles2_texture_attribs gl;
     uint32_t format;
+    struct wlr_buffer *buffer; // locked for imported images only
 };
 
 struct owned_gles *owned_gles_from_renderer(struct wlr_renderer *);
+bool owned_gles_init_formats(struct owned_gles *);
+bool owned_gles_has_alpha(uint32_t format);
+bool owned_gles_bind_image(struct owned_gles *, struct wlr_buffer *, const struct wlr_dmabuf_attributes *,
+    struct owned_texture *);
 bool owned_gles_init_shm(struct owned_gles *);
 struct wlr_texture *owned_gles_texture(struct wlr_renderer *, struct wlr_buffer *);
 GLuint owned_gles_fbo(struct owned_gles *, struct wlr_buffer *);

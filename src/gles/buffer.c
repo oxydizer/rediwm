@@ -8,6 +8,7 @@ struct gles_image {
     struct owned_gles *renderer;
     EGLImageKHR image;
     GLuint fbo, storage;
+    bool renderable;
 };
 
 static void image_destroy(struct wlr_addon *addon) {
@@ -38,7 +39,7 @@ static struct gles_image *image_for(struct owned_gles *renderer, struct wlr_buff
     if (addon) return wl_container_of(addon, image, addon);
     struct wlr_dmabuf_attributes dma;
     if (!wlr_buffer_get_dmabuf(buffer, &dma) || dma.width != buffer->width || dma.height != buffer->height ||
-            !wlr_drm_format_set_has(&renderer->render, dma.format, dma.modifier)) return NULL;
+            !wlr_drm_format_set_has(&renderer->sample, dma.format, dma.modifier)) return NULL;
     image = calloc(1, sizeof(*image));
     if (!image) return NULL;
     image->image = gles_import_image(renderer->create_image, renderer->egl.display,
@@ -49,6 +50,7 @@ static struct gles_image *image_for(struct owned_gles *renderer, struct wlr_buff
         return NULL;
     }
     image->renderer = renderer;
+    image->renderable = wlr_drm_format_set_has(&renderer->render, dma.format, dma.modifier);
     wlr_addon_init(&image->addon, &buffer->addons, renderer, &image_impl);
     wl_list_insert(&renderer->images, &image->link);
     return image;
@@ -57,7 +59,7 @@ static struct gles_image *image_for(struct owned_gles *renderer, struct wlr_buff
 // Called by scene_pass with the renderer context current.
 GLuint owned_gles_fbo(struct owned_gles *renderer, struct wlr_buffer *buffer) {
     struct gles_image *image = image_for(renderer, buffer);
-    if (!image) return 0;
+    if (!image || !image->renderable) return 0;
     if (image->fbo) return image->fbo;
     GLint saved_fbo, saved_storage;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &saved_fbo);
@@ -76,4 +78,31 @@ GLuint owned_gles_fbo(struct owned_gles *renderer, struct wlr_buffer *buffer) {
         return 0;
     }
     return image->fbo;
+}
+
+// Each import has its own texture name and buffer lock. Destroying a texture
+// releases the producer even though the next commit can reuse the EGLImage.
+bool owned_gles_bind_image(struct owned_gles *renderer, struct wlr_buffer *buffer,
+        const struct wlr_dmabuf_attributes *dma, struct owned_texture *texture) {
+    struct gles_image *image = image_for(renderer, buffer);
+    if (!image) return false;
+    struct saved_context saved;
+    if (!gles_enter(&renderer->egl, &saved)) return false;
+    bool external = wlr_drm_format_set_has(&renderer->external, dma->format, dma->modifier);
+    GLenum target = external ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D;
+    GLint binding;
+    glGetIntegerv(external ? GL_TEXTURE_BINDING_EXTERNAL_OES : GL_TEXTURE_BINDING_2D, &binding);
+    texture->format = dma->format;
+    texture->gl.target = target;
+    texture->gl.has_alpha = owned_gles_has_alpha(dma->format);
+    glGenTextures(1, &texture->gl.tex);
+    glBindTexture(target, texture->gl.tex);
+    renderer->bind_texture(target, image->image);
+    glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(target, binding);
+    bool ok = glGetError() == GL_NO_ERROR;
+    gles_leave(&renderer->egl, &saved);
+    if (ok) texture->buffer = wlr_buffer_lock(buffer);
+    return ok;
 }
