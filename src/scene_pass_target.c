@@ -7,9 +7,10 @@
 struct wlr_buffer *rediwm_scene_allocate_buffer(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator,
         uint32_t fourcc, int width, int height) {
     if (r->vk) return scene_vk.allocate(r->vk, fourcc, width, height);
-    uint64_t modifier = DRM_FORMAT_MOD_INVALID;
-    const struct wlr_drm_format format = {.format = fourcc, .len = 1, .capacity = 1, .modifiers = &modifier};
-    return wlr_allocator_create_buffer(allocator, width, height, &format);
+    // Match output negotiation. Forcing implicit tiling can produce a
+    // buffer GBM exports successfully but EGL cannot bind (NVIDIA).
+    const struct wlr_drm_format *format = gles_render_format(r->renderer, fourcc);
+    return format ? wlr_allocator_create_buffer(allocator, width, height, format) : NULL;
 }
 
 bool scene_target_size(struct rediwm_scene_renderer *r, struct rediwm_linear_target *target,

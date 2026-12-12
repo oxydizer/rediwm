@@ -27,7 +27,9 @@ static void parity(struct rediwm_scene_renderer *r, struct wlr_buffer *actual,
             paint(pass, t, tr, filter, crop, alpha, partial ? &clip : NULL, shape);
             assert(wlr_render_pass_submit(pass));
             int d = compare(r, actual, expected);
-            if (d > 1 && !(r->vk && partial && filter == WLR_SCALE_FILTER_BILINEAR && d == 2 &&
+            // Two independently rounded bilinear samples can differ by two
+            // after alpha blending. Require both to match the CPU reference.
+            if (d > 1 && !(partial && filter == WLR_SCALE_FILTER_BILINEAR && d == 2 &&
                     both_match_bilinear_reference(r, actual, expected, opaque, tr, crop, alpha, &clip))) {
                 fprintf(stderr, "parity: shaped=%d opaque=%d transform=%d filter=%d crop=%d partial=%d diff=%d\n",
                     shaped, opaque, tr, filter, crop, partial, d);
@@ -185,18 +187,7 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
     struct wlr_texture *reference = wlr_texture_from_buffer(r->renderer, source);
     assert(reference);
     struct wlr_dmabuf_attributes dma;
-    assert(wlr_buffer_get_dmabuf(source, &dma) && dma.n_planes == 1);
-    EGLint attrs[32] = {EGL_WIDTH, dma.width, EGL_HEIGHT, dma.height,
-        EGL_LINUX_DRM_FOURCC_EXT, dma.format, EGL_DMA_BUF_PLANE0_FD_EXT, dma.fd[0],
-        EGL_DMA_BUF_PLANE0_OFFSET_EXT, dma.offset[0], EGL_DMA_BUF_PLANE0_PITCH_EXT, dma.stride[0]};
-    int n = 12;
-    if (dma.modifier != DRM_FORMAT_MOD_INVALID) {
-        attrs[n++] = EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT;
-        attrs[n++] = dma.modifier & UINT32_MAX;
-        attrs[n++] = EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT;
-        attrs[n++] = dma.modifier >> 32;
-    }
-    attrs[n] = EGL_NONE;
+    assert(wlr_buffer_get_dmabuf(source, &dma));
     PFNEGLCREATEIMAGEKHRPROC create_image = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
     PFNEGLDESTROYIMAGEKHRPROC destroy_image = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
     PFNGLEGLIMAGETARGETTEXTURE2DOESPROC bind_image =
@@ -204,7 +195,7 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
     assert(create_image && destroy_image && bind_image);
     struct gl_state state;
     assert(scene_pass_enter(r, &state));
-    EGLImageKHR image = create_image(state.display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
+    EGLImageKHR image = gles_import_image(create_image, state.display, &dma, WLR_COLOR_ENCODING_NONE, WLR_COLOR_RANGE_NONE);
     assert(image != EGL_NO_IMAGE_KHR);
     struct wlr_gles2_texture_attribs a = {.target = GL_TEXTURE_EXTERNAL_OES, .has_alpha = true};
     glGenTextures(1, &a.tex);
