@@ -61,7 +61,7 @@ pub const State = struct {
     name: []const u8 = "",
     filesystem: []const u8 = "",
     capacity: ?capacity.Capacity = null,
-    error: ?capacity.Error = null,
+    failure: ?capacity.Error = null,
     focus: Target = .close,
     keyboard_focus: bool = false,
 
@@ -84,7 +84,7 @@ pub const State = struct {
         if (self.filesystem.len != 0) a.free(self.filesystem);
         self.filesystem = updated;
         self.capacity = value;
-        self.error = failure;
+        self.failure = failure;
     }
 
     pub fn geometry(self: *const State, w: i32, h: i32) Geometry {
@@ -187,7 +187,7 @@ pub const State = struct {
             total = formatSize(@intCast(@min(info.total, @as(u64, std.math.maxInt(i64)))), &total_buf);
             used = formatSize(@intCast(@min(info.used(), @as(u64, std.math.maxInt(i64)))), &used_buf);
             available = formatSize(@intCast(@min(info.available, @as(u64, std.math.maxInt(i64)))), &free_buf);
-        } else if (self.error != null) {
+        } else if (self.failure != null) {
             total = unavailable;
             used = unavailable;
             available = unavailable;
@@ -207,10 +207,10 @@ pub const State = struct {
 test "volume properties accept capacity and support unknown values" {
     var state = try State.init("/mnt/disk", "Disk");
     defer state.deinit();
-    try std.testing.expect(state.capacity == null and state.error == null);
+    try std.testing.expect(state.capacity == null and state.failure == null);
     state.accept("ext4", .{ .total = 1024, .free = 128, .available = 100 }, null);
     try std.testing.expectEqualStrings("ext4", state.filesystem);
     try std.testing.expectEqual(@as(u64, 896), state.capacity.?.used());
     state.accept("", null, error.MountChanged);
-    try std.testing.expect(state.capacity == null and state.error == error.MountChanged);
+    try std.testing.expect(state.capacity == null and state.failure == error.MountChanged);
 }
