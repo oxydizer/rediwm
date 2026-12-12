@@ -22,9 +22,6 @@ const laser_scene = @import("effects/laser_scene.zig");
 const material_scene = @import("effects/material_scene.zig");
 const slide_distance: f32 = 20;
 
-/// The popup's own logical bounds, the clip every glow sample respects.
-const glow_clip: interaction_surface.Rect = .{ .x = 0, .y = 0, .w = 368, .h = 536 };
-
 pub const Popup = struct {
     output: *Output,
     buffer_node: *sn.Buffer,
@@ -119,7 +116,7 @@ pub const Popup = struct {
     }
 
     fn glowMoved(self: *Popup) bool {
-        return interaction_surface.resampleGlow(&self.glow, self.pointer, glow_clip);
+        return interaction_surface.resampleGlow(&self.glow, self.pointer);
     }
 
     pub fn navigate(self: *Popup, backwards: bool) void {
@@ -211,7 +208,7 @@ pub const Popup = struct {
             entry.rect = .{ .x = 20 + inset, .y = y + inset, .w = 328 - 2 * inset, .h = 32 - 2 * inset };
             entry.radius = if (palette.popup_card_bg != null) palette.popup_card_radius else 5;
             entry.enabled = enabled;
-            const sample = interaction_surface.glowEntrySample(entry, self.pointer, glow_clip);
+            const sample = interaction_surface.glowEntrySample(entry, self.pointer);
             button_widget.paintProximityGlowAt(&renderer, entry.rect, entry.radius, sample.distance, sample.x, sample.y);
             if (selected) {
                 checkbox.paint(&renderer, .{ .x = 28, .y = y, .w = 310, .h = 32 }, profile.label(), .{ .checked = true, .disabled = !enabled });
@@ -227,7 +224,7 @@ pub const Popup = struct {
         const settings_entry = &self.glow[3];
         settings_entry.rect = .{ .x = 20, .y = 474, .w = 328, .h = 36 };
         settings_entry.enabled = true;
-        const settings_sample = interaction_surface.glowEntrySample(settings_entry, self.pointer, glow_clip);
+        const settings_sample = interaction_surface.glowEntrySample(settings_entry, self.pointer);
         self.settings_button = .{ .name = "power_settings", .kind = .{ .button = .{
             .label = i18n.tr("Power & Battery settings"),
             .state = if (self.focused == 3) .hover else .idle,

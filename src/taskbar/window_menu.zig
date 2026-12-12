@@ -358,12 +358,7 @@ pub const Menu = struct {
     }
 
     fn glowMoved(self: *Menu) bool {
-        return interaction_surface.resampleGlow(self.glow[0..self.glow_count], self.pointer, .{
-            .x = 0,
-            .y = 0,
-            .w = @floatFromInt(self.box.width),
-            .h = @floatFromInt(self.box.height),
-        });
+        return interaction_surface.resampleGlow(self.glow[0..self.glow_count], self.pointer);
     }
 
     /// Records one control's glow surface in paint order and samples it
@@ -374,12 +369,7 @@ pub const Menu = struct {
         entry.rect = rect;
         entry.enabled = true;
         self.glow_count += 1;
-        return interaction_surface.glowEntrySample(entry, self.pointer, .{
-            .x = 0,
-            .y = 0,
-            .w = @floatFromInt(self.box.width),
-            .h = @floatFromInt(self.box.height),
-        });
+        return interaction_surface.glowEntrySample(entry, self.pointer);
     }
 
     fn closeButtonAt(self: *Menu, x: f64, y: f64) ?*ui.layout.Widget {

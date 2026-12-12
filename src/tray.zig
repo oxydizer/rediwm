@@ -411,12 +411,7 @@ pub const Tray = struct {
     }
 
     fn menuGlowMoved(self: *Tray) bool {
-        return interaction_surface.resampleGlow(self.menu_glow[0..self.menu_glow_count], self.menu_pointer, .{
-            .x = 0,
-            .y = 0,
-            .w = @floatFromInt(self.menu_box.width + 2 * shadow_margin),
-            .h = @floatFromInt(self.menu_box.height + 2 * shadow_margin),
-        });
+        return interaction_surface.resampleGlow(self.menu_glow[0..self.menu_glow_count], self.menu_pointer);
     }
 
     pub fn menuScroll(self: *Tray, delta: f64) void {

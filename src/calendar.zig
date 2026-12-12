@@ -42,8 +42,6 @@ pub const Calendar = struct {
     /// Glow state for the previous-month, next-month and return-to-today
     /// controls, re-derived at each paint against current geometry.
     glow: [3]interaction_surface.GlowEntry = @splat(.{}),
-    /// The logical height the last paint used, the glow clip's lower bound.
-    logical_height: f32 = 0,
 
     pub fn create(output: *Output) !*Calendar {
         const self = try gpa.create(Calendar);
@@ -130,7 +128,7 @@ pub const Calendar = struct {
     }
 
     fn glowMoved(self: *Calendar) bool {
-        return interaction_surface.resampleGlow(&self.glow, self.pointer, .{ .x = 0, .y = 0, .w = 368, .h = self.logical_height });
+        return interaction_surface.resampleGlow(&self.glow, self.pointer);
     }
 
     pub fn refresh(self: *Calendar) void {
@@ -201,13 +199,12 @@ pub const Calendar = struct {
             }
             if (self.output.server.config.compositor.taskbar_position == .top) buf.flipVertical();
         }
-        self.logical_height = full_height;
         // The return-to-today header lights before its labels are drawn.
         const today_entry = &self.glow[2];
         today_entry.rect = .{ .x = 8, .y = 8, .w = 352, .h = 84 };
         today_entry.radius = 8;
         today_entry.enabled = true;
-        const today_sample = interaction_surface.glowEntrySample(today_entry, self.pointer, .{ .x = 0, .y = 0, .w = 368, .h = full_height });
+        const today_sample = interaction_surface.glowEntrySample(today_entry, self.pointer);
         button_widget.paintProximityGlowAt(&renderer, today_entry.rect, today_entry.radius, today_sample.distance, today_sample.x, today_sample.y);
         const local = localNow();
         var time: [64]u8 = undefined;
@@ -220,13 +217,12 @@ pub const Calendar = struct {
         viewed.tm_year = self.year - 1900;
         viewed.tm_mon = self.month - 1;
         label(&renderer, 24, 116, 238, 32, formatDate(&title, i18n.trc("date", "%B %Y"), &viewed, locale), 16, tokens.text_secondary, true);
-        const month_clip: interaction_surface.Rect = .{ .x = 0, .y = 0, .w = 368, .h = full_height };
         for ([_]struct { entry: usize, x: f32 }{ .{ .entry = 0, .x = 268 }, .{ .entry = 1, .x = 310 } }) |control| {
             const entry = &self.glow[control.entry];
             entry.rect = .{ .x = control.x, .y = 112, .w = 40, .h = 40 };
             entry.radius = 6;
             entry.enabled = true;
-            const sample = interaction_surface.glowEntrySample(entry, self.pointer, month_clip);
+            const sample = interaction_surface.glowEntrySample(entry, self.pointer);
             button_widget.paintProximityGlowAt(&renderer, entry.rect, entry.radius, sample.distance, sample.x, sample.y);
         }
         label(&renderer, 282, 116, 24, 32, "‹", 26, tokens.text_secondary, false);
@@ -341,7 +337,6 @@ test "calendar dates use a private regional locale and bounded translated patter
 
 test "calendar glow follows the month controls and the today header" {
     var cal: Calendar = .{ .output = undefined, .buffer_node = undefined, .year = 2026, .month = 12 };
-    cal.logical_height = 420;
     cal.glow[0].rect = .{ .x = 268, .y = 112, .w = 40, .h = 40 };
     cal.glow[1].rect = .{ .x = 310, .y = 112, .w = 40, .h = 40 };
     cal.glow[2].rect = .{ .x = 8, .y = 8, .w = 352, .h = 84 };
