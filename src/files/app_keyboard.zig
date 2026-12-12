@@ -444,21 +444,7 @@ pub fn pasteText(self: *App, bytes: []const u8) void {
     const edit = self.activeEditor() orelse return;
     if (self.focus == .filename) self.overwrite_pending = false;
     const revision = edit.text_revision;
-    // A multi-line field takes Windows and old Mac line breaks as '\n'.
-    var normalized: std.ArrayList(u8) = .empty;
-    defer normalized.deinit(self.allocator);
-    const text = if (edit.multiline and std.mem.indexOfScalar(u8, bytes, '\r') != null) lines: {
-        normalized.ensureTotalCapacity(self.allocator, bytes.len) catch return;
-        var i: usize = 0;
-        while (i < bytes.len) : (i += 1) {
-            if (bytes[i] == '\r') {
-                normalized.appendAssumeCapacity('\n');
-                if (i + 1 < bytes.len and bytes[i + 1] == '\n') i += 1;
-            } else normalized.appendAssumeCapacity(bytes[i]);
-        }
-        break :lines normalized.items;
-    } else bytes;
-    edit.insert(self.allocator, text) catch {
+    edit.paste(self.allocator, bytes) catch {
         self.setStatusNotice(@import("i18n").tr("Clipboard text is invalid or too long"), true);
         return;
     };
