@@ -242,7 +242,7 @@ stdenv.mkDerivation {
   meta = {
     description = "RediWM Wayland desktop";
     homepage = "https://github.com/oxydizer/rediwm";
-    license = with lib.licenses; AND [ (OR [ mit asl20 ]) cc-by-sa-40 ofl ];
+    license = with lib.licenses; [ mit asl20 cc-by-sa-40 ofl ];
     platforms = [ "x86_64-linux" ];
     mainProgram = "rediwm";
   };
