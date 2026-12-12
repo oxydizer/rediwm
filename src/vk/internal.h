@@ -33,6 +33,7 @@ struct vk_pipeline {
     VkPipeline pipeline;
 };
 struct vk_device {
+    struct owned_vk *owned;
     struct wlr_renderer *renderer;
     bool lost;
     struct wlr_allocator *allocator;
@@ -84,7 +85,15 @@ struct vk_frame_image {
     struct vk_image *image;
     bool initialize;
 };
+struct vk_staging {
+    VkBuffer buffer;
+    VkDeviceMemory memory;
+    void *mapped;
+    VkDeviceSize size;
+};
+
 struct vk_sample {
+    struct vk_staging upload;
     struct wl_list link;
     struct wlr_texture *key, *owned;
     struct wlr_drm_syncobj_timeline *wait_timeline;
