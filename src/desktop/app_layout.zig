@@ -13,7 +13,11 @@ pub fn refreshBottom(self: *App) void {
 
 /// Home and Trash start in the top-left corner (cells count from the right).
 pub fn defaultCell(self: *App, builtin: watcher.Builtin) grid.Cell {
-    return .{ .col = self.geometry.cols() - 1, .row = @as(i32, @intFromEnum(builtin)) - 1 };
+    return .{ .col = self.geometry.cols() - 1, .row = switch (builtin) {
+        .home => 0,
+        .trash => 1,
+        .none => unreachable,
+    } };
 }
 
 pub fn valid(self: *App, cell: grid.Cell) bool {
@@ -35,14 +39,13 @@ pub fn firstEmpty(self: *App) grid.Cell {
 }
 
 pub fn resize(self: *App, w: i32, h: i32) void {
-    var unmoved: [2]bool = @splat(false);
-    for (self.icons.items) |icon| if (icon.item.builtin != .none and icon.removed == null) {
-        const cell = self.defaultCell(icon.item.builtin);
-        unmoved[@intFromEnum(icon.item.builtin) - 1] = icon.cell.col == cell.col and icon.cell.row == cell.row;
+    var unmoved: std.EnumArray(watcher.Builtin, bool) = .initFill(false);
+    for (self.icons.items) |icon| if (icon.item.builtin != .none and icon.item.cell == null and icon.removed == null) {
+        unmoved.set(icon.item.builtin, std.meta.eql(icon.cell, self.defaultCell(icon.item.builtin)));
     };
     self.geometry.w = w;
     self.geometry.h = h;
-    for (self.icons.items) |*icon| if (icon.item.builtin != .none and unmoved[@intFromEnum(icon.item.builtin) - 1]) {
+    for (self.icons.items) |*icon| if (unmoved.get(icon.item.builtin)) {
         icon.cell = self.defaultCell(icon.item.builtin);
     };
     for (self.icons.items, 0..) |*icon, i| if (!self.valid(icon.cell) or self.occupied(icon.cell, i)) {

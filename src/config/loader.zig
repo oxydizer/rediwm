@@ -419,6 +419,8 @@ pub const DesktopConfig = struct {
     /// `desktopEnabled`: configs from before this section enabled the
     /// desktop by autostarting the retired rediwm-desktop client.
     enabled: ?bool = null,
+    show_home: bool = true,
+    show_trash: bool = true,
 };
 
 pub const IpcConfig = struct {

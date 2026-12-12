@@ -402,6 +402,8 @@ pub const source =
     \\
     \\[desktop]
     \\enabled = true                # desktop icons and wallpaper from ~/Desktop
+    \\show_home = true
+    \\show_trash = true
     \\
     \\# [notifications]
     \\# daemon = "dunst"            # optional external daemon; restart required

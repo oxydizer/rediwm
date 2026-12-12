@@ -80,11 +80,12 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     const zone_id = if (cc.server.world.workspaces.active and self.selected_workspace != 0) self.selected_workspace else if (cc.server.getDefaultOutput()) |out| @max(1, out.workspace_id) else 1;
     const panorama_card = try @import("desktop_panorama.zig").build(cc, a);
     const zone_card = try zoneCard(cc, a, zone_id);
-    if (cfg.desktop_mode.tiled()) return workspaceTree(self, cc, a, mode_card, panorama_card, zone_card);
+    const icons_card = try systemIconsCard(cc, a);
+    if (cfg.desktop_mode.tiled()) return workspaceTree(self, cc, a, mode_card, panorama_card, zone_card, icons_card);
     if (cfg.desktop_mode == .classic) {
-        const items = [_]W{ mode_card, panorama_card, zone_card, text(self.message, 12, true) };
-        const children = try a.dupe(W, items[0..if (self.message.len == 0) 3 else 4]);
-        if (children.len == 4) children[3].grid_span = true;
+        const items = [_]W{ mode_card, icons_card, panorama_card, zone_card, text(self.message, 12, true) };
+        const children = try a.dupe(W, items[0..if (self.message.len == 0) items.len - 1 else items.len]);
+        if (self.message.len != 0) children[children.len - 1].grid_span = true;
         return panel.pageGrid(children);
     }
     const controls = try card(a, &.{
@@ -130,6 +131,7 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     fixed_row.@"align" = .center;
     var root = try container(a, .column, &.{
         mode_card,
+        icons_card,
         controls,
         panorama_card,
         zone_card,
@@ -144,6 +146,46 @@ fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
         item.grid_span = true;
     };
     return panel.pageGrid(root.children);
+}
+
+fn systemIconsCard(cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
+    const settings = cc.server.config.desktop;
+    return card(a, &.{
+        panel.sectionTitle(i18n.tr("Desktop icons")),
+        try panel.allocatedRow(a, i18n.tr("Show Home"), .{ .name = "show_home", .kind = .{ .toggle = .{
+            .on = settings.show_home,
+            .owner = cc,
+            .on_change = showHomeChanged,
+        } } }),
+        try panel.allocatedRow(a, i18n.tr("Show Trash"), .{ .name = "show_trash", .kind = .{ .toggle = .{
+            .on = settings.show_trash,
+            .owner = cc,
+            .on_change = showTrashChanged,
+        } } }),
+    });
+}
+
+fn showHomeChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    saveIconVisibility(owner, "show_home", on);
+}
+
+fn showTrashChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    saveIconVisibility(owner, "show_trash", on);
+}
+
+fn saveIconVisibility(owner: ?*anyopaque, comptime key: []const u8, on: bool) void {
+    const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
+    @import("config").setting_save.saveDesktop(gpa, cc.server.io, cc.server.config.path, key, on) catch {
+        cc.desktop.message = i18n.tr("Could not save. Check the configuration file and try again.");
+        cc.refresh();
+        return;
+    };
+    @field(cc.server.config.desktop, key) = on;
+    cc.server.syncDesktop();
+    if (cc.desktop.message.len != 0) {
+        cc.desktop.message = "";
+        cc.refresh();
+    }
 }
 
 fn zoneCard(cc: *panel.ControlCenter, a: std.mem.Allocator, id: u8) !W {
@@ -270,7 +312,7 @@ fn windowChromeChanged(owner: ?*anyopaque, _: usize, on: bool) void {
 
 const gaps = [_]u32{ 0, 4, 8, 12, 16, 24, 32 };
 const gap_labels = [_][]const u8{ "0 px", "4 px", "8 px", "12 px", "16 px", "24 px", "32 px" };
-fn workspaceTree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, mode_card: W, panorama_card: W, zone_card: W) !W {
+fn workspaceTree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, mode_card: W, panorama_card: W, zone_card: W, icons_card: W) !W {
     const manager = &cc.server.world.workspaces;
     const id = if (section.selected_workspace > 0) section.selected_workspace else if (cc.server.getDefaultOutput()) |out| @max(1, out.workspace_id) else 1;
     section.selected_workspace = id;
@@ -305,8 +347,8 @@ fn workspaceTree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocat
         text(i18n.tr("Use the window menu or Super+V to float a window. “Always float this app” saves a choice for that app; patterns in floating_apps and [[window_rules]] still apply."), 12, true),
     });
     if (cc.server.config.compositor.desktop_mode == .scrolling)
-        return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, try scrollingCard(cc, a), spacing, floating, text(section.message, 12, true) });
-    return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, spacing, floating, text(section.message, 12, true) });
+        return container(a, .column, &.{ mode_card, icons_card, panorama_card, workspace_card, zone_card, try scrollingCard(cc, a), spacing, floating, text(section.message, 12, true) });
+    return container(a, .column, &.{ mode_card, icons_card, panorama_card, workspace_card, zone_card, spacing, floating, text(section.message, 12, true) });
 }
 
 const column_widths = [_]f32{ 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0 };

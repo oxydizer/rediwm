@@ -226,6 +226,8 @@ pub const idle_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(IdleConfig), 
 
 pub const desktop_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(DesktopConfig), FieldRule, null) = .{
     .enabled = .boolean,
+    .show_home = .boolean,
+    .show_trash = .boolean,
 };
 
 pub const ipc_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(IpcConfig), FieldRule, null) = .{

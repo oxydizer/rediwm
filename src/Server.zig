@@ -519,20 +519,27 @@ pub const previewTaskbarGeometry = server_taskbars.previewTaskbarGeometry;
 pub const applyTaskbarPosition = server_taskbars.applyTaskbarPosition;
 pub const updateTaskbarFullscreenVisibility = server_taskbars.updateTaskbarFullscreenVisibility;
 
-/// Starts or stops the compositor-drawn desktop to match `[desktop] enabled`.
+/// Applies the compositor-drawn desktop settings.
 pub fn syncDesktop(server: *Server) void {
-    if (config_loader.desktopEnabled(&server.config) == (server.desktop != null)) return;
-    if (server.desktop) |desktop| {
-        desktop.destroy();
-        server.desktop = null;
-        server.scheduleFrames();
+    if (!config_loader.desktopEnabled(&server.config)) {
+        if (server.desktop) |desktop| {
+            desktop.destroy();
+            server.desktop = null;
+            server.scheduleFrames();
+        }
         return;
     }
-    server.desktop = @import("desktop/embedded.zig").Desktop.create(server) catch |err| blk: {
-        log.err("desktop: {}", .{err});
-        break :blk null;
+    const desktop = server.desktop orelse blk: {
+        const created = @import("desktop/embedded.zig").Desktop.create(server) catch |err| {
+            log.err("desktop: {}", .{err});
+            return;
+        };
+        server.desktop = created;
+        created.app.worker.updateTheme(server.icon_theme_cfg);
+        break :blk created;
     };
-    if (server.desktop) |desktop| desktop.app.worker.updateTheme(server.icon_theme_cfg);
+    const settings = server.config.desktop;
+    if (desktop.app.setIconVisibility(settings.show_home, settings.show_trash)) desktop.schedule();
 }
 
 /// Shows the control center's Appearance page on the output under the cursor.

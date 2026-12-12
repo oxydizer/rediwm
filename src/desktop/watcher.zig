@@ -17,7 +17,7 @@ const a = std.heap.c_allocator;
 pub const Item = struct { inode: u64 = 0, device: u64 = 0, bytes: i64 = 0, path: []const u8, name: []const u8, icon: ?icons.Entry, exec: []const u8 = "", terminal: bool = false, folder: bool = false, cell: ?grid.Cell = null, builtin: Builtin = .none, untrusted: bool = false };
 /// Icons the desktop always shows: they are not files in the desktop folder,
 /// so they cannot be renamed, moved to the Trash or dropped onto.
-pub const Builtin = enum { none, home, trash };
+pub const Builtin = config.Builtin;
 pub const CreatedFolder = struct { path: []const u8, token: u64 };
 pub const Snapshot = struct {
     arena: std.heap.ArenaAllocator,
@@ -489,7 +489,7 @@ pub const Worker = struct {
             .{ .kind = .home, .name = i18n.tr("Home"), .path = home },
             .{ .kind = .trash, .name = i18n.tr("Trash"), .path = trash_files },
         };
-        for (entries) |entry| try list.append(mem, .{ .path = try mem.dupe(u8, entry.path), .name = entry.name, .icon = systemIcon(self.theme_cfg, self.io, entry.kind, state.last_full, size), .folder = true, .cell = config.lookup(mem, saved, entry.path), .builtin = entry.kind });
+        for (entries) |entry| try list.append(mem, .{ .path = try mem.dupe(u8, entry.path), .name = entry.name, .icon = systemIcon(self.theme_cfg, self.io, entry.kind, state.last_full, size), .folder = true, .cell = config.lookupBuiltin(mem, saved, entry.kind, entry.path), .builtin = entry.kind });
     }
     fn scan(self: *Worker) !*Snapshot {
         _ = c.pthread_mutex_lock(&self.mutex);
@@ -541,7 +541,7 @@ pub const Worker = struct {
             const folder = c.stat(path, &stat) == 0 and stat.st_mode & c.S_IFMT == c.S_IFDIR;
             var own_stat: c.struct_stat = undefined;
             const has_own_stat = c.lstat(path, &own_stat) == 0;
-            var item = Item{ .inode = if (has_own_stat) own_stat.st_ino else 0, .device = if (has_own_stat) own_stat.st_dev else 0, .bytes = if (has_own_stat) own_stat.st_size else 0, .path = path, .name = try mem.dupe(u8, entry.name), .icon = null, .folder = folder, .cell = config.lookup(mem, saved, path) };
+            var item = Item{ .inode = if (has_own_stat) own_stat.st_ino else 0, .device = if (has_own_stat) own_stat.st_dev else 0, .bytes = if (has_own_stat) own_stat.st_size else 0, .path = path, .name = try mem.dupe(u8, entry.name), .icon = null, .folder = folder, .cell = config.lookup(mem, saved, .{ .file = path }) };
             const resolved = if (entry.kind == .sym_link) c.realpath(path, null) else null;
             defer if (resolved != null) c.free(resolved);
             const target_name = if (resolved != null) std.mem.span(resolved) else entry.name;
