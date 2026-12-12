@@ -18,6 +18,8 @@ pub const CHeaders = struct {
     archive: *std.Build.Module,
     /// FFmpeg, libva and libdrm (`c_av`), for rediwm-video.
     av: *std.Build.Module,
+    /// GBM and DRM fourcc (`c_gbm`), for the recorder's capture pool.
+    gbm: *std.Build.Module,
 };
 
 pub const gfx_libs = [_][]const u8{ "cairo", "fontconfig", "freetype2", "harfbuzz", "xkbcommon" };
@@ -31,6 +33,7 @@ pub fn cHeaders(build: *std.Build, target: std.Build.ResolvedTarget, optimize: s
         .png = cHeader(build, target, optimize, build.path("src/c/png.h"), &.{"libpng16"}),
         .archive = cHeader(build, target, optimize, build.path("src/c/archive.h"), &.{"libarchive"}),
         .av = cHeader(build, target, optimize, build.path("src/c/av.h"), &av_libs),
+        .gbm = cHeader(build, target, optimize, build.path("src/c/gbm.h"), &.{ "gbm", "libdrm" }),
     };
 }
 

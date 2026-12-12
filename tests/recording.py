@@ -13,6 +13,7 @@ import time
 from PIL import Image, ImageChops, ImageStat
 
 from capture import get_capture_state, wait_for_capture_sessions
+from capture_fixture import build_client
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from screenshot_tool import picker_button_x, screenshot_shortcut, wait_for
 
@@ -76,7 +77,8 @@ def expected_backend(size, *, vaapi=True):
 
 def build_failpoints(tmp):
     hook = tmp / "recorder-failpoints.so"
-    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libavformat", "libavcodec", "libavutil"],
+    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libavformat", "libavcodec", "libavutil",
+                                     "libva", "gbm", "wayland-client"],
                                     text=True).split()
     subprocess.run(["cc", "-shared", "-fPIC", str(Path(__file__).with_name("recorder_failpoints.c")),
                     "-o", str(hook), *flags, "-ldl"], check=True)
@@ -334,6 +336,230 @@ def run_failpoints():
             stop_process(process)
             log.close()
     print("screen recording: deterministic backend selection and init-failure cleanup passed")
+
+
+def build_timings(tmp):
+    """Both C1 timing fixtures; see docs/plans/recording-gpu-resident-capture.md."""
+    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libavformat", "libavcodec",
+                                     "libavutil", "libswscale", "libva", "wayland-client"], text=True).split()
+    recorder_hook = tmp / "recorder-timings.so"
+    subprocess.run(["cc", "-shared", "-fPIC", str(Path(__file__).with_name("recorder_timings.c")),
+                    "-o", str(recorder_hook), *flags, "-ldl"], check=True)
+    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "wlroots-0.20", "libdrm"],
+                                    text=True).split()
+    compositor_hook = tmp / "capture-copy-timings.so"
+    subprocess.run(["cc", "-shared", "-fPIC", str(Path(__file__).with_name("capture_copy_timings.c")),
+                    "-o", str(compositor_hook), *flags, "-ldl"], check=True)
+    return recorder_hook, compositor_hook
+
+
+def timing_stats(samples):
+    """count, median, 95th and 99th percentile of a per-frame cost list, in microseconds."""
+    if not samples:
+        return 0, 0, 0, 0
+    ordered = sorted(samples)
+    count = len(ordered)
+    p = lambda percentile: ordered[min(count - 1, (count * percentile + 99) // 100)]
+    return count, ordered[count // 2], p(95), p(99)
+
+
+def build_frame_costs(tmp):
+    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libavformat", "libavcodec",
+                                     "libavutil", "libswscale"], text=True).split()
+    probe = tmp / "recorder-frame-costs"
+    subprocess.run(["cc", "-O2", str(Path(__file__).with_name("recorder_frame_costs.c")),
+                    "-o", str(probe), *flags], check=True)
+    return probe
+
+
+def run_frame_costs():
+    """Isolated per-stage costs: copy, conversion and upload separately.
+
+    `tests/recorder_frame_costs.c` needs no compositor or Wayland client:
+    deterministic content, fixed iteration count, warmup excluded. The
+    numbers go with the in-situ `--timings` baseline into
+    docs/plans/recording-gpu-resident-capture.md.
+    """
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-costs-") as directory:
+        tmp = Path(directory)
+        probe = build_frame_costs(tmp)
+        cases = [
+            ("1280", "720", "bgra"),    # the SDR negotiation and harness size
+            ("1920", "1080", "bgra"),   # a common physical mode
+            ("2560", "1440", "bgra"),   # scaling beyond the harness
+            ("1280", "720", "x2rgb10"), # the HDR output's packed format
+            ("1280", "720", "rgb24"),   # the NVIDIA GLES packed 24-bit format
+        ]
+        for width, height, pixel_format in cases:
+            result = subprocess.run([str(probe), width, height, pixel_format, "300"],
+                                    capture_output=True, text=True, timeout=120)
+            assert result.returncode == 0, f"the cost probe failed:\n{result.stderr}"
+            print(result.stdout.strip())
+    print("screen recording: isolated per-frame cost decomposition passed")
+
+
+def run_dmabuf_vaapi(*, size=(1280, 720), node=None):
+    """C1 feasibility: the Batch C AMD pipeline without the compositor.
+
+    `tests/recorder_dmabuf_vaapi.c` imports a GBM DMA-BUF into VAAPI,
+    converts RGB to NV12 on the GPU through the video processor, encodes
+    h264_vaapi from the same surfaces and verifies the colour. A node
+    whose VAAPI driver cannot do this skips; a converted colour that is
+    not the source's is a failure on any machine. See
+    docs/plans/recording-gpu-resident-capture.md.
+    """
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-dmabuf-") as directory:
+        tmp = Path(directory)
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libavformat", "libavcodec",
+                                        "libavutil", "libva", "libva-drm", "gbm", "libdrm"],
+                                       text=True).split()
+        probe = tmp / "recorder-dmabuf-vaapi"
+        subprocess.run(["cc", "-O2", str(Path(__file__).with_name("recorder_dmabuf_vaapi.c")),
+                        "-o", str(probe), *flags], check=True)
+        nodes = [node] if node is not None else sorted(Path("/dev/dri").glob("renderD*"))
+        assert nodes, "no DRM render nodes under /dev/dri"
+        for node in nodes:
+            results = []
+            for pixel_format in ("xrgb8888", "x2rgb10"):
+                movie = tmp / f"dmabuf-vaapi-{node.name}-{pixel_format}.h264"
+                result = subprocess.run([str(probe), str(node), str(size[0]), str(size[1]), "120", str(movie), pixel_format],
+                                        capture_output=True, text=True, timeout=120)
+                if result.returncode == 4:
+                    raise AssertionError(f"a converted colour was wrong on {node}:\n{result.stdout}{result.stderr}")
+                if result.returncode != 0:
+                    print(f"dmabuf-vaapi: {node.name} refused the {pixel_format} import "
+                          f"({result.stderr.strip().splitlines()[-1] if result.stderr.strip() else result.returncode})")
+                    break
+                encoded = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name",
+                                          "-of", "csv=p=0", str(movie)], capture_output=True, text=True)
+                assert "h264" in encoded.stdout, "the zero-copy encode did not produce H.264"
+                results.append((pixel_format, result.stdout.strip()))
+            if len(results) == 2:
+                medians = {}
+                for pixel_format, output_text in results:
+                    print(output_text)
+                    print(f"screen recording: {pixel_format} GBM DMA-BUF to VAAPI zero-copy pipeline passed on {node}")
+                    total = next(line for line in output_text.splitlines() if line.startswith("dmabuf-vaapi stage vpp-total "))
+                    medians[pixel_format] = int(total.split(" median ")[1].split()[0])
+                return medians
+    print("SKIP: no render node imports DMA-BUFs into VAAPI on this machine")
+    return {}
+
+
+def run_dmabuf_sync():
+    """C1 synchronization qualification: implicit dma_resv, both directions.
+
+    `tests/recorder_dmabuf_sync.c` runs an unrelated, exec'd EGL writer
+    (the compositor's mechanism) against this process's VAAPI reader (the
+    recorder's consume step) over a shared two-buffer DMA-BUF ring, with
+    no fences anywhere in phase 2. Torn frames on a capable node are a
+    failure; a node without the capability skips. See
+    docs/plans/recording-gpu-resident-capture.md.
+    """
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-sync-") as directory:
+        tmp = Path(directory)
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libva", "libva-drm",
+                                        "gbm", "libdrm", "egl", "glesv2"], text=True).split()
+        probe = tmp / "recorder-dmabuf-sync"
+        subprocess.run(["cc", "-O2", str(Path(__file__).with_name("recorder_dmabuf_sync.c")),
+                        "-o", str(probe), *flags], check=True)
+        device = os.environ.get("WLR_RENDER_DRM_DEVICE")
+        nodes = [Path(device).resolve()] if device else sorted(Path("/dev/dri").glob("renderD*"))
+        assert nodes, "no DRM render nodes under /dev/dri"
+        for node in nodes:
+            result = subprocess.run([str(probe), str(node), "1280", "720", "400"],
+                                     capture_output=True, text=True, timeout=180)
+            print(result.stdout.strip())
+            if result.returncode == 4:
+                raise AssertionError(f"implicit DMA-BUF synchronization tore frames on {node}:\n"
+                                     f"{result.stdout}{result.stderr}")
+            if result.returncode == 0:
+                print(f"screen recording: implicit DMA-BUF synchronization held on {node}")
+                return
+            reason = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else str(result.returncode)
+            print(f"dmabuf-sync: {node.name} could not run the probe ({reason})")
+    print("SKIP: no render node can run the synchronization probe on this machine")
+
+
+def run_dmabuf_blit():
+    """C1: the compositor's DMA-BUF capture blit under the --timings workload.
+
+    The same headless harness and renderer as `--timings` (1280x720), with
+    `tests/capture_copy_timings.c` in the compositor and the existing
+    capture fixture driving repeated ext-image-copy-capture DMA-BUF
+    captures. The blit cost lines up beside the SHM readback copy's
+    occupancy in docs/plans/recording-gpu-resident-capture.md, and the
+    readback stage must stay empty: a DMA-BUF destination never reads
+    pixels back to the CPU.
+    """
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-blit-") as directory:
+        tmp = Path(directory)
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "wlroots-0.20", "libdrm"],
+                                        text=True).split()
+        shim = tmp / "capture-copy-timings.so"
+        subprocess.run(["cc", "-shared", "-fPIC", str(Path(__file__).with_name("capture_copy_timings.c")),
+                        "-o", str(shim), *flags, "-ldl"], check=True)
+        client = build_client(tmp) or tmp / "client"
+        timing_log = tmp / "compositor-timing.log"
+        process, log = spawn_compositor(
+            tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
+            env_extra={"HOME": str(tmp), "XDG_CACHE_HOME": str(tmp / "cache"),
+                       "LD_PRELOAD": str(shim), "REDIWM_TIMING_LOG": str(timing_log)},
+        )
+        fixture = None
+        try:
+            wait_for(lambda: next(tmp.glob("wayland-*"), None) is not None,
+                     "the compositor did not create its Wayland socket")
+            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            client_log = tmp / "client.log"
+            with client_log.open("w") as output:
+                fixture = subprocess.Popen(
+                    [str(client)], stdin=subprocess.PIPE, stdout=output, stderr=output, text=True,
+                    env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display),
+                )
+            wait_for(lambda: "presented\n" in client_log.read_text(), "fixture window did not present")
+            marks = client_log.read_text().splitlines()
+
+            def send(command):
+                fixture.stdin.write(command + "\n")
+                fixture.stdin.flush()
+
+            def wait_line(prefix):
+                def find():
+                    text = client_log.read_text().splitlines()
+                    for line in text[len(marks):]:
+                        if line.startswith(prefix):
+                            return line
+                    return None
+                reply = wait_for(find, f"no reply to a command expecting {prefix!r}")
+                marks.extend(client_log.read_text().splitlines()[len(marks):])
+                return reply
+
+            copies = 20
+            for _ in range(copies):
+                send("capture_dmabuf")
+                wait_line("ready ")
+            send("quit")
+            assert fixture.wait(timeout=15) == 0, "the capture fixture did not exit cleanly"
+        except Exception:
+            log.flush()
+            print(Path(log.name).read_text()[-10000:])
+            raise
+        finally:
+            if fixture is not None and fixture.poll() is None:
+                stop_process(fixture)
+            stop_process(process)
+            log.close()
+
+        lines = timing_log.read_text().splitlines()
+        blits = [int(line.split()[2]) for line in lines
+                 if line.startswith("compositor-timing capture-copy ") and line.endswith("1280x720")]
+        readbacks = [line for line in lines if line.startswith("compositor-timing readback ")]
+        assert not readbacks, "the DMA-BUF captures read pixels back to the CPU:\n" + "\n".join(readbacks)
+        count, median, p95, p99 = timing_stats(blits)
+        assert count >= copies - 2, f"too few blit samples: {count}\n" + timing_log.read_text()
+        print(f"timings compositor dmabuf-blit count {count} median {median} p95 {p95} p99 {p99} (us/copy at 1280x720)")
+    print("screen recording: compositor DMA-BUF blit measured with no CPU readback passed")
 
 
 def run_custom_dirs():
@@ -650,12 +876,32 @@ def run():
 
 
 if __name__ == "__main__":
+    from recorder_gpu import run_gpu_capture, run_gpu_performance, run_gpu_profile, run_timings
+
     if "--hdr-capture" in sys.argv:
         run_hdr()
     elif "--software-fallback" in sys.argv:
         run_software_fallback()
     elif "--failpoints" in sys.argv:
         run_failpoints()
+    elif "--gpu-capture" in sys.argv:
+        run_gpu_capture()
+    elif "--gpu-performance" in sys.argv:
+        run_gpu_performance()
+    elif "--gpu-profile" in sys.argv:
+        run_gpu_profile(Path(sys.argv[sys.argv.index("--gpu-profile") + 1]))
+    elif "--gpu-endurance" in sys.argv:
+        run_timings(qualify=True, gpu=True, duration=120, stress=True)
+    elif "--timings" in sys.argv:
+        run_timings()
+    elif "--frame-costs" in sys.argv:
+        run_frame_costs()
+    elif "--dmabuf-vaapi" in sys.argv:
+        run_dmabuf_vaapi()
+    elif "--dmabuf-sync" in sys.argv:
+        run_dmabuf_sync()
+    elif "--dmabuf-blit" in sys.argv:
+        run_dmabuf_blit()
     elif "--xdg-dirs" in sys.argv:
         run_custom_dirs()
         run_failed_cleanup()
