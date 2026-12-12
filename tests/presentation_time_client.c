@@ -170,9 +170,25 @@ static void swap_opaque(void) {
     const EGLint attributes[] = {
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
-    EGLConfig config;
+    // The component sizes passed to eglChooseConfig are minima. A
+    // ten-bit default may not be scannable on the primary SDR plane.
     EGLint count;
-    assert(eglChooseConfig(egl, attributes, &config, 1, &count) && count == 1);
+    assert(eglChooseConfig(egl, attributes, NULL, 0, &count) && count > 0);
+    EGLConfig *configs = calloc(count, sizeof(*configs));
+    assert(configs && eglChooseConfig(egl, attributes, configs, count, &count));
+    EGLConfig config = NULL;
+    for (int i = 0; i < count; i++) {
+      EGLint red, green, blue, alpha;
+      assert(eglGetConfigAttrib(egl, configs[i], EGL_RED_SIZE, &red));
+      assert(eglGetConfigAttrib(egl, configs[i], EGL_GREEN_SIZE, &green));
+      assert(eglGetConfigAttrib(egl, configs[i], EGL_BLUE_SIZE, &blue));
+      assert(eglGetConfigAttrib(egl, configs[i], EGL_ALPHA_SIZE, &alpha));
+      if (red != 8 || green != 8 || blue != 8) continue;
+      config = configs[i];
+      if (!alpha) break;
+    }
+    free(configs);
+    assert(config);
     const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
     EGLContext context = eglCreateContext(egl, config, EGL_NO_CONTEXT, version);
     assert(context != EGL_NO_CONTEXT);
@@ -249,11 +265,52 @@ static const struct wl_output_listener output_listener = {
     .description = output_description,
 };
 
+// Hide a software pointer for the scanout probe on virtual GPUs.
+// The physical qualification keeps its cursor visible.
+static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial,
+        struct wl_surface *entered, wl_fixed_t x, wl_fixed_t y) {
+  (void)data; (void)x; (void)y;
+  if (entered == surface) wl_pointer_set_cursor(pointer, serial, NULL, 0, 0);
+}
+
+static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *left) {
+  (void)data; (void)pointer; (void)serial; (void)left;
+}
+
+static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+  (void)data; (void)pointer; (void)time; (void)x; (void)y;
+}
+
+static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time,
+        uint32_t button, uint32_t state) {
+  (void)data; (void)pointer; (void)serial; (void)time; (void)button; (void)state;
+}
+
+static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value) {
+  (void)data; (void)pointer; (void)time; (void)axis; (void)value;
+}
+
+static const struct wl_pointer_listener pointer_listener = {
+  .enter = pointer_enter, .leave = pointer_leave, .motion = pointer_motion,
+  .button = pointer_button, .axis = pointer_axis,
+};
+
+static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
+  (void)data;
+  if (caps & WL_SEAT_CAPABILITY_POINTER)
+    wl_pointer_add_listener(wl_seat_get_pointer(seat), &pointer_listener, NULL);
+}
+
+static const struct wl_seat_listener seat_listener = {.capabilities = seat_capabilities};
+
 static void registry_global(void *data, struct wl_registry *registry,
     uint32_t id, const char *interface, uint32_t version) {
   (void)data;
   if (!strcmp(interface, wl_compositor_interface.name)) {
     compositor = wl_registry_bind(registry, id, &wl_compositor_interface, 4);
+  } else if (!strcmp(interface, wl_seat_interface.name) && getenv("REDIWM_TEST_HIDE_CURSOR")) {
+    struct wl_seat *seat = wl_registry_bind(registry, id, &wl_seat_interface, 1);
+    wl_seat_add_listener(seat, &seat_listener, NULL);
   } else if (!strcmp(interface, wl_shm_interface.name)) {
     shm = wl_registry_bind(registry, id, &wl_shm_interface, 1);
   } else if (!strcmp(interface, xdg_wm_base_interface.name)) {
