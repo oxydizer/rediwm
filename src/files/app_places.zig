@@ -549,8 +549,13 @@ pub fn startDeviceOp(self: *App, volume: *const volumes_mod.Volume, unmount: boo
     const monitor = self.devices orelse return;
     if (self.device_op != null) return;
     const id = self.allocator.dupe(u8, volume.id) catch return;
+    const accepted = if (unmount) monitor.tryUnmount(id) else monitor.tryMount(id);
+    if (!accepted) {
+        self.allocator.free(id);
+        self.setStatusNotice(tr("Could not start device operation"), true);
+        return;
+    }
     self.device_op = .{ .id = id, .unmount = unmount, .open = open, .navigation = self.navigation_count };
-    if (unmount) monitor.unmount(volume.id) else monitor.mount(volume.id);
     // Unmounting waits for pending writes, which can take a while.
     self.setStatusNotice(if (unmount) tr("Ejecting…") else tr("Mounting…"), false);
 }
@@ -586,6 +591,7 @@ pub fn ejectDevice(self: *App, k: usize) void {
 
 pub fn deviceResult(self: *App, result: *const volumes_mod.Result) void {
     const device_op = self.device_op orelse return;
+    if (device_op.unmount != (result.unmount != 0) or !std.mem.eql(u8, device_op.id, volumes_mod.resultId(result))) return;
     self.device_op = null;
     defer self.allocator.free(device_op.id);
     var label_buf: [96]u8 = undefined;
