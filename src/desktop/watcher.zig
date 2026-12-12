@@ -105,8 +105,15 @@ pub const OpenWithLaunchResult = struct {
     }
 };
 
+pub const VolumeCapacityResult = struct {
+    token: u64,
+    target: mounted_volumes.Target,
+    capacity: ?@import("volume_capacity.zig").Capacity = null,
+    error: ?@import("volume_capacity.zig").Error = null,
+};
+
 pub const Command = struct {
-    kind: enum { launch, launch_intent, open_with_discover, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust },
+    kind: enum { launch, launch_intent, open_with_discover, volume_capacity, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust },
     path: []const u8,
     value: []const u8 = "",
     terminal: bool = false,
@@ -223,6 +230,7 @@ pub const Worker = struct {
     launched: ?Launched = null,
     open_with_result: ?OpenWithResult = null,
     open_with_launch_result: ?OpenWithLaunchResult = null,
+    volume_capacity_result: ?VolumeCapacityResult = null,
     /// Worker-owned until published with the matching directory snapshot.
     created_folder: ?CreatedFolder = null,
     /// Every spawned launch, for the host to give its own systemd scope.
@@ -274,6 +282,7 @@ pub const Worker = struct {
         if (self.wake_worker >= 0) _ = c.close(self.wake_worker);
         if (self.wake_main >= 0) _ = c.close(self.wake_main);
         if (self.pending) |pending| pending.destroy();
+        self.volume_capacity_result = null;
         if (self.open_with_result) |result_value| {
             var result = result_value;
             result.deinit();
@@ -401,6 +410,18 @@ pub const Worker = struct {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
         return self.child_env.clone(a);
+    }
+
+    pub fn takeVolumeCapacityResult(self: *Worker) ?VolumeCapacityResult {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const result = self.volume_capacity_result;
+        self.volume_capacity_result = null;
+        return result;
+    }
+
+    pub fn requestVolumeCapacity(self: *Worker, path: []const u8, target: mounted_volumes.Target, token: u64) bool {
+        return self.enqueueOwned(.{ .kind = .volume_capacity, .path = path, .volume = target, .token = token });
     }
 
     pub fn takeOpenWithResult(self: *Worker) ?OpenWithResult {
@@ -769,6 +790,27 @@ pub const Worker = struct {
 
     fn execute(self: *Worker, cmd: Command) !void {
         switch (cmd.kind) {
+            .volume_capacity => {
+                const target = cmd.volume orelse return error.MissingVolumeTarget;
+                var result: VolumeCapacityResult = .{ .token = cmd.token, .target = target };
+                if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path)) {
+                    result.error = error.MountChanged;
+                } else {
+                    result.capacity = @import("volume_capacity.zig").probe(cmd.path, target.mount_id) catch |err| blk: {
+                        result.error = err;
+                        break :blk null;
+                    };
+                }
+                // Revocation while probing wins; never publish stats for a stale session.
+                if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path)) {
+                    result.capacity = null;
+                    result.error = error.MountChanged;
+                }
+                _ = c.pthread_mutex_lock(&self.mutex);
+                self.volume_capacity_result = result;
+                _ = c.pthread_mutex_unlock(&self.mutex);
+                signal(self.wake_main);
+            },
             .open_with_discover => {
                 const selected = cmd.paths orelse return error.MissingOpenWithPaths;
                 var result = OpenWithResult{ .token = cmd.token };
