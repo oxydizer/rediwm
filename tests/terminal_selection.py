@@ -136,11 +136,37 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
         ipc.wait_for_frame()
         ipc.click_at(client["x"] + 265, client["y"] + 124)  # Auto copy selection.
 
+        state = tmp / "state/rediwm/terminal-auto-copy-selection"
+        wait_for(lambda: state.exists() and state.read_text() == "false\\n",
+                 "auto-copy preference was not saved")
+
         own_selection("kept clipboard")
         ipc.click_at(*three)
         ipc.click_at(*three)
         wait_for(lambda: read_selection(True) == b"three", "turning auto copy off changed primary selection")
         assert read_selection(False) == b"kept clipboard", "auto copy stayed enabled"
+
+        # A fresh process must not overwrite the regular clipboard either.
+        reopened = launch("-e", sys.executable, "-c", SELECTION_PROBE)
+        try:
+            ipc.wait_for("window_mapped", app_id="rediwm-terminal")
+            title("selection probe ready")
+            other = next(w for w in windows() if w["id"] != wid)
+            ipc.focus_window(other["id"])
+            ipc.wait_for("window_geometry_settled", window_id=other["id"])
+            ipc.wait_for_frame()
+            other_box = ipc.get_window_debug(other["id"])["client_box"]
+            own_selection("command block survives")
+            ipc.click_at(other_box["x"] + 35, other_box["y"] + 10)
+            ipc.click_at(other_box["x"] + 35, other_box["y"] + 10)
+            assert read_selection(False) == b"command block survives", (
+                "a fresh terminal ignored the saved disabled auto-copy preference"
+            )
+        finally:
+            stop_process(reopened)
+            ipc.wait_for("window_closed", window_id=other["id"])
+            ipc.focus_window(wid)
+            own_selection("kept clipboard")
 
         x, y = client["x"] + 160, client["y"] + 66
         ipc.click_at(x, y, button=0x111)
