@@ -60,9 +60,20 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // suffix included. The compositor reads it after this process exits;
     // stdout is this protocol and nothing else.
     var line: [destination.max_path + 1]u8 = undefined;
-    if (std.fmt.bufPrint(&line, "{s}\n", .{published})) |reported| {
-        _ = c.write(c.STDOUT_FILENO, reported.ptr, reported.len);
-    } else |_| std.log.warn("published path too long to report: {s}", .{published});
+    const reported = std.fmt.bufPrint(&line, "{s}\\n", .{published}) catch {
+        std.log.warn("published path too long to report", .{});
+        return error.CannotReportRecording;
+    };
+    var offset: usize = 0;
+    while (offset < reported.len) {
+        const count = c.write(c.STDOUT_FILENO, reported.ptr + offset, reported.len - offset);
+        if (count < 0 and std.posix.errno(count) == .INTR) continue;
+        if (count <= 0) {
+            std.log.warn("could not report the published recording path", .{});
+            return error.CannotReportRecording;
+        }
+        offset += @intCast(count);
+    }
 }
 
 fn stop(_: std.posix.SIG) callconv(.c) void {
