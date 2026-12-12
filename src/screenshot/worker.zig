@@ -17,6 +17,9 @@ pub const Job = struct {
     capture_mode: []const u8,
     frame_seq: u64,
     path: ?[]const u8,
+    /// `path` is the shared default-destination *base*: publishing suffixes
+    /// around collisions and reports the actual path in the result.
+    auto_path: bool = false,
     pixels: []u32,
     crop_applied: ?protocol.RectData = null,
 };
@@ -194,7 +197,13 @@ pub const WorkerPool = struct {
 
     fn processJob(allocator: std.mem.Allocator, job: Job) Result {
         const result = processJobInner(allocator, job);
-        if (result.path == null) if (job.path) |path| allocator.free(path);
+        // The base of an auto destination is consumed by the published path
+        // in the result; an explicit path's ownership only moves on success.
+        if (job.auto_path) {
+            if (job.path) |base| allocator.free(base);
+        } else if (result.path == null) {
+            if (job.path) |path| allocator.free(path);
+        }
         return result;
     }
 
@@ -241,6 +250,39 @@ pub const WorkerPool = struct {
         }
 
         if (job.path) |dest_path| {
+            if (job.auto_path) {
+                // The shared default destination: publish onto the first
+                // free candidate and report where the capture really landed.
+                const published = @import("save.zig").writePngAuto(allocator, dest_path, png_bytes) catch |err| {
+                    const msg = std.fmt.allocPrint(allocator, "CaptureFailed: could not save {s}: {s}", .{ dest_path, @errorName(err) }) catch null;
+                    return .{
+                        .job_id = job.job_id,
+                        .client_id = job.client_id,
+                        .request_id = job.request_id,
+                        .width = job.width,
+                        .height = job.height,
+                        .output_name = job.output_name,
+                        .capture_mode = job.capture_mode,
+                        .frame_seq = job.frame_seq,
+                        .crop_applied = job.crop_applied,
+                        .err_msg = msg,
+                    };
+                };
+                return .{
+                    .job_id = job.job_id,
+                    .client_id = job.client_id,
+                    .request_id = job.request_id,
+                    .width = job.width,
+                    .height = job.height,
+                    .output_name = job.output_name,
+                    .capture_mode = job.capture_mode,
+                    .frame_seq = job.frame_seq,
+                    .crop_applied = job.crop_applied,
+                    .path = published,
+                    .data = null,
+                    .png = if (job.client_id == null) allocator.dupe(u8, png_bytes) catch null else null,
+                };
+            }
             // Write PNG to file
             @import("save.zig").writePngFile(dest_path, png_bytes) catch |err| {
                 const msg = std.fmt.allocPrint(allocator, "CaptureFailed: could not save {s}: {s}", .{ dest_path, @errorName(err) }) catch null;

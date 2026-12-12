@@ -2,6 +2,7 @@
 """Record real Wayland frames from the desktop picker and verify the saved MP4s."""
 import json
 import os
+import re
 import socket
 import sys
 from pathlib import Path
@@ -27,6 +28,17 @@ def probe(path, minimum_duration=0):
     assert float(movie["format"]["duration"]) > minimum_duration, movie["format"]
     assert path.stat().st_mode & 0o777 == 0o600
     return video["width"], video["height"]
+
+
+# Recording-YYYY-MM-DD_HH-MM-SS.mp4, with the collision suffix before the
+# extension when an existing file took the name.
+RECORDING_NAME = re.compile(r"^Recording-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d{3})?\.mp4$")
+
+
+def published(shots):
+    """Published recordings only: staging files use .part-* names and
+    final .mp4 files appear only after atomic publication."""
+    return [p for p in shots.glob("*.mp4") if p.stat().st_size > 0]
 
 
 def recording_shortcut(ipc):
@@ -324,6 +336,222 @@ def run_failpoints():
     print("screen recording: deterministic backend selection and init-failure cleanup passed")
 
 
+def run_custom_dirs():
+    """user-dirs.dirs names the recording destination: XDG_VIDEOS_DIR is
+    honored, localized and spaced names included, and the default Videos
+    tree is never created beside it."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-xdg-") as directory:
+        tmp = Path(directory)
+        config = tmp / ".config"
+        config.mkdir()
+        (config / "user-dirs.dirs").write_text('XDG_VIDEOS_DIR="$HOME/My Films"\n')
+        process, log = spawn_compositor(
+            tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
+            env_extra={"HOME": str(tmp), "WLR_RENDERER_ALLOW_SOFTWARE": "1"},
+        )
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                output = ipc.get_outputs()[0]["name"]
+                clean_path = tmp / "screen.png"
+                ipc.screenshot(path=str(clean_path), output=output)
+                clean = Image.open(clean_path).convert("RGB")
+                shots = tmp / "My Films" / "Recordings"
+                recording_shortcut(ipc)
+                ipc.click_at(picker_button_x(clean.width, "monitor"), 45)
+                wait_for_capture_sessions(ipc, 1, "recording session did not start")
+                wait_for(lambda: next(shots.glob("*.part-*"), None), "recorder received no frames")
+                assert not (tmp / "Videos").exists(), "the default destination was created beside the configured one"
+                # The shortcut toggles stop; the clip publishes its staged
+                # bytes onto the first free name and reports it.
+                recording_shortcut(ipc)
+                region = wait_for(lambda: next(iter(published(shots)), None), "recording did not save")
+                assert RECORDING_NAME.match(region.name), region.name
+                assert probe(region) == clean.size, "configured-destination recording has the wrong dimensions"
+                wait_for_capture_sessions(ipc, 0, "recording did not stop")
+                assert process.poll() is None
+                print("screen recording: configured XDG destination passed")
+        except Exception:
+            log.flush()
+            print(Path(log.name).read_text()[-10000:])
+            raise
+        finally:
+            stop_process(process)
+            log.close()
+
+
+def run_intervening_writer():
+    """A file that appears at the intended destination during a recording is
+    never overwritten: the recording publishes past it with a numeric suffix,
+    the intervening file keeps its exact bytes — empty ones included — and
+    the completion notification reports the actual, suffixed path."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-writer-") as directory:
+        tmp = Path(directory)
+        process, log = spawn_compositor(
+            tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
+            env_extra={"HOME": str(tmp), "WLR_RENDERER_ALLOW_SOFTWARE": "1"},
+        )
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                output = ipc.get_outputs()[0]["name"]
+                clean_path = tmp / "screen.png"
+                ipc.screenshot(path=str(clean_path), output=output)
+                clean = Image.open(clean_path).convert("RGB")
+                shots = tmp / "Videos" / "Recordings"
+
+                for intervening, note in ((b"meanwhile, an unrelated file", "content"),
+                                           (b"", "empty")):
+                    # A fresh timestamped name per pass.
+                    time.sleep(2)
+                    before = set(shots.glob("*.mp4"))
+                    recording_shortcut(ipc)
+                    ipc.click_at(picker_button_x(clean.width, "monitor"), 45)
+                    wait_for(lambda: next(shots.glob("*.part-*"), None), "recorder received no frames")
+                    # The staging file's own name reveals the intended
+                    # destination; take it over as an unrelated writer.
+                    staging = next(shots.glob("*.part-*"))
+                    intended = staging.with_name(staging.name.split(".part-")[0])
+                    intended.write_bytes(intervening)
+                    recording_shortcut(ipc)
+                    actual = wait_for(lambda: next((p for p in published(shots) if p not in before and p != intended), None),
+                                      f"{note}: recording did not save")
+                    assert actual != intended and "-001" in actual.name, \
+                        f"{note}: the recording did not suffix past the intervening file"
+                    assert RECORDING_NAME.match(actual.name), actual.name
+                    assert probe(actual) == clean.size, f"{note}: suffixed recording has the wrong dimensions"
+                    # The intervening file is untouched, byte for byte.
+                    assert intended.exists() and intended.read_bytes() == intervening, \
+                        f"{note}: the intervening file was modified"
+                    # The notification names the file that exists, not the
+                    # frozen base; it is posted after the child reports.
+                    wait_for(lambda: str(actual) in json.dumps(ipc.get_notifications()),
+                             f"{note}: the notification did not report the actual path")
+                    assert process.poll() is None
+                print("screen recording: intervening writers are suffixed past, never overwritten")
+        except Exception:
+            log.flush()
+            print(Path(log.name).read_text()[-10000:])
+            raise
+        finally:
+            stop_process(process)
+            log.close()
+
+
+def run_concurrent_recordings():
+    """Two recorders competing for one timestamp publish distinct files:
+    one takes the name, the other suffixes, both report their own actual
+    path on stdout, and neither overwrites the other."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-race-") as directory:
+        tmp = Path(directory)
+        process, log = spawn_compositor(
+            tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
+            env_extra={"HOME": str(tmp), "WLR_RENDERER_ALLOW_SOFTWARE": "1"},
+        )
+        racers = []
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                output = ipc.get_outputs()[0]["name"]
+                clean_path = tmp / "screen.png"
+                ipc.screenshot(path=str(clean_path), output=output)
+                clean = Image.open(clean_path).convert("RGB")
+                display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+                base = tmp / "race.mp4"
+                for _ in range(2):
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                        connection.connect(str(tmp / display))
+                        racers.append(subprocess.Popen(
+                            [str(ROOT / "zig-out/bin/rediwm-recorder"), "--managed", output, str(base),
+                             "--auto-destination"],
+                            stdin=connection, stdout=subprocess.PIPE, stderr=log,
+                        ))
+                wait_for_capture_sessions(ipc, 2, "both racers did not start")
+                wait_for(lambda: len(list(tmp.glob("race.mp4.part-*"))) == 2, "both racers received no frames")
+                time.sleep(1.05)
+                reports = []
+                for racer in racers:
+                    racer.terminate()
+                    line, _ = racer.communicate(timeout=15)
+                    assert racer.returncode == 0, "a racing recorder did not finalize"
+                    published_path = Path(line.decode().strip())
+                    assert published_path.exists() and published_path.stat().st_size > 0, \
+                        "a racing recorder reported a path it did not publish"
+                    reports.append(published_path)
+                # The same base yielded two distinct names: the base and its
+                # -001 suffix, whoever won them.
+                assert sorted(str(p) for p in reports) == sorted([str(base), str(tmp / "race-001.mp4")]), reports
+                for report in reports:
+                    assert probe(report) == clean.size
+                wait_for_capture_sessions(ipc, 0, "the racers kept their capture sessions")
+                assert process.poll() is None
+                print("screen recording: concurrent recordings on one timestamp publish distinct names")
+        except Exception:
+            log.flush()
+            print(Path(log.name).read_text()[-10000:])
+            raise
+        finally:
+            for racer in racers:
+                if racer.poll() is None:
+                    stop_process(racer)
+            stop_process(process)
+            log.close()
+
+
+def run_failed_cleanup():
+    """A recorder that fails mid-capture leaves nothing behind, and removes
+    nothing it does not own: files already at the destination names — content
+    or empty — survive byte for byte, and no staging file leaks."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-fail-") as directory:
+        tmp = Path(directory)
+        hook = build_failpoints(tmp)
+        process, log = spawn_compositor(
+            tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
+            env_extra={"HOME": str(tmp), "LD_PRELOAD": str(hook),
+                       "REDIWM_TEST_FAILPOINT": "avformat_write_header"},
+        )
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                output = ipc.get_outputs()[0]["name"]
+                clean_path = tmp / "screen.png"
+                ipc.screenshot(path=str(clean_path), output=output)
+                width = Image.open(clean_path).width
+                shots = tmp / "Videos" / "Recordings"
+                # Unrelated files squatting on the destination names the
+                # recording might take — this second's and the next's. An
+                # empty one is exactly the file a naive cleanup would delete.
+                now = time.localtime()
+                squatters = {}
+                for seconds_ahead in (0, 1):
+                    name = time.strftime("Recording-%Y-%m-%d_%H-%M-%S.mp4", time.localtime(time.mktime(now) + seconds_ahead))
+                    shots.mkdir(parents=True, exist_ok=True)
+                    (shots / name).write_bytes(b"someone else's bytes" if seconds_ahead else b"")
+                    squatters[shots / name] = b"someone else's bytes" if seconds_ahead else b""
+                recording_shortcut(ipc)
+                ipc.click_at(picker_button_x(width, "monitor"), 45)
+                wait_for(lambda: "The screen recorder did not save a video" in json.dumps(ipc.get_notifications()),
+                         "the failed recording was not reported")
+                wait_for_capture_sessions(ipc, 0, "the failed recorder kept its capture session")
+                assert not list(shots.glob("*.part-*")), "a failed recording left its temporary file"
+                # Exactly the squatters remain: no new file, nothing removed.
+                assert set(shots.glob("*.mp4")) == set(squatters), \
+                    "a failed recording created or removed a destination file"
+                for squatter, content in squatters.items():
+                    assert squatter.exists() and squatter.read_bytes() == content, \
+                        f"a failed recording removed or modified {squatter.name}"
+                assert not (tmp / "Pictures").exists(), "a failed recording created the screenshot destination"
+                assert process.poll() is None
+                print("screen recording: failed-capture cleanup touches nothing it does not own")
+        except Exception:
+            log.flush()
+            print(Path(log.name).read_text()[-10000:])
+            raise
+        finally:
+            stop_process(process)
+            log.close()
+
+
 def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-recording-") as directory:
         tmp = Path(directory)
@@ -337,7 +565,7 @@ def run():
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 output = ipc.get_outputs()[0]["name"]
-                shots = tmp / "Videos"
+                shots = tmp / "Videos" / "Recordings"
                 baseline = tmp / "baseline.png"
                 ipc.screenshot(path=str(baseline), output=output)
                 clean = Image.open(baseline).convert("RGB")
@@ -368,13 +596,16 @@ def run():
                 ipc.pointer_button(272, False)
                 wait_for_capture_sessions(ipc, 2, "recording session did not start")
                 wait_for(lambda: next(shots.glob("*.part-*"), None), "recorder received no frames")
+                # Pure atomic publication: nothing exists at a final name
+                # while the .part staging file holds the bytes.
                 assert not list(shots.glob("*.mp4")), "unfinished file was published"
 
                 # Make sure the static scene stays on the movie timeline.
                 time.sleep(1.05)
                 box = get_capture_state(ipc)["indicator"]["box"]
                 ipc.click_at(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
-                region = wait_for(lambda: next(shots.glob("*.mp4"), None), "recording did not save")
+                region = wait_for(lambda: next(iter(published(shots)), None), "recording did not save")
+                assert RECORDING_NAME.match(region.name), region.name
                 assert probe(region, minimum_duration=0.95) == (360, 240), "fractional-scale region has the wrong dimensions"
                 png = tmp / "first.png"
                 subprocess.run(["ffmpeg", "-v", "error", "-i", str(region),
@@ -400,8 +631,9 @@ def run():
                 ipc.key(29, True)
                 ipc.key(56, True)
                 ipc.key(38, True)
-                full = wait_for(lambda: next((p for p in shots.glob("*.mp4") if p != region), None),
+                full = wait_for(lambda: next((p for p in published(shots) if p != region), None),
                                 "locking did not finalize the recording")
+                assert RECORDING_NAME.match(full.name), full.name
                 assert probe(full) == clean.size
                 assert not list(shots.glob("*.part-*"))
                 assert process.poll() is None
@@ -424,5 +656,15 @@ if __name__ == "__main__":
         run_software_fallback()
     elif "--failpoints" in sys.argv:
         run_failpoints()
+    elif "--xdg-dirs" in sys.argv:
+        run_custom_dirs()
+        run_failed_cleanup()
+    elif "--collision" in sys.argv:
+        run_intervening_writer()
+        run_concurrent_recordings()
     else:
         run()
+        run_custom_dirs()
+        run_intervening_writer()
+        run_concurrent_recordings()
+        run_failed_cleanup()

@@ -14,7 +14,13 @@ keyboard input at scales 1 and 1.5.
 
 Run `python3 tests/recording.py` to verify the recorder's picker, fractional-scale
 crop, per-recording stop and lock behavior. It uses FFmpeg and ffprobe to
-inspect the MP4s produced by a private headless session. Run
+inspect the MP4s produced by a private headless session, saving under the
+XDG videos directory with collision-suffixed local-time names; it also
+checks a configured `user-dirs.dirs` destination, that a file appearing at
+the intended destination mid-recording is suffixed past and never
+overwritten (with the notification naming the actual path), that two
+recorders racing for one timestamp publish distinct names, and that a
+failed capture removes only its staging file. Run
 `python3 tests/recording.py --hdr-capture` to record from a forced 10-bit
 HDR swapchain: the recorder must accept the packed format such an output
 negotiates and save its tone-mapped SDR picture (it needs the wlroots

@@ -24,6 +24,7 @@ pub const watch = @import("watch.zig");
 pub const seccomp = @import("seccomp.zig");
 pub const system = @import("system.zig");
 pub const tool = @import("tool.zig");
+pub const user_dirs = @import("user_dirs.zig");
 pub const redinit = @import("redinit.zig");
 pub const key_scan = @import("key_scan.zig");
 pub const scheduling = @import("scheduling.zig");
@@ -41,6 +42,7 @@ test {
     _ = wake;
     _ = system;
     _ = tool;
+    _ = user_dirs;
     _ = key_scan;
     _ = scheduling;
     _ = watch;

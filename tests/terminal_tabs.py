@@ -69,7 +69,7 @@ with Path("image-keys.bin").open("wb", buffering=0) as keys:
         chord(29, 47)
         wait_for(lambda: any(w["title"] == "kitty paste ready" for w in windows()),
                  "the program did not receive Ctrl+V and read the screenshot")
-        saved = next((Path(env["HOME"]) / "Screenshots").glob("*.png"))
+        saved = next((Path(env["HOME"]) / "Pictures" / "Screenshots").glob("*.png"))
         assert (work / "pasted.png").read_bytes() == saved.read_bytes()
         chord(29, 42, 47)  # Explicit text paste stays in RediTerm.
         chord(29, 47)

@@ -222,7 +222,12 @@ const Capture = struct {
     }
 };
 
-pub fn run(name: []const u8, path: [:0]const u8, region: ?Region, display_fd: c_int, stop_fd: c_int) !void {
+/// Captures `name` into the staging file for `path` and returns the
+/// destination actually published. `path` is the frozen default-destination
+/// base when `auto_destination` is set (the publication suffixes around
+/// collisions and reports the real name), or the exact destination
+/// otherwise.
+pub fn run(name: []const u8, path: [:0]const u8, region: ?Region, display_fd: c_int, stop_fd: c_int, auto_destination: bool) ![]const u8 {
     const display = try wl.Display.connectToFd(display_fd);
     defer display.disconnect();
     var capture: Capture = .{ .name = name };
@@ -270,7 +275,7 @@ pub fn run(name: []const u8, path: [:0]const u8, region: ?Region, display_fd: c_
             const buffer = capture.buffer.?;
             const frame = try view(buffer, capture.transform, region, &scratch);
             if (transform == null) {
-                try encoder.init(path, frame.size.width, frame.size.height);
+                try encoder.init(path, frame.size.width, frame.size.height, auto_destination);
                 transform = capture.transform;
             }
             try encoder.add(frame.pixels, frame.stride, frame.size.width, frame.size.height, pixelFormat(buffer.format).?, capture.presentation_ms orelse now);
@@ -280,7 +285,7 @@ pub fn run(name: []const u8, path: [:0]const u8, region: ?Region, display_fd: c_
         if (capture.stopped or !try poll(display, stop_fd, if (wait == 0) null else wait)) break;
     }
     if (transform == null) return error.NoFramesCaptured;
-    try encoder.finish(clock.monotonicMs());
+    return try encoder.finish(clock.monotonicMs());
 }
 
 fn poll(display: *wl.Display, stop_fd: c_int, wait: ?i64) !bool {

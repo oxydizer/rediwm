@@ -4,6 +4,7 @@ Uses only a private headless session. Requires Pillow and wl-paste.
 """
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -13,6 +14,10 @@ from ipc_client import IPCClient, spawn_compositor, stop_process
 
 PICKER_WIDTH = 400
 PICKER_BUTTON_X = {"screenshot": 56, "video": 161, "monitor": 281, "cancel": 374}
+
+# Screenshot-YYYY-MM-DD_HH-MM-SS.png, with the collision suffix before the
+# extension when a same-second capture or an existing file took the name.
+SHOT_NAME = re.compile(r"^Screenshot-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d{3})?\.png$")
 
 
 def picker_button_x(logical_width, button):
@@ -78,7 +83,7 @@ def run(scale, displays="1"):
                     ipc.pointer_button(272, False)
 
                 def files():
-                    return sorted((tmp / "Screenshots").glob("*.png"))
+                    return sorted((tmp / "Pictures" / "Screenshots").glob("*.png"))
 
                 def clipboard_matches(path):
                     result = subprocess.run(["wl-paste", "--no-newline", "--type", "image/png"], env=env, capture_output=True, timeout=3)
@@ -100,6 +105,7 @@ def run(scale, displays="1"):
                 ipc.pointer_button(272, False)
                 wait_for(lambda: len(files()) == 1, "region was not saved")
                 region = files()[0]
+                assert SHOT_NAME.match(region.name), region.name
                 wait_for(lambda: clipboard_matches(region), "PNG clipboard differs from saved region")
                 crop = Image.open(region).convert("RGB")
                 # wlroots rounds edges independently, including half-pixel phases.
@@ -169,7 +175,38 @@ def run(scale, displays="1"):
             log.close()
 
 
+def run_custom_dirs():
+    """user-dirs.dirs names the destination: XDG_PICTURES_DIR is honored,
+    localized and spaced names included, and the default Pictures tree is
+    never created beside it."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-screenshot-xdg-") as directory:
+        tmp = Path(directory)
+        config = tmp / ".config"
+        config.mkdir()
+        (config / "user-dirs.dirs").write_text('XDG_PICTURES_DIR="$HOME/Snap pics"\n')
+        process, log = spawn_compositor(tmp, env_extra={"HOME": str(tmp), "WLR_RENDERER_ALLOW_SOFTWARE": "1"})
+        try:
+            with IPCClient(socket_path=tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                ipc.wait_for_frame()
+                shots = tmp / "Snap pics" / "Screenshots"
+                ipc.key_press("Print")
+                files = wait_for(lambda: list(shots.glob("*.png")) or None, "custom XDG destination was not used")
+                assert len(files) == 1 and SHOT_NAME.match(files[0].name), files[0].name if files else None
+                assert not (tmp / "Pictures").exists(), "the default destination was created beside the configured one"
+                assert process.poll() is None
+                print("screenshot tool: configured XDG destination passed")
+        except Exception:
+            log.flush()
+            print((tmp / "compositor.log").read_text()[-6000:])
+            raise
+        finally:
+            stop_process(process)
+            log.close()
+
+
 if __name__ == "__main__":
     run(1)
     run(1.5)
     run(1, "2")
+    run_custom_dirs()
