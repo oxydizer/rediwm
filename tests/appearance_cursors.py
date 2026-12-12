@@ -103,19 +103,30 @@ def run():
                 # System default, bundled Phinger family, then Aardvark.
                 pick(1)
                 assert saved() == "phinger-cursors-light", config_path.read_text()
-                def pick_appearance(index):
-                    widget = UIDriver(ipc).scroll_into_view("cursor_appearance")
+                def pick_variant(name, index):
+                    widget = UIDriver(ipc).scroll_into_view(name)
                     panel = ipc.get_shell_state()["control_center"]["box"]
                     box = widget["box"]
                     ipc.click_at(round(panel["x"] + box["x"] + box["width"] * (index + .5) / 2),
                                  round(panel["y"] + box["y"] + box["height"] / 2))
                     time.sleep(.4)
-                pick_appearance(1)
+                pick_variant("cursor_appearance", 1)
                 assert saved() == "phinger-cursors-dark", config_path.read_text()
                 wait_for(lambda: loaded("phinger-cursors-dark"), "dark theme did not load live")
-                pick_appearance(0)
+                pick_variant("cursor_appearance", 0)
                 assert saved() == "phinger-cursors-light"
                 wait_for(lambda: loaded("phinger-cursors-light"), "light theme did not load live")
+                # All four bundled variants must persist and apply live.
+                pick_variant("cursor_hand", 1)
+                assert saved() == "phinger-cursors-light-left", config_path.read_text()
+                wait_for(lambda: loaded("phinger-cursors-light-left"), "light left theme did not load")
+                pick_variant("cursor_appearance", 1)
+                assert saved() == "phinger-cursors-dark-left", config_path.read_text()
+                wait_for(lambda: loaded("phinger-cursors-dark-left"), "dark left theme did not load")
+                pick_variant("cursor_hand", 0)
+                assert saved() == "phinger-cursors-dark", config_path.read_text()
+                pick_variant("cursor_appearance", 0)
+                assert saved() == "phinger-cursors-light", config_path.read_text()
                 pick(2)
                 assert saved() == "aardvark"
 
