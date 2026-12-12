@@ -120,6 +120,12 @@ static const struct wlr_texture_impl texture_impl = {
     .destroy = texture_destroy,
 };
 
+struct wlr_buffer *owned_gles_texture_buffer(struct wlr_texture *base) {
+    if (base->impl != &texture_impl) return NULL;
+    struct owned_texture *texture = wl_container_of(base, texture, base);
+    return texture->buffer;
+}
+
 struct wlr_texture *owned_gles_texture(struct wlr_renderer *base, struct wlr_buffer *buffer) {
     struct owned_gles *renderer = owned_gles_from_renderer(base);
     if (buffer->width <= 0 || buffer->height <= 0 ||

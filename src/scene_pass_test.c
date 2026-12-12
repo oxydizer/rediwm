@@ -1,6 +1,7 @@
 // Compare the actual owned drawing backend with wlroots, independently of
 // scene traversal and output policy. A noninstalled, real-GPU fixture.
 #include "scene_pass.c"
+#include "scene_pass_sync.c"
 #include "scene_pass_draw.c"
 #include "scene_pass_target.c"
 #include "scene_pass_backdrop.c"

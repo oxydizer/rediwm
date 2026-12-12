@@ -13,6 +13,7 @@ struct gles_context {
 bool gles_context_get(struct wlr_renderer *, struct gles_context *);
 bool gles_extension(struct wlr_renderer *, const char *name);
 GLuint gles_buffer_fbo(struct wlr_renderer *, struct wlr_buffer *);
+struct wlr_buffer *owned_gles_texture_buffer(struct wlr_texture *);
 bool gles_texture_get(struct wlr_renderer *, struct wlr_texture *, struct wlr_gles2_texture_attribs *);
 EGLImageKHR gles_import_image(PFNEGLCREATEIMAGEKHRPROC, EGLDisplay, const struct wlr_dmabuf_attributes *,
     enum wlr_color_encoding, enum wlr_color_range);

@@ -114,20 +114,6 @@ static void rect_shaped(struct pass *p, const struct wlr_render_rect_options *o,
     apply_dim(p, g);
     scene_pass_draw(p, o->clip);
 }
-static bool wait_point(struct pass *p, struct wlr_drm_syncobj_timeline *timeline, uint64_t point) {
-    if (!timeline) return true;
-    struct rediwm_scene_renderer *r = p->renderer;
-    if (!r->has_sync) return false;
-    int fd = wlr_drm_syncobj_timeline_export_sync_file(timeline, point);
-    if (fd < 0) return false;
-    EGLint attrs[] = {EGL_SYNC_NATIVE_FENCE_FD_ANDROID, fd, EGL_NONE};
-    EGLSyncKHR sync = r->create_sync(p->state.display, EGL_SYNC_NATIVE_FENCE_ANDROID, attrs);
-    if (sync == EGL_NO_SYNC_KHR) { close(fd); return false; }
-    // EGL owns the fd after a successful import. GPU wait, never a CPU poll.
-    bool ok = r->wait_sync(p->state.display, sync, 0) == EGL_TRUE;
-    r->destroy_sync(p->state.display, sync);
-    return ok;
-}
 static void texture_draw(struct pass *p, const struct wlr_render_texture_options *o,
         const struct wlr_gles2_texture_attribs *gl, const struct rediwm_pass_shape *shape,
         const struct rediwm_wallpaper_fog *fog) {
@@ -183,7 +169,7 @@ static void texture_add(struct wlr_render_pass *base, const struct wlr_render_te
     }
     struct wlr_gles2_texture_attribs a;
     if (!gles_texture_get(p->renderer->renderer, o->texture, &a) ||
-            !wait_point(p, o->wait_timeline, o->wait_point)) {
+            !scene_pass_wait_texture(p, o->texture, o->wait_timeline, o->wait_point)) {
         p->failed = true;
         return;
     }
@@ -200,33 +186,12 @@ static void add_texture(struct wlr_render_pass *base, const struct wlr_render_te
 static bool submit(struct wlr_render_pass *base) {
     struct pass *p = wl_container_of(base, p, base);
     struct rediwm_scene_renderer *r = p->renderer;
-    bool ok = !p->failed;
+    bool ok;
     if (p->vk) {
         ok = scene_vk.submit(p);
-        wlr_drm_syncobj_timeline_unref(p->signal_timeline);
         goto done;
     }
-    if (p->signal_timeline) {
-        EGLSyncKHR sync = r->create_sync(p->state.display, EGL_SYNC_NATIVE_FENCE_ANDROID, NULL);
-        if (sync == EGL_NO_SYNC_KHR) {
-            ok = false;
-        } else {
-            glFlush();
-            int fd = r->dup_fence(p->state.display, sync);
-            r->destroy_sync(p->state.display, sync);
-            if (fd < 0) ok = false;
-            else {
-                ok = wlr_drm_syncobj_timeline_import_sync_file(p->signal_timeline, p->signal_point, fd) && ok;
-                close(fd);
-            }
-        }
-        wlr_drm_syncobj_timeline_unref(p->signal_timeline);
-    } else {
-        glFlush();
-    }
-    // Failed submissions must not leave untracked reads in flight: callers
-    // register release points only after success (see explicit_sync.c).
-    if (!ok) glFinish();
+    ok = scene_pass_finish_gles(p);
     if (p->yuv_texture) glDeleteTextures(1, &p->yuv_texture);
     if (p->chroma_texture) {
         glActiveTexture(GL_TEXTURE2);
@@ -235,6 +200,7 @@ static bool submit(struct wlr_render_pass *base) {
     }
     scene_pass_leave(r, &p->state);
 done:
+    wlr_drm_syncobj_timeline_unref(p->signal_timeline);
     wlr_buffer_unlock(p->buffer);
     r->active = false;
     free(p);
@@ -249,6 +215,7 @@ struct wlr_render_pass *rediwm_scene_pass_begin(struct rediwm_scene_renderer *r,
             (options->signal_timeline && !r->has_sync)))) return NULL;
     struct pass *p = calloc(1, sizeof(*p));
     if (!p) return NULL;
+    p->renderer = r;
     GLuint fbo = 0;
     if (r->vk) {
         p->vk = scene_vk.begin(r->vk, buffer);
@@ -256,9 +223,8 @@ struct wlr_render_pass *rediwm_scene_pass_begin(struct rediwm_scene_renderer *r,
     } else {
         if (!scene_pass_enter(r, &p->state)) { free(p); return NULL; }
         fbo = gles_buffer_fbo(r->renderer, buffer);
-        if (!fbo) { scene_pass_leave(r, &p->state); free(p); return NULL; }
+        if (!fbo || !scene_pass_wait_target(p, buffer)) { scene_pass_leave(r, &p->state); free(p); return NULL; }
     }
-    p->renderer = r;
     p->sdr_white = 203.f;
     p->buffer = wlr_buffer_lock(buffer);
     if (options && options->signal_timeline) {

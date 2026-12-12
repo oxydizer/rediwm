@@ -1,7 +1,7 @@
 // wlroots owns the VkDevice and graphics queue. This backend owns only the
 // resources it creates on them. All queue access is on the compositor thread.
 #include "internal.h"
-#include "../platform/dmabuf_sync.h"
+#include "../scene_dmabuf.h"
 
 bool vk_ok(struct vk_device *device, VkResult result, const char *operation) {
     if (result == VK_SUCCESS) return true;
@@ -60,16 +60,6 @@ static bool load_interop(struct vk_device *device) {
     return (props.externalSemaphoreFeatures & required) == required;
 }
 
-static bool exchange_supported(struct wlr_buffer *buffer) {
-    struct wlr_dmabuf_attributes dma;
-    if (!buffer || !wlr_buffer_get_dmabuf(buffer, &dma)) return false;
-    int probe = dmabuf_export_fence(dma.fd[0], true);
-    if (probe < 0) return false;
-    bool importable = dmabuf_import_fence(dma.fd[0], probe, true);
-    close(probe);
-    return importable;
-}
-
 static struct vk_device *device_create(struct wlr_renderer *renderer, struct wlr_allocator *allocator,
                                        struct wl_event_loop *loop) {
     if (!allocator || !loop || !wlr_renderer_is_vk(renderer)) return NULL;
@@ -99,7 +89,7 @@ static struct vk_device *device_create(struct wlr_renderer *renderer, struct wlr
     device->identity = wlr_color_transform_init_linear_to_inverse_eotf(WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR);
     if (!device->identity) goto fail;
     device->upload_target = vk_allocate_buffer(device, DRM_FORMAT_ARGB8888, 1, 1);
-    if (!exchange_supported(device->upload_target)) goto fail;
+    if (!scene_dmabuf_exchange_supported(device->upload_target)) goto fail;
     if (!vk_cache_open(device, &props)) goto fail;
     for (unsigned i = 0; i < 2; i++) {
         const VkFilter filter = i ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
@@ -161,7 +151,7 @@ static bool probe_device(int fd, struct wlr_allocator *allocator) {
     bool available = load_interop(&candidate);
     if (available) {
         struct wlr_buffer *buffer = vk_allocate_buffer(&candidate, DRM_FORMAT_ARGB8888, 1, 1);
-        available = exchange_supported(buffer);
+        available = scene_dmabuf_exchange_supported(buffer);
         if (buffer) wlr_buffer_drop(buffer);
     }
     wlr_renderer_destroy(renderer);

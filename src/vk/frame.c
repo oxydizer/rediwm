@@ -3,7 +3,7 @@
 #include "internal.h"
 #include <poll.h>
 #include "../scene_texture_ref.h"
-#include "../platform/dmabuf_sync.h"
+#include "../scene_dmabuf.h"
 
 // Shared by display and capture passes. Internal work for a pass already
 // recording can finish, even if it reaches this limit before submission.
@@ -280,14 +280,6 @@ bool vk_clear(struct vk_frame *frame, float alpha) {
     return true;
 }
 
-static bool publish_fence(struct wlr_buffer *buffer, int fd, bool write_access) {
-    struct wlr_dmabuf_attributes dma;
-    if (!wlr_buffer_get_dmabuf(buffer, &dma)) return false;
-    for (int i = 0; i < dma.n_planes; i++)
-        if (!dmabuf_import_fence(dma.fd[i], fd, write_access)) return false;
-    return true;
-}
-
 static bool first_use(const struct vk_frame *frame, const struct vk_sample *sample) {
     const struct vk_sample *other;
     wl_list_for_each(other, &frame->samples, link) {
@@ -394,10 +386,10 @@ bool vk_frame_submit(struct pass *pass) {
                             &frame->sync_fd),
         "export frame fence");
     if (ok && frame->sync_fd >= 0) {
-        ok = publish_fence(frame->buffer, frame->sync_fd, true);
+        ok = scene_dmabuf_publish_fence(frame->buffer, frame->sync_fd, true);
         struct vk_sample *sample;
         wl_list_for_each(sample, &frame->samples, link) if (sample->external && first_use(frame, sample)) ok =
-            publish_fence(sample->buffer, frame->sync_fd, false) && ok;
+            scene_dmabuf_publish_fence(sample->buffer, frame->sync_fd, false) && ok;
         if (pass->signal_timeline)
             ok = wlr_drm_syncobj_timeline_import_sync_file(pass->signal_timeline, pass->signal_point,
                                                            frame->sync_fd) &&

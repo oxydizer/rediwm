@@ -1,5 +1,7 @@
 // Stage 3 drawing backend. No output, scene traversal or geometry policy here.
 #include "scene_pass_internal.h"
+#include "scene_dmabuf.h"
+#include <drm_fourcc.h>
 #include <gles_sources.h>
 
 // The parts: this file holds the renderer, its GL state and programs;
@@ -186,7 +188,17 @@ bool rediwm_renderer_is_vulkan(struct wlr_renderer *renderer) {
 
 struct rediwm_scene_renderer *rediwm_scene_renderer_create_for_output(struct wlr_renderer *renderer,
         struct wlr_allocator *allocator, struct wl_event_loop *loop) {
-    if (!rediwm_renderer_is_vulkan(renderer)) return rediwm_scene_renderer_create(renderer);
+    if (!rediwm_renderer_is_vulkan(renderer)) {
+        struct rediwm_scene_renderer *gles = rediwm_scene_renderer_create(renderer);
+        if (gles && allocator && gles->has_sync && rediwm_renderer_is_owned_gles(renderer)) {
+            struct wlr_buffer *probe = rediwm_scene_allocate_buffer(gles, allocator, DRM_FORMAT_ARGB8888, 64, 64);
+            gles->exchange_fences = scene_dmabuf_exchange_supported(probe);
+            wlr_buffer_drop(probe);
+            if (!gles->exchange_fences)
+                wlr_log(WLR_INFO, "DMA-BUF sync file exchange unavailable, using driver implicit sync");
+        }
+        return gles;
+    }
     struct rediwm_scene_renderer *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
     r->renderer = renderer;

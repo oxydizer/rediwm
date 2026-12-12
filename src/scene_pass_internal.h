@@ -130,7 +130,7 @@ struct rediwm_scene_renderer {
     // output's buffer, and FP16 scratch for glass. A base program built later
     // (external, polygons, ribbons) gets its linear twin then.
     struct program lin, lin_external, lin_poly, lin_poly_external, ribbon_lin, encode;
-    bool split_linear_yuv;
+    bool split_linear_yuv, exchange_fences;
     GLint half_internal;   // the FP16 texture format that renders here
     GLenum half_type;
     bool has_linear, linear_tried;
@@ -153,6 +153,7 @@ struct pass {
     struct gl_state state;
     struct wlr_drm_syncobj_timeline *signal_timeline;
     uint64_t signal_point;
+    struct wl_array implicit_reads; // locked until fence publication
     bool failed;
     GLuint program;
     unsigned targets_set;
@@ -233,6 +234,9 @@ void scene_pass_draw(struct pass *p, const pixman_region32_t *clip);
 void scene_pass_set_shape(const struct pass *p, struct program *g, const struct rediwm_pass_shape *s);
 struct program *scene_pass_color_program(struct pass *, const struct rediwm_pass_shape *, bool external);
 void scene_pass_color_uniform(const struct pass *, struct program *);
+bool scene_pass_wait_target(struct pass *, struct wlr_buffer *);
+bool scene_pass_wait_texture(struct pass *, struct wlr_texture *, struct wlr_drm_syncobj_timeline *, uint64_t);
+bool scene_pass_finish_gles(struct pass *);
 bool scene_pass_yuv_texture(struct pass *, struct wlr_gles2_texture_attribs *, enum wlr_scale_filter_mode);
 void scene_pass_yuv_finish(struct rediwm_scene_renderer *);
 
