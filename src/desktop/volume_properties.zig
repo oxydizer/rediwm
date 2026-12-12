@@ -183,9 +183,9 @@ pub const State = struct {
         var used: []const u8 = pending;
         var available: []const u8 = pending;
         if (self.capacity) |info| {
-            total = formatSize(@intCast(@min(info.total, std.math.maxInt(i64))), &total_buf);
-            used = formatSize(@intCast(@min(info.used(), std.math.maxInt(i64))), &used_buf);
-            available = formatSize(@intCast(@min(info.available, std.math.maxInt(i64))), &free_buf);
+            total = formatSize(@intCast(@min(info.total, @as(u64, std.math.maxInt(i64)))), &total_buf);
+            used = formatSize(@intCast(@min(info.used(), @as(u64, std.math.maxInt(i64)))), &used_buf);
+            available = formatSize(@intCast(@min(info.available, @as(u64, std.math.maxInt(i64)))), &free_buf);
         } else if (self.error != null) {
             total = unavailable;
             used = unavailable;
