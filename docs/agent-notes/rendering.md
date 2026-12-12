@@ -25,6 +25,28 @@ chrome, capture, or retained panel painting. General rules remain in
   for frame retirement and keeps its damage. The wlroots Vulkan importer
   retains the source of dma-buf textures. Re-run the interop and pixel tests
   on every wlroots update. [Renderer plan](../plans/rendering-backend.md)
+* **Opt-in GLES renderer.** `WLR_RENDERER=owned-gles2` selects the pair in
+  `src/gles/` before wlroots renderer selection. `wlr_renderer_is_gles2`
+  recognizes only wlroots' implementation. Use `gles/interop.h` for GL
+  objects and `server.usesVulkan()` for Vulkan startup and recovery policy.
+  Keep the scene pass attached only while the output renderer lives. The
+  renderer callback borrows that same pass for wlroots cursor and copy draws.
+  The swapchain still acquires ordinary `wlr_buffer` objects. The output
+  state carries the submitted buffer and applicable DRM timelines.
+* **Owned GLES lifetimes.** A GBM buffer owns its plane FDs and storage.
+  The device outlives its renderer, allocator or buffers until the final
+  reference drops. EGLImage and FBO addons follow storage without locking
+  it. Each imported texture locks its producer. A CPU upload ends access
+  immediately. Keep renderable modifiers separate from external-only sample
+  formats. On supported kernels `scene_pass_sync.c` publishes the native
+  completion fence to the destination and implicit sources before releasing
+  their locks. Explicit client release points still follow each output read.
+* **Driver checks.** NVIDIA's RGB-only XB30 target needs an RGB10_A2 blit
+  for packed readback. On linear NV12 and P010 it ignores the declared EGL
+  range and matrix hints, so the GLES external shader reads separate planes
+  there. Keep modifier-dependent layouts together. Run the
+  [renderer and capture checks](../../TESTING.md#rediwm-gles-renderer)
+  after changing formats, imports, lifetime or synchronization.
 * **Vulkan attachments.** RGB modifier planes must share a backing object.
   Check the plane count and memory identity before import. The bundled
   wlroots patch also checks disjoint client imports. Require both directions

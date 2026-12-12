@@ -59,6 +59,59 @@ and `tests/hdr_content.py`. Run `tests/hdr_linear.py --ten-bit-capture` on
 a render node with 10-bit capture support. `tests/rediwm_session.py` covers
 crash and device-loss recovery, including a locked session.
 
+### RediWM GLES renderer
+
+`WLR_RENDERER=owned-gles2` selects the experimental renderer and allocator
+for a normal compositor launch. Check the renderer field of `rediwm-msg runtime`
+inside that session. A failed opt-in reports an initialization error. Automatic,
+saved GLES2, Vulkan recovery and the greeter retain their usual choices.
+
+From a built tree, choose a DRM render node and use the same one for both
+sides of each comparison. The nested test starts its own private Wayland parent
+and samples the pixels received by that parent after resizing clients.
+
+```sh
+umask 077
+export WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
+zig build --cache-poison=poisoned test-owned-gles test-scene-pass test-hdr test-vulkan
+python3 tests/owned_gles.py
+python3 tests/owned_gles.py --binary zig-out/release-safe/bin/rediwm
+python3 tests/vulkan_lifetime.py --renderer owned-gles2
+REDIWM_TEST_SCALE=1.5 python3 tests/vulkan_lifetime.py --renderer owned-gles2
+python3 tests/vulkan_drm.py --renderer owned-gles2 --headless
+for suite in explicit_sync capture hdr_content hdr_linear recording screenshot_tool screenshot_regressions wlr_protocols; do
+    REDIWM_TEST_RENDERER=owned-gles2 python3 "tests/$suite.py" || exit 1
+done
+REDIWM_TEST_RENDERER=owned-gles2 python3 tests/hdr_linear.py --ten-bit-capture
+REDIWM_TEST_RENDERER=owned-gles2 python3 tests/recording.py --hdr-capture
+```
+
+Omit `test-vulkan` on builds without Vulkan. The ten-bit fixture tries XR30
+then XB30, as the compositor does. The lifetime test also needs Wayland EGL.
+It verifies both halves of 24 distinct frames through the open output share
+and requires reuse of the EGL client's buffer IDs. Its default renderer
+remains Vulkan.
+
+For a pixel comparison set `BASE` to a clean baseline compositor binary.
+Make fresh captures on each GPU. First check the baseline against itself.
+The harness masks the changing taskbar and covers scale 1, 1.5 and mixed outputs.
+
+```sh
+golden=$(mktemp -d)
+scene_pixels() {
+    python3 tests/scene_baseline.py --configs scale1,scale1.5,mixed --modes clean \
+        --no-perf --seconds 1 --tolerance 0 "$@"
+}
+scene_pixels --binary "$BASE" --capture "$golden"
+scene_pixels --binary "$BASE" --compare "$golden"
+scene_pixels --renderer owned-gles2 --compare "$golden"
+```
+
+Headless blanking, scanout and nested buffer commits leave physical KMS,
+hardware cursor behavior, connector changes and monitor sleep/wake unqualified.
+Reserve those checks for the dedicated VT procedure below, adding
+`--renderer owned-gles2` to the display probe.
+
 ### Vulkan buffer lifetime and physical outputs
 
 Run `REDIWM_TEST_RENDERER=vulkan python3 tests/idle.py` on a render node to
