@@ -559,4 +559,6 @@ pub const App = struct {
 
 test {
     _ = @import("app_tests.zig");
+    _ = @import("volume_capacity.zig");
+    _ = @import("volume_properties.zig");
 }
