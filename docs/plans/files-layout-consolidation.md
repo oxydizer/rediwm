@@ -25,7 +25,15 @@ Keep the native tab strip and window controls unchanged. No branding tag before 
 
 The sidebar has a scrollable upper content region and a bottom-anchored player section. Normal mode shows existing Places, Drives, bookmarks and Git content. Playlist mode replaces that upper region with the existing queue. It does not overlay files or change the file viewport. Preserve normal sidebar scroll and expansion state across mode changes. Player expansion changes only sidebar available height. Use existing theme, widgets, hover and animation conventions.
 
-Expanded player: header and playlist toggle, title, seek slider, elapsed/total time, previous/play-pause/next/repeat/stop. Collapsed player: header, proposed play/pause and playlist toggle; playback continues. Do not add a volume control or other playback features as part of this work. Fit controls to actual sidebar width, including minimum width, without overlap. Existing chooser restrictions remain. Preserve existing playback visibility policy unless owner approves a change. Resolve access to playback controls when the entire sidebar is hidden before implementation; do not force sidebar open or stop playback without approval.
+Expanded player: header and playlist toggle, title, seek slider, elapsed/total time, previous/play-pause/next/repeat/stop. Collapsed player: header, proposed play/pause and playlist toggle; playback continues. Do not add a volume control or other playback features as part of this work. Fit controls to actual sidebar width, including minimum width, without overlap. Existing chooser restrictions remain. Preserve existing playback visibility policy unless owner approves a change. When the sidebar is hidden, expose playback access in the existing bottom status bar as specified below.
+
+## Hidden-sidebar playback access
+
+When the sidebar is hidden and a playback session exists (including paused playback), use the existing bottom status bar:
+
+`[Playlist icon] · Artist - Song · [existing filesystem status]                         [Terminal icon]`
+
+The playlist icon opens the sidebar directly in playlist mode and expands the player. Use the existing playback state for artist and song; omit unavailable artist metadata and its separator. Truncate long media labels with an ellipsis, giving priority to existing filesystem status, selection statistics and transfer information. Keep the terminal control anchored at the right. Do not increase status bar height. When the sidebar is visible or no playback session exists, omit the media segment and its separators. Showing or hiding the sidebar must not interrupt playback. Reuse native icons, hover effects, hit testing and damage handling. Audit metadata availability and existing footer geometry before implementation.
 
 ## Input and state contract
 
@@ -33,9 +41,9 @@ Use a shared geometry source for paint, hit tests, clipping, hover, damage and s
 
 ## Batches
 
-A — Dependency audit and geometry foundation. Pin baseline commit, read applicable AGENTS.md, enumerate every header, sidebar, playlist and audio geometry/input consumer. Record current behavior and test coverage. Establish shared region geometry and remove playback-dependent content height when replacement layout is ready. Resolve hidden-sidebar access and narrow layout decisions with owner. Avoid intermediate broken layouts.
+A — Dependency audit and geometry foundation. Pin baseline commit, read applicable AGENTS.md, enumerate every header, sidebar, playlist and audio geometry/input consumer. Record current behavior and test coverage. Establish shared region geometry and remove playback-dependent content height when replacement layout is ready. Audit the approved hidden-sidebar status bar design and resolve narrow layout decisions with owner. Avoid intermediate broken layouts.
 
-B — Sidebar player. Reuse player link and existing control dispatch. Implement expanded/collapsed geometry, clipping, seek capture, time updates and damage. Preserve all seven interactive controls. Verify playback start/stop and collapse do not change file viewport geometry.
+B — Sidebar player. Reuse player link and existing control dispatch. Implement expanded/collapsed geometry, clipping, seek capture, time updates and damage. Preserve all seven interactive controls. Implement hidden-sidebar status bar access and metadata presentation. Verify playback start/stop and collapse do not change file viewport geometry.
 
 C — Persistent playlist. Replace modal popup with upper sidebar region, remove eight-row cap, preserve queue and current-track behavior. Implement focus and pointer routing, independent scroll, mode restoration and hidden-target exclusion. Verify file interaction while queue is open.
 
@@ -47,6 +55,7 @@ E — Qualification. Add focused geometry, input routing, focus, scroll, capture
 
 - No dedicated action toolbar, including narrow windows.
 - All existing actions and playback controls remain accessible.
+- Hidden-sidebar status bar provides playlist access and track metadata without losing filesystem status or increasing footer height.
 - Playback and playlist state changes do not resize the file viewport.
 - Playlist replaces sidebar content without modal capture or file obstruction.
 - Normal sidebar state returns intact; hidden targets cannot receive input.
@@ -56,4 +65,4 @@ E — Qualification. Add focused geometry, input routing, focus, scroll, capture
 
 ## Decisions and limitations
 
-Provisional: collapsed play/pause, narrow overflow, and hiding Git alongside Places and Drives in playlist mode. Hidden-sidebar playback access, exact minimum-width arrangement, and preference persistence require audit and owner confirmation. The initial source inspection was targeted, not a full dependency audit. No implementation or tests are included in this design checkpoint. Keep work on feat/files-layout-consolidation; do not merge master without owner approval.
+Provisional: collapsed play/pause, narrow overflow, and hiding Git alongside Places and Drives in playlist mode. Hidden-sidebar playback access is resolved by the owner-approved status bar design. Exact minimum-width arrangement and preference persistence require audit and owner confirmation. The initial source inspection was targeted, not a full dependency audit. No implementation or tests are included in this design checkpoint. Keep work on feat/files-layout-consolidation; do not merge master without owner approval.
