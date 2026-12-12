@@ -136,6 +136,7 @@ fn generateVariant(allocator: std.mem.Allocator, io: Io, src_dir: []const u8, ou
             for (0..frames) |frame| {
                 var image = try renderFrame(allocator, svg, size, frame, frames);
                 if (left and shouldMirror(cursor.name)) mirrorImage(&image);
+                try cropImage(allocator, &image);
                 try images.append(allocator, image);
             }
         }
@@ -163,6 +164,37 @@ fn mirrorImage(image: *Image) void {
         std.mem.reverse(u32, image.pixels[y * width ..][0..width]);
     }
     image.xhot = image.width - 1 - image.xhot;
+}
+
+// Keep all nonzero pixels and the hotspot. Preserve nominal size and delay.
+fn cropImage(allocator: std.mem.Allocator, image: *Image) !void {
+    const width: usize = image.width;
+    var left: usize = image.xhot;
+    var right = left;
+    var top: usize = image.yhot;
+    var bottom = top;
+    for (image.pixels, 0..) |pixel, i| {
+        if (pixel == 0) continue;
+        const x = i % width;
+        const y = i / width;
+        left = @min(left, x);
+        right = @max(right, x);
+        top = @min(top, y);
+        bottom = @max(bottom, y);
+    }
+    const w = right - left + 1;
+    const h = bottom - top + 1;
+    if (w == width and h == image.height) return;
+    const pixels = try allocator.alloc(u32, w * h);
+    for (0..h) |y| {
+        @memcpy(pixels[y * w ..][0..w], image.pixels[(top + y) * width + left ..][0..w]);
+    }
+    allocator.free(image.pixels);
+    image.pixels = pixels;
+    image.width = @intCast(w);
+    image.height = @intCast(h);
+    image.xhot -= @intCast(left);
+    image.yhot -= @intCast(top);
 }
 
 fn findSprite(cursor: Cursor, design: u32) ?Sprite {
