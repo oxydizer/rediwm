@@ -105,8 +105,21 @@ pub const OpenWithLaunchResult = struct {
     }
 };
 
+pub const VolumeCapacityResult = struct {
+    token: u64,
+    target: mounted_volumes.Target,
+    capacity: ?@import("volume_capacity.zig").Capacity = null,
+    failure: ?@import("volume_capacity.zig").Error = null,
+    filesystem: [64]u8 = @splat(0),
+    filesystem_len: usize = 0,
+
+    pub fn filesystemType(self: *const VolumeCapacityResult) []const u8 {
+        return self.filesystem[0..self.filesystem_len];
+    }
+};
+
 pub const Command = struct {
-    kind: enum { launch, launch_intent, open_with_discover, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust },
+    kind: enum { launch, launch_intent, open_with_discover, volume_capacity, volume_eject, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust },
     path: []const u8,
     value: []const u8 = "",
     terminal: bool = false,
@@ -223,6 +236,7 @@ pub const Worker = struct {
     launched: ?Launched = null,
     open_with_result: ?OpenWithResult = null,
     open_with_launch_result: ?OpenWithLaunchResult = null,
+    volume_capacity_result: ?VolumeCapacityResult = null,
     /// Worker-owned until published with the matching directory snapshot.
     created_folder: ?CreatedFolder = null,
     /// Every spawned launch, for the host to give its own systemd scope.
@@ -274,6 +288,7 @@ pub const Worker = struct {
         if (self.wake_worker >= 0) _ = c.close(self.wake_worker);
         if (self.wake_main >= 0) _ = c.close(self.wake_main);
         if (self.pending) |pending| pending.destroy();
+        self.volume_capacity_result = null;
         if (self.open_with_result) |result_value| {
             var result = result_value;
             result.deinit();
@@ -401,6 +416,30 @@ pub const Worker = struct {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
         return self.child_env.clone(a);
+    }
+
+    pub fn takeVolumeCapacityResult(self: *Worker) ?VolumeCapacityResult {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const result = self.volume_capacity_result;
+        self.volume_capacity_result = null;
+        return result;
+    }
+
+    pub fn requestVolumeEject(self: *Worker, path: []const u8, name: []const u8, target: mounted_volumes.Target) bool {
+        return self.enqueueOwned(.{ .kind = .volume_eject, .path = path, .value = name, .volume = target });
+    }
+
+    fn publishVolumeNotice(self: *Worker, message: []const u8) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        self.error_len = @min(message.len, self.error_message.len);
+        @memcpy(self.error_message[0..self.error_len], message[0..self.error_len]);
+        signal(self.wake_main);
+    }
+
+    pub fn requestVolumeCapacity(self: *Worker, path: []const u8, target: mounted_volumes.Target, token: u64) bool {
+        return self.enqueueOwned(.{ .kind = .volume_capacity, .path = path, .volume = target, .token = token });
     }
 
     pub fn takeOpenWithResult(self: *Worker) ?OpenWithResult {
@@ -681,6 +720,16 @@ pub const Worker = struct {
                 self.refresh.store(true, .release);
             }
             cmds.deinit(a);
+            // A command may have cleared the shared wake fd while validating a mount.
+            // Always consume both records and completions before blocking again.
+            if (self.volume_storage.drain()) self.refresh.store(true, .release);
+            var eject_notice: [256]u8 = undefined;
+            if (self.volume_storage.takeEjectNotice(&eject_notice)) |message| {
+                self.publishVolumeNotice(message);
+                self.refresh.store(true, .release);
+                if (self.volume_storage.setRevision(self.volume_revision.load(.acquire), self.environ))
+                    self.refresh.store(true, .release);
+            }
             if (self.refresh.swap(false, .acq_rel)) {
                 if (self.scan()) |snap| {
                     scanned_trash = snap.trash_state;
@@ -769,6 +818,46 @@ pub const Worker = struct {
 
     fn execute(self: *Worker, cmd: Command) !void {
         switch (cmd.kind) {
+            .volume_eject => {
+                const target = cmd.volume orelse return error.MissingVolumeTarget;
+                if (target.revision != self.volume_revision.load(.acquire)) return error.VolumeGone;
+                self.volume_storage.eject(target, cmd.path, cmd.value) catch |err| {
+                    self.publishVolumeNotice(switch (err) {
+                        error.VolumeGone => i18n.tr("This volume is no longer available."),
+                        error.DeviceOperationPending => i18n.tr("Ejecting…"),
+                        else => i18n.tr("Could not start device operation"),
+                    });
+                    return;
+                };
+                self.publishVolumeNotice(i18n.tr("Ejecting…"));
+            },
+            .volume_capacity => {
+                const target = cmd.volume orelse return error.MissingVolumeTarget;
+                var result: VolumeCapacityResult = .{ .token = cmd.token, .target = target };
+                if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path)) {
+                    result.failure = error.MountChanged;
+                } else {
+                    if (self.volume_storage.filesystemType(target, cmd.path)) |kind| {
+                        result.filesystem_len = @min(kind.len, result.filesystem.len);
+                        @memcpy(result.filesystem[0..result.filesystem_len], kind[0..result.filesystem_len]);
+                    }
+                    if (@import("volume_capacity.zig").probe(cmd.path, target.mount_id)) |value| {
+                        result.capacity = value;
+                    } else |err| {
+                        result.failure = err;
+                    }
+                }
+                // Revocation while probing wins; never publish stats for a stale session.
+                if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path)) {
+                    result.capacity = null;
+                    result.filesystem_len = 0;
+                    result.failure = error.MountChanged;
+                }
+                _ = c.pthread_mutex_lock(&self.mutex);
+                self.volume_capacity_result = result;
+                _ = c.pthread_mutex_unlock(&self.mutex);
+                signal(self.wake_main);
+            },
             .open_with_discover => {
                 const selected = cmd.paths orelse return error.MissingOpenWithPaths;
                 var result = OpenWithResult{ .token = cmd.token };

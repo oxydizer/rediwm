@@ -1,7 +1,7 @@
 # Audio player
 
 `rediwm-player` is a background player, written in C with GIO (like
-`files/volumes.c`, no Zig). It plays one file at a time from a queue it owns:
+`storage/volumes.c`, no Zig). It plays one file at a time from a queue it owns:
 the playable files of that file's folder (`queue.c`). Files starts it and
 follows it (`files/player_link.c`, `files/app_audio.zig`); the volume popup
 and media keys reach it as any MPRIS player. It has no tray item of its own.

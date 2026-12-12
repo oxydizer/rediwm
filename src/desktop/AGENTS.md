@@ -57,6 +57,13 @@ Desktop keyboard focus and compositor drop targets are in the
   volume positions. Volume icons can be repositioned, but neither drag
   direction carries file authority. The desktop menu only opens Files;
   UDisks has no unmount method conditional on the captured mount identity.
+  Volume Properties is read-only. The worker probes capacity through a directory
+  descriptor, verifies its mount ID before/after fstatvfs, and delivers a
+  token- and mount-bound result to a window built from Files' shared Properties
+  card. The UI never computes directory totals or offers permission edits.
+  Closing the dialog, losing focus, disabling volume icons, or replacing the
+  mount invalidates results. On platforms without descriptor mount identity,
+  capacity is explicitly unavailable rather than queried by pathname.
 * A `.desktop` file runs only if `Worker.trustedLauncher` (`watcher.zig`)
   accepts it (installed or linked into the menus, root-owned, executable, or
   an exact copy of the installed entry); otherwise it is an `untrusted` plain

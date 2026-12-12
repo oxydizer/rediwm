@@ -1,4 +1,4 @@
-//! Files' device list: which of UDisks2's volumes the sidebar shows and how it
+//! Shared storage discovery, classification and operations for Files and Desktop.
 //! names them, over the GLib thread in volumes.c (which only transports).
 //!
 //! A volume stays listed while its device is attached, mounted or not, so
@@ -196,20 +196,19 @@ pub const Monitor = struct {
         return if (count == 0) &.{} else records[0..count];
     }
 
-    pub fn mount(self: Monitor, id: []const u8) void {
-        var buf: [160]u8 = undefined;
-        if (id.len >= buf.len) return;
+    /// True means the request was accepted, not that it succeeded.
+    pub fn tryMount(self: Monitor, id: []const u8) bool {
+        if (id.len == 0 or id.len >= 160 or std.mem.indexOfScalar(u8, id, 0) != null) return false;
+        var buf: [160]u8 = @splat(0);
         @memcpy(buf[0..id.len], id);
-        buf[id.len] = 0;
-        c.vol_mount(self.handle, &buf);
+        return c.vol_try_mount(self.handle, &buf) != 0;
     }
 
-    pub fn unmount(self: Monitor, id: []const u8) void {
-        var buf: [160]u8 = undefined;
-        if (id.len >= buf.len) return;
+    pub fn tryUnmount(self: Monitor, id: []const u8) bool {
+        if (id.len == 0 or id.len >= 160 or std.mem.indexOfScalar(u8, id, 0) != null) return false;
+        var buf: [160]u8 = @splat(0);
         @memcpy(buf[0..id.len], id);
-        buf[id.len] = 0;
-        c.vol_unmount(self.handle, &buf);
+        return c.vol_try_unmount(self.handle, &buf) != 0;
     }
 
     pub fn nextResult(self: Monitor) ?Result {
@@ -308,4 +307,13 @@ test "volumes: failures read as sentences" {
     result.code = std.mem.zeroes(@TypeOf(result.code));
     result.unmount = 0;
     try std.testing.expectEqualStrings("Could not mount BACKUP", failureMessage(&buf, &result, "BACKUP"));
+}
+
+test "volumes: invalid request IDs never reach the transport" {
+    const monitor: Monitor = .{ .handle = undefined };
+    const oversized = @as([160]u8, @splat('a'));
+    for ([_][]const u8{ "", &oversized, "/bad\x00id" }) |id| {
+        try std.testing.expect(!monitor.tryMount(id));
+        try std.testing.expect(!monitor.tryUnmount(id));
+    }
 }

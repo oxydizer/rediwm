@@ -6,7 +6,7 @@ const fixtures = @import("app_tests.zig");
 const worker = @import("worker.zig");
 const c = @import("c_gfx");
 const FileAction = @import("app_model.zig").FileAction;
-const Volume = @import("volumes.zig").Volume;
+const Volume = @import("../storage/volumes.zig").Volume;
 
 const repeated: worker.Item = .{
     .name = "000-repeat",

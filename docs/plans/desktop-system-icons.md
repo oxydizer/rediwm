@@ -9,7 +9,7 @@ Batch A audit against `master` at `897e65a8`, verified against `origin/master`. 
 - [Actions](../../src/desktop/app_actions.zig), [internal transfers](../../src/desktop/app_transfer.zig), and [drop policy](../../src/desktop/dnd.zig) use built-in checks for source protection and destination semantics. The [embedded host](../../src/desktop/embedded.zig) separately handles inbound Wayland drags. Desktop hands filesystem jobs to Files through [the transfer client](../../src/desktop/transfers.zig). Ctrl at release selects copy where supported. Trash takes precedence over directory handling. Virtual sources can still be repositioned on the grid.
 - The desktop context menu opens [the Desktop page](../../src/control_center/sections/desktop.zig) in Settings. The page has separate desktop-mode layouts. [Main config](../../src/config/loader.zig) already owns `[desktop] enabled`. [Reload](../../src/config_runtime/apply.zig) calls `Server.syncDesktop`, which currently returns early when desktop presence matches the setting. The desktop worker's private settings file handles wallpaper and input geometry.
 - [Files Trash](../../src/files/trash.zig), [Trash Properties totals](../../src/files/trash_totals.zig) and [native Linux Empty Trash](../../src/files/io_deletion.zig) use the user Trash's `files/` directory. Files and native emptying use `XDG_DATA_HOME` only when absolute. The desktop icon's current path construction accepts a relative value. Moving an item to Trash still uses Files' existing `gio trash` command, and non-Linux emptying has an existing GIO command path. The icon's state can follow the contents of the same Trash that Files opens without invoking those commands. Orphaned `info/` metadata should have no effect on the icon.
-- [Storage discovery](../../src/files/volumes.c) uses a GLib D-Bus object manager for UDisks2 or a compatible service. It publishes a coalesced list on a wake fd and owns asynchronous Mount and Unmount calls with polkit authorization. It publishes filesystems on block objects and reports the first mount point per object. [Files storage policy](../../src/files/volumes.zig) filters `HintIgnore` and filters `HintSystem` for mounted records outside `/run/media/`, `/media/`, and `/mnt/`. It also lists some unmounted internal devices. It classifies optical as drive, removable or flash as stick, and a non-removable USB SSD as drive. The display label uses `IdLabel`, then `HintName`, then [Files' translated size-based fallback](../../src/files/app_places.zig).
+- [Storage discovery](../../src/storage/volumes.c) uses a GLib D-Bus object manager for UDisks2 or a compatible service. It publishes a coalesced list on a wake fd and owns asynchronous Mount and Unmount calls with polkit authorization. It publishes filesystems on block objects and reports the first mount point per object. [Files storage policy](../../src/storage/volumes.zig) filters `HintIgnore` and filters `HintSystem` for mounted records outside `/run/media/`, `/media/`, and `/mnt/`. It also lists some unmounted internal devices. It classifies optical as drive, removable or flash as stick, and a non-removable USB SSD as drive. The display label uses `IdLabel`, then `HintName`, then [Files' translated size-based fallback](../../src/files/app_places.zig).
 - The drive popup identified in the request is represented on this baseline by the [Files Drives sidebar and its device context menu](../../src/files/app_menu.zig). The sidebar Eject button and menu both invoke `Filesystem.Unmount`. The volume stays listed in Files while attached. There is no separate shell storage popup or physical eject command in this service. The taskbar `volume_popup.zig` handles audio. The storage monitor has no network-share records. The separate Linux-only [mount table helper](../../src/platform/mounts.zig) identifies mounts for Files I/O but provides neither device actions nor notifications.
 
 ## B. Icon theme and fallback
@@ -76,3 +76,25 @@ Arch Linux Debug build and `desktop_damage.py` run on AMD RX 6700 XT with GLES2.
 `desktop_icons.py` failed at the same camera-invariance assertion (line 184) on
 that head and baseline `897e65a84f3e14a756c5a9eeb406fe0fb54da`. The cause remains
 unconfirmed. Full Desktop icons integration remains a release gate.
+
+## F1. Read-only mounted-volume Properties (follow-up)
+
+Branch `feat/desktop-volume-actions`, based on merged Desktop system icons at
+`260792b3`. The menu adds Properties beside Open; Eject is not implemented.
+The read-only card uses `src/files/properties_card.zig` for identity, Open,
+and metadata rows. Display mount location and filesystem type, plus capacity,
+used and available bytes. No recursive totals, permissions, rename or writes.
+
+A tokenized worker command validates the current monitor revision and mount root,
+opens a directory descriptor, checks its Linux mount ID, queries `fstatvfs`
+and checks identity again. It returns an explicit unavailable result on failures
+or unsupported platforms. The dialog is closed on mount disappearance; closed
+and replaced dialogs reject late results. The worker can still stall on a sick
+filesystem and must be assessed against Desktop's worker retirement policy.
+
+Qualification is **not yet recorded**. Run native Debug build and tests, the
+Desktop integration and properties lifecycle tests, live device visibility,
+capacity correctness, removal/remount during an outstanding probe, and no stale
+metadata disclosure. FreeBSD capacity support is deliberately unavailable
+pending a safe descriptor identity probe. Eject remains an independent safety
+batch requiring a mount-instance-bound service operation.

@@ -276,6 +276,11 @@ pub fn promptRect(self: *App) ?grid.Rect {
         const g = if (self.properties_dialog.state) |*card| card.geometry(w, h) else @import("../files/properties.zig").Geometry.init(w, h, 0);
         return .{ .x = @intFromFloat(@floor(g.box.x)), .y = @intFromFloat(@floor(g.box.y)), .w = @intFromFloat(@ceil(g.box.x + g.box.w) - @floor(g.box.x)), .h = @intFromFloat(@ceil(g.box.y + g.box.h) - @floor(g.box.y)) };
     }
+    if (self.edit == .volume_properties) {
+        const card = self.volume_card orelse return null;
+        const placed = card.geometry(self.geometry.w, self.geometry.h - self.geometry.bottom);
+        return .{ .x = @intFromFloat(@floor(placed.box.x)), .y = @intFromFloat(@floor(placed.box.y)), .w = @intFromFloat(@ceil(placed.box.w)), .h = @intFromFloat(@ceil(placed.box.h)) };
+    }
     if (self.edit == .trash_properties) {
         const card = self.trash_card orelse return null;
         const placed = card.geometry(self.geometry.w, self.geometry.h - self.geometry.bottom);
@@ -398,6 +403,15 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
             c.cairo_fill(cr);
             label(cr, i18n.tr("Properties"), r.x + 12, r.y + 12, r.w - 24, 32, false);
             label(cr, i18n.tr("Loading…"), r.x + 12, r.y + 56, r.w - 24, 32, false);
+        }
+    } else if (self.edit == .volume_properties) {
+        if (self.volume_card) |*card| {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
+            if (self.separate_overlays)
+                card.drawWindow(cr, w, h, null, self.picker_theme, self.worker.io)
+            else
+                card.draw(cr, w, h, null, self.picker_theme, self.worker.io);
         }
     } else if (self.edit == .trash_properties) {
         if (self.trash_card) |*card| {

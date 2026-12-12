@@ -818,7 +818,7 @@ msgstr "Cancelar configuración"
 msgid "Cancel test"
 msgstr "Cancelar prueba"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Cancelled"
 msgstr "Cancelado"
 
@@ -1336,7 +1336,7 @@ msgstr "No se pudieron eliminar todos los elementos"
 msgid "Could not delete. The file was kept."
 msgstr "No se pudo eliminar. Se conservó el archivo."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not eject {name}"
 msgstr "No se pudo expulsar {name}"
 
@@ -1356,7 +1356,7 @@ msgstr "No se pudieron cargar las aplicaciones"
 msgid "Could not load services. Try Refresh."
 msgstr "No se pudieron cargar los servicios. Prueba Actualizar."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not mount {name}"
 msgstr "No se pudo montar {name}"
 
@@ -1654,7 +1654,7 @@ msgstr "No se pudo iniciar la solicitud."
 msgid "Could not subscribe to service updates."
 msgstr "No se pudo suscribir a las actualizaciones de servicios."
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Could not use the device"
 msgstr "No se pudo usar el dispositivo"
 
@@ -3692,11 +3692,11 @@ msgstr "No es una carpeta"
 msgid "Not accepting new jobs"
 msgstr "No acepta trabajos nuevos"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to eject {name}"
 msgstr "Sin autorización para expulsar {name}"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "Not authorized to mount {name}"
 msgstr "Sin autorización para montar {name}"
 
@@ -7056,15 +7056,15 @@ msgstr "{name} se puede retirar con seguridad"
 msgid "{name} could not be loaded · showing the default R"
 msgstr "No se pudo cargar {name} · se muestra la R predeterminada"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is already mounted"
 msgstr "{name} ya está montado"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is busy"
 msgstr "{name} está ocupado"
 
-#: src/files/volumes.zig
+#: src/storage/volumes.zig
 msgid "{name} is no longer available"
 msgstr "{name} ya no está disponible"
 

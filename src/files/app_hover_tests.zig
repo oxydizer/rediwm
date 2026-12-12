@@ -571,7 +571,7 @@ test "Drives proximity damage covers the complete painted row" {
     ui_theme.global.border_glow_length = 24;
     ui_theme.global.border_glow_depth = 4;
 
-    const volumes = [_]@import("volumes.zig").Volume{
+    const volumes = [_]@import("../storage/volumes.zig").Volume{
         .{ .id = "/b/sdb1", .label = "STICK", .mount = null, .size = 1 << 30, .kind = .stick },
     };
     const section = @import("app_model.zig").SidebarSection.disks;
