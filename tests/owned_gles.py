@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Present an owned GLES Wayland output to a private wlroots GLES compositor."""
+"""Present an owned renderer’s Wayland output to a private wlroots GLES compositor."""
 import argparse
 from contextlib import ExitStack
 import os
@@ -35,11 +35,11 @@ def compositor(stack, directory, renderer, binary, **extra):
     return ipc
 
 
-def run(tmp, stack, binary):
+def run(tmp, stack, binary, renderer):
     outer = tmp / "outer"
     inner = tmp / "inner"
     host = compositor(stack, outer, "gles2", binary)
-    nested = compositor(stack, inner, "owned-gles2", binary, WLR_BACKENDS="wayland", WLR_WL_OUTPUTS="1",
+    nested = compositor(stack, inner, renderer, binary, WLR_BACKENDS="wayland", WLR_WL_OUTPUTS="1",
                         WAYLAND_DISPLAY=str(outer / wayland_display_name(outer)))
     output = wait_for(lambda: next(iter(host.get_windows()), None), "Wayland backend window")
     host.wait_for("window_geometry_settled", window_id=output["id"])
@@ -81,6 +81,7 @@ def run(tmp, stack, binary):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "zig-out/bin/rediwm")
+    parser.add_argument("--renderer", choices=("owned-gles2", "owned-vulkan"), default="owned-gles2")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="rediwm-owned-") as folder, ExitStack() as stack:
-        run(Path(folder), stack, args.binary.resolve(strict=True))
+        run(Path(folder), stack, args.binary.resolve(strict=True), args.renderer)

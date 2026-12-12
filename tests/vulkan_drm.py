@@ -285,7 +285,7 @@ def main():
     mode.add_argument("--output", metavar="DRM_CONNECTOR", help="physical output, from a dedicated text VT")
     mode.add_argument("--list-connectors", action="store_true", help="list connectors and render nodes without taking the seat")
     mode.add_argument("--headless", action="store_true", help="exercise the probe without physical qualification")
-    parser.add_argument("--renderer", choices=("vulkan", "owned-gles2", "gles2"), default="vulkan")
+    parser.add_argument("--renderer", choices=("vulkan", "owned-vulkan", "owned-gles2", "gles2"), default="vulkan")
     parser.add_argument("--virtio", action="store_true", help="virtual KMS run on a virtio_gpu guest VT")
     parser.add_argument("--binary", type=Path, help="rediwm binary (default: zig-out/bin/rediwm)")
     parser.add_argument("--reconnect", action="store_true", help="prompt for an unplug and reconnect")

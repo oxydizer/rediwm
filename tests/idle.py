@@ -24,7 +24,7 @@ def wake_failure_environment(tmp):
 def check_blanked_batches(ipc, compositor, label, submit):
     from memory_retention import drm_memory
 
-    ipc.require_renderer("vulkan")
+    ipc.require_renderer()
     samples = []
     proc = Path(f"/proc/{compositor.pid}")
     for batch in range(3):
@@ -219,7 +219,7 @@ def run():
                 assert cam["max_x"] > 0 and cam["max_y"] > 0, cam
 
                 assert not ipc.get_outputs()[0]["enabled"], "blanked output still enabled"
-                if renderer == "vulkan":
+                if renderer in ("vulkan", "owned-vulkan"):
                     check_blanked_uploads(ipc, compositor, send, client_log)
 
                 check_wake_retry(ipc, tmp / "reject-wake")

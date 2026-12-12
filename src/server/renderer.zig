@@ -14,6 +14,9 @@ extern "c" fn unsetenv([*:0]const u8) c_int;
 extern fn rediwm_owned_gles_create(backend: *wlr.Backend) ?*wlr.Renderer;
 extern fn rediwm_owned_gles_allocator(renderer: *wlr.Renderer) ?*wlr.Allocator;
 extern fn rediwm_renderer_is_owned_gles(renderer: *wlr.Renderer) bool;
+extern fn rediwm_owned_vulkan_create(backend: *wlr.Backend) ?*wlr.Renderer;
+extern fn rediwm_owned_vulkan_allocator(renderer: *wlr.Renderer) ?*wlr.Allocator;
+extern fn rediwm_renderer_is_owned_vulkan(renderer: *wlr.Renderer) bool;
 extern fn rediwm_renderer_is_vulkan(renderer: *wlr.Renderer) bool;
 extern fn rediwm_vulkan_available(drm_fd: c_int, allocator: *wlr.Allocator) bool;
 extern fn rediwm_vulkan_built() bool;
@@ -22,6 +25,7 @@ const DriverPolicy = extern struct { automatic: bool, hdr_cursor: bool };
 extern fn rediwm_driver_policy(renderer: *wlr.Renderer) DriverPolicy;
 
 const owned_gles = "owned-gles2";
+const owned_vulkan = "owned-vulkan";
 
 pub fn usesVulkan(server: *const Server) bool {
     return rediwm_renderer_is_vulkan(server.renderer);
@@ -30,6 +34,7 @@ pub fn usesVulkan(server: *const Server) bool {
 pub fn name(renderer: *wlr.Renderer) []const u8 {
     if (rediwm_renderer_is_owned_gles(renderer)) return owned_gles;
     if (renderer.isGles2()) return "gles2";
+    if (rediwm_renderer_is_owned_vulkan(renderer)) return owned_vulkan;
     if (rediwm_renderer_is_vulkan(renderer)) return "vulkan";
     if (renderer.isPixman()) return "pixman";
     return "unknown";
@@ -83,6 +88,8 @@ fn create(kind: RenderingBackend, backend: *wlr.Backend, loop: *wl.EventLoop, io
 fn finish(renderer: *wlr.Renderer, backend: *wlr.Backend, loop: *wl.EventLoop, hdr_cursor: bool) !Selection {
     const allocator = if (rediwm_renderer_is_owned_gles(renderer))
         rediwm_owned_gles_allocator(renderer) orelse return error.AllocatorCreateFailed
+    else if (rediwm_renderer_is_owned_vulkan(renderer))
+        rediwm_owned_vulkan_allocator(renderer) orelse return error.AllocatorCreateFailed
     else
         try wlr.Allocator.autocreate(backend, renderer);
     errdefer allocator.destroy();
@@ -92,7 +99,18 @@ fn finish(renderer: *wlr.Renderer, backend: *wlr.Backend, loop: *wl.EventLoop, h
 
 pub fn select(setting: RenderingBackend, force_gles: bool, backend: *wlr.Backend, loop: *wl.EventLoop, io: std.Io, environ: std.process.Environ, kms: bool) !Selection {
     const override = if (force_gles) null else environ.getPosix("WLR_RENDERER");
-    // Keep this experimental choice out of saved settings and automatic recovery.
+    // Owned renderers are explicit overrides. A supervised recovery or the
+    // greeter still forces the normal GLES2 path.
+    if (override != null and std.mem.eql(u8, override.?, owned_vulkan)) {
+        if (!rediwm_vulkan_built()) return error.VulkanUnavailable;
+        activation.reportRenderer(environ, true);
+        const limit = vendor.limitForVulkan(io, backend.getDrmFd(), kms);
+        defer limit.end();
+        const renderer = rediwm_owned_vulkan_create(backend) orelse return error.OwnedVulkanUnavailable;
+        errdefer renderer.destroy();
+        _ = rediwm_driver_policy(renderer);
+        return finish(renderer, backend, loop, false);
+    }
     if (override != null and std.mem.eql(u8, override.?, owned_gles)) {
         const limit = vendor.limitForRenderer(io, backend.getDrmFd(), kms);
         defer limit.end();

@@ -341,7 +341,7 @@ def run(tmp, cycles, renderer):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--renderer", choices=("vulkan", "owned-gles2", "gles2"), default="vulkan")
+    parser.add_argument("--renderer", choices=("vulkan", "owned-vulkan", "owned-gles2", "gles2"), default="vulkan")
     parser.add_argument("--cycles", type=int, default=4)
     args = parser.parse_args()
     if args.cycles < 1:

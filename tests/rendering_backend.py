@@ -98,4 +98,5 @@ if __name__ == "__main__":
     else:
         check("vulkan", "", "vulkan", False, binary=args.binary)
         check("gles2", "vulkan", "vulkan", False, binary=args.binary)
+        check("gles2", "owned-vulkan", "owned-vulkan", False, binary=args.binary)
         output_failures(args.binary)
