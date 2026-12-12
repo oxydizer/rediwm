@@ -2,6 +2,7 @@
 //! unrestricted connection and the listener before any PDF is parsed.
 const std = @import("std");
 const wl = @import("wayland").client.wl;
+const ClientCursor = @import("ui").client_cursor;
 const wp = @import("wayland").client.wp;
 const c = @import("c.zig").api;
 
@@ -19,7 +20,14 @@ const Registry = struct {
     }
 };
 
-pub fn connect() !*wl.Display {
+fn cursorGlobal(registry: *wl.Registry, ev: wl.Registry.Event, cursor: *ClientCursor) void {
+    if (ev == .global) {
+        const global = ev.global;
+        cursor.bind(registry, global.name, std.mem.span(global.interface), global.version);
+    }
+}
+
+pub fn connect(cursor: *ClientCursor) !*wl.Display {
     const control = try wl.Display.connect(null);
     defer control.disconnect();
     const registry = try control.getRegistry();
@@ -67,7 +75,11 @@ pub fn connect() !*wl.Display {
     const display = try wl.Display.connectToFd(fd);
     errdefer display.disconnect();
     // Ensure acceptance before closing the pipe removes the listener.
-    // Existing clients retain their security context.
+    // Check for cursor-shape on this restricted connection in the same
+    // round trip, while the client can still load a fallback from disk.
+    const globals = try display.getRegistry();
+    defer globals.destroy();
+    globals.setListener(*ClientCursor, cursorGlobal, cursor);
     if (display.roundtrip() != .SUCCESS) return error.DisplayFailed;
     return display;
 }

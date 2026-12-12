@@ -80,7 +80,7 @@ const zxdg = @import("wayland").client.zxdg;
 const c = @import("c_gfx");
 const key_repeat = ui.key_repeat;
 const Outputs = @import("window_outputs.zig").Outputs;
-const Pool = @import("window_buffer.zig").Pool;
+const Pool = ui.window_buffer.Pool;
 const clipboard = @import("window_clipboard.zig");
 const Clipboard = clipboard.Clipboard;
 pub const clipboard_limit = clipboard.limit;
@@ -438,6 +438,7 @@ pub fn Host(comptime App: type) type {
                 },
                 .leave => |ev| {
                     if (!self.configured or ev.surface != self.surface) return;
+                    self.cursor.reset();
                     self.inside = false;
                     self.app.cancelDrag();
                     if (@hasDecl(App, "pointerLeave")) self.app.pointerLeave();

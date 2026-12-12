@@ -159,6 +159,18 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   plain functions. The fallback `ui.tab_strip` has the compositor strip's
   geometry, hit testing and painter (`widgets/title_tabs*.zig`).
 
+## Client cursors
+
+`client_cursor.zig` prefers the compositor's cursor-shape protocol. A
+fallback surface uses the same `window_buffer.Pool` as the app kit. Drive
+`step` before flushing Wayland so a buffer release can unblock a pending
+frame. Only an animated cursor needs a deadline. Reset on pointer leave,
+and call `clearPointer` before releasing a seat's pointer. PDF preloads
+its shapes on the restricted Wayland connection before entering its filesystem
+sandbox. `xcursor.zig` checks every size for both clients and the isolated
+theme pack helper. Exercise both paths with `tests/client_cursor.py` and
+the malformed files in `tests/theme_packs.py`.
+
 ## Text entry
 
 For any code that turns key presses into text, here or in an app client.

@@ -24,6 +24,7 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
         },
         .leave => |ev| {
             if (ev.surface != self.surface) return;
+            self.cursor.reset();
             self.inside = false;
             self.app.cancelDrag();
             self.app.handleMotion(-1, -1);

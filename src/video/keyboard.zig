@@ -43,6 +43,7 @@ pub const Input = struct {
                 self.syncCursor();
             },
             .leave => {
+                self.cursor.reset();
                 self.inside = false;
                 self.axis = 0;
                 self.discrete = 0;

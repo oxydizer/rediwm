@@ -590,6 +590,9 @@ fn pollWindows(
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
     }
 
+    var timeout: c_int = -1;
+    const cursor_now = key_repeat.nowMs();
+    for (windows.items) |window| timeout = window.cursor.pollTimeout(cursor_now, timeout);
     const flushed = display.flush();
     if (flushed != .SUCCESS and flushed != .AGAIN) {
         display.cancelRead();
@@ -602,7 +605,6 @@ fn pollWindows(
     const app_search = @import("app_search.zig");
     var fds: [1 + max_windows * (Client.poll_slots + watch_slots) + process_wakes]c.struct_pollfd = undefined;
     fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
-    var timeout: c_int = -1;
     for (windows.items, 0..) |window, i| {
         window.pollFill(fds[1 + i * Client.poll_slots ..][0..Client.poll_slots]);
         const wait = window.pollTimeout();

@@ -15,11 +15,12 @@ for entry in (bundle / 'share/applications').glob('*.desktop'):
     assert '=/usr/local/bin/' not in entry.read_text()
 assert not (bundle / 'share/applications/rediwm-transfers.desktop').exists()
 for name in ('libwlroots-0.20.so', 'libwayland-client.so.0',
-             'libwayland-server.so.0', 'libwayland-cursor.so.0'):
+             'libwayland-server.so.0'):
     assert (bundle / 'lib/rediwm' / name).is_file(), name
 for binary in (bundle / 'bin').iterdir():
     dynamic = subprocess.check_output(['readelf', '-d', binary], text=True)
     assert 'libtorrent' not in dynamic
+    assert 'libwayland-cursor' not in dynamic
     assert '/work/' not in dynamic
     assert '$ORIGIN/../lib/rediwm' in dynamic
 with tempfile.TemporaryDirectory(prefix='rediwm-portable-') as tmp:

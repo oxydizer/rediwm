@@ -5,7 +5,7 @@
 const std = @import("std");
 const wl = @import("wayland").client.wl;
 const c = @import("c_gfx");
-const Region = @import("ui").repaint.Region;
+const Region = @import("repaint.zig").Region;
 const a = std.heap.c_allocator;
 
 pub const Pool = struct {

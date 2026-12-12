@@ -438,6 +438,10 @@ const Player = struct {
                 } else deadline = earlier(deadline, try w.osd.draw(0, 0, true));
             }
             w.input.syncCursor();
+            const now_ms = @divTrunc(woken_at, std.time.ns_per_ms);
+            if (w.input.cursor.step(now_ms)) |wait| {
+                deadline = earlier(deadline, (now_ms + wait) * std.time.ns_per_ms);
+            }
             w.playing(self.started and !self.preview and !self.paused and !self.ended);
             if (w.drop.deadline) |end| {
                 if (woken_at >= end) w.drop.end(false) else deadline = earlier(deadline, end);

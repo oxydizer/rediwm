@@ -53,6 +53,7 @@ pub fn create(display: *wl.Display, setup: Setup, primary: bool, paths: []const 
     self.ime.surface = self.surface;
 
     try self.cursor.createFallback(self.compositor.?, self.shm.?);
+    errdefer self.cursor.deinit();
 
     // Before the shell role, like the decoration: the compositor adopts the strip
     // when the toplevel appears. It stays hidden until `client_tabs.sync` commits.

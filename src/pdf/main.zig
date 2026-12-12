@@ -54,7 +54,7 @@ pub const Client = struct {
     decoration_mode: DecorationMode = .unknown,
     pointer_x: f64 = 0,
     pointer_y: f64 = 0,
-    cursor: ClientCursor = .{},
+    cursor: *ClientCursor,
     inside: bool = false,
     configured: bool = false,
     running: bool = true,
@@ -195,8 +195,11 @@ pub fn run(init: std.process.Init.Minimal) !void {
     const locale = @import("ui").compose.localeFromEnviron(init.environ);
     @import("ui").compose.preload(locale);
 
-    const display = try @import("connection.zig").connect();
+    var cursor: ClientCursor = .{};
+    const display = try @import("connection.zig").connect(&cursor);
     defer display.disconnect();
+    defer cursor.deinit();
+    cursor.preload(&.{ "default", "pointer", "text" });
     if (c.rediwm_pdf_sandbox_enter(document_fd, display.getFd(), print_fd) != 0) {
         std.log.err("required PDF sandbox could not be installed; refusing to parse the document", .{});
         return error.SandboxUnavailable;
@@ -204,6 +207,7 @@ pub fn run(init: std.process.Init.Minimal) !void {
 
     var self = Client{
         .display = display,
+        .cursor = &cursor,
         .print_fd = print_fd,
         .app = try app_mod.App.init(initial_path, document_fd),
         .locale = locale,
@@ -233,7 +237,6 @@ pub fn run(init: std.process.Init.Minimal) !void {
     self.surface.setListener(*Client, Client.surfaceEvent, &self);
 
     try self.cursor.createFallback(self.compositor.?, self.shm.?);
-    defer self.cursor.deinit();
 
     self.xdg_surface = try self.wm_base.?.getXdgSurface(self.surface);
     defer self.xdg_surface.destroy();
@@ -260,6 +263,11 @@ pub fn run(init: std.process.Init.Minimal) !void {
 
     self.surface.commit();
 
+    try runLoop(&self);
+}
+
+fn runLoop(self: *Client) !void {
+    const display = self.display;
     while (self.running) {
         self.app.sync();
         if (self.app.clipboard_request) {
@@ -287,6 +295,9 @@ pub fn run(init: std.process.Init.Minimal) !void {
             break;
         }
 
+        const now = key_repeat.nowMs();
+        const repeat_wait: c_int = if (self.key_repeat.timeoutMs(now)) |wait| @intCast(@min(wait, 60_000)) else -1;
+        var timeout = self.cursor.pollTimeout(now, repeat_wait);
         const flushed = display.flush();
         if (flushed != .SUCCESS and flushed != .AGAIN) {
             display.cancelRead();
@@ -299,8 +310,6 @@ pub fn run(init: std.process.Init.Minimal) !void {
             // poll ignores a negative fd.
             .{ .fd = self.print_fd, .events = c.api.POLLIN, .revents = 0 },
         };
-        const now = key_repeat.nowMs();
-        var timeout: c_int = if (self.key_repeat.timeoutMs(now)) |wait| @intCast(@min(wait, 60_000)) else -1;
         if (self.app.barTimeout(now)) |wait| timeout = if (timeout < 0) @intCast(wait) else @min(timeout, @as(c_int, @intCast(wait)));
         const result = c.api.poll(&fds, fds.len, timeout);
         if (result > 0 and (fds[0].revents & c.api.POLLIN != 0)) {

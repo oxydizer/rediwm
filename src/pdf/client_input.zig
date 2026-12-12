@@ -17,6 +17,7 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
             self.handlePointerMotion(ev.surface_x.toDouble(), ev.surface_y.toDouble());
         },
         .leave => {
+            self.cursor.reset();
             self.inside = false;
             self.finger_navigation.reset();
             self.app.interruptFieldClicks();

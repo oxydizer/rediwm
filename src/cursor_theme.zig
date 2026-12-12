@@ -8,10 +8,10 @@ const std = @import("std");
 const i18n = @import("i18n");
 
 /// The config value that follows the system cursor theme.
-pub const system_theme = "default";
+pub const system_theme = @import("ui").xcursor.Theme.system_theme;
 
 /// libXcursor's search path when XCURSOR_PATH is unset, plus /usr/local.
-const default_path = "~/.local/share/icons:~/.icons:/usr/local/share/icons:/usr/share/icons:/usr/share/pixmaps";
+const default_path = @import("ui").xcursor.Theme.default_path;
 
 var search_path: ?[:0]u8 = null;
 /// RediWM's own `share/icons`; its themes list first in the picker.

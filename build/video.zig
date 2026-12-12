@@ -22,7 +22,7 @@ fn executable(ctx: Context, fixture: bool) *std.Build.Step.Compile {
     video.root_module.addImport("c_gfx", ctx.c.gfx);
     video.root_module.addImport("ui", ctx.ui_mod);
     video.root_module.addImport("app_kit", ctx.app_kit_mod);
-    for ([_][]const u8{ "xkbcommon", "wayland-cursor", "cairo", "librsvg-2.0", "freetype2", "harfbuzz", "fontconfig" }) |lib| video.root_module.linkSystemLibrary(lib, .{});
+    for ([_][]const u8{ "xkbcommon", "cairo", "librsvg-2.0", "freetype2", "harfbuzz", "fontconfig" }) |lib| video.root_module.linkSystemLibrary(lib, .{});
     video.root_module.linkSystemLibrary("m", .{});
     video.root_module.linkLibrary(@import("player.zig").miniaudio(ctx));
     video.root_module.addCSourceFile(.{

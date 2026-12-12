@@ -29,7 +29,7 @@ chmod 755 "$bundle/run" "$bundle/check-libs" "$bundle/install"
 cp packaging/steamos/README.txt "$bundle/README.txt"
 pacman -Q > "$bundle/BUILD-PACKAGES.txt"
 # Explicit bundle contract: the baseline alone cannot satisfy wlroots.
-for lib in libwlroots-0.20.so libwayland-client.so.0 libwayland-server.so.0 libwayland-cursor.so.0; do
+for lib in libwlroots-0.20.so libwayland-client.so.0 libwayland-server.so.0; do
     test -f "$bundle/lib/rediwm/$lib"
 done
 "$bundle/check-libs" > "$bundle/LIBRARY-CHECK.txt"

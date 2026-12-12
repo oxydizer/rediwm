@@ -116,6 +116,7 @@ pub fn build(b: *std.Build) void {
     // package; see docs/app-kit.md.
     const key_file_mod = b.addModule("key_file", .{ .root_source_file = b.path("src/key_file/mod.zig"), .target = target, .optimize = optimize });
     const ui_mod = b.addModule("ui", .{ .root_source_file = b.path("src/ui/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    ui_mod.addImport("key_file", key_file_mod);
     ui_mod.addImport("border_glow", border_glow_mod);
     ui_mod.addImport("i18n", i18n_mod);
     ui_mod.addImport("memory", memory_mod);
@@ -209,7 +210,7 @@ pub fn build(b: *std.Build) void {
     app_kit_mod.addImport("memory", memory_mod);
     app_kit_mod.addImport("wayland", wayland);
     app_kit_mod.addImport("c_gfx", c_headers.gfx);
-    inline for (.{ "wayland-client", "wayland-cursor", "xkbcommon" }) |lib| app_kit_mod.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "xkbcommon" }) |lib| app_kit_mod.linkSystemLibrary(lib, .{});
 
     const theme_helper = b.addExecutable(.{
         .name = "rediwm-theme",

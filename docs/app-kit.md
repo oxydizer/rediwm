@@ -55,6 +55,21 @@ at the caret until then). The host enables, disables and resets the input
 for focus and target changes; it advertises no surrounding text.
 RediTerm (`src/rediterm/app.zig`) uses all of them.
 
+## Pointer cursors
+
+The host sends cursor names through the `cursor-shape-v1` protocol when available.
+On older compositors it uses `ui.xcursor` to read the session's theme from
+`XCURSOR_THEME`, `XCURSOR_PATH` and `XCURSOR_SIZE` (24 by default, clamped
+to 1–256). It follows theme inheritance and aliases, chooses the nearest
+nominal size and plays the frames with their own delays and hotspots.
+Missing shapes fall back to the theme arrow, then a built-in arrow.
+
+Custom hosts using `ui.client_cursor` should call `reset()` on pointer
+leave and `step(now_ms)` before flushing Wayland. Include the returned
+milliseconds in the next poll timeout when present. The app kit handles
+this automatically. A host that will lose filesystem access can call
+`preload` after binding the globals and before entering its sandbox.
+
 ## Setting up the package
 
 ```sh
@@ -88,9 +103,9 @@ pub fn main(init: std.process.Init) !void {
 - **Pin a commit.** The kit has no stable API yet. Widgets and theme tokens
   change with RediWM, so update the pin on purpose and rebuild.
 - **System libraries:** building needs what RediWM's UI links (cairo,
-  librsvg, freetype, harfbuzz, fontconfig, xkbcommon, wayland-client,
-  wayland-cursor) and wayland-protocols. The rest of RediWM's build is
-  configured but not compiled.
+  librsvg, freetype, harfbuzz, fontconfig, xkbcommon and wayland-client)
+  and wayland-protocols. The rest of RediWM's build is configured but
+  not compiled.
 - **Translations:** `i18n.tr` looks up RediWM's catalog, so the app's own
   strings show untranslated.
 - **Binary size:** the UI fonts are embedded, so a Debug build is ~40 MB.

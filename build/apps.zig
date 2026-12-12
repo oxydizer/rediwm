@@ -37,7 +37,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         .use_lld = use_llvm,
     });
     files.root_module.addImport("wayland", wayland);
-    inline for (.{ "wayland-client", "wayland-cursor", "xkbcommon", "gio-2.0", "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "xkbcommon", "gio-2.0", "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0" }) |lib| files.root_module.linkSystemLibrary(lib, .{});
     files.root_module.linkSystemLibrary("libarchive", .{});
     files.root_module.addImport("c_archive", ctx.c.archive);
     addThumbCodec(b, files.root_module);
@@ -136,7 +136,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         .use_lld = use_llvm,
     });
     images.root_module.addImport("wayland", wayland);
-    inline for (.{ "wayland-client", "wayland-cursor", "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0", "xkbcommon" }) |lib| images.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "gdk-pixbuf-2.0", "gobject-2.0", "glib-2.0", "xkbcommon" }) |lib| images.root_module.linkSystemLibrary(lib, .{});
     const install_images = b.addInstallArtifact(images, .{});
     const images_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-images.desktop"), .prefix, "share/applications/rediwm-images.desktop");
     b.getInstallStep().dependOn(&install_images.step);
@@ -154,7 +154,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         .use_lld = use_llvm,
     });
     monitor.root_module.addImport("wayland", wayland);
-    inline for (.{ "wayland-client", "wayland-cursor", "xkbcommon" }) |lib| monitor.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "xkbcommon" }) |lib| monitor.root_module.linkSystemLibrary(lib, .{});
     const install_monitor = b.addInstallArtifact(monitor, .{});
     const monitor_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-monitor.desktop"), .prefix, "share/applications/rediwm-monitor.desktop");
     const monitor_icon = b.addInstallFileWithDir(b.path("data/rediwm-monitor.svg"), .prefix, "share/icons/hicolor/scalable/apps/rediwm-monitor.svg");
@@ -171,7 +171,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         .use_lld = use_llvm,
     });
     calculator.root_module.addImport("wayland", wayland);
-    inline for (.{ "wayland-client", "wayland-cursor", "xkbcommon" }) |lib| calculator.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "xkbcommon" }) |lib| calculator.root_module.linkSystemLibrary(lib, .{});
     const install_calculator = b.addInstallArtifact(calculator, .{});
     const calculator_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-calculator.desktop"), .prefix, "share/applications/rediwm-calculator.desktop");
     const calculator_icon = b.addInstallFileWithDir(b.path("data/rediwm-calculator.svg"), .prefix, "share/icons/hicolor/scalable/apps/rediwm-calculator.svg");
@@ -189,7 +189,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         .use_lld = use_llvm,
     });
     rediterm.root_module.addImport("wayland", wayland);
-    inline for (.{ "wayland-client", "wayland-cursor", "xkbcommon" }) |lib| rediterm.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "xkbcommon" }) |lib| rediterm.root_module.linkSystemLibrary(lib, .{});
     addFilesTerminal(b, rediterm.root_module, false);
     const install_rediterm = b.addInstallArtifact(rediterm, .{});
     const rediterm_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-terminal.desktop"), .prefix, "share/applications/rediwm-terminal.desktop");
@@ -218,7 +218,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         .use_lld = use_llvm,
     });
     editor.root_module.addImport("wayland", wayland);
-    inline for (.{ "wayland-client", "wayland-cursor", "xkbcommon", "pangocairo", "glib-2.0" }) |lib| editor.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "xkbcommon", "pangocairo", "glib-2.0" }) |lib| editor.root_module.linkSystemLibrary(lib, .{});
     const install_editor = b.addInstallArtifact(editor, .{});
     const editor_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-editor.desktop"), .prefix, "share/applications/rediwm-editor.desktop");
     b.getInstallStep().dependOn(&install_editor.step);
@@ -238,7 +238,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     pdf.root_module.addImport("wayland", wayland);
     pdf.root_module.addCSourceFile(.{ .file = b.path("src/pdf/sandbox.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     pdf.root_module.addCSourceFile(.{ .file = b.path("src/pdf/print.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    inline for (.{ "wayland-client", "wayland-cursor", "poppler-glib", "cairo", "gio-2.0", "gobject-2.0", "glib-2.0", "xkbcommon" }) |lib| pdf.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "poppler-glib", "cairo", "gio-2.0", "gobject-2.0", "glib-2.0", "xkbcommon" }) |lib| pdf.root_module.linkSystemLibrary(lib, .{});
     const install_pdf = b.addInstallArtifact(pdf, .{});
     const pdf_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-pdf.desktop"), .prefix, "share/applications/rediwm-pdf.desktop");
     b.getInstallStep().dependOn(&install_pdf.step);

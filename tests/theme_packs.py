@@ -313,7 +313,12 @@ def run():
                 assert colors.get((33, 219, 175), 0) > 10, "pack start logo pixels missing"
                 # App clients resolve base through their normal settings worker.
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
-                client_env = dict(env, WAYLAND_DISPLAY=display, XDG_RUNTIME_DIR=str(tmp), REDIWM_CONFIG=str(tmp / "rediwm-config.toml"))
+                # Missing bookmarks draw at half opacity. Supply the standard
+                # folders so the sidebar colour checks work with an empty HOME.
+                for name in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "Projects"):
+                    (tmp / "home" / name).mkdir(parents=True)
+                client_env = dict(env, HOME=str(tmp / "home"), WAYLAND_DISPLAY=display,
+                                  XDG_RUNTIME_DIR=str(tmp), REDIWM_CONFIG=str(tmp / "rediwm-config.toml"))
                 files = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-files"), str(tmp / "files")], env=client_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 wait_for(lambda: any(w["app_id"] == "rediwm-files" for w in ipc.get_windows()), "Files did not map")
                 win = next(w for w in ipc.get_windows() if w["app_id"] == "rediwm-files")

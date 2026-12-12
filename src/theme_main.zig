@@ -19,6 +19,12 @@ extern fn mkdtemp([*:0]u8) ?[*:0]u8;
 extern fn execvp([*:0]const u8, [*:null]const ?[*:0]const u8) c_int;
 const a = std.heap.c_allocator;
 
+// Called by the isolated pack validator. No pixels are loaded.
+export fn rediwm_theme_validate_cursor(path: [*:0]const u8) c_int {
+    @import("ui").xcursor.validate(a, path) catch return 0;
+    return 1;
+}
+
 export fn rediwm_theme_safe_path(path: [*:0]const u8) c_int {
     const raw = std.mem.span(path);
     if (raw.len == 0 or raw[0] == '/' or std.mem.indexOfAny(u8, raw, "\"\n\r\t") != null) return 0;

@@ -158,6 +158,7 @@ pub fn create(
     self.ime.surface = self.surface;
 
     try self.cursor.createFallback(self.compositor.?, self.shm.?);
+    errdefer self.cursor.deinit();
 
     // Before the shell role: the compositor adopts the strip when the toplevel appears.
     client_tabs.attach(self);

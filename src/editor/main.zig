@@ -183,47 +183,15 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
             index += 1;
         }
         if (windows.items.len == 0) break;
-        // New Window: opened here, outside the loop above, so the list is not
-        // changing under it. The new window starts with one empty tab.
-        for (windows.items) |window| {
-            if (!window.app.new_window) continue;
-            window.app.new_window = false;
-            if (windows.items.len >= max_windows) continue;
-            if (Client.create(display, setup, false, &.{})) |created| {
-                windows.append(a, created) catch created.destroy();
-            } else |err| std.log.warn("rediwm-editor: cannot open a window: {}", .{err});
-            break; // the list may have grown; one a turn is plenty
-        }
-
-        // Tear-off: the tab leaves for a window of its own, where the compositor
-        // is about to place it (it was told at the same moment as this program).
-        for (windows.items) |window| {
-            const id = window.app.tear_tab orelse continue;
-            window.app.tear_tab = null;
-            if (windows.items.len >= max_windows or !window.app.movable() or window.app.tabs.items.len < 2) continue;
-            const created = Client.create(display, setup, false, &.{}) catch |err| {
-                std.log.warn("rediwm-editor: cannot open a window: {}", .{err});
-                continue;
-            };
-            const tab = window.app.takeTab(id) orelse {
-                created.destroy();
-                continue;
-            };
-            created.app.replaceBlank(tab) catch {
-                tab.deinit();
-                created.destroy();
-                continue;
-            };
-            windows.append(a, created) catch {
-                created.destroy();
-            };
-            break;
-        }
+        processWindowRequests(display, setup, windows);
 
         while (!display.prepareRead()) {
             if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
         }
 
+        var timeout: c_int = -1;
+        const poll_now = key_repeat.nowMs();
+        for (windows.items) |window| timeout = window.cursor.pollTimeout(poll_now, timeout);
         const flushed = display.flush();
         if (flushed != .SUCCESS and flushed != .AGAIN) {
             display.cancelRead();
@@ -236,8 +204,6 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
         fds[2] = .{ .fd = windows.items[0].app.draftWake(), .events = c.POLLIN, .revents = 0 };
         fds[3] = .{ .fd = if (settings_watch) |*watch| watch.fd() else -1, .events = c.POLLIN, .revents = 0 };
         var fd_count: usize = 4;
-        const poll_now = key_repeat.nowMs();
-        var timeout: c_int = -1;
         for (windows.items) |window| {
             fds[fd_count] = .{ .fd = if (window.app.operation) |job| job.fd else -1, .events = c.POLLIN, .revents = 0 };
             fd_count += 1;
@@ -293,5 +259,44 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
             window.clipboard.dispatch();
             window.repeatDue();
         }
+    }
+}
+
+fn processWindowRequests(display: *wl.Display, setup: Setup, windows: *std.ArrayList(*Client)) void {
+    // Open windows between iterations of the client loop. A new window
+    // starts with one empty tab.
+    for (windows.items) |window| {
+        if (!window.app.new_window) continue;
+        window.app.new_window = false;
+        if (windows.items.len >= max_windows) continue;
+        if (Client.create(display, setup, false, &.{})) |created| {
+            windows.append(a, created) catch created.destroy();
+        } else |err| std.log.warn("rediwm-editor: cannot open a window: {}", .{err});
+        break; // the list may have grown; one a turn is plenty
+    }
+
+    // Tear-off: the tab leaves for a window of its own, where the compositor
+    // is about to place it (it was told at the same moment as this program).
+    for (windows.items) |window| {
+        const id = window.app.tear_tab orelse continue;
+        window.app.tear_tab = null;
+        if (windows.items.len >= max_windows or !window.app.movable() or window.app.tabs.items.len < 2) continue;
+        const created = Client.create(display, setup, false, &.{}) catch |err| {
+            std.log.warn("rediwm-editor: cannot open a window: {}", .{err});
+            continue;
+        };
+        const tab = window.app.takeTab(id) orelse {
+            created.destroy();
+            continue;
+        };
+        created.app.replaceBlank(tab) catch {
+            tab.deinit();
+            created.destroy();
+            continue;
+        };
+        windows.append(a, created) catch {
+            created.destroy();
+        };
+        break;
     }
 }

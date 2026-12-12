@@ -23,6 +23,7 @@ pub fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void
         },
         .leave => |ev| {
             if (ev.surface != self.surface) return;
+            self.cursor.reset();
             self.inside = false;
             self.left_button_held = false;
             self.cancelPendingArchiveDrag();

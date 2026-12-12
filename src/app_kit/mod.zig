@@ -2,7 +2,7 @@
 //! another one that depends on it as a Zig package (docs/app-kit.md): the
 //! shared widgets, the user's theme and settings with live reloads, and a
 //! window host that runs an App. No compositor imports.
-pub const window_buffer = @import("window_buffer.zig");
+pub const window_buffer = ui.window_buffer;
 pub const window = @import("window.zig");
 pub const PrimarySelection = @import("window_clipboard.zig").PrimarySelection;
 pub const primary_selection_slots = @import("window_clipboard.zig").slots;

@@ -128,6 +128,7 @@ fn pollFill(comptime App: type, comptime Client: type, window: *Client, fds: *st
 
     if (window.app.suspended) window.key_repeat.stop();
     shorten(wait, window.key_repeat.timeoutMs(now));
+    shorten(wait, window.cursor.step(now));
     if (@hasDecl(App, "timeoutMs")) shorten(wait, window.app.timeoutMs(now));
 }
 
