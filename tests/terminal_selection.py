@@ -137,7 +137,7 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
         ipc.click_at(client["x"] + 265, client["y"] + 124)  # Auto copy selection.
 
         state = tmp / "state/rediwm/terminal-auto-copy-selection"
-        wait_for(lambda: state.exists() and state.read_text() == "false\\n",
+        wait_for(lambda: state.exists() and state.read_text() == "false\n",
                  "auto-copy preference was not saved")
 
         own_selection("kept clipboard")
