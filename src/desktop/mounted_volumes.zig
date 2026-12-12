@@ -21,6 +21,12 @@ pub const Storage = struct {
     monitor: ?volumes.Monitor = null,
     records: []const volumes.Record = &.{},
     mount_fd: c_int = -1,
+    pending: ?Pending = null,
+
+    const Pending = struct {
+        object: [160]u8 = @splat(0),
+        name: [160]u8 = @splat(0),
+    };
 
     pub fn deinit(self: *Storage) void {
         if (self.monitor) |monitor| monitor.stop();
@@ -30,7 +36,12 @@ pub const Storage = struct {
     }
 
     pub fn setRevision(self: *Storage, revision: u64, env: std.process.Environ) bool {
-        if (self.revision == revision) return false;
+        if (self.pending != null) {
+            const changed = self.revision != revision;
+            self.revision = revision;
+            return changed;
+        }
+        if (self.revision == revision and !(revision & 1 == 0 and self.monitor != null)) return false;
         self.deinit();
         self.revision = revision;
         if (revision & 1 != 0 and !volumes.disabled(env)) {
@@ -54,7 +65,7 @@ pub const Storage = struct {
     }
 
     pub fn append(self: *const Storage, mem: std.mem.Allocator, list: *std.ArrayList(watcher.Item), saved: []const u8, cfg: theme.Config, io: std.Io, size: i32) !void {
-        if (self.records.len == 0) return;
+        if (self.revision & 1 == 0 or self.records.len == 0) return;
         var table = mounts.Table.load(a);
         defer if (table) |*owned| owned.deinit();
         for (self.records) |*record| {
@@ -72,6 +83,46 @@ pub const Storage = struct {
                 .cell = if (stable.len != 0) layout.lookup(mem, saved, .{ .volume = stable }) else null,
             });
         }
+    }
+
+    /// Validate the exact mount and retain the accepted request until completion.
+    pub fn eject(self: *Storage, target: Target, path: []const u8, name: []const u8) !void {
+        if (self.pending != null) return error.DeviceOperationPending;
+        const monitor = self.monitor orelse return error.VolumeGone;
+        if (target.revision != self.revision or self.revision & 1 == 0) return error.VolumeGone;
+        _ = self.drain();
+        var table = mounts.Table.load(a);
+        defer if (table) |*owned| owned.deinit();
+        for (self.records) |*record| {
+            const current = eligiblePath(record) orelse continue;
+            if (!std.mem.eql(u8, current, path) or mountId(if (table) |*owned| owned else null, record, current) != target.mount_id) continue;
+            const id = volumes.text(&record.object);
+            var pending: Pending = .{};
+            if (id.len == 0 or id.len >= pending.object.len) return error.DeviceSubmissionFailed;
+            @memcpy(pending.object[0..id.len], id);
+            const len = @min(name.len, pending.name.len - 1);
+            @memcpy(pending.name[0..len], name[0..len]);
+            if (!monitor.tryUnmount(id)) return error.DeviceSubmissionFailed;
+            self.pending = pending;
+            return;
+        }
+        return error.VolumeGone;
+    }
+
+    pub fn takeEjectNotice(self: *Storage, buf: []u8) ?[]const u8 {
+        const monitor = self.monitor orelse return null;
+        while (monitor.nextResult()) |result| {
+            const pending = self.pending orelse continue;
+            if (result.unmount == 0 or !std.mem.eql(u8, volumes.resultId(&result), volumes.text(&pending.object))) continue;
+            self.pending = null;
+            const name = volumes.text(&pending.name);
+            const i18n = @import("i18n");
+            return if (result.ok == 0)
+                volumes.failureMessage(buf, &result, name)
+            else
+                i18n.fmt(buf, i18n.tr("{name} can be safely removed"), .{ .name = name }) catch i18n.tr("Ejected");
+        }
+        return null;
     }
 
     /// Filesystem type from the same verified provider record as the icon.
