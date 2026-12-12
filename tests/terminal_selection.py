@@ -1,7 +1,9 @@
 """RediTerm clipboard, terminal mouse, and scrollback link checks."""
 import os
+import base64
 import re
 import shutil
+import shlex
 import subprocess
 import sys
 import time
@@ -17,6 +19,7 @@ CTRL, SHIFT, SPACE, ESCAPE = 29, 42, 57, 1
 SELECTION_PROBE = r"""
 import os
 from pathlib import Path
+import sys
 import tty
 
 tty.setraw(0)
@@ -25,7 +28,7 @@ for i in range(100):
 os.write(1, b"\x1b[2J\x1b[H\x1b[48;2;38;154;94mone\x1b[0m "
             b"\x1b[48;2;211;81;112mtwo\x1b[0m \x1b[48;2;93;130;201mt\x1b[0mhree"
             b"\x1b]2;selection probe ready\x07")
-with Path("selection-paste.bin").open("wb", buffering=0) as output:
+with Path(sys.argv[1] if len(sys.argv) > 1 else "selection-paste.bin").open("wb", buffering=0) as output:
     while data := os.read(0, 4096):
         if data == b"\t":
             os.write(1, b"\x1b[?1000h\x1b[?1006h\x1b]2;mouse reporting ready\x07")
@@ -158,31 +161,6 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
         ipc.click_at(x + 40, y + 54)  # Paste.
         wait_for(lambda: pasted() == before + b"three", "context menu did not paste into the PTY")
 
-        # A fresh process must not overwrite the regular clipboard either.
-        reopened = launch("-e", sys.executable, "-c", SELECTION_PROBE)
-        try:
-            other = wait_for(
-                lambda: next((w for w in windows() if w["id"] != wid), None),
-                "reopened terminal window did not map",
-            )
-            ipc.focus_window(other["id"])
-            ipc.wait_for("window_geometry_settled", window_id=other["id"])
-            ipc.wait_for_frame()
-            other_box = ipc.get_window_debug(other["id"])["client_box"]
-            own_selection("command block survives")
-            ipc.click_at(other_box["x"] + 35, other_box["y"] + 10)
-            ipc.click_at(other_box["x"] + 35, other_box["y"] + 10)
-            assert read_selection(False) == b"command block survives", (
-                "a fresh terminal ignored the saved disabled auto-copy preference"
-            )
-        finally:
-            stop_process(reopened)
-            wait_for(lambda: all(w["id"] == wid for w in windows()),
-                     "reopened terminal window did not close")
-            ipc.focus_window(wid)
-            ipc.wait_for("window_geometry_settled", window_id=wid)
-            ipc.wait_for_frame()
-
         own_selection("other client", primary=True)
         ipc.key_down_up(15)  # Tab enables xterm mouse reporting in the probe.
         title("mouse reporting ready")
@@ -208,6 +186,97 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
             if source.poll() is None:
                 stop_process(source)
         stop_process(app)
+
+    # Run persistence checks after the original clipboard/mouse fixture exits.
+    wait_for(lambda: not windows(), "original selection probe did not close")
+    sources = []
+    app = None
+
+    def ready(exclude=None):
+        return wait_for(
+            lambda: next((w["id"] for w in windows()
+                          if w["id"] != exclude and w["title"] == "selection probe ready"), None),
+            "selection probe did not become ready",
+        )
+
+    def focus(wid):
+        ipc.focus_window(wid)
+        ipc.wait_for("window_geometry_settled", window_id=wid)
+        ipc.wait_for_frame()
+
+    def select_word(wid, expected, enabled):
+        focus(wid)
+        client = ipc.get_window_debug(wid)["client_box"]
+        shot = tmp / "selection-persistence.png"
+        color = {"one": (38, 154, 94), "two": (211, 81, 112)}[expected]
+        def locate():
+            shot.unlink(missing_ok=True)
+            ipc.screenshot(path=str(shot))
+            with Image.open(shot) as image:
+                pixels = image.convert("RGB").load()
+                scale = image.width / ipc.get_outputs()[0]["logical_width"]
+                left, top = round(client["x"] * scale), round(client["y"] * scale)
+                right = min(image.width, round((client["x"] + client["width"]) * scale))
+                hits = [(x, y) for y in range(top, min(top + round(90 * scale), image.height))
+                        for x in range(left, right) if pixels[x, y] == color]
+                if hits:
+                    return (round((min(x for x, _ in hits) + max(x for x, _ in hits)) / (2 * scale)),
+                            round((min(y for _, y in hits) + max(y for _, y in hits)) / (2 * scale)))
+        point = wait_for(locate, "selection swatch not rendered")
+        own_selection("primary sentinel", primary=True)
+        own_selection("command block survives")
+        ipc.click_at(*point)
+        ipc.click_at(*point)
+        wait_for(lambda: read_selection(True) == expected.encode(), "word was not selected")
+        if enabled:
+            wait_for(lambda: read_selection(False) == expected.encode(), "auto-copy was not enabled")
+        else:
+            assert read_selection(False) == b"command block survives", "disabled auto-copy replaced clipboard"
+
+    def toggle(wid, enabled):
+        focus(wid)
+        debug = ipc.get_window_debug(wid)
+        chrome, client = debug["chrome_box"], debug["client_box"]
+        ipc.click_at(chrome["x"] + 18, chrome["y"] + debug["titlebar_height"] // 2)
+        ipc.wait_for_frame()
+        ipc.move_cursor(client["x"] + 55, client["y"] + 124)
+        ipc.wait_for_frame()
+        ipc.click_at(client["x"] + 265, client["y"] + 124)
+        wait_for(lambda: state.read_text().strip() == str(enabled).lower(), "toggle was not saved")
+
+    try:
+        app = launch("-e", sys.executable, "-c", SELECTION_PROBE, "selection-reopened.bin")
+        first = ready()
+        select_word(first, "one", False)
+        # Ctrl+N creates another window on the same connection, with a shell.
+        ipc.key(CTRL, True)
+        ipc.key_down_up(49)
+        ipc.key(CTRL, False)
+        second = wait_for(lambda: next((w["id"] for w in windows() if w["id"] != first), None),
+                          "same-process window did not open")
+        focus(second)
+        ipc.type_text(shlex.join([sys.executable, "-c", "import base64; exec(base64.b64decode(" + repr(base64.b64encode(SELECTION_PROBE.encode())) + "))", "selection-second.bin"]))
+        ipc.key_down_up(28)
+        assert ready(exclude=first) == second
+        select_word(second, "two", False)
+        toggle(second, True)
+        select_word(first, "two", True)
+        toggle(first, False)
+        select_word(second, "one", False)
+        toggle(second, True)
+        stop_process(app)
+        app = None
+        wait_for(lambda: not windows(), "shared preference windows did not close")
+        app = launch("-e", sys.executable, "-c", SELECTION_PROBE, "selection-enabled.bin")
+        select_word(ready(), "one", True)
+    finally:
+        for source in sources:
+            if source.poll() is None:
+                stop_process(source)
+        if app is not None:
+            stop_process(app)
+        wait_for(lambda: not windows(), "persistence probe did not close")
+
 
 
 def check_links_and_scrollbar(ipc, work, launch, windows, title, env):
