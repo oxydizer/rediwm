@@ -273,7 +273,8 @@ pub const source =
     \\# ───────────────────────────────────────────────
     \\# Animations — springs by default; hot-reload keeps in-flight velocity
     \\# ───────────────────────────────────────────────
-    \\# Optional soft flame trails while dragging windows. No effect resources or
+    \\# Optional soft flame and glow effects while moving, resizing and
+    \\# minimizing windows. No effect resources or
     \\# animation wakeups while disabled. Respects animations/reduced motion.
     \\# Settings → Appearance → Effects switches each one on and off.
     \\# [effects.window_move]

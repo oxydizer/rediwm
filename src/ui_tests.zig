@@ -2,9 +2,8 @@
 // targets in build.zig; their roots cannot import compositor code.
 test {
     _ = @import("session/login_manager.zig");
-    _ = @import("effects/ribbon.zig");
+    _ = @import("effects/border.zig");
     _ = @import("effects/laser.zig");
-    _ = @import("effects/move_heading.zig");
     _ = @import("effects/minimize_mesh.zig");
     _ = @import("effects/resize_mesh.zig");
     _ = @import("effects/resize_follow.zig");

@@ -141,9 +141,9 @@ keyed hashes of app IDs),
 output pass); `glass.zig`/`.c`; `chrome.zig`
 (+ `chrome_paint.zig`, `chrome_tabs.zig`) for window frames; `panel_buffer`,
 `panel_paint` and `panel_present.zig` for compositor-drawn panels;
-`camera.zig`, `geometry.zig`, `color.zig`. Optional movement ribbons use
-`effects/ribbon.zig` (bounded path/mesh), `effects/border.zig` (frame halo),
-`effects/window_move.zig` (movement/resize lifecycle), `effects/laser.zig` and `effects/laser_scene.zig` (laser projection of
+`camera.zig`, `geometry.zig`, `color.zig`. Optional movement effects use
+`effects/ribbon.zig` (shared effect mesh), `effects/border.zig` (frame halo),
+`effects/window_move.zig` (move glow and movement/resize lifecycle), `effects/laser.zig` and `effects/laser_scene.zig` (laser projection of
 popups, Start and taskbar previews; previews in `taskbar/preview.zig`),
 `effects/popup_material.zig` and `effects/material_scene.zig` (shader
 backgrounds behind popup and Start controls),

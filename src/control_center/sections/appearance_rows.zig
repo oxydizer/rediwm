@@ -276,12 +276,13 @@ pub fn buildBehaviorRows(out: *Section, pal: theme.Theme) Widget {
     }, drag_formatted);
 }
 
-/// Optional flame effects: three independent toggles, off by default. They
+/// Optional flame and glow effects: three independent toggles, off by default.
+/// They
 /// only run while Animations are on (and Reduced motion is not).
 pub fn buildEffectRows(out: *Section, pal: theme.Theme) void {
     const effects = out.cc.server.config.effects;
     const rows = .{
-        .{ "effect_window_move", i18n.msg("Flames while moving windows"), effects.window_move.enabled, &EffectToggle(.window_move).changed },
+        .{ "effect_window_move", i18n.msg("Glow while moving windows"), effects.window_move.enabled, &EffectToggle(.window_move).changed },
         .{ "effect_window_resize", i18n.msg("Flames while resizing windows"), effects.resize().enabled, &EffectToggle(.window_resize).changed },
         .{ "effect_window_minimize", i18n.msg("Flames when minimizing windows"), effects.minimize().enabled, &EffectToggle(.window_minimize).changed },
     };
