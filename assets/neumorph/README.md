@@ -65,14 +65,14 @@ cd8d2952245f07b586a838e4a86ce5a11ae51ea093a1541f98bba8cfea187c5c
   embedded SHA-256 manifest and editable artwork inventory.
 - `python3 tests/neumorph_pixel_parity.py` checks native PNG pixels against
   the premultiplied Xcursor baseline (development tools NumPy + Pillow).
-  `--strict` disallows **any** divergence.
+  Every invocation requires parity; no exception mode remains.
 
-A B3 pixel audit confirmed exact parity for the light, dark and light-left
-families. In the **approved inverted dark-left** variant, the native and
-Xcursor 48px frames for `pointer`, `zoom-in` and `zoom-out` differ.
-The non-strict audit permits *only these three documented cases*; strict
-parity fails until they are corrected and physically requalified. Keep the
-approved bundle unchanged pending a decision about altering those frames.
+The three nominal-48 inverted dark-left native frames (`pointer`,
+`zoom-in`, `zoom-out`) were corrected after physical approval. The qualified
+archive was updated to SHA-256
+`87f23d87b14aba7de65f936ea7a21bf51061e69161031dc1d13cecef60be405a`.
+All 176 shape pairs pass the unconditional pixel-parity audit, allowing
+at most one 8-bit channel level of rounding difference.
 
 Linux build and desktop qualification have been performed; the FreeBSD
 `tar -J` interface is documented but a native FreeBSD build, installation
