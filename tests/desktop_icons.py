@@ -423,7 +423,7 @@ def run(new_file_only=False):
             # An existing default name must not be overwritten.
             (desktop/'New folder').write_text('existing file')
             before = set(desktop.iterdir())
-            click(300,450,273);click(340,448)
+            click(300,450,273);key(28)  # New Folder, even if the menu shifted up.
             time.sleep(.3)
             assert set(desktop.iterdir()) == before, 'folder created before confirmation'
             action('type_text',{'text':'Another Folder'});key(28)
@@ -432,13 +432,13 @@ def run(new_file_only=False):
             assert set(desktop.iterdir()) == before | {desktop/'Another Folder'}
             # Add Application uses the shared Open With card: selecting a row
             # needs confirmation, and Cancel must not create a shortcut.
-            click(800,150,273);click(840,235)
+            click(800,150,273);click(840,267)
             action('type_text',{'text':'RediWM Test Fixture'})
             time.sleep(.8)
             assert not (desktop/'rediwm-test.desktop').exists()
             key(15);key(28) # Tab from the list to Cancel.
             assert not (desktop/'rediwm-test.desktop').exists(), 'Cancel added a launcher'
-            click(800,150,273);click(840,235)
+            click(800,150,273);click(840,267)
             action('type_text',{'text':'No such installed application'})
             key(28)
             assert not list(desktop.glob('*.desktop')), 'empty search added an application'
@@ -526,7 +526,7 @@ def run(new_file_only=False):
             key(1)
             # Escape releases keyboard focus, so use menu Paste to reacquire it.
             click(1000,400,273)
-            key(108);key(108);key(108);key(28) # Paste follows the three creation actions.
+            key(108);key(108);key(108);key(108);key(28) # Paste follows the four creation actions.
             wait_for(lambda: (desktop/original.name).is_file(),'clipboard paste failed')
             assert not (desktop/original.name).is_symlink()
             assert (desktop/original.name).read_text()=='clipboard fixture'

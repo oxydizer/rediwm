@@ -1,0 +1,328 @@
+//! Geometry, editing and appearance of a desktop sticky note. The board
+//! supplies note-local pointer coordinates and owns focus and the grab.
+const std = @import("std");
+const ui = @import("ui");
+const c = @import("c_gfx");
+const i18n = @import("i18n");
+const cairo = ui.cairo;
+const area = ui.text_area_paint;
+const Editor = @import("../files/editor.zig").Editor;
+const store = @import("note_store.zig");
+const Rect = ui.window_chrome.Rect;
+const a = std.heap.c_allocator;
+
+pub const shadow: i32 = 12;
+pub const min_width: i32 = 176;
+pub const min_height: i32 = 100;
+pub const Field = enum { title, body };
+pub const Hit = enum { none, header, title, body, pin, close };
+
+const Geometry = struct {
+    panel: Rect,
+    header: Rect,
+    title: Rect,
+    pin: Rect,
+    close: Rect,
+    body: area.Rect,
+
+    fn init(w: i32, h: i32) Geometry {
+        const bar = @min(48, h);
+        const side = @min(34, bar);
+        const close_x = w - 11 - side;
+        const pin_x = close_x - side - 4;
+        const button_y = @divTrunc(bar - side, 2);
+        const text_top = bar + 16;
+        return .{
+            .panel = .{ .x = 0, .y = 0, .w = w, .h = h },
+            .header = .{ .x = 0, .y = 0, .w = w, .h = bar },
+            .title = .{ .x = 44, .y = 0, .w = @max(1, pin_x - 50), .h = bar },
+            .pin = .{ .x = pin_x, .y = button_y, .w = side, .h = side },
+            .close = .{ .x = close_x, .y = button_y, .w = side, .h = side },
+            .body = .{ .x = 20, .y = @floatFromInt(text_top), .w = @floatFromInt(@max(1, w - 40)), .h = @floatFromInt(@max(1, h - text_top - 12)) },
+        };
+    }
+};
+
+pub fn hit(w: i32, h: i32, x: f64, y: f64) Hit {
+    const geo = Geometry.init(w, h);
+    if (!geo.panel.contains(x, y)) return .none;
+    if (!geo.header.contains(x, y)) return .body;
+    if (geo.pin.contains(x, y)) return .pin;
+    if (geo.close.contains(x, y)) return .close;
+    if (geo.title.contains(x, y)) return .title;
+    return .header;
+}
+
+fn measureFor(field: Field, scale: f32) area.ScaledFont {
+    return .{
+        .font = if (field == .title) .manrope_bold else .mono,
+        .size = if (field == .title) ui.theme.global.title_size else cairo.textSize(),
+        .scale = scale,
+    };
+}
+
+const WrapKey = struct { size: f64, scale: f32, generation: u32 };
+
+pub const Card = struct {
+    title: Editor,
+    body: Editor,
+    pinned: bool = false,
+    accent: store.Accent = .theme,
+    opacity: u8 = 80,
+    lines: ui.text_area.Layout = .{},
+    wrap_key: ?WrapKey = null,
+    goal_x: ?f64 = null,
+    reveal_cursor: bool = false,
+    selecting: bool = false,
+    buttons: [2]ui.button_interaction.Control = @splat(.{}),
+
+    pub fn init() Card {
+        return .{ .title = .{ .limit = store.title_limit }, .body = .{ .multiline = true, .limit = store.body_limit } };
+    }
+
+    pub fn deinit(self: *Card) void {
+        self.title.deinit(a);
+        self.body.deinit(a);
+        self.lines.deinit(a);
+    }
+
+    pub fn editor(self: *Card, field: Field) *Editor {
+        return if (field == .title) &self.title else &self.body;
+    }
+
+    fn wrap(self: *Card, box: area.Rect, face: *const area.ScaledFont) !void {
+        const next_key = WrapKey{ .size = face.size, .scale = face.scale, .generation = ui.text.font_generation };
+        if (self.wrap_key == null or !std.meta.eql(self.wrap_key.?, next_key)) {
+            self.lines.width = -1;
+            self.wrap_key = next_key;
+        }
+        // Leave room for the caret at the end of an exactly fitting line.
+        const width = @max(1, box.w - ui.theme.global.caret_width);
+        if (self.lines.revision != self.body.text_revision or self.lines.width != width) {
+            self.goal_x = null;
+            self.reveal_cursor = true;
+        }
+        try self.lines.update(a, self.body.text.items, self.body.text_revision, width, face.measure());
+    }
+
+    fn clampScroll(self: *Card, box: area.Rect, pitch: f64) void {
+        const content = @as(f64, @floatFromInt(self.lines.lines.items.len)) * pitch;
+        self.body.scroll = std.math.clamp(self.body.scroll, 0, @max(0, content - box.h));
+    }
+
+    pub fn wheel(self: *Card, w: i32, h: i32, scale: f32, delta: f64) void {
+        const box = Geometry.init(w, h).body;
+        const face = measureFor(.body, scale);
+        self.wrap(box, &face) catch return;
+        self.reveal_cursor = false;
+        self.body.scroll += delta;
+        self.clampScroll(box, face.pitch());
+    }
+
+    pub fn point(self: *Card, field: Field, w: i32, h: i32, scale: f32, x: f64, y: f64, drag: bool, shift: bool) void {
+        if (drag and !self.selecting) return;
+        const geo = Geometry.init(w, h);
+        const edit = self.editor(field);
+        const text = edit.text.items;
+        const face = measureFor(field, scale);
+        const count = if (drag) 1 else edit.clickCount(@import("app.zig").nowMs(), x, y, shift);
+        self.goal_x = null;
+        var caret: usize = undefined;
+        var character: usize = undefined;
+        if (field == .title) {
+            const target: f32 = @floatCast(x - @as(f64, @floatFromInt(geo.title.x)) + edit.scroll);
+            caret = ui.text.offsetAtX(text, face.font, @floatCast(face.size), scale, target) catch return;
+            character = ui.text.characterAtX(text, face.font, @floatCast(face.size), scale, target) catch caret;
+        } else {
+            self.wrap(geo.body, &face) catch return;
+            const local_x = x - geo.body.x;
+            const local_y = y - geo.body.y + edit.scroll;
+            caret = self.lines.positionAt(text, local_x, local_y, face.pitch(), face.measure());
+            character = caret;
+            if (count == 2) {
+                const line = self.lines.lines.items[self.lines.lineOf(caret)];
+                character = line.start + (ui.text.characterAtX(text[line.start..line.end], face.font, @floatCast(face.size), scale, @floatCast(local_x)) catch (caret - line.start));
+            }
+            self.reveal_cursor = true;
+        }
+        if (drag) edit.dragMotion(x, y);
+        const decision = ui.text_selection.decide(text, .standard, count, caret, character, drag or shift);
+        self.selecting = decision.startsDrag();
+        edit.applySelection(decision);
+    }
+
+    pub fn key(self: *Card, field: Field, w: i32, h: i32, scale: f32, sym: u32, utf8: []const u8, ctrl: bool, shift: bool) void {
+        const edit = self.editor(field);
+        self.selecting = false;
+        if (field == .title) return edit.key(a, sym, utf8, ctrl, shift, false);
+        const text = edit.text.items;
+        const box = Geometry.init(w, h).body;
+        const face = measureFor(.body, scale);
+        self.reveal_cursor = true;
+        edit.normalize();
+        edit.interruptClicks();
+        switch (sym) {
+            c.XKB_KEY_Up, c.XKB_KEY_Down, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down => {
+                self.wrap(box, &face) catch return;
+                const page: isize = @intFromFloat(@max(1, @floor(box.h / face.pitch())));
+                const delta: isize = switch (sym) {
+                    c.XKB_KEY_Up => -1,
+                    c.XKB_KEY_Down => 1,
+                    c.XKB_KEY_Page_Up => -page,
+                    else => page,
+                };
+                const moved = self.lines.vertical(text, edit.cursor, delta, self.goal_x, face.measure());
+                edit.move(moved.pos, shift);
+                self.goal_x = moved.goal_x;
+                return;
+            },
+            c.XKB_KEY_Home, c.XKB_KEY_End => {
+                if (ctrl) {
+                    edit.move(if (sym == c.XKB_KEY_Home) 0 else text.len, shift);
+                } else {
+                    self.wrap(box, &face) catch return;
+                    const bounds = self.lines.lineBounds(text, edit.cursor);
+                    edit.move(if (sym == c.XKB_KEY_Home) bounds.start else bounds.end, shift);
+                }
+            },
+            c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => edit.insert(a, "\n") catch {},
+            else => edit.key(a, sym, utf8, ctrl, shift, false),
+        }
+        self.goal_x = null;
+    }
+
+    pub fn paint(self: *Card, cr_any: *anyopaque, w: i32, h: i32, scale: f32, focus: ?Field, hover: Hit, pressed: Hit) void {
+        const cr: *c.cairo_t = @ptrCast(cr_any);
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        const geo = Geometry.init(w, h);
+        var palette = ui.theme.shellPalette();
+        palette.accent = accentColor(self.accent, palette.accent);
+        palette.fg[3] = 1;
+        paintPanel(cr, geo, self.opacity, palette);
+        self.paintButtons(cr, geo, hover, pressed, palette);
+        self.paintTitle(cr, geo, scale, focus == .title, palette);
+
+        const face = measureFor(.body, scale);
+        self.wrap(geo.body, &face) catch return;
+        if (focus == .body and self.reveal_cursor) {
+            self.body.scroll = ui.text_area.scrollToLine(self.body.scroll, self.lines.lineOf(self.body.cursor), face.pitch(), geo.body.h, self.lines.lines.items.len);
+        } else self.clampScroll(geo.body, face.pitch());
+        self.reveal_cursor = false;
+        area.paint(cr, geo.body, self.body.text.items, &self.lines, paintOptions(&self.body, face, palette, focus == .body, self.body.scroll));
+    }
+
+    fn paintTitle(self: *Card, cr: *c.cairo_t, geo: Geometry, scale: f32, focused: bool, palette: ui.theme.Theme) void {
+        const face = measureFor(.title, scale);
+        const x: f64 = @floatFromInt(geo.title.x);
+        const width: f64 = @floatFromInt(geo.title.w);
+        const y = geo.title.centerY() - face.pitch() / 2;
+        const text = self.title.text.items;
+        const extent = face.measure().of(text);
+        cairo.setSource(cr, palette.accent);
+        c.cairo_rectangle(cr, 16, @floatFromInt(geo.header.h - 2), 24 + @min(width, extent + 8), 2);
+        c.cairo_fill(cr);
+        if (!focused) {
+            self.title.scroll = 0;
+            const metrics = face.metrics();
+            const baseline = geo.title.centerY() + (metrics.ascent - metrics.descent) / 2;
+            cairo.setSource(cr, palette.fg);
+            cairo.drawEllipsis(cr, text, x, baseline, width, face.size, true);
+            return;
+        }
+
+        // A title always has one visual line. Shift that line under the
+        // header clip so a long title stays editable right to the end.
+        const caret = face.measure().of(text[0..self.title.cursor]);
+        const visible = @max(1, width - palette.caret_width);
+        self.title.scroll = std.math.clamp(self.title.scroll, @max(0, caret - visible), caret);
+        self.title.scroll = @min(self.title.scroll, @max(0, extent - visible));
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        cairo.pixelRect(cr, x, y, x + width, y + face.pitch());
+        c.cairo_clip(cr);
+        var line = [_]ui.text_area.Line{.{ .start = 0, .end = text.len }};
+        const layout = ui.text_area.Layout{ .lines = .fromOwnedSlice(&line) };
+        area.paint(cr, .{ .x = x - self.title.scroll, .y = y, .w = width + self.title.scroll, .h = face.pitch() }, text, &layout, paintOptions(&self.title, face, palette, true, 0));
+    }
+
+    fn paintButtons(self: *Card, cr: *c.cairo_t, geo: Geometry, hover: Hit, pressed: Hit, palette: ui.theme.Theme) void {
+        const box = toBox(geo.header);
+        var layer = cairo.Layer.begin(cr, box) orelse return;
+        defer layer.finish();
+        layer.renderer.palette = palette;
+        var frame = ui.button_interaction.Frame.init(@import("app.zig").nowMs(), box, -1, -1);
+        for ([_]Hit{ .pin, .close }, [_]Rect{ geo.pin, geo.close }, &self.buttons) |part, rect, *control| {
+            const target = toBox(rect);
+            frame.update(control, target, .ghost, .{
+                .pointer = if (hover != part) .idle else if (pressed == part) .press else .hover,
+                .selected = part == .pin and self.pinned,
+            });
+            ui.widgets.button.paint(&layer.renderer, target, .{
+                .variant = .ghost,
+                .icon = if (part == .close) .close else if (self.pinned) .pin_off else .pin,
+                .icon_scale = 0.51,
+                .label = if (part == .close) i18n.tr("Delete Note") else if (self.pinned) i18n.tr("Unpin") else i18n.tr("Pin"),
+            }, control.state);
+        }
+    }
+};
+
+fn toBox(rect: Rect) cairo.Rect {
+    return .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .w = @floatFromInt(rect.w), .h = @floatFromInt(rect.h) };
+}
+
+fn paintOptions(edit: *const Editor, face: area.ScaledFont, palette: ui.theme.Theme, focused: bool, scroll: f64) area.Options {
+    return .{
+        .size = face.size,
+        .font = face.font,
+        .focused = focused,
+        .selection = edit.selection(),
+        .cursor = edit.cursor,
+        .scroll = scroll,
+        .fg = palette.fg,
+        .selection_color = palette.selectionColor(),
+        .caret_color = palette.caretColor(),
+        .caret_width = palette.caret_width,
+        .accent = palette.accent,
+    };
+}
+
+fn accentColor(accent: store.Accent, fallback: [4]f32) [4]f32 {
+    return switch (accent) {
+        .theme => fallback,
+        .red => .{ 0.98, 0.26, 0.31, 1 },
+        .orange => .{ 1, 0.66, 0.32, 1 },
+        .purple => .{ 0.68, 0.45, 0.92, 1 },
+        .green => .{ 0.33, 0.78, 0.57, 1 },
+    };
+}
+
+fn paintPanel(cr: *c.cairo_t, geo: Geometry, opacity: u8, palette: ui.theme.Theme) void {
+    const w: f64 = @floatFromInt(geo.panel.w);
+    const h: f64 = @floatFromInt(geo.panel.h);
+    const bar: f64 = @floatFromInt(geo.header.h);
+    const radius = @min(14, w / 2, h / 2);
+    cairo.drawShadow(cr, .{ .x = 0, .y = 0, .w = w, .h = h }, radius, 3, 10, 0.1);
+    var fill = palette.app_bg;
+    fill[3] = @as(f32, @floatFromInt(opacity)) / 100;
+    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
+    cairo.roundedPath(cr, 0, 0, w, h, radius);
+    cairo.setSource(cr, fill);
+    c.cairo_fill_preserve(cr);
+    c.cairo_clip(cr);
+    for (fill[0..3]) |*channel| channel.* *= 0.7;
+    cairo.setSource(cr, fill);
+    c.cairo_rectangle(cr, 0, 0, w, bar);
+    c.cairo_fill(cr);
+    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
+    cairo.setSource(cr, palette.window_border_hover);
+    c.cairo_rectangle(cr, 0, bar - 1, w, 1);
+    c.cairo_fill(cr);
+    cairo.roundedPath(cr, 0.5, 0.5, w - 1, h - 1, @max(0, radius - 0.5));
+    c.cairo_set_line_width(cr, 1);
+    c.cairo_stroke(cr);
+    cairo.setSource(cr, palette.accent);
+    c.cairo_arc(cr, 24, bar / 2, 7, 0, 2 * std.math.pi);
+    c.cairo_fill(cr);
+}

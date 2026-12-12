@@ -14,6 +14,7 @@ pub fn keyboardLeft(self: *App, refocusing: bool) void {
     self.ctrl = false;
     self.shift = false;
     if (!refocusing) {
+        @import("note_input.zig").blur(self);
         self.menu = false;
         self.deletion.deinit();
         self.closeTrashCard();
@@ -35,6 +36,7 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
         c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right => true,
         else => utf8.len > 0 and utf8[0] >= 32 and utf8[0] != 127,
     };
+    if (self.notes.focus != null) return typing or vertical;
     if (self.editingName()) return typing;
     if (self.edit != .none) return typing or vertical;
     return vertical or sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right;
@@ -42,6 +44,7 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
 
 pub fn key(self: *App, sym: u32, utf8: []const u8) void {
     defer self.syncCursor();
+    if (!self.menu and self.edit == .none and @import("note_input.zig").key(self, sym, utf8)) return;
     self.invalidate();
     if (self.edit == .properties) {
         if (self.properties_dialog.state) |*card| {
@@ -118,9 +121,17 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
     }
     if (self.menu) {
         const count = self.menuLabels().len;
-        if (sym == c.XKB_KEY_Down) self.menu_selected = (self.menu_selected + 1) % count else if (sym == c.XKB_KEY_Up) self.menu_selected = (self.menu_selected + count - 1) % count else if (sym == c.XKB_KEY_Return) {
+        if (sym == c.XKB_KEY_Down) {
+            self.menu_selected = (self.menu_selected + 1) % count;
+        } else if (sym == c.XKB_KEY_Up) {
+            self.menu_selected = (self.menu_selected + count - 1) % count;
+        } else if (sym == c.XKB_KEY_Left and (self.menu_page == .accent or self.menu_page == .opacity)) {
+            const origin = self.menu_origin;
+            const selected: usize = if (self.menu_page == .accent) 0 else 1;
+            @import("app_actions.zig").openMenuAt(self, .note, origin.x, origin.y);
+            self.menu_selected = selected;
+        } else if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter or (sym == c.XKB_KEY_Right and self.menu_page == .note and self.menu_selected < 2)) {
             self.menuAction(self.menu_selected);
-            self.menu = false;
         }
         return;
     }

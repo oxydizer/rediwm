@@ -135,6 +135,10 @@ msgstr ""
 msgid "300%"
 msgstr ""
 
+#: src/desktop/app_actions.zig
+msgid "40%"
+msgstr ""
+
 #: src/control_center/sections/appearance_projection.zig
 msgid "5 s"
 msgstr ""
@@ -147,8 +151,16 @@ msgstr ""
 msgid "60 seconds"
 msgstr ""
 
+#: src/desktop/app_actions.zig
+msgid "60%"
+msgstr ""
+
 #: src/control_center/sections/network_editor.zig
 msgid "64"
+msgstr ""
+
+#: src/desktop/app_actions.zig
+msgid "80%"
 msgstr ""
 
 #: src/control_center/sections/network_proxy.zig
@@ -249,6 +261,10 @@ msgstr ""
 
 #: src/printing/cups.zig
 msgid "Aborted"
+msgstr ""
+
+#: src/desktop/app_actions.zig
+msgid "Accent colour"
 msgstr ""
 
 #: src/control_center/sections/printers_details.zig
@@ -982,6 +998,10 @@ msgstr ""
 
 #: src/printing/ladder.zig
 msgid "Backend communication and device identity have not been confirmed."
+msgstr ""
+
+#: src/desktop/app_actions.zig
+msgid "Background opacity"
 msgstr ""
 
 #: src/control_center/sections/sound.zig
@@ -1732,7 +1752,7 @@ msgstr ""
 msgid "Clipboard selections are limited to 1 MiB."
 msgstr ""
 
-#: src/files/app_keyboard.zig
+#: src/desktop/note_input.zig
 msgid "Clipboard text is invalid or too long"
 msgstr ""
 
@@ -2218,6 +2238,10 @@ msgstr ""
 msgid "Could not load services. Try Refresh."
 msgstr ""
 
+#: src/desktop/notes.zig
+msgid "Could not load sticky notes. The saved file was left untouched."
+msgstr ""
+
 #: src/video/player.zig
 msgid "Could not load subtitles"
 msgstr ""
@@ -2542,6 +2566,10 @@ msgstr ""
 msgid "Could not save power settings."
 msgstr ""
 
+#: src/desktop/notes.zig
+msgid "Could not save sticky notes."
+msgstr ""
+
 #: src/control_center/panel.zig
 msgid "Could not save the Files setting."
 msgstr ""
@@ -2814,6 +2842,14 @@ msgstr ""
 msgid "Cursor theme"
 msgstr ""
 
+#: src/control_center/sections/appearance_chrome.zig
+msgid "Cursor theme did not load"
+msgstr ""
+
+#: src/control_center/sections/appearance_chrome.zig
+msgid "Cursor theme not saved"
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Custom"
 msgstr ""
@@ -2936,6 +2972,10 @@ msgstr ""
 msgid "Deferred"
 msgstr ""
 
+#: src/desktop/app_actions.zig
+msgid "Delete Note"
+msgstr ""
+
 #: src/files/app_model.zig
 msgid "Delete Permanently"
 msgstr ""
@@ -2966,6 +3006,10 @@ msgstr ""
 
 #: src/files/app_dialogs.zig
 msgid "Delete permanently?"
+msgstr ""
+
+#: src/delete_dialog.zig
+msgid "Delete sticky note?"
 msgstr ""
 
 #: src/control_center/sections/users.zig
@@ -4272,6 +4316,10 @@ msgstr ""
 msgid "Graphics & Rendering"
 msgstr ""
 
+#: src/desktop/app_actions.zig
+msgid "Green"
+msgstr ""
+
 #: src/files/app_paint.zig
 msgid "Group"
 msgstr ""
@@ -4378,6 +4426,10 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Hybrid zones"
+msgstr ""
+
+#: src/cursor_theme.zig
+msgid "Hyprcursor"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -5640,6 +5692,10 @@ msgstr ""
 msgid "New SSH key"
 msgstr ""
 
+#: src/desktop/app_actions.zig
+msgid "New Sticky Note"
+msgstr ""
+
 #: src/files/app_menu.zig
 msgid "New Tab"
 msgstr ""
@@ -6353,6 +6409,10 @@ msgstr ""
 msgid "Options"
 msgstr ""
 
+#: src/desktop/app_actions.zig
+msgid "Orange"
+msgstr ""
+
 #: src/files/app_menu.zig
 msgid "Original location unknown: these items have no Trash information"
 msgstr ""
@@ -6653,7 +6713,7 @@ msgstr ""
 msgid "Pictures"
 msgstr ""
 
-#: src/start_menu/menu_view.zig
+#: src/desktop/note_card.zig
 msgid "Pin"
 msgstr ""
 
@@ -7110,6 +7170,10 @@ msgstr ""
 msgid "Public key only"
 msgstr ""
 
+#: src/desktop/app_actions.zig
+msgid "Purple"
+msgstr ""
+
 #: src/control_center/sections/shortcut_catalogue.zig
 msgid "Put the computer to sleep."
 msgstr ""
@@ -7280,6 +7344,10 @@ msgstr ""
 
 #: src/control_center/sections/keys_details.zig
 msgid "Recreate missing .pub file"
+msgstr ""
+
+#: src/desktop/app_actions.zig
+msgid "Red"
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
@@ -8556,6 +8624,14 @@ msgstr ""
 msgid "Steam Remote Play"
 msgstr ""
 
+#: src/delete_dialog.zig
+msgid "Sticky Note"
+msgstr ""
+
+#: src/desktop/notes.zig
+msgid "Sticky notes are still loading."
+msgstr ""
+
 #: src/files/app_torrent_browse.zig
 msgid "Still downloading"
 msgstr ""
@@ -9236,6 +9312,10 @@ msgstr ""
 msgid "The selected queue was not found."
 msgstr ""
 
+#: src/control_center/sections/appearance_chrome.zig
+msgid "The selection is applied but could not be saved, so it is temporary. Pick it again to retry saving."
+msgstr ""
+
 #: src/printing/admin.zig
 msgid "The system service manager is unavailable."
 msgstr ""
@@ -9536,6 +9616,10 @@ msgstr ""
 msgid "Too many files selected"
 msgstr ""
 
+#: src/desktop/notes.zig
+msgid "Too many sticky notes. Delete a note to make room."
+msgstr ""
+
 #: src/files/app_transfers.zig
 msgid "Too many transfers running"
 msgstr ""
@@ -9772,7 +9856,7 @@ msgstr ""
 msgid "Unmute output"
 msgstr ""
 
-#: src/files/app_model.zig
+#: src/desktop/note_card.zig
 msgid "Unpin"
 msgstr ""
 
@@ -10231,6 +10315,10 @@ msgstr ""
 
 #: src/control_center/sections/input_sources.zig
 msgid "XKB switch keys change keyboard layouts only."
+msgstr ""
+
+#: src/cursor_theme.zig
+msgid "Xcursor"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -10935,6 +11023,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "running apps indicator"
+msgstr ""
+
+#: src/desktop/watcher.zig
+msgid "save sticky notes"
 msgstr ""
 
 #: src/control_center/search_index.zig

@@ -171,6 +171,8 @@ pub const Lock = struct {
         server.input.cursor_mode = .passthrough;
         server.input.grabbed_toplevel = null;
         server.input.pan_session = null;
+        if (server.desktop) |desktop| desktop.yieldKeyboard();
+        server.input.desktop_grab = false;
         server.input.active_buttons = 0;
         server.input.seat.keyboardEndGrab();
         server.input.seat.pointerEndGrab();

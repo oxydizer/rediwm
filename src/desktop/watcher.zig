@@ -9,6 +9,7 @@ const applications = @import("../start_menu/applications.zig");
 const associations = @import("../files/associations.zig");
 const grid = @import("grid.zig");
 const config = @import("config.zig");
+const note_store = @import("note_store.zig");
 const watcher_commands = @import("watcher_commands.zig");
 const a = std.heap.c_allocator;
 /// `untrusted`: a launcher (.desktop file) shown as the plain file it is,
@@ -170,6 +171,10 @@ pub const Worker = struct {
     theme_owned: bool = false,
     mutex: c.pthread_mutex_t = undefined,
     pending: ?*Snapshot = null,
+    /// Immutable snapshots exchanged separately from the icon directory.
+    initial_notes: ?note_store.Snapshot = null,
+    pending_notes: ?note_store.Snapshot = null,
+    notes_writable: bool = false,
     error_message: [256]u8 = undefined,
     error_len: usize = 0,
     commands: std.ArrayList(Command) = .empty,
@@ -227,6 +232,8 @@ pub const Worker = struct {
         if (self.wake_worker >= 0) _ = c.close(self.wake_worker);
         if (self.wake_main >= 0) _ = c.close(self.wake_main);
         if (self.pending) |pending| pending.destroy();
+        if (self.initial_notes) |*notes| notes.deinit();
+        if (self.pending_notes) |*notes| notes.deinit();
         if (self.open_with_result) |result_value| {
             var result = result_value;
             result.deinit();
@@ -567,18 +574,76 @@ pub const Worker = struct {
         }
         return false;
     }
-    fn run(self: *Worker) void {
-        std.Io.Dir.cwd().createDirPath(self.io, self.dir) catch |err| {
-            std.log.err("desktop directory: {}", .{err});
-            return;
+    pub fn takeNotes(self: *Worker) ?note_store.Snapshot {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const result = self.initial_notes orelse return null;
+        self.initial_notes = null;
+        self.notes_writable = !result.failed;
+        return result;
+    }
+
+    /// Only the desktop thread queues saves, after consuming a successful load.
+    pub fn saveNotes(self: *Worker, notes: []const note_store.Record) !void {
+        if (!self.notes_writable) return error.NotesUnavailable;
+        const snapshot = try note_store.Snapshot.capture(notes);
+        _ = c.pthread_mutex_lock(&self.mutex);
+        var previous = self.pending_notes;
+        self.pending_notes = snapshot;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        if (previous) |*old| old.deinit();
+        signal(self.wake_worker);
+    }
+
+    /// Retain a failed write for a final try on shutdown. Only a new snapshot
+    /// supersedes it. Unrelated wakeups never retry disk I/O.
+    fn flushNotes(self: *Worker, unsaved: *?note_store.Snapshot, final: bool) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        const pending = self.pending_notes;
+        self.pending_notes = null;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        if (pending) |newest| {
+            if (unsaved.*) |*old| old.deinit();
+            unsaved.* = newest;
+        } else if (!final) return;
+
+        var snapshot = unsaved.* orelse return;
+        note_store.save(self.io, self.environ, snapshot.notes) catch |err| {
+            if (!final) {
+                self.reportError(i18n.tr("save sticky notes"), err);
+                return;
+            }
+            std.log.err("could not save sticky notes on shutdown: {}", .{err});
         };
+        snapshot.deinit();
+        unsaved.* = null;
+    }
+
+    fn run(self: *Worker) void {
         const zdir = a.dupeSentinel(u8, self.dir, 0) catch return;
         defer a.free(zdir);
+        const initial = note_store.load(self.io, self.environ) catch |err| failed: {
+            std.log.warn("could not load sticky notes: {}", .{err});
+            break :failed note_store.Snapshot{ .failed = true };
+        };
+        _ = c.pthread_mutex_lock(&self.mutex);
+        self.initial_notes = initial;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        signal(self.wake_main);
+        var unsaved: ?note_store.Snapshot = null;
+        defer self.flushNotes(&unsaved, true);
+
+        // A missing desktop directory need not prevent saving notes.
+        const has_dir = if (std.Io.Dir.cwd().createDirPath(self.io, self.dir)) true else |err| failed: {
+            std.log.err("desktop directory: {}", .{err});
+            break :failed false;
+        };
         // Without file watching `watcher.fd` stays -1 and only commands wake the loop.
-        var watcher = platform.watch.Watcher.init() catch platform.watch.Watcher{};
+        var watcher = if (has_dir) platform.watch.Watcher.init() catch platform.watch.Watcher{} else platform.watch.Watcher{};
         defer watcher.deinit();
         var watch = platform.watch.none;
         while (!self.stop.load(.acquire)) {
+            self.flushNotes(&unsaved, false);
             if (watcher.fd >= 0 and watch < 0) {
                 _ = c.mkdir(zdir, 0o755);
                 watch = watcher.add(self.dir, .listing) orelse platform.watch.none;

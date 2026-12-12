@@ -28,6 +28,9 @@ pub fn syncWallpaperViews(self: *Desktop) void {
             if (view.output == output) break view;
         } else blk: {
             const node = self.wallpaper_tree.createSceneBuffer(null) catch continue;
+            // The icon canvas covers only the primary. Even an empty wallpaper
+            // has a destination box for the desktop menu on the other outputs.
+            self.scene_data.attach(&node.node);
             self.wallpaper_views.append(a, .{ .output = output, .node = node, .box = box, .scale = 0 }) catch {
                 node.node.destroy();
                 continue;

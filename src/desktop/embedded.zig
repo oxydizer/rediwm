@@ -39,6 +39,10 @@ const DropTarget = @import("../desktop_drop.zig").Target;
 const dnd = @import("dnd.zig");
 const embedded_drag = @import("embedded_drag.zig");
 const app_scope = @import("../session/app_scope.zig");
+const embedded_notes = @import("embedded_notes.zig");
+const notes = @import("notes.zig");
+const note_input = @import("note_input.zig");
+const PanelBuffer = @import("../panel_buffer.zig").PanelBuffer;
 const embedded_tiles = @import("embedded_tiles.zig");
 const embedded_properties = @import("embedded_properties.zig");
 const embedded_wallpaper = @import("embedded_wallpaper.zig");
@@ -56,6 +60,8 @@ pub const Desktop = struct {
     app: app_mod.App,
     tree: *sn.Tree,
     wallpaper_tree: *sn.Tree,
+    note_tree: *sn.Tree,
+    note_views: std.ArrayList(embedded_notes.View) = .empty,
     overlay: *sn.Buffer,
     overlay_rect: ?grid.Rect = null,
     output: ?*Output = null,
@@ -149,6 +155,8 @@ pub const Desktop = struct {
         errdefer worker.deinit();
         const tree = try server.world_desktop_tree.createSceneTree();
         errdefer tree.node.destroy();
+        const note_tree = try server.world_desktop_tree.createSceneTree();
+        errdefer note_tree.node.destroy();
         const wallpaper_tree = try server.world_desktop_tree.createSceneTree();
         errdefer wallpaper_tree.node.destroy();
         wallpaper_tree.node.lowerToBottom();
@@ -160,7 +168,7 @@ pub const Desktop = struct {
         overlay.setFilterMode(.bilinear);
         const self = try a.create(Desktop);
         errdefer a.destroy(self);
-        self.* = .{ .server = server, .worker = worker, .app = .{ .worker = worker, .separate_overlays = true, .separate_wallpaper = true }, .tree = tree, .wallpaper_tree = wallpaper_tree, .overlay = overlay };
+        self.* = .{ .server = server, .worker = worker, .app = .{ .worker = worker, .separate_overlays = true, .separate_wallpaper = true }, .tree = tree, .note_tree = note_tree, .wallpaper_tree = wallpaper_tree, .overlay = overlay };
         self.app.host = .{ .ctx = self, .vtable = &vtable };
         self.scene_data = .{ .role = .{ .desktop = self } };
         self.scene_data.attach(&overlay.node);
@@ -200,6 +208,9 @@ pub const Desktop = struct {
         if (self.drop_target.active) self.drop_target.finish(false);
         // Tile buffers still locked by the scene return to the pool when
         // wlroots releases them; none of them points back at this desktop.
+        self.server.input.desktop_grab = false;
+        self.note_tree.node.destroy();
+        self.note_views.deinit(a);
         self.tree.node.destroy();
         self.wallpaper_tree.node.destroy();
         self.overlay.node.destroy();
@@ -219,6 +230,9 @@ pub const Desktop = struct {
         @import("ui").value_format.time_format = self.server.config.region.timeFormat();
         self.syncPrimary();
         self.syncWallpaperViews();
+        self.note_tree.node.setEnabled(self.output != null);
+        self.note_tree.node.setPosition(self.box.x, self.box.y);
+        notes.syncLayout(&self.app);
     }
 
     fn syncPrimary(self: *Desktop) void {
@@ -262,6 +276,10 @@ pub const Desktop = struct {
 
     /// Forgets a dying output before it is freed; `syncLayout` follows.
     pub fn outputRemoved(self: *Desktop, output: *Output) void {
+        if (self.app.notes.grab != null or self.app.menu) {
+            self.yieldKeyboard();
+            self.server.input.desktop_grab = false;
+        }
         if (self.output == output) self.output = null;
         var i: usize = 0;
         while (i < self.wallpaper_views.items.len) {
@@ -311,6 +329,7 @@ pub const Desktop = struct {
         if (self.app.properties_dialog.state) |*state| {
             if (state.pollSizes()) self.app.invalidate();
         }
+        embedded_notes.paint(self) catch |err| log.warn("painting sticky notes: {}", .{err});
         if (self.app.dirty) self.paint();
         self.armDeadline();
         return self.animating;
@@ -342,24 +361,36 @@ pub const Desktop = struct {
             self.overlay.setBuffer(null);
             return;
         };
-        const buffer = try @import("../panel_buffer.zig").PanelBuffer.create(rect.w, rect.h, self.scale);
+        const scale = if (self.app.menu) notes.at(&self.app, @floatFromInt(self.app.menu_x), @floatFromInt(self.app.menu_y)).scale else self.scale;
+        const buffer = try self.rasterize(rect, scale, null);
         defer buffer.base.drop();
+        const opening = self.overlay_rect == null;
+        self.overlay_rect = rect;
+        self.overlay.setBuffer(&buffer.base);
+        if (opening) self.overlay.node.raiseToTop();
+        self.syncOverlayPosition();
+    }
+
+    /// Both desktop layers use cleared buffers and logical desktop coordinates.
+    pub fn rasterize(self: *Desktop, rect: grid.Rect, scale: f32, note: ?*notes.Note) !*PanelBuffer {
+        const buffer = try PanelBuffer.create(rect.w, rect.h, scale);
+        errdefer buffer.base.drop();
         const surface = c.cairo_image_surface_create_for_data(@ptrCast(buffer.pixels.ptr), c.CAIRO_FORMAT_ARGB32, buffer.width, buffer.height, buffer.width * 4) orelse return error.CairoFailed;
         defer c.cairo_surface_destroy(surface);
         if (c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS) return error.CairoFailed;
         const cr = c.cairo_create(surface) orelse return error.CairoFailed;
         defer c.cairo_destroy(cr);
         if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS) return error.CairoFailed;
-        c.cairo_scale(cr, self.scale, self.scale);
+        c.cairo_scale(cr, scale, scale);
         c.cairo_translate(cr, -@as(f64, @floatFromInt(rect.x)), -@as(f64, @floatFromInt(rect.y)));
-        self.app.picker_theme = self.server.icon_theme_cfg;
-        self.app.paintOverlay(cr, app_mod.nowMs());
+        if (note) |item| {
+            embedded_notes.draw(self, cr, item);
+        } else {
+            self.app.picker_theme = self.server.icon_theme_cfg;
+            self.app.paintOverlay(cr, app_mod.nowMs());
+        }
         c.cairo_surface_flush(surface);
-        const opening = self.overlay_rect == null;
-        self.overlay_rect = rect;
-        self.overlay.setBuffer(&buffer.base);
-        if (opening) self.overlay.node.raiseToTop();
-        self.syncOverlayPosition();
+        return buffer;
     }
 
     /// Follow the desktop's camera transform without rerasterizing its prompt.
@@ -408,7 +439,7 @@ pub const Desktop = struct {
     /// menu, dialog or edit is open.
     pub fn accepts(self: *Desktop, x: f64, y: f64) bool {
         if (!self.app.icon_only or self.app.menu or self.app.edit != .none or self.app.dragging) return true;
-        return self.app.hit(x, y) != null;
+        return self.app.notes.hit(x, y) != null or self.app.hit(x, y) != null;
     }
 
     pub fn pointerMotion(self: *Desktop, x: f64, y: f64) void {
@@ -418,14 +449,14 @@ pub const Desktop = struct {
             self.applyCursor();
         }
         self.app.motion(x, y);
-        if (self.app.dirty) self.schedule();
+        if (self.app.dirty or self.app.notes.pending) self.schedule();
     }
 
     pub fn pointerLeave(self: *Desktop) void {
         if (!self.hovered) return;
         self.hovered = false;
         self.app.leave();
-        if (self.app.dirty) self.schedule();
+        if (self.app.dirty or self.app.notes.pending) self.schedule();
     }
 
     pub fn pointerButton(self: *Desktop, button: u32, pressed: bool) void {
@@ -435,6 +466,7 @@ pub const Desktop = struct {
     }
 
     pub fn scroll(self: *Desktop, delta: f64) void {
+        if (note_input.scroll(&self.app, delta)) return self.schedule();
         if (self.app.edit == .properties) {
             if (self.app.properties_dialog.state) |*card| {
                 card.wheel(delta, self.app.geometry.w, self.app.geometry.h - self.app.geometry.bottom);
@@ -579,6 +611,7 @@ pub const Desktop = struct {
             .busy => input.setNamedCursor("progress"),
             .text => input.setNamedCursor("text"),
             .grabbing => input.setNamedCursor("grabbing"),
+            .resize => input.setNamedCursor(note_input.resizeCursor(&self.app)),
         }
     }
 
@@ -621,11 +654,15 @@ pub const Desktop = struct {
         return @max(0, full.y + full.height - (output.usableBox().y + output.usableBox().height));
     }
 
-    fn from(ctx: ?*anyopaque) *Desktop {
+    pub fn from(ctx: ?*anyopaque) *Desktop {
         return @ptrCast(@alignCast(ctx.?));
     }
 
     const vtable: host_mod.Host.VTable = .{
+        .screen = embedded_notes.screen,
+        .pasteText = embedded_notes.request,
+        .copyText = embedded_notes.copy,
+        .cancelPaste = embedded_notes.cancel,
         .propertiesExecutor = struct {
             fn f(ctx: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor {
                 return from(ctx).ensurePropertiesExecutor();

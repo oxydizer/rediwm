@@ -1,8 +1,9 @@
 # Desktop sticky notes
 
-Proposed for `feat/sticky-notes`. This is a design for review. Implementation has not started.
+Implemented on `feat/sticky-notes`. See [the user guide](../../README.md#sticky-notes)
+and [desktop maintenance notes](../../src/desktop/AGENTS.md#sticky-notes).
 
-## What it should feel like
+## User experience
 
 Right-click an empty part of the desktop and choose **New Sticky Note** beside **New File**.
 A blank card opens at the original click, shifted just enough to fit. Start typing straight
@@ -16,7 +17,7 @@ and a short accent line above a monospaced body. Use theme text sizes and foregr
 colours. Start with the theme accent and 80% background opacity. Keep text and controls
 opaque as the background fades.
 
-| Action | Proposed behaviour |
+| Action | Behaviour |
 | --- | --- |
 | Click the body | Edit wrapped plain text in place. Support multiple lines, selection, cut, copy, paste and scrolling. Clicking elsewhere or pressing Escape finishes editing and keeps the text. |
 | Double-click the title area | Edit the optional title. Enter returns to the body. An empty title leaves the header available for dragging. |
@@ -30,7 +31,7 @@ Notes sit above icons and below application windows, shared across workspaces li
 desktop. They have no taskbar, dock, Alt+Tab or tiling entries. They follow the existing
 desktop enable setting. Disabling the desktop hides notes and preserves the saved data.
 
-## Implementation order
+## Implementation
 
 1. **Create and display a note.** Keep one collection with stable IDs and stacking order
    in `src/desktop/app.zig`. Keep the note model, layout and painting in focused desktop
@@ -97,9 +98,19 @@ desktop enable setting. Disabling the desktop hides notes and preserves the save
 - Run Debug and ReleaseSafe builds, `zig build test`, translation checks and the
   affected headless suites. Verify a real login after reboot.
 
-## Scope for review
+## Scope and limits
 
-The pin as a placement lock, confirmation on × and the opacity presets are proposed
-defaults. Start with plain text including typed bullets. Interactive checklists like
-“Today” can follow separately. Defer Markdown, Super+N, always-on-top mode and
-creating a note directly from a clipboard item.
+Each of the 128 notes can hold a 512-byte title and 16 KiB of plain UTF-8 text.
+The collection is local to the user and saved in a private, unencrypted file.
+The desktop loads it once per activation. Concurrent sessions that share the
+same data directory do not merge edits.
+
+Typed bullets work as ordinary text. Interactive checklists like “Today”,
+Markdown, Super+N, always-on-top mode and creating a note directly from a
+clipboard item remain outside this version.
+
+The headless suite in `tests/desktop_notes.py` starts a fresh compositor
+on the same data directory, including after an edit with no autosave delay.
+It also covers monitor loss and return, both desktop camera settings,
+a malformed file, and confirmed deletion. A physical reboot and monitor
+unplug still need a hardware session.

@@ -52,6 +52,8 @@ pub fn resize(self: *App, w: i32, h: i32) void {
 }
 
 pub fn hit(self: *App, x: f64, y: f64) ?usize {
+    // A covered icon cannot be selected or receive a file drop.
+    if (self.notes.hit(x, y) != null) return null;
     for (self.icons.items, 0..) |icon, i| if (icon.removed == null and self.geometry.rect(icon.cell).contains(x, y)) return i;
     return null;
 }
