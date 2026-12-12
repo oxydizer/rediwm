@@ -379,9 +379,9 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
             app.runMenu(2);
             try std.testing.expect(app.dialog.?.deletion.empty_trash);
             try std.testing.expect(app.dialog.?.deletion.permanent);
-            // Emptying Trash is permanent: Enter alone does nothing; the
+            // Enter confirms Empty Trash by default; the
             // first Tab reveals focus on Cancel, the next reaches the action.
-            try std.testing.expectEqual(deletion.Action.none, app.dialog.?.deletion.key(c.XKB_KEY_Return));
+            try std.testing.expectEqual(deletion.Action.confirm, app.dialog.?.deletion.key(c.XKB_KEY_Return));
             try std.testing.expectEqual(deletion.Action.none, app.dialog.?.deletion.key(c.XKB_KEY_Tab));
             try std.testing.expectEqual(deletion.Action.none, app.dialog.?.deletion.key(c.XKB_KEY_Tab));
             try std.testing.expectEqual(deletion.Action.confirm, app.dialog.?.deletion.key(c.XKB_KEY_Return));

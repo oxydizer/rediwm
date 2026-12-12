@@ -107,8 +107,7 @@ pub const State = struct {
 
     /// Escape cancels. Tab walks the checkbox, then the buttons as shown;
     /// the first Tab only reveals focus, which starts on Cancel. Enter or
-    /// Space acts on a revealed focus. Without one, Enter confirms only a
-    /// move to Trash: permanent deletion is never the Enter default.
+    /// Space acts on a revealed focus. Without one, Enter confirms the dialog.
     pub fn key(self: *State, sym: u32) Action {
         if (sym == c.XKB_KEY_Escape) return .cancel;
         if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
@@ -131,7 +130,7 @@ pub const State = struct {
             .confirm => .confirm,
         };
         if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) {
-            const default: ?FooterAction = if (self.permanent or self.fixedChoice()) null else .confirm;
+            const default: ?FooterAction = .confirm;
             return if (Footer.enterAction(&footerActions(0, 0), default) != null) .confirm else .none;
         }
         return .none;
@@ -337,11 +336,15 @@ pub const Geometry = struct {
     }
 };
 
-test "Enter confirms only a move to Trash; Tab follows the displayed buttons" {
+test "Enter confirms deletion; Tab follows the displayed buttons" {
     var state: State = .{};
     try std.testing.expectEqual(Action.confirm, state.key(c.XKB_KEY_Return));
     state.permanent = true;
-    try std.testing.expectEqual(Action.none, state.key(c.XKB_KEY_Return));
+    try std.testing.expectEqual(Action.confirm, state.key(c.XKB_KEY_Return));
+    try std.testing.expectEqual(Action.confirm, state.key(c.XKB_KEY_KP_Enter));
+    state = .{ .empty_trash = true };
+    try std.testing.expectEqual(Action.confirm, state.key(c.XKB_KEY_Return));
+    try std.testing.expectEqual(Action.confirm, state.key(c.XKB_KEY_KP_Enter));
     try std.testing.expectEqual(Action.cancel, state.key(c.XKB_KEY_Escape));
     for ([_]dialog_footer.Order{ .trailing, .leading }, [_][3]Action{ .{ .toggle, .cancel, .confirm }, .{ .toggle, .confirm, .cancel } }) |order, expected| {
         state = .{ .permanent = true, .order = order };
