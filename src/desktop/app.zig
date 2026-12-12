@@ -450,9 +450,7 @@ pub const App = struct {
     pub const trashPropertiesAction = app_actions.trashPropertiesAction;
     pub const closeTrashCard = app_actions.closeTrashCard;
     pub const beginVolumeProperties = app_actions.beginVolumeProperties;
-    pub const beginVolumeProperties = app_actions.beginVolumeProperties;
     pub const closeVolumeCard = app_actions.closeVolumeCard;
-    pub const volumePropertiesAction = app_actions.volumePropertiesAction;
     pub const volumePropertiesAction = app_actions.volumePropertiesAction;
     pub const finishEdit = app_actions.finishEdit;
 
