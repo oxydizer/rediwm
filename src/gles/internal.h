@@ -12,17 +12,7 @@
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/util/log.h>
 
-struct owned_device {
-    struct gbm_device *gbm;
-    struct owned_gles *exporter; // borrowed until renderer teardown
-    int fd;
-    unsigned refs;
-    int max_size;
-    struct wlr_drm_format_set render;
-};
-
-struct owned_device *owned_device_create(int fd);
-void owned_device_unref(struct owned_device *);
+#include "../render_device.h"
 
 struct owned_gles {
     struct wlr_renderer base;
@@ -64,5 +54,4 @@ GLuint owned_gles_fbo(struct owned_gles *, struct wlr_buffer *);
 void owned_gles_finish_images(struct owned_gles *);
 EGLDisplay owned_gles_device_display(struct owned_gles *, PFNEGLGETPLATFORMDISPLAYEXTPROC);
 bool owned_gles_allocatable(struct owned_device *, uint32_t format);
-bool owned_gles_export(struct owned_gles *, const uint64_t *, unsigned, struct wlr_dmabuf_attributes *);
-bool owned_device_ensure_gbm(struct owned_device *);
+bool owned_gles_export(struct wlr_renderer *, const uint64_t *, unsigned, struct wlr_dmabuf_attributes *);

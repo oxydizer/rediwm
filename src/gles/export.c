@@ -47,7 +47,8 @@ EGLDisplay owned_gles_device_display(struct owned_gles *renderer, PFNEGLGETPLATF
         eglTerminate(display);
         return EGL_NO_DISPLAY;
     }
-    renderer->device->exporter = renderer;
+    renderer->device->exporter = &renderer->base;
+    renderer->device->export_dmabuf = owned_gles_export;
     return display;
 }
 
@@ -101,8 +102,9 @@ static bool export_storage(struct owned_gles *renderer, EGLImageKHR image,
     return true;
 }
 
-bool owned_gles_export(struct owned_gles *renderer, const uint64_t *offered, unsigned count,
+bool owned_gles_export(struct wlr_renderer *base, const uint64_t *offered, unsigned count,
         struct wlr_dmabuf_attributes *dma) {
+    struct owned_gles *renderer = owned_gles_from_renderer(base);
     GLenum format = renderbuffer_format(dma->format);
     struct saved_context saved;
     if (!format || !gles_enter(&renderer->egl, &saved)) return false;

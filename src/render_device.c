@@ -1,6 +1,13 @@
-// The renderer, allocator and outstanding GBM buffers hold independent
+// The renderer, allocator and outstanding buffers hold independent
 // references. A backend can retain a buffer after its swapchain is gone.
-#include "internal.h"
+#define _POSIX_C_SOURCE 200809L
+#define WLR_USE_UNSTABLE
+#include "render_device.h"
+#include <stdlib.h>
+#include <fcntl.h>
+#include <xf86drm.h>
+#include <drm_fourcc.h>
+#include <wlr/util/log.h>
 #include <unistd.h>
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/render/allocator.h>
@@ -17,8 +24,49 @@ struct render_buffer {
     struct wlr_dmabuf_attributes dma;
 };
 
-// Takes ownership of the render fd even on failure.
-struct owned_device *owned_device_create(int fd) {
+static int open_node(const char *path) {
+    int fd = open(path, O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        wlr_log_errno(WLR_ERROR, "Cannot open render node %s", path);
+        return -1;
+    }
+    if (drmGetNodeTypeFromFd(fd) != DRM_NODE_RENDER) {
+        wlr_log(WLR_ERROR, "%s is not a DRM render node", path);
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int render_node(struct wlr_backend *backend) {
+    const char *path = getenv("WLR_RENDER_DRM_DEVICE");
+    if (path) return open_node(path);
+    int backend_fd = wlr_backend_get_drm_fd(backend);
+    if (backend_fd >= 0) {
+        char *node = drmGetRenderDeviceNameFromFd(backend_fd);
+        if (!node) return -1;
+        int fd = open_node(node);
+        free(node);
+        return fd;
+    }
+    // Headless backends have no DRM device of their own.
+    int count = drmGetDevices2(0, NULL, 0);
+    if (count <= 0) return -1;
+    drmDevicePtr *devices = calloc(count, sizeof(*devices));
+    if (!devices) return -1;
+    int fd = -1;
+    count = drmGetDevices2(0, devices, count);
+    for (int i = 0; i < count && fd < 0; i++) {
+        if (devices[i]->available_nodes & (1 << DRM_NODE_RENDER))
+            fd = open_node(devices[i]->nodes[DRM_NODE_RENDER]);
+    }
+    if (count > 0) drmFreeDevices(devices, count);
+    free(devices);
+    return fd;
+}
+
+struct owned_device *owned_device_create(struct wlr_backend *backend) {
+    int fd = render_node(backend);
     if (fd < 0) return NULL;
     struct owned_device *device = calloc(1, sizeof(*device));
     if (!device) {
@@ -33,7 +81,7 @@ struct owned_device *owned_device_create(int fd) {
 bool owned_device_ensure_gbm(struct owned_device *device) {
     if (!device->gbm) {
         device->gbm = gbm_create_device(device->fd);
-        if (device->gbm) wlr_log(WLR_DEBUG, "Created owned GLES GBM device");
+        if (device->gbm) wlr_log(WLR_DEBUG, "Created RediWM GBM device");
     }
     return device->gbm != NULL;
 }
@@ -106,7 +154,7 @@ static bool allocate(struct owned_device *device, const struct wlr_drm_format *f
         modifiers[count++] = modifier;
         if (modifier == DRM_FORMAT_MOD_LINEAR) linear = true;
     }
-    if (device->exporter && count && owned_gles_export(device->exporter, modifiers, count, dma)) {
+    if (device->exporter && count && device->export_dmabuf(device->exporter, modifiers, count, dma)) {
         free(modifiers);
         return true;
     }
@@ -173,12 +221,10 @@ static const struct wlr_allocator_interface allocator_impl = {
     .destroy = allocator_destroy,
 };
 
-struct wlr_allocator *rediwm_owned_gles_allocator(struct wlr_renderer *base) {
-    struct owned_gles *renderer = owned_gles_from_renderer(base);
-    if (!renderer) return NULL;
+struct wlr_allocator *owned_device_allocator(struct owned_device *device) {
     struct owned_allocator *allocator = calloc(1, sizeof(*allocator));
     if (!allocator) return NULL;
-    allocator->device = device_ref(renderer->device);
+    allocator->device = device_ref(device);
     wlr_allocator_init(&allocator->base, &allocator_impl, WLR_BUFFER_CAP_DMABUF);
     return &allocator->base;
 }

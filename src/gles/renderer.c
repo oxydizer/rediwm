@@ -3,8 +3,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "internal.h"
 #include "../scene_pass.h"
-#include <fcntl.h>
-#include <unistd.h>
 #include <wlr/backend.h>
 #include <xf86drm.h>
 
@@ -76,45 +74,9 @@ static const struct wlr_renderer_impl renderer_impl = {
     .destroy = destroy,
 };
 
-static int open_node(const char *path) {
-    int fd = open(path, O_RDWR | O_CLOEXEC);
-    if (fd < 0) {
-        wlr_log_errno(WLR_ERROR, "Cannot open render node %s", path);
-        return -1;
-    }
-    if (drmGetNodeTypeFromFd(fd) != DRM_NODE_RENDER) {
-        wlr_log(WLR_ERROR, "%s is not a DRM render node", path);
-        close(fd);
-        return -1;
-    }
-    return fd;
-}
-
-static int render_node(struct wlr_backend *backend) {
-    const char *path = getenv("WLR_RENDER_DRM_DEVICE");
-    if (path) return open_node(path);
-    int backend_fd = wlr_backend_get_drm_fd(backend);
-    if (backend_fd >= 0) {
-        char *node = drmGetRenderDeviceNameFromFd(backend_fd);
-        if (!node) return -1;
-        int fd = open_node(node);
-        free(node);
-        return fd;
-    }
-    // Headless backends have no DRM device of their own.
-    int count = drmGetDevices2(0, NULL, 0);
-    if (count <= 0) return -1;
-    drmDevicePtr *devices = calloc(count, sizeof(*devices));
-    if (!devices) return -1;
-    int fd = -1;
-    count = drmGetDevices2(0, devices, count);
-    for (int i = 0; i < count && fd < 0; i++) {
-        if (devices[i]->available_nodes & (1 << DRM_NODE_RENDER))
-            fd = open_node(devices[i]->nodes[DRM_NODE_RENDER]);
-    }
-    if (count > 0) drmFreeDevices(devices, count);
-    free(devices);
-    return fd;
+struct wlr_allocator *rediwm_owned_gles_allocator(struct wlr_renderer *base) {
+    struct owned_gles *renderer = owned_gles_from_renderer(base);
+    return renderer ? owned_device_allocator(renderer->device) : NULL;
 }
 
 static bool init_egl(struct owned_gles *renderer) {
@@ -161,7 +123,7 @@ struct wlr_renderer *rediwm_owned_gles_create(struct wlr_backend *backend) {
     wlr_renderer_init(&renderer->base, &renderer_impl, WLR_BUFFER_CAP_DMABUF);
     wl_list_init(&renderer->images);
     wl_list_init(&renderer->textures);
-    renderer->device = owned_device_create(render_node(backend));
+    renderer->device = owned_device_create(backend);
     struct saved_context saved;
     if (!renderer->device || !init_egl(renderer) || !gles_enter(&renderer->egl, &saved)) {
         wlr_log(WLR_ERROR, "Owned GLES device initialization failed (EGL %#x)", eglGetError());
