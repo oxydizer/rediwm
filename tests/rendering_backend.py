@@ -20,6 +20,12 @@ def check(setting, override, expected, fallback, missing_icd=False, binary=None)
         proc, log = spawn_compositor(tmp, config_content=f'[compositor]\nxwayland = false\nrenderer = "{setting}"\n',
                                      renderer=override, env_extra=env, binary=binary)
         try:
+            if expected is None:
+                assert proc.wait(timeout=15) != 0
+                text = Path(log.name).read_text(errors="replace")
+                assert "VulkanUnavailable" in text and "Running compositor on" not in text, text[-1500:]
+                print(f"PASS override={override} rejected without a usable Vulkan device")
+                return
             with IPCClient(tmp) as ipc:
                 runtime = ipc.get_runtime()
                 assert (runtime["renderer"], runtime["renderer_setting"], runtime["renderer_fallback"]) == (
@@ -94,6 +100,7 @@ if __name__ == "__main__":
     check("vulkan", "gles2", "gles2", False, binary=args.binary)
     check("vulkan", "owned-gles2", "owned-gles2", False, binary=args.binary)
     check("vulkan", "", "gles2", True, missing_icd=True, binary=args.binary)
+    check("gles2", "owned-vulkan", None, False, missing_icd=True, binary=args.binary)
     if args.gles_only:
         check("vulkan", "", "gles2", True, binary=args.binary)
     else:
