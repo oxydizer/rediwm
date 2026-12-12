@@ -454,6 +454,12 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
     if (hit != .calendar) {
         if (input.open_calendar) |calendar| calendar.pointerLeave();
     }
+    if (hit != .wifi_popup) {
+        if (input.open_wifi) |popup| popup.pointerLeave();
+    }
+    if (hit != .transfers_popup) {
+        if (input.open_transfers) |popup| popup.pointerLeave();
+    }
     switch (hit) {
         .taskbar_preview => |preview| {
             input.hovered_resize_edges = null;

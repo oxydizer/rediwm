@@ -106,6 +106,11 @@ fn paintRow(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32, h
     const row_box: Rect = .{ .x = 12, .y = y, .w = width - 24, .h = h };
     const row_state = popup.addHit(.{ .x = row_box.x, .y = y, .w = row_box.w, .h = row_height }, .row, job.id);
     row_widget.paint(renderer, .{ .x = row_box.x, .y = y + 2, .w = row_box.w, .h = h - 4 }, .{ .selected = expanded, .hover = row_state.pointer == .hover, .focused = row_state.focused }, row_height - 4);
+    // The row's edge light: above its background, below the icon, the
+    // buttons and the text drawn next.
+    const row_surface: Rect = .{ .x = row_box.x, .y = y + 2, .w = row_box.w, .h = row_height - 4 };
+    const row_sample = popup.addGlow(row_surface, true, palette.radius, popup.listClip());
+    popup_mod.paintGlow(renderer, row_surface, palette.radius, row_sample);
     renderer.drawIcon(28, y + 12, 18, 18, .{ .id = kindIcon(job.kind), .color = palette.window_dim });
     // Buttons first, so the label knows how much room is left.
     var buttons_left = right;
@@ -116,12 +121,12 @@ fn paintRow(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32, h
     if (seeding) {
         buttons_left -= 30;
         const stop_box: Rect = .{ .x = buttons_left, .y = y + 6, .w = 30, .h = 30 };
-        button.paint(renderer, stop_box, .{ .variant = .ghost, .size = .sm, .icon = .stop, .label = i18n.tr("Stop seeding"), .icon_scale = 0.45 }, popup.addHit(stop_box, .stop_seeding, job.id));
+        button.paint(renderer, stop_box, .{ .variant = .ghost, .size = .sm, .icon = .stop, .label = i18n.tr("Stop seeding"), .icon_scale = 0.45 }, popup.hitGlow(stop_box, .stop_seeding, job.id, popup.listClip()));
     } else if ((!job.state.isTerminal() or removable) and !job.cancel_requested) {
         const cancel_w: f32 = if (cancel_armed) 74 else 30;
         buttons_left -= cancel_w;
         const cancel_box: Rect = .{ .x = buttons_left, .y = y + 6, .w = cancel_w, .h = 30 };
-        const state = popup.addHit(cancel_box, .cancel, job.id);
+        const state = popup.hitGlow(cancel_box, .cancel, job.id, popup.listClip());
         if (cancel_armed) {
             button.paint(renderer, cancel_box, .{ .size = .sm, .label = i18n.tr("Cancel"), .destructive = true }, state);
         } else button.paint(renderer, cancel_box, .{ .variant = .ghost, .size = .sm, .icon = .close, .label = i18n.tr("Cancel"), .icon_scale = 0.5 }, state);
@@ -129,20 +134,20 @@ fn paintRow(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32, h
         if (job.conflict) {
             buttons_left -= 84;
             const resolve_box: Rect = .{ .x = buttons_left, .y = y + 6, .w = 84, .h = 30 };
-            button.paint(renderer, resolve_box, .{ .variant = .primary, .size = .sm, .label = i18n.tr("Resolve…") }, popup.addHit(resolve_box, .resolve, job.id));
+            button.paint(renderer, resolve_box, .{ .variant = .primary, .size = .sm, .label = i18n.tr("Resolve…") }, popup.hitGlow(resolve_box, .resolve, job.id, popup.listClip()));
         } else if (job.choose_files) {
             buttons_left -= 112;
             const choose_box: Rect = .{ .x = buttons_left, .y = y + 6, .w = 112, .h = 30 };
-            button.paint(renderer, choose_box, .{ .variant = .primary, .size = .sm, .label = i18n.tr("Choose files…") }, popup.addHit(choose_box, .choose, job.id));
+            button.paint(renderer, choose_box, .{ .variant = .primary, .size = .sm, .label = i18n.tr("Choose files…") }, popup.hitGlow(choose_box, .choose, job.id, popup.listClip()));
         } else if (job.canRetry()) {
             buttons_left -= 96;
             const resume_box: Rect = .{ .x = buttons_left, .y = y + 6, .w = 96, .h = 30 };
-            button.paint(renderer, resume_box, .{ .variant = .primary, .size = .sm, .leading_icon = .play, .label = i18n.tr("Resume") }, popup.addHit(resume_box, .@"resume", job.id));
+            button.paint(renderer, resume_box, .{ .variant = .primary, .size = .sm, .leading_icon = .play, .label = i18n.tr("Resume") }, popup.hitGlow(resume_box, .@"resume", job.id, popup.listClip()));
         } else if (job.kind != .extract and job.state != .planning and job.state != .finalizing and !job.state.isTerminal()) {
             buttons_left -= 30;
             const pause_box: Rect = .{ .x = buttons_left, .y = y + 6, .w = 30, .h = 30 };
             const paused = job.state == .paused;
-            button.paint(renderer, pause_box, .{ .variant = .ghost, .size = .sm, .icon = if (paused) .play else .pause, .label = if (paused) i18n.tr("Resume") else i18n.tr("Pause"), .icon_scale = 0.5 }, popup.addHit(pause_box, .pause, job.id));
+            button.paint(renderer, pause_box, .{ .variant = .ghost, .size = .sm, .icon = if (paused) .play else .pause, .label = if (paused) i18n.tr("Resume") else i18n.tr("Pause"), .icon_scale = 0.5 }, popup.hitGlow(pause_box, .pause, job.id, popup.listClip()));
         }
     }
     var label_buf: [192]u8 = undefined;
@@ -217,7 +222,7 @@ fn paintDrawer(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32
     var path_buf: [300]u8 = undefined;
     const path = model_mod.shortPath(&path_buf, job.destination.slice(), popup_mod.home());
     const box: Rect = .{ .x = card.x, .y = y + 72, .w = card.w, .h = 28 };
-    const state = popup.addHit(box, .destination, job.id);
+    const state = popup.hitGlow(box, .destination, job.id, popup.listClip());
     button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .leading_icon = .folder, .label = path, .alignment = .left }, state);
 }
 
@@ -229,8 +234,16 @@ fn paintDone(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32) 
     const side = done_height - 4 - 2 * close_padding;
     const close_box: Rect = .{ .x = row_box.x + row_box.w - close_padding - side, .y = y + 2 + close_padding, .w = side, .h = side };
     const state = if (has_place) popup.addHit(row_box, .done_row, job.id) else button.State{};
-    const close_state = popup.addHit(close_box, .dismiss_done, job.id);
+    const close_state = popup.hitGlow(close_box, .dismiss_done, job.id, popup.listClip());
     row_widget.paint(renderer, .{ .x = row_box.x, .y = y + 2, .w = row_box.w, .h = done_height - 4 }, .{ .hover = state.pointer == .hover or close_state.pointer == .hover, .focused = state.focused }, done_height - 4);
+    // The finished row's edge light: above its background, below its icon,
+    // label and dismiss button. A row without a destination is not an
+    // interactive surface itself, so only the dismiss button lights.
+    if (has_place) {
+        const row_surface: Rect = .{ .x = row_box.x, .y = y + 2, .w = row_box.w, .h = done_height - 4 };
+        const row_sample = popup.addGlow(row_surface, true, palette.radius, popup.listClip());
+        popup_mod.paintGlow(renderer, row_surface, palette.radius, row_sample);
+    }
     const failed = job.state == .failed;
     const partial = job.state == .completed_with_errors;
     renderer.drawIcon(28, y + 10, 18, 18, .{ .id = if (failed) .close else .checkmark, .color = if (failed) palette.danger else if (partial) palette.accent else success() });

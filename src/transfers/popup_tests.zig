@@ -48,6 +48,7 @@ fn paintPanel(popup: *popup_mod.Popup, model: *const model_mod.Model, scale: f32
     r.palette = theme.shellPalette();
     popup_style.background(&r, buf, popup_mod.width, popup.height, 12, 200, false, .{});
     popup.hit_count = 0;
+    popup.glow_count = 0;
     popup.paintHeader(&r, model.summary());
     if (model.liveJobs().len > 0) rows.paintTotal(&r, model);
     r.clip = .{ .x = 8, .y = popup.list_top, .w = popup_mod.width - 16, .h = popup.height - popup.list_top - popup_mod.footer };
@@ -150,4 +151,61 @@ test "projected popup surfaces replace the tail; off keeps the theme's look" {
     try std.testing.expect(alpha > 190 and alpha < 230);
     const centre = projected.pixels[@as(usize, @intFromFloat(height / 2)) * w + 100] >> 24;
     try std.testing.expect(centre > 200 and centre < 215);
+}
+
+test "rows glow with the pointer beside them and stay dark without it" {
+    var model: model_mod.Model = .{};
+    _ = try model.applyLine(std.testing.allocator, snapshot);
+    for ([_]f32{ 1, 1.5 }) |scale| {
+        var dark: popup_mod.Popup = .{ .output = undefined, .buffer_node = undefined, .selected = 1 };
+        const dark_buf = try paintPanel(&dark, &model, scale);
+        defer dark_buf.base.drop();
+        const dark_pixels = try std.testing.allocator.dupe(u32, dark_buf.pixels);
+        defer std.testing.allocator.free(dark_pixels);
+        try std.testing.expect(dark.glow_count > 0);
+        for (dark.glow[0..dark.glow_count]) |entry| try std.testing.expect(std.math.isInf(entry.sample.distance));
+
+        // The pointer inside the first running row lights its left edge.
+        var lit: popup_mod.Popup = .{ .output = undefined, .buffer_node = undefined, .selected = 1 };
+        lit.list_top = dark.list_top;
+        lit.height = dark.height;
+        lit.footer_height = dark.footer_height;
+        lit.pointer = .{ 14, dark.list_top + 20 };
+        const lit_buf = try paintPanel(&lit, &model, scale);
+        defer lit_buf.base.drop();
+
+        const w: usize = @intCast(lit_buf.width);
+        const edge_x: usize = @intFromFloat(12.5 * scale);
+        const edge_y: usize = @intFromFloat((dark.list_top + 20) * scale);
+        try std.testing.expect(lit_buf.pixels[edge_y * w + edge_x] != dark_pixels[edge_y * w + edge_x]);
+        // The header, far from every control, is untouched.
+        const header_x: usize = @intFromFloat(24.5 * scale);
+        const header_y: usize = @intFromFloat(30.5 * scale);
+        try std.testing.expectEqual(dark_pixels[header_y * w + header_x], lit_buf.pixels[header_y * w + header_x]);
+
+        // The lit entry is the row under the pointer (the header's
+        // Pause-all comes first and stays dark); its sample follows the
+        // pointer, so motion inside it still changes the stored sample.
+        var row_index: ?usize = null;
+        for (lit.glow[0..lit.glow_count], 0..) |entry, i| {
+            if (entry.sample.distance < std.math.inf(f32)) {
+                row_index = i;
+                break;
+            }
+        }
+        try std.testing.expect(row_index != null);
+        const row_entry = &lit.glow[row_index.?];
+        lit.pointer = .{ 16, dark.list_top + 24 };
+        try std.testing.expect(@import("ui").interaction_surface.resampleGlow(lit.glow[0..lit.glow_count], lit.pointer));
+        try std.testing.expect(!@import("ui").interaction_surface.resampleGlow(lit.glow[0..lit.glow_count], lit.pointer));
+        // Beyond reach compares equal: no repaint from further motion.
+        lit.pointer = .{ 200, dark.list_top + 600 };
+        try std.testing.expect(@import("ui").interaction_surface.resampleGlow(lit.glow[0..lit.glow_count], lit.pointer));
+        try std.testing.expect(std.math.isInf(row_entry.sample.distance));
+        try std.testing.expect(!@import("ui").interaction_surface.resampleGlow(lit.glow[0..lit.glow_count], lit.pointer));
+        // Leave clears the lit samples exactly once.
+        try std.testing.expect(@import("ui").interaction_surface.resampleGlow(lit.glow[0..lit.glow_count], null));
+        try std.testing.expect(!@import("ui").interaction_surface.resampleGlow(lit.glow[0..lit.glow_count], null));
+    }
+    model.disconnected();
 }
