@@ -25,7 +25,7 @@ pub const Error = error{
 
 /// Probe only the exact mounted filesystem represented by `mount_id`.
 /// Do not let a replaced mount at the same path supply another disk's stats.
-/// O_PATH avoids opening the backing device for I/O. Filesystem calls run
+/// The nonblocking directory open does not read files. Filesystem calls run
 /// on the worker; an unhealthy mount can still stall that worker.
 pub fn probe(path: []const u8, mount_id: u64) Error!Capacity {
     if (builtin.os.tag != .linux) return error.UnsupportedPlatform;
@@ -34,7 +34,7 @@ pub fn probe(path: []const u8, mount_id: u64) Error!Capacity {
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const zpath = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0) catch return error.InvalidMount;
-    const fd: c_int = c.open(zpath, c.O_PATH | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
+    const fd: c_int = c.open(zpath, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
     if (fd < 0) return error.CapacityUnavailable;
     defer _ = std.c.close(fd);
 
