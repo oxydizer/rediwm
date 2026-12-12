@@ -61,6 +61,8 @@ void vol_clear_wake(vol_monitor *m);
 int vol_take(vol_monitor *m, vol_record **out, size_t *count);
 
 /* Starts a mount or unmount of the volume with this `object`. */
+int vol_try_mount(vol_monitor *m, const char *object);
+int vol_try_unmount(vol_monitor *m, const char *object);
 void vol_mount(vol_monitor *m, const char *object);
 void vol_unmount(vol_monitor *m, const char *object);
 
