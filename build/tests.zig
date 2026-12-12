@@ -644,6 +644,10 @@ fn addScenePassTests(ctx: Context) void {
         run_hdr_tests.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
     }
     if (ctx.vulkan) {
+        const owned_vk = b.addRunArtifact(scene_pass_tests);
+        owned_vk.addArg("--owned-vulkan");
+        if (b.graph.environ_map.get("WLR_RENDER_DRM_DEVICE")) |device| owned_vk.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
+        b.step("test-owned-vulkan", "Check RediWM Vulkan uploads, DMA-BUFs, drawing, readback and retirement").dependOn(&owned_vk.step);
         const run_vk = b.addRunArtifact(scene_pass_tests);
         run_vk.addArg("--vulkan");
         run_vk.setEnvironmentVariable("WLR_RENDERER", "vulkan");

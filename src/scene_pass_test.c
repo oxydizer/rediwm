@@ -174,16 +174,21 @@ int main(int argc, char **argv) {
         return 0;
     }
     const bool hdr_only = argc == 2 && strcmp(argv[1], "--hdr") == 0;
-    const bool owned = argc == 2 && strcmp(argv[1], "--owned-gles") == 0;
-    const bool vulkan = argc == 2 && strcmp(argv[1], "--vulkan") == 0;
+    const bool owned_vk = argc == 2 && strcmp(argv[1], "--owned-vulkan") == 0;
+    const bool owned = owned_vk || (argc == 2 && strcmp(argv[1], "--owned-gles") == 0);
+    const bool vulkan = owned_vk || (argc == 2 && strcmp(argv[1], "--vulkan") == 0);
     wlr_log_init(owned ? WLR_INFO : WLR_ERROR, NULL);
     struct wl_display *display = wl_display_create();
     assert(display);
     struct wlr_backend *backend = wlr_headless_backend_create(wl_display_get_event_loop(display));
     assert(backend);
-    struct wlr_renderer *renderer = owned ? rediwm_owned_gles_create(backend) : wlr_renderer_autocreate(backend);
-    assert(renderer && (owned ? rediwm_renderer_is_owned_gles(renderer) : vulkan ? rediwm_renderer_is_vulkan(renderer) : wlr_renderer_is_gles2(renderer)));
-    struct wlr_allocator *allocator = owned ? rediwm_owned_gles_allocator(renderer) :
+    struct wlr_renderer *renderer = owned_vk ? rediwm_owned_vulkan_create(backend) :
+        owned ? rediwm_owned_gles_create(backend) : wlr_renderer_autocreate(backend);
+    assert(renderer && (owned_vk ? rediwm_renderer_is_owned_vulkan(renderer) :
+        owned ? rediwm_renderer_is_owned_gles(renderer) :
+        vulkan ? rediwm_renderer_is_vulkan(renderer) : wlr_renderer_is_gles2(renderer)));
+    struct wlr_allocator *allocator = owned_vk ? rediwm_owned_vulkan_allocator(renderer) :
+        owned ? rediwm_owned_gles_allocator(renderer) :
         wlr_allocator_autocreate(backend, renderer);
     assert(allocator);
     fixture_loop = wl_display_get_event_loop(display);
@@ -254,7 +259,7 @@ int main(int argc, char **argv) {
 done:
     if (owned) {
         // A backend can keep presenting after we discard a swapchain.
-        // Check pixels through a fresh EGL context after renderer teardown.
+        // Check pixels through a fresh renderer after renderer teardown.
         struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(renderer, actual, NULL);
         assert(pass);
         wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
@@ -272,7 +277,7 @@ done:
         struct wlr_dmabuf_attributes dma;
         assert(wlr_buffer_get_dmabuf(actual, &dma));
         for (int i = 0; i < dma.n_planes; i++) assert(fcntl(dma.fd[i], F_GETFD) >= 0);
-        struct wlr_renderer *reader = rediwm_owned_gles_create(backend);
+        struct wlr_renderer *reader = owned_vk ? rediwm_owned_vulkan_create(backend) : rediwm_owned_gles_create(backend);
         assert(reader);
         struct wlr_texture *image = wlr_texture_from_buffer(reader, actual);
         uint8_t pixel[4];

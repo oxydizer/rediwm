@@ -17,7 +17,8 @@ static void uploaded_texture_lifetime(struct rediwm_scene_renderer *renderer, st
         .texture = texture, .dst_box = {0, 0, 2, 2}, .filter_mode = WLR_SCALE_FILTER_NEAREST,
         .blend_mode = WLR_RENDER_BLEND_MODE_NONE});
     rediwm_scene_pass_set_source(pass, NULL);
-    assert(node.uploaded->refs == 2);
+    // Our own uploader retains the texture directly, independently of the node.
+    assert(node.uploaded->refs == (rediwm_renderer_is_owned_vulkan(renderer->renderer) ? 1 : 2));
     scene_texture_unref(node.uploaded);
     assert(wlr_render_pass_submit(pass));
     uint8_t pixels[WIDTH * HEIGHT * 4];
