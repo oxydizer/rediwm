@@ -90,6 +90,8 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
             const old_hit = card.hit(w, h, self.x, self.y);
             if (card.motion(w, h, x, y) or old_hit != card.hit(w, h, x, y)) self.invalidate();
         }
+        updateProximityPointer(self, x, y);
+        _ = stepPromptButtons(self, nowMs());
         return;
     }
     if (self.edit == .properties) {
