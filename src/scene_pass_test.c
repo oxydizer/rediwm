@@ -214,8 +214,8 @@ int main(int argc, char **argv) {
     }
     if (hdr_only) {
         linear_gates(r, allocator);
-        external_yuv(r, actual, expected, false);
-        external_yuv(r, actual, expected, true);
+        external_yuv(r, actual, expected, false, false);
+        external_yuv(r, actual, expected, true, false);
         if (r->has_vao) {
             r->has_vao = false;
             linear_gates(r, allocator);
@@ -235,8 +235,12 @@ int main(int argc, char **argv) {
     pane_strokes(r, actual);
     card_edges(r, actual);
     linear_gates(r, allocator);
-    external_yuv(r, actual, expected, false);
-    external_yuv(r, actual, expected, true);
+    external_yuv(r, actual, expected, false, false);
+    external_yuv(r, actual, expected, true, false);
+    if (owned_vk) {
+        external_yuv(r, actual, expected, false, true);
+        external_yuv(r, actual, expected, true, true);
+    }
     ribbon_gate(r, actual);
     if (!vulkan) external_texture(r, allocator, actual, expected);
     synchronization(r, actual);

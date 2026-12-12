@@ -66,7 +66,8 @@ struct vk_device {
 };
 struct vk_image {
     struct vk_device *device;
-    struct vk_image *video_copy;
+    struct vk_image *video_copy, *chroma;
+    VkFormat pixel_format;
     size_t refs;
     VkImage image;
     VkImageView view;
@@ -165,6 +166,8 @@ void vk_pipelines_finish(struct vk_device *);
 VkFormat vk_drm_format(uint32_t);
 bool vk_format_modifiers(struct vk_device *, VkFormat, VkDrmFormatModifierPropertiesListEXT *);
 uint32_t vk_modifier_planes(const VkDrmFormatModifierPropertiesListEXT *, uint64_t, VkFormatFeatureFlags);
+VkExternalMemoryFeatureFlags vk_external_features(struct vk_device *, VkFormat, uint64_t, VkImageUsageFlags, int, int);
+bool vk_can_copy_video(struct vk_device *, VkFormat, int, int);
 bool vk_attachment_backing(const struct wlr_dmabuf_attributes *);
 struct wlr_buffer *vk_allocate_buffer(struct vk_device *, uint32_t format, int width, int height);
 struct vk_image *vk_make_image(struct vk_device *, VkFormat, int, int, const struct wlr_dmabuf_attributes *);

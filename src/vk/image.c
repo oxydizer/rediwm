@@ -5,20 +5,26 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 
-// An RGB modifier can carry compression metadata in extra memory planes.
-// Vulkan still sees one format plane and one dedicated allocation. Plane
-// descriptors may be duplicates, so compare their backing objects.
-bool vk_attachment_backing(const struct wlr_dmabuf_attributes *dma) {
+// RGB compression metadata must share the allocation. Multi-planar
+// video may instead have distinct backing objects. A bad FD is neither.
+enum backing { INVALID_BACKING, SHARED_BACKING, DISJOINT_BACKING };
+
+static enum backing plane_backing(const struct wlr_dmabuf_attributes *dma) {
     if (dma->modifier == DRM_FORMAT_MOD_INVALID || dma->n_planes < 1 || dma->n_planes > WLR_DMABUF_MAX_PLANES)
-        return false;
+        return INVALID_BACKING;
     struct stat first;
-    if (fstat(dma->fd[0], &first) < 0) return false;
+    if (fstat(dma->fd[0], &first) < 0) return INVALID_BACKING;
+    enum backing backing = SHARED_BACKING;
     for (int i = 1; i < dma->n_planes; i++) {
         struct stat next;
-        if (fstat(dma->fd[i], &next) < 0 || first.st_dev != next.st_dev || first.st_ino != next.st_ino)
-            return false;
+        if (fstat(dma->fd[i], &next) < 0) return INVALID_BACKING;
+        if (first.st_dev != next.st_dev || first.st_ino != next.st_ino) backing = DISJOINT_BACKING;
     }
-    return true;
+    return backing;
+}
+
+bool vk_attachment_backing(const struct wlr_dmabuf_attributes *dma) {
+    return plane_backing(dma) == SHARED_BACKING;
 }
 
 bool vk_format_modifiers(struct vk_device *device, VkFormat format, VkDrmFormatModifierPropertiesListEXT *list) {
@@ -142,6 +148,8 @@ static struct vk_image *create_image(struct vk_device *device, VkFormat format, 
         const uint32_t count = vk_modifier_planes(&modifiers, dma->modifier, required);
         free(modifiers.pDrmFormatModifierProperties);
         if (count != (uint32_t)dma->n_planes) return NULL;
+        if (device->owned && !(vk_external_features(device, format, dma->modifier, usage, width, height) &
+                VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT)) return NULL;
         modifier.drmFormatModifier = dma->modifier;
         modifier.drmFormatModifierPlaneCount = dma->n_planes;
         for (int i = 0; i < dma->n_planes; i++)
@@ -150,6 +158,7 @@ static struct vk_image *create_image(struct vk_device *device, VkFormat format, 
     struct vk_image *image = calloc(1, sizeof(*image));
     if (!image) return NULL;
     image->device = device;
+    image->pixel_format = format;
     image->refs = 1;
     image->width = width;
     image->height = height;
@@ -222,6 +231,7 @@ fail:
 void vk_image_unref(struct vk_image *image) {
     if (!image || --image->refs) return;
     vk_image_unref(image->video_copy);
+    vk_image_unref(image->chroma);
     VkDevice dev = image->device->dev;
     vkDestroyFramebuffer(dev, image->framebuffer, NULL);
     vkDestroyImageView(dev, image->view, NULL);
@@ -239,6 +249,48 @@ static void forget_image(struct wlr_addon *addon) {
 }
 static const struct wlr_addon_interface image_impl = {.name = "rediwm-vk-image", .destroy = forget_image};
 
+// Treat separate linear luma and chroma objects as ordinary single-plane
+// imports. This works even where the driver lacks disjoint YCbCr images.
+// Tiled and compressed layouts require their original modifier as a whole.
+static struct vk_image *import_plane(struct vk_device *device, const struct wlr_dmabuf_attributes *dma,
+                                     int index, VkFormat format) {
+    struct wlr_dmabuf_attributes plane = {
+        .width = dma->width >> index, .height = dma->height >> index,
+        .modifier = DRM_FORMAT_MOD_LINEAR, .n_planes = 1, .fd = {dma->fd[index]},
+        .offset = {dma->offset[index]}, .stride = {dma->stride[index]}};
+    return create_image(device, format, plane.width, plane.height, &plane, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+}
+
+static struct vk_image *import_sample(struct vk_device *device, const struct wlr_dmabuf_attributes *dma,
+                                      VkFormat format, VkImageUsageFlags usage) {
+    enum backing backing = plane_backing(dma);
+    if (backing == INVALID_BACKING) return NULL;
+    if (backing == SHARED_BACKING && usage != VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+        return create_image(device, format, dma->width, dma->height, dma, usage);
+
+    bool nv12 = dma->format == DRM_FORMAT_NV12;
+    if (!nv12 && dma->format != DRM_FORMAT_P010 && dma->format != DRM_FORMAT_P016) return NULL;
+    VkFormat target = nv12 ? VK_FORMAT_G8_B8R8_2PLANE_420_UNORM : VK_FORMAT_G16_B16R16_2PLANE_420_UNORM;
+    if (!vk_can_copy_video(device, target, dma->width, dma->height)) return NULL;
+    struct vk_image *image;
+    if (backing == DISJOINT_BACKING) {
+        if (dma->modifier != DRM_FORMAT_MOD_LINEAR || dma->n_planes != 2) return NULL;
+        image = import_plane(device, dma, 0, nv12 ? VK_FORMAT_R8_UNORM : VK_FORMAT_R16_UNORM);
+        if (!image) return NULL;
+        image->chroma = import_plane(device, dma, 1, nv12 ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_R16G16_UNORM);
+        if (!image->chroma) goto fail;
+    } else {
+        image = create_image(device, format, dma->width, dma->height, dma, usage);
+        if (!image) return NULL;
+    }
+    image->video_copy = create_image(device, target, dma->width, dma->height, NULL,
+        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    if (image->video_copy) return image;
+fail:
+    vk_image_unref(image);
+    return NULL;
+}
+
 // Cache entries borrow the producer. The frame or texture separately locks
 // the buffer while the device is reading or writing it.
 static struct vk_image *import_image(struct vk_device *device, struct wlr_buffer *buffer,
@@ -255,16 +307,7 @@ static struct vk_image *import_image(struct vk_device *device, struct wlr_buffer
     const VkFormat format = vk_drm_format(dma.format);
     entry->image = usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT ?
         vk_make_image(device, format, dma.width, dma.height, &dma) :
-        create_image(device, format, dma.width, dma.height, &dma, usage);
-    if (entry->image && usage == VK_IMAGE_USAGE_TRANSFER_SRC_BIT) {
-        entry->image->video_copy = create_image(device, VK_FORMAT_G16_B16R16_2PLANE_420_UNORM,
-            dma.width, dma.height, NULL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-        if (!entry->image->video_copy) {
-            vk_image_unref(entry->image);
-            free(entry);
-            return NULL;
-        }
-    }
+        import_sample(device, &dma, format, usage);
     if (!entry->image) {
         free(entry);
         return NULL;

@@ -170,13 +170,16 @@ bool vk_sample_texture(struct vk_frame *frame, unsigned unit, struct wlr_texture
         frame->flush_uploads = true;
     }
     VkFormat format;
+    VkImage sampled;
     if (owned) {
         sample->image = owned->image->image;
-        format = owned->image->video_copy ? VK_FORMAT_G16_B16R16_2PLANE_420_UNORM : owned->pixels->format;
+        struct vk_image *image = owned->image->video_copy ? owned->image->video_copy : owned->image;
+        sampled = image->image;
+        format = image->pixel_format;
     } else {
         struct wlr_vk_image_attribs attr;
         wlr_vk_texture_get_image_attribs(sample->owned ? sample->owned : texture, &attr);
-        sample->image = attr.image;
+        sampled = sample->image = attr.image;
         format = attr.format;
     }
     // wlroots 0.20 uploads shm to SHADER_READ_ONLY_OPTIMAL. Imported
@@ -194,8 +197,7 @@ bool vk_sample_texture(struct vk_frame *frame, unsigned unit, struct wlr_texture
             vkCreateImageView(frame->device->dev,
                               &(VkImageViewCreateInfo){.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                                                        .pNext = sample->conversion ? &conversion : NULL,
-                                                       .image = owned && owned->image->video_copy ?
-                                                           owned->image->video_copy->image : sample->image,
+                                                       .image = sampled,
                                                        .format = format,
                                                        .viewType = VK_IMAGE_VIEW_TYPE_2D,
                                                        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}},

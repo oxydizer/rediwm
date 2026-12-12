@@ -263,11 +263,35 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
     wlr_buffer_drop(source);
     puts("PASS: external-OES EGLImage matches wlroots across all transforms and filters, plain and shaped");
 }
-// A decoder can supply both planes in one explicit linear DMA-BUF. Give
-// the fallback R8 storage enough space for the padded 64 KiB planes used by
-// NVIDIA. Mesa and NVIDIA both accept a 256-byte pitch for the 64-pixel test.
+// A decoder can supply two planes in one allocation or in separate
+// DMA-BUFs. Allow for 64 KiB plane alignment on NVIDIA in both cases.
+static bool linear_planes(int drm_fd, struct wlr_dmabuf_attributes *dma, bool disjoint) {
+    struct gbm_device *gbm = drm_fd >= 0 ? gbm_create_device(drm_fd) : NULL;
+    if (!gbm) return false;
+    enum { pitch = 256, padded_rows = 256 };
+    struct gbm_bo *luma = gbm_bo_create(gbm, pitch, disjoint ? padded_rows : padded_rows * 2,
+        GBM_FORMAT_R8, GBM_BO_USE_LINEAR);
+    struct gbm_bo *chroma = disjoint ? gbm_bo_create(gbm, pitch, padded_rows, GBM_FORMAT_R8, GBM_BO_USE_LINEAR) : luma;
+    bool ok = luma && chroma && gbm_bo_get_modifier(luma) == DRM_FORMAT_MOD_LINEAR &&
+        gbm_bo_get_modifier(chroma) == DRM_FORMAT_MOD_LINEAR;
+    if (ok) {
+        dma->modifier = DRM_FORMAT_MOD_LINEAR;
+        dma->n_planes = 2;
+        dma->stride[0] = gbm_bo_get_stride(luma);
+        dma->stride[1] = gbm_bo_get_stride(chroma);
+        dma->offset[1] = disjoint ? 0 : dma->stride[0] * padded_rows;
+        dma->fd[0] = gbm_bo_get_fd(luma);
+        dma->fd[1] = gbm_bo_get_fd(chroma);
+        assert(dma->fd[0] >= 0 && dma->fd[1] >= 0);
+    }
+    if (luma) gbm_bo_destroy(luma);
+    if (disjoint && chroma) gbm_bo_destroy(chroma);
+    gbm_device_destroy(gbm);
+    return ok;
+}
+
 static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *actual,
-        struct wlr_buffer *expected, bool deep) {
+        struct wlr_buffer *expected, bool deep, bool disjoint) {
     enum { YW = 64, YH = 64 };
     if (!r->vk && !r->has_external) { puts("SKIP: external-OES unavailable"); return; }
     const uint32_t format = deep ? DRM_FORMAT_P010 : DRM_FORMAT_NV12;
@@ -277,35 +301,18 @@ static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *act
         return;
     }
     int drm_fd = wlr_renderer_get_drm_fd(r->renderer);
-    struct gbm_device *gbm = NULL;
-    struct gbm_bo *bo = NULL;
     uint64_t linear = DRM_FORMAT_MOD_LINEAR;
     struct wlr_drm_format request = {.format = format, .len = 1, .capacity = 1, .modifiers = &linear};
-    // NVIDIA accepts allocator-created NV12. Intel requires decoder-style
-    // planes in one linear bo because its GBM allocator requires render usage.
-    struct wlr_buffer *allocated = r->vk ? wlr_allocator_create_buffer(fixture_allocator, YW, YH, &request) : NULL;
-    struct wlr_dmabuf_attributes dma = {0};
+    struct wlr_buffer *allocated = r->vk && !disjoint ?
+        wlr_allocator_create_buffer(fixture_allocator, YW, YH, &request) : NULL;
+    struct wlr_dmabuf_attributes dma = {.width = YW, .height = YH, .format = format};
     if (allocated) {
         struct wlr_dmabuf_attributes borrowed;
         assert(wlr_buffer_get_dmabuf(allocated, &borrowed));
         assert(wlr_dmabuf_attributes_copy(&dma, &borrowed));
-    } else {
-        gbm = drm_fd >= 0 ? gbm_create_device(drm_fd) : NULL;
-        enum { pitch = 256, padded_rows = 256 };
-        bo = gbm ? gbm_bo_create(gbm, pitch, padded_rows * 2, GBM_FORMAT_R8, GBM_BO_USE_LINEAR) : NULL;
-        if (!bo || gbm_bo_get_modifier(bo) != DRM_FORMAT_MOD_LINEAR) {
-            printf("SKIP: gbm cannot allocate a linear buffer for %s\n", deep ? "P010" : "NV12");
-            if (bo) gbm_bo_destroy(bo);
-            if (gbm) gbm_device_destroy(gbm);
-            return;
-        }
-        uint32_t stride = gbm_bo_get_stride(bo);
-        dma = (struct wlr_dmabuf_attributes){.width = YW, .height = YH, .format = format,
-            .modifier = linear, .n_planes = 2, .offset = {0, stride * padded_rows}, .stride = {stride, stride}};
-        for (int i = 0; i < 2; i++) {
-            dma.fd[i] = gbm_bo_get_fd(bo);
-            assert(dma.fd[i] >= 0);
-        }
+    } else if (!linear_planes(drm_fd, &dma, disjoint)) {
+        printf("SKIP: gbm cannot allocate a linear buffer for %s\n", deep ? "P010" : "NV12");
+        return;
     }
     assert(dma.n_planes == 2);
     size_t lengths[2];
@@ -341,6 +348,12 @@ static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *act
         munmap(maps[plane], lengths[plane]);
     }
     struct wlr_texture *texture = wlr_texture_from_dmabuf(r->renderer, &dma);
+#ifdef REDIWM_HAS_VULKAN
+    if (rediwm_renderer_is_owned_vulkan(r->renderer)) {
+        if (disjoint) assert(!vk_attachment_backing(&dma));
+        assert(texture);
+    }
+#endif
     struct wlr_gles2_texture_attribs a = {0};
     if (texture && r->vk) {
         a.target = GL_TEXTURE_EXTERNAL_OES;
@@ -396,13 +409,12 @@ static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *act
             if (abs(pixels[i] - 28) > 8 || abs(pixels[i + 1] - 59) > 8 || abs(pixels[i + 2] - 94) > 8) drawn++;
         assert(drawn > 4000);
         wlr_buffer_drop(&source.base);
-        printf("PASS: %s sampling across transforms and filters\n", deep ? "P010" : "NV12");
+        printf("PASS: %s%s sampling across transforms and filters\n", disjoint ? "disjoint " : "",
+            deep ? "P010" : "NV12");
     }
     if (texture) wlr_texture_destroy(texture);
     wlr_dmabuf_attributes_finish(&dma);
     if (allocated) wlr_buffer_drop(allocated);
-    if (bo) gbm_bo_destroy(bo);
-    if (gbm) gbm_device_destroy(gbm);
 }
 static void synchronization(struct rediwm_scene_renderer *r, struct wlr_buffer *buffer) {
     if (!r->has_sync) { puts("SKIP: renderer timelines unavailable"); return; }

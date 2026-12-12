@@ -69,7 +69,7 @@ static void frame_capacity(struct rediwm_scene_renderer *renderer, struct wlr_bu
 }
 
 #ifdef REDIWM_HAS_VULKAN
-#include "vk/internal.h"
+#include "vk/owned.h"
 
 static void attachment_backing(struct wlr_buffer *output, struct wlr_buffer *other) {
     struct wlr_dmabuf_attributes dma, separate;
