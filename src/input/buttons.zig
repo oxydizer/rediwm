@@ -196,7 +196,7 @@ pub fn processButton(
         input.pointer_constraints.sync();
         return;
     }
-    // Middle-clicking a taskbar chip requests a normal application close.
+    // Middle-click toggles volume mute or requests a normal application close.
     // Intercept before active_buttons is incremented for this press.
     if (button == btn_middle and state == .pressed and
         input.cursor_mode == .passthrough and input.active_buttons == 0 and
@@ -206,6 +206,13 @@ pub fn processButton(
         if (picked == .taskbar) {
             const hit = picked.taskbar;
             switch (hit.bar.hitTest(hit.sx, hit.sy)) {
+                .tray => |i| {
+                    if (i == @backingInt(Taskbar.TrayKind.volume)) {
+                        input.tray_buttons |= screenshot_bit;
+                        if (input.server.audio) |audio| audio.toggleMasterMute();
+                        return;
+                    }
+                },
                 .chip => |target| {
                     input.taskbar_close_buttons |= screenshot_bit;
                     target.sendClose();
