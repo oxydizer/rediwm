@@ -40,13 +40,13 @@ pub fn probe(path: []const u8, mount_id: u64) Error!Capacity {
     const fd: c_int = @intCast(fd_raw);
     defer _ = std.c.close(fd);
 
-    if (mounts.idOfFd(fd) != mount_id) return error.MountChanged;
+    if (!matchesMount(mounts.idOfFd(fd), mount_id)) return error.MountChanged;
 
     // fstatvfs accepts the already-verified descriptor, not a path that can
     // be redirected to a different mount before the capacity query.
     var stats: c.struct_statvfs = undefined;
     if (c.fstatvfs(fd, &stats) != 0) return error.CapacityUnavailable;
-    if (mounts.idOfFd(fd) != mount_id) return error.MountChanged;
+    if (!matchesMount(mounts.idOfFd(fd), mount_id)) return error.MountChanged;
 
     const block_size: u128 = @intCast(if (stats.f_frsize != 0) stats.f_frsize else stats.f_bsize);
     return .{
@@ -54,6 +54,10 @@ pub fn probe(path: []const u8, mount_id: u64) Error!Capacity {
         .free = checkedBytes(stats.f_bfree, block_size) orelse return error.CapacityUnavailable,
         .available = checkedBytes(stats.f_bavail, block_size) orelse return error.CapacityUnavailable,
     };
+}
+
+pub fn matchesMount(actual: ?u64, wanted: u64) bool {
+    return wanted != 0 and actual != null and actual.? == wanted;
 }
 
 fn checkedBytes(blocks: anytype, block_size: u128) ?u64 {
@@ -66,6 +70,13 @@ test "volume capacity computes used space from total and free, not user-availabl
     try std.testing.expectEqual(@as(u64, 750), value.used());
     const inconsistent: Capacity = .{ .total = 10, .free = 20, .available = 0 };
     try std.testing.expectEqual(@as(u64, 0), inconsistent.used());
+}
+
+test "mount identity mismatch and unavailable identity are never accepted" {
+    try std.testing.expect(matchesMount(42, 42));
+    try std.testing.expect(!matchesMount(43, 42));
+    try std.testing.expect(!matchesMount(null, 42));
+    try std.testing.expect(!matchesMount(42, 0));
 }
 
 test "capacity block multiplication rejects overflow" {
