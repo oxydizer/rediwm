@@ -25,8 +25,8 @@ pub const Error = error{
 
 /// Probe only the exact mounted filesystem represented by `mount_id`.
 /// Do not let a replaced mount at the same path supply another disk's stats.
-/// The O_NONBLOCK open avoids blocking the Wayland thread; filesystem calls
-/// themselves still run on the worker and may be slow on unhealthy media.
+/// O_PATH avoids opening the backing device for I/O. Filesystem calls run
+/// on the worker; an unhealthy mount can still stall that worker.
 pub fn probe(path: []const u8, mount_id: u64) Error!Capacity {
     if (builtin.os.tag != .linux) return error.UnsupportedPlatform;
     if (mount_id == 0 or path.len == 0 or path[0] != '/') return error.InvalidMount;
