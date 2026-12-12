@@ -220,7 +220,9 @@ def captures(hdr, deep=False):
                     client.stdin.flush()
                     line = wait_for(lambda: next((l for l in log_path.read_text().splitlines() if l.startswith("pixel 50 50")), None),
                                     f"{command}: no sample")
-                    got = capture_rgb(fmt, line.split()[3:7])
+                    read_format = next((int(row.split()[1]) for row in log_path.read_text().splitlines()
+                                        if row.startswith("readback_format ")), fmt)
+                    got = capture_rgb(read_format, line.split()[3:7])
                     argb = ipc.action("sample_pixels", {"output": OUTPUT, "x": 50, "y": 50})["pixels"][0]  # 0xAARRGGBB
                     expected = ((argb >> 16) & 255, (argb >> 8) & 255, argb & 255)
                     # The 8-bit and native 10-bit SDR encodes round independently.

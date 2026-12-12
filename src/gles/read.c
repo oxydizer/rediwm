@@ -55,7 +55,14 @@ static bool read_rows(const struct owned_gles *renderer, const struct wlr_box *b
         glPixelStorei(GL_PACK_SKIP_ROWS, rows);
         glPixelStorei(GL_PACK_SKIP_PIXELS, pixels);
     }
-    if (glGetError() != GL_NO_ERROR) return false;
+    GLenum error = glGetError();
+    if (error != GL_NO_ERROR) {
+        GLint fmt = 0, native = 0;
+        glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_FORMAT, &fmt);
+        glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_TYPE, &native);
+        wlr_log(WLR_ERROR, "read_pixels: GL %#x for %#x/%#x, driver prefers %#x/%#x", error, channels, type, fmt, native);
+        return false;
+    }
     // X formats may have undefined padding in an uploaded texture.
     if (swap || opaque) {
         const unsigned shift = deep ? 20 : 16;
@@ -77,6 +84,40 @@ static bool read_rows(const struct owned_gles *renderer, const struct wlr_box *b
     return true;
 }
 
+// XB30 can report RGB with a packed RGBA type on NVIDIA. The driver
+// rejects RGBA reads and an RGB read returns only three bytes per pixel.
+// Blit to a true RGB10_A2 attachment so the packed read preserves all bits.
+static bool read_packed(const struct owned_gles *renderer, struct wlr_box box,
+        const struct wlr_texture_read_pixels_options *options, bool opaque) {
+    GLint format;
+    glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_FORMAT, &format);
+    if (format != GL_RGB) return read_rows(renderer, &box, options, opaque);
+    GLint storage;
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &storage);
+    GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+    GLuint color, copy;
+    glGenRenderbuffers(1, &color);
+    glBindRenderbuffer(GL_RENDERBUFFER, color);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_RGB10_A2, box.width, box.height);
+    glGenFramebuffers(1, &copy);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, copy);
+    glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color);
+    bool ok = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (ok) {
+        glDisable(GL_SCISSOR_TEST);
+        glBlitFramebuffer(box.x, box.y, box.x + box.width, box.y + box.height,
+            0, 0, box.width, box.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        if (scissor) glEnable(GL_SCISSOR_TEST);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, copy);
+        box.x = box.y = 0;
+        ok = read_rows(renderer, &box, options, opaque);
+    }
+    glBindRenderbuffer(GL_RENDERBUFFER, storage);
+    glDeleteFramebuffers(1, &copy);
+    glDeleteRenderbuffers(1, &color);
+    return ok;
+}
+
 bool owned_gles_read(struct wlr_texture *base, const struct wlr_texture_read_pixels_options *options) {
     struct owned_texture *texture = wl_container_of(base, texture, base);
     struct owned_gles *renderer = owned_gles_from_renderer(base->renderer);
@@ -93,7 +134,8 @@ bool owned_gles_read(struct wlr_texture *base, const struct wlr_texture_read_pix
             (uint64_t)options->dst_y + box.height > SIZE_MAX / options->stride) return false;
     struct saved_context saved;
     if (!gles_enter(&renderer->egl, &saved)) return false;
-    GLint binding;
+    GLint binding, read_binding = 0;
+    if (renderer->es3) glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_binding);
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &binding);
     GLuint fbo = 0;
     if (texture->buffer) {
@@ -106,8 +148,10 @@ bool owned_gles_read(struct wlr_texture *base, const struct wlr_texture_read_pix
     }
     bool opaque = !texture->gl.has_alpha && owned_gles_has_alpha(options->format);
     bool ok = fbo && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
-        read_rows(renderer, &box, options, opaque);
+        (packed_10(options->format) ? read_packed(renderer, box, options, opaque) :
+            read_rows(renderer, &box, options, opaque));
     glBindFramebuffer(GL_FRAMEBUFFER, binding);
+    if (renderer->es3 && binding != read_binding) glBindFramebuffer(GL_READ_FRAMEBUFFER, read_binding);
     if (!texture->buffer) glDeleteFramebuffers(1, &fbo);
     gles_leave(&renderer->egl, &saved);
     return ok;

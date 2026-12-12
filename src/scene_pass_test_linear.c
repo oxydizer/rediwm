@@ -88,6 +88,19 @@ static void pq_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *allo
         rediwm_scene_pass_encode(pass, whole, &pq);
         assert(wlr_render_pass_submit(pass));
         neutral_pq_colors(r, deep);
+        if (rediwm_renderer_is_owned_gles(r->renderer)) {
+            struct wlr_texture *texture = wlr_texture_from_buffer(r->renderer, deep);
+            assert(texture);
+            uint32_t level;
+            assert(wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
+                .format = DRM_FORMAT_XBGR2101010, .data = &level, .stride = sizeof(level),
+                .src_box = {60, 60, 1, 1},
+            }));
+            int expected = lround(1023.f * pq_level(203) / 255.f);
+            for (int channel = 0; channel < 3; channel++)
+                assert(abs((int)((level >> (10 * channel)) & 1023) - expected) <= 3);
+            wlr_texture_destroy(texture);
+        }
         wlr_buffer_drop(deep);
         printf("PASS: neutral PQ output in format %#x\n", formats[i]);
     }

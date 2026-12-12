@@ -517,8 +517,17 @@ static void begin_capture_dmabuf(void) {
     struct wlr_texture *texture = wlr_texture_from_dmabuf(reader, &dma);
     active_stride = buf_width * 4;
     pixels = calloc(buf_height, active_stride);
+    // wlroots GLES cannot request a packed RGB10 read on every driver.
+    // Keep reporting the actual DMA-BUF format and identify the independent
+    // reader's sample layout separately.
+    uint32_t read_format = dma.format;
+    if (dma.format == DRM_FORMAT_XBGR2101010 || dma.format == DRM_FORMAT_XRGB2101010 ||
+        dma.format == DRM_FORMAT_ABGR2101010 || dma.format == DRM_FORMAT_ARGB2101010) {
+      read_format = DRM_FORMAT_ABGR8888;
+      printf("readback_format %u\n", read_format);
+    }
     assert(pixels && texture && wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
-        .data = pixels, .format = dma.format, .stride = active_stride}));
+        .data = pixels, .format = read_format, .stride = active_stride}));
     wlr_texture_destroy(texture);
     wlr_renderer_destroy(reader);
   }
