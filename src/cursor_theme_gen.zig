@@ -135,7 +135,7 @@ fn generateVariant(allocator: std.mem.Allocator, io: Io, src_dir: []const u8, ou
             const frames: u32 = if (animated) spin_frames else 1;
             for (0..frames) |frame| {
                 var image = try renderFrame(allocator, svg, size, frame, frames);
-                if (left) mirrorImage(&image);
+                if (left and shouldMirror(cursor.name)) mirrorImage(&image);
                 try images.append(allocator, image);
             }
         }
@@ -145,6 +145,16 @@ fn generateVariant(allocator: std.mem.Allocator, io: Io, src_dir: []const u8, ou
             if (std.mem.eql(u8, extra[0], cursor.name)) try link(allocator, cursors_dir, cursor.name, extra[1]);
         }
     }
+}
+
+// Directional shapes describe screen coordinates, not the user's hand.
+// Preserve their artwork and hotspots, including their legacy aliases.
+fn shouldMirror(name: []const u8) bool {
+    if (std.mem.endsWith(u8, name, "-resize")) return false;
+    for ([_][]const u8{ "up", "down", "left", "right" }) |direction| {
+        if (std.mem.eql(u8, name, direction)) return false;
+    }
+    return true;
 }
 
 fn mirrorImage(image: *Image) void {
