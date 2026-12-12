@@ -133,6 +133,20 @@ pub fn choiceForVariant(themes: []const Theme, wanted: Variant) ?Choice {
     return fallback;
 }
 
+/// Select a family without silently choosing an unrelated installed theme.
+/// The active appearance and handedness win when that variant is available.
+pub fn choiceForFamily(themes: []const Theme, family: Family, preferred: ?Variant) ?Choice {
+    if (preferred) |current| {
+        if (choiceForVariant(themes, .{ .family = family, .appearance = current.appearance, .hand = current.hand })) |choice| return choice;
+    }
+    for ([_]Appearance{ .light, .dark }) |appearance| {
+        for ([_]Hand{ .right, .left }) |hand| {
+            if (choiceForVariant(themes, .{ .family = family, .appearance = appearance, .hand = hand })) |choice| return choice;
+        }
+    }
+    return null;
+}
+
 /// One entry per known family, plus individual entries for unrecognized
 /// themes. The identity remains a concrete Choice when not grouped.
 pub const PickerOption = union(enum) {
@@ -431,4 +445,16 @@ test "picker collapses known cursor variants and keeps third-party choices" {
     try std.testing.expectEqual(@as(?usize, 2), pickerIndex(options, .{ .id = "third-party-neumorph", .format = .xcursor }));
     try std.testing.expectEqualStrings("Phinger Cursors Neumorph", options[1].label(&themes));
     try std.testing.expectEqualStrings("Other Neumorph", options[2].label(&themes));
+}
+
+test "family selection retains appearance and hand when available" {
+    const themes = [_]Theme{
+        .{ .id = "phinger-cursors-neumorph-light", .label = "Light" },
+        .{ .id = "phinger-cursors-neumorph-dark-left", .label = "Dark Left", .format = .hyprcursor },
+    };
+    const selected = choiceForFamily(&themes, .neumorph, .{ .family = .phinger, .appearance = .dark, .hand = .left }) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("phinger-cursors-neumorph-dark-left", selected.id);
+    const fallback = choiceForFamily(&themes, .neumorph, null) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("phinger-cursors-neumorph-light", fallback.id);
+    try std.testing.expect(choiceForFamily(&themes, .phinger, null) == null);
 }
