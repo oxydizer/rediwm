@@ -149,6 +149,10 @@ bool scene_pass_program_init(struct rediwm_scene_renderer *r, struct program *p,
     glDeleteShader(fs);
     if (!p->id) return false;
     get_locations(p, family, flags);
+    if (flags & SHADER_EXTERNAL) {
+        p->yuv_coefficients = glGetUniformLocation(p->id, "yuv_coefficients");
+        p->chroma_sampler = glGetUniformLocation(p->id, "chroma_sampler");
+    }
     // Samplers default to unit 0, and two of different types there (the external
     // program's `tex` and `front`) make every draw invalid: `front` is unit 1.
     if (p->loc.front.location >= 0) {
@@ -214,6 +218,8 @@ struct rediwm_scene_renderer *rediwm_scene_renderer_create(struct wlr_renderer *
         r->destroy_sync && r->wait_sync && r->dup_fence;
     struct gl_state state;
     if (!scene_pass_enter(r, &state)) { free(r); return NULL; }
+    const char *vendor = (const char *)glGetString(GL_VENDOR);
+    r->split_linear_yuv = vendor && strstr(vendor, "NVIDIA");
     // Every draw goes through the shaped programs; one without a shape costs a
     // uniform branch. A GL program costs the driver 130-150 KiB however small,
     // so the plain ones are gone (stage 5, D4 of docs/plans/scene-graph-stage5.md).

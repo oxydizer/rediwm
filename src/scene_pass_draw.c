@@ -150,6 +150,10 @@ static void texture_draw(struct pass *p, const struct wlr_render_texture_options
         glTexParameteri(gl->target, GL_TEXTURE_MIN_FILTER, filter);
         glTexParameteri(gl->target, GL_TEXTURE_MAG_FILTER, filter);
     }
+    if (external && p->renderer->split_linear_yuv) {
+        glUniform4fv(program->yuv_coefficients, 1, p->yuv_coefficients);
+        glUniform1i(program->chroma_sampler, p->yuv_coefficients[0] ? 2 : 0);
+    }
     uniform_1f(program, program->loc.alpha, wlr_render_texture_options_get_alpha(o));
     uniform_1f(program, program->loc.opaque, !(gl ? gl->has_alpha : scene_vk.has_alpha(o->texture)));
     GLfloat uv[8];
@@ -183,7 +187,8 @@ static void texture_add(struct wlr_render_pass *base, const struct wlr_render_te
         p->failed = true;
         return;
     }
-    if (p->source && !scene_pass_yuv_texture(p, &a) && !p->renderer->yuv_warned) {
+    p->yuv_coefficients[0] = 0;
+    if (p->source && !scene_pass_yuv_texture(p, &a, o->filter_mode) && !p->renderer->yuv_warned) {
         wlr_log(WLR_ERROR, "Cannot import declared YCbCr representation; using driver-default conversion");
         p->renderer->yuv_warned = true;
     }
@@ -223,6 +228,11 @@ static bool submit(struct wlr_render_pass *base) {
     // register release points only after success (see explicit_sync.c).
     if (!ok) glFinish();
     if (p->yuv_texture) glDeleteTextures(1, &p->yuv_texture);
+    if (p->chroma_texture) {
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_EXTERNAL_OES, p->saved_chroma);
+        glDeleteTextures(1, &p->chroma_texture);
+    }
     scene_pass_leave(r, &p->state);
 done:
     wlr_buffer_unlock(p->buffer);
