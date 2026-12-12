@@ -1,41 +1,79 @@
-# Bundled Phinger Neumorph cursor themes
+# Bundled Phinger Neumorph cursors
 
-The binary package `themes.tar.xz` is the owner-qualified hybrid cursor
-set. RediWM installs it verbatim into `share/icons`. Do not regenerate the
-bundle as part of an ordinary build: pixel parity, frame timings and hotspots
-were qualified together on a physical desktop.
+RediWM installs `themes.tar.xz` verbatim into `share/icons`. This archive
+is the owner-qualified four-theme hybrid package: Xcursor companions (including
+symlink aliases), compiled native Hyprcursor archives and metadata. Do not
+regenerate or replace this package during a normal build.
 
-The four installed theme IDs are:
+## Installed theme IDs
 
 - `phinger-cursors-neumorph-light`
 - `phinger-cursors-neumorph-dark`
 - `phinger-cursors-neumorph-light-left`
-- `phinger-neumorph-dark-left-inverted-hybrid` (owner-approved inverted relief)
+- `phinger-neumorph-dark-left-inverted-hybrid` (approved inverted relief)
 
-Each theme ships its Xcursor data and symlink aliases, compiled Hyprcursor
-`.hlc` data, `manifest.hl`, `index.theme`, and its own `LICENSE`.
+Each installed theme has `cursors/`, `hyprcursors/`, `index.theme`,
+`manifest.hl`, `NOTICE` and `LICENSE`.
 
-## Attribution and licensing
+## Attribution and license
 
-Original Phinger cursor design: **Philipp Schaffrath (phisch)**,
-[phinger-cursors](https://github.com/phisch/phinger-cursors).
-Neumorphic shading, mirrored variants and inverted-relief adaptation are
-modifications of that design. The assets are provided under
-**Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)**.
-The complete license text accompanies every installed theme.
+The original Phinger cursor artwork is by **Philipp Schaffrath (phisch)**:
+https://github.com/phisch/phinger-cursors. The Neumorph variant modifies
+the Phinger shapes with soft relief, alternate lighting and handedness. The
+adapted artwork is distributed under **Creative Commons
+Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)**. The complete license
+and attribution notices ship inside every installed theme. Preserve them when
+redistributing extracted themes or derived artwork.
 
-This repository currently vendors the *compiled hybrid outputs*, not the
-complete editable Neumorph source archive. Preserve the separate editable
-SVG sources and generator when preparing a source distribution; the tarball
-alone is not a reproducible source build.
+## Preserved source and intermediate assets
 
-## Integrity
+`sources.zip` includes the editable SVG artwork, source generators, scalable
+variants, source-form Hyprcursor SVG themes, intermediate Xcursor assets and
+the owner-approved inverted hybrid package. The archive contains an embedded
+`SHA256SUMS` for every input. The original editable dark-left *inverted*
+artwork is **not present**: its approved raster/hybrid output is preserved as
+a binary input. Consequently, a full independent SVG-to-qualified-binary
+reproduction **has not been established**. Do not claim that the current
+package can be reproduced entirely from editable vectors.
 
-SHA-256 of `themes.tar.xz`:
+The preserved generator uses Python, NumPy, lxml, Pillow, SciPy and
+`rsvg-convert` for development. These are **not runtime dependencies** of
+RediWM or the installed cursor themes. To install the precompiled package,
+the build environment must provide `tar` with xz support (GNU tar and
+FreeBSD bsdtar both support `-J`). The installed themes do not invoke Python,
+image conversion tools or `tar`.
+
+## Pinned hashes
+
+`themes.tar.xz`:
 
 ```text
 4c5b0a461ca154d96f0f404d2304a4ec3fc19834259994cb7579acdb8170afd7
 ```
 
-After `zig build`, run `python3 tests/neumorph_install.py` to verify
-the installed four-theme inventory, native archives, aliases and licenses.
+`sources.zip`:
+
+```text
+cd8d2952245f07b586a838e4a86ce5a11ae51ea093a1541f98bba8cfea187c5c
+```
+
+## Regressions and release limits
+
+- `python3 tests/neumorph_install.py` verifies the installed four-theme
+  inventory, symlink aliases, compiled archives, licenses and binary hash.
+- `python3 tests/neumorph_sources.py` verifies the preserved inputs,
+  embedded SHA-256 manifest and editable artwork inventory.
+- `python3 tests/neumorph_pixel_parity.py` checks native PNG pixels against
+  the premultiplied Xcursor baseline (development tools NumPy + Pillow).
+  `--strict` disallows **any** divergence.
+
+A B3 pixel audit confirmed exact parity for the light, dark and light-left
+families. In the **approved inverted dark-left** variant, the native and
+Xcursor 48px frames for `pointer`, `zoom-in` and `zoom-out` differ.
+The non-strict audit permits *only these three documented cases*; strict
+parity fails until they are corrected and physically requalified. Keep the
+approved bundle unchanged pending a decision about altering those frames.
+
+Linux build and desktop qualification have been performed; the FreeBSD
+`tar -J` interface is documented but a native FreeBSD build, installation
+and cursor session have **not** been qualified for this branch.
