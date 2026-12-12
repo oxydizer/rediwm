@@ -8,8 +8,7 @@ const damage_mod = @import("damage.zig");
 const rename = @import("rename.zig");
 const deletion = @import("../delete_dialog.zig");
 const host_mod = @import("host.zig");
-const context_menu = @import("ui").context_menu;
-const Menu = @import("menu.zig").Menu;
+const note_input = @import("note_input.zig");
 const nowMs = @import("app_draw.zig").nowMs;
 const ui_theme = @import("ui").theme;
 const widget_button = @import("ui").widgets.button;
@@ -131,7 +130,8 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
     const moved = self.x != x or self.y != y;
     if (moved) self.damageDrag();
     updateProximityPointer(self, x, y);
-    const hover = if (self.editingName()) null else self.hit(x, y);
+    const over_note = !self.menu and self.edit == .none and self.pressed == null and !self.rubber and note_input.motion(self);
+    const hover = if (over_note or self.editingName()) null else self.hit(x, y);
     if (self.hover != hover) {
         if (self.hover) |i| self.damageIcon(i);
         self.hover = hover;
@@ -174,6 +174,7 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
 }
 
 pub fn leave(self: *App) void {
+    note_input.clearHover(&self.notes);
     if (self.pointer_present) damageProximityAt(self, self.x, self.y);
     if (self.applications) |*picker| {
         const hit = picker.hit(self.geometry.w, self.geometry.h - self.geometry.bottom, self.x, self.y);
@@ -210,6 +211,17 @@ pub fn button(self: *App, button_code: u32, pressed: bool) void {
     const was_editing_name = self.editingName();
     const menu_hit = was_menu and self.menu_layout.hit(self.x, self.y) != null;
     if (pressed) self.endLaunch();
+    if (!self.menu and self.edit == .none and self.pressed == null and !self.rubber and note_input.button(self, button_code, pressed)) {
+        if (pressed) {
+            for (self.icons.items, 0..) |*icon, index| {
+                if (icon.selected) self.damageIcon(index);
+                icon.selected = false;
+            }
+            self.host.keyboard(true);
+        }
+        self.syncCursor();
+        return;
+    }
     self.pointerButton(button_code, pressed);
     self.syncCursor();
     if (pressed) {
@@ -243,43 +255,7 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
         }
         return;
     }
-    if (self.edit == .add_app or self.edit == .open_with) {
-        if (button_code == 272) {
-            const w = self.geometry.w;
-            const h = self.geometry.h - self.geometry.bottom;
-            if (self.applications) |*picker| {
-                if (!pressed) picker.search_dragging = false;
-                if (picker.pointerButton(w, h, self.x, self.y, pressed)) return;
-                if (pressed) {
-                    const bounds = picker.geometry(w, h).box;
-                    const outside = self.x < bounds.x or self.y < bounds.y or self.x >= bounds.x + bounds.w or self.y >= bounds.y + bounds.h;
-                    if (self.edit == .open_with and outside) {
-                        self.closePicker();
-                        self.edit = .none;
-                    } else {
-                        const search = picker.searchRect(w, h);
-                        if (search.contains(self.x, self.y)) {
-                            if (picker.focus != .search) picker.search_edit.scroll = 0;
-                            picker.focus = .search;
-                            picker.placeSearchCaret(w, h, self.picker_scale, self.x, self.shift);
-                            picker.search_dragging = true;
-                        } else {
-                            const action = picker.click(w, h, self.x, self.y);
-                            self.pickerAction(action);
-                        }
-                    }
-                }
-            } else if (self.edit == .open_with and pressed) {
-                const px = @divTrunc(w - 420, 2);
-                const py = @divTrunc(h - 120, 2);
-                if (self.x < px or self.y < py or self.x >= px + 420 or self.y >= py + 120) {
-                    self.closePicker();
-                    self.edit = .none;
-                }
-            }
-        }
-        return;
-    }
+    if (self.edit == .add_app or self.edit == .open_with) return pickerButton(self, button_code, pressed);
     if (self.edit == .trash_properties) {
         if (button_code == 272) if (self.trash_card) |*card| {
             const w = self.geometry.w;
@@ -351,31 +327,23 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     }
     if (self.edit != .none) return;
     if (self.menu) {
+        self.menu = false;
         if (button_code == 272) {
             if (self.menu_layout.hit(self.x, self.y)) |row| self.menuAction(row);
         }
-        self.menu = false;
         return;
     }
     const hit_icon = self.hit(self.x, self.y);
     if (button_code == 273) {
         self.menu_icon = hit_icon;
         self.menu_cell = self.geometry.snap(self.x, self.y);
-        self.menu = true;
-        self.menu_selected = 0;
         if (hit_icon) |i| {
             if (!self.icons.items[i].selected) {
                 self.deselect();
                 self.icons.items[i].selected = true;
             }
         } else self.deselect();
-        self.menu_x = std.math.clamp(@as(i32, @intFromFloat(self.x)), 0, @max(0, self.geometry.w - context_menu.width));
-        // Clamp above the taskbar's reserved strip (geometry.bottom), not
-        // the raw output height: the taskbar renders on top of this
-        // background layer, so a menu clamped only to geometry.h can end
-        // up partly hidden underneath it.
-        self.menu_y = std.math.clamp(@as(i32, @intFromFloat(self.y)), self.geometry.top, @max(self.geometry.top, self.geometry.h - self.geometry.bottom - Menu.height(self.menuLabels().len, hit_icon != null)));
-        self.menu_layout.layout(self.menu_x, self.menu_y, self.menuLabels().len, hit_icon != null);
+        @import("app_actions.zig").openMenu(self, if (hit_icon != null) .icon else .background);
         return;
     }
     if (button_code != 272) return;
@@ -408,6 +376,43 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     }
 }
 
+fn pickerButton(self: *App, button_code: u32, pressed: bool) void {
+    if (button_code == 272) {
+        const w = self.geometry.w;
+        const h = self.geometry.h - self.geometry.bottom;
+        if (self.applications) |*picker| {
+            if (!pressed) picker.search_dragging = false;
+            if (picker.pointerButton(w, h, self.x, self.y, pressed)) return;
+            if (pressed) {
+                const bounds = picker.geometry(w, h).box;
+                const outside = self.x < bounds.x or self.y < bounds.y or self.x >= bounds.x + bounds.w or self.y >= bounds.y + bounds.h;
+                if (self.edit == .open_with and outside) {
+                    self.closePicker();
+                    self.edit = .none;
+                } else {
+                    const search = picker.searchRect(w, h);
+                    if (search.contains(self.x, self.y)) {
+                        if (picker.focus != .search) picker.search_edit.scroll = 0;
+                        picker.focus = .search;
+                        picker.placeSearchCaret(w, h, self.picker_scale, self.x, self.shift);
+                        picker.search_dragging = true;
+                    } else {
+                        const action = picker.click(w, h, self.x, self.y);
+                        self.pickerAction(action);
+                    }
+                }
+            }
+        } else if (self.edit == .open_with and pressed) {
+            const px = @divTrunc(w - 420, 2);
+            const py = @divTrunc(h - 120, 2);
+            if (self.x < px or self.y < py or self.x >= px + 420 or self.y >= py + 120) {
+                self.closePicker();
+                self.edit = .none;
+            }
+        }
+    }
+}
+
 pub fn openSelected(self: *App) void {
     _ = self.nextLaunchToken();
     self.launch_after_id = self.host.newestWindow();
@@ -437,6 +442,7 @@ pub fn endLaunch(self: *App) void {
 
 pub fn wantedCursor(self: *App) host_mod.Cursor {
     if (self.dragging) return .grabbing;
+    if (note_input.cursor(self)) |shape| return shape;
     if (self.edit == .open_with and self.pointer_present) {
         if (self.applications) |*picker| {
             const search = picker.searchRect(self.geometry.w, self.geometry.h - self.geometry.bottom);
@@ -451,7 +457,7 @@ pub fn wantedCursor(self: *App) host_mod.Cursor {
 
 pub fn syncCursor(self: *App) void {
     const wanted = self.wantedCursor();
-    if (wanted == self.cursor) return;
+    if (wanted == self.cursor and wanted != .resize) return;
     self.cursor = wanted;
     self.host.cursor(wanted);
 }

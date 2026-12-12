@@ -346,6 +346,10 @@ reconnection and uninterrupted playback across a shell restart. On Linux it
 also checks that the compositor keeps its early `RLIMIT_RTTIME` warning
 while the filter is active, before and after the restart.
 
+Run `python3 tests/desktop_notes.py` for sticky note input, text clipboard,
+movement between differently scaled monitors, save and restore on restart,
+and deletion. It uses isolated data directories and headless IPC screenshots.
+
 Run `python3 tests/desktop_canvas.py` for Canvas fit zoom, edge panning,
 arrow pixels, drag suppression, Settings persistence and live reload. Repeat with
 `REDIWM_TEST_OUTPUTS=2 REDIWM_TEST_SCALE=1.5` to check shared monitor edges.

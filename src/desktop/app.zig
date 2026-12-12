@@ -57,6 +57,7 @@ pub const App = struct {
     wallpaper: ?@import("wallpaper.zig").Image = null,
     /// Bumped whenever `wallpaper` changes to a different image.
     wallpaper_revision: u64 = 0,
+    notes: @import("notes.zig").Board = .{},
     icon_only: bool = false,
     /// `bottom_exclusion` from the desktop config, which beats the host's.
     bottom_config: ?i32 = null,
@@ -87,6 +88,8 @@ pub const App = struct {
     menu_glide: @import("ui").menu_glide.Glide = .{},
     menu_icon: ?usize = null,
     menu_cell: grid.Cell = .{},
+    menu_origin: struct { x: i32 = 0, y: i32 = 0 } = .{},
+    menu_page: Menu.Page = .background,
     menu_x: i32 = 0,
     menu_y: i32 = 0,
     edit: enum { none, rename, folder, file, trash, trash_properties, properties, add_app, open_with } = .none,
@@ -141,6 +144,7 @@ pub const App = struct {
         self.damage.rubberband(self.presented_selection, if (self.rubber) self.selectionRect() else null);
     }
     pub fn themeChanged(self: *App) void {
+        self.notes.invalidate();
         for (self.icons.items) |*icon| {
             icon.raster.deinit();
             icon.name_cache.deinit();
@@ -186,6 +190,7 @@ pub const App = struct {
         self.damageRect(damage_mod.expand(self.geometry.rect(self.geometry.snap(self.x, self.y)), 1));
     }
     pub fn deinit(self: *App) void {
+        @import("notes.zig").deinit(self);
         self.properties_dialog.close();
         app_transfer.deinitPlacements(self);
         self.closePicker();
@@ -255,6 +260,7 @@ pub const App = struct {
                 self.invalidate();
             }
         }
+        @import("notes.zig").load(self);
         const snap = self.worker.take() orelse return;
         defer snap.destroy();
         const now = nowMs();
@@ -394,10 +400,10 @@ pub const App = struct {
     pub const drawBand = app_paint.drawBand;
 
     /// When the app next needs a tick without input: a notice expiring, or a
-    /// press becoming a drag. Past the drag threshold, motion drives the rest.
+    /// note save or press becoming a drag. Motion drives the drag itself.
     pub fn nextDeadline(self: *const App, now: i64) ?i64 {
-        var deadline: ?i64 = null;
-        if (self.notice_until != 0) deadline = self.notice_until;
+        var deadline = self.notes.save_at;
+        if (self.notice_until != 0) deadline = @min(deadline orelse self.notice_until, self.notice_until);
         if (self.pressed != null and !self.dragging and now < self.down_at + 150) {
             const drag_at = self.down_at + 150;
             deadline = if (deadline) |at| @min(at, drag_at) else drag_at;
@@ -412,6 +418,7 @@ pub const App = struct {
     }
     pub fn tick(self: *App) bool {
         const now = nowMs();
+        if (self.notes.save_at) |at| if (now >= at) @import("notes.zig").flush(self);
         if (self.trash_card) |*card| if (card.poll()) self.invalidate();
         const error_len = self.worker.takeError(&self.notice);
         if (error_len > 0) {
@@ -462,7 +469,7 @@ pub const App = struct {
                     self.dragging = false;
                     self.down_ctrl = false;
                     self.last_icon = null;
-                    self.menu = false;
+                    if (self.menu_icon != null) self.menu = false;
                     self.invalidate();
                     self.persist();
                     continue;

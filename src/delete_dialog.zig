@@ -35,6 +35,7 @@ pub const State = struct {
     preview: ?icons.Entry = null,
     permanent: bool = false,
     empty_trash: bool = false,
+    sticky_note: bool = false,
     /// Deleting entries that are already in Trash: always permanent, so the
     /// checkbox is gone, as for Empty Trash.
     in_trash: bool = false,
@@ -72,7 +73,7 @@ pub const State = struct {
 
     /// Nothing to choose between: the action is permanent either way.
     pub fn fixedChoice(self: *const State) bool {
-        return self.empty_trash or self.in_trash;
+        return self.empty_trash or self.in_trash or self.sticky_note;
     }
 
     pub fn pointerButton(self: *State, w: i32, h: i32, x: f64, y: f64, pressed: bool) bool {
@@ -195,7 +196,7 @@ pub const State = struct {
         palette.button_font_size = shell_ui.textSize();
         renderer.palette = palette;
         dialog.paintWindowFrame(renderer, layer.local(), background);
-        dialog.paintWindowTitle(renderer, layer.local(), if (self.empty_trash) i18n.tr("Empty Trash?") else if (self.paths.items.len > 1) i18n.tr("Delete items?") else if (self.folder) i18n.tr("Delete folder?") else i18n.tr("Delete file?"), .trash, null);
+        dialog.paintWindowTitle(renderer, layer.local(), if (self.sticky_note) i18n.tr("Delete sticky note?") else if (self.empty_trash) i18n.tr("Empty Trash?") else if (self.paths.items.len > 1) i18n.tr("Delete items?") else if (self.folder) i18n.tr("Delete folder?") else i18n.tr("Delete file?"), .trash, null);
         button.paint(renderer, geo.close, .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Close") }, self.close_button.state);
         // The body is the app surface: it takes the app's foreground, not the dark chrome's.
         const app = theme.global.forApp();
@@ -219,12 +220,12 @@ pub const State = struct {
             renderer.drawImageCover(28, icon_y, icon_size, icon_size, 0, .{ .pixels = preview.pixels, .width = @intCast(preview.size), .height = @intCast(preview.size) });
         } else renderer.drawIcon(28, icon_y, icon_size, icon_size, .{ .id = if (self.empty_trash) .trash else if (self.folder) .folder else .document, .color = palette.fg });
         var buf: [256]u8 = undefined;
-        const name = if (self.empty_trash) i18n.tr("All items in Trash") else if (self.paths.items.len == 1) self.name else i18n.fmt(&buf, i18n.trn("{count} selected item", "{count} selected items", self.paths.items.len), .{ .count = self.paths.items.len }) catch i18n.tr("Selected items");
+        const name = if (self.sticky_note) self.name else if (self.empty_trash) i18n.tr("All items in Trash") else if (self.paths.items.len == 1) self.name else i18n.fmt(&buf, i18n.trn("{count} selected item", "{count} selected items", self.paths.items.len), .{ .count = self.paths.items.len }) catch i18n.tr("Selected items");
         renderer.drawText(76, inset_y + @max(0, (inset_h - 48) / 2), geo.width - 108, @min(24, inset_h), .{ .content = name, .font_size = shell_ui.textSize(), .weight = 600, .color = palette.fg });
         var detail_buf: [128]u8 = undefined;
         var size_buffer: [48]u8 = undefined;
         const size = std.fmt.bufPrint(&size_buffer, "{d:.1}", .{@as(f64, @floatFromInt(@max(0, self.bytes))) / (if (self.bytes >= 1048576) @as(f64, 1048576) else if (self.bytes >= 1024) @as(f64, 1024) else 1)}) catch "";
-        const detail = if (self.empty_trash) i18n.tr("Permanently delete all trashed files and folders") else if (self.paths.items.len > 1) i18n.tr("Files and folders in this selection") else if (self.folder) i18n.tr("Folder · includes its contents") else i18n.fmt(&detail_buf, i18n.tr("{kind} · {size} {unit}"), .{ .kind = if (std.ascii.eqlIgnoreCase(std.fs.path.extension(self.name), ".pdf")) i18n.tr("PDF document") else i18n.tr("File"), .size = size, .unit = if (self.bytes >= 1048576) "MB" else if (self.bytes >= 1024) "KB" else i18n.tr("bytes") }) catch i18n.tr("File");
+        const detail = if (self.sticky_note) i18n.tr("Sticky Note") else if (self.empty_trash) i18n.tr("Permanently delete all trashed files and folders") else if (self.paths.items.len > 1) i18n.tr("Files and folders in this selection") else if (self.folder) i18n.tr("Folder · includes its contents") else i18n.fmt(&detail_buf, i18n.tr("{kind} · {size} {unit}"), .{ .kind = if (std.ascii.eqlIgnoreCase(std.fs.path.extension(self.name), ".pdf")) i18n.tr("PDF document") else i18n.tr("File"), .size = size, .unit = if (self.bytes >= 1048576) "MB" else if (self.bytes >= 1024) "KB" else i18n.tr("bytes") }) catch i18n.tr("File");
         if (inset_h >= 48) renderer.drawText(76, inset_y + (inset_h - 48) / 2 + 28, geo.width - 108, 20, .{ .content = detail, .font_size = shell_ui.textSize(), .color = palette.fg });
         const focus = if (self.keyboard_focus) self.focus else null;
         if (!self.fixedChoice()) checkbox.paint(renderer, geo.toggle, i18n.tr("Delete permanently"), .{ .checked = self.permanent, .focused = focus == .toggle });

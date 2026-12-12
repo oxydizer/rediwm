@@ -153,9 +153,10 @@ test "desktop shortcut picker searches, confirms separately and cancels without 
     };
     var app = App{ .worker = undefined, .edit = .add_app, .applications = picker.State.initShortcuts(a, &entries) };
     defer app.deinit();
-    try std.testing.expectEqual(@as(usize, 7), app.menuLabels().len);
-    try std.testing.expectEqualStrings("Paste", app.menuLabels()[3]);
-    try std.testing.expectEqualStrings("CTRL+V", app.menuHint(3).?);
+    try std.testing.expectEqual(@as(usize, 8), app.menuLabels().len);
+    try std.testing.expectEqualStrings("New Sticky Note", app.menuLabels()[2]);
+    try std.testing.expectEqualStrings("Paste", app.menuLabels()[4]);
+    try std.testing.expectEqualStrings("CTRL+V", app.menuHint(4).?);
     app.key(c.XKB_KEY_s, "S");
     app.key(c.XKB_KEY_e, "e");
     try std.testing.expectEqualStrings("second.desktop", app.applications.?.shortcut().?.id);
@@ -283,7 +284,7 @@ test "desktop proximity damage stays live over desktop overlays" {
 
 test "desktop motion keeps menu highlights and moving selections live" {
     var app = App{ .worker = undefined, .menu = true, .dirty = false };
-    app.menu_layout.layout(100, 100, 3, false);
+    app.menu_layout.layout(100, 100, 3, .background);
     app.motion(120, 110);
     try std.testing.expect(!app.dirty);
     app.motion(120, 140);
@@ -292,7 +293,7 @@ test "desktop motion keeps menu highlights and moving selections live" {
     app.dirty = false;
     app.motion(125, 145);
     try std.testing.expect(!app.dirty);
-    app.menu_layout.layout(100, 100, 7, true);
+    app.menu_layout.layout(100, 100, 7, .icon);
     try std.testing.expectEqual(@as(?usize, null), app.menu_layout.hit(120, 103));
     try std.testing.expectEqual(@as(?usize, null), app.menu_layout.hit(120, 173));
     try std.testing.expectEqual(@as(?usize, 2), app.menu_layout.hit(120, 178));
@@ -602,4 +603,39 @@ test "new file preview uses the snapshot raster and disappears on cancel" {
     app.paintAt(cr, &Damage{}, 1000, false);
     c.cairo_surface_flush(surface);
     try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, data[y * stride + x * 4 ..][0..4], .little));
+}
+
+test "sticky notes overlap in stacking order and cancel an edge drag without changing the saved position" {
+    const notes = @import("notes.zig");
+    const Card = @import("note_card.zig").Card;
+    var app = App{ .worker = undefined, .icon_only = true };
+    defer app.deinit();
+    const back = @import("grid.zig").Rect{ .x = 63, .y = 52, .w = 260, .h = 165 };
+    const front = @import("grid.zig").Rect{ .x = 111, .y = 100, .w = 310, .h = 201 };
+    for ([_]@import("grid.zig").Rect{ back, front }, 1..) |rect, id| {
+        try app.notes.items.append(a, .{
+            .id = id,
+            .card = Card.init(),
+            .output = try a.dupe(u8, "offline"),
+            .rect = rect,
+            .preferred = rect,
+        });
+    }
+    try std.testing.expectEqual(@as(?usize, 1), app.notes.hit(150, 135));
+    app.motion(65, 54);
+    app.button(272, true);
+    app.motion(-200, -150);
+    try std.testing.expectEqual(@as(u64, 1), app.notes.front().id);
+    try std.testing.expect(!app.dragging and !app.rubber);
+    try std.testing.expectEqual(@as(i32, 0), app.notes.front().rect.x);
+    try std.testing.expectEqual(@as(i32, 0), app.notes.front().rect.y);
+    try std.testing.expectEqual(back.w + back.x, app.notes.front().rect.w);
+    try std.testing.expectEqual(back.h + back.y, app.notes.front().rect.h);
+    app.key(c.XKB_KEY_Escape, "");
+    app.button(272, false);
+    try std.testing.expectEqual(back, app.notes.front().rect);
+    try std.testing.expectEqualStrings("offline", app.notes.front().output);
+    try std.testing.expectEqual(back, app.notes.front().preferred);
+    const tiny = @import("grid.zig").Rect{ .x = -128, .y = 32, .w = 120, .h = 80 };
+    try std.testing.expectEqual(tiny, notes.fitted(front, tiny));
 }

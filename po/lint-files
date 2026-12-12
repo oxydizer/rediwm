@@ -46,8 +46,12 @@ src/cursor_theme.zig
 src/delete_dialog.zig
 src/desktop/app_actions.zig
 src/desktop/app_paint.zig
+src/desktop/note_card.zig
+src/desktop/note_input.zig
+src/desktop/notes.zig
 src/desktop/rename.zig
 src/desktop/watcher.zig
+src/desktop/watcher_commands.zig
 src/dock/items.zig
 src/dock/paint.zig
 src/dock/pins.zig

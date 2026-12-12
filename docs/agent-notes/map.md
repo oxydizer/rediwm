@@ -30,7 +30,9 @@ its methods in a lowercase directory: `Toplevel.zig` (`toplevel/`),
 prefix: `files/app.zig`, `pdf/app.zig`, `desktop/app.zig`, `images/app.zig`,
 `editor/app.zig` (`app_*.zig`); `files/Client.zig` and the `Client` in
 `editor/main.zig` and `pdf/main.zig` (`client_*.zig`); the `Desktop` in
-`desktop/embedded.zig` (`embedded_tiles.zig`);
+`desktop/embedded.zig` (`embedded_tiles.zig`, `embedded_wallpaper.zig`,
+`embedded_properties.zig`, `embedded_notes.zig`), its worker
+(`desktop/watcher.zig` and `desktop/watcher_commands.zig`);
 `control_center/ControlCenter.zig` (`tree`, `keys`, `relayout`, `paint.zig`);
 `start_menu/StartMenu.zig` (`menu_*.zig`); `session/lock.zig`, `power.zig`
 (`lock_*`, `power_*.zig`); `systemd.zig` (`systemd/`); `network/manager.zig`,
@@ -181,8 +183,10 @@ and `effects/minimize_mesh.zig` (minimize snapshots and deformation),
   `power.zig` (+ `power_*.zig`), `login_manager.zig` (`login_manager/`: service
   logind/ConsoleKit2 protocol shared with the supervisor and polkit), portals (`settings_portal.zig`,
   `file_chooser.zig`), services.
-* The desktop icons (`desktop/`; the compositor's own in `embedded.zig`, its canvas
-  and tiles in `embedded_tiles.zig`), `power_menu.zig`, `osd.zig`,
+* The desktop (`desktop/`, hosted by `embedded.zig`) draws icons on tiles and sticky
+  notes in retained buffers (`notes.zig`, `note_input.zig`, `note_card.zig`,
+  `embedded_notes.zig`). Its worker saves the cards through `note_store.zig`.
+* Other panels include `power_menu.zig`, `osd.zig`,
   `calendar.zig`, `battery_popup.zig`, `network/popup.zig`, `mini_map.zig`,
   `notifications/`, `tray.zig`, `polkit/` (authentication agent).
 

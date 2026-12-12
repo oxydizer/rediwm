@@ -288,7 +288,7 @@ pub fn promptRect(self: *App) ?grid.Rect {
         }
     }
     if (self.edit == .open_with) return .{ .x = @divTrunc(self.geometry.w - 420, 2), .y = @divTrunc(self.geometry.h - 120, 2), .w = 420, .h = 120 };
-    if (self.menu) return .{ .x = self.menu_x, .y = self.menu_y, .w = context_menu.width, .h = Menu.height(self.menuLabels().len, self.menu_icon != null) };
+    if (self.menu) return .{ .x = self.menu_x, .y = self.menu_y, .w = context_menu.width, .h = Menu.height(self.menuLabels().len, self.menu_page) };
     return null;
 }
 
@@ -323,7 +323,7 @@ pub fn stepMenu(self: *App, now: i64) bool {
     }
     const target: ?usize = if (self.menu_selected < self.menu_layout.count) self.menu_selected else null;
     if (self.menu_glide.follow(now, target, context_menu.row_height, @max(self.picker_scale, 1))) {
-        const h = Menu.height(self.menu_layout.count, self.menu_icon != null);
+        const h = Menu.height(self.menu_layout.count, self.menu_page);
         self.damageRect(.{ .x = self.menu_x - 8, .y = self.menu_y - 8, .w = context_menu.width + 16, .h = h + 16 });
     }
     return self.menu_glide.animating(now);
@@ -352,7 +352,7 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
             .x = @floatFromInt(self.menu_x),
             .y = @floatFromInt(self.menu_y),
             .w = context_menu.width,
-            .h = @floatFromInt(Menu.height(labels.len, self.menu_icon != null)),
+            .h = @floatFromInt(Menu.height(labels.len, self.menu_page)),
         }, true);
         const count = @min(labels.len, self.menu_layout.count);
         if (self.menu_glide.frame.alpha > 0 and count > 0) {
@@ -367,8 +367,9 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
                 .label = text_label,
                 .icon = self.menuIcon(i),
                 .hint = self.menuHint(i),
+                .submenu = self.menu_page == .note and i < 2,
                 .selected = false,
-                .separator = Menu.separatorBefore(self.menu_icon != null, i),
+                .separator = Menu.separatorBefore(self.menu_page, i),
             }, true);
         }
     }

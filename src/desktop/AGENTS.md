@@ -1,4 +1,4 @@
-# Desktop icons (`[desktop] enabled`)
+# Desktop icons and sticky notes (`[desktop] enabled`)
 
 Desktop keyboard focus and compositor drop targets are in the
 [window notes](../../docs/agent-notes/windows.md).
@@ -72,3 +72,22 @@ Desktop keyboard focus and compositor drop targets are in the
   destroyed rather than applied to a later dialog. A worker blocked in a
   filesystem syscall can retain resources and delay final process shutdown,
   but must not block Desktop disable/re-enable.
+
+## Sticky notes
+
+* `notes.zig` keeps cards back to front. Only the front card owns an edit,
+  menu or grab. A note grab uses the desktop pointer grab and leaves the file
+  drag flags alone. The desktop host cancels text paste on blur or teardown.
+* Saved bounds are logical pixels from the preferred output's origin. Live
+  bounds are relative to the primary origin, including on secondary displays.
+  Fitting when a monitor disappears never changes the saved bounds. A
+  completed user move or resize does. The wallpaper views supply desktop
+  picks outside the primary icon canvas.
+* `embedded_notes.zig` presents one cleared buffer per card to the desktop
+  scene. Mark card contents dirty for edits and scale changes. A move at the
+  same scale needs only a scene position change. Schedule note work even
+  when the icon canvas is clean.
+* Notes load once. The desktop worker owns the versioned JSON file and
+  replaces it atomically. File rescans never reload edits. Queue the last
+  owned snapshot before stopping the worker, including on desktop disable.
+  Keep test sessions on a private `XDG_DATA_HOME` (`tests/desktop_notes.py`).

@@ -39,7 +39,13 @@ const DropTarget = @import("../desktop_drop.zig").Target;
 const dnd = @import("dnd.zig");
 const embedded_drag = @import("embedded_drag.zig");
 const app_scope = @import("../session/app_scope.zig");
+const embedded_notes = @import("embedded_notes.zig");
+const notes = @import("notes.zig");
+const note_input = @import("note_input.zig");
+const PanelBuffer = @import("../panel_buffer.zig").PanelBuffer;
 const embedded_tiles = @import("embedded_tiles.zig");
+const embedded_properties = @import("embedded_properties.zig");
+const embedded_wallpaper = @import("embedded_wallpaper.zig");
 
 const log = std.log.scoped(.desktop);
 const a = std.heap.c_allocator;
@@ -54,6 +60,8 @@ pub const Desktop = struct {
     app: app_mod.App,
     tree: *sn.Tree,
     wallpaper_tree: *sn.Tree,
+    note_tree: *sn.Tree,
+    note_views: std.ArrayList(embedded_notes.View) = .empty,
     overlay: *sn.Buffer,
     overlay_rect: ?grid.Rect = null,
     output: ?*Output = null,
@@ -147,6 +155,8 @@ pub const Desktop = struct {
         errdefer worker.deinit();
         const tree = try server.world_desktop_tree.createSceneTree();
         errdefer tree.node.destroy();
+        const note_tree = try server.world_desktop_tree.createSceneTree();
+        errdefer note_tree.node.destroy();
         const wallpaper_tree = try server.world_desktop_tree.createSceneTree();
         errdefer wallpaper_tree.node.destroy();
         wallpaper_tree.node.lowerToBottom();
@@ -158,7 +168,7 @@ pub const Desktop = struct {
         overlay.setFilterMode(.bilinear);
         const self = try a.create(Desktop);
         errdefer a.destroy(self);
-        self.* = .{ .server = server, .worker = worker, .app = .{ .worker = worker, .separate_overlays = true, .separate_wallpaper = true }, .tree = tree, .wallpaper_tree = wallpaper_tree, .overlay = overlay };
+        self.* = .{ .server = server, .worker = worker, .app = .{ .worker = worker, .separate_overlays = true, .separate_wallpaper = true }, .tree = tree, .note_tree = note_tree, .wallpaper_tree = wallpaper_tree, .overlay = overlay };
         self.app.host = .{ .ctx = self, .vtable = &vtable };
         self.scene_data = .{ .role = .{ .desktop = self } };
         self.scene_data.attach(&overlay.node);
@@ -198,6 +208,9 @@ pub const Desktop = struct {
         if (self.drop_target.active) self.drop_target.finish(false);
         // Tile buffers still locked by the scene return to the pool when
         // wlroots releases them; none of them points back at this desktop.
+        self.server.input.desktop_grab = false;
+        self.note_tree.node.destroy();
+        self.note_views.deinit(a);
         self.tree.node.destroy();
         self.wallpaper_tree.node.destroy();
         self.overlay.node.destroy();
@@ -217,6 +230,9 @@ pub const Desktop = struct {
         @import("ui").value_format.time_format = self.server.config.region.timeFormat();
         self.syncPrimary();
         self.syncWallpaperViews();
+        self.note_tree.node.setEnabled(self.output != null);
+        self.note_tree.node.setPosition(self.box.x, self.box.y);
+        notes.syncLayout(&self.app);
     }
 
     fn syncPrimary(self: *Desktop) void {
@@ -260,6 +276,10 @@ pub const Desktop = struct {
 
     /// Forgets a dying output before it is freed; `syncLayout` follows.
     pub fn outputRemoved(self: *Desktop, output: *Output) void {
+        if (self.app.notes.grab != null or self.app.menu) {
+            self.yieldKeyboard();
+            self.server.input.desktop_grab = false;
+        }
         if (self.output == output) self.output = null;
         var i: usize = 0;
         while (i < self.wallpaper_views.items.len) {
@@ -270,76 +290,8 @@ pub const Desktop = struct {
         }
     }
 
-    fn syncWallpaperViews(self: *Desktop) void {
-        var i: usize = 0;
-        while (i < self.wallpaper_views.items.len) {
-            const view = &self.wallpaper_views.items[i];
-            if (!view.output.isAvailable()) {
-                view.node.node.destroy();
-                _ = self.wallpaper_views.swapRemove(i);
-            } else i += 1;
-        }
-        var iterator = self.server.outputs.iterator(.forward);
-        while (iterator.next()) |output| {
-            if (!output.isAvailable()) continue;
-            var box: wlr.Box = undefined;
-            self.server.output_layout.getBox(output.wlr_output, &box);
-            if (box.width <= 0 or box.height <= 0) continue;
-            const view = for (self.wallpaper_views.items) |*view| {
-                if (view.output == output) break view;
-            } else blk: {
-                const node = self.wallpaper_tree.createSceneBuffer(null) catch continue;
-                self.wallpaper_views.append(a, .{ .output = output, .node = node, .box = box, .scale = 0 }) catch {
-                    node.node.destroy();
-                    continue;
-                };
-                break :blk &self.wallpaper_views.items[self.wallpaper_views.items.len - 1];
-            };
-            const scale = output.wlr_output.scale;
-            if (view.box.width != box.width or view.box.height != box.height or view.scale != scale) view.revision = null;
-            view.box = box;
-            view.scale = scale;
-            view.node.node.setPosition(box.x, box.y);
-            view.node.setDestSize(box.width, box.height);
-        }
-        self.paintWallpapers();
-    }
-
-    /// Redraws a wallpaper view when its wallpaper or geometry changed.
-    fn paintWallpapers(self: *Desktop) void {
-        const projection = self.server.world.projection;
-        for (self.wallpaper_views.items) |*view| {
-            if (view.revision == self.app.wallpaper_revision) continue;
-            view.revision = self.app.wallpaper_revision;
-            const image = self.app.wallpaper orelse {
-                // No desktop wallpaper: the compositor's own shows through.
-                view.node.setBuffer(null);
-                projection.damageBuffer(view.node, null);
-                continue;
-            };
-            const width = geometry.devicePixels(view.box.width, view.scale);
-            const height = geometry.devicePixels(view.box.height, view.scale);
-            if (width > 16384 or height > 16384) continue;
-            // A static image the size of an output would only bloat the tile pool.
-            const buffer = TileBuffer.create(width, height, false) catch |err| {
-                log.warn("desktop wallpaper {d}x{d}: {}", .{ width, height, err });
-                continue;
-            };
-            @memset(buffer.pixels, 0);
-            const surface = c.cairo_image_surface_create_for_data(@ptrCast(buffer.pixels.ptr), c.CAIRO_FORMAT_ARGB32, width, height, width * 4);
-            if (surface) |image_surface| {
-                defer c.cairo_surface_destroy(image_surface);
-                if (c.cairo_create(image_surface)) |cr| {
-                    c.cairo_scale(cr, view.scale, view.scale);
-                    @import("wallpaper.zig").render(image, cr, view.box.width, view.box.height);
-                    c.cairo_destroy(cr);
-                }
-                c.cairo_surface_flush(image_surface);
-            }
-            _ = projection.presentOwned(view.node, self.server.renderer, &buffer.base, null);
-            buffer.base.drop();
-        }
-    }
+    const syncWallpaperViews = embedded_wallpaper.syncWallpaperViews;
+    pub const paintWallpapers = embedded_wallpaper.paintWallpapers;
 
     const rebuild = embedded_tiles.rebuild;
     pub const ensureCanvas = embedded_tiles.ensureCanvas;
@@ -377,6 +329,7 @@ pub const Desktop = struct {
         if (self.app.properties_dialog.state) |*state| {
             if (state.pollSizes()) self.app.invalidate();
         }
+        embedded_notes.paint(self) catch |err| log.warn("painting sticky notes: {}", .{err});
         if (self.app.dirty) self.paint();
         self.armDeadline();
         return self.animating;
@@ -408,24 +361,36 @@ pub const Desktop = struct {
             self.overlay.setBuffer(null);
             return;
         };
-        const buffer = try @import("../panel_buffer.zig").PanelBuffer.create(rect.w, rect.h, self.scale);
+        const scale = if (self.app.menu) notes.at(&self.app, @floatFromInt(self.app.menu_x), @floatFromInt(self.app.menu_y)).scale else self.scale;
+        const buffer = try self.rasterize(rect, scale, null);
         defer buffer.base.drop();
+        const opening = self.overlay_rect == null;
+        self.overlay_rect = rect;
+        self.overlay.setBuffer(&buffer.base);
+        if (opening) self.overlay.node.raiseToTop();
+        self.syncOverlayPosition();
+    }
+
+    /// Both desktop layers use cleared buffers and logical desktop coordinates.
+    pub fn rasterize(self: *Desktop, rect: grid.Rect, scale: f32, note: ?*notes.Note) !*PanelBuffer {
+        const buffer = try PanelBuffer.create(rect.w, rect.h, scale);
+        errdefer buffer.base.drop();
         const surface = c.cairo_image_surface_create_for_data(@ptrCast(buffer.pixels.ptr), c.CAIRO_FORMAT_ARGB32, buffer.width, buffer.height, buffer.width * 4) orelse return error.CairoFailed;
         defer c.cairo_surface_destroy(surface);
         if (c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS) return error.CairoFailed;
         const cr = c.cairo_create(surface) orelse return error.CairoFailed;
         defer c.cairo_destroy(cr);
         if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS) return error.CairoFailed;
-        c.cairo_scale(cr, self.scale, self.scale);
+        c.cairo_scale(cr, scale, scale);
         c.cairo_translate(cr, -@as(f64, @floatFromInt(rect.x)), -@as(f64, @floatFromInt(rect.y)));
-        self.app.picker_theme = self.server.icon_theme_cfg;
-        self.app.paintOverlay(cr, app_mod.nowMs());
+        if (note) |item| {
+            embedded_notes.draw(self, cr, item);
+        } else {
+            self.app.picker_theme = self.server.icon_theme_cfg;
+            self.app.paintOverlay(cr, app_mod.nowMs());
+        }
         c.cairo_surface_flush(surface);
-        const opening = self.overlay_rect == null;
-        self.overlay_rect = rect;
-        self.overlay.setBuffer(&buffer.base);
-        if (opening) self.overlay.node.raiseToTop();
-        self.syncOverlayPosition();
+        return buffer;
     }
 
     /// Follow the desktop's camera transform without rerasterizing its prompt.
@@ -474,7 +439,7 @@ pub const Desktop = struct {
     /// menu, dialog or edit is open.
     pub fn accepts(self: *Desktop, x: f64, y: f64) bool {
         if (!self.app.icon_only or self.app.menu or self.app.edit != .none or self.app.dragging) return true;
-        return self.app.hit(x, y) != null;
+        return self.app.notes.hit(x, y) != null or self.app.hit(x, y) != null;
     }
 
     pub fn pointerMotion(self: *Desktop, x: f64, y: f64) void {
@@ -484,14 +449,14 @@ pub const Desktop = struct {
             self.applyCursor();
         }
         self.app.motion(x, y);
-        if (self.app.dirty) self.schedule();
+        if (self.app.dirty or self.app.notes.pending) self.schedule();
     }
 
     pub fn pointerLeave(self: *Desktop) void {
         if (!self.hovered) return;
         self.hovered = false;
         self.app.leave();
-        if (self.app.dirty) self.schedule();
+        if (self.app.dirty or self.app.notes.pending) self.schedule();
     }
 
     pub fn pointerButton(self: *Desktop, button: u32, pressed: bool) void {
@@ -501,6 +466,7 @@ pub const Desktop = struct {
     }
 
     pub fn scroll(self: *Desktop, delta: f64) void {
+        if (note_input.scroll(&self.app, delta)) return self.schedule();
         if (self.app.edit == .properties) {
             if (self.app.properties_dialog.state) |*card| {
                 card.wheel(delta, self.app.geometry.w, self.app.geometry.h - self.app.geometry.bottom);
@@ -645,6 +611,7 @@ pub const Desktop = struct {
             .busy => input.setNamedCursor("progress"),
             .text => input.setNamedCursor("text"),
             .grabbing => input.setNamedCursor("grabbing"),
+            .resize => input.setNamedCursor(note_input.resizeCursor(&self.app)),
         }
     }
 
@@ -658,95 +625,9 @@ pub const Desktop = struct {
         }
     }
 
-    /// Lazy initialization: no Properties threads until the first request.
-    pub fn ensurePropertiesExecutor(self: *Desktop) !*@import("properties_executor.zig").Executor {
-        if (self.properties_executor) |executor| return executor;
-        const reaper = self.server.desktop_properties_reaper orelse blk: {
-            const owner = try a.create(@import("../files/reaper.zig").Reaper);
-            errdefer a.destroy(owner);
-            try owner.start();
-            self.server.desktop_properties_reaper = owner;
-            if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
-                log.info("properties lifecycle: reaper created", .{});
-            }
-            break :blk owner;
-        };
-        const executor = try @import("properties_executor.zig").Executor.start(self.server.io, reaper);
-        errdefer executor.retire();
-        self.properties_wake = try self.server.wl_server.getEventLoop().addFd(*Desktop, executor.wake, .{ .readable = true }, propertiesWake, self);
-        self.properties_executor = executor;
-        if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
-            log.info("properties lifecycle: event source registered", .{});
-        }
-        return executor;
-    }
-
-    fn retireProperties(self: *Desktop) void {
-        const had_executor = self.properties_executor != null;
-        if (self.properties_wake) |source| source.remove();
-        self.properties_wake = null;
-        self.app.properties_dialog.close();
-        if (self.properties_sizes) |pool| {
-            pool.requestStop();
-            self.server.desktop_properties_reaper.?.handReserved(@import("../files/reaper.zig").Item.of(pool, @import("../files/dirsize.zig").Pool.deinit));
-            self.properties_sizes = null;
-        }
-        if (self.properties_executor) |executor| executor.retire();
-        self.properties_executor = null;
-        if (had_executor and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
-            log.info("properties lifecycle: event source removed and executor retired", .{});
-        }
-    }
-
-    fn startPropertiesSizes(self: *Desktop) void {
-        const state = if (self.app.properties_dialog.state) |*state| state else return;
-        if (state.selection.len == 0 and !state.isDirectory()) return;
-        const pool = self.properties_sizes orelse blk: {
-            const reaper = self.server.desktop_properties_reaper orelse return;
-            reaper.reserve() catch return;
-            const pool = @import("../files/dirsize.zig").Pool.init(a) catch {
-                reaper.releaseReservation();
-                return;
-            };
-            if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") != null) {
-                pool.holdWorkerForLifecycleTest();
-            }
-            self.properties_sizes = pool;
-            break :blk pool;
-        };
-        state.startSizes(pool);
-    }
-
-    fn propertiesWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
-        Worker.drain(fd);
-        const executor = self.properties_executor orelse return 0;
-        while (executor.take()) |completion| {
-            defer completion.deinit();
-            const outcome = self.app.properties_dialog.accept(completion);
-            if (outcome == .ready and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
-                log.info("properties lifecycle: metadata ready", .{});
-            }
-            switch (outcome) {
-                .stale => {},
-                .permission_updated => self.app.invalidate(),
-                .ready => {
-                    const test_scan = self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") != null and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null;
-                    if (self.app.edit == .properties or test_scan) self.startPropertiesSizes();
-                    if (test_scan and self.app.properties_dialog.state.?.sizes != null) {
-                        log.info("properties lifecycle: scanner started", .{});
-                    }
-                    self.app.invalidate();
-                },
-                .failed => {
-                    self.app.properties_dialog.close();
-                    if (self.app.edit == .properties) self.app.edit = .none;
-                    self.app.notify("{s}", .{@import("i18n").tr("Could not read file properties")});
-                },
-            }
-        }
-        self.schedule();
-        return 0;
-    }
+    pub const ensurePropertiesExecutor = embedded_properties.ensurePropertiesExecutor;
+    const retireProperties = embedded_properties.retireProperties;
+    pub const startPropertiesSizes = embedded_properties.startPropertiesSizes;
 
     fn workerWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
         Worker.drain(fd);
@@ -773,11 +654,15 @@ pub const Desktop = struct {
         return @max(0, full.y + full.height - (output.usableBox().y + output.usableBox().height));
     }
 
-    fn from(ctx: ?*anyopaque) *Desktop {
+    pub fn from(ctx: ?*anyopaque) *Desktop {
         return @ptrCast(@alignCast(ctx.?));
     }
 
     const vtable: host_mod.Host.VTable = .{
+        .screen = embedded_notes.screen,
+        .pasteText = embedded_notes.request,
+        .copyText = embedded_notes.copy,
+        .cancelPaste = embedded_notes.cancel,
         .propertiesExecutor = struct {
             fn f(ctx: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor {
                 return from(ctx).ensurePropertiesExecutor();

@@ -8,6 +8,29 @@ const rename = @import("rename.zig");
 const deletion = @import("../delete_dialog.zig");
 const trash_properties = @import("../files/trash_properties.zig");
 const a = std.heap.c_allocator;
+const notes = @import("notes.zig");
+const Menu = @import("menu.zig").Menu;
+const accents = [_]@import("note_store.zig").Accent{ .theme, .red, .orange, .purple, .green };
+const opacities = [_]u8{ 40, 60, 80, 100 };
+
+/// Keep the original press even when the menu shifts to fit the output.
+pub fn openMenu(self: *App, page: Menu.Page) void {
+    openMenuAt(self, page, @intFromFloat(self.x), @intFromFloat(self.y));
+}
+
+pub fn openMenuAt(self: *App, page: Menu.Page, x: i32, y: i32) void {
+    self.menu_origin = .{ .x = x, .y = y };
+    self.menu = true;
+    self.menu_page = page;
+    self.menu_selected = 0;
+    self.menu_glide.reset();
+    const area = notes.at(self, @floatFromInt(self.menu_origin.x), @floatFromInt(self.menu_origin.y)).usable;
+    const count = self.menuLabels().len;
+    self.menu_x = std.math.clamp(self.menu_origin.x, area.x, @max(area.x, area.x + area.w - @import("ui").context_menu.width));
+    self.menu_y = std.math.clamp(self.menu_origin.y, area.y, @max(area.y, area.y + area.h - Menu.height(count, page)));
+    self.menu_layout.layout(self.menu_x, self.menu_y, count, page);
+    self.invalidate();
+}
 
 pub fn copy(self: *App, cut: bool) void {
     for (self.clipboard.items) |item| a.free(item);
@@ -30,33 +53,47 @@ pub fn menuBuiltin(self: *const App) watcher.Builtin {
 
 pub fn menuLabels(self: *App) []const []const u8 {
     const icon_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Open With…"), i18n.msg("Cut"), i18n.msg("Copy"), i18n.msg("Rename"), i18n.msg("Move to Trash"), i18n.msg("Properties"), i18n.msg("Allow Launching") };
-    const desktop_labels = [_]i18n.Message{ i18n.msg("New Folder"), i18n.msg("New File"), i18n.msg("Add Application…"), i18n.msg("Paste"), i18n.msg("Refresh"), i18n.msg("Change Wallpaper"), i18n.msg("Desktop Settings") };
+    const desktop_labels = [_]i18n.Message{ i18n.msg("New Folder"), i18n.msg("New File"), i18n.msg("New Sticky Note"), i18n.msg("Add Application…"), i18n.msg("Paste"), i18n.msg("Refresh"), i18n.msg("Change Wallpaper"), i18n.msg("Desktop Settings") };
     const home_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Properties") };
     const trash_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Empty Trash…"), i18n.msg("Properties") };
-    const messages: []const i18n.Message = switch (self.menuBuiltin()) {
-        .home => &home_labels,
-        .trash => &trash_labels,
-        .none => if (self.menu_icon) |index| (if (self.untrustedLauncher(index)) &icon_labels else icon_labels[0 .. icon_labels.len - 1]) else &desktop_labels,
+    const note_labels = [_]i18n.Message{ i18n.msg("Accent colour"), i18n.msg("Background opacity"), i18n.msg("Delete Note") };
+    const accent_labels = [_]i18n.Message{ i18n.msg("Theme"), i18n.msg("Red"), i18n.msg("Orange"), i18n.msg("Purple"), i18n.msg("Green") };
+    const opacity_labels = [_]i18n.Message{ i18n.msg("40%"), i18n.msg("60%"), i18n.msg("80%"), i18n.msg("100%") };
+    const messages: []const i18n.Message = switch (self.menu_page) {
+        .note => &note_labels,
+        .accent => &accent_labels,
+        .opacity => &opacity_labels,
+        else => switch (self.menuBuiltin()) {
+            .home => &home_labels,
+            .trash => &trash_labels,
+            .none => if (self.menu_icon) |index| (if (self.untrustedLauncher(index)) &icon_labels else icon_labels[0 .. icon_labels.len - 1]) else &desktop_labels,
+        },
     };
     for (messages, 0..) |message, i| self.menu_labels[i] = message.get();
     return self.menu_labels[0..messages.len];
 }
 
-pub fn menuIcon(self: *App, row: usize) @import("ui").layout.IconId {
+pub fn menuIcon(self: *App, row: usize) ?@import("ui").layout.IconId {
     const IconId = @import("ui").layout.IconId;
+    switch (self.menu_page) {
+        .note => return ([_]IconId{ .edit, .layers, .trash })[row],
+        .accent => return if (self.notes.front().card.accent == accents[row]) .checkmark else null,
+        .opacity => return if (self.notes.front().card.opacity == opacities[row]) .checkmark else null,
+        else => {},
+    }
     if (self.menuBuiltin() == .home) return ([_]IconId{ .chevron_right, .view_list })[row];
     if (self.menuBuiltin() != .none) return ([_]IconId{ .chevron_right, .trash, .view_list })[row];
     return if (self.menu_icon != null)
         ([_]IconId{ .chevron_right, .grid, .cut, .copy, .edit, .trash, .view_list, .checkmark })[row]
     else
-        ([_]IconId{ .plus, .edit, .grid, .paste, .refresh, .display, .settings })[row];
+        ([_]IconId{ .plus, .edit, .document, .grid, .paste, .refresh, .display, .settings })[row];
 }
 
 pub fn menuHint(self: *App, row: usize) ?[]const u8 {
     if (self.menuBuiltin() != .none) return if (row == 0) "ENTER" else null;
     return if (self.menu_icon != null)
         ([_]?[]const u8{ "ENTER", null, "CTRL+X", "CTRL+C", "F2", "DELETE", null, null })[row]
-    else if (row == 3) "CTRL+V" else null;
+    else if (self.menu_page == .background and row == 4) "CTRL+V" else null;
 }
 
 pub fn untrustedLauncher(self: *const App, index: usize) bool {
@@ -64,6 +101,22 @@ pub fn untrustedLauncher(self: *const App, index: usize) bool {
 }
 
 pub fn menuAction(self: *App, row: usize) void {
+    self.menu = false;
+    switch (self.menu_page) {
+        .note => return switch (row) {
+            0 => openMenuAt(self, .accent, self.menu_origin.x, self.menu_origin.y),
+            1 => openMenuAt(self, .opacity, self.menu_origin.x, self.menu_origin.y),
+            else => notes.askDelete(self),
+        },
+        .accent, .opacity => {
+            const card = &self.notes.front().card;
+            if (self.menu_page == .accent) card.accent = accents[row] else card.opacity = opacities[row];
+            self.notes.damageFront();
+            self.notes.changed(false);
+            return;
+        },
+        else => {},
+    }
     const builtin = self.menuBuiltin();
     if (builtin != .none) {
         if (row == 0) self.openSelected() else if (builtin == .trash and row == 1) {
@@ -93,17 +146,18 @@ pub fn menuAction(self: *App, row: usize) void {
         switch (row) {
             0 => self.beginEdit(.folder),
             1 => self.beginEdit(.file),
-            2 => self.beginEdit(.add_app),
-            3 => self.paste(),
-            4 => self.worker.requestRefresh(),
-            5 => self.host.openAppearance() catch |err| switch (err) {
+            2 => notes.create(self),
+            3 => self.beginEdit(.add_app),
+            4 => self.paste(),
+            5 => self.worker.requestRefresh(),
+            6 => self.host.openAppearance() catch |err| switch (err) {
                 error.Unsupported => self.worker.enqueue(.{ .kind = .settings, .path = "" }),
                 else => {
                     var message: [512]u8 = undefined;
                     self.notify("{s}", .{i18n.fmt(&message, i18n.tr("Could not open Appearance: {error}"), .{ .@"error" = @errorName(err) }) catch return});
                 },
             },
-            6 => self.host.openDesktopSettings() catch |err| switch (err) {
+            7 => self.host.openDesktopSettings() catch |err| switch (err) {
                 error.Unsupported => self.worker.enqueue(.{ .kind = .settings, .path = "" }),
                 else => {
                     var message: [512]u8 = undefined;
@@ -317,7 +371,11 @@ pub fn deleteAction(self: *App, action: deletion.Action) void {
             self.deletion.permanent = !self.deletion.permanent;
             self.deletion.focus = .toggle;
         },
-        .confirm => self.finishEdit(),
+        .confirm => if (self.deletion.sticky_note) {
+            self.deletion.deinit();
+            self.edit = .none;
+            notes.removeFront(self);
+        } else self.finishEdit(),
         .none => {},
     }
     self.invalidate();
