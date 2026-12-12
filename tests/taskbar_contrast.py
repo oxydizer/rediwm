@@ -450,11 +450,13 @@ class Session:
         current = (self.ipc.query("get_wallpaper").get("displayed_path") or "")
         self.background(gray, "b" if current.endswith("-a.png") else "a")
 
-    def window(self, name: str, gray: int) -> int:
-        """A static solid window (it asks for no frames once shown)."""
+    def window(self, name: str, gray: int, decoration: str = "client") -> int:
+        """A static solid window (it asks for no frames once shown). `decoration`
+        "server" gives it the compositor's frame: the rounded shape, the shadow
+        and a glass titlebar of its own, all below the taskbar in paint order."""
         env = dict(os.environ, XDG_RUNTIME_DIR=str(self.dir), WAYLAND_DISPLAY=self.display,
                    REDIWM_TEST_FILL=f"ff{gray:02x}{gray:02x}{gray:02x}", REDIWM_TEST_NO_CHILD="1",
-                   REDIWM_TEST_DECORATION="client")
+                   REDIWM_TEST_DECORATION=decoration)
         self.clients.append(subprocess.Popen([str(self.run.client), "--app-id", f"taskbar.contrast.{name}",
                                               "--title", name], env=env,
                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
