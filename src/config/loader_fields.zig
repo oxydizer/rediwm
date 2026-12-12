@@ -123,6 +123,7 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .floating_apps = .json_string_list,
     .warm_calculator = .enumeration,
     .warm_system_monitor = .enumeration,
+    .warm_prelaunch_apps = .json_string_list,
     .dock_enabled = .boolean,
     .dock_position = .enumeration,
     .dock_height = .{ .uint = .{ .min = dock_height_min, .max = dock_height_max } },

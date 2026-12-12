@@ -243,9 +243,15 @@ pub fn memoryPressureFd() ?c_int {
     return fd;
 }
 
-pub fn selfPss() ?u64 {
+pub fn processPss(pid: i32) ?u64 {
+    const process = Process.open(pid) catch return null;
+    defer process.close();
     var buf: [4096]u8 = undefined;
-    return parsePss(readAt(c.AT_FDCWD, "/proc/self/smaps_rollup", &buf) catch return null);
+    return parsePss(readAt(process.dir, "smaps_rollup", &buf) catch return null);
+}
+
+pub fn selfPss() ?u64 {
+    return processPss(c.getpid());
 }
 
 pub fn parsePss(text: []const u8) ?u64 {

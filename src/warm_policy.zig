@@ -99,6 +99,29 @@ pub fn available(server: *Server, mode: Mode) u64 {
 }
 
 const record_size = @sizeOf(app_key.Digest) + 1;
+const storage_size = (std.enums.values(App).len + @import("prelaunch.zig").capacity) * record_size;
+
+pub fn earned(score: u8) u8 {
+    return @min(max_score, score + 2);
+}
+
+fn readScore(server: *Server, bytes: []const u8, id: []const u8) u8 {
+    const digest = app_key.hash(@import("app_float.zig").contextOf(server), id) orelse return 0;
+    for (0..bytes.len / record_size) |index| {
+        const record = bytes[index * record_size ..][0..record_size];
+        if (std.mem.eql(u8, record[0..digest.len], &digest))
+            return @min(max_score, record[digest.len]) -| 1;
+    }
+    return 0;
+}
+
+fn writeScore(server: *Server, storage: []u8, id: []const u8, score: u8) !usize {
+    if (score == 0) return 0;
+    const digest = app_key.hashCreating(@import("app_float.zig").contextOf(server), id) orelse return error.NoKey;
+    @memcpy(storage[0..digest.len], &digest);
+    storage[digest.len] = score;
+    return record_size;
+}
 
 /// Only explicit Automatic choices learn. No executable strings or timestamps
 /// go to disk. Each new login ages old scores by one after reading them.
@@ -111,18 +134,14 @@ pub const Usage = struct {
         self.loaded = true;
         var path_buf: [std.fs.max_path_bytes]u8 = undefined;
         const path = app_key.statePath(server.environ, &path_buf, "warm_usage") orelse return;
-        var storage: [2 * record_size + 1]u8 = undefined;
+        var storage: [storage_size + 1]u8 = undefined;
         const bytes = std.Io.Dir.cwd().readFile(server.io, path, &storage) catch return;
         if (bytes.len % record_size != 0) return;
         for (std.enums.values(App)) |app| {
-            if (app.mode(server) != .automatic) continue;
-            const digest = app_key.hash(@import("app_float.zig").contextOf(server), app.desktop()) orelse continue;
-            for (0..bytes.len / record_size) |index| {
-                const record = bytes[index * record_size ..][0..record_size];
-                if (std.mem.eql(u8, record[0..digest.len], &digest)) {
-                    self.scores[@backingInt(app)] = @min(max_score, record[digest.len]) -| 1;
-                }
-            }
+            if (app.mode(server) == .automatic) self.scores[@backingInt(app)] = readScore(server, bytes, app.desktop());
+        }
+        for (server.warm_apps.external.entries.items) |entry| {
+            if (entry.mode == .automatic) entry.score = readScore(server, bytes, entry.id);
         }
         self.save(server);
     }
@@ -131,21 +150,21 @@ pub const Usage = struct {
         if (app.mode(server) != .automatic) return;
         self.load(server);
         const score = &self.scores[@backingInt(app)];
-        score.* = @min(max_score, score.* + 2);
+        score.* = earned(score.*);
         self.save(server);
     }
 
     pub fn save(self: *Usage, server: *Server) void {
         if (!self.loaded or server.greeter_mode) return;
-        var storage: [2 * record_size]u8 = undefined;
+        var storage: [storage_size]u8 = undefined;
         var length: usize = 0;
         for (std.enums.values(App)) |app| {
-            const score = self.scores[@backingInt(app)];
-            if (score == 0 or app.mode(server) != .automatic) continue;
-            const digest = app_key.hashCreating(@import("app_float.zig").contextOf(server), app.desktop()) orelse return;
-            @memcpy(storage[length..][0..digest.len], &digest);
-            storage[length + digest.len] = score;
-            length += record_size;
+            if (app.mode(server) != .automatic) continue;
+            length += writeScore(server, storage[length..], app.desktop(), self.scores[@backingInt(app)]) catch return;
+        }
+        for (server.warm_apps.external.entries.items) |entry| {
+            if (entry.mode != .automatic) continue;
+            length += writeScore(server, storage[length..], entry.id, entry.score) catch return;
         }
         var path_buf: [std.fs.max_path_bytes]u8 = undefined;
         const path = app_key.statePath(server.environ, &path_buf, "warm_usage") orelse return;

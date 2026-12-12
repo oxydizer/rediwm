@@ -292,6 +292,13 @@ driver. It needs psutil, Pillow, PyGObject and dbus-run-session. Set
 prelaunch isolation, launch identity, clean window reset, mode changes,
 Quit, crash recovery, power saver and rejection of custom commands.
 
+Run `python3 tests/prelaunch.py` for third-party launcher selection, visibility,
+activation during startup, removal before map and normal close. The fixture
+uses two disposable native Wayland clients. For the real Firefox path run
+`python3 tests/warm_applications.py --prelaunch --trials 3` with the ReleaseSafe
+build. It waits for the prelaunch status in Settings, verifies that no browser
+window has appeared and checks the original browser process after a dock click.
+
 Compare a filesystem-primed Firefox launch with a retained Firefox window
 using [warm_applications.py](tests/warm_applications.py). Build ReleaseSafe as
 above. The test uses native Wayland Firefox, Python with Pillow and psutil,

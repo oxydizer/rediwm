@@ -28,6 +28,7 @@ usage: policy.Usage = .{},
 timer: ?*wl.EventSource = null,
 cooldown_until: i64 = 0,
 pressure: ?Pressure = null,
+external: @import("prelaunch.zig") = .{},
 
 const Pressure = struct {
     trigger: c_int,
@@ -72,7 +73,7 @@ const Pressure = struct {
                 slot.retire();
                 retired = true;
             }
-            if (retired) break;
+            if (self.external.release(mode, false) or retired) break;
         }
         return 0;
     }
@@ -269,13 +270,14 @@ pub const Slot = struct {
     }
 };
 
-fn refresh(server: *Server) void {
+pub fn refresh(server: *Server) void {
     if (server.input.open_control_center) |cc| if (cc.showingPage(.general)) cc.refresh();
 }
 
 /// A lock or VT switch cancels any deferred focus, including a user click
 /// received after spawn but before the client attached its first buffer.
 pub fn pause(self: *Self) void {
+    self.external.pause();
     if (self.timer) |timer| timer.remove();
     self.timer = null;
     for (&self.slots) |*slot| {
@@ -288,6 +290,7 @@ pub fn pause(self: *Self) void {
 }
 
 pub fn releaseHidden(self: *Self) void {
+    _ = self.external.release(null, true);
     for (&self.slots) |*slot| {
         if (!slot.hidden()) continue;
         slot.suppressed = true;
@@ -296,6 +299,7 @@ pub fn releaseHidden(self: *Self) void {
 }
 
 pub fn deinit(self: *Self) void {
+    self.external.deinit();
     if (self.pressure) |watch| watch.stop();
     self.pressure = null;
     if (self.timer) |timer| timer.remove();
@@ -306,7 +310,7 @@ pub fn deinit(self: *Self) void {
 /// After login, reload, a catalogue change or the existing minute tick.
 pub fn reconcile(self: *Self, server: *Server) void {
     if (server.greeter_mode or server.shutting_down) return;
-    var changed = false;
+    var changed = self.external.reconcile(server);
     for (&self.slots) |*slot| {
         slot.server = server;
         const mode = slot.app.mode(server);
@@ -328,7 +332,7 @@ pub fn reconcile(self: *Self, server: *Server) void {
     }
     if (changed) {
         self.usage.save(server);
-        if (self.slots[0].mode == .never and self.slots[1].mode == .never) {
+        if (self.slots[0].mode == .never and self.slots[1].mode == .never and self.external.entries.items.len == 0) {
             if (self.pressure) |watch| watch.stop();
             self.pressure = null;
         } else if (self.pressure == null) self.pressure = Pressure.start(server);
@@ -339,16 +343,16 @@ pub fn reconcile(self: *Self, server: *Server) void {
 pub fn schedule(self: *Self, server: *Server) void {
     if (self.timer != null) return;
     for (&self.slots) |*slot| if (slot.state == .warming) return;
+    var pending = self.external.pending();
     for (&self.slots) |*slot| {
-        if (slot.state != .cold or !slot.wanted()) continue;
-        if (!policy.canPresent(server)) return;
-        self.timer = server.wl_server.getEventLoop().addTimer(*Server, launchNext, server) catch return;
-        self.timer.?.timerUpdate(launch_delay_ms) catch {
-            self.timer.?.remove();
-            self.timer = null;
-        };
-        return;
+        if (slot.state == .cold and slot.wanted()) pending = true;
     }
+    if (!pending or !policy.canPresent(server)) return;
+    self.timer = server.wl_server.getEventLoop().addTimer(*Server, launchNext, server) catch return;
+    self.timer.?.timerUpdate(launch_delay_ms) catch {
+        self.timer.?.remove();
+        self.timer = null;
+    };
 }
 
 fn launchNext(server: *Server) c_int {
@@ -373,16 +377,17 @@ fn launchNext(server: *Server) c_int {
                 continue;
             };
             self.cooldown_until = 0;
-            break;
-        } else continue;
-        break;
+            return 0;
+        }
     }
+    self.external.next(server);
     return 0;
 }
 
 /// Plain shell launch only. URI opens, IPC launches and explicit new windows
 /// use the unmodified launch path. A click during startup joins that child.
 pub fn open(self: *Self, server: *Server, entry: *const AppEntry) bool {
+    if (self.external.open(entry)) return true;
     for (&self.slots) |*slot| {
         if (slot.mode == .never or !slot.app.valid(entry)) continue;
         if (!policy.canPresent(server)) return false;
@@ -411,6 +416,14 @@ pub fn open(self: *Self, server: *Server, entry: *const AppEntry) bool {
 /// The desktop host has already checked trust. Require the same exact
 /// launcher ID and Exec as the live menu entry before sharing a launch.
 pub fn desktopOpen(self: *Self, server: *Server, id: []const u8, exec: []const u8) bool {
+    if (self.external.find(id) != null) {
+        const snap = server.start_menu_catalog.retainSnapshot();
+        defer snap.release();
+        const entry = @import("config_runtime/default_apps.zig").find(snap.entries, id) orelse return false;
+        if (!std.mem.eql(u8, entry.exec, exec)) return false;
+        self.external.opened(id);
+        return self.external.open(entry);
+    }
     for (&self.slots) |*slot| {
         if (slot.mode == .never or !std.mem.eql(u8, slot.app.desktop(), id)) continue;
         const snap = server.start_menu_catalog.retainSnapshot();
@@ -432,6 +445,8 @@ pub fn monitorShortcut(self: *Self, server: *Server) bool {
 /// Bind on creation, before initial configure, including title/app-id events.
 /// The credential belongs to the exact, still-live direct child we launched.
 pub fn created(self: *Self, top: *Top) void {
+    self.external.created(top);
+    if (top.warm_hidden) return;
     for (&self.slots) |*slot| {
         const child = slot.child orelse continue;
         if (top.clientPid() != child.pid or child.handle.exited()) continue;
@@ -446,6 +461,7 @@ pub fn created(self: *Self, top: *Top) void {
 }
 
 pub fn forget(self: *Self, top: *Top) void {
+    if (top.warm_hidden) self.external.forget(top);
     for (&self.slots) |*slot| {
         if (slot.top != top) continue;
         slot.top = null;
@@ -456,9 +472,10 @@ pub fn forget(self: *Self, top: *Top) void {
     }
 }
 
-pub const Map = enum { normal, hold, reveal };
+pub const Map = enum { normal, hold, reveal, background };
 pub fn mapped(self: *Self, top: *Top) Map {
     if (!top.warm_hidden) return .normal;
+    if (self.external.mapped(top)) |admission| return admission;
     for (&self.slots) |*slot| {
         if (slot.top != top) continue;
         if (slot.state != .opening) return .hold;

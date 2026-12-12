@@ -221,6 +221,7 @@ pub fn launch(
     entry: *const AppEntry,
 ) !void {
     if (!server.warm_apps.open(server, entry)) try launchUris(allocator, server, entry, &.{});
+    server.warm_apps.external.opened(entry.id);
     server.launcher_history.launched(server, entry.id);
 }
 
@@ -230,6 +231,9 @@ pub fn launchUris(allocator: Allocator, server: *Server, entry: *const AppEntry,
         if (uri.len > 8192 or std.mem.indexOfScalar(u8, uri, 0) != null or !std.unicode.utf8ValidateSlice(uri)) return error.InvalidUri;
         _ = std.Uri.parse(uri) catch return error.InvalidUri;
     }
+    // Keep URI delivery intact, including single-instance handoff to a
+    // prelaunched window that the caller expects to become visible.
+    if (uris.len != 0) _ = server.warm_apps.external.open(entry);
     const snap = server.start_menu_catalog.retainSnapshot();
     defer snap.release();
     if (snap.provisional) {
@@ -277,6 +281,11 @@ fn launchReady(
     return launchExec(allocator, server, entry, uris);
 }
 
+pub fn workingDirectory(entry: *const AppEntry) std.process.Child.Cwd {
+    const path = entry.path orelse return .inherit;
+    return if (path.len > 0) .{ .path = path } else .inherit;
+}
+
 fn launchExec(allocator: Allocator, server: *Server, entry: *const AppEntry, uris: []const []const u8) !void {
     if (entry.exec.len == 0) return error.EmptyCommand;
 
@@ -312,13 +321,10 @@ fn launchExec(allocator: Allocator, server: *Server, entry: *const AppEntry, uri
     defer env_map.deinit();
     try server.applyChildEnvWithToken(&env_map, token_name);
 
-    // Set working directory if specified
-    const cwd: std.process.Child.Cwd = if (entry.path) |path| (if (path.len > 0) .{ .path = path } else .inherit) else .inherit;
-
     const child = std.process.spawn(server.io, .{
         .argv = themed_argv,
         .environ_map = &env_map,
-        .cwd = cwd,
+        .cwd = workingDirectory(entry),
     }) catch |err| {
         if (placeholder) |window| {
             window.destroyNow();
@@ -471,7 +477,7 @@ fn writeActivationBody(body: *wire.Writer, uris: []const []const u8, token: ?[]c
     try body.endArray(dict);
 }
 
-fn trimDesktopSuffix(id: []const u8) []const u8 {
+pub fn trimDesktopSuffix(id: []const u8) []const u8 {
     if (std.mem.endsWith(u8, id, ".desktop")) {
         return id[0 .. id.len - ".desktop".len];
     }

@@ -160,14 +160,17 @@ ends every recording and share.
 
 ## Warm applications
 
-**Settings → General → Warm applications** lets you keep Calculator and
-System Monitor ready to open on Linux. Each starts at **Never**. The same
-choices are available in `config.toml`.
+**Settings → General → Warm applications** lets you prepare apps after login.
+All apps start at **Never**. Firefox has its own row when installed. Choose
+**Add application…** under **Prelaunch at login** for another installed app.
+Adding one selects **Always ready**. Change its mode or choose **Never**
+to remove it. The same choices are available in `config.toml`.
 
 ```toml
 [compositor]
 warm_calculator = "automatic"
 warm_system_monitor = "always_ready"
+warm_prelaunch_apps = ["firefox.desktop", "automatic:org.example.App.desktop"]
 ```
 
 | Choice | What happens |
@@ -182,7 +185,8 @@ a prepared System Monitor. The first click during startup uses that same
 process. An explicit New Window, a file or URL, a command in a terminal
 and IPC launches follow their ordinary paths.
 
-Closing a supported window through RediWM discards its contents. If eligible,
+**Calculator and System Monitor** support clean-window retention. Closing
+their window through RediWM discards its contents. If eligible,
 the app prepares a fresh window in the same process. A calculation, search
 or selection never carries over. **Ctrl+Q** quits. **Release warm apps**
 in Settings frees all hidden copies. Either action pauses preparation until
@@ -194,10 +198,22 @@ Both modes respect memory pressure and power saver. RediWM stores only
 bounded counters with keyed app identifiers for Automatic. Changing to
 Never clears that app's counter.
 
-Only the two bundled launchers running the matching executables beside
-RediWM qualify. If Settings reports a missing bundled launcher, check that
-the desktop entry points to that installation. Custom commands, Firefox
-and other third-party apps retain their normal behaviour.
+**Other apps**, including Firefox, use one-shot experimental prelaunch.
+RediWM starts the selected launcher's default command once per login.
+**Prelaunched** means a window mapped and the Wayland client answered a
+ping. Only cooperating apps report **Ready**. Click the icon to reveal the
+existing window. Close and Quit go to the app as usual, including in private
+browsing. RediWM never recycles third-party windows. Release warm apps asks
+those clients to close normally. Under pressure, RediWM makes their windows
+available as ordinary minimized windows so it never kills unverified work.
+
+The picker uses desktop entries with an executable command. Terminal-wrapped,
+D-Bus-only and private-mode launch actions are excluded. Background launch
+uses native Wayland. A wrapper or existing instance that hands off to an
+unrelated process can prevent window matching. Only a client from the live
+launch or its descendants can be hidden. The choice follows the exact
+desktop ID. For an automatic choice prefix that ID with `automatic:`.
+Use the separate built-in settings for Calculator and System Monitor.
 
 ## App scopes
 

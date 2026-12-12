@@ -202,6 +202,7 @@ pub const WarmMode = enum { never, automatic, always_ready };
 pub const CompositorConfig = struct {
     warm_calculator: WarmMode = .never,
     warm_system_monitor: WarmMode = .never,
+    warm_prelaunch_apps: []const []const u8 = &.{},
     desktop_mode: DesktopMode = .canvas,
     workspace_window_chrome: bool = true,
     panorama_angle: u32 = 65,

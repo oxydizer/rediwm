@@ -173,7 +173,9 @@ and `effects/minimize_mesh.zig` (minimize snapshots and deformation),
   tells the open menu when windows change.
 * **Warm apps** (`warm_apps.zig`, `warm_policy.zig`, `warm_link.zig`) own
   process and window lifetime, admission, and the private handshake with
-  Calculator and System Monitor. See [window notes](windows.md#warm-applications).
+  Calculator and System Monitor. `prelaunch.zig` handles regular desktop
+  entries, with process-tree accounting in `warm_sample.zig`. See
+  [window notes](windows.md#warm-applications).
 * **Settings** (`control_center/`, `AGENTS.md` there): the window is
   `ControlCenter.zig` (+ `tree`, `keys`, `relayout`, `paint.zig`); `panel.zig`
   has shared helpers; one `sections/*.zig` per page, the big ones split into

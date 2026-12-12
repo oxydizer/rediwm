@@ -6,8 +6,10 @@ Never. See the [user guide](../wiki/Apps-and-Services.md#warm-applications)
 and [integration test](../../tests/warm_apps.py). The managed client closes
 the old window and reinitializes in the same process. It reports readiness
 and PSS through a private socket. Automatic uses a bounded frequency score.
-General-purpose caching, Firefox support and freezing remain experimental
-or proposed. The original design and qualification goals follow.
+Firefox and other user-selected launchers now have a separate experimental
+one-shot prelaunch path. They close normally. Settings distinguishes their
+Wayland responsiveness check from the private readiness acknowledgement.
+Freezing remains a proposal. The original design and qualification goals follow.
 
 **Proposal.** Give a plain app launch a chance to show a window that already
 has content. Aim for the next display refresh when the buffer fits the target
@@ -17,6 +19,26 @@ Start with one opt-in app, RediWM Calculator, and one hidden window per login.
 The first click consumes the prepared window. Closing it still exits normally.
 This tests the speed benefit before changing what Close means or giving the
 compositor control over process suspension.
+
+## Firefox prelaunch check
+
+Three ReleaseSafe pairs used the new compositor implementation with an
+offline profile, a local page, a three-second hold, and a private 60 Hz
+headless GLES2 output. The first run primed the filesystem and profile.
+Every dock click reused the prepared Firefox process. The ordinary close
+request ended that process in every pair.
+
+| Trial | Warm content visible | Address-bar response | PSS |
+| --- | ---: | ---: | ---: |
+| 1 | 10.7 ms | 111.9 ms | 519.6 MiB |
+| 2 | 11.5 ms | 95.5 ms | 473.8 MiB |
+| 3 | 9.8 ms | 108.7 ms | 475.7 MiB |
+
+The median response was 108.7 ms compared with 755.8 ms for a full restart
+with primed files. The first-content median of 10.7 ms is an IPC pixel
+observation. This check cannot establish physical display latency. Reproduce
+with `python3 tests/warm_applications.py --prelaunch --trials 3 --dwell 3`.
+The earlier experiment below used a different mechanism.
 
 ## Firefox experiment
 

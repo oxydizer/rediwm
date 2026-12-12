@@ -180,6 +180,7 @@ pub const source =
     \\# Warm apps: never | automatic | always_ready. Ctrl+Q exits for this login.
     \\warm_calculator = "never"
     \\warm_system_monitor = "never"
+    \\warm_prelaunch_apps = [] # optional desktop IDs, e.g. ["firefox.desktop"]
     \\dock_enabled = false # compact launcher alongside the taskbar
     \\dock_position = "bottom" # top, bottom, left or right
     \\dock_height = 68 # thickness in logical px; 48-96, icons and spacing resize together

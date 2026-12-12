@@ -97,18 +97,19 @@ pub fn handleSurfaceCommit(toplevel: *Toplevel) void {
 pub fn handleMapped(toplevel: *Toplevel) void {
     const admission = toplevel.server.warm_apps.mapped(toplevel);
     if (admission == .hold) return;
-    const reveal = admission == .reveal;
+    const background = admission == .background;
+    const reveal = admission == .reveal or background;
     toplevel.server.holdTaskbars();
     defer toplevel.server.releaseTaskbars();
     if (toplevel.closing) toplevel.cancelClose();
-    toplevel.minimized = false;
+    toplevel.minimized = background;
     toplevel.needs_attention = false;
     toplevel.syncChrome(true, nowMs()) catch |err| {
         log.err("handleMap: could not update window decoration: {}", .{err});
     };
 
     toplevel.resolveInitialRules();
-    if (toplevel.open_rules.focus orelse true) @import("../window_visibility.zig").restoreOwners(toplevel);
+    if (!background and (toplevel.open_rules.focus orelse true)) @import("../window_visibility.zig").restoreOwners(toplevel);
     const launch_origin = if (!reveal and toplevel.backend != .placeholder and toplevel.backend != .shell) toplevel.server.launch_feedback.windowMapped(toplevel) else null;
 
     if (toplevel.open_rules.depth) |depth| {
@@ -190,7 +191,7 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     // Rules are asked again for focus only: a PiP window may be named after
     // its first commit, when open-time rules were fixed.
     const rule_focus = window_rules.mapFocus(toplevel.open_rules.focus, toplevel.server.config.window_rules, toplevel.currentIdentity());
-    const want_focus = restore_focus and (if (inherited_placeholder != null) ph_had_focus else (rule_focus orelse !mapsBehindGame(toplevel))) and @import("../workspaces.zig").visible(toplevel);
+    const want_focus = !background and restore_focus and (if (inherited_placeholder != null) ph_had_focus else (rule_focus orelse !mapsBehindGame(toplevel))) and @import("../workspaces.zig").visible(toplevel);
     if (want_focus) {
         toplevel.needs_attention = false;
         toplevel.server.world.toplevels.prepend(toplevel);
@@ -203,7 +204,7 @@ pub fn handleMapped(toplevel: *Toplevel) void {
     } else {
         const stacking = @import("../window_stacking.zig");
         // An Always on Top window in view is seen without asking for it.
-        toplevel.needs_attention = !(stacking.pinned(toplevel) and @import("../workspaces.zig").visible(toplevel));
+        toplevel.needs_attention = !background and !(stacking.pinned(toplevel) and @import("../workspaces.zig").visible(toplevel));
         if (toplevel.server.world.toplevels.first()) |current_focused| {
             current_focused.link.insert(&toplevel.link);
             toplevel.frame_tree.node.placeBelow(&current_focused.frame_tree.node);
@@ -219,6 +220,7 @@ pub fn handleMapped(toplevel: *Toplevel) void {
         @import("../config_runtime/apply.zig").applyWindowOpacity(toplevel.server);
         toplevel.server.refreshTaskbars();
     }
+    if (background) @import("chrome_actions.zig").setXdgSuspended(&toplevel.backend.xdg, true);
     publishHandles(toplevel);
 
     if (inherited_placeholder) |ph_top| {
@@ -318,8 +320,8 @@ fn mapsBehindGame(toplevel: *Toplevel) bool {
 }
 
 pub fn handleUnmapped(toplevel: *Toplevel) void {
+    if (toplevel.warm_hidden) return toplevel.server.warm_apps.forget(toplevel);
     toplevel.server.warm_apps.forget(toplevel);
-    if (toplevel.warm_hidden) return;
     if (toplevel.closing) return;
     @import("../taskbar/preview.zig").invalidateTarget(toplevel.server, null, toplevel.id);
     toplevel.finishZoomAnimation();

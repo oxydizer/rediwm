@@ -311,6 +311,10 @@ msgstr ""
 msgid "Add a printer"
 msgstr ""
 
+#: src/control_center/sections/warm_apps.zig
+msgid "Add application…"
+msgstr ""
+
 #: src/control_center/sections/input_sources.zig
 msgid "Add layout…"
 msgstr ""
@@ -3885,6 +3889,10 @@ msgid "Finishing…"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "Firefox browser warm apps launch add application"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "Firewall"
 msgstr ""
 
@@ -5744,6 +5752,10 @@ msgstr ""
 msgid "Next match"
 msgstr ""
 
+#: src/control_center/sections/warm_apps.zig
+msgid "Next prelaunch at login"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Night light"
 msgstr ""
@@ -6868,6 +6880,18 @@ msgstr ""
 
 #: src/control_center/sections/network_editor.zig
 msgid "Prefix length"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Prelaunch at login"
+msgstr ""
+
+#: src/control_center/sections/warm_apps.zig
+msgid "Prelaunched"
+msgstr ""
+
+#: src/control_center/sections/warm_apps.zig
+msgid "Prelaunched · {memory} MiB PSS"
 msgstr ""
 
 #: src/control_center/sections/warm_apps.zig
@@ -8384,6 +8408,10 @@ msgstr ""
 msgid "Skip"
 msgstr ""
 
+#: src/control_center/sections/warm_apps.zig
+msgid "Skipped this login"
+msgstr ""
+
 #: src/control_center/sections/display.zig
 msgid "Sleep"
 msgstr ""
@@ -9336,6 +9364,10 @@ msgstr ""
 msgid "Themes & colours"
 msgstr ""
 
+#: src/control_center/sections/warm_apps.zig
+msgid "These apps start in the background once per login and close normally."
+msgstr ""
+
 #: src/printing/cups.zig
 msgid "This CUPS server does not support the requested operation."
 msgstr ""
@@ -10063,6 +10095,10 @@ msgstr ""
 
 #: src/transfers/popup_rows.zig
 msgid "Waiting for {place}…"
+msgstr ""
+
+#: src/control_center/sections/warm_apps.zig
+msgid "Waiting to start"
 msgstr ""
 
 #: src/polkit/dialog.zig

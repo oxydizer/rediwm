@@ -249,6 +249,29 @@ def client_trace(log, offset, wall_ns, end_ms):
     return events
 
 
+def prelaunch(ipc, proc, home, row, dwell):
+    """Use the installed warm-app path. The hidden window has no public ID."""
+    start = time.monotonic_ns()
+    ipc.open_control_center()
+    ui = UIDriver(ipc)
+    ui.wait_settled("control_center")
+    settings = next(w for w in ipc.get_windows() if w["app_id"] == "rediwm-settings")
+    wait_for(lambda: any("Prelaunched" in (w.get("label") or "") for w in ui.widgets()),
+             "Firefox did not reach prelaunch state", timeout=25)
+    row["session_to_prelaunch_ms"] = since(start)
+    if ipc.get_focused_window()["id"] != settings["id"]:
+        raise RuntimeError("Firefox stole focus")
+    ipc.close_window(settings["id"])
+    ipc.wait_for("window_closed", window_id=settings["id"])
+    profile = str(home / "profile")
+    browser, = [p for p in psutil.Process(proc.pid).children() if profile in p.cmdline()]
+    row.update(retained_cost(browser, dwell))
+    ipc.wait_for_frame()
+    if ipc.get_windows() or ipc.get_focused_window() or markers(ipc):
+        raise RuntimeError("The prelaunch appeared before activation")
+    return None, browser
+
+
 def activate(ipc, row, retained, log, offscreen):
     box = UIDriver(ipc).find("pin_" + DESKTOP_ID, panel="dock")["global_box"]
     ipc.move_cursor(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
@@ -266,7 +289,7 @@ def activate(ipc, row, retained, log, offscreen):
     ipc.wait_for("window_focused", window_id=shown["id"])
     row["focus_ms"] = since(start)
     app = psutil.Process(shown["pid"])
-    if retained and ((shown["id"], app) != retained or not retained[1].is_running()):
+    if retained and (retained[0] not in (None, shown["id"]) or app != retained[1] or not retained[1].is_running()):
         raise RuntimeError("Dock spawned another Firefox instead of restoring the original")
     row.update(pid=app.pid, window_id=shown["id"], reused=bool(retained))
 
@@ -357,14 +380,18 @@ def controls(ipc, log, row, retained, args):
 
 def trial(args, home, runtime, row):
     warm = row["case"] in ("warm", "direct")
-    rules = "x = 1950\nfocus = false\n" if warm else "x = 24\nfocus = true\n"
+    rules = "x = 1950\nfocus = false\n" if warm and not args.prelaunch else "x = 24\nfocus = true\n"
+    config = CONFIG
+    if warm and args.prelaunch:
+        config = config.replace("[compositor]", '[compositor]\nwarm_prelaunch_apps = ["firefox.desktop"]')
     runtime.mkdir(mode=0o700)
     env = environment(home, runtime)
+    env["LC_ALL"] = "C"
     if args.diagnose and warm:
         env["WAYLAND_DEBUG"] = "client"
         write_page(home / "probe.html", row["case"] == "direct")
     proc, log = spawn_compositor(runtime, binary=args.binary, renderer="gles2",
-                                 config_content=CONFIG + rules, env_extra=env)
+                                 config_content=config + rules, env_extra=env)
     try:
         with IPCClient(runtime, timeout=15) as ipc:
             ipc.wait_for("wallpaper_presented", timeout_ms=15000)
@@ -374,10 +401,13 @@ def trial(args, home, runtime, row):
                 raise RuntimeError("This fixture needs the standard 1280 x 720 headless output")
             if ipc.get_windows():
                 raise RuntimeError("Expected an empty private desktop")
-            retained = prepare(ipc, row, args.dwell, args.offscreen) if warm else None
+            if warm and args.prelaunch:
+                retained = prelaunch(ipc, proc, home, row, args.dwell)
+            else:
+                retained = prepare(ipc, row, args.dwell, args.offscreen) if warm else None
             app = activate(ipc, row, retained, log if args.diagnose else None, args.offscreen)
             if args.diagnose and warm:
-                controls(ipc, log, row, retained, args)
+                controls(ipc, log, row, (row["window_id"], app), args)
             if window(ipc)["id"] != row["window_id"]:
                 raise RuntimeError("Unexpected window replacement")
             clients = process_tree(app)
@@ -398,7 +428,7 @@ def summarize(rows):
     for case in dict.fromkeys(row["case"] for row in valid):
         trials = [row for row in valid if row["case"] == case]
         metrics = {}
-        for name in ("visible_ms", "interactive_ms", "address_focus_ms", "preload_ms",
+        for name in ("visible_ms", "interactive_ms", "address_focus_ms", "preload_ms", "session_to_prelaunch_ms",
                      "pss_mib", "cpu_percent_one_core", "dom_input_ms", "enter_ms",
                      "configure_ms", "ack_ms", "ack_delay_ms", "shortcut_ms", "character_ms",
                      "visible_to_address_ms", "key_to_response_ms", "visible_to_response_ms"):
@@ -415,7 +445,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "zig-out/release-safe/bin/rediwm")
     parser.add_argument("--firefox", default="firefox")
-    parser.add_argument("--offscreen", action="store_true",
+    method = parser.add_mutually_exclusive_group()
+    method.add_argument("--prelaunch", action="store_true",
+                        help="use the compositor's prelaunch feature instead of the offscreen experiment")
+    method.add_argument("--offscreen", action="store_true",
                         help="leave prelaunch offscreen instead of minimizing it before the click")
     parser.add_argument("--diagnose", action="store_true",
                         help="trace warm restores and compare already-visible and direct typing controls")
@@ -434,7 +467,8 @@ def main():
     report = {"backend": "headless GLES2, frame-paced IPC pixels",
               "initial": "unprimed profile, uncontrolled OS page cache",
               "binary": str(args.binary), "dwell_seconds": args.dwell,
-              "diagnose": args.diagnose, "offscreen": args.offscreen, "trials": []}
+              "diagnose": args.diagnose, "offscreen": args.offscreen,
+              "prelaunch": args.prelaunch, "trials": []}
     cases = ["initial"]
     for pair in range(args.trials):
         other = "direct" if args.diagnose else "cached"

@@ -49,6 +49,10 @@ pub fn memoryPressureFd() ?c_int {
     return if (builtin.os.tag == .linux) backend.memoryPressureFd() else null;
 }
 
+pub fn processPss(pid: i32) ?u64 {
+    return if (builtin.os.tag == .linux) backend.processPss(pid) else null;
+}
+
 /// Resident share for a single-process app, sampled by the app itself.
 pub fn selfPss() ?u64 {
     return if (builtin.os.tag == .linux) backend.selfPss() else null;

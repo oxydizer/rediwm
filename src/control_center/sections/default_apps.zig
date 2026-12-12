@@ -12,10 +12,14 @@ pub const Section = struct {
     values: [2][]const []const u8 = .{ &.{}, &.{} },
     message: []const u8 = "",
     warm_error: bool = false,
+    warm_choices: []const []const u8 = &.{},
+    warm_listed: []const []const u8 = &.{},
 };
 pub fn build(section: *Section, cc: *panel.ControlCenter) void {
     _ = section.arena.reset(.retain_capacity);
     section.values = .{ &.{}, &.{} };
+    section.warm_choices = &.{};
+    section.warm_listed = &.{};
     section.root = tree(section, cc, section.arena.allocator()) catch panel.outOfMemory();
 }
 fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
