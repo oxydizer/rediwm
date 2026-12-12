@@ -202,17 +202,17 @@ def isolated_env(tmp):
     }
 
 
-def check_spanning_release(tmp):
+def check_spanning_release(tmp, renderer):
     isolated = isolated_env(tmp)
     hook = build_hook(tmp, "output_release")
     compositor, log = spawn_compositor(
-        tmp, outputs="2", renderer="vulkan", scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
+        tmp, outputs="2", renderer=renderer, scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
         config_content=CONFIG, env_extra={**isolated, "LD_PRELOAD": str(hook)},
     )
     cube = None
     try:
         with IPCClient(tmp) as ipc:
-            ipc.require_renderer("vulkan")
+            ipc.require_renderer(renderer)
             ipc.wait_for("wallpaper_presented", timeout_ms=10000)
             display = next(p.name for p in tmp.glob("wayland-*") if p.is_socket())
             env = dict(os.environ, **isolated, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display, DISPLAY="")
@@ -240,13 +240,13 @@ def check_spanning_release(tmp):
         log.close()
 
 
-def run(tmp, cycles):
+def run(tmp, cycles, renderer):
     build_client(tmp)
     hook = build_hook(tmp, "capture_swapchain")
     fail_acquire = tmp / "fail-acquire"
     isolated = isolated_env(tmp)
     compositor, log = spawn_compositor(
-        tmp, renderer="vulkan", scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
+        tmp, renderer=renderer, scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
         config_content=CONFIG, env_extra={**isolated, "LD_PRELOAD": str(hook), "REDIWM_TEST_WINDOW_ACQUIRE": str(fail_acquire)},
     )
     recorder = None
@@ -262,7 +262,7 @@ def run(tmp, cycles):
             )
         recorder = Recorder(capture, capture_log)
         with IPCClient(tmp) as ipc:
-            ipc.require_renderer("vulkan")
+            ipc.require_renderer(renderer)
             output, = ipc.get_outputs()
             marker = wait_for(lambda: next((w for w in ipc.get_windows() if w["app_id"] == "rediwm.capture-fixture"), None),
                               "capture marker did not map")
@@ -310,6 +310,7 @@ def run(tmp, cycles):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--renderer", choices=("vulkan", "owned-gles2", "gles2"), default="vulkan")
     parser.add_argument("--cycles", type=int, default=4)
     args = parser.parse_args()
     if args.cycles < 1:
@@ -317,9 +318,9 @@ def main():
     if not shutil.which("vkcube") or not any(Path("/dev/dri").glob("renderD*")):
         raise SystemExit("vulkan_lifetime.py needs vkcube and a Vulkan-capable render node")
     with tempfile.TemporaryDirectory(prefix="rediwm-vulkan-lifetime-") as directory:
-        run(Path(directory), args.cycles)
+        run(Path(directory), args.cycles, args.renderer)
     with tempfile.TemporaryDirectory(prefix="rediwm-vulkan-release-") as directory:
-        check_spanning_release(Path(directory))
+        check_spanning_release(Path(directory), args.renderer)
 
 
 if __name__ == "__main__":

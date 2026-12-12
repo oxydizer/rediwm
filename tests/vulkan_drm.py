@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Vulkan DMA-BUF scanout, capture, display blank/wake and optional DRM reconnect."""
+"""Check DMA-BUF scanout, capture, display blank/wake and optional DRM reconnect."""
 
 import argparse
 import os
@@ -64,7 +64,7 @@ def read_presentation(probe, probe_log):
     return parse_presented(lines[0])
 
 
-def check_presentation(ipc, probe, probe_log, output_name, phase, hardware, *, scanout=False):
+def check_presentation(ipc, probe, probe_log, output_name, phase, hardware, renderer, *, scanout=False):
     first = read_presentation(probe, probe_log)
     second = read_presentation(probe, probe_log)
     assert all(item["output"] == output_name for item in (first, second)), (phase, first, second)
@@ -77,7 +77,7 @@ def check_presentation(ipc, probe, probe_log, output_name, phase, hardware, *, s
         assert bool(second["flags"] & ZERO_COPY) == scanout, (phase, "unexpected zero-copy flag", second)
     active = output_named(ipc, output_name)["direct_scanout"]
     assert active == scanout, (phase, f"direct scanout {active}, expected {scanout}")
-    ipc.require_renderer("vulkan")
+    ipc.require_renderer(renderer)
     print(f"PASS: {phase} on {output_name}, sequence {first['seq']} → {second['seq']}, flags {second['flags']:#x}",
           flush=True)
 
@@ -93,10 +93,10 @@ def exercise(ipc, probe, probe_log, trace_log, output, args):
     hardware = not args.headless
     baseline = ipc.get_perf()
     place_probe(ipc, win_id, output)
-    check_presentation(ipc, probe, probe_log, name, "windowed", hardware)
+    check_presentation(ipc, probe, probe_log, name, "windowed", hardware, args.renderer)
 
     ipc.fullscreen(win_id)
-    check_presentation(ipc, probe, probe_log, name, "fullscreen DMA-BUF", hardware, scanout=True)
+    check_presentation(ipc, probe, probe_log, name, "fullscreen DMA-BUF", hardware, args.renderer, scanout=True)
     ipc.wait_for("window_geometry_settled", window_id=win_id)
     fullscreen = ipc.get_window_debug(win_id)
     assert fullscreen["fullscreen"], "probe did not go fullscreen"
@@ -110,11 +110,11 @@ def exercise(ipc, probe, probe_log, trace_log, output, args):
     for x, expected in ((width // 4, 0x00ff00), (width * 3 // 4, 0x0000ff)):
         color = ipc.sample_pixels(x, height // 4, output=name)["pixels"][0]
         assert color & 0xffffff == expected, f"unexpected fullscreen capture at x={x}: {color:#x}"
-    check_presentation(ipc, probe, probe_log, name, "scanout after capture", hardware, scanout=True)
+    check_presentation(ipc, probe, probe_log, name, "scanout after capture", hardware, args.renderer, scanout=True)
     if hardware:
         time.sleep(args.observe_seconds)
     ipc.fullscreen(win_id)
-    check_presentation(ipc, probe, probe_log, name, "return to windowed", hardware)
+    check_presentation(ipc, probe, probe_log, name, "return to windowed", hardware, args.renderer)
     ipc.wait_for("window_geometry_settled", window_id=win_id)
     assert not ipc.get_window_debug(win_id)["fullscreen"], "probe stayed fullscreen"
 
@@ -131,7 +131,7 @@ def exercise(ipc, probe, probe_log, trace_log, output, args):
     wait_for(lambda: get_idle_state(ipc)["state"] == "active", "input did not wake the display")
     current = wait_for(lambda: output_with_power(True), "output stayed disabled after wake")
     place_probe(ipc, win_id, current)
-    check_presentation(ipc, probe, probe_log, name, "wake", hardware)
+    check_presentation(ipc, probe, probe_log, name, "wake", hardware, args.renderer)
 
     if args.reconnect:
         print(f"Unplug {name} now. Reconnect it after the unplug is detected.", flush=True)
@@ -140,7 +140,7 @@ def exercise(ipc, probe, probe_log, trace_log, output, args):
         current = wait_for(lambda: output_with_power(True), f"{name} did not reconnect and enable",
                            args.hotplug_timeout)
         place_probe(ipc, win_id, current)
-        check_presentation(ipc, probe, probe_log, name, "reconnect", hardware)
+        check_presentation(ipc, probe, probe_log, name, "reconnect", hardware, args.renderer)
     else:
         print("SKIP: physical reconnect was not requested", flush=True)
 
@@ -177,7 +177,7 @@ def run(args, tmp):
             DBUS_SYSTEM_BUS_ADDRESS=os.environ.get("DBUS_SYSTEM_BUS_ADDRESS")
             or "unix:path=/run/dbus/system_bus_socket",
         )
-    compositor, log = spawn_compositor(tmp, renderer="vulkan", config_content=CONFIG,
+    compositor, log = spawn_compositor(tmp, renderer=args.renderer, config_content=CONFIG,
                                        scale="1", env_extra=env, binary=args.binary)
     probe = None
     probe_log = tmp / "presentation.log"
@@ -186,7 +186,7 @@ def run(args, tmp):
         display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if p.is_socket()), None),
                            "Wayland socket unavailable")
         with IPCClient(tmp) as ipc:
-            ipc.require_renderer("vulkan")
+            ipc.require_renderer(args.renderer)
             output_name = "HEADLESS-1" if args.headless else args.output
             output = wait_for(lambda: output_named(ipc, output_name), f"output {output_name} unavailable")
             assert output["enabled"], output
@@ -194,8 +194,9 @@ def run(args, tmp):
                   f"{output['refresh_hz']:g} Hz", flush=True)
             ipc.move_cursor(64, 64, output=output_name)
             for line in Path(log.name).read_text(errors="replace").splitlines():
-                if "Vulkan scene device:" in line:
-                    print(line[line.index("Vulkan scene device:"):], flush=True)
+                for marker in ("Vulkan scene device:", "RediWM GLES on ", "GL renderer:"):
+                    if marker in line:
+                        print(line[line.index(marker):], flush=True)
             with probe_log.open("w") as stream, trace_log.open("w") as trace:
                 probe = subprocess.Popen(
                     [str(tmp / "client"), "2", "--follow-size"], stdin=subprocess.PIPE, text=True,
@@ -244,6 +245,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--output", metavar="DRM_CONNECTOR", help="physical output, from a dedicated text VT")
     mode.add_argument("--headless", action="store_true", help="exercise the probe without physical qualification")
+    parser.add_argument("--renderer", choices=("vulkan", "owned-gles2", "gles2"), default="vulkan")
     parser.add_argument("--binary", type=Path, help="rediwm binary (default: zig-out/bin/rediwm)")
     parser.add_argument("--reconnect", action="store_true", help="prompt for a physical unplug and reconnect")
     parser.add_argument("--observe-seconds", type=int, default=4, help="time to observe fullscreen, blanking and cursor recovery")
