@@ -65,7 +65,15 @@ def check_shared_storage(root):
     logical = sum(key[1] for key in assets.values())
     physical = unique_bytes(root, assets)
     assert len(assets) == 528, len(assets)
-    assert logical - physical == 12653840, (logical, physical)
+    # Derive the expected storage from current artwork, not renderer-specific sizes.
+    expected = sum(key[1] for key in set(assets.values()))
+    assert physical == expected, (physical, expected)
+    assert physical < logical, (physical, logical)
+    groups = {}
+    for relative, key in assets.items():
+        path = root / relative
+        canonical = groups.setdefault(key, path)
+        assert path.samefile(canonical), (path, canonical)
     for relative, key in assets.items():
         if key[0] == "cursors":
             assert audit_xcursor((root / relative).read_bytes())[0] == 0, relative
