@@ -18,6 +18,24 @@ const NameCache = @import("app_draw.zig").NameCache;
 const drawName = @import("app_draw.zig").drawName;
 const label = @import("app_draw.zig").label;
 
+test "volume Properties results reject closed dialogs and replaced mounts" {
+    const target = @import("mounted_volumes.zig").Target{ .mount_id = 41, .revision = 3 };
+    var app = App{
+        .worker = undefined,
+        .edit = .volume_properties,
+        .volume_card_target = target,
+        .volume_card_token = 77,
+    };
+    const valid = @import("watcher.zig").VolumeCapacityResult{ .token = 77, .target = target };
+    try std.testing.expect(app.acceptsVolumeCapacity(valid));
+    try std.testing.expect(!app.acceptsVolumeCapacity(.{ .token = 76, .target = target }));
+    try std.testing.expect(!app.acceptsVolumeCapacity(.{ .token = 77, .target = .{ .mount_id = 42, .revision = 3 } }));
+    try std.testing.expect(!app.acceptsVolumeCapacity(.{ .token = 77, .target = .{ .mount_id = 41, .revision = 5 } }));
+    app.closeVolumeCard();
+    try std.testing.expect(!app.acceptsVolumeCapacity(valid));
+    try std.testing.expect(app.volume_card_token != 77);
+}
+
 test "Open With accepts only current outstanding discovery and launch" {
     var app = App{
         .worker = undefined,
