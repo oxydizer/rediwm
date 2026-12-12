@@ -91,7 +91,12 @@ pub fn addVulkan(module: *std.Build.Module, enabled: bool) void {
     if (!enabled) return;
     module.addCMacro("REDIWM_HAS_VULKAN", "1");
     module.linkSystemLibrary("vulkan", .{});
-    module.addCSourceFiles(.{ .files = &.{ "src/vk/device.c", "src/vk/formats.c", "src/vk/cache.c", "src/vk/timing.c", "src/vk/pipeline.c", "src/vk/policy.c", "src/vk/image.c", "src/vk/frame.c", "src/vk/texture.c", "src/vk/draw.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    module.addCSourceFiles(.{ .files = &.{
+        "src/vk/renderer.c", "src/vk/formats.c", "src/vk/upload.c", "src/vk/read.c",
+        "src/vk/device.c",   "src/vk/cache.c",   "src/vk/timing.c", "src/vk/pipeline.c",
+        "src/vk/policy.c",   "src/vk/image.c",   "src/vk/frame.c",  "src/vk/texture.c",
+        "src/vk/draw.c",
+    }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
 }
 
 pub fn addRenderDevice(module: *std.Build.Module) void {

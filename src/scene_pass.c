@@ -165,6 +165,18 @@ bool scene_pass_program_init(struct rediwm_scene_renderer *r, struct program *p,
 }
 #ifndef REDIWM_HAS_VULKAN
 const struct scene_vk_backend scene_vk = {0};
+struct wlr_renderer *rediwm_owned_vulkan_create(struct wlr_backend *backend) {
+    (void)backend;
+    return NULL;
+}
+struct wlr_allocator *rediwm_owned_vulkan_allocator(struct wlr_renderer *renderer) {
+    (void)renderer;
+    return NULL;
+}
+bool rediwm_renderer_is_owned_vulkan(struct wlr_renderer *renderer) {
+    (void)renderer;
+    return false;
+}
 #endif
 bool rediwm_vulkan_automatic_candidate(void) {
     return scene_vk.automatic_candidate && scene_vk.automatic_candidate();
@@ -177,7 +189,8 @@ bool rediwm_vulkan_available(int drm_fd, struct wlr_allocator *allocator) {
 }
 bool rediwm_vulkan_built(void) { return scene_vk.matches != NULL; }
 struct rediwm_upload_observer rediwm_scene_renderer_upload_observer(struct rediwm_scene_renderer *r) {
-    return r->vk ? (struct rediwm_upload_observer){r->vk, scene_vk.uploaded} : (struct rediwm_upload_observer){0};
+    if (!r->vk || rediwm_renderer_is_owned_vulkan(r->renderer)) return (struct rediwm_upload_observer){0};
+    return (struct rediwm_upload_observer){r->vk, scene_vk.uploaded};
 }
 struct wl_signal *rediwm_scene_renderer_busy(struct rediwm_scene_renderer *r) {
     return r->vk ? scene_vk.busy(r->vk) : NULL;
@@ -202,7 +215,7 @@ struct rediwm_scene_renderer *rediwm_scene_renderer_create_for_output(struct wlr
     struct rediwm_scene_renderer *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
     r->renderer = renderer;
-    r->vk = scene_vk.create(renderer, allocator, loop);
+    r->vk = scene_vk.create(r, allocator, loop);
     if (!r->vk) { free(r); return NULL; }
     r->has_sync = renderer->features.timeline;
     r->has_shapes = r->shapes_tried = scene_pass_program_init(r, &r->shaped, PROGRAM_BIT_SHAPED, SHADER_SHAPED, 0);

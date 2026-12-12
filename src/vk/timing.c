@@ -1,6 +1,6 @@
 // Timestamp pairs bracket all queue work for an output frame. Read completed
 // pairs without stalling the compositor, including across stats generations.
-#include "internal.h"
+#include "owned.h"
 #include "timing.h"
 #include <math.h>
 
@@ -22,8 +22,9 @@ struct vk_timer {
     struct timestamp_pair slots[GPU_TIMER_SLOTS];
 };
 struct vk_timer *scene_vk_timer_create(struct wlr_renderer *renderer) {
-    VkPhysicalDevice physical = wlr_vk_renderer_get_physical_device(renderer);
-    const uint32_t family = wlr_vk_renderer_get_queue_family(renderer);
+    struct owned_vk *owner = vk_owner(renderer);
+    VkPhysicalDevice physical = owner ? owner->gpu.physical : wlr_vk_renderer_get_physical_device(renderer);
+    const uint32_t family = owner ? owner->gpu.family : wlr_vk_renderer_get_queue_family(renderer);
     uint32_t count = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, NULL);
     if (family >= count) return NULL;
@@ -40,7 +41,7 @@ struct vk_timer *scene_vk_timer_create(struct wlr_renderer *renderer) {
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(physical, &properties);
     timer->period = properties.limits.timestampPeriod;
-    timer->device = wlr_vk_renderer_get_device(renderer);
+    timer->device = owner ? owner->gpu.dev : wlr_vk_renderer_get_device(renderer);
     vkGetDeviceQueue(timer->device, family, 0, &timer->queue);
     if (vkCreateQueryPool(timer->device,
                           &(VkQueryPoolCreateInfo){.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,

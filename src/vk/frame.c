@@ -1,6 +1,6 @@
 // Queue ownership, explicit/implicit fences, and retirement on the Wayland
 // event loop. The last frame's buffers are released even if the desktop idles.
-#include "internal.h"
+#include "owned.h"
 #include <poll.h>
 #include "../scene_texture_ref.h"
 #include "../scene_dmabuf.h"
@@ -160,6 +160,7 @@ void vk_frame_destroy(struct vk_frame *frame) {
     wl_list_for_each_safe(sample, next_sample, &frame->samples, link) {
         wl_list_remove(&sample->link);
         vkDestroyImageView(dev, sample->view, NULL);
+        vk_stage_finish(frame->device, &sample->upload);
         if (sample->owned) wlr_texture_destroy(sample->owned);
         if (sample->buffer) wlr_buffer_unlock(sample->buffer);
         wlr_drm_syncobj_timeline_unref(sample->wait_timeline);
@@ -317,7 +318,12 @@ static void frame_barriers(struct vk_frame *frame) {
                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     struct vk_sample *sample;
     wl_list_for_each(sample, &frame->samples, link) {
-        if (!sample->external || !first_use(frame, sample)) continue;
+        if (!sample->external && !frame->device->owned) continue;
+        if (!first_use(frame, sample)) continue;
+        if (!sample->external) {
+            vk_record_upload(commands->acquire, vk_owned_texture(sample->owned));
+            continue;
+        }
         vk_barrier(commands->acquire, sample->image, VK_QUEUE_FAMILY_FOREIGN_EXT, family, VK_IMAGE_LAYOUT_GENERAL,
                    sample->layout, 0, VK_ACCESS_SHADER_READ_BIT);
         vk_barrier(commands->draws, sample->image, family, VK_QUEUE_FAMILY_FOREIGN_EXT, sample->layout,
@@ -401,6 +407,11 @@ bool vk_frame_submit(struct pass *pass) {
     vk_render_end(frame);
     frame_barriers(frame);
     if (!submit_commands(frame, true)) goto discard;
+    if (device->owned) {
+        struct vk_sample *sample;
+        wl_list_for_each(sample, &frame->samples, link)
+            if (!sample->external) vk_upload_submitted(vk_owned_texture(sample->owned), &sample->upload);
+    }
     struct vk_frame_image *image;
     wl_list_for_each(image, &frame->images, link) image->image->initialized = true;
     ok = vk_ok(

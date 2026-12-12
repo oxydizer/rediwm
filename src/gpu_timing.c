@@ -12,7 +12,7 @@
 
 #include "vk/timing.h"
 #ifdef REDIWM_HAS_VULKAN
-#include <wlr/render/vulkan.h>
+#include "scene_pass.h"
 #endif
 #define SLOTS GPU_TIMER_SLOTS
 struct query_pair {
@@ -34,7 +34,7 @@ struct gpu_timer {
 };
 struct gpu_timer *rediwm_gpu_timer_create(struct wlr_renderer *renderer) {
 #ifdef REDIWM_HAS_VULKAN
-    if (wlr_renderer_is_vk(renderer)) {
+    if (rediwm_renderer_is_vulkan(renderer)) {
         struct gpu_timer *timer = calloc(1, sizeof(*timer));
         if (!timer) return NULL;
         timer->vk = scene_vk_timer_create(renderer);
