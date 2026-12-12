@@ -168,7 +168,8 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
             wait_for(lambda: all(w["id"] == wid for w in windows()),
                      "reopened terminal window did not close")
             ipc.focus_window(wid)
-            own_selection("kept clipboard")
+            ipc.wait_for("window_geometry_settled", window_id=wid)
+            ipc.wait_for_frame()
 
         x, y = client["x"] + 160, client["y"] + 66
         ipc.click_at(x, y, button=0x111)
