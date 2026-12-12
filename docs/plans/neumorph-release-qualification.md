@@ -1,6 +1,6 @@
 # Phinger Neumorph — B3 release qualification
 
-Status: **B3 implementation committed, release qualification pending**.
+Status: **B3 Linux Debug and physical artwork qualification passed**; Nix and FreeBSD verification remain open.
 Artwork authority: the owner-qualified four-theme archive, SHA-256
 `87f23d87b14aba7de65f936ea7a21bf51061e69161031dc1d13cecef60be405a`.
 Do not silently replace artwork or merge into master.
@@ -27,23 +27,20 @@ Do not silently replace artwork or merge into master.
 - GNU tar and FreeBSD bsdtar both support `-J` for xz extraction, but a
   native FreeBSD installation run has not been performed.
 
-## Known divergence: inverted dark-left, nominal 48px
+## Corrected parity and visual qualification
 
-At nominal 48px, three compiled native PNG frames differ from their Xcursor
-companions: `pointer`, `zoom-in` and `zoom-out`. All 826 frames in each of
-the other three variants matched their companions in an independent pixel
-comparison; the inverted variant matched on all other frames.
+The three native nominal-48 frames in the inverted dark-left theme
+(`pointer`, `zoom-in`, `zoom-out`) were regenerated from the approved Xcursor
+rasters and physically reviewed by the owner, who accepted the result.
+The updated four-theme binary archive was committed as `5bbec276`, with
+SHA-256 `87f23d87b14aba7de65f936ea7a21bf51061e69161031dc1d13cecef60be405a`.
 
-`tests/neumorph_pixel_parity.py` checks 44 shapes per theme, PNG pixel content,
-frame delays and hotspot placement. The normal audit reports the three known
-exceptions and rejects any new differences. `--strict` fails until the
-existing exceptions are resolved.
-
-A reversible three-archive overlay has been generated from the approved
-Xcursor rasters. The three updated PNGs are the *only* changed ZIP entries;
-the patched inverted variant then passed all 826 parity frame checks in the
-offline test. **Do not import this overlay into the bundled binary archive
-until the owner physically qualifies its cursor appearance.**
+`tests/neumorph_pixel_parity.py` now unconditionally requires all 176
+native/Xcursor shape pairs to match, covering frame content, delay and hotspot
+placement; differences of at most one 8-bit channel level are tolerated for
+premultiplication rounding. There is no longer a known-exception list or
+`--strict` mode. The owner's strict-parity trial and the subsequent full
+Linux Debug qualification both passed.
 
 ## Reproducibility limit
 
@@ -54,7 +51,7 @@ frames *from Xcursor*, not the final raster from editable SVG. Binary ZIP and
 PNG hashes can vary with compression implementations; the reproducibility
 claim here concerns decoded pixel content, metadata, animation and hotspots.
 
-## Linux qualification (Debug)
+## Linux qualification (Debug) — PASS reported by owner
 
 ```sh
 cd ~/Projects/rediwm-neumorph-cursors &&
@@ -73,20 +70,22 @@ python3 tests/cursor_handedness.py
 The pixel audit needs NumPy and Pillow **for development tests only**. Neither
 package is required at runtime.
 
-## Release gates
+## Remaining release gates
 
-1. Owner verifies the three corrected nominal-48 native frames in a physical
-   Hyprcursor session and approves updating the qualified binary archive.
-2. Replace the archive and its pinned hash only after physical approval;
-   remove the known-exception allowance and pass `--strict`.
-3. Run the full Linux Debug command above, including native theme discovery
-   without manually installed user themes. Do not use ReleaseSafe as the
-   initial Debug qualification.
-4. Verify Nix packaging output and metadata through its native build checks.
-5. FreeBSD install-path and xz extraction checks must run on FreeBSD; do not
-   claim native FreeBSD runtime qualification from a Linux build.
-6. Accurately disclose the absence of the inverted editable SVG source in PR
-   and release notes, unless a verified source reconstruction is added.
+1. **PASS:** owner physically approved the three corrected native frames.
+2. **PASS:** qualified archive is committed, checksum pinned, and parity
+   exceptions removed.
+3. **PASS:** owner reports full Linux Debug qualification of rebased branch
+   `789108c6` using the command above.
+4. **PENDING:** native Nix package build and install checks; the derivation now
+   explicitly supplies `xz`, verifies all four themes and lists asset licenses.
+5. **PENDING:** native FreeBSD installation and session verification.
+6. **DISCLOSED LIMIT:** the editable inverted dark-left SVG source is absent.
+   Raster-to-native conversion is reproducible, but full
+   SVG-to-qualified-binary reproduction is not established.
+7. **INTEGRATION:** the feature branch was rebased onto `master` and its
+   Linux Debug integration suite passed. Merge into master still requires
+   explicit approval.
 
-Unresolved work is not merge-ready. Keep the branch isolated until gates
-are satisfied or the owner explicitly changes the release criteria.
+The Linux/visual B3 deliverable is qualified. Nix and FreeBSD qualification
+remain separate acceptance requirements.
