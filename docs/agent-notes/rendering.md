@@ -10,8 +10,9 @@ chrome, capture, or retained panel painting. General rules remain in
   the Vulkan binaries. Keep per-draw calculations in the shared scene pass.
   GLES saves and restores state. Vulkan retains images, buffers, views and
   uploaded data until its queue fence completes, including when a node drops
-  its texture during a frame. wlroots 0.20 submits shm uploads from its own
-  pass and reports the wrong layout for these images. Surface commits and
+  its texture during a frame. The wlroots Vulkan path submits shm uploads
+  from a wlroots pass. Version 0.20 reports the wrong layout for these images.
+  On that path, surface commits and
   compositor-owned uploads also count toward a bounded batch in `vk/frame.c`.
   When a client keeps drawing with all displays off, the batch submits to the
   offscreen target so wlroots can recycle staging memory. Wallpaper replacement
@@ -25,6 +26,36 @@ chrome, capture, or retained panel painting. General rules remain in
   for frame retirement and keeps its damage. The wlroots Vulkan importer
   retains the source of dma-buf textures. Re-run the interop and pixel tests
   on every wlroots update. [Renderer plan](../plans/rendering-backend.md)
+* **Opt-in Vulkan renderer.** `WLR_RENDERER=owned-vulkan` constructs
+  `src/vk/renderer.c` on the chosen DRM render node. The renderer owns its
+  instance, device, queue and imports. Its buffer-pass callback borrows the
+  same scene pass as output drawing. Use `rediwm_renderer_is_vulkan` for the
+  family and `vk_owner` before accessing native handles. wlroots Vulkan
+  getters only accept the stock implementation. Automatic selection and the
+  hardware HDR cursor qualification table apply to the stock path.
+* **Vulkan uploads and reads.** End shm access during upload. Keep pending
+  damage on the texture until successful submission, then keep staging on
+  the frame through fence completion. An in-flight texture refuses mutation.
+  The owned renderer bypasses the wlroots upload observer and scratch pass.
+  Cache sampled DMA-BUFs and render attachments separately on the producer.
+  A texture holds its producer lock and a sampled texture survives node
+  replacement. CPU capture waits for its own transfer fence. The renderer
+  outlives the scene, so a read can occur without a current output.
+* **Vulkan video.** Negotiate filtering and chroma support for each modifier.
+  Import a shared image directly when possible. For independent luma and
+  chroma storage, preserve each object's modifier and validate its single-plane
+  layout. Copy once per submission to an optimal YCbCr image. The same copy
+  path handles P010 on GPUs that filter the 16-bit format only. Never treat
+  RGB auxiliary planes as separate images. Check both real VAAPI video and
+  [the GPU fixtures](../../TESTING.md#rediwm-vulkan-renderer).
+* **Owned allocation.** `src/render_device.c` selects the render node and
+  intersects allocation requests with the renderer's target formats. Vulkan
+  exports a dedicated image with the chosen explicit modifier, offsets and
+  strides. GBM is a fallback for layouts that need it. The returned
+  `wlr_buffer` owns its FDs independently of the graphics context. Output
+  policy, release timelines and presentation stay in the shared output path.
+  Prefer XB30 on NVIDIA owned Vulkan because its GBM clients cannot allocate
+  XR30, even when Vulkan can export it. Keep both KMS candidates.
 * **Opt-in GLES renderer.** `WLR_RENDERER=owned-gles2` selects the pair in
   `src/gles/` before wlroots renderer selection. `wlr_renderer_is_gles2`
   recognizes only wlroots' implementation. Use `gles/interop.h` for GL

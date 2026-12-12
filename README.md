@@ -317,13 +317,14 @@ RediWM creates documented defaults on first launch. Changes reload when the file
 
 To select a renderer, go to **Settings → Displays → Graphics & Rendering**. The experimental Vulkan backend requires a new login session (`renderer = "vulkan"` in `[compositor]`). Automatic selection currently uses OpenGL ES 2.0. See [renderer measurements and qualification status](docs/plans/rendering-backend.md).
 
-To try RediWM’s experimental GLES renderer inside an existing Wayland session, run this from a built checkout. The parent compositor must accept DMA-BUFs.
+To try either RediWM renderer inside an existing Wayland session, run one of these commands from a built checkout. The parent compositor must accept DMA-BUFs.
 
 ```sh
+WLR_BACKENDS=wayland WLR_RENDERER=owned-vulkan REDIWM_SCALE=1 ./zig-out/bin/rediwm
 WLR_BACKENDS=wayland WLR_RENDERER=owned-gles2 REDIWM_SCALE=1 ./zig-out/bin/rediwm
 ```
 
-This override lasts for one launch. The regular OpenGL ES setting still uses wlroots GLES2. On a hybrid machine, add `WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128` with the desired render node. See [renderer testing](TESTING.md#rediwm-gles-renderer) for pixel comparison and qualification limits.
+Each override lasts for one launch. Check the `renderer` field with `rediwm-msg runtime` inside that session. The saved GLES2 and Vulkan settings continue to use the wlroots renderers. On a hybrid machine, add `WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128` with the desired render node. See the [Vulkan](TESTING.md#rediwm-vulkan-renderer) and [GLES2](TESTING.md#rediwm-gles-renderer) checks for requirements and qualification limits.
 
 <details>
 <summary><b>🗂️ Configuration sections</b></summary>

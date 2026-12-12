@@ -59,6 +59,64 @@ and `tests/hdr_content.py`. Run `tests/hdr_linear.py --ten-bit-capture` on
 a render node with 10-bit capture support. `tests/rediwm_session.py` covers
 crash and device-loss recovery, including a locked session.
 
+### RediWM Vulkan renderer
+
+`WLR_RENDERER=owned-vulkan` selects the experimental RediWM renderer and
+allocator for this process. `WLR_RENDERER=vulkan` selects the wlroots device
+and importer with the same RediWM drawing pass. Both use wlroots output
+commits. Builds enable both when wlroots has Vulkan and the Vulkan development
+files are available. `-Dvulkan=false` omits both.
+
+The owned renderer needs a Vulkan 1.2 graphics device matching the DRM render
+node, explicit DMA-BUF modifiers and sync-file import and export. An explicit
+request fails at initialization if the renderer cannot be created. The
+greeter and supervised GLES recovery still use wlroots GLES2.
+
+From a built checkout inside a Wayland session, run
+
+```sh
+WLR_BACKENDS=wayland WLR_RENDERER=owned-vulkan REDIWM_SCALE=1 ./zig-out/bin/rediwm
+```
+
+Check `rediwm-msg runtime` from a terminal in the nested session. Its
+`renderer` field must read `owned-vulkan`. To test on a specific GPU, set
+`WLR_RENDER_DRM_DEVICE` to the same render node for the reference and the
+candidate. The following checks use private headless or nested outputs.
+
+```sh
+umask 077
+export WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
+zig build --cache-poison=poisoned test-owned-vulkan test-owned-vulkan-lifetime test-vulkan
+python3 tests/rendering_backend.py
+python3 tests/owned_gles.py --renderer owned-vulkan
+python3 tests/vulkan_drm.py --renderer owned-vulkan --headless
+python3 tests/vulkan_lifetime.py --renderer owned-vulkan --cycles 12
+REDIWM_TEST_SCALE=1.5 python3 tests/vulkan_lifetime.py --renderer owned-vulkan --cycles 12
+export REDIWM_TEST_RENDERER=owned-vulkan
+for suite in capture explicit_sync idle wlr_protocols screenshot_tool screenshot_regressions screencast recording panel_damage; do
+    python3 "tests/$suite.py" || exit 1
+done
+python3 tests/hdr_linear.py --ten-bit-capture
+python3 tests/recording.py --hdr-capture
+python3 tests/hdr_content.py --mpv
+zig build --cache-poison=poisoned test-video-integration
+```
+
+The lifetime target cycles 50 independent devices, reads a texture after
+scene teardown and creates another pass. Set `REDIWM_TEST_LSAN` to the
+LeakSanitizer library to check retained allocations. The scene fixture
+checks padded and interrupted shm uploads, independent plane locks, video
+colour conversion, cropped readback, fences and buffer lifetime. Check
+the reported skips on each driver. To include synchronization validation
+with the Khronos layer installed, set `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`
+and `VK_LAYER_VALIDATE_SYNC=1`.
+
+For an exact comparison, follow the [GLES pixel procedure](#rediwm-gles-renderer)
+with `--renderer vulkan` on the clean reference and its repeat, then
+`--renderer owned-vulkan` for the candidate. Keep both runs on the same GPU.
+Reserve physical modesets, direct scanout, hotplug and monitor power checks
+for the [dedicated VT procedure](#vulkan-buffer-lifetime-and-physical-outputs).
+
 ### RediWM GLES renderer
 
 `WLR_RENDERER=owned-gles2` selects the experimental renderer and allocator
@@ -88,8 +146,8 @@ REDIWM_TEST_RENDERER=owned-gles2 python3 tests/hdr_linear.py --ten-bit-capture
 REDIWM_TEST_RENDERER=owned-gles2 python3 tests/recording.py --hdr-capture
 ```
 
-Omit `test-vulkan` on builds without Vulkan. The ten-bit fixture tries XR30
-then XB30, as the compositor does. The lifetime test also needs Wayland EGL.
+Omit `test-vulkan` on builds without Vulkan. The ten-bit fixture prefers XB30
+on NVIDIA for GBM capture compatibility and tries XR30 first elsewhere. The lifetime test also needs Wayland EGL.
 It verifies both halves of 24 distinct frames through the open output share
 and requires reuse of the EGL client's buffer IDs. Its default renderer
 remains Vulkan.
@@ -198,7 +256,7 @@ WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 python3 -u tests/vulkan_drm.py \
   --renderer owned-gles2 --output DP-1 --reconnect > /tmp/rediwm-owned-drm.log 2>&1
 ```
 
-Use `--renderer vulkan` for the Vulkan pass.
+Use `--renderer vulkan` or `--renderer owned-vulkan` for the Vulkan pass.
 
 Follow the log over SSH so the test VT stays active. Unplug and reconnect
 the selected monitor when prompted. Omit `--reconnect` for a fixed panel.
