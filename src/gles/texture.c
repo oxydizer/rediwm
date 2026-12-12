@@ -14,11 +14,14 @@ static const struct upload_format uploads[] = {
     {DRM_FORMAT_XRGB8888, GL_BGRA_EXT, GL_UNSIGNED_BYTE, 4, false},
     {DRM_FORMAT_ABGR8888, GL_RGBA, GL_UNSIGNED_BYTE, 4, true},
     {DRM_FORMAT_XBGR8888, GL_RGBA, GL_UNSIGNED_BYTE, 4, false},
+    {DRM_FORMAT_ABGR2101010, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV_EXT, 4, true},
+    {DRM_FORMAT_XBGR2101010, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV_EXT, 4, false},
     {DRM_FORMAT_RGB565, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, 2, false},
 };
 
 bool owned_gles_init_shm(struct owned_gles *renderer) {
     for (size_t i = 0; i < sizeof(uploads) / sizeof(uploads[0]); i++) {
+        if (!renderer->es3 && uploads[i].type == GL_UNSIGNED_INT_2_10_10_10_REV_EXT) continue;
         if (!wlr_drm_format_set_add(&renderer->shm, uploads[i].fourcc, DRM_FORMAT_MOD_INVALID))
             return false;
     }
@@ -41,6 +44,7 @@ static void texture_destroy(struct wlr_texture *base) {
 static bool upload(struct owned_texture *texture, const struct upload_format *format,
         const void *data, size_t stride, const pixman_region32_t *damage) {
     struct owned_gles *renderer = owned_gles_from_renderer(texture->base.renderer);
+    if (format->type == GL_UNSIGNED_INT_2_10_10_10_REV_EXT && !renderer->es3) return false;
     if (stride % format->bytes || stride / format->bytes < texture->base.width ||
             stride / format->bytes > INT32_MAX || stride > SIZE_MAX / texture->base.height) return false;
     struct saved_context saved;
@@ -63,7 +67,8 @@ static bool upload(struct owned_texture *texture, const struct upload_format *fo
         glBindTexture(GL_TEXTURE_2D, texture->gl.tex);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, format->channels, texture->base.width, texture->base.height,
+        GLint internal = format->type == GL_UNSIGNED_INT_2_10_10_10_REV_EXT ? GL_RGB10_A2_EXT : format->channels;
+        glTexImage2D(GL_TEXTURE_2D, 0, internal, texture->base.width, texture->base.height,
             0, format->channels, format->type, data);
     } else {
         glBindTexture(GL_TEXTURE_2D, texture->gl.tex);
@@ -110,6 +115,8 @@ static bool texture_update(struct wlr_texture *base, struct wlr_buffer *buffer,
 
 static const struct wlr_texture_impl texture_impl = {
     .update_from_buffer = texture_update,
+    .read_pixels = owned_gles_read,
+    .preferred_read_format = owned_gles_preferred_read_format,
     .destroy = texture_destroy,
 };
 

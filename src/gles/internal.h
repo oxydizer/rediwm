@@ -20,6 +20,7 @@ struct owned_gles {
     struct rediwm_scene_renderer *scene; // borrowed while the output renderer is alive
     struct wlr_drm_format_set shm, sample, external, render;
     const char *extensions;
+    bool es3;
     GLint max_texture_size;
     PFNEGLCREATEIMAGEKHRPROC create_image;
     PFNEGLDESTROYIMAGEKHRPROC destroy_image;
@@ -38,6 +39,8 @@ struct owned_texture {
 };
 
 struct owned_gles *owned_gles_from_renderer(struct wlr_renderer *);
+uint32_t owned_gles_preferred_read_format(struct wlr_texture *);
+bool owned_gles_read(struct wlr_texture *, const struct wlr_texture_read_pixels_options *);
 bool owned_gles_init_formats(struct owned_gles *);
 bool owned_gles_has_alpha(uint32_t format);
 bool owned_gles_bind_image(struct owned_gles *, struct wlr_buffer *, const struct wlr_dmabuf_attributes *,

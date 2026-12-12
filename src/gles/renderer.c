@@ -166,6 +166,7 @@ struct wlr_renderer *rediwm_owned_gles_create(struct wlr_backend *backend) {
         wlr_log(WLR_ERROR, "Owned GLES device initialization failed (EGL %#x)", eglGetError());
         goto fail;
     }
+    renderer->es3 = gles_is_es3();
     renderer->extensions = (const char *)glGetString(GL_EXTENSIONS);
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &renderer->max_texture_size);
     bool ok = gles_extension(&renderer->base, "GL_OES_EGL_image") &&

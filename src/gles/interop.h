@@ -18,6 +18,11 @@ bool gles_texture_get(struct wlr_renderer *, struct wlr_texture *, struct wlr_gl
 EGLImageKHR gles_import_image(PFNEGLCREATEIMAGEKHRPROC, EGLDisplay, const struct wlr_dmabuf_attributes *,
     enum wlr_color_encoding, enum wlr_color_range);
 
+static inline bool gles_is_es3(void) {
+    const char *version = (const char *)glGetString(GL_VERSION);
+    return version && strncmp(version, "OpenGL ES ", 10) == 0 && version[10] >= '3';
+}
+
 struct saved_context {
     EGLDisplay display;
     EGLContext context;
