@@ -18,6 +18,8 @@ from presentation_time import build_client as build_egl
 from vulkan_drm import read_presentation
 
 SYNC_SUBMISSIONS_PER_RESIZE = 12
+MARKER_ORIGIN = 40
+MARKER_SHIFT = 20
 KEY_F12 = 88
 CONFIG = """[compositor]
 desktop_mode = "classic"
@@ -84,7 +86,7 @@ def client_region(ipc, window_id, output):
     return x, y, round(box["width"] * .5 * output["scale"]), round(box["height"] * .33 * output["scale"])
 
 
-def exercise_cube(ipc, recorder, output, env, tmp, cycle):
+def exercise_cube(ipc, recorder, output, env, tmp, cycle, marker_id):
     cube_log = tmp / f"cube-{cycle}.log"
     with cube_log.open("w") as log:
         cube = subprocess.Popen(
@@ -138,6 +140,12 @@ def exercise_cube(ipc, recorder, output, env, tmp, cycle):
         cube.wait(timeout=5)
         wait_for(lambda: all(w["id"] != window_id for w in ipc.get_windows()), "vkcube window did not disappear")
         recorder.ready(output)
+        # The pending capture may have consumed the removal damage. A new
+        # request can legitimately wait forever on an idle desktop. Move the
+        # still-mapped red marker, keeping the sampled point inside its bounds.
+        x = MARKER_ORIGIN + (MARKER_SHIFT if cycle % 2 == 0 else 0)
+        ipc.action("move_window_to", {"id": marker_id, "x": x, "y": MARKER_ORIGIN})
+        ipc.wait_for("window_geometry_settled", window_id=marker_id)
         recorder.send("next_frame")
         recorder.ready(output)
         wait_for_capture_sessions(ipc, 1, "recording did not survive the Vulkan client disconnect")
@@ -297,7 +305,7 @@ def run(tmp, cycles, renderer):
             marker = wait_for(lambda: next((w for w in ipc.get_windows() if w["app_id"] == "rediwm.capture-fixture"), None),
                               "capture marker did not map")
             marker_id = marker["id"]
-            ipc.action("move_window_to", {"id": marker_id, "x": 40, "y": 40})
+            ipc.action("move_window_to", {"id": marker_id, "x": MARKER_ORIGIN, "y": MARKER_ORIGIN})
             ipc.wait_for("window_geometry_settled", window_id=marker_id)
             box = ipc.get_window_debug(marker_id)["client_box"]
             marker_point = tuple(round((box[axis] - output[axis] + 40) * output["scale"]) for axis in ("x", "y"))
@@ -308,7 +316,7 @@ def run(tmp, cycles, renderer):
             assert recorder.pixel(*marker_point) == (255, 0, 0), "incorrect baseline marker pixel"
             baseline = ipc.get_perf()
             for cycle in range(cycles):
-                exercise_cube(ipc, recorder, output, env, tmp, cycle)
+                exercise_cube(ipc, recorder, output, env, tmp, cycle, marker_id)
                 assert recorder.pixel(*marker_point) == (255, 0, 0), "marker corrupted after Vulkan client teardown"
             check_reused_pixels(ipc, recorder, output, env, tmp)
             after = ipc.get_perf()
