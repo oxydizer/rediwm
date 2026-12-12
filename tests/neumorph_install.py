@@ -2,7 +2,6 @@
 """Check installed Neumorph hybrid themes without user theme directories."""
 from pathlib import Path
 import hashlib
-import struct
 import sys
 import tarfile
 import zipfile
@@ -21,7 +20,9 @@ def check_archive(path):
     with tarfile.open(path, "r:xz") as archive:
         for member in archive:
             parts = Path(member.name).parts
-            if not parts:  # Tar root entry: "."\n                assert member.isdir(), member.name\n                continue
+            if not parts:  # Tar root entry: "."
+                assert member.isdir(), member.name
+                continue
             assert not Path(member.name).is_absolute() and ".." not in parts, member.name
             assert not member.islnk(), member.name
             if member.issym():
