@@ -1,6 +1,9 @@
 # Bundled Phinger Neumorph cursors
 
-RediWM installs `themes.tar.xz` verbatim into `share/icons`. This archive
+RediWM derives installed themes from `themes.tar.xz` in private build staging.
+The installer crops zero padding from inverted Xcursor frames, compensates
+hotspots and hardlinks identical payloads across bundled themes. Native
+Hyprcursor archives remain byte-identical. This archive
 is the owner-qualified four-theme hybrid package: Xcursor companions (including
 symlink aliases), compiled native Hyprcursor archives and metadata. Do not
 regenerate or replace this package during a normal build.
@@ -39,7 +42,7 @@ package can be reproduced entirely from editable vectors.
 The preserved generator uses Python, NumPy, lxml, Pillow, SciPy and
 `rsvg-convert` for development. These are **not runtime dependencies** of
 RediWM or the installed cursor themes. To install the precompiled package,
-the build environment must provide `tar` with xz support (GNU tar and
+the build environment must provide Python 3 (standard library only) and `tar` with xz support (GNU tar and
 FreeBSD bsdtar both support `-J`). The installed themes do not invoke Python,
 image conversion tools or `tar`.
 
@@ -60,7 +63,11 @@ cd8d2952245f07b586a838e4a86ce5a11ae51ea093a1541f98bba8cfea187c5c
 ## Regressions and release limits
 
 - `python3 tests/neumorph_install.py` verifies the installed four-theme
-  inventory, symlink aliases, compiled archives, licenses and binary hash.
+  inventory, symlink aliases, compiled archives, licenses, binary hash,
+  zero remaining crop potential and hardlink preservation through session installation.
+- `python3 tests/cursor_baseline_parity.py BASELINE_ICONS OPTIMIZED_ICONS`
+  verifies exact hotspot-relative pixel and timing parity for all eight themes,
+  plus unchanged native archives, metadata and aliases.
 - `python3 tests/neumorph_sources.py` verifies the preserved inputs,
   embedded SHA-256 manifest and editable artwork inventory.
 - `python3 tests/neumorph_pixel_parity.py` checks native PNG pixels against
