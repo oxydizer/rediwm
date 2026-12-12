@@ -20,6 +20,7 @@ pub const CreatedFolder = struct { path: []const u8, token: u64 };
 pub const Snapshot = struct {
     arena: std.heap.ArenaAllocator,
     items: []Item,
+    theme_generation: u64 = 0,
     wallpaper: ?@import("wallpaper.zig").Image = null,
     catalog: []const applications.AppEntry = &.{},
     /// `bottom_exclusion` from the desktop config; null defers to the host.
@@ -126,15 +127,15 @@ pub const Launched = struct {
 /// White glyph from the shell icon set, centred in a transparent square so it
 /// sits in the same box as the themed icons. Rasters live for the process,
 /// like `icon_cache`'s, because snapshots only borrow their pixels.
-const BuiltinIcon = struct { glyph: @import("ui").layout.IconId, entry: icons.Entry, generation: u64 };
+const BuiltinIcon = struct { glyph: @import("ui").layout.IconId, entry: icons.Entry };
 var builtin_icons: std.ArrayList(BuiltinIcon) = .empty;
 pub fn deinitIcons() void {
     for (builtin_icons.items) |slot| a.free(slot.entry.pixels);
     builtin_icons.deinit(a);
     builtin_icons = .empty;
 }
-fn builtinIcon(glyph: @import("ui").layout.IconId, size: i32, generation: u64) ?icons.Entry {
-    for (builtin_icons.items) |builtin_icon| if (builtin_icon.glyph == glyph and builtin_icon.entry.size == size and builtin_icon.generation == generation) return builtin_icon.entry;
+fn builtinIcon(glyph: @import("ui").layout.IconId, size: i32) ?icons.Entry {
+    for (builtin_icons.items) |builtin_icon| if (builtin_icon.glyph == glyph and builtin_icon.entry.size == size) return builtin_icon.entry;
     const inner = @divTrunc(size * 3, 4);
     const mask = @import("ui").shell_icons.getOwned(glyph, inner) orelse return null;
     defer a.free(mask.alpha);
@@ -148,12 +149,23 @@ fn builtinIcon(glyph: @import("ui").layout.IconId, size: i32, generation: u64) ?
         pixels[(y + pad) * edge + x + pad] = alpha << 24 | alpha << 16 | alpha << 8 | alpha; // premultiplied white
     };
     const entry = icons.Entry{ .pixels = pixels, .size = size };
-    builtin_icons.append(a, .{ .glyph = glyph, .entry = entry, .generation = generation }) catch {
+    builtin_icons.append(a, .{ .glyph = glyph, .entry = entry }) catch {
         a.free(pixels);
         return null;
     };
     return entry;
 }
+
+fn systemIcon(cfg: theme.Config, io: std.Io, builtin: Builtin, trash_full: bool, size: i32) ?icons.Entry {
+    const Appearance = struct { name: []const u8, glyph: @import("ui").layout.IconId };
+    const appearance: Appearance = switch (builtin) {
+        .none => return null,
+        .home => .{ .name = "user-home", .glyph = .home },
+        .trash => if (trash_full) .{ .name = "user-trash-full", .glyph = .trash_can_full } else .{ .name = "user-trash", .glyph = .trash_can },
+    };
+    return icons.get(cfg, io, appearance.name, size) orelse builtinIcon(appearance.glyph, size);
+}
+
 pub const Worker = struct {
     io: std.Io,
     environ: std.process.Environ,
@@ -283,9 +295,9 @@ pub const Worker = struct {
             a.free(next.theme_name);
             return;
         };
-        // The worker's original search roots have process lifetime.
-        next.base_dirs = self.theme_cfg.base_dirs;
         _ = c.pthread_mutex_lock(&self.mutex);
+        // The worker keeps its original search roots across theme changes.
+        next.base_dirs = self.theme_cfg.base_dirs;
         if (self.pending_theme) |old| {
             a.free(old.theme_name);
             a.free(old.override_root);
@@ -371,7 +383,9 @@ pub const Worker = struct {
     pub fn take(self: *Worker) ?*Snapshot {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        const result = self.pending;
+        const result = self.pending orelse return null;
+        // Leave any created-folder result for the next snapshot to carry forward.
+        if (self.pending_theme != null or result.theme_generation != self.theme_cfg.generation) return null;
         self.pending = null;
         return result;
     }
@@ -446,12 +460,11 @@ pub const Worker = struct {
         // Files browses the trash by path; it must exist before the first deletion.
         std.Io.Dir.cwd().createDirPath(self.io, trash_files) catch {};
         const size = self.icon_size.load(.acquire);
-        const entries = [_]struct { kind: Builtin, name: []const u8, path: []const u8, glyph: @import("ui").layout.IconId }{
-            .{ .kind = .home, .name = i18n.tr("Home"), .path = home, .glyph = .home },
-            .{ .kind = .trash, .name = i18n.tr("Trash"), .path = trash_files, .glyph = .trash_can },
+        const entries = [_]struct { kind: Builtin, name: []const u8, path: []const u8 }{
+            .{ .kind = .home, .name = i18n.tr("Home"), .path = home },
+            .{ .kind = .trash, .name = i18n.tr("Trash"), .path = trash_files },
         };
-        // Only a pack's own artwork replaces the glyph, as in the Files sidebar; an installed theme's user-home is a folder.
-        for (entries) |entry| try list.append(mem, .{ .path = try mem.dupe(u8, entry.path), .name = entry.name, .icon = icons.getPack(self.theme_cfg, self.io, if (entry.kind == .home) "user-home" else "user-trash", size) orelse builtinIcon(entry.glyph, size, self.theme_cfg.generation), .folder = true, .cell = config.lookup(mem, saved, entry.path), .builtin = entry.kind });
+        for (entries) |entry| try list.append(mem, .{ .path = try mem.dupe(u8, entry.path), .name = entry.name, .icon = systemIcon(self.theme_cfg, self.io, entry.kind, false, size), .folder = true, .cell = config.lookup(mem, saved, entry.path), .builtin = entry.kind });
     }
     fn scan(self: *Worker) !*Snapshot {
         _ = c.pthread_mutex_lock(&self.mutex);
@@ -467,7 +480,7 @@ pub const Worker = struct {
         _ = c.pthread_mutex_unlock(&self.mutex);
 
         const snap = try a.create(Snapshot);
-        snap.* = .{ .arena = std.heap.ArenaAllocator.init(a), .items = &.{} };
+        snap.* = .{ .arena = std.heap.ArenaAllocator.init(a), .items = &.{}, .theme_generation = self.theme_cfg.generation };
         errdefer snap.destroy();
         snap.catalog = self.catalog;
         // Icon lookup and decoding belong to the worker, never the paint path.
@@ -1046,4 +1059,70 @@ fn mimeIcon(name: []const u8) []const u8 {
     if (std.ascii.eqlIgnoreCase(ext, ".mp4")) return "video-x-generic";
     if (std.ascii.eqlIgnoreCase(ext, ".zip") or std.ascii.eqlIgnoreCase(ext, ".gz")) return "package-x-generic";
     return "text-x-generic";
+}
+
+test "desktop system icons follow theme inheritance and reject stale snapshots" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    try tmp.dir.createDirPath(io, "Desktop");
+    const home = try tmp.dir.realPathFileAlloc(io, ".", mem);
+    const child = "DesktopTestChild";
+    const parent = "DesktopTestParent";
+    const index = "Directories=56x56/places\n[56x56/places]\nSize=56\nType=Fixed\n";
+    const svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"56\" height=\"56\">";
+    try tmp.dir.createDirPath(io, child ++ "/56x56/places");
+    try tmp.dir.createDirPath(io, parent ++ "/56x56/places");
+    try tmp.dir.writeFile(io, .{ .sub_path = child ++ "/index.theme", .data = "[Icon Theme]\nInherits=" ++ parent ++ "\n" ++ index });
+    try tmp.dir.writeFile(io, .{ .sub_path = parent ++ "/index.theme", .data = "[Icon Theme]\n" ++ index });
+    try tmp.dir.writeFile(io, .{ .sub_path = child ++ "/56x56/places/user-home.svg", .data = svg ++ "<rect width=\"56\" height=\"56\" fill=\"#ff0000\"/></svg>" });
+    try tmp.dir.writeFile(io, .{ .sub_path = parent ++ "/56x56/places/user-home.svg", .data = svg ++ "<rect width=\"56\" height=\"56\" fill=\"#00ff00\"/></svg>" });
+    try tmp.dir.writeFile(io, .{ .sub_path = parent ++ "/56x56/places/user-trash.svg", .data = svg ++ "<rect width=\"56\" height=\"56\" fill=\"#0000ff\"/></svg>" });
+    try tmp.dir.writeFile(io, .{ .sub_path = parent ++ "/56x56/places/user-trash-full.svg", .data = svg ++ "<rect width=\"56\" height=\"56\" fill=\"#ffff00\"/></svg>" });
+    const home_env = try std.fmt.allocPrintSentinel(mem, "HOME={s}", .{home}, 0);
+    const env = std.process.Environ{ .block = .{ .slice = &.{home_env.ptr} } };
+    const cfg = theme.Config{ .theme_name = child, .generation = 9101, .base_dirs = &.{home} };
+    var worker = Worker{
+        .io = io,
+        .environ = env,
+        .child_env = .init(mem),
+        .dir = try std.fs.path.join(mem, &.{ home, "Desktop" }),
+        .layout = try std.fs.path.join(mem, &.{ home, "layout.toml" }),
+        .theme_cfg = cfg,
+    };
+    try std.testing.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.mutex);
+    defer if (worker.theme_owned) {
+        a.free(worker.theme_cfg.theme_name);
+        a.free(worker.theme_cfg.override_root);
+    };
+    defer icons.deinit();
+    defer deinitIcons();
+
+    const initial = try worker.scan();
+    defer initial.destroy();
+    try std.testing.expectEqual(@as(u32, 0xffff0000), initial.items[0].icon.?.pixels[0]);
+    try std.testing.expectEqual(@as(u32, 0xff0000ff), initial.items[1].icon.?.pixels[0]);
+    try std.testing.expectEqual(@as(u32, 0xffffff00), systemIcon(cfg, io, .trash, true, 56).?.pixels[0]);
+
+    worker.pending = initial;
+    worker.updateTheme(.{ .theme_name = parent, .generation = 9102, .base_dirs = cfg.base_dirs });
+    try std.testing.expect(worker.take() == null);
+    const switched = try worker.scan();
+    defer switched.destroy();
+    try std.testing.expect(worker.take() == null);
+    worker.pending = switched;
+    try std.testing.expectEqual(switched, worker.take().?);
+    try std.testing.expectEqual(@as(u32, 0xff00ff00), switched.items[0].icon.?.pixels[0]);
+    try std.testing.expectEqual(@as(u32, 0xff0000ff), switched.items[1].icon.?.pixels[0]);
+
+    worker.updateTheme(.{ .theme_name = "DesktopTestMissing", .generation = 9103, .base_dirs = cfg.base_dirs });
+    const fallback = try worker.scan();
+    defer fallback.destroy();
+    try std.testing.expectEqual(builtinIcon(.home, 56).?.pixels.ptr, fallback.items[0].icon.?.pixels.ptr);
+    try std.testing.expectEqual(builtinIcon(.trash_can, 56).?.pixels.ptr, fallback.items[1].icon.?.pixels.ptr);
+    try std.testing.expectEqual(builtinIcon(.trash_can_full, 56).?.pixels.ptr, systemIcon(worker.theme_cfg, io, .trash, true, 56).?.pixels.ptr);
 }

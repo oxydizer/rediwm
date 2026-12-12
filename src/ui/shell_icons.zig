@@ -202,6 +202,7 @@ fn builtinSource(id: IconId) ?[]const u8 {
         .paste => @embedFile("shell-icon-paste"),
         .trash => @embedFile("shell-icon-trash-outline"),
         .trash_can => @embedFile("shell-icon-trash"),
+        .trash_can_full => @embedFile("shell-icon-trash-full"),
         .view_grid => @embedFile("shell-icon-view-grid"),
         .view_list => @embedFile("shell-icon-view-list"),
         .sort => @embedFile("shell-icon-sort"),
@@ -234,11 +235,9 @@ fn builtinSource(id: IconId) ?[]const u8 {
     };
 }
 
-/// The desktop's scan worker owns this mask; it never borrows a UI cache entry.
+/// Bundled fallback mask owned by the desktop's scan worker.
 pub fn getOwned(id: IconId, size: i32) ?Mask {
-    _ = std.posix.system.pthread_mutex_lock(&source_mutex);
-    defer _ = std.posix.system.pthread_mutex_unlock(&source_mutex);
-    return rasterize(source(id) orelse return null, size) orelse rasterize(builtinSource(id) orelse return null, size);
+    return rasterize(builtinSource(id) orelse return null, size);
 }
 
 pub fn get(id: IconId, requested_size: i32) ?Mask {
@@ -304,6 +303,20 @@ test "bundled shell SVGs render nonempty transparent masks at fractional scales"
     }
 }
 
+
+test "desktop Trash fallback masks are distinct" {
+    for ([_]i32{ 24, 36, 48 }) |size| {
+        const empty = getOwned(.trash_can, size) orelse return error.InvalidShellIcon;
+        defer std.heap.c_allocator.free(empty.alpha);
+        const full = getOwned(.trash_can_full, size) orelse return error.InvalidShellIcon;
+        defer std.heap.c_allocator.free(full.alpha);
+        for ([_]Mask{ empty, full }) |mask| {
+            try std.testing.expect(std.mem.indexOfScalar(u8, mask.alpha, 0) != null);
+            try std.testing.expect(std.mem.indexOfNone(u8, mask.alpha, &.{0}) != null);
+        }
+        try std.testing.expect(!std.mem.eql(u8, empty.alpha, full.alpha));
+    }
+}
 
 test "speaker states have distinct raster masks at tray sizes" {
     defer deinit();
