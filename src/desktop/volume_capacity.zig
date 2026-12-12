@@ -34,10 +34,8 @@ pub fn probe(path: []const u8, mount_id: u64) Error!Capacity {
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const zpath = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0) catch return error.InvalidMount;
-    const linux = std.os.linux;
-    const fd_raw = linux.open(zpath, .{ .PATH = true, .DIRECTORY = true, .CLOEXEC = true, .NOFOLLOW = true, .NONBLOCK = true }, 0);
-    if (linux.errno(fd_raw) != .SUCCESS) return error.CapacityUnavailable;
-    const fd: c_int = @intCast(fd_raw);
+    const fd: c_int = c.open(zpath, c.O_PATH | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
+    if (fd < 0) return error.CapacityUnavailable;
     defer _ = std.c.close(fd);
 
     if (!matchesMount(mounts.idOfFd(fd), mount_id)) return error.MountChanged;
