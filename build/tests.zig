@@ -195,7 +195,19 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     wallpaper_codec_check.addFileArg(b.path("tests/wallpaper_codec.py"));
     wallpaper_codec_check.step.dependOn(b.getInstallStep());
     b.step("test-wallpaper-codec", "Test the native wallpaper decoder against Pillow and hand-written PNGs").dependOn(&wallpaper_codec_check.step);
-    // Dependency-module tests are not collected by the executable's test root.
+    // Capture destinations: XDG resolution, local-time filenames and
+    // collision-safe allocation, shared by screenshots and recordings.
+    const capture_destination_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/capture/destination.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    capture_destination_tests.root_module.addImport("platform", ctx.platform_mod);
+    capture_destination_tests.root_module.addImport("c", ctx.c.libc);
+    const run_capture_destination_tests = b.addRunArtifact(capture_destination_tests);
+    test_step.dependOn(&run_capture_destination_tests.step);
+    b.step("test-capture-destination", "Test XDG capture destinations, filenames and collision allocation").dependOn(&run_capture_destination_tests.step);
     // Dependency-module tests are not collected by the executable's test root.
     const ime_adapter_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/app_kit/window_text_input.zig"),

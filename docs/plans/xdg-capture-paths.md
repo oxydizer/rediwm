@@ -165,15 +165,16 @@ pub fn resolve(a, io, env, key) ![]u8   // key: "XDG_PICTURES_DIR" | "XDG_VIDEOS
   `XDG_CONFIG_HOME` and the config file contents explicitly and never depend
   on the developer's real XDG configuration.
 
-**2. `src/platform/clock.zig` additions** — the wall clock joins the module
-  that owns time, ending the two private `CLOCK_REALTIME`/`Clock.real` uses:
-
-* `realtimeSec() i64` — `clock_gettime(CLOCK_REALTIME)`, documented as the
-  wall clock for user-visible names (the monotonic functions stay the only
-  ones for timeouts and measurement).
-* `localFields(epoch_sec) Civil` — libc `localtime_r`, hand-declared like
-  `fs.zig` declares its externs; returns numeric fields
-  (`year, month, day, hour, minute, second`), which no locale formats.
+**2. Time** — the wall clock joins std: filenames read it through
+  `std.time.timestamp()` (std's `CLOCK_REALTIME`), ending the two private
+  `clock_gettime(CLOCK_REALTIME)`/`Clock.real` uses; `platform/clock.zig`
+  stays monotonic-only, as its contract says. Local conversion goes through
+  the compositor's existing translated libc bindings (`c.localtime_r`, the
+  `calendar.zig`/`taskbar/clock.zig` pattern), which numeric-fields use
+  keeps locale-free. `platform/fs.zig` gains `Stat.size` and
+  `removeEmptyFile` (stat, then unlink only an empty regular file): both the
+  compositor and the recorder child import `platform`, so the reservation
+  cleanup is one function on both sides of the process boundary.
 
 **3. `src/capture/destination.zig`** — capture naming policy shared by
   `screenshot/selector.zig` and `capture/recording.zig` (imports `platform`
@@ -290,18 +291,23 @@ ReleaseSafe qualification is deferred to PR preparation.
 
 ## Test targets
 
-* **`src/platform/user_dirs.zig` tests** (dedicated `addTest` importing
-  `platform_mod`): every resolver row of the matrix below except the live
-  compositor rows — custom `XDG_CONFIG_HOME`, missing file, invalid entry,
-  absolute value, `$HOME` value, localized and spaced names, missing
+* **`src/platform/user_dirs.zig` tests** (collected by the platform module's
+  test root, `test-platform`): every resolver row of the matrix below except
+  the live compositor rows — custom `XDG_CONFIG_HOME`, missing file, invalid
+  entry, absolute value, `$HOME` value, localized and spaced names, missing
   `HOME`.
-* **`src/capture/destination.zig` tests** (dedicated `addTest` importing
-  `platform_mod`): timestamp formatting with fixed epochs under a controlled
-  `TZ` (including a midnight/year transition), suffix sequence order,
-  `O_EXCL` reservation against a pre-created file (existing file unchanged,
-  `-001` claimed), suffix exhaustion, and a multi-thread same-second publish
+* **`src/capture/destination.zig` tests** (dedicated
+  `test-capture-destination` build step importing `platform_mod` and the
+  translated libc): timestamp formatting with fixed fields and epochs under a
+  pinned `TZ` (including a midnight/year transition), default-destination
+  resolution against a fixture `user-dirs.dirs`, suffix sequence order,
+  `O_EXCL` reservation against pre-created files (existing file unchanged,
+  next suffix claimed; empty and mode 0600; suffix exhaustion), staged
+  publish against an occupied name, and a multi-thread same-second publish
   (`std.Thread`) proving concurrent captures get unique names with no
-  overwrite.
+  overwrite and no lost bytes.
+* **`src/platform/fs.zig` tests** (in the platform module's test root):
+  `removeEmptyFile` removes only an empty regular file.
 * **Python suites**: folder updates plus the XDG-config fixtures and
   same-second case described in C1; `recording.py` failpoints extended with
   a placeholder-cleanup assertion.

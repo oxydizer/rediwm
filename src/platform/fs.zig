@@ -21,22 +21,23 @@ pub const Stat = struct {
     uid: u32,
     /// The type and permission bits, as `st_mode`.
     mode: u32,
+    size: u64,
 };
 
-/// The identity, owner and mode of what `path` names (symbolic links
+/// The identity, owner, mode and size of what `path` names (symbolic links
 /// followed), or null when it cannot be examined.
 pub fn stat(path: [*:0]const u8) ?Stat {
     switch (builtin.os.tag) {
         .linux => {
             var info: linux.Statx = undefined;
-            const result = linux.statx(linux.AT.FDCWD, path, 0, .{ .UID = true, .MODE = true, .INO = true }, &info);
+            const result = linux.statx(linux.AT.FDCWD, path, 0, .{ .UID = true, .MODE = true, .INO = true, .SIZE = true }, &info);
             if (linux.errno(result) != .SUCCESS) return null;
-            return .{ .dev = @as(u64, info.dev_major) << 32 | info.dev_minor, .ino = info.ino, .uid = info.uid, .mode = info.mode };
+            return .{ .dev = @as(u64, info.dev_major) << 32 | info.dev_minor, .ino = info.ino, .uid = info.uid, .mode = info.mode, .size = info.size };
         },
         .freebsd => {
             var info: std.c.Stat = undefined;
             if (std.c.fstatat(std.c.AT.FDCWD, path, &info, 0) != 0) return null;
-            return .{ .dev = @intCast(info.dev), .ino = @intCast(info.ino), .uid = info.uid, .mode = info.mode };
+            return .{ .dev = @intCast(info.dev), .ino = @intCast(info.ino), .uid = info.uid, .mode = info.mode, .size = @intCast(info.size) };
         },
         else => unreachable,
     }
@@ -222,6 +223,15 @@ pub fn renameNoReplace(from: [*:0]const u8, to: [*:0]const u8) RenameError!void 
     }
 }
 
+/// Removes the empty regular file `path` names, and reports whether it did.
+/// A reservation cleanup: a file with contents, whatever made them, is never
+/// touched. A missing name is not an error.
+pub fn removeEmptyFile(path: [*:0]const u8) bool {
+    const info = stat(path) orelse return false;
+    if (info.size != 0 or info.mode & std.posix.S.IFMT != std.posix.S.IFREG) return false;
+    return std.c.unlink(path) == 0;
+}
+
 test "stat names a directory's owner and mode, and the same file twice" {
     const t = std.testing;
     var tmp = t.tmpDir(.{});
@@ -271,6 +281,33 @@ test "rename without replacing moves a file, and refuses an existing target" {
     try tmp.dir.access(t.io, "e", .{});
     try tmp.dir.createDir(t.io, "d", .default_dir);
     try t.expectError(error.PathAlreadyExists, renameNoReplace(d, e));
+}
+
+test "an empty file is removed; contents, directories and missing names stay" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "kept", .data = "x" });
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "empty", .data = "" });
+    try tmp.dir.createDir(t.io, "dir", .default_dir);
+    const root = try tmp.dir.realPathFileAlloc(t.io, ".", t.allocator);
+    defer t.allocator.free(root);
+    const kept = try std.fmt.allocPrintSentinel(t.allocator, "{s}/kept", .{root}, 0);
+    defer t.allocator.free(kept);
+    const empty = try std.fmt.allocPrintSentinel(t.allocator, "{s}/empty", .{root}, 0);
+    defer t.allocator.free(empty);
+    const dir = try std.fmt.allocPrintSentinel(t.allocator, "{s}/dir", .{root}, 0);
+    defer t.allocator.free(dir);
+    const missing = try std.fmt.allocPrintSentinel(t.allocator, "{s}/missing", .{root}, 0);
+    defer t.allocator.free(missing);
+
+    try t.expect(removeEmptyFile(empty.ptr));
+    try t.expectError(error.FileNotFound, tmp.dir.access(t.io, "empty", .{}));
+    try t.expect(!removeEmptyFile(kept.ptr));
+    try t.expect(!removeEmptyFile(dir.ptr));
+    try t.expect(!removeEmptyFile(missing.ptr));
+    var content: [1]u8 = undefined;
+    try t.expectEqualStrings("x", try tmp.dir.readFile(t.io, "kept", &content));
 }
 
 /// Writes everything cached for the filesystem that holds `fd` to its disk,
