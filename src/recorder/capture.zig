@@ -1,13 +1,21 @@
 //! Wayland output capture. One SHM buffer and one request in flight, with a
 //! frame rate ceiling. The compositor can leave the request waiting for damage.
+//! When the recorder runs with GPU-resident capture enabled
+//! (`REDIWM_RECORDER_GPU_CAPTURE=1`, the C2 opt-in gate), the session's
+//! DMA-BUF constraints are negotiated and probed as well; see
+//! docs/plans/recording-gpu-resident-capture.md.
 const std = @import("std");
 const c = @import("c");
 const av = @import("c_av");
 const wayland = @import("wayland").client;
 const wl = wayland.wl;
 const ext = wayland.ext;
+const zwp = wayland.zwp;
 const clock = @import("platform").clock;
+const c_gbm = @import("c_gbm");
+const dmabuf = @import("dmabuf.zig");
 const Encoder = @import("encoder.zig");
+const vaapi = @import("vaapi.zig");
 const a = std.heap.c_allocator;
 
 const frame_interval_ms = 33;
@@ -67,11 +75,34 @@ const Buffer = struct {
     }
 };
 
+const GpuImports = struct {
+    display: av.VADisplay,
+    surfaces: [dmabuf.pool_limit]av.VASurfaceID = undefined,
+    count: usize = 0,
+
+    fn init(display: av.VADisplay, pool: *const dmabuf.Pool) !GpuImports {
+        var imports: GpuImports = .{ .display = display };
+        errdefer imports.deinit();
+        for (pool.entries) |entry| {
+            const buffer = entry.buffer;
+            imports.surfaces[entry.index] = vaapi.importBuffer(display, buffer.bo, @intCast(buffer.width), @intCast(buffer.height)) orelse
+                return error.VaapiPrimeImportRejected;
+            imports.count += 1;
+        }
+        return imports;
+    }
+
+    fn deinit(self: *GpuImports) void {
+        if (self.count > 0) _ = av.vaDestroySurfaces(self.display, &self.surfaces, @intCast(self.count));
+    }
+};
+
 const Capture = struct {
     name: []const u8,
     outputs: std.ArrayList(*Output) = .empty,
     output: ?*Output = null,
     shm: ?*wl.Shm = null,
+    dmabuf: ?*zwp.LinuxDmabufV1 = null,
     sources: ?*ext.OutputImageCaptureSourceManagerV1 = null,
     manager: ?*ext.ImageCopyCaptureManagerV1 = null,
     size: Size = .{ .width = 0, .height = 0 },
@@ -86,6 +117,31 @@ const Capture = struct {
     stopped: bool = false,
     failure: ?anyerror = null,
     next_request_ms: i64 = 0,
+    /// The C2 opt-in gate: GPU-resident capture is enabled by the caller's
+    /// environment until its qualification completes.
+    gpu_wanted: bool = false,
+    /// What the session's DMA-BUF constraints offered (`dmabuf_format`).
+    gpu_offers: std.ArrayList(dmabuf.Offered) = .empty,
+    /// The device wlroots named for DMA-BUF allocation (`dmabuf_device`).
+    gpu_device: ?u64 = null,
+    /// Storage for `gpu.node`; set once `done` proves the transport.
+    gpu_node: [32]u8 = undefined,
+    /// The negotiated GPU-resident transport, when the probe passed.
+    gpu: ?dmabuf.Negotiated = null,
+    /// Set by the session's `done` when the opt-in gate is on: the run loop
+    /// negotiates outside the listener, where roundtrips are safe.
+    gpu_pending: bool = false,
+    gpu_setup_started: bool = false,
+    /// The bounded capture pool, when negotiation succeeded.
+    gpu_pool: ?dmabuf.Pool = null,
+    /// Imported once per buffer, retired before either VAAPI or GBM closes.
+    gpu_imports: ?GpuImports = null,
+    /// The pool buffer attached to the outstanding frame request.
+    attached: ?*dmabuf.Pool.Entry = null,
+    /// The pool buffer the last `ready` delivered.
+    ready_entry: ?*dmabuf.Pool.Entry = null,
+    /// The connection the DMA-BUF probe roundtrips.
+    display: *wl.Display = undefined,
 
     fn deinit(self: *Capture) void {
         if (self.frame) |frame| frame.destroy();
@@ -94,6 +150,9 @@ const Capture = struct {
         if (self.manager) |manager| manager.destroy();
         if (self.sources) |sources| sources.destroy();
         if (self.shm) |shm| shm.destroy();
+        if (self.dmabuf) |dmabuf_proxy| dmabuf_proxy.destroy();
+        for (self.gpu_offers.items) |*offer| offer.modifiers.deinit(a);
+        self.gpu_offers.deinit(a);
         for (self.outputs.items) |output| {
             output.proxy.release();
             a.destroy(output);
@@ -125,6 +184,8 @@ const Capture = struct {
             self.outputs.appendAssumeCapacity(output);
         } else if (std.mem.eql(u8, interface, std.mem.span(wl.Shm.interface.name))) {
             self.shm = try registry.bind(id, wl.Shm, 1);
+        } else if (std.mem.eql(u8, interface, std.mem.span(zwp.LinuxDmabufV1.interface.name)) and version >= 4) {
+            self.dmabuf = try registry.bind(id, zwp.LinuxDmabufV1, @min(version, 4));
         } else if (std.mem.eql(u8, interface, std.mem.span(ext.OutputImageCaptureSourceManagerV1.interface.name))) {
             self.sources = try registry.bind(id, ext.OutputImageCaptureSourceManagerV1, 1);
         } else if (std.mem.eql(u8, interface, std.mem.span(ext.ImageCopyCaptureManagerV1.interface.name))) {
@@ -137,6 +198,9 @@ const Capture = struct {
             .buffer_size => |size| {
                 self.constraints_ready = false;
                 self.format = null;
+                for (self.gpu_offers.items) |*offer| offer.modifiers.deinit(a);
+                self.gpu_offers.clearRetainingCapacity();
+                self.gpu_device = null;
                 if (size.width <= 16384 and size.height <= 16384) {
                     self.size = .{ .width = @intCast(size.width), .height = @intCast(size.height) };
                 } else self.failure = error.InvalidBufferSize;
@@ -150,18 +214,117 @@ const Capture = struct {
                     std.log.info("capture offers {s}, supported", .{formatName(shm.format)});
                 } else std.log.info("capture offers {s}, unsupported", .{formatName(shm.format)});
             },
+            .dmabuf_device => |device| self.gpu_device = deviceValue(device.device.slice(u8)),
+            .dmabuf_format => |format| {
+                if (!self.gpu_wanted) return;
+                // The modifiers arrive as an array of host-endian 64-bit
+                // values; collect them per offered fourcc.
+                const modifiers = format.modifiers.slice(u8);
+                var offset: usize = 0;
+                while (offset + @sizeOf(u64) <= modifiers.len) : (offset += @sizeOf(u64)) {
+                    const modifier = std.mem.readInt(u64, modifiers[offset..][0..@sizeOf(u64)], native_endian);
+                    dmabuf.offer(&self.gpu_offers, format.format, modifier) catch {
+                        self.failure = error.OutOfMemory;
+                        return;
+                    };
+                }
+            },
             .done => {
                 self.constraints_ready = true;
+                // A new batch of constraints invalidates the active pool.
+                // Finalize this clip and retire it through normal teardown.
+                if (self.gpu_pool != null or (self.gpu_pending and self.gpu_setup_started)) {
+                    self.stopped = true;
+                    return;
+                }
                 if (self.format) |format| {
                     std.log.info("recording from {s} capture buffers", .{formatName(format)});
+                } else if (self.gpu_wanted) {
+                    // The SHM offer may be unusable while the DMA-BUF offer
+                    // is not; decide after the pool is established.
+                    std.log.info("no supported SHM format; trying the dmabuf transport", .{});
                 } else {
                     std.log.warn("no supported capture format; see the formats offered above", .{});
                     self.failure = error.NoSupportedCaptureFormat;
                 }
+                if (self.gpu_wanted and !self.gpu_setup_started) self.gpu_pending = true;
             },
             .stopped => self.stopped = true,
-            .dmabuf_device, .dmabuf_format => {},
         }
+    }
+
+    /// Allocates the pool from the run loop, where Wayland roundtrips are safe.
+    fn establishGpu(self: *Capture) !void {
+        if (self.size.width < 1 or self.size.height < 1) return error.InvalidBufferSize;
+        const chosen = dmabuf.select(self.gpu_offers.items, vaapi.supportsFormat) orelse return error.NoSupportedDmabufFormat;
+        const proxy = self.dmabuf orelse return error.LinuxDmabufUnavailable;
+        const device = self.gpu_device orelse return error.CaptureDeviceNotAdvertised;
+        const node = dmabuf.resolveDevice(device, &self.gpu_node) orelse return error.CaptureRenderNodeUnavailable;
+        const negotiated = dmabuf.Negotiated{ .node = node, .fourcc = chosen.fourcc, .modifier = chosen.modifier };
+        const size = dmabuf.Size{ .width = @intCast(self.size.width), .height = @intCast(self.size.height) };
+        self.gpu_pool = try dmabuf.Pool.init(self.display, proxy, negotiated, size);
+        self.gpu = negotiated;
+    }
+
+    fn retireGpu(self: *Capture) void {
+        const pool = if (self.gpu_pool) |*pool| pool else return;
+        if (self.frame) |frame| frame.destroy();
+        self.frame = null;
+        self.attached = null;
+        self.ready_entry = null;
+        if (self.gpu_imports) |*imports| imports.deinit();
+        self.gpu_imports = null;
+        pool.deinit();
+        self.gpu_pool = null;
+        self.gpu = null;
+    }
+
+    fn startSession(self: *Capture, source: *ext.ImageCaptureSourceV1) !void {
+        const session = try self.manager.?.createSession(source, .{ .paint_cursors = true });
+        self.session = session;
+        session.setListener(*Capture, Capture.sessionEvent, self);
+    }
+
+    fn fallBack(self: *Capture, source: *ext.ImageCaptureSourceV1, reason: []const u8) !void {
+        std.log.info("gpu capture unavailable: {s}; using SHM", .{reason});
+        const restart = self.gpu_pool != null;
+        self.retireGpu();
+        self.gpu_wanted = false;
+        if (restart) {
+            // After the first DMA-BUF capture, the old session can wait
+            // indefinitely for damage. A fresh session gives SHM a first frame.
+            self.constraints_ready = false;
+            self.session.?.destroy();
+            self.session = null;
+            try self.startSession(source);
+        } else if (self.format == null) self.failure = error.NoSupportedCaptureFormat;
+    }
+
+    /// One frame request on the GPU-resident transport. Never blocks: with
+    /// every pool buffer busy the tick is skipped and the next one retries,
+    /// so recorder backpressure cannot reach the compositor.
+    fn requestGpu(self: *Capture, now: i64) !void {
+        var pool = &self.gpu_pool.?;
+        // A constraint change ends the clip, as the SHM transport does: the
+        // recording keeps its size and aspect.
+        if (pool.entries[0].buffer.width != @as(u32, @intCast(self.size.width)) or
+            pool.entries[0].buffer.height != @as(u32, @intCast(self.size.height)))
+        {
+            self.stopped = true;
+            return;
+        }
+        const entry = pool.acquire() orelse return;
+        const frame = try self.session.?.createFrame();
+        self.frame = frame;
+        self.attached = entry;
+        self.presentation_ms = null;
+        self.next_request_ms = now + frame_interval_ms;
+        frame.setListener(*Capture, Capture.frameEvent, self);
+        frame.attachBuffer(entry.buffer.buffer);
+        // We don't accumulate per-buffer damage. Capture still waits for
+        // presentation damage on an unchanged source after its first frame.
+        frame.damageBuffer(0, 0, @intCast(entry.buffer.width), @intCast(entry.buffer.height));
+        frame.capture();
     }
 
     fn frameEvent(frame: *ext.ImageCopyCaptureFrameV1, message: ext.ImageCopyCaptureFrameV1.Event, self: *Capture) void {
@@ -181,6 +344,13 @@ const Capture = struct {
             .ready => {
                 frame.destroy();
                 self.frame = null;
+                if (self.attached) |entry| {
+                    // The blit was submitted. The imported surface's implicit
+                    // fence orders GPU reads after the compositor's writes.
+                    self.gpu_pool.?.delivered(entry);
+                    self.ready_entry = entry;
+                    self.attached = null;
+                }
                 self.ready = true;
             },
             .failed => |info| {
@@ -200,6 +370,7 @@ const Capture = struct {
     }
 
     fn request(self: *Capture, now: i64) !void {
+        if (self.gpu_pool != null) return self.requestGpu(now);
         const format = self.format orelse return error.NoSupportedCaptureFormat;
         if (self.buffer) |buffer| {
             if (buffer.format != format or buffer.size.width != self.size.width or buffer.size.height != self.size.height) {
@@ -230,7 +401,12 @@ const Capture = struct {
 pub fn run(name: []const u8, path: [:0]const u8, region: ?Region, display_fd: c_int, stop_fd: c_int, auto_destination: bool) ![]const u8 {
     const display = try wl.Display.connectToFd(display_fd);
     defer display.disconnect();
-    var capture: Capture = .{ .name = name };
+    var capture: Capture = .{ .name = name, .display = display };
+    // The C2 opt-in gate: GPU-resident capture stays off by default until
+    // its qualification completes and the owner accepts it.
+    if (c.getenv("REDIWM_RECORDER_GPU_CAPTURE")) |value| {
+        capture.gpu_wanted = std.mem.eql(u8, std.mem.span(value), "1");
+    }
     defer capture.deinit();
     const registry = try display.getRegistry();
     defer registry.destroy();
@@ -245,19 +421,17 @@ pub fn run(name: []const u8, path: [:0]const u8, region: ?Region, display_fd: c_
     }
     const output = capture.output orelse return error.OutputNotFound;
     const sources = capture.sources orelse return error.CaptureUnavailable;
-    const manager = capture.manager orelse return error.CaptureUnavailable;
-    if (capture.shm == null) return error.CaptureUnavailable;
+    if (capture.manager == null or capture.shm == null) return error.CaptureUnavailable;
     const source = try sources.createSource(output.proxy);
     defer source.destroy();
-    const session = try manager.createSession(source, .{ .paint_cursors = true });
-    capture.session = session;
-    session.setListener(*Capture, Capture.sessionEvent, &capture);
+    try capture.startSession(source);
 
     var scratch: std.ArrayList(u8) = .empty;
     defer scratch.deinit(a);
     var encoder: Encoder = undefined;
     var transform: ?wl.Output.Transform = null;
     defer if (transform != null) encoder.deinit();
+    defer capture.retireGpu();
     while (!capture.stopped) {
         if (display.dispatchPending() != .SUCCESS) break;
         if (capture.failure) |err| {
@@ -266,19 +440,88 @@ pub fn run(name: []const u8, path: [:0]const u8, region: ?Region, display_fd: c_
             break;
         }
         if (capture.stopped) break;
+        if (capture.gpu_pending) {
+            // Outside any Wayland listener: the probe and the pool roundtrip
+            // the display here.
+            capture.gpu_setup_started = true;
+            capture.establishGpu() catch |err| {
+                if (err == error.DisplayFailed) return err;
+                try capture.fallBack(source, @errorName(err));
+            };
+            capture.gpu_pending = false;
+            if (capture.stopped) break;
+            if (capture.failure != null) continue;
+        }
         const now = clock.monotonicMs();
         if (capture.ready) {
             capture.ready = false;
+            const presentation_ms = capture.presentation_ms orelse now;
             if (transform) |previous| {
                 if (previous != capture.transform) break;
             }
-            const buffer = capture.buffer.?;
-            const frame = try view(buffer, capture.transform, region, &scratch);
-            if (transform == null) {
-                try encoder.init(path, frame.size.width, frame.size.height, auto_destination);
-                transform = capture.transform;
+            if (capture.ready_entry) |entry| {
+                // GPU-resident delivery: when the next tick is already due,
+                // issue the capture before reading this frame, so the
+                // compositor's blit overlaps our consumption. Both sides
+                // stay nonblocking; the 33 ms ceiling is kept.
+                if (capture.constraints_ready and now >= capture.next_request_ms) {
+                    try capture.requestGpu(now);
+                    _ = display.flush();
+                }
+                const source_size: Size = .{ .width = @intCast(entry.buffer.width), .height = @intCast(entry.buffer.height) };
+                const conversion = try gpuConversion(source_size, capture.transform, region);
+                var prepared: ?vaapi.Hardware = null;
+                defer if (prepared) |*hardware| {
+                    capture.retireGpu();
+                    hardware.deinit();
+                };
+                if (transform == null) {
+                    const target_size = Encoder.dimensions(conversion.width, conversion.height);
+                    const gpu = capture.gpu.?;
+                    var reason: []const u8 = "";
+                    prepared = vaapi.open(target_size.width, target_size.height, &reason, .{ .node = gpu.node, .fourcc = gpu.fourcc });
+                    if (prepared == null) {
+                        try capture.fallBack(source, reason);
+                        continue;
+                    }
+                    capture.gpu_imports = GpuImports.init(prepared.?.display, &capture.gpu_pool.?) catch |err| {
+                        try capture.fallBack(source, @errorName(err));
+                        continue;
+                    };
+                }
+                const hardware = if (prepared) |*device| device else &encoder.hardware.?;
+                var converted: ?*av.AVFrame = hardware.convert(capture.gpu_imports.?.surfaces[entry.index], conversion) catch |err| {
+                    try capture.fallBack(source, @errorName(err));
+                    continue;
+                };
+                defer av.av_frame_free(&converted);
+                if (transform == null) {
+                    try encoder.init(path, conversion.width, conversion.height, auto_destination, &prepared);
+                    transform = capture.transform;
+                    std.log.info("gpu capture recording through {d} dmabuf buffers: {s} modifier 0x{x} on {s}", .{
+                        capture.gpu_pool.?.entries.len, fourccName(entry.buffer.fourcc), entry.buffer.modifier, capture.gpu.?.node,
+                    });
+                }
+                capture.gpu_pool.?.release(entry);
+                capture.ready_entry = null;
+                encoder.addGpu(converted.?, presentation_ms) catch |err| {
+                    if (err != error.CannotDownloadVideo) return err;
+                    try capture.fallBack(source, @errorName(err));
+                    if (encoder.start_ms == null) {
+                        encoder.deinit();
+                        transform = null;
+                    }
+                    continue;
+                };
+            } else {
+                const buffer = capture.buffer.?;
+                const frame = try view(buffer, capture.transform, region, &scratch);
+                if (transform == null) {
+                    try encoder.init(path, frame.size.width, frame.size.height, auto_destination, null);
+                    transform = capture.transform;
+                }
+                try encoder.add(frame.pixels, frame.stride, frame.size.width, frame.size.height, pixelFormat(buffer.format).?, presentation_ms);
             }
-            try encoder.add(frame.pixels, frame.stride, frame.size.width, frame.size.height, pixelFormat(buffer.format).?, capture.presentation_ms orelse now);
         }
         const wait: ?i64 = if (capture.constraints_ready and capture.frame == null) @max(0, capture.next_request_ms - now) else null;
         if (wait == 0) try capture.request(now);
@@ -312,28 +555,26 @@ fn poll(display: *wl.Display, stop_fd: c_int, wait: ?i64) !bool {
 }
 
 const View = struct { pixels: [*]const u8, stride: i32, size: Size };
+const Crop = struct { left: i32, top: i32, right: i32, bottom: i32 };
 
 fn view(buffer: Buffer, transform: wl.Output.Transform, region: ?Region, scratch: *std.ArrayList(u8)) !View {
-    const source = buffer.size;
-    const rotated = switch (transform) {
-        .@"90", .@"270", .flipped_90, .flipped_270 => true,
-        else => false,
-    };
-    const upright: Size = if (rotated) .{ .width = source.height, .height = source.width } else source;
-    const left = if (region) |box| mapEdge(box.x, box.scale, upright.width) else 0;
-    const top = if (region) |box| mapEdge(box.y, box.scale, upright.height) else 0;
-    const right = if (region) |box| mapEdge(@as(u32, box.x) + box.width, box.scale, upright.width) else upright.width;
-    const bottom = if (region) |box| mapEdge(@as(u32, box.y) + box.height, box.scale, upright.height) else upright.height;
+    return viewPixels(buffer.pixels.ptr, buffer.stride, buffer.size, bytesPerPixel(buffer.format), transform, region, scratch);
+}
+
+fn viewPixels(pixels: [*]const u8, stride: i32, source: Size, pixel_bytes: i32, transform: wl.Output.Transform, region: ?Region, scratch: *std.ArrayList(u8)) !View {
+    const crop = try captureCrop(source, transform, region);
+    const left = crop.left;
+    const top = crop.top;
+    const right = crop.right;
+    const bottom = crop.bottom;
     const size: Size = .{ .width = right - left, .height = bottom - top };
-    if (size.width <= 0 or size.height <= 0) return error.InvalidRegion;
-    const pixel_bytes = bytesPerPixel(buffer.format);
     if (transform == .normal) {
-        const offset: usize = @intCast(top * buffer.stride + left * pixel_bytes);
-        return .{ .pixels = buffer.pixels.ptr + offset, .stride = buffer.stride, .size = size };
+        const offset: usize = @intCast(top * stride + left * pixel_bytes);
+        return .{ .pixels = pixels + offset, .stride = stride, .size = size };
     }
 
-    const stride = size.width * pixel_bytes;
-    const len: usize = @intCast(stride * size.height);
+    const output_stride = size.width * pixel_bytes;
+    const len: usize = @intCast(output_stride * size.height);
     try scratch.resize(a, len + padding_bytes);
     @memset(scratch.items[len..], 0);
     // Keep each rotated pixel copy a fixed size, including packed RGB24.
@@ -343,15 +584,58 @@ fn view(buffer: Buffer, transform: wl.Output.Transform, region: ?Region, scratch
             for (@intCast(top)..@intCast(bottom)) |y| {
                 for (@intCast(left)..@intCast(right)) |x| {
                     const source_x, const source_y = sourcePoint(@intCast(x), @intCast(y), source, transform);
-                    const start: usize = @intCast(source_y * buffer.stride + source_x * step);
-                    @memcpy(scratch.items[offset..][0..step], buffer.pixels[start..][0..step]);
+                    const start: usize = @intCast(source_y * stride + source_x * step);
+                    @memcpy(scratch.items[offset..][0..step], pixels[start..][0..step]);
                     offset += step;
                 }
             }
         },
         else => unreachable,
     }
-    return .{ .pixels = scratch.items.ptr, .stride = stride, .size = size };
+    return .{ .pixels = scratch.items.ptr, .stride = output_stride, .size = size };
+}
+
+fn captureCrop(source: Size, transform: wl.Output.Transform, region: ?Region) !Crop {
+    const rotated = switch (transform) {
+        .@"90", .@"270", .flipped_90, .flipped_270 => true,
+        else => false,
+    };
+    const upright: Size = if (rotated) .{ .width = source.height, .height = source.width } else source;
+    const left = if (region) |box| mapEdge(box.x, box.scale, upright.width) else 0;
+    const top = if (region) |box| mapEdge(box.y, box.scale, upright.height) else 0;
+    const right = if (region) |box| mapEdge(@as(u32, box.x) + box.width, box.scale, upright.width) else upright.width;
+    const bottom = if (region) |box| mapEdge(@as(u32, box.y) + box.height, box.scale, upright.height) else upright.height;
+    if (right <= left or bottom <= top) return error.InvalidRegion;
+    return .{ .left = left, .top = top, .right = right, .bottom = bottom };
+}
+
+fn gpuConversion(source: Size, transform: wl.Output.Transform, region: ?Region) !vaapi.Conversion {
+    const crop = try captureCrop(source, transform, region);
+    const first_x, const first_y = sourcePoint(crop.left, crop.top, source, transform);
+    const last_x, const last_y = sourcePoint(crop.right - 1, crop.bottom - 1, source, transform);
+    const rotation: u32 = switch (transform) {
+        .@"90", .flipped_90 => av.VA_ROTATION_90,
+        .@"180" => av.VA_ROTATION_180,
+        .@"270", .flipped_270 => av.VA_ROTATION_270,
+        else => av.VA_ROTATION_NONE,
+    };
+    const mirror: u32 = switch (transform) {
+        .flipped, .flipped_90, .flipped_270 => av.VA_MIRROR_HORIZONTAL,
+        .flipped_180 => av.VA_MIRROR_VERTICAL,
+        else => av.VA_MIRROR_NONE,
+    };
+    return .{
+        .region = .{
+            .x = @intCast(@min(first_x, last_x)),
+            .y = @intCast(@min(first_y, last_y)),
+            .width = @intCast(@abs(last_x - first_x) + 1),
+            .height = @intCast(@abs(last_y - first_y) + 1),
+        },
+        .width = crop.right - crop.left,
+        .height = crop.bottom - crop.top,
+        .rotation = rotation,
+        .mirror = mirror,
+    };
 }
 
 fn sourcePoint(x: i32, y: i32, source: Size, transform: wl.Output.Transform) struct { i32, i32 } {
@@ -379,6 +663,27 @@ fn bytesPerPixel(format: wl.Shm.Format) i32 {
     return switch (format) {
         .rgb888, .bgr888 => 3,
         else => 4,
+    };
+}
+
+const native_endian = @import("builtin").cpu.arch.endian();
+
+/// A `dev_t` carried in a protocol array, in the array's host endianness.
+fn deviceValue(bytes: []const u8) u64 {
+    if (bytes.len < @sizeOf(u64)) return 0;
+    return std.mem.readInt(u64, bytes[0..@sizeOf(u64)], native_endian);
+}
+
+/// DRM fourcc names for the negotiation log.
+fn fourccName(fourcc: u32) []const u8 {
+    return switch (fourcc) {
+        c_gbm.DRM_FORMAT_XRGB8888 => "xrgb8888",
+        c_gbm.DRM_FORMAT_ARGB8888 => "argb8888",
+        c_gbm.DRM_FORMAT_XRGB2101010 => "xrgb2101010",
+        c_gbm.DRM_FORMAT_ARGB2101010 => "argb2101010",
+        c_gbm.DRM_FORMAT_XBGR2101010 => "xbgr2101010",
+        c_gbm.DRM_FORMAT_ABGR2101010 => "abgr2101010",
+        else => "an unhandled format",
     };
 }
 

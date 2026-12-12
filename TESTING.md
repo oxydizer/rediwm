@@ -32,12 +32,91 @@ The tests probe H.264 encoding with FFmpeg at the capture size. The
 frame pool and codec failure cases need a working VAAPI encoder.
 
 On hybrid machines, select the capture GPU with `WLR_RENDER_DRM_DEVICE`.
-The recorder probes VAAPI on all render nodes independently of that
-selection. To exercise NVENC with Intel VAAPI also present, set
+SHM recordings probe VAAPI on all render nodes independently of that
+selection. Opt-in DMA-BUF capture imports on the compositor's advertised
+device. To exercise NVENC with Intel VAAPI also present, set
 `LIBVA_DRIVERS_PATH` to an empty directory for the test process. Run
 the default recording test on NVIDIA GLES to check packed BGR888 crops
 and compare the recorder PID with `nvidia-smi encodersessions` during
 a recording. Use a node offering 10-bit SHM for `--hdr-capture`.
+
+Measurement modes for the GPU-resident capture plan
+(`docs/plans/recording-gpu-resident-capture.md`): `--timings` loads
+timing fixtures into the recorder and the compositor and prints the
+per-frame cost decomposition of a real recording (conversion, upload,
+capture copy, delivery rate, compositor occupancy); `--frame-costs`
+runs the isolated copy/conversion/upload sweep; `--dmabuf-vaapi` runs
+the zero-copy GBM→VAAPI import, VPP and encode feasibility prototype per
+render node, skipping nodes without the capability and failing a wrong
+converted colour; `--dmabuf-sync` verifies the implicit DMA-BUF
+synchronization contract in both directions with an exec'd EGL writer
+and a VAAPI reader over a shared ring. All four are evidence
+procedures, not release gates; they need FFmpeg, `--dmabuf-vaapi` needs
+a VAAPI driver with video post-processing, and `--dmabuf-sync` also
+needs EGL with `EGL_EXT_image_dma_buf_import`.
+
+For C2a qualification on a native DRM render node with VAAPI video
+processing and H.264 encoding, use these commands from the recording
+checkout:
+
+```sh
+zig build -Doptimize=ReleaseSafe
+python3 tests/recording.py --gpu-capture
+python3 tests/recording.py --gpu-performance
+python3 tests/recording.py --gpu-endurance
+REDIWM_RECORDER_GPU_CAPTURE=1 python3 tests/recording.py
+REDIWM_RECORDER_GPU_CAPTURE=1 python3 tests/recording.py --hdr-capture
+python3 tests/capture.py
+python3 tests/screencast.py
+```
+
+`--gpu-capture` checks the negotiated transport, colour, exact presentation
+timestamps under stalled delivery, independent fallback, and pool cleanup
+when constraints change. Its injected Wayland failure is delivered to the
+recorder as a recoverable protocol event. `--gpu-performance` compares
+12-second SHM and DMA-BUF runs at 1920×1080. `--gpu-endurance` holds the
+same GPU load for two minutes, samples recorder memory and open FDs, and
+runs the bidirectional synchronization probe concurrently. Run the
+performance comparison without the endurance or other GPU tests active.
+
+For a five-trial 1080p profile, use a new JSON Lines path. The command
+retains raw compositor and recorder timings for each of the 15 sessions,
+and exits with an error after saving them if a GPU run exceeds 250 µs p95:
+
+```sh
+python3 tests/recording.py --gpu-profile /tmp/rediwm-1080p-profile.jsonl
+```
+
+### Intel VAAPI qualification for Alex
+
+Use the published `feat/recording-gpu-resident-capture` branch, which
+includes checkpoint `b98049d1` and the profiling and resource-accounting
+fixtures. Set `node` to the Intel render node listed under
+`/dev/dri/by-path`. On an Intel Media Driver system,
+`vainfo` should show `VAEntrypointVideoProc` and a usable H.264 encode
+entrypoint on that node. Use the installed Intel VAAPI driver for the GPU.
+
+```sh
+git rev-parse HEAD
+git status --short
+ls -l /dev/dri/by-path
+node=/dev/dri/renderD128
+export WLR_RENDER_DRM_DEVICE="$node" REDIWM_TEST_RENDERER=gles2
+vainfo --display drm --device "$node"
+zig build -Doptimize=ReleaseSafe
+python3 tests/recording.py --gpu-capture
+REDIWM_RECORDER_GPU_CAPTURE=1 python3 tests/recording.py
+REDIWM_RECORDER_GPU_CAPTURE=1 python3 tests/recording.py --hdr-capture
+python3 tests/recording.py --gpu-performance
+python3 tests/recording.py --gpu-profile /tmp/rediwm-intel-1080p-profile.jsonl
+python3 tests/recording.py --gpu-endurance
+```
+
+Run these consecutively. Record the Intel device, VAAPI driver, kernel
+and Mesa versions, and retain the profile and terminal output. Verify
+that the recorder and concurrent synchronization probe both name the
+selected Intel node. The colour, lifetime, fallback, zero-readback and
+250 µs copy checks use the same limits as AMD.
 
 For a scene pass change, pin `WLR_RENDER_DRM_DEVICE` to the same render node
 and run `zig build --cache-poison=poisoned test-scene-pass test-hdr test-vulkan`.
