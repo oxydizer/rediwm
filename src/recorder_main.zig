@@ -1,6 +1,7 @@
 //! rediwm-recorder: capture a monitor or a region to a local MP4.
 const std = @import("std");
 const c = @import("c");
+const platform = @import("platform");
 const capture = @import("recorder/capture.zig");
 
 const usage =
@@ -43,6 +44,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     capture.run(std.mem.span(values[0]), std.mem.span(values[1]), region, c.STDIN_FILENO, signals[0]) catch |err| {
         std.log.warn("recording failed: {s}", .{@errorName(err)});
+        // A failed capture leaves no empty placeholder behind: the
+        // destination was reserved by the compositor, and the compositor
+        // also removes it when it sees this abnormal exit.
+        _ = platform.fs.removeEmptyFile(values[1]);
         return err;
     };
 }

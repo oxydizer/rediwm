@@ -32,13 +32,27 @@ fn launch(self: *Self, server: *Server, output: *Output, crop: ?wlr.Box) !void {
         server.capture_mgr == null or !output.isAvailable()) return error.CaptureUnavailable;
     if (self.child != null) return error.RecordingInProgress;
 
-    const home = server.environ.getPosix("HOME") orelse return error.NoHomeDirectory;
-    const directory = try std.fs.path.join(gpa, &.{ home, "Videos" });
-    defer gpa.free(directory);
-    try std.Io.Dir.cwd().createDirPath(server.io, directory);
-    const now = std.Io.Clock.real.now(server.io);
-    const path = try std.fmt.allocPrint(gpa, "{s}/Recording-{d}.mp4", .{ directory, now.nanoseconds });
-    errdefer gpa.free(path);
+    // The shared default destination, reserved at recording start:
+    // XDG_VIDEOS_DIR plus Recordings ($HOME/Videos/Recordings without
+    // configuration), named Recording-YYYY-MM-DD_HH-MM-SS.mp4 in local
+    // time. The reservation makes the name exclusively ours before the
+    // first frame, so the notification names the exact file and nothing
+    // concurrent or pre-existing is overwritten; failures below remove it.
+    const destination = @import("destination.zig");
+    const now_ns = std.Io.Clock.real.now(server.io).nanoseconds;
+    const base = try destination.defaultDestination(gpa, server.io, server.environ, destination.recording, @intCast(@divTrunc(now_ns, std.time.ns_per_s)));
+    var base_freed = false;
+    defer if (!base_freed) gpa.free(base);
+    const path = try destination.claimExclusive(gpa, base);
+    base_freed = true;
+    gpa.free(base);
+    errdefer {
+        var path_buf: [destination.max_path]u8 = undefined;
+        if (std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0)) |reserved| {
+            _ = platform.fs.removeEmptyFile(reserved.ptr);
+        } else |_| {}
+        gpa.free(path);
+    }
 
     var sockets: [2]c_int = undefined;
     if (c.socketpair(c.AF_UNIX, c.SOCK_STREAM | c.SOCK_CLOEXEC, 0, &sockets) != 0) return error.SocketFailed;
@@ -164,6 +178,13 @@ fn exited(owner: ?*anyopaque, _: *Child, status: ?u32) void {
         // The recorder's own log lines (same stderr) say why it failed.
         std.log.warn("screen recorder exited abnormally (status {d})", .{value});
     }
+    // The reservation never became a video: no empty placeholder survives a
+    // failed or cancelled recording. (The child removes it too when it can;
+    // this covers a killed one.)
+    var path_buf: [@import("destination.zig").max_path]u8 = undefined;
+    if (std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0)) |reserved| {
+        _ = platform.fs.removeEmptyFile(reserved.ptr);
+    } else |_| {}
     report(server, i18n.tr("Recording failed"), i18n.tr("The screen recorder did not save a video."));
 }
 

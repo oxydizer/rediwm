@@ -168,7 +168,9 @@ pub fn finish(self: *Encoder, now_ms: i64) !void {
     if (av.av_write_trailer(self.format) < 0) return error.CannotFinishVideo;
     av.avio_flush(self.io);
     if (self.io.*.@"error" < 0 or c.fsync(self.fd) != 0) return error.CannotFinishVideo;
-    try fs.renameNoReplace(self.temporary.ptr, self.path.ptr);
+    // The destination was reserved (O_EXCL) by the compositor at start; the
+    // atomic replace publishes onto our own reservation and nothing else.
+    try fs.renameReplace(self.temporary.ptr, self.path.ptr);
 }
 
 fn encode(self: *Encoder, duration_ms: i64) !void {

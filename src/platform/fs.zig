@@ -248,6 +248,13 @@ test "stat names a directory's owner and mode, and the same file twice" {
     try t.expect(stat("/rediwm-no-such-path") == null);
 }
 
+/// Renames `from` onto `to`, replacing what is there atomically (libc
+/// `rename`). For publishing onto a destination the caller reserved with an
+/// exclusive create: the only name replaced is the caller's own reservation.
+pub fn renameReplace(from: [*:0]const u8, to: [*:0]const u8) RenameError!void {
+    if (std.c.rename(from, to) != 0) return classify(std.posix.errno(@as(c_int, -1)));
+}
+
 test "rename without replacing moves a file, and refuses an existing target" {
     const t = std.testing;
     var tmp = t.tmpDir(.{});
