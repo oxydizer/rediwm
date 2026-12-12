@@ -43,7 +43,8 @@ BT.709 limited-range tags and timestamps.
    qp 23 (`rc_mode`/`qp` options), BT.709/limited tags exactly like the
    software path, `AV_CODEC_FLAG_GLOBAL_HEADER` for MP4. The frames pool
    holds 8 surfaces (async depth plus in-flight; cheap NV12).
-3. Otherwise software backend, byte-identical behaviour to today.
+3. If no VA-API encoder opens, try NVENC with system-memory YUV420P
+   frames, then the existing software backend.
 
 `add` converts through `sws` as before; the hardware path targets **NV12**
 software frames, then uploads each with `av_hwframe_get_buffer` +
@@ -69,10 +70,9 @@ before the first frame exists.
   VAAPI (the HDR test asserts the VAAPI backend line when the machine
   offers it); on machines without it they exercise the unchanged
   software path.
-- New `tests/recording.py --software-fallback`: an LD_PRELOAD fixture (the
-  `hdr_capture_format.c` pattern; nothing installed) fails
-  `av_hwdevice_ctx_create` in the recorder, which must still record and
-  publish through software, and say so in the log.
+- `tests/recording.py --software-fallback` uses a noninstalled fixture to
+  reject every VAAPI device and the NVENC encoder in the recorder. It
+  must still record and publish through software, and say so in the log.
 - New `tests/recording.py --failpoints`: deterministic backend-selection
   and partial-initialization cleanup, driven by failure injection
   (`tests/recorder_failpoints.c`, noninstalled) rather than by whatever

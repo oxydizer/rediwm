@@ -17,7 +17,10 @@ pub fn open(width: i32, height: i32, reason: *[]const u8) ?*av.AVCodecContext {
         reason.* = "FFmpeg has no h264_nvenc encoder";
         return null;
     };
-    const codec: *av.AVCodecContext = av.avcodec_alloc_context3(encoder) orelse return null;
+    const codec: *av.AVCodecContext = av.avcodec_alloc_context3(encoder) orelse {
+        reason.* = "the h264_nvenc encoder context was not allocated";
+        return null;
+    };
     var opened: ?*av.AVCodecContext = codec;
     codec.width = width;
     codec.height = height;

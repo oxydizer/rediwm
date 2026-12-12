@@ -41,14 +41,34 @@ def recording_shortcut(ipc):
 DEEP_FORMATS = ("xrgb2101010", "argb2101010", "xbgr2101010", "abgr2101010")
 
 
-def hardware_encoding_available():
-    """Whether this machine can plausibly offer the VAAPI encoder."""
-    try:
-        encoders = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"],
-                                  capture_output=True, text=True, timeout=10).stdout
-    except Exception:
-        return False
-    return "h264_vaapi" in encoders and bool(list(Path("/dev/dri").glob("renderD*")))
+def expected_backend(size, *, vaapi=True):
+    """Check a real encode. Decode-only drivers also advertise render nodes."""
+    width, height = size
+
+    def encodes(device, options):
+        return subprocess.run([
+            "ffmpeg", "-nostdin", "-v", "error", *device, "-f", "lavfi",
+            "-i", f"color=size={width}x{height}:rate=30", "-frames:v", "1",
+            *options, "-qp", "23", "-f", "null", "-",
+        ], capture_output=True, timeout=15).returncode == 0
+
+    if vaapi:
+        for node in sorted(Path("/dev/dri").glob("renderD*")):
+            if encodes(["-vaapi_device", str(node)],
+                       ["-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-rc_mode", "CQP"]):
+                return "VAAPI H.264 on " + str(node)
+    if encodes([], ["-c:v", "h264_nvenc", "-rc", "constqp", "-delay", "0"]):
+        return "NVENC H.264"
+    return "software"
+
+
+def build_failpoints(tmp):
+    hook = tmp / "recorder-failpoints.so"
+    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libavformat", "libavcodec", "libavutil"],
+                                    text=True).split()
+    subprocess.run(["cc", "-shared", "-fPIC", str(Path(__file__).with_name("recorder_failpoints.c")),
+                    "-o", str(hook), *flags, "-ldl"], check=True)
+    return hook
 
 
 def run_hdr():
@@ -135,19 +155,18 @@ def run_hdr():
                 # The recorder must have taken the negotiated 10-bit format,
                 # not fallen back to some 8-bit path the hook did not cover.
                 log.flush()
-                text = (tmp / "compositor.log").read_text()
+                text = Path(log.name).read_text()
                 offered = [name for name in DEEP_FORMATS if f"capture offers {name}" in text]
                 assert offered, "the recorder never logged a 10-bit capture offer:\n" + text[-2000:]
                 assert any(f"recording from {name}" in text for name in DEEP_FORMATS), \
                     "the recorder did not select the 10-bit format:\n" + text[-2000:]
                 backends = [line for line in text.splitlines() if "recording with" in line]
-                assert backends, "the recorder never named its encoding backend:\n" + text[-2000:]
-                if hardware_encoding_available():
-                    assert any("VAAPI H.264 on /dev/dri/renderD" in line for line in backends), \
-                        "a VAAPI-capable machine recorded in software:\n" + text[-2000:]
+                expected = expected_backend(clean.size)
+                assert len(backends) == 2 and all(f"recording with {expected}" in line for line in backends), \
+                    f"expected both recordings to use {expected}: {backends}"
         except Exception:
             log.flush()
-            print((tmp / "compositor.log").read_text()[-10000:] if (tmp / "compositor.log").exists() else "")
+            print(Path(log.name).read_text()[-10000:])
             raise
         finally:
             if other is not None and other.poll() is None:
@@ -158,20 +177,10 @@ def run_hdr():
 
 
 def run_software_fallback():
-    """A failing VAAPI device open must record through the software encoder.
-
-    `tests/hw_encode_unavailable.c` (an LD_PRELOAD fixture, like
-    `hdr_capture_format.c`) fails every VAAPI hardware-device open in the
-    recorder alone: the recording must still be made, published atomically
-    and reported as the software backend.
-    """
+    """Disable both hardware backends and verify the software recording."""
     with tempfile.TemporaryDirectory(prefix="rediwm-recording-sw-") as directory:
         tmp = Path(directory)
-        hook = tmp / "hw-encode-unavailable.so"
-        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libavutil"],
-                                        text=True).split()
-        subprocess.run(["cc", "-shared", "-fPIC", str(Path(__file__).with_name("hw_encode_unavailable.c")),
-                        "-o", str(hook), *flags, "-ldl"], check=True)
+        hook = build_failpoints(tmp)
         process, log = spawn_compositor(
             tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
             env_extra={"HOME": str(tmp), "XDG_CACHE_HOME": str(tmp / "cache")},
@@ -192,7 +201,7 @@ def run_software_fallback():
                     other = subprocess.Popen(
                         [str(ROOT / "zig-out/bin/rediwm-recorder"), "--managed", output, str(movie)],
                         stdin=connection, stdout=log, stderr=log,
-                        env=dict(os.environ, LD_PRELOAD=str(hook)),
+                        env=dict(os.environ, LD_PRELOAD=str(hook), REDIWM_TEST_FAILPOINT="hardware"),
                     )
                 wait_for_capture_sessions(ipc, 1, "fallback capture did not start")
                 wait_for(lambda: next(tmp.glob("software.mp4.part-*"), None), "fallback recorder received no frames")
@@ -210,14 +219,14 @@ def run_software_fallback():
                 wait_for_capture_sessions(ipc, 0, "fallback capture did not stop")
 
                 log.flush()
-                text = (tmp / "compositor.log").read_text()
+                text = Path(log.name).read_text()
                 assert "recording with software H.264" in text, \
                     "the recorder did not report its software fallback:\n" + text[-2000:]
                 assert "recording with VAAPI" not in text and "recording with NVENC" not in text, \
                     "the recorder used hardware despite the failing device open:\n" + text[-2000:]
         except Exception:
             log.flush()
-            print((tmp / "compositor.log").read_text()[-10000:] if (tmp / "compositor.log").exists() else "")
+            print(Path(log.name).read_text()[-10000:])
             raise
         finally:
             if other is not None and other.poll() is None:
@@ -232,20 +241,13 @@ def run_failpoints():
 
     `tests/recorder_failpoints.c` fails one named FFmpeg call inside the
     recorder alone, so every selection and cleanup path is driven by the
-    test instead of by whatever hardware happens to be present: a VAAPI
-    frame-pool or encoder-open failure must fall through to the next
-    backend and still record; a failure after the encoder is fully
-    initialized must exit non-zero leaving no temporary or published file.
-    A backend's success path still needs real hardware: on this machine
-    the fallthrough ends in software, on NVIDIA it would end in NVENC.
+    test. A VAAPI failure must fall through to NVENC when available and
+    software otherwise. An MP4 header failure must exit non-zero and
+    leave no temporary or published file.
     """
     with tempfile.TemporaryDirectory(prefix="rediwm-recording-fail-") as directory:
         tmp = Path(directory)
-        hook = tmp / "recorder-failpoints.so"
-        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "libavformat", "libavcodec", "libavutil"],
-                                        text=True).split()
-        subprocess.run(["cc", "-shared", "-fPIC", str(Path(__file__).with_name("recorder_failpoints.c")),
-                        "-o", str(hook), *flags, "-ldl"], check=True)
+        hook = build_failpoints(tmp)
         process, log = spawn_compositor(
             tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
             env_extra={"HOME": str(tmp), "XDG_CACHE_HOME": str(tmp / "cache")},
@@ -260,17 +262,21 @@ def run_failpoints():
                 clean = Image.open(baseline).convert("RGB")
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
 
+                fallback = expected_backend(clean.size, vaapi=False)
+
                 def launch(movie, failpoint):
                     env = dict(os.environ, LD_PRELOAD=str(hook), REDIWM_TEST_FAILPOINT=failpoint)
-                    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                    connection.connect(str(tmp / display))
-                    return subprocess.Popen(
-                        [str(ROOT / "zig-out/bin/rediwm-recorder"), "--managed", output, str(movie)],
-                        stdin=connection, stdout=log, stderr=log, env=env,
-                    )
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                        connection.connect(str(tmp / display))
+                        return subprocess.Popen(
+                            [str(ROOT / "zig-out/bin/rediwm-recorder"), "--managed", output, str(movie)],
+                            stdin=connection, stdout=log, stderr=log, env=env,
+                        )
 
                 def fallthrough_case(failpoint, reason):
                     """A failing VAAPI step must fall through and still record."""
+                    nonlocal recorder
+                    start = log.tell()
                     movie = tmp / f"fallthrough-{failpoint}.mp4"
                     recorder = launch(movie, failpoint)
                     wait_for_capture_sessions(ipc, 1, f"{failpoint}: capture did not start")
@@ -281,13 +287,19 @@ def run_failpoints():
                     assert recorder.wait(timeout=10) == 0, f"{failpoint}: the fallback did not finalize"
                     assert not list(tmp.glob(movie.name + ".part-*")), f"{failpoint}: temporary file left behind"
                     assert probe(movie, minimum_duration=0.95) == clean.size, f"{failpoint}: wrong dimensions"
-                    log.flush()
-                    text = (tmp / "compositor.log").read_text()
-                    assert f"VAAPI: {reason}" in text, f"{failpoint}: the VAAPI failure reason was not reported:\n" + text[-2000:]
-                    return recorder
+                    wait_for_capture_sessions(ipc, 0, f"{failpoint}: capture did not stop")
+                    text = Path(log.name).read_bytes()[start:].decode()
+                    assert f"recording with {fallback}" in text, f"{failpoint}: expected {fallback}:\n" + text[-2000:]
+                    if reason:
+                        assert f"VAAPI: {reason}" in text, f"{failpoint}: missing VAAPI failure reason:\n" + text[-2000:]
 
-                fallthrough_case("av_hwframe_ctx_init", "the NV12 frame pool did not initialise")
-                fallthrough_case("avcodec_open2", "the h264_vaapi encoder did not open")
+                # The device failure exercises fallback even on a host without VAAPI.
+                fallthrough_case("av_hwdevice_ctx_create", None)
+                if expected_backend(clean.size).startswith("VAAPI"):
+                    fallthrough_case("av_hwframe_ctx_init", "the NV12 frame pool did not initialise")
+                    fallthrough_case("avcodec_open2", "the h264_vaapi encoder did not open")
+                else:
+                    print("SKIP: deeper VAAPI failures need a working VAAPI encoder")
 
                 # A failure after the encoder fully initialized must leave
                 # nothing behind: no temporary file, no published recording.
@@ -297,12 +309,12 @@ def run_failpoints():
                 assert not list(tmp.glob("aborted.mp4.part-*")), "a failed recording left its temporary file"
                 assert not movie.exists(), "a failed recording published a file"
                 log.flush()
-                text = (tmp / "compositor.log").read_text()
+                text = Path(log.name).read_text()
                 assert "recording failed: CannotWriteMp4" in text, \
                     "the failure was not named in the log:\n" + text[-2000:]
         except Exception:
             log.flush()
-            print((tmp / "compositor.log").read_text()[-10000:] if (tmp / "compositor.log").exists() else "")
+            print(Path(log.name).read_text()[-10000:])
             raise
         finally:
             if recorder is not None and recorder.poll() is None:
@@ -395,7 +407,7 @@ def run():
                 assert process.poll() is None
         except Exception:
             log.flush()
-            print((tmp / "compositor.log").read_text()[-10000:])
+            print(Path(log.name).read_text()[-10000:])
             raise
         finally:
             if other is not None and other.poll() is None:

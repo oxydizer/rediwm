@@ -45,7 +45,7 @@ pub const Hardware = struct {
 
 /// The first render node whose VAAPI device, NV12 frame pool and
 /// h264_vaapi encoder all open at `width` x `height`, or null when the
-/// caller should record in software. FFmpeg without the VAAPI encoder
+/// caller should try NVENC. FFmpeg without the VAAPI encoder
 /// returns null immediately. `reason` names the last failing step so the
 /// fallback in the log is a diagnosis, not a mystery.
 pub fn open(width: i32, height: i32, reason: *[]const u8) ?Hardware {
@@ -63,6 +63,8 @@ pub fn open(width: i32, height: i32, reason: *[]const u8) ?Hardware {
         if (libc.stat(node.ptr, &stats) != 0) continue;
         probed += 1;
         if (openOnNode(encoder, node, width, height, reason)) |hardware| return hardware;
+        // A later render node may fail at a different step or succeed.
+        std.log.info("VAAPI: {s} on {s}", .{ reason.*, node });
     }
     if (probed == 0) reason.* = "no DRM render nodes under /dev/dri";
     return null;
@@ -101,7 +103,10 @@ fn openOnNode(encoder: *const av.AVCodec, node: [:0]const u8, width: i32, height
 }
 
 fn openEncoder(encoder: *const av.AVCodec, frames: *av.AVBufferRef, width: i32, height: i32, reason: *[]const u8) ?*av.AVCodecContext {
-    const codec: *av.AVCodecContext = av.avcodec_alloc_context3(encoder) orelse return null;
+    const codec: *av.AVCodecContext = av.avcodec_alloc_context3(encoder) orelse {
+        reason.* = "the h264_vaapi encoder context was not allocated";
+        return null;
+    };
     codec.width = width;
     codec.height = height;
     codec.pix_fmt = av.AV_PIX_FMT_VAAPI;

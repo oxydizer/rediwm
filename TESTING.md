@@ -19,10 +19,11 @@ inspect the MP4s produced by a private headless session. Run
 HDR swapchain: the recorder must accept the packed format such an output
 negotiates and save its tone-mapped SDR picture (it needs the wlroots
 headers, like `tests/hdr_linear.py --ten-bit-capture`). Run
-`tests/recording.py --software-fallback` (a VAAPI device open fails) and
-`tests/recording.py --failpoints` (deterministic init-failure injection)
-to cover backend selection and cleanup without depending on the machine's
-hardware; a backend's success path still needs the matching GPU.
+`tests/recording.py --software-fallback` to disable both hardware backends
+in the recorder. Run `tests/recording.py --failpoints` to check VAAPI
+fallback to NVENC or software and cleanup after a failed MP4 header.
+The tests probe H.264 encoding with FFmpeg at the capture size. The
+frame pool and codec failure cases need a working VAAPI encoder.
 
 For a scene pass change, pin `WLR_RENDER_DRM_DEVICE` to the same render node
 and run `zig build --cache-poison=poisoned test-scene-pass test-hdr test-vulkan`.

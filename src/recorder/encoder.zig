@@ -1,5 +1,5 @@
-//! One H.264 video stream — VAAPI where a render node can encode it,
-//! software otherwise — with variable frame durations and atomic publication.
+//! One video stream with variable frame durations and atomic publication.
+//! Try VAAPI, NVENC, then software before encoding the first frame.
 const std = @import("std");
 const c = @import("c");
 const av = @import("c_av");
@@ -25,7 +25,7 @@ frame: *av.AVFrame,
 packet: *av.AVPacket,
 scaler: ?*av.SwsContext = null,
 /// The VAAPI backend when one opened; `codec` belongs to it then, and
-/// `frame` is the NV12 upload source. Null records in software.
+/// `frame` is the NV12 upload source. NVENC and software take CPU frames.
 hardware: ?vaapi.Hardware = null,
 start_ms: ?i64 = null,
 pending_ms: i64 = 0,
@@ -65,7 +65,7 @@ pub fn init(self: *Encoder, path: [:0]const u8, width: i32, height: i32) !void {
         if (nvenc.open(dimensions.width, dimensions.height, &why_not_nvenc)) |nvenc_codec| {
             // NVENC takes the converted frames straight from memory through
             // its own CUDA context; the plain frame path below serves it.
-            std.log.info("recording with NVENC H.264", .{});
+            std.log.info("recording with NVENC H.264 (VAAPI: {s})", .{why_not_hardware});
             break :blk nvenc_codec;
         }
         const encoder = av.avcodec_find_encoder_by_name("libx264") orelse av.avcodec_find_encoder(av.AV_CODEC_ID_MPEG4) orelse
@@ -91,7 +91,8 @@ pub fn init(self: *Encoder, path: [:0]const u8, width: i32, height: i32) !void {
         }
         if (format.oformat.*.flags & av.AVFMT_GLOBALHEADER != 0) software.flags |= av.AV_CODEC_FLAG_GLOBAL_HEADER;
         if (av.avcodec_open2(software, encoder, null) < 0) return error.CannotOpenVideoEncoder;
-        std.log.info("recording with software H.264 (VAAPI: {s}; NVENC: {s})", .{ why_not_hardware, why_not_nvenc });
+        const name = if (encoder.*.id == av.AV_CODEC_ID_H264) "H.264" else "MPEG-4";
+        std.log.info("recording with software {s} (VAAPI: {s}; NVENC: {s})", .{ name, why_not_hardware, why_not_nvenc });
         break :blk software;
     };
     errdefer if (hardware == null) freeCodec(codec);
