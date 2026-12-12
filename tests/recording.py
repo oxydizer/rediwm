@@ -2,6 +2,7 @@
 """Record real Wayland frames from the desktop picker and verify the saved MP4s."""
 import json
 import os
+import re
 import socket
 import sys
 from pathlib import Path
@@ -27,6 +28,17 @@ def probe(path, minimum_duration=0):
     assert float(movie["format"]["duration"]) > minimum_duration, movie["format"]
     assert path.stat().st_mode & 0o777 == 0o600
     return video["width"], video["height"]
+
+
+# Recording-YYYY-MM-DD_HH-MM-SS.mp4, with the collision suffix before the
+# extension when an existing file took the name.
+RECORDING_NAME = re.compile(r"^Recording-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d{3})?\.mp4$")
+
+
+def published(shots):
+    """Saved recordings only: a recording in progress reserves its final
+    name as an empty file, so a real capture is a non-empty mp4."""
+    return [p for p in shots.glob("*.mp4") if p.stat().st_size > 0]
 
 
 def recording_shortcut(ipc):
@@ -324,6 +336,89 @@ def run_failpoints():
     print("screen recording: deterministic backend selection and init-failure cleanup passed")
 
 
+def run_custom_dirs():
+    """user-dirs.dirs names the recording destination: XDG_VIDEOS_DIR is
+    honored, localized and spaced names included, and the default Videos
+    tree is never created beside it."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-xdg-") as directory:
+        tmp = Path(directory)
+        config = tmp / ".config"
+        config.mkdir()
+        (config / "user-dirs.dirs").write_text('XDG_VIDEOS_DIR="$HOME/My Films"\n')
+        process, log = spawn_compositor(
+            tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
+            env_extra={"HOME": str(tmp), "WLR_RENDERER_ALLOW_SOFTWARE": "1"},
+        )
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                output = ipc.get_outputs()[0]["name"]
+                clean_path = tmp / "screen.png"
+                ipc.screenshot(path=str(clean_path), output=output)
+                clean = Image.open(clean_path).convert("RGB")
+                shots = tmp / "My Films" / "Recordings"
+                recording_shortcut(ipc)
+                ipc.click_at(picker_button_x(clean.width, "monitor"), 45)
+                wait_for_capture_sessions(ipc, 1, "recording session did not start")
+                wait_for(lambda: next(shots.glob("*.part-*"), None), "recorder received no frames")
+                assert next(shots.glob("*.mp4"), None) is not None, "recording did not reserve its destination"
+                assert not (tmp / "Videos").exists(), "the default destination was created beside the configured one"
+                # The shortcut toggles stop; the clip finalizes onto its
+                # reservation and names itself.
+                recording_shortcut(ipc)
+                region = wait_for(lambda: next(iter(published(shots)), None), "recording did not save")
+                assert RECORDING_NAME.match(region.name), region.name
+                assert probe(region) == clean.size, "configured-destination recording has the wrong dimensions"
+                wait_for_capture_sessions(ipc, 0, "recording did not stop")
+                assert process.poll() is None
+                print("screen recording: configured XDG destination passed")
+        except Exception:
+            log.flush()
+            print(Path(log.name).read_text()[-10000:])
+            raise
+        finally:
+            stop_process(process)
+            log.close()
+
+
+def run_failed_placeholder():
+    """A recorder that fails mid-capture leaves nothing behind: not its
+    staged .part file, and not the empty destination reservation."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-recording-placeholder-") as directory:
+        tmp = Path(directory)
+        hook = build_failpoints(tmp)
+        process, log = spawn_compositor(
+            tmp, scale="1", config_content="[compositor]\nxwayland = false\n",
+            env_extra={"HOME": str(tmp), "LD_PRELOAD": str(hook),
+                       "REDIWM_TEST_FAILPOINT": "avformat_write_header"},
+        )
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+                output = ipc.get_outputs()[0]["name"]
+                clean_path = tmp / "screen.png"
+                ipc.screenshot(path=str(clean_path), output=output)
+                width = Image.open(clean_path).width
+                shots = tmp / "Videos" / "Recordings"
+                recording_shortcut(ipc)
+                ipc.click_at(picker_button_x(width, "monitor"), 45)
+                wait_for(lambda: "The screen recorder did not save a video" in json.dumps(ipc.get_notifications()),
+                         "the failed recording was not reported")
+                wait_for_capture_sessions(ipc, 0, "the failed recorder kept its capture session")
+                assert not list(shots.glob("*.mp4")), "a failed recording left its reserved destination"
+                assert not list(shots.glob("*.part-*")), "a failed recording left its temporary file"
+                assert not (tmp / "Pictures").exists(), "a failed recording created the screenshot destination"
+                assert process.poll() is None
+                print("screen recording: failed-capture placeholder cleanup passed")
+        except Exception:
+            log.flush()
+            print(Path(log.name).read_text()[-10000:])
+            raise
+        finally:
+            stop_process(process)
+            log.close()
+
+
 def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-recording-") as directory:
         tmp = Path(directory)
@@ -337,7 +432,7 @@ def run():
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 output = ipc.get_outputs()[0]["name"]
-                shots = tmp / "Videos"
+                shots = tmp / "Videos" / "Recordings"
                 baseline = tmp / "baseline.png"
                 ipc.screenshot(path=str(baseline), output=output)
                 clean = Image.open(baseline).convert("RGB")
@@ -368,13 +463,20 @@ def run():
                 ipc.pointer_button(272, False)
                 wait_for_capture_sessions(ipc, 2, "recording session did not start")
                 wait_for(lambda: next(shots.glob("*.part-*"), None), "recorder received no frames")
-                assert not list(shots.glob("*.mp4")), "unfinished file was published"
+                # The final name is reserved empty for the recording's whole
+                # life; only the staged .part file holds bytes until publish.
+                placeholder = next(shots.glob("*.mp4"), None)
+                assert placeholder is not None and placeholder.stat().st_size == 0, \
+                    "recording did not reserve its destination"
+                assert RECORDING_NAME.match(placeholder.name), placeholder.name
+                assert not published(shots), "unfinished file was published"
 
                 # Make sure the static scene stays on the movie timeline.
                 time.sleep(1.05)
                 box = get_capture_state(ipc)["indicator"]["box"]
                 ipc.click_at(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
-                region = wait_for(lambda: next(shots.glob("*.mp4"), None), "recording did not save")
+                region = wait_for(lambda: next(iter(published(shots)), None), "recording did not save")
+                assert RECORDING_NAME.match(region.name), region.name
                 assert probe(region, minimum_duration=0.95) == (360, 240), "fractional-scale region has the wrong dimensions"
                 png = tmp / "first.png"
                 subprocess.run(["ffmpeg", "-v", "error", "-i", str(region),
@@ -400,8 +502,9 @@ def run():
                 ipc.key(29, True)
                 ipc.key(56, True)
                 ipc.key(38, True)
-                full = wait_for(lambda: next((p for p in shots.glob("*.mp4") if p != region), None),
+                full = wait_for(lambda: next((p for p in published(shots) if p != region), None),
                                 "locking did not finalize the recording")
+                assert RECORDING_NAME.match(full.name), full.name
                 assert probe(full) == clean.size
                 assert not list(shots.glob("*.part-*"))
                 assert process.poll() is None
@@ -424,5 +527,10 @@ if __name__ == "__main__":
         run_software_fallback()
     elif "--failpoints" in sys.argv:
         run_failpoints()
+    elif "--xdg-dirs" in sys.argv:
+        run_custom_dirs()
+        run_failed_placeholder()
     else:
         run()
+        run_custom_dirs()
+        run_failed_placeholder()
