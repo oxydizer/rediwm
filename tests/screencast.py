@@ -108,7 +108,7 @@ def test_child_env_desktop_identity_and_nested_activation():
                 assert info["nested"] is True, info
 
                 log_text = (tmp / "compositor.log").read_text()
-                assert "not publishing to the host bus" in log_text, log_text
+                assert "using direct child environments only" in log_text, log_text
                 xdpw_config = tmp / "config" / "xdg-desktop-portal-wlr" / "rediwm"
                 assert not xdpw_config.exists(), xdpw_config
                 print("screencast: children get XDG_CURRENT_DESKTOP=rediwm; nested does not touch the host bus")
