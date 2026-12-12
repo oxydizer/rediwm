@@ -74,6 +74,17 @@ pub const Storage = struct {
         }
     }
 
+    /// Filesystem type from the same verified provider record as the icon.
+    /// Only the worker accesses this storage; the returned slice is borrowed.
+    pub fn filesystemType(self: *Storage, target: Target, path: []const u8) ?[]const u8 {
+        if (!self.isCurrent(target, path)) return null;
+        for (self.records) |*record| {
+            const mounted = eligiblePath(record) orelse continue;
+            if (std.mem.eql(u8, mounted, path)) return volumes.text(&record.fstype);
+        }
+        return null;
+    }
+
     pub fn isCurrent(self: *Storage, target: Target, path: []const u8) bool {
         if (self.monitor == null or target.revision != self.revision) return false;
         _ = self.drain();
