@@ -304,7 +304,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         } else if (button == 0x110 and self.selection_drag.active) {
             self.selection_drag.finish();
             self.primary_copy_requested = true;
-            if (self.auto_copy_selection) self.copySelection();
+            if (self.auto_copy_preference.on) self.copySelection();
         }
         return;
     }
