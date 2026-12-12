@@ -4,6 +4,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const mounts = @import("platform").mounts;
+const c = @import("c_gfx");
 
 pub const Capacity = struct {
     total: u64,
@@ -43,8 +44,8 @@ pub fn probe(path: []const u8, mount_id: u64) Error!Capacity {
 
     // fstatvfs accepts the already-verified descriptor, not a path that can
     // be redirected to a different mount before the capacity query.
-    var stats: std.c.Statvfs = undefined;
-    if (std.c.fstatvfs(fd, &stats) != 0) return error.CapacityUnavailable;
+    var stats: c.struct_statvfs = undefined;
+    if (c.fstatvfs(fd, &stats) != 0) return error.CapacityUnavailable;
     if (mounts.idOfFd(fd) != mount_id) return error.MountChanged;
 
     const block_size: u128 = @intCast(if (stats.f_frsize != 0) stats.f_frsize else stats.f_bsize);
