@@ -440,7 +440,7 @@ identity.
 In Tiling and Scrolling, a window floats when, in this order (the first
 that applies wins):
 
-1. you floated or tiled that window (Super+V or **Float**/**Tile** in its
+1. you floated or tiled that window (Super+Ctrl+V or **Float**/**Tile** in its
    window menu);
 2. it is a dialog or a fixed-size window;
 3. a `[[window_rules]]` rule sets `floating`;

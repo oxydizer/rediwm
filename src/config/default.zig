@@ -198,6 +198,7 @@ pub const source =
     \\# one keyboard layout or input method; a plain or - entry always shows or hides it.
     \\# Hiding capture (-right:capture) removes the recording/sharing indicator; not recommended.
     \\focus_follows_mouse   = false
+    \\clipboard_history     = true   # keep copied items in memory for this session
     \\mini_map_enabled     = true
     \\mini_map_position    = "bottom_right" # bottom_left, bottom_center, bottom_right
     \\mini_map_hide_ms     = 1500  # idle delay before hiding, 500-10000 ms
@@ -464,6 +465,7 @@ pub const source =
     \\"super+b"           = "spawn firefox"
     \\"super+e"           = "spawn default-file-manager"
     \\"super+space"       = "toggle_start_menu"
+    \\"super+v"           = "toggle_clipboard"
     \\"super+shift+space" = "input_source_next"
     \\
     \\# Window management

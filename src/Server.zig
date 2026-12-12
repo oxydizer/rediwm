@@ -236,6 +236,7 @@ layout_keyboard: ?*@import("Keyboard.zig") = null,
 /// Keyboard layouts and Fcitx input methods (`input_sources.zig`).
 input_sources: ?*@import("input_sources.zig").Manager = null,
 start_menu_catalog: *applications.Catalog,
+clipboard_history: @import("clipboard_history.zig").History = .{},
 launcher_history: @import("start_menu/history.zig").History = .{},
 /// Memoizes `iconNameForAppId`, which is three linear scans over the whole
 /// desktop-entry catalog (~400 entries here). `syncChrome` calls `iconLookup`

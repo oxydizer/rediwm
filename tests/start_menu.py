@@ -13,7 +13,7 @@ import time
 from PIL import Image, ImageChops
 
 from desktop_zoom import build_client
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -446,7 +446,7 @@ def run_reopen():
 
 
 # Keycodes for the chords the selection tests drive.
-KEY = {"a": 30, "c": 46, "v": 47, "x": 45, "backspace": 14,
+KEY = {"super": 125, "a": 30, "c": 46, "v": 47, "x": 45, "backspace": 14,
        "ctrl": 29, "shift": 42, "left": 105, "right": 106, "home": 102, "end": 107}
 
 
@@ -594,12 +594,101 @@ def run_selection():
                 wait_for(lambda: query() == "PASTED", f"Ctrl+V never arrived (query is {query()!r})", timeout=5)
                 print("Selection: Ctrl+A/C/X/V against the real seat clipboard, "
                       "shift-selection, drag-select and the highlight all passed")
+                check_clipboard_history(client, tmp, env, chord)
         except Exception:
             print((tmp / "compositor.log").read_text())
             raise
         finally:
             log.close()
             stop_process(process)
+
+
+def check_clipboard_history(client, tmp, env, chord):
+    """Use real seat transfers, including an editor that must receive the paste."""
+    from io import BytesIO
+
+    def publish(data, mime="text/plain", *flags):
+        subprocess.run(["wl-copy", "--type", mime, *flags], env=env, input=data, check=True, timeout=5)
+        time.sleep(.12)
+
+    def read(mime="text/plain"):
+        return subprocess.check_output(["wl-paste", "--no-newline", "--type", mime], env=env, timeout=5)
+
+    def picker():
+        chord(KEY["v"], "super")
+        client.wait_for("menu_opened", timeout_ms=5000)
+
+    def close():
+        chord(1)
+        client.wait_for("menu_closed", timeout_ms=5000)
+
+    # Replace an open Start search. Neither the search query nor any of the
+    # clipboard rows should be readable through the Start inspection APIs.
+    original = "First line — 雪\nSecond line\n".encode()
+    publish(original)
+    publish(b"Second copy")
+    picker()
+    client.type_text("first")
+    assert client.get_shell_state()["start_menu"]["search_text"] is None
+    try:
+        client.get_widget_tree("start_menu")
+    except IPCError as err:
+        assert "PanelNotOpen" in str(err), err
+    else:
+        raise AssertionError("clipboard text exposed in Start's widget tree")
+    chord(25, "ctrl")  # Pin the filtered item.
+    close()
+    publish(b"Next item")
+    picker()
+    chord(KEY["c"], "ctrl")
+    assert read() == original, "pin did not stay first"
+    chord(111)  # Delete removes the pin, without clearing the current clipboard.
+    assert read() == original
+    chord(KEY["c"], "ctrl")
+    assert read() == b"Next item"
+    close()
+
+    # History must not consume a sensitive one-shot offer or a PRIMARY copy.
+    publish(b"keep private", "text/plain", "--sensitive", "--paste-once")
+    assert read() == b"keep private"
+    publish(b"primary", "text/plain", "--primary")
+    picker()
+    chord(KEY["c"], "ctrl")
+    assert read() == b"Next item"
+    close()
+
+    png = BytesIO()
+    Image.effect_noise((512, 384), 64).save(png, format="PNG")
+    publish(png.getvalue(), "image/png")
+    publish(b"cut\nfile:///tmp/example%20file\n", "x-special/gnome-copied-files")
+    publish(b"Another copy")
+    picker()
+    chord(108)  # Down to the URI list.
+    chord(KEY["c"], "ctrl")
+    assert read("x-special/gnome-copied-files") == b"copy\nfile:///tmp/example%20file\n"
+    client.type_text("image")
+    chord(KEY["c"], "ctrl")
+    assert read("image/png") == png.getvalue()
+    close()
+
+    path = tmp / "history.txt"
+    path.write_bytes(b"")
+    app_env = dict(env, HOME=str(tmp), XDG_DATA_HOME=str(tmp / "data"), XDG_STATE_HOME=str(tmp / "state"),
+                   XDG_CONFIG_HOME=str(tmp / "config"), XDG_CACHE_HOME=str(tmp / "cache"), DBUS_SESSION_BUS_ADDRESS="")
+    editor = subprocess.Popen([ROOT / "zig-out/bin/rediwm-editor", path], env=app_env)
+    try:
+        window = wait_for(lambda: next((w for w in client.get_windows() if w["app_id"] == "rediwm-editor"), None), "editor")
+        client.focus_window(window["id"])
+        picker()
+        client.type_text("second copy")
+        chord(28)  # Enter must paste into the app, without another Ctrl+V.
+        client.wait_for("menu_closed", timeout_ms=5000)
+        wait_for(lambda: any(w["title"].startswith("* history.txt") for w in client.get_windows()), "history paste")
+        chord(31, "ctrl")
+        wait_for(lambda: path.read_bytes() == b"Second copy", "wrong editor contents")
+    finally:
+        stop_process(editor)
+    print("Clipboard history: privacy, search, pins, deletion, files, PNG and editor paste passed")
 
 
 def run_highlight_reload():

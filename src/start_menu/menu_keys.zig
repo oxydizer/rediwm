@@ -71,7 +71,9 @@ pub fn handleKey(
 ) bool {
     const edit_mods = ui.input.Mods{ .shift = mods.shift };
     if (state == .released) return true;
-    if (startKey(menu, keysym, mods)) return true;
+    if (menu.mode == .clipboard) {
+        if (@import("menu_clipboard.zig").key(menu, keysym, mods)) return true;
+    } else if (startKey(menu, keysym, mods)) return true;
 
     // Pressed:
     switch (keysym) {
@@ -164,7 +166,8 @@ fn startKey(menu: *StartMenu, keysym: xkb.Keysym, mods: wlr.Keyboard.ModifierMas
 /// Which held keys `Keyboard` repeats into the menu: typing and caret
 /// keys in the search box, and moving through the results. Home/End are
 /// already at the extremes; Return, Escape and Tab are actions.
-pub fn keyRepeats(_: *const StartMenu, keysym: xkb.Keysym, utf8: []const u8) bool {
+pub fn keyRepeats(menu: *const StartMenu, keysym: xkb.Keysym, utf8: []const u8) bool {
+    if (menu.mode == .clipboard and (keysym == xkb.Keysym.Delete or @import("menu_clipboard.zig").pinKey(menu, keysym))) return false;
     const repeat_keys = @import("../input/repeat_keys.zig");
     return repeat_keys.editing(keysym, utf8) or repeat_keys.navigation(keysym);
 }
@@ -232,6 +235,7 @@ pub fn onQueryEdited(menu: *StartMenu) void {
     if (menu.dispatcher.focused) |focused| {
         if (std.meta.activeTag(focused.kind) == .text_input) {
             const val = focused.kind.text_input.value;
+            if (menu.mode == .clipboard) return @import("menu_clipboard.zig").search(menu, val);
             const snap = menu.server.start_menu_catalog.retainSnapshot();
             defer snap.release();
             menu.model.setQuerySnapshot(val, snap) catch {};

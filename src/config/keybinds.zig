@@ -73,6 +73,7 @@ pub const Action = union(enum) {
     tile_up,
     tile_down,
     toggle_start_menu,
+    toggle_clipboard,
     open_system_monitor,
     set_depth: u8,
     zoom_in,

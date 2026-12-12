@@ -104,6 +104,14 @@ def run(scale):
                 ui.click(ui.scroll_into_view("night_light"))
                 ui.wait_settled("control_center")
                 assert not ui.find("night_light_temperature")["is_disabled"]
+
+                search("Clipboard history")
+                history = ui.find("clipboard_history", role="toggle")
+                assert history["visible"] and history["on"], history
+                ui.click(history)
+                ui.wait_settled("control_center")
+                assert not ui.find("clipboard_history")["on"]
+                assert not tomllib.loads((tmp / "rediwm-config.toml").read_text())["compositor"]["clipboard_history"]
         except Exception:
             print((tmp / "compositor.log").read_text()[-6000:])
             raise

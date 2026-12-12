@@ -131,6 +131,10 @@ pub fn build(a: Allocator, spec: Spec, theme: Theme) !Widget {
     try kids.append(a, try body(a, spec, theme));
     try kids.append(a, hairline(theme));
     try kids.append(a, try footer(a, spec, theme));
+    return panel(try kids.toOwnedSlice(a), spec.width, theme);
+}
+
+pub fn panel(children: []Widget, width: f32, theme: Theme) Widget {
     return .{
         .kind = .{ .rect = .{
             .color = theme.start_menu_bg,
@@ -140,27 +144,31 @@ pub fn build(a: Allocator, spec: Spec, theme: Theme) !Widget {
             .border_color = theme.start_menu_border,
         } },
         .direction = .column,
-        .width = .{ .fixed = spec.width },
+        .width = .{ .fixed = width },
         .height = .auto,
-        .children = try kids.toOwnedSlice(a),
+        .children = children,
     };
 }
 
-fn hairline(theme: Theme) Widget {
+pub fn hairline(theme: Theme) Widget {
     return .{ .kind = .{ .rect = .{ .color = theme.border_soft } }, .width = .{ .percent = 1 }, .height = .{ .fixed = 1 } };
 }
 
 fn header(a: Allocator, spec: Spec, theme: Theme) !Widget {
-    const value = try a.dupe(u8, spec.query);
+    return searchField(a, spec.query, spec.cursor, spec.anchor, spec.placeholder orelse i18n.tr("Search apps…"), spec.callbacks.query_changed, theme);
+}
+
+pub fn searchField(a: Allocator, query: []const u8, cursor: usize, anchor_pos: ?usize, placeholder: []const u8, changed: @FieldType(Callbacks, "query_changed"), theme: Theme) !Widget {
+    const value = try a.dupe(u8, query);
     const field = try a.dupe(Widget, &.{.{
         .name = "search_input",
         .kind = .{ .text_input = .{
-            .placeholder = spec.placeholder orelse i18n.tr("Search apps…"),
+            .placeholder = placeholder,
             .field = .{ .leading_icon = .search, .leading_icon_size = 20, .leading_icon_color = theme.accent },
             .value = value,
-            .cursor_pos = @min(spec.cursor, value.len),
-            .selection_anchor = if (spec.anchor) |anchor| @min(anchor, value.len) else null,
-            .on_change = spec.callbacks.query_changed,
+            .cursor_pos = @min(cursor, value.len),
+            .selection_anchor = if (anchor_pos) |anchor| @min(anchor, value.len) else null,
+            .on_change = changed,
         } },
         .width = .{ .percent = 1 },
     }});
@@ -224,7 +232,7 @@ fn body(a: Allocator, spec: Spec, theme: Theme) !Widget {
     };
 }
 
-fn note(a: Allocator, text: []const u8, theme: Theme) !Widget {
+pub fn note(a: Allocator, text: []const u8, theme: Theme) !Widget {
     return .{
         .name = "empty_note",
         .kind = .container,

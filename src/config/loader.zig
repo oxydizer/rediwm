@@ -228,6 +228,7 @@ pub const CompositorConfig = struct {
     taskbar_auto_hide: bool = false,
     taskbar_alignment: types.TaskbarAlignment = .center,
     focus_follows_mouse: bool = false,
+    clipboard_history: bool = true,
     // Legacy screen counts supply a zoom floor when camera_zoom_min is absent.
     canvas_columns: u32 = 3,
     canvas_rows: u32 = 3,

@@ -366,6 +366,7 @@ pub fn signature(menu: *const StartMenu) u64 {
 
 /// Windows opened, closed, moved or retitled somewhere.
 pub fn windowsChanged(menu: *StartMenu) void {
+    if (menu.mode == .clipboard) return;
     menu.windows_dirty = true;
     menu.wlr_output.scheduleFrame();
 }

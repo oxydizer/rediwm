@@ -518,7 +518,8 @@ def main():
                     copied = subprocess.run(["wl-paste", "--no-newline"], env=app_env, stdout=subprocess.PIPE,
                                             timeout=5, check=True).stdout
                     assert copied == b"COPYME", copied
-                    source = subprocess.Popen(["wl-copy", "--foreground", "--paste-once"],
+                    # Reserve the single read for RediTerm, excluding clipboard history.
+                    source = subprocess.Popen(["wl-copy", "--foreground", "--sensitive", "--paste-once"],
                                               stdin=subprocess.PIPE, env=app_env)
                     apps.append(source)
                     source.stdin.write(b"printf external > external.txt")

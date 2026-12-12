@@ -142,6 +142,7 @@ pub const Lock = struct {
         server.switcher.cancel();
         server.screenshot_selector.cancel();
         server.locker = self;
+        server.clipboard_history.read.cancel();
         @import("../taskbar/preview.zig").closeAll(server);
         server.recording.stop();
         @import("../world/panorama.zig").close(server);
