@@ -9,6 +9,7 @@
   makeWrapper,
   wrapGAppsNoGuiHook,
   autoPatchelfHook,
+  xz,
   wayland,
   wayland-protocols,
   libxkbcommon,
@@ -101,6 +102,7 @@ stdenv.mkDerivation {
     makeWrapper
     wrapGAppsNoGuiHook
     autoPatchelfHook
+    xz # GNU tar -J delegates decompression to xz in the sandbox.
   ];
   dontWrapGApps = true;
   buildInputs = [
@@ -224,6 +226,12 @@ stdenv.mkDerivation {
     test -x ${lib.getExe' systemd "systemctl"}
     test -x ${lib.getBin glibc}/bin/locale
     test -r ${tzdata}/share/zoneinfo/zone.tab
+    for theme in phinger-cursors-neumorph-light phinger-cursors-neumorph-dark phinger-cursors-neumorph-light-left phinger-neumorph-dark-left-inverted-hybrid; do
+      test -r "$out/share/icons/$theme/manifest.hl"
+      test -r "$out/share/icons/$theme/LICENSE"
+      test -f "$out/share/icons/$theme/hyprcursors/default.hlc"
+      test -f "$out/share/icons/$theme/cursors/default"
+    done
     runHook postInstallCheck
   '';
 
@@ -234,10 +242,7 @@ stdenv.mkDerivation {
   meta = {
     description = "RediWM Wayland desktop";
     homepage = "https://github.com/oxydizer/rediwm";
-    license = with lib.licenses; [
-      mit
-      asl20
-    ];
+    license = with lib.licenses; AND [ (OR [ mit asl20 ]) cc-by-sa-40 ofl ];
     platforms = [ "x86_64-linux" ];
     mainProgram = "rediwm";
   };
