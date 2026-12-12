@@ -809,3 +809,26 @@ capture factor (`src/scene_output_draw.c`,
 → `1.0f`, sigma unchanged) in a throwaway build of each. The grayscale
 diagnostic (`REDIWM_D3_GPU=1`) shows the median's (or, under the baseline,
 the mean's) value around 0.179 as mid-gray, ±0.05 to black or white.
+
+### D3.6a native results (2026-12-12)
+
+The owner's native matrix at `772002bc`:
+
+| Capture | Decision | Surface flicker | Foreground flicker |
+|---|---|---|---|
+| Reduced | Mean | Reduced | Reduced |
+| Reduced | Median | Reduced | Reduced |
+| Full | Mean | None | None |
+| Full | Median | None | None |
+
+Broad bright content still turns the foreground black promptly under the
+median. Accepted conclusions: D3.6a passes functional qualification, and
+the median preserves responsiveness to broad luminance changes. No
+visible advantage of the median over the mean has been demonstrated
+natively yet — the reproduction window's thin border spends most of its
+time between the five taps, so a single-tap mean flip is rare at the
+phases visited. Capture resolution remains the dominant observed factor
+in both flickers, so backdrop capture filtering stays a separate renderer
+investigation with its own approval gate; the foreground decision method
+and the capture path are qualified independently. D3.6b (spatial
+coverage) proceeds; the five-point mean stays available as the control.
