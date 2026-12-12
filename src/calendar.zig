@@ -12,6 +12,8 @@ const scene = @import("scene_data.zig");
 const paint = @import("ui").paint;
 const theme = @import("ui").theme;
 const anim = @import("ui").anim;
+const interaction_surface = @import("ui").interaction_surface;
+const button_widget = @import("ui").widgets.button;
 const panel_present = @import("panel_present.zig");
 const Anim = anim.Anim;
 const glass = @import("glass.zig");
@@ -34,6 +36,14 @@ pub const Calendar = struct {
     projector: laser_scene.Projector = .{},
     /// The background material behind the controls (`effects/popup_material.zig`).
     material: material_scene.Material = .{},
+    /// Pointer position in logical popup coordinates; null once the pointer
+    /// has left. Drives the shared proximity glow.
+    pointer: ?[2]f32 = null,
+    /// Glow state for the previous-month, next-month and return-to-today
+    /// controls, re-derived at each paint against current geometry.
+    glow: [3]interaction_surface.GlowEntry = @splat(.{}),
+    /// The logical height the last paint used, the glow clip's lower bound.
+    logical_height: f32 = 0,
 
     pub fn create(output: *Output) !*Calendar {
         const self = try gpa.create(Calendar);
@@ -109,6 +119,20 @@ pub const Calendar = struct {
         }
     }
 
+    pub fn pointerMotion(self: *Calendar, sx: f64, sy: f64) void {
+        self.pointer = .{ @floatCast(sx / self.factor), @floatCast(sy / self.factor) };
+        if (self.glowMoved()) self.refresh();
+    }
+
+    pub fn pointerLeave(self: *Calendar) void {
+        self.pointer = null;
+        if (self.glowMoved()) self.refresh();
+    }
+
+    fn glowMoved(self: *Calendar) bool {
+        return interaction_surface.resampleGlow(&self.glow, self.pointer, .{ .x = 0, .y = 0, .w = 368, .h = self.logical_height });
+    }
+
     pub fn refresh(self: *Calendar) void {
         var box: wlr.Box = undefined;
         self.output.server.output_layout.getBox(self.output.wlr_output, &box);
@@ -177,6 +201,14 @@ pub const Calendar = struct {
             }
             if (self.output.server.config.compositor.taskbar_position == .top) buf.flipVertical();
         }
+        self.logical_height = full_height;
+        // The return-to-today header lights before its labels are drawn.
+        const today_entry = &self.glow[2];
+        today_entry.rect = .{ .x = 8, .y = 8, .w = 352, .h = 84 };
+        today_entry.radius = 8;
+        today_entry.enabled = true;
+        const today_sample = interaction_surface.glowEntrySample(today_entry, self.pointer, .{ .x = 0, .y = 0, .w = 368, .h = full_height });
+        button_widget.paintProximityGlowAt(&renderer, today_entry.rect, today_entry.radius, today_sample.distance, today_sample.x, today_sample.y);
         const local = localNow();
         var time: [64]u8 = undefined;
         var date: [192]u8 = undefined;
@@ -188,6 +220,15 @@ pub const Calendar = struct {
         viewed.tm_year = self.year - 1900;
         viewed.tm_mon = self.month - 1;
         label(&renderer, 24, 116, 238, 32, formatDate(&title, i18n.trc("date", "%B %Y"), &viewed, locale), 16, tokens.text_secondary, true);
+        const month_clip: interaction_surface.Rect = .{ .x = 0, .y = 0, .w = 368, .h = full_height };
+        for ([_]struct { entry: usize, x: f32 }{ .{ .entry = 0, .x = 268 }, .{ .entry = 1, .x = 310 } }) |control| {
+            const entry = &self.glow[control.entry];
+            entry.rect = .{ .x = control.x, .y = 112, .w = 40, .h = 40 };
+            entry.radius = 6;
+            entry.enabled = true;
+            const sample = interaction_surface.glowEntrySample(entry, self.pointer, month_clip);
+            button_widget.paintProximityGlowAt(&renderer, entry.rect, entry.radius, sample.distance, sample.x, sample.y);
+        }
         label(&renderer, 282, 116, 24, 32, "‹", 26, tokens.text_secondary, false);
         label(&renderer, 324, 116, 24, 32, "›", 26, tokens.text_secondary, false);
         for (0..7) |i| centered(&renderer, @floatFromInt(i), 158, weekdayName(locale, (i + start) % 7), 10, tokens.window_dim);
@@ -296,4 +337,47 @@ test "calendar dates use a private regional locale and bounded translated patter
     const fallback = timeLocale(std.testing.allocator, "rediwm_nonexistent_locale") orelse return error.LocaleUnavailable;
     defer c.freelocale(fallback);
     try std.testing.expectEqualStrings("October 2026", formatDate(&buffer, "%B %Y", &tm, fallback));
+}
+
+test "calendar glow follows the month controls and the today header" {
+    var cal: Calendar = .{ .output = undefined, .buffer_node = undefined, .year = 2026, .month = 12 };
+    cal.logical_height = 420;
+    cal.glow[0].rect = .{ .x = 268, .y = 112, .w = 40, .h = 40 };
+    cal.glow[1].rect = .{ .x = 310, .y = 112, .w = 40, .h = 40 };
+    cal.glow[2].rect = .{ .x = 8, .y = 8, .w = 352, .h = 84 };
+
+    // No pointer yet: keyboard navigation cannot light anything.
+    try std.testing.expect(!cal.glowMoved());
+
+    // Entry into the previous-month control repaints; repeating does not.
+    cal.pointer = .{ 290, 132 };
+    try std.testing.expect(cal.glowMoved());
+    try std.testing.expectEqual(@as(f32, 0), cal.glow[0].sample.distance);
+    try std.testing.expect(!cal.glowMoved());
+
+    // Movement within the same control keeps repainting.
+    cal.pointer = .{ 280, 140 };
+    try std.testing.expect(cal.glowMoved());
+
+    // The adjacent next-month control lights on its own edge.
+    cal.pointer = .{ 330, 132 };
+    try std.testing.expect(cal.glowMoved());
+    try std.testing.expectEqual(@as(f32, 0), cal.glow[1].sample.distance);
+
+    // The return-to-today header lights from across the popup.
+    cal.pointer = .{ 184, 30 };
+    try std.testing.expect(cal.glowMoved());
+    try std.testing.expectEqual(@as(f32, 0), cal.glow[2].sample.distance);
+
+    // Outside every control but within reach: distance samples, and the
+    // stationary pointer between two motions inside the gap still repaints.
+    cal.pointer = .{ 184, 104 };
+    try std.testing.expect(cal.glowMoved());
+    try std.testing.expect(cal.glow[2].sample.distance > 0);
+
+    // Leave clears each lit sample exactly once.
+    cal.pointer = null;
+    try std.testing.expect(cal.glowMoved());
+    try std.testing.expect(std.math.isInf(cal.glow[2].sample.distance));
+    try std.testing.expect(!cal.glowMoved());
 }

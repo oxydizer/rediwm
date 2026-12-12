@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const button_widget = @import("widgets/button.zig");
+const theme = @import("theme.zig");
 
 pub const Rect = button_widget.Rect;
 pub const ProximitySample = button_widget.ProximitySample;
@@ -112,6 +113,61 @@ pub fn sampleButtonProximity(
 
     const sample = button_widget.sampleProximity(rect, pointer_x, pointer_y, clip);
     return if (sample.distance <= reach) sample else inactive;
+}
+
+/// The sample a control keeps whenever it is not lit.
+pub const inactive_sample: ProximitySample = .{
+    .distance = std.math.inf(f32),
+    .x = 0,
+    .y = 0,
+};
+
+/// The glow surface of one hand-laid control: the box its edge light
+/// follows, the corner radius that light is painted with, whether the
+/// control is eligible right now, and the sample its painter last consumed.
+/// Hand-laid hosts re-derive rect, radius and eligibility at each paint;
+/// the sample is what pointer motion compares against.
+pub const GlowEntry = struct {
+    rect: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+    radius: f32 = 0,
+    enabled: bool = true,
+    sample: ProximitySample = inactive_sample,
+};
+
+fn sameSample(first: ProximitySample, second: ProximitySample) bool {
+    return first.distance == second.distance and first.x == second.x and first.y == second.y;
+}
+
+/// Samples `entry`'s control for `pointer` (logical, popup-local; null once
+/// the pointer has left), storing the result and returning it. A missing
+/// pointer, a disabled control or an invisible glow keep the inactive
+/// sample, so motion under a disabled glow can never request a repaint.
+pub fn glowEntrySample(entry: *GlowEntry, pointer: ?[2]f32, clip: Rect) ProximitySample {
+    const p = pointer orelse {
+        entry.sample = inactive_sample;
+        return entry.sample;
+    };
+    if (!entry.enabled or !button_widget.proximityGlowVisible(theme.global)) {
+        entry.sample = inactive_sample;
+        return entry.sample;
+    }
+    entry.sample = sampleButtonProximity(entry.rect, p[0], p[1], clip, theme.global.border_glow_reach);
+    return entry.sample;
+}
+
+/// Resamples every entry against `pointer` and returns true only when a
+/// stored sample changed. The host repaints then; its paint sites call
+/// `glowEntrySample` again, so the painted glow always follows current
+/// geometry even after a scroll, expansion or asynchronous relayout.
+/// `clip` is the popup's own logical bounds.
+pub fn resampleGlow(entries: []GlowEntry, pointer: ?[2]f32, clip: Rect) bool {
+    var changed = false;
+    for (entries) |*entry| {
+        const before = entry.sample;
+        _ = glowEntrySample(entry, pointer, clip);
+        if (!sameSample(before, entry.sample)) changed = true;
+    }
+    return changed;
 }
 
 test "surface stores the host hit and returns visible damage bounds" {
@@ -235,4 +291,85 @@ test "all pointer positions beyond glow reach produce the same inactive sample" 
 
     try std.testing.expect(std.math.isInf(first.distance));
     try std.testing.expectEqual(first, second);
+}
+
+test "glow entries follow the pointer within reach and compare equal outside it" {
+    var entries = [_]GlowEntry{
+        .{ .rect = .{ .x = 10, .y = 10, .w = 40, .h = 20 }, .radius = 5 },
+        .{ .rect = .{ .x = 10, .y = 50, .w = 40, .h = 20 }, .radius = 5 },
+    };
+    const clip = Rect{ .x = 0, .y = 0, .w = 368, .h = 536 };
+
+    // Entry into reach repaints; movement inside the same control repaints.
+    try std.testing.expect(resampleGlow(&entries, .{ 60, 20 }, clip));
+    try std.testing.expect(resampleGlow(&entries, .{ 30, 20 }, clip));
+    try std.testing.expect(!resampleGlow(&entries, .{ 30, 20 }, clip));
+    // The nearest edge lights with a box-local sample.
+    try std.testing.expectEqual(@as(f32, 20), entries[0].sample.x);
+    try std.testing.expectEqual(@as(f32, 10), entries[0].sample.y);
+    try std.testing.expectEqual(@as(f32, 0), entries[0].sample.distance);
+
+    // Beyond reach every position is the same inactive sample: no repaint.
+    try std.testing.expect(resampleGlow(&entries, .{ 300, 300 }, clip));
+    try std.testing.expect(std.math.isInf(entries[0].sample.distance));
+    try std.testing.expect(!resampleGlow(&entries, .{ 340, 320 }, clip));
+    try std.testing.expect(!resampleGlow(&entries, .{ 20, 500 }, clip));
+
+    // An adjacent control beyond the reach of the first lights alone.
+    entries[1].rect = .{ .x = 10, .y = 150, .w = 40, .h = 20 };
+    try std.testing.expect(resampleGlow(&entries, .{ 30, 152 }, clip));
+    try std.testing.expect(std.math.isInf(entries[0].sample.distance));
+    try std.testing.expectEqual(@as(f32, 0), entries[1].sample.distance);
+
+    // Leave clears a lit glow exactly once.
+    try std.testing.expect(resampleGlow(&entries, null, clip));
+    try std.testing.expect(std.math.isInf(entries[1].sample.distance));
+    try std.testing.expect(!resampleGlow(&entries, null, clip));
+
+    // Disabled controls never light.
+    entries[0].enabled = false;
+    try std.testing.expect(!resampleGlow(&entries, .{ 30, 20 }, clip));
+    try std.testing.expect(std.math.isInf(entries[0].sample.distance));
+}
+
+test "resampleGlow never reports changes while the glow is invisible" {
+    var entries = [_]GlowEntry{.{ .rect = .{ .x = 0, .y = 0, .w = 40, .h = 20 } }};
+    const clip = Rect{ .x = 0, .y = 0, .w = 368, .h = 536 };
+    const saved = theme.global;
+    defer theme.global = saved;
+
+    theme.global.button_hover_glow_enabled = false;
+    try std.testing.expect(!resampleGlow(&entries, .{ 20, 10 }, clip));
+    try std.testing.expect(std.math.isInf(entries[0].sample.distance));
+
+    theme.global = saved;
+    theme.global.border_glow[3] = 0;
+    try std.testing.expect(!resampleGlow(&entries, .{ 20, 10 }, clip));
+    theme.global = saved;
+    theme.global.border_glow_reach = 0;
+    try std.testing.expect(!resampleGlow(&entries, .{ 20, 10 }, clip));
+    theme.global = saved;
+
+    // A lit sample under the enabled glow resets once when it turns off.
+    try std.testing.expect(resampleGlow(&entries, .{ 20, 10 }, clip));
+    theme.global.button_hover_glow_enabled = false;
+    try std.testing.expect(resampleGlow(&entries, .{ 20, 10 }, clip));
+    try std.testing.expect(std.math.isInf(entries[0].sample.distance));
+    try std.testing.expect(!resampleGlow(&entries, .{ 25, 12 }, clip));
+    theme.global = saved;
+}
+
+test "clipped glow entries stay inactive outside the visible clip" {
+    var entries = [_]GlowEntry{.{ .rect = .{ .x = 10, .y = 10, .w = 40, .h = 20 } }};
+    const clip = Rect{ .x = 0, .y = 40, .w = 368, .h = 100 };
+
+    // The control is fully outside the clip: no motion inside it repaints.
+    try std.testing.expect(!resampleGlow(&entries, .{ 30, 20 }, clip));
+    try std.testing.expect(std.math.isInf(entries[0].sample.distance));
+
+    // Partially visible: only the visible edge lights, from pointer
+    // distance to the clipped box, never the hidden one.
+    entries[0].rect = .{ .x = 10, .y = 30, .w = 40, .h = 20 };
+    try std.testing.expect(resampleGlow(&entries, .{ 30, 20 }, clip));
+    try std.testing.expectEqual(@as(f32, 20), entries[0].sample.distance);
 }
