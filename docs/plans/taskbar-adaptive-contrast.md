@@ -858,6 +858,50 @@ window for prompt adaptation. `REDIWM_D3_GPU=1` adds any strategy's
 continuous grayscale around 0.179. D3.6c (sentinel) stays pending these
 results.
 
+### D3.6b native results (2026-12-12)
+
+The owner's runs at `9322c86f` (GLES2, RX 6700 XT):
+
+| Strategy | Flicker | Adaptation |
+|---|---|---|
+| Five-point mean | minor | delayed |
+| Five-point median | minor | prompt |
+| 3×3 median | minor | prompt |
+| 5×3 median | minor | prompt |
+
+Accepted conclusions: denser sampling provides no observable benefit;
+the median adapts more promptly than the mean; the five-point median is
+**retained** as the production decision. All four strategies keep a
+residual minor flicker — consistent with the D3.6a matrix, where capture
+resolution, not the decision, dominates — so the residual belongs to the
+separate backdrop capture investigation, and the experimental grid
+selectors stay available until qualification closes.
+
+### D3.6c: sentinel — closed without implementation
+
+The owner's proposal (a strip of samples outside the bar on the
+incoming-content side, spatial context without contributing to the
+decision) is closed, on the evidence now in hand:
+
+- The production blur makes the feature a sentinel would detect invisible
+  to the decision: a 2 px border at σ = 24 px peaks at ≈ 0.025 luminance
+  over dark content, far below the 0.179 any tap compares against
+  (`tools/contrast_coverage.py`, σ = 0.25 rows). The native behaviour
+  agrees — no foreground flip is attributable to the border under the
+  median.
+- The residual flicker is capture-side (the D3.6a matrix removes it only
+  with full-resolution capture, whatever the decision): a sentinel cannot
+  act on pixels the capture never delivered.
+- The median already follows the dominant luminance, and the remaining
+  decision variance is broad-edge flip positions — one turn per pass,
+  the designed behaviour — which a sentinel cannot improve without
+  hysteresis (forbidden) or semantic window-border identification (the
+  policy rejects it).
+
+This is the D3.6 plan's own escape clause: robust spatial sampling
+already solves the problem the sentinel was proposed for, so the
+complexity is avoided. No sentinel code, no extra samples, no state.
+
 ### D3.6a: five-point spatial median (2026-12-12)
 
 The decision method only; sample positions, luminance conversion,
