@@ -400,6 +400,13 @@ pub const InputStateResult = struct {
     cursor_mode: []const u8,
     cursor_source: []const u8 = "default",
     cursor_name: ?[]const u8 = "default",
+    cursor_theme: []const u8 = "",
+    hyprcursor_theme: []const u8 = "",
+    cursor_size: u32 = 0,
+    hyprcursor_failed: bool = false,
+    /// The wl_cursor is showing one of the native theme's buffers, rather
+    /// than the Xcursor companion (or nothing, while the cursor is held).
+    hyprcursor_visible: bool = false,
     grabbed_window_id: ?u64 = null,
     resize_edges: ?[]const u8 = null,
     has_active_sequence: bool = false,

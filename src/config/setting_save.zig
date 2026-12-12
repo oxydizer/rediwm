@@ -19,6 +19,21 @@ pub fn saveInput(allocator: std.mem.Allocator, io: Io, path: []const u8, comptim
     try save(allocator, io, path, "input", key, value);
 }
 
+/// Xcursor choice and clearing `hyprcursor_theme` land in one write, so a
+/// reload never applies one without the other.
+pub fn saveCursorThemes(allocator: std.mem.Allocator, io: Io, path: []const u8, xcursor: []const u8, hyprcursor: []const u8) !void {
+    if (path.len == 0) return error.NoConfigPath;
+    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+    defer allocator.free(original);
+    var old = try loader.parse(allocator, original, path);
+    defer old.deinit();
+    const with_xcursor = try patch(allocator, original, "input", "cursor_theme", xcursor);
+    defer allocator.free(with_xcursor);
+    const result = try patch(allocator, with_xcursor, "input", "hyprcursor_theme", hyprcursor);
+    defer allocator.free(result);
+    try writeChecked(allocator, io, path, result, original);
+}
+
 pub fn saveCompositor(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime key: []const u8, value: @FieldType(loader.CompositorConfig, key)) !void {
     if (@typeInfo(@TypeOf(value)) == .optional) {
         try save(allocator, io, path, "compositor", key, value orelse return error.InvalidValue);

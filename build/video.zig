@@ -14,6 +14,8 @@ fn executable(ctx: Context, fixture: bool) *std.Build.Step.Compile {
         .use_lld = ctx.use_llvm,
     });
     video.root_module.addImport("wayland", ctx.wayland);
+    video.root_module.addImport("dbus", ctx.dbus_mod);
+    video.root_module.linkSystemLibrary("wayland-server", .{});
     video.root_module.addImport("platform", ctx.platform_mod);
     video.root_module.addImport("c_av", ctx.c.av);
     video.root_module.linkSystemLibrary("wayland-client", .{});
@@ -73,6 +75,8 @@ pub fn addTests(
         .link_libc = true,
     }) });
     tests.root_module.addImport("wayland", ctx.wayland);
+    tests.root_module.addImport("dbus", ctx.dbus_mod);
+    tests.root_module.linkSystemLibrary("wayland-server", .{});
     tests.root_module.addImport("c_av", ctx.c.av);
     tests.root_module.linkSystemLibrary("wayland-client", .{});
     for (support.av_libs) |lib| tests.root_module.linkSystemLibrary(lib, .{});

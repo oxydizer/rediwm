@@ -88,10 +88,15 @@ pub fn requestSetShape(
     if (input.cursor_serial.enter_serial == null or event.serial != input.cursor_serial.enter_serial.?) return;
 
     const name = wlr.CursorShapeManagerV1.shapeName(event.shape);
-    if (event.shape == .default or input.cursor_mgr.getXcursor(name, 1) == null) {
+    if (event.shape == .default) {
         input.setDefaultCursor();
-    } else {
+        return;
+    }
+    // Hyprcursor first, then the same name in the Xcursor companion.
+    if (input.hyprShape(name) or input.cursor_mgr.getXcursor(name, 1) != null) {
         input.setNamedCursor(name);
+    } else {
+        input.setDefaultCursor();
     }
 }
 

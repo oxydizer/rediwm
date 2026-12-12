@@ -96,6 +96,12 @@
 * **Lid:** native power policy takes logind’s lid inhibitor and owns lid actions.
   Docked panels leave the layout; undocked panels blank without removing the
   last output. Never also request undocked sleep without the inhibitor.
+* **Hyprcursor** (`hypr_cursor.zig`, `src/hyprcursor/`): shell cursors and
+  `requestSetShape` try the packed theme, then the Xcursor companion, then the
+  default cursor. `cursor_theme` stays the companion for Xwayland, child
+  `XCURSOR_THEME` and missing shapes. Animation is one event-loop timer,
+  disarmed while the cursor is held, hidden or client-owned. Decode stays off
+  pointer motion.
 * **IPC `scroll`** sends its `dy` as the Wayland axis value, uninverted:
   positive scrolls down (`ipc/handlers_input.zig`); only real libinput devices
   follow natural scrolling.

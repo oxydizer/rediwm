@@ -53,7 +53,10 @@ pub fn run(init: std.process.Init, options: Options) !void {
     if (window.osd.empty) window.osd.reveal();
     try window.map(if (options.path) |path| std.fs.path.basename(path) else tr("Videos"), "rediwm-video");
     defer window.deinit();
-    try player.loop();
+    var bus: @import("bus.zig").Transport = .{};
+    bus.init(init.minimal.environ);
+    defer bus.deinit();
+    try player.loop(&bus);
 }
 
 fn load(path: [:0]const u8) !*Media {
@@ -92,6 +95,8 @@ const Player = struct {
     subtitles: ?Track = null,
     show_subtitles: bool = false,
     gain: ?u32 = null,
+    track_generation: u64 = 0,
+    seek_serial: u64 = 0,
     last_pts: ?i64 = null,
     stepping: bool = false,
     scrub_playing: ?bool = null,
@@ -147,6 +152,7 @@ const Player = struct {
         self.pipe = pipe;
         self.audio_track = media.default_track;
         self.path = owned;
+        self.track_generation += 1;
         self.clock = .{ .media = target };
         self.paused = paused;
         self.started = false;
@@ -300,6 +306,7 @@ const Player = struct {
         self.pending = null;
         const pipe = self.pipe.?;
         const target = clampSeek(pipe.media, pos);
+        self.seek_serial +%= 1;
         pipe.seek(target, software, self.paused, mode);
         self.clock.set(target, clocks.now(), false);
         self.preview = true;
@@ -381,14 +388,21 @@ const Player = struct {
         }
         if (!input.toggle) return;
         input.toggle = false;
+        self.setPlaying(self.ended or self.paused);
+    }
+
+    fn setPlaying(self: *Player, playing: bool) void {
+        const pipe = self.pipe orelse return;
         if (self.ended) {
+            if (!playing) return;
             self.paused = false;
             self.seek(0, false);
             return;
         }
+        if (self.paused == !playing) return;
         const now = clocks.now();
         const pos = self.position(now);
-        self.paused = !self.paused;
+        self.paused = !playing;
         // A paused seek primes only video. Otherwise an audio lead longer
         // than both bounded queues could block delivery of the still frame.
         if (!self.paused and pipe.preview_only and pipe.output != null) {
@@ -414,18 +428,95 @@ const Player = struct {
         return std.math.lossyCast(i64, @as(f64, @floatFromInt(self.pipe.?.media.duration)) * value);
     }
 
-    fn loop(self: *Player) !void {
+    fn mprisCommand(owner: *anyopaque, cmd: @import("mpris.zig").Command) void {
+        const self: *Player = @ptrCast(@alignCast(owner));
+        if (cmd == .volume) {
+            self.window.osd.setVolume(cmd.volume);
+            return;
+        }
+        const pipe = self.pipe orelse return;
+        if (self.scrub_playing != null or self.window.osd.dragSeek()) return;
+        switch (cmd) {
+            .volume => unreachable,
+            .play => self.setPlaying(true),
+            .pause => self.setPlaying(false),
+            .toggle => self.setPlaying(self.ended or self.paused),
+            .stop => {
+                self.setPlaying(false);
+                self.paused = true;
+                self.seek(0, false);
+                self.ended = true;
+            },
+            .seek => |offset| {
+                if (pipe.media.duration <= 0) return;
+                self.seek(self.position(clocks.now()) +| offset, false);
+            },
+            .position => |pos| {
+                if (pipe.media.duration <= 0) return;
+                self.seek(pos, false);
+            },
+        }
+    }
+
+    fn mprisSnapshot(owner: *anyopaque) @import("mpris.zig").Snapshot {
+        const self: *Player = @ptrCast(@alignCast(owner));
+        const osd = &self.window.osd;
+        const volume = if (osd.muted) 0 else @as(f64, @floatFromInt(osd.volume)) / 100;
+        const pipe = self.pipe orelse return .{ .volume = volume };
+        return .{
+            .loaded = true,
+            .paused = self.paused,
+            .ended = self.ended,
+            .title = std.fs.path.basename(self.path),
+            .generation = self.track_generation,
+            .duration_ns = pipe.media.duration,
+            .position_ns = self.position(clocks.now()),
+            .volume = volume,
+            .seek_serial = self.seek_serial,
+        };
+    }
+
+    fn loop(self: *Player, bus: *@import("bus.zig").Transport) !void {
+        var provider: @import("mpris.zig").Provider = .{ .owner = self, .snapshot = mprisSnapshot, .command = mprisCommand };
+        var installed = false;
+        defer if (bus.connection) |conn| {
+            conn.close();
+            conn.unregisterMethodsByOwner(&provider);
+        };
         const display = self.window.display;
         const sys = @import("c");
         const timer = sys.timerfd_create(sys.CLOCK_MONOTONIC, sys.TFD_CLOEXEC | sys.TFD_NONBLOCK);
         if (timer < 0) return error.TimerFailed;
         defer _ = std.c.close(timer);
         var armed: ?i64 = null;
+        var previous_activity = false;
         while (!self.window.closed) {
             if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
             if (self.window.closed) break;
             const w = self.window;
             const woken_at = clocks.now();
+            const input = &w.osd;
+            const activity = input.open or input.fullscreen or input.toggle or
+                input.relative != 0 or input.scrub_end or input.audio_menu or
+                input.audio_pick != null or input.toggle_subtitles or input.subtitle_action != null;
+            bus.tick(activity and !previous_activity);
+            previous_activity = activity;
+            if (!bus.ready and installed) {
+                installed = false;
+                provider.published = false;
+                provider.previous = null;
+            }
+            if (bus.ready and !installed) {
+                if (bus.connection) |conn| {
+                    provider.install(conn) catch conn.close();
+                    installed = !conn.closed;
+                    if (installed) {
+                        var name_buf: [128]u8 = undefined;
+                        const name = std.fmt.bufPrint(&name_buf, "org.mpris.MediaPlayer2.rediwm_video.instance{d}", .{sys.getpid()}) catch unreachable;
+                        provider.publish(conn, name) catch conn.close();
+                    }
+                }
+            }
             var deadline = w.osd.tick(woken_at);
             self.controls();
             if (w.configured) {
@@ -436,6 +527,9 @@ const Player = struct {
                     deadline = earlier(deadline, try self.drawSubtitles(pos, now));
                     deadline = earlier(deadline, try w.osd.draw(pos, pipe.media.duration, self.paused or self.ended));
                 } else deadline = earlier(deadline, try w.osd.draw(0, 0, true));
+            }
+            if (bus.connection) |conn| {
+                if (!conn.closed) provider.notify(conn) catch conn.close();
             }
             w.input.syncCursor();
             const now_ms = @divTrunc(woken_at, std.time.ns_per_ms);
@@ -468,6 +562,7 @@ const Player = struct {
                 .{ .fd = self.watch.fd(), .events = std.posix.POLL.IN, .revents = 0 },
                 .{ .fd = if (self.chooser) |dlg| dlg.handle.fd else -1, .events = std.posix.POLL.IN, .revents = 0 },
                 .{ .fd = w.drop.fd, .events = std.posix.POLL.IN, .revents = 0 },
+                .{ .fd = bus.fd(), .events = std.posix.POLL.IN, .revents = 0 },
             };
             _ = std.posix.poll(&fds, -1) catch |err| {
                 display.cancelRead();
@@ -485,6 +580,7 @@ const Player = struct {
             if (fds[3].revents != 0 and self.watch.poll() and w.configured) w.layout();
             if (fds[4].revents != 0) self.readChoice();
             if (fds[5].revents != 0) self.readDrop();
+            if (fds[6].revents != 0) bus.dispatch();
         }
     }
 

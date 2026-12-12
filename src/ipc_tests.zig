@@ -312,7 +312,8 @@ test "every v1 command parses" {
         \\"blank_after_seconds":600,"suspend_after_seconds":0,"desktop_id":"example.desktop",
         \\"action":"toggle_split","action_key":"default","phase":"begin","scale":1.2,"rotation":0,
         \\"fingers":2,"cancelled":false,"layout":"next","source":"next","path":"start_menu/settings","at":0.5,
-        \\"service":"alpha.service","mode":"on","event":"bell","color":"#aabbcc","workspace":2,"automatic":true,"gap":12,"apps":["utility*"]}
+        \\"service":"alpha.service","mode":"on","event":"bell","color":"#aabbcc","workspace":2,"automatic":true,"gap":12,"apps":["utility*"],
+        \\"xcursor":"default","hyprcursor":""}
     ;
     inline for (protocol.commands.specs) |s| {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

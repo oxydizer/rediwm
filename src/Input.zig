@@ -163,6 +163,7 @@ cursor_theme_name: [128]u8 = undefined,
 cursor_theme_len: usize = 0,
 cursor_theme_size: u32 = 0,
 cursor_source: enum { default, theme, surface, hidden } = .default,
+hypr: @import("input/hypr_cursor.zig").Runtime = .{},
 cursor_name: ?[*:0]const u8 = "default",
 cursor_holds: std.EnumSet(input_cursor.Hold) = .{},
 client_cursor: input_cursor.ClientCursor = .{},
@@ -444,12 +445,16 @@ pub fn init(input: *Input, server: *Server) Server.CompositorError!void {
         input.new_virtual_pointer.link.init();
         log.warn("init: could not create virtual-pointer manager: {}", .{err});
     }
+    if (!server.greeter_mode and server.config.input.hyprcursor_theme.len > 0) {
+        _ = @import("input/hypr_cursor.zig").installId(input, server.config.input.hyprcursor_theme, false, true);
+    }
 }
 
 // input/cursor.zig
 pub const createCursorManager = input_cursor.createCursorManager;
 pub const rememberCursorTheme = input_cursor.rememberCursorTheme;
 pub const cursorThemeName = input_cursor.cursorThemeName;
+pub const hyprcursorThemeName = input_cursor.hyprcursorThemeName;
 pub const applyCursorTheme = input_cursor.applyCursorTheme;
 pub const reloadCursorTheme = input_cursor.reloadCursorTheme;
 pub const applyCursorThemeImpl = input_cursor.applyCursorThemeImpl;
@@ -462,6 +467,10 @@ pub const setClientCursor = input_cursor.setClientCursor;
 pub const refreshBusyCursor = input_cursor.refreshBusyCursor;
 pub const setShellCursor = input_cursor.setShellCursor;
 pub const setNamedCursor = input_cursor.setNamedCursor;
+
+pub fn hyprShape(input: *const Input, name: [*:0]const u8) bool {
+    return @import("input/hypr_cursor.zig").has(input, name);
+}
 
 pub fn deinit(input: *Input) void {
     if (input.tiling_grab) |*grab| {
@@ -507,6 +516,7 @@ pub fn deinit(input: *Input) void {
 
     // Reverse of init: cursor theme, cursor, then seat (the display still owns
     // the rest of the protocol objects until Server.deinit destroys it).
+    @import("input/hypr_cursor.zig").deinit(input);
     input.cursor_mgr.destroy();
     cursor_theme.deinit(gpa);
     input.client_cursor.clear();

@@ -241,6 +241,7 @@ fn updateWidgetProximity(input: *Input) void {
 }
 
 pub fn processCursorMotion(input: *Input, time_msec: u32) void {
+    @import("hypr_cursor.zig").noteScale(input);
     processMotion(input, time_msec, input.server.config.compositor.focus_follows_mouse);
 }
 

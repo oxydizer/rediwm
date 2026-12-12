@@ -6,6 +6,8 @@
 //! Xwayland's loaders) and remembers the value for children.
 const std = @import("std");
 const i18n = @import("i18n");
+const hypr_theme = @import("hyprcursor/theme.zig");
+const hypr_meta = @import("hyprcursor/meta.zig");
 
 /// The config value that follows the system cursor theme.
 pub const system_theme = @import("ui").xcursor.Theme.system_theme;
@@ -56,13 +58,21 @@ pub fn managerTheme(name: []const u8) ?[]const u8 {
     return name;
 }
 
+pub const Format = enum { system, xcursor, hyprcursor };
+
 pub const Theme = struct {
-    /// `cursor_theme` value: the theme's directory name.
+    /// Directory name. `default` is the system Xcursor alias.
     id: []const u8,
-    /// `Name=` from its index.theme, else the id.
+    /// Manifest name, or `Name=` from an Xcursor index.theme, else the id.
     label: []const u8,
     /// Built with RediWM (share/icons next to the binary).
     bundled: bool = false,
+    format: Format = .xcursor,
+};
+
+pub const Choice = struct {
+    id: []const u8,
+    format: Format,
 };
 
 /// Installed Xcursor themes (directories on XCURSOR_PATH with a `cursors/`
@@ -71,7 +81,7 @@ pub const Theme = struct {
 /// wins for a duplicate name, as for the loaders. Allocated in `arena`.
 pub fn list(arena: std.mem.Allocator, io: std.Io) ![]Theme {
     var themes: std.ArrayList(Theme) = .empty;
-    try themes.append(arena, .{ .id = system_theme, .label = i18n.tr("System default") });
+    try themes.append(arena, .{ .id = system_theme, .label = i18n.tr("System default"), .format = .system });
     const path = if (std.c.getenv("XCURSOR_PATH")) |value| std.mem.span(value) else default_path;
     const home = if (std.c.getenv("HOME")) |h| std.mem.span(h) else "";
     var dirs = std.mem.splitScalar(u8, path, ':');
@@ -86,30 +96,150 @@ pub fn list(arena: std.mem.Allocator, io: std.Io) ![]Theme {
             // "default" is the system alias that the first entry already covers.
             if (std.mem.eql(u8, entry.name, system_theme) or entry.name[0] == '.') continue;
             if (std.mem.indexOfAny(u8, entry.name, "\"\\") != null) continue;
-            if (indexOf(themes.items, entry.name) != null) continue;
+            if (indexOf(themes.items, .{ .id = entry.name, .format = .xcursor }) != null) continue;
             const cursors = try std.fmt.allocPrint(arena, "{s}/{s}/cursors", .{ base, entry.name });
             var cursors_dir = std.Io.Dir.cwd().openDir(io, cursors, .{}) catch continue;
             cursors_dir.close(io);
             const id = try arena.dupe(u8, entry.name);
             const index_path = try std.fmt.allocPrint(arena, "{s}/{s}/index.theme", .{ base, entry.name });
             const index = std.Io.Dir.cwd().readFileAlloc(io, index_path, arena, .limited(64 << 10)) catch "";
-            try themes.append(arena, .{ .id = id, .label = themeName(index) orelse id, .bundled = bundled });
+            try themes.append(arena, .{ .id = id, .label = themeName(index) orelse id, .bundled = bundled, .format = .xcursor });
         }
     }
+    try appendHyprcursorThemes(arena, io, &themes);
     std.mem.sort(Theme, themes.items[1..], {}, struct {
         fn lessThan(_: void, left: Theme, right: Theme) bool {
             if (left.bundled != right.bundled) return left.bundled;
             return std.ascii.lessThanIgnoreCase(left.label, right.label);
         }
     }.lessThan);
+    disambiguate(arena, themes.items);
     return themes.items;
 }
 
-pub fn indexOf(themes: []const Theme, id: []const u8) ?usize {
+/// What the cursor picker should show. A non-empty Hyprcursor id wins, including
+/// when its files are missing and the companion is on screen.
+pub fn choiceFor(xcursor_id: []const u8, hypr_id: []const u8) Choice {
+    if (hypr_id.len > 0) return .{ .id = hypr_id, .format = .hyprcursor };
+    if (managerTheme(xcursor_id) == null) return .{ .id = system_theme, .format = .system };
+    return .{ .id = xcursor_id, .format = .xcursor };
+}
+
+pub fn indexOf(themes: []const Theme, choice: Choice) ?usize {
     for (themes, 0..) |theme, i| {
-        if (std.mem.eql(u8, theme.id, id)) return i;
+        if (theme.format == choice.format and std.mem.eql(u8, theme.id, choice.id)) return i;
     }
     return null;
+}
+
+/// First matching Hyprcursor directory, in the same order as the picker.
+/// The caller frees the path.
+pub fn hyprcursorPath(allocator: std.mem.Allocator, io: std.Io, id: []const u8) !?[]u8 {
+    if (!validHyprId(id)) return null;
+    var roots: std.ArrayList([]u8) = .empty;
+    defer {
+        for (roots.items) |root| allocator.free(root);
+        roots.deinit(allocator);
+    }
+    try collectHyprRoots(allocator, &roots);
+    for (roots.items) |root| {
+        const path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ root, id });
+        if (std.Io.Dir.cwd().openDir(io, path, .{ .follow_symlinks = false })) |dir| {
+            defer dir.close(io);
+            if (hypr_theme.hasManifest(io, dir)) return path;
+        } else |_| {}
+        allocator.free(path);
+    }
+    return null;
+}
+
+fn appendHyprcursorThemes(arena: std.mem.Allocator, io: std.Io, themes: *std.ArrayList(Theme)) !void {
+    var roots: std.ArrayList([]u8) = .empty;
+    defer roots.deinit(arena);
+    try collectHyprRoots(arena, &roots);
+    for (roots.items) |root| {
+        const bundled = if (bundled_dir) |dir| std.mem.eql(u8, std.mem.trimEnd(u8, root, "/"), dir) else false;
+        var dir = std.Io.Dir.cwd().openDir(io, root, .{ .iterate = true }) catch continue;
+        defer dir.close(io);
+        var entries = dir.iterate();
+        while (entries.next(io) catch null) |entry| {
+            if (entry.kind != .directory or !validHyprId(entry.name)) continue;
+            if (indexOf(themes.items, .{ .id = entry.name, .format = .hyprcursor }) != null) continue;
+            const theme_dir = dir.openDir(io, entry.name, .{ .follow_symlinks = false }) catch continue;
+            defer theme_dir.close(io);
+            if (!hypr_theme.hasManifest(io, theme_dir)) continue;
+            const id = try arena.dupe(u8, entry.name);
+            const label = hyprLabel(arena, io, theme_dir) orelse id;
+            try themes.append(arena, .{ .id = id, .label = label, .bundled = bundled, .format = .hyprcursor });
+        }
+    }
+}
+
+fn collectHyprRoots(allocator: std.mem.Allocator, roots: *std.ArrayList([]u8)) !void {
+    if (bundled_dir) |dir| try appendRoot(allocator, roots, dir);
+    const home = if (std.c.getenv("HOME")) |value| std.mem.span(value) else "";
+    if (std.c.getenv("XDG_DATA_HOME")) |value| {
+        const path = try std.fmt.allocPrint(allocator, "{s}/icons", .{std.mem.span(value)});
+        defer allocator.free(path);
+        try appendRoot(allocator, roots, path);
+    } else if (home.len > 0) {
+        const path = try std.fmt.allocPrint(allocator, "{s}/.local/share/icons", .{home});
+        defer allocator.free(path);
+        try appendRoot(allocator, roots, path);
+    }
+    if (home.len > 0) {
+        const path = try std.fmt.allocPrint(allocator, "{s}/.icons", .{home});
+        defer allocator.free(path);
+        try appendRoot(allocator, roots, path);
+    }
+    const data_dirs = if (std.c.getenv("XDG_DATA_DIRS")) |value| std.mem.span(value) else "/usr/local/share:/usr/share";
+    var dirs = std.mem.splitScalar(u8, data_dirs, ':');
+    while (dirs.next()) |entry| {
+        if (entry.len == 0) continue;
+        const path = try std.fmt.allocPrint(allocator, "{s}/icons", .{entry});
+        defer allocator.free(path);
+        try appendRoot(allocator, roots, path);
+    }
+}
+
+fn appendRoot(allocator: std.mem.Allocator, roots: *std.ArrayList([]u8), path: []const u8) !void {
+    const trimmed = std.mem.trimEnd(u8, path, "/");
+    if (trimmed.len == 0) return;
+    for (roots.items) |have| if (std.mem.eql(u8, have, trimmed)) return;
+    try roots.append(allocator, try allocator.dupe(u8, trimmed));
+}
+
+fn validHyprId(id: []const u8) bool {
+    return id.len != 0 and id[0] != '.' and std.mem.indexOfAny(u8, id, "/\r\n\"") == null and hypr_meta.safeRelative(id);
+}
+
+fn hyprLabel(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir) ?[]u8 {
+    const manifest = hypr_theme.readManifest(arena, io, dir) catch return null;
+    defer hypr_meta.deinitManifest(arena, manifest);
+    if (manifest.name.len == 0) return null;
+    return arena.dupe(u8, manifest.name) catch null;
+}
+
+fn disambiguate(arena: std.mem.Allocator, themes: []Theme) void {
+    for (themes, 0..) |theme, index| {
+        if (!labelCollides(themes, index)) continue;
+        themes[index].label = switch (theme.format) {
+            .system => std.fmt.allocPrint(arena, "{s} ({s})", .{ theme.label, i18n.tr("System") }) catch continue,
+            .xcursor => std.fmt.allocPrint(arena, "{s} ({s})", .{ theme.label, i18n.tr("Xcursor") }) catch continue,
+            .hyprcursor => std.fmt.allocPrint(arena, "{s} ({s})", .{ theme.label, i18n.tr("Hyprcursor") }) catch continue,
+        };
+    }
+    for (themes, 0..) |theme, index| {
+        if (!labelCollides(themes, index)) continue;
+        themes[index].label = std.fmt.allocPrint(arena, "{s}, {s}", .{ theme.label, theme.id }) catch continue;
+    }
+}
+
+fn labelCollides(themes: []const Theme, index: usize) bool {
+    for (themes, 0..) |other, other_index| {
+        if (other_index != index and std.ascii.eqlIgnoreCase(other.label, themes[index].label)) return true;
+    }
+    return false;
 }
 
 /// `Name=` in the `[Icon Theme]` group.

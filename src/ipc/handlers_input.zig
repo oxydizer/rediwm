@@ -56,6 +56,18 @@ pub fn handleInputAction(
             server.input.warpCursor(new_x, new_y, VirtualInput.nowMs());
             return .{ .ok = .handled };
         },
+        .set_cursor_theme => |args| {
+            const size = args.size orelse server.config.input.cursor_size;
+            const applied = server.input.applyCursorThemeImpl(
+                args.xcursor,
+                args.hyprcursor orelse "",
+                size,
+                args.force,
+                args.picker,
+            );
+            if (!applied) return .{ .err = "CursorThemeNotLoaded: the previous cursor theme is unchanged" };
+            return .{ .ok = .handled };
+        },
         .pointer_button => |args| {
             const virtual_input = server.virtual_input orelse return .{ .err = "Unsupported" };
             if (client) |connected| {
