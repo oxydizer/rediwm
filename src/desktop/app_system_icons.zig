@@ -108,6 +108,11 @@ fn iconReferences(self: *App) [4]*?usize {
 
 pub fn setVisibility(self: *App, home: bool, trash: bool) bool {
     if (self.show_home == home and self.show_trash == trash) return false;
+    if (self.rubber) {
+        self.rubber = false;
+        self.down_ctrl = false;
+        self.ctrl_unselect = false;
+    }
     self.show_home = home;
     self.show_trash = trash;
     reconcile(self, draw.nowMs());

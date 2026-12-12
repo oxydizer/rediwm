@@ -3,6 +3,7 @@ const App = @import("app.zig").App;
 const grid = @import("grid.zig");
 const config = @import("config.zig");
 const watcher = @import("watcher.zig");
+const c = @import("c_gfx");
 
 const home: watcher.Item = .{ .builtin = .home, .path = "/home/user", .name = "Home", .icon = null, .folder = true };
 const trash: watcher.Item = .{ .builtin = .trash, .path = "/data/Trash/files", .name = "Trash", .icon = null, .folder = true };
@@ -87,6 +88,51 @@ test "hidden positions survive saving, restart, and occupied-cell recovery" {
     try std.testing.expectEqual(@as(usize, 1), restarted.icons.items.len);
     try std.testing.expect(restarted.setIconVisibility(true, true));
     try std.testing.expectEqual(chosen, restarted.icons.items[0].cell);
+}
+
+test "visibility changes end a held rubber band and erase its pixels" {
+    var app: App = .{ .worker = undefined, .geometry = .{ .w = 640, .h = 360 } };
+    defer app.deinit();
+    const first: watcher.Item = .{ .path = "/desktop/first", .name = "First", .icon = null, .cell = .{ .col = 3 } };
+    const second: watcher.Item = .{ .path = "/desktop/second", .name = "Second", .icon = null, .cell = .{ .col = 1 } };
+    _ = app.syncIcons(&.{ home, trash, first, second }, 0);
+    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 640, 360).?;
+    defer c.cairo_surface_destroy(surface);
+    const cr = c.cairo_create(surface).?;
+    defer c.cairo_destroy(cr);
+    const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
+    const sample = 30 * stride + 140 * 4;
+    const clear = [_]u8{ 0, 0, 0, 0 };
+
+    app.pointerMotion(120, 8);
+    app.ctrl = true;
+    app.pointerButton(272, true);
+    app.pointerMotion(300, 100);
+    try std.testing.expect(app.rubber and app.down_ctrl and app.icons.items[2].selected and !app.icons.items[3].selected);
+    app.prepareDamage();
+    app.paintAt(cr, &app.damage, 1000, false);
+    app.presented();
+    c.cairo_surface_flush(surface);
+    try std.testing.expect(!std.mem.eql(u8, &clear, c.cairo_image_surface_get_data(surface)[sample..][0..4]));
+
+    try std.testing.expect(app.setIconVisibility(false, true));
+    app.prepareDamage();
+    app.paintAt(cr, &app.damage, 1000, false);
+    app.presented();
+    c.cairo_surface_flush(surface);
+    try std.testing.expectEqualSlices(u8, &clear, c.cairo_image_surface_get_data(surface)[sample..][0..4]);
+    try std.testing.expect(!app.rubber and !app.down_ctrl and app.presented_selection == null);
+
+    app.pointerMotion(590, 100);
+    app.pointerButton(272, false);
+    try std.testing.expect(app.icons.items[1].selected and !app.icons.items[2].selected);
+
+    app.ctrl = false;
+    app.pointerMotion(120, 8);
+    app.pointerButton(272, true);
+    app.pointerMotion(590, 100);
+    app.pointerButton(272, false);
+    try std.testing.expect(!app.rubber and app.icons.items[1].selected and app.icons.items[2].selected);
 }
 
 test "late snapshots respect the latest visibility and keep hidden artwork current" {
