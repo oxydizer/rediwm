@@ -16,7 +16,7 @@ const button = ui.widgets.button;
 const card = @import("../files/properties_card.zig");
 const capacity = @import("volume_capacity.zig");
 
-const formatSize = @import("../files/app_draw.zig").formatSize;
+const formatSize = @import("ui").value_format.formatSize;
 const Rect = shell_ui.Rect;
 const a = std.heap.c_allocator;
 
