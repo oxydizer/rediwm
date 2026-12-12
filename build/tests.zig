@@ -628,19 +628,22 @@ fn addScenePassTests(ctx: Context) void {
     const run_owned = b.addRunArtifact(scene_pass_tests);
     run_owned.addArg("--owned-gles");
     b.step("test-owned-gles", "Compare the RediWM GLES renderer with wlroots GLES on the same device").dependOn(&run_owned.step);
-    const lifetime = b.addRunArtifact(scene_pass_tests);
-    lifetime.addArg("--owned-lifetime");
-    lifetime.setEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent-rediwm-test-session-bus");
-    lifetime.setEnvironmentVariable("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent-rediwm-test-system-bus");
-    if (b.graph.environ_map.get("REDIWM_TEST_LSAN")) |library| lifetime.setEnvironmentVariable("LD_PRELOAD", library);
-    b.step("test-owned-gles-lifetime", "Exercise independent EGL device lifetimes without a reference renderer").dependOn(&lifetime.step);
+    for ([_]bool{ false, true }) |vulkan| {
+        if (vulkan and !ctx.vulkan) continue;
+        const lifetime = b.addRunArtifact(scene_pass_tests);
+        lifetime.addArg(if (vulkan) "--owned-vulkan-lifetime" else "--owned-lifetime");
+        lifetime.setEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent-rediwm-test-session-bus");
+        lifetime.setEnvironmentVariable("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent-rediwm-test-system-bus");
+        if (b.graph.environ_map.get("WLR_RENDER_DRM_DEVICE")) |device| lifetime.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
+        if (b.graph.environ_map.get("REDIWM_TEST_LSAN")) |library| lifetime.setEnvironmentVariable("LD_PRELOAD", library);
+        b.step(if (vulkan) "test-owned-vulkan-lifetime" else "test-owned-gles-lifetime", "Exercise independent renderer lifetimes without a reference renderer").dependOn(&lifetime.step);
+    }
     const run_hdr_tests = b.addRunArtifact(scene_pass_tests);
     run_hdr_tests.addArg("--hdr");
     run_hdr_tests.setEnvironmentVariable("WLR_RENDERER", "gles2");
     if (b.graph.environ_map.get("WLR_RENDER_DRM_DEVICE")) |device| {
         run_scene_pass_tests.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
         run_owned.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
-        lifetime.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
         run_hdr_tests.setEnvironmentVariable("WLR_RENDER_DRM_DEVICE", device);
     }
     if (ctx.vulkan) {

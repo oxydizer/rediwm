@@ -131,7 +131,7 @@ static struct wlr_texture *texture_create(struct wlr_renderer *renderer, bool op
 
 // A separate process for leak checking. The reference renderer and the
 // YUV fixture open third-party EGL/GBM devices of their own.
-static void check_owned_lifetimes(void) {
+static void check_owned_lifetimes(bool vulkan) {
     enum { cycles = 50 };
     for (int i = 0; i < cycles; i++) {
         struct wl_display *display = wl_display_create();
@@ -139,9 +139,10 @@ static void check_owned_lifetimes(void) {
         struct wl_event_loop *loop = wl_display_get_event_loop(display);
         struct wlr_backend *backend = wlr_headless_backend_create(loop);
         assert(backend);
-        struct wlr_renderer *renderer = rediwm_owned_gles_create(backend);
+        struct wlr_renderer *renderer = vulkan ? rediwm_owned_vulkan_create(backend) : rediwm_owned_gles_create(backend);
         assert(renderer);
-        struct wlr_allocator *allocator = rediwm_owned_gles_allocator(renderer);
+        struct wlr_allocator *allocator = vulkan ? rediwm_owned_vulkan_allocator(renderer) :
+            rediwm_owned_gles_allocator(renderer);
         assert(allocator);
         struct rediwm_scene_renderer *scene = rediwm_scene_renderer_create_for_output(renderer, allocator, loop);
         assert(scene);
@@ -152,11 +153,24 @@ static void check_owned_lifetimes(void) {
         clear(pass);
         assert(wlr_render_pass_submit(pass));
         struct wlr_texture *texture = wlr_texture_from_buffer(renderer, output);
+        if (vulkan) {
+            // The last output may go away while a reader still owns a texture.
+            rediwm_scene_renderer_destroy(scene);
+            assert(!wlr_renderer_begin_buffer_pass(renderer, output, NULL));
+        }
         uint8_t pixel[4];
         assert(texture && wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
             .src_box = {0, 0, 1, 1}, .data = pixel, .stride = sizeof(pixel), .format = DRM_FORMAT_ABGR8888}));
         assert(abs(pixel[0] - 28) <= 1 && abs(pixel[1] - 59) <= 1 && abs(pixel[2] - 94) <= 1);
         wlr_texture_destroy(texture);
+        if (vulkan) {
+            scene = rediwm_scene_renderer_create_for_output(renderer, allocator, loop);
+            assert(scene);
+            pass = wlr_renderer_begin_buffer_pass(renderer, output, NULL);
+            assert(pass);
+            clear(pass);
+            assert(wlr_render_pass_submit(pass));
+        }
         wlr_buffer_drop(output);
         rediwm_scene_renderer_destroy(scene);
         wlr_allocator_destroy(allocator);
@@ -164,13 +178,14 @@ static void check_owned_lifetimes(void) {
         wlr_backend_destroy(backend);
         wl_display_destroy(display);
     }
-    eglReleaseThread();
-    printf("PASS: %d owned EGL device, output, capture and teardown cycles\n", cycles);
+    if (!vulkan) eglReleaseThread();
+    printf("PASS: %d owned %s device, output, capture and teardown cycles\n", cycles, vulkan ? "Vulkan" : "EGL");
 }
 
 int main(int argc, char **argv) {
-    if (argc == 2 && strcmp(argv[1], "--owned-lifetime") == 0) {
-        check_owned_lifetimes();
+    const bool vk_lifetime = argc == 2 && strcmp(argv[1], "--owned-vulkan-lifetime") == 0;
+    if (vk_lifetime || (argc == 2 && strcmp(argv[1], "--owned-lifetime") == 0)) {
+        check_owned_lifetimes(vk_lifetime);
         return 0;
     }
     const bool hdr_only = argc == 2 && strcmp(argv[1], "--hdr") == 0;
