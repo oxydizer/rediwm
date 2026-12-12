@@ -609,6 +609,7 @@ test "Sidebar separates Disks from Places; only mounted volumes eject" {
     // the volume if the view has not moved on meanwhile.
     var result = std.mem.zeroes(volumes_mod.Result);
     @memcpy(result.object[0..7], "/b/sdb1");
+    result.unmount = 1;
     app.device_op = .{ .id = try std.testing.allocator.dupe(u8, "/b/sdb1"), .unmount = true, .open = false, .navigation = app.navigation_count };
     result.ok = 1;
     app.deviceResult(&result);
