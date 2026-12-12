@@ -73,4 +73,15 @@ pub fn add(ctx: Context) void {
     install_cursors.addDirectoryArg(cursor_themes);
     install_cursors.addDirectoryArg(support.installed(.prefix, "share/icons"));
     b.getInstallStep().dependOn(&install_cursors.step);
+
+    // The qualified Neumorph hybrid bundle contains both Xcursor companions
+    // (including alias symlinks) and precompiled native Hyprcursor archives.
+    // Extract verbatim: reinstalling must not alter the approved artwork.
+    const install_neumorph = b.addSystemCommand(&.{
+        "sh", "-c", "mkdir -p \"$2\" && tar -xJf \"$1\" -C \"$2\"", "sh",
+    });
+    install_neumorph.addFileArg(b.path("assets/neumorph/themes.tar.xz"));
+    install_neumorph.addDirectoryArg(support.installed(.prefix, "share/icons"));
+    install_neumorph.step.dependOn(&install_cursors.step);
+    b.getInstallStep().dependOn(&install_neumorph.step);
 }
