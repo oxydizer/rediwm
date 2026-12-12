@@ -149,9 +149,10 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
         # A fresh process must not overwrite the regular clipboard either.
         reopened = launch("-e", sys.executable, "-c", SELECTION_PROBE)
         try:
-            ipc.wait_for("window_mapped", app_id="rediwm-terminal")
-            title("selection probe ready")
-            other = next(w for w in windows() if w["id"] != wid)
+            other = wait_for(
+                lambda: next((w for w in windows() if w["id"] != wid), None),
+                "reopened terminal window did not map",
+            )
             ipc.focus_window(other["id"])
             ipc.wait_for("window_geometry_settled", window_id=other["id"])
             ipc.wait_for_frame()
@@ -164,7 +165,8 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
             )
         finally:
             stop_process(reopened)
-            ipc.wait_for("window_closed", window_id=other["id"])
+            wait_for(lambda: all(w["id"] == wid for w in windows()),
+                     "reopened terminal window did not close")
             ipc.focus_window(wid)
             own_selection("kept clipboard")
 
