@@ -95,15 +95,23 @@ for name in $cursor_themes; do
         exit 1
     fi
 done
+# Copy all themes in one operation to preserve cross-theme hardlinks.
+install -d "${datadir}/icons"
+cursor_stage=$(mktemp -d "${datadir}/icons/.rediwm-cursors.XXXXXX")
+trap 'rm -rf -- "$stage" "$cursor_stage"' EXIT HUP INT TERM
+set --
 for name in $cursor_themes; do
-    theme="$release_dir/share/icons/$name"
-    rm -rf "${datadir}/icons/.$name-new"
-    install -d "${datadir}/icons"
-    cp -a "$theme" "${datadir}/icons/.$name-new"
-    chmod -R u=rwX,go=rX "${datadir}/icons/.$name-new"
-    rm -rf "${datadir}/icons/$name"
-    mv -T "${datadir}/icons/.$name-new" "${datadir}/icons/$name"
+    set -- "$@" "$release_dir/share/icons/$name"
 done
+cp -a "$@" "$cursor_stage/"
+for name in $cursor_themes; do
+    chmod -R u=rwX,go=rX "$cursor_stage/$name"
+done
+for name in $cursor_themes; do
+    rm -rf "${datadir}/icons/$name"
+    mv -T "$cursor_stage/$name" "${datadir}/icons/$name"
+done
+rmdir "$cursor_stage"
 # Bundled wallpapers, found through $ORIGIN/../share/rediwm/wallpapers.
 rm -rf "${datadir}/rediwm/.wallpapers-new"
 install -d "${datadir}/rediwm"

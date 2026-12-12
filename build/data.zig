@@ -67,21 +67,12 @@ pub fn add(ctx: Context) void {
     const cursorgen_run = b.addRunArtifact(cursorgen);
     cursorgen_run.addDirectoryArg(b.path("assets/cursors"));
     const cursor_themes = cursorgen_run.addOutputDirectoryArg("icons");
-    // Cursor aliases are symlinks, which InstallDir drops; cp -a keeps them.
-    // "$1/." copies the contents into the existing "$2" with GNU and BSD cp (-T is GNU only).
-    const install_cursors = b.addSystemCommand(&.{ "sh", "-c", "mkdir -p \"$2\" && cp -a \"$1/.\" \"$2\"", "sh" });
+    // Optimize in private staging, then publish complete themes. The original
+    // qualified archive remains unchanged.
+    const install_cursors = b.addSystemCommand(&.{"python3"});
+    install_cursors.addFileArg(b.path("tools/install_cursor_themes.py"));
     install_cursors.addDirectoryArg(cursor_themes);
+    install_cursors.addFileArg(b.path("assets/neumorph/themes.tar.xz"));
     install_cursors.addDirectoryArg(support.installed(.prefix, "share/icons"));
     b.getInstallStep().dependOn(&install_cursors.step);
-
-    // The qualified Neumorph hybrid bundle contains both Xcursor companions
-    // (including alias symlinks) and precompiled native Hyprcursor archives.
-    // Extract verbatim: reinstalling must not alter the approved artwork.
-    const install_neumorph = b.addSystemCommand(&.{
-        "sh", "-c", "mkdir -p \"$2\" && tar -xJf \"$1\" -C \"$2\"", "sh",
-    });
-    install_neumorph.addFileArg(b.path("assets/neumorph/themes.tar.xz"));
-    install_neumorph.addDirectoryArg(support.installed(.prefix, "share/icons"));
-    install_neumorph.step.dependOn(&install_cursors.step);
-    b.getInstallStep().dependOn(&install_neumorph.step);
 }
