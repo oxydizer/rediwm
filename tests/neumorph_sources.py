@@ -8,6 +8,7 @@ is preserved as a binary input because its final editable SVG is unavailable.
 from pathlib import Path
 from hashlib import sha256
 import io
+import posixpath
 import tarfile
 import zipfile
 
@@ -34,7 +35,10 @@ def check_tar(data):
             check_member_name(member.name)
             assert not member.islnk(), member.name
             if member.issym():
-                check_member_name(member.linkname)
+                assert not member.linkname.startswith("/"), member.name
+                target = posixpath.normpath(posixpath.join(
+                    posixpath.dirname(member.name), member.linkname))
+                assert target != ".." and not target.startswith("../"), member.name
             names.append(member.name)
         assert names, "empty inner tar"
         return names
