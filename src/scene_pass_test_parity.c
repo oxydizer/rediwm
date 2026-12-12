@@ -423,7 +423,14 @@ static void synchronization(struct rediwm_scene_renderer *r, struct wlr_buffer *
     });
     assert(wlr_render_pass_submit(base));
     uint8_t pixels[WIDTH * HEIGHT * 4];
-    read_pixels(r, buffer, pixels); // finish the submitted GPU work before querying
+    read_pixels(r, buffer, pixels);
+    // The readback can finish before the driver signals its exported fence
+    // (NVIDIA). Wait on that actual release point, with a hard deadline.
+    int fence = wlr_drm_syncobj_timeline_export_sync_file(timeline, 2);
+    assert(fence >= 0);
+    struct pollfd pending = {.fd = fence, .events = POLLIN};
+    assert(poll(&pending, 1, 2000) == 1 && pending.revents == POLLIN);
+    close(fence);
     bool signaled = false;
     assert(wlr_drm_syncobj_timeline_check(timeline, 2, DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT, &signaled));
     assert(signaled);

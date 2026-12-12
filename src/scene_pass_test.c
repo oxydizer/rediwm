@@ -10,6 +10,7 @@
 #include "scene_pass_yuv.c"
 #include "scene_graph.h"
 #include <math.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
