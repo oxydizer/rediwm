@@ -112,17 +112,21 @@ pub const Storage = struct {
     pub fn takeEjectNotice(self: *Storage, buf: []u8) ?[]const u8 {
         const monitor = self.monitor orelse return null;
         while (monitor.nextResult()) |result| {
-            const pending = self.pending orelse continue;
-            if (result.unmount == 0 or !std.mem.eql(u8, volumes.resultId(&result), volumes.text(&pending.object))) continue;
-            self.pending = null;
-            const name = volumes.text(&pending.name);
-            const i18n = @import("i18n");
-            return if (result.ok == 0)
-                volumes.failureMessage(buf, &result, name)
-            else
-                i18n.fmt(buf, i18n.tr("{name} can be safely removed"), .{ .name = name }) catch i18n.tr("Ejected");
+            if (self.acceptEjectResult(&result, buf)) |message| return message;
         }
         return null;
+    }
+
+    fn acceptEjectResult(self: *Storage, result: *const volumes.Result, buf: []u8) ?[]const u8 {
+        const pending = self.pending orelse return null;
+        if (result.unmount == 0 or !std.mem.eql(u8, volumes.resultId(result), volumes.text(&pending.object))) return null;
+        self.pending = null;
+        const name = volumes.text(&pending.name);
+        const i18n = @import("i18n");
+        return if (result.ok == 0)
+            volumes.failureMessage(buf, result, name)
+        else
+            i18n.fmt(buf, i18n.tr("{name} can be safely removed"), .{ .name = name }) catch i18n.tr("Ejected");
     }
 
     /// Filesystem type from the same verified provider record as the icon.
@@ -257,4 +261,28 @@ test "desktop volume Open rejects removed records and mounts replaced at the sam
     try std.testing.expect(containsMount(&.{item}, 65, "/mnt/alias"));
     try std.testing.expect(containsMount(&.{item}, 66, path));
     try std.testing.expect(!containsMount(&.{item}, 66, "/mnt/other"));
+}
+
+test "desktop eject retains ownership across visibility changes and rejects unrelated results" {
+    var storage: Storage = .{ .revision = 1, .pending = .{} };
+    fixture(&storage.pending.?.object, "/b/sdb1");
+    fixture(&storage.pending.?.name, "BACKUP");
+    try std.testing.expect(storage.setRevision(2, undefined));
+    try std.testing.expect(storage.pending != null);
+    try std.testing.expect(storage.setRevision(3, undefined));
+    try std.testing.expectError(error.DeviceOperationPending, storage.eject(.{ .revision = 3, .mount_id = 1 }, "/mnt/backup", "BACKUP"));
+    var result = std.mem.zeroes(volumes.Result);
+    fixture(&result.object, "/b/sdb1");
+    var buf: [256]u8 = undefined;
+    try std.testing.expect(storage.acceptEjectResult(&result, &buf) == null);
+    result.unmount = 1;
+    fixture(&result.object, "/b/sdc1");
+    try std.testing.expect(storage.acceptEjectResult(&result, &buf) == null);
+    try std.testing.expect(storage.pending != null);
+    fixture(&result.object, "/b/sdb1");
+    fixture(&result.code, "org.freedesktop.UDisks2.Error.DeviceBusy");
+    try std.testing.expectEqualStrings("BACKUP is busy", storage.acceptEjectResult(&result, &buf).?);
+    try std.testing.expect(storage.pending == null);
+    try std.testing.expect(storage.acceptEjectResult(&result, &buf) == null);
+    try std.testing.expectError(error.VolumeGone, storage.eject(.{ .revision = 3, .mount_id = 1 }, "/mnt/backup", "BACKUP"));
 }
