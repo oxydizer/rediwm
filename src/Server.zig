@@ -325,6 +325,8 @@ pub fn findToplevelById(server: *Server, id: u64) ?*@import("Toplevel.zig") {
     return null;
 }
 
+pub const usesVulkan = @import("server/renderer.zig").usesVulkan;
+
 /// Raw CLOCK_MONOTONIC milliseconds for the undo coalescing window.
 /// Must NOT use anim.nowMs() — integration tests pin that clock to a fixed
 /// value, which would coalesce every zoom step into the first one forever.

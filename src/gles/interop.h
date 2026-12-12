@@ -52,3 +52,8 @@ static inline bool gles_has_extension(const char *extensions, const char *name) 
     }
     return false;
 }
+
+struct rediwm_scene_renderer;
+struct wlr_renderer *rediwm_owned_gles_create(struct wlr_backend *);
+bool rediwm_renderer_is_owned_gles(struct wlr_renderer *);
+void gles_set_scene(struct wlr_renderer *, struct rediwm_scene_renderer *);

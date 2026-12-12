@@ -237,12 +237,16 @@ struct rediwm_scene_renderer *rediwm_scene_renderer_create(struct wlr_renderer *
     }
     scene_pass_leave(r, &state);
     if (!ok) { free(r); return NULL; }
+    gles_set_scene(renderer, r);
     return r;
 }
 void rediwm_scene_renderer_destroy(struct rediwm_scene_renderer *r) {
     if (!r) return;
     assert(!r->active);
-    if (!r->vk) scene_pass_yuv_finish(r);
+    if (!r->vk) {
+        gles_set_scene(r->renderer, NULL);
+        scene_pass_yuv_finish(r);
+    }
     struct gl_state state;
     if (scene_pass_enter(r, &state)) {
         if (!r->vk) {

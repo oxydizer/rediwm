@@ -1,10 +1,13 @@
-#define WLR_USE_UNSTABLE
-#include "interop.h"
-#include <drm_fourcc.h>
+#include "internal.h"
 #include <wlr/render/egl.h>
 #include <wlr/render/wlr_texture.h>
 
 bool gles_context_get(struct wlr_renderer *renderer, struct gles_context *context) {
+    struct owned_gles *owned = owned_gles_from_renderer(renderer);
+    if (owned) {
+        *context = owned->egl;
+        return true;
+    }
     if (!wlr_renderer_is_gles2(renderer)) return false;
     struct wlr_egl *egl = wlr_gles2_renderer_get_egl(renderer);
     context->display = wlr_egl_get_display(egl);
@@ -13,16 +16,26 @@ bool gles_context_get(struct wlr_renderer *renderer, struct gles_context *contex
 }
 
 bool gles_extension(struct wlr_renderer *renderer, const char *name) {
+    struct owned_gles *owned = owned_gles_from_renderer(renderer);
+    if (owned) return gles_has_extension(owned->extensions, name);
     return wlr_gles2_renderer_check_ext(renderer, name);
 }
 
 GLuint gles_buffer_fbo(struct wlr_renderer *renderer, struct wlr_buffer *buffer) {
+    struct owned_gles *owned = owned_gles_from_renderer(renderer);
+    if (owned) return owned_gles_fbo(owned, buffer);
     return wlr_gles2_renderer_get_buffer_fbo(renderer, buffer);
 }
 
 bool gles_texture_get(struct wlr_renderer *renderer, struct wlr_texture *texture,
         struct wlr_gles2_texture_attribs *attribs) {
-    if (!texture || texture->renderer != renderer || !wlr_texture_is_gles2(texture)) return false;
+    if (!texture || texture->renderer != renderer) return false;
+    if (rediwm_renderer_is_owned_gles(renderer)) {
+        struct owned_texture *owned = wl_container_of(texture, owned, base);
+        *attribs = owned->gl;
+        return true;
+    }
+    if (!wlr_texture_is_gles2(texture)) return false;
     wlr_gles2_texture_get_attribs(texture, attribs);
     return true;
 }
