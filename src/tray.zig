@@ -14,6 +14,7 @@ const context_menu = @import("ui").context_menu;
 const menu_glide = @import("ui").menu_glide;
 const anim = @import("ui").anim;
 const cairo = @import("ui").cairo;
+const interaction_surface = @import("ui").interaction_surface;
 const c = @import("c_gfx");
 const gpa = @import("main.zig").gpa;
 const watcher = "org.kde.StatusNotifierWatcher";
@@ -94,6 +95,14 @@ pub const Tray = struct {
     /// Output whose frame samples the highlight. Others leave it alone.
     menu_wlr: ?*wlr.Output = null,
     menu_glide: menu_glide.Glide = .{},
+    /// Pointer position in buffer-local logical coordinates (the shadow
+    /// margin included), refreshed by every motion while the menu is open.
+    /// Drives the shared proximity glow; keyboard navigation never touches it.
+    menu_pointer: ?[2]f32 = null,
+    /// Glow state for the last painted page's rows, in row order.
+    /// `closeMenu` and a submenu switch clear it, so a reopen starts fresh.
+    menu_glow: [context_menu.Page.capacity]interaction_surface.GlowEntry = @splat(.{}),
+    menu_glow_count: usize = 0,
     selected: ?usize = null,
     row_offset: usize = 0,
     /// The rows on screen, as last drawn; clicks are matched against these.
@@ -283,6 +292,8 @@ pub const Tray = struct {
         self.menu_node = null;
         self.menu_wlr = null;
         self.menu_glide.reset();
+        self.menu_pointer = null;
+        self.menu_glow_count = 0;
         self.clearRows();
         self.parents.clearRetainingCapacity();
         self.selected = null;
@@ -302,6 +313,7 @@ pub const Tray = struct {
         self.row_offset = 0;
         self.selected = null;
         self.menu_glide.reset();
+        self.menu_glow_count = 0;
         self.clearRows();
         if (self.menu_node) |node| {
             node.node.destroy();
@@ -386,9 +398,25 @@ pub const Tray = struct {
 
     pub fn menuMotion(self: *Tray, x: f64, y: f64) void {
         const selected = self.rowAt(x, y);
-        if (self.selected == selected) return;
+        self.menu_pointer = .{
+            @floatCast(x - @as(f64, @floatFromInt(self.menu_box.x)) + shadow_margin),
+            @floatCast(y - @as(f64, @floatFromInt(self.menu_box.y)) + shadow_margin),
+        };
+        // Proximity follows every motion, not only row transitions: samples
+        // compare equal beyond glow reach, so a distant or stationary
+        // pointer still requests nothing.
+        if (self.selected == selected and !self.menuGlowMoved()) return;
         self.selected = selected;
         self.paintMenu();
+    }
+
+    fn menuGlowMoved(self: *Tray) bool {
+        return interaction_surface.resampleGlow(self.menu_glow[0..self.menu_glow_count], self.menu_pointer, .{
+            .x = 0,
+            .y = 0,
+            .w = @floatFromInt(self.menu_box.width + 2 * shadow_margin),
+            .h = @floatFromInt(self.menu_box.height + 2 * shadow_margin),
+        });
     }
 
     pub fn menuScroll(self: *Tray, delta: f64) void {
@@ -484,6 +512,7 @@ pub const Tray = struct {
         // as separators move through it.
         const height = if (last_page > 0) self.menu_bounds.height else page.height();
         if (width <= 0 or height <= 0) return;
+        self.menu_glow_count = 0;
         self.menu_box.width = width;
         self.menu_box.height = height;
         self.menu_box.x = std.math.clamp(self.menu_box.x, self.menu_bounds.x, self.menu_bounds.x + self.menu_bounds.width - width);
@@ -519,6 +548,22 @@ pub const Tray = struct {
             var box = page.rowBox(i, width);
             box.x += shadow_margin;
             box.y += shadow_margin;
+            // The glow follows the shared contract: above the row highlight
+            // (the glide below, the row's own fill), below its icon and
+            // label. Disabled rows never light.
+            if (self.menu_glow_count < self.menu_glow.len) {
+                const entry = &self.menu_glow[self.menu_glow_count];
+                entry.rect = .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) };
+                entry.enabled = row.enabled;
+                self.menu_glow_count += 1;
+            }
+            if (row.enabled) cairo.drawProximityGlow(
+                cr,
+                .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) },
+                7,
+                if (self.menu_pointer) |p| cairo.Point{ .x = p[0], .y = p[1] } else null,
+                .{ .x = shadow_margin, .y = shadow_margin, .w = @floatFromInt(width), .h = @floatFromInt(height) },
+            );
             context_menu.row(cr, box, .{
                 .label = row.label,
                 .icon = if (row.checked) .checkmark else if (row.id == -1) .chevron_left else null,
@@ -929,4 +974,43 @@ test "SNI malformed pixmap dimensions are ignored" {
     defer item.deinit();
     try readPixmap(&item, &r, true);
     try std.testing.expectEqual(@as(usize, 0), item.attention_pixels.len);
+}
+
+test "tray menu glow follows page rows and clears on close" {
+    var tray: Tray = .{ .server = undefined, .conn = undefined };
+    tray.menu_box = .{ .x = 400, .y = 100, .width = 216, .height = 100 };
+    // Two rows as the paint records them: row boxes carry the shadow margin.
+    tray.menu_glow_count = 2;
+    tray.menu_glow[0].rect = .{ .x = 14, .y = 14, .w = 204, .h = 32 };
+    tray.menu_glow[1].rect = .{ .x = 14, .y = 46, .w = 204, .h = 32 };
+
+    // Motion inside the first row, in buffer-local coordinates. The second
+    // row is 8 px away: both light, each from its own edges.
+    tray.menuMotion(420, 130);
+    try std.testing.expectEqual(@as(f32, 0), tray.menu_glow[0].sample.distance);
+    try std.testing.expectEqual(@as(f32, 8), tray.menu_glow[1].sample.distance);
+    // The same position again repaints nothing.
+    tray.menuMotion(420, 130);
+    // Movement within the same row still repaints.
+    tray.menuMotion(430, 140);
+
+    // A disabled row never lights.
+    tray.menu_glow[1].enabled = false;
+    tray.menuMotion(420, 160);
+    try std.testing.expect(std.math.isInf(tray.menu_glow[1].sample.distance));
+
+    // Beyond reach every position is the same inactive sample.
+    tray.menuMotion(600, 400);
+    try std.testing.expect(std.math.isInf(tray.menu_glow[0].sample.distance));
+    tray.menuMotion(700, 450);
+
+    // Leave the menu's company entirely: close clears the pointer and rows.
+    tray.menu_glow[0].enabled = true;
+    tray.menuMotion(420, 130);
+    tray.closeMenu();
+    try std.testing.expect(tray.menu_pointer == null);
+    try std.testing.expectEqual(@as(usize, 0), tray.menu_glow_count);
+    // A motion after close samples nothing and paints nothing.
+    tray.menuMotion(420, 130);
+    try std.testing.expectEqual(@as(?usize, null), tray.selected);
 }
