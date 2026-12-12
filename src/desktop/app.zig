@@ -235,7 +235,7 @@ pub const App = struct {
 
     pub fn sync(self: *App) void {
         if (self.worker.takeVolumeCapacityResult()) |result| {
-            if (self.edit == .volume_properties and result.token == self.volume_card_token and std.meta.eql(self.volume_card_target, @as(?@import("mounted_volumes.zig").Target, result.target))) {
+            if (self.edit == .volume_properties and result.token == self.volume_card_token and self.volume_card_target != null and std.meta.eql(self.volume_card_target.?, result.target)) {
                 if (self.volume_card) |*card| {
                     card.accept(result.filesystemType(), result.capacity, result.error);
                     self.invalidate();
