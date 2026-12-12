@@ -115,7 +115,7 @@ pub const VolumeCapacityResult = struct {
 
     pub fn filesystemType(self: *const VolumeCapacityResult) []const u8 {
         return self.filesystem[0..self.filesystem_len];
-    },
+    }
 };
 
 pub const Command = struct {
