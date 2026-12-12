@@ -53,6 +53,11 @@ Desktop keyboard focus and compositor drop targets are in the
   file whose own Name/Icon are never shown. Allow Launching is `chmod u+x`.
 * Launches go through `app_scope.place` like every other user app: the worker
   hands pids over with `Worker.takeStarted`.
+* `trash_monitor.zig` observes the home Trash through Files' native presence
+  check and `platform.watch`. Its thread owns its path and wake descriptors and
+  may outlive Desktop destruction if a filesystem call stalls. Desktop stops
+  polling before releasing it. Snapshot acceptance checks both theme and Trash
+  state. An unreadable Trash retains its last known artwork.
 * The Trash icon's Properties is Files' window, not a desktop popup:
   `files/trash_properties.zig`, held in `App.trash_card` (`edit ==
   .trash_properties`) and routed like the delete dialog (paint, `promptRect`,
