@@ -109,7 +109,7 @@ pub const VolumeCapacityResult = struct {
     token: u64,
     target: mounted_volumes.Target,
     capacity: ?@import("volume_capacity.zig").Capacity = null,
-    error: ?@import("volume_capacity.zig").Error = null,
+    failure: ?@import("volume_capacity.zig").Error = null,
     filesystem: [64]u8 = @splat(0),
     filesystem_len: usize = 0,
 
@@ -800,7 +800,7 @@ pub const Worker = struct {
                 const target = cmd.volume orelse return error.MissingVolumeTarget;
                 var result: VolumeCapacityResult = .{ .token = cmd.token, .target = target };
                 if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path)) {
-                    result.error = error.MountChanged;
+                    result.failure = error.MountChanged;
                 } else {
                     if (self.volume_storage.filesystemType(target, cmd.path)) |kind| {
                         result.filesystem_len = @min(kind.len, result.filesystem.len);
@@ -809,14 +809,14 @@ pub const Worker = struct {
                     if (@import("volume_capacity.zig").probe(cmd.path, target.mount_id)) |value| {
                         result.capacity = value;
                     } else |err| {
-                        result.error = err;
+                        result.failure = err;
                     }
                 }
                 // Revocation while probing wins; never publish stats for a stale session.
                 if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path)) {
                     result.capacity = null;
                     result.filesystem_len = 0;
-                    result.error = error.MountChanged;
+                    result.failure = error.MountChanged;
                 }
                 _ = c.pthread_mutex_lock(&self.mutex);
                 self.volume_capacity_result = result;
