@@ -50,6 +50,7 @@ static void destroy(struct wlr_renderer *renderer) {
     assert(!owner->scene);
     if (owner->display) owner->display->exporter = NULL;
     vk_owned_textures_finish(owner);
+    wlr_drm_format_set_finish(&owner->video_copy);
     wlr_drm_format_set_finish(&owner->exportable);
     wlr_drm_format_set_finish(&owner->sample);
     wlr_drm_format_set_finish(&owner->shm);

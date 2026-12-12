@@ -172,7 +172,7 @@ bool vk_sample_texture(struct vk_frame *frame, unsigned unit, struct wlr_texture
     VkFormat format;
     if (owned) {
         sample->image = owned->image->image;
-        format = owned->pixels->format;
+        format = owned->image->video_copy ? VK_FORMAT_G16_B16R16_2PLANE_420_UNORM : owned->pixels->format;
     } else {
         struct wlr_vk_image_attribs attr;
         wlr_vk_texture_get_image_attribs(sample->owned ? sample->owned : texture, &attr);
@@ -194,7 +194,8 @@ bool vk_sample_texture(struct vk_frame *frame, unsigned unit, struct wlr_texture
             vkCreateImageView(frame->device->dev,
                               &(VkImageViewCreateInfo){.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                                                        .pNext = sample->conversion ? &conversion : NULL,
-                                                       .image = sample->image,
+                                                       .image = owned && owned->image->video_copy ?
+                                                           owned->image->video_copy->image : sample->image,
                                                        .format = format,
                                                        .viewType = VK_IMAGE_VIEW_TYPE_2D,
                                                        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}},

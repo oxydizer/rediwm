@@ -132,7 +132,7 @@ static bool import_texture(struct owned_vk_texture *texture, struct wlr_buffer *
             !wlr_drm_format_set_has(&owner->sample, dma->format, dma->modifier)) return false;
     texture->pixels = vk_pixels(dma->format);
     if (!texture->pixels || (!texture->pixels->bytes && (dma->width % 2 || dma->height % 2))) return false;
-    texture->image = vk_sample_image(&owner->gpu, buffer, &owner->imports, vk_sample_usage(texture->pixels));
+    texture->image = vk_sample_image(&owner->gpu, buffer, &owner->imports, vk_sample_usage(owner, texture->pixels, dma->modifier));
     if (!texture->image) return false;
     texture->source = wlr_buffer_lock(buffer);
     return true;

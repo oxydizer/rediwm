@@ -137,7 +137,8 @@ static struct vk_image *create_image(struct vk_device *device, VkFormat format, 
         VkDrmFormatModifierPropertiesListEXT modifiers;
         if (!vk_attachment_backing(dma) || !vk_format_modifiers(device, format, &modifiers)) return NULL;
         VkFormatFeatureFlags required = usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT ?
-            attachment_features : VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+            attachment_features : usage & VK_IMAGE_USAGE_SAMPLED_BIT ?
+            VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT : VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
         const uint32_t count = vk_modifier_planes(&modifiers, dma->modifier, required);
         free(modifiers.pDrmFormatModifierProperties);
         if (count != (uint32_t)dma->n_planes) return NULL;
@@ -220,6 +221,7 @@ fail:
 
 void vk_image_unref(struct vk_image *image) {
     if (!image || --image->refs) return;
+    vk_image_unref(image->video_copy);
     VkDevice dev = image->device->dev;
     vkDestroyFramebuffer(dev, image->framebuffer, NULL);
     vkDestroyImageView(dev, image->view, NULL);
@@ -254,6 +256,15 @@ static struct vk_image *import_image(struct vk_device *device, struct wlr_buffer
     entry->image = usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT ?
         vk_make_image(device, format, dma.width, dma.height, &dma) :
         create_image(device, format, dma.width, dma.height, &dma, usage);
+    if (entry->image && usage == VK_IMAGE_USAGE_TRANSFER_SRC_BIT) {
+        entry->image->video_copy = create_image(device, VK_FORMAT_G16_B16R16_2PLANE_420_UNORM,
+            dma.width, dma.height, NULL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        if (!entry->image->video_copy) {
+            vk_image_unref(entry->image);
+            free(entry);
+            return NULL;
+        }
+    }
     if (!entry->image) {
         free(entry);
         return NULL;

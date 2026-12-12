@@ -66,6 +66,7 @@ struct vk_device {
 };
 struct vk_image {
     struct vk_device *device;
+    struct vk_image *video_copy;
     size_t refs;
     VkImage image;
     VkImageView view;

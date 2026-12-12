@@ -303,6 +303,31 @@ static bool first_use(const struct vk_frame *frame, const struct vk_sample *samp
     return false;
 }
 
+// P010 has its ten significant bits at the high end of each 16-bit word.
+// Copy each plane once per submission and sample the result with the same
+// immutable range/matrix conversion used by directly filterable video.
+static void copy_p010(VkCommandBuffer commands, struct vk_image *source) {
+    uint32_t family = source->device->family;
+    VkImage dest = source->video_copy->image;
+    vk_barrier(commands, source->image, VK_QUEUE_FAMILY_FOREIGN_EXT, family, VK_IMAGE_LAYOUT_GENERAL,
+        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, VK_ACCESS_TRANSFER_READ_BIT);
+    vk_barrier(commands, dest, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+    VkImageCopy regions[2];
+    for (unsigned i = 0; i < 2; i++) {
+        VkImageSubresourceLayers plane = {VK_IMAGE_ASPECT_PLANE_0_BIT << i, 0, 0, 1};
+        regions[i] = (VkImageCopy){.srcSubresource = plane, .dstSubresource = plane,
+            .extent = {source->width >> i, source->height >> i, 1}};
+    }
+    vkCmdCopyImage(commands, source->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        dest, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 2, regions);
+    vk_barrier(commands, dest, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vk_barrier(commands, source->image, family, VK_QUEUE_FAMILY_FOREIGN_EXT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_READ_BIT, 0);
+}
+
 static void frame_barriers(struct vk_frame *frame) {
     const struct vk_commands *commands = frame->commands;
     uint32_t family = frame->device->family;
@@ -320,9 +345,16 @@ static void frame_barriers(struct vk_frame *frame) {
     wl_list_for_each(sample, &frame->samples, link) {
         if (!sample->external && !frame->device->owned) continue;
         if (!first_use(frame, sample)) continue;
-        if (!sample->external) {
-            vk_record_upload(commands->acquire, vk_owned_texture(sample->owned));
-            continue;
+        if (frame->device->owned) {
+            struct owned_vk_texture *texture = vk_owned_texture(sample->owned);
+            if (!sample->external) {
+                vk_record_upload(commands->acquire, texture);
+                continue;
+            }
+            if (texture->image->video_copy) {
+                copy_p010(commands->acquire, texture->image);
+                continue;
+            }
         }
         vk_barrier(commands->acquire, sample->image, VK_QUEUE_FAMILY_FOREIGN_EXT, family, VK_IMAGE_LAYOUT_GENERAL,
                    sample->layout, 0, VK_ACCESS_SHADER_READ_BIT);

@@ -10,7 +10,7 @@ struct owned_vk {
     VkInstance instance;
     struct vk_device gpu;
     struct rediwm_scene_renderer *scene;
-    struct wlr_drm_format_set shm, sample, exportable;
+    struct wlr_drm_format_set shm, sample, exportable, video_copy;
     PFN_vkGetMemoryFdKHR get_fd;
     PFN_vkGetImageDrmFormatModifierPropertiesEXT get_modifier;
     struct wl_list textures, imports;
@@ -42,7 +42,7 @@ bool vk_init_interop(struct vk_device *);
 bool vk_init_formats(struct owned_vk *);
 bool vk_export_dmabuf(struct wlr_renderer *, const uint64_t *, unsigned, struct wlr_dmabuf_attributes *);
 const struct vk_pixels *vk_pixels(uint32_t);
-VkImageUsageFlags vk_sample_usage(const struct vk_pixels *);
+VkImageUsageFlags vk_sample_usage(const struct owned_vk *, const struct vk_pixels *, uint64_t);
 struct wlr_texture *vk_texture_from_buffer(struct wlr_renderer *, struct wlr_buffer *);
 void vk_owned_textures_finish(struct owned_vk *);
 bool vk_texture_read(struct wlr_texture *, const struct wlr_texture_read_pixels_options *);
