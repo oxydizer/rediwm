@@ -528,6 +528,14 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     else if (veiled->linear_valid) {
         pixman_region32_intersect_rect(&draw, &out->pending_commit_damage, 0, 0, v.width, v.height);
     } else pixman_region32_init_rect(&draw, 0, 0, v.width, v.height);
+    // D3.5d experiment A (also half of C): draw the whole output every frame
+    // from the current scene, with the blur decisions left as they were. The
+    // swapchain's own damage history is untouched, so a buffer acquired later
+    // still repaints everything it missed; only this frame draws more.
+    if (scene_output_experiment() & EXPERIMENT_FULL_REPAINT) {
+        pixman_region32_fini(&draw);
+        pixman_region32_init_rect(&draw, 0, 0, buffer->width, buffer->height);
+    }
     device_region(&covered, &v, false);
     pixman_region32_subtract(&background, &draw, &covered);
     if (floor(v.scale) != v.scale) {

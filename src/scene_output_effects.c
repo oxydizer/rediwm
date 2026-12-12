@@ -138,6 +138,16 @@ bool scene_output_decide_effects(struct rediwm_output_renderer *r, struct output
             }
         }
         if (out->hold_glass && c->carried && !reblur) out->glass_deferred = true;
+        // D3.5d experiment B (also half of C): re-take this blur every frame,
+        // so a kept one can be ruled out (or in) as the flicker's source. A
+        // held effect keeps its carry unless REDIWM_D3_HOLD_OVERRIDE=1 asks
+        // for the held case too — the plain window drag under investigation
+        // holds no bar, but camera motion and edge pans hold every glass,
+        // and their end-of-hold refresh is a candidate for the abrupt
+        // transition the recordings show.
+        if (!reblur && (scene_output_experiment() & EXPERIMENT_FORCED_REFRESH) &&
+                (!held || scene_output_experiment_holds()))
+            reblur = true;
         e->reblur = reblur;
         if (reblur) {
             const struct wlr_box own = device_box(e->box, v);
