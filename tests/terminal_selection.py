@@ -1,6 +1,5 @@
 """RediTerm clipboard, terminal mouse, and scrollback link checks."""
 import os
-import base64
 import re
 import shutil
 import shlex
@@ -255,7 +254,9 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
         second = wait_for(lambda: next((w["id"] for w in windows() if w["id"] != first), None),
                           "same-process window did not open")
         focus(second)
-        ipc.type_text(shlex.join([sys.executable, "-c", "import base64; exec(base64.b64decode(" + repr(base64.b64encode(SELECTION_PROBE.encode())) + "))", "selection-second.bin"]))
+        probe_file = work / "selection-persistence-probe.py"
+        probe_file.write_text(SELECTION_PROBE)
+        ipc.type_text(shlex.join([sys.executable, str(probe_file), "selection-second.bin"]))
         ipc.key_down_up(28)
         assert ready(exclude=first) == second
         select_word(second, "two", False)
@@ -275,7 +276,8 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
                 stop_process(source)
         if app is not None:
             stop_process(app)
-        wait_for(lambda: not windows(), "persistence probe did not close")
+        # Avoid masking an earlier IPC timeout with a second request on the dead socket.
+        # The enclosing compositor fixture owns remaining window cleanup.
 
 
 
