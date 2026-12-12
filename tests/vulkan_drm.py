@@ -49,9 +49,9 @@ def place_probe(ipc, window_id, output):
     ipc.wait_for("window_geometry_settled", window_id=window_id)
 
 
-def read_presentation(probe, probe_log):
+def read_presentation(probe, probe_log, command="present"):
     before = len(probe_log.read_text())
-    probe.stdin.write("present\n")
+    probe.stdin.write(command + "\n")
     probe.stdin.flush()
 
     def response():

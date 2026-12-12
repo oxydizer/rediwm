@@ -3,6 +3,7 @@
 
 import argparse
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -13,6 +14,8 @@ from capture import rgba, wait_for_capture_sessions
 from capture_fixture import build_client
 from desktop_zoom import wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
+from presentation_time import build_client as build_egl
+from vulkan_drm import read_presentation
 
 SYNC_SUBMISSIONS_PER_RESIZE = 12
 KEY_F12 = 88
@@ -144,6 +147,46 @@ def exercise_cube(ipc, recorder, output, env, tmp, cycle):
     finally:
         if cube.poll() is None:
             stop_process(cube)
+
+
+def check_reused_pixels(ipc, recorder, output, env, tmp):
+    # A changing fingerprint alone cannot detect a stale swapchain slot.
+    # Match both halves of each presented EGL frame through the live share.
+    directory = tmp / "egl"
+    directory.mkdir()
+    build_egl(directory, scanout=True)
+    log, trace = directory / "feedback", directory / "wayland"
+    with log.open("w") as feedback, trace.open("w") as protocol:
+        probe = subprocess.Popen([str(directory / "client"), "2"], env=dict(env, WAYLAND_DEBUG="1"),
+                                 stdin=subprocess.PIPE, stdout=feedback, stderr=protocol, text=True)
+    try:
+        wait_for(lambda: "ready" in log.read_text(), "EGL probe did not present")
+        window = wait_for(lambda: next((w for w in ipc.get_windows()
+                                       if w["app_id"] == "rediwm.presentation-fixture"), None), "no EGL window")
+        ipc.action("move_window_to", {"id": window["id"], "x": 320, "y": 100})
+        ipc.wait_for("window_geometry_settled", window_id=window["id"])
+        box = ipc.get_window_debug(window["id"])["client_box"]
+        scale = output["scale"]
+        for frame in range(1, 25):
+            left, right = frame & 7, (frame >> 3) & 7
+            read_presentation(probe, log, f"pattern {left} {right}")
+            recorder.send("next_frame")
+            recorder.ready(output)
+            for fraction, color in ((.25, left), (.75, right)):
+                x = round((box["x"] - output["x"] + fraction * box["width"]) * scale)
+                y = round((box["y"] - output["y"] + .5 * box["height"]) * scale)
+                expected = tuple(255 if color & bit else 0 for bit in (1, 2, 4))
+                pixel = recorder.pixel(x, y)
+                assert pixel == expected, (frame, fraction, pixel, expected)
+        messages = trace.read_text(errors="replace")
+        assert "zwp_linux_buffer_params_v1" in messages, "probe did not allocate DMA-BUFs"
+        slots = re.findall(r"\.attach\(wl_buffer[#@](\d+)", messages)
+        assert len(slots) >= 24 and len(set(slots)) < len(slots), slots
+        print(f"PASS: 24 distinct presented patterns captured from {len(set(slots))} EGL buffer IDs", flush=True)
+    finally:
+        stop_process(probe)
+        probe.stdin.close()
+    wait_for(lambda: all(w["id"] != window["id"] for w in ipc.get_windows()), "EGL probe did not close")
 
 
 def check_window_sources(recorder, ipc, pid, fail_acquire):
@@ -280,6 +323,7 @@ def run(tmp, cycles, renderer):
             for cycle in range(cycles):
                 exercise_cube(ipc, recorder, output, env, tmp, cycle)
                 assert recorder.pixel(*marker_point) == (255, 0, 0), "marker corrupted after Vulkan client teardown"
+            check_reused_pixels(ipc, recorder, output, env, tmp)
             after = ipc.get_perf()
             assert after["glass_reblurs"] > baseline["glass_reblurs"], "taskbar glass never sampled the updating scene"
             assert after["output_failed_commits"] == baseline["output_failed_commits"], (baseline, after)

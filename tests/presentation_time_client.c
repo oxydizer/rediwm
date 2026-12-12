@@ -153,6 +153,13 @@ static void await_feedback(void) {
 #ifdef SCANOUT_PROBE
 // Let the client driver negotiate a DMA-BUF with the actual Wayland display.
 // A fully opaque surface is eligible for the primary plane when fullscreen.
+static unsigned left_color = 2, right_color = 4;
+
+static void clear_color(unsigned color) {
+  glClearColor(color & 1, (color >> 1) & 1, (color >> 2) & 1, 1);
+  glClear(GL_COLOR_BUFFER_BIT);
+}
+
 static void swap_opaque(void) {
   static struct wl_egl_window *window;
   static EGLDisplay egl;
@@ -180,12 +187,10 @@ static void swap_opaque(void) {
   wl_region_add(opaque, 0, 0, width, height);
   wl_surface_set_opaque_region(surface, opaque);
   wl_region_destroy(opaque);
-  glClearColor(0.0f, 1.0f, 0.0f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
+  clear_color(left_color);
   glEnable(GL_SCISSOR_TEST);
   glScissor(width / 2, 0, width - width / 2, height);
-  glClearColor(0.0f, 0.0f, 1.0f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
+  clear_color(right_color);
   glDisable(GL_SCISSOR_TEST);
   assert(eglSwapBuffers(egl, target));
 }
@@ -311,6 +316,11 @@ static void run_command(const char *command) {
     // for a command. Acknowledge the pending configure before painting it.
     if (follow_size) assert(wl_display_roundtrip(display) >= 0);
     commit_feedback("single");
+#ifdef SCANOUT_PROBE
+  } else if (!strncmp(command, "pattern ", 8)) {
+    assert(sscanf(command, "pattern %u %u", &left_color, &right_color) == 2);
+    commit_feedback("pattern");
+#endif
   } else if (!strcmp(command, "same")) {
     request_feedback_for(surface, "same-a", true);
     request_feedback_for(surface, "same-b", true);
