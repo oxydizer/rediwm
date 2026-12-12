@@ -50,6 +50,12 @@ static const VkFormatFeatureFlags attachment_features =
     VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
 
 struct wlr_buffer *vk_allocate_buffer(struct vk_device *device, uint32_t fourcc, int width, int height) {
+    if (device->owned) {
+        // Our allocator already exposes the intersection of renderable and
+        // sampleable layouts. The wlroots allocator needs filtering below.
+        const struct wlr_drm_format *format = rediwm_scene_render_format(device->renderer, fourcc);
+        return format ? wlr_allocator_create_buffer(device->allocator, width, height, format) : NULL;
+    }
     const struct wlr_drm_format_set *formats =
         wlr_renderer_get_texture_formats(device->renderer, WLR_BUFFER_CAP_DMABUF);
     const struct wlr_drm_format *available = formats ? wlr_drm_format_set_get(formats, fourcc) : NULL;

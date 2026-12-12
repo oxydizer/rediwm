@@ -50,6 +50,7 @@ static void destroy(struct wlr_renderer *renderer) {
     assert(!owner->scene);
     if (owner->display) owner->display->exporter = NULL;
     vk_owned_textures_finish(owner);
+    wlr_drm_format_set_finish(&owner->exportable);
     wlr_drm_format_set_finish(&owner->sample);
     wlr_drm_format_set_finish(&owner->shm);
     if (owner->gpu.dev) vkDestroyDevice(owner->gpu.dev, NULL);
@@ -164,7 +165,10 @@ static bool open_gpu(struct owned_vk *owner) {
     if (!vk_ok(gpu, vkCreateDevice(gpu->physical, &info, NULL, &gpu->dev), "create logical device")) return false;
     vkGetDeviceQueue(gpu->dev, family, 0, &gpu->queue);
     vkGetPhysicalDeviceMemoryProperties(gpu->physical, &gpu->memory);
-    return vk_init_interop(gpu);
+    owner->get_fd = (PFN_vkGetMemoryFdKHR)vkGetDeviceProcAddr(gpu->dev, "vkGetMemoryFdKHR");
+    owner->get_modifier = (PFN_vkGetImageDrmFormatModifierPropertiesEXT)
+        vkGetDeviceProcAddr(gpu->dev, "vkGetImageDrmFormatModifierPropertiesEXT");
+    return owner->get_fd && owner->get_modifier && vk_init_interop(gpu);
 }
 
 struct wlr_renderer *rediwm_owned_vulkan_create(struct wlr_backend *backend) {
@@ -179,6 +183,8 @@ struct wlr_renderer *rediwm_owned_vulkan_create(struct wlr_backend *backend) {
         destroy(&owner->base);
         return NULL;
     }
+    owner->display->exporter = &owner->base;
+    owner->display->export_dmabuf = vk_export_dmabuf;
     uint64_t cap;
     owner->base.features.timeline = drmGetCap(owner->display->fd, DRM_CAP_SYNCOBJ_TIMELINE, &cap) == 0 && cap;
     wlr_log(WLR_INFO, "RediWM Vulkan: %zu texture formats, %zu render formats, timelines %s",
