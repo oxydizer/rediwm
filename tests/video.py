@@ -209,7 +209,10 @@ def check_paused_hardware(ipc, env, tmp, clip):
             still = capture(ipc, win, tmp / "paused.png")
             center = still.crop((still.width // 4, still.height // 4, still.width * 3 // 4, still.height // 2))
             assert max(center.getextrema()[0]) > 32, "last hardware frame lost while paused"
-            assert "switching to software" not in log.read_text()
+            trace = log.read_text()
+            assert "switching to software" not in trace
+            decoders = [line for line in trace.splitlines() if "info: decoding " in line]
+            assert decoders and all("(VAAPI)" in line for line in decoders), decoders
     print("VAAPI preview, repeated pause and resume, retained pixels and all idle threads OK")
 
 
