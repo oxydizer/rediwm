@@ -170,6 +170,7 @@ pub fn commitPosition(toplevel: *Toplevel, x: i32, y: i32, update_scene: bool) v
     toplevel.x = x;
     toplevel.y = y;
     if (update_scene) toplevel.applyVisualTransform(nowMs());
+    if (toplevel.warm_hidden) return;
     if (moved) toplevel.server.scheduleFrames();
     if (moved) {
         if (toplevel.in_world and toplevel.auto_target == null) {

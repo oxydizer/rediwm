@@ -27,10 +27,10 @@ pub fn activateSelected(menu: *StartMenu) void {
 pub fn activateResult(menu: *StartMenu, index: usize) void {
     // A running app opens to its windows rather than launching another.
     if (!menu.model.launching and menu_windows.open(menu, index)) return;
-    menu.launchResult(index);
+    menu.launchResult(index, .open);
 }
 
-pub fn launchResult(menu: *StartMenu, index: usize) void {
+pub fn launchResult(menu: *StartMenu, index: usize, intent: enum { open, new_window }) void {
     if (index >= menu.model.results.len or menu.model.launching) return;
     const result = menu.model.results[index];
 
@@ -46,7 +46,11 @@ pub fn launchResult(menu: *StartMenu, index: usize) void {
 
     if (result.app_entry) |entry| {
         menu.model.launching = true;
-        launch.launch(gpa, menu.server, entry) catch |err| {
+        const launched = switch (intent) {
+            .open => launch.launch(gpa, menu.server, entry),
+            .new_window => launch.launchUris(gpa, menu.server, entry, &.{}),
+        };
+        launched catch |err| {
             menu.model.launching = false;
             log.err("launch failed: {s}", .{@errorName(err)});
             menu.model.error_msg = i18n.tr("Launch failed. The application may have been removed.");
@@ -55,6 +59,7 @@ pub fn launchResult(menu: *StartMenu, index: usize) void {
             return;
         };
 
+        if (intent == .new_window) menu.server.launcher_history.launched(menu.server, entry.id);
         // Spawn successful: close start menu
         if (Output.fromWlr(menu.wlr_output)) |output| {
             output.closeStartMenu();

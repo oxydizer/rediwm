@@ -261,7 +261,7 @@ fn run(menu: *StartMenu, action: view.Action) void {
     switch (action) {
         .new_window => {
             const index = resultIndex(menu) orelse return;
-            menu.launchResult(index);
+            menu.launchResult(index, .new_window);
         },
         .move_here => {
             const here = hereWorkspace(menu) orelse return;

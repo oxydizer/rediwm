@@ -56,6 +56,27 @@ output placement, drags or Xwayland. General rules remain in
   (`desktop_drop.Target`) end the grab before negotiating;
   `wlr_data_source_send` closes its fd.
 
+## Warm applications
+
+* Only `warm_apps.zig` binds a slot to a still-live direct child. Do this in
+  `Toplevel.create` before any identity or configure event. A `warm_hidden`
+  surface can be protocol-mapped while the frame remains disabled and the
+  window stays outside `world.toplevels`. No placeholder, focus, placement,
+  foreign handle, capture, public IPC event or open animation until admission.
+  Clear the borrowed toplevel pointer on unmap and destruction. The child
+  watch owns reaping. Never register it a second time with session services.
+* Let menu and desktop input dispatch finish before revealing a mapped window.
+  The desktop asks for keyboard focus at the end of a press. Cancel the
+  deferred reveal on lock and VT switch. Only plain user launches can claim
+  a slot. Trust checks on the desktop precede the optional host callback.
+* The two supported, single-process apps report their own PSS and generation
+  on a private seqpacket socket after first content and a Wayland round trip.
+  Send the one-use recycle request **before** ordinary xdg close. The old
+  window and its app state really go away. A fresh app and connection are
+  created only after a compositor close with a pending request. Ctrl+Q exits.
+  Keep System Monitor sampling suspended while ready. Test with
+  `python3 tests/warm_apps.py`.
+
 ## Xwayland
 
 * X11 renders at N = `ceil(max output scale)`. `Xwayland.create` runs before

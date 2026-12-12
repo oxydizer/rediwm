@@ -508,6 +508,10 @@ msgstr ""
 msgid "Always on Top"
 msgstr ""
 
+#: src/control_center/sections/warm_apps.zig
+msgid "Always ready"
+msgstr ""
+
 #: src/taskbar/window_menu.zig
 msgid "Always tile this app"
 msgstr ""
@@ -1182,6 +1186,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Built-in audio player"
+msgstr ""
+
+#: src/control_center/sections/warm_apps.zig
+msgid "Bundled launcher unavailable"
 msgstr ""
 
 #: src/files/app_git.zig
@@ -2566,6 +2574,10 @@ msgstr ""
 msgid "Could not save the rendering backend."
 msgstr ""
 
+#: src/control_center/sections/warm_apps.zig
+msgid "Could not save the warm application setting."
+msgstr ""
+
 #: src/files/app.zig
 msgid "Could not save view preferences"
 msgstr ""
@@ -2812,6 +2824,14 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Cursor theme"
+msgstr ""
+
+#: src/control_center/sections/appearance_chrome.zig
+msgid "Cursor theme did not load"
+msgstr ""
+
+#: src/control_center/sections/appearance_chrome.zig
+msgid "Cursor theme not saved"
 msgstr ""
 
 #: src/control_center/sections/appearance_rows.zig
@@ -4380,6 +4400,10 @@ msgstr ""
 msgid "Hybrid zones"
 msgstr ""
 
+#: src/cursor_theme.zig
+msgid "Hyprcursor"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "IP address and DNS"
 msgstr ""
@@ -4748,6 +4772,10 @@ msgstr ""
 msgid "KDE Connect / GSConnect"
 msgstr ""
 
+#: src/control_center/sections/warm_apps.zig
+msgid "Keep apps in memory for faster opening. Automatic learns from your launches. Close resets the window. Ctrl+Q quits the app."
+msgstr ""
+
 #: src/control_center/sections/firewall.zig
 msgid "Keep change"
 msgstr ""
@@ -4894,6 +4922,10 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Layouts and split sizes are saved for your next session."
+msgstr ""
+
+#: src/control_center/sections/warm_apps.zig
+msgid "Learning from launches"
 msgstr ""
 
 #: src/network/popup.zig
@@ -6589,6 +6621,10 @@ msgstr ""
 msgid "Paused"
 msgstr ""
 
+#: src/control_center/sections/warm_apps.zig
+msgid "Paused until you open the app"
+msgstr ""
+
 #: src/transfers/popup_rows.zig
 msgid "Peak {speed}"
 msgstr ""
@@ -6832,6 +6868,10 @@ msgstr ""
 
 #: src/control_center/sections/network_editor.zig
 msgid "Prefix length"
+msgstr ""
+
+#: src/control_center/sections/warm_apps.zig
+msgid "Preparing"
 msgstr ""
 
 #: src/files/app_archives.zig
@@ -7230,6 +7270,10 @@ msgstr ""
 msgid "Ready to pair"
 msgstr ""
 
+#: src/control_center/sections/warm_apps.zig
+msgid "Ready · {memory} MiB PSS"
+msgstr ""
+
 #: src/printing/ladder.zig
 msgid "Reapply the intended paper, resolution or driver option, then refresh to verify the result."
 msgstr ""
@@ -7336,6 +7380,14 @@ msgstr ""
 
 #: src/control_center/sections/firewall.zig
 msgid "Reject"
+msgstr ""
+
+#: src/control_center/sections/warm_apps.zig
+msgid "Release warm apps"
+msgstr ""
+
+#: src/control_center/sections/warm_apps.zig
+msgid "Releasing"
 msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
@@ -8512,6 +8564,10 @@ msgstr ""
 msgid "Start mode"
 msgstr ""
 
+#: src/control_center/sections/warm_apps.zig
+msgid "Start normally"
+msgstr ""
+
 #: src/control_center/welcome.zig
 msgid "Start using RediWM"
 msgstr ""
@@ -8752,7 +8808,7 @@ msgstr ""
 msgid "System"
 msgstr ""
 
-#: src/system_monitor/app.zig
+#: src/control_center/search_index.zig
 msgid "System Monitor"
 msgstr ""
 
@@ -9234,6 +9290,10 @@ msgstr ""
 
 #: src/printing/ladder.zig
 msgid "The selected queue was not found."
+msgstr ""
+
+#: src/control_center/sections/appearance_chrome.zig
+msgid "The selection is applied but could not be saved, so it is temporary. Pick it again to retry saving."
 msgstr ""
 
 #: src/printing/admin.zig
@@ -9993,6 +10053,10 @@ msgstr ""
 msgid "Waiting for authentication…"
 msgstr ""
 
+#: src/control_center/sections/warm_apps.zig
+msgid "Waiting for available resources"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Waiting for the device…"
 msgstr ""
@@ -10011,6 +10075,10 @@ msgstr ""
 
 #: src/control_center/sections/zone_wallpaper.zig
 msgid "Wallpaper images"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Warm applications"
 msgstr ""
 
 #: src/control_center/sections/power.zig
@@ -10231,6 +10299,10 @@ msgstr ""
 
 #: src/control_center/sections/input_sources.zig
 msgid "XKB switch keys change keyboard layouts only."
+msgstr ""
+
+#: src/cursor_theme.zig
+msgid "Xcursor"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -10455,6 +10527,10 @@ msgstr ""
 
 #: src/delete_dialog.zig
 msgid "bytes"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "calculator automatic always ready prelaunch startup"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -11143,6 +11219,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "vulkan opengl gles gpu renderer graphics"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "warm applications automatic always ready"
 msgstr ""
 
 #: src/control_center/search_index.zig

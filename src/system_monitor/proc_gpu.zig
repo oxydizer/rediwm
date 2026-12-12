@@ -1,5 +1,5 @@
 //! Optional NVIDIA telemetry. The collector owns this handle only while active;
-//! no subprocess, timer, mandatory driver library or process-lifetime cache.
+//! the optional library binding belongs to its collector thread.
 const std = @import("std");
 const builtin = @import("builtin");
 
@@ -10,31 +10,26 @@ const Handle = *const fn (c_uint, *Device) callconv(.c) c_uint;
 const Temperature = *const fn (Device, c_uint, *c_uint) callconv(.c) c_uint;
 
 pub const Reader = struct {
-    library: ?std.DynLib = null,
     shutdown: Init,
     count: Count,
     handle: Handle,
     temperature: Temperature,
 
-    pub fn init() ?Reader {
+    pub fn init(binding: *?std.DynLib) ?Reader {
         if (builtin.os.tag != .linux) return null;
-        var library = std.DynLib.open("libnvidia-ml.so.1") catch return null;
-        var keep = false;
-        defer if (!keep) library.close();
+        if (binding.* == null) binding.* = std.DynLib.open("libnvidia-ml.so.1") catch return null;
+        const library = &binding.*.?;
         const initialize = library.lookup(Init, "nvmlInit_v2") orelse return null;
         const shutdown = library.lookup(Init, "nvmlShutdown") orelse return null;
         const count = library.lookup(Count, "nvmlDeviceGetCount_v2") orelse return null;
         const handle = library.lookup(Handle, "nvmlDeviceGetHandleByIndex_v2") orelse return null;
         const temperature = library.lookup(Temperature, "nvmlDeviceGetTemperature") orelse return null;
         if (initialize() != 0) return null;
-        keep = true;
-        return .{ .library = library, .shutdown = shutdown, .count = count, .handle = handle, .temperature = temperature };
+        return .{ .shutdown = shutdown, .count = count, .handle = handle, .temperature = temperature };
     }
 
     pub fn deinit(self: *Reader) void {
         _ = self.shutdown();
-        if (self.library) |*library| library.close();
-        self.library = null;
     }
 
     pub fn sample(self: *const Reader) ?f64 {

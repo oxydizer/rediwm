@@ -114,6 +114,11 @@ pub const Options = struct {
     /// False draws the titlebar even where the compositor would, for testing
     /// that titlebar.
     server_decorations: bool = true,
+    /// Optional notification after the initial content and a Wayland round trip.
+    /// An app may defer until its data arrives with contentReady(*App) bool.
+    on_ready: ?*const fn () void = null,
+    /// Distinguish a window-manager close from the app's own Quit.
+    closed_by_server: ?*bool = null,
 };
 
 pub fn run(comptime App: type, app: *App, init: std.process.Init, options: Options) !void {
@@ -421,6 +426,9 @@ pub fn Host(comptime App: type) type {
                     self.invalidate();
                 },
                 .close => {
+                    if (!self.app.closed) if (self.options.closed_by_server) |flag| {
+                        flag.* = true;
+                    };
                     self.app.requestClose();
                 },
                 .configure_bounds, .wm_capabilities => {},

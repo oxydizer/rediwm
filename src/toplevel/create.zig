@@ -128,6 +128,7 @@ pub fn create(server: *Server, xdg_toplevel: *wlr.XdgToplevel) !void {
     };
     server.next_toplevel_id += 1;
     finishCreate(toplevel, nodes, scene_tree);
+    server.warm_apps.created(toplevel);
     scene_data.setXdgSceneTree(xdg_surface, hosted);
     server.shell.kde_decorations.attach(toplevel);
     server.shell.titlebar_tabs.attach(toplevel);
@@ -430,6 +431,7 @@ pub fn mapShell(toplevel: *Toplevel) void {
 }
 
 pub fn findMatchingPlaceholder(toplevel: *Toplevel) ?*Toplevel {
+    if (toplevel.warm_hidden) return null;
     var iterator = toplevel.server.world.toplevels.iterator(.forward);
     while (iterator.next()) |candidate| {
         if (candidate.backend != .placeholder) continue;

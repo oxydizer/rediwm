@@ -44,6 +44,15 @@ pub const List = backend.List;
 pub const cpuTotals = backend.cpuTotals;
 pub const cpuCores = backend.cpuCores;
 pub const memoryTotals = backend.memoryTotals;
+
+pub fn memoryPressureFd() ?c_int {
+    return if (builtin.os.tag == .linux) backend.memoryPressureFd() else null;
+}
+
+/// Resident share for a single-process app, sampled by the app itself.
+pub fn selfPss() ?u64 {
+    return if (builtin.os.tag == .linux) backend.selfPss() else null;
+}
 pub const systemStats = backend.systemStats;
 pub const ticksPerSecond = backend.ticksPerSecond;
 /// Listening sockets for the firewall helper: Linux only. FreeBSD callers run

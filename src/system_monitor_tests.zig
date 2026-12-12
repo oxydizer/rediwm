@@ -84,6 +84,11 @@ test "monitor CPU excludes guest accounting and rejects reset counters and PID r
     first.start = 11;
     try std.testing.expect(proc.processPercent(first, second, 100, 1_000_000_000) == null);
 }
+test "warm apps account for the total proportional share only" {
+    try std.testing.expectEqual(3 * 1024, linux.parsePss("Rss: 10 kB\nPss: 3 kB\nPss_Anon: 1 kB\n").?);
+    try std.testing.expect(linux.parsePss("Pss_Dirty: 10 kB\n") == null);
+    try std.testing.expect(linux.parsePss("Pss: 18446744073709551615 kB\n") == null);
+}
 test "monitor memory uses available rather than free and bounds missing values" {
     const mem = linux.parseMemory("MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 400 kB\nSwapTotal: 500 kB\nSwapFree: 250 kB\n").?;
     try std.testing.expectEqual(@as(u64, 600 * 1024), mem.used());

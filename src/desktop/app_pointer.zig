@@ -418,6 +418,8 @@ pub fn openSelected(self: *App) void {
             self.notify("This launcher is not trusted. Right-click it and choose Allow Launching.", .{});
             continue;
         }
+        if (!icon.item.folder and !icon.item.terminal and icon.item.exec.len > 0 and
+            self.host.openWarm(icon.item.path, icon.item.exec)) continue;
         self.worker.enqueue(.{ .kind = .launch, .path = icon.item.path, .value = icon.item.exec, .terminal = icon.item.terminal, .folder = icon.item.folder, .token = self.launch_token });
         launching = true;
     };

@@ -15,6 +15,11 @@
   CPU and GPU temperatures stay separate; GPU hwmon reads only the die/package
   channel. Optional NVIDIA NVML (`proc_gpu.zig`) is owned by the active worker,
   released on pause/minimize and shutdown, and never starts a subprocess.
+  The worker owns the dynamic library binding until thread exit. Repeated
+  unload/reload leaks a driver eventfd on some systems even after nvmlShutdown.
+  The active reader still calls nvmlShutdown between generations. A warm
+  launch collects one table before readiness and enables NVML only on focus.
+  A new window gets a fresh App and the same paused, generation-reset worker.
   The Linux parsers are pure and tested
   everywhere through `proc_linux.zig`.
   `descendants` also supplies the supervisor's teardown tree: Linux walks

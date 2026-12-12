@@ -30,7 +30,7 @@ its methods in a lowercase directory: `Toplevel.zig` (`toplevel/`),
 prefix: `files/app.zig`, `pdf/app.zig`, `desktop/app.zig`, `images/app.zig`,
 `editor/app.zig` (`app_*.zig`); `files/Client.zig` and the `Client` in
 `editor/main.zig` and `pdf/main.zig` (`client_*.zig`); the `Desktop` in
-`desktop/embedded.zig` (`embedded_tiles.zig`);
+`desktop/embedded.zig` (`embedded_tiles.zig`, `embedded_host.zig`);
 `control_center/ControlCenter.zig` (`tree`, `keys`, `relayout`, `paint.zig`);
 `start_menu/StartMenu.zig` (`menu_*.zig`); `session/lock.zig`, `power.zig`
 (`lock_*`, `power_*.zig`); `systemd.zig` (`systemd/`); `network/manager.zig`,
@@ -171,6 +171,9 @@ and `effects/minimize_mesh.zig` (minimize snapshots and deformation),
   Opening a running app shows its windows and actions
   (`menu_view_windows.zig`, fed by `menu_windows.zig`); `refreshTaskbars`
   tells the open menu when windows change.
+* **Warm apps** (`warm_apps.zig`, `warm_policy.zig`, `warm_link.zig`) own
+  process and window lifetime, admission, and the private handshake with
+  Calculator and System Monitor. See [window notes](windows.md#warm-applications).
 * **Settings** (`control_center/`, `AGENTS.md` there): the window is
   `ControlCenter.zig` (+ `tree`, `keys`, `relayout`, `paint.zig`); `panel.zig`
   has shared helpers; one `sections/*.zig` per page, the big ones split into

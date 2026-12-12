@@ -1,4 +1,5 @@
 const std = @import("std");
+const warm = @import("warm_link.zig");
 
 pub fn main(init: std.process.Init) !void {
     defer {
@@ -7,7 +8,8 @@ pub fn main(init: std.process.Init) !void {
     defer @import("ui").text.deinit();
     defer @import("ui").shell_icons.deinit();
     const args = init.minimal.args.vector;
-    if (args.len > 1) {
+    const managed = args.len == 2 and std.mem.eql(u8, std.mem.span(args[1]), warm.argument);
+    if (args.len > 1 and !managed) {
         const arg = std.mem.span(args[1]);
         if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             std.debug.print("Usage: rediwm-calculator\n\nCalculator for RediWM.\nType arithmetic and parentheses, then Enter or =.\nBackspace: undo digit  Escape/Delete: clear  F9: change sign\nAdd/subtract a percentage of the preceding amount: 100+5% = 105.\nMultiply/divide by a fractional rate: 100*5% = 5; 100/5% = 2000.\nCtrl+Q: close.\n", .{});
@@ -15,5 +17,9 @@ pub fn main(init: std.process.Init) !void {
         }
         return error.UnexpectedArgument;
     }
-    try @import("calculator/client.zig").run(init);
+    while (true) {
+        var closed_by_server = false;
+        try @import("calculator/client.zig").run(init, if (managed) &closed_by_server else null);
+        if (!managed or !warm.again(closed_by_server)) break;
+    }
 }

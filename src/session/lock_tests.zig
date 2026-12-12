@@ -185,6 +185,7 @@ test "lock authentication failure stays locked and success releases lock state" 
         .suspended = true,
     };
     server.polkit = &agent;
+    server.warm_apps = .{};
     server.undo = .{};
     server.wl_server = display;
     server.outputs.init();

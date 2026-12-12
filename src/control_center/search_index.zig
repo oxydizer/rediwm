@@ -196,6 +196,8 @@ const source_entries = [_]SourceEntry{
     .{ .page = .services, .title = i18n.msg("Services"), .target = "services_search", .keywords = i18n.msg("systemd startup boot daemon unit enabled failed slow") },
     .{ .page = .general, .title = i18n.msg("Desktop portals"), .target = "portal_default", .keywords = i18n.msg("backend gtk kde dialogs") },
     .{ .page = .general, .title = i18n.msg("File dialogs"), .target = "portal_file_chooser", .keywords = i18n.msg("chooser portal") },
+    .{ .page = .general, .title = i18n.msg("Warm applications"), .target = "warm_calculator", .keywords = i18n.msg("calculator automatic always ready prelaunch startup") },
+    .{ .page = .general, .title = i18n.msg("System Monitor"), .target = "warm_system_monitor", .keywords = i18n.msg("warm applications automatic always ready") },
     .{ .page = .general, .title = i18n.msg("Default file manager"), .target = "default_file_manager", .keywords = i18n.msg("files folders application") },
     .{ .page = .general, .title = i18n.msg("Default terminal"), .target = "default_terminal", .keywords = i18n.msg("application shell console") },
     .{ .page = .appearance, .title = i18n.msg("Taskbar theme"), .target = "taskbar_theme", .keywords = i18n.msg("panel colors colours") },

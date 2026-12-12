@@ -72,11 +72,11 @@ pub const App = struct {
     row_hover: ui.hover_glide.Glide = .{},
     selections: std.ArrayList(Selection) = .empty,
 
-    pub fn init(io: std.Io) !App {
-        return .{ .worker = try collector.Worker.init(io), .model = .{ .allocator = a, .uid = c.getuid() } };
+    pub fn init(worker: *collector.Worker) App {
+        return .{ .worker = worker, .model = .{ .allocator = a, .uid = c.getuid() } };
     }
     pub fn deinit(self: *App) void {
-        self.worker.deinit();
+        self.worker.setActive(false);
         self.dispatcher.reset();
         if (self.initialized) a.free(self.toolbar[0].kind.text_input.value);
         self.model.deinit();
@@ -96,6 +96,10 @@ pub const App = struct {
         if (suspended) self.cancelDrag();
         self.dirty = true;
     }
+    pub fn contentReady(self: *App) bool {
+        return self.model.snapshot != null;
+    }
+
     pub fn start(self: *App) void {
         self.worker.setActive(!self.paused and !self.suspended and !self.closed);
     }
@@ -116,6 +120,7 @@ pub const App = struct {
     }
     /// Takes the collector's latest sample and steps the animations.
     pub fn onLoop(self: *App, now: i64) void {
+        if (self.focused) self.worker.allow_gpu.store(true, .release);
         self.sync();
         self.stepAnimations(now);
     }

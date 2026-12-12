@@ -142,6 +142,7 @@ pub const Lock = struct {
         server.switcher.cancel();
         server.screenshot_selector.cancel();
         server.locker = self;
+        server.warm_apps.pause();
         @import("../taskbar/preview.zig").closeAll(server);
         server.recording.stop();
         @import("../world/panorama.zig").close(server);
@@ -296,6 +297,7 @@ pub const Lock = struct {
         if (server.world.toplevels.first()) |top| server.world.focus(top);
         server.scheduleFrames();
         announce(server, false);
+        server.warm_apps.schedule(server);
     }
 
     /// The lock client died without unlocking: the built-in screen takes over.

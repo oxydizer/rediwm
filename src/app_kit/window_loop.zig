@@ -31,9 +31,10 @@ pub fn run(comptime App: type, comptime Client: type, app: *App, init: std.proce
         if (init.minimal.environ.getPosix("XDG_ACTIVATION_TOKEN")) |token| activation.activate(token, first.surface);
     }
 
+    var on_ready = options.on_ready;
     var fds: std.ArrayList(c.struct_pollfd) = .empty;
     defer fds.deinit(a);
-    while (true) {
+    dispatch: while (true) {
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
         if (@hasDecl(App, "initDetached") or @hasDecl(App, "takeNewWindow")) processWindowRequests(App, Client, display, &windows);
         if (@hasDecl(App, "onLoop")) {
@@ -54,6 +55,16 @@ pub fn run(comptime App: type, comptime Client: type, app: *App, init: std.proce
             window.syncClipboard();
             if (Client.has_text_input) window.text_input.sync(window.titlebarHeight());
             try window.render();
+            if (on_ready) |notify| {
+                if (window == first and window.configured and !app.dirty and !app.suspended and
+                    (!@hasDecl(App, "contentReady") or app.contentReady()))
+                {
+                    on_ready = null;
+                    if (display.roundtrip() != .SUCCESS) return error.DisplayFailed;
+                    if (!app.closed) notify();
+                    if (app.closed or app.dirty) continue :dispatch;
+                }
+            }
         }
 
         fds.clearRetainingCapacity();

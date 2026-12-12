@@ -40,6 +40,7 @@ pub fn deinit(self: *Startup) void {
 pub fn onPresented(self: *Startup) void {
     if (self.presented) return;
     self.presented = true;
+    if (self.launched) if (self.server) |server| server.warm_apps.schedule(server);
     self.refreshFrameWait();
     self.schedule();
 }
@@ -131,6 +132,7 @@ fn launch(self: *Startup) c_int {
     @import("../control_center/welcome.zig").showOnce(server);
     server.spawnAutostart();
     startup.markSessionClientsStarted();
+    server.warm_apps.reconcile(server);
     return 0;
 }
 

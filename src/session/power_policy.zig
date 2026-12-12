@@ -54,6 +54,7 @@ fn armMinute(self: *Self) void {
 
 fn minuteTick(self: *Self) c_int {
     self.refresh();
+    if (self.server) |server| server.warm_apps.reconcile(server);
     self.armMinute();
     return 0;
 }
@@ -205,6 +206,7 @@ pub fn manualMode(self: *Self) void {
 }
 
 pub fn confirmedMode(self: *Self, profile: Profile) void {
+    if (self.server) |server| server.warm_apps.reconcile(server);
     if (profile != .power_saver) self.saver_restore = null;
     self.refreshSettings();
 }

@@ -111,6 +111,7 @@ pub fn applyLoadedConfig(server: *Server, loaded: loader.Config) void {
     // frame (or after a drag): it keeps `old` until then.
     if (server.input.open_control_center) |cc| cc.retireConfig(&old) else old.deinit();
     server.config_generation += 1;
+    server.warm_apps.reconcile(server);
     server.config_reload_error = null;
     @import("../ipc/events.zig").onConfigLoaded(server);
 }

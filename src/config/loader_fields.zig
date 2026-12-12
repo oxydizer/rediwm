@@ -121,6 +121,8 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .panorama_zoom = .{ .uint = .{ .min = 60, .max = 125 } },
     .panorama_peripheral_zoom = .{ .uint = .{ .min = 60, .max = 125 } },
     .floating_apps = .json_string_list,
+    .warm_calculator = .enumeration,
+    .warm_system_monitor = .enumeration,
     .dock_enabled = .boolean,
     .dock_position = .enumeration,
     .dock_height = .{ .uint = .{ .min = dock_height_min, .max = dock_height_max } },

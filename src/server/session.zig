@@ -97,8 +97,10 @@ pub fn handleSessionActive(listener: *wl.Listener(void)) void {
         server.reactivateSession();
         @import("../session/greeter_ready.zig").check(server);
         server.startup_tasks.onSessionActive();
+        server.warm_apps.schedule(server);
     } else {
         log.info("session became inactive (VT switch away)", .{});
+        server.warm_apps.pause();
         server.deactivateSession();
     }
 }

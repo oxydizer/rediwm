@@ -333,6 +333,7 @@ pub fn buildGeneral(cc: *ControlCenter) void {
     cc.append(card(cc.general_rows[1..2]));
     default_apps_section.build(&cc.default_apps, cc);
     cc.append(cc.default_apps.root);
+    cc.append(@import("sections/warm_apps.zig").build(cc));
     cc.general_files = .{
         panel.rowText(&cc.general_files_text, i18n.tr("Single-click file and folder icons"), i18n.tr("In Files, click an icon to open it in list or icons view. Click the name to select.")),
         .{ .name = "files_single_click_open", .kind = .{ .toggle = .{ .on = cc.server.config.compositor.files_single_click_open, .owner = cc, .on_change = filesSingleClickChanged } } },

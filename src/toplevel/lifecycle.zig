@@ -14,6 +14,7 @@ const nowMs = Toplevel.nowMs;
 const pickInitialPlacement = Toplevel.pickInitialPlacement;
 
 pub fn handleSurfaceCommit(toplevel: *Toplevel) void {
+    if (toplevel.warm_hidden) return;
     if (toplevel.server.config.compositor.allow_tearing) {
         if (toplevel.currentOutput()) |output| output.queueTearing();
     }
@@ -94,6 +95,9 @@ pub fn handleSurfaceCommit(toplevel: *Toplevel) void {
 }
 
 pub fn handleMapped(toplevel: *Toplevel) void {
+    const admission = toplevel.server.warm_apps.mapped(toplevel);
+    if (admission == .hold) return;
+    const reveal = admission == .reveal;
     toplevel.server.holdTaskbars();
     defer toplevel.server.releaseTaskbars();
     if (toplevel.closing) toplevel.cancelClose();
@@ -105,13 +109,13 @@ pub fn handleMapped(toplevel: *Toplevel) void {
 
     toplevel.resolveInitialRules();
     if (toplevel.open_rules.focus orelse true) @import("../window_visibility.zig").restoreOwners(toplevel);
-    const launch_origin = if (toplevel.backend != .placeholder and toplevel.backend != .shell) toplevel.server.launch_feedback.windowMapped(toplevel) else null;
+    const launch_origin = if (!reveal and toplevel.backend != .placeholder and toplevel.backend != .shell) toplevel.server.launch_feedback.windowMapped(toplevel) else null;
 
     if (toplevel.open_rules.depth) |depth| {
         toplevel.setZoomOrigin(depth);
     }
 
-    const maybe_ph = toplevel.placeholder_source orelse toplevel.findMatchingPlaceholder();
+    const maybe_ph = if (reveal) null else toplevel.placeholder_source orelse toplevel.findMatchingPlaceholder();
     var inherited_placeholder: ?*Toplevel = null;
     var ph_token: ?[]const u8 = null;
     var ph_pid: ?i32 = null;
@@ -215,6 +219,35 @@ pub fn handleMapped(toplevel: *Toplevel) void {
         @import("../config_runtime/apply.zig").applyWindowOpacity(toplevel.server);
         toplevel.server.refreshTaskbars();
     }
+    publishHandles(toplevel);
+
+    if (inherited_placeholder) |ph_top| {
+        @import("../layout_undo.zig").replaced(toplevel.server, ph_top.id, toplevel.id);
+        if (toplevel.server.ipc) |ipc| {
+            events.onLaunchMatched(ipc, ph_desktop_id, toplevel.id, ph_pid);
+        }
+        ph_top.destroyNow();
+    }
+
+    if (toplevel.server.ipc) |ipc| {
+        events.onWindowOpened(ipc, toplevel);
+        ipc.wait_mgr.checkAll();
+    }
+    if (toplevel.server.idle) |idle| {
+        idle.recheckInhibitors();
+    }
+
+    animateAdmission(toplevel, inherited_placeholder != null, reveal, launch_origin);
+    if (toplevel.server.layout_autosave) |autosave| autosave.finishMapped(toplevel);
+    toplevel.syncChrome(false, nowMs()) catch {};
+    toplevel.frame_tree.node.setEnabled(@import("../window_visibility.zig").visible(toplevel));
+    // A newly focused app must not open behind the camera's current depth.
+    if (want_focus and toplevel.server.config.compositor.focus_zoom == .camera) {
+        if (target_out) |output| toplevel.server.world.navigateTo(toplevel, output);
+    }
+}
+
+fn publishHandles(toplevel: *Toplevel) void {
     if (toplevel.backend == .xdg) {
         if (toplevel.server.capture_mgr) |capture_mgr| {
             toplevel.foreign_handle = wlr.ExtForeignToplevelHandleV1.create(capture_mgr.toplevel_list, &.{
@@ -235,24 +268,10 @@ pub fn handleMapped(toplevel: *Toplevel) void {
             };
         }
     }
+}
 
-    if (inherited_placeholder) |ph_top| {
-        @import("../layout_undo.zig").replaced(toplevel.server, ph_top.id, toplevel.id);
-        if (toplevel.server.ipc) |ipc| {
-            events.onLaunchMatched(ipc, ph_desktop_id, toplevel.id, ph_pid);
-        }
-        ph_top.destroyNow();
-    }
-
-    if (toplevel.server.ipc) |ipc| {
-        events.onWindowOpened(ipc, toplevel);
-        ipc.wait_mgr.checkAll();
-    }
-    if (toplevel.server.idle) |idle| {
-        idle.recheckInhibitors();
-    }
-
-    if (inherited_placeholder != null) {
+fn animateAdmission(toplevel: *Toplevel, inherited: bool, reveal: bool, launch_origin: ?Toplevel.LaunchOrigin) void {
+    if (inherited) {
         const now_ms = nowMs();
         toplevel.map_motion.cancel(1);
         toplevel.map_opacity.cancel(0);
@@ -262,15 +281,15 @@ pub fn handleMapped(toplevel: *Toplevel) void {
         toplevel.applyVisualTransform(now_ms);
         toplevel.applyOpacity(now_ms);
         toplevel.server.scheduleFrames();
+    } else if (reveal) {
+        const now = nowMs();
+        toplevel.map_motion.cancel(1);
+        toplevel.map_opacity.cancel(1);
+        toplevel.applyVisualTransform(now);
+        toplevel.applyOpacity(now);
+        toplevel.server.scheduleFrames();
     } else {
         toplevel.beginOpenAnimation(launch_origin);
-    }
-    if (toplevel.server.layout_autosave) |autosave| autosave.finishMapped(toplevel);
-    toplevel.syncChrome(false, nowMs()) catch {};
-    toplevel.frame_tree.node.setEnabled(@import("../window_visibility.zig").visible(toplevel));
-    // A newly focused app must not open behind the camera's current depth.
-    if (want_focus and toplevel.server.config.compositor.focus_zoom == .camera) {
-        if (target_out) |output| toplevel.server.world.navigateTo(toplevel, output);
     }
 }
 
@@ -299,6 +318,8 @@ fn mapsBehindGame(toplevel: *Toplevel) bool {
 }
 
 pub fn handleUnmapped(toplevel: *Toplevel) void {
+    toplevel.server.warm_apps.forget(toplevel);
+    if (toplevel.warm_hidden) return;
     if (toplevel.closing) return;
     @import("../taskbar/preview.zig").invalidateTarget(toplevel.server, null, toplevel.id);
     toplevel.finishZoomAnimation();
@@ -386,6 +407,7 @@ pub fn handleUnmapped(toplevel: *Toplevel) void {
 }
 
 pub fn destroy(toplevel: *Toplevel) void {
+    toplevel.server.warm_apps.forget(toplevel);
     if (toplevel.in_world) toplevel.handleUnmapped();
     if (!toplevel.backend_gone) {
         if (toplevel.forced_geometry_timer) |timer| {
@@ -497,6 +519,7 @@ pub fn handleModalChanged(toplevel: *Toplevel) void {
 }
 
 pub fn handleIdentityChanged(toplevel: *Toplevel) void {
+    if (toplevel.warm_hidden) return;
     const prev_rules = toplevel.live_rules;
     const stacking = @import("../window_stacking.zig");
     const was_on_top = stacking.alwaysOnTop(toplevel);

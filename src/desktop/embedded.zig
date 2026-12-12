@@ -159,7 +159,7 @@ pub const Desktop = struct {
         const self = try a.create(Desktop);
         errdefer a.destroy(self);
         self.* = .{ .server = server, .worker = worker, .app = .{ .worker = worker, .separate_overlays = true, .separate_wallpaper = true }, .tree = tree, .wallpaper_tree = wallpaper_tree, .overlay = overlay };
-        self.app.host = .{ .ctx = self, .vtable = &vtable };
+        self.app.host = .{ .ctx = self, .vtable = &@import("embedded_host.zig").vtable };
         self.scene_data = .{ .role = .{ .desktop = self } };
         self.scene_data.attach(&overlay.node);
         server.input.seat.keyboard_state.events.focus_change.add(&self.focus_change);
@@ -539,7 +539,7 @@ pub const Desktop = struct {
         self.app.shift = mods.shift;
     }
 
-    fn setKeyboardFocus(self: *Desktop, wanted: bool) void {
+    pub fn setKeyboardFocus(self: *Desktop, wanted: bool) void {
         if (wanted == self.keyboard_focused) return;
         self.keyboard_focused = wanted;
         if (!wanted) return;
@@ -622,7 +622,7 @@ pub const Desktop = struct {
         return true;
     }
 
-    fn paste(self: *Desktop, dir: []const u8) host_mod.Paste {
+    pub fn paste(self: *Desktop, dir: []const u8) host_mod.Paste {
         const source = self.server.input.seat.selection_source orelse return .local;
         if (clipboard.isOwnFileList(source)) return .local;
         const mime: [*:0]const u8 = if (clipboard.offers(source, "x-special/gnome-copied-files")) "x-special/gnome-copied-files" else if (clipboard.offers(source, "text/uri-list")) "text/uri-list" else return .ignored;
@@ -637,7 +637,7 @@ pub const Desktop = struct {
         return .transfer;
     }
 
-    fn applyCursor(self: *Desktop) void {
+    pub fn applyCursor(self: *Desktop) void {
         if (!self.hovered) return;
         const input = &self.server.input;
         switch (self.cursor) {
@@ -766,88 +766,12 @@ pub const Desktop = struct {
         return 0;
     }
 
-    fn bottomExclusion(self: *Desktop) ?i32 {
+    pub fn bottomExclusion(self: *Desktop) ?i32 {
         const output = self.output orelse return null;
         var full: wlr.Box = undefined;
         self.server.output_layout.getBox(output.wlr_output, &full);
         return @max(0, full.y + full.height - (output.usableBox().y + output.usableBox().height));
     }
-
-    fn from(ctx: ?*anyopaque) *Desktop {
-        return @ptrCast(@alignCast(ctx.?));
-    }
-
-    const vtable: host_mod.Host.VTable = .{
-        .propertiesExecutor = struct {
-            fn f(ctx: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor {
-                return from(ctx).ensurePropertiesExecutor();
-            }
-        }.f,
-        .keyboard = struct {
-            fn f(ctx: ?*anyopaque, wanted: bool) void {
-                from(ctx).setKeyboardFocus(wanted);
-            }
-        }.f,
-        .cursor = struct {
-            fn f(ctx: ?*anyopaque, cursor: host_mod.Cursor) void {
-                const self = from(ctx);
-                self.cursor = cursor;
-                self.applyCursor();
-            }
-        }.f,
-        .publishSelection = struct {
-            fn f(ctx: ?*anyopaque, paths: []const []const u8, cut: bool) void {
-                const uris = @import("dnd.zig").uriList(a, paths) catch |err| {
-                    log.warn("desktop clipboard: {}", .{err});
-                    return;
-                };
-                defer a.free(uris);
-                clipboard.copyFiles(from(ctx).server, uris, cut) catch |err| log.warn("desktop clipboard: {}", .{err});
-            }
-        }.f,
-        .paste = struct {
-            fn f(ctx: ?*anyopaque, dir: []const u8) host_mod.Paste {
-                return from(ctx).paste(dir);
-            }
-        }.f,
-        .bottomExclusion = struct {
-            fn f(ctx: ?*anyopaque) ?i32 {
-                return from(ctx).bottomExclusion();
-            }
-        }.f,
-        .newestWindow = struct {
-            fn f(ctx: ?*anyopaque) u64 {
-                var newest: u64 = 0;
-                var iterator = from(ctx).server.world.toplevels.iterator(.forward);
-                while (iterator.next()) |toplevel| newest = @max(newest, toplevel.id);
-                return newest;
-            }
-        }.f,
-        .windowAppeared = struct {
-            fn f(ctx: ?*anyopaque, pid: i32, app_id: []const u8, after_id: u64) bool {
-                var iterator = from(ctx).server.world.toplevels.iterator(.forward);
-                while (iterator.next()) |toplevel| {
-                    if (toplevel.id <= after_id) continue;
-                    if (pid != 0 and toplevel.clientPid() == pid) return true;
-                    if (app_id.len > 0 and std.ascii.eqlIgnoreCase(toplevel.appId(), app_id)) return true;
-                }
-                return false;
-            }
-        }.f,
-        .openDesktopSettings = struct {
-            fn f(ctx: ?*anyopaque) anyerror!void {
-                const server = from(ctx).server;
-                const output = server.getDefaultOutput() orelse return;
-                output.toggleControlCenter();
-                if (server.input.open_control_center) |cc| cc.selectPage(.desktop);
-            }
-        }.f,
-        .openAppearance = struct {
-            fn f(ctx: ?*anyopaque) anyerror!void {
-                from(ctx).server.openAppearance();
-            }
-        }.f,
-    };
 };
 
 /// One tile's pixels, owned by wlroots once published. Released buffers

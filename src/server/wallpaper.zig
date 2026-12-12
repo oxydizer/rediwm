@@ -144,6 +144,7 @@ pub fn handleCatalogWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int {
         if (output.start_menu) |start_menu| start_menu.refreshCatalog();
     }
     server.startup_warmup.onCatalogReady(server);
+    server.warm_apps.reconcile(server);
     if (server.ipc) |ipc| ipc.wait_mgr.checkAll();
     return 0;
 }

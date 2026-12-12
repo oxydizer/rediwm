@@ -228,6 +228,38 @@ pub fn cpuCores(buf: []u8, out: []common.Core) usize {
     return parseCores(readAt(c.AT_FDCWD, "/proc/stat", buf) catch return 0, out);
 }
 
+/// A PSI trigger is readable as POLLPRI. An unprivileged monitor uses a
+/// two-second window. Count 200 ms of partial memory stall as pressure.
+pub fn memoryPressureFd() ?c_int {
+    const fd = c.open("/proc/pressure/memory", c.O_RDWR | c.O_CLOEXEC | c.O_NONBLOCK, @as(c_uint, 0));
+    if (fd < 0) return null;
+    // The kernel replaces the final byte with NUL. Preserve the last
+    // digit or a two-second window is parsed as 200 ms and rejected.
+    const trigger = "some 200000 2000000\n";
+    if (c.write(fd, trigger.ptr, trigger.len) != trigger.len) {
+        _ = c.close(fd);
+        return null;
+    }
+    return fd;
+}
+
+pub fn selfPss() ?u64 {
+    var buf: [4096]u8 = undefined;
+    return parsePss(readAt(c.AT_FDCWD, "/proc/self/smaps_rollup", &buf) catch return null);
+}
+
+pub fn parsePss(text: []const u8) ?u64 {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        var fields = std.mem.tokenizeAny(u8, line, " \t");
+        if (!std.mem.eql(u8, fields.next() orelse continue, "Pss:")) continue;
+        const kib = std.fmt.parseInt(u64, fields.next() orelse return null, 10) catch return null;
+        if (!std.mem.eql(u8, fields.next() orelse return null, "kB")) return null;
+        return std.math.mul(u64, kib, 1024) catch null;
+    }
+    return null;
+}
+
 pub fn memoryTotals(buf: []u8) ?Memory {
     return parseMemory(readAt(c.AT_FDCWD, "/proc/meminfo", buf) catch return null);
 }

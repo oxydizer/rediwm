@@ -100,6 +100,7 @@ pub fn syncForeign(toplevel: *Toplevel) void {
 }
 
 pub fn sendClose(toplevel: *Toplevel) void {
+    if (toplevel.in_world) toplevel.server.warm_apps.closing(toplevel);
     switch (toplevel.backend) {
         .xdg => |*adapter| adapter.xdg_toplevel.sendClose(),
         .xwayland => |*adapter| adapter.xsurface.close(),

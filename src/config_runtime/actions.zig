@@ -154,6 +154,7 @@ fn openSystemMonitor(server: *Server) void {
         return;
     }
     if (server.launch_feedback.pendingDesktop("rediwm-monitor.desktop")) return;
+    if (server.warm_apps.monitorShortcut(server)) return;
     // Sibling executable also works from a build tree whose bin isn't on PATH.
     const dir = std.process.executableDirPathAlloc(server.io, gpa) catch return;
     defer gpa.free(dir);

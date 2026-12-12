@@ -158,6 +158,47 @@ the portal). Other streams use the taskbar **Stop sharing** indicator. Capture
 is refused while locked or during a polkit prompt. `stop_all_capture` over IPC
 ends every recording and share.
 
+## Warm applications
+
+**Settings → General → Warm applications** lets you keep Calculator and
+System Monitor ready to open on Linux. Each starts at **Never**. The same
+choices are available in `config.toml`.
+
+```toml
+[compositor]
+warm_calculator = "automatic"
+warm_system_monitor = "always_ready"
+```
+
+| Choice | What happens |
+| --- | --- |
+| Never | Launch and close normally. Selecting this forgets the app's learned score and releases a hidden copy. An open window remains yours. |
+| Automatic | Learn from repeated launches. Two opens in a session qualify an app when memory allows. The score fades over subsequent logins. |
+| Always ready | Prepare after login when the desktop is ready. Give this app priority over automatic choices. |
+
+Launch from Start, the app launcher, a dock pin, or a trusted desktop
+shortcut with the installed name and command. Ctrl+Alt+Delete also opens
+a prepared System Monitor. The first click during startup uses that same
+process. An explicit New Window, a file or URL, a command in a terminal
+and IPC launches follow their ordinary paths.
+
+Closing a supported window through RediWM discards its contents. If eligible,
+the app prepares a fresh window in the same process. A calculation, search
+or selection never carries over. **Ctrl+Q** quits. **Release warm apps**
+in Settings frees all hidden copies. Either action pauses preparation until
+you open the app again or start another session. Minimized windows stay open.
+
+A ready app shows its proportional memory share (PSS) when it finished
+preparing. Automatic is inactive on machines below 10 GiB of reported RAM.
+Both modes respect memory pressure and power saver. RediWM stores only
+bounded counters with keyed app identifiers for Automatic. Changing to
+Never clears that app's counter.
+
+Only the two bundled launchers running the matching executables beside
+RediWM qualify. If Settings reports a missing bundled launcher, check that
+the desktop entry points to that installation. Custom commands, Firefox
+and other third-party apps retain their normal behaviour.
+
 ## App scopes
 
 On a real session each app you launch is moved into its own

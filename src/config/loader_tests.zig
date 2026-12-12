@@ -37,6 +37,13 @@ const loadFromBytes = @import("loader.zig").loadFromBytes;
 const parse = @import("loader.zig").parse;
 const removeLegacyInputKey = @import("loader_edit.zig").removeLegacyInputKey;
 
+test "warm applications are individually opt-in" {
+    var cfg = try parse(std.testing.allocator, "[compositor]\nwarm_system_monitor = \"automatic\"\n", "warm-apps");
+    defer cfg.deinit();
+    try std.testing.expect(cfg.compositor.warm_calculator == .never);
+    try std.testing.expect(cfg.compositor.warm_system_monitor == .automatic);
+}
+
 test "legacy invert_scroll migration removes only the [input] key" {
     const a = std.testing.allocator;
     const original =

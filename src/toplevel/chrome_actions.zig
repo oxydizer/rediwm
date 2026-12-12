@@ -188,7 +188,7 @@ pub fn minimize(toplevel: *Toplevel) void {
 /// a window it minimized itself as the compositor restoring it: a fullscreen
 /// game that minimizes on focus loss would come straight back, windowed and
 /// shown as foreground to nobody, while it still looks minimized here.
-fn setXdgSuspended(adapter: *xdg, suspended: bool) void {
+pub fn setXdgSuspended(adapter: *xdg, suspended: bool) void {
     if (adapter.xdg_toplevel.resource.getVersion() < 6) return;
     _ = adapter.xdg_toplevel.setSuspended(suspended);
 }

@@ -139,6 +139,7 @@ test {
     _ = @import("session/services.zig");
     _ = @import("session/activation.zig");
     _ = @import("session/app_scope.zig");
+    _ = @import("warm_policy.zig");
     _ = @import("session/settings_portal.zig");
     _ = @import("night_light/color.zig");
     _ = @import("config").schedule;

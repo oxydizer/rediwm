@@ -128,6 +128,7 @@ pub const Worker = struct {
     generation: std.atomic.Value(u64) = .init(0),
     stopping: std.atomic.Value(bool) = .init(false),
     active: std.atomic.Value(bool) = .init(false),
+    allow_gpu: std.atomic.Value(bool) = .init(true),
     mutex: std.Io.Mutex = .init,
     io: std.Io,
     pending: ?*Snapshot = null,
@@ -173,6 +174,11 @@ pub const Worker = struct {
         return result;
     }
     fn run(self: *Worker) void {
+        // Reopening the NVIDIA shared object leaks a driver eventfd on
+        // each dlclose/dlopen cycle on some systems. Keep its code mapped
+        // for this worker, but shut down the NVML session whenever idle.
+        var gpu_library: ?std.DynLib = null;
+        defer if (gpu_library) |*library| library.close();
         var gpu: ?GpuReader = null;
         defer if (gpu) |*reader| reader.deinit();
         var gpu_attempted = false;
@@ -190,6 +196,11 @@ pub const Worker = struct {
             const generation = self.generation.load(.acquire);
             if (generation != observed) {
                 observed = generation;
+                // A close and a fresh hidden window can arrive in the same
+                // wake. Release the previous generation even in that case.
+                if (gpu) |*reader| reader.deinit();
+                gpu = null;
+                gpu_attempted = false;
                 previous.clearRetainingCapacity();
                 last_at = 0;
                 last_cpu = null;
@@ -198,8 +209,8 @@ pub const Worker = struct {
                 deadline = 0;
             }
             if (self.active.load(.acquire) and proc.nowNs() >= deadline) {
-                if (!gpu_attempted) {
-                    gpu = GpuReader.init();
+                if (!gpu_attempted and self.allow_gpu.load(.acquire)) {
+                    gpu = GpuReader.init(&gpu_library);
                     gpu_attempted = true;
                 }
                 const snap = sample(&self.generation, generation) catch {
@@ -240,11 +251,6 @@ pub const Worker = struct {
                     wake(self.notify_fd);
                 } else snap.deinit();
                 self.mutex.unlock(self.io);
-            }
-            if (!self.active.load(.acquire)) {
-                if (gpu) |*reader| reader.deinit();
-                gpu = null;
-                gpu_attempted = false;
             }
             var fd = c.struct_pollfd{ .fd = self.wake_fd, .events = c.POLLIN, .revents = 0 };
             const timeout: c_int = if (!self.active.load(.acquire)) -1 else @intCast(@min(1000, (deadline -| proc.nowNs() + 999_999) / 1_000_000));

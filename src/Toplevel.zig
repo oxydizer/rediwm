@@ -289,6 +289,8 @@ needs_attention: bool = false,
 maximized: bool = false,
 fullscreen: bool = false,
 in_world: bool = false,
+/// A verified prelaunch has a Wayland surface but no public window yet.
+warm_hidden: bool = false,
 placed: bool = false,
 placeholder_source: ?*Toplevel = null,
 rules_resolved: bool = false,

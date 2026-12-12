@@ -40,6 +40,8 @@ pub const Host = struct {
         /// The height reserved along the output's bottom edge (the taskbar),
         /// or null when the host cannot tell.
         bottomExclusion: *const fn (ctx: ?*anyopaque) ?i32,
+        /// A previously trusted, no-argument desktop application.
+        openWarm: ?*const fn (ctx: ?*anyopaque, path: []const u8, exec: []const u8) bool = null,
         /// Newest window id at launch time; `windowAppeared` only matches
         /// windows newer than this.
         newestWindow: *const fn (ctx: ?*anyopaque) u64,
@@ -67,6 +69,10 @@ pub const Host = struct {
     }
     pub fn bottomExclusion(self: Host) ?i32 {
         return self.vtable.bottomExclusion(self.ctx);
+    }
+    pub fn openWarm(self: Host, path: []const u8, exec: []const u8) bool {
+        const callback = self.vtable.openWarm orelse return false;
+        return callback(self.ctx, path, exec);
     }
     pub fn newestWindow(self: Host) u64 {
         return self.vtable.newestWindow(self.ctx);

@@ -97,6 +97,14 @@ pub fn main(init: std.process.Init) !void {
 }
 ```
 
+## Optional lifecycle callbacks
+
+`window.Options.on_ready` runs once for a configured first window after
+rendering and a Wayland round trip. An app needing an initial data snapshot
+can implement `contentReady(*App) bool` to defer it. The optional
+`closed_by_server` points to a caller-owned boolean, initially false,
+set on an xdg close request. Neither callback enables retention by itself.
+
 ## Things to know
 
 - **Use the same Zig as RediWM** (`minimum_zig_version` in `build.zig.zon`).

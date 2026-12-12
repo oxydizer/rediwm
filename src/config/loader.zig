@@ -197,7 +197,11 @@ pub const dock_height_max: u32 = 96;
 pub const dock_height_default: u32 = 68;
 pub const dock_hover_zoom_max: f32 = 1.5;
 
+pub const WarmMode = enum { never, automatic, always_ready };
+
 pub const CompositorConfig = struct {
+    warm_calculator: WarmMode = .never,
+    warm_system_monitor: WarmMode = .never,
     desktop_mode: DesktopMode = .canvas,
     workspace_window_chrome: bool = true,
     panorama_angle: u32 = 65,

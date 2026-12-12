@@ -11,6 +11,7 @@ pub const Section = struct {
     root: W = undefined,
     values: [2][]const []const u8 = .{ &.{}, &.{} },
     message: []const u8 = "",
+    warm_error: bool = false,
 };
 pub fn build(section: *Section, cc: *panel.ControlCenter) void {
     _ = section.arena.reset(.retain_capacity);

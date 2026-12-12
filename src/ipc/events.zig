@@ -196,6 +196,7 @@ pub fn onWindowClosed(ipc: *ipc_server_mod.Server, id: u64) void {
 }
 
 pub fn onWindowChanged(ipc: *ipc_server_mod.Server, toplevel: *Toplevel) void {
+    if (toplevel.warm_hidden) return;
     ipc.seq += 1;
     // Runs on every client commit; skip building the record nobody reads.
     // While locked `broadcastEvent` drops it; remembering it would hide the

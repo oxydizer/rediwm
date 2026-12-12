@@ -185,6 +185,7 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `allow_tearing` | `false` | lets focused fullscreen clients request async presentation |
 | `late_render` | `false` | start each frame of a stream (dragging, scrolling, animation) as late as the display allows so input made just before a refresh still reaches it: roughly one refresh period less latency for continuous input, none for a single event. Needs a display that reports presentation times (DRM); VRR, tearing and nested sessions keep the normal path, and repeated missed deadlines pause it for a while |
 | `late_render_margin_ms` | `2.0` | 0.5 to 8, the least safety time kept before the refresh; it grows by itself after a miss |
+| `warm_calculator`, `warm_system_monitor` | `"never"` | [Warm applications](Apps-and-Services.md#warm-applications) in Settings → General. Choose `"never"`, `"automatic"` or `"always_ready"` separately for each app. |
 | `default_file_manager`, `default_terminal` | `""` | Desktop IDs. When empty, RediWM uses Files and resolves the terminal from `$TERMINAL` or defaults to RediTerm. |
 | `taskbar_position` | `"bottom"` | `top`, `bottom`, `left` or `right` |
 | `taskbar_icons_only` | `false` | Window buttons show icons without titles |

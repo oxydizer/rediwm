@@ -220,7 +220,7 @@ pub fn launch(
     server: *Server,
     entry: *const AppEntry,
 ) !void {
-    try launchUris(allocator, server, entry, &.{});
+    if (!server.warm_apps.open(server, entry)) try launchUris(allocator, server, entry, &.{});
     server.launcher_history.launched(server, entry.id);
 }
 

@@ -30,6 +30,7 @@ pub fn deinit(server: *Server) void {
     server.startup_tasks.deinit();
     server.reveal.deinit();
     server.session_startup.deinit();
+    server.warm_apps.deinit();
     server.app_colors.deinit();
     if (!already_terminating) {
         if (server.layout_autosave) |autosave| autosave.saveNow();

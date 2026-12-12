@@ -1,5 +1,14 @@
 # Warm applications
 
+**Shipped scope on this branch.** Calculator and System Monitor support
+opt-in preparation and clean-window retention on Linux. Both default to
+Never. See the [user guide](../wiki/Apps-and-Services.md#warm-applications)
+and [integration test](../../tests/warm_apps.py). The managed client closes
+the old window and reinitializes in the same process. It reports readiness
+and PSS through a private socket. Automatic uses a bounded frequency score.
+General-purpose caching, Firefox support and freezing remain experimental
+or proposed. The original design and qualification goals follow.
+
 **Proposal.** Give a plain app launch a chance to show a window that already
 has content. Aim for the next display refresh when the buffer fits the target
 output. Measure how soon the app accepts input separately.

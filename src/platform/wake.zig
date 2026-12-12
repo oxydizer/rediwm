@@ -30,6 +30,31 @@ pub fn create() ?std.posix.fd_t {
     }
 }
 
+/// Convert POLLPRI on a borrowed descriptor to a readable fd for loops
+/// (including wl_event_loop) that only expose ordinary read/write events.
+pub fn watchPriority(fd: i32) ?i32 {
+    if (builtin.os.tag != .linux) return null;
+    const result = linux.epoll_create1(linux.EPOLL.CLOEXEC);
+    if (linux.errno(result) != .SUCCESS) return null;
+    const poll_fd: i32 = @intCast(result);
+    var event: linux.epoll_event = .{ .events = linux.EPOLL.PRI, .data = .{ .fd = fd } };
+    if (linux.errno(linux.epoll_ctl(poll_fd, linux.EPOLL.CTL_ADD, fd, &event)) != .SUCCESS) {
+        _ = linux.close(poll_fd);
+        return null;
+    }
+    return poll_fd;
+}
+
+/// Null signals a broken source. Remove it instead of waking indefinitely.
+pub fn takePriority(poll_fd: i32) ?bool {
+    if (builtin.os.tag != .linux) return null;
+    var events: [1]linux.epoll_event = undefined;
+    const count = linux.epoll_wait(poll_fd, &events, 1, 0);
+    if (linux.errno(count) == .INTR or count == 0) return false;
+    if (linux.errno(count) != .SUCCESS or events[0].events & (linux.EPOLL.ERR | linux.EPOLL.HUP) != 0) return null;
+    return events[0].events & linux.EPOLL.PRI != 0;
+}
+
 test "a wake descriptor turns readable when written and drains when read" {
     const sys = std.posix.system;
     const fd = create().?;

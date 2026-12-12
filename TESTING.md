@@ -284,6 +284,14 @@ builds contain none of it. Headless presents synchronously, so only the cost
 columns mean anything there; presentation latency needs DRM (a spare VT) and
 the `present flags` line showing vsync with a hardware clock.
 
+Run `python3 tests/warm_apps.py` for the installed warm-app path. The
+private headless test uses Calculator and System Monitor from `zig-out/bin`,
+an isolated D-Bus fake power profile service and the existing Python IPC
+driver. It needs psutil, Pillow, PyGObject and dbus-run-session. Set
+`REDIWM_TEST_BIN_DIR=zig-out/release-safe/bin` for ReleaseSafe. Verify
+prelaunch isolation, launch identity, clean window reset, mode changes,
+Quit, crash recovery, power saver and rejection of custom commands.
+
 Compare a filesystem-primed Firefox launch with a retained Firefox window
 using [warm_applications.py](tests/warm_applications.py). Build ReleaseSafe as
 above. The test uses native Wayland Firefox, Python with Pillow and psutil,
