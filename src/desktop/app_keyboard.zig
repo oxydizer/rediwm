@@ -20,7 +20,6 @@ pub fn keyboardLeft(self: *App, refocusing: bool) void {
         self.closeVolumeCard();
         self.closePicker();
         self.properties_dialog.close();
-        self.closeVolumeCard();
         self.edit = .none;
     }
     self.invalidate();
