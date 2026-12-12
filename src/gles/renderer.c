@@ -50,6 +50,7 @@ static void destroy(struct wlr_renderer *base) {
     struct owned_texture *texture, *next;
     wl_list_for_each_safe(texture, next, &renderer->textures, link)
         wlr_texture_destroy(&texture->base);
+    if (renderer->device) renderer->device->exporter = NULL;
     owned_gles_finish_images(renderer);
     wlr_drm_format_set_finish(&renderer->shm);
     wlr_drm_format_set_finish(&renderer->sample);
@@ -120,8 +121,12 @@ static bool init_egl(struct owned_gles *renderer) {
     PFNEGLGETPLATFORMDISPLAYEXTPROC platform =
         (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
     if (!platform) return false;
-    EGLDisplay display = platform(EGL_PLATFORM_GBM_KHR, renderer->device->gbm, NULL);
-    if (display == EGL_NO_DISPLAY || !eglInitialize(display, NULL, NULL)) return false;
+    EGLDisplay display = owned_gles_device_display(renderer, platform);
+    if (display == EGL_NO_DISPLAY) {
+        if (!owned_device_ensure_gbm(renderer->device)) return false;
+        display = platform(EGL_PLATFORM_GBM_KHR, renderer->device->gbm, NULL);
+        if (display == EGL_NO_DISPLAY || !eglInitialize(display, NULL, NULL)) return false;
+    } else wlr_log(WLR_INFO, "Using direct EGLDevice DMA-BUF export");
     renderer->egl.display = display;
     const char *extensions = eglQueryString(display, EGL_EXTENSIONS);
     if (!gles_has_extension(extensions, "EGL_KHR_surfaceless_context") ||

@@ -167,5 +167,5 @@ static void check_output_storage(struct wlr_renderer *renderer, struct wlr_alloc
     wlr_texture_destroy(other);
     modifier = UINT64_MAX;
     assert(!wlr_allocator_create_buffer(allocator, WIDTH, HEIGHT, &request));
-    puts("PASS: explicit GBM modifiers, rejected unsupported layout and independent import locks");
+    puts("PASS: explicit allocation modifiers, rejected unsupported layout and independent import locks");
 }

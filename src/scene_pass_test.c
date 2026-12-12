@@ -209,8 +209,17 @@ int main(int argc, char **argv) {
         r->has_vao = true;
     }
 done:
+    if (owned) {
+        // A backend can keep presenting after we discard a swapchain.
+        // Check pixels through a fresh EGL context after renderer teardown.
+        struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(renderer, actual, NULL);
+        assert(pass);
+        wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
+            .box = {0, 0, WIDTH, HEIGHT}, .color = {1, 0, 1, 1}, .blend_mode = WLR_RENDER_BLEND_MODE_NONE});
+        assert(wlr_render_pass_submit(pass));
+        wlr_buffer_lock(actual);
+    }
     rediwm_scene_renderer_destroy(r);
-    if (owned) wlr_buffer_lock(actual); // simulate presentation outliving the swapchain
     wlr_buffer_drop(actual);
     wlr_buffer_drop(expected);
     wlr_allocator_destroy(allocator);
@@ -220,6 +229,16 @@ done:
         struct wlr_dmabuf_attributes dma;
         assert(wlr_buffer_get_dmabuf(actual, &dma));
         for (int i = 0; i < dma.n_planes; i++) assert(fcntl(dma.fd[i], F_GETFD) >= 0);
+        struct wlr_renderer *reader = rediwm_owned_gles_create(backend);
+        assert(reader);
+        struct wlr_texture *image = wlr_texture_from_buffer(reader, actual);
+        uint8_t pixel[4];
+        assert(image && wlr_texture_read_pixels(image, &(struct wlr_texture_read_pixels_options){
+            .src_box = {WIDTH / 2, HEIGHT / 2, 1, 1}, .format = DRM_FORMAT_ABGR8888,
+            .data = pixel, .stride = sizeof(pixel)}));
+        assert(pixel[0] == 255 && pixel[1] == 0 && pixel[2] == 255 && pixel[3] == 255);
+        wlr_texture_destroy(image);
+        wlr_renderer_destroy(reader);
         wlr_buffer_unlock(actual);
         for (int i = 0; i < dma.n_planes; i++) assert(fcntl(dma.fd[i], F_GETFD) == -1);
         puts("PASS: presentation retains storage across allocator and renderer teardown");

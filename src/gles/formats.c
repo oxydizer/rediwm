@@ -60,7 +60,7 @@ static bool add_pair(struct owned_gles *renderer, uint32_t format, uint64_t modi
     case DRM_FORMAT_XRGB2101010:
     case DRM_FORMAT_ABGR2101010:
     case DRM_FORMAT_XBGR2101010:
-        if (!gbm_device_is_format_supported(renderer->device->gbm, format, GBM_BO_USE_RENDERING)) return true;
+        if (!owned_gles_allocatable(renderer->device, format)) return true;
         return wlr_drm_format_set_add(&renderer->device->render, format, modifier);
     default:
         return true;

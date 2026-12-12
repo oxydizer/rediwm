@@ -14,6 +14,7 @@
 
 struct owned_device {
     struct gbm_device *gbm;
+    struct owned_gles *exporter; // borrowed until renderer teardown
     int fd;
     unsigned refs;
     int max_size;
@@ -32,6 +33,8 @@ struct owned_gles {
     const char *extensions;
     bool es3;
     GLint max_texture_size;
+    PFNEGLEXPORTDMABUFIMAGEQUERYMESAPROC export_query;
+    PFNEGLEXPORTDMABUFIMAGEMESAPROC export_image;
     PFNEGLCREATEIMAGEKHRPROC create_image;
     PFNEGLDESTROYIMAGEKHRPROC destroy_image;
     PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC bind_storage;
@@ -59,3 +62,7 @@ bool owned_gles_init_shm(struct owned_gles *);
 struct wlr_texture *owned_gles_texture(struct wlr_renderer *, struct wlr_buffer *);
 GLuint owned_gles_fbo(struct owned_gles *, struct wlr_buffer *);
 void owned_gles_finish_images(struct owned_gles *);
+EGLDisplay owned_gles_device_display(struct owned_gles *, PFNEGLGETPLATFORMDISPLAYEXTPROC);
+bool owned_gles_allocatable(struct owned_device *, uint32_t format);
+bool owned_gles_export(struct owned_gles *, const uint64_t *, unsigned, struct wlr_dmabuf_attributes *);
+bool owned_device_ensure_gbm(struct owned_device *);

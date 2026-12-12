@@ -21,14 +21,21 @@ struct render_buffer {
 struct owned_device *owned_device_create(int fd) {
     if (fd < 0) return NULL;
     struct owned_device *device = calloc(1, sizeof(*device));
-    if (!device || !(device->gbm = gbm_create_device(fd))) {
+    if (!device) {
         close(fd);
-        free(device);
         return NULL;
     }
     device->fd = fd;
     device->refs = 1;
     return device;
+}
+
+bool owned_device_ensure_gbm(struct owned_device *device) {
+    if (!device->gbm) {
+        device->gbm = gbm_create_device(device->fd);
+        if (device->gbm) wlr_log(WLR_DEBUG, "Created owned GLES GBM device");
+    }
+    return device->gbm != NULL;
 }
 
 static struct owned_device *device_ref(struct owned_device *device) {
@@ -39,7 +46,7 @@ static struct owned_device *device_ref(struct owned_device *device) {
 void owned_device_unref(struct owned_device *device) {
     if (!device || --device->refs) return;
     wlr_drm_format_set_finish(&device->render);
-    gbm_device_destroy(device->gbm);
+    if (device->gbm) gbm_device_destroy(device->gbm);
     close(device->fd);
     free(device);
 }
@@ -49,7 +56,7 @@ static void buffer_destroy(struct wlr_buffer *base) {
     // Consumers (including the EGLImage addon) finish before storage goes.
     wlr_buffer_finish(base);
     wlr_dmabuf_attributes_finish(&buffer->dma);
-    gbm_bo_destroy(buffer->bo);
+    if (buffer->bo) gbm_bo_destroy(buffer->bo);
     owned_device_unref(buffer->device);
     free(buffer);
 }
@@ -79,14 +86,15 @@ static bool export_planes(struct gbm_bo *bo, struct wlr_dmabuf_attributes *dma) 
     return true;
 }
 
-static struct gbm_bo *allocate(struct owned_device *device, const struct wlr_drm_format *format,
-        struct wlr_dmabuf_attributes *dma) {
-    if (!format->len || format->len > UINT32_MAX) return NULL;
+static bool allocate(struct owned_device *device, const struct wlr_drm_format *format,
+        struct render_buffer *buffer) {
+    struct wlr_dmabuf_attributes *dma = &buffer->dma;
+    if (!format->len || format->len > UINT32_MAX) return false;
     // An output supplies its intersection with display formats. A capture
     // source may instead have offered the whole set of sampleable layouts.
     bool implicit = false, linear = false;
     uint64_t *modifiers = calloc(format->len, sizeof(*modifiers));
-    if (!modifiers) return NULL;
+    if (!modifiers) return false;
     unsigned count = 0;
     for (size_t i = 0; i < format->len; i++) {
         uint64_t modifier = format->modifiers[i];
@@ -97,6 +105,14 @@ static struct gbm_bo *allocate(struct owned_device *device, const struct wlr_drm
         }
         modifiers[count++] = modifier;
         if (modifier == DRM_FORMAT_MOD_LINEAR) linear = true;
+    }
+    if (device->exporter && count && owned_gles_export(device->exporter, modifiers, count, dma)) {
+        free(modifiers);
+        return true;
+    }
+    if ((!count && !implicit) || !owned_device_ensure_gbm(device)) {
+        free(modifiers);
+        return false;
     }
     struct gbm_bo *bo = NULL;
     if (count) {
@@ -113,13 +129,18 @@ static struct gbm_bo *allocate(struct owned_device *device, const struct wlr_drm
         }
     }
     free(modifiers);
-    if (bo || (!implicit && !linear)) return bo;
+    if (bo) {
+        buffer->bo = bo;
+        return export_planes(bo, dma);
+    }
+    if (!implicit && !linear) return false;
     // Legacy GBM can guarantee linear placement, but no other explicit
     // layout. Never reinterpret an explicit-only request as implicit.
     unsigned flags = GBM_BO_USE_RENDERING | GBM_BO_USE_SCANOUT;
     if (!implicit) flags |= GBM_BO_USE_LINEAR;
     dma->modifier = implicit ? DRM_FORMAT_MOD_INVALID : DRM_FORMAT_MOD_LINEAR;
-    return gbm_bo_create(device->gbm, dma->width, dma->height, dma->format, flags);
+    buffer->bo = gbm_bo_create(device->gbm, dma->width, dma->height, dma->format, flags);
+    return buffer->bo && export_planes(buffer->bo, dma);
 }
 
 static struct wlr_buffer *create_buffer(struct wlr_allocator *base, int width, int height,
@@ -130,8 +151,7 @@ static struct wlr_buffer *create_buffer(struct wlr_allocator *base, int width, i
     struct render_buffer *buffer = calloc(1, sizeof(*buffer));
     if (!buffer) return NULL;
     buffer->dma = (struct wlr_dmabuf_attributes){.width = width, .height = height, .format = format->format};
-    buffer->bo = allocate(allocator->device, format, &buffer->dma);
-    if (!buffer->bo || !export_planes(buffer->bo, &buffer->dma)) {
+    if (!allocate(allocator->device, format, buffer)) {
         wlr_dmabuf_attributes_finish(&buffer->dma);
         if (buffer->bo) gbm_bo_destroy(buffer->bo);
         free(buffer);
