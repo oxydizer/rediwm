@@ -14,8 +14,10 @@ the plan and its decisions are in `docs/plans/video-player.md`.
   surface. A refusal restarts the pipeline in software at the current time.
 * **One `wl_buffer` per VA surface, kept.** The compositor caches its
   EGLImage on the buffer (`scene_pass_yuv.c`); a buffer per frame would
-  re-import every frame. Count `Created GL FBO` lines in the compositor log:
-  one per surface at start, none during playback. A buffer holds a clone of
+  re-import every frame. Count `Imported tagged video EGLImage` and
+  `Created GL FBO` lines in the compositor log. The import count should
+  settle after warm-up. Cache by the decoder storage because wlroots can
+  replace its client wrapper on every commit. A buffer holds a clone of
   its frame until `release`, so the decoder can't write a surface on screen.
   The decode worker calls `vaSyncSurface` before it queues the frame or
   submits more packets. Waiting on the Wayland thread after decoding ahead

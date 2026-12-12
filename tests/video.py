@@ -365,7 +365,8 @@ def main():
                 with playing(ipc, dict(env, WAYLAND_DEBUG="client"), tmp, PLAYER, [clip]) as (win, _, log):
                     time.sleep(1.0)
                     def imports():
-                        return Path(compositor_log.name).read_text().count("Created GL FBO")
+                        trace = Path(compositor_log.name).read_text()
+                        return trace.count("Created GL FBO") + trace.count("Imported tagged video EGLImage")
                     before = imports()
                     a = capture(ipc, win, tmp / "playing-a.png")
                     time.sleep(1.0)

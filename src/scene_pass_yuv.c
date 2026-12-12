@@ -55,9 +55,10 @@ static bool split_planes(struct yuv_image *y, const struct wlr_dmabuf_attributes
     return false;
 }
 
-static struct yuv_image *image_create(struct pass *p, const struct rediwm_buffer *b) {
+static struct yuv_image *image_create(struct pass *p, const struct rediwm_buffer *b,
+        struct wlr_buffer *storage) {
     struct wlr_dmabuf_attributes dma;
-    if (!wlr_buffer_get_dmabuf(b->buffer, &dma)) return NULL;
+    if (!wlr_buffer_get_dmabuf(storage, &dma)) return NULL;
     PFNEGLCREATEIMAGEKHRPROC create_image = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
     PFNEGLDESTROYIMAGEKHRPROC destroy_image = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
     if (!create_image || !destroy_image) return NULL;
@@ -71,7 +72,8 @@ static struct yuv_image *image_create(struct pass *p, const struct rediwm_buffer
         y->image = gles_import_image(create_image, y->display, &dma, y->encoding, y->range);
         if (!y->image) { free(y); return NULL; }
     }
-    wlr_addon_init(&y->addon, &b->buffer->addons, p->renderer, &yuv_impl);
+    wlr_log(WLR_DEBUG, "Imported tagged video EGLImage %dx%d format %#x", dma.width, dma.height, dma.format);
+    wlr_addon_init(&y->addon, &storage->addons, p->renderer, &yuv_impl);
     wl_list_insert(&p->renderer->yuv_images, &y->link);
     return y;
 }
@@ -82,13 +84,17 @@ bool scene_pass_yuv_texture(struct pass *p, struct wlr_gles2_texture_attribs *te
     if (b->color_encoding == WLR_COLOR_ENCODING_NONE || b->color_encoding == WLR_COLOR_ENCODING_IDENTITY)
         return true;
     if (!b->buffer) return false;
-    struct wlr_addon *addon = wlr_addon_find(&b->buffer->addons, p->renderer, &yuv_impl);
+    // wlroots replaces the client wrapper on every immutable DMA-BUF
+    // commit. A decoder reuses the storage across many such wrappers.
+    struct wlr_client_buffer *client = wlr_client_buffer_get(b->buffer);
+    struct wlr_buffer *storage = client && client->source ? client->source : b->buffer;
+    struct wlr_addon *addon = wlr_addon_find(&storage->addons, p->renderer, &yuv_impl);
     struct yuv_image *y = addon ? wl_container_of(addon, y, addon) : NULL;
     if (y && !y->chroma && (y->encoding != b->color_encoding || y->range != b->color_range)) {
         yuv_destroy(&y->addon);
         y = NULL;
     }
-    if (!y) y = image_create(p, b);
+    if (!y) y = image_create(p, b, storage);
     if (!y) return false;
     if (!p->yuv_texture) glGenTextures(1, &p->yuv_texture);
     glActiveTexture(GL_TEXTURE0);
