@@ -249,14 +249,15 @@ static void forget_image(struct wlr_addon *addon) {
 }
 static const struct wlr_addon_interface image_impl = {.name = "rediwm-vk-image", .destroy = forget_image};
 
-// Treat separate linear luma and chroma objects as ordinary single-plane
-// imports. This works even where the driver lacks disjoint YCbCr images.
-// Tiled and compressed layouts require their original modifier as a whole.
+// Decoders can export independent luma and chroma objects, including
+// NVIDIA block-linear R8 + RG88. Preserve the advertised modifier on each
+// plane. create_image checks its exact single-plane layout and usage. Never
+// split a modifier's metadata planes away from the allocation they describe.
 static struct vk_image *import_plane(struct vk_device *device, const struct wlr_dmabuf_attributes *dma,
                                      int index, VkFormat format) {
     struct wlr_dmabuf_attributes plane = {
         .width = dma->width >> index, .height = dma->height >> index,
-        .modifier = DRM_FORMAT_MOD_LINEAR, .n_planes = 1, .fd = {dma->fd[index]},
+        .modifier = dma->modifier, .n_planes = 1, .fd = {dma->fd[index]},
         .offset = {dma->offset[index]}, .stride = {dma->stride[index]}};
     return create_image(device, format, plane.width, plane.height, &plane, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
 }
@@ -274,7 +275,7 @@ static struct vk_image *import_sample(struct vk_device *device, const struct wlr
     if (!vk_can_copy_video(device, target, dma->width, dma->height)) return NULL;
     struct vk_image *image;
     if (backing == DISJOINT_BACKING) {
-        if (dma->modifier != DRM_FORMAT_MOD_LINEAR || dma->n_planes != 2) return NULL;
+        if (dma->n_planes != 2) return NULL;
         image = import_plane(device, dma, 0, nv12 ? VK_FORMAT_R8_UNORM : VK_FORMAT_R16_UNORM);
         if (!image) return NULL;
         image->chroma = import_plane(device, dma, 1, nv12 ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_R16G16_UNORM);
@@ -314,6 +315,9 @@ static struct vk_image *import_image(struct vk_device *device, struct wlr_buffer
     }
     wlr_addon_init(&entry->addon, &buffer->addons, cache, &image_impl);
     wl_list_insert(cache, &entry->link);
+    if (device->owned && !(usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))
+        wlr_log(WLR_DEBUG, "Imported Vulkan texture %#x modifier %#llx (%d planes%s)", dma.format,
+            (unsigned long long)dma.modifier, dma.n_planes, entry->image->chroma ? ", separate objects" : "");
     return entry->image;
 }
 

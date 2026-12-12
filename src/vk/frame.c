@@ -303,7 +303,7 @@ static bool first_use(const struct vk_frame *frame, const struct vk_sample *samp
     return false;
 }
 
-// Copy separate linear objects or the two planes of an unfilterable P010
+// Copy separate plane objects or the two planes of an unfilterable P010
 // image. P010's high bits survive the copy to 16-bit components. All draws
 // using this source share one copy and the ordinary YCbCr sampler.
 static void copy_video(VkCommandBuffer commands, struct vk_image *source) {

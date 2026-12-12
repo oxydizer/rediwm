@@ -393,7 +393,8 @@ def main():
                     time.sleep(1.0)
                     def imports():
                         trace = Path(compositor_log.name).read_text()
-                        return trace.count("Created GL FBO") + trace.count("Imported tagged video EGLImage")
+                        return (trace.count("Created GL FBO") + trace.count("Imported tagged video EGLImage")
+                                + trace.count("Imported Vulkan texture"))
                     before = imports()
                     a = capture(ipc, win, tmp / "playing-a.png")
                     time.sleep(1.0)
