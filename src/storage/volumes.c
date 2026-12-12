@@ -31,12 +31,16 @@ struct vol_monitor {
     size_t count;
     int dirty; /* `records` has not been taken yet */
     GQueue results;
+    size_t outstanding; /* protected by lock */
+    gboolean retiring; /* monitor thread only */
 };
 
 typedef struct {
     vol_monitor *m;
     int unmount;
     char object[sizeof(((vol_record *)0)->object)];
+    vol_result result;
+    GList link;
 } command;
 
 static void wake(vol_monitor *m)
@@ -254,16 +258,18 @@ static void on_properties(GDBusObjectManagerClient *manager, GDBusObjectProxy *o
     schedule(data);
 }
 
-static void push_result(vol_monitor *m, const vol_result *result)
+static void push_result(command *cmd, const vol_result *result)
 {
-    vol_result *copy = malloc(sizeof *copy);
-    if (!copy)
-        return;
-    *copy = *result;
+    vol_monitor *m = cmd->m;
+    cmd->result = *result;
+    cmd->link.data = cmd;
     g_mutex_lock(&m->lock);
-    g_queue_push_tail(&m->results, copy);
+    g_queue_push_tail_link(&m->results, &cmd->link);
+    gboolean done = --m->outstanding == 0 && m->retiring;
     wake(m);
     g_mutex_unlock(&m->lock);
+    if (done)
+        g_main_loop_quit(m->loop);
 }
 
 static void finish_command(GObject *source, GAsyncResult *res, gpointer data)
@@ -289,8 +295,7 @@ static void finish_command(GObject *source, GAsyncResult *res, gpointer data)
         g_free(name);
         g_error_free(error);
     }
-    push_result(cmd->m, &result);
-    free(cmd);
+    push_result(cmd, &result);
 }
 
 static gboolean run_command(gpointer data)
@@ -309,8 +314,7 @@ static gboolean run_command(gpointer data)
         result.unmount = cmd->unmount;
         copy_path(result.object, sizeof result.object, cmd->object);
         copy_text(result.code, sizeof result.code, "rediwm.Error.Gone");
-        push_result(m, &result);
-        free(cmd);
+        push_result(cmd, &result);
         return G_SOURCE_REMOVE;
     }
     GVariantBuilder options;
@@ -323,7 +327,13 @@ static gboolean run_command(gpointer data)
 
 static gboolean quit_loop(gpointer data)
 {
-    g_main_loop_quit(data);
+    vol_monitor *m = data;
+    g_mutex_lock(&m->lock);
+    m->retiring = TRUE;
+    gboolean done = m->outstanding == 0;
+    g_mutex_unlock(&m->lock);
+    if (done)
+        g_main_loop_quit(m->loop);
     return G_SOURCE_REMOVE;
 }
 
@@ -366,8 +376,8 @@ static gpointer monitor_thread(gpointer data)
     g_main_loop_unref(m->loop);
     g_main_context_unref(m->context);
     free(m->records);
-    for (gpointer item; (item = g_queue_pop_head(&m->results));)
-        free(item);
+    for (GList *link; (link = g_queue_pop_head_link(&m->results));)
+        free(link->data);
     g_mutex_clear(&m->lock);
     close(m->wake_fd);
     free(m);
@@ -435,15 +445,35 @@ int vol_take(vol_monitor *m, vol_record **out, size_t *count)
     return changed;
 }
 
-static void submit(vol_monitor *m, const char *object, int unmount)
+static int submit(vol_monitor *m, const char *object, int unmount)
 {
+    if (!object || strlen(object) >= sizeof(((command *)0)->object) || !g_variant_is_object_path(object))
+        return 0;
     command *cmd = calloc(1, sizeof *cmd);
     if (!cmd)
-        return;
+        return 0;
     cmd->m = m;
     cmd->unmount = unmount;
     copy_path(cmd->object, sizeof cmd->object, object);
-    g_main_context_invoke(m->context, run_command, cmd);
+    g_mutex_lock(&m->lock);
+    m->outstanding++;
+    g_mutex_unlock(&m->lock);
+    GSource *source = g_idle_source_new();
+    g_source_set_priority(source, G_PRIORITY_DEFAULT);
+    g_source_set_callback(source, run_command, cmd, NULL);
+    g_source_attach(source, m->context);
+    g_source_unref(source);
+    return 1;
+}
+
+int vol_try_mount(vol_monitor *m, const char *object)
+{
+    return submit(m, object, 0);
+}
+
+int vol_try_unmount(vol_monitor *m, const char *object)
+{
+    return submit(m, object, 1);
 }
 
 void vol_mount(vol_monitor *m, const char *object)
@@ -459,11 +489,12 @@ void vol_unmount(vol_monitor *m, const char *object)
 int vol_next_result(vol_monitor *m, vol_result *out)
 {
     g_mutex_lock(&m->lock);
-    vol_result *next = g_queue_pop_head(&m->results);
+    GList *link = g_queue_pop_head_link(&m->results);
     g_mutex_unlock(&m->lock);
-    if (!next)
+    if (!link)
         return 0;
-    *out = *next;
+    command *next = link->data;
+    *out = next->result;
     free(next);
     return 1;
 }
@@ -473,7 +504,7 @@ void vol_stop(vol_monitor *m)
     /* Invoke could run inline before the new monitor enters its loop. */
     GSource *source = g_idle_source_new();
     g_source_set_priority(source, G_PRIORITY_HIGH);
-    g_source_set_callback(source, quit_loop, m->loop, NULL);
+    g_source_set_callback(source, quit_loop, m, NULL);
     g_source_attach(source, m->context);
     g_source_unref(source);
 }
