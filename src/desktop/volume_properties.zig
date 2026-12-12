@@ -13,10 +13,10 @@ const theme = ui.theme;
 const chrome = ui.window_chrome;
 const dialog = ui.widgets.dialog;
 const button = ui.widgets.button;
-const card = @import("properties_card.zig");
+const card = @import("../files/properties_card.zig");
 const capacity = @import("volume_capacity.zig");
 
-const formatSize = @import("app_draw.zig").formatSize;
+const formatSize = @import("../files/app_draw.zig").formatSize;
 const Rect = shell_ui.Rect;
 const a = std.heap.c_allocator;
 
