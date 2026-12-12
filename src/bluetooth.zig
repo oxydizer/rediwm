@@ -5,9 +5,11 @@ const dbus = @import("dbus");
 const wire = dbus.wire;
 const Server = @import("Server.zig");
 const rfkill = @import("platform").rfkill;
+const power = @import("bluetooth_power.zig");
 const gpa = @import("main.zig").gpa;
 const Text = @import("network/manager.zig").Text;
 pub const Path = Text(256);
+pub const PowerSnapshot = power.Snapshot;
 const eq = std.mem.eql;
 const service = "org.bluez";
 const properties = "org.freedesktop.DBus.Properties";
@@ -56,10 +58,20 @@ pub const Manager = struct {
     agent_ready: bool = false,
     scan_path: Path = .{},
     scan_timer: ?*wl.EventSource = null,
+    /// Bounds how long airplane mode waits for the service to answer.
+    capture_timer: ?*wl.EventSource = null,
     prompt: Prompt = .none,
     code: Text(32) = .{},
     reply: ?dbus.Connection.Deferred = null,
     message: []const u8 = "Bluetooth service is unavailable",
+    /// The airplane-mode capture waiting for BlueZ's adapter list.
+    capturing: ?Capture = null,
+    /// The adapters airplane mode has to power back on.
+    restore: PowerSnapshot = .{},
+    /// The restore waits for a fresh adapter list before its first request.
+    restore_armed: bool = false,
+    /// A restore request is in flight; the next starts when it completes.
+    restoring: bool = false,
 
     pub fn create(server: *Server) !*Manager {
         const manager = try gpa.create(Manager);
@@ -71,6 +83,7 @@ pub const Manager = struct {
         manager.closed();
         manager.closing = true;
         if (manager.scan_timer) |timer| timer.remove();
+        if (manager.capture_timer) |timer| timer.remove();
         if (manager.conn) |conn| {
             conn.flush() catch {};
             conn.destroy();
@@ -102,6 +115,8 @@ pub const Manager = struct {
         manager.code = .{};
     }
     fn reset(manager: *Manager) void {
+        // Airplane mode still switches the radios off when the service is gone.
+        manager.settleCapture(false);
         manager.epoch +%= 1;
         manager.generation +%= 1;
         manager.clearPrompt();
@@ -116,6 +131,9 @@ pub const Manager = struct {
         manager.pairing = null;
         manager.fetching = false;
         manager.again = false;
+        manager.restore = .{};
+        manager.restore_armed = false;
+        manager.restoring = false;
         manager.message = "Bluetooth service is unavailable";
         manager.notify();
     }
@@ -223,6 +241,14 @@ pub const Manager = struct {
                 manager.fetch();
             }
         }
+        // A capture taken before the radios went down is answered by this list,
+        // or by nothing when it could not be read.
+        var fresh = false;
+        defer manager.settleCapture(fresh);
+        defer if (manager.restore_armed and !fresh) {
+            manager.restore_armed = false;
+            manager.message = "Could not restore Bluetooth after airplane mode";
+        };
         var msg = result catch {
             manager.message = "Could not read Bluetooth devices";
             return;
@@ -234,6 +260,11 @@ pub const Manager = struct {
         };
         manager.available = true;
         if (eq(u8, manager.message, "Bluetooth service is unavailable")) manager.message = "";
+        fresh = true;
+        if (manager.restore_armed) {
+            manager.restore_armed = false;
+            manager.powerNext();
+        }
     }
     fn parse(manager: *Manager, reader: *wire.Reader) !void {
         var devices: std.ArrayList(Device) = .empty;
@@ -342,6 +373,62 @@ pub const Manager = struct {
         if (pair) manager.pairing = path;
         manager.notify();
     }
+    /// Reads the adapters BlueZ reports now and hands them to `then`. A service
+    /// that cannot answer hands over an empty snapshot, so airplane mode still
+    /// switches the radios off.
+    pub fn capturePower(manager: *Manager, snapshot: *PowerSnapshot, then: *const fn (*Server) void) void {
+        snapshot.* = .{};
+        if (manager.closing) return then(manager.server);
+        manager.capturing = .{ .snapshot = snapshot, .then = then };
+        // Never hold the radios hostage to a service that does not answer.
+        if (manager.capture_timer == null) manager.capture_timer = manager.server.wl_server.getEventLoop().addTimer(*Manager, captureExpired, manager) catch null;
+        if (manager.capture_timer) |timer| timer.timerUpdate(500) catch {};
+        if (manager.owner.len == 0) manager.opened() else manager.fetch();
+    }
+    fn captureExpired(manager: *Manager) c_int {
+        manager.settleCapture(false);
+        return 0;
+    }
+    /// Drops a pending capture without switching the radios off: airplane mode
+    /// was turned off again before the service answered.
+    pub fn cancelCapture(manager: *Manager) void {
+        if (manager.capturing == null) return;
+        manager.capturing = null;
+        if (manager.capture_timer) |timer| timer.timerUpdate(0) catch {};
+    }
+    /// Answers a pending capture from the list just read (or with nothing when
+    /// it could not be read) and lets airplane mode carry on.
+    fn settleCapture(manager: *Manager, fresh: bool) void {
+        const capture = manager.capturing orelse return;
+        manager.capturing = null;
+        if (manager.capture_timer) |timer| timer.timerUpdate(0) catch {};
+        if (fresh) capture.snapshot.record(manager.adapters[0..manager.adapter_count]);
+        capture.then(manager.server);
+    }
+    /// Powers back on the adapters `snapshot` says were on, one request at a
+    /// time: a second `Set` while one is in flight would be dropped.
+    pub fn restorePower(manager: *Manager, snapshot: *const PowerSnapshot) void {
+        manager.restore = snapshot.*;
+        manager.restore.next_index = 0;
+        manager.restore_armed = false;
+        if (!manager.canAct()) return;
+        // The adapter list may predate airplane mode: read it again so adapters
+        // that went away are skipped and ones already on are not asked twice.
+        manager.restore_armed = true;
+        manager.fetch();
+    }
+    fn powerNext(manager: *Manager) void {
+        if (manager.busy or !manager.canAct()) return;
+        const path = manager.restore.next(manager.adapters[0..manager.adapter_count]) orelse return;
+        manager.restoring = true;
+        manager.set(path, "org.bluez.Adapter1", "Powered", true);
+        if (manager.busy) return;
+        // The request never started (a radio block it could not clear, for
+        // example): report it and carry on with the remaining adapters.
+        manager.restoring = false;
+        manager.notify();
+        manager.powerNext();
+    }
     pub fn deviceAction(manager: *Manager, path: Path, member: []const u8) void {
         if (!manager.canAct() or manager.busy) return;
         const device = manager.find(path) orelse return;
@@ -364,6 +451,8 @@ pub const Manager = struct {
         const manager = pending.manager;
         if (manager.closing or pending.epoch != manager.epoch or pending.generation != manager.generation) return;
         manager.busy = false;
+        const restoring = manager.restoring;
+        manager.restoring = false;
         if (pending.pair) {
             manager.pairing = null;
             manager.clearPrompt();
@@ -374,22 +463,29 @@ pub const Manager = struct {
                 _ = conn.call(manager.owner.slice(), pending.path.slice(), "org.bluez.Device1", "CancelPairing", "", &body, null, ignored, 5000) catch {};
             }
             manager.message = "Bluetooth request timed out or was disconnected";
+            if (restoring) manager.message = "Could not restore Bluetooth after airplane mode";
             manager.notify();
+            manager.powerNext();
             return;
         };
         // The bus itself may reject a call before it reaches bluetoothd.
         const bus_error = msg.kind == .error_reply and eq(u8, msg.headers.sender orelse "", "org.freedesktop.DBus");
         if (!manager.fromOwner(msg) and !bus_error) {
             manager.notify();
+            manager.powerNext();
             return;
         }
         if (msg.kind != .method_return) {
             const name = msg.headers.error_name orelse "";
-            manager.message = if (std.mem.endsWith(u8, name, "NotAuthorized") or std.mem.endsWith(u8, name, "AccessDenied")) "Permission denied" else if (std.mem.endsWith(u8, name, "NotReady")) "Bluetooth is off or blocked by the hardware switch" else if (std.mem.endsWith(u8, name, "AuthenticationRejected")) "Pairing was rejected" else if (std.mem.endsWith(u8, name, "AuthenticationCanceled")) "Pairing was cancelled" else "Bluetooth request failed. Check that the device is nearby and ready.";
+            // An adapter that went away while airplane mode was on is not an
+            // error: the snapshot simply outlived it.
+            const gone = std.mem.endsWith(u8, name, "DoesNotExist") or std.mem.endsWith(u8, name, "UnknownObject");
+            if (!(restoring and gone)) manager.message = if (restoring) "Could not restore Bluetooth after airplane mode" else if (std.mem.endsWith(u8, name, "NotAuthorized") or std.mem.endsWith(u8, name, "AccessDenied")) "Permission denied" else if (std.mem.endsWith(u8, name, "NotReady")) "Bluetooth is off or blocked by the hardware switch" else if (std.mem.endsWith(u8, name, "AuthenticationRejected")) "Pairing was rejected" else if (std.mem.endsWith(u8, name, "AuthenticationCanceled")) "Pairing was cancelled" else "Bluetooth request failed. Check that the device is nearby and ready.";
         } else if (pending.pair and manager.server.locker == null) {
             const body: wire.Writer = .{ .allocator = gpa };
             manager.start(pending.path, "org.bluez.Device1", "Connect", "", &body, false);
         }
+        manager.powerNext();
         manager.fetch();
         manager.notify();
     }
@@ -541,3 +637,5 @@ pub const Manager = struct {
         manager.notify();
     }
 };
+/// Airplane mode's adapter snapshot, waiting for the next adapter list.
+const Capture = struct { snapshot: *PowerSnapshot, then: *const fn (*Server) void };
