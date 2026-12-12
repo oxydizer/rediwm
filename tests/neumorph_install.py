@@ -6,7 +6,7 @@ import sys
 import tarfile
 import zipfile
 
-EXPECTED_SHA256 = "4c5b0a461ca154d96f0f404d2304a4ec3fc19834259994cb7579acdb8170afd7"
+EXPECTED_SHA256 = "87f23d87b14aba7de65f936ea7a21bf51061e69161031dc1d13cecef60be405a"
 THEMES = (
     "phinger-cursors-neumorph-light",
     "phinger-cursors-neumorph-dark",

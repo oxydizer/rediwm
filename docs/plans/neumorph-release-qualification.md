@@ -2,7 +2,7 @@
 
 Status: **B3 implementation committed, release qualification pending**.
 Artwork authority: the owner-qualified four-theme archive, SHA-256
-`4c5b0a461ca154d96f0f404d2304a4ec3fc19834259994cb7579acdb8170afd7`.
+`87f23d87b14aba7de65f936ea7a21bf51061e69161031dc1d13cecef60be405a`.
 Do not silently replace artwork or merge into master.
 
 ## Completed implementation
