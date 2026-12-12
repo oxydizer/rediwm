@@ -1,7 +1,22 @@
 # XDG capture destinations and human-readable filenames
 
-Status: A1 audit complete, 2026-12-12. Branch `fix/xdg-capture-paths`, based on
-`origin/master` (`897e65a8`). Implementation has not started; begin with A2.
+Status: implemented and qualified (Debug), 2026-12-12. Branch
+`fix/xdg-capture-paths`, based on `origin/master` (`897e65a8`); one commit per
+batch (A1 plan, A2 shared infrastructure, B1 screenshots, B2 recordings, C1
+consumers). Physical-display manual verification and the ReleaseSafe build
+wait for PR preparation, per the development procedure.
+
+Qualification record (headless, nested sessions, Debug builds):
+`zig build test` green (838 passed, 2 skipped — the pre-existing skips);
+`test-platform` (resolver + `fs.removeEmptyFile`) and
+`test-capture-destination` (timestamps, default destinations, reservation
+suffixes, atomic publish, six-thread same-second publish) green;
+`tests/recording.py` (picker, fractional crop, targeted stop, lock
+finalize, configured XDG destination, failed-capture placeholder cleanup),
+`tests/screenshot_tool.py` (scales 1/1.5/dual, clipboard equality, configured
+XDG destination), `tests/screenshot_regressions.py` (atomic publication in
+every fault mode, publish-race suffix) and `tests/terminal_tabs.py` (paste
+path) all pass against the rebuilt compositor and recorder.
 
 Default screenshot and recording destinations follow the XDG user directories,
 and both capture types get one shared, human-readable filename policy:
