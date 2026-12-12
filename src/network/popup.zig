@@ -323,12 +323,6 @@ pub const Popup = struct {
         self.glow_count += 1;
         return interaction_surface.glowEntrySample(entry, self.pointer);
     }
-
-    /// Paints one hand-drawn control's edge light above its background.
-    fn paintGlow(renderer: *paint.Renderer, surface: Rect, radius: f32, sample: interaction_surface.ProximitySample) void {
-        if (sample.distance >= std.math.inf(f32)) return;
-        button.paintProximityGlowAt(renderer, surface, radius, sample.distance, sample.x, sample.y);
-    }
     fn hit(self: *Popup, x: f32, y: f32) ?usize {
         // Forms are clipped between the fixed header and settings footer.
         var cursor = self.hit_count;
@@ -655,7 +649,7 @@ pub const Popup = struct {
         const toggle_disabled = if (backend) |found| !found.available or !found.hardware or found.busy else true;
         toggle.paint(&renderer, toggle_box, .{ .style = .settings, .on = if (backend) |found| found.enabled else false, .focused = self.focus == .toggle, .disabled = toggle_disabled });
         const toggle_sample = self.addGlow(toggle_box, !toggle_disabled, palette.toggle_radius, null);
-        paintGlow(&renderer, toggle_box, palette.toggle_radius, toggle_sample);
+        interaction_surface.paintGlow(&renderer, toggle_box, palette.toggle_radius, toggle_sample);
         renderer.fillRect(20, 65, width - 40, 1, .{ .color = palette.border });
         renderer.clip = .{ .x = 12, .y = header, .w = width - 24, .h = self.height - header - footer - self.status_height };
         self.caret_reported = false;
@@ -698,7 +692,7 @@ pub const Popup = struct {
                 const row_surface: Rect = if (carded) .{ .x = 16, .y = y + 3, .w = width - 32, .h = row_height - 6 } else box;
                 const row_radius: f32 = if (carded) palette.popup_card_radius else 5;
                 const row_sample = self.addGlow(row_surface, true, row_radius, self.viewportClip());
-                paintGlow(&renderer, row_surface, row_radius, row_sample);
+                interaction_surface.paintGlow(&renderer, row_surface, row_radius, row_sample);
                 var signal_color = card_t.window_fg;
                 signal_color[3] *= 0.45 + @as(f32, @floatFromInt(net.strength)) / 100 * 0.55;
                 renderer.drawIcon(30, y + 18, 28, 28, .{ .id = .wifi, .color = signal_color });
@@ -815,7 +809,7 @@ pub const Popup = struct {
             const square: Rect = .{ .x = check_box.x, .y = check_box.y + (check_box.h - checkbox.box_size) / 2, .w = checkbox.box_size, .h = checkbox.box_size };
             const autojoin_sample = self.addGlow(square, self.canUse(), palette.checkbox_radius, self.viewportClip());
             checkbox.paint(renderer, check_box, i18n.tr("Auto-join this network"), .{ .checked = self.autojoin, .focused = self.focus == .autojoin, .disabled = !self.canUse() });
-            paintGlow(renderer, square, palette.checkbox_radius, autojoin_sample);
+            interaction_surface.paintGlow(renderer, square, palette.checkbox_radius, autojoin_sample);
             y += 32;
         }
         // Join and Cancel in the user's order. Hits are recorded as painted,
@@ -851,7 +845,7 @@ pub const Popup = struct {
             _ = self.addHit(eye, .reveal, 0);
         };
         const layout = field.paintSecret(renderer, box, opts, .{ .focused = self.focus == focus, .disabled = !self.canUse(), .revealed = !secret or self.revealed, .trailing_focused = self.focus == .reveal, .external_caret = true }, if (secret) &self.password else &self.name, if (secret) (if (self.selected != null and self.selected.?.saved.len != 0) i18n.tr("Leave blank to use saved password") else i18n.tr("Enter password")) else i18n.tr("Enter network name"));
-        paintGlow(renderer, box, field_radius, field_sample);
+        interaction_surface.paintGlow(renderer, box, field_radius, field_sample);
         const visible = renderer.clip.?;
         if (layout.caret) |place| if (place.y >= visible.y and place.y + place.h <= visible.y + visible.h) {
             self.caret_reported = true;

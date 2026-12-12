@@ -5,6 +5,7 @@
 const std = @import("std");
 const button_widget = @import("widgets/button.zig");
 const theme = @import("theme.zig");
+const paint_mod = @import("paint.zig");
 
 pub const Rect = button_widget.Rect;
 pub const ProximitySample = button_widget.ProximitySample;
@@ -136,6 +137,11 @@ pub const GlowEntry = struct {
     sample: ProximitySample = inactive_sample,
 };
 
+/// Exact-comparison invariant: `sampleButtonProximity` collapses every
+/// position beyond glow reach to the one canonical inactive sample, so
+/// out-of-reach motion compares equal and never repaints. Movement within
+/// reach intentionally changes the distance and the box-local coordinates;
+/// that change is what drives the repaint that follows the pointer.
 fn sameSample(first: ProximitySample, second: ProximitySample) bool {
     return first.distance == second.distance and first.x == second.x and first.y == second.y;
 }
@@ -169,6 +175,16 @@ pub fn resampleGlow(entries: []GlowEntry, pointer: ?[2]f32) bool {
         if (!sameSample(before, entry.sample)) changed = true;
     }
     return changed;
+}
+
+/// Paints one hand-laid control's edge light above its background, from
+/// the sample `glowEntrySample` returned at its paint site. A sample
+/// beyond reach paints nothing; `paintProximityGlowAt` itself decides
+/// whether the theme shows a glow at all. The Cairo hosts (the tray menu)
+/// keep their own path through `cairo.drawProximityGlow`.
+pub fn paintGlow(renderer: *paint_mod.Renderer, surface: Rect, radius: f32, sample: ProximitySample) void {
+    if (sample.distance >= std.math.inf(f32)) return;
+    button_widget.paintProximityGlowAt(renderer, surface, radius, sample.distance, sample.x, sample.y);
 }
 
 test "surface stores the host hit and returns visible damage bounds" {

@@ -463,9 +463,3 @@ pub fn home() []const u8 {
 comptime {
     _ = glyphs;
 }
-
-/// Paints one hand-drawn control's edge light above its background.
-pub fn paintGlow(renderer: *paint.Renderer, surface: Rect, radius: f32, sample: interaction_surface.ProximitySample) void {
-    if (sample.distance >= std.math.inf(f32)) return;
-    button.paintProximityGlowAt(renderer, surface, radius, sample.distance, sample.x, sample.y);
-}

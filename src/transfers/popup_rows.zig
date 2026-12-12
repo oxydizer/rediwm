@@ -6,6 +6,7 @@ const std = @import("std");
 const paint = @import("ui").paint;
 const theme = @import("ui").theme;
 const button = @import("ui").widgets.button;
+const interaction_surface = @import("ui").interaction_surface;
 const row_widget = @import("ui").widgets.row;
 const Rect = @import("ui").widgets.field.Rect;
 const IconId = @import("ui").layout.IconId;
@@ -110,7 +111,7 @@ fn paintRow(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32, h
     // buttons and the text drawn next.
     const row_surface: Rect = .{ .x = row_box.x, .y = y + 2, .w = row_box.w, .h = row_height - 4 };
     const row_sample = popup.addGlow(row_surface, true, palette.radius, popup.listClip());
-    popup_mod.paintGlow(renderer, row_surface, palette.radius, row_sample);
+    interaction_surface.paintGlow(renderer, row_surface, palette.radius, row_sample);
     renderer.drawIcon(28, y + 12, 18, 18, .{ .id = kindIcon(job.kind), .color = palette.window_dim });
     // Buttons first, so the label knows how much room is left.
     var buttons_left = right;
@@ -242,7 +243,7 @@ fn paintDone(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32) 
     if (has_place) {
         const row_surface: Rect = .{ .x = row_box.x, .y = y + 2, .w = row_box.w, .h = done_height - 4 };
         const row_sample = popup.addGlow(row_surface, true, palette.radius, popup.listClip());
-        popup_mod.paintGlow(renderer, row_surface, palette.radius, row_sample);
+        interaction_surface.paintGlow(renderer, row_surface, palette.radius, row_sample);
     }
     const failed = job.state == .failed;
     const partial = job.state == .completed_with_errors;

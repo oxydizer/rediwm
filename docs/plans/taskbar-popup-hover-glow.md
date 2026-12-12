@@ -104,7 +104,7 @@ re-derived from current geometry at paint time, never cached across relayouts:
 | Wi-Fi | Radio toggle | yes (skip disabled state) | unpadded toggle box | `network/popup.zig` |
 | Wi-Fi | Network rows | yes | row card box | `network/popup.zig` |
 | Wi-Fi | Join Hidden Network | yes | button box | `network/popup.zig` |
-| Wi-Fi | SSID field, password field, reveal eye | yes | field box / eye rect | `network/popup.zig` |
+| Wi-Fi | SSID field, password field, reveal eye | yes (one surface) | the eye sits inside the field box; the field's glow covers it, matching the tree's single-surface secret input | `network/popup.zig` |
 | Wi-Fi | Security select + option buttons | yes (skip `!canUse()` select) | button boxes | `network/popup.zig` |
 | Wi-Fi | Auto-join checkbox | yes (skip `!canUse()`) | checkbox square only (tree parity) | `network/popup.zig` |
 | Wi-Fi | Join / Cancel | yes (Join skip `!canUse()`) | footer slot rects | `network/popup.zig` |
@@ -214,3 +214,12 @@ click targets. Pixel-level assertions land in the existing
 `tests/calendar_popup.py`, `tests/wifi_popup.py`, `tests/transfers_panel.py`,
 `tests/tray.py`, `tests/volume_popup.py`) where the pointer-motion harness
 already exists.
+
+Two layers cover the tray menu specifically: the synthetic unit test seeds
+`menu_glow` entries by hand and checks sampling decisions, while the tray
+integration suite's 1.5× run exercises the real thing end to end — rows
+record their glow surfaces inside the actual Cairo `paintMenu` pass and
+paint through `ui.cairo.drawProximityGlow` at fractional scale, with the
+glide, paging and activation all live. The Transfers panel's pixel-level
+unit regression (scales 1 and 1.5) likewise paints the whole panel through
+its real paint sites, not a synthetic fixture.
