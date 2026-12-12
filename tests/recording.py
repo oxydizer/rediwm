@@ -36,8 +36,8 @@ RECORDING_NAME = re.compile(r"^Recording-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d
 
 
 def published(shots):
-    """Saved recordings only: a recording in progress reserves its final
-    name as an empty file, so a real capture is a non-empty mp4."""
+    """Published recordings only: staging files use .part-* names and
+    final .mp4 files appear only after atomic publication."""
     return [p for p in shots.glob("*.mp4") if p.stat().st_size > 0]
 
 
