@@ -104,10 +104,14 @@ def run(binary, scale):
                 rect = reopen(material(True, projected=True))
                 assert hits(rect) == projected_hits, "projected material changed input"
                 assert empty_pixel(rect) != projected_pixel, "projected material did not replace fill"
-                # The projection hub can schedule frames independently of
-                # material drift. Only panel repaint counts are attributable here.
+                # Projection-on may animate its outline independently of
+                # the static material. Its output commits cannot establish
+                # whether the material itself moves. Confirm unchanged
+                # material pixels and no panel rasterization instead.
+                still_pixel = empty_pixel(rect)
                 frames, paints, commits, skipped = idle()
-                assert commits == 0 and paints == 0, f"still material kept drawing: {commits} commits, {paints} paints"
+                assert paints == 0, f"still material repainted the menu: {paints} paints"
+                assert empty_pixel(rect) == still_pixel, "still material changed its sampled pixel"
 
                 rect = reopen(material(True, projected=True, animated=True))
                 assert hits(rect) == projected_hits
