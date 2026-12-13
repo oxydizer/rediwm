@@ -41,6 +41,12 @@ def main():
             source = build.read_text()
             if source.count(ANCHOR) != 1:
                 raise RuntimeError("unsupported Files build layout")
+            # The filtered Files test still links terminal C graphics; retain
+            # its Zig-exported inflate symbol in this disposable build only.
+            # This mirrors the production executable's linked module.
+            keepalive = 'test { _ = @import("files/terminal/graphics_inflate.zig"); }\\n'
+            tests_root = checkout / "src/files_tests.zig"
+            tests_root.write_text(tests_root.read_text() + keepalive)
             build.write_text(source.replace(ANCHOR, STEP + ANCHOR))
             target = checkout / "src/files/io_coordinator.zig"
             if any(name in target.read_text() for name in names):
