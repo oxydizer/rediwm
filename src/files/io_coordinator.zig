@@ -455,6 +455,7 @@ pub const Coordinator = struct {
             // commands built without the Service, in tests.
             .id = routed.command.job_id,
             .origin_window_id = routed.window_id,
+            .desktop_notification = routed.command.desktop_notification,
             .submit_tag = routed.command.submit_tag,
             .started_at_ms = wallClockMs(),
         };
@@ -528,6 +529,7 @@ pub const Coordinator = struct {
             return;
         };
         self.service.retireJobRecord(record.id) catch {};
+        if (record.desktop_notification) notify.jobEnded(self, record);
     }
 
     /// Ends a job that never left `planning`: discards it and retires its
@@ -542,6 +544,7 @@ pub const Coordinator = struct {
         record.finished_at_ms = wallClockMs();
         self.service.updateJobRecord(record) catch {};
         self.service.retireJobRecord(job_id) catch {};
+        if (record.desktop_notification) notify.jobEnded(self, record);
     }
 
     const coordinator_policy = @import("io_coordinator_policy.zig");

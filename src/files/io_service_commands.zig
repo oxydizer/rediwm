@@ -518,6 +518,7 @@ pub const Command = struct {
     /// For `submit_job`: chosen by the window, echoed in the job's record so
     /// the window can recognise the job it submitted.
     submit_tag: u64 = 0,
+    desktop_notification: bool = false,
     payload: ?*OwnedPayload = null,
 
     pub fn deinitPayload(self: *Command) void {

@@ -41,7 +41,11 @@ pub const Notifier = struct {
 
     fn send(self: *Notifier, title: []const u8, body: []const u8) void {
         self.reap();
-        if (self.missing or self.count == max_children) return;
+        if (self.missing) return;
+        if (self.count == max_children) {
+            std.log.warn("Files notification skipped: notifier capacity exhausted", .{});
+            return;
+        }
         var child = std.process.spawn(self.io, .{
             .argv = &.{ "notify-send", "--app-name=Files", "--icon=system-file-manager", title, body },
             .stdin = .ignore,
@@ -51,7 +55,7 @@ pub const Notifier = struct {
             if (err == error.FileNotFound) {
                 self.missing = true;
                 std.log.info("Files cannot notify: notify-send is not installed", .{});
-            }
+            } else std.log.warn("Files notification spawn failed: {s}", .{@errorName(err)});
             return;
         };
         self.children[self.count] = child.id.?;
@@ -64,7 +68,7 @@ pub const Notifier = struct {
 pub fn jobEnded(self: *Coordinator, record: io_service.JobRecord) void {
     // Tests end jobs headless all the time: never on a developer's desktop.
     if (@import("builtin").is_test) return;
-    if (self.service.anyWindowOpen()) return;
+    if (!record.desktop_notification and self.service.anyWindowOpen()) return;
     const title = switch (record.state) {
         .completed => switch (record.kind) {
             .copy => tr("Copy finished"),

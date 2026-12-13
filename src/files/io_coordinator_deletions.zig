@@ -71,6 +71,7 @@ pub fn submitDeletion(self: *Coordinator, routed: *io_service.RoutedCommand, rec
         record.finished_at_ms = record.started_at_ms;
         self.service.updateJobRecord(record) catch {};
         self.service.retireJobRecord(record.id) catch {};
+        if (record.desktop_notification) @import("io_coordinator_notify.zig").jobEnded(self, record);
         self.allocator.destroy(control);
         return;
     }
