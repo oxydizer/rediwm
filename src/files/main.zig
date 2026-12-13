@@ -82,6 +82,7 @@ pub const DragIcon = struct {
 
         surface.setBufferScale(client.scale);
         const offset = drag_preview.surfaceOffsetX(hand, width);
+        std.log.info("drag-hand Files create: {s}, offset={d}, surface_version={d}", .{ @tagName(hand), offset, surface.getVersion() });
         if (surface.getVersion() >= 5) {
             surface.attach(buffer.wl_buffer, 0, 0);
             if (offset != 0) surface.offset(offset, 0);
