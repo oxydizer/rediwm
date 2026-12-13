@@ -134,6 +134,21 @@ Vulkan previously rejected the adaptive blur in the scene pass and disabled the 
 
 Debug, the headless GLES2 and Vulkan renderer gates, and the glass registry and damage gates passed. The full-resolution Vulkan taskbar integration passed its light and dark pixel case. The renderer fixtures skipped unavailable linear NV12 and P010 allocations. Kernel and cross-backend numerical comparisons follow in BC5.2 and BC5.3.
 
+### BC5.2 and BC5.3 headless Gaussian results
+
+Vulkan uses the GLES2 coefficient cache and paired shader source. The std140 packing checks, GLSL validation and SPIR-V regeneration passed. Both renderers retain the original kernel as the default reference. The numerical gate measures the cached images before compositing. Its Vulkan fixture copies at exact texel centers to a target in the same encoding for test readback. The matching GLES2 fixture reads the original attachment.
+
+The RX 6700 XT full-resolution gate measured 2,626,560 RGB channels per comparison and encoding. Each cell reports maximum and mean absolute error.
+
+| Comparison | RGBA8 codes, max / mean | Linear FP16, max / mean |
+| --- | ---: | ---: |
+| Vulkan original vs. paired | 1 / 0.00304048 | 0.000976563 / 0.0000323681 |
+| GLES2 original vs. paired | 1 / 0.00241114 | 0.000976563 / 0.0000337593 |
+| Vulkan vs. GLES2 original | 2 / 0.00233690 | 0.000488281 / 0.00000130505 |
+| Vulkan vs. GLES2 paired | 2 / 0.00252307 | 0.000488281 / 0.00000306477 |
+
+The original limits remain two RGBA8 codes and 0.003 in linear FP16. The observed two-code cross-backend maximum fits one code per quantized filtering and store pass. For FP16 the cross-backend maximum was one binary16 step immediately below one. The within-backend maximum was two steps there. The existing FP16 budget covers rounding in the hardware interpolation, accumulation and stores for two passes. The half, reduced and fractional-scale reduced cases also passed on both renderers. The experimental filtered capture retains its GLES2-only gate.
+
 ## BC6 — Paired Gaussian sampling
 
 `REDIWM_BACKDROP_GAUSSIAN=original` selects the default 49-tap kernel. `REDIWM_BACKDROP_GAUSSIAN=paired` opts into the 25-lookup GLES2 kernel. The process reads the selector once and logs the effective mode once. Vulkan retains its original SPIR-V and kernel. GLES2 needs at least 23 bits of fragment precision and a linked paired shader. A draw with inverted valid limits or a degenerate effective sigma also uses the original path.

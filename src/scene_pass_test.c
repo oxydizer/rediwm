@@ -202,7 +202,7 @@ int main(int argc, char **argv) {
         ribbon_gate(r, actual);
         r->has_vao = true;
     }
-    gate_paired_gaussian(r, actual);
+    gate_paired_gaussian(r, actual, allocator);
 done:
     rediwm_scene_renderer_destroy(r);
     wlr_buffer_drop(actual);

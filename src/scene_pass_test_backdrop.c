@@ -340,8 +340,7 @@ static void gate_backdrop_dim(struct rediwm_scene_renderer *r, struct wlr_alloca
 // Adaptive contrast (rediwm_scene_pass_add_texture_contrast): gray text over a
 // light blur is drawn black, over a dark one white, one colour for the whole draw
 // over a mixed one; its alpha, the draw's opacity and transparent pixels are
-// kept. Without a usable blur (none, or a box beyond it) and on Vulkan, which
-// is not yet qualified, the text keeps its own colour.
+// kept. Without a usable blur (none, or a box beyond it), the text keeps its own colour.
 static void contrast_draw_under(struct rediwm_scene_renderer *r, struct wlr_buffer *buf, struct rediwm_backdrop **b,
         struct wlr_texture *glyph, const float left[4], const float right[4], struct wlr_box box,
         bool use_blur, float alpha, const float under[4]) {
@@ -766,6 +765,48 @@ static void gate_backdrop_contrast_sampling(struct rediwm_scene_renderer *r, str
 }
 #include "scene_pass_test_backdrop_area.c"
 
+static void gate_backdrop_contrast_linear(struct rediwm_scene_renderer *r,
+        struct wlr_allocator *allocator, struct image *img) {
+    struct wlr_buffer *buf = target_sized(allocator, GW, GH);
+    struct rediwm_linear_target *linear = NULL;
+    bool fresh;
+    assert(rediwm_scene_renderer_ensure_linear_target(r, &linear, GW, GH, &fresh));
+    const uint32_t gray = 0xff808080;
+    struct wlr_texture *glyph = wlr_texture_from_pixels(r->renderer, DRM_FORMAT_ARGB8888, 4, 1, 1, &gray);
+    assert(glyph);
+    struct rediwm_pass_contrast contrast = {0};
+    struct rediwm_backdrop *backdrop = NULL;
+    pixman_region32_t whole;
+    pixman_region32_init_rect(&whole, 0, 0, GW, GH);
+    const struct { float gray, white_fill; int ink; } cases[] = {
+        {.35f, 0, 255}, {.55f, 0, 0}, {.35f, .25f, 0},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        struct wlr_render_pass *pass = rediwm_scene_pass_begin_linear(r, buf, NULL, linear);
+        assert(pass);
+        const float gray_level = cases[i].gray;
+        fill(pass, (float[4]){gray_level, gray_level, gray_level, 1});
+        rediwm_scene_pass_begin_effect_backdrop(pass, (struct wlr_box){40, 40, 110, 110}, 1);
+        fill(pass, (float[4]){gray_level, gray_level, gray_level, 1});
+        rediwm_scene_pass_end_backdrop(pass, &backdrop, 24);
+        contrast.backdrop = backdrop;
+        for (int channel = 0; channel < 4; channel++) contrast.under[channel] = cases[i].white_fill;
+        rediwm_scene_pass_add_texture_contrast(pass, &(struct wlr_render_texture_options){.texture = glyph,
+            .dst_box = {70, 70, 50, 50}, .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED}, NULL, &contrast);
+        rediwm_scene_pass_encode(pass, &whole, NULL);
+        finish(pass);
+        read_image(r, buf, img);
+        for (int channel = 0; channel < 3; channel++)
+            check(diff(at(img, 95, 95)[channel], cases[i].ink) <= 1, "linear backdrop contrast case %zu", i);
+    }
+    pixman_region32_fini(&whole);
+    rediwm_scene_renderer_destroy_backdrop(r, backdrop);
+    rediwm_scene_renderer_destroy_linear_target(r, linear);
+    wlr_texture_destroy(glyph);
+    wlr_buffer_drop(buf);
+    puts("PASS: linear backdrop contrast chooses polarity from the linear blur and glyph fill");
+}
+
 static void backdrop_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator) {
     struct image img = {0};
     gate_backdrop_blur(r, allocator, &img);
@@ -777,5 +818,6 @@ static void backdrop_gates(struct rediwm_scene_renderer *r, struct wlr_allocator
     gate_backdrop_contrast(r, allocator, &img);
     gate_contrast_votes_oracle();
     gate_backdrop_contrast_sampling(r, allocator, &img);
+    gate_backdrop_contrast_linear(r, allocator, &img);
     free(img.p);
 }
