@@ -13,15 +13,15 @@ from ipc_client import IPCClient, spawn_compositor, stop_process
 
 BASE = ('[compositor]\nxwayland = false\ntaskbar_previews = false\n'
         'popup_projection = false\nprojection_beams = false\n'
-        'projection_motion = "off"\n'
-        '[input]\ncaret_blink_ms = 0\n')
+        'projection_motion = "off"\n')
 
 
 def material(enabled, projected=False, preset="smoke", animated=False, reduced=False):
     text = BASE + (f'start_projection = {str(projected).lower()}\n'
                    f'popup_material_enabled = {str(enabled).lower()}\n'
                    f'popup_material = "{preset}"\npopup_material_intensity = 1.0\n'
-                   f'popup_material_animated = {str(animated).lower()}\n')
+                   f'popup_material_animated = {str(animated).lower()}\n'
+                   '[input]\ncaret_blink_ms = 0\n')
     if reduced:
         text += '[animations]\nreduced_motion = "on"\n'
     return text
