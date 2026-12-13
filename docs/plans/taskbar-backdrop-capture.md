@@ -66,106 +66,39 @@ Owner qualification passed at `ddd7cd06` on the RX 6700 XT.
 
 The owner found full resolution visually most accurate. Its Gaussian samples the fixed 49 taps at full resolution, which changes the effective Gaussian truncation in device pixels. Filtered capture removes both observed forms of flicker and retains the original reduced Gaussian. Half also removes both forms of flicker. These are qualitative observations. Quantitative native performance and the production choice remain open.
 
-### RX 6700 XT procedure
+### RX 6700 XT performance run
 
-Use one physical output on the RX 6700 XT at scale 1, a fixed refresh rate, and the same Clear Air theme, wallpaper and window geometry across every run. From the feature worktree, build both Debug binaries and copy the existing test configuration into the results directory. Select the RX 6700 XT render node from `ls -l /dev/dri/by-path` if the host has multiple GPUs, and export it as `WLR_RENDER_DRM_DEVICE` in the launch shell. Leave all `REDIWM_D3_*` diagnostics unset for the primary comparisons.
+From the worktree, build both Debug binaries. Run the harness as a regular user from an active text VT with one physical output enabled at scale 1 and a fixed refresh rate. On multi-GPU hosts, identify the RX 6700 XT render node under `/dev/dri/by-path` and export `WLR_RENDER_DRM_DEVICE` to that path before starting. Leave the VT active for the duration.
 
 ```bash
 zig build
 zig build -Dframe-trace=true -p zig-out/bc4-trace
-bc4="$PWD/zig-out/test-artifacts/bc4-native"
-mkdir -p "$bc4"
-cp .test-material/config/rediwm/config.toml "$bc4/config.toml"
-export REDIWM_SOCKET="$XDG_RUNTIME_DIR/rediwm-bc4.sock"
-
-bc4_run() {
-    local mode="$1" run="$2" bin="${3:-zig-out/bin/rediwm}"
-    local -a capture=()
-    if [ "$mode" != reduced ]; then capture=("REDIWM_BACKDROP_CAPTURE=$mode"); fi
-    env -u DISPLAY -u WAYLAND_DISPLAY -u WLR_BACKENDS -u REDIWM_BACKDROP_CAPTURE \
-        WLR_RENDERER=gles2 REDIWM_SCALE=1 REDIWM_CONFIG="$bc4/config.toml" \
-        "${capture[@]}" "$bin" > "$bc4/$run.log" 2>&1
-}
+python3 tests/taskbar_backdrop_perf.py \
+    --out "zig-out/test-artifacts/bc4-native-$(date +%Y%m%d-%H%M%S)"
 ```
 
-Launch each run from an active text VT and exit the compositor between runs. Compare reduced against each other mode in both orders, twice. This order is one repeat of the matrix. Run it again with fresh labels and perform the same sequence with `zig-out/bc4-trace/bin/rediwm` as the third argument for presentation intervals and storage diagnostics.
+The runner owns every compositor restart, fixture window, warm-up, popup and timed interval. It builds the existing static Wayland fixture once, then uses a private Clear Air configuration, one scale-one GLES2 output and three overlapping server-framed windows. In each session it measures 20 seconds of idle, paced movement across the taskbar, and the same motion with the Start menu open. It removes inherited D3 diagnostics from child sessions. The results directory records the binary hashes and render node. Local settings and `.test-material/` are outside the private sessions.
+
+For each build the runner executes two forward/reverse pairs. Each forward block runs reduced, half, full, filtered. Each reverse block runs filtered, full, half, reduced. Each candidate pairs with the reduced sample from the same build, repeat, direction and workload. This shares the reduced run across all three comparisons and avoids a separate compositor restart for each pair. The regular build supplies GPU and CPU timing. The trace build supplies hardware presentation intervals and storage diagnostics. Use the same output across the whole run and compare each build within its own series. The complete default run takes roughly 40 minutes and needs no input after launch.
+
+Collect the results directory:
+
+- `summary.csv` contains per-workload GPU and CPU p50/p95/p99, missed frames, reblurs, idle commits, late input steps and dropped GPU samples. Use the regular build rows for GPU and CPU comparisons. The IPC percentiles cover up to 512 recent samples per interval. Inspect sample counts alongside each percentile.
+- The traced rows add hardware-vsync interval p50/p95/p99, missed refreshes in bursts, logical live and peak owned GLES texture bytes and storage events after warm-up. Driver padding and residency are outside the texture byte counts. The runner requires hardware-clock vsync during motion on DRM.
+- Each session keeps raw IPC counters, configuration, log offsets and the compositor log. Use these when a trial has late inputs, failed storage requests or sparse samples. Idle can legitimately have no frame-time samples, so compare its commit, reblur and allocation counts.
+- `paired.csv` reports the median mode-minus-reduced delta across matched trials and the number of contributing pairs for each metric. Check `summary.csv` for the individual forward and reverse observations. Keep the headless smoke output outside the native data set.
+
+Headless runner smoke command:
 
 ```bash
-bc4_run reduced half-ab-a
-bc4_run half half-ab-b
-bc4_run half half-ba-b
-bc4_run reduced half-ba-a
-bc4_run reduced full-ab-a
-bc4_run full full-ab-b
-bc4_run full full-ba-b
-bc4_run reduced full-ba-a
-bc4_run reduced filtered-ab-a
-bc4_run filtered filtered-ab-b
-bc4_run filtered filtered-ba-b
-bc4_run reduced filtered-ba-a
+REDIWM_TEST_RENDERER=gles2 python3 tests/taskbar_backdrop_perf.py \
+    --backend headless --repeats 1 --seconds 1 --warmup 1 \
+    --out zig-out/test-artifacts/bc4-perf-smoke
 ```
 
-Use a second shell over SSH with the same worktree, `bc4`, and `REDIWM_SOCKET` values. Verify `zig-out/bin/rediwm-msg --json runtime`, `zig-out/bin/rediwm-msg --json outputs`, and the `backdrop capture:` line in each launch log. Use `zig-out/bin/rediwm-msg --json windows` to record the IDs and geometry of three overlapping server-framed windows with glass titlebars. Pick the same two x endpoints and one y for the front window across runs so it crosses the taskbar with a bright thin frame over dark content. Keep the other two overlapping at fixed positions and open a material popup for the popup workload. Repeat these 20-second cases after one warm-up traversal: idle with pointer outside the bar, continuous motion across the taskbar, and the same motion with the popup open. Run a light/dark window swap and watch the clock and a chip title for adaptation and repeated flicker. Keep startup, popup opening and resized-window allocations outside the measured steady-state intervals.
+The runner smoke passed in all 16 headless sessions, yielding 48 workload rows and paired comparisons in both builds. All traced sessions reported owned texture storage and no failed storage requests.
 
-```bash
-bc4_measure() {
-    local run="$1" workload="$2" first last
-    shift 2
-    zig-out/bin/rediwm-msg --json perf > /dev/null # enable GPU timing before reset
-    zig-out/bin/rediwm-msg perf-reset
-    first=$(wc -l < "$bc4/$run.log")
-    "$@" > "$bc4/$run-$workload.workload"
-    zig-out/bin/rediwm-msg --json perf > "$bc4/$run-$workload.json"
-    last=$(wc -l < "$bc4/$run.log")
-    sed -n "$((first + 1)),${last}p" "$bc4/$run.log" > "$bc4/$run-$workload.trace"
-}
-
-# Arguments are the front window's ID, two x endpoints and the fixed y.
-bc4_move() {
-    PYTHONPATH=tests python3 - "$@" <<'PY'
-import os
-import sys
-import time
-from ipc_client import IPCClient
-
-window, left, right, y = map(int, sys.argv[1:])
-missed = 0
-with IPCClient(os.environ['REDIWM_SOCKET']) as ipc:
-    start = time.monotonic()
-    for step in range(20 * 60):
-        deadline = start + step / 60
-        delay = deadline - time.monotonic()
-        if delay < -1 / 60:
-            missed += 1
-            continue
-        time.sleep(max(0, delay))
-        phase = step % 240
-        x = left + round((right - left) * min(phase, 240 - phase) / 120)
-        ipc.action('move_window_to', {'id': window, 'x': x, 'y': y})
-print(f'late input steps: {missed}')
-PY
-}
-
-bc4_measure "$run" idle sleep 20
-bc4_measure "$run" overlap bc4_move "$window" "$left" "$right" "$y"
-# Open the popup before this command and confirm it stays visible during motion.
-bc4_measure "$run" popup bc4_move "$window" "$left" "$right" "$y"
-```
-
-Read `gpu_elapsed` and `cpu_frame` percentiles, `missed_frames`, `glass_reblurs`, and idle `output_commits` from the JSON. Record dropped GPU queries and late input steps. For each traced workload, run `python3 tests/frame_latency.py --analyze "$bc4/$run-$workload.trace" --skip 0`. Compare presentation interval p50/p95/p99 and missed refreshes in bursts. Require hardware-clock vsync presentation before interpreting these as display timing. Compare paired runs within each build because trace logging adds overhead. Use the median of paired deltas and retain all individual runs.
-
-For each trace launch, sum the most recent bytes per texture ID to obtain live logical scene texture bytes at the end of the warm-up. The trace reports owned GLES scene targets, including scratch and cached backdrops. Driver padding and residency are outside these byte counts. The timed trace slices report allocation attempts and releases after warm-up.
-
-```bash
-awk '/scene storage tex=/ { split($0,a,"tex="); split(a[2],b," ");
-       split(b[2],c,"="); live += c[2] - bytes[b[1]]; bytes[b[1]] = c[2];
-       if (live > peak) peak = live }
-     END { print "live bytes", live+0, "peak bytes", peak+0 }' "$bc4/$run.log"
-awk '/scene storage .* ok=/ {++alloc} /scene storage .* release/ {++release}
-     END { print "allocation attempts", alloc+0, "releases", release+0 }' "$bc4/$run-$workload.trace"
-```
-
-Run the live-byte command while the windows and compositor are still open. Use startup log allocation sizes to distinguish scratch growth from output targets. Stationary steady-state windows should generate no further scene texture allocation attempts. The trace build passed the filtered scale-one headless framed sweep, and the frame analyzer and storage commands consumed its log. The Vulkan renderer gates also passed, including rejection of filtered capture on Vulkan. Physical-display timing remains pending.
+The full-resolution visual preference remains a separate result. Its 49 Gaussian taps span fewer device pixels than the original reduced kernel, so image differences can reflect kernel truncation as well as capture resolution. Numerical timings, allocation measurements and the production decision remain pending the physical-display run.
 
 Owner decision gate before production hardening. If four-tap reduction is insufficient, investigate progressive bilinear reduction and Jimenez 13-tap filtering; do not implement speculatively. Dual Kawase is a larger optical/architectural change, not the initial approach.
 
