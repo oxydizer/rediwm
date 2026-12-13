@@ -53,6 +53,19 @@ Debug build, renderer gates, shader regeneration and verification, and `git diff
 
 Compare reduced, half, full and filtered modes on RX 6700 XT. At scale 1 relative capture/blur pixel counts are 1/1, 4/4, 16/16, 16/1; filtered adds reduction. Reuse D5 infrastructure. Repeat AB/BA runs; measure GPU execution, frame p50/p95/p99, missed frames, reblurs, texture memory, allocation and idle behavior. Include taskbar, continuous window movement, overlapping windows, open popups and simultaneous glass surfaces. Check prompt contrast adaptation and residual surface/foreground flicker.
 
+### Native visual checkpoint
+
+Owner qualification passed at `ddd7cd06` on the RX 6700 XT.
+
+| Mode | Surface flicker | Foreground flicker | Smoothness |
+|---|---|---|---|
+| Reduced | Minor | Minor | Minor stutter |
+| Half | None | None | Smooth |
+| Full | None | None | Smooth |
+| Filtered | None | None | Smooth |
+
+The owner found full resolution visually most accurate. Its Gaussian samples the fixed 49 taps at full resolution, which changes the effective Gaussian truncation in device pixels. Filtered capture removes both observed forms of flicker and retains the original reduced Gaussian. Half also removes both forms of flicker. These are qualitative observations. Quantitative native performance and the production choice remain open.
+
 ### RX 6700 XT procedure
 
 Use one physical output on the RX 6700 XT at scale 1, a fixed refresh rate, and the same Clear Air theme, wallpaper and window geometry across every run. From the feature worktree, build both Debug binaries and copy the existing test configuration into the results directory. Select the RX 6700 XT render node from `ls -l /dev/dri/by-path` if the host has multiple GPUs, and export it as `WLR_RENDER_DRM_DEVICE` in the launch shell. Leave all `REDIWM_D3_*` diagnostics unset for the primary comparisons.
@@ -152,7 +165,7 @@ awk '/scene storage .* ok=/ {++alloc} /scene storage .* release/ {++release}
      END { print "allocation attempts", alloc+0, "releases", release+0 }' "$bc4/$run-$workload.trace"
 ```
 
-Run the live-byte command while the windows and compositor are still open. Use startup log allocation sizes to distinguish scratch growth from output targets. Stationary steady-state windows should generate no further scene texture allocation attempts. The trace build passed the filtered scale-one headless framed sweep, and the frame analyzer and storage commands consumed its log. The Vulkan renderer gates also passed, including rejection of filtered capture on Vulkan. No physical-display performance or flicker results have been collected in BC4.
+Run the live-byte command while the windows and compositor are still open. Use startup log allocation sizes to distinguish scratch growth from output targets. Stationary steady-state windows should generate no further scene texture allocation attempts. The trace build passed the filtered scale-one headless framed sweep, and the frame analyzer and storage commands consumed its log. The Vulkan renderer gates also passed, including rejection of filtered capture on Vulkan. Physical-display timing remains pending.
 
 Owner decision gate before production hardening. If four-tap reduction is insufficient, investigate progressive bilinear reduction and Jimenez 13-tap filtering; do not implement speculatively. Dual Kawase is a larger optical/architectural change, not the initial approach.
 
