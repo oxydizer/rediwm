@@ -28,7 +28,7 @@ def main():
     if git(root, "status", "--porcelain"):
         raise RuntimeError("QA checkout must be clean")
     fragment = FRAGMENT.read_bytes()
-    names = re.findall(r'^test "(QA B33 final-files [^"]+)"', fragment.decode(), re.M)
+    names = re.findall(r'^test "(QA B33 final [^"]+)"', fragment.decode(), re.M)
     if len(names) != 2:
         raise RuntimeError("unexpected fixture inventory")
     print("candidate:", git(root, "rev-parse", PIN + "^{commit}"), flush=True)
