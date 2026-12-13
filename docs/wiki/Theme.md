@@ -434,3 +434,5 @@ and **Menu height** (360–900) set `start_menu_width` and `start_menu_max_heigh
 capped to the output. At `0` the menu is sized to the screen: 560 x 600 on
 about 1700 x 1070 logical px or more, otherwise 33% wide and 56% high, never
 below 400 x 360. **Size to screen** returns to that.
+
+The legacy `desktop_notice_bg` key is accepted for compatibility but has no visual effect. Desktop feedback uses the notification daemon.

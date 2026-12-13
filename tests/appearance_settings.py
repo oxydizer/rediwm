@@ -457,7 +457,6 @@ def test_appearance_settings():
                     "accent_3": [107 / 255, 191 / 255, 138 / 255, 1],
                     "file_broken": [22 / 255, 133 / 255, 121 / 255, 1],
                     "battery_critical": [22 / 255, 133 / 255, 121 / 255, 1],
-                    "desktop_notice_bg": [8 / 255, 42 / 255, 36 / 255, 0.95],
                     "app_item_selected": [217 / 255, 240 / 255, 237 / 255, 1],
                     "app_nav_selected": [199 / 255, 233 / 255, 228 / 255, 1],
                     "start_menu_selected_border": [14 / 255, 165 / 255, 160 / 255, 0.28],
