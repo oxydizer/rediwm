@@ -57,6 +57,7 @@ pub const Airplane = struct {
     waiting_list: bool = false,
     in_flight: bool = false,
     failures: usize = 0,
+    fetch_wanted: u64 = 0,
 
     pub const Started = enum { waiting, settle_now };
 
@@ -84,6 +85,7 @@ pub const Airplane = struct {
         self.waiting_list = false;
         self.in_flight = false;
         self.failures = 0;
+        self.fetch_wanted = 0;
     }
 
     pub fn current(self: *const Airplane) u64 {
@@ -132,8 +134,14 @@ pub const Airplane = struct {
         return self.restore != null;
     }
 
-    pub fn inFlight(self: *const Airplane) bool {
-        return self.in_flight;
+    /// The adapter list this operation must wait for: a fetch already in
+    /// flight carries an older stamp and may not settle it.
+    pub fn wantFetch(self: *Airplane, seq: u64) void {
+        self.fetch_wanted = seq;
+    }
+
+    pub fn acceptsFetch(self: *const Airplane, seq: u64) bool {
+        return seq != 0 and seq == self.fetch_wanted;
     }
 
     /// The fresh adapter list this restore asked for arrived.
@@ -306,6 +314,38 @@ test "the restore waits for its own adapter list" {
     try std.testing.expect(!airplane.canStart(op));
     try std.testing.expect(airplane.finished(op, true));
     try std.testing.expect(airplane.canStart(op));
+}
+
+test "a completion of an abandoned request does not release the current one" {
+    var airplane: Airplane = .{};
+    // Restore A is dispatched, then airplane mode changes twice and B runs.
+    _ = airplane.beginRestore(true);
+    const a = airplane.current();
+    try std.testing.expect(airplane.listArrived(a));
+    airplane.started(a);
+    _ = airplane.beginCapture(true);
+    _ = airplane.beginRestore(true);
+    const b = airplane.current();
+    try std.testing.expect(airplane.listArrived(b));
+    airplane.started(b);
+    // A's delayed completion must not believe it owns B's request.
+    try std.testing.expect(!airplane.finished(a, true));
+    try std.testing.expect(!airplane.canStart(b));
+    // B's own completion releases it.
+    try std.testing.expect(airplane.finished(b, true));
+    try std.testing.expect(airplane.canStart(b));
+}
+
+test "only the fetch an operation asked for may answer it" {
+    var airplane: Airplane = .{};
+    _ = airplane.beginCapture(true);
+    airplane.wantFetch(7);
+    try std.testing.expect(!airplane.acceptsFetch(0));
+    try std.testing.expect(!airplane.acceptsFetch(6));
+    try std.testing.expect(airplane.acceptsFetch(7));
+    // A new operation forgets the stamp.
+    _ = airplane.beginCapture(true);
+    try std.testing.expect(!airplane.acceptsFetch(7));
 }
 
 test "partial failures are reported once, at the end" {

@@ -37,7 +37,19 @@ pub const Device = struct {
     }
 };
 pub const Prompt = enum { none, confirm, authorize, pin, passkey, display };
-const Request = struct { manager: *Manager, epoch: u64, generation: u64 = 0, path: Path = .{}, pair: bool = false };
+const Request = struct {
+    manager: *Manager,
+    epoch: u64,
+    generation: u64 = 0,
+    path: Path = .{},
+    pair: bool = false,
+    /// The airplane operation this restore request was issued for; only it may
+    /// advance that operation's queue.
+    op: u64 = 0,
+    restore: bool = false,
+    /// The GetManagedObjects sequence this reply answers.
+    fetch_seq: u64 = 0,
+};
 
 pub const Manager = struct {
     server: *Server,
@@ -70,6 +82,13 @@ pub const Manager = struct {
     restore: PowerSnapshot = .{},
     /// The operation that owns the capture and the restore.
     airplane: power.Airplane = .{},
+    /// GetManagedObjects sequence: a reply may only answer the fetch an
+    /// operation asked for.
+    fetch_seq: u64 = 0,
+    /// Tags copied onto the next request (a restore dispatch or a fetch).
+    request_restore: bool = false,
+    request_op: u64 = 0,
+    request_fetch: u64 = 0,
 
     pub fn create(server: *Server) !*Manager {
         const manager = try gpa.create(Manager);
@@ -134,6 +153,9 @@ pub const Manager = struct {
         if (manager.capture_timer) |timer| timer.timerUpdate(0) catch {};
         // A fresh operation id, so answers to the old one cannot match.
         manager.airplane.clear();
+        manager.request_restore = false;
+        manager.request_op = 0;
+        manager.request_fetch = 0;
         manager.message = "Bluetooth service is unavailable";
         manager.notify();
     }
@@ -215,18 +237,53 @@ pub const Manager = struct {
         if (manager.owner.len == 0) return error.Disconnected;
         const pending = try gpa.create(Request);
         errdefer gpa.destroy(pending);
-        pending.* = .{ .manager = manager, .epoch = manager.epoch, .generation = manager.generation, .path = device, .pair = pair };
+        pending.* = .{
+            .manager = manager,
+            .epoch = manager.epoch,
+            .generation = manager.generation,
+            .path = device,
+            .pair = pair,
+            .op = manager.request_op,
+            .restore = manager.request_restore,
+            .fetch_seq = manager.request_fetch,
+        };
+        manager.request_op = 0;
+        manager.request_restore = false;
+        manager.request_fetch = 0;
         _ = try conn.call(manager.owner.slice(), path, iface, member, sig, body, pending, callback, timeout);
     }
     fn fetch(manager: *Manager) void {
-        if (manager.closing or manager.owner.len == 0) return;
+        if (manager.closing) return;
+        if (manager.owner.len == 0) {
+            manager.fetchDispatchFailed();
+            return;
+        }
         if (manager.fetching) {
             manager.again = true;
             return;
         }
+        manager.fetch_seq +%= 1;
+        manager.request_fetch = manager.fetch_seq;
         const body: wire.Writer = .{ .allocator = gpa };
-        manager.request("/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", "", &body, .{}, false, gotObjects, 5000) catch return;
+        manager.request("/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", "", &body, .{}, false, gotObjects, 5000) catch {
+            manager.request_fetch = 0;
+            manager.fetching = false;
+            manager.fetchDispatchFailed();
+            return;
+        };
         manager.fetching = true;
+    }
+    /// A list could not even be requested: an operation waiting for one fails
+    /// now instead of waiting for a reply that will never come.
+    fn fetchDispatchFailed(manager: *Manager) void {
+        if (manager.capturing != null) {
+            manager.settleCapture(false);
+            return;
+        }
+        if (manager.airplane.restoring() and manager.airplane.listFailed(manager.airplane.current())) {
+            manager.message = "Could not restore Bluetooth after airplane mode";
+            manager.notify();
+        }
     }
     fn gotObjects(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         const pending: *Request = @ptrCast(@alignCast(owner.?));
@@ -241,12 +298,10 @@ pub const Manager = struct {
                 manager.fetch();
             }
         }
-        // A capture taken before the radios went down is answered by this list,
-        // or by nothing when it could not be read. A fetch already queued after
-        // this one is the operation's answer, not this one.
-        const stale = manager.again;
+        // Only the list an operation asked for may settle its capture or start
+        // its restore; this reply carries the fetch sequence it answers.
         var fresh = false;
-        defer if (!stale) manager.finishFetch(fresh);
+        defer manager.finishFetch(fresh, pending.fetch_seq);
         var msg = result catch {
             manager.message = "Could not read Bluetooth devices";
             return;
@@ -390,6 +445,7 @@ pub const Manager = struct {
             manager.settleCapture(false);
             return;
         };
+        manager.airplane.wantFetch(manager.fetch_seq + 1);
         if (manager.owner.len == 0) manager.opened() else manager.fetch();
     }
     fn captureExpired(manager: *Manager) c_int {
@@ -416,9 +472,14 @@ pub const Manager = struct {
         if (fresh) capture.snapshot.record(manager.adapters[0..manager.adapter_count]);
         capture.then(manager.server);
     }
-    /// Uses the adapter list just read for the capture or the restore that
-    /// asked for it.
-    fn finishFetch(manager: *Manager, fresh: bool) void {
+    /// Uses the adapter list just read, but only when it answers the fetch this
+    /// operation asked for; an older reply never settles it.
+    fn finishFetch(manager: *Manager, fresh: bool, fetch_seq: u64) void {
+        if (!manager.airplane.acceptsFetch(fetch_seq)) {
+            // Ask again for the list the pending operation needs.
+            if (manager.capturing != null or manager.airplane.restoring()) manager.again = true;
+            return;
+        }
         if (manager.capturing != null) manager.settleCapture(fresh);
         if (!manager.airplane.restoring()) return;
         const op = manager.airplane.current();
@@ -442,6 +503,7 @@ pub const Manager = struct {
         }
         // The adapter list may predate airplane mode: read it again so adapters
         // that went away are skipped and ones already on are not asked twice.
+        manager.airplane.wantFetch(manager.fetch_seq + 1);
         manager.fetch();
     }
     fn powerNext(manager: *Manager) void {
@@ -458,7 +520,11 @@ pub const Manager = struct {
             return;
         };
         manager.airplane.started(op);
+        manager.request_restore = true;
+        manager.request_op = op;
         manager.set(path, "org.bluez.Adapter1", "Powered", true);
+        manager.request_restore = false;
+        manager.request_op = 0;
         if (manager.busy) return;
         // The request never started (a radio block it could not clear, say):
         // count it and carry on with the remaining adapters.
@@ -489,11 +555,15 @@ pub const Manager = struct {
         const pending: *Request = @ptrCast(@alignCast(owner.?));
         defer gpa.destroy(pending);
         const manager = pending.manager;
-        if (manager.closing or pending.epoch != manager.epoch or pending.generation != manager.generation) return;
+        if (manager.closing or pending.epoch != manager.epoch) return;
+        // A newer request owns the slot when the generation moved on; its own
+        // completion releases it again.
+        if (pending.generation != manager.generation) return;
         manager.busy = false;
-        // Only a request this operation issued may finish its restore.
-        const op = manager.airplane.current();
-        const restoring = manager.airplane.inFlight();
+        // Only the operation that issued this request may advance its restore:
+        // an abandoned request releases the slot and nothing else.
+        const restoring = pending.restore;
+        const op = pending.op;
         if (pending.pair) {
             manager.pairing = null;
             manager.clearPrompt();
