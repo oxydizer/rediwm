@@ -816,6 +816,11 @@ pub const Worker = struct {
         }
     }
 
+    fn validateVolumeDrop(self: *Worker, target: mounted_volumes.Target, path: []const u8) !void {
+        if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, path))
+            return error.VolumeGone;
+    }
+
     fn execute(self: *Worker, cmd: Command) !void {
         switch (cmd.kind) {
             .volume_eject => {
@@ -952,8 +957,7 @@ pub const Worker = struct {
             },
             .volume_drop => {
                 const target = cmd.volume orelse return error.VolumeGone;
-                if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path))
-                    return error.VolumeGone;
+                try self.validateVolumeDrop(target, cmd.path);
                 const operation = cmd.drop_operation orelse return error.EmptyTransfer;
                 if (operation != .move and operation != .copy) return error.InvalidTransfer;
                 const selected = cmd.paths orelse return error.EmptyTransfer;
@@ -1034,8 +1038,7 @@ pub const Worker = struct {
                 }
                 if (operation) |current| {
                     if (cmd.volume) |target| {
-                        if (target.revision != self.volume_revision.load(.acquire) or !self.volume_storage.isCurrent(target, cmd.path))
-                            return error.VolumeGone;
+                        try self.validateVolumeDrop(target, cmd.path);
                     }
                     if (sources.items.len == 0) return error.EmptyTransfer;
                     const list = try sources.toOwnedSlice(a);
@@ -1351,4 +1354,18 @@ test "desktop system icons follow theme inheritance and reject stale snapshots" 
     try std.testing.expect(worker.take() == null);
     worker.setMountedVolumes(false);
     try std.testing.expect(worker.take() == null);
+}
+
+test "volume drop rejects stale revision and unavailable provider before submission" {
+    var worker: Worker = undefined;
+    worker.volume_revision = .init(3);
+    worker.volume_storage = .{};
+    try std.testing.expectError(error.VolumeGone, worker.validateVolumeDrop(.{ .mount_id = 41, .revision = 1 }, "/mnt/Backup"));
+    try std.testing.expectError(error.VolumeGone, worker.validateVolumeDrop(.{ .mount_id = 41, .revision = 3 }, "/mnt/Backup"));
+    try std.testing.expectError(error.VolumeGone, worker.execute(.{
+        .kind = .volume_drop,
+        .path = "/mnt/Backup",
+        .volume = .{ .mount_id = 41, .revision = 1 },
+        .drop_operation = .move,
+    }));
 }
