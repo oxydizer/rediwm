@@ -57,6 +57,22 @@ pub const Published = struct {
     last_progress_ms: i64 = 0,
     last_sample_ms: i64 = 0,
     retirement_requested: bool = false,
+    terminal_decided: bool = false,
+    terminal_finished_at_ms: i64 = 0,
+
+    /// Claim terminal side effects independently of record publication.
+    fn claimTerminal(self: *Published, next: *io_service.JobRecord, now: i64) bool {
+        if (!next.state.isTerminal()) return false;
+        if (self.terminal_decided) {
+            next.finished_at_ms = self.terminal_finished_at_ms;
+            return false;
+        }
+        self.terminal_decided = true;
+        self.terminal_finished_at_ms = if (next.finished_at_ms != 0) next.finished_at_ms else now;
+        const first = next.finished_at_ms == 0;
+        next.finished_at_ms = self.terminal_finished_at_ms;
+        return first;
+    }
     /// The job's first source and its destination, owned: where a stuck
     /// task may be waiting (`io_coordinator_stalls.zig`). Null when unknown.
     source_path: ?[]u8 = null,
@@ -716,8 +732,7 @@ pub const Coordinator = struct {
                 !self.service.isWindowOpen(next.origin_window_id);
             if (next.pending_conflict != entry.record.pending_conflict and next.pending_conflict != 0)
                 std.log.info("Files job {d} waits on conflict {d}{s}", .{ summary.id, next.pending_conflict, if (next.conflict_orphaned) " (its window is gone)" else "" });
-            if (next.state.isTerminal() and next.finished_at_ms == 0) {
-                next.finished_at_ms = wallClockMs();
+            if (entry.claimTerminal(&next, wallClockMs())) {
                 // Before the final record is written, so the submitter
                 // finds them when it reads that record.
                 if (entry.report_results) self.storeResults(summary.id, next.origin_window_id);
@@ -734,7 +749,8 @@ pub const Coordinator = struct {
             }
 
             const previous = entry.record;
-            const structural = next.state != previous.state or
+            const structural = next.finished_at_ms != previous.finished_at_ms or
+                next.state != previous.state or
                 next.error_code != previous.error_code or
                 next.cancel_requested != previous.cancel_requested or
                 next.borrow_count != previous.borrow_count or
@@ -786,4 +802,23 @@ fn applySummary(record: *io_service.JobRecord, summary: io_manager.JobSummary) v
     record.rate_bytes_per_second = summary.rate_bytes_per_second;
     record.completed_items = summary.completed_items;
     record.total_items = summary.total_items;
+}
+
+test "terminal claim survives failed record publication without consuming retry" {
+    var entry: Published = .{ .record = .{ .id = 1, .state = .running } };
+    var next = entry.record;
+    next.state = .completed;
+    try std.testing.expect(entry.claimTerminal(&next, 100));
+    try std.testing.expectEqual(@as(i64, 100), next.finished_at_ms);
+    // Simulate an unsuccessful update: the published record is unchanged.
+    next = entry.record;
+    next.state = .completed;
+    try std.testing.expect(!entry.claimTerminal(&next, 200));
+    try std.testing.expectEqual(@as(i64, 100), next.finished_at_ms);
+    try std.testing.expectEqual(@as(i64, 0), entry.record.finished_at_ms);
+    try std.testing.expect(next.state != entry.record.state);
+    var other: Published = .{ .record = .{ .id = 2, .state = .running } };
+    var other_next = other.record;
+    other_next.state = .cancelled;
+    try std.testing.expect(other.claimTerminal(&other_next, 300));
 }
