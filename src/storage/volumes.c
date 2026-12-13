@@ -337,6 +337,16 @@ static gboolean quit_loop(gpointer data)
     return G_SOURCE_REMOVE;
 }
 
+/* GDBusProxy signal subscriptions release their weak references on their
+ * subscription's thread-default context. An idle barrier below the default
+ * priority runs after those queued destroy notifications. */
+static gboolean subscriptions_drained(gpointer data)
+{
+    gboolean *done = data;
+    *done = TRUE;
+    return G_SOURCE_REMOVE;
+}
+
 static gpointer monitor_thread(gpointer data)
 {
     vol_monitor *m = data;
@@ -372,6 +382,18 @@ static gpointer monitor_thread(gpointer data)
     g_main_loop_run(m->loop);
 
     g_clear_object(&m->manager);
+    /* Disposing the object manager unsubscribes its GDBusProxy signals.
+     * The GDestroyNotify callbacks can still be queued on this context.
+     * Do not destroy the context until a lower-priority idle has run.
+     * This is GLib's documented signal-unsubscription cleanup barrier. */
+    gboolean subscriptions_done = FALSE;
+    GSource *barrier = g_idle_source_new();
+    g_source_set_priority(barrier, G_PRIORITY_LOW);
+    g_source_set_callback(barrier, subscriptions_drained, &subscriptions_done, NULL);
+    g_source_attach(barrier, m->context);
+    g_source_unref(barrier);
+    while (!subscriptions_done)
+        g_main_context_iteration(m->context, TRUE);
     g_main_context_pop_thread_default(m->context);
     g_main_loop_unref(m->loop);
     g_main_context_unref(m->context);
