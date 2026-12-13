@@ -49,11 +49,16 @@ pub fn iconPattern(cr: *c.cairo_t, desktop_icon: *Icon, key: IconRaster.Key, nam
         c.cairo_translate(cr, @floatFromInt(-ox - 48), @floatFromInt(-rect.y - 36));
     }
     if (desktop_icon.item.icon) |icon| {
+        if (key.hand == .left) {
+            const transform = @import("../ui/drag_preview.zig").artworkTransform(key.hand, 56);
+            c.cairo_translate(cr, @floatFromInt(2 * (ox + 20) + transform.translate_x), 0);
+            c.cairo_scale(cr, @floatFromInt(transform.scale_x), 1);
+        }
         const surface = c.cairo_image_surface_create_for_data(@ptrCast(@constCast(icon.pixels.ptr)), c.CAIRO_FORMAT_ARGB32, icon.size, icon.size, icon.size * 4);
         defer c.cairo_surface_destroy(surface);
         // An icon loaded for this density (not pulsing) is copied 1:1.
         const raster = RasterScale.of(cr);
-        if (raster.aligned and raster.pixels(56) == icon.size) {
+        if (key.hand == .right and raster.aligned and raster.pixels(56) == icon.size) {
             if (surface) |image| paintRaster(cr, image, ox + 20, rect.y + 8, raster);
         } else {
             c.cairo_save(cr);
@@ -152,6 +157,7 @@ pub const IconRaster = struct {
         selection: f64,
         pulse: f64,
         renaming: bool,
+        hand: @import("../ui/drag_preview.zig").Hand = .right,
     };
 
     pub fn deinit(self: *IconRaster) void {
