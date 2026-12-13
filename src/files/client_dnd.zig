@@ -272,7 +272,7 @@ fn startFileDragPaths(
     self.app.cancelWheel();
     self.app.cancelDrag();
     // The icon is optional: an allocation failure must not lose the drag.
-    self.drag_icon = DragIcon.create(self) catch null;
+    self.drag_icon = DragIcon.createWithHand(self, self.drag_hand) catch null;
     device.startDrag(source, self.surface, if (self.drag_icon) |icon| icon.surface else null, serial);
     if (self.drag_icon) |icon| icon.surface.commit();
 }

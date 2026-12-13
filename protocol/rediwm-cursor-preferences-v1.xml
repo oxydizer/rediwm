@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="rediwm_cursor_preferences_v1">
+  <interface name="rediwm_cursor_preferences_v1" version="1">
+    <description summary="installed cursor handedness">
+      Reports the compositor's installed cursor theme handedness.
+      The compositor sends the current value on bind and on changes.
+      Clients should retain the value for the duration of an active drag.
+      This interface grants no input or transfer authority.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <event name="handedness">
+      <description summary="current handedness">
+        Zero means right handed or unknown; one means left handed.
+        Clients must treat unknown values as right handed.
+      </description>
+      <arg name="hand" type="uint"/>
+    </event>
+  </interface>
+</protocol>

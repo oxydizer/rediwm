@@ -82,6 +82,7 @@ pub const App = struct {
     pressed: ?usize = null,
     down_ctrl: bool = false,
     dragging: bool = false,
+    drag_hand: @import("../ui/drag_preview.zig").Hand = .right,
     rubber: bool = false,
     ctrl: bool = false,
     shift: bool = false,

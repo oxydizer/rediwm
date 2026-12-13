@@ -65,6 +65,8 @@ left_button_held: bool = false,
 pending_archive_drag: ?u64 = null,
 pending_archive_drag_serial: u32 = 0,
 drag_icon: ?DragIcon = null,
+cursor_preferences: ?*@import("wayland").client.rediwm.CursorPreferencesV1 = null,
+drag_hand: @import("../ui/drag_preview.zig").Hand = .right,
 axis_source: wl.Pointer.AxisSource = .wheel,
 finger_navigation: @import("ui").trackpad_navigation.Gesture = .{},
 axis_delta: f64 = 0,
@@ -150,12 +152,20 @@ worker: *@import("worker.zig").Worker = undefined,
 io_handle: @import("io_service.zig").Handle = undefined,
 app: app_mod.App,
 
+fn cursorPreferencesEvent(_: *@import("wayland").client.rediwm.CursorPreferencesV1, event: @import("wayland").client.rediwm.CursorPreferencesV1.Event, self: *Client) void {
+    self.drag_hand = if (event.handedness.hand == 1) .left else .right;
+}
+
 pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Client) void {
     switch (event) {
         .global => |global| {
             const iface = std.mem.span(global.interface);
             self.cursor.bind(registry, global.name, iface, global.version);
             self.tabs.bind(registry, global.name, iface, global.version);
+            if (std.mem.eql(u8, iface, "rediwm_cursor_preferences_v1") and self.cursor_preferences == null) {
+                self.cursor_preferences = registry.bind(global.name, @import("wayland").client.rediwm.CursorPreferencesV1, 1) catch null;
+                if (self.cursor_preferences) |preferences| preferences.setListener(*Client, cursorPreferencesEvent, self);
+            }
             if (std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) self.ime.manager = registry.bind(global.name, @import("wayland").client.zwp.TextInputManagerV3, 1) catch null;
             if (std.mem.eql(u8, iface, "wl_compositor")) {
                 self.compositor = registry.bind(global.name, wl.Compositor, @min(global.version, 5)) catch null;

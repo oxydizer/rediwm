@@ -117,6 +117,10 @@ pub fn create(
 
     const registry = try display.getRegistry();
     self.registry = registry;
+    errdefer {
+        if (self.cursor_preferences) |preferences| preferences.destroy();
+        registry.destroy();
+    }
     self.outputs.onChange(*Client, self, Client.recomputeScale);
     registry.setListener(*Client, Client.registryEvent, self);
 
@@ -339,6 +343,8 @@ pub fn destroy(self: *Client) void {
     self.importer = null;
     if (self.wm_dialog) |manager| manager.destroy();
     self.wm_dialog = null;
+    if (self.cursor_preferences) |preferences| preferences.destroy();
+    self.cursor_preferences = null;
     self.tabs.deinit();
     self.cursor.deinit();
     self.surface.destroy();
