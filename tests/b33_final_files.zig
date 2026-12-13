@@ -30,6 +30,8 @@ test "QA B33 final failSubmit" {
         var command: io_service.Command = .{ .kind = .submit_job, .desktop_notification = desktop, .payload = try io_service.OwnedPayload.createTransfer(alloc, .copy, "/qa", &.{"/qa/source"}) };
         defer command.deinitPayload();
         const id = try external.submit(&command);
+        var routed = service.tryReceiveCommand() orelse return error.QaMissingCommand;
+        defer routed.command.deinitPayload();
         var record: io_service.JobRecord = .{ .id = id, .origin_window_id = external.id, .desktop_notification = desktop };
         coordinator.failSubmit(&record, error.FileNotFound);
         try std.testing.expect(service.getJobRecord(id) == null);
@@ -59,7 +61,7 @@ test "QA B33 final deletion result routing" {
         var command: io_service.Command = .{ .kind = .submit_job, .desktop_notification = true, .payload = try io_service.OwnedPayload.createDeletion(alloc, kind, &.{"/qa/never-touched"}, null) };
         defer command.deinitPayload();
         const id = try external.submit(&command);
-        var routed = service.takeCommand() orelse return error.QaMissingCommand;
+        var routed = service.tryReceiveCommand() orelse return error.QaMissingCommand;
         defer routed.command.deinitPayload();
         coordinator.submitDeletion(&routed, .{ .id = id, .origin_window_id = external.id, .desktop_notification = true });
         for (0..500) |_| {
