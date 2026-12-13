@@ -62,9 +62,12 @@ const QaB33 = struct {
             while (it.next()) |entry| entry.freePaths(alloc);
             coordinator.published.deinit(alloc);
         }
+        var window = try service.registerWindow();
+        var window_open = true;
+        defer if (window_open) window.close();
         for (&capture.slots, 0..) |*s, i| {
             s.id = try runtime.manager.createJob(null);
-            const record: io_service.JobRecord = .{ .id = s.id, .state = .running, .desktop_notification = true };
+            const record: io_service.JobRecord = .{ .id = s.id, .state = .running, .desktop_notification = i == 0 };
             try service.createJobRecord(record, false);
             try coordinator.published.put(alloc, s.id, .{ .record = record });
             try runtime.manager.queueJob(s.id);
@@ -77,11 +80,15 @@ const QaB33 = struct {
         const other = &capture.slots[1];
         var pass: usize = 0;
         const publication_passes = @min(fail_updates + 1, 2);
-        const total_passes = publication_passes + if (persistent) @as(usize, 3) else fail_requests;
+        const total_passes = publication_passes + (if (persistent) @as(usize, 3) else fail_requests);
         while (pass < total_passes) : (pass += 1) {
             const deadline = coordinator.testPublicationPass(@intCast(100 + pass * 50));
             try std.testing.expectEqual(@as(usize, 1), target.notices);
-            try std.testing.expectEqual(@as(usize, 1), other.notices);
+            try std.testing.expectEqual(@as(usize, 0), other.notices);
+            if (window_open) {
+                window.close();
+                window_open = false;
+            }
             try std.testing.expectEqual(@as(usize, 1), other.updates);
             try std.testing.expectEqual(@as(usize, 1), other.requests);
             try std.testing.expect(!coordinator.published.contains(other.id));
@@ -113,6 +120,8 @@ const QaB33 = struct {
         try std.testing.expectEqual(@as(usize, 1), target.notices);
         try std.testing.expectEqual(publication_passes, target.updates);
         try std.testing.expect(!target.mismatch);
+        try std.testing.expect(service.getJobRecord(target.id) == null);
+        try std.testing.expect(service.getJobRecord(other.id) == null);
     }
 };
 
