@@ -64,7 +64,20 @@ Owner qualification passed at `ddd7cd06` on the RX 6700 XT.
 | Full | None | None | Smooth |
 | Filtered | None | None | Smooth |
 
-The owner found full resolution visually most accurate. Its Gaussian samples the fixed 49 taps at full resolution, which changes the effective Gaussian truncation in device pixels. Filtered capture removes both observed forms of flicker and retains the original reduced Gaussian. Half also removes both forms of flicker. These are qualitative observations. Quantitative native performance and the production choice remain open.
+The owner found full resolution visually most accurate. Its Gaussian samples the fixed 49 taps at full resolution, which changes the effective Gaussian truncation in device pixels. Filtered capture removes both observed forms of flicker and retains the original reduced Gaussian. Half also removes both forms of flicker.
+
+### Native performance results
+
+Reconciled all 32 session records and 96 workload rows in `zig-out/test-artifacts/bc4-native-20261213-101845/` against `summary.csv` and the matched deltas in `paired.csv`. The RX 6700 XT ran GLES2, SDR, 2560 × 1440, scale 1 and fixed 164.958 Hz. The GPU figures are medians of the four normal-build overlap-motion trial p95 values.
+
+| Capture | Overlap GPU p95 (ms) | Popup GPU p95 (ms) | Overlap peak (MiB) | Popup peak (MiB) |
+|---|---:|---:|---:|---:|
+| Reduced | 0.324 | 0.326 | 0.53 | 1.25 |
+| Half | 0.382 | 0.382 | 2.09 | 4.97 |
+| Full | 0.625 | 0.625 | 8.37 | 19.88 |
+| Filtered | 0.376 | 0.378 | 2.46 | 8.24 |
+
+The paired full-minus-reduced GPU p95 delta was 0.302 ms for overlap and 0.299 ms with the popup. The corresponding tracked texture storage deltas were 7.85 MiB and 18.63 MiB. All trials delivered their requested inputs and reported zero dropped GPU queries. The trace runs reported zero steady-state texture allocation attempts after warm-up. The movement generator requested 60 updates per second, so gaps in BC4 presentation feedback cannot establish how the compositor would perform with work supplied at every physical refresh.
 
 ### RX 6700 XT performance run
 
@@ -98,9 +111,7 @@ REDIWM_TEST_RENDERER=gles2 python3 tests/taskbar_backdrop_perf.py \
 
 The runner smoke passed in all 16 headless sessions, yielding 48 workload rows and paired comparisons in both builds. All traced sessions reported owned texture storage and no failed storage requests.
 
-The full-resolution visual preference remains a separate result. Its 49 Gaussian taps span fewer device pixels than the original reduced kernel, so image differences can reflect kernel truncation as well as capture resolution. Numerical timings, allocation measurements and the production decision remain pending the physical-display run.
-
-Owner decision gate before production hardening. If four-tap reduction is insufficient, investigate progressive bilinear reduction and Jimenez 13-tap filtering; do not implement speculatively. Dual Kawase is a larger optical/architectural change, not the initial approach.
+BC4 native qualification is complete. BC6 precedes the owner's production decision and BC5.
 
 ## BC5 — Production hardening
 
@@ -124,4 +135,4 @@ Complete suspended D3.6d and D3.6e against selected production capture. Run all 
 
 No temporal history, hysteresis, sentinel sampling, semantic border detection, production CPU readback or unrelated material changes. Do not replace Gaussian unless filtered capture fails. Preserve existing damage/cache behavior and five-point median.
 
-Execution: BC1 -> BC2 -> BC3 -> BC4 -> owner decision -> BC5. BC6 optional; BC7 required. Prototype limitations are not production exemptions.
+Execution: BC1 -> BC2 -> BC3 -> BC4 -> BC6 -> owner decision -> BC5 -> BC7.
