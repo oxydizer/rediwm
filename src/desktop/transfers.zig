@@ -52,6 +52,7 @@ const Job = struct {
     request_id: u64,
     /// 0 until the answer to `SubmitJob` arrives.
     job_id: u64 = 0,
+    files_notifies: bool = false,
     tracked_drop: bool = false,
     source_count: usize = 0,
     /// Owned; empty when the request had no `places`.
@@ -352,12 +353,13 @@ pub const Transfers = struct {
         if (object.get("id")) |id_value| if (id_value == .string and id_value.string.len > 1 and id_value.string[0] == 'r') {
             const request_id = std.fmt.parseInt(u64, id_value.string[1..], 10) catch return;
             const index = self.jobIndex(.request, request_id) orelse return;
-            switch (classifyReceipt(object, self.jobs.items[index].job_id)) {
+            switch (classifyReceipt(object, self.jobs.items[index].job_id, self.jobs.items[index].files_notifies)) {
                 .duplicate => return,
                 .unknown => return self.lost(),
-                .accepted => |job_id| {
-                    if (self.jobIndex(.job, job_id) != null) return self.lost();
-                    self.jobs.items[index].job_id = job_id;
+                .accepted => |receipt| {
+                    if (self.jobIndex(.job, receipt.job_id) != null) return self.lost();
+                    self.jobs.items[index].job_id = receipt.job_id;
+                    self.jobs.items[index].files_notifies = receipt.files_notifies;
                     return;
                 },
                 .refused => {},
@@ -387,9 +389,9 @@ pub const Transfers = struct {
         const success = std.mem.eql(u8, state, "completed") and
             allResultsDone(job.get("results"), entry.source_count);
         self.completeDrop(entry.tracked_drop, success);
-        if ((entry.tracked_drop and !success) or
+        if (!entry.files_notifies and ((entry.tracked_drop and !success) or
             std.mem.eql(u8, state, "failed") or
-            std.mem.eql(u8, state, "completed_with_errors")) {
+            std.mem.eql(u8, state, "completed_with_errors"))) {
             var message: [1024]u8 = undefined;
             self.notice(i18n.fmt(&message, i18n.tr("Some items of {item} could not be changed"), .{ .item = entry.label() }) catch i18n.tr("File operation failed"));
         }
@@ -470,14 +472,14 @@ fn allResultsDone(value: ?std.json.Value, count: usize) bool {
 }
 
 const Receipt = union(enum) {
-    accepted: u64,
+    accepted: struct { job_id: u64, files_notifies: bool },
     refused,
     duplicate,
     unknown,
 };
 
 /// A receipt cannot replace an already recorded admission.
-fn classifyReceipt(object: std.json.ObjectMap, admitted: u64) Receipt {
+fn classifyReceipt(object: std.json.ObjectMap, admitted: u64, files_notifies: bool) Receipt {
     const result = object.get("result");
     const failure = object.get("error");
     if (result != null and failure != null) return .unknown;
@@ -486,8 +488,12 @@ fn classifyReceipt(object: std.json.ObjectMap, admitted: u64) Receipt {
         const id = value.object.get("job_id") orelse return .unknown;
         if (id != .integer or id.integer <= 0) return .unknown;
         const job_id: u64 = @intCast(id.integer);
-        if (admitted != 0) return if (admitted == job_id) .duplicate else .unknown;
-        return .{ .accepted = job_id };
+        const owns = if (value.object.get("notification_origin")) |origin| blk: {
+            if (origin != .string or !std.mem.eql(u8, origin.string, "desktop")) return .unknown;
+            break :blk true;
+        } else false;
+        if (admitted != 0) return if (admitted == job_id and files_notifies == owns) .duplicate else .unknown;
+        return .{ .accepted = .{ .job_id = job_id, .files_notifies = owns } };
     }
     if (failure) |value| {
         if (admitted != 0 or value != .object) return .unknown;
@@ -499,8 +505,12 @@ fn classifyReceipt(object: std.json.ObjectMap, admitted: u64) Receipt {
 }
 
 test "desktop transfers: admission receipt classification" {
-    const Case = struct { json: []const u8, admitted: u64, expected: std.meta.Tag(Receipt) };
+    const Case = struct { json: []const u8, admitted: u64, owns: bool = false, expected: std.meta.Tag(Receipt) };
     const cases = [_]Case{
+        .{ .json = "{\"result\":{\"job_id\":7,\"notification_origin\":\"desktop\"}}", .admitted = 0, .expected = .accepted },
+        .{ .json = "{\"result\":{\"job_id\":7,\"notification_origin\":\"desktop\"}}", .admitted = 7, .owns = true, .expected = .duplicate },
+        .{ .json = "{\"result\":{\"job_id\":7}}", .admitted = 7, .owns = true, .expected = .unknown },
+        .{ .json = "{\"result\":{\"job_id\":7,\"notification_origin\":\"other\"}}", .admitted = 0, .expected = .unknown },
         .{ .json = "{\"result\":{\"job_id\":7}}", .admitted = 0, .expected = .accepted },
         .{ .json = "{\"result\":{\"job_id\":7}}", .admitted = 7, .expected = .duplicate },
         .{ .json = "{\"result\":{\"job_id\":8}}", .admitted = 7, .expected = .unknown },
@@ -515,7 +525,7 @@ test "desktop transfers: admission receipt classification" {
     for (cases) |case| {
         var parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, case.json, .{});
         defer parsed.deinit();
-        try std.testing.expectEqual(case.expected, std.meta.activeTag(classifyReceipt(parsed.value.object, case.admitted)));
+        try std.testing.expectEqual(case.expected, std.meta.activeTag(classifyReceipt(parsed.value.object, case.admitted, case.owns)));
     }
 }
 
@@ -542,6 +552,7 @@ pub fn formatSubmit(allocator: std.mem.Allocator, id: u64, request: Request) ![]
         sources: []const []const u8,
         destination: ?[]const u8,
         conflicts: ?[]const u8,
+        notification_origin: []const u8 = "desktop",
     };
     const transfer = request.operation != .trash and request.operation != .delete;
     const json = try std.json.Stringify.valueAlloc(allocator, .{
@@ -612,12 +623,12 @@ test "desktop transfers: a submit asks about conflicts for transfers only" {
     const copy = try formatSubmit(allocator, 7, .{ .operation = .copy, .sources = &sources, .destination = "/home/u" });
     defer allocator.free(copy);
     try std.testing.expectEqualStrings(
-        \\{"version":1,"id":"r7","command":"SubmitJob","params":{"operation":"copy","sources":["/home/u/Desktop/a b.txt","/home/u/Desktop/\"q\""],"destination":"/home/u","conflicts":"ask"}}
+        \\{"version":1,"id":"r7","command":"SubmitJob","params":{"operation":"copy","sources":["/home/u/Desktop/a b.txt","/home/u/Desktop/\"q\""],"destination":"/home/u","conflicts":"ask","notification_origin":"desktop"}}
     ++ "\n", copy);
     const trash = try formatSubmit(allocator, 8, .{ .operation = .trash, .sources = sources[0..1] });
     defer allocator.free(trash);
     try std.testing.expectEqualStrings(
-        \\{"version":1,"id":"r8","command":"SubmitJob","params":{"operation":"trash","sources":["/home/u/Desktop/a b.txt"]}}
+        \\{"version":1,"id":"r8","command":"SubmitJob","params":{"operation":"trash","sources":["/home/u/Desktop/a b.txt"],"notification_origin":"desktop"}}
     ++ "\n", trash);
 }
 
