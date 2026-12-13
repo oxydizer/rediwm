@@ -631,3 +631,28 @@ pub const Lines = struct {
         return out[0..end];
     }
 };
+
+test "Desktop notification admission receipt explicitly echoes policy" {
+    const allocator = std.testing.allocator;
+    const desktop = try formatDesktopSubmitted(allocator, "r1", 42);
+    defer allocator.free(desktop);
+    const legacy = try formatSubmitted(allocator, "r1", 42);
+    defer allocator.free(legacy);
+    try std.testing.expect(std.mem.indexOf(u8, desktop, "\"notification_origin\":\"desktop\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, legacy, "notification_origin") == null);
+}
+
+test "SubmitJob notification policy is opt-in and rejects unsupported values" {
+    const allocator = std.testing.allocator;
+    var desktop = try parse(allocator, "{\"version\":1,\"id\":\"r1\",\"command\":\"SubmitJob\",\"params\":{\"operation\":\"delete\",\"sources\":[\"/tmp/example\"],\"notification_origin\":\"desktop\"}}");
+    try std.testing.expect(desktop == .request);
+    defer desktop.request.deinit();
+    try std.testing.expect(desktop.request.request.submit.desktop_notification);
+    var legacy = try parse(allocator, "{\"version\":1,\"id\":\"r2\",\"command\":\"SubmitJob\",\"params\":{\"operation\":\"delete\",\"sources\":[\"/tmp/example\"]}}");
+    try std.testing.expect(legacy == .request);
+    defer legacy.request.deinit();
+    try std.testing.expect(!legacy.request.request.submit.desktop_notification);
+    var invalid = try parse(allocator, "{\"version\":1,\"id\":\"r3\",\"command\":\"SubmitJob\",\"params\":{\"operation\":\"delete\",\"sources\":[\"/tmp/example\"],\"notification_origin\":\"other\"}}");
+    if (invalid == .request) invalid.request.deinit();
+    try std.testing.expect(invalid == .rejected);
+}

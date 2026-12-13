@@ -491,6 +491,10 @@ pub const Coordinator = struct {
         self.service.createJobRecord(record, true) catch |err| {
             std.log.err("Files job record for job {d} failed: {s}", .{ job_id, @errorName(err) });
             std.debug.assert(manager.discardPlanningJob(job_id));
+            record.state = .failed;
+            record.error_code = @backingInt(rejectionCode(err));
+            record.finished_at_ms = wallClockMs();
+            if (record.desktop_notification) notify.jobEnded(self, record);
             return;
         };
         self.published.putAssumeCapacity(job_id, .{

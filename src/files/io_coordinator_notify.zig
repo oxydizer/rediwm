@@ -116,3 +116,35 @@ test "notification policy is terminal and independent of unrelated windows" {
     }
     try std.testing.expect(!shouldNotify(.{ .state = .planning, .desktop_notification = true }, false));
 }
+
+test "notification sink receives distinct terminal outcomes and job identities" {
+    const Capture = struct {
+        threadlocal var count: usize = 0;
+        threadlocal var ids: [4]u64 = undefined;
+        threadlocal var titles: [4]bool = undefined;
+        fn receive(record: io_service.JobRecord, title: []const u8, body: []const u8) void {
+            const expected = switch (record.state) {
+                .completed => tr("Copy finished"),
+                .completed_with_errors => tr("File operation finished with errors"),
+                .cancelled => tr("File operation cancelled"),
+                else => tr("File operation failed"),
+            };
+            ids[count] = record.id;
+            titles[count] = std.mem.eql(u8, title, expected) and std.mem.eql(u8, body, "sample");
+            count += 1;
+        }
+    };
+    Capture.count = 0;
+    var notifier: Notifier = .{ .io = undefined, .sink = Capture.receive };
+    for ([_]io_service.JobState{ .completed, .completed_with_errors, .cancelled, .failed }, 0..) |state, index| {
+        var record: io_service.JobRecord = .{ .id = @intCast(index + 1), .kind = .copy, .state = state };
+        record.setLabel("sample");
+        decide(&notifier, record, true);
+        record.desktop_notification = true;
+        decide(&notifier, record, true);
+    }
+    try std.testing.expectEqual(@as(usize, 4), Capture.count);
+    try std.testing.expectEqualSlices(u64, &.{ 1, 2, 3, 4 }, &Capture.ids);
+    for (Capture.titles) |matched| try std.testing.expect(matched);
+    try std.testing.expectEqual(@as(usize, 0), notifier.count);
+}
