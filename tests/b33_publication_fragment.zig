@@ -66,7 +66,9 @@ const QaB33 = struct {
         }
         var window = try service.registerWindow();
         var window_open = true;
-        defer if (window_open) window.close();
+        defer {
+            if (window_open) window.close();
+        }
         for (&capture.slots, 0..) |*s, i| {
             s.id = try runtime.manager.createJob(null);
             const record: io_service.JobRecord = .{ .id = s.id, .state = .running, .desktop_notification = i == 0 };
