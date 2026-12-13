@@ -7850,3 +7850,42 @@ msgstr "espessura painel lateral"
 #, fuzzy
 msgid "taskbar compact titles"
 msgstr "barra tarefas compacta títulos"
+
+msgid "Could not load applications: {error}"
+msgstr "Não foi possível carregar os aplicativos: {error}"
+
+msgid "This launcher is not trusted. Right-click it and choose Allow Launching."
+msgstr "Este lançador não é confiável. Clique com o botão direito e escolha Permitir execução."
+
+msgid "Could not start file operations"
+msgstr "Não foi possível iniciar as operações de arquivos"
+
+msgid "Files cannot be reached: no Wayland display"
+msgstr "Não foi possível acessar o Files: sem tela Wayland"
+
+msgid "Files cannot be reached: no runtime directory"
+msgstr "Não foi possível acessar o Files: sem diretório de execução"
+
+msgid "Files did not start; nothing was changed"
+msgstr "O Files não iniciou; nada foi alterado"
+
+msgid "Files is not available; nothing was changed"
+msgstr "O Files não está disponível; nada foi alterado"
+
+msgid "Could not start Files; nothing was changed"
+msgstr "Não foi possível iniciar o Files; nada foi alterado"
+
+msgid "Could not start the file operation"
+msgstr "Não foi possível iniciar a operação de arquivos"
+
+msgid "Could not change {item}: {error}"
+msgstr "Não foi possível alterar {item}: {error}"
+
+msgid "Some items of {item} could not be changed"
+msgstr "Alguns itens de {item} não puderam ser alterados"
+
+msgid "This volume is read-only."
+msgstr "Este volume é somente leitura."
+
+msgid "Unknown transfer outcome, check device connection"
+msgstr "Resultado da transferência desconhecido, verifique a conexão do dispositivo"
