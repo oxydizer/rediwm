@@ -45,6 +45,12 @@ hook preserves the order and scopes of existing waits and signals. RediWM
 resolves the optional symbol at runtime and uses both standalone markers
 with an unpatched library.
 
+`0006-release-vulkan-textures-on-teardown.patch` releases uploaded textures
+that still remember a command buffer when the renderer is destroyed. At that
+point the device has been drained and its deferred-destruction lists have
+already been processed. Leaving the stale command-buffer pointer in place
+would enqueue the image and its memory on a list that will never run again.
+
 `scripts/build-wlroots.sh` applies these patches to the checksummed wlroots
 release. Its build cache includes the patch contents. To enable the policy,
 including on systems that already package wlroots:
