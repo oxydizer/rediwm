@@ -77,7 +77,12 @@ def run(binary, scale):
                     ipc.reset_perf()
                     time.sleep(seconds)
                     stats = ipc.get_perf()
-                    return stats["frame_work"]["cpu_frame"]["total_samples"], stats["panel_paints"]
+                    # Unchanged output callbacks are not evidence of smoke
+                    # movement: frame loops may be driven independently by
+                    # a client or by the vblank callback path.
+                    return (stats["frame_work"]["cpu_frame"]["total_samples"],
+                            stats["panel_paints"], stats["output_commits"],
+                            stats["output_skipped_commits"])
 
                 # Start projection OFF: its own material must not render or
                 # schedule frames even when popup smoke is enabled globally.
@@ -87,8 +92,9 @@ def run(binary, scale):
                     rect = reopen(material(True, animated=animated))
                     assert hits(rect) == normal_hits, "Start-off input changed"
                     assert empty_pixel(rect) == normal_pixel, "Start-off material replaced the theme fill"
-                    frames, paints = idle()
-                    assert frames <= 1 and paints == 0, f"Start-off smoke kept drawing: {frames} frames, {paints} paints"
+                    frames, paints, commits, skipped = idle()
+                    assert commits == 0 and paints == 0, (f"Start-off material kept drawing: {commits} commits, "
+                                                       f"{paints} paints, {frames} frames, {skipped} skipped")
 
                 # Projection ON with material OFF: conventional projected fill.
                 rect = reopen(material(False, projected=True))
@@ -100,13 +106,13 @@ def run(binary, scale):
                 assert empty_pixel(rect) != projected_pixel, "projected material did not replace fill"
                 # The projection hub can schedule frames independently of
                 # material drift. Only panel repaint counts are attributable here.
-                frames, paints = idle()
-                assert paints == 0, f"still material repainted the menu: {paints} paints"
+                frames, paints, commits, skipped = idle()
+                assert commits == 0 and paints == 0, f"still material kept drawing: {commits} commits, {paints} paints"
 
                 rect = reopen(material(True, projected=True, animated=True))
                 assert hits(rect) == projected_hits
-                frames, paints = idle()
-                assert frames >= 10, f"projected smoke scheduled only {frames} frames"
+                frames, paints, commits, skipped = idle()
+                assert frames >= 10, f"projected smoke received only {frames} frame callbacks"
                 assert paints == 0, f"the menu repainted {paints} times during drift"
 
                 # Disable Start projection while its smoke is running. The old
@@ -115,14 +121,14 @@ def run(binary, scale):
                 assert hits(rect) == normal_hits, "live projection-off changed input"
                 assert empty_pixel(rect) == normal_pixel, "live projection-off kept smoke"
                 time.sleep(.25)
-                frames, paints = idle()
-                assert frames <= 1 and paints == 0, f"retired smoke kept drawing: {frames} frames"
+                frames, paints, commits, skipped = idle()
+                assert commits == 0 and paints == 0, f"retired smoke kept drawing: {commits} commits, {paints} paints"
 
                 # Re-enable projection on the same surface: smoke resumes.
                 rect = live_reload(material(True, projected=True, animated=True))
                 assert hits(rect) == projected_hits
-                frames, paints = idle()
-                assert frames >= 10, "live projection-on did not resume frame scheduling"
+                frames, paints, commits, skipped = idle()
+                assert frames >= 10, "live projection-on did not receive frame callbacks"
                 assert paints == 0, "live projection-on rebuilt the menu during drift"
 
                 # A focused search caret normally keeps the output awake for
@@ -131,11 +137,12 @@ def run(binary, scale):
                 reopen(material(True, projected=True, animated=True, reduced=True))
                 time.sleep(.25)
                 assert ipc.get_perf()["anim_reduced_motion"], "reduced motion config not active"
-                frames, paints = idle()
-                if frames > 1 or paints:
+                frames, paints, commits, skipped = idle()
+                if commits or paints:
                     print("REDUCED MOTION DIAGNOSTICS:", ipc.get_perf(), flush=True)
                     print("LIVE ANIMATIONS:", ipc.query("get_animations"), flush=True)
-                assert frames <= 1 and paints == 0, f"reduced motion still drifted: {frames} frames"
+                assert commits == 0 and paints == 0, (f"reduced motion still drew: {commits} commits, "
+                                                       f"{paints} paints, {frames} frames, {skipped} skipped")
 
                 for preset in ("clear", "frosted"):
                     rect = reopen(material(True, projected=True, preset=preset))
