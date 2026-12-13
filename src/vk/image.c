@@ -3,6 +3,7 @@
 // use wlroots' public VkImage accessor and have independent frame ownership.
 #include "internal.h"
 #include <fcntl.h>
+#include <inttypes.h>
 #include <sys/stat.h>
 
 static VkFormat drm_format(uint32_t fourcc) {
@@ -211,6 +212,11 @@ struct vk_image *vk_make_image(struct vk_device *device, VkFormat format, int wi
                                    NULL, &image->framebuffer),
                "create framebuffer"))
         goto fail;
+#ifdef REDIWM_FRAME_TRACE
+    if (!image->external)
+        wlr_log(WLR_INFO, "scene storage tex=%" PRIuPTR " bytes=%zu ok=1", (uintptr_t)image,
+                (size_t)width * height * (format == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4));
+#endif
     return image;
 fail:
     vk_image_unref(image);
@@ -219,6 +225,10 @@ fail:
 
 void vk_image_unref(struct vk_image *image) {
     if (!image || --image->refs) return;
+#ifdef REDIWM_FRAME_TRACE
+    if (!image->external && image->framebuffer)
+        wlr_log(WLR_INFO, "scene storage tex=%" PRIuPTR " bytes=0 release", (uintptr_t)image);
+#endif
     VkDevice dev = image->device->dev;
     vkDestroyFramebuffer(dev, image->framebuffer, NULL);
     vkDestroyImageView(dev, image->view, NULL);
@@ -264,7 +274,12 @@ bool vk_target_size(struct vk_device *device, struct rediwm_linear_target *targe
                     int height) {
     struct vk_image *image = vk_make_image(
         device, linear ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM, width, height, NULL);
-    if (!image) return false;
+    if (!image) {
+#ifdef REDIWM_FRAME_TRACE
+        wlr_log(WLR_INFO, "scene storage tex=0 bytes=0 ok=0");
+#endif
+        return false;
+    }
     vk_image_unref(target->vk);
     target->vk = image;
     target->linear = linear;

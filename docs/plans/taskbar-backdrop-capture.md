@@ -149,6 +149,34 @@ The RX 6700 XT full-resolution gate measured 2,626,560 RGB channels per comparis
 
 The original limits remain two RGBA8 codes and 0.003 in linear FP16. The observed two-code cross-backend maximum fits one code per quantized filtering and store pass. For FP16 the cross-backend maximum was one binary16 step immediately below one. The within-backend maximum was two steps there. The existing FP16 budget covers rounding in the hardware interpolation, accumulation and stores for two passes. The half, reduced and fractional-scale reduced cases also passed on both renderers. The experimental filtered capture retains its GLES2-only gate.
 
+### BC5.4 native Vulkan screening
+
+Use an active text VT with one fixed-refresh, tear-free SDR output at scale 1. Set `WLR_RENDER_DRM_DEVICE` if the Vulkan display GPU uses another render node. The runner validates that the selected backend and output match throughout the run.
+
+```bash
+cd ~/Projects/rediwm-taskbar-surface-material
+run="bc5-vulkan-quick-$(date +%Y%m%d-%H%M%S)"
+scripts/taskbar-backdrop-vulkan.sh --out "zig-out/test-artifacts/$run"
+tar -C zig-out/test-artifacts -czf "zig-out/test-artifacts/$run.tar.gz" "$run"
+sha256sum "zig-out/test-artifacts/$run.tar.gz"
+```
+
+Send the archive and its checksum with the visual verdict, GPU and driver, physical output mode and refresh rate. The visual check switches between the original and paired full-resolution kernel on the same monitor. Inspect overlap motion, the Start menu, thin features and output edges, foreground polarity over light and dark regions, and Panorama with both kernels.
+
+The screen schedules eight sessions. Each timing and tracing build runs an original/paired forward and reverse pair, with 36 seconds each of physical-refresh overlap motion and popup motion after two seconds of warm-up. Allow approximately 10–15 minutes with cached Debug builds. The physical refresh is read from the output mode and checked against hardware presentation feedback. The exhaustive profile preserves two repeats and the original idle, 60 Hz, refresh-paced and autonomous workloads. Run it separately without `--quick`.
+
+```bash
+run="bc5-vulkan-exhaustive-$(date +%Y%m%d-%H%M%S)"
+WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 python3 tests/taskbar_backdrop_perf.py \
+    --renderer vulkan --build --out "zig-out/test-artifacts/$run"
+tar -C zig-out/test-artifacts -czf "zig-out/test-artifacts/$run.tar.gz" "$run"
+sha256sum "zig-out/test-artifacts/$run.tar.gz"
+```
+
+Use regular rows for CPU and GPU p50/p95/p99 and traced rows for hardware intervals, missed refreshes and tracked texture storage. Texture storage counts logical internal image bytes through final Vulkan release, including images still referenced by frames. It excludes imported swapchain images, driver padding and other GPU allocations. The archive includes `metadata.json`, `summary.csv`, `paired.csv`, and the original session logs and counters. Check reblurs, commits, allocations, releases, dropped queries and late inputs before comparing times. Keep the autonomous animation cadence investigation separate from the quick-screen verdict.
+
+The headless smoke passed all eight Vulkan sessions and produced 16 workload rows. The regular series returned 861 GPU timing samples. Traced peak tracked storage was 9,171,268 bytes, with zero allocation attempts during the measured intervals. Physical presentation and owner visual qualification remain pending.
+
 ## BC6 — Paired Gaussian sampling
 
 `REDIWM_BACKDROP_GAUSSIAN=original` selects the default 49-tap kernel. `REDIWM_BACKDROP_GAUSSIAN=paired` opts into the 25-lookup GLES2 kernel. The process reads the selector once and logs the effective mode once. Vulkan retains its original SPIR-V and kernel. GLES2 needs at least 23 bits of fragment precision and a linked paired shader. A draw with inverted valid limits or a degenerate effective sigma also uses the original path.
@@ -184,6 +212,17 @@ The headless benchmark smoke completed 16 full/filtered sessions with both kerne
 ### Native benchmark
 
 Run from an active text VT in this worktree with one fixed-refresh SDR output at scale 1. On the qualification host the RX 6700 XT is `/dev/dri/renderD128`. Use the matching render node if device enumeration changes.
+
+#### Quick screening
+
+```bash
+WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 python3 tests/taskbar_backdrop_perf.py \
+    --quick --build --out "zig-out/test-artifacts/bc6-quick-$(date +%Y%m%d-%H%M%S)"
+```
+
+Allow 12–14 minutes with cached Debug builds. The screen runs 16 sessions across full and filtered capture, original and paired kernels, both trial directions, and the regular and traced builds. Each session measures 12 seconds each of refresh-paced overlap, refresh-paced popup motion and autonomous menu animation, with a two-second motion warm-up per scene. Regular runs supply GPU timings. Traced runs supply hardware presentation cadence and peak tracked texture storage. Use these results to select the candidate for comprehensive qualification.
+
+#### Full qualification matrix
 
 ```bash
 WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 python3 tests/taskbar_backdrop_perf.py \

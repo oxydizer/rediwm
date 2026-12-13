@@ -176,7 +176,7 @@ def run_session(args, binary, mode, kernel, destination, client, traced):
             if key.startswith('REDIWM_D3_') or key in (
                     'REDIWM_BACKDROP_CAPTURE', 'REDIWM_BACKDROP_GAUSSIAN', 'REDIWM_NO_GLASS'):
                 del env[key]
-        env.update(WLR_RENDERER='gles2', REDIWM_SCALE='1', REDIWM_DESKTOP_BUILTINS='0')
+        env.update(WLR_RENDERER=args.renderer, REDIWM_SCALE='1', REDIWM_DESKTOP_BUILTINS='0')
         if physical:
             env.pop('WLR_RENDERER_ALLOW_SOFTWARE', None)
         if mode != 'reduced':
@@ -196,7 +196,7 @@ def run_session(args, binary, mode, kernel, destination, client, traced):
         session.display = wait_until(lambda: next((p.name for p in session.dir.glob('wayland-*')
                                                    if p.is_socket()), None), 'Wayland socket')
         runtime = ipc.get_runtime()
-        check(runtime['renderer'] == 'gles2', f'expected GLES2, got {runtime}')
+        check(runtime['renderer'] == args.renderer, f'expected {args.renderer}, got {runtime}')
         if physical:
             check(runtime['backend'] in ('drm', 'multi') and not runtime['nested'], f'expected DRM, got {runtime}')
         outputs = session.outputs()
@@ -237,28 +237,34 @@ def run_session(args, binary, mode, kernel, destination, client, traced):
             check(f'backdrop gaussian: {kernel}\n' in log, f'{kernel}: requested kernel unavailable; see {path}')
         check(not traced or STORAGE.search(log), 'the trace binary emitted no scene storage events')
         ipc.get_perf()  # Enable the D5 GPU timer before warm-up.
-        move(args.warmup)
+        warmup_rate = refresh_hz if args.quick else 60
+        move(args.warmup, warmup_rate)
         session.settle()
-        record('idle', lambda: time.sleep(args.seconds))
-        record('overlap', lambda: move(args.seconds))
+        if not args.quick:
+            record('idle', lambda: time.sleep(args.seconds))
+            record('overlap', lambda: move(args.seconds))
         if not args.bc4:
-            move(args.warmup, refresh_hz)
+            if not args.quick:
+                move(args.warmup, refresh_hz)
             record('overlap_refresh', lambda: move(args.seconds, refresh_hz))
 
         ipc.open_start_menu()
         wait_until(lambda: ipc.get_shell_state().get('start_menu'), 'open Start menu')
-        move(args.warmup)
+        move(args.warmup, warmup_rate)
         session.settle()
         check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during warm-up')
-        record('popup', lambda: move(args.seconds))
-        check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during measurement')
+        if not args.quick:
+            record('popup', lambda: move(args.seconds))
+            check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during measurement')
         if not args.bc4:
-            move(args.warmup, refresh_hz)
+            if not args.quick:
+                move(args.warmup, refresh_hz)
             record('popup_refresh', lambda: move(args.seconds, refresh_hz))
             check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during refresh-paced measurement')
             ipc.close_panel('start_menu')
             time.sleep(1)
-            record('menu_animation', lambda: animate_menu(ipc, args.seconds))
+            if not (args.quick and args.renderer == 'vulkan'):
+                record('menu_animation', lambda: animate_menu(ipc, args.seconds))
         result = dict(mode=mode, kernel=kernel, traced=traced, output=output, runtime=runtime, measurements=measures)
         write_json(destination / 'results.json', result)
         return result
@@ -269,7 +275,8 @@ def run_session(args, binary, mode, kernel, destination, client, traced):
 
 def summary_row(run, measurement, repeat, order):
     perf = measurement['perf']
-    row = dict(repeat=repeat, order=order, mode=run['mode'], kernel=run['kernel'], traced=run['traced'],
+    row = dict(renderer=run['runtime']['renderer'], repeat=repeat, order=order, mode=run['mode'],
+               kernel=run['kernel'], traced=run['traced'],
                workload=measurement['workload'], seconds=round(measurement['seconds'], 3))
     for name in ('rate_hz', 'requested', 'sent', 'skipped', 'late', 'late_dispatch', 'ipc_over_budget',
                  'input_limited', 'ipc_p95_ms'):
@@ -306,7 +313,7 @@ def compare_pairs(path, rows, bc4):
                'cpu_frame_p99_ms', 'gpu_elapsed_p50_ms', 'gpu_elapsed_p95_ms', 'gpu_elapsed_p99_ms',
                'presentation_p50_ms', 'presentation_p95_ms', 'presentation_p99_ms',
                'presentation_cadence_hz', 'presentation_missed_refreshes', 'storage_peak_bytes',
-               'storage_allocations', 'gpu_samples_dropped', 'input_sent', 'input_late', 'input_skipped')
+               'storage_allocations', 'storage_releases', 'gpu_samples_dropped', 'input_sent', 'input_late', 'input_skipped')
     for row in rows:
         if is_baseline(row):
             continue
@@ -335,13 +342,24 @@ def main():
     parser.add_argument('--binary', type=Path, default=ROOT / 'zig-out/bin/rediwm')
     parser.add_argument('--trace-binary', type=Path)
     parser.add_argument('--build', action='store_true', help='build both Debug binaries before running')
-    parser.add_argument('--bc4', action='store_true', help='repeat the BC4 capture-mode matrix with the 60 Hz workload')
-    parser.add_argument('--modes', nargs='+', choices=MODES, help='capture modes for the Gaussian pairs (default: full filtered)')
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument('--bc4', action='store_true', help='repeat the BC4 capture-mode matrix with the 60 Hz workload')
+    profile.add_argument('--quick', action='store_true', help='screen paired Gaussian on the requested renderer')
+    parser.add_argument('--renderer', choices=('gles2', 'vulkan'), default='gles2')
+    parser.add_argument('--modes', nargs='+', choices=MODES,
+                        help='capture modes for the Gaussian pairs (GLES2 default: full filtered; Vulkan default: full)')
     parser.add_argument('--backend', choices=('drm', 'headless'), default='drm', help='headless is for runner smoke tests')
-    parser.add_argument('--seconds', type=float, default=20)
-    parser.add_argument('--warmup', type=float, default=4, help='motion warm-up per scene, in seconds')
-    parser.add_argument('--repeats', type=int, default=2, help='number of forward/reverse pairs per build')
+    parser.add_argument('--seconds', type=float, help='workload duration (default: 20; quick: GLES2 12, Vulkan 36)')
+    parser.add_argument('--warmup', type=float, help='motion warm-up in seconds (default: 4, quick: 2)')
+    parser.add_argument('--repeats', type=int, help='forward/reverse pairs per build (default: 2, quick: 1)')
     args = parser.parse_args()
+    vulkan = args.renderer == 'vulkan'
+    if args.seconds is None:
+        args.seconds = (36 if vulkan else 12) if args.quick else 20
+    if args.warmup is None:
+        args.warmup = 2 if args.quick else 4
+    if args.repeats is None:
+        args.repeats = 1 if args.quick else 2
     if args.backend == 'drm' and os.environ.get('XDG_SESSION_TYPE') != 'tty':
         parser.error('DRM takes the display; run from an active text VT (XDG_SESSION_TYPE=tty)')
     if (not math.isfinite(args.seconds) or args.seconds <= 0 or
@@ -349,10 +367,15 @@ def main():
         parser.error('duration and repeats must be positive, and warm-up must be nonnegative')
     if args.bc4 and args.modes:
         parser.error('--bc4 uses all four capture modes')
-    modes = MODES if args.bc4 else tuple(dict.fromkeys(args.modes or ('full', 'filtered')))
+    if args.quick and args.modes:
+        parser.error('--quick selects capture modes for the requested renderer')
+    if vulkan and (args.bc4 or 'filtered' in (args.modes or ())):
+        parser.error('BC4 and filtered capture require GLES2')
+    default_modes = ('full',) if vulkan else ('full', 'filtered')
+    modes = MODES if args.bc4 else tuple(dict.fromkeys(args.modes or default_modes))
     kernels = ('original',) if args.bc4 else KERNELS
     trials = [(mode, kernel) for mode in modes for kernel in kernels]
-    trace_prefix = ROOT / 'zig-out' / ('bc4-trace' if args.bc4 else 'bc6-trace')
+    trace_prefix = ROOT / 'zig-out' / ('bc5-vulkan-trace' if vulkan else 'bc4-trace' if args.bc4 else 'bc6-trace')
     trace_binary = args.trace_binary or trace_prefix / 'bin/rediwm'
     binaries = [(args.binary.resolve(), False), (trace_binary.resolve(), True)]
     if args.out.exists():
@@ -366,7 +389,8 @@ def main():
         if not binary.is_file():
             parser.error(f'missing build: {binary}')
     args.out.mkdir(parents=True)
-    write_json(args.out / 'metadata.json', dict(backend=args.backend, seconds=args.seconds, warmup=args.warmup,
+    write_json(args.out / 'metadata.json', dict(backend=args.backend, renderer=args.renderer, quick=args.quick,
+        seconds=args.seconds, warmup=args.warmup,
         repeats=args.repeats, modes=modes, kernels=kernels, render_node=os.environ.get('WLR_RENDER_DRM_DEVICE'),
         builds=[binary_info(binary, traced) for binary, traced in binaries]))
 
