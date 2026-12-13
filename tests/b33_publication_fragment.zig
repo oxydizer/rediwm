@@ -11,11 +11,13 @@ const QaB33 = struct {
         finish: ?i64 = null,
         mismatch: bool = false,
     };
-    slots: [2]Slot = .{ .{}, .{} },
-    threadlocal var active: ?*QaB33 = null,
+    slots: [2]Slot = .{ .{}, .{} };
+    threadlocal var active: ?*QaB33 = null;
 
     fn slot(self: *QaB33, id: JobId) *Slot {
-        for (&self.slots) |*s| if (s.id == id) return s;
+        for (&self.slots) |*s| {
+            if (s.id == id) return s;
+        }
         unreachable;
     }
     fn update(ctx: *anyopaque, record: io_service.JobRecord) ?anyerror {
@@ -80,7 +82,7 @@ const QaB33 = struct {
         const other = &capture.slots[1];
         var pass: usize = 0;
         const publication_passes = @min(fail_updates + 1, 2);
-        const total_passes = publication_passes + (if (persistent) @as(usize, 3) else fail_requests);
+        const total_passes: usize = publication_passes + (if (persistent) @as(usize, 3) else fail_requests);
         while (pass < total_passes) : (pass += 1) {
             const deadline = coordinator.testPublicationPass(@intCast(100 + pass * 50));
             try std.testing.expectEqual(@as(usize, 1), target.notices);
