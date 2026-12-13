@@ -71,7 +71,7 @@ test "QA B33 final deletion result routing" {
         for (0..500) |_| {
             coordinator.pumpDeletions();
             if (!coordinator.deletions.contains(id)) break;
-            _ = @import("c_gfx").poll(null, 0, 10);
+            _ = std.posix.system.poll(&.{}, 0, 10);
         }
         try std.testing.expect(!coordinator.deletions.contains(id));
         try std.testing.expect(service.getJobRecord(id) == null);
