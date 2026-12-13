@@ -143,7 +143,11 @@ pub fn unblock(io: std.Io, target: Target, name: []const u8) Error!void {
 fn controllerRadio(io: std.Io, target: Target, name: []const u8) !?u32 {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{ target.controllers, name });
-    var dir = try std.Io.Dir.openDirAbsolute(io, path, .{ .iterate = true });
+    var dir = std.Io.Dir.openDirAbsolute(io, path, .{ .iterate = true }) catch |err| switch (err) {
+        // No such controller here: it has no radio of ours to clear.
+        error.FileNotFound => return null,
+        else => return err,
+    };
     defer dir.close(io);
     var entries = dir.iterate();
     var found: ?u32 = null;
@@ -279,10 +283,37 @@ test "unblock clears the radio of one controller" {
     try std.testing.expectEqual(written.len, after.len);
 }
 
-test "unblock reports a controller directory it cannot read" {
+test "a controller this machine does not have is a no-op" {
     if (!supported) return error.SkipZigTest;
+    const a = std.testing.allocator;
     const io = std.testing.io;
-    try std.testing.expectError(error.Unavailable, unblock(io, .{ .device = "/nonexistent-rediwm/rfkill", .controllers = "/nonexistent-rediwm" }, "hci0"));
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "class");
+    try tmp.dir.writeFile(io, .{ .sub_path = "device", .data = "" });
+    const device = try tmp.dir.realPathFileAlloc(io, "device", a);
+    defer a.free(device);
+    const controllers = try tmp.dir.realPathFileAlloc(io, "class", a);
+    defer a.free(controllers);
+    // BlueZ may name a controller this kernel does not have (a stale adapter,
+    // a virtual one, or a test fixture): it has no radio, and nothing is written.
+    try unblock(io, .{ .device = device, .controllers = controllers }, "hci9");
+    const written = try tmp.dir.readFileAlloc(io, "device", a, .limited(64));
+    defer a.free(written);
+    try std.testing.expectEqual(@as(usize, 0), written.len);
+    try unblock(io, .{ .device = device, .controllers = "/nonexistent-rediwm" }, "hci0");
+}
+
+test "a radio that cannot be written is an error" {
+    if (!supported) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "class/hci0/rfkill2");
+    const controllers = try tmp.dir.realPathFileAlloc(io, "class", a);
+    defer a.free(controllers);
+    try std.testing.expectError(error.Unavailable, unblock(io, .{ .device = "/nonexistent-rediwm/rfkill", .controllers = controllers }, "hci0"));
 }
 
 test "ambiguous controller radios are rejected without a write" {
