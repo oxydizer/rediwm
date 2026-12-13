@@ -58,6 +58,8 @@ pub const Published = struct {
     last_sample_ms: i64 = 0,
     retirement_requested: bool = false,
     terminal_decided: bool = false,
+    terminal_publication_failures: u8 = 0,
+    terminal_publication_abandoned: bool = false,
     terminal_finished_at_ms: i64 = 0,
 
     /// The job's first source and its destination, owned: where a stuck
@@ -73,6 +75,13 @@ pub const Published = struct {
     /// Submitted by an endpoint client: its per-source results are built
     /// when it ends (`io_coordinator_results.zig`).
     report_results: bool = false,
+
+    /// Permit one retry before explicitly abandoning a missing terminal record.
+    fn noteTerminalPublicationFailure(self: *Published) bool {
+        self.terminal_publication_failures += 1;
+        self.terminal_publication_abandoned = self.terminal_publication_failures >= 2;
+        return self.terminal_publication_abandoned;
+    }
 
     /// Claim terminal side effects independently of record publication.
     fn claimTerminal(self: *Published, next: *io_service.JobRecord, now: i64) bool {
@@ -739,16 +748,6 @@ pub const Coordinator = struct {
                 if (entry.report_results) self.storeResults(summary.id, next.origin_window_id);
                 notify.jobEnded(self, next);
             }
-            // Retirement is automatic (architecture §6). It happens once the
-            // executors are quiescent for the job and the ledger holds
-            // nothing it owns; no consumer is waited for.
-            if (next.state.isTerminal() and !entry.retirement_requested) {
-                self.runtime.requestJobRetirement(summary.id) catch |err| {
-                    std.log.err("Files job {d} retirement request failed: {s}", .{ summary.id, @errorName(err) });
-                };
-                entry.retirement_requested = true;
-            }
-
             const previous = entry.record;
             const structural = next.finished_at_ms != previous.finished_at_ms or
                 next.state != previous.state or
@@ -763,15 +762,34 @@ pub const Coordinator = struct {
                 next.total_items != previous.total_items or
                 next.rate_bytes_per_second != previous.rate_bytes_per_second;
 
-            if (structural or (progressed and now - entry.last_progress_ms >= progress_interval_ms)) {
-                self.service.updateJobRecord(next) catch |err| {
+            if (!entry.terminal_publication_abandoned and (structural or (progressed and now - entry.last_progress_ms >= progress_interval_ms))) {
+                if (self.service.updateJobRecord(next)) |_| {
+                    entry.record = next;
+                    entry.last_progress_ms = now;
+                    entry.terminal_publication_failures = 0;
+                } else |err| {
                     std.log.err("Files job record update for job {d} failed: {s}", .{ summary.id, @errorName(err) });
-                    continue;
-                };
-                entry.record = next;
-                entry.last_progress_ms = now;
-            } else if (progressed) {
+                    if (!next.state.isTerminal() or !entry.noteTerminalPublicationFailure()) {
+                        deadline = earliest(deadline, now + progress_interval_ms);
+                        continue;
+                    }
+                    // A missing record cannot be repaired by replaying effects.
+                    // Bound retries and explicitly abandon presentation only.
+                    std.log.err("Files terminal record publication abandoned for job {d}", .{summary.id});
+                }
+            } else if (progressed and !entry.terminal_publication_abandoned) {
                 deadline = earliest(deadline, entry.last_progress_ms + progress_interval_ms);
+            }
+
+            // Request retirement only after terminal publication or explicit
+            // abandonment. A failed request retains ownership for retry.
+            if (next.state.isTerminal() and !entry.retirement_requested) {
+                if (self.runtime.requestJobRetirement(summary.id)) |_| {
+                    entry.retirement_requested = true;
+                } else |err| {
+                    std.log.err("Files job {d} retirement request failed: {s}", .{ summary.id, @errorName(err) });
+                    deadline = earliest(deadline, now + progress_interval_ms);
+                }
             }
 
             // Only moving jobs are sampled: a paused job or one waiting on a
@@ -822,4 +840,14 @@ test "terminal claim survives failed record publication without consuming retry"
     var other_next = other.record;
     other_next.state = .cancelled;
     try std.testing.expect(other.claimTerminal(&other_next, 300));
+}
+
+test "terminal publication failure permits retry then bounded abandonment" {
+    var entry: Published = .{ .record = .{ .id = 1, .state = .running } };
+    try std.testing.expect(!entry.noteTerminalPublicationFailure());
+    try std.testing.expect(!entry.retirement_requested);
+    try std.testing.expect(!entry.terminal_publication_abandoned);
+    try std.testing.expect(entry.noteTerminalPublicationFailure());
+    try std.testing.expect(entry.terminal_publication_abandoned);
+    try std.testing.expect(!entry.retirement_requested);
 }
