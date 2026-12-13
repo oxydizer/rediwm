@@ -711,7 +711,7 @@ pub fn runMenu(self: *App, row: usize) void {
                 self.setStatusNotice(tr("Could not queue history clearing"), true),
             .unpin => {
                 self.unpinned_places |= @as(u8, 1) << @as(u3, @intCast(self.menu_place - places_start));
-                self.sidebar_scroll = std.math.clamp(self.sidebar_scroll, 0, @max(0, self.sidebarExtent() - (self.h - self.sidebarFooter())));
+                self.sidebar_scroll = std.math.clamp(self.sidebar_scroll, 0, self.sidebarScrollMax());
                 self.nav_hover = .{};
                 self.savePreferences();
             },

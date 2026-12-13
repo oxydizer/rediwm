@@ -74,7 +74,7 @@ pub fn cancelWheel(self: *App) void {
 }
 
 pub fn wheelMax(self: *App) i32 {
-    return if (self.wheel_sidebar) @max(0, self.sidebarExtent() - (self.h - self.sidebarFooter())) else self.maxScroll();
+    return if (self.wheel_sidebar) self.sidebarScrollMax() else self.maxScroll();
 }
 
 pub fn handleWheel(self: *App, delta_px: f64, now: i64) void {
@@ -145,7 +145,7 @@ pub fn handleScroll(self: *App, delta_px: f64) void {
     self.menu = null;
     const step: i32 = @intFromFloat(delta_px);
     if (self.mouse_x < @as(f64, @floatFromInt(self.sidebarWidth())) and self.mouse_y >= @as(f64, @floatFromInt(self.contentTop()))) {
-        const max_sidebar = @max(0, self.sidebarExtent() - (self.h - self.sidebarFooter()));
+        const max_sidebar = self.sidebarScrollMax();
         const next = std.math.clamp(self.sidebar_scroll + step, 0, max_sidebar);
         if (next != self.sidebar_scroll) self.invalidate();
         self.sidebar_scroll = next;

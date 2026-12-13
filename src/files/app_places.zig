@@ -291,7 +291,7 @@ pub fn setPinDrop(self: *App, slot: ?usize) void {
     if (std.meta.eql(self.pin_drop, slot)) return;
     const card = self.sidebarLayout().cards[0];
     const translation: f64 = @floatFromInt(card.y + card.header_height - (self.contentTop() - self.sidebar_scroll));
-    const area: header.Rect = .{ .x = 0, .y = @floatFromInt(self.contentTop()), .w = @floatFromInt(self.sidebarWidth()), .h = @floatFromInt(self.h - self.contentTop() - self.sidebarFooter()) };
+    const area = self.sidebarViewport();
     for ([_]?usize{ self.pin_drop, slot }) |gap| {
         const at = gap orelse continue;
         self.damageHighlight(area, .{ .x = 0, .y = self.pinBoundary(at) + translation - 6, .w = area.w, .h = 12 }, null);

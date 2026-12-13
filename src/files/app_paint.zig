@@ -537,13 +537,14 @@ pub fn renderEditor(self: *App, cr: *c.cairo_t, edit: *Editor, rect: header.Rect
 
 pub fn renderStatusBar(self: *App, cr: *c.cairo_t, h_f: f64) void {
     const w_f = @as(f64, @floatFromInt(self.w));
-    const y = h_f - 26;
+    const bar_h: f64 = @floatFromInt(self.footerHeight());
+    const y = h_f - bar_h;
     // The sidebar runs to the bottom edge; the bar sits beside it.
     const x0: f64 = @floatFromInt(self.sidebarWidth());
 
     const accent = ui_theme.shellPalette().accent;
     setSource(cr, ui_theme.global.app_bar);
-    c.cairo_rectangle(cr, x0, y, w_f - x0, 26);
+    c.cairo_rectangle(cr, x0, y, w_f - x0, bar_h);
     c.cairo_fill(cr);
 
     setSource(cr, ui_theme.global.app_divider);

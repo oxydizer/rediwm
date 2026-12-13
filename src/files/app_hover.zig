@@ -643,7 +643,7 @@ pub fn stepHover(self: *App, now: i64) void {
         self.nav_hover.setTarget(now, if (self.hoveredPlace()) |i| .{ .col = 0, .row = @intCast(i) } else null);
         // Rows are at least 32 px apart, so this is at most a pixel.
         if (self.nav_hover.step(now, pixel, pixel / 32)) {
-            const side: header.Rect = .{ .x = 0, .y = @floatFromInt(self.contentTop()), .w = @floatFromInt(self.sidebarWidth()), .h = @floatFromInt(self.h - self.contentTop() - self.sidebarFooter()) };
+            const side = self.sidebarViewport();
             self.damageHighlight(side, if (before.alpha > 0) self.navHighlight(before) else null, if (self.nav_hover.frame.alpha > 0) self.navHighlight(self.nav_hover.frame) else null);
         }
     } else self.nav_hover.reset();

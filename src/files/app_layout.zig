@@ -124,6 +124,17 @@ pub fn sidebarFooter(self: *const App) i32 {
     return if (self.chooser != null) self.footerHeight() else 0;
 }
 
+/// The sidebar's visible column below the toolbar, beside the footer.
+/// One rect for painting, clipping, hover, damage and scroll sizing.
+pub fn sidebarViewport(self: *App) header.Rect {
+    return .{ .x = 0, .y = @floatFromInt(self.contentTop()), .w = @floatFromInt(self.sidebarWidth()), .h = @floatFromInt(self.h - self.contentTop() - self.sidebarFooter()) };
+}
+
+/// How far the sidebar's content may scroll: the shared clamp maximum.
+pub fn sidebarScrollMax(self: *App) i32 {
+    return @max(0, self.sidebarExtent() - (self.h - self.sidebarFooter()));
+}
+
 pub fn contentTop(self: *App) i32 {
     return header.height(self.w) + @import("app_audio_bar.zig").extraHeight(self);
 }
@@ -228,7 +239,7 @@ pub fn stepLayout(self: *App, now: i64) void {
 }
 
 pub fn clampSidebarScroll(self: *App) void {
-    self.sidebar_scroll = std.math.clamp(self.sidebar_scroll, 0, @max(0, self.sidebarExtent() - (self.h - self.sidebarFooter())));
+    self.sidebar_scroll = std.math.clamp(self.sidebar_scroll, 0, self.sidebarScrollMax());
 }
 
 pub fn scrollbarGutter(self: *const App) i32 {
