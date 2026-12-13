@@ -496,6 +496,9 @@ pub const Desktop = struct {
 
     pub fn pointerButton(self: *Desktop, button: u32, pressed: bool) void {
         self.syncModifiers();
+        if (pressed and self.app.pressed == null and !self.app.dragging) {
+            self.app.drag_hand = @import("../input/cursor.zig").dragPreviewHand(&self.server.input);
+        }
         self.app.button(button, pressed);
         self.schedule();
     }
