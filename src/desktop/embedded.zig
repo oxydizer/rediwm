@@ -99,6 +99,16 @@ pub const Desktop = struct {
     own_drag_destroy: wl.Listener(*wlr.Drag) = .init(embedded_drag.ownDragDestroyed),
     /// The picture following a drag this desktop handed over.
     own_icon: ?*sn.Tree = null,
+    own_copy_badge: ?*sn.Buffer = null,
+
+    pub fn dragModifiers(self: *Desktop, ctrl: bool) void {
+        if (self.app.dragging and self.app.ctrl != ctrl) {
+            self.app.ctrl = ctrl;
+            self.app.damageDrag();
+            self.schedule();
+        }
+        if (self.own_copy_badge) |badge| badge.node.setEnabled(ctrl);
+    }
 
     pub const handOver = embedded_drag.handOver;
     pub const dropOwn = embedded_drag.dropOwn;
@@ -497,6 +507,9 @@ pub const Desktop = struct {
 
     pub fn pointerButton(self: *Desktop, button: u32, pressed: bool) void {
         self.syncModifiers();
+        if (pressed and self.app.pressed == null and !self.app.dragging) {
+            self.app.drag_hand = @import("../input/cursor.zig").dragPreviewHand(&self.server.input);
+        }
         self.app.button(button, pressed);
         self.schedule();
     }

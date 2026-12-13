@@ -177,6 +177,7 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
             .selection = icon.selection_amount,
             .pulse = if (now < self.launching_until and icon.selected) 1 + 0.035 * @sin(@as(f64, @floatFromInt(@mod(now, 800))) / 800.0 * 2 * std.math.pi) else 1,
             .renaming = self.edit == .rename and icon.selected,
+            .hand = if (drag_index == i) self.drag_hand else .right,
         };
         const group = iconPattern(cr, icon, raster_key, name, cached);
         c.cairo_set_source(cr, group);
@@ -253,6 +254,12 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
     if (drag_count > 1) {
         const bounds = self.iconRect(drag_index.?);
         if (damage.intersects(bounds)) drawStack(self, cr, bounds, context, stack[0..stack_len], drag_count);
+    }
+    if (self.dragging and self.ctrl) {
+        if (drag_index) |index| {
+            const bounds = self.iconRect(index);
+            if (damage.intersects(bounds)) drawCopyBadge(cr, bounds, self.drag_hand);
+        }
     }
     if (self.rubber) {
         if (self.band) |band| {
@@ -451,7 +458,7 @@ fn drawStack(self: *App, cr: *c.cairo_t, rect: grid.Rect, context: IconRaster.Co
         remaining -= 1;
         const offset: i32 = @as(i32, @intCast(remaining)) * 8;
         var card = rect;
-        card.x += offset;
+        card.x += if (self.drag_hand == .left) -offset else offset;
         card.y += 8 - offset;
         const icon = &self.icons.items[stack[remaining]];
         const group = iconPattern(cr, icon, .{
@@ -461,9 +468,11 @@ fn drawStack(self: *App, cr: *c.cairo_t, rect: grid.Rect, context: IconRaster.Co
             .selection = 0,
             .pulse = 1,
             .renaming = true,
+            .hand = self.drag_hand,
         }, icon.item.name, false);
         c.cairo_save(cr);
-        c.cairo_rectangle(cr, @floatFromInt(ox + 20 + offset), @floatFromInt(card.y + 8), 56, 56);
+        const artwork_x = rect.x + @import("../ui/drag_preview.zig").localX(self.drag_hand, ox + 20 + offset - rect.x, 56, rect.w);
+        c.cairo_rectangle(cr, @floatFromInt(artwork_x), @floatFromInt(card.y + 8), 56, 56);
         c.cairo_clip(cr);
         c.cairo_set_source(cr, group);
         c.cairo_paint_with_alpha(cr, 0.9);
@@ -474,7 +483,7 @@ fn drawStack(self: *App, cr: *c.cairo_t, rect: grid.Rect, context: IconRaster.Co
     const count = std.fmt.bufPrint(&buf, "{d}", .{drag_count}) catch "";
     const tokens = appearance_theme.global;
     const badge_w: i32 = @min(88, @max(24, @as(i32, @intCast(count.len)) * 10 + 12));
-    const badge_x = ox + 84 - badge_w;
+    const badge_x = rect.x + @import("../ui/drag_preview.zig").localX(self.drag_hand, ox + 84 - badge_w - rect.x, badge_w, rect.w);
     const badge_y = rect.y + 52;
     rounded(cr, badge_x, badge_y, badge_w, 24, 12);
     var accent = tokens.shell_accent orelse tokens.start_menu_selected_marker;
@@ -505,7 +514,7 @@ pub fn paintDragImage(self: *App, cr: *c.cairo_t) void {
     }
     if (count > 1) return drawStack(self, cr, rect, context, stack[0..stack_len], count);
     const icons = &self.icons.items[index];
-    const group = iconPattern(cr, icons, .{ .context = context, .rect = rect, .hover = 0, .selection = icons.selection_amount, .pulse = 1, .renaming = false }, icons.item.name, false);
+    const group = iconPattern(cr, icons, .{ .context = context, .rect = rect, .hover = 0, .selection = icons.selection_amount, .pulse = 1, .renaming = false, .hand = self.drag_hand }, icons.item.name, false);
     c.cairo_set_source(cr, group);
     c.cairo_paint_with_alpha(cr, 0.85);
     c.cairo_pattern_destroy(group);
@@ -525,4 +534,24 @@ test "desktop drag badge chooses the higher contrast foreground" {
     try std.testing.expectEqual([4]f32{ 1, 1, 1, 1 }, badgeForeground(.{ 0, 0, 0.5, 1 }));
     try std.testing.expectEqual([4]f32{ 0, 0, 0, 1 }, badgeForeground(.{ 1, 1, 1, 1 }));
     try std.testing.expectEqual([4]f32{ 1, 1, 1, 1 }, badgeForeground(.{ 0, 0, 0, 1 }));
+}
+
+/// Copy feedback occupies a separate corner from the stack count.
+pub fn drawCopyBadge(cr: *c.cairo_t, rect: grid.Rect, hand: @import("../ui/drag_preview.zig").Hand) void {
+    const x: f64 = @floatFromInt(rect.x + @import("../ui/drag_preview.zig").localX(hand, @divTrunc(rect.w - grid.width, 2) + 68, 16, rect.w) + 8);
+    const y: f64 = @floatFromInt(rect.y + 20);
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    c.cairo_arc(cr, x, y, 8, 0, 2 * std.math.pi);
+    c.cairo_set_source_rgba(cr, 0.08, 0.48, 0.24, 1);
+    c.cairo_fill_preserve(cr);
+    c.cairo_set_source_rgba(cr, 1, 1, 1, 1);
+    c.cairo_set_line_width(cr, 1.5);
+    c.cairo_stroke(cr);
+    c.cairo_move_to(cr, x - 3.5, y);
+    c.cairo_line_to(cr, x + 3.5, y);
+    c.cairo_move_to(cr, x, y - 3.5);
+    c.cairo_line_to(cr, x, y + 3.5);
+    c.cairo_set_line_width(cr, 2);
+    c.cairo_stroke(cr);
 }

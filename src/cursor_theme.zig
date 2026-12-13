@@ -75,37 +75,13 @@ pub const Choice = struct {
     format: Format,
 };
 
-/// Explicit metadata for cursor families shipped by RediWM. Do not infer
-/// variants from arbitrary third-party directory or display names.
-pub const Family = enum { phinger, neumorph };
-pub const Appearance = enum { light, dark };
-pub const Hand = enum { right, left };
-
-pub const Variant = struct {
-    family: Family,
-    appearance: Appearance,
-    hand: Hand,
-};
-
-const FamilyEntry = struct {
-    id: []const u8,
-    variant: Variant,
-};
-
-const family_entries = [_]FamilyEntry{
-    .{ .id = "phinger-cursors-light", .variant = .{ .family = .phinger, .appearance = .light, .hand = .right } },
-    .{ .id = "phinger-cursors-dark", .variant = .{ .family = .phinger, .appearance = .dark, .hand = .right } },
-    .{ .id = "phinger-cursors-light-left", .variant = .{ .family = .phinger, .appearance = .light, .hand = .left } },
-    .{ .id = "phinger-cursors-dark-left", .variant = .{ .family = .phinger, .appearance = .dark, .hand = .left } },
-    // Physical desktop trial approved by the owner. Preserve this appearance
-    // when it is installed alongside the original dark-left design.
-    .{ .id = "phinger-neumorph-dark-left-inverted-hybrid", .variant = .{ .family = .neumorph, .appearance = .dark, .hand = .left } },
-    .{ .id = "phinger-cursors-neumorph-dark-left-inverted", .variant = .{ .family = .neumorph, .appearance = .dark, .hand = .left } },
-    .{ .id = "phinger-cursors-neumorph-light", .variant = .{ .family = .neumorph, .appearance = .light, .hand = .right } },
-    .{ .id = "phinger-cursors-neumorph-dark", .variant = .{ .family = .neumorph, .appearance = .dark, .hand = .right } },
-    .{ .id = "phinger-cursors-neumorph-light-left", .variant = .{ .family = .neumorph, .appearance = .light, .hand = .left } },
-    .{ .id = "phinger-cursors-neumorph-dark-left", .variant = .{ .family = .neumorph, .appearance = .dark, .hand = .left } },
-};
+// Shared exact-ID registry: also used by non-compositor drag previews.
+const cursor_variants = @import("cursor_variants.zig");
+pub const Family = cursor_variants.Family;
+pub const Appearance = cursor_variants.Appearance;
+pub const Hand = cursor_variants.Hand;
+pub const Variant = cursor_variants.Variant;
+const family_entries = cursor_variants.entries;
 
 pub fn familyLabel(family: Family) []const u8 {
     return switch (family) {
@@ -117,10 +93,7 @@ pub fn familyLabel(family: Family) []const u8 {
 /// Exact-ID registry: a third-party theme with a similar display name is
 /// never silently folded into a bundled family.
 pub fn variantFor(id: []const u8) ?Variant {
-    for (family_entries) |entry| {
-        if (std.mem.eql(u8, id, entry.id)) return entry.variant;
-    }
-    return null;
+    return cursor_variants.variantFor(id);
 }
 
 /// Choose a concrete installed variant, preferring native Hyprcursor over
