@@ -225,6 +225,12 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         @import("../effects/laser_scene.zig").wanted(old.compositor) != @import("../effects/laser_scene.zig").wanted(new.compositor))
         @import("../effects/window_move.zig").configure(server);
 
+    const start_projection_changed = old.compositor.start_projection != new.compositor.start_projection;
+    const start_presentation_changed = start_projection_changed or
+        old.compositor.popup_material_enabled != new.compositor.popup_material_enabled or
+        old.compositor.popup_material != new.compositor.popup_material or
+        old.compositor.popup_material_animated != new.compositor.popup_material_animated or
+        old.compositor.popup_material_intensity != new.compositor.popup_material_intensity;
     const theme_changed = pack_changed or !themeEql(old.theme, new.theme) or old.compositor.border_radius != new.compositor.border_radius;
     const taskbar_theme_changed = !theme_mod.taskbarOverrideEql(old.taskbar_theme, new.taskbar_theme);
     if (theme_changed or old.compositor.follow_app_colors != new.compositor.follow_app_colors or old.compositor.dark_mode != new.compositor.dark_mode) {
@@ -249,8 +255,12 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         // Widgets capture colors and metrics at construction time.
         if (server.input.open_control_center) |cc| cc.refresh();
         if (server.input.open_start_menu) |menu| {
-            menu.buildTree();
-            menu.relayout();
+            if (start_presentation_changed) {
+                menu.presentationConfigChanged(start_projection_changed);
+            } else {
+                menu.buildTree();
+                menu.relayout();
+            }
         }
     } else if (taskbar_theme_changed) {
         // Only the bar's colours moved; its picker in Appearance follows.
@@ -258,6 +268,10 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         if (server.input.open_control_center) |cc| cc.refresh();
     } else if (any_taskbar_changed) {
         server.refreshTaskbars();
+    }
+
+    if (!theme_changed and start_presentation_changed) {
+        if (server.input.open_start_menu) |menu| menu.presentationConfigChanged(start_projection_changed);
     }
 
     if (!std.meta.eql(old.compositor.taskbar_items, new.compositor.taskbar_items) or
