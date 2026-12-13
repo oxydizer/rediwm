@@ -213,6 +213,11 @@ struct rediwm_scene_renderer *rediwm_scene_renderer_create(struct wlr_renderer *
         r->destroy_sync && r->wait_sync && r->dup_fence;
     struct gl_state state;
     if (!scene_pass_enter(r, &state)) { free(r); return NULL; }
+    GLint texture_limit = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &texture_limit);
+    glGetIntegerv(GL_MAX_VIEWPORT_DIMS, r->target_limit);
+    for (int axis = 0; axis < 2; axis++)
+        if (r->target_limit[axis] > texture_limit) r->target_limit[axis] = texture_limit;
     // Every draw goes through the shaped programs; one without a shape costs a
     // uniform branch. A GL program costs the driver 130-150 KiB however small,
     // so the plain ones are gone (stage 5, D4 of docs/plans/scene-graph-stage5.md).

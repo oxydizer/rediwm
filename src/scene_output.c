@@ -446,8 +446,10 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     struct output_state *os = r->has_backdrops ? output_state_get(r, output) : NULL;
     struct output_state *veiled = output_state_find(r, output);
     const float veil = veiled ? veiled->veil : 0;
-    if (os && !scene_output_decide_effects(r, os, out, &v, &changed)) {
-        finish_effect_caches(os, false);
+    if (r->has_backdrops && (!os || !scene_output_decide_effects(r, os, out, &v, &changed))) {
+        if (os) finish_effect_caches(os, false);
+        if (veiled) veiled->linear_valid = false;
+        rediwm_scene_output_damage_whole(out);
         pixman_region32_fini(&changed);
         pixman_region32_fini(&covered);
         scene_output_clear_entries(r);

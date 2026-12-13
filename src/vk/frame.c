@@ -266,7 +266,7 @@ void vk_render_begin(struct vk_frame *frame) {
                              &(VkRenderPassBeginInfo){.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
                                                       .renderPass = target->format->pass,
                                                       .framebuffer = target->framebuffer,
-                                                      .renderArea = {{0, 0}, {target->width, target->height}}},
+                                                      .renderArea = {{0, 0}, {frame->width, frame->height}}},
                              VK_SUBPASS_CONTENTS_INLINE);
         frame->rendering = true;
     }
@@ -276,7 +276,7 @@ bool vk_clear(struct vk_frame *frame, float alpha) {
     vkCmdClearAttachments(
         frame->commands->draws, 1,
         &(VkClearAttachment){.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .clearValue.color.float32 = {0, 0, 0, alpha}},
-        1, &(VkClearRect){.rect = {{0, 0}, {frame->target->width, frame->target->height}}, .layerCount = 1});
+        1, &(VkClearRect){.rect = {{0, 0}, {frame->width, frame->height}}, .layerCount = 1});
     return true;
 }
 

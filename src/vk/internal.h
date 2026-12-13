@@ -43,6 +43,7 @@ struct vk_device {
     uint32_t family;
     VkPhysicalDeviceMemoryProperties memory;
     VkDeviceSize ubo_alignment;
+    VkExtent2D max_target_extent;
     PFN_vkGetMemoryFdPropertiesKHR fd_properties;
     PFN_vkImportSemaphoreFdKHR import_sync;
     PFN_vkGetSemaphoreFdKHR export_sync;

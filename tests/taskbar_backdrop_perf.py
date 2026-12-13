@@ -59,7 +59,8 @@ def presentation_window(text, physical, moving, refresh_hz, bursts):
     rows = hardware if physical else presented
     reported_periods = [row['refresh'] for row in rows if row['refresh'] > 0]
     reported_refresh_hz = 1e9 / median(reported_periods) if reported_periods else None
-    if physical and moving and reported_refresh_hz:
+    if physical and moving:
+        check(reported_refresh_hz is not None, 'hardware feedback supplied no refresh period during motion')
         check(math.isclose(reported_refresh_hz, refresh_hz, rel_tol=.01),
               f'output metadata {refresh_hz:g} Hz differs from hardware feedback {reported_refresh_hz:g} Hz')
     intervals = []
@@ -179,10 +180,8 @@ def run_session(args, binary, mode, kernel, destination, client, traced):
         env.update(WLR_RENDERER=args.renderer, REDIWM_SCALE='1', REDIWM_DESKTOP_BUILTINS='0')
         if physical:
             env.pop('WLR_RENDERER_ALLOW_SOFTWARE', None)
-        if mode != 'reduced':
-            env['REDIWM_BACKDROP_CAPTURE'] = mode
-        if not args.bc4:
-            env['REDIWM_BACKDROP_GAUSSIAN'] = kernel
+        env['REDIWM_BACKDROP_CAPTURE'] = mode
+        env['REDIWM_BACKDROP_GAUSSIAN'] = kernel
         session.log = path.open('w')
         session.process = subprocess.Popen([str(binary)], env=env, stdout=session.log, stderr=session.log)
 

@@ -14,8 +14,13 @@ struct wlr_buffer *rediwm_scene_allocate_buffer(struct rediwm_scene_renderer *r,
 
 bool scene_target_size(struct rediwm_scene_renderer *r, struct rediwm_linear_target *target,
         bool linear, bool nearest, int width, int height) {
+    if (width <= 0 || height <= 0) return false;
     if (target->width == width && target->height == height && target->linear == linear) return true;
     if (r->vk) return scene_vk.size(r->vk, target, linear, width, height);
+    if (width > r->target_limit[0] || height > r->target_limit[1]) {
+        wlr_log(WLR_ERROR, "scene pass: GLES attachment %dx%d exceeds texture or viewport limits", width, height);
+        return false;
+    }
     if (!target->tex) glGenTextures(1, &target->tex);
     if (!target->fbo) glGenFramebuffers(1, &target->fbo);
     glActiveTexture(GL_TEXTURE0);

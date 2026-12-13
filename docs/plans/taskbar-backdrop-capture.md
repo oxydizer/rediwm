@@ -177,13 +177,25 @@ sha256sum "zig-out/test-artifacts/$run.tar.gz"
 
 Use regular rows for CPU and GPU p50/p95/p99 and traced rows for hardware intervals, missed refreshes and tracked texture storage. Texture storage counts logical internal image bytes through final Vulkan release, including images still referenced by frames. It excludes imported swapchain images, driver padding and other GPU allocations. The archive includes `metadata.json`, `summary.csv`, `paired.csv`, and the original session logs and counters. Check reblurs, commits, allocations, releases, dropped queries and late inputs before comparing times. Keep the autonomous animation cadence investigation separate from the quick-screen verdict.
 
-The headless smoke passed all eight Vulkan sessions and produced 16 workload rows. The regular series returned 861 GPU timing samples. Traced peak tracked storage was 9,171,268 bytes, with zero allocation attempts during the measured intervals. Physical presentation and owner visual qualification remain pending.
+The final headless smoke passed all eight Vulkan sessions and produced 16 workload rows. The regular series returned 961 GPU timing samples. Traced peak tracked storage was 9,171,268 bytes, with zero allocation attempts during the measured intervals. Physical presentation and owner visual qualification remain pending.
 
 ### BC5.5 output geometry
 
 Both backends passed the headless mixed-output gate with full-resolution paired capture. The gate keeps a server-framed titlebar spanning the seam in Canvas mode and reconfigures the second output at scale 1.5 and transform 90, scale 2 and normal transform, then scale 1 and transform 180. It checks physical dimensions, a reblur on reconfiguration, incremental versus full reconstruction across both outputs and adaptive contrast after disabling and re-enabling the second output.
 
 For native geometry qualification, use two outputs at different verified physical refresh rates with one at fractional scale. Run full resolution with the paired kernel on each renderer. Span a server-framed window across the seam in Canvas mode, move it in both directions, and inspect the titlebar, each taskbar and a popup close to the seam. Rotate or rescale one output, disable and re-enable it, and confirm that both sides rebuild their glass and retain the expected foreground polarity. Include each output's active device mode, scale, transform and refresh and any visual discrepancy with the qualification archive. Headless checks cover geometry and cache behavior. Physical mixed-refresh presentation requires the native display pair.
+
+### BC5.6 resource limits and recovery
+
+Backdrop capture enforces the existing 16,384-pixel dimension ceiling and checks that region endpoints fit in the coordinate type before intersection. GLES2 enforces its texture and viewport limits. Vulkan enforces framebuffer, viewport and format extents and checks requested memory against the format's resource-size limit. The allocator can still reject a legal image under memory pressure. Vulkan renders and clears only the active area of reusable images.
+
+Scratch grows per encoding. If the grown extent fails, the existing active extent is retried at the original pixel density. If that fails, the scratch pair is released and the attempted frame is discarded. A failed kept-image resize drops stale storage. The display holds its last committed frame until a successful reconstruction, and a permanently unsupported capture size can keep the display held until the geometry changes. Full-resolution capture has no reduced-resolution fallback. The experimental filtered mode retains its logged reduced fallback.
+
+Per-output caches release on output destruction. Queued Vulkan draws retain the images they recorded until frame-fence retirement, even after scratch growth or cache destruction. Renderer teardown drains remaining submissions before destroying shared Vulkan objects. Both headless gates exercise deterministic scratch and cache allocation rejection, discarded submission and fresh pixels after recovery, including dropping the cache before Vulkan fence dispatch. The fixture simulates rejection through device limits without exhausting GPU memory.
+
+The Debug unit, renderer, HDR and glass gates passed, as did the backend selection and output failure integration. The hardened Vulkan build also passed the live mixed-output test and the final eight-session benchmark smoke. Linear NV12 and P010 fixture allocations were unavailable on the test host.
+
+After the owner accepts native appearance and performance, change the unset material capture selector to full and the unset Gaussian selector to paired for both backends. Keep explicit original and reduced as the comparison and rollback selectors. The benchmark passes both selectors explicitly so earlier qualification profiles keep their meanings. Before activation, re-run the deterministic gates with selectors unset and verify that the startup logs confirm the two candidate choices. Owner approval gates that change.
 
 ## BC6 — Paired Gaussian sampling
 

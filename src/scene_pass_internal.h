@@ -114,7 +114,7 @@ struct rediwm_scene_renderer {
     unsigned next_blur_kernel;
     float uploaded_blur_sigma;
     bool area_reduce_tried;
-    GLint area_viewport[2];
+    GLint target_limit[2];
     struct program pane;
     // The center pane and the narrower side panes each keep a texture of
     // their own size, so drawing all three reallocates neither.
