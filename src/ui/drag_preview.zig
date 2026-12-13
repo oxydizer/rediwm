@@ -1,14 +1,8 @@
 //! Host-independent drag preview geometry in logical coordinates.
 const std = @import("std");
 
-const cursor_variants = @import("../cursor_variants.zig");
-pub const Hand = cursor_variants.Hand;
-
-/// Resolve a bundled theme ID without importing compositor or Cairo state.
-/// Unknown themes preserve the legacy right-handed preview.
-pub fn handForTheme(id: []const u8) Hand {
-    return cursor_variants.handFor(id);
-}
+// Render geometry has no dependency on the theme registry, compositor or Files.
+pub const Hand = enum { right, left };
 
 /// Surface offset relative to its pointer hotspot; independent of scale.
 pub fn surfaceOffsetX(hand: Hand, width: i32) i32 {
@@ -66,12 +60,6 @@ test "reflection is involutive including odd widths" {
         try std.testing.expectEqual(x, reflectX(.left, reflected, width, 0));
         try std.testing.expectEqual(@as(i32, 8), localX(.left, localX(.left, 8, 16, width), 16, width));
     }
-}
-
-test "theme registry and renderer agree on handedness" {
-    try std.testing.expectEqual(Hand.left, handForTheme("phinger-cursors-dark-left"));
-    try std.testing.expectEqual(Hand.right, handForTheme("phinger-cursors-dark-left-custom"));
-    try std.testing.expectEqual(Hand.right, handForTheme(""));
 }
 
 test "artwork transform mirrors only on the left" {
