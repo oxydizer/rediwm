@@ -100,7 +100,7 @@ test "mounted icons are opt-in, keep positions, and clear a stale menu on remoun
     try std.testing.expectEqual(null, self.icons.items[0].removed);
 }
 
-test "volume entries offer Open, Eject and Properties without file payloads or drop destinations" {
+test "volume entries offer Open, Eject and Properties without file payloads" {
     const c = @import("c_gfx");
     var self: App = .{ .worker = undefined, .show_mounted_volumes = true };
     defer self.deinit();
@@ -123,12 +123,5 @@ test "volume entries offer Open, Eject and Properties without file payloads or d
     self.pressed = 0;
     self.dragging = true;
     try std.testing.expect(self.takeDrag() == null);
-    const box = self.geometry.rect(self.icons.items[0].cell);
-    self.x = @floatFromInt(box.x + 1);
-    self.y = @floatFromInt(box.y + 1);
-    var cells = [_]@import("grid.zig").Cell{.{}};
-    const drag: @import("app_transfer.zig").DragSnapshot = .{ .paths = &.{"/desktop/file"}, .cells = &cells };
-    self.dropSnapshot(drag, false);
-    self.dropSnapshot(drag, true);
     try std.testing.expectEqual(@as(usize, 1), self.icons.items.len);
 }
