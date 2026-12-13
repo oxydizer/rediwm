@@ -783,6 +783,17 @@ pub const Desktop = struct {
     }
 
     const vtable: host_mod.Host.VTable = .{
+        .notify = struct {
+            fn f(ctx: ?*anyopaque, message: []const u8) void {
+                const manager = from(ctx).server.notifications orelse {
+                    log.warn("desktop notification unavailable: {s}", .{message});
+                    return;
+                };
+                _ = manager.postNotification("Desktop", 0, "", @import("i18n").tr("Desktop"), message, &.{}, 1, false, false, 0, "", null) catch |err| {
+                    log.warn("desktop notification failed: {}: {s}", .{ err, message });
+                };
+            }
+        }.f,
         .propertiesExecutor = struct {
             fn f(ctx: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor {
                 return from(ctx).ensurePropertiesExecutor();
