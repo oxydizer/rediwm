@@ -381,9 +381,10 @@ pub const Transfers = struct {
         self.completeDrop(entry.tracked_drop, success);
         if ((entry.tracked_drop and !success) or
             std.mem.eql(u8, state, "failed") or
-            std.mem.eql(u8, state, "completed_with_errors"))
+            std.mem.eql(u8, state, "completed_with_errors")) {
             var message: [1024]u8 = undefined;
             self.notice(i18n.fmt(&message, i18n.tr("Some items of {item} could not be changed"), .{ .item = entry.label() }) catch i18n.tr("File operation failed"));
+        }
         if (entry.targets.len == 0) return;
         const results = job.get("results") orelse return;
         if (results != .array) return;
