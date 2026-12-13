@@ -21,8 +21,10 @@ test "QA B33 final failSubmit" {
     defer service.deinit();
     var external = try service.registerExternal();
     defer external.close();
+    var runtime = io_runtime.Runtime.init(alloc);
+    defer runtime.deinit();
     var coordinator: Coordinator = .{
-        .allocator = alloc, .service = &service,
+        .allocator = alloc, .service = &service, .runtime = &runtime,
         .notifier = .{ .io = std.testing.io, .sink = QaFinal.receive },
     };
     QaFinal.count = 0;
@@ -51,8 +53,10 @@ test "QA B33 final deletion result routing" {
     defer window.close();
     const pool = try io_deletion.Pool.init(alloc, 1, 8, null, QaFinal.execute, QaFinal.discard);
     defer pool.deinit();
+    var runtime = io_runtime.Runtime.init(alloc);
+    defer runtime.deinit();
     var coordinator: Coordinator = .{
-        .allocator = alloc, .service = &service, .deletion_pool = pool,
+        .allocator = alloc, .service = &service, .runtime = &runtime, .deletion_pool = pool,
         .notifier = .{ .io = std.testing.io, .sink = QaFinal.receive },
     };
     defer coordinator.deletions.deinit(alloc);
