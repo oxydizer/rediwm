@@ -19,7 +19,9 @@ def wait_for(pred, msg, timeout=10):
         time.sleep(0.05)
     raise TimeoutError(msg)
 
-def run():
+def run(button_order):
+    assert button_order in ('trailing', 'leading')
+    print(f'Testing dialog button order: {button_order}', flush=True)
     with tempfile.TemporaryDirectory(prefix='rediwm-files-test-') as directory:
         tmp = Path(directory)
         browse_dir = tmp / 'test_browse'
@@ -76,7 +78,7 @@ fi
             PATH=str(helpers) + ':' + str(ROOT / 'zig-out/bin') + ':' + os.environ.get('PATH', ''),
         )
         config_path = tmp / 'rediwm-config.toml'
-        config_path.write_text('')
+        config_path.write_text(f'[compositor]\ndialog_button_order = "{button_order}"\n')
         env['REDIWM_CONFIG'] = str(config_path)
         env.pop('WAYLAND_DISPLAY', None)
         env.pop('REDIWM_SOCKET', None)
@@ -299,10 +301,14 @@ fi
             send_key(1)  # Escape cancels
             assert doomed.exists(), 'Cancel deleted an item'
             send_key(111)
-            send_key(15)  # Tab to permanent checkbox
+            # First Tab reveals Cancel. The checkbox precedes the footer.
+            send_key(15)
+            for _ in range(1 if button_order == 'trailing' else 2):
+                send_key(15, modifiers=[42])  # Shift+Tab to checkbox
             send_key(57)  # Space checks it, without deleting anything
             assert doomed.exists(), 'Checkbox deleted before confirmation'
-            send_key(15)  # Tab to destructive button
+            for _ in range(2 if button_order == 'trailing' else 1):
+                send_key(15)  # Tab to destructive button
             send_key(28)
             wait_for(lambda: not doomed.exists(), 'Permanent folder deletion failed')
             assert survivor.read_text() == 'keep me', 'Deletion followed a symlink'
@@ -487,4 +493,5 @@ fi
     print("All tests in files_browser.py PASSED!")
 
 if __name__ == '__main__':
-    run()
+    for button_order in ('trailing', 'leading'):
+        run(button_order)
