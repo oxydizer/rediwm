@@ -197,6 +197,56 @@ The Debug unit, renderer, HDR and glass gates passed, as did the backend selecti
 
 After the owner accepts native appearance and performance, change the unset material capture selector to full and the unset Gaussian selector to paired for both backends. Keep explicit original and reduced as the comparison and rollback selectors. The benchmark passes both selectors explicitly so earlier qualification profiles keep their meanings. Before activation, re-run the deterministic gates with selectors unset and verify that the startup logs confirm the two candidate choices. Owner approval gates that change.
 
+### BC5 Vulkan performance audit
+
+The fixed baseline is `b74443ba3e933f5fa084f95d57e24191ae837da0`. The audit used Debug builds, an RX 6700 XT (NAVI22), Mesa RADV 26.3.2 and Linux 7.3.8-zen1-1-zen. New runs used hardware rendering with a 1280 × 720 headless output paced at 60 Hz. Each pair ran in both directions with six seconds per workload and two seconds of warm-up. The existing physical BC5 screen at 2560 × 1440 and 164.958 Hz supplies historical context only. Its timed Vulkan paired overlap and popup GPU p95 values were 0.96 and 1.09 ms, respectively. Physical timer-off/on and candidate comparisons require a text VT with an available DRM output.
+
+#### 1. Measurement overhead and semantics
+
+Vulkan's eight-slot timer resets and writes a top-of-pipe timestamp in a separate submit before scene recording. A second submit writes a bottom-of-pipe timestamp after the output work. The interval can contain host submission gaps, queue backlog, semaphore wait time and auxiliary work within the frame. Empty or skipped scene work can also be bracketed. Collection polls the trailing fence and reads without `VK_QUERY_RESULT_WAIT_BIT`. Timestamp valid bits and period handle counter wrap and conversion. GLES2 issues `GL_TIMESTAMP_EXT` markers in the GL stream, flushes the trailing marker, and polls query availability and disjoint status. GL timestamps mark completion of preceding GL work. Both intervals can include an idle gap between markers. The current values should be treated as backend-specific elapsed intervals when comparing renderers. [Vulkan timestamp semantics](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdWriteTimestamp.html), [GLES timer query semantics](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_disjoint_timer_query.txt)
+
+| Renderer | Traced CPU p50 / p95 / p99 increase with stats enabled | Regular-build GPU p95 with stats enabled | Traced headless cadence delta |
+| --- | ---: | ---: | ---: |
+| Vulkan | +0.079 / +0.390 / +0.581 ms | 1.370–1.444 ms | −0.13 Hz |
+| GLES2 | +0.111 / +0.108 / +0.060 ms | 0.689–0.696 ms | −0.19 Hz |
+
+CPU and cadence deltas are medians of the two matched differences. Vulkan CPU p95 increased by 0.157 and 0.622 ms in the individual pairs. The stats requests also activate stage timing, so this experiment measures the combined cost rather than attributing it to the two queue calls. Both regular series sent every input. One traced Vulkan off trial skipped one of 360 inputs. Both renderers had zero dropped GPU samples. GPU time is unavailable in off trials. Headless presentation feedback is synthetic. A future same-submit timer experiment needs to isolate query commands from stage timing, define whether acquire waits and uploads enter the interval, and keep each query slot live through the associated fence. The existing nonblocking measurement path remains available.
+
+#### 2. Synchronization constraints
+
+| Operation | Current layout, ownership and visibility | Narrowing assessment |
+| --- | --- | --- |
+| Output DMA-BUF | `GENERAL` both ways. Foreign-to-graphics acquire allows attachment read/write. Graphics-to-foreign release publishes attachment writes. | Retain both transfers and completion-fence publication. Color-attachment access identifies the consumer but does not by itself establish a valid wait scope for the ownership operation. |
+| Client DMA-BUF sampled by the scene | `GENERAL` → `SHADER_READ_ONLY_OPTIMAL` on acquire and the inverse on release. First use per `VkImage` transfers between foreign and graphics. | Retain layout changes and ownership transfers. Explicit acquire points and implicit per-plane read fences supply producer dependencies. An already-readable sync file skips semaphore import. |
+| Internal scratch and cached images | First use transitions `UNDEFINED` → `GENERAL` with queue families ignored. Subsequent render-target and shader uses remain in `GENERAL`. | These barriers have no foreign ownership requirement. Check first read versus first write for every target before specializing them. |
+| Same-queue visibility | One `ALL_COMMANDS` memory barrier after acquire processing makes prior writes visible for subsequent reads and writes, including wlroots uploads. | Inventory upload, scratch, cache and render-target consumers together before splitting this dependency. |
+| Render pass boundaries | `GENERAL` attachment with `LOAD` and `STORE`. Incoming `ALL_COMMANDS` → `ALL_GRAPHICS` exposes writes to attachment and shader accesses. Outgoing `ALL_GRAPHICS` → `ALL_COMMANDS` exposes attachment writes. | Internal backdrop write-to-sample and later attachment loads are candidates for precise scopes. Keep both hazard classes covered in any experiment. |
+
+Unsatisfied explicit and implicit sync files become temporary binary semaphore imports. The submit waits at `ALL_COMMANDS`. The published completion sync file covers the output write, sampled client reads and any explicit release point. The completion callback still waits for the submission fence before command buffers and retained resources can be recycled. A readable FD alone does not prove that the submission fence has signaled. The audit did not qualify a narrower scope.
+
+Khronos synchronization validation was run with the scene fixtures and the live Vulkan client lifetime test. Both baseline and candidate passed four resize/disconnect cycles during recording, the 96 window-capture cycles and the spanning-client release check. Each of the two compositor sessions reproduced ten read-after-write and ten write-after-write diagnostics and one teardown report listing a live image and its memory, on both builds. The reported hazards involved wlroots render-pass transitions and attachment load/store. These baseline diagnostics keep synchronization narrowing open even though the functional checks passed.
+
+#### 3. Descriptor and command counts
+
+A separate Vulkan API dump captured 128 measured overlap commits. API dumping perturbs execution and was excluded from timing comparisons. Each scene used one two-command-buffer submission and each timestamp pair added two one-command-buffer submissions. There were 6,930 descriptor allocations and updates (53 median per frame), of which 128 were uniform sets. The 8,541 draw bindings and 6,802 texture updates imply 1,739 last-binding hits in this fixture. It entered and exited 1,320 render passes each (10 median per frame) and made 127 fence waits inside the capture window. The API count establishes frequency. It does not establish time blocked inside the fence calls. The untimed submit sequence and API counts do not justify a new descriptor strategy.
+
+#### 4. RADV hardware capture
+
+The host had no RGP or Radeon Developer Panel executable. RADV enabled thread tracing with cache counters and queue events. A trigger-file attempt produced no compositor capture. `MESA_VK_TRACE=rgp MESA_VK_TRACE_PER_SUBMIT=1` produced captures, and the early, middle and late scene submits from the overlap window are retained with the log. These are per-submit captures from a heavily instrumented run and are suitable for inspecting individual draws and cache events once an RGP reader is available. They cannot establish the normal gaps between submissions. The GBM log confirms that DCC modifiers were allocated. DCC activity and cache-flush costs remain unquantified. AMDGPU sysfs showed 500/96 MHz graphics/memory before the session and 2400/1000 MHz in the motion samples that reported active levels. These readings are device-wide and show why workload order and warm-up matter. [Mesa tracing options](https://docs.mesa3d.org/envvars.html#envvar-MESA_VK_TRACE), [AMD capture and viewer support](https://gpuopen.com/manuals/rgp_manual/)
+
+#### 5. Isolated allocation change
+
+When no semaphore waits survive the readiness checks, `vk_frame_submit` now supplies a null wait-stage pointer without calling `calloc(0, ...)`. The driver ignores that pointer at count zero. The API dump found zero waits in 87 of 128 scene submissions, with 18 having one wait and 23 having two. On this glibc workload the change removes one allocation/free pair from each of those 87 submissions. All nonempty wait arrays keep the original `ALL_COMMANDS` stage masks.
+
+| Headless workload | CPU frame p95 delta in AB / BA | GPU interval p95 delta in AB / BA | Cadence delta in AB / BA |
+| --- | ---: | ---: | ---: |
+| Refresh-paced overlap | −0.016 / −0.037 ms | −0.252 / −0.059 ms | −0.005 / +0.001 Hz |
+| Refresh-paced popup | −0.031 / −0.011 ms | +0.001 / +0.012 ms | −0.001 / −0.012 Hz |
+
+The allocation count is the direct benefit. These short runs cannot attribute the timing deltas to a single allocation. The paired runs recorded zero dropped GPU samples, reported zero synthetic missed refreshes and performed no tracked texture allocations in their measurement windows. The scene tests passed, including the full-resolution paired Gaussian Vulkan/GLES2 comparison (maximum two SDR code values and 0.0004883 in FP16). Linear NV12 and P010 allocations were unavailable. The Debug and ReleaseSafe builds and the focused GPU-timer tests passed. The latest sandboxed full unit run reported 108/112 successful steps. Its failures included Files/Git and subprocess tests and a `wl_client_create` assertion in the standalone color-output test, which does not link the changed renderer code.
+
+The restartable checkpoint is `tests/taskbar_backdrop_perf.py --timer-audit --renderer vulkan --build --out <new-results-directory>` from a text VT. Repeat with `--renderer gles2`. Use `--backend headless` only to reproduce the hardware-rendering smoke. The script records binary hashes, input delivery, raw perf replies and presentation data. Off trials avoid stats reads and resets until the end of the window because both commands activate instrumentation. The traced build uses frame-end timestamps for windowed CPU comparisons. The `zig-out/test-artifacts/` directories `bc5-audit-vulkan-abba`, `bc5-audit-gles2-abba`, `bc5-audit-candidate-abba`, `bc5-audit-driver` and `bc5-audit-validation*` contain the local checkpoint data.
+
 ## BC6 — Paired Gaussian sampling
 
 `REDIWM_BACKDROP_GAUSSIAN=original` selects the default 49-tap kernel. `REDIWM_BACKDROP_GAUSSIAN=paired` opts into the 25-lookup GLES2 kernel. The process reads the selector once and logs the effective mode once. Vulkan retains its original SPIR-V and kernel. GLES2 needs at least 23 bits of fragment precision and a linked paired shader. A draw with inverted valid limits or a degenerate effective sigma also uses the original path.

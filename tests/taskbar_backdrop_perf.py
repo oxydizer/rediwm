@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure Gaussian kernels on a physical display from a dedicated text VT."""
+"""Measure backdrop kernels and timing overhead from a dedicated text VT."""
 
 from __future__ import annotations
 
@@ -135,9 +135,12 @@ def animate_menu(ipc, seconds):
     sleep_until(started + round(seconds * 1e9))
 
 
-def measure(ipc, path, name, workload, traced, physical, refresh_hz):
-    ipc.get_perf()  # Collect ready queries from warm-up before taking the counter baseline.
-    ipc.reset_perf()
+def measure(ipc, path, name, workload, traced, physical, refresh_hz, timer_enabled=True, audit=False):
+    if timer_enabled:
+        ipc.get_perf()  # Collect ready queries from warm-up before taking the counter baseline.
+        ipc.reset_perf()
+    # Both IPC stats commands arm GPU timing. The off trial uses windowed
+    # trace timestamps for CPU timing and retains lifetime counters as raw data.
     start = path.stat().st_size
     now = time.monotonic()
     inputs = workload()
@@ -151,18 +154,28 @@ def measure(ipc, path, name, workload, traced, physical, refresh_hz):
     if bursts:
         check(perf['anim_frames_scheduled'] > 0, f'{name}: no autonomous animation frames')
     work = perf['frame_work']
-    if physical and moving and not traced:
+    if timer_enabled and ((physical and moving and not traced) or audit):
         check(work['gpu_timing_available'] and work['gpu_elapsed']['samples'] > 0,
               f'{name}: no GPU timer samples')
+    if not timer_enabled:
+        check(work['gpu_elapsed']['samples'] == 0 and work['gpu_samples_dropped'] == 0,
+              f'{name}: GPU timer ran in the uninstrumented session')
     result = dict(workload=name, seconds=elapsed, inputs=inputs, perf=perf, log_offsets=[start, end])
     if traced:
         text = log_slice(path, start, end)
         result['presentation'] = presentation_window(text, physical, moving, refresh_hz, bursts)
         result['storage'] = storage_window(log_slice(path, 0, start), text)
+        if audit:
+            frames, _ = trace_rows(text, 0)
+            durations = [(frame['end'] - frame['start']) / 1e6 for frame in frames
+                         if frame.get('end', 0) > frame['start']]
+            check(durations, 'timer audit requires a trace build with frame end timestamps')
+            result['trace_cpu'] = dict(samples=len(durations),
+                                       **{f'p{p}_ms': percentile(durations, p) for p in (50, 95, 99)})
     return result
 
 
-def run_session(args, binary, mode, kernel, destination, client, traced):
+def run_session(args, binary, mode, kernel, destination, client, traced, timer_enabled=True):
     destination.mkdir()
     path = destination / 'compositor.log'
     # Start on the same private configuration and client fixtures as the D5 harness.
@@ -227,7 +240,8 @@ def run_session(args, binary, mode, kernel, destination, client, traced):
         measures = []
 
         def record(name, workload):
-            measures.append(measure(ipc, path, name, workload, traced, physical, refresh_hz))
+            measures.append(measure(ipc, path, name, workload, traced, physical, refresh_hz,
+                                    timer_enabled, args.timer_audit))
 
         log = log_slice(path, 0)
         check(f'backdrop capture: {mode}\n' in log and 'filtered fell back' not in log,
@@ -235,7 +249,8 @@ def run_session(args, binary, mode, kernel, destination, client, traced):
         if not args.bc4:
             check(f'backdrop gaussian: {kernel}\n' in log, f'{kernel}: requested kernel unavailable; see {path}')
         check(not traced or STORAGE.search(log), 'the trace binary emitted no scene storage events')
-        ipc.get_perf()  # Enable the D5 GPU timer before warm-up.
+        if timer_enabled:
+            ipc.get_perf()  # Enable the GPU timer before warm-up.
         warmup_rate = refresh_hz if args.quick else 60
         move(args.warmup, warmup_rate)
         session.settle()
@@ -247,29 +262,36 @@ def run_session(args, binary, mode, kernel, destination, client, traced):
                 move(args.warmup, refresh_hz)
             record('overlap_refresh', lambda: move(args.seconds, refresh_hz))
 
-        ipc.open_start_menu()
-        wait_until(lambda: ipc.get_shell_state().get('start_menu'), 'open Start menu')
-        move(args.warmup, warmup_rate)
-        session.settle()
-        check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during warm-up')
-        if not args.quick:
-            record('popup', lambda: move(args.seconds))
-            check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during measurement')
-        if not args.bc4:
-            if not args.quick:
-                move(args.warmup, refresh_hz)
-            record('popup_refresh', lambda: move(args.seconds, refresh_hz))
-            check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during refresh-paced measurement')
-            ipc.close_panel('start_menu')
-            time.sleep(1)
-            if not (args.quick and args.renderer == 'vulkan'):
-                record('menu_animation', lambda: animate_menu(ipc, args.seconds))
+        if not args.timer_audit:
+            record_popup(args, ipc, session, move, record, warmup_rate, refresh_hz)
         result = dict(mode=mode, kernel=kernel, traced=traced, output=output, runtime=runtime, measurements=measures)
+        if args.timer_audit:
+            result['timer_enabled'] = timer_enabled
         write_json(destination / 'results.json', result)
         return result
     finally:
         session.close()
         session.discard()
+
+
+def record_popup(args, ipc, session, move, record, warmup_rate, refresh_hz):
+    ipc.open_start_menu()
+    wait_until(lambda: ipc.get_shell_state().get('start_menu'), 'open Start menu')
+    move(args.warmup, warmup_rate)
+    session.settle()
+    check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during warm-up')
+    if not args.quick:
+        record('popup', lambda: move(args.seconds))
+        check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during measurement')
+    if not args.bc4:
+        if not args.quick:
+            move(args.warmup, refresh_hz)
+        record('popup_refresh', lambda: move(args.seconds, refresh_hz))
+        check(ipc.get_shell_state().get('start_menu'), 'Start menu closed during refresh-paced measurement')
+        ipc.close_panel('start_menu')
+        time.sleep(1)
+        if not (args.quick and args.renderer == 'vulkan'):
+            record('menu_animation', lambda: animate_menu(ipc, args.seconds))
 
 
 def summary_row(run, measurement, repeat, order):
@@ -283,6 +305,8 @@ def summary_row(run, measurement, repeat, order):
     for name in ('output_commits', 'output_skipped_commits', 'missed_frames', 'glass_reblurs', 'anim_frames_scheduled'):
         row[name] = perf.get(name)
     work = perf['frame_work']
+    if 'timer_enabled' in run:
+        row['timer_enabled'] = run['timer_enabled']
     row['gpu_samples_dropped'] = work['gpu_samples_dropped']
     for name in ('cpu_frame', 'gpu_elapsed'):
         stats = work[name]
@@ -296,14 +320,24 @@ def summary_row(run, measurement, repeat, order):
                                        'failed_allocations'))):
         for field in fields:
             row[f'{group}_{field}'] = measurement.get(group, {}).get(field)
+    if 'timer_enabled' in run:
+        if not run['timer_enabled']:
+            for key in ('output_commits', 'output_skipped_commits', 'missed_frames', 'glass_reblurs',
+                        'anim_frames_scheduled', 'cpu_frame_samples', 'cpu_frame_p50_ms', 'cpu_frame_p95_ms',
+                        'cpu_frame_p99_ms'):
+                row[key] = None  # Lifetime counters cannot be paired with a reset window.
+        for field in ('samples', 'p50_ms', 'p95_ms', 'p99_ms'):
+            row[f'trace_cpu_{field}'] = measurement.get('trace_cpu', {}).get(field)
     return row
 
 
-def compare_pairs(path, rows, bc4):
+def compare_pairs(path, rows, bc4, timer_audit=False):
     def pairing(row):
         return row['traced'], row['repeat'], row['order'], row['workload'], None if bc4 else row['mode']
 
     def is_baseline(row):
+        if timer_audit:
+            return not row['timer_enabled']
         return row['mode'] == 'reduced' if bc4 else row['kernel'] == 'original'
 
     bases = {pairing(row): row for row in rows if is_baseline(row)}
@@ -313,6 +347,8 @@ def compare_pairs(path, rows, bc4):
                'presentation_p50_ms', 'presentation_p95_ms', 'presentation_p99_ms',
                'presentation_cadence_hz', 'presentation_missed_refreshes', 'storage_peak_bytes',
                'storage_allocations', 'storage_releases', 'gpu_samples_dropped', 'input_sent', 'input_late', 'input_skipped')
+    if timer_audit:
+        metrics += ('trace_cpu_p50_ms', 'trace_cpu_p95_ms', 'trace_cpu_p99_ms')
     for row in rows:
         if is_baseline(row):
             continue
@@ -324,7 +360,8 @@ def compare_pairs(path, rows, bc4):
                 deltas.setdefault(key, []).append(row[metric] - base[metric])
     with path.open('w') as out:
         writer = csv.writer(out)
-        delta = 'median_mode_minus_reduced' if bc4 else 'median_paired_minus_original'
+        delta = ('median_timer_on_minus_off' if timer_audit else
+                 'median_mode_minus_reduced' if bc4 else 'median_paired_minus_original')
         writer.writerow(('traced', 'workload', 'mode', 'metric', 'pairs', delta))
         for key, values in deltas.items():
             writer.writerow((*key, len(values), median(values)))
@@ -344,6 +381,8 @@ def main():
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument('--bc4', action='store_true', help='repeat the BC4 capture-mode matrix with the 60 Hz workload')
     profile.add_argument('--quick', action='store_true', help='screen paired Gaussian on the requested renderer')
+    profile.add_argument('--timer-audit', action='store_true',
+                         help='compare timer off/on with full paired Gaussian and refresh-paced overlap')
     parser.add_argument('--renderer', choices=('gles2', 'vulkan'), default='gles2')
     parser.add_argument('--modes', nargs='+', choices=MODES,
                         help='capture modes for the Gaussian pairs (GLES2 default: full filtered; Vulkan default: full)')
@@ -353,12 +392,14 @@ def main():
     parser.add_argument('--repeats', type=int, help='forward/reverse pairs per build (default: 2, quick: 1)')
     args = parser.parse_args()
     vulkan = args.renderer == 'vulkan'
+    quick = args.quick
+    args.quick = quick or args.timer_audit
     if args.seconds is None:
         args.seconds = (36 if vulkan else 12) if args.quick else 20
     if args.warmup is None:
         args.warmup = 2 if args.quick else 4
     if args.repeats is None:
-        args.repeats = 1 if args.quick else 2
+        args.repeats = 1 if quick else 2
     if args.backend == 'drm' and os.environ.get('XDG_SESSION_TYPE') != 'tty':
         parser.error('DRM takes the display; run from an active text VT (XDG_SESSION_TYPE=tty)')
     if (not math.isfinite(args.seconds) or args.seconds <= 0 or
@@ -367,13 +408,14 @@ def main():
     if args.bc4 and args.modes:
         parser.error('--bc4 uses all four capture modes')
     if args.quick and args.modes:
-        parser.error('--quick selects capture modes for the requested renderer')
+        parser.error('--quick and --timer-audit select their own capture modes')
     if vulkan and (args.bc4 or 'filtered' in (args.modes or ())):
         parser.error('BC4 and filtered capture require GLES2')
     default_modes = ('full',) if vulkan else ('full', 'filtered')
-    modes = MODES if args.bc4 else tuple(dict.fromkeys(args.modes or default_modes))
-    kernels = ('original',) if args.bc4 else KERNELS
-    trials = [(mode, kernel) for mode in modes for kernel in kernels]
+    modes = ('full',) if args.timer_audit else MODES if args.bc4 else tuple(dict.fromkeys(args.modes or default_modes))
+    kernels = ('paired',) if args.timer_audit else ('original',) if args.bc4 else KERNELS
+    timers = (False, True) if args.timer_audit else (True,)
+    trials = [(mode, kernel, timer) for mode in modes for kernel in kernels for timer in timers]
     trace_prefix = ROOT / 'zig-out' / ('bc5-vulkan-trace' if vulkan else 'bc4-trace' if args.bc4 else 'bc6-trace')
     trace_binary = args.trace_binary or trace_prefix / 'bin/rediwm'
     binaries = [(args.binary.resolve(), False), (trace_binary.resolve(), True)]
@@ -388,10 +430,13 @@ def main():
         if not binary.is_file():
             parser.error(f'missing build: {binary}')
     args.out.mkdir(parents=True)
-    write_json(args.out / 'metadata.json', dict(backend=args.backend, renderer=args.renderer, quick=args.quick,
+    metadata = dict(backend=args.backend, renderer=args.renderer, quick=quick,
         seconds=args.seconds, warmup=args.warmup,
         repeats=args.repeats, modes=modes, kernels=kernels, render_node=os.environ.get('WLR_RENDER_DRM_DEVICE'),
-        builds=[binary_info(binary, traced) for binary, traced in binaries]))
+        builds=[binary_info(binary, traced) for binary, traced in binaries])
+    if args.timer_audit:
+        metadata['timer_enabled'] = timers
+    write_json(args.out / 'metadata.json', metadata)
 
     rows = []
     with tempfile.TemporaryDirectory(prefix='rediwm-backdrop-client-') as tmp, (args.out / 'summary.csv').open('w') as summary:
@@ -402,12 +447,15 @@ def main():
             series = 'trace' if traced else 'timing'
             for repeat in range(1, args.repeats + 1):
                 for order, ordered in (('AB', trials), ('BA', trials[::-1])):
-                    for mode, kernel in ordered:
+                    for mode, kernel, timer_enabled in ordered:
                         label = f'{series}-{repeat}-{order}-{mode}'
                         if not args.bc4:
                             label += f'-{kernel}'
+                        if args.timer_audit:
+                            label += '-timer-on' if timer_enabled else '-timer-off'
                         print(label, flush=True)
-                        run = run_session(args, binary, mode, kernel, args.out / label, Path(tmp) / 'client', traced)
+                        run = run_session(args, binary, mode, kernel, args.out / label, Path(tmp) / 'client', traced,
+                                          timer_enabled)
                         output = {key: value for key, value in run['output'].items()
                                   if key in ('name', 'buffer_width', 'buffer_height', 'scale', 'transform', 'refresh_hz')}
                         if expected_output is None:
@@ -421,7 +469,7 @@ def main():
                                 writer.writeheader()
                             writer.writerow(row)
                         summary.flush()
-    compare_pairs(args.out / 'paired.csv', rows, args.bc4)
+    compare_pairs(args.out / 'paired.csv', rows, args.bc4, args.timer_audit)
     print(f'Results: {args.out / "summary.csv"}')
 
 
