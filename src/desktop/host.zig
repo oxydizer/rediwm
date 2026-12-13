@@ -29,6 +29,11 @@ pub const Host = struct {
                 return error.Unsupported;
             }
         }.f,
+        /// Publish on the App owner thread. The host must copy borrowed text
+        /// before returning if it retains the notification.
+        notify: *const fn (ctx: ?*anyopaque, message: []const u8) void = struct {
+            fn f(_: ?*anyopaque, _: []const u8) void {}
+        }.f,
         /// Keyboard focus follows interaction: on while a menu, dialog, edit
         /// or selected icon needs keys, off otherwise.
         keyboard: *const fn (ctx: ?*anyopaque, wanted: bool) void,
@@ -52,6 +57,10 @@ pub const Host = struct {
         openAppearance: *const fn (ctx: ?*anyopaque) anyerror!void,
         openDesktopSettings: *const fn (ctx: ?*anyopaque) anyerror!void,
     };
+
+    pub fn notify(self: Host, message: []const u8) void {
+        self.vtable.notify(self.ctx, message);
+    }
 
     pub fn keyboard(self: Host, wanted: bool) void {
         self.vtable.keyboard(self.ctx, wanted);
