@@ -343,12 +343,21 @@ pub const Transfers = struct {
     }
 
     fn handleLine(self: *Transfers, line: []const u8) void {
-        var parsed = std.json.parseFromSlice(std.json.Value, a, line, .{}) catch return;
+        var parsed = std.json.parseFromSlice(std.json.Value, a, line, .{}) catch return self.lost();
         defer parsed.deinit();
         const object = switch (parsed.value) {
             .object => |object| object,
-            else => return,
+            else => return self.lost(),
         };
+        const version = object.get("version") orelse return self.lost();
+        if (version != .integer or version.integer != 1) return self.lost();
+        // A failed subscription cannot provide correlated job results.
+        if (object.get("id")) |id| {
+            if (id == .string and std.mem.eql(u8, id.string, "s")) {
+                if (object.get("error") != null or object.get("result") == null) self.lost();
+                return;
+            }
+        }
         // An answer to a submit: its job id, or why it was refused.
         if (object.get("id")) |id_value| if (id_value == .string and id_value.string.len > 1 and id_value.string[0] == 'r') {
             const request_id = std.fmt.parseInt(u64, id_value.string[1..], 10) catch return;
@@ -371,9 +380,32 @@ pub const Transfers = struct {
             rejected.deinit();
             return;
         };
-        const jobs = object.get("jobs") orelse return;
-        if (jobs != .array) return;
-        for (jobs.array.items) |job| if (job == .object) self.jobChanged(job.object);
+        const event = object.get("event") orelse return;
+        if (event != .string) return self.lost();
+        const snapshot = std.mem.eql(u8, event.string, "snapshot");
+        if (!snapshot and !std.mem.eql(u8, event.string, "jobs")) return;
+        const jobs = object.get("jobs") orelse return self.lost();
+        if (jobs != .array) return self.lost();
+        // Validate the entire event before consuming results or omissions.
+        for (jobs.array.items) |job| {
+            if (eventJobId(job) == null) return self.lost();
+        }
+        for (jobs.array.items) |job| self.jobChanged(job.object);
+        if (snapshot) self.reconcileSnapshot(jobs.array.items);
+    }
+
+    /// A complete own-scope snapshot can omit a retired admitted job.
+    /// A pending receipt has no job identity yet and cannot be reconciled.
+    fn reconcileSnapshot(self: *Transfers, records: []const std.json.Value) void {
+        var index: usize = 0;
+        while (index < self.jobs.items.len) {
+            const id = self.jobs.items[index].job_id;
+            if (id != 0 and !snapshotContains(records, id)) {
+                self.retireUnknown(index);
+            } else {
+                index += 1;
+            }
+        }
     }
 
     fn jobChanged(self: *Transfers, job: std.json.ObjectMap) void {
@@ -463,6 +495,20 @@ pub const Transfers = struct {
         self.setNoticeLocked(text);
     }
 };
+
+fn eventJobId(value: std.json.Value) ?u64 {
+    if (value != .object) return null;
+    const id = value.object.get("id") orelse return null;
+    if (id != .integer or id.integer <= 0) return null;
+    return @intCast(id.integer);
+}
+
+fn snapshotContains(records: []const std.json.Value, id: u64) bool {
+    for (records) |record| {
+        if (eventJobId(record) == id) return true;
+    }
+    return false;
+}
 
 fn resultDone(result: std.json.Value) bool {
     if (result != .object) return false;
@@ -649,4 +695,40 @@ test "desktop transfers: each result lands at its own source's cell" {
     try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 1 }, job.placeFor(null, 0).?);
     try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 2 }, job.placeFor("/elsewhere/B", 1).?);
     try std.testing.expect(job.placeFor(null, 2) == null);
+}
+
+test "desktop transfers: removed nonterminal and snapshot omission retire only admitted jobs" {
+    var worker: Worker = undefined;
+    worker.wake_main = -1;
+    worker.drop_done = .init(false);
+    worker.drop_success = .init(true);
+    var transfers: Transfers = .{ .worker = &worker };
+    try std.testing.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&transfers.mutex, null));
+    defer transfers.deinit();
+    try transfers.jobs.append(a, .{ .request_id = 1, .job_id = 7, .tracked_drop = true, .files_notifies = true });
+    try transfers.jobs.append(a, .{ .request_id = 2, .job_id = 8 });
+    try transfers.jobs.append(a, .{ .request_id = 3 });
+    transfers.handleLine("{\"version\":1,\"event\":\"jobs\",\"jobs\":[{\"id\":7,\"state\":\"running\",\"removed\":true}]}");
+    try std.testing.expectEqual(@as(usize, 2), transfers.jobs.items.len);
+    try std.testing.expect(worker.drop_done.load(.acquire));
+    try std.testing.expect(!worker.drop_success.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), transfers.landed.items.len);
+    transfers.handleLine("{\"version\":1,\"event\":\"jobs\",\"jobs\":[{\"id\":7,\"state\":\"running\",\"removed\":true}]}");
+    try std.testing.expectEqual(@as(usize, 1), transfers.notifications.messages.items.len);
+    transfers.handleLine("{\"version\":1,\"event\":\"snapshot\",\"jobs\":[]}");
+    try std.testing.expectEqual(@as(usize, 1), transfers.jobs.items.len);
+    try std.testing.expectEqual(@as(u64, 3), transfers.jobs.items[0].request_id);
+    try std.testing.expectEqual(@as(usize, 2), transfers.notifications.messages.items.len);
+    transfers.lost();
+    try std.testing.expectEqual(@as(usize, 0), transfers.jobs.items.len);
+    try std.testing.expectEqual(@as(usize, 3), transfers.notifications.messages.items.len);
+    // A new connection may reuse a numeric job ID, but no old job survives.
+    try transfers.jobs.append(a, .{ .request_id = 4 });
+    transfers.handleLine("{\"version\":1,\"id\":\"r3\",\"result\":{\"job_id\":7}}");
+    try std.testing.expectEqual(@as(u64, 0), transfers.jobs.items[0].job_id);
+    transfers.handleLine("{\"version\":1,\"id\":\"r4\",\"result\":{\"job_id\":7,\"notification_origin\":\"desktop\"}}");
+    try std.testing.expectEqual(@as(u64, 7), transfers.jobs.items[0].job_id);
+    try std.testing.expect(transfers.jobs.items[0].files_notifies);
+    transfers.handleLine("{\"version\":1,\"event\":\"snapshot\",\"jobs\":[{\"id\":7,\"state\":\"running\"}]}");
+    try std.testing.expectEqual(@as(usize, 1), transfers.jobs.items.len);
 }
