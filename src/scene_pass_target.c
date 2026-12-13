@@ -29,6 +29,10 @@ bool scene_target_size(struct rediwm_scene_renderer *r, struct rediwm_linear_tar
     glBindFramebuffer(GL_FRAMEBUFFER, target->fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target->tex, 0);
     const bool ok = glGetError() == GL_NO_ERROR && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+#ifdef REDIWM_FRAME_TRACE
+    wlr_log(WLR_INFO, "scene storage tex=%u bytes=%zu ok=%d", target->tex,
+        ok ? (size_t)width * height * (linear ? 8 : 4) : 0, ok);
+#endif
     target->width = ok ? width : 0;
     target->height = ok ? height : 0;
     target->linear = linear;
@@ -37,6 +41,9 @@ bool scene_target_size(struct rediwm_scene_renderer *r, struct rediwm_linear_tar
 
 void scene_target_finish(struct rediwm_scene_renderer *r, struct rediwm_linear_target *target) {
     if (r->vk) { scene_vk.release(target->vk); *target = (struct rediwm_linear_target){0}; return; }
+#ifdef REDIWM_FRAME_TRACE
+    if (target->tex) wlr_log(WLR_INFO, "scene storage tex=%u bytes=0 release", target->tex);
+#endif
     glDeleteTextures(1, &target->tex);
     glDeleteFramebuffers(1, &target->fbo);
     *target = (struct rediwm_linear_target){0};
