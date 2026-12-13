@@ -5,9 +5,8 @@ pub const Destination = enum { trash, folder, link, blocked };
 
 /// The built-in Trash icon must win over its folder-like representation.
 pub fn destination(is_trash: bool, is_folder: bool, is_volume: bool) Destination {
-    if (is_volume) return .blocked;
     if (is_trash) return .trash;
-    return if (is_folder) .folder else .link;
+    return if (is_folder or is_volume) .folder else .link;
 }
 
 /// Internal desktop drags may trash ordinary entries, never virtual built-ins.
@@ -22,8 +21,11 @@ test "desktop drop destination gives Trash precedence over folders" {
     try std.testing.expectEqual(Destination.link, destination(false, false, false));
 }
 
-test "mounted volumes explicitly refuse inbound and internal drops" {
-    try std.testing.expectEqual(Destination.blocked, destination(false, true, true));
+test "mounted volumes classify as folders and stale targets refuse drops" {
+    try std.testing.expectEqual(Destination.folder, destination(false, true, true));
+    try std.testing.expectEqual(Destination.folder, destination(false, false, true));
+    try std.testing.expectEqual(DropAction.move_into, dropAction(.{ .folder = true }, false));
+    try std.testing.expectEqual(DropAction.copy_into, dropAction(.{ .folder = true }, true));
     try std.testing.expectEqual(DropAction.refuse, dropAction(.{ .blocked = true, .folder = true }, false));
     try std.testing.expectEqual(DropAction.refuse, dropAction(.{ .blocked = true, .folder = true }, true));
 }
