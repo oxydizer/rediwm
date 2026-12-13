@@ -99,6 +99,16 @@ pub const Desktop = struct {
     own_drag_destroy: wl.Listener(*wlr.Drag) = .init(embedded_drag.ownDragDestroyed),
     /// The picture following a drag this desktop handed over.
     own_icon: ?*sn.Tree = null,
+    own_copy_badge: ?*sn.Buffer = null,
+
+    pub fn dragModifiers(self: *Desktop, ctrl: bool) void {
+        if (self.app.dragging and self.app.ctrl != ctrl) {
+            self.app.ctrl = ctrl;
+            self.app.damageDrag();
+            self.schedule();
+        }
+        if (self.own_copy_badge) |badge| badge.node.setEnabled(ctrl);
+    }
 
     pub const handOver = embedded_drag.handOver;
     pub const dropOwn = embedded_drag.dropOwn;
