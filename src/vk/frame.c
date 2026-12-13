@@ -1,6 +1,7 @@
 // Queue ownership, explicit/implicit fences, and retirement on the Wayland
 // event loop. The last frame's buffers are released even if the desktop idles.
 #include "internal.h"
+#include "timing.h"
 #include <poll.h>
 #include "../scene_texture_ref.h"
 #include "../platform/dmabuf_sync.h"
@@ -370,7 +371,7 @@ bool vk_frame_submit(struct pass *pass) {
         stages[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     ok =
         vk_ok(frame->device,
-              vkQueueSubmit(device->queue, 1,
+              scene_vk_timer_submit(device->renderer, device->queue,
                             &(VkSubmitInfo){.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                                             .commandBufferCount = 2,
                                             .pCommandBuffers = (VkCommandBuffer[]){commands->acquire, commands->draws},

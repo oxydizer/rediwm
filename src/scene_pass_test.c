@@ -154,6 +154,7 @@ int main(int argc, char **argv) {
     if (vulkan) {
 #ifdef REDIWM_HAS_VULKAN
         attachment_backing(actual, expected);
+        frame_timer_slots(r, actual);
 #endif
         uploaded_texture_lifetime(r, actual);
         frame_capacity(r, actual);
