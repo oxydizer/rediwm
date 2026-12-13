@@ -163,7 +163,7 @@ static int contrast_grid(void) {
 // Anything else draws the texture as it is (rediwm_scene_pass_add_texture_contrast).
 static bool contrast_usable(const struct pass *p, const struct rediwm_pass_contrast *contrast, struct wlr_box dst) {
     const struct rediwm_backdrop *b = contrast ? contrast->backdrop : NULL;
-    if (!b || p->vk || p->redirected || !b->image.width || !b->image.tex) return false;
+    if (!b || p->redirected || !b->image.width || (p->vk ? !b->image.vk : !b->image.tex)) return false;
     if (b->image.linear != (p->linear != NULL)) return false;
     if (!(b->extent_w > 0) || !(b->extent_h > 0)) return false;
     return dst.width > 0 && dst.height > 0 && dst.x >= b->x && dst.y >= b->y &&
@@ -223,8 +223,8 @@ static void texture_draw(struct pass *p, const struct wlr_render_texture_options
     // 7/8 are the mean baseline's pair while REDIWM_D3_CONTRAST_MEAN is set;
     // 9/10 and 11/12 are the D3.6b grids while REDIWM_D3_CONTRAST_GRID names
     // one (the mean baseline is the control and wins over a grid).
-    const bool mean = contrast != NULL && contrast_mean_baseline();
-    const int grid = contrast != NULL && !mean ? contrast_grid() : 0;
+    const bool mean = contrast != NULL && !p->vk && contrast_mean_baseline();
+    const int grid = contrast != NULL && !p->vk && !mean ? contrast_grid() : 0;
     uniform_1f(program, program->loc.mode, fog ? -1.f
         : !contrast ? (diagnostic ? 6.f : 0.f)
         : mean ? (diagnostic ? 8.f : 7.f)
@@ -240,9 +240,16 @@ static void texture_draw(struct pass *p, const struct wlr_render_texture_options
         // Texture modes compute `color` and overwrite it: mode 4 reads the fill there.
         uniform_4f(program, program->loc.color, contrast->under[0], contrast->under[1],
             contrast->under[2], contrast->under[3]);
-        glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, blur->image.tex);
-        glActiveTexture(GL_TEXTURE0);
+        if (p->vk) {
+            if (!scene_vk.sample(p->vk, 1, blur->image.vk, false)) {
+                p->failed = true;
+                return;
+            }
+        } else {
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, blur->image.tex);
+            glActiveTexture(GL_TEXTURE0);
+        }
     }
     if (fog) {
         uniform_1f(program, program->loc.fog_phase, fog->phase);
@@ -253,7 +260,7 @@ static void texture_draw(struct pass *p, const struct wlr_render_texture_options
     else uniform_1f(program, program->loc.use_shape, 0.f);
     apply_dim(p, program);
     scene_pass_draw(p, o->clip);
-    if (contrast) {
+    if (contrast && !p->vk) {
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, 0);
         glActiveTexture(GL_TEXTURE0);

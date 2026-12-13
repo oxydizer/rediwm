@@ -204,7 +204,7 @@ chrome, capture, or retained panel painting. General rules remain in
   transition back to Clear Air lingers theme-coloured until unrelated
   activity repaints the bar. `test-glass` covers association and damage;
   `tests/taskbar_contrast.py` the pixels. A missing or unusable blur, a
-  redirected pass or Vulkan draws the texture as it is. Every shaped mode
+  redirected pass draws the texture as it is. Every shaped mode
   test is a range: a new mode must not fall into an existing branch (mode 4
   once drew as a shadow). The gamma decode is a cubic fit, because llvmpipe
   crashes on `pow()` of the samples.

@@ -374,11 +374,10 @@ static void gate_backdrop_contrast(struct rediwm_scene_renderer *r, struct wlr_a
     struct wlr_texture *glyph = wlr_texture_from_pixels(r->renderer, DRM_FORMAT_ARGB8888, 16 * 4, 16, 8, pixels);
     assert(glyph);
     struct rediwm_backdrop *b = NULL;
-    const bool adaptive = r->vk == NULL;
     const float white[4] = {1, 1, 1, 1}, black[4] = {0, 0, 0, 1};
     // Six device pixels a texel: strokes at x 150..161, 174..185, ...
     const struct wlr_box box = {150, 150, 96, 48};
-    const int own = 128, light = adaptive ? 0 : own, dark = adaptive ? 255 : own;
+    const int own = 128, light = 0, dark = 255;
     contrast_draw(r, buf, &b, glyph, white, white, box, true, 1);
     read_image(r, buf, img);
     check(diff(at(img, 155, 170)[0], light) <= 1, "text over white is %d, not %d", at(img, 155, 170)[0], light);
@@ -390,12 +389,12 @@ static void gate_backdrop_contrast(struct rediwm_scene_renderer *r, struct wlr_a
     // Half opacity over black: white at half strength.
     contrast_draw(r, buf, &b, glyph, black, black, box, true, .5f);
     read_image(r, buf, img);
-    check(diff(at(img, 155, 170)[0], adaptive ? 128 : 64) <= 1, "half-opaque text over black is %d", at(img, 155, 170)[0]);
+    check(diff(at(img, 155, 170)[0], 128) <= 1, "half-opaque text over black is %d", at(img, 155, 170)[0]);
     // White left of x 200, black right of it: every stroke takes the same colour.
     contrast_draw(r, buf, &b, glyph, white, black, box, true, 1);
     read_image(r, buf, img);
     const int first = at(img, 155, 170)[0], last = at(img, 225, 170)[0];
-    check(first == last && (adaptive ? first == 0 || first == 255 : diff(first, own) <= 1),
+    check(first == last && (first == 0 || first == 255),
         "text over a mixed backdrop is %d at its left and %d at its right", first, last);
     for (int c = 0; c < 3; c++)
         check(at(img, 155, 170)[c] == at(img, 155, 190)[c], "text over a mixed backdrop is not one colour");
@@ -422,10 +421,6 @@ static void gate_backdrop_contrast(struct rediwm_scene_renderer *r, struct wlr_a
         read_image(r, buf, img);
         const int ink = at(img, 155, 170)[0];
         check(ink == at(img, 225, 190)[0], "hover step %d: the text is not one colour", step);
-        if (!adaptive) {
-            check(diff(ink, own) <= 1, "hover step %d without adaptation is %d", step, ink);
-            continue;
-        }
         check(ink <= 1 || ink >= 254, "hover step %d: text is %d, neither black nor white", step, ink);
         const double y = pow(a + (1 - a) * .376, 2.2);
         if (fabs(y - .179) > .01) check((ink >= 254) == (y < .179), "hover step %d (Y %.3f): text is %d", step, y, ink);
@@ -437,8 +432,7 @@ static void gate_backdrop_contrast(struct rediwm_scene_renderer *r, struct wlr_a
     wlr_texture_destroy(glyph);
     rediwm_scene_renderer_destroy_backdrop(r, b);
     wlr_buffer_drop(buf);
-    puts(adaptive ? "PASS: adaptive contrast draws text black over light, white over dark, one colour over mixed, follows the control's own fill and turns once in a hover ramp; falls back without a blur"
-        : "PASS: adaptive contrast falls back to the text's own colour on Vulkan");
+    puts("PASS: adaptive contrast draws text black over light, white over dark, one colour over mixed, follows the control's own fill and turns once in a hover ramp; falls back without a blur");
 }
 
 // D3.6b: the sampling strategies, as the gate sees them. The box equals its
@@ -629,13 +623,12 @@ static void gate_backdrop_contrast_sampling(struct rediwm_scene_renderer *r, str
     struct wlr_texture *glyph = wlr_texture_from_pixels(r->renderer, DRM_FORMAT_ARGB8888, 4, 1, 1, &solid);
     assert(glyph);
     struct rediwm_backdrop *b = NULL;
-    const bool adaptive = r->vk == NULL;
     // The mean baseline and the D3.6b grids stay selectable for comparison; the
     // gate asserts whichever strategy the process selected. Its grays are
     // chosen so one or two bright taps cross the mean's threshold but never
     // any median majority's.
-    const bool mean = adaptive && contrast_mean_baseline();
-    const int grid = adaptive && !mean ? contrast_grid() : 0;
+    const bool mean = !r->vk && contrast_mean_baseline();
+    const int grid = !r->vk && !mean ? contrast_grid() : 0;
     const struct contrast_taps taps = mean || grid == 0 ? contrast_taps_five() : contrast_taps_grid(grid == 1 ? 3 : 5);
     const char *name = mean ? "the mean baseline" : grid == 1 ? "the 3x3 median" : grid == 2 ? "the 5x3 median" : "the five-point median";
     const float none[4] = {0, 0, 0, 0};
@@ -644,7 +637,7 @@ static void gate_backdrop_contrast_sampling(struct rediwm_scene_renderer *r, str
     const int own = 128;
     const struct wlr_box box = {100, 100, 200, 200};
     float cells[15][4];
-    if (adaptive) {
+    {
         // Uniform backgrounds: white over dark, black over bright.
         cells_all(cells, dark, taps.count);
         contrast_draw_cells(r, buf, &b, glyph, box, &taps, dark, cells, true, none);
@@ -718,6 +711,8 @@ static void gate_backdrop_contrast_sampling(struct rediwm_scene_renderer *r, str
         contrast_draw_cells(r, buf, &b, glyph, box, &taps, bright, cells, true, opaque_dark);
         ink = box_ink(r, buf, img, &taps);
         check(ink == 255, "an opaque dark fill over bright glass: ink is %d", ink);
+    }
+    if (!r->vk) {
         // The diagnostic grayscale (mode 5/8/10/12, REDIWM_D3_GPU=1) shows the
         // active statistic's own value: read it at the threshold-adjacent gray,
         // then over a mixed box whose median is that gray but whose mean is
@@ -767,11 +762,7 @@ static void gate_backdrop_contrast_sampling(struct rediwm_scene_renderer *r, str
     wlr_texture_destroy(glyph);
     rediwm_scene_renderer_destroy_backdrop(r, b);
     wlr_buffer_drop(buf);
-    if (!adaptive) {
-        puts("PASS: the sampling gate falls back to the glyph's own colour on Vulkan");
-        return;
-    }
-    printf("PASS: %s resists isolated bright and dark taps, turns exactly at its majority, follows fills, reads its own statistic in its diagnostic and falls back without a blur\n", name);
+    printf("PASS: %s resists isolated bright and dark taps, turns exactly at its majority, follows fills and falls back without a blur\n", name);
 }
 #include "scene_pass_test_backdrop_area.c"
 

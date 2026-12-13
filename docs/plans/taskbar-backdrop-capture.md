@@ -111,17 +111,28 @@ REDIWM_TEST_RENDERER=gles2 python3 tests/taskbar_backdrop_perf.py \
 
 The runner smoke passed in all 16 headless sessions, yielding 48 workload rows and paired comparisons in both builds. All traced sessions reported owned texture storage and no failed storage requests.
 
-BC4 native qualification is complete. BC6 precedes the owner's production decision and BC5.
+BC4 and BC6 qualification are complete. The owner selected full-resolution capture with the 25-lookup paired Gaussian as the production candidate.
 
 ## BC5 — Production hardening
 
-1. Fractional scaling and general area reduction.
-2. Rotated outputs and multi-monitor configurations.
-3. Vulkan parity.
-4. Resource limits, allocation failures and recovery.
-5. Production policy and diagnostic cleanup.
+1. **BC5.1 — Vulkan full-resolution capture.** Audit shared device-pixel geometry, active and allocated extents, edge sampling, occlusion, damage, cache ownership, SDR and linear HDR. Qualify Vulkan's image layouts, GPU synchronization, descriptor lifetime and in-flight references. Enable the same adaptive foreground sampling on both backends.
+2. **BC5.2 — Vulkan paired Gaussian.** Share coefficient generation and blur geometry. Preserve effective sigma, normalized truncation, weighted sample positions on both axes, edge clamping and encoding. Keep the original 49-tap reference and regenerate and verify SPIR-V.
+3. **BC5.3 — Numerical equivalence.** Compare original and paired within each backend, then compare GLES2 and Vulkan. Report maximum and mean errors with tolerances grounded in the measured backend precision. Cover uniform fields, impulses, thin features in three orientations, broad transitions, clipped captures, oversized scratch and reuse, overlapping materials, incremental and full reconstruction, SDR, linear FP16, adaptive contrast and Panorama.
+4. **BC5.4 — Native Vulkan qualification.** Provide a text-VT launcher and exact artifact packaging instructions. Target a 10–15 minute paired forward/reverse screen and retain the exhaustive profile. Separate regular GPU and CPU percentile measurements from traced hardware presentation. Record physical refresh, missed refreshes, reblurs, commits, peak tracked texture storage, allocation and release events, dropped queries and late inputs. The owner performs native visual and performance qualification. Track autonomous animation cadence separately.
+5. **BC5.5 — Output geometry.** Check integer and fractional scale, rotation, mixed-scale and mixed-refresh outputs, boundary-spanning materials and reconfiguration with cache reconstruction. Full-resolution material capture uses physical device pixels. Report any unsupported configuration explicitly.
+6. **BC5.6 — Resource and failure hardening.** Qualify maximum capture and allocation sizes, storage limits, scratch reuse and growth, allocation failure and recovery, output destruction, renderer teardown, in-flight Vulkan retirement and invalidation after failed rendering. Document any fallback, its visual impact and how it recovers.
 
-Preserve material appearance and support all current output configurations.
+Production activation requires owner approval. BC7 and D3.6d resume after BC5 acceptance. Acceptance requires equivalent appearance, full-resolution material capture, paired blur and five-point median foreground contrast on GLES2 and Vulkan. Measure and document backend performance differences.
+
+### BC5.1 implementation audit
+
+The material replay already shares output-local capture origin, transformed device-pixel extent, occlusion, clipping and damage propagation across renderers. Full capture sets factor 1, and sigma is scaled to physical pixels before the shared blur divides by the capture factor. Scratch is grown per encoding and reused. The active viewport and the allocated image dimensions feed separate scale and clamp uniforms. The output intersection defines the nearest valid texel at each edge. Per-output cache entries retain the completed blur. A failed pass damages the whole output, invalidates seen effect caches and forces retained linear reconstruction. Panorama has its own wallpaper cache and quarter-logical blur factor.
+
+Vulkan uses RGBA8 UNORM and RGBA16F attachments for SDR and linear processing. Internal images stay in GENERAL after initialization. Target switches end the render pass and external subpass dependencies order attachment writes and shader sampling. The scene queue records these draws in the existing frame submission. Frame references retain sampled and rendered images, and mapped uniform buffers and descriptor pools are recycled after the frame fence. Scratch growth drops the owner reference while recorded frames keep their references. Failed recordings are discarded before submission.
+
+Vulkan previously rejected the adaptive blur in the scene pass and disabled the taskbar glyph layers at the caller. The shared contrast shader now receives the existing cached image as a bilinear sample on both backends.
+
+Debug, the headless GLES2 and Vulkan renderer gates, and the glass registry and damage gates passed. The full-resolution Vulkan taskbar integration passed its light and dark pixel case. The renderer fixtures skipped unavailable linear NV12 and P010 allocations. Kernel and cross-backend numerical comparisons follow in BC5.2 and BC5.3.
 
 ## BC6 — Paired Gaussian sampling
 
@@ -153,7 +164,7 @@ The headless GLES2 gate compared 3,726,144 RGB channels per encoding. SDR errors
 
 Shader regeneration and verification passed with unchanged SPIR-V. Both Debug builds, the GLES2, HDR, Vulkan and glass gates, and the Debug unit suite passed. The first unit invocation reported two failing subprocess steps. A rerun of the same suite completed successfully. The renderer gates skipped linear NV12 and P010 allocations unavailable on the host. The paired-selector runs passed 25 taskbar contrast cases, 10 incremental backdrop reconstruction cases across the four capture modes and Panorama's wallpaper and transition cases.
 
-The headless benchmark smoke completed 16 full/filtered sessions with both kernels and both builds, including the autonomous menu workload. The final full-resolution smoke completed eight sessions and 48 workload rows. A controlled clock test covered 60, 120 and 164.958 Hz, including missed deadlines under overloaded IPC. The new presentation parser also matched the prior burst counts in all 48 traced BC4 hardware-feedback windows. Native BC6 pacing and optical comparisons remain to be measured on the display.
+The headless benchmark smoke completed 16 full/filtered sessions with both kernels and both builds, including the autonomous menu workload. The final full-resolution smoke completed eight sessions and 48 workload rows. A controlled clock test covered 60, 120 and 164.958 Hz, including missed deadlines under overloaded IPC. The new presentation parser also matched the prior burst counts in all 48 traced BC4 hardware-feedback windows.
 
 ### Native benchmark
 
@@ -171,7 +182,9 @@ The default matrix uses full and filtered capture to cover the owner's visual pr
 - Regular-build rows report GPU and CPU frame p50/p95/p99 and sample counts. Traced rows report hardware-clock vsync interval p50/p95/p99, cadence and missed refreshes, plus tracked peak scene texture bytes and allocation attempts after warm-up. Both report output commits, reblurs, idle results and dropped GPU queries. `paired.csv` summarizes paired-minus-original deltas within the same mode, build, repeat, direction and workload.
 - A skipped input or an acknowledgement past the next deadline flags an input-limited trial. Dispatch delay and IPC round-trip duration help locate the limit. Compare that evidence with hardware presentation separately. A presentation gap at 60 Hz on a faster output can be expected. At output rate, input and vblank phase can still cause coalescing with every input acknowledged on time. Use the autonomous workload to check presentation through compositor-driven transitions without frame-paced IPC.
 
-The analytical reduction is 24 of 49 lookups per pass (48.98%). Native GPU savings and visual qualification are pending. The owner retains production capture selection.
+### Accepted native evidence
+
+The owner confirmed that the original and paired GLES2 Gaussian results were visually identical and preferred the full-resolution capture. Pairing reduced texture lookups from 49 to 25 per pass. Native GLES2 screening reported 16–26% GPU execution time savings on full-resolution workloads. Continuous overlap motion sustained the physical 164.958 Hz refresh rate. The owner accepted the screen and visual qualification and selected full-resolution capture with the paired Gaussian for BC5.
 
 ## BC7 — Final qualification
 
@@ -181,4 +194,4 @@ Complete suspended D3.6d and D3.6e against selected production capture. Run all 
 
 No temporal history, hysteresis, sentinel sampling, semantic border detection, production CPU readback or unrelated material changes. Do not replace Gaussian unless filtered capture fails. Preserve existing damage/cache behavior and five-point median.
 
-Execution: BC1 -> BC2 -> BC3 -> BC4 -> BC6 -> owner decision -> BC5 -> BC7.
+Execution runs BC1 through BC4, then BC6 and the owner's candidate selection, then BC5.1 through BC5.6. BC7 follows owner acceptance of BC5.

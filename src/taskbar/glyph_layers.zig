@@ -10,11 +10,11 @@
 const std = @import("std");
 
 /// Whether the bar paints glyph layers at all: taskbar materials on with Clear
-/// Air chosen, the bar has glass, and the renderer adapts (GLES2; Vulkan is B1).
+/// Air chosen and the bar has glass.
 /// Transient states (parked, fullscreen, a conventional fallback) do not change
 /// it: they only stop naming the glass, so the layers are not repainted for them.
-pub fn wanted(material_enabled: bool, clear_air: bool, has_glass: bool, gles2: bool) bool {
-    return material_enabled and clear_air and has_glass and gles2;
+pub fn wanted(material_enabled: bool, clear_air: bool, has_glass: bool) bool {
+    return material_enabled and clear_air and has_glass;
 }
 
 /// What a tray glyph shows now, as far as adaptation goes.
@@ -68,12 +68,11 @@ pub fn over(glyph: u32, body: u32) u32 {
     return result;
 }
 
-test "glyph layers only under Clear Air with glass on GLES2" {
-    try std.testing.expect(wanted(true, true, true, true));
-    try std.testing.expect(!wanted(false, true, true, true));
-    try std.testing.expect(!wanted(true, false, true, true));
-    try std.testing.expect(!wanted(true, true, false, true));
-    try std.testing.expect(!wanted(true, true, true, false));
+test "glyph layers only under Clear Air with glass" {
+    try std.testing.expect(wanted(true, true, true));
+    try std.testing.expect(!wanted(false, true, true));
+    try std.testing.expect(!wanted(true, false, true));
+    try std.testing.expect(!wanted(true, true, false));
 }
 
 test "alerts and busy transfers keep one raster" {

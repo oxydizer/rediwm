@@ -32,8 +32,7 @@ measurements: GPU timing on physical outputs (the D5 checkpoint) runs
 natively, reusing `Session` and `WORKLOADS` from this module.
 
 Run after `zig build`. Needs cc, wayland-scanner and Pillow. Uses
-REDIWM_TEST_RENDERER (default gles2). On Vulkan, adaptive contrast is not
-implemented yet (B1), so the checks expect the theme colour instead.
+REDIWM_TEST_RENDERER (default gles2). GLES2 and Vulkan use the same assertions.
 Never touches the user's configuration or desktop: every XDG directory, HOME,
 the config file and the D-Bus addresses are private to each session.
 
@@ -369,8 +368,7 @@ class Session:
     def adaptive(self) -> bool:
         """Whether the active configuration should draw adaptive controls."""
         o = self.options
-        return (self.renderer == "gles2" and o.taskbar_material and o.material == "clear"
-                and not o.no_glass)
+        return o.taskbar_material and o.material == "clear" and not o.no_glass
 
     # -- outputs and controls
     def outputs(self) -> List[dict]:

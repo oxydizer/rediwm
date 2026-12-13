@@ -261,7 +261,7 @@ fn rasterLeft(bar: *Taskbar, part: Part, area_x: i32) i32 {
 pub fn glyphLayersWanted(bar: *Taskbar) bool {
     const look = @import("../effects/material_scene.zig").current(bar.server);
     return glyph_layers.wanted(bar.server.config.compositor.taskbar_material_enabled,
-        look != null and look.?.preset == .clear, bar.glass_effect != null, bar.server.renderer.isGles2());
+        look != null and look.?.preset == .clear, bar.glass_effect != null);
 }
 
 pub fn startSplitWanted(bar: *Taskbar, layers: bool) bool {
