@@ -11,12 +11,12 @@ test "QA B33 delivery four terminal outcomes through native notifier" {
         record.setLabel("QA-B33-native-delivery");
         decide(&notifier, record, true);
         try std.testing.expectEqual(@as(usize, 1), notifier.count);
-        const deadline = std.Io.Clock.awake.now(std.testing.io).nanoseconds + 5 * std.time.ns_per_s;
-        while (notifier.count != 0) {
+        for (0..500) |_| {
             notifier.reap();
-            if (std.Io.Clock.awake.now(std.testing.io).nanoseconds >= deadline) return error.QaDeliveryTimeout;
+            if (notifier.count == 0) break;
             _ = c.poll(null, 0, 10);
         }
+        try std.testing.expectEqual(@as(usize, 0), notifier.count);
     }
     try std.testing.expect(!notifier.missing);
 }
