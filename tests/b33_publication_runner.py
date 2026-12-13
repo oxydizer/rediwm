@@ -46,7 +46,11 @@ def main():
             # This mirrors the production executable's linked module.
             keepalive = 'test { _ = @import("files/terminal/graphics_inflate.zig"); }\n'
             tests_root = checkout / "src/files_tests.zig"
-            tests_root.write_text(tests_root.read_text() + keepalive)
+            # The filtered build must explicitly discover coordinator tests.
+            # Importing it through other modules is not enough: Zig can run
+            # unrelated unnamed root tests while omitting all QA cases.
+            qa_import = 'test { _ = @import("files/io_coordinator.zig"); }\\n'
+            tests_root.write_text(tests_root.read_text() + keepalive + qa_import)
             build.write_text(source.replace(ANCHOR, STEP + ANCHOR))
             target = checkout / "src/files/io_coordinator.zig"
             if any(name in target.read_text() for name in names):
