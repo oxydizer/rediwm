@@ -30,7 +30,6 @@ fn value(self: *Self) u32 {
 
 pub fn publish(self: *Self) void {
     const hand = self.value();
-    @import("std").log.info("drag-hand publish: {d}", .{hand});
     if (self.last == hand) return;
     self.last = hand;
     var iterator = self.subscribers.iterator(.forward);
@@ -50,7 +49,6 @@ fn bind(client: *wl.Client, self: *Self, version: u32, id: u32) void {
     subscriber.* = .{ .resource = resource };
     self.subscribers.append(subscriber);
     resource.setHandler(*Subscriber, request, destroyed, subscriber);
-    @import("std").log.info("drag-hand bind: {d}", .{self.value()});
     resource.sendHandedness(self.value());
 }
 
