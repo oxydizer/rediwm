@@ -10,6 +10,7 @@
 //! connection once they have ended so Files can exit. Like the worker, it
 //! never calls the host.
 const std = @import("std");
+const i18n = @import("i18n");
 const c = @import("c_gfx");
 const grid = @import("grid.zig");
 const Worker = @import("watcher.zig").Worker;
@@ -154,7 +155,7 @@ pub const Transfers = struct {
             self.thread = std.Thread.spawn(.{}, run, .{self}) catch {
                 self.completeDrop(request.tracked_drop, false);
                 request.deinit();
-                self.setNoticeLocked("Could not start file operations");
+                self.setNoticeLocked(i18n.tr("Could not start file operations"));
                 return;
             };
         }
@@ -191,12 +192,7 @@ pub const Transfers = struct {
         signal(self.worker.wake_main);
     }
 
-    fn notice(self: *Transfers, comptime fmt: []const u8, args: anytype) void {
-        const message = std.fmt.allocPrint(a, fmt, args) catch |err| {
-            std.log.err("desktop transfer notification format: {}", .{err});
-            return;
-        };
-        defer a.free(message);
+    fn notice(self: *Transfers, message: []const u8) void {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
         self.setNoticeLocked(message);
@@ -229,11 +225,11 @@ pub const Transfers = struct {
 
     /// Connects, starting Files first if nothing serves the display.
     fn connect(self: *Transfers) void {
-        var env = self.childEnv() orelse return self.failQueued("Files cannot be reached: no Wayland display");
+        var env = self.childEnv() orelse return self.failQueued(i18n.tr("Files cannot be reached: no Wayland display"));
         defer env.deinit();
         var path_buf: [256]u8 = undefined;
         const path = socketPath(&path_buf, env.get("XDG_RUNTIME_DIR") orelse "", env.get("WAYLAND_DISPLAY") orelse "") orelse
-            return self.failQueued("Files cannot be reached: no runtime directory");
+            return self.failQueued(i18n.tr("Files cannot be reached: no runtime directory"));
         if (connectSocket(path)) |fd| {
             self.fd = fd;
             self.starting_until = 0;
@@ -247,15 +243,15 @@ pub const Transfers = struct {
         if (self.starting_until != 0) {
             if (now >= self.starting_until) {
                 self.starting_until = 0;
-                self.failQueued("Files did not start; nothing was changed");
+                self.failQueued(i18n.tr("Files did not start; nothing was changed"));
             }
             return;
         }
         if (self.started_at) |started| {
-            if (now - started < restart_after_ms) return self.failQueued("Files is not available; nothing was changed");
+            if (now - started < restart_after_ms) return self.failQueued(i18n.tr("Files is not available; nothing was changed"));
         }
         self.started_at = now;
-        self.startFiles(&env) catch return self.failQueued("Could not start Files; nothing was changed");
+        self.startFiles(&env) catch return self.failQueued(i18n.tr("Could not start Files; nothing was changed"));
         self.starting_until = now + start_timeout_ms;
     }
 
@@ -280,7 +276,7 @@ pub const Transfers = struct {
             self.next_request_id += 1;
             const line = formatSubmit(a, id, owned) catch {
                 self.completeDrop(owned.tracked_drop, false);
-                self.notice("Could not start the file operation", .{});
+                self.notice(i18n.tr("Could not start the file operation"));
                 continue;
             };
             defer a.free(line);
@@ -358,7 +354,8 @@ pub const Transfers = struct {
                 self.jobs.items[index].job_id = @intCast(job_id.integer);
                 return;
             };
-            self.notice("Could not change {s}: {s}", .{ self.jobs.items[index].label(), errorMessage(object) });
+            var message: [1024]u8 = undefined;
+            self.notice(i18n.fmt(&message, i18n.tr("Could not change {item}: {error}"), .{ .item = self.jobs.items[index].label(), .@"error" = errorMessage(object) }) catch i18n.tr("File operation failed"));
             const rejected = self.jobs.orderedRemove(index);
             self.completeDrop(rejected.tracked_drop, false);
             rejected.deinit();
@@ -385,7 +382,8 @@ pub const Transfers = struct {
         if ((entry.tracked_drop and !success) or
             std.mem.eql(u8, state, "failed") or
             std.mem.eql(u8, state, "completed_with_errors"))
-            self.notice("Some items of {s} could not be changed", .{entry.label()});
+            var message: [1024]u8 = undefined;
+            self.notice(i18n.fmt(&message, i18n.tr("Some items of {item} could not be changed"), .{ .item = entry.label() }) catch i18n.tr("File operation failed"));
         if (entry.targets.len == 0) return;
         const results = job.get("results") orelse return;
         if (results != .array) return;

@@ -257,7 +257,8 @@ pub const App = struct {
                     result.apps = null;
                     self.open_with_error_len = 0;
                 } else {
-                    self.notify("Could not load applications: {s}", .{result.errorText()});
+                    var message: [1024]u8 = undefined;
+                    self.notify("{s}", .{@import("i18n").fmt(&message, @import("i18n").tr("Could not load applications: {error}"), .{ .@"error" = result.errorText() }) catch @import("i18n").tr("Could not load applications")});
                     self.edit = .none;
                 }
                 self.invalidate();
@@ -267,7 +268,7 @@ pub const App = struct {
             if (self.acceptsOpenWithLaunch(result.token)) {
                 self.open_with_launch_pending = false;
                 if (result.opened()) {
-                    if (result.default_failed) self.notify("Opened, but could not save the default app", .{});
+                    if (result.default_failed) self.notify("{s}", .{@import("i18n").tr("Opened, but could not save the default app")});
                     self.closePicker();
                     self.edit = .none;
                 } else {
