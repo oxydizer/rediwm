@@ -28,7 +28,7 @@ def main():
         raise RuntimeError("QA checkout must be clean")
     fragment = FRAGMENT.read_bytes()
     names = re.findall(r'^test "(QA B33 endpoint [^"]+)"', fragment.decode(), re.M)
-    if len(names) != 1:
+    if len(names) != 2 or len(set(names)) != 2:
         raise RuntimeError("unexpected fixture inventory")
     print("candidate:", git(root, "rev-parse", PIN + "^{commit}"), flush=True)
     print("QA:", git(root, "rev-parse", "HEAD"), flush=True)
@@ -55,12 +55,12 @@ def main():
                 text=True, errors="replace", timeout=600,
             )
             print(result.stdout, end="")
-            if result.returncode or len(re.findall(
-                r"(?m)^\d+/\d+\s+\S+\.test\." + re.escape(names[0]) + r"\.\.\.OK\s*$",
-                result.stdout)) != 1:
+            if result.returncode or any(len(re.findall(
+                r"(?m)^\d+/\d+\s+\S+\.test\." + re.escape(name) + r"\.\.\.OK\s*$",
+                result.stdout)) != 1 for name in names):
                 print("NOT QUALIFIED: endpoint case missing, failed or nonzero exit")
                 return 1
-            print("PASS: independent B3.3 endpoint case")
+            print("PASS: both independent B3.3 endpoint cases")
             return 0
         finally:
             git(root, "worktree", "remove", "--force", str(checkout))
