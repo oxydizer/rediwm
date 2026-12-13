@@ -17,9 +17,10 @@ static void gaussian_readback(struct rediwm_scene_renderer *r, struct wlr_buffer
     switch (pattern) {
     case GAUSSIAN_UNIFORM: break;
     case GAUSSIAN_IMPULSE:
-        // Center in a capture cell so the impulse survives direct reduction.
-        feature.x = region.x + floorf((x - region.x) / factor) * factor + factor / 2;
-        feature.y = region.y + floorf((y - region.y) / factor) * factor + factor / 2;
+        // One Gaussian-input texel, independent of the capture sampling phase.
+        feature.x = region.x + floorf((x - region.x) / factor) * factor;
+        feature.y = region.y + floorf((y - region.y) / factor) * factor;
+        feature.width = feature.height = (int)factor;
         break;
     case GAUSSIAN_STEP:
         feature = (struct wlr_box){valid.x, valid.y, x - valid.x, y - valid.y};
